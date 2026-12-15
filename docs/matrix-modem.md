@@ -44,7 +44,7 @@ area. Copy the accepted declarations for diagnostics, or paste a Matrix
 link command and choose **Load** to apply its link budget, oscillator and
 spread settings. The preset selector is available in both views.
 Advanced waveform overrides and message drafts are configured separately.
-The Console action follows **Operation**. It shows **Transmit message** for
+The Console action follows **Operation**. It shows **Transmit** for
 Live audio and **Run simulation** for Simulation. Switching into Simulation
 clears the plots and their cursors. Completed entries stay in the received
 message browser until a new simulation runs or you clear the history.
@@ -53,6 +53,7 @@ public Amateur key or a named entry from a keyfile. Use **Open keyfile…**
 or **Generate keyfile…** to manage the file through the shared key service.
 Set [**CDMA Channels**](#frequency-and-cdma-channels) to the same number at
 both stations. The default is zero.
+
 The transmit editors sit above the received-message browser,
 followed by the I/Q scope and detector waterfall. The waterfall sits beside
 the selected receiver decision and per-tone phase plot. Select a received message
@@ -261,6 +262,27 @@ CDMA channel, copies, tone hold, hopping and position pool at both ends. Keep bo
 synchronized to UTC.
 The built-in Amateur key is public. Each admitted ten-bit word is an inert
 numeric value.
+
+### Transmit noise
+
+In Live audio, **Transmit noise** sends random ten-bit Matrix DATA until you
+choose **Stop noise** or **Cancel**. It works with empty editors. Each start
+creates a temporary key in memory for both the waveform and a separate random
+content stream. It leaves the selected key and both drafts alone and sends
+no acquisition phrase. On stop the receiver resumes with its selected key.
+There is no message-closing quiet wait after noise.
+
+The output follows the current waveform, channel, audio device and TX volume.
+Ordinary audio and constant-envelope Sub9 stream consecutive words.
+For other calibrated radio output, Matrix prepares up to one minute of
+DATA or one longer word at a time. It generates a fresh key for each burst
+and checks the actual composite against the selected peak-power and
+protected-band limits. Expect gaps between these scheduled bursts, each
+with its own Helper lead and tail when enabled.
+
+Receivers using an unrelated key should reject the DATA, although statistical
+false admissions remain possible. The public Helper can still be detected.
+The one-use keys do not occupy the UTC reuse history for ordinary messages.
 
 ### Frequency and CDMA channels
 

@@ -219,8 +219,10 @@ assert(snapshot.controls.some(item=>item.kind==='text'&&item.label==='Receiver d
     'Matrix decision readout is missing or editable on Console');
 assert(snapshot.controls.some(item=>item.kind==='action'&&item.label==='Run simulation'),
     'Matrix simulation action is missing from Console');
-assert(!snapshot.controls.some(item=>item.kind==='action'&&item.label==='Transmit message'),
-    'Matrix Console still has a second action in Simulation');
+assert(!snapshot.controls.some(item=>item.kind==='action'&&item.label==='Transmit'),
+    'Matrix Console still has a live transmit action in Simulation');
+assert(!control('Transmit noise')?.enabled,
+    'Matrix Simulation allowed live noise transmission');
 assert.equal(control('Lead-in repeats'),undefined,'Matrix showed lead-in configuration outside Developer mode');
 assert.equal(control('Security')?.kind,'choice','Matrix Console has no Security selector');
 assert.equal(control('Encryption key entry')?.kind,'choice','Matrix Console has no named key selector');
@@ -1118,7 +1120,7 @@ await act(2,control('Operation').id,'live');
 assert.equal(control('TX Volume').selected,'50','Matrix TX Volume changed when returning to Live audio');
 const transmitToHost=async (expectedFrames,openingPeriodMs)=>{
     let audioCursor=received.length,playbackFrames=0,playbackPeak=0,playbackDrained=false;
-    await act(4,control('Transmit message').id);
+    await act(4,control('Transmit').id);
     const playbackDeadline=performance.now()+12000;
     while(!playbackDrained) {
         assert(performance.now()<playbackDeadline,'Matrix live output did not drain');
@@ -1157,7 +1159,7 @@ const quietCountdown=()=>snapshot.controls.find(item=>item.kind==='action'&&/^Ca
 await transmitToHost(24576,2048);
 await wait(()=>quietCountdown());
 assert.equal(quietCountdown().enabled,false,'Matrix let a short TX quiet wait be skipped during its lockout');
-await wait(()=>control('Transmit message')?.enabled);
+await wait(()=>control('Transmit')?.enabled);
 assert.equal(control('Cancel quiet wait'),undefined,'A short TX quiet wait did not end on its own');
 
 // Use two slower quiet slots so the lockout expires before the quiet interval.
@@ -1165,12 +1167,12 @@ await act(1,control('Link command').id,'--waveform 6.25');
 await act(4,control('Load').id);
 await wait(()=>/6\.25 ?Hz(?:\s*rate\s*\/|\/)\s*6\.25 ?Hz/.test(matrixStatus()?.text??''));
 await act(2,control('Quiet slots').id,'2');
-await wait(()=>control('Transmit message')?.enabled&&matrixHeader()?.text==='Matrix receiving');
+await wait(()=>control('Transmit')?.enabled&&matrixHeader()?.text==='Matrix receiving');
 const resumeFrom=received.length;
 await transmitToHost();
 await wait(()=>quietCountdown());
 assert.equal(quietCountdown().enabled,false,'Matrix let the operator skip quiet before the lockout elapsed');
-assert.equal(control('Transmit message').enabled,false,'Matrix allowed another TX during the quiet lockout');
+assert.equal(control('Transmit').enabled,false,'Matrix allowed another TX during the quiet lockout');
 let captureCursor=resumeFrom,resumedCapture;
 const latestCapture=()=>{
     for(;captureCursor<received.length;captureCursor++) {
@@ -1200,10 +1202,73 @@ while(!control('Cancel quiet wait')?.enabled) {
     await keepCaptureAlive();
     await tick();await new Promise(resolve=>setTimeout(resolve,25));
 }
-assert.equal(control('Transmit message').enabled,false,'Matrix ended TX quiet before the operator skipped it');
+assert.equal(control('Transmit').enabled,false,'Matrix ended TX quiet before the operator skipped it');
 await act(4,control('Cancel quiet wait').id);
-await wait(()=>control('Transmit message')?.enabled);
+await wait(()=>control('Transmit')?.enabled);
 assert.equal(control('Cancel quiet wait'),undefined,'Matrix kept the force-cancel action after clearing the quiet wait');
+
+// Noise uses its own temporary key and random DATA even with empty drafts.
+// Acknowledge hosted PCM, then stop it while the stream is still active.
+const originalText=matrixMessageText().text,originalBits=matrixTransmitBits().text;
+await act(1,matrixMessageText().id,'');
+await act(1,matrixTransmitBits().id,'');
+await wait(()=>control('Transmit noise')?.enabled);
+assert.equal(control('Transmit')?.enabled,false,'Empty Matrix drafts unexpectedly enabled normal TX');
+const noiseTx=async stopWithCancel=>{
+    let cursor=received.length,frames=0,peak=0,streamInfo;
+    const noiseAction=()=>snapshot.controls.find(item=>item.kind==='action'&&item.label.endsWith('Stop noise'));
+    await act(4,control('Transmit noise').id);
+    const deadline=performance.now()+15000;
+    while(frames<8192||peak<.1) {
+        assert(performance.now()<deadline,'Matrix noise did not produce hosted PCM');
+        await tick();
+        for(;cursor<received.length;cursor++) {
+            const message=received[cursor];
+            if(message.type!==102)continue;
+            const audio=decodeFrame(frame(102,message.bytes)).event;
+            if(audio.kind===2) {
+                streamInfo=audio;
+                assert.equal(audio.gain,.5);
+                await send(encodeAudio({kind:'playback_ready',generation:audio.generation,stream:audio.stream}));
+            } else if(audio.kind===3||audio.kind===4) {
+                assert(streamInfo&&audio.stream===streamInfo.stream,'Matrix noise changed playback stream');
+                assert.equal(audio.position,frames);
+                for(const sample of audio.samples)peak=Math.max(peak,Math.abs(sample));
+                frames+=audio.samples.length;
+                await send(encodeAudio({kind:'playback_progress',generation:audio.generation,
+                    stream:audio.stream,position:frames,drained:false}));
+            }
+        }
+        await new Promise(resolve=>setTimeout(resolve,5));
+    }
+    await wait(()=>matrixHeader()?.text==='Matrix transmitting noise'&&noiseAction()?.enabled);
+    assert(control('Cancel')?.enabled,'Matrix noise did not expose Cancel');
+    await act(4,(stopWithCancel?control('Cancel'):noiseAction()).id);
+    const stopDeadline=performance.now()+10000;
+    while(!control('Transmit noise')?.enabled) {
+        assert(performance.now()<stopDeadline,'Matrix noise did not stop');
+        await tick();
+        for(;cursor<received.length;cursor++) {
+            const message=received[cursor];
+            if(message.type!==102)continue;
+            const audio=decodeFrame(frame(102,message.bytes)).event;
+            if(audio.kind===5)
+                await send(encodeAudio({kind:'playback_cancelled',generation:audio.generation,stream:audio.stream}));
+            else if(audio.kind===3||audio.kind===4) {
+                frames+=audio.samples.length;
+                await send(encodeAudio({kind:'playback_progress',generation:audio.generation,
+                    stream:audio.stream,position:frames,drained:audio.kind===4}));
+            }
+        }
+        await new Promise(resolve=>setTimeout(resolve,5));
+    }
+};
+await noiseTx(false);
+assert.equal(matrixMessageText().text,'','Noise altered the text draft');
+assert.equal(matrixTransmitBits().text,'','Noise altered the bits draft');
+await noiseTx(true);
+await act(1,matrixMessageText().id,originalText);
+await act(1,matrixTransmitBits().id,originalBits);
 
 // Submit a bounded burst without a worker tick, overflowing the actual hosted
 // 192000-sample capture queue. The condition must reach the Matrix header.

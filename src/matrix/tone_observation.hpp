@@ -56,6 +56,14 @@ inline Schedule transmission_word_schedule(const Profile& profile, const Crypto&
     return make_schedule(profile, key, first_ordinal + word * profile.address_step());
 }
 
+// Random access lets a delayed scope recover its word even after dropped PCM
+// packets. Use a separate stream on the disposable key. The Matrix waveform
+// and whitening streams all use addressed child keys.
+inline std::uint16_t noise_word(const Crypto& temporary_key, std::uint64_t word) {
+    const auto bytes = temporary_key.stream(StreamPurpose::Scrambler, word, 0, 2);
+    return static_cast<std::uint16_t>((bytes[0] | (unsigned(bytes[1]) << 8)) & 0x03ffU);
+}
+
 inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const Sample> data,
                                                const ToneReference& reference = {}) {
     constexpr auto points = std::tuple_size_v<decltype(ScopeTone::iq)>;
@@ -201,10 +209,10 @@ public:
     TransmitToneObserver(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
                          std::span<const std::uint16_t> payloads, std::uint64_t data_start,
                          const ObserveTone& observe, bool word_local_carrier = false,
-                         std::optional<std::uint64_t> opening_address = {})
+                         std::optional<std::uint64_t> opening_address = {}, bool noise = false)
         : profile_(profile), key_(key), first_ordinal_(first_ordinal), payloads_(payloads),
           data_start_(data_start), observe_(observe), word_local_carrier_(word_local_carrier),
-          opening_address_(opening_address) {}
+          opening_address_(opening_address), noise_(noise) {}
 
     void append(const CaptureRow& row) {
         if (!observe_) return;
@@ -223,9 +231,9 @@ public:
             const auto sample = row.first_sample + used;
             const auto offset = sample - data_start_;
             const auto word = offset / block;
-            if (word >= payloads_.size()) return;
+            if (!noise_ && word >= payloads_.size()) return;
             const auto in_word = static_cast<std::size_t>(offset % block);
-            if (payloads_[word] == quiet_transmit_slot) {
+            if (!noise_ && payloads_[word] == quiet_transmit_slot) {
                 samples_.clear();
                 used += std::min(row_size - used, block - in_word);
                 continue;
@@ -272,20 +280,23 @@ private:
         if (schedule_word_ != word) {
             schedule_ = transmission_word_schedule(profile_, key_, first_ordinal_, word, opening_address_);
             schedule_word_ = word;
+            const auto data = noise_ ? noise_word(key_, word) : payloads_[word];
+            masked_word_ = (data & 0x03ffU) ^ schedule_.word_mask;
             if (word_local_carrier_) {
                 // Direct AudioWaveform playback starts the carrier anew each
                 // word. Undo its offset against the continuous monitor.
-                const auto start = data_start_ + word * profile_.block_samples();
+                // A running noise stream can exceed the 32-bit PCM frame
+                // range even when every individual word fits on the host.
+                const auto frame = profile_.audio_samples(data_start_) +
+                    std::uint64_t(word) * profile_.audio_samples(profile_.block_samples());
                 constexpr auto tau = 2 * std::numbers::pi;
-                const auto phase = audio_carrier_phase(profile_.transmit_audio_center_hz(),
-                                                       profile_.audio_samples(start));
+                const auto phase = audio_carrier_phase(profile_.transmit_audio_center_hz(), frame);
                 phase_correction_ = static_cast<float>(std::remainder(phase, tau));
             }
         }
-        const auto payload = static_cast<std::uint16_t>((payloads_[word] & 0x03ffU) ^ schedule_.word_mask);
         const auto& planned = schedule_.tones[slot];
         ScopeTone tone{.first_sample = first, .end_sample = first + samples_.size(),
-            .slot = static_cast<unsigned>(slot), .position = planned.position[payload],
+            .slot = static_cast<unsigned>(slot), .position = planned.position[masked_word_],
             .if_timebase = ScopeTimebase::from_profile(profile_)};
         project_scope_tone(tone, samples_);
         tone.expected_phase = keyed_phase_radians(planned.phase_quarters);
@@ -303,6 +314,8 @@ private:
     const ObserveTone& observe_;
     bool word_local_carrier_;
     std::optional<std::uint64_t> opening_address_;
+    bool noise_;
+    std::uint16_t masked_word_ = 0;
     std::vector<Sample> samples_;
     std::uint64_t tone_first_ = 0;
     Schedule schedule_;

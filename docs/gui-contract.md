@@ -31,6 +31,11 @@ The draft editors sit above the received browser, which sits above the
 I/Q scope and waterfall. The draft selected for transmission has a trailing
 arrow. **Delete message** stays in the browser header. The standard top-right
 **Clear received** clears Matrix messages, plots and queued receiver work.
+**Transmit** sends the selected draft. **Transmit noise** on Console and
+Matrix Transmission sends random DATA with its own disposable key in Live
+audio. **Stop noise** and **Cancel** both return to receive without a
+message quiet wait. [Calibrated noise and Helper behavior](matrix-modem.md#transmit-noise)
+
 Live history keeps 512 rows, with the newest 128 shown during live follow.
 Simulation replay retains its bounded FFT snapshots at their capture times.
 The default **Receive spectrum** averages captured power across long

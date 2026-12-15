@@ -686,6 +686,7 @@ void matrix_console_geometry() {
         const auto key_status=layout[Slot::matrix_key_status],resume=layout[Slot::matrix_resume_key];
         const auto action=layout[Slot::matrix_run_operation];
         const auto cancel=layout[Slot::matrix_cancel],message=layout[Slot::matrix_message_editor];
+        const auto transmit_noise=layout[Slot::matrix_transmit_noise];
         const auto modem=layout[Slot::fast_mode],header_status=layout[Slot::matrix_header_status];
         const auto preset=layout[Slot::matrix_link_preset];
         const auto operation_status=layout[Slot::matrix_operation_status];
@@ -744,11 +745,13 @@ void matrix_console_geometry() {
               "Matrix Security and keyfile controls must share a Console row beside the QR");
         const auto lead_in=developer[Slot::matrix_preamble_repeats],workspace=developer[Slot::matrix_workspace];
         const auto dev_status=developer[Slot::matrix_operation_status];
-        check(cancel.w>=160&&developer[Slot::matrix_cancel]==cancel,
-              "Matrix Cancel must fit the quiet-wait label in both Console layouts");
+        check(cancel.w>=160&&developer[Slot::matrix_cancel]==cancel&&
+              transmit_noise.w>=112&&developer[Slot::matrix_transmit_noise]==transmit_noise,
+              "Matrix Cancel and noise actions must fit in both Console layouts");
         check(operation.y==action.y&&action.y==cancel.y&&cancel.y==operation_status.y&&
               operation.x+operation.w<action.x&&action.x+action.w<cancel.x&&
-              cancel.x+cancel.w<operation_status.x&&dev_status.x==operation_status.x&&
+              cancel.x+cancel.w<transmit_noise.x&&transmit_noise.x+transmit_noise.w<operation_status.x&&
+              transmit_noise.y==cancel.y&&dev_status.x==operation_status.x&&
               layout[Slot::matrix_preamble_repeats]==Rect{}&&layout[Slot::matrix_workspace]==Rect{}&&
               lead_in.y==operation.y&&workspace.y==operation.y&&dev_status.x+dev_status.w<lead_in.x&&
               lead_in.x+lead_in.w<workspace.x&&workspace.x+workspace.w==size.w-24&&

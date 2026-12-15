@@ -2103,7 +2103,7 @@ void live_is_the_default() {
     app.select(F::fast_mode,"matrix");
     const auto& action=matrix_console_command(C::matrix_run_operation);
     check(app.field(F::matrix_source).selected=="live"&&app.control(action).visible&&
-          app.control(action).label=="Transmit message"&&!app.control(action).enabled,
+          app.control(action).label=="Transmit"&&!app.control(action).enabled,
           "Matrix did not default to one live action requiring a message");
     check(std::ranges::none_of(ui::matrix_screen(),[](const auto& control) {
         return control.page==ui::Page::console&&
@@ -2113,7 +2113,7 @@ void live_is_the_default() {
     check(app.control(action).visible&&app.control(action).enabled&&app.control(action).label=="Run simulation",
           "Changing Matrix Operation did not update the action for Simulation");
     app.select(F::matrix_source,"live");
-    check(app.control(action).visible&&!app.control(action).enabled&&app.control(action).label=="Transmit message",
+    check(app.control(action).visible&&!app.control(action).enabled&&app.control(action).label=="Transmit",
           "Returning to live audio did not restore the transmit action");
     check(app.field(F::matrix_gpu).checked,"Matrix adaptive compute is disabled by default");
     app.toggle(F::matrix_gpu,false);
@@ -2122,6 +2122,30 @@ void live_is_the_default() {
     app.toggle(F::matrix_gpu,true);
     check(app.field(F::matrix_compute).enabled,"GPU on did not restore the Compute filter");
 
+    unsigned noise_acquire_attempts=0;
+    matrix_ui::Controller noise([&] {++noise_acquire_attempts;return false;},
+        []() -> std::optional<Crypto> {throw std::runtime_error("Matrix noise requested the operator's key");});
+    noise.selected(true);
+    check(noise.enabled(C::matrix_transmit_noise)&&noise.command_label(C::matrix_transmit_noise)=="Transmit noise"&&
+          !noise.enabled(C::matrix_run_operation),
+          "Matrix live noise required a draft or was mislabeled");
+    noise.edit(F::matrix_message_text,"keep this draft");
+    const auto draft_bits=noise.field(F::matrix_message_bits).text;
+    noise.activate(C::matrix_transmit_noise);
+    check(noise_acquire_attempts==1&&noise.field(F::matrix_message_text).text=="keep this draft"&&
+          noise.field(F::matrix_message_bits).text==draft_bits,
+          "Starting Matrix noise replaced the operator's draft");
+    noise.close();
+
+    unsigned forbidden_noise_acquires=0;
+    matrix_ui::Controller offline([&] {++forbidden_noise_acquires;return false;},
+        [] {return std::optional{Crypto::amateur()};},true);
+    offline.selected(true);
+    check(!offline.enabled(C::matrix_transmit_noise),"Simulation-only Matrix enabled noise playback");
+    offline.activate(C::matrix_transmit_noise);
+    check(forbidden_noise_acquires==0,"Simulation-only Matrix attempted noise playback");
+    offline.close();
+
     unsigned acquire_attempts=0;
     matrix_ui::Controller receiver([&] {++acquire_attempts;return false;},
         [] {return std::optional{Crypto::amateur()};});
@@ -2129,6 +2153,14 @@ void live_is_the_default() {
     receiver.poll();
     check(acquire_attempts==1&&receiver.field(F::matrix_status).text.find("Waiting for the audio device")!=std::string::npos,
           "Selecting Matrix did not try to acquire live audio automatically");
+    receiver.select(F::matrix_source,"simulation");
+    check(!receiver.enabled(C::matrix_transmit_noise),"Matrix Simulation enabled noise playback");
+    receiver.activate(C::matrix_transmit_noise);
+    check(acquire_attempts==1,"Matrix Simulation attempted noise playback");
+    receiver.select(F::matrix_source,"live");
+    acquire_attempts=0;
+    receiver.poll();
+    check(acquire_attempts==1,"Returning to live did not acquire audio");
     receiver.select(F::matrix_search_kind,"fine");
     receiver.select(F::matrix_start_mode,"aligned");
     receiver.poll();

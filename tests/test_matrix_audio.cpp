@@ -41,6 +41,11 @@ struct StreamingCaptureFixture {
     std::function<void(std::span<float>, std::size_t)> fill;
 };
 std::optional<StreamingCaptureFixture> streaming_capture;
+struct NoisePlaybackFixture {
+    std::size_t remaining_frames;
+    std::stop_source stop;
+};
+std::optional<NoisePlaybackFixture> noise_playback;
 struct CaptureFixtureSegment {
     std::size_t first_frame;
     std::optional<datapump::matrix::UtcTime> utc;
@@ -178,6 +183,13 @@ void playback(std::uint32_t logical_rate, const std::string& device,
         for (const auto sample : std::span(pcm).first(count))
             playback_peak = std::max(playback_peak, std::abs(sample) / 32767.f);
         rendered.insert(rendered.end(), samples.begin(), samples.begin() + count);
+        if (noise_playback) {
+            if (count >= noise_playback->remaining_frames) {
+                noise_playback->stop.request_stop();
+                break;
+            }
+            noise_playback->remaining_frames -= count;
+        }
         if (device == "interrupted-opening-fixture") {
             interrupted_opening_pcm = std::move(rendered);
             throw datapump::Error("fixture interrupted UTC playback during the opening word");
@@ -513,6 +525,94 @@ void require_quiet_preset_audio() {
         }
     }
     fixture_iq_rate = sample_rate;
+}
+
+void require_noise_playback() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62,
+                          .rf_shift_hz = 14e6, .cdma_channel = 7};
+    const auto frames = profile.audio_samples(profile.block_samples());
+    fixture_iq_rate = profile.iq_rate();
+    RadioDriveReport report;
+    std::vector<float> previous;
+    for (unsigned run = 0; run < 2; ++run) {
+        const auto calls = playback_calls.load();
+        const auto epochs = playback_epochs.size();
+        noise_playback.emplace(3 * frames);
+        std::vector<CaptureRow> rows;
+        std::vector<ScopeTone> tones;
+        std::uint64_t progress = 0;
+        monitored_iq_samples.store(0);
+        playback_peak = 0;
+        transmit_noise(profile, "monitored-fixture", .7f, {}, report, noise_playback->stop.get_token(),
+            [&](CaptureRow row) {
+                monitored_iq_samples.store(row.first_sample + row.sample_count);
+                rows.push_back(std::move(row));
+            }, [&](ScopeTone tone) { tones.push_back(std::move(tone)); },
+            [&](auto supplied, auto total) {
+                if (total || supplied < progress) throw std::runtime_error("Invalid Matrix noise progress");
+                progress = supplied;
+            }, .5);
+        if (!noise_playback->stop.stop_requested() || playback_calls.load() != calls + 1 ||
+            playback_epochs.size() != epochs + 1 || !progress ||
+            transmitted.back().size() != 3 * frames || transmitted.back() == previous ||
+            playback_peak < .34 || playback_peak > .36)
+            throw std::runtime_error("Matrix noise lost its fresh stream, UTC start, cancellation or TX gain");
+        previous = transmitted.back();
+        // The monitor may drop its pending tail on stop. Verify two complete
+        // words against measured output and the public schedule at this UTC.
+        if (tones.size() < 2 * profile.tone_count() || rows.size() < 2 * profile.tone_count())
+            throw std::runtime_error("Missing Matrix noise scope history");
+        for (unsigned word = 0; word < 2; ++word) {
+            const auto amateur = expected_utc_schedule(profile, Crypto::amateur(), scheduled_data_time(profile), word);
+            bool different_phase = false;
+            for (std::size_t slot = 0; slot < profile.tone_count(); ++slot) {
+                const auto i = word * profile.tone_count() + slot;
+                const auto& spectrum = rows[i].power_db;
+                if (tones[i].first_sample != i * cell_samples ||
+                    tones[i].position != std::ranges::max_element(spectrum) - spectrum.begin())
+                    throw std::runtime_error("Matrix noise scope disagrees with emitted tones");
+                different_phase |= std::abs(tones[i].expected_phase -
+                    amateur.tones[slot].phase_quarters * std::numbers::pi_v<float> / 2) > .01f;
+            }
+            if (!different_phase) throw std::runtime_error("Matrix noise used the public Amateur phase sequence");
+        }
+    }
+    fixture_iq_rate = sample_rate;
+    const Profile guarded{.position_pool = PositionPool::hf_guarded_128};
+    RadioPower power;
+    power.helper.emplace();
+    power.cover_watts = .0005;
+    noise_playback.emplace(4096);
+    transmit_noise(guarded, "fixture", .7f, power, report, noise_playback->stop.get_token());
+    if (!report.supported || !report.helper_stray_db || *report.helper_stray_db > power.helper_stray_limit_db ||
+        !report.helper_mean_watts || report.full_scale_peak_fraction > 1 || !noise_playback->stop.stop_requested())
+        throw std::runtime_error("Matrix calibrated noise omitted the configured Helper or its drive checks");
+    noise_playback.emplace(4096);
+    power.calibrated_pep_watts = .00001;
+    const auto calls = playback_calls.load();
+    bool rejected = false;
+    try { transmit_noise(guarded, "fixture", .7f, power, report, noise_playback->stop.get_token()); }
+    catch (const Error&) { rejected = report.status.find("PEP") != std::string::npos; }
+    noise_playback.reset();
+    if (!rejected || playback_calls.load() != calls)
+        throw std::runtime_error("Matrix noise bypassed its calibrated PEP limit");
+
+    // More disposable starts than the UTC guard retains. Cancelling a long
+    // noise word must not block the next ordinary key until that word ends.
+    const Profile slow{.copies = 1, .cells_per_tone = 20, .address_mode = AddressMode::utc,
+                       .waveform = Waveform::sub9, .audio_carrier_hz = 8125.15};
+    const auto openings = playback_epochs.size();
+    for (unsigned i = 0; i < 66; ++i) {
+        noise_playback.emplace(4096);
+        transmit_noise(slow, "fixture", .7f, i % 2 ? std::optional{RadioPower{}} : std::nullopt,
+                       report, noise_playback->stop.get_token());
+    }
+    noise_playback.reset();
+    transmit(profile, Crypto::temporary(), 0, std::uint16_t{173}, "fixture", .7f);
+    if (playback_epochs.size() != openings + 67 || transmitted.back().size() != frames)
+        throw std::runtime_error("Matrix disposable keys interfered with ordinary UTC scheduling");
 }
 
 void require_fast_utc_audio() {
@@ -1187,6 +1287,10 @@ int main(int argc, char* argv[]) {
     using namespace datapump;
     using namespace datapump::matrix;
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--noise") {
+            require_noise_playback();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--quiet-presets") {
             require_quiet_preset_audio();
             return 0;
@@ -1240,7 +1344,7 @@ int main(int argc, char* argv[]) {
         }
         if (argc != 1) throw std::invalid_argument(
             "Usage: test_matrix_audio [--wide-long|--wide-if|--eme-wide|--eme-train|--uhf-audio|--vhf-cb-audio|"
-            "--vhf-aurora-audio|--sub9-audio]");
+            "--vhf-aurora-audio|--sub9-audio|--noise]");
         require_capture_overflow_report();
         require_wide_if_conversion();
         require_wide_long_audio_capture(LongAudioCapture::uhf, -449.);
@@ -1664,6 +1768,7 @@ int main(int argc, char* argv[]) {
         require_utc_same_bucket_restart();
         require_compact_utc_skipped_key();
         require_extended_calibrated_transmit();
+        require_noise_playback();
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";
         return 0;
     } catch (const std::exception& error) {

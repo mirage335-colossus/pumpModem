@@ -56,7 +56,7 @@ enum class Slot {
     matrix_link_status, matrix_link_command, matrix_load_link_command,
     matrix_qr, matrix_qr_brightness,
     matrix_security, matrix_key_entry, matrix_open_keyfile, matrix_generate_keyfile, matrix_key_status, matrix_resume_key,
-    matrix_operation, matrix_run_operation, matrix_cancel, matrix_operation_status, matrix_workspace,
+    matrix_operation, matrix_run_operation, matrix_cancel, matrix_transmit_noise, matrix_operation_status, matrix_workspace,
     matrix_cpu_activity, matrix_gpu_activity, matrix_volume,
     matrix_hf_suite_frame, matrix_hf_suite_title, matrix_hf_suite_settings,
     matrix_hf_suite_ic7100, matrix_hf_suite_gpsdo, matrix_hf_suite_mediocre, matrix_hf_suite_crystal,
@@ -402,11 +402,13 @@ struct DesktopLayout {
         out[Slot::matrix_observer_ratio]={matrix_observer_ratio_x,matrix_key_y,
             matrix_observer_ratio_width,matrix_link_control_height};
         out[Slot::matrix_resume_key]={matrix_resume_x,matrix_key_y,matrix_resume_width,matrix_link_control_height};
-        const int matrix_operation_width=std::clamp(matrix_width/5,138,196);
+        const bool matrix_compact_operations=width<1100;
+        const int matrix_operation_width=matrix_compact_operations?104:std::clamp(matrix_width/5,138,196);
         constexpr int matrix_cancel_width=160; // Leaves room for "Cancel quiet wait" and button padding.
         constexpr std::array matrix_operation_controls{Slot::matrix_operation,
-            Slot::matrix_run_operation,Slot::matrix_cancel};
-        const std::array matrix_operation_widths{matrix_operation_width,154,matrix_cancel_width};
+            Slot::matrix_run_operation,Slot::matrix_cancel,Slot::matrix_transmit_noise};
+        const std::array matrix_operation_widths{matrix_operation_width,matrix_compact_operations?120:154,
+            matrix_cancel_width,matrix_compact_operations?112:144};
         int matrix_operation_x=matrix_inset;
         for(std::size_t i=0;i<matrix_operation_controls.size();++i) {
             out[matrix_operation_controls[i]]={matrix_operation_x,matrix_operation_y,

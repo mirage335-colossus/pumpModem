@@ -94,7 +94,8 @@ enum class Command {
     matrix_run_false_sub9_tcxo, matrix_run_false_sub9_ocxo, matrix_run_false_eme_ocxo, matrix_run_false_eme_xo,
     matrix_run_false_eme_wide_if, matrix_run_false_eme_cb_lead_in, matrix_run_false_eme_ic_lead_in,
     matrix_run_false_acoustic, matrix_run_false_vhf_cb, matrix_run_false_vhf_ic, matrix_run_false_vhf_gpsdo,
-    matrix_run_false_uhf_ic, matrix_run_false_uhf_gpsdo, matrix_run_false_all_suites
+    matrix_run_false_uhf_ic, matrix_run_false_uhf_gpsdo, matrix_run_false_all_suites,
+    matrix_transmit_noise
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

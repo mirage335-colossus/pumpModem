@@ -5,6 +5,8 @@ namespace datapump::gui::matrix_ui {
 using namespace ui;
 
 namespace {
+constexpr auto noise_help="Send random Matrix DATA with a temporary key until Stop noise or Cancel. "
+                          "Calibrated radio output can pause between bursts.";
 Control control(Kind kind, Field field, Command command, Bitmap bitmap,
                 Page page, unsigned row, const char* label, const char* help = "") {
     Control result{kind, field, command, bitmap, page, row, label};
@@ -154,6 +156,7 @@ bool owns(Command command) {
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
            command==Command::matrix_load_link_command||
            command==Command::matrix_run_operation||
+           command==Command::matrix_transmit_noise||
            command==Command::matrix_zoom_in||command==Command::matrix_zoom_out||
            command==Command::matrix_run_suite||command==Command::matrix_cancel_suite||
            command==Command::matrix_run_hf_suite||command==Command::matrix_run_all_suites||
@@ -255,11 +258,13 @@ const std::vector<Control>& screen() {
         [] {auto c=matrix_page(Kind::choice,Field::matrix_source,Command::none,Page::console,2,"Operation",
                         "Receive from the configured audio device or run the configured simulation.");
             c.slot=Slot::matrix_operation;return c;}(),
-        [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_run_operation,Page::console,2,"Transmit message");
+        [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_run_operation,Page::console,2,"Transmit");
             c.slot=Slot::matrix_run_operation;return c;}(),
         [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_cancel,Page::console,2,"Cancel");
             c.help="Cancel the active operation or skip the remaining TX quiet wait once its countdown ends.";
             c.slot=Slot::matrix_cancel;return c;}(),
+        [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_transmit_noise,Page::console,2,"Transmit noise",noise_help);
+            c.slot=Slot::matrix_transmit_noise;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_preamble_repeats,Command::none,Page::console,2,
                     "Lead-in repeats","Auto adds the acquisition phrase when the link needs external tuning. Select Off or a repeat count to override it.");
             c.slot=Slot::matrix_preamble_repeats;c.developer_only=true;return c;}(),
@@ -590,7 +595,8 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::choice,Field::matrix_radio_cover_unit,Command::none,Page::matrix_transmission,2,"Cover unit"),
         matrix_page(Kind::text,Field::matrix_radio_reference,Command::none,Page::matrix_transmission,3,"Calibrated radio PEP reference"),
         matrix_page(Kind::choice,Field::matrix_radio_reference_unit,Command::none,Page::matrix_transmission,3,"Reference unit"),
-        matrix_page(Kind::action,Field::count,Command::matrix_transmit,Page::matrix_transmission,4,"Transmit message"),
+        matrix_page(Kind::action,Field::count,Command::matrix_transmit,Page::matrix_transmission,4,"Transmit"),
+        matrix_page(Kind::action,Field::count,Command::matrix_transmit_noise,Page::matrix_transmission,4,"Transmit noise",noise_help),
         radio_readout(Page::matrix_transmission,5),
         matrix_page(Kind::text,Field::matrix_helper_stray_limit,Command::none,Page::matrix_transmission,6,
                     "Protected-band stray limit (dB relative to DATA)",
