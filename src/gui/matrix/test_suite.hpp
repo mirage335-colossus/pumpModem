@@ -339,6 +339,8 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     channel.automatic_tuning = suffix_words && test.suite == SpreadTestSuite::eme_cb_lead_in;
     if (is_eme_extended_spread_test_suite(test.suite))
         channel.capture_clock_offset = eme_suite_lunar_delay;
+    if (search.clock_sync)
+        channel.capture_clock_offset = search.clock_sync->simulated_offset(seed);
     if (quiet_count) channel.inter_message_quiet_slots = search.quiet_slots;
     if (outages.empty()) {
         channel.data_outages = suite_data_outages(test, payloads, seed);

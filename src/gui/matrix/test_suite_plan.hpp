@@ -205,6 +205,15 @@ struct SuiteCase {
     }
 };
 
+// Applied to the per-run copies only. The cached link plans also serve the
+// ordinary HF Mediocre and aggregate suites.
+inline void apply_suite_clock_sync(std::span<SuiteCase> cases) {
+    const matrix::ClockSync clock{
+        .policy = {.accuracy_seconds = .010, .region_seconds = .010, .offset_seconds = 0},
+        .audio_error_seconds = .070};
+    for (auto& test : cases) test.plan.search.clock_sync = clock;
+}
+
 template<class Choice>
 inline std::vector<SuiteCase> expand_wrong_key_overlaps(std::span<const SuiteCase> planned,
         const std::array<Choice,3>& choices) {

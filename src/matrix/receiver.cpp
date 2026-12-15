@@ -440,7 +440,31 @@ Search normalized_search(Search search, double frequency_scale) {
 
 } // namespace
 
+UtcArrivalWindow ClockSync::window(std::optional<double> capture_uncertainty_seconds) const {
+    using namespace std::chrono;
+    clock_sync::validate(policy);
+    clock_sync::validate_audio_error(audio_error_seconds);
+    if (capture_uncertainty_seconds && (!std::isfinite(*capture_uncertainty_seconds) ||
+                                       *capture_uncertainty_seconds < 0))
+        throw Error("Invalid Matrix capture timestamp uncertainty.");
+    // Each uncalibrated station adds a causal lag in [0,A]. A dated ADC
+    // sample has already accounted for the receive queue.
+    const auto half = policy.half_window_seconds() + capture_uncertainty_seconds.value_or(0.);
+    const auto lag = audio_error_seconds * (capture_uncertainty_seconds ? 1. : 2.);
+    const auto offset = duration<double>(policy.offset_seconds);
+    if (2 * half + lag <= duration<double>(2 * utc_search_radius).count()) {
+        const auto earliest = floor<nanoseconds>(offset - duration<double>(half));
+        const auto latest = ceil<nanoseconds>(offset + duration<double>(half + lag));
+        if (latest - earliest <= 2 * utc_search_radius) return {earliest, latest};
+    }
+    // An over-wide declaration gives only a center estimate. Keep the
+    // existing calendar budget, including for large provider uncertainties.
+    const auto center = round<nanoseconds>(offset + duration<double>(lag / 2));
+    return {center - utc_search_radius, center + utc_search_radius};
+}
+
 void Search::validate(std::uint32_t iq_rate) const {
+    if (clock_sync) (void)clock_sync->window();
     // Profile-specific capture bounds are checked by Receiver after the
     // public Search settings have been validated in physical units.
     if (wide_eme_carrier_bank && (iq_rate != 32000 || !carrier_slew_hz_per_second))
@@ -682,6 +706,7 @@ struct Receiver::Impl {
     struct CaptureAnchor {
         UtcTime time;
         std::uint64_t sample;
+        UtcArrivalWindow arrival;
     };
     std::optional<CaptureAnchor> capture_utc;
     std::optional<CaptureAnchor> tracked_capture_anchor;
@@ -699,6 +724,7 @@ struct Receiver::Impl {
         std::uint64_t start, end;
         unsigned count;
         SearchPeaks peaks;
+        AddressMenu menu;
     };
     std::optional<ShortAcquisition> short_acquisition;
     double tracked_clock_ppm = 0;
@@ -894,8 +920,9 @@ struct Receiver::Impl {
         record(stats.schedule, started_schedule, generated);
     }
 
-    void date_capture(UtcTime time) {
-        capture_utc = CaptureAnchor{time, received};
+    void date_capture(UtcTime time, std::optional<double> uncertainty) {
+        capture_utc = CaptureAnchor{time, received,
+            search.clock_sync ? search.clock_sync->window(uncertainty) : UtcArrivalWindow{}};
         if ((!long_power && !profile.sub9()) || profile.address_mode != AddressMode::utc) return;
 
         const auto spacing = std::uint64_t(std::ceil(60 * profile.iq_rate_hz()));
@@ -938,16 +965,40 @@ struct Receiver::Impl {
         return UtcTime(std::chrono::nanoseconds(time));
     }
 
-    AddressMenu utc_menu(std::uint64_t first, std::uint64_t last) const {
+    UtcArrivalWindow arrival_window(const CaptureAnchor& anchor, std::uint64_t first, std::uint64_t last) const {
+        if (!search.clock_sync) return {};
+        const auto ppm = std::max(search.clock_trial_ppm, search.clock_tolerance_ppm);
+        if (!ppm) return anchor.arrival;
+        // A precise UTC stamp says nothing about the sample oscillator.
+        // Widen with the age of the most distant sample, up to the original
+        // search width. Use the same guard for the entire scoring group.
+        const auto distance = [&](auto sample) {
+            return sample >= anchor.sample ? sample - anchor.sample : anchor.sample - sample;
+        };
+        const auto age = std::max(distance(first), distance(last)) + aperture_step;
+        const long double slip = static_cast<long double>(age) * profile.iq_sample_period_ns() *
+            ppm / (1.e6L - ppm);
+        const auto room = (2 * utc_search_radius - (anchor.arrival.latest - anchor.arrival.earliest)) / 2;
+        const auto extra = std::chrono::nanoseconds(static_cast<std::int64_t>(
+            std::min<long double>(std::ceil(slip), room.count())));
+        return {anchor.arrival.earliest - extra, anchor.arrival.latest + extra};
+    }
+
+    AddressMenu utc_menu(std::uint64_t first, std::uint64_t last, const CaptureAnchor& anchor,
+                         UtcArrivalWindow arrival) const {
         // Cover the nearest coarse proposal to an onset, including a
         // search-window edge. The later timing fit does not change its key.
-        const auto& anchor = capture_anchor(first);
         const auto earliest = capture_time(first >= aperture_step ? first - aperture_step : 0, anchor);
         const auto latest = capture_time(last + aperture_step, anchor);
         if (exact_calendar)
-            return {utc_candidate_word_points(earliest, latest, key_quantum, exact_address_limit), {}};
-        return {utc_candidate_addresses(earliest, latest, key_quantum),
-                profile.utc_uniform_calendar() ? UtcAddressRange{} : utc_candidate_openings(earliest, latest)};
+            return {utc_candidate_word_points(earliest, latest, key_quantum, exact_address_limit, arrival), {}};
+        return {utc_candidate_addresses(earliest, latest, key_quantum, arrival),
+                profile.utc_uniform_calendar() ? UtcAddressRange{} : utc_candidate_openings(earliest, latest, arrival)};
+    }
+
+    AddressMenu utc_menu(std::uint64_t first, std::uint64_t last) const {
+        const auto& anchor = capture_anchor(first);
+        return utc_menu(first, last, anchor, arrival_window(anchor, first, last));
     }
 
     double physical_frequency(double normalized_hz) const { return normalized_hz * frequency_scale; }
@@ -965,19 +1016,22 @@ struct Receiver::Impl {
         const auto ns_per_sample = profile.iq_sample_period_ns();
         const long double clock_slip = static_cast<long double>(age) * ns_per_sample *
             search.clock_tolerance_ppm / (1.e6L - search.clock_tolerance_ppm);
-        const auto clock_guard = std::chrono::duration_cast<std::chrono::nanoseconds>(utc_search_radius).count();
-        return std::abs((captured - scheduled).count()) <= clock_guard +
-            (aperture_step + 1) * ns_per_sample + clock_slip;
+        const auto guard = (aperture_step + 1) * ns_per_sample + clock_slip;
+        const auto delta = (captured - scheduled).count();
+        return delta >= anchor.arrival.earliest.count() - guard && delta <= anchor.arrival.latest.count() + guard;
     }
 
     std::vector<StartAddress> start_addresses(std::uint64_t start, unsigned count,
                                               std::size_t calendar_step = 0) const {
         std::vector<StartAddress> pairs;
         pairs.reserve(std::size_t(count) * (calendar_step ? 1 : schedules.size()));
+        const auto* anchor = profile.address_mode == AddressMode::utc && !aligned ? &capture_anchor(start) : nullptr;
+        const auto arrival = anchor ? arrival_window(*anchor, start, start + std::uint64_t(count - 1) * aperture_step)
+                                    : UtcArrivalWindow{};
         for (unsigned row = 0; row < count; ++row) {
-            if (profile.address_mode == AddressMode::utc && !aligned) {
+            if (anchor) {
                 const auto sample = start + std::uint64_t(row) * aperture_step;
-                const auto menu = utc_menu(sample, sample);
+                const auto menu = utc_menu(sample, sample, *anchor, arrival);
                 const auto append = [&](UtcAddressRange range, unsigned base, std::uint64_t menu_first) {
                     if (!range.count) return;
                     const auto first = base + unsigned(range.first - menu_first);
@@ -5002,9 +5056,9 @@ struct Receiver::Impl {
         }
 
         if (!short_acquisition) {
-            short_acquisition = ShortAcquisition{start, start + profile.short_ssb_confirmation_history(), count, peaks};
+            short_acquisition = ShortAcquisition{start, start + profile.short_ssb_confirmation_history(), count, peaks, schedule_menu};
         } else if (ratio(best(peaks)) > ratio(best(short_acquisition->peaks))) {
-            *short_acquisition = {start, short_acquisition->end, count, peaks};
+            *short_acquisition = {start, short_acquisition->end, count, peaks, schedule_menu};
         }
         const auto& candidate = *short_acquisition;
         const auto& peak = best(candidate.peaks);
@@ -5024,7 +5078,7 @@ struct Receiver::Impl {
         const auto selected = std::exchange(short_acquisition, std::nullopt);
         confirming_short_acquisition = false;
         if (selected->start != start) {
-            prepare(utc_menu(selected->start, selected->start + (selected->count - 1) * std::uint64_t(aperture_step)), stop);
+            prepare(selected->menu, stop);
             if (search.keep_detector) project_long(selected->start, selected->count, stop);
         }
         commit_group(selected->start, selected->count, selected->peaks, receipts, stop);
@@ -5044,6 +5098,20 @@ struct Receiver::Impl {
             const bool utc_blind = profile.address_mode == AddressMode::utc && !aligned;
             const auto menu = utc_blind ? utc_menu(start, start + std::uint64_t(total_starts - 1) * aperture_step) :
                 configured_menu(aligned ? (batch_groups ? 2u : 1u) : search.ordinal_count);
+            if (utc_blind && !menu.size()) {
+                // No legal UTC launch intersects these acquisition apertures.
+                // Advance coverage without manufacturing a scored quiet slot.
+                if (short_acquisition) {
+                    commit_short_acquisition(start, count, {}, receipts, stop);
+                } else {
+                    confirming_short_acquisition = false;
+                    stats.scored_through = start + block + std::uint64_t(total_starts - 1) * aperture_step +
+                                           fit_radius + clock_support;
+                    next += std::uint64_t(total_starts) * aperture_step;
+                    trim();
+                }
+                continue;
+            }
             // Start device setup alongside schedule generation and projection on
             // a broad ready search. Small or narrow work uses the measured CPU gate.
             constexpr std::size_t startup_tones_per_worker = 32768;
@@ -5268,10 +5336,10 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
     return receipts;
 }
 
-void Receiver::set_capture_utc(UtcTime time) {
+void Receiver::set_capture_utc(UtcTime time, std::optional<double> uncertainty) {
     if (time < UtcTime{})
         throw Error("Matrix capture time precedes the UTC addressing epoch.");
-    impl_->date_capture(time);
+    impl_->date_capture(time, uncertainty);
 }
 
 void Receiver::discontinuity() {

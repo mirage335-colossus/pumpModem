@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/execution_resources.hpp"
+#include "datapump/clock_sync.hpp"
 #include "datapump/matrix/modem.hpp"
 
 #include <algorithm>
@@ -45,6 +46,16 @@ inline constexpr double maximum_declared_carrier_slew_hz_per_second = 1000.;
 // qualified passband of the 2.56-sample/s capture.
 inline constexpr float sub9_max_carrier_hz = .9f;
 inline constexpr unsigned sub9_starts_per_group = 4;
+
+// Arrival dating only. Local sample and RF oscillator searches remain independent.
+struct ClockSync {
+    clock_sync::Policy policy;
+    double audio_error_seconds = clock_sync::default_audio_error_seconds;
+    // A physical capture timestamp replaces the unknown receive queue lag
+    // with the provider's full two-sided timestamp uncertainty.
+    UtcArrivalWindow window(std::optional<double> capture_uncertainty_seconds = {}) const;
+    std::chrono::nanoseconds simulated_offset(std::uint64_t seed) const;
+};
 
 struct Search {
     // Explicit ordinal mode uses this opening menu. A configured-start UTC
@@ -132,6 +143,7 @@ struct Search {
     std::optional<unsigned> carrier_restart_bins;
     // Dedicated 32 kHz rolling carrier bank for a guarded microwave IF.
     bool wide_eme_carrier_bank = false;
+    std::optional<ClockSync> clock_sync{};
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.
@@ -454,7 +466,7 @@ public:
     // Dates the next IQ sample using the capture clock. A continuous update
     // refreshes the UTC search prior without changing a DATA-established lock.
     // Long power reception also retains sparse dates near historical onsets.
-    void set_capture_utc(UtcTime);
+    void set_capture_utc(UtcTime, std::optional<double> capture_uncertainty_seconds = {});
     // A physical input discontinuity drops uncommitted support and any
     // pending quiet count. A subsequent complete DATA block can reacquire.
     void discontinuity();

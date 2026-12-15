@@ -97,6 +97,12 @@ row. **Matrix FHSS** holds the multiline RF Shift list and **Apply list**.
 The three Fake modes keep the audio IF and external radio tuning fixed.
 [Channel sets, keyed order and Auto dwell](matrix-modem.md#matrix-rf-hopping)
 
+The next row after the oscillator settings contains **Clock sync**, **Region**,
+**Offset** and **Audio error**. All are editable duration dropdowns, also in
+normal mode. Choosing **Default** in any one clears the group. A synchronized
+PC clock does not select a GPSDO or change the audio or RF oscillator model.
+[Matrix timing guidance](matrix-modem.md#utc-addressing-and-acquisition)
+
 Matrix Setup holds calendar, audio, compute,
 wide EME capture, independent IF-radio and external receive-tuning declarations.
 **Lead-in repeats** sits beside **DSP workspace** in Developer mode. Its
@@ -108,7 +114,10 @@ Matrix Simulation holds channel and receiver settings plus the emitted
 composite preview. Matrix Processing holds processing details and the raw
 acquisition aperture diagnostic. Test Suites is the last Matrix tab. The boxed
 HF group shows the link settings and 210 dB ceiling shared by its four
-oscillator suites. The boxed Sub-9kHz group shows the fixed 109 dB link and
+oscillator suites. **Clock sync stress** runs HF Mediocre independently with
+10 ms clock accuracy, 10 ms total region, 0 ms offset and 70 ms audio lag
+per station. It leaves the Console settings and aggregate suites unchanged.
+The boxed Sub-9kHz group shows the fixed 109 dB link and
 directional combined electrical and magnetic receiving antenna used for its
 GPSDO TCXO and OCXO suites. The boxed Earth–Moon–Earth group runs 5.8 GHz
 focused tests with verified GPSDO references, custom wide EME capture, and
@@ -120,7 +129,7 @@ Acoustic, Sub9, EME, HF, VHF and UHF. It briefly shows the selected preset befor
 returning to **Select preset**. In normal view, QR brightness sits to its left
 and the larger outgoing text QR stays on the Console. Developer mode shows
 **Link command** and **Load** in the preview area.
-A complete pasted link command starts from the default IF and tuner settings.
+A complete pasted link command starts from the default IF, tuner and timing settings.
 A partial command edits its supplied fields.
 The tab runs individual suites, all suites in a selected group, or all regular
 reception suites. Three wrong-key selectors default to −20 dB, −3 dB and

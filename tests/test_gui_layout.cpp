@@ -677,6 +677,8 @@ void matrix_console_geometry() {
         const auto loss=layout[Slot::matrix_link_loss],noise=layout[Slot::matrix_link_noise];
         const auto margin_control=layout[Slot::matrix_link_margin];
         const auto baseband=layout[Slot::matrix_link_baseband],shift=layout[Slot::matrix_link_shift_oscillator];
+        const auto clock=layout[Slot::matrix_clock_accuracy],region=layout[Slot::matrix_clock_region];
+        const auto offset=layout[Slot::matrix_clock_offset],audio=layout[Slot::matrix_audio_error];
         const auto spread=layout[Slot::matrix_link_spread],rf_shift=layout[Slot::matrix_link_rf_shift];
         const auto link_status=layout[Slot::matrix_link_status],qr=layout[Slot::matrix_qr];
         const auto carrier=layout[Slot::matrix_link_carrier],fhss=layout[Slot::matrix_fhss];
@@ -720,6 +722,11 @@ void matrix_console_geometry() {
               baseband.x+baseband.w<shift.x&&shift.x+shift.w<spread.x&&
               spread.x+spread.w<rf_shift.x&&rf_shift.x+rf_shift.w<qr.x,
               "Matrix oscillator and spread controls must share the second row above the key controls");
+        check(rf_shift.y+rf_shift.h<=clock.y-label_height&&clock.y==region.y&&region.y==offset.y&&
+              offset.y==audio.y&&clock.x+clock.w<region.x&&region.x+region.w<offset.x&&
+              offset.x+offset.w<audio.x&&audio.x+audio.w<qr.x&&
+              audio.y+audio.h<=security.y-label_height&&clock.w>=100&&audio.w>=100,
+              "Matrix timing editors must share their own row clear of the QR and security controls");
         check(layout[Slot::matrix_link_environment]==Rect{}&&layout[Slot::matrix_link_rf_environment]==Rect{},
               "Matrix must reclaim the oscillator environment slots outside Developer mode");
 
@@ -737,9 +744,9 @@ void matrix_console_geometry() {
               "Matrix Developer oscillator environments must fit beside their corresponding references");
         check(developer[Slot::matrix_security]==security&&developer[Slot::matrix_waterfall]==waterfall,
               "Matrix Developer oscillator environments must fit without moving the key controls or plots");
-        check(command.y==power.y&&command.y+command.h==rf_shift.y+rf_shift.h&&command.w>=150&&
+        check(command.y==power.y&&command.y+command.h==audio.y+audio.h&&command.w>=150&&
               load.x>=command.x&&load.x+load.w==command.x+command.w&&load.y+load.h==command.y,
-              "Matrix Developer mode must fit a compact command editor with Load alongside its label");
+              "Matrix Developer mode must fit the command editor beside all three link rows");
         check(qr.w==qr.h&&qr.w>=110&&qr.y>=fast_page_top&&qr.x+qr.w==size.w-24&&
               qr.y+qr.h<=operation.y-label_height&&preset.y==brightness.y&&preset.h==brightness.h&&
               brightness.x+brightness.w<preset.x&&preset.x+preset.w==size.w-24&&
@@ -775,6 +782,17 @@ void matrix_console_geometry() {
               status.x+status.w<cpu.x&&cpu.x+cpu.w<gpu.x&&gpu.x+gpu.w<volume.x&&
               volume.w==96&&volume.x+volume.w==size.w-24&&volume.y+volume.h==size.h-16,
               "Matrix waterfall and bottom diagnostics must remain visible at supported sizes");
+        const auto sub9=layout[Slot::matrix_sub9_suite_frame],stress=layout[Slot::matrix_clock_suite_frame];
+        const auto stress_title=layout[Slot::matrix_clock_suite_title],settings=layout[Slot::matrix_clock_suite_settings];
+        const auto run=layout[Slot::matrix_clock_suite_run];
+        check(sub9.y==stress.y&&sub9.x+sub9.w<stress.x&&
+              contains(stress,stress_title)&&contains(stress,settings)&&contains(stress,run)&&
+              contains(sub9,layout[Slot::matrix_sub9_suite_all])&&
+              contains(sub9,layout[Slot::matrix_sub9_suite_tcxo])&&
+              contains(sub9,layout[Slot::matrix_sub9_suite_ocxo])&&
+              stress_title.y+stress_title.h<=settings.y+2&&settings.y+settings.h<=run.y&&
+              run.w>=250&&run.y+run.h<layout[Slot::matrix_eme_suite_frame].y,
+              "The clock stress suite must occupy its own box beside the Sub9 suite");
     }
 }
 }

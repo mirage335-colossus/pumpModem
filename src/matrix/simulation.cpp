@@ -1646,6 +1646,21 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
 
 } // namespace
 
+std::chrono::nanoseconds ClockSync::simulated_offset(std::uint64_t seed) const {
+    // Independent of the fading, oscillator and interruption streams. The
+    // receiver sees only the resulting capture date and the declared bounds.
+    (void)window();
+    std::mt19937_64 random(seed ^ 0x75cfe1e2bf8a5b91ULL);
+    const auto unit = [&] { return std::generate_canonical<double, 53>(random); };
+    const auto tx_clock = unit(), rx_clock = unit();
+    const auto clock = (rx_clock - tx_clock) * 2 * policy.accuracy_seconds;
+    const auto first = std::max(0., policy.offset_seconds - policy.region_seconds / 2);
+    const auto propagation = std::lerp(first, policy.offset_seconds + policy.region_seconds / 2, unit());
+    const auto tx_lag = unit(), rx_lag = unit();
+    const auto lag = (tx_lag + rx_lag) * audio_error_seconds;
+    return std::chrono::round<std::chrono::nanoseconds>(std::chrono::duration<double>(clock + propagation + lag));
+}
+
 std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::size_t payload_count,
                                                 const std::optional<HelperTransmit>& helper, bool overlap) {
     std::uint64_t extra = 0;

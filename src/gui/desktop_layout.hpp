@@ -85,6 +85,8 @@ enum class Slot {
     matrix_suite_run_all, matrix_suite_cancel, matrix_suite_test_to_fail, matrix_suite_status,
     matrix_suite_cpu_activity, matrix_suite_gpu_activity,
     matrix_fhss, matrix_fhss_dwell, matrix_fhss_list, matrix_fhss_status, matrix_fhss_apply,
+    matrix_clock_accuracy, matrix_clock_region, matrix_clock_offset, matrix_audio_error,
+    matrix_clock_suite_frame, matrix_clock_suite_title, matrix_clock_suite_settings, matrix_clock_suite_run,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -163,6 +165,22 @@ struct DesktopLayout {
             Slot::matrix_hf_suite_settings,Slot::matrix_hf_suite_all);
         suite_panel(matrix_sub9_suite_y,Slot::matrix_sub9_suite_frame,Slot::matrix_sub9_suite_title,
             Slot::matrix_sub9_suite_settings,Slot::matrix_sub9_suite_all);
+        // Share this row with the independent clock stress suite.
+        const int clock_suite_width=std::min(375,std::max(0,matrix_suite_width*36/100));
+        const int sub9_suite_width=std::max(0,matrix_suite_width-clock_suite_width-matrix_suite_gap-2*matrix_suite_pad_x);
+        const int clock_suite_x=matrix_suite_x+sub9_suite_width+matrix_suite_gap+2*matrix_suite_pad_x;
+        out[Slot::matrix_sub9_suite_frame].w=sub9_suite_width+2*matrix_suite_pad_x;
+        out[Slot::matrix_sub9_suite_title].w=std::max(0,sub9_suite_width-matrix_suite_all_width-matrix_suite_gap);
+        out[Slot::matrix_sub9_suite_settings].w=sub9_suite_width;
+        out[Slot::matrix_sub9_suite_all].x=matrix_suite_x+sub9_suite_width-matrix_suite_all_width;
+        out[Slot::matrix_clock_suite_frame]={clock_suite_x-matrix_suite_pad_x,matrix_sub9_suite_y,
+            clock_suite_width+2*matrix_suite_pad_x,matrix_suite_height};
+        out[Slot::matrix_clock_suite_title]={clock_suite_x,matrix_sub9_suite_y+matrix_suite_pad_y,
+            clock_suite_width,matrix_suite_button_height};
+        out[Slot::matrix_clock_suite_settings]={clock_suite_x,matrix_sub9_suite_y+matrix_suite_settings_offset,
+            clock_suite_width,label_height};
+        out[Slot::matrix_clock_suite_run]={clock_suite_x,matrix_sub9_suite_y+matrix_suite_actions_offset,
+            clock_suite_width,matrix_suite_button_height};
         constexpr int matrix_eme_suite_y=matrix_sub9_suite_y+matrix_suite_height+matrix_suite_gap;
         suite_panel(matrix_eme_suite_y,Slot::matrix_eme_suite_frame,Slot::matrix_eme_suite_title,
             Slot::matrix_eme_suite_settings,Slot::matrix_eme_suite_all);
@@ -185,12 +203,12 @@ struct DesktopLayout {
         out[Slot::matrix_hf_suite_crystal]={matrix_suite_x+3*matrix_suite_stride,matrix_suite_actions_y,
             matrix_suite_action_space-3*matrix_suite_action_width,matrix_suite_button_height};
         constexpr int matrix_sub9_suite_actions_y=matrix_sub9_suite_y+matrix_suite_actions_offset;
-        const int matrix_sub9_suite_left_width=std::max(0,matrix_suite_width-matrix_suite_gap)/2;
+        const int matrix_sub9_suite_left_width=std::max(0,sub9_suite_width-matrix_suite_gap)/2;
         const int matrix_sub9_suite_right_x=matrix_suite_x+matrix_sub9_suite_left_width+matrix_suite_gap;
         out[Slot::matrix_sub9_suite_tcxo]={matrix_suite_x,matrix_sub9_suite_actions_y,
             matrix_sub9_suite_left_width,matrix_suite_button_height};
         out[Slot::matrix_sub9_suite_ocxo]={matrix_sub9_suite_right_x,matrix_sub9_suite_actions_y,
-            std::max(0,matrix_suite_x+matrix_suite_width-matrix_sub9_suite_right_x),matrix_suite_button_height};
+            std::max(0,matrix_suite_x+sub9_suite_width-matrix_sub9_suite_right_x),matrix_suite_button_height};
         const int matrix_eme_action_space=std::max(0,matrix_suite_width-4*matrix_suite_gap);
         const int matrix_eme_long_width=matrix_eme_action_space/4;
         const int matrix_eme_short_width=(matrix_eme_action_space-2*matrix_eme_long_width)/3;
@@ -271,7 +289,7 @@ struct DesktopLayout {
         out[Slot::matrix_suite_results]={margin+8,matrix_suite_results_y,std::max(0,width-2*(margin+8)),
             std::max(0,height-margin-matrix_suite_results_y)};
         // Matrix's Console gives the receiver plots the full tab body.
-        constexpr int matrix_inset=margin+8,matrix_gap=12,matrix_label_gap=26;
+        constexpr int matrix_inset=margin+8,matrix_gap=12;
         const int matrix_width=std::max(0,width-2*matrix_inset);
         const int matrix_columns=std::max(0,matrix_width-matrix_gap);
         const int matrix_waterfall_width=matrix_columns*7/10;
@@ -282,24 +300,26 @@ struct DesktopLayout {
         const auto matrix_height=[&](int compact,int full) {
             return compact+(full-compact)*matrix_growth/(matrix_full_height-matrix_compact_height);
         };
-        const int matrix_link_first_y=fast_page_top+unslotted_top+matrix_height(-4,0);
+        const int matrix_link_first_y=fast_page_top+unslotted_top+matrix_height(-8,-4);
         const int matrix_link_control_height=matrix_height(24,28);
-        const int matrix_link_row_spacing=matrix_link_control_height+label_height+2;
+        const int matrix_link_row_spacing=matrix_link_control_height+label_height+1;
         const int matrix_link_second_y=matrix_link_first_y+matrix_link_row_spacing;
-        const int matrix_key_y=matrix_link_second_y+matrix_link_row_spacing;
+        const int matrix_clock_y=matrix_link_second_y+matrix_link_row_spacing;
+        const int matrix_key_y=matrix_clock_y+matrix_link_row_spacing;
         const int matrix_operation_y=matrix_key_y+matrix_link_row_spacing;
-        const int matrix_draft_action_y=matrix_operation_y+matrix_link_control_height+4;
-        const int matrix_message_y=matrix_draft_action_y+compact_action_height+2;
-        const int matrix_message_height=matrix_height(32,54);
-        const int matrix_browser_header_y=matrix_message_y+matrix_message_height+6;
-        const int matrix_signals_y=matrix_browser_header_y+23;
-        const int matrix_signals_height=matrix_height(36,82);
+        const int matrix_draft_action_y=matrix_operation_y+matrix_link_control_height+2;
+        const int matrix_message_y=matrix_draft_action_y+compact_action_height;
+        const int matrix_message_height=matrix_height(28,50);
+        const bool matrix_tiny=height<matrix_min_height;
+        const int matrix_browser_header_y=matrix_message_y+matrix_message_height+4;
+        const int matrix_signals_y=matrix_browser_header_y+21;
+        const int matrix_signals_height=matrix_height(32,77);
         const int matrix_browser_action_width=std::min(112,matrix_waterfall_width/4);
         const int matrix_delete_signal_x=matrix_inset+matrix_waterfall_width-matrix_browser_action_width;
-        const int matrix_scope_frame_h=matrix_height(45,84);
+        const int matrix_scope_frame_h=matrix_height(matrix_tiny?32:40,79);
         constexpr int matrix_scope_selector_height=22,matrix_scope_selector_width=124;
-        const int matrix_scope_y=matrix_signals_y+matrix_signals_height+6;
-        const int matrix_waterfall_y=matrix_scope_y+matrix_scope_frame_h+matrix_label_gap;
+        const int matrix_scope_y=matrix_signals_y+matrix_signals_height+4;
+        const int matrix_waterfall_y=matrix_scope_y+matrix_scope_frame_h+22;
         constexpr int matrix_control_height=26,matrix_control_gap=8;
         const int matrix_playback_y=height-margin-matrix_control_height;
         const int matrix_view_y=matrix_playback_y-label_height-6-matrix_control_height;
@@ -326,7 +346,8 @@ struct DesktopLayout {
                 matrix_tabs_y,matrix_qr_choice_width,28};
         }
         constexpr int matrix_qr_y=fast_page_top+4;
-        const int matrix_qr_size=matrix_operation_y-label_height-4-matrix_qr_y;
+        const int matrix_qr_size=std::min(matrix_operation_y-label_height-4-matrix_qr_y,
+                                          std::max(116,matrix_width-1004));
         const int matrix_command_width=std::min(matrix_width,matrix_developer_mode?
             std::clamp(matrix_width/4,230,330):matrix_qr_size);
         const int matrix_command_x=width-matrix_inset-matrix_command_width;
@@ -372,6 +393,8 @@ struct DesktopLayout {
             place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,194},{Slot::matrix_link_shift_oscillator,208},
                 {Slot::matrix_link_spread,202},{Slot::matrix_link_rf_shift,140},{Slot::matrix_link_doppler,120}});
         }
+        place_row(matrix_clock_y,{{Slot::matrix_clock_accuracy,150},{Slot::matrix_clock_region,150},
+            {Slot::matrix_clock_offset,150},{Slot::matrix_audio_error,150}});
         const auto& fhss_dwell=out[Slot::matrix_fhss_dwell];
         const int matrix_link_status_x=fhss_dwell.x+fhss_dwell.w+matrix_gap;
         out[Slot::matrix_link_status]={matrix_link_status_x,matrix_link_first_y,
@@ -389,7 +412,7 @@ struct DesktopLayout {
             constexpr int matrix_load_width=48;
             const int load_width=std::min(matrix_load_width,matrix_command_width);
             out[Slot::matrix_link_command]={matrix_command_x,matrix_link_first_y,
-                matrix_command_width,matrix_link_row_spacing+matrix_link_control_height};
+                matrix_command_width,2*matrix_link_row_spacing+matrix_link_control_height};
             out[Slot::matrix_load_link_command]={width-matrix_inset-load_width,matrix_link_first_y-label_height,
                 load_width,label_height};
         } else {

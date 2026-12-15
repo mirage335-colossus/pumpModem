@@ -59,7 +59,8 @@ enum class Field {
     matrix_link_tuned_rf_error, matrix_link_if_frequency, matrix_link_if_oscillator, matrix_link_capture,
     matrix_preamble_repeats, matrix_header_status, matrix_link_preset, matrix_link_doppler,
     matrix_observer_ratio, matrix_cdma_channel,
-    matrix_fhss, matrix_fhss_dwell, matrix_fhss_list, matrix_fhss_status, count
+    matrix_fhss, matrix_fhss_dwell, matrix_fhss_list, matrix_fhss_status,
+    matrix_clock_accuracy, matrix_clock_region, matrix_clock_offset, matrix_audio_error, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -96,7 +97,7 @@ enum class Command {
     matrix_run_false_eme_wide_if, matrix_run_false_eme_cb_lead_in, matrix_run_false_eme_ic_lead_in,
     matrix_run_false_acoustic, matrix_run_false_vhf_cb, matrix_run_false_vhf_ic, matrix_run_false_vhf_gpsdo,
     matrix_run_false_uhf_ic, matrix_run_false_uhf_gpsdo, matrix_run_false_all_suites,
-    matrix_transmit_noise, matrix_fhss_apply
+    matrix_transmit_noise, matrix_fhss_apply, matrix_run_clock_suite
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

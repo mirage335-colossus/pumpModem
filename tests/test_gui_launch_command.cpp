@@ -483,6 +483,33 @@ void matrix_link_commands() {
           parse_matrix_link(format_matrix_link(partial))==partial,
           "A partial Matrix command replaced omitted fields or lost the dBm declaration");
     check(!partial.cdma_channel,"A partial Matrix command must preserve the selected CDMA channel");
+    check(!partial.clock_sync&&!partial.audio_error&&
+          format_matrix_link(partial).find("--clock-sync")==std::string::npos&&
+          format_matrix_link(partial).find("--audio-error")==std::string::npos,
+          "Older Matrix commands must leave clock and audio settings unspecified");
+    for(const auto* audio:{"default","0ms","70ms","12us","0.25s"}) {
+        const auto timing=parse_matrix_link(std::string("--clock-sync default --audio-error ")+audio);
+        const auto formatted=format_matrix_link(timing);
+        check(timing.clock_sync=="default"&&timing.audio_error&&
+              (timing.audio_error=="default")==datapump::clock_sync::is_default(audio)&&
+              parse_matrix_link(formatted)==timing,
+              "Matrix clock and audio selections did not round trip");
+    }
+    const auto gps=parse_matrix_link("--clock-sync GPS_0.1ms-400ms_region-2s_offset --audio-error=0ms");
+    check(gps.clock_sync&&datapump::clock_sync::parse(*gps.clock_sync)==
+              datapump::clock_sync::Policy{.accuracy_seconds=.0001,.region_seconds=.4,.offset_seconds=2}&&
+          gps.audio_error=="0ms"&&parse_matrix_link(format_matrix_link(gps))==gps,
+          "Matrix timing units or explicit zero allowance were lost");
+    for(const auto* bad:{"--clock-sync default --clock-sync default",
+                         "--audio-error=0ms --audio-error default",
+                         "--clock-sync GPS_nanms-1ms_region-0ms_offset",
+                         "--audio-error -1ms","--audio-error 61s","--audio-error 30",
+                         "--clock-sync","--audio-error"})
+        rejects([&]{(void)parse_matrix_link(bad);},std::string("Invalid Matrix timing command accepted: ")+bad);
+    rejects([]{(void)format_matrix_link({.clock_sync="invalid"});},
+            "Invalid programmatic Matrix clock policy exported");
+    rejects([]{(void)format_matrix_link({.audio_error="61s"});},
+            "Invalid programmatic Matrix audio allowance exported");
     for(unsigned channel=0;channel<=10;++channel) {
         const auto patch=parse_matrix_link("--cdma-channel="+std::to_string(channel));
         check(patch.cdma_channel==channel&&parse_matrix_link(format_matrix_link(patch))==patch,

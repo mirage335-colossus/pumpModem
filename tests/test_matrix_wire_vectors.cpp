@@ -259,6 +259,17 @@ void check_utc_opening(const datapump::Crypto& key) {
             utc_candidate_openings(start + 6s + 1ns, start + 6s + 1ns) == UtcAddressRange{second_opening, 6} &&
             utc_candidate_openings(start + 6s, start + 8s) == UtcAddressRange{first_opening, 8},
             "Matrix opening search lost an exact ±6 s boundary or included an off-grid start");
+    constexpr UtcArrivalWindow lunar{2564ms - 25ms, 2564ms + 165ms};
+    const auto lower = start + lunar.earliest, upper = start + lunar.latest;
+    require(utc_candidate_openings(lower, lower, lunar) == UtcAddressRange{first_opening, 1} &&
+            utc_candidate_openings(upper, upper, lunar) == UtcAddressRange{first_opening, 1} &&
+            !utc_candidate_openings(lower - 1ns, lower - 1ns, lunar).count &&
+            !utc_candidate_openings(upper + 1ns, upper + 1ns, lunar).count &&
+            !utc_candidate_openings(UtcTime{}, UtcTime{}, lunar).count &&
+            !utc_candidate_addresses(UtcTime{}, UtcTime{}, 2s, lunar).count &&
+            utc_candidate_addresses(lower, lower, 2s, lunar) == UtcAddressRange{first_opening - 1, 2} &&
+            utc_candidate_word_points(lower, lower, 2s, max_utc_candidates, lunar) == UtcAddressRange{first_opening, 1},
+            "Guided Matrix UTC dates lost an inclusive edge or confused a key bucket with an exact instant");
     const auto last_opening = static_cast<std::uint64_t>(UtcTime::max().time_since_epoch() / utc_data_start_period);
     const auto last_range = utc_candidate_openings(UtcTime::max(), UtcTime::max());
     require(utc_candidate_openings(UtcTime{}, UtcTime{}) == UtcAddressRange{0, 4} &&

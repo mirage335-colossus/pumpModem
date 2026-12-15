@@ -670,7 +670,7 @@ void require_fast_utc_audio() {
     search.keep_detector = false;
     std::vector<std::uint16_t> received;
     unsigned closures = 0;
-    listen(profile, key, search, "fixture", [&](SessionUpdate result) {
+    const auto receive_fast = [&](SessionUpdate result) {
         processed_iq_samples.store(result.processing.received);
         for (const auto& receipt : result.receipts) {
             if (receipt.decision == Decision::data && receipt.payload) {
@@ -681,10 +681,21 @@ void require_fast_utc_audio() {
             }
             if (receipt.decision == Decision::complete) ++closures;
         }
-    });
-    capture_segments.clear();
+    };
+    listen(profile, key, search, "fixture", receive_fast);
     if (received != std::vector(words.begin(), words.end()) || closures != 1)
         throw std::runtime_error("Fast Matrix PCM round trip did not decode both UTC words and scored quiet");
+
+    // The exact same PCM and key should work with a tight arrival prior on
+    // the provider's sample timestamps, including a nonzero path delay.
+    received.clear();
+    closures = 0;
+    *capture_segments.front().utc += milliseconds(2564 - 5750);
+    search.clock_sync = ClockSync{{.010, .010, 2.564}, .070};
+    listen(profile, key, search, "fixture", receive_fast);
+    capture_segments.clear();
+    if (received != std::vector(words.begin(), words.end()) || closures != 1)
+        throw std::runtime_error("Matrix clock guidance lost dated PCM DATA or scored quiet");
 
     auto aurora = profile;
     aurora.waveform = Waveform::wide_125;

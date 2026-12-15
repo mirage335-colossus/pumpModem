@@ -407,8 +407,8 @@ nominal width. The fixed **0.25 mHz FSK rate** keeps the original 4,000-second
 hold. One single-round ten-bit DATA word spans 32 tone visits and takes
 **3 h 33 min 20 s** at the fastest rate or **35 h 33 min 20 s** at the original
 rate. Moderate Auto uses two rounds of 32 visits. Each scored quiet
-slot takes the same time as its preceding word. The UTC launch grid remains 2.048 seconds and the receiver retains its
-six-second search on either side of the capture-time estimate. Each keyed
+slot takes the same time as its preceding word. The UTC launch grid remains 2.048 seconds and the default receiver searches
+six seconds on either side of the capture-time estimate. Each keyed
 tone maps the 1,024 possible words across five positions with counts of
 204 or 205 per position. Helper, noise cover, and frequency hopping stay off.
 
@@ -619,7 +619,7 @@ for geometries where nearby exact periods expand the blind menu. The calendar
 adds no on-air bits.
 
 During blind acquisition the receiver dates its sample apertures from the
-capture clock. For each possible DATA onset it searches from six seconds early
+capture clock. By default, for each possible DATA onset it searches from six seconds early
 to six seconds late, with one coarse timing step for the nearest sampled
 aperture. The compact exact receiver uses all key points in that interval.
 The 6.25 Hz receiver searches continuation buckets that intersect it and every
@@ -630,7 +630,7 @@ profile the receiver keeps up to two possible successor addresses until DATA
 resolves the remaining clock interval. The receiver can join a transmission
 at a later whole DATA word after a capture restart or missed opening.
 
-The six-second clock allowances overlap adjacent launch points. At 62.5 Hz
+The default six-second clock allowances overlap adjacent launch points. At 62.5 Hz
 one copy the receiver examines about 500 timing rows per input second, with
 about 24 possible absolute addresses at each row. Any of the four word
 positions between successive launches can carry a continuation. Doubling
@@ -644,7 +644,44 @@ estimates UTC at the Web Audio graph; where capture timing is unavailable,
 Matrix estimates it at audio ingress. Matrix Processing identifies the source.
 Timestamp loss or recovery can update the UTC prior while continuous PCM keeps
 its DATA-established lock. Clock error, propagation and timestamp error share
-the six-second allowance. [Web Audio graph clock](https://www.w3.org/TR/webaudio/#dom-baseaudiocontext-currenttime)
+the default six-second allowance. [Web Audio graph clock](https://www.w3.org/TR/webaudio/#dom-baseaudiocontext-currenttime)
+
+**Clock sync on the Console** lets an operator who knows the clock and path
+errors narrow the set of possible scheduled starts. It applies with or without
+FHSS. A synchronized computer clock and a disciplined radio or audio oscillator
+are independent. The controls change neither waveform selection nor oscillator
+search bounds. DATA still establishes alignment and physical quiet closes a message.
+
+| Editable duration | Meaning |
+| --- | --- |
+| Clock sync | Maximum absolute UTC error at each station, `C`. |
+| Region | Total propagation-delay width, `R`, centered on Offset. |
+| Offset | Expected one-way delay, `D`, including both legs of an EME path, e.g. 2564 ms. |
+| Audio error | Maximum additional audio lag per station, `A`. Default allows 70 ms when timing guidance is active. |
+
+Enter durations in `ns`, `us`, `ms` or `s`. Editing any of the first three
+starts with 1 ms clock error, 1 ms region and 0 ms offset for unspecified
+values. Audio error alone leaves acquisition broad. Selecting **Default** in
+any field resets all four. The equivalent Link command options for the stress
+suite are `--clock-sync GPS_10ms-10ms_region-0ms_offset --audio-error 70ms`.
+The shared `GPS_` syntax accepts bounds from any time source.
+
+For `H = 2C + R/2`, capture time minus scheduled start at audio ingress
+lies in `[D − H, D + H + 2A]`. The two uncalibrated audio queues each
+add a causal delay. A dated capture sample with reported uncertainty `U`
+uses `[D − H − U, D + H + U + A]` because the capture queue is already
+accounted for. The receiver allows for sample-clock slip since the timestamp
+and retains the coarse timing step at both edges. As before, the calendar
+search has a 12 s budget. Larger windows use the central 12 s and can miss
+arrivals outside that interval. The Matrix Modem plan shows the ingress range
+and flags over-wide declarations. Use Default when unsure of either clock.
+
+The receiver filters existing UTC addresses and skips empty acquisition
+groups without scoring them as quiet. It does not refine the timing grid or
+lower detection thresholds. A profile with very few distinct addresses may
+save little work. Blind simulations vary the capture date using independent
+station clock errors and audio delays, plus nonnegative propagation delay
+in the specified region. Only the date and declared bounds reach the receiver.
 
 A key and namespace must have at most one transmitter using any given DATA
 address. Give overlapping transmitters separate keys or namespaces. Across
@@ -871,7 +908,7 @@ margin is +3.05 dB. A 10-bit word takes 131,072 seconds (36 h 24 min 32 s),
 followed by an equally long slot for each required quiet decision. The
 2.048-second UTC launch grid permits an opening without waiting a word
 length. Both peers need the same profile. The
-launcher uses UTC and the receiver checks at least ±6 seconds of capture
+launcher uses UTC and the default receiver checks ±6 seconds of capture
 clock mismatch. Sparse capture timestamps stay with the power history so
 audio-clock slip between opening and decision does not displace the UTC
 search. DATA still establishes the continuation alignment.
@@ -1691,7 +1728,7 @@ Chebyshev nodes using the declared daily model's third derivative, then
 charges coefficient quantization, within-section motion and the sample
 clock. The coarse power checkpoint is 8.192 or 16.384 seconds. The
 public opening and key cadence stays at 2.048 seconds, and acquisition
-includes the corresponding UTC addresses across the ±6 second clock
+includes the corresponding UTC addresses across the default ±6 second clock
 window. The receiver has no access to simulated oscillator phase or
 fading taps. Actual motion that exceeds the declared derivative limits
 is outside this qualification. [Interpolation remainder](https://dlmf.nist.gov/3.3) ·
@@ -2617,6 +2654,27 @@ sweeps include the command count, final correction relative to the configured
 receive dial, and confirmation state. Unfinished replays label the RF setup
 as planned.
 
+The separate **Clock sync stress** box runs **HF Mediocre - All Spreads
+(clock sync)** with 10 ms clock error per station, a 10 ms region, 0 ms offset
+and 70 ms audio error per station. This gives an ingress window from −25 to
++165 ms before sample-clock and aperture guards. The test uses the same HF
+Mediocre plans, spreads, impairments, overlap selections and DATA/quiet checks.
+Each replay logs the declared timing and the simulated arrival bias. The
+ordinary HF and aggregate buttons keep their original coverage and timing.
+
+A four-lane native CPU check of this button's 13 plans and three default
+overlaps passed 38 of 39 replays. The Sub9 Moderate **spread** on the HF
+link missed DATA at −20 dB overlap (propagation seed 834110, requested
+start Unix 1800000000 s). A follow-up fed the same fresh IQ chunks
+and timestamps to the guided and default searches. Both missed
+that realization at the same peak energy score of 13.073. Both decoded
+HF Typical and scored quiet at −20 dB overlap (seed 834119). For that
+capture guidance cut CPU energy evaluations from 1,543,785 to 231,954.
+The seeds reproduce the channel and timing draws. Each new simulation
+uses fresh noise and a new interfering key. These observations compare
+search work and decisions on individual captures, without establishing a
+delivery rate or an end-to-end speedup.
+
 **Wrong-key overlap** controls three runs of each regular reception case.
 The defaults are **−20 dB**, **−3 dB** and **no overlap**. Each dropdown
 offers skip, no overlap, +3 dB, −3 dB, −10 dB and −20 dB. A positive value
@@ -3136,13 +3194,14 @@ Console preset uses a shared GPSDO XO reference and the Sub9 Best spread.
 The Console also offers independent editable EME presets for TX power,
 loss, noise and RF shift. **EME 1.5 kW** enters 1500 and sets the unit to W.
 
-Each boxed group has its own **All Test Suites** button. **HF - All Test
+Each band group has its own **All Test Suites** button. **HF - All Test
 Suites** queues all four HF suites. **Sub9kHz - All Test Suites** queues both
 Sub-9kHz suites. **EME - All Test Suites** queues the five focused cases.
 **Acoustic - All Test Suites** queues both Acoustic spreads. **VHF and UHF
 All Test Suites** queues all five VHF and UHF suites. The **All Test
 Suites** button queues all spread groups and reports results by suite.
-It excludes **False Admissions**, including when **Test to Fail** is checked.
+It excludes **False Admissions** and **Clock sync stress**, including when
+**Test to Fail** is checked.
 
 **False Admissions** queues two separate simulations for each selected
 preset with the spread set to **None**. One contains background noise

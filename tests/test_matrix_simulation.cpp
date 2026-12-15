@@ -1029,6 +1029,18 @@ void utc_calendar_reacquires_from_capture() {
     search.carrier_radius_hz = 0;
     search.keep_detector = false;
     search.spread = false;
+    const ClockSync stress{{.010, .010, 0}, .070};
+    const auto ingress = stress.window(), physical = stress.window(.012);
+    require(abs(ingress.earliest + 25ms) <= 1ns && abs(ingress.latest - 165ms) <= 1ns &&
+            abs(physical.earliest + 37ms) <= 1ns && abs(physical.latest - 107ms) <= 1ns &&
+            ClockSync{{0,0,0},0}.window() == UtcArrivalWindow{0ns,0ns} &&
+            ClockSync{{10,0,0},0}.window() == UtcArrivalWindow{} &&
+            ClockSync{{0,0,0},60}.window() == UtcArrivalWindow{54s,66s} &&
+            ClockSync{{0,0,0},6}.window() == UtcArrivalWindow{0s,12s},
+            "Matrix clock guidance lost the station, propagation or provider uncertainty bounds");
+    require(stress.simulated_offset(8) != stress.simulated_offset(9) &&
+            stress.simulated_offset(8) >= ingress.earliest && stress.simulated_offset(8) <= ingress.latest,
+            "Matrix clock simulation did not vary the capture date inside its declared bounds");
 
     struct Fixture {
         Profile profile;
@@ -1150,6 +1162,25 @@ void utc_calendar_reacquires_from_capture() {
         const auto centered_result = centered.push(suffix_samples);
         accept(centered_result, first_data_utc, std::span(words).last(1), 1);
         accept(suffix_result, first_data_utc, std::span(words).last(1), 1);
+        // Use the identical noisy IQ for a narrow, asymmetric EME search.
+        // Its date must allow cold entry without manufacturing quiet on
+        // the many apertures between legal start instants.
+        auto guided = search;
+        guided.clock_sync = ClockSync{{.010, .010, 2.564}, .070};
+        Receiver timed(profile, key, guided);
+        timed.set_capture_utc(suffix_utc + 2564ms + 165ms);
+        accept(timed.push(suffix_samples), first_data_utc, std::span(words).last(1), 1);
+        require(timed.processing().cpu.units < centered.processing().cpu.units,
+                "Clock guidance did not reduce UTC scoring work on the matched capture");
+        Receiver early(profile, key, guided);
+        early.set_capture_utc(first_data_utc - iq_duration(lead) + 2564ms - 37ms, .012);
+        accept(early.push(input), first_data_utc, words);
+        if (uniform) {
+            guided.clock_sync = ClockSync{{0,0,0},0};
+            Receiver off_grid(profile, key, guided);
+            off_grid.set_capture_utc(suffix_utc + key_slot / 2);
+            require(off_grid.push(suffix_samples).empty(), "A precise but incompatible UTC date admitted the wrong launch");
+        }
         const auto offset_fit = std::int64_t(suffix_result.front().first_sample);
         const auto centered_fit = std::int64_t(centered_result.front().first_sample);
         require(std::abs(offset_fit - centered_fit) <= 4,
@@ -6381,6 +6412,10 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--clock-sync") {
+            utc_calendar_reacquires_from_capture();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--fhss") {
             matrix_fhss_reception();
             std::cout << "Matrix FHSS reception validation passed\n";

@@ -150,7 +150,8 @@ bool owns(Field field) {
            field==Field::matrix_link_capture||field==Field::matrix_preamble_repeats||
            field==Field::matrix_header_status||field==Field::matrix_link_preset||field==Field::matrix_link_doppler||
            field==Field::matrix_cdma_channel||
-           (field>=Field::matrix_fhss&&field<=Field::matrix_fhss_status);
+           (field>=Field::matrix_fhss&&field<=Field::matrix_fhss_status)||
+           (field>=Field::matrix_clock_accuracy&&field<=Field::matrix_audio_error);
 }
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
@@ -158,7 +159,7 @@ bool owns(Command command) {
            command==Command::matrix_load_link_command||
            command==Command::matrix_run_operation||
            command==Command::matrix_transmit_noise||
-           command==Command::matrix_fhss_apply||
+           command==Command::matrix_fhss_apply||command==Command::matrix_run_clock_suite||
            command==Command::matrix_zoom_in||command==Command::matrix_zoom_out||
            command==Command::matrix_run_suite||command==Command::matrix_cancel_suite||
            command==Command::matrix_run_hf_suite||command==Command::matrix_run_all_suites||
@@ -222,6 +223,22 @@ const std::vector<Control>& screen() {
         [] {auto c=matrix_page(Kind::label,Field::matrix_link_status,Command::none,Page::console,0,"",
                     "Matrix applies valid link settings automatically. The Matrix Modem tab shows the detailed estimate.");
             c.slot=Slot::matrix_link_status;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_clock_accuracy,Command::none,Page::console,2,"Clock sync",
+                    "Station clock-error bound for the public arrival search. Enter ns/us/ms/s or select a preset. "
+                    "Default resets all four timing settings. PC clock synchronization is independent of oscillator accuracy.");
+            c.slot=Slot::matrix_clock_accuracy;c.byte_limit=128;return c;}(),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_clock_region,Command::none,Page::console,2,"Region",
+                    "Total remaining propagation-delay search width centered on Offset. Both station clock-error bounds are added outside this region. "
+                    "Enter ns/us/ms/s or select a preset. Default resets all four timing settings.");
+            c.slot=Slot::matrix_clock_region;c.byte_limit=128;return c;}(),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_clock_offset,Command::none,Page::console,2,"Offset",
+                    "Approximate fixed one-way path delay, or total Earth–Moon–Earth path delay. This does not set the PC clock. "
+                    "Enter ns/us/ms/s or select a preset. Default resets all four timing settings.");
+            c.slot=Slot::matrix_clock_offset;c.byte_limit=128;return c;}(),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_audio_error,Command::none,Page::console,2,"Audio error",
+                    "Audio lag per station, zero to 60 seconds. Default allows 70 ms when timing is active. "
+                    "Enter ns/us/ms/s or select a preset. Selecting Default resets all four timing settings.");
+            c.slot=Slot::matrix_audio_error;c.byte_limit=128;return c;}(),
         [] {auto c=matrix_page(Kind::text,Field::matrix_link_command,Command::none,Page::console,0,"Link command",
                     "Copy the current command line, or paste a Matrix link command and select Load.");
             c.slot=Slot::matrix_link_command;c.multiline=true;c.scrollable=true;c.tab_navigation=true;
@@ -471,16 +488,28 @@ const std::vector<Control>& screen() {
         suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_crystal,Command::matrix_run_hf_crystal_suite,"HF Free-Running Crystal - All Spreads",
             "Run each declared spread at its highest accepted loss using independent free-running crystal baseband and RF oscillators."),
         suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_frame,Command::none,""),
-        suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_title,Command::none,
-            "Sub-9kHz Test Suites · Directional combined electrical and magnetic receiving antenna"),
+        [] {auto value=suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_title,Command::none,
+            "Sub-9kHz · Directional electric + magnetic antenna","Directional combined electrical and magnetic receiving antenna.");
+            value.font_size=12;return value;}(),
         suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::action,Slot::matrix_sub9_suite_all,Command::matrix_run_sub9_all_suites,
             "Sub9kHz - All Test Suites","Queue both Sub9 oscillator suites."),
-        suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_settings,Command::none,
-            "50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 3 dB reserve · 0 Hz shift · Shared baseband · Auto waveform"),
+        [] {auto value=suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_settings,Command::none,
+            "50 mW · 109 dB loss · −89 dBm/Hz · 8125 Hz · 3 dB reserve · 0 Hz shift · Shared baseband · Auto",
+            "50 mW TX, 109 dB loss, −89 dBm/Hz noise, 8125 Hz carrier, 3 dB reserve, 0 Hz shift, shared baseband and Auto waveform.");
+            value.font_size=11;return value;}(),
         suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::action,Slot::matrix_sub9_suite_tcxo,Command::matrix_run_sub9_tcxo_suite,
             "Sub9kHz GPSDO TCXO - All Spreads","Run None, Sub9 Best and Sub9 Moderate using the GPSDO TCXO (no oven) declaration."),
         suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::action,Slot::matrix_sub9_suite_ocxo,Command::matrix_run_sub9_ocxo_suite,
             "Sub9kHz GPSDO OCXO - All Spreads","Run None, Sub9 Best and Sub9 Moderate using the GPSDO OCXO declaration."),
+        suite_panel_control(Slot::matrix_clock_suite_frame,Kind::label,Slot::matrix_clock_suite_frame,Command::none,""),
+        suite_panel_control(Slot::matrix_clock_suite_frame,Kind::label,Slot::matrix_clock_suite_title,Command::none,
+            "Clock sync stress"),
+        [] {auto value=suite_panel_control(Slot::matrix_clock_suite_frame,Kind::label,Slot::matrix_clock_suite_settings,Command::none,
+            "10ms sync · 10ms region · 0ms offset · 70ms audio");
+            value.font_size=11;return value;}(),
+        suite_panel_control(Slot::matrix_clock_suite_frame,Kind::action,Slot::matrix_clock_suite_run,
+            Command::matrix_run_clock_suite,"HF Mediocre - All Spreads (clock sync)",
+            "Run all HF Mediocre spreads with 10 ms Clock sync, 10 ms Region, 0 ms Offset and 70 ms Audio error."),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::label,Slot::matrix_eme_suite_frame,Command::none,""),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::label,Slot::matrix_eme_suite_title,Command::none,
             "Earth–Moon–Earth Test Suites"),

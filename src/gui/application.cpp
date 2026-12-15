@@ -959,6 +959,8 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"  --fhss off|fake-fcc|fake-eu|fake-list selects the Matrix hopping profile.\n"
                     <<"  --fhss-dwell auto|0.4|1|2|4|10|20|40 sets dwell in seconds.\n"
                     <<"  --fhss-list 'FREQUENCY,FREQUENCY,...' supplies 2 to 200 Shift frequencies.\n"
+                    <<"  --clock-sync default|GPS_10ms-10ms_region-0ms_offset guides Matrix UTC arrival search.\n"
+                    <<"  --audio-error default|DURATION sets the per-station audio lag allowance (default 70ms).\n"
                     <<"  --doppler VELOCITY gives a fixed external RF shift adjustment, e.g. \"100 knots\".\n"
                     <<"  --oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|verified-lock|offset-only (default auto).\n"
                     <<"  --baseband-oscillator-environment ID and --rf-oscillator-environment ID override the common preset for each reference.\n"

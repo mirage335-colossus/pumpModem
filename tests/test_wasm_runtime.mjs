@@ -346,6 +346,11 @@ assert(snapshot.overlay.length>0&&snapshot.overlay[0].overlay&&snapshot.overlay[
     'Clicking the Matrix QR did not expand its bitmap');
 await act(12,0,'',0,1);
 assert.equal(snapshot.overlay.length,0,'Escape did not dismiss the expanded Matrix QR');
+const matrixTiming=['Clock sync','Region','Offset','Audio error'];
+assert(matrixTiming.every(label=>control(label)?.text==='Default'&&control(label).options[0].id==='Default'),
+    'Matrix timing guidance must be available with Developer mode off');
+assert.deepEqual(control('Offset').options.map(option=>option.id),
+    ['Default','0ms','1ms','2ms','3ms','4ms','5ms','2564ms']);
 await act(3,control('Developer mode').id,'',1);
 assert.equal(matrixQr(),undefined,'Developer mode kept showing the Matrix QR');
 assert.equal(control('QR brightness'),undefined,'Developer mode kept showing QR brightness');
@@ -488,7 +493,8 @@ const acousticAllAction='Acoustic - All Test Suites';
 const vhfUhfActions=['VHF CB-class All-Spreads','VHF IC-class All-Spreads','VHF GPSDO All-Spreads',
     'UHF IC-class All-Spreads','UHF GPSDO All-Spreads'];
 const vhfUhfAllAction='VHF and UHF All Test Suites';
-const suiteActions=[...hfSuiteActions,...sub9SuiteActions,...emeSuiteActions,emeAllAction,acousticSuiteAction,acousticAllAction,
+const clockSuiteAction='HF Mediocre - All Spreads (clock sync)';
+const suiteActions=[...hfSuiteActions,clockSuiteAction,...sub9SuiteActions,...emeSuiteActions,emeAllAction,acousticSuiteAction,acousticAllAction,
     ...vhfUhfActions,vhfUhfAllAction,'HF - All Test Suites','Sub9kHz - All Test Suites','All Test Suites'];
 const suiteHeadings=['HF IC-7100','HF GPSDO','HF Mediocre','HF Free-Running Crystal'];
 const sub9SuiteHeadings=['Sub9kHz GPSDO TCXO','Sub9kHz GPSDO OCXO'];
@@ -510,8 +516,8 @@ for(const label of overlapLabels) {
 const groupFrames=snapshot.controls.filter(item=>item.kind==='label'&&!item.label&&item.geometry.border)
     .map(item=>item.geometry.frame);
 const suiteSettings='1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss';
-const sub9SuiteTitle='Sub-9kHz Test Suites · Directional combined electrical and magnetic receiving antenna';
-const sub9SuiteSettings='50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 3 dB reserve · 0 Hz shift · Shared baseband · Auto waveform';
+const sub9SuiteTitle='Sub-9kHz · Directional electric + magnetic antenna';
+const sub9SuiteSettings='50 mW · 109 dB loss · −89 dBm/Hz · 8125 Hz · 3 dB reserve · 0 Hz shift · Shared baseband · Auto';
 const emeSuiteSettings='25 m TX dish · 3 m RX dish · 1.5 kW · 186 dB loss · −178 dBm/Hz noise · 5.8 GHz shift · 3 dB reserve · Auto waveform';
 const acousticSuiteTitle='Acoustic Test Suites';
 const acousticSuiteSettings='1 W TX · 4.21 dB loss · −73.5 dBm/Hz noise · 0 Hz shift · Free-running crystals · Verified lock · Auto waveform · 96 dB sensitivity ceiling';
@@ -523,6 +529,11 @@ const insideGroup=(groupFrame,item)=>{
 };
 const hfFrame=groupFrames.find(box=>insideGroup(box,control('HF Test Suites')));
 const sub9Frame=groupFrames.find(box=>insideGroup(box,control(sub9SuiteTitle)));
+const clockFrame=groupFrames.find(box=>insideGroup(box,control('Clock sync stress')));
+assert(clockFrame&&sub9Frame&&clockFrame.x>=sub9Frame.x+sub9Frame.w&&
+    insideGroup(clockFrame,control(clockSuiteAction))&&
+    insideGroup(clockFrame,control('10ms sync · 10ms region · 0ms offset · 70ms audio')),
+    'The browser omitted the separate Clock sync stress suite settings or action');
 const emeFrame=groupFrames.find(box=>insideGroup(box,control('Earth–Moon–Earth Test Suites')));
 const acousticFrame=groupFrames.find(box=>insideGroup(box,control(acousticSuiteTitle)));
 const vhfUhfFrame=groupFrames.find(box=>insideGroup(box,control('VHF and UHF Test Suites')));
@@ -708,10 +719,13 @@ checkVhfUhfSections(suiteSections(vhfUhfReport,vhfUhfHeadings));
 await act(4,control('Cancel').id);
 await wait(()=>suiteActions.every(label=>control(label)?.enabled)&&suiteResults()?.includes('Cancelled'));
 assert(!suiteResults().includes('Queued'),'Cancellation left a VHF/UHF case queued');
-for(const index of [2,3]) {
-    await act(4,control(hfSuiteActions[index]).id);
+for(const action of [clockSuiteAction,hfSuiteActions[2],hfSuiteActions[3]]) {
+    const index=action===clockSuiteAction?2:hfSuiteActions.indexOf(action);
+    await act(4,control(action).id);
     await wait(()=>suiteResults()?.includes(`\n${suiteHeadings[index]}\n`)&&suiteResults()?.includes(' · Running'));
     const report=suiteResults();
+    assert.equal(report.includes('Clock sync · 10 ms accuracy · 10 ms region · 0 ms offset · 70 ms audio error per station'),
+        action===clockSuiteAction,'Clock stress settings did not stay isolated from the ordinary suites');
     checkFreshSuiteSeeds(report);
     assert(!suiteHeadings.some((heading,other)=>other!==index&&report.includes(`\n${heading}\n`)),
         'An individual HF action ran a different suite');

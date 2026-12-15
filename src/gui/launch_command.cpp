@@ -623,7 +623,8 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
             flag=="--cdma-channel"||flag=="--fhss"||flag=="--fhss-dwell"||flag=="--fhss-list"||
             flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment"||
             flag=="--baseband-oscillator-environment"||flag=="--rf-oscillator-environment"||
-            flag=="--rx-tuning-error-hz"||flag=="--if-frequency"||flag=="--if-oscillator"||flag=="--receive-if";
+            flag=="--rx-tuning-error-hz"||flag=="--if-frequency"||flag=="--if-oscillator"||flag=="--receive-if"||
+            flag=="--clock-sync"||flag=="--audio-error";
         if(!known)invalid("Unknown Matrix link option: "+std::string(flag));
         std::string_view value;
         if(equal!=std::string_view::npos)value=argument.substr(equal+1);
@@ -638,6 +639,14 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         else if(flag=="--shift")result.shift_hz=parse_matrix_rf_shift(value);
         else if(flag=="--doppler")result.doppler=tuning::parse_doppler(value).canonical;
         else if(flag=="--carrier")result.carrier=parse_matrix_carrier(value);
+        else if(flag=="--clock-sync") {
+            if(result.clock_sync)invalid("Repeated Matrix link option: --clock-sync.");
+            result.clock_sync=clock_sync::format(clock_sync::parse(value));
+        } else if(flag=="--audio-error") {
+            if(result.audio_error)invalid("Repeated Matrix link option: --audio-error.");
+            const auto seconds=clock_sync::parse_audio_error(value);
+            result.audio_error=clock_sync::is_default(value)?"default":clock_sync::duration_text(seconds);
+        }
         else if(flag=="--fhss") {
             if(result.fhss)invalid("Repeated Matrix link option: --fhss.");
             result.fhss=fhss::id(fhss::parse(value));
@@ -727,6 +736,11 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.fhss)add("--fhss",std::string(fhss::id(fhss::parse(*settings.fhss))));
     if(settings.fhss_dwell)add("--fhss-dwell",matrix_fhss_dwell(*settings.fhss_dwell));
     if(settings.fhss_list)add("--fhss-list",fhss::list_text(fhss::parse_list(*settings.fhss_list)));
+    if(settings.clock_sync)add("--clock-sync",clock_sync::format(clock_sync::parse(*settings.clock_sync)));
+    if(settings.audio_error) {
+        const auto seconds=clock_sync::parse_audio_error(*settings.audio_error);
+        add("--audio-error",clock_sync::is_default(*settings.audio_error)?"default":clock_sync::duration_text(seconds));
+    }
     if(settings.receive_tuned_rf_error_hz)add("--rx-tuning-error-hz",
         *settings.receive_tuned_rf_error_hz==0.?"auto":numeric(*settings.receive_tuned_rf_error_hz));
     if(settings.if_frequency_hz)add("--if-frequency",*settings.if_frequency_hz==0.?"off":numeric(*settings.if_frequency_hz));

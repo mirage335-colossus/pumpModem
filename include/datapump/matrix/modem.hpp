@@ -155,6 +155,13 @@ using UtcTime = std::chrono::sys_time<std::chrono::nanoseconds>;
 inline constexpr auto utc_data_start_period = std::chrono::seconds(2);
 inline constexpr std::chrono::nanoseconds max_automatic_utc_opening_period = std::chrono::milliseconds(2048);
 inline constexpr auto utc_search_radius = std::chrono::seconds(6);
+// Inclusive capture date minus scheduled DATA date. The default search
+// predates clock guidance and includes six seconds in either direction.
+struct UtcArrivalWindow {
+    std::chrono::nanoseconds earliest = -utc_search_radius;
+    std::chrono::nanoseconds latest = utc_search_radius;
+    bool operator==(const UtcArrivalWindow&) const = default;
+};
 inline constexpr unsigned max_utc_candidates = 32;
 // A 40.96 s aperture step on each side plus the two 6 s clock guards.
 inline constexpr unsigned max_long_utc_candidates = 46;
@@ -176,12 +183,13 @@ UtcTime utc_address_time(std::uint64_t, std::chrono::nanoseconds slot);
 // All word-duration buckets intersecting the inclusive clock uncertainty
 // around the first and last candidate arrivals.
 UtcAddressRange utc_candidate_addresses(UtcTime first_capture_start, UtcTime last_capture_start,
-                                        std::chrono::nanoseconds word_duration);
+                                        std::chrono::nanoseconds word_duration, UtcArrivalWindow = {});
 // Exact DATA starts inside the inclusive clock uncertainty interval.
 UtcAddressRange utc_candidate_word_points(UtcTime first_capture_start, UtcTime last_capture_start,
-                                          std::chrono::nanoseconds slot, unsigned candidate_limit = max_utc_candidates);
+                                          std::chrono::nanoseconds slot, unsigned candidate_limit = max_utc_candidates,
+                                          UtcArrivalWindow = {});
 // The even UTC starts inside the same inclusive clock uncertainty interval.
-UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last_capture_start);
+UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last_capture_start, UtcArrivalWindow = {});
 
 // Waveform and address parameters are provisioned identically at both peers.
 inline constexpr unsigned max_cdma_channel = 10;

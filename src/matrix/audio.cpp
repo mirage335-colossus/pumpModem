@@ -278,6 +278,7 @@ struct CaptureDate {
     long double utc_seconds;
     double seconds_per_frame;
     CaptureUtcSource source;
+    std::optional<double> uncertainty_seconds{};
 };
 
 std::optional<UtcTime> capture_utc_time(long double seconds) {
@@ -345,7 +346,8 @@ public:
         }
         if (dated) {
             if (clock_step || !provider_active_ || frame_ - anchor_frame_ >= capture_refresh_frames) {
-                date = CaptureDate{timing->utc_seconds, timing->seconds_per_frame, CaptureUtcSource::provider_timestamp};
+                date = CaptureDate{timing->utc_seconds, timing->seconds_per_frame, CaptureUtcSource::provider_timestamp,
+                                   timing->uncertainty_seconds};
                 anchor_frame_ = frame_;
             }
             provider_ = ProviderObservation{*timing, frame_};
@@ -529,6 +531,7 @@ public:
         bool discontinuity = false;
         std::optional<UtcTime> utc;
         CaptureUtcSource utc_source = CaptureUtcSource::unavailable;
+        std::optional<double> uncertainty_seconds{};
     };
     explicit IqQueue(double iq_rate) : sample_limit_(std::ceil(iq_rate * iq_queue_seconds)) {}
     bool put(Item item, bool may_block, std::stop_token stop) {
@@ -956,7 +959,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     continue;
                 }
                 if (item->utc) {
-                    receiver.set_capture_utc(*item->utc);
+                    receiver.set_capture_utc(*item->utc, item->uncertainty_seconds);
                     capture_utc_source = item->utc_source;
                 }
                 auto receipts = receiver.push(item->iq, stop, iq_queue.pending_samples());
@@ -987,6 +990,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     const auto frame_delta = static_cast<long double>(next_iq) * pcm_per_iq - dated_pcm;
                     packet.utc = capture_utc_time(date->utc_seconds + frame_delta * date->seconds_per_frame);
                     packet.utc_source = date->source;
+                    packet.uncertainty_seconds = date->uncertainty_seconds;
                     date.reset();
                 }
                 next_iq += iq.size();

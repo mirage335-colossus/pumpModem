@@ -8,6 +8,7 @@
 #include "../src/gui/matrix/tone_scope.hpp"
 #include "../src/gui/matrix/waterfall.hpp"
 #include "datapump/execution_resources.hpp"
+#include "datapump/clock_sync.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/tuning.hpp"
 #include "fixture_keyfile.hpp"
@@ -19,6 +20,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <filesystem>
+#include <initializer_list>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -1714,6 +1716,74 @@ const ui::Control& matrix_console_command(ui::Command command) {
 std::string matrix_fsk_prefix(const matrix::Profile& profile) {
     return "FSK "+launch_command::format_number(profile.fsk_rate_hz())+
         " Hz rate / "+launch_command::format_number(profile.tone_spacing_hz())+" Hz spacing";
+}
+
+void matrix_clock_sync_controls() {
+    using F=ui::Field;
+    using namespace std::chrono_literals;
+    Application app({.simulation_only=true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select_page(ui::Page::console);
+    app.toggle(F::developer_mode,true);
+    const auto settle=[&] {
+        const auto deadline=std::chrono::steady_clock::now()+2s;
+        while(app.field(F::matrix_link_status).text=="Applying…"&&std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        return app.field(F::matrix_link_status).text;
+    };
+    const auto options=[&](F field,std::initializer_list<const char*> expected) {
+        const auto& state=app.field(field);
+        check(app.control(matrix_console_field(field)).visible&&state.text=="Default"&&state.options.size()==expected.size(),
+              "Matrix timing controls did not start at Default with the expected presets");
+        std::size_t i=0;
+        for(const auto* value:expected) {
+            check(state.options[i].id==value&&state.options[i].label==value,"Matrix timing presets were out of order");
+            ++i;
+        }
+    };
+    options(F::matrix_clock_accuracy,{"Default","0.1ms","1ms","10ms"});
+    options(F::matrix_clock_region,{"Default","1ms","10ms","20ms","75ms","150ms","400ms"});
+    options(F::matrix_clock_offset,{"Default","0ms","1ms","2ms","3ms","4ms","5ms","2564ms"});
+    options(F::matrix_audio_error,{"Default","0ms","1ms","3ms","10ms","20ms","30ms","50ms","70ms","100ms","200ms","500ms"});
+    const auto settings=[&] {return launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);};
+    const auto oscillators=settings();
+    const auto initial_command=app.field(F::matrix_link_command).text;
+    app.preset(matrix_console_field(F::matrix_clock_accuracy),"0.1ms");
+    check(settle().starts_with("Accepted"),"Matrix clock accuracy was not applied");
+    app.edit(F::matrix_clock_region,"250us");
+    app.edit(F::matrix_clock_offset,"2s");
+    app.preset(matrix_console_field(F::matrix_audio_error),"0ms");
+    check(settle().starts_with("Accepted"),"Matrix custom timing values were not applied");
+    auto timing=settings();
+    check(timing.clock_sync&&clock_sync::parse(*timing.clock_sync)==clock_sync::Policy{.accuracy_seconds=.0001,.region_seconds=.00025,.offset_seconds=2}&&
+          timing.audio_error=="0ms"&&timing.baseband_oscillator==oscillators.baseband_oscillator&&
+          timing.shift_oscillator==oscillators.shift_oscillator,"Matrix timing export lost units, zero, or changed oscillator references");
+    app.edit(F::matrix_audio_error,"61s");
+    check(settle().starts_with("Rejected")&&settings()==timing,"Invalid Matrix audio allowance replaced the accepted settings");
+    app.edit(F::matrix_link_command,"--audio-error 12ns");
+    app.activate(matrix_console_command(ui::Command::matrix_load_link_command));
+    check(settle().starts_with("Accepted")&&settings().clock_sync==timing.clock_sync&&
+          settings().audio_error==clock_sync::duration_text(clock_sync::duration("12ns")),
+          "Partial Matrix timing import did not preserve the other clock settings");
+    const auto all_defaults=[&] {
+        return app.field(F::matrix_clock_accuracy).text=="Default"&&app.field(F::matrix_clock_region).text=="Default"&&
+               app.field(F::matrix_clock_offset).text=="Default"&&app.field(F::matrix_audio_error).text=="Default";
+    };
+    const auto timing_command=app.field(F::matrix_link_command).text;
+    app.edit(F::matrix_link_command,initial_command);
+    app.activate(matrix_console_command(ui::Command::matrix_load_link_command));
+    check(settle().starts_with("Accepted")&&all_defaults(),"Complete Matrix import kept stale timing guidance");
+    for(const auto field:{F::matrix_clock_accuracy,F::matrix_clock_region,F::matrix_clock_offset,F::matrix_audio_error}) {
+        app.edit(F::matrix_link_command,timing_command);
+        app.activate(matrix_console_command(ui::Command::matrix_load_link_command));
+        check(settle().starts_with("Accepted")&&!all_defaults(),"Complete Matrix import lost timing guidance");
+        app.preset(matrix_console_field(field),"Default");
+        check(settle().starts_with("Accepted")&&all_defaults()&&settings().audio_error=="default"&&
+              settings().clock_sync=="default","Default did not reset all Matrix timing fields");
+    }
 }
 
 void matrix_fhss_controls_and_link_round_trip() {
@@ -4932,6 +5002,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto& run_hf=matrix_page_action(C::matrix_run_hf_suite,page);
     const auto& run_gpsdo=matrix_page_action(C::matrix_run_suite,page);
     const auto& run_mediocre=matrix_page_action(C::matrix_run_hf_mediocre_suite,page);
+    const auto& run_clock=matrix_page_action(C::matrix_run_clock_suite,page);
     const auto& run_crystal=matrix_page_action(C::matrix_run_hf_crystal_suite,page);
     const auto& run_hf_all=matrix_page_action(C::matrix_run_hf_all_suites,page);
     const auto& run_sub9_all=matrix_page_action(C::matrix_run_sub9_all_suites,page);
@@ -4989,7 +5060,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             [&](const auto* action) {return app.control(*action).enabled==enabled;})&&
             std::ranges::all_of(suites,[&](const auto& suite) {
                 return app.control(*suite.action).enabled==enabled;
-            })&&std::ranges::all_of(vhf_uhf_suites,[&](const auto& suite) {
+            })&&app.control(run_clock).enabled==enabled&&std::ranges::all_of(vhf_uhf_suites,[&](const auto& suite) {
                 return app.control(matrix_page_action(suite.command,page)).enabled==enabled;
             });
     };
@@ -5013,6 +5084,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     check(app.control(run_all).visible&&app.control(run_all).label=="All Test Suites"&&
           std::string_view(run_all.help).find("False Admissions runs separately")!=std::string_view::npos&&
           app.control(run_hf_all).visible&&app.control(run_hf_all).label=="HF - All Test Suites"&&
+          app.control(run_clock).visible&&app.control(run_clock).label=="HF Mediocre - All Spreads (clock sync)"&&
           app.control(run_eme).visible&&app.control(run_eme).label=="EME GPSDO OCXO - Focused"&&
           app.control(run_eme_xo).visible&&app.control(run_eme_xo).label=="EME GPSDO hobbyist XO - Focused"&&
           app.control(run_eme_ic7100).visible&&app.control(run_eme_ic7100).label=="EME Wide IF"&&
@@ -5059,6 +5131,12 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         check(item!=controls.end()&&app.control(*item).visible&&in_panel(*item),
               "HF title or link configuration was missing from the boxed group");
     }
+    const auto stress_frame=std::ranges::find_if(controls,[](const auto& item) {
+        return item.page==page&&ui::panel_frame(item)&&item.slot==ui::Slot::matrix_clock_suite_frame;
+    });
+    check(stress_frame!=controls.end()&&app.control(*stress_frame).visible&&layout_of(*stress_frame).border&&
+          !in_panel(run_clock)&&layout_of(run_clock).frame.y>layout_of(*stress_frame).frame.y,
+          "The Clock sync stress run needs a separate boxed group");
     check(panel.border&&in_panel(run_hf_all)&&
           std::ranges::all_of(suites,[&](const auto& suite) {return in_panel(*suite.action);})&&
           layout_of(run_all).frame.y>=panel.frame.y+panel.frame.h&&
@@ -5395,6 +5473,32 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto console_payload=app.field(F::matrix_message_bits).text;
     check(!console_payload.empty(),"Matrix test suite did not capture the Console preservation fixture");
     const auto cases=std::span(all_cases).first(hf_count);
+    {
+        const auto ordinary=cases.subspan(2*spread_count,spread_count);
+        constexpr std::array<std::string_view,3> choices{"-20dB","skip","no overlap"};
+        auto stress=matrix_ui::expand_wrong_key_overlaps(ordinary,choices);
+        matrix_ui::apply_suite_clock_sync(stress);
+        check(stress.size()==2*ordinary.size()&&
+              std::ranges::none_of(ordinary,[](const auto& test) {return test.plan.search.clock_sync.has_value();}),
+              "Clock stress modified cached HF Mediocre plans or lost overlap cases");
+        for(std::size_t i=0;i<stress.size();++i) {
+            const auto& test=stress[i];
+            const auto& original=ordinary[i/2];
+            const auto& clock=test.plan.search.clock_sync;
+            check(test.suite==Suite::hf_mediocre&&test.spread_id==original.spread_id&&
+                  test.path_loss_db==original.path_loss_db&&test.plan.fits==original.plan.fits&&
+                  test.plan.profile.waveform==original.plan.profile.waveform&&
+                  test.plan.search.carrier_radius_hz==original.plan.search.carrier_radius_hz&&
+                  test.overlap_run==(i%2?3u:1u)&&
+                  test.overlap_db==(i%2?std::optional<double>{}:std::optional<double>{-20.})&&
+                  clock&&clock->policy.accuracy_seconds==.010&&clock->policy.region_seconds==.010&&
+                  clock->policy.offset_seconds==0.&&clock->audio_error_seconds==.070,
+                  "Clock stress changed the Mediocre plan, overlap, or timing policy");
+            const auto bias=clock->simulated_offset(12345);
+            check(bias==clock->simulated_offset(12345),
+                  "Clock stress bias changed for a fixed propagation seed");
+        }
+    }
     if(sizeof(std::size_t)>4) {
         auto gpsdo=cases[spread_count];
         auto precise=matrix_ui::spread_test_suite_link_inputs(Suite::hf_gpsdo,"none",194.);
@@ -5796,6 +5900,10 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     check(app.field(F::matrix_suite_results).text.find("No regular reception runs selected")!=std::string::npos&&
           app.field(F::matrix_suite_results).text.find("propagation seed")==std::string::npos,
           "Matrix all-skipped selection unexpectedly started a simulation");
+    app.activate(run_clock);
+    check(poll_until([&] {return runs_enabled(true)&&!app.control(cancel).enabled&&
+        app.field(F::matrix_suite_status).text=="No regular reception runs selected";}),
+        "Matrix clock suite did not honor the regular overlap skip controls");
     app.select(overlap_fields[0],"-20dB");
     app.select(overlap_fields[1],"-3dB");
     app.select(overlap_fields[2],"no overlap");
@@ -6007,10 +6115,10 @@ void matrix_sub9_test_suites() {
     check(frame!=controls.end()&&app.control(*frame).visible,"Matrix Test Suites has no visible Sub-9kHz panel");
     const auto group=layout(*frame);
     check(group.border,"Matrix Sub-9kHz suite area has no border");
-    for(const auto label:{"Sub-9kHz Test Suites · Directional combined electrical and magnetic receiving antenna",
+    for(const auto label:{"Sub-9kHz · Directional electric + magnetic antenna",
         "Sub9kHz - All Test Suites",
         "Sub9kHz GPSDO TCXO - All Spreads","Sub9kHz GPSDO OCXO - All Spreads",
-        "50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 3 dB reserve · 0 Hz shift · Shared baseband · Auto waveform"}) {
+        "50 mW · 109 dB loss · −89 dBm/Hz · 8125 Hz · 3 dB reserve · 0 Hz shift · Shared baseband · Auto"}) {
         const auto item=find_label(label);
         check(item!=controls.end()&&app.control(*item).visible,"Matrix Sub-9kHz suite panel omitted a label or action");
         const auto bounds=layout(*item).frame;
@@ -6499,6 +6607,7 @@ int main(int argc,char* argv[]) {
         automatic_scope_tracks_visible_tones();
         live_is_the_default();
         matrix_console_key_workflow();
+        matrix_clock_sync_controls();
         matrix_fhss_controls_and_link_round_trip();
         matrix_console_cdma_channels();
         matrix_console_qr_preview_tracks_text_draft();

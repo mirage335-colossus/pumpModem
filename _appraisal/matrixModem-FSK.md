@@ -352,6 +352,13 @@ Before coding, XOR the payload with AES-256-CTR and Serpent-256-CTR keystreams, 
 
 **The FSK receiver must acquire and track its own timing from DATA, with Helper off or on.** Search unknown arrival, the keyed UTC addresses within at least several seconds in either direction from each capture-time hypothesis, and carrier error, drift and sample-clock uncertainty within the declared local profile. A configured schedule defines candidate geometry. Receiver evidence establishes its alignment. Acquisition after a missed message or restart needs no previously observed address and adds no wire bits. Preserve a usable acquisition route when the pilot pair is absent, weak, unrelated, stale or inconsistent with DATA. Search bounds are local configuration and must be reported when exhausted. [Production UTC calendar](../docs/matrix-modem.md#utc-addressing-and-acquisition)
 
+The several-second UTC requirement applies by default. An explicit end-to-end
+timing declaration can narrow the receiver's local set of possible UTC starts
+using both stations' clock errors, propagation region and audio timing. Preserve
+sample-clock uncertainty independently. This guidance supplies no alignment
+evidence and does not imply a disciplined oscillator.
+[Matrix timing guidance](../docs/matrix-modem.md#utc-addressing-and-acquisition)
+
 A transmitter can resume RF at another offset within its declared tolerance
 while its DATA timing continues. For admitted rolling profiles, the receiver
 may combine power on either side of one fitted change of carrier. The same

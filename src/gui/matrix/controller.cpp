@@ -12,6 +12,7 @@
 #include "waterfall.hpp"
 #include "tone_scope.hpp"
 #include "datapump/crypto.hpp"
+#include "datapump/clock_sync.hpp"
 #include "datapump/qr.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/matrix/link_plan.hpp"
@@ -81,6 +82,7 @@ std::optional<SpreadTestSuite> selected_suite(Command command) {
     case Command::matrix_run_hf_suite:return SpreadTestSuite::hf;
     case Command::matrix_run_suite:return SpreadTestSuite::hf_gpsdo;
     case Command::matrix_run_hf_mediocre_suite:return SpreadTestSuite::hf_mediocre;
+    case Command::matrix_run_clock_suite:return SpreadTestSuite::hf_mediocre;
     case Command::matrix_run_hf_crystal_suite:return SpreadTestSuite::hf_crystal;
     case Command::matrix_run_hf_all_suites:return SpreadTestSuite::hf_all;
     case Command::matrix_run_sub9_tcxo_suite:return SpreadTestSuite::sub9_tcxo;
@@ -174,6 +176,7 @@ std::string environment_interval(double seconds) {
 }
 bool link_declaration(Field field) {
     return field==Field::matrix_profile||field==Field::matrix_fhss||field==Field::matrix_fhss_dwell||
+        (field>=Field::matrix_clock_accuracy&&field<=Field::matrix_audio_error)||
         (field>=Field::matrix_link_loss&&field<=Field::matrix_link_carrier_slew)||
         field==Field::matrix_link_tuned_rf_error||field==Field::matrix_link_if_frequency||
         field==Field::matrix_link_if_oscillator||field==Field::matrix_link_capture||field==Field::matrix_link_doppler;
@@ -446,6 +449,20 @@ struct Controller::Impl {
         fields[index(Field::matrix_en0)].text="32";
         fields[index(Field::matrix_delay)].text="1";
         fields[index(Field::matrix_clock)].text="0";
+        for(const auto field:{Field::matrix_clock_accuracy,Field::matrix_clock_region,
+                              Field::matrix_clock_offset,Field::matrix_audio_error}) {
+            auto& state=fields[index(field)];
+            state.text="Default";
+            state.options={{"Default","Default"}};
+            state.enabled=true;
+        }
+        const auto timing_options=[&](Field field,std::initializer_list<const char*> values) {
+            for(const auto* value:values)fields[index(field)].options.push_back({value,value});
+        };
+        timing_options(Field::matrix_clock_accuracy,{"0.1ms","1ms","10ms"});
+        timing_options(Field::matrix_clock_region,{"1ms","10ms","20ms","75ms","150ms","400ms"});
+        timing_options(Field::matrix_clock_offset,{"0ms","1ms","2ms","3ms","4ms","5ms","2564ms"});
+        timing_options(Field::matrix_audio_error,{"0ms","1ms","3ms","10ms","20ms","30ms","50ms","70ms","100ms","200ms","500ms"});
         fields[index(Field::matrix_seed)].text="1";
         fields[index(Field::matrix_carrier_radius)].text="18.75";
         fields[index(Field::matrix_start_window)].text="10";
@@ -631,6 +648,7 @@ struct Controller::Impl {
         unsigned workspace_percent;
         bool test_to_fail;
         bool false_admissions;
+        bool clock_sync_stress;
         std::array<std::string,3> overlap_choices;
     };
     std::optional<SuiteRequest> requested_suite;
@@ -1121,6 +1139,24 @@ struct Controller::Impl {
         return unit_value_to_watts(fields[index(Field::matrix_radio_fsk)].text,
             fields[index(Field::matrix_radio_fsk_unit)].selected,false);
     }
+    std::optional<clock_sync::Policy> clock_policy() const {
+        const auto& accuracy=fields[index(Field::matrix_clock_accuracy)].text;
+        const auto& region=fields[index(Field::matrix_clock_region)].text;
+        const auto& offset=fields[index(Field::matrix_clock_offset)].text;
+        if(clock_sync::is_default(accuracy)&&clock_sync::is_default(region)&&clock_sync::is_default(offset))return {};
+        const auto duration_or=[&](const std::string& value,double fallback) {
+            return clock_sync::is_default(value)?fallback:clock_sync::duration(value);
+        };
+        clock_sync::Policy policy{duration_or(accuracy,.001),duration_or(region,.001),duration_or(offset,0.)};
+        clock_sync::validate(policy);
+        return policy;
+    }
+    void clock_fields(const std::optional<clock_sync::Policy>& policy) {
+        fields[index(Field::matrix_clock_accuracy)].text=policy?clock_sync::duration_text(policy->accuracy_seconds):"Default";
+        fields[index(Field::matrix_clock_region)].text=policy?clock_sync::duration_text(policy->region_seconds):"Default";
+        fields[index(Field::matrix_clock_offset)].text=policy?clock_sync::duration_text(policy->offset_seconds):"Default";
+    }
+    bool clock_default_explicit=false, audio_default_explicit=false;
     launch_command::MatrixLinkPatch link_settings() const {
         const auto number=[&](Field field,const char* label) {
             const auto& text=fields[index(field)].text;
@@ -1176,6 +1212,12 @@ struct Controller::Impl {
             const auto doppler=tuning::parse_doppler(fields[index(Field::matrix_link_doppler)].text);
             if(doppler.velocity_c!=0.)settings.doppler=doppler.canonical;
         }
+        const auto policy=clock_policy();
+        if(policy||clock_default_explicit)settings.clock_sync=clock_sync::format(policy);
+        const auto& audio=fields[index(Field::matrix_audio_error)].text;
+        const auto audio_seconds=clock_sync::parse_audio_error(audio);
+        if(!clock_sync::is_default(audio))settings.audio_error=clock_sync::duration_text(audio_seconds);
+        else if(audio_default_explicit)settings.audio_error="default";
         return settings;
     }
     static datapump::matrix::LinkInputs link_inputs(const launch_command::MatrixLinkPatch& settings) {
@@ -1328,9 +1370,16 @@ struct Controller::Impl {
         return datapump::matrix::plan_link(link_inputs(settings),profile,
             waveform_choice(settings.waveform.value_or("auto")));
     }
+    static std::optional<datapump::matrix::ClockSync> arrival_guidance(const launch_command::MatrixLinkPatch& settings) {
+        const auto policy=clock_sync::parse(settings.clock_sync.value_or("default"));
+        if(!policy)return {};
+        return datapump::matrix::ClockSync{*policy,clock_sync::parse_audio_error(settings.audio_error.value_or("default"))};
+    }
     datapump::matrix::Search link_search(const datapump::matrix::Profile& waveform) const {
-        if(applied_link)return applied_link->search;
-        return datapump::matrix::plan_search_for_profile(link_inputs(accepted_link_settings),waveform);
+        auto search=applied_link?applied_link->search:
+            datapump::matrix::plan_search_for_profile(link_inputs(accepted_link_settings),waveform);
+        search.clock_sync=arrival_guidance(accepted_link_settings);
+        return search;
     }
     void show_fhss(const datapump::matrix::Profile& p,const datapump::Crypto* key=nullptr,
                    std::optional<datapump::matrix::UtcTime> simulation_start={}) {
@@ -1396,6 +1445,14 @@ struct Controller::Impl {
                 <<" Hz · "<<channel.interval_millihz/1000.<<" Hz grid · CDMA "<<channel.cdma_channel<<'\n'
                 <<std::setprecision(2);
             display<<"Received "<<plan.received_dbm<<" dBm · C/N₀ "<<plan.cn0_db_hz<<" dB-Hz\n";
+            if(const auto clock=arrival_guidance(settings)) {
+                const auto window=clock->window();
+                display<<"UTC arrival at audio ingress "<<std::chrono::duration<double,std::milli>(window.earliest).count()
+                      <<" to "<<std::chrono::duration<double,std::milli>(window.latest).count()<<" ms";
+                if(clock->policy.half_window_seconds()+clock->audio_error_seconds>datapump::matrix::utc_search_radius.count())
+                    display<<" · Capped at 12 s, some declared arrivals are outside coverage";
+                display<<"\n";
+            }
             if(inputs.shift_hz!=*settings.shift_hz) {
                 display<<"Adjusted RF shift "<<launch_command::format_matrix_rf_shift(inputs.shift_hz);
                 if(inputs.if_radio)
@@ -1888,6 +1945,17 @@ struct Controller::Impl {
             out<<" · ";
         }
         out<<test.label;
+        if(const auto& clock=test.plan.search.clock_sync) {
+            out<<" · Clock sync "<<launch_command::format_number(clock->policy.accuracy_seconds*1000.)
+                <<" ms · Region "<<launch_command::format_number(clock->policy.region_seconds*1000.)
+                <<" ms · Offset "<<launch_command::format_number(clock->policy.offset_seconds*1000.)
+                <<" ms · Audio error "<<launch_command::format_number(clock->audio_error_seconds*1000.)<<" ms";
+            if(row.propagation_seed) {
+                const auto bias=clock->simulated_offset(*row.propagation_seed);
+                out<<" · Simulated arrival bias "<<std::fixed<<std::setprecision(6)<<std::showpos
+                    <<static_cast<double>(bias.count())/1.e6<<std::noshowpos<<" ms";
+            }
+        }
         if(test.admission_test&&test.plan.fits) {
             out<<" · Target "<<std::defaultfloat<<std::setprecision(6);
             write_airtime(out,false_admission_duration(test.plan.profile));
@@ -2188,6 +2256,8 @@ struct Controller::Impl {
         }
         if(false_admissions)
             out<<"\nBackground noise alone and repeated wrong-key DATA · Fresh noise and randomized impulses per case";
+        if(!cases.empty()&&cases.front().plan.search.clock_sync)
+            out<<"\nClock sync · 10 ms accuracy · 10 ms region · 0 ms offset · 70 ms audio error per station";
         if(includes_hf&&!false_admissions)
             out<<"\nHF · Highest planned loss on a 0.1 dB grid up to "
                 <<launch_command::format_number(hf_suite_loss_ceiling_db)<<" dB";
@@ -2250,6 +2320,7 @@ struct Controller::Impl {
         std::vector<SuiteCase> overlap_cases;
         if(!request.false_admissions) {
             overlap_cases=expand_wrong_key_overlaps(cases,request.overlap_choices);
+            if(request.clock_sync_stress)apply_suite_clock_sync(overlap_cases);
             cases=overlap_cases;
         }
         const bool includes_hf=std::ranges::any_of(cases,[](const auto& test) {
@@ -2876,6 +2947,8 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
         settings.carrier.reset();
         settings.carrier_motion.reset();
         settings.doppler.reset();
+        settings.clock_sync.reset();
+        settings.audio_error.reset();
         settings.cdma_channel.reset();
         settings.fhss.reset();
         settings.fhss_dwell.reset();
@@ -2899,6 +2972,8 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     merge(&Patch::carrier_motion);
     merge(&Patch::carrier);
     merge(&Patch::doppler);
+    merge(&Patch::clock_sync);
+    merge(&Patch::audio_error);
     merge(&Patch::cdma_channel);
     merge(&Patch::fhss);
     merge(&Patch::fhss_dwell);
@@ -2918,6 +2993,9 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     const auto shifts=settings.fhss_list?fhss::parse_list(*settings.fhss_list):std::vector<double>{};
     const auto plan=Impl::plan_for(settings,impl_->configured_profile());
     if(!plan.fits)throw std::invalid_argument(plan.limit);
+    const auto imported_clock=clock_sync::parse(settings.clock_sync.value_or("default"));
+    const auto imported_audio=settings.audio_error.value_or("default");
+    const auto imported_audio_seconds=clock_sync::parse_audio_error(imported_audio);
     const auto set_number=[&](Field field,double number) {
         impl_->fields[index(field)].text=launch_command::format_number(number);
     };
@@ -2926,6 +3004,11 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     set_number(Field::matrix_link_loss,*settings.path_loss_db);
     set_number(Field::matrix_link_noise,*settings.noise_dbm_hz);
     set_number(Field::matrix_link_reserve,*settings.reserve_db);
+    impl_->clock_fields(imported_clock);
+    impl_->clock_default_explicit=settings.clock_sync&&clock_sync::is_default(*settings.clock_sync);
+    impl_->audio_default_explicit=settings.audio_error&&clock_sync::is_default(*settings.audio_error);
+    impl_->fields[index(Field::matrix_audio_error)].text=clock_sync::is_default(imported_audio)?"Default":
+        clock_sync::duration_text(imported_audio_seconds);
     impl_->fields[index(Field::matrix_link_rf_shift)].text=launch_command::format_matrix_rf_shift(*settings.shift_hz);
     impl_->fields[index(Field::matrix_link_doppler)].text=fixed_doppler_text(settings);
     impl_->fields[index(Field::matrix_cdma_channel)].selected=std::to_string(settings.cdma_channel.value_or(0));
@@ -3259,6 +3342,33 @@ void Controller::edit(Field field,std::string value) {
     if(impl_->sub9_active()&&manual_link_geometry(field))return;
     auto& state=impl_->fields[index(field)];
     if(field==Field::matrix_link_doppler&&!state.enabled)return;
+    if(field>=Field::matrix_clock_accuracy&&field<=Field::matrix_audio_error) {
+        if(clock_sync::is_default(value)) {
+            impl_->clock_fields({});
+            impl_->fields[index(Field::matrix_audio_error)].text="Default";
+            impl_->clock_default_explicit=true;
+            impl_->audio_default_explicit=true;
+        } else {
+            if(state.text==value)return;
+            state.text=std::move(value);
+            if(field==Field::matrix_audio_error)impl_->audio_default_explicit=false;
+            else {
+                impl_->clock_default_explicit=false;
+                // Show the companion defaults without rewriting an in-progress
+                // edit. The same draft validation as other link fields follows.
+                const clock_sync::Policy defaults;
+                for(const auto& [f,seconds]:std::array<std::pair<Field,double>,3>{{
+                    {Field::matrix_clock_accuracy,defaults.accuracy_seconds},
+                    {Field::matrix_clock_region,defaults.region_seconds},
+                    {Field::matrix_clock_offset,defaults.offset_seconds}}})
+                    if(clock_sync::is_default(impl_->fields[index(f)].text))
+                        impl_->fields[index(f)].text=clock_sync::duration_text(seconds);
+            }
+        }
+        ++impl_->revision;
+        impl_->refresh_link_draft(field,true);
+        return;
+    }
     if(state.text==value)return;
     state.text=std::move(value);++impl_->revision;
     if(field==Field::matrix_fhss_list) {
@@ -3541,6 +3651,7 @@ void Controller::activate(Command command) {
         }
         impl_->requested_suite=Impl::SuiteRequest{*suite,impl_->configured_compute(),
             impl_->configured_workspace_percent(),impl_->fields[index(Field::matrix_suite_test_to_fail)].checked,false_admissions,
+            command==Command::matrix_run_clock_suite,
             {impl_->fields[index(Field::matrix_suite_overlap_1)].selected,
              impl_->fields[index(Field::matrix_suite_overlap_2)].selected,
              impl_->fields[index(Field::matrix_suite_overlap_3)].selected}};
@@ -3875,6 +3986,8 @@ void Controller::activate(Command command) {
             impl_->fields[index(Field::matrix_status)].text="Propagation seed must be a nonnegative integer";
             ++impl_->revision;return;
         }
+        if(!preview&&!aligned&&search.clock_sync)
+            simulation.capture_clock_offset=search.clock_sync->simulated_offset(simulation.seed);
         if(!preview&&simulation.channel==datapump::matrix::Channel::flat&&(simulation.delay_ms!=0||simulation.spread_hz!=0)) {
             impl_->fields[index(Field::matrix_status)].text="Flat channel requires 0 ms excess delay and 0 Hz Doppler width";
             ++impl_->revision;return;

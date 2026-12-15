@@ -46,20 +46,27 @@ struct UtcCaptureRange {
     std::chrono::nanoseconds::rep earliest, latest;
 };
 
-UtcCaptureRange utc_capture_range(UtcTime first, UtcTime last) {
+UtcCaptureRange utc_capture_range(UtcTime first, UtcTime last, UtcArrivalWindow arrival) {
     const auto first_capture = first.time_since_epoch().count();
     const auto last_capture = last.time_since_epoch().count();
     if (first_capture < 0 || last_capture < first_capture)
         throw std::invalid_argument("Matrix UTC capture interval is invalid.");
-    constexpr auto radius = std::chrono::duration_cast<std::chrono::nanoseconds>(utc_search_radius).count();
-    return {first_capture >= radius ? first_capture - radius : 0,
-            last_capture <= max_utc_time - radius ? last_capture + radius : max_utc_time};
+    // Invert capture = scheduled + arrival, saturating at the UTC epoch
+    // and the last representable date. Never grow the existing menu budget.
+    constexpr auto span = std::chrono::nanoseconds(2 * utc_search_radius).count();
+    const auto low = arrival.earliest.count(), high = arrival.latest.count();
+    if (high < low || low < -span || (low <= max_utc_time - span && high > low + span))
+        throw std::invalid_argument("Invalid Matrix UTC arrival window.");
+    if (last_capture < low || (high < 0 && first_capture > max_utc_time + high)) return {1, 0};
+    return {first_capture < high ? 0 : first_capture - high,
+            low < 0 && last_capture > max_utc_time + low ? max_utc_time : last_capture - low};
 }
 
 UtcAddressRange utc_candidate_points(UtcTime first_capture_start, UtcTime last_capture_start,
-                                     std::chrono::nanoseconds slot, unsigned limit) {
+                                     std::chrono::nanoseconds slot, unsigned limit, UtcArrivalWindow arrival) {
     const auto step = utc_interval_nanoseconds(slot);
-    const auto [earliest, latest] = utc_capture_range(first_capture_start, last_capture_start);
+    const auto [earliest, latest] = utc_capture_range(first_capture_start, last_capture_start, arrival);
+    if (earliest > latest) return {};
     const auto first = static_cast<std::uint64_t>(earliest / step + (earliest % step != 0));
     const auto last = static_cast<std::uint64_t>(latest / step);
     if (first > last) return {};
@@ -438,9 +445,10 @@ UtcTime utc_address_time(std::uint64_t address, std::chrono::nanoseconds slot) {
 }
 
 UtcAddressRange utc_candidate_addresses(UtcTime first_capture_start, UtcTime last_capture_start,
-                                        std::chrono::nanoseconds word_duration) {
+                                        std::chrono::nanoseconds word_duration, UtcArrivalWindow arrival) {
     const auto count = utc_interval_nanoseconds(word_duration);
-    const auto [earliest, latest] = utc_capture_range(first_capture_start, last_capture_start);
+    const auto [earliest, latest] = utc_capture_range(first_capture_start, last_capture_start, arrival);
+    if (earliest > latest) return {};
     const auto first = static_cast<std::uint64_t>(earliest / count);
     const auto last = static_cast<std::uint64_t>(latest / count);
     if (last - first >= max_utc_candidates)
@@ -449,15 +457,15 @@ UtcAddressRange utc_candidate_addresses(UtcTime first_capture_start, UtcTime las
 }
 
 UtcAddressRange utc_candidate_word_points(UtcTime first_capture_start, UtcTime last_capture_start,
-                                          std::chrono::nanoseconds slot, unsigned candidate_limit) {
+                                          std::chrono::nanoseconds slot, unsigned candidate_limit, UtcArrivalWindow arrival) {
     if (!candidate_limit || candidate_limit > max_long_utc_candidates)
         throw std::invalid_argument("Matrix UTC word point limit exceeds the supported menu.");
-    return utc_candidate_points(first_capture_start, last_capture_start, slot, candidate_limit);
+    return utc_candidate_points(first_capture_start, last_capture_start, slot, candidate_limit, arrival);
 }
 
-UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last_capture_start) {
+UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last_capture_start, UtcArrivalWindow arrival) {
     return utc_candidate_points(first_capture_start, last_capture_start, utc_data_start_period,
-                                max_utc_opening_candidates);
+                                max_utc_opening_candidates, arrival);
 }
 
 ChannelAddress Profile::channel_address() const {
