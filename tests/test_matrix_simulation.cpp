@@ -6021,6 +6021,88 @@ void matrix_channel_identity_reception() {
             "Matrix failed to receive on a matching nonzero CDMA channel");
 }
 
+void eme_fhss_blind_acquisition() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const LinkInputs inputs{.transmit_dbm = 10. * std::log10(1.5e6),
+        .path_loss_db = 186., .noise_dbm_hz = -178., .reserve_db = 3., .shift_hz = 5.8e9,
+        .baseband_oscillator = "crystal", .shift_oscillator = "gpsdo-xo", .spread = "eme-focused",
+        .oscillator_environment = OscillatorEnvironment::verified_lock,
+        .fhss = {.mode = FhssMode::fcc, .dwell_ms = 1000}};
+    const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
+    const auto& p = plan.profile;
+    require(plan.fits && p.waveform == Waveform::fast_31 && p.iq_rate() == 16000 &&
+            p.groups_per_dwell() == 13 && p.tone_count() == 32 && plan.search.clock_trial_ppm == 100,
+            "Matrix 1 s Fake FCC EME acquisition geometry changed");
+    const auto key = datapump::Crypto::amateur();
+    auto search = plan.search;
+    search.compute = Compute::cpu;
+    search.workers = 4;
+    search.quiet_slots = 1;
+    const auto fill = Receiver(p, key, search).processing().acquisition_fill_samples;
+    std::vector<Sample> capture(fill + 4 * 16 * p.acquisition_step_samples());
+    std::mt19937_64 random(4319);
+    for (auto& sample : capture) sample = .01f * coherent_fixture_noise(random);
+
+    // Compare the full phase-by-phase search with shared projections, both
+    // for 20 ms packets and when several onset groups are already available.
+    const auto run = [&](bool grouped, std::size_t chunk) {
+        search.coarse_group_batching = grouped;
+        Receiver receiver(p, key, search);
+        receiver.set_capture_utc(UtcTime{1'800'000'000s});
+        for (auto input = std::span<const Sample>(capture); !input.empty();) {
+            const auto n = std::min(chunk, input.size());
+            require(receiver.push(input.first(n)).empty(), "Matrix admitted EME noise as DATA");
+            input = input.subspan(n);
+        }
+        return receiver.processing();
+    };
+    const auto packet = std::size_t(p.iq_rate() / 50);
+    const auto reference = run(false, packet);
+    require(reference.cpu.units && reference.coherent.units && !reference.input_gaps &&
+            !reference.coarse_groups_batched, "Matrix EME reference missed the blind search");
+    for (const auto chunk : {packet, capture.size()}) {
+        const auto actual = run(true, chunk);
+        require(actual.projection.units * 2 < reference.projection.units &&
+                actual.projection_shared_cells && (chunk == packet || actual.coarse_groups_batched > 1),
+                "Matrix EME acquisition did not reuse phase projections or batch ready groups");
+        require(actual.cpu.units == reference.cpu.units && actual.coherent.units == reference.coherent.units &&
+                actual.scored_through == reference.scored_through && !actual.input_gaps &&
+                actual.energy_maximum == reference.energy_maximum &&
+                actual.coherent_maximum == reference.coherent_maximum &&
+                actual.statistical_maximum == reference.statistical_maximum,
+                "Matrix EME acquisition changed search coverage, peaks or scored frontier");
+    }
+
+    // The first group now acquires DATA. Drop all speculative later
+    // onsets and score physical quiet at the actual successor address.
+    const auto opening = utc_data_start_at_or_after(UtcTime{1'800'000'000s}, p);
+    const auto address = utc_opening_address(opening, p);
+    constexpr std::size_t lead = 73;
+    const auto iq = modulate(p, make_utc_opening_schedule(p, key, address), 173, .2f);
+    capture.resize(lead + p.word_offset(address, 2) + 2048);
+    for (auto& sample : capture) sample = .01f * coherent_fixture_noise(random);
+    for (std::size_t i = 0; i < iq.size(); ++i) capture[i + lead] += iq[i];
+    const auto receive = [&](bool grouped) {
+        search.coarse_group_batching = grouped;
+        Receiver receiver(p, key, search);
+        receiver.set_capture_utc(opening - std::chrono::nanoseconds(lead * p.iq_sample_period_ns()));
+        auto events = receiver.push(capture);
+        require(!grouped || receiver.processing().coarse_groups_discarded,
+                "Matrix EME acquisition kept speculative groups after DATA");
+        require(events.size() == 2 && events[0].decision == Decision::data && events[0].payload == 173 &&
+                events[0].ordinal == address && events[1].decision == Decision::complete &&
+                events[1].ordinal == address + p.address_step(), "Matrix EME lost DATA or physical quiet");
+        return events;
+    };
+    const auto serial = receive(false);
+    const auto grouped = receive(true);
+    for (std::size_t i = 0; i < serial.size(); ++i)
+        require(serial[i].first_sample == grouped[i].first_sample && serial[i].score == grouped[i].score &&
+                serial[i].scored_through == grouped[i].scored_through,
+                "Matrix EME batching changed the admitted score or calendar");
+}
+
 void matrix_fhss_loss() {
     using namespace datapump::matrix;
     using detail::FhssLoss;
@@ -7224,6 +7306,7 @@ int main(int argc, const char* const* argv) {
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--fhss") {
+            eme_fhss_blind_acquisition();
             matrix_fhss_loss();
             matrix_fhss_packed_loss();
             matrix_fhss_short_dwell_reception();
@@ -7368,6 +7451,7 @@ int main(int argc, const char* const* argv) {
         fine_phase_acquisition();
         utc_calendar_reacquires_from_capture();
         matrix_channel_identity_reception();
+        eme_fhss_blind_acquisition();
         matrix_fhss_loss();
         matrix_fhss_packed_loss();
         matrix_fhss_short_dwell_reception();

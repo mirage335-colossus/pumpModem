@@ -208,6 +208,15 @@ void clip_coherent_row_avx2(std::span<const Sample> spectrum, float* real, float
     }
 }
 
+__attribute__((target("avx2")))
+inline void add_group_power_avx2(__m256 sum, __m256d weights, double* power) {
+    const auto real = _mm256_permutevar8x32_ps(sum, _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6));
+    const auto imag = _mm256_permutevar8x32_ps(sum, _mm256_setr_epi32(1, 3, 5, 7, 1, 3, 5, 7));
+    const auto norm = _mm256_add_ps(_mm256_mul_ps(real, real), _mm256_mul_ps(imag, imag));
+    const auto increment = _mm256_mul_pd(_mm256_cvtps_pd(_mm256_castps256_ps128(norm)), weights);
+    _mm256_storeu_pd(power, _mm256_add_pd(_mm256_loadu_pd(power), increment));
+}
+
 // Reduce four independent complex-word lanes at once. The dyadic tree still
 // visits groups and rungs in the caller's original order; only the word axis
 // is vectorized. Each word receives the same ordered double accumulation of
@@ -215,8 +224,6 @@ void clip_coherent_row_avx2(std::span<const Sample> spectrum, float* real, float
 __attribute__((target("avx2")))
 void reduce_dyadic_group_avx2(const Sample* left, const Sample* right, Sample* output,
                               double* power, unsigned word_tile, bool paired, double weight) {
-    const auto even = _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6);
-    const auto odd = _mm256_setr_epi32(1, 3, 5, 7, 1, 3, 5, 7);
     const auto weights = _mm256_set1_pd(weight);
     for (unsigned word = 0; word < word_tile; word += 4) {
         const auto* left_components = reinterpret_cast<const float*>(left + word);
@@ -226,11 +233,26 @@ void reduce_dyadic_group_avx2(const Sample* left, const Sample* right, Sample* o
             sum = _mm256_add_ps(sum, _mm256_loadu_ps(right_components));
         }
         if (output) _mm256_storeu_ps(reinterpret_cast<float*>(output + word), sum);
-        const auto real = _mm256_permutevar8x32_ps(sum, even);
-        const auto imag = _mm256_permutevar8x32_ps(sum, odd);
-        const auto norm = _mm256_add_ps(_mm256_mul_ps(real, real), _mm256_mul_ps(imag, imag));
-        const auto increment = _mm256_mul_pd(_mm256_cvtps_pd(_mm256_castps256_ps128(norm)), weights);
-        _mm256_storeu_pd(power + word, _mm256_add_pd(_mm256_loadu_pd(power + word), increment));
+        add_group_power_avx2(sum, weights, power + word);
+    }
+}
+
+// Sum one hopped RF run for four words at once. Preserve the scalar path's
+// slot order, including its initial addition to zero, then accumulate each
+// exposure's weighted power in the existing double slot.
+__attribute__((target("avx2")))
+void reduce_hopped_exposure_avx2(const Sample* first, unsigned word_tile, unsigned exposure,
+                                 double* power, double weight) {
+    const auto zero = _mm256_setzero_ps();
+    const auto weights = _mm256_set1_pd(weight);
+    for (unsigned word = 0; word < word_tile; word += 4) {
+        auto sum = zero;
+        for (unsigned slot = 0; slot < exposure; ++slot) {
+            const auto* components = reinterpret_cast<const float*>(first +
+                std::size_t(slot) * word_tile + word);
+            sum = _mm256_add_ps(sum, _mm256_loadu_ps(components));
+        }
+        add_group_power_avx2(sum, weights, power + word);
     }
 }
 #endif
@@ -694,11 +716,15 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
 #if defined(DATAPUMP_MATRIX_COHERENT_AVX2)
                         if (use_avx2 && window == 2) {
                             const auto* pair = sums.data() + begin * word_tile;
-                            // Longer windows need the original tones, so
-                            // accumulate power without overwriting the pair.
                             reduce_dyadic_group_avx2(pair, pair + word_tile, nullptr,
                                 scores[rung].power.data() + first_word,
                                 word_tile, exposure == 2, weight);
+                            continue;
+                        }
+                        if (use_avx2) {
+                            const auto* first = sums.data() + begin * word_tile;
+                            reduce_hopped_exposure_avx2(first, word_tile, exposure,
+                                scores[rung].power.data() + first_word, weight);
                             continue;
                         }
 #endif

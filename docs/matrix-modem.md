@@ -447,6 +447,33 @@ direct and calibrated playback, and physical quiet completion.
 The audio checks compare keyed samples across tone and word boundaries
 and verify the physical retune guards.
 
+The 5.8 GHz focused EME plan (1,500 W, 186 dB loss, −178 dBm/Hz,
+3 dB reserve, crystal baseband, verified GPSDO-XO shift, Auto waveform,
+Fake FCC at 1 s) selects 32 tones, 13 groups per dwell and a 16 kHz IQ
+grid. On a Ryzen 5 PRO 5650U with 15 GiB of RAM, 24 receiver workers
+and automatic processing on the local Radeon (RADV RENOIR), the receiver
+at `13775e38` overflowed its converted-IQ queue after 39.34 s of input.
+With [phase reuse and grouped scoring](#coarse-scoring-rounds), two
+60 s runs reached 59.951 s of scored input with no gaps. Both used the
+native live capture queues and nonblocking 20 ms packets of synthetic
+48 kHz Gaussian audio (seed 4319). The capture observer counted rows
+without drawing the GUI. These runs exclude microphone and radio hardware.
+
+For a separate five-second CPU-only IQ noise replay with 20 ms pushes,
+the 1 s case went from 868,864 projected cells to 261,824, with the
+same 157,896 energy hypotheses and 80,842,752 coherent word scores.
+Elapsed times at 0.4, 1 and 4 s dwell went from 3.77, 5.94 and 4.89 s
+to 2.43, 3.13 and 3.18 s respectively. These single observations include
+initial fill. They do not establish sustained capacity for other plans or
+hardware. The native FHSS regression compares the serial and shared CPU
+searches on identical noise and checks DATA followed by scored quiet.
+
+Across 510 direct coherent trials on synthetic spectra (seed 991247,
+32 tones, 0.4/1/2/4/10 s dwell, 17 addresses per dwell, three shifts and
+two residuals), the winning word, window and score matched `13775e38`
+exactly on each CPU path. Comparing AVX2 with scalar on either version
+gave the same words and windows, with 61 score differences up to 0.00000334.
+
 At a 2 s dwell, the native CPU replay uses a configured start, Fake FCC,
 payload 173, a half-bin carrier offset, 32 tones of 32 ms and Gaussian
 noise seeds 8031–8062. At 14 dB flat-tone word energy to noise density,
@@ -5300,18 +5327,27 @@ packets up to one 16,384-sample push chunk, while preserving a discontinuity at
 the front of the next chunk. Default software worker capacity remains twice
 the effective logical CPU count.
 
-Coarse search can submit two adjacent ready groups together. In configured
-timing each group uses its own public ordinal. In blind acquisition the
-groups share the stable address menu. If the first acquires DATA, the
-receiver discards the second group's search result and follows the acquired
-calendar. The receiver commits in chronological order and waits for both
-groups to pass the bounded DFT certificate before using approximate quiet
-results. A second group runs ahead only when its samples are already
-present. `--serial-groups` compares service against the single-group route.
-Helper, affine, covariance and fine-phase search continue to prepare and
-score one group at a time. CUDA FFT and matrix DFT retain one device per
-receiver. Device contention and ordering are still managed at stage and
-group boundaries.
+Coarse search can submit two ready groups together in configured timing,
+each with its own public ordinal. Blind acquisition can combine up to four
+groups for eligible held tones and fractional FHSS dwells. It waits for
+no extra input. Each onset retains its own legal addresses within the
+shared menu. The receiver commits in chronological order and discards all
+later guesses as soon as DATA establishes the calendar. Approximate quiet
+results require the bounded DFT certificate for every group. Helper,
+covariance and fine-phase searches use one group at a time. CUDA FFT and
+matrix DFT retain one device per receiver.
+
+During packed FHSS acquisition, neighboring dwell phases often place most
+tones at identical sample offsets. For each clock trial, the CPU visits
+phases in physical slot order and keeps the normalized FFT rows whose
+start and offset are unchanged. It scores each keyed schedule separately
+and resolves ties in the original phase order. A change of clock trial or
+a failed device projection requires fresh rows. With explicit clock
+guidance, acquisition keeps the UTC uncertainty window of each individual
+group. Opposite drift trials retain their existing interpolation reuse.
+On AVX2 hosts, four candidate words can accumulate power in parallel,
+preserving tone order and each actual RF boundary. `--serial-groups`
+provides a single-group, independent-phase comparison.
 
 | Stage | Native strategies | Scope |
 | --- | --- | --- |

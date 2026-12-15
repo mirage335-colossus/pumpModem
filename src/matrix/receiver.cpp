@@ -363,6 +363,7 @@ struct CoarseGroups {
     std::span<SearchPeaks> results;
     unsigned starts_per_group = 0;
     std::size_t calendar_step = 0;
+    bool share_previous_phase = false;
 };
 
 float absolute_energy_score(float support) {
@@ -654,7 +655,7 @@ struct Receiver::Impl {
     detail::CudaProjectionDevice cuda_projection;
     bool cuda_fft_usable = true, cuda_projection_warm = false, bounded_device_usable = true;
 #endif
-    bool projected_matrix = false;
+    bool projected_matrix = false, projected_host = false;
     bool bounded_matrix = false, bounded_matrix_ready = false;
     detail::StrategyCosts::Shape bounded_matrix_shape{};
     bool projection_device_usable = true;
@@ -777,7 +778,9 @@ struct Receiver::Impl {
                   std::min(max_starts, std::max(1u, 1024u / tones))),
           aperture_step(s.fine_phase_search ? 1u : p.acquisition_step_samples()),
           shift_count(s.long_diffuse_projection ? 0 : int(std::ceil(search.carrier_radius_hz / bin_hz))),
-          clip_rows(!p.sub9() && std::size_t(1 + 2 * shift_count) >= detail::coherent_shift_minimum &&
+          // Schedules sharing RF runs use the direct coherent scorer.
+          clip_rows(!p.sub9() && !p.fractional_dwell() &&
+                    std::size_t(1 + 2 * shift_count) >= detail::coherent_shift_minimum &&
                     s.coherent_compute != StageCompute::accelerator),
           spread_support_gain([&] {
               if (s.wide_offset_flat_spread) return std::sqrt(2.f * s.spread_bins + 1.f);
@@ -1360,7 +1363,7 @@ struct Receiver::Impl {
     // Held tones keep every cell: average energies independently of phase and
     // retain an exposure-normalized coherent sum at each trial frequency.
     void project(std::uint64_t start, unsigned start_count, std::stop_token stop, Affine affine = {},
-                 bool require_exact = false, std::size_t calendar_step = 0) {
+                 bool require_exact = false, std::size_t calendar_step = 0, bool share_previous_phase = false) {
         const auto started_projection = Clock::now();
         const unsigned cells = profile.cells_per_tone;
         const unsigned grid_stride = cells * (cell_samples / aperture_step);
@@ -1387,6 +1390,11 @@ struct Receiver::Impl {
             }
             values.resize(row_count * projection_bins);
         };
+        const auto previous_phase = projected_phase;
+        const bool share_host = share_previous_phase && projected_host && !require_exact && !reused &&
+            start == projected_group_start && start_count == projected_group_count && tile_affine == affine &&
+            stride == tile.stride && old_rows == row_count;
+        projected_host = false;
         tile.stride = stride;
         if (timing_phase != projected_phase) clock_starts = 0;
         projected_phase = timing_phase;
@@ -1666,7 +1674,7 @@ struct Receiver::Impl {
         const std::size_t cost_flags = std::size_t(profile.guarded_hops()) | (std::size_t(search.spread) << 1) |
             (std::size_t(search.keep_detector) << 2) | (std::size_t(search.fine_phase_search) << 3) |
             (std::size_t(affine.clock_ppm != 0) << 4) | (std::size_t(affine.drift != 0) << 5) |
-            (std::size_t(calendar_step != 0) << 6);
+            (std::size_t(calendar_step != 0) << 6) | (std::size_t(share_host) << 7);
         const detail::StrategyCosts::Shape shape{cells, stride, row_count - reused, cost_flags};
 
         const bool bounded_geometry = cells == 1 && !search.helper_assistance && !search.fine_phase_search &&
@@ -1932,6 +1940,7 @@ struct Receiver::Impl {
             }
         }
 #endif
+        std::size_t shared_rows = 0;
         if (strategy == detail::Strategy::sliding) {
             process_sliding();
             ++stats.host_projection_assignments;
@@ -1940,8 +1949,27 @@ struct Receiver::Impl {
             stats.projection_status = "CPU sliding recurrence active";
         } else if (strategy == detail::Strategy::cpu) {
             const auto started_cpu = Clock::now();
-            process_cpu(reused, row_count);
-            if (row_count > reused) ++stats.host_projection_assignments;
+            // A failed device attempt can already have overwritten part
+            // of the previous tile. Rebuild every row on fallback.
+            if (share_host && failure.empty()) {
+                // A row is a function of start, affine trial and actual
+                // tone offset, independent of the keyed positions. Keep all
+                // its normalized planes in place until that offset changes.
+                std::vector<unsigned> changed;
+                for (unsigned tone = 0; tone < tones; ++tone)
+                    if (profile.tone_offset(tone, previous_phase * address_stride) !=
+                        profile.tone_offset(tone, timing_phase * address_stride))
+                        changed.push_back(tone);
+                shared_rows = row_count - changed.size() * stride;
+                stats.projection_shared_cells += shared_rows * cells;
+                energy_search.parallel(changed.size() * stride, stop, [&](std::size_t i) {
+                    process_cpu_row(changed[i / stride] * stride + i % stride);
+                });
+            } else {
+                process_cpu(reused, row_count);
+            }
+            projected_host = true;
+            if (row_count > reused + shared_rows) ++stats.host_projection_assignments;
             if (requested == StageCompute::automatic && affine == Affine{} && remaining)
                 cpu_projection_seconds += seconds(started_cpu);
             stats.projection_route = "CPU FFT";
@@ -1967,7 +1995,7 @@ struct Receiver::Impl {
         projected_group_start = start;
         projected_group_count = start_count;
         projected_start_step = sample_step;
-        record(stats.projection, started_projection, (row_count - reused) * cells);
+        record(stats.projection, started_projection, (row_count - reused - shared_rows) * cells);
     }
 
     float sub9_peak_power(std::span<const float, projection_bins> power) const {
@@ -3932,7 +3960,8 @@ struct Receiver::Impl {
         const auto energy_cutoff = search.energy_cutoff_for(profile, !aligned);
         const auto started_tile = Clock::now();
         if (long_power) project_long(start, count, stop);
-        else project(start, count, stop, affine, require_exact_projection, groups.calendar_step);
+        else project(start, count, stop, affine, require_exact_projection,
+                     groups.calendar_step, groups.share_previous_phase);
         const auto projection_elapsed = seconds(started_tile);
         const bool matrix_projection = projected_matrix;
         const bool certify = bounded_matrix;
@@ -4482,18 +4511,58 @@ struct Receiver::Impl {
             timing_phase = phase_of(0);
             return score_phase(start, count, stop);
         }
+        SearchPeaks result;
+        score_packed(start, count, stop, {std::span(&result, 1), count});
+        return result;
+    }
+
+    void score_packed(std::uint64_t start, unsigned count, std::stop_token stop, CoarseGroups groups) {
         std::vector<std::size_t> eligible;
         for (const auto pair : start_addresses(start, count, 0, true))
             eligible.push_back(phase_of(pair.address));
         std::ranges::sort(eligible);
         eligible.erase(std::unique(eligible.begin(), eligible.end()), eligible.end());
-        SearchPeaks result;
-        result.energy.start = start;
-        for (const auto phase : eligible) {
-            timing_phase = phase;
-            merge_trials(result, score_phase(start, count, stop));
+        for (std::size_t g = 0; g < groups.results.size(); ++g)
+            groups.results[g].energy.start = start + g * groups.starts_per_group * aperture_step;
+        // Keep opposing drift trials together to reuse their interpolation.
+        if (!search.coarse_group_batching || search.drift_trial_hz_per_second) {
+            for (const auto phase : eligible) {
+                timing_phase = phase;
+                merge_trials(groups.results.front(), score_phase(start, count, stop));
+            }
+            return;
         }
-        return result;
+
+        // In physical slot order each retune moves monotonically through
+        // the word. Adjacent candidate grids usually change only one group.
+        // Keep one tile, visiting all phases before changing the clock.
+        // Merge in the original phase order for deterministic ties.
+        const auto layout = profile.dwell_layout();
+        std::vector<std::size_t> order;
+        for (std::size_t i = 0; i < eligible.size(); ++i) order.push_back(i);
+        std::ranges::sort(order, {}, [&](auto i) { return layout.phase(eligible[i] * address_stride); });
+        const auto size = groups.results.size();
+        std::vector<SearchPeaks> peaks(eligible.size() * size);
+        std::array<SearchPeaks, max_coarse_groups> trial_peaks;
+        const auto trial = std::span(trial_peaks).first(size);
+        const auto visit = [&](float ppm) {
+            for (auto i : order) {
+                timing_phase = eligible[i];
+                score_tile(start, count, stop, {ppm, 0.f}, false,
+                           {trial, groups.starts_per_group, 0, i != order.front()});
+                for (std::size_t g = 0; g < size; ++g) {
+                    auto& best = peaks[i * size + g];
+                    if (ppm == 0.f) best = trial[g];
+                    else merge_trials(best, trial[g]);
+                }
+            }
+        };
+        visit(0.f);
+        if (search.clock_trial_ppm) {
+            visit(-search.clock_trial_ppm);
+            visit(search.clock_trial_ppm);
+        }
+        for (std::size_t i = 0; i < peaks.size(); ++i) merge_trials(groups.results[i % size], peaks[i]);
     }
 
     SearchPeaks score_phase(std::uint64_t start, unsigned count, std::stop_token stop) {
@@ -5077,7 +5146,12 @@ struct Receiver::Impl {
     }
 
     unsigned ready_groups(unsigned count) const {
-        if (long_power || profile.packed()) return 1;
+        if (long_power) return 1;
+        const bool packed = profile.packed();
+        // Clock guidance widens its UTC window with the age of the
+        // farthest sample in each group. Preserve those individual windows.
+        if (packed && (aligned || !profile.fractional_dwell() || search.clock_sync ||
+                       search.drift_trial_hz_per_second)) return 1;
         // Four Sub9 starts share a bounded UTC menu. A larger speculative
         // batch would exceed the menu before scoring its oldest onset.
         if (profile.sub9() && !aligned) return 1;
@@ -5091,20 +5165,20 @@ struct Receiver::Impl {
         }
         if (aligned || count != group_starts) return 1;
         const bool held = profile.cells_per_tone > 1;
-        if (!coarse_group_geometry() && (!held || !search.coarse_group_batching || search.helper_assistance ||
+        if (!coarse_group_geometry() && ((!held && !packed) || !search.coarse_group_batching || search.helper_assistance ||
             search.fine_phase_search || covariance)) return 1;
-        // Each additional held group adds at most count*tones rows. A sparse
+        // Each extra held or packed group adds at most count*tones rows. A sparse
         // train with fewer starts than one cell cannot reuse its later cell
         // projections. Allow a wider tile on the nominal long-hold path to
         // cover those overlapping starts, under a fixed row budget.
         const bool sparse_nominal_hold = profile.cells_per_tone >= 16 && tones == 256 &&
                                          !search.clock_trial_ppm && !search.drift_trial_hz_per_second;
         const auto row_limit = sparse_nominal_hold ? 4096u : 2048u;
-        const auto maximum = held ? std::clamp(row_limit / (count * tones), 1u, max_coarse_groups) : 2u;
+        const auto maximum = (held || packed) ? std::clamp(row_limit / (count * tones), 1u, max_coarse_groups) : 2u;
         auto groups = 1u;
         for (; groups < maximum; ++groups) {
             const auto latest_start = next + ((groups + 1) * count - 1) * aperture_step;
-            if (received < latest_start + block + fit_radius + clock_support ||
+            if (received < latest_start + acquisition_support() + fit_radius + clock_support ||
                 (search.acquisition_window_samples && latest_start - acquisition_origin > *search.acquisition_window_samples))
                 break;
         }
@@ -5206,7 +5280,9 @@ struct Receiver::Impl {
             }
             const auto calendar_step = fixed_timing ? block : 0;
             std::array<SearchPeaks, max_coarse_groups> groups;
-            score_trials(start, total_starts, stop, {std::span(groups).first(group_count), count, calendar_step});
+            const CoarseGroups batch{std::span(groups).first(group_count), count, calendar_step};
+            if (profile.packed()) score_packed(start, total_starts, stop, batch);
+            else score_trials(start, total_starts, stop, batch);
             stats.coarse_groups_batched += group_count;
             for (unsigned group = 0; group < group_count; ++group) {
                 commit_group(next, count, groups[group], receipts, stop);
