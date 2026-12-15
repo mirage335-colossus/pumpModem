@@ -52,6 +52,19 @@ void NativeApp::verify_disabled_editor_presentation() {
     state.enabled=false;state.disabled_text.clear();present();
     require(std::string_view(b.input->value())=="1500 Hz"&&application.revision()==revision,
         "FLTK withdrawing presentation did not restore configured text silently");
+    state.enabled=true;state.transient_text="14.02 MHz";present();
+    const auto cursor=b.input->insert_position(),mark=b.input->mark();
+    require(b.input->showing_transient()&&std::string_view(b.input->value())=="1500 Hz"&&
+        b.input->insert_position()==cursor&&b.input->mark()==mark,
+        "FLTK transient readout changed the configured editor");
+    auto* previous_focus=Fl::focus();
+    Fl::focus(b.input);
+    require(!b.input->showing_transient()&&std::string_view(b.input->value())=="1500 Hz",
+        "FLTK focused editor did not expose its configured value");
+    Fl::focus(previous_focus);
+    state.transient_text.clear();present();
+    require(!b.input->showing_transient()&&std::string_view(b.input->value())=="1500 Hz"&&
+        application.revision()==revision,"FLTK transient readout was retained or generated an edit");
     state=saved;present();
 }
 void disabled_editor_presentation() {
@@ -557,8 +570,9 @@ void fast_mode_visibility() {
     const std::function<NativeChoice*(Fl_Group&)> mode_choice=[&](Fl_Group& group) -> NativeChoice* {
         for(int i=0;i<group.children();++i) {
             auto* child=group.child(i);
-            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==4&&
-                literal_menu_text(choice->text(0))=="Fast Modem"&&literal_menu_text(choice->text(1))=="Robust Modem")return choice;
+            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==5&&
+                literal_menu_text(choice->text(0))=="Fast Modem"&&literal_menu_text(choice->text(1))=="Robust Modem"&&
+                literal_menu_text(choice->text(3))=="Matrix Modem")return choice;
             if(auto* nested=dynamic_cast<Fl_Group*>(child))if(auto* choice=mode_choice(*nested))return choice;
         }
         return nullptr;
@@ -1314,7 +1328,8 @@ void developer_mode_visibility() {
                 for(const auto& definition:ui::pages()) {
                     auto* button=find_button(*window,definition.title);
                     require(static_cast<bool>(button->visible_r())==((checked||!definition.developer_only)&&
-                        definition.id!=ui::Page::fast_modem&&definition.id!=ui::Page::fast_simulation),
+                        definition.id!=ui::Page::fast_modem&&definition.id!=ui::Page::fast_simulation&&
+                        !std::string_view(definition.name).starts_with("matrix-")),
                         "Developer mode did not update native tab visibility without resizing");
                     if(!button->visible_r()) {
                         require(!button->take_focus(),"Hidden advanced tab retained keyboard focus eligibility");
@@ -1407,9 +1422,58 @@ void matrix_workspace_visibility() {
         "Re-enabling Developer mode did not restore the retained DSP workspace selection");
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
-void tab_clicks() {
+void matrix_suite_scrolling() {
+    Launch launch;launch.simulation=true;launch.page=ui::Page::matrix_test_suite;
+    NativeApp app(launch);Fl::check();
+    const auto refresh=[] {
+        const auto until=Clock::now()+std::chrono::milliseconds(140);
+        while(Clock::now()<until)Fl::wait(.005);
+    };
+    app.application.select_page(ui::Page::matrix_test_suite);refresh();
+    auto* window=application_window();require(window,"Suite scrolling fixture has no native window");
+    auto* toggle=dynamic_cast<NativeCheckbox*>(find_button(*window,"Test to Fail"));
+    auto* results=find_label(*window,"Test suite results");
+    require(toggle&&results,"Suite scrolling fixture has no toggle or results label");
+    Fl_Scroll* scroll=nullptr;
+    for(auto* parent=results->parent();parent;parent=parent->parent())
+        if(auto* candidate=dynamic_cast<Fl_Scroll*>(parent))scroll=candidate;
+    require(scroll&&scroll->visible_r()&&scroll->scrollbar_size()==ui::page_scrollbar_width,
+        "Suite controls do not have a visible native vertical scroll host");
+    const auto show=[&](Fl_Widget& widget) {
+        scroll->scroll_to(0,std::max(0,scroll->yposition()+widget.y()-scroll->y()-20));refresh();
+    };
+    const auto in_view=[&](const Fl_Widget& widget) {
+        return widget.visible_r()&&widget.y()>=scroll->y()&&widget.y()<scroll->y()+scroll->h();
+    };
+    show(*toggle);
+    require(scroll->yposition()>0&&in_view(*toggle)&&toggle->take_focus(),
+        "Scrolling did not reveal the ordinary suite toggle for keyboard input");
+    const bool previous=app.application.field(ui::Field::matrix_suite_test_to_fail).checked;
+    toggle->value(!previous);toggle->do_callback();refresh();
+    require(app.application.field(ui::Field::matrix_suite_test_to_fail).checked!=previous,
+        "Scrolled suite toggle did not apply its native callback");
+    show(*results);
+    require(in_view(*results),"Suite results were unreachable by scrolling");
+    const int position=scroll->yposition();
+    require(position>0,"Suite results did not require scrolling");
+    window->size(ui::min_width,ui::min_height);refresh();
+    require(scroll->yposition()>0,"Resizing discarded the suite scroll position");
+    show(*results);
+    require(in_view(*results),"Suite results were unreachable after resizing");
+    app.application.select_page(ui::Page::console);refresh();
+    app.application.select_page(ui::Page::matrix_test_suite);refresh();
+    require(scroll->yposition()>0&&in_view(*results),"Returning to the suite page lost its scroll position");
+    app.application.close();while(!app.application.finished())Fl::wait(.005);
+}
+void tab_clicks_for_modem(bool matrix) {
     Launch launch;launch.simulation=true;NativeApp app(launch);Fl::check();
+    if(matrix)app.application.select(ui::Field::fast_mode,"matrix");
     app.application.toggle(ui::Field::developer_mode,true);
+    const auto in_modem=[matrix](const ui::PageDefinition& tab) {
+        if(tab.id==ui::Page::console)return true;
+        if(tab.id==ui::Page::fast_modem||tab.id==ui::Page::fast_simulation)return false;
+        return std::string_view(tab.name).starts_with("matrix-")==matrix;
+    };
     auto* window=application_window();require(window,"Tab fixture has no native window");
     struct CallbackProbe {
         Fl_Widget& widget;Fl_Callback* original;void* context;unsigned calls=0;
@@ -1439,8 +1503,7 @@ void tab_clicks() {
     for(const auto& size:{std::pair{ui::default_width,ui::default_height},std::pair{ui::min_width,ui::min_height}}) {
         window->size(size.first,size.second);
         for(const auto& initial:ui::pages())for(const auto& target:ui::pages()) {
-            if(initial.id==ui::Page::fast_modem||target.id==ui::Page::fast_modem||
-                initial.id==ui::Page::fast_simulation||target.id==ui::Page::fast_simulation)continue;
+            if(!in_modem(initial)||!in_modem(target))continue;
             app.application.select_page(initial.id);refresh();selected(initial.id);
             auto* button=find_button(*window,target.title);
             CallbackProbe probe(*button);
@@ -1460,7 +1523,7 @@ void tab_clicks() {
         }
     }
     for(const auto& target:ui::pages()) {
-        if(target.id==ui::Page::fast_modem||target.id==ui::Page::fast_simulation)continue;
+        if(!in_modem(target))continue;
         auto* button=find_button(*window,target.title);
         const int px=button->x()+button->w()/2,py=button->y()+button->h()/2;
         for(bool return_inside:{false,true}) {
@@ -1478,6 +1541,10 @@ void tab_clicks() {
     }
     Fl::e_keysym=key;Fl::e_x=x;Fl::e_y=y;Fl::e_state=state;
     app.application.close();while(!app.application.finished())Fl::wait(.005);
+}
+void tab_clicks() {
+    tab_clicks_for_modem(false);
+    tab_clicks_for_modem(true);
 }
 void repeatable_clicks() {
     Launch launch;launch.simulation=true;NativeApp app(launch);Fl::check();
@@ -3535,6 +3602,9 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--matrix-workspace-visibility") {
             theme::apply_palette();matrix_workspace_visibility();return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--matrix-suite-scrolling") {
+            theme::apply_palette();matrix_suite_scrolling();return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--disabled-text") {
             theme::apply_palette();disabled_editor_presentation();return 0;
         }
@@ -3568,7 +3638,7 @@ int main(int argc,char** argv) {
             Probe{"clipboard_shortcuts",clipboard_shortcuts},Probe{"prompts",prompts},
             Probe{"fast_mode_visibility",fast_mode_visibility},Probe{"fast_receive_time_layout",fast_receive_time_layout},
             Probe{"developer_mode_visibility",developer_mode_visibility},
-            Probe{"matrix_workspace_visibility",matrix_workspace_visibility},
+            Probe{"matrix_workspace_visibility",matrix_workspace_visibility},Probe{"matrix_suite_scrolling",matrix_suite_scrolling},
             Probe{"tab_clicks",tab_clicks},Probe{"repeatable_clicks",repeatable_clicks},
             Probe{"expanded_bitmap_clicks",expanded_bitmap_clicks},Probe{"expanded_bitmap_hover_repaint",expanded_bitmap_hover_repaint},
             Probe{"shared_overlay_controls",shared_overlay_controls},Probe{"extension_controls",extension_controls},

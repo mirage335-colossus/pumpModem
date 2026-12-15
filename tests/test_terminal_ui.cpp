@@ -56,6 +56,13 @@ void disabled_editor_presentation() {
     check(state.text=="1500 Hz"&&state.display_text=="choice label","Terminal presentation changed configured values");
     state.disabled_text="301.5 kHz";session.resize(viewport);find(session,"301.5 kHz");
     state.enabled=true;session.resize(viewport);find(session,"1500 Hz");
+    state.transient_text="Live frequency";session.resize(viewport);find(session,"Live frequency");
+    check(state.text=="1500 Hz","Terminal transient readout changed configured text");
+    state.enabled=false;session.resize(viewport);check(!find(session,"301.5 kHz").enabled,"Terminal transient readout hid disabled value");
+    state.enabled=true;state.transient_text.clear();session.resize(viewport);find(session,"1500 Hz");
+    state.transient_text="Live frequency";session.resize(viewport);
+    editor_focus(session,"Effective value");find(session,"1500 Hz");
+    state.transient_text.clear();
     state.enabled=false;state.disabled_text.clear();session.resize(viewport);find(session,"1500 Hz");
     check(state.text=="1500 Hz","Terminal withdrawing presentation changed configured text");
     state=saved;app.close();

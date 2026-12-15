@@ -24,6 +24,7 @@ inline constexpr Rgb comparison_tint{192, 168, 224};
 inline constexpr Rgb positive_tint{144, 200, 152};
 inline constexpr Rgb caution_tint{224, 196, 128};
 inline constexpr Rgb negative_tint{224, 144, 136};
+inline constexpr Rgb alert_tint{255, 80, 72};
 inline constexpr Rgb discouraged_tint{156, 100, 94};
 
 inline constexpr Rgb grayscale(std::uint8_t level) { return {level, level, level}; }

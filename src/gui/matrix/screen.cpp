@@ -131,6 +131,12 @@ Control suite_overlap(Slot slot,Field field,const char* label) {
     value.open_upward=true;
     return value;
 }
+Control suite_fhss(Slot slot,Field field,const char* label,const char* help) {
+    auto value=matrix_page(Kind::choice,field,Command::none,Page::matrix_test_suite,0,label,help);
+    value.slot=slot;
+    value.open_upward=true;
+    return value;
+}
 Control suite_activity(Slot slot,Bitmap bitmap,const char* label,const char* help) {
     auto value=control(Kind::bitmap,Field::count,Command::none,bitmap,Page::matrix_test_suite,0,label,help);
     value.slot=slot;
@@ -145,6 +151,7 @@ bool owns(Field field) {
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
            (field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3)||
+           (field>=Field::matrix_suite_fhss_4&&field<=Field::matrix_suite_loss_6)||
            field==Field::matrix_qr_brightness||field==Field::matrix_link_tuned_rf_error||
            field==Field::matrix_link_if_frequency||field==Field::matrix_link_if_oscillator||
            field==Field::matrix_link_capture||field==Field::matrix_preamble_repeats||
@@ -198,7 +205,7 @@ const std::vector<Control>& screen() {
                     "These schedules illustrate hopping without retuning hardware.");
             c.slot=Slot::matrix_fhss;c.open_upward=true;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_fhss_dwell,Command::none,Page::console,0,"FHSS dwell",
-                    "Auto uses 0.4 s at 800 MHz and above. Below 800 MHz it uses 40 s unless a shorter dwell reaches Observer/RX above 1× with full-spectrum monitoring.");
+                    "Auto uses 0.4 s at 800 MHz and above. Below 800 MHz it prefers a dwell that splits DATA and reaches Observer/RX above 1×. Otherwise it minimizes word padding. Manual dwells can leave a long quiet tail.");
             c.slot=Slot::matrix_fhss_dwell;c.open_upward=true;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_baseband,Command::none,Page::console,1,"Baseband osc.",
                     "Sets the relative audio-clock error used by the receiver's clock trials. GPSDO estimates apply to usable output within the tolerance shown on Matrix Modem.");
@@ -272,7 +279,7 @@ const std::vector<Control>& screen() {
                     "Select the shared Matrix channel number. Both stations must use the same channel and nominal frequency.");
             c.slot=Slot::matrix_cdma_channel;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_key_status,Command::none,Page::console,2,"",
-                    "Current keyfile, key generation status or keyfile error.");
+                    "Current keyfile, key generation status or keyfile error. The observer estimate appears above this line.");
             c.slot=Slot::matrix_key_status;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_observer_ratio,Command::none,Page::console,2,"",
                     "Estimated observer detection time divided by one 10-bit DATA word in the accepted link plan. "
@@ -533,10 +540,10 @@ const std::vector<Control>& screen() {
             Command::matrix_run_eme_ic7100_if_suite,"EME Wide IF",
             "Apply the IC-7100-class tolerance to the entire microwave shift and receive through a custom wide IF."),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_cb_lead_in,
-            Command::matrix_run_eme_cb_lead_in_suite,"EME CB-class Lead-in",
+            Command::matrix_run_eme_cb_lead_in_suite,"EME Mediocre Lead-in",
             "Scan across the full 5.8 GHz CB SSB or ATS Mini V4-class offset during the end of the lead-in, then decode its quiet slot and the separate payload."),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::action,Slot::matrix_eme_suite_ic_lead_in,
-            Command::matrix_run_eme_ic_lead_in_suite,"EME IC-class Lead-in",
+            Command::matrix_run_eme_ic_lead_in_suite,"EME IC-7100 Lead-in",
             "Enter late in the lead-in with an IC-7100-class reference applied at 5.8 GHz and a custom wide IF."),
         suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::label,Slot::matrix_acoustic_suite_frame,Command::none,""),
         suite_panel_control(Slot::matrix_acoustic_suite_frame,Kind::label,Slot::matrix_acoustic_suite_title,Command::none,
@@ -558,16 +565,16 @@ const std::vector<Control>& screen() {
         suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::label,Slot::matrix_vhf_uhf_suite_settings,Command::none,
             "40 W TX · −174 dBm/Hz noise · 3 dB reserve · 144/450 MHz shift · Auto waveform · Up to 250 dB path loss"),
         suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::action,Slot::matrix_vhf_suite_cb,
-            Command::matrix_run_vhf_cb_suite,"VHF CB-class All-Spreads",
+            Command::matrix_run_vhf_cb_suite,"VHF Mediocre All-Spreads",
             "Test each declared spread at 144 MHz with a free-running crystal baseband and a CB / SSB, ATS Mini V4 class RF oscillator."),
         suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::action,Slot::matrix_vhf_suite_ic,
-            Command::matrix_run_vhf_ic_suite,"VHF IC-class All-Spreads",
+            Command::matrix_run_vhf_ic_suite,"VHF IC-7100 All-Spreads",
             "Test each declared spread at 144 MHz with a free-running crystal baseband and an IC-7100-class RF oscillator."),
         suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::action,Slot::matrix_vhf_suite_gpsdo,
             Command::matrix_run_vhf_gpsdo_suite,"VHF GPSDO All-Spreads",
             "Test each declared spread at 144 MHz with the GPSDO XO model and its shared RF reference."),
         suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::action,Slot::matrix_uhf_suite_ic,
-            Command::matrix_run_uhf_ic_suite,"UHF IC-class All-Spreads",
+            Command::matrix_run_uhf_ic_suite,"UHF IC-7100 All-Spreads",
             "Test each declared spread at 450 MHz with a free-running crystal baseband and an IC-7100-class RF oscillator."),
         suite_panel_control(Slot::matrix_vhf_uhf_suite_frame,Kind::action,Slot::matrix_uhf_suite_gpsdo,
             Command::matrix_run_uhf_gpsdo_suite,"UHF GPSDO All-Spreads",
@@ -588,14 +595,14 @@ const std::vector<Control>& screen() {
         false_suite_action(Slot::matrix_false_suite_eme_ocxo,Command::matrix_run_false_eme_ocxo,"EME GPSDO OCXO"),
         false_suite_action(Slot::matrix_false_suite_eme_xo,Command::matrix_run_false_eme_xo,"EME GPSDO hobbyist XO"),
         false_suite_action(Slot::matrix_false_suite_eme_wide_if,Command::matrix_run_false_eme_wide_if,"EME Wide IF"),
-        false_suite_action(Slot::matrix_false_suite_eme_cb_lead_in,Command::matrix_run_false_eme_cb_lead_in,"EME CB-class Lead-in"),
-        false_suite_action(Slot::matrix_false_suite_eme_ic_lead_in,Command::matrix_run_false_eme_ic_lead_in,"EME IC-class Lead-in"),
+        false_suite_action(Slot::matrix_false_suite_eme_cb_lead_in,Command::matrix_run_false_eme_cb_lead_in,"EME Mediocre Lead-in"),
+        false_suite_action(Slot::matrix_false_suite_eme_ic_lead_in,Command::matrix_run_false_eme_ic_lead_in,"EME IC-7100 Lead-in"),
         false_suite_action(Slot::matrix_false_suite_acoustic,Command::matrix_run_false_acoustic,"Acoustic"),
-        false_suite_action(Slot::matrix_false_suite_vhf_cb,Command::matrix_run_false_vhf_cb,"VHF CB-class",
-            "Run both cases with the VHF CB-class oscillator model at 144 MHz."),
-        false_suite_action(Slot::matrix_false_suite_vhf_ic,Command::matrix_run_false_vhf_ic,"VHF IC-class"),
+        false_suite_action(Slot::matrix_false_suite_vhf_cb,Command::matrix_run_false_vhf_cb,"VHF Mediocre",
+            "Run both cases with the VHF Mediocre oscillator model at 144 MHz."),
+        false_suite_action(Slot::matrix_false_suite_vhf_ic,Command::matrix_run_false_vhf_ic,"VHF IC-7100"),
         false_suite_action(Slot::matrix_false_suite_vhf_gpsdo,Command::matrix_run_false_vhf_gpsdo,"VHF GPSDO"),
-        false_suite_action(Slot::matrix_false_suite_uhf_ic,Command::matrix_run_false_uhf_ic,"UHF IC-class"),
+        false_suite_action(Slot::matrix_false_suite_uhf_ic,Command::matrix_run_false_uhf_ic,"UHF IC-7100"),
         false_suite_action(Slot::matrix_false_suite_uhf_gpsdo,Command::matrix_run_false_uhf_gpsdo,"UHF GPSDO"),
         suite_action(Slot::matrix_suite_run_all,Command::matrix_run_all_suites,"All Test Suites",
                      "Run the HF, Sub-9kHz, Earth–Moon–Earth, Acoustic, VHF and UHF spread suites. False Admissions runs separately."),
@@ -605,6 +612,24 @@ const std::vector<Control>& screen() {
         suite_overlap(Slot::matrix_suite_overlap_3,Field::matrix_suite_overlap_3,"Run 3 wrong-key overlap"),
         suite_panel_control(Slot::none,Kind::label,Slot::matrix_suite_overlap_note,Command::none,
                             "Relative to intended signal · False Admissions ignores these settings"),
+        suite_fhss(Slot::matrix_suite_fhss_4,Field::matrix_suite_fhss_4,"Run 4 FHSS",
+                   "Skip omits this run. Fake: List uses the last list applied on Matrix FHSS. False Admissions ignores this setting."),
+        suite_fhss(Slot::matrix_suite_dwell_4,Field::matrix_suite_dwell_4,"Run 4 FHSS dwell",
+                   "Select the dwell duration for run 4. False Admissions ignores this setting."),
+        suite_fhss(Slot::matrix_suite_loss_4,Field::matrix_suite_loss_4,"Run 4 FHSS loss",
+                   "Each transmitted dwell has this chance of obstruction. Half the time the signal is lost, otherwise the noise floor rises 90 dB. False Admissions ignores this setting."),
+        suite_fhss(Slot::matrix_suite_fhss_5,Field::matrix_suite_fhss_5,"Run 5 FHSS",
+                   "Skip omits this run. Fake: List uses the last list applied on Matrix FHSS. False Admissions ignores this setting."),
+        suite_fhss(Slot::matrix_suite_dwell_5,Field::matrix_suite_dwell_5,"Run 5 FHSS dwell",
+                   "Select the dwell duration for run 5. False Admissions ignores this setting."),
+        suite_fhss(Slot::matrix_suite_loss_5,Field::matrix_suite_loss_5,"Run 5 FHSS loss",
+                   "Each transmitted dwell has this chance of obstruction. Half the time the signal is lost, otherwise the noise floor rises 90 dB. False Admissions ignores this setting."),
+        suite_fhss(Slot::matrix_suite_fhss_6,Field::matrix_suite_fhss_6,"Run 6 FHSS",
+                   "Skip omits this run. Fake: List uses the last list applied on Matrix FHSS. False Admissions ignores this setting."),
+        suite_fhss(Slot::matrix_suite_dwell_6,Field::matrix_suite_dwell_6,"Run 6 FHSS dwell",
+                   "Select the dwell duration for run 6. False Admissions ignores this setting."),
+        suite_fhss(Slot::matrix_suite_loss_6,Field::matrix_suite_loss_6,"Run 6 FHSS loss",
+                   "Each transmitted dwell has this chance of obstruction. Half the time the signal is lost, otherwise the noise floor rises 90 dB. False Admissions ignores this setting."),
         [] {
             auto value=matrix_page(Kind::text,Field::matrix_fhss_list,Command::none,Page::matrix_fhss,0,
                 "RF Shift frequency list",

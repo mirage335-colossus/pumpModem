@@ -2263,6 +2263,61 @@ void automatic_scope_tracks_visible_tones() {
           "Auto scope did not restore tones when scrolling back to their interval");
 }
 
+void matrix_transmit_rejects_invalid_configuration() {
+    using F=ui::Field;
+    using C=ui::Command;
+    using namespace std::chrono_literals;
+    unsigned audio_attempts=0;
+    matrix_ui::Controller controller([&] {++audio_attempts;return false;},
+        [] {return std::optional{Crypto::amateur()};});
+    controller.selected(true);
+    controller.edit(F::matrix_message_text,"test transmission");
+    const auto blocked=[&] {
+        return !controller.enabled(C::matrix_transmit)&&!controller.enabled(C::matrix_transmit_noise)&&
+            !controller.enabled(C::matrix_run_operation)&&controller.field(F::matrix_link_status).text_tone==ui::TextTone::alert;
+    };
+    check(controller.enabled(C::matrix_transmit),"Matrix valid transmission was disabled");
+    controller.select(F::matrix_fhss,"fake-list");
+    check(blocked()&&controller.field(F::matrix_link_status).text=="Apply a list"&&
+          controller.field(F::matrix_fhss_status).text_tone==ui::TextTone::alert,
+          "An empty FHSS list did not block transmission with a visible warning");
+    controller.activate(C::matrix_transmit);
+    controller.activate(C::matrix_transmit_noise);
+    controller.activate(C::matrix_run_operation);
+    check(audio_attempts==0,"A direct Matrix command transmitted after empty-list rejection");
+    controller.edit(F::matrix_link_loss,"129");
+    std::this_thread::sleep_for(460ms);
+    controller.poll();
+    check(blocked()&&controller.field(F::matrix_link_status).text=="Apply a list",
+          "An unrelated valid link edit hid the missing-list warning");
+    controller.select(F::matrix_fhss,"off");
+    check(controller.enabled(C::matrix_transmit)&&controller.field(F::matrix_link_status).text_tone!=ui::TextTone::alert,
+          "Explicitly reselecting a valid FHSS mode did not recover transmission");
+    controller.edit(F::matrix_fhss_list,"14 MHz, 14 MHz");
+    controller.activate(C::matrix_fhss_apply);
+    check(blocked(),"An invalid FHSS list application did not block transmission");
+    controller.edit(F::matrix_fhss_list,"14 MHz, 14.01 MHz");
+    controller.activate(C::matrix_fhss_apply);
+    check(controller.enabled(C::matrix_transmit)&&controller.field(F::matrix_fhss).selected=="fake-list",
+          "Applying a valid FHSS list did not recover transmission");
+    controller.edit(F::matrix_link_loss,"128");
+    controller.edit(F::matrix_link_command,"--tx-power 2mW --shift 4e9");
+    controller.activate(C::matrix_load_link_command);
+    // Let the earlier valid edit settle. It cannot clear a later rejected command.
+    std::this_thread::sleep_for(450ms);
+    controller.poll();
+    const auto prior_attempts=audio_attempts; // Live reception may independently retry on poll.
+    check(blocked()&&controller.field(F::matrix_link_status).text=="Rejected command",
+          "A pending valid edit cleared a later rejected command");
+    controller.activate(C::matrix_transmit);
+    controller.activate(C::matrix_transmit_noise);
+    check(audio_attempts==prior_attempts,"A rejected Matrix command reached live audio");
+    controller.edit(F::matrix_link_command,"--fhss off");
+    controller.activate(C::matrix_load_link_command);
+    check(controller.enabled(C::matrix_transmit),"A valid Matrix link command did not recover transmission");
+    controller.close();
+}
+
 void live_is_the_default() {
     using F=ui::Field;
     using C=ui::Command;
@@ -2393,9 +2448,11 @@ void matrix_console_key_workflow() {
     for(const bool developer_mode:{false,true}) {
         app.toggle(F::developer_mode,developer_mode);
         const auto placement=frame(ratio),status=frame(key_status),key_row=frame(security);
-        check(app.control(ratio).visible&&placement.y==key_row.y&&
-              placement.x>=status.x+status.w&&placement.w>=176&&placement.x+placement.w<=sizing.min_width,
-              "Matrix observer ratio does not fit to the right of the key status on the security row");
+        check(app.control(ratio).visible&&placement.y>=key_row.y-8&&
+              placement.x==status.x&&placement.y+placement.h==status.y&&
+              app.control(key_status).label=="WARNING - Amateur (public)"&&
+              placement.w>=176&&status.w>=190&&placement.x+placement.w<=sizing.min_width,
+              "Matrix observer ratio and Amateur warning do not fit on separate security-row lines");
     }
     app.toggle(F::developer_mode,false);
     const auto service=[&](S kind) {
@@ -3943,8 +4000,8 @@ void matrix_console_applies_rf_and_doppler_presets() {
         std::pair{"-132","HF 10.1MHz -132 dBm/Hz"},std::pair{"-137","HF 14.0MHz -137 dBm/Hz"},
         std::pair{"-140","HF 18.0MHz -140 dBm/Hz"},std::pair{"-143","HF 21.0MHz -143 dBm/Hz"},
         std::pair{"-144","HF 24.0MHz -144 dBm/Hz"},std::pair{"-146","HF 28.0MHz -146 dBm/Hz"},
-        std::pair{"-153","HF 50.0MHz -153 dBm/Hz"},std::pair{"-165","HF 144.0MHz -165 dBm/Hz"},
-        std::pair{"-173","VHF 420.0MHz -173 dBm/Hz"},std::pair{"-89","Sub9kHz Night -89dBm/Hz"},
+        std::pair{"-153","HF 50.0MHz -153 dBm/Hz"},std::pair{"-165","VHF 144.0MHz -165 dBm/Hz"},
+        std::pair{"-173","UHF 420.0MHz -173 dBm/Hz"},std::pair{"-89","Sub9kHz Night -89dBm/Hz"},
         std::pair{"-94","Sub9kHz Day -94dBm/Hz"},std::pair{"-178","EME -178 dBm/Hz"}};
     constexpr std::array shift_presets{std::pair{"0","0 kHz"},std::pair{"1000000","1,000 kHz"},
         std::pair{"3500000","3,500 kHz"},std::pair{"7000000","7,000 kHz"},std::pair{"10000000","10,000 kHz"},
@@ -4172,6 +4229,20 @@ void matrix_console_applies_link_presets() {
                                                    status.starts_with("Accepted · Wide EME IF"))),
               "Matrix rejected the Console link preset");
     };
+    app.edit(command,"--modem matrix --tx-power 2mW --path-loss-db 90 --noise-dbm-hz -137 --extra-margin-db 10 "
+        "--oscillator crystal --rf-oscillator ic-7100 --spread-preset ft8-disturbed --waveform auto "
+        "--shift 1.4e+07 --carrier auto --fhss fake-fcc --oscillator-environment auto");
+    app.activate(load);
+    settle();
+    check(app.field(F::matrix_fhss_dwell).selected=="auto"&&
+          app.field(F::matrix_link_plan).text.find("0.4 s dwell · 4 dwells per DATA word")!=std::string::npos&&
+          app.field(F::matrix_fhss_status).text.find("1.184 s active per 1.6 s DATA word")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("1.60 s per 10-bit word")!=std::string::npos,
+          "Matrix Console padded a short Auto FHSS word to a long dwell");
+    app.select(F::matrix_fhss_dwell,"40");
+    settle();
+    check(app.field(F::matrix_fhss_status).text.find("1.064 s active per 40 s DATA word")!=std::string::npos,
+          "Matrix Console lost the manual dwell or hid its quiet tail");
     app.edit(command,"--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 20 "
         "--oscillator crystal --rf-oscillator crystal --spread-preset acoustic-worst --waveform auto "
         "--shift 0 --carrier auto --oscillator-environment verified-lock");
@@ -4231,17 +4302,17 @@ void matrix_console_applies_link_presets() {
     check_observer("first-tone search","0.03125 ms from DATA start",.0000610351562,true);
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
-    check_observer("first-tone search","60.79 ms from DATA start",.00151983063);
+    check_observer("first-tone search","20.79 ms from DATA start",.0259915315);
     check(app.field(F::matrix_link_plan).text.find("0.7932 ms from RF onset")!=std::string::npos,
           "Acoustic hopping did not separate the quiet guard from RF onset");
     app.select(F::matrix_fhss,"off");
     settle();
-    check_preset("hf","--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170 --extra-margin-db 3 "
-        "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-worst --waveform auto "
+    check_preset("hf","--tx-power 2mW --path-loss-db 140 --noise-dbm-hz -146 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-worst --waveform auto "
         "--shift 3e7 --carrier auto --oscillator-environment auto");
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "The HF preset did not keep an automatic absolute carrier");
-    check_observer("tone power search","372.9 ms from DATA start",.00189662475);
+    check_observer("tone power search","57.57 s from DATA start",.01756888777);
     check_preset("uhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
         "--shift 4.5e+08 --carrier auto --oscillator-environment auto");
@@ -4736,7 +4807,7 @@ void matrix_eme_suite_acquires_after_a_missed_sweep() {
     using namespace matrix_ui;
     const auto cases=plan_spread_test_suite(SpreadTestSuite::eme_cb_lead_in);
     check(cases.size()==1&&cases.front().plan.fits,
-          "Matrix did not plan the logged EME CB-class replay");
+          "Matrix did not plan the logged EME Mediocre replay");
     const auto& test=cases.front();
     const auto& profile=test.plan.profile;
     const auto suffix_words=eme_suite_late_entry_word_count(test);
@@ -4952,6 +5023,117 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
     }
 }
 
+constexpr std::array matrix_suite_fhss_fields{
+    ui::Field::matrix_suite_fhss_4,ui::Field::matrix_suite_fhss_5,ui::Field::matrix_suite_fhss_6};
+constexpr std::array matrix_suite_dwell_fields{
+    ui::Field::matrix_suite_dwell_4,ui::Field::matrix_suite_dwell_5,ui::Field::matrix_suite_dwell_6};
+constexpr std::array matrix_suite_loss_fields{
+    ui::Field::matrix_suite_loss_4,ui::Field::matrix_suite_loss_5,ui::Field::matrix_suite_loss_6};
+
+void matrix_suite_fhss_runs() {
+    using namespace matrix_ui;
+    using namespace std::chrono_literals;
+    using Mode=matrix::FhssMode;
+    const auto planned=plan_spread_test_suite(SpreadTestSuite::eme_ocxo);
+    check(!planned.empty()&&planned.front().plan.fits,"EME FHSS baseline was not admitted");
+    const std::array baseline{planned.front()};
+    constexpr std::array<std::string_view,3> skip_overlaps{"skip","skip","skip"};
+    auto runs=default_suite_fhss_runs();
+    check(runs[0].channels.mode==Mode::fcc&&runs[0].channels.dwell_ms==400&&
+          runs[1].channels.mode==Mode::fcc&&runs[1].channels.dwell_ms==20000&&
+          runs[2].channels.mode==Mode::fcc&&runs[2].channels.dwell_ms==40000&&
+          std::ranges::all_of(runs,[](const auto& run) {return run.loss_percent==30;}),
+          "Matrix FHSS suite defaults changed");
+
+    // The list uses two valid channels from the independently planned FCC run.
+    runs[0].loss_percent=99;
+    runs[1].channels.mode=Mode::eu;
+    runs[1].loss_percent=1;
+    const auto fcc=expand_suite_runs(baseline,skip_overlaps,runs);
+    check(fcc.size()==3&&fcc[0].plan.fits,"EME FCC FHSS run was not admitted");
+    const auto& shifts=fcc[0].plan.profile.fhss.shifts_hz;
+    check(shifts.size()>=2,"FCC FHSS plan did not provide a channel list");
+    runs[2].channels={.mode=Mode::list,.dwell_ms=400,.shifts_hz={shifts[0],shifts[1]}};
+    runs[2].loss_percent=95;
+    const auto expanded=expand_suite_runs(baseline,skip_overlaps,runs);
+    check(expanded.size()==3,"Independent FHSS suite runs were not expanded");
+    for(std::size_t i=0;i<expanded.size();++i) {
+        const auto& test=expanded[i];
+        const auto inputs=suite_case_link_inputs(test);
+        const auto original=suite_case_link_inputs(baseline.front());
+        check(test.run==4+i&&!test.overlap_db&&!test.admission_test&&
+              test.path_loss_db==baseline.front().path_loss_db&&
+              test.attenuation_db==baseline.front().attenuation_db&&
+              inputs.transmit_dbm==original.transmit_dbm&&inputs.noise_dbm_hz==original.noise_dbm_hz&&
+              inputs.reserve_db==original.reserve_db&&inputs.spread==original.spread&&
+              inputs.baseband_oscillator==original.baseband_oscillator&&
+              inputs.shift_oscillator==original.shift_oscillator&&inputs.fhss==runs[i].channels&&
+              test.fhss.loss_percent==runs[i].loss_percent,
+              "FHSS run changed fixed conditions or borrowed another run's settings");
+        if(test.plan.fits)
+            check(test.plan.profile.fhss.mode==runs[i].channels.mode&&
+                  test.plan.profile.fhss.dwell_ms==runs[i].channels.dwell_ms,
+                  "FHSS plan lost its requested mode or dwell");
+    }
+    check(expanded[2].plan.fits&&expanded[2].plan.profile.fhss.shifts_hz==runs[2].channels.shifts_hz,
+          "Applied FHSS list was not retained");
+    auto skipped=runs;
+    skipped[1].channels={};
+    skipped[2].channels.shifts_hz.clear();
+    const auto partial=expand_suite_runs(baseline,skip_overlaps,skipped);
+    check(partial.size()==2&&partial[0].run==4&&partial[1].run==6&&!partial[1].plan.fits&&
+          partial[1].plan.limit.find("Apply a list")!=std::string::npos,
+          "Skipped or unapplied FHSS runs were incorrectly admitted");
+    const auto mixed=expand_suite_runs(baseline,std::array<std::string_view,3>{"skip","-3dB","skip"},runs);
+    check(mixed.size()==4&&mixed[0].run==2&&mixed[0].overlap_db==-3.&&
+          !mixed[0].fhss.channels.enabled()&&mixed[1].run==4&&!mixed[1].overlap_db,
+          "FHSS runs inherited a legacy wrong-key overlap");
+    const auto hf=plan_suite_case(SpreadTestSuite::hf_mediocre,"none","HF",{});
+    check(hf&&hf->plan.fits,"HF baseline was not admitted");
+    const auto hf_runs=expand_suite_runs(std::array{*hf},skip_overlaps,default_suite_fhss_runs());
+    check(hf_runs.size()==3&&hf_runs[0].plan.fits&&hf_runs[0].path_loss_db<hf->path_loss_db&&
+          hf_runs[0].plan.profile.fhss.dwell_ms==400,
+          "Short-dwell FHSS run failed to search the supported HF loss grid");
+    const auto sub9=plan_suite_case(SpreadTestSuite::sub9_tcxo,"none","Sub9",{});
+    check(sub9&&sub9->plan.fits,"Sub9 baseline was not admitted");
+    const std::array sub9_baseline{*sub9};
+    const auto unsupported=expand_suite_runs(sub9_baseline,skip_overlaps,runs);
+    check(unsupported.size()==3&&std::ranges::none_of(unsupported,[](const auto& test) {
+        return test.plan.fits;
+    }),"An unsupported Sub9 FHSS run was admitted");
+    const auto admissions=plan_false_admission_suite(SpreadTestSuite::acoustic);
+    const auto unchanged=expand_suite_runs(admissions,skip_overlaps,runs);
+    check(admissions.size()==2&&unchanged.size()==2,"FHSS changed the False Admissions case count");
+    for(std::size_t i=0;i<unchanged.size();++i)
+        check(unchanged[i].admission_test==admissions[i].admission_test&&unchanged[i].run==0&&
+              !unchanged[i].fhss.channels.enabled()&&!unchanged[i].plan.profile.fhss.enabled()&&
+              unchanged[i].path_loss_db==admissions[i].path_loss_db,
+              "FHSS settings leaked into False Admissions");
+
+    unsigned progress=0;
+    const auto result=simulate_suite_case(expanded[0],matrix::Compute::cpu,0x15492,
+        matrix::UtcTime{1'800'000'000s},[&](unsigned percent,const matrix::Processing&) {
+            progress=percent;
+        },{},2);
+    check(progress==100&&result.receive_service&&result.receive_service->capture_seconds>0,
+          "Obstructed FHSS suite simulation did not complete");
+    const auto metric=[&](std::string_view suffix) {
+        const auto end=result.detail.find(suffix);
+        check(end!=std::string::npos,"Obstructed FHSS suite omitted loss metrics");
+        const auto begin=result.detail.find_last_not_of("0123456789",end-1);
+        check(begin!=std::string::npos&&begin+1<end,"Obstructed FHSS suite emitted an invalid metric");
+        std::uint64_t value=0;
+        const auto parsed=std::from_chars(result.detail.data()+begin+1,result.detail.data()+end,value);
+        check(parsed.ec==std::errc{}&&parsed.ptr==result.detail.data()+end,"Invalid FHSS loss metric");
+        return value;
+    };
+    const auto transmitted=metric(" transmitted dwells");
+    const auto attenuated=metric(" fully attenuated");
+    const auto noisy=metric(" with +90 dB noise");
+    check(transmitted>0&&attenuated<=transmitted&&noisy<=transmitted-attenuated,
+          "Obstructed FHSS suite reported inconsistent dwell counts");
+}
+
 void matrix_false_admission_suites() {
     using F=ui::Field;
     using C=ui::Command;
@@ -4981,7 +5163,7 @@ void matrix_false_admission_suites() {
     }
     check(std::ranges::any_of(cases,[](const auto& test) {
             return test.suite==SpreadTestSuite::eme_cb_lead_in&&test.plan.requires_automatic_tuning;
-        }),"False Admissions lost EME CB-class automatic tuning");
+        }),"False Admissions lost EME Mediocre automatic tuning");
 
     std::array<SuiteCase,2> ranking{};
     ranking[1].plan.profile={.copies=1,.waveform=matrix::Waveform::fast_62};
@@ -5024,6 +5206,13 @@ void matrix_false_admission_suites() {
     app.select(F::matrix_suite_overlap_1,"+3dB");
     app.select(F::matrix_suite_overlap_2,"-10dB");
     app.select(F::matrix_suite_overlap_3,"-20dB");
+    // Even with nondefault regular-run settings, False Admissions still
+    // schedules exactly its background and wrong-key captures.
+    for(std::size_t i=0;i<matrix_suite_fhss_fields.size();++i) {
+        app.select(matrix_suite_fhss_fields[i],i==0?"skip":"fake-eu");
+        app.select(matrix_suite_dwell_fields[i],"40");
+        app.select(matrix_suite_loss_fields[i],"99");
+    }
     for(auto command=static_cast<int>(C::matrix_run_false_hf);
         command<=static_cast<int>(C::matrix_run_false_all_suites);++command) {
         const auto& action=matrix_page_action(static_cast<C>(command),page);
@@ -5056,8 +5245,18 @@ void matrix_false_admission_suites() {
           app.field(F::matrix_suite_results).text.find("Run 2 · wrong key")==std::string::npos&&
           app.field(F::matrix_suite_results).text.find("Run 3 · wrong key")==std::string::npos,
           "False Admissions applied the regular-suite wrong-key overlap selectors");
+    check(app.field(F::matrix_suite_results).text.find("FHSS loss")==std::string::npos&&
+          app.field(F::matrix_suite_results).text.find("Run 4 ·")==std::string::npos&&
+          app.field(F::matrix_suite_results).text.find("Run 5 ·")==std::string::npos&&
+          app.field(F::matrix_suite_results).text.find("Run 6 ·")==std::string::npos,
+          "False Admissions applied the regular-suite FHSS settings");
     check(!app.control(run_all).enabled&&app.control(cancel).enabled,
         "Matrix False Admissions did not interlock suite actions");
+    for(std::size_t i=0;i<3;++i)
+        check(!app.control(matrix_page_control(matrix_suite_fhss_fields[i],page)).enabled&&
+              !app.control(matrix_page_control(matrix_suite_dwell_fields[i],page)).enabled&&
+              !app.control(matrix_page_control(matrix_suite_loss_fields[i],page)).enabled,
+              "Matrix False Admissions allowed changing active suite settings");
     app.activate(cancel);
     check(poll([&] {return app.control(run_all).enabled&&!app.control(cancel).enabled;}),
         "Matrix False Admissions did not cancel and restore its actions");
@@ -5138,6 +5337,17 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         &matrix_page_control(F::matrix_suite_overlap_1,page),
         &matrix_page_control(F::matrix_suite_overlap_2,page),
         &matrix_page_control(F::matrix_suite_overlap_3,page)};
+    std::array<const ui::Control*,9> fhss_controls{};
+    for(std::size_t i=0;i<3;++i) {
+        fhss_controls[3*i]=&matrix_page_control(matrix_suite_fhss_fields[i],page);
+        fhss_controls[3*i+1]=&matrix_page_control(matrix_suite_dwell_fields[i],page);
+        fhss_controls[3*i+2]=&matrix_page_control(matrix_suite_loss_fields[i],page);
+    }
+    const auto fhss_controls_enabled=[&](bool enabled) {
+        return std::ranges::all_of(fhss_controls,[&](const auto* control) {
+            return app.control(*control).enabled==enabled;
+        });
+    };
     const auto& cpu_activity=matrix_page_bitmap(ui::Bitmap::matrix_suite_cpu_activity,page);
     const auto& gpu_activity=matrix_page_bitmap(ui::Bitmap::matrix_suite_gpu_activity,page);
     const auto& console_cpu_activity=matrix_bitmap(ui::Bitmap::matrix_cpu_activity);
@@ -5160,10 +5370,10 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         double shift_hz;
     };
     constexpr std::array vhf_uhf_suites{
-        VhfUhfFixture{Suite::vhf_cb,C::matrix_run_vhf_cb_suite,"VHF CB-class All-Spreads","crystal","cb-ssb",144e6},
-        VhfUhfFixture{Suite::vhf_ic,C::matrix_run_vhf_ic_suite,"VHF IC-class All-Spreads","crystal","ic-7100",144e6},
+        VhfUhfFixture{Suite::vhf_cb,C::matrix_run_vhf_cb_suite,"VHF Mediocre All-Spreads","crystal","cb-ssb",144e6},
+        VhfUhfFixture{Suite::vhf_ic,C::matrix_run_vhf_ic_suite,"VHF IC-7100 All-Spreads","crystal","ic-7100",144e6},
         VhfUhfFixture{Suite::vhf_gpsdo,C::matrix_run_vhf_gpsdo_suite,"VHF GPSDO All-Spreads","gpsdo-xo","baseband-clock",144e6},
-        VhfUhfFixture{Suite::uhf_ic,C::matrix_run_uhf_ic_suite,"UHF IC-class All-Spreads","crystal","ic-7100",450e6},
+        VhfUhfFixture{Suite::uhf_ic,C::matrix_run_uhf_ic_suite,"UHF IC-7100 All-Spreads","crystal","ic-7100",450e6},
         VhfUhfFixture{Suite::uhf_gpsdo,C::matrix_run_uhf_gpsdo_suite,"UHF GPSDO All-Spreads","gpsdo-xo","baseband-clock",450e6},
     };
     const auto runs_enabled=[&](bool enabled) {
@@ -5191,6 +5401,61 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               app.control(*overlap_controls[i]).enabled&&app.control(*overlap_controls[i]).label==
                   "Run "+std::to_string(i+1)+" wrong-key overlap",
               "Matrix omitted or mislabeled an editable run-specific overlap selector");
+    const std::array<std::string_view,3> default_dwells{"0.4","20","40"};
+    const std::array<std::string_view,4> fhss_options{"skip","fake-fcc","fake-eu","fake-list"};
+    const std::array<std::string_view,8> dwell_options{"auto","0.4","1","2","4","10","20","40"};
+    const std::array<std::string_view,13> loss_options{"1","5","10","20","30","40","50","60","70","80","90","95","99"};
+    for(std::size_t i=0;i<3;++i) {
+        const auto prefix="Run "+std::to_string(i+4)+" FHSS";
+        const auto& mode=app.field(matrix_suite_fhss_fields[i]);
+        const auto& dwell=app.field(matrix_suite_dwell_fields[i]);
+        const auto& loss=app.field(matrix_suite_loss_fields[i]);
+        check(app.control(*fhss_controls[3*i]).label==prefix&&
+              app.control(*fhss_controls[3*i+1]).label==prefix+" dwell"&&
+              app.control(*fhss_controls[3*i+2]).label==prefix+" loss"&&
+              mode.selected=="fake-fcc"&&dwell.selected==default_dwells[i]&&loss.selected=="30"&&
+              std::ranges::equal(mode.options,fhss_options,{},&ui::Option::id)&&
+              std::ranges::equal(dwell.options,dwell_options,{},&ui::Option::id)&&
+              std::ranges::equal(loss.options,loss_options,{},&ui::Option::id),
+              "Matrix omitted a run-specific FHSS choice or changed its defaults");
+    }
+    {
+        // Exercise the default FHSS settings on the short Acoustic case,
+        // then cancel before the rest of the suite tests.
+        app.activate(run_acoustic);
+        const auto deadline=std::chrono::steady_clock::now()+15s;
+        const auto& log=app.field(F::matrix_suite_results).text;
+        while(log.find("Run 6 · Fake: FCC · 40 s dwell · 30% FHSS loss · ")==std::string::npos&&
+              std::chrono::steady_clock::now()<deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        check(log.find("Run 4 · Fake: FCC · 0.4 s dwell · 30% FHSS loss · ")!=std::string::npos&&
+              log.find("Run 5 · Fake: FCC · 20 s dwell · 30% FHSS loss · ")!=std::string::npos&&
+              log.find("Run 6 · Fake: FCC · 40 s dwell · 30% FHSS loss · ")!=std::string::npos&&
+              fhss_controls_enabled(false)&&app.control(cancel).enabled,
+              "Matrix did not queue and lock the three default FHSS runs");
+        app.select(matrix_suite_fhss_fields[0],"skip");
+        app.select(matrix_suite_dwell_fields[1],"1");
+        app.select(matrix_suite_loss_fields[2],"99");
+        check(app.field(matrix_suite_fhss_fields[0]).selected=="fake-fcc"&&
+              app.field(matrix_suite_dwell_fields[1]).selected=="20"&&
+              app.field(matrix_suite_loss_fields[2]).selected=="30",
+              "An active Matrix suite accepted a change to its FHSS snapshot");
+        app.activate(cancel);
+        // Cancel disables itself when a stop is requested. The controls
+        // unlock after the worker has finished and its report is published.
+        const auto cancel_deadline=std::chrono::steady_clock::now()+15s;
+        while(!fhss_controls_enabled(true)&&std::chrono::steady_clock::now()<cancel_deadline) {
+            app.tick();
+            std::this_thread::sleep_for(10ms);
+        }
+        check(!app.control(cancel).enabled&&fhss_controls_enabled(true)&&
+              app.field(F::matrix_suite_results).text.find("Cancelled")!=std::string::npos&&
+              app.field(F::matrix_suite_results).text.find("Queued")==std::string::npos,
+              "Cancelling Matrix FHSS runs left controls locked or work queued");
+        for(const auto field:matrix_suite_fhss_fields)app.select(field,"skip");
+    }
     app.select(overlap_fields[0],"skip");
     app.select(overlap_fields[1],"skip");
     app.select(overlap_fields[2],"no overlap");
@@ -5201,8 +5466,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
           app.control(run_eme).visible&&app.control(run_eme).label=="EME GPSDO OCXO - Focused"&&
           app.control(run_eme_xo).visible&&app.control(run_eme_xo).label=="EME GPSDO hobbyist XO - Focused"&&
           app.control(run_eme_ic7100).visible&&app.control(run_eme_ic7100).label=="EME Wide IF"&&
-          app.control(run_eme_cb).visible&&app.control(run_eme_cb).label=="EME CB-class Lead-in"&&
-          app.control(run_eme_ic_lead).visible&&app.control(run_eme_ic_lead).label=="EME IC-class Lead-in"&&
+          app.control(run_eme_cb).visible&&app.control(run_eme_cb).label=="EME Mediocre Lead-in"&&
+          app.control(run_eme_ic_lead).visible&&app.control(run_eme_ic_lead).label=="EME IC-7100 Lead-in"&&
           app.control(run_eme_all).visible&&app.control(run_eme_all).label=="EME - All Test Suites"&&
           app.control(run_acoustic).visible&&app.control(run_acoustic).label=="Acoustic - All Spreads"&&
           app.control(run_acoustic_all).visible&&app.control(run_acoustic_all).label=="Acoustic - All Test Suites"&&
@@ -5213,8 +5478,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto sizing=app.window_sizing();
     const auto& controls=ui::console_screen();
     check(std::ranges::none_of(controls,[&](const ui::Control& item) {
-        return item.page==page&&item.kind==ui::Kind::action&&app.control(item).label=="UHF CB-Class All-Spreads";
-    }),"Matrix still exposes the unsupported UHF CB-class action");
+        return item.page==page&&item.kind==ui::Kind::action&&app.control(item).label=="UHF Mediocre All-Spreads";
+    }),"Matrix still exposes the unsupported UHF Mediocre action");
     const auto frame=std::ranges::find_if(controls,[&](const auto& item) {
         return item.page==page&&ui::panel_frame(item)&&item.slot==ui::Slot::matrix_hf_suite_frame;
     });
@@ -5225,6 +5490,33 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto overlap_layout0=layout_of(*overlap_controls[0]).frame;
     const auto overlap_layout1=layout_of(*overlap_controls[1]).frame;
     const auto overlap_layout2=layout_of(*overlap_controls[2]).frame;
+    constexpr std::array<std::array<ui::Field,3>,3> fhss_fields{{
+        {F::matrix_suite_fhss_4,F::matrix_suite_dwell_4,F::matrix_suite_loss_4},
+        {F::matrix_suite_fhss_5,F::matrix_suite_dwell_5,F::matrix_suite_loss_5},
+        {F::matrix_suite_fhss_6,F::matrix_suite_dwell_6,F::matrix_suite_loss_6}}};
+    constexpr std::array<std::string_view,3> fhss_labels{" FHSS"," FHSS dwell"," FHSS loss"};
+    const auto viewport=ui::matrix_page_rect(sizing.min_width,sizing.min_height);
+    int previous_row_bottom=overlap_layout2.y+overlap_layout2.h;
+    for(std::size_t run=0;run<fhss_fields.size();++run) {
+        int previous_right=viewport.x;
+        int row_bottom=0;
+        for(std::size_t column=0;column<fhss_fields[run].size();++column) {
+            const auto& item=matrix_page_control(fhss_fields[run][column],page);
+            const auto bounds=layout_of(item).frame;
+            const auto label="Run "+std::to_string(run+4)+std::string(fhss_labels[column]);
+            check(item.kind==ui::Kind::choice&&app.control(item).visible&&app.control(item).label==label&&
+                  bounds.w>=200&&bounds.h>0&&bounds.x>=previous_right&&
+                  bounds.x+bounds.w<=viewport.x+viewport.w-ui::page_scrollbar_width&&
+                  bounds.y-ui::label_height>=previous_row_bottom,
+                  "Matrix suite FHSS selectors lack visible labels or space in the scrollable page");
+            previous_right=bounds.x+bounds.w;
+            row_bottom=std::max(row_bottom,bounds.y+bounds.h);
+        }
+        previous_row_bottom=row_bottom;
+    }
+    check(layout_of(run_all).frame.y>=previous_row_bottom&&layout_of(results).frame.h>=160&&
+          layout_of(results).frame.y+layout_of(results).frame.h>viewport.y+viewport.h,
+          "Matrix suite toolbar or results did not extend into the scrollable content");
     check(overlap_layout0.w>0&&overlap_layout0.h>0&&overlap_layout1.w>0&&overlap_layout1.h>0&&
           overlap_layout2.w>0&&overlap_layout2.h>0&&overlap_layout0.y==overlap_layout1.y&&
           overlap_layout1.y==overlap_layout2.y&&overlap_layout0.x<overlap_layout1.x&&
@@ -5423,14 +5715,14 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               "A VHF or UHF suite did not preserve its spread, declared reference, loss ceiling or link settings");
         if(suite.suite!=Suite::vhf_cb)continue;
         check(plan.fits&&test_case.path_loss_db>=190.,
-              "The VHF CB-class suite did not plan every spread at 190 dB loss or higher");
+              "The VHF Mediocre suite did not plan every spread at 190 dB loss or higher");
         if(spread.id=="aurora-worst")
             check(plan.profile.waveform==matrix::Waveform::fast_62_125&&plan.profile.tone_spacing_hz()==125.&&
                   plan.doppler_hz==55.&&plan.delay_ms==11.,
-                  "The VHF CB-class suite did not plan Aurora Worst with 125 Hz tone spacing and its declared spread");
+                  "The VHF Mediocre suite did not plan Aurora Worst with 125 Hz tone spacing and its declared spread");
         if(spread.id=="hf-midlatitude-moderate")
             check(plan.doppler_hz==.5&&plan.delay_ms==1.,
-                  "The VHF CB-class suite did not admit HF Typical with its declared spread");
+                  "The VHF Mediocre suite did not admit HF Typical with its declared spread");
         const auto center=plan.profile.receive_audio_center_hz();
         const auto& oscillators=plan.declared_oscillators;
         check(plan.profile.wide_eme_capture&&plan.profile.iq_rate()==32000&&
@@ -5442,7 +5734,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               plan.minimum_capture_audio_hz>=plan.profile.capture_audio_low_hz()&&
               plan.minimum_capture_audio_hz<=center-5'760.&&plan.maximum_capture_audio_hz>=center+5'760.&&
               plan.maximum_capture_audio_hz<=19'845.,
-              "The VHF CB-class suite changed its diffuse spread or admitted only a tuned part of the RF envelope");
+              "The VHF Mediocre suite changed its diffuse spread or admitted only a tuned part of the RF envelope");
     }
     for(const auto& fixture:vhf_uhf_suites) {
         const auto accepted=std::ranges::find_if(vhf_uhf_cases,[&](const auto& test_case) {
@@ -5589,7 +5881,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     {
         const auto ordinary=cases.subspan(2*spread_count,spread_count);
         constexpr std::array<std::string_view,3> choices{"-20dB","skip","no overlap"};
-        auto stress=matrix_ui::expand_wrong_key_overlaps(ordinary,choices);
+        auto stress=matrix_ui::expand_suite_runs(ordinary,choices);
         matrix_ui::apply_suite_clock_sync(stress);
         check(stress.size()==2*ordinary.size()&&
               std::ranges::none_of(ordinary,[](const auto& test) {return test.plan.search.clock_sync.has_value();}),
@@ -5602,7 +5894,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                   test.path_loss_db==original.path_loss_db&&test.plan.fits==original.plan.fits&&
                   test.plan.profile.waveform==original.plan.profile.waveform&&
                   test.plan.search.carrier_radius_hz==original.plan.search.carrier_radius_hz&&
-                  test.overlap_run==(i%2?3u:1u)&&
+                  test.run==(i%2?3u:1u)&&
                   test.overlap_db==(i%2?std::optional<double>{}:std::optional<double>{-20.})&&
                   clock&&clock->policy.accuracy_seconds==.010&&clock->policy.region_seconds==.010&&
                   clock->policy.offset_seconds==0.&&clock->audio_error_seconds==.070,
@@ -5726,8 +6018,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         check(log.find("Background noise · Target")==std::string::npos&&
               log.find("Wrong-key transmission · Target")==std::string::npos,
               "A spread suite queued False Admissions cases");
-        check(log.find("\nUHF CB-class\n")==std::string::npos,
-              "Matrix reported a case from the removed UHF CB-class suite");
+        check(log.find("\nUHF Mediocre\n")==std::string::npos,
+              "Matrix reported a case from the removed UHF Mediocre suite");
         const bool includes_hf=std::ranges::any_of(expected,[](const auto& test_case) {
             return matrix_ui::is_hf_spread_test_suite(test_case.suite);
         });
@@ -5791,8 +6083,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                 check(search_from!=std::string::npos,"Matrix Test Suites displayed suites out of order");
             }
             std::string run_label;
-            if(test_case.overlap_run) {
-                run_label="Run "+std::to_string(test_case.overlap_run)+" · ";
+            if(test_case.run) {
+                run_label="Run "+std::to_string(test_case.run)+" · ";
                 if(test_case.overlap_db) {
                     const auto db=*test_case.overlap_db;
                     run_label+="wrong key "+std::string(db>0?"+":"")+
@@ -5962,7 +6254,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         if(run.command==C::matrix_run_vhf_ic_suite)
             check(poll_until([&] {
                 return app.field(F::matrix_suite_results).text.find("Rendered IQ samples CPU")!=std::string::npos;
-            }),"Matrix VHF IC-class suite did not render captures through the shared simulator");
+            }),"Matrix VHF IC-7100 suite did not render captures through the shared simulator");
         if(run.command==C::matrix_run_vhf_uhf_all_suites) {
             const auto cb_heading=heading(Suite::vhf_cb);
             const auto ic_heading=heading(Suite::vhf_ic);
@@ -5974,7 +6266,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                 const auto cb_report=log.substr(first,end-first);
                 return cb_report.find("Rendered IQ samples CPU")!=std::string_view::npos&&
                        cb_report.find("RF return offset")!=std::string_view::npos;
-            }),"The combined Matrix suite did not render a VHF CB-class capture with an RF restart");
+            }),"The combined Matrix suite did not render a VHF Mediocre capture with an RF restart");
         }
         app.activate(cancel);
         check(poll_until([&] { return runs_enabled(true)&&overlap_controls_enabled(true)&&!app.control(cancel).enabled; }),
@@ -6021,7 +6313,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     app.select(overlap_fields[1],"-3dB");
     app.select(overlap_fields[2],"no overlap");
     constexpr std::array<std::string_view,3> acoustic_overlap_choices{"-20dB","-3dB","no overlap"};
-    const auto acoustic_overlap_cases=matrix_ui::expand_wrong_key_overlaps(acoustic_all_cases,
+    const auto acoustic_overlap_cases=matrix_ui::expand_suite_runs(acoustic_all_cases,
                                                                             acoustic_overlap_choices);
     run_family(run_acoustic_all,acoustic_overlap_cases);
     app.select(overlap_fields[0],"skip");
@@ -6272,8 +6564,10 @@ void matrix_sub9_test_suites() {
     const auto outcome="Matrix Sub-9kHz did not complete one pass/fail replay per case and record its interruption\n"+
         status+"\n"+std::to_string(passed)+" passed, "+std::to_string(failed)+" failed with a DATA verdict, "+
         std::to_string(planned)+" planned 109 dB losses, "+std::to_string(interruptions)+" interruptions\n"+log;
+    const auto unsupported=3*cases.size();
     check(app.control(run).enabled&&!app.control(cancel).enabled&&status.starts_with("Finished · ")&&
-          status.find(" · 0 skipped")!=std::string::npos&&
+          status.ends_with(" · "+std::to_string(unsupported)+" skipped")&&
+          count(" · Skipped · Matrix RF hopping is incompatible with Sub9")==unsupported&&
           passed+failed==cases.size()&&planned==cases.size()&&interruptions==cases.size()&&
           count(" · energy-loss limit ")==cases.size(),outcome.c_str());
     check(log.find("Sub-9kHz · 50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 0 Hz shift")!=std::string::npos&&
@@ -6648,12 +6942,18 @@ int main(int argc,char* argv[]) {
             std::cout << "Matrix Test Suites overlap selection and replay passed\n";
             return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--suite-fhss") {
+            matrix_suite_fhss_runs();
+            std::cout << "Matrix Test Suites FHSS planning and simulation passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--false-admissions") {
             matrix_false_admission_suites();
             std::cout << "Matrix False Admissions panel, planning and cancellation passed\n";
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--eme-controls") {
+            matrix_transmit_rejects_invalid_configuration();
             matrix_eme_auto_capture_keeps_the_declared_reference();
             matrix_console_applies_link_presets();
             matrix_console_applies_rf_and_doppler_presets();
@@ -6719,6 +7019,7 @@ int main(int argc,char* argv[]) {
         tone_scope_displays_the_measured_fixed_if();
         automatic_scope_tracks_visible_tones();
         live_is_the_default();
+        matrix_transmit_rejects_invalid_configuration();
         matrix_console_key_workflow();
         matrix_clock_sync_controls();
         matrix_fhss_controls_and_link_round_trip();
@@ -6735,6 +7036,7 @@ int main(int argc,char* argv[]) {
         matrix_eme_suite_acquires_after_a_missed_sweep();
         matrix_test_suite_admits_long_cases_with_headroom();
         matrix_false_admission_suites();
+        matrix_suite_fhss_runs();
         matrix_test_suite_runs_the_accepted_spread_plans();
         matrix_test_to_fail_keeps_only_distinct_failures();
         matrix_sub9_test_suites();

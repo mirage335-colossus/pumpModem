@@ -10,6 +10,7 @@ inline constexpr int default_width = 1244, default_height = 976;
 inline constexpr int min_width = 1194, min_height = 920;
 inline constexpr int fast_default_height = 800, fast_min_height = 720;
 inline constexpr int matrix_default_height = 840, matrix_min_height = 800;
+inline constexpr int page_scrollbar_width = 20;
 inline constexpr int legacy_default_width = 1040, legacy_default_height = 760;
 inline constexpr int legacy_min_width = 880, legacy_min_height = 600;
 // Preserve established body sizing when the header requires a wider minimum.
@@ -84,6 +85,9 @@ enum class Slot {
     matrix_suite_overlap_1, matrix_suite_overlap_2, matrix_suite_overlap_3, matrix_suite_overlap_note,
     matrix_suite_run_all, matrix_suite_cancel, matrix_suite_test_to_fail, matrix_suite_status,
     matrix_suite_cpu_activity, matrix_suite_gpu_activity,
+    matrix_suite_fhss_4, matrix_suite_dwell_4, matrix_suite_loss_4,
+    matrix_suite_fhss_5, matrix_suite_dwell_5, matrix_suite_loss_5,
+    matrix_suite_fhss_6, matrix_suite_dwell_6, matrix_suite_loss_6,
     matrix_fhss, matrix_fhss_dwell, matrix_fhss_list, matrix_fhss_status, matrix_fhss_apply,
     matrix_clock_accuracy, matrix_clock_region, matrix_clock_offset, matrix_audio_error,
     matrix_clock_suite_frame, matrix_clock_suite_title, matrix_clock_suite_settings, matrix_clock_suite_run,
@@ -148,7 +152,7 @@ struct DesktopLayout {
         constexpr int matrix_suite_settings_offset=matrix_suite_pad_y+matrix_suite_button_height+1;
         constexpr int matrix_suite_actions_offset=matrix_suite_settings_offset+label_height+1;
         constexpr int matrix_suite_height=matrix_suite_actions_offset+matrix_suite_button_height+matrix_suite_pad_y;
-        const int matrix_suite_width=std::max(0,width-2*matrix_suite_x);
+        const int matrix_suite_width=std::max(0,width-2*matrix_suite_x-page_scrollbar_width);
         const int matrix_suite_all_width=std::min(248,matrix_suite_width/3);
         const auto suite_panel=[&](int y,Slot frame,Slot title,Slot settings,Slot all,
                                    int left_inset=0,int right_inset=0) {
@@ -264,7 +268,20 @@ struct DesktopLayout {
             std::pair{Slot::matrix_suite_run_all,4},std::pair{Slot::matrix_suite_cancel,2},
             std::pair{Slot::matrix_suite_test_to_fail,3},std::pair{Slot::matrix_suite_status,9},
             std::pair{Slot::matrix_suite_cpu_activity,3},std::pair{Slot::matrix_suite_gpu_activity,3}};
-        constexpr int matrix_suite_toolbar_y=matrix_overlap_y+unslotted_height+matrix_suite_gap;
+        constexpr int matrix_fhss_suite_y=matrix_overlap_y+unslotted_height+matrix_suite_gap+label_height;
+        constexpr std::array fhss_suite_rows{
+            std::array{Slot::matrix_suite_fhss_4,Slot::matrix_suite_dwell_4,Slot::matrix_suite_loss_4},
+            std::array{Slot::matrix_suite_fhss_5,Slot::matrix_suite_dwell_5,Slot::matrix_suite_loss_5},
+            std::array{Slot::matrix_suite_fhss_6,Slot::matrix_suite_dwell_6,Slot::matrix_suite_loss_6}};
+        const int fhss_suite_column_width=std::max(0,(matrix_suite_width-2*matrix_suite_gap)/3);
+        for(std::size_t row=0;row<fhss_suite_rows.size();++row)
+            for(std::size_t column=0;column<fhss_suite_rows[row].size();++column)
+                out[fhss_suite_rows[row][column]]={
+                    matrix_suite_x+int(column)*(fhss_suite_column_width+matrix_suite_gap),
+                    matrix_fhss_suite_y+int(row)*(unslotted_height+label_height+matrix_suite_gap),
+                    fhss_suite_column_width,unslotted_height};
+        constexpr int matrix_suite_toolbar_y=matrix_fhss_suite_y+
+            2*(unslotted_height+label_height+matrix_suite_gap)+unslotted_height+matrix_suite_gap;
         const int toolbar_width=std::max(0,matrix_suite_width-int(suite_toolbar.size()-1)*matrix_suite_gap);
         int toolbar_weight=0;
         for(const auto& [slot,weight]:suite_toolbar)toolbar_weight+=weight;
@@ -277,8 +294,9 @@ struct DesktopLayout {
             toolbar_x+=w+matrix_suite_gap;
         }
         constexpr int matrix_suite_results_y=matrix_suite_toolbar_y+unslotted_height+label_height+8;
-        out[Slot::matrix_suite_results]={margin+8,matrix_suite_results_y,std::max(0,width-2*(margin+8)),
-            std::max(0,height-margin-matrix_suite_results_y)};
+        out[Slot::matrix_suite_results]={margin+8,matrix_suite_results_y,
+            std::max(0,width-2*(margin+8)-page_scrollbar_width),
+            std::max(160,height-margin-matrix_suite_results_y)};
         // Matrix's Console gives the receiver plots the full tab body.
         constexpr int matrix_inset=margin+8,matrix_gap=12;
         const int matrix_width=std::max(0,width-2*matrix_inset);
@@ -423,13 +441,16 @@ struct DesktopLayout {
             out[matrix_key_controls[i]]={matrix_key_x,matrix_key_y,matrix_key_widths[i],matrix_link_control_height};
             matrix_key_x+=matrix_key_widths[i]+matrix_key_gap;
         }
-        const int matrix_observer_ratio_x=matrix_key_right-matrix_observer_ratio_width;
         const int matrix_resume_x=matrix_key_right-matrix_resume_width;
-        out[Slot::matrix_key_status]={matrix_key_x,matrix_key_y,
-            std::max(0,matrix_observer_ratio_x-matrix_key_gap-matrix_key_x),matrix_link_control_height};
-        // The ratio occupies this space when there is no keyfile failure to acknowledge.
-        out[Slot::matrix_observer_ratio]={matrix_observer_ratio_x,matrix_key_y,
-            matrix_observer_ratio_width,matrix_link_control_height};
+        // Two text lines share the key-control row. Keep the recovery button
+        // clear of both lines when a keyfile error requires acknowledgement.
+        constexpr int matrix_key_text_line_height=16;
+        const int matrix_key_text_width=std::max(0,matrix_resume_x-matrix_key_gap-matrix_key_x);
+        const int matrix_key_text_y=matrix_key_y+matrix_link_control_height-2*matrix_key_text_line_height;
+        out[Slot::matrix_key_status]={matrix_key_x,matrix_key_text_y+matrix_key_text_line_height,
+            matrix_key_text_width,matrix_key_text_line_height};
+        out[Slot::matrix_observer_ratio]={matrix_key_x,matrix_key_text_y,
+            std::min(matrix_observer_ratio_width,matrix_key_text_width),matrix_key_text_line_height};
         out[Slot::matrix_resume_key]={matrix_resume_x,matrix_key_y,matrix_resume_width,matrix_link_control_height};
         const bool matrix_compact_operations=width<1100;
         const int matrix_operation_width=matrix_compact_operations?104:std::clamp(matrix_width/5,138,196);

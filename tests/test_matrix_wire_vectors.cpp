@@ -956,11 +956,15 @@ void check_fhss_planning() {
     require(p.fhss.dwell_ms == 400, "Matrix FHSS failed to apply the 800 MHz boundary at the RF carrier");
     p.rf_shift_hz -= 1.;
     configure_fhss(p, list, 90.);
-    require(p.fhss.dwell_ms == 40000, "Matrix granted a strong signal an unearned hopping advantage");
-    // At 20 dB-Hz the tone bank detects within the word. The old
-    // Gaussian-signal model incorrectly selected a two-second dwell.
+    require(p.fhss.dwell_ms == 2000 && p.block_samples() == 6 * p.iq_rate(),
+            "Matrix did not minimize the padded word for a strong signal");
+    // At 20 dB-Hz the tone bank still detects within this word. The
+    // two-second dwell is selected on airtime, not observer performance.
     configure_fhss(p, list, 20.);
-    require(p.fhss.dwell_ms == 40000, "Matrix ignored the tone search when choosing Auto dwell");
+    const auto strong = estimate_data_observer(LinkPlan{.profile = p, .fits = true, .cn0_db_hz = 20.,
+        .word_seconds = p.block_samples() / p.iq_rate_hz()});
+    require(p.fhss.dwell_ms == 2000 && strong && strong->time_ratio < 1.,
+            "Matrix lost the tone search or the compact fallback when choosing Auto dwell");
     const auto weak_ratio = [](const Profile& p) {
         LinkPlan plan{.profile = p, .fits = true, .cn0_db_hz = 14.,
                       .word_seconds = p.block_samples() / p.iq_rate_hz()};
@@ -1017,6 +1021,25 @@ void check_fhss_planning() {
     require(plan.fits && plan.profile.fhss.enabled() && plan.margin_db >= inputs.reserve_db &&
             plan.word_seconds == plan.profile.block_samples() / plan.profile.iq_rate_hz() &&
             radiometer_data_time_ratio(plan).has_value(), "Matrix default link lost its FHSS timing or margin");
+    const auto quote = [&](double loss, unsigned dwell = 0) {
+        auto link = inputs;
+        link.path_loss_db = loss;
+        link.fhss.dwell_ms = dwell;
+        return plan_link(link, Profile{.address_mode = AddressMode::utc});
+    };
+    const auto compact = quote(90.), manual = quote(90., 40000);
+    require(compact.fits && compact.profile.fhss.dwell_ms == 400 && compact.word_seconds == 1.6 &&
+            manual.fits && manual.profile.fhss.dwell_ms == 40000 && manual.word_seconds == 40. &&
+            compact.profile.data_energy_samples() == manual.profile.data_energy_samples() &&
+            compact.margin_db == manual.margin_db, "Matrix FHSS fallback changed a manual dwell or useful tone energy");
+    const auto longer = quote(110.), shortest = quote(110., 400);
+    require(longer.fits && shortest.fits && longer.profile.fhss.dwell_ms == 2000 &&
+            longer.word_seconds == 6. && shortest.word_seconds == 6.4,
+            "Matrix minimized dwell length instead of padded word duration");
+    const auto rolling = quote(120.);
+    require(rolling.fits && rolling.profile.long_tone_energy() && rolling.profile.fhss.dwell_ms == 40000 &&
+            plan.profile.long_tone_energy() && plan.profile.fhss.dwell_ms == 1000,
+            "Matrix changed a rolling fallback or qualifying observer choice");
 }
 
 void check_eme_observer() {
@@ -1084,7 +1107,8 @@ void check_observer_presets() {
             "Matrix flat-channel detection lost the native cadence or noncentral power law");
     acoustic.fhss.mode = FhssMode::fcc;
     const auto gated = plan_link(acoustic, utc);
-    require(std::abs(elapsed(gated, ObserverMethod::first_tone) - .0607932252) < 1.e-8,
+    require(gated.profile.fhss.dwell_ms == 400 && gated.word_seconds == .8 &&
+            std::abs(elapsed(gated, ObserverMethod::first_tone) - .0207932252) < 1.e-8,
             "Matrix detected Acoustic FHSS during its quiet guard or ignored its ramp");
 
     LinkInputs vhf{.transmit_dbm = 10. * std::log10(4.e4), .path_loss_db = 200., .noise_dbm_hz = -174.,
@@ -1124,6 +1148,23 @@ void check_observer_presets() {
             single->time_ratio * hops.word_seconds < 40. && repeated &&
             repeated->method == ObserverMethod::tone_power && repeated->time_ratio > 1.,
             "Matrix lost the channel search or incorrectly reset a weak observation at the word boundary");
+
+    // The current HF Console preset uses a different link from the historical
+    // independent 200 Hz C/N0 control above.
+    LinkInputs console_hf{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 140.,
+        .noise_dbm_hz = -146., .shift_hz = 30.e6, .shift_oscillator = "ic-7100", .spread = "hf-worst"};
+    const auto console_off = plan_link(console_hf, utc);
+    console_hf.fhss.mode = FhssMode::eu;
+    const auto console_eu = plan_link(console_hf, utc);
+    console_hf.fhss.mode = FhssMode::fcc;
+    const auto console_fcc = plan_link(console_hf, utc);
+    require(console_off.fits && console_eu.fits && console_fcc.fits &&
+            std::abs(console_off.cn0_db_hz - 9.01029995664) < 1.e-8 &&
+            console_off.word_seconds == 3276.8 && console_eu.profile.fhss.dwell_ms == 20000 &&
+            std::abs(elapsed(console_off, ObserverMethod::tone_power) - 57.5697314453) < 1.e-6 &&
+            std::abs(elapsed(console_eu, ObserverMethod::tone_power) - 3816.72) < .001 &&
+            std::abs(elapsed(console_fcc, ObserverMethod::tone_power) - 3816.72) < .001,
+            "Matrix HF Console preset lost its link budget or observer timing");
 }
 
 void check_fhss(const datapump::Crypto& key) {

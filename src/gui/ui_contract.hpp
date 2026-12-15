@@ -60,7 +60,10 @@ enum class Field {
     matrix_preamble_repeats, matrix_header_status, matrix_link_preset, matrix_link_doppler,
     matrix_observer_ratio, matrix_cdma_channel,
     matrix_fhss, matrix_fhss_dwell, matrix_fhss_list, matrix_fhss_status,
-    matrix_clock_accuracy, matrix_clock_region, matrix_clock_offset, matrix_audio_error, count
+    matrix_clock_accuracy, matrix_clock_region, matrix_clock_offset, matrix_audio_error,
+    matrix_suite_fhss_4, matrix_suite_fhss_5, matrix_suite_fhss_6,
+    matrix_suite_dwell_4, matrix_suite_dwell_5, matrix_suite_dwell_6,
+    matrix_suite_loss_4, matrix_suite_loss_5, matrix_suite_loss_6, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -112,7 +115,7 @@ enum class Kind { label, action, toggle, choice, text, list, bitmap, scrollbar }
 // Renderers may offer subsets without recognizing application fields or labels.
 enum class ControlPurpose { auxiliary, operating_parameter, operation, setup, content, planning, presentation };
 enum class Menu { none, keyfile, recovery };
-enum class TextTone { normal, muted, data, inverse, negative, discouraged };
+enum class TextTone { normal, muted, data, inverse, negative, discouraged, alert };
 enum class BitmapCaption { footer, overlay_error };
 inline constexpr char transmit_volume_help[] = "Transmit audio gain relative to the modem's existing output. 100% preserves the original level. Values above 100% can clip. Does not change system volume or received audio.";
 inline constexpr char exclusive_audio_help[] = "Off prefers shared audio without silently falling back to direct hardware. If System default is unavailable, advertised PipeWire/PulseAudio routes are tried. Explicit device choices retain their routing. On selects exclusive direct hardware and may prevent other instances from using that device; the default hardware card can differ from the system's default audio route. Exclusive access is unavailable with the Windows WinMM backend.";
@@ -209,6 +212,7 @@ struct PageDefinition {
     bool document=false;
     int tab_width=100;
     bool developer_only=false;
+    bool scrollable=false; // Ordinary controls can extend below the page viewport.
 };
 const std::vector<PageDefinition>& pages();
 const char* window_title();
@@ -247,6 +251,8 @@ struct FieldState {
     // without changing the configured text or the choice/label display_text.
     std::string disabled_text;
     ScrollPosition scroll;
+    // Temporary readout in an unfocused editor. Editing and presets use text.
+    std::string transient_text;
 };
 inline TextTone choice_text_tone(const FieldState& state) {
     if(state.display_text.empty())

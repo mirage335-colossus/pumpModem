@@ -132,6 +132,12 @@ struct FalseAdmissionReport {
     bool completed = false, compute_limit_reached = false;
 };
 
+// Counts physical DATA dwells, including repeated visits to the same RF
+// channel. Quiet slots and padding outside the DATA words are excluded.
+struct SimulationFhssLossReport {
+    std::uint64_t transmitted_dwells = 0, attenuated_dwells = 0, noisy_dwells = 0;
+};
+
 struct SimulationDataOutage {
     // Zero-based DATA word and physical tone visit. The outage ends after
     // tone_count visits. The receiver's capture and transmitter's sample
@@ -200,6 +206,12 @@ struct Simulation {
     // Continuous unrelated UTC DATA. Received power in dB relative to the
     // nominal wanted signal, before either channel fades or the TX drops out.
     std::optional<double> wrong_key_overlap_db{};
+    // Independently select each transmitted RF dwell with this probability
+    // (0 disables). Selected dwells lose the wanted signal or receive a
+    // +90 dB noise floor, with equal probability.
+    unsigned fhss_loss_percent = 0;
+    // Deterministic test fixture only. Normal simulations use fresh OS entropy.
+    std::optional<std::uint64_t> fhss_loss_fixture_seed{};
 };
 
 struct SessionUpdate {
@@ -213,6 +225,7 @@ struct SessionUpdate {
     // packet count and sample storage can limit a queue.
     double live_capture_queue_load = 0.;
     std::optional<FalseAdmissionReport> false_admission{};
+    std::optional<SimulationFhssLossReport> fhss_loss{};
 };
 
 class CaptureOverflow : public Error {
@@ -226,11 +239,31 @@ using Observe = std::function<void(CaptureRow)>;
 using ObserveTone = std::function<void(ScopeTone)>;
 using PlaybackProgress = std::function<void(std::uint64_t supplied_frames,
                                            std::uint64_t total_frames)>;
+// Published after the actual transmit opening has been chosen. Offsets use
+// logical PCM frames supplied to the playback provider.
+struct PlaybackFhssSchedule {
+    std::uint64_t ordinal = 0;
+    std::optional<std::uint64_t> utc_opening{};
+    std::uint64_t first_frame = 0;
+    std::uint64_t leading_frames = 0;
+    std::size_t words = 0;
+};
+using ObservePlaybackFhss = std::function<void(const Crypto&, const PlaybackFhssSchedule&)>;
+struct PlaybackFhssPosition {
+    std::size_t word = 0, hop = 0;
+    bool operator==(const PlaybackFhssPosition&) const = default;
+};
+// Returns no position during leading/trailing silence, quiet slots, or
+// outside this schedule. Empty payloads denote continuously generated noise.
+std::optional<PlaybackFhssPosition> playback_fhss_position(const Profile&, const PlaybackFhssSchedule&,
+    std::span<const std::uint16_t> payloads, std::uint64_t supplied_frame);
+double playback_fhss_shift(const Profile&, const Crypto&, const PlaybackFhssSchedule&, PlaybackFhssPosition);
 
 // A compact simulation materializes its DATA and optional Helper, while
 // rolling holds stream the samples from a bounded tone representation.
 std::uint64_t simulation_source_workspace_bytes(const Profile&, std::size_t payload_count,
-                                                const std::optional<HelperTransmit>& = {}, bool overlap = false);
+                                                const std::optional<HelperTransmit>& = {}, bool overlap = false,
+                                                bool fhss_loss = false);
 std::uint64_t simulation_false_admission_source_workspace_bytes(const Profile&);
 
 // Transmit observers see the bounded pre-channel display. The final observer
@@ -256,7 +289,7 @@ void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               float amplitude, std::stop_token = {}, const Observe& = {}, const ObserveTone& = {},
               const PlaybackProgress& = {}, double playback_gain = 1.0,
-              unsigned inter_message_quiet_slots = 0);
+              unsigned inter_message_quiet_slots = 0, const ObservePlaybackFhss& = {});
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, float amplitude, std::stop_token = {}, const Observe& = {},
               const ObserveTone& = {}, const PlaybackProgress& = {}, double playback_gain = 1.0);
@@ -266,7 +299,7 @@ void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               const RadioPower&, RadioDriveReport&, std::stop_token = {}, const Observe& = {},
               const ObserveTone& = {}, const PlaybackProgress& = {}, double playback_gain = 1.0,
-              unsigned inter_message_quiet_slots = 0);
+              unsigned inter_message_quiet_slots = 0, const ObservePlaybackFhss& = {});
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, const RadioPower&, RadioDriveReport&,
               std::stop_token = {}, const Observe& = {}, const ObserveTone& = {},
@@ -279,6 +312,6 @@ void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_
 void transmit_noise(const Profile&, std::string_view device, float amplitude,
                     const std::optional<RadioPower>&, RadioDriveReport&, std::stop_token,
                     const Observe& = {}, const ObserveTone& = {}, const PlaybackProgress& = {},
-                    double playback_gain = 1.0);
+                    double playback_gain = 1.0, const ObservePlaybackFhss& = {});
 
 } // namespace datapump::matrix

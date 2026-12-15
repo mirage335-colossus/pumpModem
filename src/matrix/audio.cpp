@@ -35,6 +35,54 @@
 #include <vector>
 
 namespace datapump::matrix {
+
+std::optional<PlaybackFhssPosition> playback_fhss_position(const Profile& profile,
+        const PlaybackFhssSchedule& schedule, std::span<const std::uint16_t> payloads,
+        std::uint64_t supplied_frame) {
+    if (!profile.fhss.enabled() || supplied_frame < schedule.first_frame) return {};
+    const auto relative = supplied_frame - schedule.first_frame;
+    if (relative < schedule.leading_frames) return {};
+    const auto frame = relative - schedule.leading_frames;
+    const auto word_frames = profile.audio_samples(profile.block_samples());
+    const auto dwell_frames = profile.audio_samples(profile.dwell_samples());
+    if (!word_frames || !dwell_frames) return {};
+    if (frame / word_frames > std::numeric_limits<std::size_t>::max()) return {};
+    const auto word = static_cast<std::size_t>(frame / word_frames);
+    if ((schedule.words && word >= schedule.words) ||
+        (!payloads.empty() && (word >= payloads.size() || payloads[word] == quiet_transmit_slot))) return {};
+    const auto within = static_cast<std::size_t>(frame % word_frames);
+    const auto hop = within / dwell_frames;
+    if (profile.long_tone_energy()) {
+        if (profile.fhss_gain(within, audio_rate) == 0.f) return {};
+    } else {
+        const auto per_hop = profile.tones_per_hop();
+        if (!per_hop) return {};
+        const auto first = hop * per_hop;
+        if (first >= profile.tone_count()) return {};
+        const auto last = std::min(first + per_hop, profile.tone_count()) - 1;
+        const auto ramp = profile.ramp_samples();
+        const auto begin = profile.audio_samples(profile.tone_offset(first) - ramp);
+        const auto end = profile.audio_samples(profile.tone_offset(last) + profile.tone_samples() + ramp);
+        if (within < begin || within >= end) return {};
+    }
+    return PlaybackFhssPosition{word, hop};
+}
+
+double playback_fhss_shift(const Profile& profile, const Crypto& key, const PlaybackFhssSchedule& schedule,
+                           PlaybackFhssPosition position) {
+    auto address = schedule.ordinal;
+    auto opening = schedule.utc_opening;
+    if (position.word) {
+        if (opening) {
+            address = utc_transmit_word_address(profile, utc_opening_time(*opening, profile.utc_opening_period()),
+                                                position.word);
+            opening.reset();
+        } else {
+            address += position.word * profile.address_step();
+        }
+    }
+    return fhss_shifts(profile, key, address, opening, position.hop, 1).front();
+}
 namespace {
 constexpr std::size_t queue_limit = 48;
 constexpr std::uint32_t audio_sample_rate = 48000;
@@ -190,15 +238,16 @@ class PlaybackProgressReporter {
     using Clock = std::chrono::steady_clock;
     static constexpr auto interval = std::chrono::milliseconds(250);
     const PlaybackProgress& observe_;
+    Clock::duration interval_;
     std::uint64_t total_, supplied_ = 0;
     Clock::time_point next_{};
 
 public:
-    PlaybackProgressReporter(const PlaybackProgress& observe, std::uint64_t total)
-        : observe_(observe), total_(total) {
+    PlaybackProgressReporter(const PlaybackProgress& observe, std::uint64_t total, bool fine = false)
+        : observe_(observe), interval_(fine ? std::chrono::milliseconds(20) : interval), total_(total) {
         if (!observe_) return;
         observe_(supplied_, total_);
-        next_ = Clock::now() + interval;
+        next_ = Clock::now() + interval_;
     }
 
     void append(std::size_t produced) {
@@ -207,7 +256,7 @@ public:
         const auto now = Clock::now();
         if (supplied_ == total_ || (!total_ && supplied_ == produced) || now >= next_) {
             observe_(supplied_, total_);
-            next_ = now + interval;
+            next_ = now + interval_;
         }
     }
 };
@@ -1132,7 +1181,7 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                      std::span<const std::uint16_t> payloads, std::string_view device,
                      float amplitude, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
                      const PlaybackProgress& observe_progress, double playback_gain,
-                     unsigned inter_message_quiet_slots, bool noise) {
+                     unsigned inter_message_quiet_slots, bool noise, const ObservePlaybackFhss& observe_fhss) {
     profile.validate();
     const bool use_utc = profile.address_mode == AddressMode::utc;
     if (!noise) {
@@ -1150,8 +1199,10 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     const auto prepared_words = noise ? std::size_t{1} : payloads.size();
     waveforms.reserve(prepared_words);
     std::optional<std::uint64_t> opening;
+    std::uint64_t prepared_address = ordinal;
     std::optional<PlaybackMonitor> monitor;
     const auto prepare = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address = {}) {
+        prepared_address = address;
         opening = opening_address;
         waveforms.clear();
         for (std::size_t i = 0; i < prepared_words; ++i) {
@@ -1166,11 +1217,16 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
         }
         monitor.emplace(profile, key, address, payloads, 0, stop, observe, observe_tone, true, opening_address, noise);
     };
-    if (!use_utc) prepare(ordinal);
+    const auto publish_schedule = [&] {
+        if (observe_fhss && profile.fhss.enabled())
+            observe_fhss(key, {prepared_address, opening, 0, 0, noise ? 0 : payloads.size()});
+    };
+    if (!use_utc) { prepare(ordinal); publish_schedule(); }
     std::size_t word_index = 0;
     std::size_t word_cursor = 0;
     const auto word_frames = profile.audio_samples(profile.block_samples());
-    PlaybackProgressReporter progress(observe_progress, payloads.size() * word_frames);
+    PlaybackProgressReporter progress(observe_progress, payloads.size() * word_frames,
+                                      bool(observe_fhss) && profile.fhss.enabled());
     audio::playback(audio_sample_rate, std::string(device),
         [&](std::span<float> output) {
             if (stop.stop_requested()) return std::size_t{0};
@@ -1179,7 +1235,7 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
             while (produced < output.size() && (noise || word_index < waveforms.size())) {
                 if (noise && !word_cursor && word_index) {
                     if (stop.stop_requested()) break;
-                    const auto schedule = detail::transmission_word_schedule(profile, key, ordinal, word_index, opening);
+                    const auto schedule = detail::transmission_word_schedule(profile, key, prepared_address, word_index, opening);
                     waveforms.front().emplace(profile, schedule, detail::noise_word(key, word_index), amplitude);
                 }
                 const auto destination = output.subspan(produced);
@@ -1207,7 +1263,10 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
             if (format.logical_rate != audio_sample_rate ||
                 low_edge < 175 || format.usable_passband_hz < high_edge)
                 throw Error("Selected audio device cannot pass the configured Matrix transmit band");
-            if (use_utc) schedule_utc_transmission(profile, noise ? nullptr : &key, prepared_words, 0, stop, prepare);
+            if (use_utc) {
+                schedule_utc_transmission(profile, noise ? nullptr : &key, prepared_words, 0, stop, prepare);
+                publish_schedule();
+            }
         }, playback_gain, audio::ChannelMode::left_mono);
     if (monitor) monitor->finish();
 }
@@ -1216,9 +1275,10 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
 void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               float amplitude, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
-              const PlaybackProgress& observe_progress, double playback_gain, unsigned inter_message_quiet_slots) {
+              const PlaybackProgress& observe_progress, double playback_gain, unsigned inter_message_quiet_slots,
+              const ObservePlaybackFhss& observe_fhss) {
     transmit_direct(profile, key, ordinal, payloads, device, amplitude, stop, observe,
-                    observe_tone, observe_progress, playback_gain, inter_message_quiet_slots, false);
+                    observe_tone, observe_progress, playback_gain, inter_message_quiet_slots, false, observe_fhss);
 }
 
 namespace {
@@ -1318,7 +1378,8 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
                          std::span<const std::uint16_t> payloads, std::string_view device,
                          const RadioPower& power, RadioDriveReport& report, std::stop_token stop,
                          const Observe& observe, const ObserveTone& observe_tone, const PlaybackProgress& observe_progress,
-                         double playback_gain, unsigned inter_message_quiet_slots, bool noise) {
+                         double playback_gain, unsigned inter_message_quiet_slots, bool noise,
+                         const ObservePlaybackFhss& observe_fhss) {
     profile.validate();
     report = {};
     report.calibrated_pep_watts = power.calibrated_pep_watts;
@@ -1363,7 +1424,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         report.status = "Modeled constant-envelope Matrix Sub9 FSK fits the calibrated PEP reference.";
         transmit_direct(profile, key, ordinal, noise ? std::span<const std::uint16_t>{} : payloads,
                         device, static_cast<float>(peak), stop, observe, observe_tone,
-                        observe_progress, playback_gain, inter_message_quiet_slots, noise);
+                        observe_progress, playback_gain, inter_message_quiet_slots, noise, observe_fhss);
         report.supported = true;
         return;
     }
@@ -1488,7 +1549,11 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         }
     };
     std::optional<PlaybackMonitor> monitor;
+    std::uint64_t prepared_address = ordinal;
+    std::optional<std::uint64_t> prepared_opening;
     const auto prepare = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address = {}) {
+        prepared_address = address;
+        prepared_opening = opening_address;
         if (long_hold) fill_long(address, opening_address);
         else fill_regular(address, opening_address);
 
@@ -1518,8 +1583,13 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             report.status = "Matrix FSK fits the calibrated PEP reference.";
         monitor.emplace(profile, key, address, payloads, helper_lead, stop, observe, observe_tone, false, opening_address);
     };
+    const auto publish_schedule = [&] {
+        if (observe_fhss && profile.fhss.enabled())
+            observe_fhss(key, {prepared_address, prepared_opening, 0, profile.audio_samples(helper_lead), payloads.size()});
+    };
     if (!use_utc) {
         prepare(ordinal);
+        publish_schedule();
         std::vector<Sample>{}.swap(helper_iq);
     }
 
@@ -1530,7 +1600,8 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     const double phase_step = 2 * std::numbers::pi * profile.transmit_audio_center_hz() / audio_sample_rate;
     const double drive = std::sqrt(.5) / std::sqrt(power.calibrated_pep_watts);
     const auto source_size = long_hold ? data_sample_count : iq.size();
-    PlaybackProgressReporter progress(observe_progress, profile.audio_samples(source_size));
+    PlaybackProgressReporter progress(observe_progress, profile.audio_samples(source_size),
+                                      bool(observe_fhss) && profile.fhss.enabled());
     audio::playback(audio_sample_rate, std::string(device),
         [&](std::span<float> output) {
             if (!monitor) throw Error("Matrix audio playback did not report its negotiated format");
@@ -1576,6 +1647,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             }
             if (use_utc) {
                 schedule_utc_transmission(profile, noise ? nullptr : &key, payloads.size(), helper_lead, stop, prepare);
+                publish_schedule();
                 std::vector<Sample>{}.swap(helper_iq);
             }
             report.supported = true;
@@ -1589,21 +1661,22 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               const RadioPower& power, RadioDriveReport& report, std::stop_token stop,
               const Observe& observe, const ObserveTone& observe_tone, const PlaybackProgress& observe_progress,
-              double playback_gain, unsigned inter_message_quiet_slots) {
+              double playback_gain, unsigned inter_message_quiet_slots, const ObservePlaybackFhss& observe_fhss) {
     transmit_calibrated(profile, key, ordinal, payloads, device, power, report, stop, observe,
-                        observe_tone, observe_progress, playback_gain, inter_message_quiet_slots, false);
+                        observe_tone, observe_progress, playback_gain, inter_message_quiet_slots, false, observe_fhss);
 }
 
 void transmit_noise(const Profile& profile, std::string_view device, float amplitude,
                     const std::optional<RadioPower>& power, RadioDriveReport& report, std::stop_token stop,
                     const Observe& observe, const ObserveTone& observe_tone,
-                    const PlaybackProgress& observe_progress, double playback_gain) {
+                    const PlaybackProgress& observe_progress, double playback_gain,
+                    const ObservePlaybackFhss& observe_fhss) {
     if (!stop.stop_possible()) throw Error("Matrix noise transmission needs a stop control");
     if (stop.stop_requested()) return;
     profile.validate();
     if (!power) {
         transmit_direct(profile, Crypto::temporary(), 0, {}, device, amplitude, stop, observe, observe_tone,
-                        observe_progress, playback_gain, 0, true);
+                        observe_progress, playback_gain, 0, true, observe_fhss);
         return;
     }
 
@@ -1622,6 +1695,12 @@ void transmit_noise(const Profile& profile, std::string_view device, float ampli
     Observe rows;
     ObserveTone tones;
     PlaybackProgress progress;
+    ObservePlaybackFhss schedules;
+    if (observe_fhss) schedules = [&](const Crypto& key, const PlaybackFhssSchedule& schedule) {
+        auto absolute = schedule;
+        absolute.first_frame += first_frame;
+        observe_fhss(key, absolute);
+    };
     if (observe) rows = [&](CaptureRow row) {
         row.gap_before |= first_sample && !row.first_sample;
         row.first_sample += first_sample;
@@ -1639,7 +1718,7 @@ void transmit_noise(const Profile& profile, std::string_view device, float ampli
         const auto key = Crypto::temporary();
         for (std::size_t i = 0; i < count; ++i) words[i] = detail::noise_word(key, first_word + i);
         transmit_calibrated(profile, key, first_word * profile.address_step(), words, device, *power, report,
-                            stop, rows, tones, progress, playback_gain, 0, true);
+                            stop, rows, tones, progress, playback_gain, 0, true, schedules);
         const auto samples = lead + count * block + tail;
         first_sample += samples;
         first_frame += profile.audio_samples(samples);

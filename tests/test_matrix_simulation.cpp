@@ -13,6 +13,7 @@
 #include "matrix/coherent_opening.hpp"
 #include "../src/matrix/cover.hpp"
 #include "../src/matrix/fractional.hpp"
+#include "../src/matrix/fhss_loss.hpp"
 #include "matrix/long_power.hpp"
 #include "matrix/restart_scoring.hpp"
 #include "matrix/sub9_tail.hpp"
@@ -6006,12 +6007,158 @@ void matrix_channel_identity_reception() {
             "Matrix failed to receive on a matching nonzero CDMA channel");
 }
 
-void matrix_fhss_reception() {
+void matrix_fhss_loss() {
     using namespace datapump::matrix;
+    using detail::FhssLoss;
     Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
-    profile.rf_shift_hz = 145'000'000.;
-    configure_fhss(profile, Fhss{.mode = FhssMode::list, .dwell_ms = 400,
-        .shifts_hz = {145'000'000., 146'000'000., 147'000'000.}});
+    profile.rf_shift_hz = 145.e6;
+    const Fhss hopping{.mode = FhssMode::list, .dwell_ms = 400, .shifts_hz = {145.e6, 146.e6, 147.e6}};
+    configure_fhss(profile, hopping);
+    constexpr std::array<std::uint16_t, 3> words{173, quiet_transmit_slot, 991};
+    const auto hops = 1 + (profile.block_samples() - 1) / profile.dwell_samples();
+    detail::FhssLossPlan plan(profile, words, 50, 218);
+    const auto report = plan.report();
+    require(report.transmitted_dwells == 2 * hops && report.attenuated_dwells && report.noisy_dwells,
+            "Matrix FHSS loss counted quiet or missed its fixture impairments");
+    detail::FhssLossPlan::Reader first(plan), second(plan);
+    for (std::size_t word = 0; word < words.size(); ++word) {
+        for (std::size_t hop = 0; hop < hops; ++hop) {
+            const auto sample = double(word * profile.block_samples() + hop * profile.dwell_samples());
+            const auto expected = word == 1 ? FhssLoss::none : first.at_address(word * hops + hop);
+            require(second.at(sample) == expected && second.at(sample + .25) == expected,
+                    "Matrix FHSS loss depends on render order or crosses a dwell boundary");
+        }
+    }
+    require(first.at(-1.) == FhssLoss::none &&
+            first.at(double(words.size() * profile.block_samples())) == FhssLoss::none,
+            "Matrix FHSS loss extended beyond DATA");
+    // A large address range also covers long rolling words without an interval list.
+    std::array<unsigned, 3> distribution{};
+    for (std::uint64_t i = 0; i < 100000; ++i) {
+        const auto loss = first.at_address(i);
+        ++distribution[loss == FhssLoss::none ? 0 : loss == FhssLoss::attenuated ? 1 : 2];
+    }
+    require(distribution[0] > 49000 && distribution[0] < 51000 &&
+            distribution[1] > 24000 && distribution[1] < 26000 &&
+            distribution[2] > 24000 && distribution[2] < 26000,
+            "Matrix FHSS loss did not use the requested probability and equal impairment split");
+    Profile rolling{.copies = 1, .cells_per_tone = 400, .address_mode = AddressMode::utc};
+    rolling.rf_shift_hz = 145.e6;
+    configure_fhss(rolling, hopping);
+    detail::FhssLossPlan rolling_plan(rolling, words, 99, 218);
+    const auto rolling_schedule_counts = rolling_plan.report();
+    require(rolling_schedule_counts.transmitted_dwells > 64 &&
+            rolling_schedule_counts.attenuated_dwells + rolling_schedule_counts.noisy_dwells <= rolling_schedule_counts.transmitted_dwells,
+            "Matrix FHSS loss imposed a short interval limit on rolling DATA");
+
+    const auto key = datapump::Crypto::amateur();
+    constexpr std::array<std::uint16_t, 2> payloads{173, 991};
+    Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 31.25f,
+        .workers = 1, .compute = Compute::cpu, .keep_detector = false, .spread = false,
+        .acquisition_window_samples = 256};
+    Simulation settings{.channel = Channel::flat, .block_en0_db = 80, .carrier_hz = 0,
+        .drift_hz_per_second = 0, .clock_ppm = 0, .arrival_seconds = 0, .delay_ms = 0, .spread_hz = 0};
+    settings.fhss_loss_percent = 50;
+    settings.fhss_loss_fixture_seed = 217;
+    detail::FhssLossPlan capture_plan(profile, payloads, 50, 217);
+    detail::FhssLossPlan::Reader capture_loss(capture_plan);
+    std::vector<CaptureRow> transmitted;
+    std::array<double, 3> energy{}, reference{};
+    std::array<unsigned, 3> samples{};
+    std::optional<SimulationFhssLossReport> actual_report;
+    (void)simulate(profile, key, search, payloads, settings, [&](SessionUpdate update) {
+        if (update.fhss_loss) actual_report = update.fhss_loss;
+    }, {}, [&](CaptureRow row) { transmitted.push_back(std::move(row)); }, {}, [&](CaptureRow row) {
+        const auto frame = row.first_sample / cell_samples;
+        if (frame >= transmitted.size() || transmitted[frame].first_sample != row.first_sample) return;
+        for (std::size_t i = 0; i < row.sample_count; ++i) {
+            const auto x = std::complex<double>(transmitted[frame].iq[i]);
+            if (std::norm(x) < .5) continue; // Exclude guards and ramps.
+            const auto y = std::complex<double>(row.iq[i]);
+            const auto loss = capture_loss.at(double(row.first_sample + i));
+            const auto group = loss == FhssLoss::none ? 0u : loss == FhssLoss::attenuated ? 1u : 2u;
+            energy[group] += std::norm(group == 1 ? y : y - x);
+            reference[group] += std::norm(x);
+            ++samples[group];
+        }
+    });
+    require(actual_report && actual_report->transmitted_dwells == 2 * hops &&
+            actual_report->attenuated_dwells == capture_plan.report().attenuated_dwells &&
+            actual_report->noisy_dwells == capture_plan.report().noisy_dwells,
+            "Matrix FHSS loss report differs from its fixture schedule");
+    require(samples[0] > 100 && samples[1] > 100 && samples[2] > 100 &&
+            energy[0] / reference[0] < .01 && energy[1] / reference[1] < .01 &&
+            energy[2] / samples[2] > 1000.,
+            "Matrix FHSS loss failed to suppress signal or raise receiver noise");
+
+    // Probe a bounded prefix of the real streaming renderer. The observer
+    // samples the full timeline at its normal stride, so classify each sample
+    // by its physical dwell rather than its display row number.
+    auto rolling_settings = settings;
+    rolling_settings.block_en0_db = 100;
+    rolling_settings.fhss_loss_fixture_seed = 218;
+    auto rolling_search = search;
+    rolling_search.configured_start = true;
+    rolling_search.acquisition_window_samples = 0;
+    detail::FhssLossPlan rolling_capture(rolling, payloads, 50, 218);
+    detail::FhssLossPlan::Reader rolling_loss(rolling_capture);
+    std::stop_source rolling_stop;
+    std::array<double, 3> rolling_energy{};
+    std::array<std::size_t, 3> rolling_samples{};
+    std::size_t rows = 0;
+    bool cancelled = false;
+    std::optional<SimulationFhssLossReport> rolling_report;
+    try {
+        (void)simulate(rolling, key, rolling_search, payloads, rolling_settings, [&](SessionUpdate update) {
+            if (update.fhss_loss) rolling_report = update.fhss_loss;
+        }, rolling_stop.get_token(), {}, {}, [&](CaptureRow row) {
+            for (std::size_t i = 0; i < row.sample_count; ++i) {
+                const auto sample = row.first_sample + i;
+                if (sample >= payloads.size() * rolling.block_samples() ||
+                    rolling.fhss_gain(sample % rolling.block_samples()) != 1.f) continue;
+                const auto loss = rolling_loss.at(double(sample));
+                const auto group = loss == FhssLoss::none ? 0u : loss == FhssLoss::attenuated ? 1u : 2u;
+                rolling_energy[group] += std::norm(row.iq[i]);
+                ++rolling_samples[group];
+            }
+            if (++rows == 32) rolling_stop.request_stop();
+        });
+    } catch (const std::runtime_error& error) {
+        // Depending on the chunk boundary the receiver may see the stop
+        // before the simulator reaches its next checkpoint.
+        const std::string_view message(error.what());
+        if (!rolling_stop.stop_requested() ||
+            (message != "Matrix simulation cancelled" && message != "Matrix reception stopped.")) throw;
+        cancelled = true;
+    }
+    require(cancelled && rows == 32 && rolling_report &&
+            rolling_report->transmitted_dwells == 2 * (1 + (rolling.block_samples() - 1) / rolling.dwell_samples()),
+            "Matrix rolling FHSS loss did not stop at the bounded capture prefix");
+    require(rolling_samples[0] > 100 && rolling_samples[1] > 100 && rolling_samples[2] > 100 &&
+            std::abs(rolling_energy[0] / rolling_samples[0] - 1.) < .02 &&
+            rolling_energy[1] / rolling_samples[1] < .01 && rolling_energy[2] / rolling_samples[2] > 1000.,
+            "Matrix rolling FHSS loss failed to suppress signal or raise receiver noise");
+
+    const auto rejects = [&](const Profile& p, Simulation s) {
+        try { (void)simulate(p, key, search, payloads, s, [](SessionUpdate) {}); }
+        catch (const std::invalid_argument&) { return true; }
+        return false;
+    };
+    auto invalid = settings;
+    invalid.fhss_loss_percent = 100;
+    auto off = profile;
+    configure_fhss(off, {});
+    require(rejects(profile, invalid) && rejects(off, settings), "Matrix accepted invalid FHSS loss settings");
+    invalid = settings;
+    invalid.data_outages = {{0, 1, 1}};
+    require(rejects(profile, invalid), "Matrix combined FHSS loss with ordinary DATA outages");
+    invalid = settings;
+    invalid.false_admission = FalseAdmissionSimulation{FalseAdmissionStimulus::background, 1.};
+    require(rejects(profile, invalid), "Matrix applied FHSS loss to false admissions");
+}
+
+void check_fhss_utc_reception(const datapump::matrix::Profile& profile) {
+    using namespace datapump::matrix;
     const auto key = datapump::Crypto::amateur();
     const auto opening = utc_data_start_at_or_after(UtcTime{std::chrono::seconds{1'800'000'000}},
                                                    profile.utc_opening_period());
@@ -6058,13 +6205,58 @@ void matrix_fhss_reception() {
             events.back().scored_through > events[1].scored_through,
             "Matrix FHSS completion did not score the physical quiet slot");
     auto other = profile;
-    other.fhss.shifts_hz[1] += 250'000.;
+    // Keep the mismatched frequency off the generated channel grid.
+    other.fhss.shifts_hz[1] += 250'001.;
     require(replay(other).empty(), "Matrix FHSS admitted a different RF shift list");
+}
+
+void matrix_fhss_auto_reception() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const LinkInputs inputs{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 90.,
+        .noise_dbm_hz = -137., .reserve_db = 10., .shift_hz = 14e6,
+        .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100",
+        .spread = "ft8-disturbed", .fhss = {.mode = FhssMode::fcc}};
+    const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
+    const auto& profile = plan.profile;
+    require(plan.fits && profile.fhss.dwell_ms == 400 && plan.word_seconds == 1.6 &&
+            profile.tones_per_hop() == 10 && profile.tone_count() == 32,
+            "Matrix Auto FHSS padded the short strong-link word");
+
+    const auto opening = utc_data_start_at_or_after(UtcTime{1'800'000'000s}, profile.utc_opening_period());
+    const auto schedule = make_utc_opening_schedule(profile, datapump::Crypto::amateur(),
+        utc_opening_address(opening, profile.utc_opening_period()));
+    const auto pcm = modulate_audio(profile, schedule, 173);
+    const auto dwell_frames = profile.audio_samples(profile.dwell_samples());
+    // Ten, ten, ten and two 32 ms tones, plus a pair of 20 ms ramps per hop.
+    constexpr std::array<unsigned, 4> active_ms{360, 360, 360, 104};
+    require(pcm.size() == active_ms.size() * dwell_frames, "Matrix Auto FHSS emitted the wrong dwell count");
+    for (std::size_t hop = 0; hop < active_ms.size(); ++hop) {
+        const auto frames = std::span<const float>(pcm).subspan(hop * dwell_frames, dwell_frames);
+        const auto active = std::ranges::count_if(frames, [](float sample) { return sample != 0.f; });
+        const auto expected = active_ms[hop] * audio_rate / 1000;
+        // Allow the real carrier to cross zero inside the active envelope.
+        require(active > expected * .99 && active <= expected, "Matrix Auto FHSS emitted the wrong active time");
+    }
+    check_fhss_utc_reception(profile);
+}
+
+void matrix_fhss_reception() {
+    using namespace datapump::matrix;
+    Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    profile.rf_shift_hz = 145'000'000.;
+    configure_fhss(profile, Fhss{.mode = FhssMode::list, .dwell_ms = 400,
+        .shifts_hz = {145'000'000., 146'000'000., 147'000'000.}});
+    check_fhss_utc_reception(profile);
 
     // Streaming holds span many dwells. Verify a real TX excerpt beyond
     // the initial quiet edge and recover a word from the gated IQ stream.
     Profile rolling{.copies = 1, .cells_per_tone = 400, .address_mode = AddressMode::utc};
     configure_fhss(rolling, profile.fhss);
+    const auto key = datapump::Crypto::amateur();
+    const auto opening = utc_data_start_at_or_after(UtcTime{std::chrono::seconds{1'800'000'000}},
+                                                   rolling.utc_opening_period());
+    constexpr std::array<std::uint16_t, 1> payloads{173};
     Search stream{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 0.f, .workers = 2,
         .compute = Compute::cpu, .keep_detector = false, .spread = false};
     const Simulation settings{.channel = Channel::flat, .block_en0_db = 72., .carrier_hz = 0.,
@@ -6072,7 +6264,7 @@ void matrix_fhss_reception() {
         .spread_hz = 0., .scheduled_data_utc = opening};
     std::vector<Receipt> received;
     std::vector<ScopeTone> tx;
-    simulate(rolling, key, stream, std::span(payloads).first(1), settings, [&](SessionUpdate update) {
+    simulate(rolling, key, stream, payloads, settings, [&](SessionUpdate update) {
         for (auto& item : update.receipts) received.push_back(std::move(item));
     }, {}, {}, [&](ScopeTone tone) { tx.push_back(std::move(tone)); });
     require(tx.size() == rolling.tone_count() && tx.front().first_sample > 0 &&
@@ -6089,7 +6281,7 @@ void matrix_fhss_reception() {
     require(single.tones_per_hop() == 1, "Matrix single-tone dwell fixture changed");
     stream.diffuse_covariance_hz = .5f;
     received.clear();
-    simulate(single, key, stream, std::span(payloads).first(1), settings, [&](SessionUpdate update) {
+    simulate(single, key, stream, payloads, settings, [&](SessionUpdate update) {
         for (auto& item : update.receipts) received.push_back(std::move(item));
     });
     require(received.size() == 2 && received.front().payload == payloads.front() &&
@@ -6417,6 +6609,8 @@ int main(int argc, const char* const* argv) {
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--fhss") {
+            matrix_fhss_loss();
+            matrix_fhss_auto_reception();
             matrix_fhss_reception();
             std::cout << "Matrix FHSS reception validation passed\n";
             return 0;
@@ -6554,6 +6748,8 @@ int main(int argc, const char* const* argv) {
         fine_phase_acquisition();
         utc_calendar_reacquires_from_capture();
         matrix_channel_identity_reception();
+        matrix_fhss_loss();
+        matrix_fhss_auto_reception();
         matrix_fhss_reception();
         coarse_group_ordering();
         receive_partition_invariance();

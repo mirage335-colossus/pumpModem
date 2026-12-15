@@ -256,7 +256,7 @@ private:
             if(primitive.tone==Tone::accent||primitive.tone==Tone::data)color=14;
             if(primitive.tone==Tone::positive)color=10;
             if(primitive.tone==Tone::caution)color=11;
-            if(primitive.tone==Tone::negative)color=9;
+            if(primitive.tone==Tone::negative||primitive.tone==Tone::alert)color=9;
             if(primitive.tone==Tone::discouraged)color=1;
         }
         if(!primitive.enabled||primitive.tone==Tone::muted)color=8;

@@ -109,6 +109,7 @@ inline std::vector<matrix::SimulationDataOutage> suite_data_outages(const matrix
 
 inline std::vector<matrix::SimulationDataOutage> suite_data_outages(const SuiteCase& test,
         std::size_t word_count, std::uint64_t case_seed) {
+    if(test.admission_test || test.fhss.channels.enabled())return {};
     return suite_data_outages(test.plan, word_count, case_seed, test.attenuation_db,
         is_eme_extended_spread_test_suite(test.suite));
 }
@@ -117,6 +118,7 @@ inline std::vector<matrix::SimulationDataOutage> suite_data_outages(const SuiteC
         std::span<const std::uint16_t> slots, std::uint64_t case_seed) {
     const auto quiet = std::size_t(std::ranges::count(slots, matrix::quiet_transmit_slot));
     auto outages = suite_data_outages(test, slots.size() - quiet, case_seed);
+    if(outages.empty())return {};
     std::size_t data = 0;
     for (std::size_t slot = 0; slot < slots.size(); ++slot)
         if (slots[slot] != matrix::quiet_transmit_slot)
@@ -342,7 +344,10 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     if (search.clock_sync)
         channel.capture_clock_offset = search.clock_sync->simulated_offset(seed);
     if (quiet_count) channel.inter_message_quiet_slots = search.quiet_slots;
-    if (outages.empty()) {
+    if (test.fhss.channels.enabled()) {
+        if (!outages.empty()) throw std::invalid_argument("Matrix FHSS runs replace scheduled tone outages");
+        channel.fhss_loss_percent = test.fhss.loss_percent;
+    } else if (outages.empty()) {
         channel.data_outages = suite_data_outages(test, payloads, seed);
     } else {
         if (outages.size() != expected_data)
@@ -371,8 +376,10 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
         }
         return std::nullopt;
     };
+    std::optional<SimulationFhssLossReport> obstruction;
     auto processing = simulate(profile, Crypto::amateur(), search, payloads, channel,
         [&](SessionUpdate update) {
+            if (update.fhss_loss) obstruction = update.fhss_loss;
             if (update.tuning) tuning = update.tuning;
             if (update.oscillators && update.oscillators->observed_samples) oscillators = update.oscillators;
             for (const auto& receipt : update.receipts) {
@@ -414,6 +421,10 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
     std::ostringstream detail;
     detail.imbue(std::locale::classic());
     detail << (passed ? "Passed" : "Failed") << " · DATA " << received << '/' << expected_data;
+    if (obstruction)
+        detail << " · " << obstruction->transmitted_dwells << " transmitted dwells · "
+               << obstruction->attenuated_dwells << " fully attenuated · "
+               << obstruction->noisy_dwells << " with +90 dB noise";
     if (!closed) detail << " · closure missing or unexpected";
     else if (expected_completions == 1) detail << " · scored quiet";
     else detail << " · " << completions << " scored quiet slots";

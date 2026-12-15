@@ -226,6 +226,7 @@ struct Bridge::Impl {
            <<",\"tabNavigation\":"<<(c.tab_navigation?"true":"false")
            <<",\"text\":"<<json_string(s.text)<<",\"displayText\":"<<json_string(s.display_text)
            <<",\"disabledText\":"<<json_string(s.disabled_text)
+           <<",\"transientText\":"<<json_string(s.transient_text)
            <<",\"selected\":"<<json_string(s.selected)<<",\"checked\":"<<(s.checked?"true":"false")
            <<",\"tone\":"<<static_cast<int>(s.text_tone)<<",\"history\":"<<identifier(s.text_history_revision)
            <<",\"foreground\":"<<json_string(foreground(ui::choice_text_tone(s),p.enabled&&inherited_enabled))
@@ -434,6 +435,9 @@ std::string Bridge::snapshot(int width,int height) {
         <<",\"ack\":"<<identifier(s.sequence)<<",\"closing\":"<<(s.app.closing()?"true":"false")
         <<",\"layout\":{\"width\":"<<s.width<<",\"height\":"<<s.height<<",\"page\":";
     rectangle(body,s.app.page_bounds(s.width,s.height));
+    const auto page=std::find_if(ui::pages().begin(),ui::pages().end(),[&](const auto& p){return p.id==s.app.page();});
+    if(page!=ui::pages().end()&&page->scrollable)
+        body<<",\"scrollPage\":"<<json_string(page->name);
     body<<",\"documentPadding\":{\"side\":"<<ui::document_side_padding<<",\"top\":"<<ui::document_top_padding
         <<",\"bottom\":"<<ui::document_bottom_padding<<"}},\"tabs\":[";
     bool first=true;
@@ -457,7 +461,6 @@ std::string Bridge::snapshot(int width,int height) {
         first=false;s.control(body,c,false,{},true,group.menu_items);
     }
     body<<"],\"document\":";
-    const auto page=std::find_if(ui::pages().begin(),ui::pages().end(),[&](const auto& p){return p.id==s.app.page();});
     if(page!=ui::pages().end()&&page->document) {
         const auto document=s.app.document(s.app.page(),s.document_width());
         if(document!=s.document_source){s.document_source=document;++s.document_revision;}

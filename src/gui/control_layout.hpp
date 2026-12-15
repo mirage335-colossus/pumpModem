@@ -137,6 +137,18 @@ template<class Measure> int record_content_width(const Record& record,int minimu
     }
     return width;
 }
+// Regular page controls retain their desktop coordinates. The scroll extent
+// includes the last control and a bottom margin, independently of the viewport.
+template<class Layout>
+int page_scroll_content_height(Page page, Rect viewport, std::span<const Control> controls, Layout layout) {
+    int height=viewport.h;
+    for(const auto& control:controls) {
+        if(control.page!=page||control.persistent||control.surface||control.document_only)continue;
+        const auto frame=layout(control).frame;
+        if(drawable(frame))height=std::max(height,frame.y+frame.h-viewport.y+margin);
+    }
+    return height;
+}
 inline Rect page_rect(int width,int height) {
     return DesktopLayout(width,height)[Slot::page];
 }

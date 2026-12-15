@@ -111,13 +111,13 @@ inline constexpr SpreadTestSettings spread_test_settings(SpreadTestSuite suite) 
     case SpreadTestSuite::eme_ocxo: return {"EME GPSDO OCXO", "gpsdo-ocxo", "baseband-clock", 5.8e9};
     case SpreadTestSuite::acoustic: return {"Acoustic", "crystal", "crystal", 0.};
     case SpreadTestSuite::eme_xo: return {"EME GPSDO hobbyist XO", "gpsdo-xo", "baseband-clock", 5.8e9};
-    case SpreadTestSuite::eme_ic7100_if: return {"EME IC-7100-class Wide IF", "crystal", "ic-7100", 5.8e9};
-    case SpreadTestSuite::eme_cb_lead_in: return {"EME CB-class Lead-in", "crystal", "cb-ssb", 5.8e9};
-    case SpreadTestSuite::eme_ic_lead_in: return {"EME IC-class Lead-in", "crystal", "ic-7100", 5.8e9};
-    case SpreadTestSuite::vhf_cb: return {"VHF CB-class", "crystal", "cb-ssb", 144.e6};
-    case SpreadTestSuite::vhf_ic: return {"VHF IC-class", "crystal", "ic-7100", 144.e6};
+    case SpreadTestSuite::eme_ic7100_if: return {"EME IC-7100 Wide IF", "crystal", "ic-7100", 5.8e9};
+    case SpreadTestSuite::eme_cb_lead_in: return {"EME Mediocre Lead-in", "crystal", "cb-ssb", 5.8e9};
+    case SpreadTestSuite::eme_ic_lead_in: return {"EME IC-7100 Lead-in", "crystal", "ic-7100", 5.8e9};
+    case SpreadTestSuite::vhf_cb: return {"VHF Mediocre", "crystal", "cb-ssb", 144.e6};
+    case SpreadTestSuite::vhf_ic: return {"VHF IC-7100", "crystal", "ic-7100", 144.e6};
     case SpreadTestSuite::vhf_gpsdo: return {"VHF GPSDO", "gpsdo-xo", "baseband-clock", 144.e6};
-    case SpreadTestSuite::uhf_ic: return {"UHF IC-class", "crystal", "ic-7100", 450.e6};
+    case SpreadTestSuite::uhf_ic: return {"UHF IC-7100", "crystal", "ic-7100", 450.e6};
     case SpreadTestSuite::uhf_gpsdo: return {"UHF GPSDO", "gpsdo-xo", "baseband-clock", 450.e6};
     case SpreadTestSuite::hf_all:
     case SpreadTestSuite::sub9_all:
@@ -188,6 +188,22 @@ inline constexpr std::array wrong_key_overlap_choices{
 inline constexpr std::array<std::string_view,3> default_wrong_key_overlap_choices{
     "-20dB","-3dB","no overlap"};
 
+// An off entry omits the run. A list is a snapshot of the last validated
+// Shift list, independent of the Console's current hopping mode.
+struct SuiteFhssRun {
+    matrix::Fhss channels{};
+    unsigned loss_percent = 30;
+};
+using SuiteFhssRuns = std::array<SuiteFhssRun,3>;
+inline constexpr std::array suite_loss_percentages{1u,5u,10u,20u,30u,40u,50u,60u,70u,80u,90u,95u,99u};
+inline SuiteFhssRuns default_suite_fhss_runs() {
+    SuiteFhssRuns result{};
+    constexpr std::array dwells{400u,20000u,40000u};
+    for(std::size_t i=0;i<result.size();++i)
+        result[i].channels={.mode=matrix::FhssMode::fcc,.dwell_ms=dwells[i]};
+    return result;
+}
+
 struct SuiteCase {
     std::string_view spread_id, label;
     double path_loss_db;
@@ -196,8 +212,9 @@ struct SuiteCase {
     double attenuation_db = 0.;
     std::optional<matrix::DataObserverEstimate> observer{};
     std::optional<AdmissionTest> admission_test{};
-    unsigned overlap_run = 0;
+    unsigned run = 0;
     std::optional<double> overlap_db{};
+    SuiteFhssRun fhss{};
 
     double replay_block_en0_db() const { return std::min(100., plan.block_en0_db - attenuation_db); }
     double replay_cn0_db_hz() const {
@@ -214,34 +231,16 @@ inline void apply_suite_clock_sync(std::span<SuiteCase> cases) {
     for (auto& test : cases) test.plan.search.clock_sync = clock;
 }
 
-template<class Choice>
-inline std::vector<SuiteCase> expand_wrong_key_overlaps(std::span<const SuiteCase> planned,
-        const std::array<Choice,3>& choices) {
-    std::vector<SuiteCase> expanded;
-    if(planned.empty())return expanded;
-    for(const auto& base:planned) {
-        for(std::size_t index=0;index<choices.size();++index) {
-            const auto& choice=choices[index];
-            const auto selected=std::ranges::find(wrong_key_overlap_choices,choice,&WrongKeyOverlapChoice::name);
-            if(selected==wrong_key_overlap_choices.end())
-                throw std::invalid_argument("Unknown Matrix wrong-key overlap choice");
-            if(selected->name=="skip")continue;
-            auto test=base;
-            test.overlap_run=unsigned(index+1);
-            test.overlap_db=selected->relative_received_power_db;
-            expanded.push_back(std::move(test));
-        }
-    }
-    return expanded;
-}
-
 inline matrix::LinkInputs suite_case_link_inputs(const SuiteCase& test) {
-    return spread_test_suite_link_inputs(test.suite, test.spread_id, test.path_loss_db, test.admission_test.has_value());
+    auto inputs=spread_test_suite_link_inputs(test.suite,test.spread_id,test.path_loss_db,test.admission_test.has_value());
+    if(!test.admission_test)inputs.fhss=test.fhss.channels;
+    return inputs;
 }
 
 inline std::optional<SuiteCase> plan_suite_case(SpreadTestSuite suite, std::string_view spread,
                                                std::string_view label, std::stop_token stop,
-                                               std::optional<AdmissionTest> admission_test = {}) {
+                                               std::optional<AdmissionTest> admission_test = {},
+                                               const SuiteFhssRun& hopping = {}) {
     constexpr int tenths_per_db = 10;
     const matrix::Profile geometry{.address_mode = matrix::AddressMode::utc};
     const bool acoustic = suite == SpreadTestSuite::acoustic;
@@ -256,8 +255,9 @@ inline std::optional<SuiteCase> plan_suite_case(SpreadTestSuite suite, std::stri
     int loss = static_cast<int>(ceiling * tenths_per_db);
     int rejected_loss = loss + 1;
     const auto quote = [&](double path_loss_db) {
-        return matrix::plan_link(spread_test_suite_link_inputs(suite, spread, path_loss_db, admission_test.has_value()),
-                                 geometry);
+        auto inputs = spread_test_suite_link_inputs(suite, spread, path_loss_db, admission_test.has_value());
+        if (!admission_test) inputs.fhss = hopping.channels;
+        return matrix::plan_link(inputs, geometry);
     };
     for (;;) {
         execution::checkpoint();
@@ -281,11 +281,14 @@ inline std::optional<SuiteCase> plan_suite_case(SpreadTestSuite suite, std::stri
                 trial = loss + (rejected_loss - loss) / 2;
             }
         }
-        if (fixed_loss || plan.fits || !loss || plan.word_seconds == 0.) {
+        // A structurally incompatible dwell or list has no link-budget
+        // shortfall to recover by searching lower losses.
+        if (fixed_loss || plan.fits || !loss || plan.word_seconds == 0. ||
+            (hopping.channels.enabled() && plan.margin_shortfall_db <= 0.)) {
             SuiteCase test{.spread_id = spread, .label = label, .path_loss_db = path_loss_db,
                 .plan = std::move(plan), .suite = suite,
                 .attenuation_db = acoustic && !admission_test ? acoustic_suite_margin_ceiling_db : 0.,
-                .admission_test = admission_test};
+                .admission_test = admission_test, .fhss = admission_test ? SuiteFhssRun{} : hopping};
             test.observer = matrix::estimate_data_observer(test.plan, test.replay_cn0_db_hz());
             return test;
         }
@@ -296,6 +299,57 @@ inline std::optional<SuiteCase> plan_suite_case(SpreadTestSuite suite, std::stri
         rejected_loss = loss;
         loss -= std::max(1, static_cast<int>(std::ceil(shortfall - roundoff_tenths)));
     }
+}
+
+template<class Choice>
+inline std::vector<SuiteCase> expand_suite_runs(std::span<const SuiteCase> planned,
+        const std::array<Choice,3>& choices,const SuiteFhssRuns& hopping={},std::stop_token stop={}) {
+    std::vector<SuiteCase> expanded;
+    for(const auto& base:planned) {
+        if(base.admission_test) {
+            expanded.push_back(base);
+            continue;
+        }
+        for(std::size_t index=0;index<choices.size();++index) {
+            const auto& choice=choices[index];
+            const auto selected=std::ranges::find(wrong_key_overlap_choices,choice,&WrongKeyOverlapChoice::name);
+            if(selected==wrong_key_overlap_choices.end())
+                throw std::invalid_argument("Unknown Matrix wrong-key overlap choice");
+            if(selected->name=="skip")continue;
+            auto test=base;
+            test.run=unsigned(index+1);
+            test.overlap_db=selected->relative_received_power_db;
+            expanded.push_back(std::move(test));
+        }
+        for(std::size_t index=0;index<hopping.size();++index) {
+            const auto& run=hopping[index];
+            if(!run.channels.enabled())continue;
+            execution::checkpoint();
+            if(stop.stop_requested())return {};
+            // Repeat the suite's own loss search with hopping active. The
+            // non-hopping ceiling may leave no reserve for the dwell guards.
+            SuiteCase test;
+            if(run.channels.mode==matrix::FhssMode::list&&run.channels.shifts_hz.empty()) {
+                test=base;
+                test.fhss=run;
+                test.plan.fits=false;
+                test.plan.limit="Apply a list on Matrix FHSS before running Fake: List.";
+                test.observer.reset();
+            } else {
+                auto quote=plan_suite_case(base.suite,base.spread_id,base.label,stop,{},run);
+                if(!quote)return {};
+                test=std::move(*quote);
+                if(test.plan.fits&&test.plan.requires_automatic_tuning&&test.suite!=SpreadTestSuite::eme_cb_lead_in) {
+                    test.plan.fits=false;
+                    test.plan.limit="This suite has no automatic tuning lead-in.";
+                    test.observer.reset();
+                }
+            }
+            test.run=unsigned(4+index);
+            expanded.push_back(std::move(test));
+        }
+    }
+    return expanded;
 }
 
 inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, std::stop_token stop = {}) {

@@ -109,6 +109,10 @@ int run_native_probes(std::string_view selected={}) {
     // the real datapump-gui executable through gui_workflow.
     Launch launch;launch.color=false;launch.simulation=true;launch.page=ui::pages().front().id;
     configure_theme(launch.color);std::vector<void*> windows;
+    if(selected=="--matrix-suite-scrolling") {
+        launch.page=ui::Page::matrix_test_suite;
+        rev_adapter_timing::FixtureTiming fixture_timing{"fixture-11"};RevApp probe(windows,launch);fixture_timing.constructed();rev_adapter_timing::BeforeDestroy destruction_timing{fixture_timing};rev_adapter_timing::step("verify_matrix_suite_scrolling",[&]{probe.verify_matrix_suite_scrolling();});return 0;
+    }
     if(selected=="--choice-presentation") {
         for(bool color:{false,true}) {
             launch.color=color;configure_theme(color);

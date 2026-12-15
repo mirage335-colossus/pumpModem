@@ -9,6 +9,7 @@
 #include "record_interactions.hpp"
 #include "service_queue.hpp"
 #include "chrome_layout.hpp"
+#include "control_layout.hpp"
 #include "record_scroll.hpp"
 #include "record_reconciliation.hpp"
 #include <stdexcept>
@@ -328,6 +329,12 @@ public:
     std::function<bool(bool,bool)> submit;
     std::size_t byte_limit=1024*1024;
     std::function<void(std::string)> error;
+    void apply_transient(const std::string& text) {
+        if(transient_!=text) {transient_=text;redraw();}
+    }
+    bool showing_transient() const {
+        return !transient_.empty()&&Fl::focus()!=this&&active_r()&&input_type()!=FL_HIDDEN_INPUT;
+    }
     void apply(const std::string& text,std::uint64_t cursor_end_revision=0,std::uint64_t history_revision=0) {
         const bool clear_history=history_revision&&history_revision!=history_revision_;
         if(clear_history)history_revision_=history_revision;
@@ -347,6 +354,7 @@ public:
         const std::string inserted(text);replace(edit.start,edit.end,inserted.c_str(),static_cast<int>(inserted.size()));return true;
     }
     int handle(int event) override {
+        if(event==FL_FOCUS||event==FL_UNFOCUS)redraw();
         if(synchronize&&(event==FL_KEYDOWN||event==FL_PASTE||event==FL_SHORTCUT||event==FL_PUSH))synchronize();
         if(event==FL_PASTE) {
             if(!Fl::event_text()) {if(error)error("Clipboard text is unavailable");return 1;}
@@ -359,9 +367,24 @@ public:
         return Fl_Input::handle(event);
     }
 private:
+    std::string transient_;
     std::uint64_t cursor_end_revision_=0;
     std::uint64_t history_revision_=0;
-    void draw() override {theme::DrawStyle style(*this);Fl_Input::draw();}
+    void draw() override {
+        theme::DrawStyle style(*this);
+        Fl_Input::draw();
+        if(!showing_transient())return;
+        const auto frame=box();
+        const int dx=Fl::box_dx(frame),dy=Fl::box_dy(frame);
+        const int left=x()+dx,top=y()+dy,width=std::max(0,w()-Fl::box_dw(frame)),
+                  height=std::max(0,h()-Fl::box_dh(frame));
+        // Keep the native value, selection and undo history untouched. Focus
+        // reveals the configured value before any editing can take place.
+        fl_push_clip(left,top,width,height);fl_color(color());fl_rectf(left,top,width,height);
+        fl_color(textcolor());fl_font(textfont(),textsize());
+        fl_draw(transient_.c_str(),left+3,top,std::max(0,width-6),height,FL_ALIGN_LEFT|FL_ALIGN_INSIDE,nullptr,0);
+        fl_pop_clip();
+    }
     ui::TextEdit propose(std::string_view inserted) {
         auto edit=ui::text_edit(value(),{insert_position(),mark(),insert_position()},inserted,false,byte_limit);
         if(!edit.error.empty()&&error)error(edit.error);
@@ -776,6 +799,13 @@ public:
                     [this](Fl_Group& parent,const ui::Control& control){return document_control(parent,control);});
                 page.document_frame->end();
                 page.scroll->end();
+            } else if(definition.scrollable) {
+                page.scroll=new Fl_Scroll(0,0,1,1);page.scroll->type(Fl_Scroll::VERTICAL_ALWAYS);
+                page.scroll->scrollbar_size(ui::page_scrollbar_width);
+                page.group=page.scroll;
+                page.scroll->begin();
+                page.content=new Fl_Group(0,0,1,1);page.content->box(FL_NO_BOX);
+                page.content->end();page.scroll->end();
             } else {page.group=new Fl_Group(0,0,1,1);page.group->end();}
             pages.emplace(definition.id,std::move(page));
         }
@@ -805,6 +835,7 @@ private:
         const ui::PageDefinition* definition=nullptr;
         Fl_Group* group=nullptr;
         Fl_Scroll* scroll=nullptr;
+        Fl_Group* content=nullptr;
         Fl_Group* document_frame=nullptr;
         FltkDocumentView* document=nullptr;
         std::shared_ptr<const ui::DocumentNode> source;
@@ -816,6 +847,7 @@ private:
     std::shared_ptr<const ui::OverlayDefinition> overlay_definition;
     std::vector<std::unique_ptr<Binding>> overlay_bindings;
     std::unique_ptr<Fl_Widget_Tracker> overlay_focus;
+    Fl_Widget* last_page_focus=nullptr;
     bool restore_overlay_focus=true;
     bool overlay_focus_pending=false,restore_focus_pending=false;
     unsigned callback_depth=0;
@@ -847,6 +879,7 @@ private:
             self.application.set_service_active(self.services.active());
             if(service_was_active!=self.services.active())self.apply();else self.apply_layers();
             if(self.application.page()!=self.shown_page)self.show_page();
+            self.reveal_page_focus();
             if(self.application.smoke_passed())self.scroll_to(self.application.launch.scroll);
         } catch(...) {self.failure_=std::current_exception();self.application.close();}
         if(!self.application.finished())Fl::repeat_timeout(.004,timer_callback,&self);
@@ -871,7 +904,8 @@ private:
             const auto& control=*declaration.control;
             if(control.document_only&&!surface)continue;
             auto binding=std::make_unique<Binding>();auto& b=*binding;b.control=&control;b.declarations=controls;
-            auto* parent=surface?surface:control.persistent?background:pages.at(control.page).group;parent->begin();
+            auto& page=pages.at(control.page);
+            auto* parent=surface?surface:control.persistent?background:page.content?page.content:page.group;parent->begin();
             b.group=new NativeControlGroup(control);b.group->dispatch=[this,c=&control](ui::Command command){application.gesture(*c,command);};b.group->begin();
             if(control.menu==ui::Menu::none) {
                 b.label=new NativeLiteralText;b.label->align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE|FL_ALIGN_CLIP);b.label->labelsize(control.font_size);
@@ -995,10 +1029,12 @@ private:
         };
         return host;
     }
-    void layout_binding(Binding& b,const BindingPresentation& view) {
+    void layout_binding(Binding& b,const BindingPresentation& view,int scroll_y=0) {
         const auto& c=*b.control;
-        const auto& geometry=view.geometry;
-        b.presentation.applied_layout(geometry,c.font_size);
+        auto geometry=view.geometry;
+        b.presentation.applied_layout(view.geometry,c.font_size);
+        for(auto* rect:{&geometry.frame,&geometry.widget,&geometry.label,&geometry.suggestions,&geometry.caption})
+            rect->y-=scroll_y;
         if(b.choice)b.choice->popup_upward=geometry.popup_upward;
         for(auto* menu:{b.menu,b.suggestions})if(menu)menu->popup_upward=geometry.popup_upward;
         visible(b.group,view.visible);
@@ -1029,7 +1065,8 @@ private:
             label(b.label,view.control.label);
             if(c.kind==ui::Kind::label)b.label->labelcolor(text_color(state.text_tone,view.enabled));
         }
-        if(b.input){b.input->byte_limit=c.byte_limit;b.input->readonly(c.read_only);b.input->apply(ui::editor_text(state,view.enabled),state.text_cursor_end_revision,state.text_history_revision);}
+        if(b.input){b.input->byte_limit=c.byte_limit;b.input->readonly(c.read_only);b.input->apply(ui::editor_text(state,view.enabled),state.text_cursor_end_revision,state.text_history_revision);
+            b.input->apply_transient(view.enabled&&!c.read_only?state.transient_text:std::string{});}
         if(b.editor){b.editor->byte_limit=c.byte_limit;b.editor->read_only=c.read_only;if(b.editor->tab_nav()!=c.tab_navigation)b.editor->tab_nav(c.tab_navigation);b.editor->apply(ui::editor_text(state,view.enabled),state.text_cursor_end_revision,state.text_history_revision);}
         if(b.presentation.update_options(view.options,Fl::grab()!=nullptr)) {
             for(auto* menu:std::initializer_list<Fl_Menu_*>{b.choice,b.suggestions,b.menu})
@@ -1062,11 +1099,24 @@ private:
             const auto found=std::find_if(tabs.begin(),tabs.end(),[&](const auto& item){return item.first==tab.page;});
             place(found->second,tab.frame);
         }
-        for(auto& [id,page]:pages) {(void)id;place(page.group,page_bounds);}
+        for(auto& [id,page]:pages) {
+            if(!page.content) {place(page.group,page_bounds);continue;}
+            const int height=ui::page_scroll_content_height(id,page_bounds,controls_,[&](const ui::Control& c) {
+                return application.control_layout(c,window->w(),window->h(),controls_);
+            });
+            // Resizing the viewport must not scale the retained controls.
+            page.scroll->Fl_Widget::resize(page_bounds.x,page_bounds.y,page_bounds.w,page_bounds.h);
+            const int scroll=std::clamp(page.scroll->yposition(),0,std::max(0,height-page_bounds.h));
+            page.scroll->scroll_to(0,scroll);
+            page.content->Fl_Widget::resize(page_bounds.x,page_bounds.y-scroll,
+                std::max(0,page_bounds.w-ui::page_scrollbar_width),height);
+            page.content->init_sizes();
+        }
         for(auto* item:current_bindings()) {
             auto& b=*item;const auto& c=*b.control;
             const auto view=binding_presentation(application,c,b.menu_items,window->w(),window->h(),b.declarations);
-            layout_binding(b,view);
+            const auto& page=pages.at(c.page);
+            layout_binding(b,view,!c.surface&&!c.persistent&&page.content?page.scroll->yposition():0);
         }
         update_documents();desktop_layout.applied_layout(page_bounds,tabs_bounds,tab_layout);
         apply_layers();window->redraw();
@@ -1109,6 +1159,22 @@ private:
         // Keep a held tab's native state until the click or drag completes.
         for(auto& [id,button]:tabs)if(Fl::pushed()!=button)button->value(id==shown_page);
         window->redraw();
+    }
+    void reveal_page_focus() {
+        auto* focus=Fl::focus();
+        if(focus==last_page_focus)return;
+        last_page_focus=focus;
+        auto& page=pages.at(shown_page);
+        if(!page.content||!focus)return;
+        auto* control=focus;
+        while(control&&control->parent()!=page.content)control=control->parent();
+        if(!control)return;
+        const int top=control->y()-ui::label_height;
+        const int bottom=control->y()+control->h();
+        int scroll=page.scroll->yposition();
+        if(top<page.scroll->y())scroll+=top-page.scroll->y();
+        else if(bottom>page.scroll->y()+page.scroll->h())scroll+=bottom-page.scroll->y()-page.scroll->h();
+        page.scroll->scroll_to(0,std::clamp(scroll,0,std::max(0,page.content->h()-page.scroll->h())));
     }
     void apply() {
         apply_window_sizing();
@@ -1204,7 +1270,12 @@ private:
         }
     }
     void scroll_to(double fraction) {
-        auto& page=pages.at(shown_page);if(!page.scroll||!page.document)return;
+        auto& page=pages.at(shown_page);
+        if(page.content) {
+            const int maximum=std::max(0,page.content->h()-page.scroll->h());
+            page.scroll->scroll_to(0,static_cast<int>(fraction*maximum));return;
+        }
+        if(!page.scroll||!page.document)return;
         const int maximum=std::max(0,page.document->content_height()+ui::document_top_padding+ui::document_bottom_padding-page.scroll->h());
         page.scroll->scroll_to(0,static_cast<int>(fraction*maximum));
     }
@@ -1215,7 +1286,9 @@ private:
             const ui::FieldState empty;const auto& state=c.field==ui::Field::count?empty:application.field(c.field);
             if(!state.visible)continue;
             const auto expected=application.control_layout(c,window->w(),window->h(),b.declarations).frame;
-            if(b.group->x()!=expected.x||b.group->y()!=expected.y||b.group->w()!=expected.w||b.group->h()!=expected.h)
+            const auto& page=pages.at(c.page);
+            const int scroll=!c.surface&&!c.persistent&&page.content?page.scroll->yposition():0;
+            if(b.group->x()!=expected.x||b.group->y()!=expected.y-scroll||b.group->w()!=expected.w||b.group->h()!=expected.h)
                 throw std::runtime_error("FLTK control diverged from shared layout: "+std::string(c.label));
         }
         for(const auto& [id,page]:pages)if(page.document) {

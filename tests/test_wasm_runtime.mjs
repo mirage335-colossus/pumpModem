@@ -252,9 +252,12 @@ const matrixTransmitBits=()=>snapshot.controls.find(item=>item.kind==='text'&&it
 const matrixMessageText=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Message text'));
 const matrixLayout=()=>{
     const ratio=matrixObserverRatio().geometry.frame,security=control('Security').geometry.frame;
+    const warning=control('WARNING - Amateur (public)')?.geometry.frame;
     const keyfile=control('Generate keyfile…').geometry.frame;
-    assert(ratio.y===security.y&&ratio.x>=keyfile.x+keyfile.w&&ratio.w>0&&ratio.x+ratio.w<=snapshot.layout.width,
-        'Matrix observer ratio does not fit on the keyfile row');
+    assert(warning&&ratio.x===warning.x&&ratio.y+ratio.h===warning.y&&
+        ratio.y>=security.y-8&&warning.y+warning.h<=security.y+security.h&&
+        ratio.x>=keyfile.x+keyfile.w&&ratio.w>0&&warning.x+warning.w<=snapshot.layout.width,
+        'Matrix observer ratio and Amateur warning do not fit on separate lines of the keyfile row');
     const scope=matrixScope().geometry.frame,waterfall=matrixWaterfall().geometry.frame;
     const phase=matrixPhase().geometry.frame,decision=matrixDecision().geometry;
     const scroll=matrixScroll().geometry.frame;
@@ -486,29 +489,40 @@ const hfSuiteActions=['HF IC-7100 All Spreads','HF GPSDO - All Spreads','HF Medi
     'HF Free-Running Crystal - All Spreads'];
 const sub9SuiteActions=['Sub9kHz GPSDO TCXO - All Spreads','Sub9kHz GPSDO OCXO - All Spreads'];
 const emeSuiteActions=['EME GPSDO OCXO - Focused','EME GPSDO hobbyist XO - Focused','EME Wide IF',
-    'EME CB-class Lead-in','EME IC-class Lead-in'];
+    'EME Mediocre Lead-in','EME IC-7100 Lead-in'];
 const emeAllAction='EME - All Test Suites';
 const acousticSuiteAction='Acoustic - All Spreads';
 const acousticAllAction='Acoustic - All Test Suites';
-const vhfUhfActions=['VHF CB-class All-Spreads','VHF IC-class All-Spreads','VHF GPSDO All-Spreads',
-    'UHF IC-class All-Spreads','UHF GPSDO All-Spreads'];
+const vhfUhfActions=['VHF Mediocre All-Spreads','VHF IC-7100 All-Spreads','VHF GPSDO All-Spreads',
+    'UHF IC-7100 All-Spreads','UHF GPSDO All-Spreads'];
 const vhfUhfAllAction='VHF and UHF All Test Suites';
 const clockSuiteAction='HF Mediocre - All Spreads (clock sync)';
 const suiteActions=[...hfSuiteActions,clockSuiteAction,...sub9SuiteActions,...emeSuiteActions,emeAllAction,acousticSuiteAction,acousticAllAction,
     ...vhfUhfActions,vhfUhfAllAction,'HF - All Test Suites','Sub9kHz - All Test Suites','All Test Suites'];
 const suiteHeadings=['HF IC-7100','HF GPSDO','HF Mediocre','HF Free-Running Crystal'];
 const sub9SuiteHeadings=['Sub9kHz GPSDO TCXO','Sub9kHz GPSDO OCXO'];
-const emeSuiteHeadings=['EME GPSDO OCXO','EME GPSDO hobbyist XO','EME IC-7100-class Wide IF',
-    'EME CB-class Lead-in','EME IC-class Lead-in'];
+const emeSuiteHeadings=['EME GPSDO OCXO','EME GPSDO hobbyist XO','EME IC-7100 Wide IF',
+    'EME Mediocre Lead-in','EME IC-7100 Lead-in'];
 const acousticSuiteHeading='Acoustic';
-const vhfUhfHeadings=['VHF CB-class','VHF IC-class','VHF GPSDO','UHF IC-class','UHF GPSDO'];
+const vhfUhfHeadings=['VHF Mediocre','VHF IC-7100','VHF GPSDO','UHF IC-7100','UHF GPSDO'];
 const earlierSuiteHeadings=[...suiteHeadings,...sub9SuiteHeadings,...emeSuiteHeadings,acousticSuiteHeading];
 assert(suiteActions.every(label=>control(label)?.enabled),'A Matrix test suite action is unavailable');
-assert.equal(control('UHF CB-Class All-Spreads'),undefined,'Matrix still displays the unsupported UHF CB-class action');
+assert.equal(control('UHF Mediocre All-Spreads'),undefined,'Matrix still displays the unsupported UHF Mediocre action');
 assert.equal(control('Cancel')?.enabled,false);
 assert.equal(control('Test to Fail')?.kind,'toggle','Matrix Test Suites omitted the browser toggle');
 assert.equal(control('Test to Fail')?.checked,false,'Matrix Test Suites defaulted to continuous mode');
 const overlapLabels=[1,2,3].map(n=>`Run ${n} wrong-key overlap`);
+const fhssLabels=[4,5,6].flatMap(n=>[`Run ${n} FHSS`,`Run ${n} FHSS dwell`,`Run ${n} FHSS loss`]);
+const fhssDefaults=['fake-fcc','0.4','30','fake-fcc','20','30','fake-fcc','40','30'];
+assert.deepEqual(fhssLabels.map(label=>control(label)?.selected),fhssDefaults,
+    'Matrix Test Suites changed its FHSS defaults');
+for(const n of [4,5,6]) {
+    assert.deepEqual(control(`Run ${n} FHSS`).options.map(o=>o.id),['skip','fake-fcc','fake-eu','fake-list']);
+    assert.deepEqual(control(`Run ${n} FHSS dwell`).options.map(o=>o.id),['auto','0.4','1','2','4','10','20','40']);
+    assert.deepEqual(control(`Run ${n} FHSS loss`).options.map(o=>o.id),
+        ['1','5','10','20','30','40','50','60','70','80','90','95','99']);
+}
+assert.equal(snapshot.layout.scrollPage,'matrix-test-suite','Matrix Test Suites is not a scrollable page');
 assert.deepEqual(overlapLabels.map(label=>control(label)?.selected),['-20dB','-3dB','no overlap']);
 for(const label of overlapLabels) {
     assert.deepEqual(control(label).options.map(o=>o.label),['skip','no overlap','+3dB','-3dB','-10dB','-20dB']);
@@ -548,8 +562,8 @@ const falseActions=snapshot.controls.filter(item=>item.kind==='action'&&insideGr
 assert.deepEqual(falseActions.map(item=>item.label).sort(),[
     'False Admissions All Test Suites','HF IC-7100','HF GPSDO','HF Mediocre','HF Free-Running Crystal',
     'Sub9kHz GPSDO TCXO','Sub9kHz GPSDO OCXO','EME GPSDO OCXO','EME GPSDO hobbyist XO',
-    'EME Wide IF','EME CB-class Lead-in','EME IC-class Lead-in','Acoustic','VHF CB-class',
-    'VHF IC-class','VHF GPSDO','UHF IC-class','UHF GPSDO'
+    'EME Wide IF','EME Mediocre Lead-in','EME IC-7100 Lead-in','Acoustic','VHF Mediocre',
+    'VHF IC-7100','VHF GPSDO','UHF IC-7100','UHF GPSDO'
 ].sort(),'The browser omitted a False Admissions preset');
 assert(falseActions.every(item=>item.enabled),'A False Admissions action was disabled while idle');
 assert([suiteSettings,'HF - All Test Suites',...hfSuiteActions].every(label=>insideGroup(hfFrame,control(label))),
@@ -567,20 +581,35 @@ assert(['All Test Suites','Cancel','Test to Fail',...suiteGraphs.map(graph=>grap
     control(label).geometry.frame.y>=falseAdmissionsFrame.y+falseAdmissionsFrame.h),'A global control is inside a Matrix suite group');
 const resultsFrame=control('Test suite results').geometry.frame;
 assert(resultsFrame.y>=control('All Test Suites').geometry.frame.y+control('All Test Suites').geometry.frame.h&&
-    resultsFrame.y+resultsFrame.h<=snapshot.layout.height&&resultsFrame.h>=80,
-    'The suite results are too small or overlap controls at minimum window size');
+    resultsFrame.h>=160&&resultsFrame.x+resultsFrame.w<=snapshot.layout.page.x+snapshot.layout.page.w,
+    'The suite results are too small or overlap controls in the scrollable page');
 await send(encodeViewport(suiteWidth,suiteHeight));
 await wait(()=>snapshot.layout.width===suiteWidth&&snapshot.layout.height===suiteHeight);
 // Observe the renderer make progress on the shorter Acoustic round before cancelling.
+await act(2,control('Run 4 FHSS').id,'skip');
+await act(2,control('Run 5 FHSS').id,'fake-eu');
+await act(2,control('Run 6 FHSS loss').id,'99');
 const falseAcoustic=falseActions.find(item=>item.label==='Acoustic');
 await act(4,falseAcoustic.id);
 await wait(()=>suiteResults()?.startsWith('False Admissions')&&
     suiteResults().includes('Wrong-key transmission · Target 1200 s')&&
     /Rendered IQ samples CPU [1-9]/.test(suiteResults()));
 assert.doesNotMatch(suiteResults(),/Run [123] · /);
+assert.doesNotMatch(suiteResults(),/Run [456] · |FHSS loss/);
 await act(4,control('Cancel').id);
 await wait(()=>suiteResults()?.includes('Cancelled')&&control('False Admissions All Test Suites')?.enabled);
 assert(!suiteResults().includes(' · Failed'),'The browser could not start the Acoustic plan');
+for(let i=0;i<fhssLabels.length;i++)await act(2,control(fhssLabels[i]).id,fhssDefaults[i]);
+// Check the three FHSS runs on one short case, then cancel the batch.
+await act(4,control('Acoustic - All Spreads').id);
+await wait(()=>suiteResults()?.includes('Run 4 · Fake: FCC · 0.4 s dwell · 30% FHSS loss · ')&&
+    suiteResults().includes('Run 5 · Fake: FCC · 20 s dwell · 30% FHSS loss · ')&&
+    suiteResults().includes('Run 6 · Fake: FCC · 40 s dwell · 30% FHSS loss · '));
+assert(fhssLabels.every(label=>!control(label).enabled),'An active suite allowed editing its FHSS settings');
+await act(4,control('Cancel').id);
+await wait(()=>suiteResults()?.includes('Cancelled')&&control('Acoustic - All Spreads')?.enabled);
+assert(fhssLabels.every(label=>control(label).enabled),'Cancelling a suite left FHSS controls locked');
+for(const n of [4,5,6])await act(2,control(`Run ${n} FHSS`).id,'skip');
 // Keep the full spread/plan checks below on the standalone baseline.
 await act(2,control(overlapLabels[0]).id,'skip');
 await act(2,control(overlapLabels[1]).id,'skip');
@@ -604,7 +633,7 @@ assert.match(combinedReport,/Highest planned loss on a 0\.1 dB grid up to 210 dB
 assert.match(combinedReport,/Oscillator environment · Auto \(verified GPSDO lock, indoor operation otherwise\)/);
 const vhfUhfCeiling=/VHF\/UHF · 40 W TX · 144\/450 MHz RF shift · Highest planned loss on a 0\.1 dB grid up to 250 dB/;
 assert.match(combinedReport,vhfUhfCeiling);
-assert(!combinedReport.includes('\nUHF CB-class\n'),'All Test Suites scheduled the removed UHF CB-class suite');
+assert(!combinedReport.includes('\nUHF Mediocre\n'),'All Test Suites scheduled the removed UHF Mediocre suite');
 const suiteSections=(report,headings)=>{
     const offsets=headings.map(heading=>report.indexOf(`\n${heading}\n`));
     assert(offsets.every((offset,index)=>offset>=0&&(index===0||offset>offsets[index-1])),
@@ -715,7 +744,7 @@ await wait(()=>suiteResults()?.includes('\nUHF GPSDO\n')&&suiteResults()?.includ
 const vhfUhfReport=suiteResults().replace(/^Run 3 · no overlap · /gm,'');
 checkFreshSuiteSeeds(vhfUhfReport);
 assert.match(vhfUhfReport,vhfUhfCeiling);
-assert(!vhfUhfReport.includes('\nUHF CB-class\n'),'VHF and UHF All Test Suites scheduled the removed UHF CB-class suite');
+assert(!vhfUhfReport.includes('\nUHF Mediocre\n'),'VHF and UHF All Test Suites scheduled the removed UHF Mediocre suite');
 assert(earlierSuiteHeadings.every(heading=>!vhfUhfReport.includes(`\n${heading}\n`)),
     'VHF and UHF All Test Suites also queued another test family');
 checkVhfUhfSections(suiteSections(vhfUhfReport,vhfUhfHeadings));
@@ -978,8 +1007,8 @@ const matrixBudgetPresets=[
         ['-132','HF 10.1MHz -132 dBm/Hz'],['-137','HF 14.0MHz -137 dBm/Hz'],
         ['-140','HF 18.0MHz -140 dBm/Hz'],['-143','HF 21.0MHz -143 dBm/Hz'],
         ['-144','HF 24.0MHz -144 dBm/Hz'],['-146','HF 28.0MHz -146 dBm/Hz'],
-        ['-153','HF 50.0MHz -153 dBm/Hz'],['-165','HF 144.0MHz -165 dBm/Hz'],
-        ['-173','VHF 420.0MHz -173 dBm/Hz'],['-89','Sub9kHz Night -89dBm/Hz'],
+        ['-153','HF 50.0MHz -153 dBm/Hz'],['-165','VHF 144.0MHz -165 dBm/Hz'],
+        ['-173','UHF 420.0MHz -173 dBm/Hz'],['-89','Sub9kHz Night -89dBm/Hz'],
         ['-94','Sub9kHz Day -94dBm/Hz'],['-178','EME -178 dBm/Hz']]],
     ['RF shift',[
         ['0','0 kHz'],['1000000','1,000 kHz'],['3500000','3,500 kHz'],['7000000','7,000 kHz'],
@@ -1014,8 +1043,8 @@ const matrixPresets=[
         spread:'sub9-best',shift:0,carrier:8125,waveform:'auto',command:'--tx-power 50mW --path-loss-db 109 --noise-dbm-hz -89'}],
     ['EME',{power:'1500',unit:'w',loss:'186',noise:'-178',margin:'3',baseband:'crystal',rf:'gpsdo-xo',
         spread:'eme-focused',shift:5.8e9,carrier:'Auto',waveform:'auto',command:'--tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178'}],
-    ['HF',{power:'2',unit:'mw',loss:'150',noise:'-170',margin:'3',baseband:'crystal',rf:'cb-ssb',
-        spread:'hf-worst',shift:3e7,carrier:'Auto',waveform:'auto',command:'--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170'}],
+    ['HF',{power:'2',unit:'mw',loss:'140',noise:'-146',margin:'3',baseband:'crystal',rf:'ic-7100',
+        spread:'hf-worst',shift:3e7,carrier:'Auto',waveform:'auto',command:'--tx-power 2mW --path-loss-db 140 --noise-dbm-hz -146'}],
     ['VHF',{power:'40',unit:'w',loss:'200',noise:'-174',margin:'3',baseband:'crystal',rf:'ic-7100',
         spread:'hf-best',shift:1.44e8,carrier:'Auto',waveform:'auto',command:'--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174'}],
     ['UHF',{power:'40',unit:'w',loss:'200',noise:'-174',margin:'3',baseband:'crystal',rf:'ic-7100',

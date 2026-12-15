@@ -51,6 +51,7 @@ Tone tone(ui::TextTone value) {
     switch(value) {
     case ui::TextTone::muted:return Tone::muted;case ui::TextTone::data:return Tone::data;
     case ui::TextTone::inverse:return Tone::inverse;case ui::TextTone::negative:return Tone::negative;
+    case ui::TextTone::alert:return Tone::alert;
     case ui::TextTone::discouraged:return Tone::discouraged;
     default:return Tone::normal;
     }
@@ -351,8 +352,13 @@ struct Session::Impl {
             dropdown(geometry.widget,value.empty()?ui::choice_placeholder:value,focused,item.enabled,field_tone(ui::choice_text_tone(state)));break;
         }
         case ui::Kind::text: {
-            render_editor(editor(item),geometry.widget,focused,item.enabled,c.multiline,field_tone(state.text_tone));
-            if(state.text.empty()&&c.empty_text[0]) {
+            auto& e=editor(item);
+            const bool transient=item.enabled&&!focused&&!c.multiline&&!state.transient_text.empty();
+            if(transient) {
+                Editor display;display.text=state.transient_text;
+                render_editor(display,geometry.widget,false,true,false,field_tone(state.text_tone));
+            } else render_editor(e,geometry.widget,focused,item.enabled,c.multiline,field_tone(state.text_tone));
+            if(!transient&&e.text.empty()&&c.empty_text[0]) {
                 if(c.multiline)text(editor_content(geometry.widget),c.empty_text,Tone::muted,item.enabled);
                 else line_text(editor_content(geometry.widget,false),c.empty_text,Tone::muted,item.enabled);
             }

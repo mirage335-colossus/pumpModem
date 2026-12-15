@@ -86,7 +86,8 @@ to Simulation or clears the plots. The receiver retains exact bits and
 shows possible text interpretations. Both peers use the same quiet-slot
 count, defaulting to one.
 Console holds Security, the named key entry selector, and the keyfile open
-and generation actions. **Observer/RX** on that row compares a same-site
+and generation actions. **Observer/RX** sits above the Amateur warning in
+the same row. It compares a same-site
 observer's modeled detection time with one DATA word in the
 accepted link plan. Both security modes show the same estimate for a given link.
 The Console and suite log use up to four significant figures. During edits
@@ -106,6 +107,17 @@ previous mode selected. An empty or invalid draft preserves the last
 applied list. The Console reports the active RF channel count. The link
 plan and FHSS page distinguish channel count from dwells per DATA word.
 The three Fake modes keep the audio IF and external radio tuning fixed.
+During FHSS transmission, **RF shift** displays the current scheduled shift.
+Opening the dropdown still shows its ordinary choices and configured value.
+The diagnostic follows audio supplied for playback and the transmit clock.
+The audio device can introduce additional latency. The display returns to
+the configured value during quiet slots and when transmission stops.
+
+**Rejected** and **Apply a list** appear in bright red and disable
+**Transmit**, including noise transmission. Resolve a rejected setting by
+applying a valid configuration. For a missing or rejected list, apply a valid
+list or explicitly choose an available FHSS mode. A retained link cannot be
+sent while the warning is active.
 [Channel sets, keyed order and Auto dwell](matrix-modem.md#matrix-rf-hopping)
 
 The next row after the oscillator settings contains **Clock sync**, **Region**,
@@ -123,7 +135,8 @@ Wide EME DATA to assist external tuning. A declared-model simulation can
 exercise the tuner and reports its commanded offset and step count.
 Matrix Simulation holds channel and receiver settings plus the emitted
 composite preview. Matrix Processing holds processing details and the raw
-acquisition aperture diagnostic. Test Suites is the last Matrix tab.
+acquisition aperture diagnostic. **Test Suites** is the last Matrix tab.
+Scroll the page to reach the remaining controls and the results panel.
 **Clock sync stress** sits at the top left and runs HF Mediocre independently with
 10 ms clock accuracy, 10 ms total region, 0 ms offset and 70 ms audio lag
 per station. It leaves the Console settings and aggregate suites unchanged.
@@ -133,7 +146,7 @@ and OCXO suites. The full-width HF group below shows the link settings and
 210 dB ceiling shared by its four oscillator suites.
 The boxed Earth–Moon–Earth group runs 5.8 GHz
 focused tests with verified GPSDO references, custom wide EME capture, and
-late entry during an IC-class lead-in and automatic tuning during a CB-class
+late entry during an IC-7100 lead-in and automatic tuning during a Mediocre
 lead-in. The boxed Acoustic
 group runs None and Acoustic Worst at the 96 dB sensitivity ceiling with Auto
 waveform selection. On Console, the preset selector at the right end of the tabs offers
@@ -144,10 +157,12 @@ and the larger outgoing text QR stays on the Console. Developer mode shows
 A complete pasted link command starts from the default IF, tuner and timing settings.
 A partial command edits its supplied fields.
 The tab runs individual suites, all suites in a selected group, or all regular
-reception suites. Three wrong-key selectors default to −20 dB, −3 dB and
-no overlap. Each enabled run tests the same intended link at the selected
-relative interference power. Skip omits a run. The separate False Admissions
-group always runs its own background and wrong-key controls.
+reception suites. Wrong-key runs 1–3 default to −20 dB, −3 dB and
+no overlap. Runs 4–6 each have **FHSS**, **FHSS dwell** and **FHSS loss**
+selectors. Their defaults are **Fake: FCC**, dwells of **0.4 s**, **20 s**
+and **40 s** respectively, and **30%** loss per transmitted dwell.
+**Skip** omits a run. The separate False Admissions group always runs
+its own background and wrong-key controls, independent of all six selectors.
 It shows CPU and GPU activity and admits concurrent cases on native builds.
 Completed replays log an estimated processing ceiling relative to real time,
 with receiver timing, scoring contention and concurrent-case overlap.

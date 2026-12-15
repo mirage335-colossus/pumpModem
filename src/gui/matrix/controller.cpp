@@ -150,10 +150,23 @@ std::string observer_duration(double seconds) {
         <<(seconds>=1.?seconds:seconds*1000.)<<(seconds>=1.?" s":" ms");
     return out.str();
 }
-std::string fhss_description(const datapump::matrix::Profile& p) {
+const char* fhss_mode_name(datapump::matrix::FhssMode mode) {
     using Mode=datapump::matrix::FhssMode;
-    if(!p.fhss.enabled())return "FHSS off";
-    const auto mode=p.fhss.mode==Mode::fcc?"Fake: FCC":p.fhss.mode==Mode::eu?"Fake: EU":"Fake: List";
+    switch(mode) {
+    case Mode::fcc:return "Fake: FCC";
+    case Mode::eu:return "Fake: EU";
+    case Mode::list:return "Fake: List";
+    case Mode::off:return "FHSS off";
+    }
+    throw std::invalid_argument("Unknown Matrix FHSS mode");
+}
+bool suite_run_control(Field field) {
+    return (field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3)||
+           (field>=Field::matrix_suite_fhss_4&&field<=Field::matrix_suite_loss_6);
+}
+std::string fhss_description(const datapump::matrix::Profile& p) {
+    const auto mode=fhss_mode_name(p.fhss.mode);
+    if(!p.fhss.enabled())return mode;
     const auto count=1+(p.block_samples()-1)/p.dwell_samples();
     return std::string(mode)+" · "+std::to_string(p.fhss.shifts_hz.size())+" RF channels · "+
         launch_command::format_number(p.fhss.dwell_ms/1000.)+" s dwell · "+
@@ -172,8 +185,8 @@ constexpr LinkPreset link_presets[]{
     {"eme","EME","--tx-power 1500W --path-loss-db 186 --noise-dbm-hz -178 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator gpsdo-xo --spread-preset eme-focused "
         "--waveform auto --shift 5.8e+09 --carrier auto --oscillator-environment verified-lock"},
-    {"hf","HF","--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170 --extra-margin-db 3 "
-        "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-worst "
+    {"hf","HF","--tx-power 2mW --path-loss-db 140 --noise-dbm-hz -146 --extra-margin-db 3 "
+        "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-worst "
         "--waveform auto --shift 3e+07 --carrier auto --oscillator-environment auto"},
     {"vhf","VHF","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best "
@@ -523,8 +536,8 @@ struct Controller::Impl {
             {"-144","HF 24.0MHz -144 dBm/Hz"},
             {"-146","HF 28.0MHz -146 dBm/Hz"},
             {"-153","HF 50.0MHz -153 dBm/Hz"},
-            {"-165","HF 144.0MHz -165 dBm/Hz"},
-            {"-173","VHF 420.0MHz -173 dBm/Hz"},
+            {"-165","VHF 144.0MHz -165 dBm/Hz"},
+            {"-173","UHF 420.0MHz -173 dBm/Hz"},
             {"-89","Sub9kHz Night -89dBm/Hz"},{"-94","Sub9kHz Day -94dBm/Hz"},{"-178","EME -178 dBm/Hz"}};
         fields[index(Field::matrix_link_reserve)].text="10";
         auto& rf_shift=fields[index(Field::matrix_link_rf_shift)];
@@ -619,6 +632,20 @@ struct Controller::Impl {
             for(const auto& option:wrong_key_overlap_choices)
                 field.options.push_back({std::string(option.name),std::string(option.name),true});
         }
+        const auto default_hops=default_suite_fhss_runs();
+        for(std::size_t i=0;i<default_hops.size();++i) {
+            auto& mode=fields[index(Field::matrix_suite_fhss_4)+i];
+            mode.options=fields[index(Field::matrix_fhss)].options;
+            mode.options.front()={"skip","Skip"};
+            mode.selected="fake-fcc";
+            auto& duration=fields[index(Field::matrix_suite_dwell_4)+i];
+            duration.options=dwell.options;
+            duration.selected=launch_command::format_number(default_hops[i].channels.dwell_ms/1000.);
+            auto& loss=fields[index(Field::matrix_suite_loss_4)+i];
+            loss.selected=std::to_string(default_hops[i].loss_percent);
+            for(const auto percent:suite_loss_percentages)
+                loss.options.push_back({std::to_string(percent),std::to_string(percent)+"%"});
+        }
         fields[index(Field::matrix_history_scroll)].scroll.page=Waterfall::live_viewport_rows;
         for(const auto field:{Field::matrix_source,Field::matrix_profile,Field::matrix_position_pool,Field::matrix_compute,Field::matrix_channel,Field::matrix_device,
             Field::matrix_start_mode,Field::matrix_hopping,Field::matrix_search_kind,Field::matrix_covariance_mode,
@@ -659,6 +686,23 @@ struct Controller::Impl {
     std::string link_feedback_result;
     std::string link_error;
     bool link_draft_changed=true, link_command_edited=false;
+    // Rejected commands and list applications leave the last accepted link
+    // intact. Keep an independent latch so it cannot be transmitted by mistake.
+    enum class TransmitBlock { none, list, command, link, waveform };
+    TransmitBlock transmit_block=TransmitBlock::none;
+    bool resolve_list_on_apply=false;
+    void block_transmit(TransmitBlock reason,std::string feedback) {
+        transmit_block=reason;
+        resolve_list_on_apply=false;
+        link_apply_at.reset();
+        link_feedback_until.reset();
+        link_feedback_result.clear();
+        fields[index(Field::matrix_link_status)].text=std::move(feedback);
+    }
+    bool transmit_blocked() const {
+        return transmit_block!=TransmitBlock::none||
+            (link_draft_changed&&(!draft_link||!draft_link->fits));
+    }
     bool simulation_search_edited=false;
     bool report_pending_link_result=true;
     std::string applied_simulation_description;
@@ -675,6 +719,7 @@ struct Controller::Impl {
         bool false_admissions;
         bool clock_sync_stress;
         std::array<std::string,3> overlap_choices;
+        SuiteFhssRuns fhss_runs;
     };
     std::optional<SuiteRequest> requested_suite;
     bool suite_running=false, suite_cancelling=false;
@@ -705,6 +750,12 @@ struct Controller::Impl {
     std::chrono::steady_clock::time_point notice_until{};
     std::chrono::steady_clock::duration transmit_quiet_duration{};
     std::atomic<std::uint64_t> transmit_frames=0, transmit_total_frames=0;
+    std::optional<datapump::Crypto> transmit_fhss_key;
+    std::optional<datapump::matrix::PlaybackFhssSchedule> transmit_fhss_schedule;
+    std::optional<datapump::matrix::PlaybackFhssPosition> transmit_fhss_position;
+    std::vector<std::uint16_t> transmit_fhss_words;
+    ReplayClock::time_point transmit_fhss_started{};
+    bool transmit_fhss_active=false;
     std::uint64_t simulated_frames=0, simulation_total_frames=0;
     ReplayClock::time_point operation_started{};
     std::optional<double> last_simulation_seconds;
@@ -1245,6 +1296,35 @@ struct Controller::Impl {
         else if(audio_default_explicit)settings.audio_error="default";
         return settings;
     }
+    static datapump::matrix::Fhss hop_settings(std::string_view mode,std::string_view dwell,std::string_view list) {
+        using datapump::matrix::FhssMode;
+        datapump::matrix::Fhss hops;
+        switch(fhss::parse(mode)) {
+        case fhss::Preference::off:break;
+        case fhss::Preference::fcc:hops.mode=FhssMode::fcc;break;
+        case fhss::Preference::eu:hops.mode=FhssMode::eu;break;
+        case fhss::Preference::list:
+            hops.mode=FhssMode::list;
+            if(!list.empty())hops.shifts_hz=fhss::parse_list(list);
+            break;
+        }
+        if(dwell!="auto") {
+            for(const auto ms:datapump::matrix::fhss_dwells_ms)
+                if(dwell==launch_command::format_number(ms/1000.))hops.dwell_ms=ms;
+            if(!hops.dwell_ms)throw std::invalid_argument("Unsupported Matrix FHSS dwell.");
+        }
+        return hops;
+    }
+    SuiteFhssRuns suite_hop_settings() const {
+        SuiteFhssRuns runs{};
+        for(std::size_t i=0;i<runs.size();++i) {
+            const auto& mode=fields[index(Field::matrix_suite_fhss_4)+i].selected;
+            if(mode=="skip")continue;
+            runs[i].channels=hop_settings(mode,fields[index(Field::matrix_suite_dwell_4)+i].selected,applied_fhss_list);
+            runs[i].loss_percent=static_cast<unsigned>(std::stoul(fields[index(Field::matrix_suite_loss_4)+i].selected));
+        }
+        return runs;
+    }
     static datapump::matrix::LinkInputs link_inputs(const launch_command::MatrixLinkPatch& settings) {
         if(!settings.transmit_power||!settings.path_loss_db||!settings.noise_dbm_hz||!settings.reserve_db||
            !settings.shift_hz||!settings.baseband_oscillator||!settings.shift_oscillator||!settings.spread)
@@ -1259,23 +1339,10 @@ struct Controller::Impl {
             .spread=*settings.spread};
         inputs.nominal_rf_shift_hz=settings.shift_hz;
         inputs.cdma_channel=settings.cdma_channel.value_or(0);
-        using datapump::matrix::FhssMode;
-        switch(fhss::parse(settings.fhss.value_or("off"))) {
-        case fhss::Preference::off:break;
-        case fhss::Preference::fcc:inputs.fhss.mode=FhssMode::fcc;break;
-        case fhss::Preference::eu:inputs.fhss.mode=FhssMode::eu;break;
-        case fhss::Preference::list:
-            if(!settings.fhss_list||settings.fhss_list->empty())
-                throw std::invalid_argument("Enter RF Shift frequencies on the FHSS tab and choose Apply list.");
-            inputs.fhss.mode=FhssMode::list;
-            inputs.fhss.shifts_hz=fhss::parse_list(*settings.fhss_list);
-            break;
-        }
-        if(settings.fhss_dwell&&*settings.fhss_dwell!="auto") {
-            for(const auto ms:datapump::matrix::fhss_dwells_ms)
-                if(*settings.fhss_dwell==launch_command::format_number(ms/1000.))inputs.fhss.dwell_ms=ms;
-            if(!inputs.fhss.dwell_ms)throw std::invalid_argument("Unsupported Matrix FHSS dwell.");
-        }
+        inputs.fhss=hop_settings(settings.fhss.value_or("off"),settings.fhss_dwell.value_or("auto"),
+                                 settings.fhss_list.value_or(""));
+        if(inputs.fhss.mode==datapump::matrix::FhssMode::list&&inputs.fhss.shifts_hz.empty())
+            throw std::invalid_argument("Enter RF Shift frequencies on the FHSS tab and choose Apply list.");
         if(settings.carrier)inputs.carrier_hz=settings.carrier->hz;
         if(settings.receive_tuned_rf_error_hz&&*settings.receive_tuned_rf_error_hz!=0.)
             inputs.receive_tuned_rf_error_hz=settings.receive_tuned_rf_error_hz;
@@ -1380,6 +1447,8 @@ struct Controller::Impl {
         fields[index(Field::matrix_link_status)].text="Applying…";
     }
     void finish_link_feedback(std::string result) {
+        // A valid edit to another field cannot resolve a missing hop list.
+        if(transmit_block==TransmitBlock::list)result="Apply a list";
         if(link_feedback_until)link_feedback_result=std::move(result);
         else fields[index(Field::matrix_link_status)].text=std::move(result);
     }
@@ -1424,6 +1493,11 @@ struct Controller::Impl {
         detail<<fhss_description(p);
         if(p.fhss.enabled()) {
             const auto count=1+(p.block_samples()-1)/p.dwell_samples();
+            if(p.guarded_hops()) {
+                const auto active=p.tone_count()*p.tone_samples()+2*count*p.ramp_samples();
+                detail<<"\nScheduled audio including ramps · "<<launch_command::format_number(active/p.iq_rate_hz())
+                      <<" s active per "<<launch_command::format_number(p.block_samples()/p.iq_rate_hz())<<" s DATA word";
+            }
             if(p.fhss.mode==datapump::matrix::FhssMode::list&&
                fields[index(Field::matrix_fhss_list)].text!=fhss::list_text(p.fhss.shifts_hz,'\n'))
                 detail<<"\nUsing the last applied list. Editor changes are still a draft.";
@@ -1669,6 +1743,9 @@ struct Controller::Impl {
         applied_fsk_watts=declared_fsk_watts();
         observer_time_ratio=datapump::matrix::radiometer_data_time_ratio(plan);
         accepted_link_settings=link_settings();
+        if(report_pending_link_result&&(transmit_block!=TransmitBlock::list||resolve_list_on_apply))
+            transmit_block=TransmitBlock::none;
+        resolve_list_on_apply=false;
         fields[index(Field::matrix_link_rf_shift)].text=launch_command::format_matrix_rf_shift(*accepted_link_settings.shift_hz);
         fields[index(Field::matrix_link_doppler)].text=fixed_doppler_text(accepted_link_settings);
         link_draft_changed=false;
@@ -1689,7 +1766,8 @@ struct Controller::Impl {
             if(plan.requires_automatic_tuning)feedback+=" · tune required";
         }
         if(report_pending_link_result)finish_link_feedback(std::move(feedback));
-        else if(feedback!="Accepted")fields[index(Field::matrix_link_status)].text=std::move(feedback);
+        else if(transmit_block==TransmitBlock::none&&feedback!="Accepted")
+            fields[index(Field::matrix_link_status)].text=std::move(feedback);
         if(!link_command_edited)
             fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(accepted_link_settings);
         update_helper_fields();
@@ -1705,6 +1783,9 @@ struct Controller::Impl {
             observer_time_ratio.reset();
             link_apply_at.reset();
             link_draft_changed=false;
+            // An explicit, validated manual waveform replaces a rejected link
+            // command. A missing/invalid RF list still needs an FHSS choice.
+            if(transmit_block!=TransmitBlock::list)transmit_block=TransmitBlock::none;
             update_helper_fields();
             update_search_fields();
             show_effective_geometry();
@@ -1767,6 +1848,41 @@ struct Controller::Impl {
         }
         if(link_apply_at)console<<separator<<"applying";
         fields[index(Field::matrix_console_status)].text=console.str();
+    }
+
+    void refresh_transmit_fhss() {
+        auto& display=fields[index(Field::matrix_link_rf_shift)].transient_text;
+        const auto clear=[&] {
+            if(!display.empty()) {display.clear();++revision;}
+            transmit_fhss_position.reset();
+        };
+        if(!running||!transmit_worker||!transmit_fhss_active||!operation_console_link||
+           !transmit_fhss_key||!transmit_fhss_schedule) {
+            clear();
+            return;
+        }
+        const auto& profile=operation_console_link->profile;
+        const auto& schedule=*transmit_fhss_schedule;
+        const auto supplied=transmit_frames.load(std::memory_order_relaxed);
+        if(!supplied||supplied<=schedule.first_frame) {clear();return;}
+        double elapsed;
+        if(schedule.utc_opening) {
+            const auto onset=datapump::matrix::utc_opening_time(*schedule.utc_opening,profile.utc_opening_period());
+            elapsed=std::chrono::duration<double>(std::chrono::system_clock::now()-onset).count()+
+                static_cast<double>(schedule.leading_frames)/datapump::matrix::audio_rate;
+        } else elapsed=std::chrono::duration<double>(ReplayClock::now()-transmit_fhss_started).count();
+        if(!(elapsed>=0.)) {clear();return;}
+        const auto available=supplied-schedule.first_frame;
+        const auto elapsed_frames=std::min(static_cast<double>(available-1),
+            elapsed*datapump::matrix::audio_rate);
+        const auto frame=schedule.first_frame+static_cast<std::uint64_t>(elapsed_frames);
+        const auto position=datapump::matrix::playback_fhss_position(profile,schedule,transmit_fhss_words,frame);
+        if(!position) {clear();return;}
+        if(position==transmit_fhss_position)return;
+        const auto shift=datapump::matrix::playback_fhss_shift(profile,*transmit_fhss_key,schedule,*position);
+        display=launch_command::format_matrix_rf_shift(shift);
+        transmit_fhss_position=position;
+        ++revision;
     }
 
     void refresh_operation_status() {
@@ -1924,6 +2040,10 @@ struct Controller::Impl {
     }
     void request_stop(bool restart) {
         stop_for_restart=restart;
+        transmit_fhss_active=false;
+        auto& display=fields[index(Field::matrix_link_rf_shift)].transient_text;
+        if(!display.empty()) {display.clear();++revision;}
+        transmit_fhss_position.reset();
         if(worker.joinable())worker.request_stop();
     }
     bool suite_active() const { return requested_suite.has_value()||suite_running; }
@@ -1985,9 +2105,15 @@ struct Controller::Impl {
     }
     static void write_suite_row(std::ostream& out,const SuiteCase& test,const SuiteRow& row) {
         out<<'\n';
-        if(test.overlap_run) {
-            out<<"Run "<<test.overlap_run<<" · ";
-            if(test.overlap_db) {
+        if(test.run) {
+            out<<"Run "<<test.run<<" · ";
+            if(test.fhss.channels.enabled()) {
+                const auto ms=test.fhss.channels.dwell_ms;
+                out<<fhss_mode_name(test.fhss.channels.mode)<<" · ";
+                if(ms)out<<launch_command::format_number(ms/1000.)<<" s dwell";
+                else out<<"Auto dwell";
+                out<<" · "<<test.fhss.loss_percent<<"% FHSS loss";
+            } else if(test.overlap_db) {
                 out<<"wrong key "<<(*test.overlap_db>0.?"+":"")
                     <<launch_command::format_number(*test.overlap_db)<<"dB";
             } else out<<"no overlap";
@@ -2035,6 +2161,11 @@ struct Controller::Impl {
             out<<" · "<<launch_command::format_number(test.plan.profile.tone_spacing_hz())<<" Hz spacing · "
                 <<test.plan.profile.cells_per_tone<<" cells per tone";
             if(test.plan.profile.copies!=1)out<<" × "<<test.plan.profile.copies<<" copies";
+            if(test.fhss.channels.enabled()) {
+                const auto& hops=test.plan.profile.fhss;
+                out<<" · "<<hops.shifts_hz.size()<<" RF channels";
+                if(!test.fhss.channels.dwell_ms)out<<" · "<<launch_command::format_number(hops.dwell_ms/1000.)<<" s dwell";
+            }
             const auto settings=suite_case_link_inputs(test);
             out<<" · modeled margin "<<std::setprecision(2)<<test.plan.margin_db<<" dB · requested reserve "
                 <<launch_command::format_number(settings.reserve_db)<<" dB";
@@ -2337,10 +2468,13 @@ struct Controller::Impl {
         }
         out<<"\nAssignment counts describe batches · case wall times can overlap"
             <<" · launch offsets from start of simulation batch\n";
-        if(!false_admissions)
-            out<<"Wrong-key overlap is relative to intended received power before fading and interruption\n"
+        if(std::ranges::any_of(cases,[](const auto& c){return c.run>=1&&c.run<=3;}))
+            out<<"Runs 1–3 · Wrong-key overlap is relative to intended received power before fading and interruption\n"
                 <<"One scheduled RF interruption per DATA word · up to one third of modeled TX energy headroom · radio restarts on return\n"
                 <<"Energy-only margin accounts for remaining energy. Decoding also depends on which tones survive and on fading.\n";
+        if(std::ranges::any_of(cases,[](const auto& c){return c.fhss.channels.enabled();}))
+            out<<"Runs 4–6 · Independent loss per transmitted dwell · Equal chances of complete attenuation or +90 dB noise"
+                <<" · No wrong-key overlap or scheduled tone outage · Observer/RX before obstruction\n";
         for(std::size_t i=0;i<cases.size();++i) {
             const auto& test=cases[i];
             if(i==0||test.suite!=cases[i-1].suite)
@@ -2373,11 +2507,18 @@ struct Controller::Impl {
             else combined.insert(combined.end(),cached.begin(),cached.end());
         }
         if(!combined.empty())cases=combined;
-        std::vector<SuiteCase> overlap_cases;
+        std::vector<SuiteCase> expanded_cases;
         if(!request.false_admissions) {
-            overlap_cases=expand_wrong_key_overlaps(cases,request.overlap_choices);
-            if(request.clock_sync_stress)apply_suite_clock_sync(overlap_cases);
-            cases=overlap_cases;
+            expanded_cases=expand_suite_runs(cases,request.overlap_choices,request.fhss_runs,stop);
+            if(stop.stop_requested()) {
+                std::lock_guard lock(mutex);
+                pending_suite_status="Cancelled";
+                if(!request.test_to_fail)pending_suite_results="Cancelled before simulation started";
+                running.store(false);
+                return;
+            }
+            if(request.clock_sync_stress)apply_suite_clock_sync(expanded_cases);
+            cases=expanded_cases;
         }
         const bool includes_hf=std::ranges::any_of(cases,[](const auto& test) {
             return is_hf_spread_test_suite(test.suite);
@@ -2968,7 +3109,7 @@ void Controller::apply_pending_link(bool immediate) {
                 else feedback<<std::fixed<<std::setprecision(1)<<shortfall;
                 feedback<<" dB short";
             }
-            impl_->finish_link_feedback(feedback.str());
+            impl_->block_transmit(Impl::TransmitBlock::link,feedback.str());
         }
         ++impl_->revision;
         return;
@@ -2983,8 +3124,10 @@ void Controller::apply_link_command(std::string_view command) {
     try {
         load_link_settings(launch_command::parse_matrix_link(command));
     } catch(const std::exception& error) {
-        // An earlier edit may still settle, but its result must not replace this feedback.
+        // A previous valid edit may settle, but must never clear this rejection.
         impl_->report_pending_link_result=false;
+        impl_->transmit_block=Impl::TransmitBlock::command;
+        impl_->resolve_list_on_apply=false;
         impl_->finish_link_feedback("Rejected command");
         impl_->fields[index(Field::matrix_status)].text=std::string("Link command rejected: ")+error.what();
     }
@@ -3104,6 +3247,9 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     impl_->fields[index(Field::matrix_link_spread)].selected=*settings.spread;
     impl_->fields[index(Field::matrix_profile)].selected=settings.waveform.value_or("auto");
     impl_->link_command_edited=false;
+    // An explicit validated FHSS choice (including a successful Apply list)
+    // resolves a previously rejected list selection when the plan is applied.
+    impl_->resolve_list_on_apply=patch.fhss.has_value();
     impl_->refresh_link_draft(Field::matrix_link_loss,false);
     apply_pending_link();
     ++impl_->revision;
@@ -3306,6 +3452,9 @@ void Controller::poll() {
             impl_->fields[index(Field::matrix_status)].text="Capture ended without completion: "+terminal;
         impl_->terminal_status.clear();
         impl_->operation_console_link.reset();
+        impl_->transmit_fhss_key.reset();
+        impl_->transmit_fhss_schedule.reset();
+        impl_->transmit_fhss_words.clear();
         if(impl_->simulation_run&&impl_->computed_receipts.empty()&&!impl_->replay_playing) {
             impl_->waterfall.set_search_observation(impl_->computed_search_observation);
             ++impl_->bitmap_revision;
@@ -3332,6 +3481,7 @@ void Controller::poll() {
     if(std::exchange(impl_->shown_quiet_cancel_delay,quiet_cancel_delay)!=quiet_cancel_delay)
         ++impl_->revision;
     impl_->refresh_processing();
+    impl_->refresh_transmit_fhss();
     impl_->refresh_operation_status();
     impl_->refresh_header_status(Impl::ReplayClock::now());
     if(impl_->refresh_decision())++impl_->revision;
@@ -3470,7 +3620,7 @@ void Controller::preset_transmit_power(std::string value) {
 }
 void Controller::select(Field field,std::string value) {
     if(!owns(field))return;
-    if(field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3&&impl_->suite_active())return;
+    if(suite_run_control(field)&&impl_->suite_active())return;
     if((impl_->wide_offset_active()||impl_->sub9_active())&&manual_search_control(field))return;
     if(impl_->sub9_active()&&manual_link_geometry(field))return;
     if(field==Field::matrix_scope_view&&impl_->transmitting_plots())return;
@@ -3506,11 +3656,30 @@ void Controller::select(Field field,std::string value) {
     if(field==Field::matrix_fhss&&value=="fake-list"&&impl_->applied_fhss_list.empty()) {
         // Keep the selected mode in sync with the accepted schedule. Editing
         // the list alone must not switch the link or apply an unvalidated draft.
-        impl_->link_feedback_until.reset();
-        impl_->finish_link_feedback("Apply a list");
+        impl_->block_transmit(Impl::TransmitBlock::list,"Apply a list");
         impl_->show_list_feedback("Fake: List needs 2–200 distinct RF shifts. Enter them here and choose Apply list.");
         ++impl_->revision;
         return;
+    }
+    if(field==Field::matrix_fhss) {
+        if(state.selected==value&&impl_->link_draft_changed&&impl_->draft_link&&impl_->draft_link->fits) {
+            // A rejected list/command can leave an earlier valid edit pending.
+            // Explicitly choosing the current mode authorizes that valid draft.
+            impl_->resolve_list_on_apply=true;
+            impl_->report_pending_link_result=true;
+            impl_->link_apply_at=Impl::ReplayClock::now();
+            apply_pending_link(true);
+        } else if(state.selected==value&&!impl_->link_draft_changed) {
+            // Reselecting the accepted mode is an explicit recovery action.
+            if(impl_->transmit_block!=Impl::TransmitBlock::none) {
+                impl_->transmit_block=Impl::TransmitBlock::none;
+                impl_->begin_link_feedback();
+                impl_->finish_link_feedback("Accepted");
+                ++impl_->revision;
+            }
+        } else {
+            impl_->resolve_list_on_apply=true;
+        }
     }
     auto& simulation_model=impl_->fields[index(Field::matrix_simulation_model)].selected;
     if(field==Field::matrix_channel&&simulation_model!="manual") {
@@ -3600,8 +3769,7 @@ void Controller::select(Field field,std::string value) {
             state.selected=previous;
             copies=previous_copies;
             impl_->effective_waveform=previous_waveform;
-            impl_->begin_link_feedback();
-            impl_->finish_link_feedback("Rejected");
+            impl_->block_transmit(Impl::TransmitBlock::waveform,"Rejected");
             impl_->fields[index(Field::matrix_link_plan)].text=error.what();
             report_error(error.what());
             ++impl_->revision;
@@ -3704,13 +3872,14 @@ void Controller::activate(Command command) {
     if(const auto suite=selected_suite(command)) {
         if(!enabled(command))return;
         const bool false_admissions=command>=Command::matrix_run_false_hf&&command<=Command::matrix_run_false_all_suites;
-        if(!false_admissions&&
+        const auto hops=false_admissions?SuiteFhssRuns{}:impl_->suite_hop_settings();
+        if(!false_admissions&&std::ranges::none_of(hops,[](const auto& r){return r.channels.enabled();})&&
            impl_->fields[index(Field::matrix_suite_overlap_1)].selected=="skip"&&
            impl_->fields[index(Field::matrix_suite_overlap_2)].selected=="skip"&&
            impl_->fields[index(Field::matrix_suite_overlap_3)].selected=="skip") {
             impl_->fields[index(Field::matrix_suite_status)].text="No regular reception runs selected";
             impl_->fields[index(Field::matrix_suite_results)].text=
-                "No regular reception runs selected. All three wrong-key overlap runs are set to skip. False Admissions runs separately.";
+                "No regular reception runs selected. All six runs are set to skip. False Admissions runs separately.";
             ++impl_->revision;
             return;
         }
@@ -3719,7 +3888,7 @@ void Controller::activate(Command command) {
             command==Command::matrix_run_clock_suite,
             {impl_->fields[index(Field::matrix_suite_overlap_1)].selected,
              impl_->fields[index(Field::matrix_suite_overlap_2)].selected,
-             impl_->fields[index(Field::matrix_suite_overlap_3)].selected}};
+             impl_->fields[index(Field::matrix_suite_overlap_3)].selected},hops};
         impl_->suite_assignment_activity.reset();
         impl_->suite_work_total={};
         impl_->fields[index(Field::matrix_suite_status)].text=false_admissions?
@@ -3821,6 +3990,7 @@ void Controller::activate(Command command) {
             settings.fhss_list=fhss::list_text(fhss::parse_list(impl_->fields[index(Field::matrix_fhss_list)].text));
             load_link_settings(settings);
         } catch(const std::exception& error) {
+            impl_->block_transmit(Impl::TransmitBlock::list,"Apply a list");
             impl_->show_list_feedback(std::string("List rejected · ")+error.what());
         }
         ++impl_->revision;
@@ -3836,6 +4006,9 @@ void Controller::activate(Command command) {
     if(command!=Command::matrix_start&&!transmit&&command!=Command::matrix_preview)return;
     if(command!=Command::matrix_preview&&(!impl_->live_selected()||transmit))
         apply_pending_link(true);
+    // Also guard direct dispatch and queued operations, independently of the
+    // widget's enabled state. Stopping noise was converted to Cancel above.
+    if(transmit&&impl_->transmit_blocked())return;
     if(transmit&&impl_->tx_quiet_wait(Impl::ReplayClock::now()))return;
     if(transmit&&impl_->running&&impl_->live_listener) {
         if(impl_->queued_transmit)return;
@@ -4226,6 +4399,13 @@ void Controller::activate(Command command) {
     impl_->operation_started=Impl::ReplayClock::now();
     impl_->transmit_frames.store(0,std::memory_order_relaxed);
     impl_->transmit_total_frames.store(0,std::memory_order_release);
+    impl_->transmit_fhss_active=transmit&&profile.fhss.enabled();
+    impl_->transmit_fhss_key.reset();
+    impl_->transmit_fhss_schedule.reset();
+    impl_->transmit_fhss_position.reset();
+    impl_->transmit_fhss_words.clear();
+    if(impl_->transmit_fhss_active&&std::ranges::find(words,datapump::matrix::quiet_transmit_slot)!=words.end())
+        impl_->transmit_fhss_words=words;
     impl_->simulated_frames=impl_->simulation_total_frames=0;
     impl_->transmit_worker=transmit;
     impl_->noise_worker=noise;
@@ -4350,6 +4530,14 @@ void Controller::activate(Command command) {
             state->transmit_frames.store(supplied,std::memory_order_relaxed);
             state->transmit_total_frames.store(total,std::memory_order_release);
         };
+        const datapump::matrix::ObservePlaybackFhss observe_fhss=[state](const datapump::Crypto& key,
+                const datapump::matrix::PlaybackFhssSchedule& schedule) {
+            std::lock_guard lock(state->mutex);
+            state->transmit_fhss_key=key;
+            state->transmit_fhss_schedule=schedule;
+            state->transmit_fhss_started=Impl::ReplayClock::now();
+            state->transmit_fhss_position.reset();
+        };
         if(radio_power)radio_report.calibrated_pep_watts=radio_power->calibrated_pep_watts;
         try {
             if(command==Command::matrix_start) {
@@ -4372,14 +4560,14 @@ void Controller::activate(Command command) {
             } else if(transmit) {
                 if(noise) {
                     datapump::matrix::transmit_noise(profile,device,.7f,radio_power,radio_report,stop,
-                        observe_transmit,observe_tones,observe_playback,playback_gain);
+                        observe_transmit,observe_tones,observe_playback,playback_gain,observe_fhss);
                 } else if(radio_power) {
                     datapump::matrix::transmit(profile,*key,0,words,device,*radio_power,
                         radio_report,stop,observe_transmit,observe_tones,observe_playback,playback_gain,
-                        inter_message_quiet_slots);
+                        inter_message_quiet_slots,observe_fhss);
                 } else {
                     datapump::matrix::transmit(profile,*key,0,words,device,.7f,stop,
-                        observe_transmit,observe_tones,observe_playback,playback_gain,inter_message_quiet_slots);
+                        observe_transmit,observe_tones,observe_playback,playback_gain,inter_message_quiet_slots,observe_fhss);
                 }
                 if(radio_power) {
                     std::lock_guard lock(state->mutex);
@@ -4458,6 +4646,7 @@ bool Controller::enabled(Command command) const {
     if(command==Command::matrix_transmit_noise&&impl_->noise_active())return enabled(Command::matrix_cancel);
     if(command==Command::matrix_transmit||command==Command::matrix_transmit_noise)
         return (idle||(impl_->running&&impl_->live_listener&&!impl_->suite_active()))&&!impl_->simulation_only&&!impl_->queued_transmit&&
+            !impl_->transmit_blocked()&&
             (command==Command::matrix_transmit_noise||!impl_->draft_words.empty())&&
             !impl_->tx_quiet_wait(Impl::ReplayClock::now())&&
             impl_->fields[index(Field::matrix_source)].selected=="live";
@@ -4493,8 +4682,13 @@ const FieldState& Controller::field(Field field) const {
     static const FieldState empty;
     if(!owns(field))return empty;
     if(field==Field::matrix_console_status)impl_->refresh_console_status();
+    if(field==Field::matrix_link_status)
+        impl_->fields[index(field)].text_tone=impl_->transmit_blocked()?TextTone::alert:TextTone::normal;
+    if(field==Field::matrix_fhss_status)
+        impl_->fields[index(field)].text_tone=impl_->transmit_block==Impl::TransmitBlock::list?
+            TextTone::alert:TextTone::normal;
     if(field==Field::matrix_suite_test_to_fail)impl_->fields[index(field)].enabled=!impl_->suite_active();
-    if(field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3)
+    if(suite_run_control(field))
         impl_->fields[index(field)].enabled=!impl_->suite_active();
     if(field==Field::matrix_link_preset||field==Field::matrix_cdma_channel||
        field==Field::matrix_fhss||field==Field::matrix_fhss_dwell)

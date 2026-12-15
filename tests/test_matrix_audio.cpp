@@ -930,6 +930,52 @@ void require_compact_utc_skipped_key() {
         throw std::runtime_error("Matrix later compact opening drifted off its UTC grid or used the wrong physical key");
 }
 
+void require_playback_fhss_diagnostic() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    Profile profile{.copies = 1, .address_mode = AddressMode::utc,
+        .fhss = {.mode = FhssMode::list, .dwell_ms = 400, .shifts_hz = {14e6, 14.01e6, 14.02e6}}};
+    const auto key = Crypto::amateur();
+    const auto start = utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}}, profile.utc_opening_period());
+    const auto opening = utc_opening_address(start, profile.utc_opening_period());
+    const PlaybackFhssSchedule schedule{utc_transmit_word_address(profile, start, 0), opening, 17, 23, 3};
+    const std::array<std::uint16_t, 3> words{713, quiet_transmit_slot, 714};
+    const auto word_frames = profile.audio_samples(profile.block_samples());
+    if (playback_fhss_position(profile, schedule, words, 16) ||
+        playback_fhss_position(profile, schedule, words, 39) ||
+        playback_fhss_position(profile, schedule, words, 40 + word_frames) ||
+        playback_fhss_position(profile, schedule, words, 40 + 3 * word_frames))
+        throw std::runtime_error("FHSS diagnostic displayed a shift in a silent or absent slot");
+    const auto per_hop = profile.tones_per_hop();
+    for (const std::size_t word : {std::size_t{0}, std::size_t{2}}) {
+        const auto expected = expected_utc_schedule(profile, key, start, word);
+        for (std::size_t hop = 0; hop * per_hop < profile.tone_count(); ++hop) {
+            const auto first_tone = hop * per_hop;
+            const auto begin = profile.audio_samples(profile.tone_offset(first_tone) - profile.ramp_samples());
+            const auto frame = 40 + word * word_frames + begin + 1;
+            const auto position = playback_fhss_position(profile, schedule, words, frame);
+            if (!position || *position != PlaybackFhssPosition{word, hop} ||
+                playback_fhss_shift(profile, key, schedule, *position) !=
+                    fhss_shifts(profile, key, expected.ordinal, expected.utc_opening, hop, 1).front())
+                throw std::runtime_error("FHSS diagnostic disagreed with the transmitted UTC hop");
+            if (begin && playback_fhss_position(profile, schedule, words, frame - 2))
+                throw std::runtime_error("FHSS diagnostic displayed a shift in the guarded gap");
+        }
+    }
+
+    auto rolling = profile;
+    rolling.cells_per_tone = 400;
+    const auto dwell = std::size_t(audio_rate) * rolling.fhss.dwell_ms / 1000;
+    const auto first = playback_fhss_position(rolling, schedule, words, 40 + dwell / 2);
+    const auto second = playback_fhss_position(rolling, schedule, words, 40 + dwell + dwell / 2);
+    if (playback_fhss_position(rolling, schedule, words, 40) ||
+        playback_fhss_position(rolling, schedule, words, 40 + dwell) ||
+        !first || *first != PlaybackFhssPosition{0, 0} ||
+        !second || *second != PlaybackFhssPosition{0, 1})
+        throw std::runtime_error("FHSS diagnostic lost the rolling dwell or its quiet interval");
+}
+
 void require_fhss_audio() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -1804,6 +1850,7 @@ int main(int argc, char* argv[]) {
         require_utc_same_bucket_restart();
         require_compact_utc_skipped_key();
         require_extended_calibrated_transmit();
+        require_playback_fhss_diagnostic();
         require_fhss_audio();
         require_noise_playback();
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";

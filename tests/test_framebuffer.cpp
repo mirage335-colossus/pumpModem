@@ -175,6 +175,14 @@ void disabled_editor_presentation() {
     require(state.text=="1500 Hz"&&state.display_text=="choice label","Framebuffer presentation changed configured values");
     state.disabled_text="301.5 kHz";refresh();require(displayed("301.5 kHz",false),"Framebuffer ignored a subsequent disabled value");
     state.enabled=true;refresh();require(displayed("1500 Hz",true),"Framebuffer enabled editor retained its presentation override");
+    state.transient_text="Live frequency";refresh();
+    require(displayed("Live frequency",true)&&state.text=="1500 Hz","Framebuffer transient readout changed configured text");
+    state.enabled=false;refresh();require(displayed("301.5 kHz",false),"Framebuffer transient readout hid disabled value");
+    state.enabled=true;state.transient_text.clear();refresh();require(displayed("1500 Hz",true),"Framebuffer transient readout did not clear");
+    state.transient_text="Live frequency";refresh();
+    event={};event.type=surface::Event::Type::pointer;event.x=24;event.y=44;session.input(event);session.tick();
+    require(displayed("1500 Hz",true),"Framebuffer focused editor retained transient readout");
+    state.transient_text.clear();
     state.enabled=false;state.disabled_text.clear();refresh();
     require(displayed("1500 Hz",false)&&state.text=="1500 Hz","Framebuffer withdrawing presentation did not restore configured text");
     state=saved;app.close();
@@ -418,7 +426,8 @@ void mfd_tuning_and_pages() {
     require(app.field(ui::Field::fast_mode).selected=="legacy","MFD next modem");
     require(!scene_text(session,"Expected"),"stale Fast tuning in Legacy bank");
     bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="robust","MFD return to Robust");
-    mfd_choose(session,"TUNE","Rate");require(app.field(ui::Field::bandwidth).text=="2.4 kHz","Robust initial rate");
+    mfd_choose(session,"TUNE","Rate");require(app.field(ui::Field::bandwidth).text=="10 Hz","Robust initial rate");
+    app.edit(ui::Field::bandwidth,"2.4 kHz");session.tick();
     bezel(session,4);require(app.field(ui::Field::bandwidth).text=="1.2 kHz","MFD lower rate");
     bezel(session,5);require(app.field(ui::Field::bandwidth).text=="2.4 kHz","MFD higher rate");
     mfd_choose(session,"TUNE","Target SNR");const auto before=std::stod(app.field(ui::Field::snr).text);
@@ -527,6 +536,9 @@ void mfd_three_buttons() {
 
 void mfd_operating_subset() {
     Launch launch;launch.smoke=true;Application app(launch);framebuffer::Session session(app);
+    // Exercise the bezel's Carrier step on a link with two valid presets.
+    app.select(ui::Field::dsss_version,"off");
+    app.edit(ui::Field::bandwidth,"2.4 kHz");
     session.resize({1480,1220,{8,18}});
     struct Inventory {const char* modem;std::vector<std::string_view> tune,actions;};
     const Inventory inventories[]{

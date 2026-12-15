@@ -96,6 +96,37 @@ const after=sent.length;input.value='stale unsafe';input.dispatch('compositionen
 assert.equal(validText('\0',10),false);assert.equal(validText('é',1),false);assert.equal(validText('a\nb',10,false),false);
 assert.throws(()=>renderer.apply({...snapshot,version:2}));renderer.destroy();
 {
+    const local={createElement(tag){return new Node(this,tag);},defaultView:{navigator:{}}};
+    local.root=new Node(local,'root');
+    const events=[],r=new Renderer(local.root,e=>events.push(e));
+    const field={...control,multiline:false,text:'144 MHz',transientText:'144.125 MHz',
+        options:[{id:'420 MHz',label:'420 MHz',enabled:true}]};
+    const state={...snapshot,controls:[field]};
+    r.apply(state);
+    const view=r.views.get('1'),edit=view.input,preset=view.presets;
+    assert.equal(edit.value,'144.125 MHz');
+    edit.focus();edit.dispatch('focus');
+    assert.equal(edit.value,'144 MHz');assert.equal(events.length,0);
+    edit.value='145 MHz';edit.dispatch('input');
+    assert.equal(events.at(-1).value,'145 MHz');
+    edit.blur();edit.dispatch('blur');await Promise.resolve();
+    assert.equal(edit.value,'145 MHz','An unacknowledged edit was overwritten by a readout');
+    r.apply({...state,ack:'1',controls:[{...field,text:'145 MHz',transientText:'145.125 MHz'}]});
+    assert.equal(edit.value,'145.125 MHz');
+    preset.dispatch('pointerdown');
+    assert.equal(edit.value,'145 MHz','Opening presets retained a diagnostic as the editor value');
+    preset.focus();preset.dispatch('focus');
+    preset.value='420 MHz';preset.dispatch('change');
+    assert.equal(events.at(-1).kind,eventKinds.preset);assert.equal(events.length,2);
+    preset.blur();preset.dispatch('blur');await Promise.resolve();
+    assert.equal(edit.value,'145.125 MHz');
+    r.apply({...state,ack:'2',controls:[{...field,text:'145 MHz',transientText:''}]});
+    assert.equal(edit.value,'145 MHz','Stopping the readout did not restore the configured value');
+    r.apply({...state,ack:'2',controls:[{...field,enabled:false,disabledText:'unavailable'}]});
+    assert.equal(edit.value,'unavailable','Disabled text must take precedence over transient text');
+    r.destroy();
+}
+{
     const events=[],r=new Renderer(doc.root,e=>events.push(e));
     const plot={id:'10',kind:'bitmap',label:'Zoomable plot',enabled:true,wheel:true,ctrlWheel:{up:true,down:true}};
     const plain={id:'11',kind:'bitmap',label:'Display only',enabled:true,wheel:false};
@@ -209,6 +240,36 @@ const plotted={...laidOut,id:'3',kind:'bitmap',bitmap:{revision:'7',width:1,heig
 const documentControl={...control,id:'4',text:'Editing document'};
 const menu={...laidOut,id:'5',kind:'menu',label:'Grouped actions',options:[{id:'50',label:'Action',enabled:true}]};
 const layoutSnapshot={...snapshot,layout:{width:1030,height:968,page:{x:16,y:100,w:998,h:700}},tabs:[{id:'90',label:'Console',selected:true,frame:{x:16,y:60,w:100,h:28}}],controls:[laidOut,choice,plotted,menu],document:{kind:'column',children:[{kind:'control',control:documentControl}]}};
+// A scrolling page keeps persistent controls outside the clipped viewport.
+// Ordinary controls retain their identities and use page-relative positions.
+{
+    const scrollDoc={createElement(tag){return new Node(this,tag);},defaultView:{navigator:{}}};
+    scrollDoc.root=new Node(scrollDoc,'root');
+    const events=[],r=new Renderer(scrollDoc.root,e=>events.push(e));
+    const lowFrame={x:24,y:1100,w:600,h:128};
+    const low={...laidOut,id:'11',geometry:{...geometry,frame:lowFrame,widget:lowFrame}};
+    const fixed={...choice,id:'12',persistent:true};
+    const scrolling={...layoutSnapshot,document:null,layout:{...layoutSnapshot.layout,scrollPage:'matrix-test-suite'},
+        controls:[low,fixed]};
+    r.apply(scrolling);
+    const input=r.views.get('11').input,ordinary=r.views.get('11').node,persistent=r.views.get('12').node;
+    assert.equal(ordinary.parentNode,r.scrollContent);
+    assert.equal(ordinary.style.left,'8px');assert.equal(ordinary.style.top,'1000px');
+    assert.equal(r.scrollPage.style.top,'100px');assert.equal(r.scrollContent.style.height,'1144px');
+    assert.equal(persistent.parentNode,r.controls);assert.equal(persistent.style.left,'16px');
+    r.scrollPage.scrollTop=700;input.focus();
+    const detached=ordinary.detachments||0;
+    for(let i=0;i<5;++i)r.apply(scrolling);
+    assert.equal(r.scrollPage.scrollTop,700);assert.equal(scrollDoc.activeElement,input);
+    assert.equal(ordinary.detachments||0,detached,'Polling detached a scrolling control');
+    input.value='scrolled edit';input.dispatch('input');
+    assert.equal(events.at(-1).target,'11');
+    r.apply({...scrolling,layout:{...scrolling.layout,scrollPage:'another-page'}});
+    assert.equal(r.scrollPage.scrollTop,0,'Navigation retained the previous page scroll');
+    r.apply({...scrolling,layout:{...scrolling.layout,scrollPage:undefined}});
+    assert.equal(ordinary.parentNode,r.controls);assert.equal(ordinary.style.top,'1100px');
+    r.destroy();
+}
 layoutRenderer.apply(layoutSnapshot);
 const editor=layoutRenderer.views.get('1'),documentEditor=layoutRenderer.views.get('4').input,tab=layoutRenderer.tabs.children[0],choiceOption=layoutRenderer.views.get('2').input.children[0],canvas=layoutRenderer.views.get('3').input;
 assert.equal(editor.node.style.left,'16px');assert.equal(editor.input.style.width,'777px');assert.equal(editor.label.style.top,'-16px');assert.equal(layoutRenderer.background.style.width,'1030px');assert.equal(layoutRenderer.document.style.top,'100px');

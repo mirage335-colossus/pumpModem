@@ -8,6 +8,7 @@
 #include "record_interactions.hpp"
 #include "service_queue.hpp"
 #include "chrome_layout.hpp"
+#include "control_layout.hpp"
 #include "record_scroll.hpp"
 #include "record_reconciliation.hpp"
 #include <stdexcept>
@@ -171,6 +172,7 @@ struct Editor : theme::RevText {
     float viewport_width=-1,viewport_height=-1;
     std::uint64_t cursor_end_revision=0;
     std::uint64_t history_revision=0;
+    std::string transient_text;
     RevPlatform& platform;
     std::function<void(std::string)> changed;
     std::function<void()> submit;
@@ -181,10 +183,34 @@ struct Editor : theme::RevText {
         : theme::RevText(parent,"",{&editStyle,&editFocus,&theme::rev_disabled_text,&theme::rev_disabled_control}),limit(bytes),multiline(multi),scroll_content(scrolling),platform(services) {
         editable=true;selectable=true;tabStop=true;
         if(multi)style->text.wrap=Wrap::BreakWord;
+        const auto focus_changed=[this](re::Event&) {
+            if(!transient_text.empty()) {dirty.style=true;shared->layoutDirty=true;}
+        };
+        onGainFocus(focus_changed);onLoseFocus(focus_changed);
     }
     ~Editor() override {*alive=false;}
+    void apply_transient(const std::string& value) {
+        if(transient_text==value)return;
+        transient_text=value;dirty.style=true;shared->layoutDirty=true;
+    }
+    bool showing_transient() const {
+        return !multiline&&!transient_text.empty()&&!targetFlags.focus&&!resolved.disabled;
+    }
+    void resolveStyle(re::Event& event) override {
+        theme::RevText::resolveStyle(event);
+        if(showing_transient()) {
+            // Rev lays out strContent. Keep the editable observable and its
+            // selection in the configured value for all input operations.
+            strContent=transient_text;text->content=strContent;
+            measureText();layoutText();
+        }
+    }
     void computePrimitives(re::Event& event) override {
         re::Text::computePrimitives(event);
+        if(showing_transient()&&!line->lines.empty()) {
+            // A readout has no caret or selection. Preserve both internally.
+            line->lines.clear();line->compute();
+        }
         if(scroll_content) {
             const float inner_width=std::max(0.0f,resolved.getInner(Axis::Horizontal));
             const float inner_height=std::max(0.0f,resolved.getInner(Axis::Vertical));
@@ -782,6 +808,7 @@ public:
     RevPlatform platform;
     Launch& launch;
     std::map<ui::Page,re::Box*> pages;
+    std::map<ui::Page,re::Box*> page_extents;
     re::Box* surface=nullptr;
     re::Box* navigation=nullptr;
     re::Text* help_text=nullptr;
@@ -943,7 +970,15 @@ public:
             auto* button=new theme::RevButton(navigation,re::Button::Params::Secondary(definition.title));tabs[definition.id]=button;
             button->onClick([this,id=definition.id](re::Event&){application.navigate(id);select_page(application.page());});button->tabStop=true;
             auto* page=new theme::RevBox(surface,{&column});pages[definition.id]=page;
-            page->style->overflow=Overflow::Hide;page->style->scroll=definition.document?Scroll::Vertical:Scroll::None;
+            page->style->overflow=Overflow::Hide;
+            page->style->scroll=definition.document||definition.scrollable?Scroll::Vertical:Scroll::None;
+            if(definition.scrollable&&!definition.document) {
+                // Rev scrolls in-flow children. Absolute controls must be
+                // relative to this scrolling content box, not the viewport.
+                auto* extent=new theme::RevBox(page,{&column});
+                extent->style->background.color=theme::rev_color(theme::WidgetRole::surface_fill,0);
+                page_extents[definition.id]=extent;
+            }
             if(definition.document) {documents[definition.id]=new RevDocumentView(page,launch.color,
                 [this](re::Element* parent,const BitmapSource& source)->re::Element* {
                     auto* view=new BitmapView(parent,launch.color,[this]{return details.scale;});view->set(source);return view;
@@ -1161,7 +1196,9 @@ public:
                 throw std::runtime_error("Rev smoke: visible record tail lost after page changes: scroll="+std::to_string(binding.list->resolved.scroll.y)+" retained="+std::to_string(binding.list->scroll.position())+" content="+std::to_string(binding.list->layout.rect.h)+" height="+std::to_string(binding.list->height)+" inner="+std::to_string(binding.list->resolved.getInner(Axis::Vertical)));
             const auto& rect=binding.element->rect;
             const auto frame=application.control_layout(binding.control,details.size.width,details.size.height,declarations).frame;
-            if(rect.w<1||rect.h<=0||std::abs(rect.x-frame.x)>1||std::abs(rect.y-frame.y)>1||std::abs(rect.w-frame.w)>1||std::abs(rect.h-frame.h)>1)
+            const float scroll=!binding.control.persistent&&!binding.control.surface&&page_extents.contains(binding.control.page)?
+                pages.at(binding.control.page)->resolved.scroll.y:0;
+            if(rect.w<1||rect.h<=0||std::abs(rect.x-frame.x)>1||std::abs(rect.y-(frame.y-scroll))>1||std::abs(rect.w-frame.w)>1||std::abs(rect.h-frame.h)>1)
                 throw std::runtime_error("Rev smoke: shared desktop placement mismatch for '"+std::string(binding.control.label)+
                     "' kind="+std::to_string(static_cast<int>(binding.control.kind))+" field="+std::to_string(static_cast<int>(binding.control.field))+
                     " actual="+std::to_string(rect.x)+","+std::to_string(rect.y)+","+std::to_string(rect.w)+","+std::to_string(rect.h)+
@@ -1201,7 +1238,10 @@ public:
             const auto& c=*declaration.control;
             if(c.document_only&&!parent)continue;
             Binding b{c};
-            b.element=new theme::RevBox(parent?parent:(c.persistent?surface:pages.at(c.page)),{&column});
+            auto* host=parent;
+            if(!host)host=c.persistent?surface:
+                (page_extents.contains(c.page)?page_extents.at(c.page):pages.at(c.page));
+            b.element=new theme::RevBox(host,{&column});
             auto* container=b.element;
             if(c.menu!=ui::Menu::none) {
                 b.menu_items=declaration.menu_items;
@@ -1295,6 +1335,13 @@ public:
             auto frame=tab.frame;frame.x-=tab_bounds.x;frame.y-=tab_bounds.y;
             place(tabs.at(tab.page),frame);place(pages.at(tab.page),viewport);
         }
+        for(const auto& [id,extent]:page_extents) {
+            const int height=ui::page_scroll_content_height(id,viewport,declarations,[&](const ui::Control& c) {
+                return application.control_layout(c,details.size.width,details.size.height,declarations);
+            });
+            const auto width=Px(std::max(1,viewport.w-ui::page_scrollbar_width));
+            extent->style->size={.width=width,.height=Px(height),.min={width,Px(height)},.max={width,Px(height)}};
+        }
         layout_controls(bindings,declarations);
         if(overlay_view) {
             place(overlay_view->element.get(),{0,0,details.size.width,details.size.height});
@@ -1327,6 +1374,8 @@ public:
             const auto popup=[&](ChoiceView* choice,ui::Rect screen) {
                 choice->font_size=c.font_size;
                 if(document_geometry){screen.x+=document_origin.x;screen.y+=document_origin.y;}
+                else if(!c.surface&&!c.persistent&&page_extents.contains(c.page))
+                    screen.y-=static_cast<int>(std::lround(pages.at(c.page)->resolved.scroll.y));
                 const auto layout=ui::popup_layout(screen,details.size.width,geometry.popup_upward);
                 if(choice->params.openUpward!=layout.open_upward) {
                     choice->optionsContainer->styles.remove(choice->params.openUpward?&re::ControlTheme::OptionsContainerUpward:&re::ControlTheme::OptionsContainer);
@@ -1493,7 +1542,8 @@ public:
                     b.control.follow_tail||b.control.scrollable);
                 b.editor->apply(ui::editor_text(value,view.enabled),value.text_cursor_end_revision,
                     value.text_history_revision,b.control.scrollable);
-                b.editor->editable=view.enabled&&!b.control.read_only;b.editor->setDisabled(!view.enabled);}
+                b.editor->editable=view.enabled&&!b.control.read_only;b.editor->setDisabled(!view.enabled);
+                b.editor->apply_transient(view.enabled&&!b.control.read_only?value.transient_text:std::string{});}
             if(b.presentation.update_options(view.options)) {
                 for(auto* menu:{b.choice,b.suggestions,b.menu})if(menu) {
                     menu->params.options.clear();

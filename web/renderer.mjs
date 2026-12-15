@@ -38,6 +38,9 @@ export class Renderer {
         this.doc.fonts?.addEventListener?.('loadingdone',this.onFonts);
         this.tabs=element(this.doc,'nav'); this.tabs.setAttribute('aria-label','Application pages');
         this.background=element(this.doc,'main'); this.controls=element(this.doc,'section');
+        this.scrollPage=element(this.doc,'section');this.scrollPage.className='dp-scroll-page';
+        this.scrollContent=element(this.doc,'div');this.scrollContent.className='dp-scroll-content';
+        this.scrollPage.append(this.scrollContent);this.scrollPage.tabIndex=0;
         this.document=element(this.doc,'section'); this.overlay=element(this.doc,'section');
         this.background.className='dp-stage';this.controls.className='dp-controls';this.document.className='dp-document';
         this.overlay.className='dp-overlay'; this.overlay.setAttribute('role','dialog');
@@ -108,7 +111,26 @@ export class Renderer {
         }));
         for(const [id] of this.tabViews)if(!tabs.has(id))this.tabViews.delete(id);
         const used=new Set();
-        this.renderControls(this.controls,snapshot.controls,used, snapshot.layers.enableBackground);
+        const scrollPage=snapshot.layout?.scrollPage;
+        if(scrollPage) {
+            const viewport=snapshot.layout.page;
+            if(!viewport)throw new TypeError('A scrolling page requires a viewport');
+            place(this.scrollPage,viewport);
+            if(this.scrollPageId!==scrollPage) {this.scrollPage.scrollTop=0;this.scrollPageId=scrollPage;}
+            const ordinary=snapshot.controls.filter(c=>!c.persistent);
+            const persistent=snapshot.controls.filter(c=>c.persistent);
+            const nodes=ordinary.map(c=>this.renderControl(c,used,snapshot.layers.enableBackground,false,viewport));
+            children(this.scrollContent,nodes);
+            // Absolute controls do not contribute to the scrollable content height.
+            const bottom=ordinary.reduce((end,c)=>Math.max(end,c.geometry?.frame?
+                c.geometry.frame.y+c.geometry.frame.h-viewport.y+16:0),viewport.h);
+            this.scrollContent.style.height=`${bottom}px`;
+            const fixed=persistent.map(c=>this.renderControl(c,used,snapshot.layers.enableBackground));
+            children(this.controls,[this.scrollPage,...fixed]);
+        } else {
+            this.scrollPageId=null;
+            this.renderControls(this.controls,snapshot.controls,used,snapshot.layers.enableBackground);
+        }
         const documents=new Set();
         this.measurements.clear();
         children(this.document,snapshot.document?[this.renderDocument(snapshot.document,used,snapshot.layers.enableBackground,0,'root',documents)]:[]);
@@ -152,7 +174,7 @@ export class Renderer {
         // Moving existing nodes preserves native composition, caret and scroll.
         children(parent,nodes);
     }
-    renderControl(c,used,layerEnabled,inDocument=false) {
+    renderControl(c,used,layerEnabled,inDocument=false,origin) {
         if(!decimal(c.id)||typeof c.kind!=='string')throw new TypeError('Invalid control declaration');
         used.add(c.id);
         let view=this.views.get(c.id);
@@ -173,7 +195,7 @@ export class Renderer {
         view.node.className=`dp-control dp-${c.kind}${inDocument?' dp-document-control':''}${c.geometry?.border?' dp-bordered':''}`;
         view.node.style.fontSize=`${c.fontSize||13}px`;text(view.label,c.label);view.node.title=c.help||'';
         if(c.geometry) {
-            const g=c.geometry,limit=inDocument?documentExtent:16384;place(view.node,g.frame,undefined,limit);
+            const g=c.geometry,limit=inDocument?documentExtent:16384;place(view.node,g.frame,origin,limit);
             if(view.input&&c.kind!=='scrollbar')place(view.input,g.widget,g.frame,limit);
             if(view.value)place(view.value,g.widget,g.frame,limit);
             place(view.label,g.label,g.frame,limit);view.label.hidden=!g.hasLabel||c.kind==='label'||c.kind==='menu';
@@ -191,7 +213,9 @@ export class Renderer {
             view.input.readOnly=Boolean(c.readOnly);
             const pending=BigInt(view.pending||'0')>BigInt(this.lastSnapshot.ack);
             const overridden=!enabled&&Boolean(c.disabledText);
-            const shownText=overridden?c.disabledText:c.text;
+            const editing=this.doc.activeElement===view.input||this.doc.activeElement===view.presets;
+            const transient=enabled&&!c.multiline&&!c.readOnly&&!editing&&!pending&&!view.composing&&Boolean(c.transientText);
+            const shownText=overridden?c.disabledText:transient?c.transientText:c.text;
             // A disabled presentation is authoritative even while an earlier
             // edit is awaiting acknowledgment. Restore the base on withdrawal.
             if(overridden||view.presentationOverride||(!view.composing&&!pending)) {
@@ -204,6 +228,7 @@ export class Renderer {
                 if(c.appendOnlyText)view.editBase=view.input.value;
             }
             view.presentationOverride=overridden;
+            view.transientShown=transient;
             if(c.cursorEnd!=='0'&&c.cursorEnd!==view.cursorEnd&&!view.composing) {
                 view.input.setSelectionRange(view.input.value.length,view.input.value.length);view.cursorEnd=c.cursorEnd;
             }
@@ -296,6 +321,17 @@ export class Renderer {
         for(const option of options){const item=element(this.doc,'option',option.label);item.value=option.id;item.disabled=!option.enabled;item.style.color=option.foreground||(option.enabled?'CanvasText':'GrayText');nodes.push(item);}
         children(select,nodes);
     }
+    updateTransient(view) {
+        const c=view.data;
+        if(this.views.get(c.id)!==view||!view.node.isConnected||!view.enabled||c.multiline||c.readOnly||view.composing)return;
+        const editing=this.doc.activeElement===view.input||this.doc.activeElement===view.presets;
+        if(editing) {
+            if(view.transientShown) {view.input.value=c.text;view.transientShown=false;}
+        } else if(BigInt(view.pending||'0')<=BigInt(this.lastSnapshot.ack)) {
+            view.input.value=c.transientText||c.text;
+            view.transientShown=Boolean(c.transientText);
+        }
+    }
     makeControl(c) {
         const view={kind:c.kind,data:c,node:element(this.doc,'div'),label:element(this.doc,'label'),pending:'0',composing:false};
         view.node.append(view.label);view.label.htmlFor=`dp-${c.id}`;
@@ -327,6 +363,15 @@ export class Renderer {
             });
             view.presets=element(this.doc,'select');view.presets.className='dp-text-presets';
             view.presets.setAttribute('aria-label',c.label?c.label+' presets':'Text presets');view.node.append(view.presets);
+            // Transient readouts never become edits. Restore the configured
+            // value before either the editor or preset menu receives input.
+            for(const widget of [edit,view.presets]) {
+                widget.addEventListener('focus',()=>this.updateTransient(view));
+                widget.addEventListener('blur',()=>queueMicrotask(()=>this.updateTransient(view)));
+            }
+            view.presets.addEventListener('pointerdown',()=>{
+                if(view.transientShown) {edit.value=view.data.text;view.transientShown=false;}
+            });
             view.presets.addEventListener('change',()=>{
                 const value=view.presets.value;
                 view.presets.value='';

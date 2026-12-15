@@ -1465,21 +1465,32 @@ void configure_fhss(Profile& profile, const Fhss& settings, std::optional<double
         candidate.fits = true;
         candidate.cn0_db_hz = *cn0_db_hz;
         set_propagation(candidate, spread(spread_id));
+        // If no split word clears the observer target, minimize the time
+        // spent padding complete tones to dwell boundaries. Scan longest
+        // first so equal durations keep the larger coherent groups. Rolling
+        // holds have no dwell padding, so their fallback stays at 40 s.
+        auto fallback_ms = p.fhss.dwell_ms;
+        auto shortest_word = p.block_samples();
         // Keep the Auto policy tied to the displayed ratio for this
         // candidate's complete padded word. A bound is not a privacy test.
         for (auto it = fhss_dwells_ms.rbegin() + 1; it != fhss_dwells_ms.rend(); ++it) {
             p.fhss.dwell_ms = *it;
             if (p.guarded_hops() && !p.tones_per_hop()) break;
-            if (p.block_samples() <= p.dwell_samples()) continue;
+            const auto word = p.block_samples();
+            if (word < shortest_word) {
+                shortest_word = word;
+                fallback_ms = *it;
+            }
+            if (word <= p.dwell_samples()) continue;
             candidate.profile = p;
-            candidate.word_seconds = p.block_samples() / p.iq_rate_hz();
+            candidate.word_seconds = word / p.iq_rate_hz();
             const auto estimate = estimate_data_observer(candidate);
             if (estimate && estimate->time_ratio > 1.) {
                 profile = std::move(p);
                 return;
             }
         }
-        p.fhss.dwell_ms = 40000;
+        p.fhss.dwell_ms = fallback_ms;
     }
     profile = std::move(p);
 }

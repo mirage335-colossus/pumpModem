@@ -339,11 +339,15 @@ channel effects. These examples do not establish regulatory compliance.
   the previous mode selected and prompts you to apply a list. Editing or
   clearing the draft leaves the last applied list intact. Select **Off**
   to stop hopping.
-- **Auto** uses 0.4 s at or above 800 MHz. Below that it starts from 40 s.
-  It uses the longest shorter supported dwell that splits the word across
-  hops and yields [Observer/RX](#observerrx-time) above 1× for the candidate
-  waveform, spread and padded word. A manual dwell overrides Auto. Both
-  stations must resolve the same dwell, ordered list,
+- **Auto** uses 0.4 s at or above 800 MHz. Below that, the planner first
+  looks for the longest supported dwell under 40 s that splits the word
+  across hops and yields [Observer/RX](#observerrx-time) above 1× for the
+  candidate waveform, spread and padded word. If none qualifies, Auto
+  chooses the shortest complete DATA word, including guards and padding.
+  Equal word durations favor the longer dwell. Rolling words have no
+  dwell padding, so their fallback stays at 40 s. Without a link C/N₀
+  the below-800 MHz default remains 40 s. A manual dwell overrides Auto.
+  Both stations must resolve the same dwell, ordered list,
   mode and waveform. The tab reports the dwell count and shows up to
   12 RF shifts from the start of a simulation's opening word.
 
@@ -356,12 +360,25 @@ For example, append these options to a Matrix GUI link command.
 For short tones, each dwell has 20 ms of quiet per edge at 0.4 s and 60 ms
 per edge at longer dwells. A 20 ms raised-cosine ramp borders each end of
 the flat tones. Only complete flat tones count toward the receive energy
-budget. Unused time in the last dwell stays quiet. Each DATA word occupies
+budget. For these short tones the Matrix FHSS tab shows the active audio
+time including ramps alongside the total duration of each DATA word.
+Unused time in the last dwell stays quiet. Each DATA word occupies
 a whole number of dwells and the next scored quiet word is separate.
 The receiver combines phase evidence within a dwell and power across
 dwells. A dwell must fit at least one whole tone. With exactly one tone
 per dwell the energy search supplies both DATA and quiet decisions.
 There are no phase pairs to combine.
+
+For example, at 2 mW, 90 dB loss, −137 dBm/Hz noise, 10 dB reserve,
+crystal baseband, IC-7100 RF oscillator, 14 MHz shift and FT8 Disturbed
+spread, Fake FCC with Auto waveform sends 32 tones of 32 ms each.
+With a manual 40 s dwell the transmitter is active for 1.064 s including
+ramps, then remains quiet for the rest of the word. Auto chooses four
+0.4 s dwells with 10, 10, 10 and 2 tones. This gives 1.184 s of active
+audio in a 1.6 s word. At 110 dB loss the tones are longer. A 2 s dwell
+gives a 6 s word, shorter than the 6.4 s word with 0.4 s dwells.
+When using an older peer, set the same explicit dwell at both ends if
+their Auto selections differ.
 
 Rolling holds can span many dwells. They retain the existing cell clock
 and apply the envelope within each hold, including a shortened final dwell.
@@ -373,7 +390,8 @@ currently rejected. Sub9, Helper, transmitted cover and the separate
 experimental in-band two-tone mode require RF hopping off.
 
 The focused native check `build/dev/test_matrix_simulation --fhss`
-exercises a two-word UTC capture, a mismatched list, a single 320 ms tone
+checks active audio in each of the four Auto dwells above and exercises
+two-word UTC captures, a mismatched list, a single 320 ms tone
 per 400 ms dwell with covariance enabled, and rolling gated holds.
 It checks physical quiet completion. These are software regression cases.
 They establish neither hardware tuning performance nor a probability of
@@ -2591,10 +2609,10 @@ each in these examples below 800 MHz. EME uses 20 EU or 75 FCC shifts.
 
 | Preset | Off | Fake EU | Fake FCC | Detector at these settings |
 | --- | ---: | ---: | ---: | --- |
-| Acoustic | 31.25 µs¹ | 60.79 ms | 60.79 ms | First tone, fixed amplitude |
+| Acoustic | 31.25 µs¹ | 20.79 ms | 20.79 ms | First tone, fixed amplitude |
 | Sub9 | 117.3 s | Unsupported | Unsupported | First tone, diffuse |
 | EME | 0.655 ms | 29.81 ms | 30.04 ms | First tone, diffuse |
-| HF | 372.9 ms | 586.2 ms | 586.2 ms | Sum of tone powers |
+| HF | 57.57 s | 3817 s | 3817 s | Sum of tone powers |
 | VHF | 889.6 ms | 1.479 s | 1.479 s | First tone, diffuse |
 | UHF | 889.6 ms | 1.479 s | 1.479 s | First tone, diffuse |
 
@@ -2613,6 +2631,13 @@ The Console shows up to four significant figures to distinguish
 **0.01863×** for EU from **0.01878×** for FCC. Both previously rounded
 to 0.019×. Below 800 MHz the named modes generate identical channel
 lists at the same settings, so equal ratios are expected.
+
+The HF preset uses 2 mW, 140 dB path loss, −146 dBm/Hz noise and an
+IC-7100 shift oscillator. Its nominal C/N₀ is 9.01 dB-Hz and its
+Auto word lasts 3276.8 s. Both named hopping modes use 200 channels
+and resolve to 20 s dwell. Their modeled time exceeds one word and
+assumes continued DATA. Earlier HF results at 150 dB loss and
+−170 dBm/Hz noise remain available as the 200 Hz C/N₀ control.
 
 At the EME preset, the 20 ms silent edge and rising power account for most
 of the increase over Off. The EU and FCC times from emission are 9.81 and 10.04 ms.
@@ -2692,7 +2717,7 @@ at 1 mW, −174 dBm/Hz, a 30 MHz shared reference and 3 dB reserve, compared
 with the **194.0 dB** quote for automatic waveform selection under the same
 verified reference assumption.
 It takes about **48.5 days per DATA word**. These are modeled values. The suite
-uses the existing Auto catalogue and runs one replay per enabled overlap setting for each case.
+uses the existing Auto catalogue and schedules one replay per enabled run for each case.
 [Measured diurnal HF Doppler variation](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1713968/full) ·
 [Waveform specification](../_appraisal/matrixModem-FSK.md#interleaver-span-and-lost-hops)
 
@@ -2701,6 +2726,9 @@ uses the existing Auto catalogue and runs one replay per enabled overlap setting
 The last Matrix tab, **Test Suites**, has separate HF, Sub-9kHz,
 Earth–Moon–Earth, Acoustic, and VHF/UHF groups. Each HF, VHF, and UHF
 oscillator suite covers every Console Doppler / delay declaration, including None.
+The suite names **Mediocre** and **IC-7100** replace the earlier
+**CB-class** and **IC-class** labels. The underlying oscillator declarations
+are unchanged, and historical results may use the earlier labels.
 Each case logs its Wide IF, preamble and shift-tuning settings. Wide IF rows
 include the receive center and required audio band. Preamble rows give the
 number of lead-in words included in the late-entry replay. Fixed USB
@@ -2713,7 +2741,7 @@ The separate **Clock sync stress** box runs **HF Mediocre - All Spreads
 (clock sync)** with 10 ms clock error per station, a 10 ms region, 0 ms offset
 and 70 ms audio error per station. This gives an ingress window from −25 to
 +165 ms before sample-clock and aperture guards. The test uses the same HF
-Mediocre plans, spreads, impairments, overlap selections and DATA/quiet checks.
+Mediocre plans, spreads, impairments, run selections and DATA/quiet checks.
 Each replay logs the declared timing and the simulated arrival bias. The
 ordinary HF and aggregate buttons keep their original coverage and timing.
 
@@ -2730,14 +2758,38 @@ uses fresh noise and a new interfering key. These observations compare
 search work and decisions on individual captures, without establishing a
 delivery rate or an end-to-end speedup.
 
-**Wrong-key overlap** controls three runs of each regular reception case.
+**Wrong-key overlap** controls runs **1–3** of each regular reception case.
 The defaults are **−20 dB**, **−3 dB** and **no overlap**. Each dropdown
 offers skip, no overlap, +3 dB, −3 dB, −10 dB and −20 dB. A positive value
 makes the unwanted station stronger. The setting compares nominal received
 powers before fading and interruptions. **No overlap** retains the ordinary
-noise, channel and scheduled outage. **Skip** omits that run. Select skip,
-skip, no overlap for a single baseline. Skipping all three leaves regular
-suites idle. Neither False Admissions test reads these settings.
+noise, channel and scheduled outage.
+
+Runs **4–6** test **FHSS** independently with the same suite settings. They
+default to **Fake: FCC** with **0.4 s**, **20 s** and **40 s** dwells,
+respectively, and **30% FHSS loss** each. Each run can use a different
+channel set, dwell (including Auto) and loss probability. **Fake: List**
+uses the last successfully applied list on the Matrix FHSS tab. The planner
+quotes the link again with the selected hopping geometry. For HF, VHF
+and UHF it repeats the suite's 0.1 dB loss search, since dwell guards can
+reduce the supported path loss. Fixed-loss cases retain their declared loss.
+The log explains skipped cases, including missing lists, incompatible Sub9
+waveforms and Acoustic tones too long for a 0.4 s dwell.
+
+Each transmitted dwell has an independent chance of obstruction, selectable
+from 1%, 5%, 10% through 90% in steps of 10%, 95% and 99%. An independent
+cryptographic key for each replay selects affected dwells and assigns the
+two effects with equal probability. One removes the wanted signal during
+that dwell. The other raises the random background noise floor by 90 dB.
+Repeated visits to a frequency have separate draws. Quiet slots are excluded.
+The receiver gets the resulting samples without the obstruction schedule.
+These runs omit the overlapping station and the ordinary scheduled tone
+interruption. The log gives transmitted, fully attenuated and noisy dwell
+counts. A short replay can have uneven counts or no obstructions.
+
+**Skip** omits a run. To replay a single baseline, select **no overlap** for
+run 3 and skip the other five runs. Skipping all six leaves regular suites
+idle. Neither False Admissions test reads these settings.
 
 Starting a suite fixes the selection for that batch and all its Test to Fail
 rounds. Runs have independent seeds and can execute concurrently. The report
@@ -2791,14 +2843,14 @@ estimate as the Console](#observerrx-time). The suites use the replay's
 configured C/N₀, including Acoustic attenuation and any simulator energy cap.
 The ratio compares modeled DATA detection time with one planned DATA word's
 airtime. Each logged estimate includes the detector and elapsed time. It
-describes the intended link alone, excluding the interfering station. The
+describes the intended link alone, before interference or random FHSS loss. The
 log reports random interruptions and receive results separately.
 
 The planned RX line gives the carrier search family, physical IQ rate and
 declared RF and sample-clock allowances. A successful DATA receipt names
 the detector statistic and whether it used a continuous carrier fit or a
 split carrier fit. A split's tone boundary is the receiver's fit. The
-scheduled RF interruption has its own timing in the log. Scores are
+scheduled RF interruption in runs 1–3 has its own timing in the log. Scores are
 detector quantities, with keyed placement reported as a conditional tail
 score. Their distance above cutoff gives no conversion to dB or to a
 field delivery probability. One logged near-cutoff EME Wide IF replay and
@@ -3239,7 +3291,7 @@ references, zero RF shift, Auto carrier and waveform, and the supplied
 verified-lock setting. Each case asks the planner for the full **96 dB
 sensitivity ceiling** and applies 96 dB additional attenuation in the replay.
 The log shows the nominal link margin, applied attenuation and remaining
-headroom after the scheduled interruption. Both current plans use 6.25 Hz
+headroom after the scheduled interruption for runs 1–3. Both baseline plans use 6.25 Hz
 spacing with four copies of 16-cell tones, giving 327.68 seconds of DATA
 airtime and 3.29 dB-Hz replay C/N₀. A bounded native check recovered DATA
 and scored quiet for both spreads with a six-tone phase-reset interruption

@@ -14,6 +14,15 @@ bool contains(Rect outer, Rect inner) {
     return inner.x >= outer.x && inner.y >= outer.y &&
         inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
 }
+bool contains_desktop_slot(Rect window,Slot slot,Rect rect) {
+    if(slot!=Slot::matrix_suite_results)return contains(window,rect);
+    // Only the suite result editor may extend below the physical window.
+    // Its page scrolls and reserves room for the vertical scrollbar.
+    const auto viewport=matrix_page_rect(window.w,window.h);
+    return rect.y>=viewport.y&&rect.y<=window.h&&rect.x>=viewport.x&&
+        rect.x+rect.w<=viewport.x+viewport.w-page_scrollbar_width&&
+        contains(Rect{window.x,window.y,window.w,window.h+160},rect);
+}
 void established_default() {
     const DesktopLayout layout;
     check(DesktopLayout::default_width == 1244 && DesktopLayout::default_height == 976 &&
@@ -253,7 +262,8 @@ void supported_sizes() {
                slot==Slot::matrix_link_command||slot==Slot::matrix_load_link_command||
                slot==Slot::matrix_preamble_repeats||slot==Slot::matrix_workspace)continue;
             const auto rect = layout[slot];
-            check(rect.w > 0 && rect.h > 0 && contains(size, rect), "desktop slot falls outside supported window");
+            check(rect.w > 0 && rect.h > 0 && contains_desktop_slot(size,slot,rect),
+                  "desktop slot falls outside supported window or scrollable suite content");
             if (persistent_slot(slot)) {
                 const auto page = layout[Slot::page];
                 check(rect.y + rect.h <= page.y || rect.y >= page.y + page.h,
@@ -478,7 +488,7 @@ void hidden_scope_reclaims_space() {
                slot==Slot::matrix_preamble_repeats||slot==Slot::matrix_workspace)continue;
             const auto rect=hidden[slot];
             const bool collapsed=slot==Slot::transmit_scope||slot==Slot::transmit_scope_caption;
-            check(rect.w>0&&(collapsed?rect.h==0:rect.h>0)&&contains(size,rect),
+            check(rect.w>0&&(collapsed?rect.h==0:rect.h>0)&&contains_desktop_slot(size,slot,rect),
                   "Hiding the scope left reserved height, invalid geometry or an offscreen control");
             if(persistent_slot(slot)||slot==Slot::tabs||slot==Slot::page||
                (slot>=Slot::compression_explanation&&slot<=Slot::received_raw_bits))
@@ -673,6 +683,32 @@ void matrix_console_geometry() {
                          Rect{0,0,min_width,min_height},Rect{0,0,default_width,default_height},
                          Rect{0,0,1920,1080}}) {
         const DesktopLayout layout(size.w,size.h);
+        // The suite page scrolls. Its content keeps a usable results area
+        // even when the viewport ends above the toolbar or results.
+        const auto suite_viewport=matrix_page_rect(size.w,size.h);
+        const auto suite_results=layout[Slot::matrix_suite_results];
+        const auto suite_toolbar=layout[Slot::matrix_suite_run_all];
+        const auto suite_overlap=layout[Slot::matrix_suite_overlap_3];
+        constexpr std::array fhss_rows{
+            std::array{Slot::matrix_suite_fhss_4,Slot::matrix_suite_dwell_4,Slot::matrix_suite_loss_4},
+            std::array{Slot::matrix_suite_fhss_5,Slot::matrix_suite_dwell_5,Slot::matrix_suite_loss_5},
+            std::array{Slot::matrix_suite_fhss_6,Slot::matrix_suite_dwell_6,Slot::matrix_suite_loss_6}};
+        int previous_bottom=suite_overlap.y+suite_overlap.h;
+        for(const auto& row:fhss_rows) {
+            int previous_right=0;
+            for(const auto slot:row) {
+                const auto rect=layout[slot];
+                check(rect.w>=200&&rect.h>0&&rect.y-label_height>=previous_bottom&&
+                      rect.x>=previous_right&&rect.x+rect.w<=suite_viewport.x+suite_viewport.w-page_scrollbar_width,
+                      "Matrix suite FHSS controls must fit the scrollable viewport with room for labels");
+                previous_right=rect.x+rect.w;
+            }
+            previous_bottom=layout[row.front()].y+layout[row.front()].h;
+        }
+        check(suite_toolbar.y>previous_bottom&&suite_results.y>suite_toolbar.y+suite_toolbar.h&&
+              suite_results.h>=160&&suite_results.x+suite_results.w<=suite_viewport.x+suite_viewport.w-page_scrollbar_width&&
+              (size.h>=920||suite_results.y+suite_results.h>suite_viewport.y+suite_viewport.h),
+              "Matrix suite results and toolbar must remain reachable by scrolling");
         const auto power=layout[Slot::matrix_link_power],unit=layout[Slot::matrix_link_power_unit];
         const auto loss=layout[Slot::matrix_link_loss],noise=layout[Slot::matrix_link_noise];
         const auto margin_control=layout[Slot::matrix_link_margin];
@@ -754,12 +790,14 @@ void matrix_console_geometry() {
               layout[Slot::matrix_link_command]==Rect{}&&developer[Slot::matrix_qr]==Rect{}&&
               developer[Slot::matrix_qr_brightness]==Rect{},
               "Matrix QR brightness and preset must share the tab row above the larger square QR");
-        check(security.y==key.y&&key.y==open.y&&open.y==generate.y&&generate.y==cdma.y&&cdma.y==key_status.y&&
-              key_status.y==resume.y&&observer.y==cdma.y&&observer.w>=176&&
+        check(security.y==key.y&&key.y==open.y&&open.y==generate.y&&generate.y==cdma.y&&cdma.y==resume.y&&
+              observer.x==key_status.x&&observer.y+observer.h==key_status.y&&
+              observer.y>=cdma.y-8&&key_status.y+key_status.h==cdma.y+cdma.h&&
+              (size.w<min_width||observer.w>=176)&&
               security.x+security.w<key.x&&key.x+key.w<open.x&&open.x+open.w<generate.x&&
               generate.x+generate.w<cdma.x&&cdma.w>=96&&cdma.x+cdma.w<key_status.x&&
-              key_status.x+key_status.w<resume.x&&observer.x>=key_status.x+key_status.w&&
-              (size.w<min_width||key_status.w>=120)&&resume.x+resume.w<qr.x&&
+              key_status.x+key_status.w<resume.x&&observer.w<=key_status.w&&
+              (size.w<min_width||key_status.w>=190)&&resume.x+resume.w<qr.x&&
               resume.y+resume.h<=operation.y-label_height,
               "Matrix Security and keyfile controls must share a Console row beside the QR");
         const auto lead_in=developer[Slot::matrix_preamble_repeats],workspace=developer[Slot::matrix_workspace];

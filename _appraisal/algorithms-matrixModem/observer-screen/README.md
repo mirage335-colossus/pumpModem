@@ -307,6 +307,15 @@ dwells. The native formula and independent 2,048/4,096-interval
 calculation agree to the displayed precision. Both numbers are bounds
 for the same detector model.
 
+That HF control uses the former Console link inputs. The updated Console
+uses 2 mW, 140 dB path loss, −146 dBm/Hz noise and an IC-7100 shift
+oscillator. Its 9.0103 dB-Hz C/N₀ gives an Auto word of 3276.8 s.
+The native tone-power estimate is 57.5697 s with hopping off and
+3816.72 s for either named mode at the resolved 20 s dwell and 200
+channels. The latter assumes continued DATA across words. The
+[native regression](../../../tests/test_matrix_wire_vectors.cpp)
+checks these updated inputs and the original control remains unchanged.
+
 [Console preset checks](../../../tests/test_gui_matrix.cpp) and
 [native checks](../../../tests/test_matrix_wire_vectors.cpp) cover
 the [operator table](../../../docs/matrix-modem.md#observerrx-time).

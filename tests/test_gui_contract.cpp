@@ -52,6 +52,10 @@ static_assert(theme::text_rgb(ui::TextTone::normal,true)==theme::Rgb{208,208,208
 static_assert(theme::text_rgb(ui::TextTone::data,false)==theme::Rgb{255,255,255});
 static_assert(theme::text_rgb(ui::TextTone::data,true)==theme::Rgb{144,192,184});
 static_assert(theme::text_rgb(ui::TextTone::negative,true)==theme::negative_tint);
+static_assert(theme::text_rgb(ui::TextTone::alert,true)==theme::alert_tint);
+static_assert(theme::alert_tint.red==255&&theme::alert_tint.green<theme::negative_tint.green&&
+              theme::alert_tint.blue<theme::negative_tint.blue);
+static_assert(theme::text_rgb(ui::TextTone::alert,false)==theme::text_rgb(ui::TextTone::normal,false));
 static_assert(theme::text_rgb(ui::TextTone::discouraged,true)==theme::discouraged_tint);
 static_assert(theme::discouraged_tint.red>theme::discouraged_tint.green&&
               theme::discouraged_tint.red<theme::negative_tint.red&&theme::discouraged_tint.green<theme::negative_tint.green);

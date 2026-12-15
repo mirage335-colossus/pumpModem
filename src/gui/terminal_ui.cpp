@@ -43,6 +43,7 @@ Tone tone(ui::TextTone value) {
     switch(value) {
     case ui::TextTone::muted:return Tone::muted;case ui::TextTone::data:return Tone::data;
     case ui::TextTone::inverse:return Tone::inverse;case ui::TextTone::negative:return Tone::negative;
+    case ui::TextTone::alert:return Tone::alert;
     case ui::TextTone::discouraged:return Tone::discouraged;
     default:return Tone::normal;
     }
@@ -327,8 +328,13 @@ struct Session::Impl {
         }
         case ui::Kind::text: {
             if(!state.options.empty()&&!c.read_only&&r.w>3) {text({r.x+r.w-3,r.y,3,1},"[v]",Tone::accent,selected);r.w-=3;}
-            auto& e=editor(item);render_editor(e,r,selected,item.enabled,tone(state.text_tone));
-            if(e.text.empty()&&c.empty_text[0])text(r,c.empty_text,Tone::muted,false,false,item.enabled);
+            auto& e=editor(item);
+            const bool transient=item.enabled&&!selected&&!c.multiline&&!state.transient_text.empty();
+            if(transient) {
+                Editor display;display.text=state.transient_text;
+                render_editor(display,r,false,true,tone(state.text_tone));
+            } else render_editor(e,r,selected,item.enabled,tone(state.text_tone));
+            if(!transient&&e.text.empty()&&c.empty_text[0])text(r,c.empty_text,Tone::muted,false,false,item.enabled);
             break;
         }
         case ui::Kind::list: {

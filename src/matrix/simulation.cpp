@@ -11,6 +11,7 @@
 #include "matrix/cover.hpp"
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/fractional.hpp"
+#include "matrix/fhss_loss.hpp"
 #include "matrix/message_train.hpp"
 #include "matrix/observation.hpp"
 #include "matrix/scoring.hpp"
@@ -1095,6 +1096,7 @@ struct SimulationRays {
 struct SimulationLane : SimulationRays {
     background_noise::Generator noise;
     std::optional<background_noise::Generator> impulse;
+    std::optional<detail::FhssLossPlan::Reader> fhss_loss;
     std::size_t path_interval = 0, impulse_interval = 0;
 
     SimulationLane(const Simulation& settings, const background_noise::Config& config, bool has_impulses)
@@ -1591,7 +1593,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     rendered.physical_end = physical_end;
     rendered.horizon = data_end + trailing;
     const auto source_bytes = simulation_source_workspace_bytes(profile, payloads.size(), settings.helper,
-                                                                settings.wrong_key_overlap_db.has_value());
+        settings.wrong_key_overlap_db.has_value(), settings.fhss_loss_percent != 0);
     if (uses_streamed_source(profile)) {
         const bool device_render = !profile.sub9() && !profile.fhss.enabled() && settings.oscillators &&
             (settings.channel == Channel::diffuse || settings.channel == Channel::flat) &&
@@ -1662,7 +1664,7 @@ std::chrono::nanoseconds ClockSync::simulated_offset(std::uint64_t seed) const {
 }
 
 std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::size_t payload_count,
-                                                const std::optional<HelperTransmit>& helper, bool overlap) {
+                                                const std::optional<HelperTransmit>& helper, bool overlap, bool fhss_loss) {
     std::uint64_t extra = 0;
     if (overlap) {
         const auto lanes = profile.long_tone_energy() ? batch_blocks : 1u;
@@ -1672,6 +1674,14 @@ std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::siz
         if (count > (std::numeric_limits<std::uint64_t>::max() - extra) / bytes)
             throw std::length_error("Matrix overlap source workspace exceeds its address range");
         extra += count * bytes;
+    }
+    if (fhss_loss) {
+        const auto lanes = profile.long_tone_energy() ? batch_blocks : 1u;
+        const auto loss_bytes = sizeof(detail::FhssLossPlan) +
+            (lanes + 1) * (sizeof(detail::FhssLossPlan::Reader) + detail::FhssLossPlan::Reader::cache_bytes);
+        if (loss_bytes > std::numeric_limits<std::uint64_t>::max() - extra)
+            throw std::length_error("Matrix FHSS loss workspace exceeds its address range");
+        extra += loss_bytes;
     }
     if (uses_streamed_source(profile)) return extra;
     const auto halo = detail::fractional_support_samples + (helper ? helper->lead_samples() + helper->tail_samples() : 0);
@@ -1751,6 +1761,10 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto render_block_samples = simulation_chunk_samples(profile);
     const auto& endurance = settings.false_admission;
     const auto streamed_source = endurance || uses_streamed_source(profile);
+    if (settings.fhss_loss_percent > 99 ||
+        (settings.fhss_loss_percent && (!profile.fhss.enabled() || profile.hopping || endurance ||
+         !settings.data_outages.empty() || settings.radio_restart || settings.wrong_key_overlap_db)))
+        throw std::invalid_argument("Matrix FHSS loss requires 0–99 percent and a hopping DATA simulation without other source outages or false admissions");
     if (settings.wrong_key_overlap_db) {
         if (endurance || settings.wrong_key_control || !settings.oscillators ||
             profile.address_mode != AddressMode::utc || profile.hopping ||
@@ -1931,6 +1945,12 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     auto source = endurance ? RenderedSource{} :
         render_source(profile, tx_key, schedule.first_ordinal, utc_opening, payloads,
                       search, settings, stop, observe, observe_tone);
+    std::optional<detail::FhssLossPlan> fhss_loss;
+    std::optional<SimulationFhssLossReport> fhss_loss_report;
+    if (settings.fhss_loss_percent) {
+        fhss_loss.emplace(profile, payloads, settings.fhss_loss_percent, settings.fhss_loss_fixture_seed);
+        fhss_loss_report = fhss_loss->report(stop);
+    }
     std::optional<FalseAdmissionReport> endurance_report;
     std::optional<FalseAdmissionSource> wrong_source;
     std::vector<SimulationImpulse> endurance_impulses;
@@ -2044,7 +2064,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         if (tuner) return tuner->report();
         return {};
     };
-    update({{}, {}, 0, output_count, oscillator_report(0), tuning_report(), 0., endurance_report});
+    update({{}, {}, 0, output_count, oscillator_report(0), tuning_report(), 0., endurance_report, fhss_loss_report});
 
     // Keep measured rows throughout the receive timeline, including the first
     // and last cell. Long profiles skip whole rows and preserve sample offsets.
@@ -2164,27 +2184,35 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
 
     const auto render_sampled_source = [&](SampleIndex offset, std::span<Sample> chunk, std::span<const double> diffusion,
                                            const SimulationBlock& block, SimulationLane& lane, const auto& emitted) {
+        const auto source_index = [&](std::size_t i) {
+            const auto absolute = offset + i;
+            return declared ? double(absolute) + block.clock.at(double(i)) - arrival :
+                double(absolute) * clock_scale - arrival;
+        };
+        const auto wanted = [&](double index) -> std::complex<double> {
+            if (lane.fhss_loss && lane.fhss_loss->at(index - double(source.data_start)) == detail::FhssLoss::attenuated)
+                return {};
+            return emitted(index);
+        };
         const auto propagated = [&](std::size_t i) {
             if (block.source_finished) return std::complex<double>{};
-            const auto absolute = offset + i;
-            const double tx_index = declared ? double(absolute) + block.clock.at(double(i)) - arrival :
-                double(absolute) * clock_scale - arrival;
+            const double tx_index = source_index(i);
             const double tx_seconds = tx_index / iq_rate;
-            auto value = emitted(tx_index);
+            auto value = wanted(tx_index);
             if (tx_index >= 0 && tx_index < support_end) {
                 if (lane.direct) {
                     const auto d = lane.direct->value(tx_seconds);
                     const auto r = lane.delayed->value(tx_seconds);
-                    const auto echo = emitted(tx_index - delay_samples);
+                    const auto echo = wanted(tx_index - delay_samples);
                     value = (value * d + echo * r) * .7071067811865475244;
                 } else if (settings.channel == Channel::diffuse) {
-                    const auto echo = emitted(tx_index - delay_samples);
+                    const auto echo = wanted(tx_index - delay_samples);
                     value = (value * static_direct + echo * static_delayed) * .7071067811865475244;
                 } else if (two_ray) {
-                    const auto delayed_sample = emitted(tx_index - delay_samples);
+                    const auto delayed_sample = wanted(tx_index - delay_samples);
                     value = two_ray->process(value, delayed_sample);
                 } else if (settings.channel == Channel::bounded_rays) {
-                    const auto echo = emitted(tx_index - delay_samples);
+                    const auto echo = wanted(tx_index - delay_samples);
                     const auto rotation = std::polar(1., std::numbers::pi * settings.spread_hz * tx_seconds);
                     value = (value * std::conj(rotation) + echo * bounded_echo_phase * rotation) * .7071067811865475244;
                 }
@@ -2208,6 +2236,14 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         // draws in double precision until noise and propagation are combined.
         std::array<std::complex<double>, input_chunk> noise;
         lane.noise.fill_gaussian_complex(std::span(noise).first(chunk.size()));
+        if (lane.fhss_loss && !block.source_finished) {
+            // Raise the total noise variance by 90 dB for the selected dwell.
+            // Noise is added after propagation and survives signal blackouts.
+            constexpr double noise_scale = 31622.776601683792;
+            for (std::size_t i = 0; i < chunk.size(); ++i)
+                if (lane.fhss_loss->at(source_index(i) - double(source.data_start)) == detail::FhssLoss::noisy)
+                    noise[i] *= noise_scale;
+        }
         if (path_levels.empty() && impulse_levels.empty()) {
             if (block.source_finished) {
                 for (std::size_t i = 0; i < chunk.size(); ++i) store(i, noise[i]);
@@ -2443,7 +2479,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             }
             if (!receipts.empty() || now >= next_progress || endurance_done) {
                 update({std::move(receipts), std::move(processing), processed, output_count,
-                        {}, tuning_report(), 0., endurance_report});
+                        {}, tuning_report(), 0., endurance_report, fhss_loss_report});
                 next_progress = now + progress_interval;
             }
             work.observer_seconds += elapsed(observer_started);
@@ -2470,8 +2506,10 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     }
     std::vector<SimulationLane> lanes;
     lanes.reserve(max_lanes);
-    for (unsigned i = 0; i < max_lanes; ++i)
+    for (unsigned i = 0; i < max_lanes; ++i) {
         lanes.emplace_back(settings, noise_config, !impulse_levels.empty());
+        if (fhss_loss) lanes.back().fhss_loss.emplace(*fhss_loss);
+    }
     std::vector<Sample> input(buffer_samples);
     SimulationPhaseSlab phase_buffer(nominal_diffusion > 0 ? buffer_samples : 0);
     std::unique_ptr<SimulationPhaseSlab> ahead_buffer;
@@ -2820,7 +2858,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     }
     auto result = snapshot();
     update({std::move(final_receipts), result, processed, output_count,
-            oscillator_report(processed), tuning_report(), 0., endurance_report});
+            oscillator_report(processed), tuning_report(), 0., endurance_report, fhss_loss_report});
     return result;
 }
 

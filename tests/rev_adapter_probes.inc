@@ -1,4 +1,59 @@
 // Included inside RevApp only by the native conformance executable.
+    void verify_matrix_suite_scrolling() {
+        const auto settle=[&] {for(unsigned frame=0;frame<4;++frame){apply();native_frame();}};
+        select_page(ui::Page::matrix_test_suite);settle();
+        const auto by_field=[&](ui::Field field) -> Binding& {
+            const auto found=std::find_if(bindings.begin(),bindings.end(),[&](const auto& b) {
+                return b.control.page==ui::Page::matrix_test_suite&&b.control.field==field;
+            });
+            if(found==bindings.end())throw std::runtime_error("Rev suite scrolling control was not materialized");
+            return *found;
+        };
+        auto* page=pages.at(ui::Page::matrix_test_suite);
+        auto& toggle=by_field(ui::Field::matrix_suite_test_to_fail);
+        auto& results=by_field(ui::Field::matrix_suite_results);
+        if(!page_extents.contains(ui::Page::matrix_test_suite)||!toggle.toggle||!results.label)
+            throw std::runtime_error("Rev suite scrolling has no native extent or controls");
+        const auto show=[&](const Binding& binding,bool label) {
+            const auto geometry=application.control_layout(binding.control,details.size.width,details.size.height,declarations);
+            const auto bounds=application.page_bounds(details.size.width,details.size.height);
+            page->resolved.scroll.y=static_cast<float>(std::max(0,(label?geometry.label.y:geometry.widget.y)-bounds.y-20));
+            shared->layoutDirty=true;settle();
+        };
+        const auto in_view=[&](re::Element* widget) {
+            return widget->rect.y>=page->rect.y&&widget->rect.y<page->rect.y+page->rect.h;
+        };
+        show(toggle,false);
+        if(page->resolved.scroll.y<=0||!in_view(toggle.toggle)||!allows_input(toggle.toggle))
+            throw std::runtime_error("Rev scrolled suite toggle was unreachable");
+        const bool previous=application.field(ui::Field::matrix_suite_test_to_fail).checked;
+        re::Event click;toggle.toggle->checkbox->click(click);settle();
+        if(application.field(ui::Field::matrix_suite_test_to_fail).checked==previous)
+            throw std::runtime_error("Rev scrolled suite toggle did not apply its native callback");
+        show(results,true);
+        if(!in_view(results.label)||results.label->style->visibility!=Visibility::Visible)
+            throw std::runtime_error("Rev suite results were unreachable");
+        const auto offset=page->resolved.scroll.y;
+        const int width=ui::min_width+40,height=ui::matrix_min_height;
+        const int physical_width=static_cast<int>(std::ceil(width*details.scale));
+        const int physical_height=static_cast<int>(std::ceil(height*details.scale));
+        window->setSize(physical_width,physical_height);onResize(physical_width,physical_height);
+        const auto deadline=Clock::now()+std::chrono::seconds(2);
+        do {
+            Rev::NativeWindow::pumpEvents();
+            if(details.size.width==width&&details.size.height==height)break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(4));
+        }while(Clock::now()<deadline);
+        settle();
+        if(details.size.width!=width||details.size.height!=height||page->resolved.scroll.y<=0)
+            throw std::runtime_error("Rev suite resize failed or discarded the scroll position");
+        show(results,true);
+        if(!in_view(results.label)||offset<=0)
+            throw std::runtime_error("Rev suite results were unreachable after resizing");
+        select_page(ui::Page::console);settle();select_page(ui::Page::matrix_test_suite);settle();
+        if(page->resolved.scroll.y<=0||!in_view(results.label))
+            throw std::runtime_error("Rev suite navigation discarded the scroll position");
+    }
     void verify_fast_mode_visibility() {
         const auto require=[](bool value,const char* message) {if(!value)throw std::runtime_error(message);};
         const auto settle=[&] {apply();for(unsigned frame=0;frame<3;++frame)native_frame();};
@@ -12,7 +67,8 @@
         auto* security=by_field(ui::Field::fast_encryption).choice;
 
         require(selector&&security&&by_field(ui::Field::fast_text).editor,"Rev Fast native controls missing");
-        require(selector->params.options.size()==3&&selector->params.options[0].name=="Fast Modem"&&
+        require(selector->params.options.size()==4&&selector->params.options[0].name=="Fast Modem"&&
+            selector->params.options[3].name=="Matrix Modem"&&selector->params.options[3].value=="matrix"&&
             selector->params.options[0].value=="fast"&&selector->params.options[1].name=="Robust Modem"&&
             selector->params.options[1].value=="robust"&&selector->params.value=="robust"&&
             application.field(ui::Field::fast_mode).selected=="robust","Rev modem selector did not default to the declared Robust Modem choice");
@@ -464,7 +520,7 @@
             for(const auto& definition:ui::pages()) {
                 auto* button=tabs.at(definition.id);
                 require(button->resolved.hidden==(definition.id==ui::Page::fast_modem||definition.id==ui::Page::fast_simulation||
-                    (!checked&&definition.developer_only)),
+                    std::string_view(definition.name).starts_with("matrix-")||(!checked&&definition.developer_only)),
                     "Rev developer mode did not refresh native tab visibility without resizing");
                 if(button->resolved.hidden) {
                     require(!allows_input(button),"Rev hidden advanced tab retained keyboard input eligibility");
