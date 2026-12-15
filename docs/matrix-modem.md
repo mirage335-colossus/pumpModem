@@ -335,11 +335,15 @@ channel effects. These examples do not establish regulatory compliance.
   obtain its RF center. Enter 2–200 distinct values from 0 to 300 GHz.
   Bare values are Hz. Units, newlines, commas, semicolons and end-of-line
   `#` comments are accepted. **Apply list** validates the draft and selects
-  the list. Invalid drafts leave the active settings intact.
+  the list. Before the first valid Apply, selecting **Fake: List** keeps
+  the previous mode selected and prompts you to apply a list. Editing or
+  clearing the draft leaves the last applied list intact. Select **Off**
+  to stop hopping.
 - **Auto** uses 0.4 s at or above 800 MHz. Below that it starts from 40 s.
   It uses the longest shorter supported dwell that splits the word across
-  hops and yields [Observer/RX](#observerrx-time) above 1×. A manual dwell
-  overrides Auto. Both stations must resolve the same dwell, ordered list,
+  hops and yields [Observer/RX](#observerrx-time) above 1× for the candidate
+  waveform, spread and padded word. A manual dwell overrides Auto. Both
+  stations must resolve the same dwell, ordered list,
   mode and waveform. The tab reports the dwell count and shows up to
   12 RF shifts from the start of a simulation's opening word.
 
@@ -2563,38 +2567,89 @@ stops computation or replay, and **Replay** starts the retained episode again.
 
 ### Observer/RX time
 
-The Console security row shows **Observer/RX** for the accepted link plan in
-both Public Amateur and Private keyfile modes. It compares a same-site
-radiometer's modeled time to detect continuous DATA with the airtime of one
-planned 10-bit DATA word.
-The calculation uses the plan's nominal received C/N₀ and an observer that
-knows the DATA band and noise level. Bandwidth is the number of tone positions
-times tone spacing. The model uses independent Gaussian signal and noise
-components with 1% false alarm per observation window and 90% detection.
-Short windows use the gamma-distributed energy statistic. Longer windows
-use the Wilson–Hilferty approximation to its quantiles.
-[Radiometer reference](lpi-estimates.md#ideal-radiometer-comparison) · [Wilson and Hilferty](https://pmc.ncbi.nlm.nih.gov/articles/PMC1076144/)
+The Console shows **Observer/RX** in both key modes. It divides the modeled
+time to detect DATA activity by the airtime of one accepted 10-bit DATA
+word, including padding. A smaller ratio means earlier detection relative to
+that word. For comparisons across waveforms, read the **time from DATA
+start** in the link plan. It includes leading quiet. A hopping plan also
+shows the time from the first emission. Padding alone can change the ratio
+without changing either detection time.
 
-For RF hopping, assume **continuous capture of the entire hop set**.
-The whole-set energy sum receives every dwell. It integrates noise over
-the union of the channel bands, counting overlaps once and excluding empty
-gaps. The same recording also supports simultaneous searches of sliding
-subbands one, two, four and further powers of two channel widths wide.
-The estimate uses the fastest result, crediting even partial overlaps with
-full power and allowing the busiest visits to occur first. It gives the
-observer known active times and full power through ramps. No dwell is lost
-to retuning or limited ADC coverage. The 1% reference applies per test
-window. This comparison does not calibrate a joint false-alarm rate, model
-every signal classifier or give the observer a private hopping key.
+All presets, edits with an accepted link plan, Auto dwell candidates and
+suite replays use the [same native estimate](../src/matrix/data_observer.cpp).
+A same-site observer knows the start, envelope, corrected frequency grid and
+noise density and records all possible frequencies. It has no key or advance
+knowledge of the transmitted tones or RF selections. The model chooses one
+detector and one endpoint before observing any samples. The target is a
+**sufficient time for 90% detection**, with at most 1% false alarm over the
+chosen search. An observer may detect earlier. A longer bound alone cannot
+establish a privacy improvement.
+
+These are nominal Console results with Auto waveform and dwell. All times
+are from scheduled DATA start. The two named hopping modes have 200 shifts
+each in these examples below 800 MHz. EME uses 20 EU or 75 FCC shifts.
+
+| Preset | Off | Fake EU | Fake FCC | Detector at these settings |
+| --- | ---: | ---: | ---: | --- |
+| Acoustic | 31.25 µs¹ | 60.79 ms | 60.79 ms | First tone, fixed amplitude |
+| Sub9 | 117.3 s | Unsupported | Unsupported | First tone, diffuse |
+| EME | 0.655 ms | 29.81 ms | 30.04 ms | First tone, diffuse |
+| HF | 372.9 ms | 586.2 ms | 586.2 ms | Sum of tone powers |
+| VHF | 889.6 ms | 1.479 s | 1.479 s | First tone, diffuse |
+| UHF | 889.6 ms | 1.479 s | 1.479 s | First tone, diffuse |
+
+¹ The minimum reported aperture is one IQ interval at the planned
+per-channel rate. The Acoustic signal already exceeds the target there.
+The rate stays fixed as the number of monitored channels changes.
+
+**RF channels** count possible frequencies. **Dwells per DATA word** count
+time intervals in the schedule. The EME preset uses four 400 ms dwells in
+both modes. The observer searches 20 possible opening channels for EU
+and 75 for FCC. The modeled detection times fall within the first dwell,
+so later hops cannot affect them. The search threshold increases
+logarithmically with the number of possible opening frequencies.
+
+The Console shows up to four significant figures to distinguish
+**0.01863×** for EU from **0.01878×** for FCC. Both previously rounded
+to 0.019×. Below 800 MHz the named modes generate identical channel
+lists at the same settings, so equal ratios are expected.
+
+At the EME preset, the 20 ms silent edge and rising power account for most
+of the increase over Off. The EU and FCC times from emission are 9.81 and 10.04 ms.
+With flat onsets, searching 75 channels instead of one changes the result
+from 0.655 to 0.875 ms. [EME controls and original modeling artifact](../_appraisal/algorithms-matrixModem/observer-screen/README.md#eme-focused-first-tone-detection)
+
+**How to read the selected detector**
+
+- **First-tone search** tests all frequency alternatives using the voltage
+  envelope. A flat channel has fixed amplitude and unknown phase. The
+  declared Matrix diffuse channel has two Gaussian paths with the selected
+  delay and Doppler correlation. A single projection stops at a tone change,
+  ramp-down or one inverse Doppler width, whichever comes first.
+- **Tone power search** adds short projections while allowing the phase to
+  change. It accounts for the number of unknown tone and RF choices. Several
+  observations of a single stable tone share its frequency hypothesis.
+- A **channel radiometer** can sum power within each possible RF band during
+  the opening dwell. A **wideband radiometer** sums across the entire union
+  of bands, excluding gaps and counting overlaps once. Extra bandwidth adds
+  noise. It cannot create independent signal fades.
+
+The longer searches use conservative probability bounds. They only credit
+flat intervals after the delayed path arrives and keep the intervening
+ramps, guards and unused airtime in elapsed time. A result above 1× assumes
+continued DATA across words. Bounds can change in steps when an observation
+needs another tone or dwell, or a different detector. Auto keeps the
+[one-word dwell rule](#matrix-rf-hopping) as a planning heuristic.
+
+These are theoretical estimates for DATA alone. Unknown arrival time,
+repeated testing, oscillator errors, uncertain noise, actual propagation,
+interference, cover, Helper and lead-ins can change visibility. An observer
+with the public key can also run the decoder. A dash marks an unaccepted
+FHSS mode or dwell, missing plan or key, or unavailable estimate.
+[Derivation, checks and limits](../_appraisal/algorithms-matrixModem/observer-screen/README.md#observer-estimates-across-matrix-presets) ·
+[Energy-detector background](lpi-estimates.md#ideal-radiometer-comparison) ·
+[Wilson and Hilferty](https://pmc.ncbi.nlm.nih.gov/articles/PMC1076144/) ·
 [Whole-band and channelized detection](../_ref/algorithms-matrixModem/fsk-fhss-interference.md#keyed-detection-can-have-an-advantage)
-
-The estimate concerns continuous DATA. A ratio above 1 assumes the emission
-continues beyond one word. It gives a reference for how readily a casual
-observer might notice added energy. Perceived interference also depends on
-the observer's receiver and any wanted signal. Preambles, Helper, cover,
-quiet, noise uncertainty and correlated fading can change detection time.
-An observer with the public key can also use the Matrix decoder. A dash marks
-an unavailable plan or key.
 
 ### DSP workspace
 
@@ -2731,11 +2786,13 @@ constant amplitudes within cells. Clipping, reverberation, deep fading
 and additional stations can spoil the separation.
 [Matched captures and limits](../_appraisal/algorithms-matrixModem/keyed-overlap/README.md#nearby-acoustic-recovery)
 
-Accepted cases log **Modeled LPI Observer/RX** using the same [radiometer
+Accepted cases log **Modeled LPI Observer/RX** using the same [observer
 estimate as the Console](#observerrx-time). The suites use the replay's
 configured C/N₀, including Acoustic attenuation and any simulator energy cap.
-The ratio compares continuous DATA detection time with one planned DATA word's
-airtime. It describes the intended link alone, excluding the interfering station. The log reports random interruptions and receive results separately.
+The ratio compares modeled DATA detection time with one planned DATA word's
+airtime. Each logged estimate includes the detector and elapsed time. It
+describes the intended link alone, excluding the interfering station. The
+log reports random interruptions and receive results separately.
 
 The planned RX line gives the carrier search family, physical IQ rate and
 declared RF and sample-clock allowances. A successful DATA receipt names

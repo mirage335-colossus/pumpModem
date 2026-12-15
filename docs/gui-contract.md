@@ -86,14 +86,25 @@ to Simulation or clears the plots. The receiver retains exact bits and
 shows possible text interpretations. Both peers use the same quiet-slot
 count, defaulting to one.
 Console holds Security, the named key entry selector, and the keyfile open
-and generation actions. **Observer/RX** on that row compares modeled signal
-detection time for a same-site wideband radiometer with one DATA word in the
+and generation actions. **Observer/RX** on that row compares a same-site
+observer's modeled detection time with one DATA word in the
 accepted link plan. Both security modes show the same estimate for a given link.
-The observer captures the whole hop set continuously.
+The Console and suite log use up to four significant figures. During edits
+the Console keeps the accepted estimate unless the selected FHSS mode or
+dwell differs from the accepted one. In that case it shows a dash.
+The observer captures the whole hop set continuously. Every preset uses
+the same channel-aware estimate. Link plans and suite logs identify the
+selected search, the sufficient modeled time from DATA start and, for
+hopping, time from the first emission. Sub-interval results are marked
+at the per-channel IQ resolution limit.
 [Observer/RX assumptions](matrix-modem.md#observerrx-time)
 
 **FHSS** and **FHSS dwell** follow Carrier frequency on the first Console
 row. **Matrix FHSS** holds the multiline RF Shift list and **Apply list**.
+Until the first successful Apply, selecting **Fake: List** leaves the
+previous mode selected. An empty or invalid draft preserves the last
+applied list. The Console reports the active RF channel count. The link
+plan and FHSS page distinguish channel count from dwells per DATA word.
 The three Fake modes keep the audio IF and external radio tuning fixed.
 [Channel sets, keyed order and Auto dwell](matrix-modem.md#matrix-rf-hopping)
 
@@ -112,14 +123,15 @@ Wide EME DATA to assist external tuning. A declared-model simulation can
 exercise the tuner and reports its commanded offset and step count.
 Matrix Simulation holds channel and receiver settings plus the emitted
 composite preview. Matrix Processing holds processing details and the raw
-acquisition aperture diagnostic. Test Suites is the last Matrix tab. The boxed
-HF group shows the link settings and 210 dB ceiling shared by its four
-oscillator suites. **Clock sync stress** runs HF Mediocre independently with
+acquisition aperture diagnostic. Test Suites is the last Matrix tab.
+**Clock sync stress** sits at the top left and runs HF Mediocre independently with
 10 ms clock accuracy, 10 ms total region, 0 ms offset and 70 ms audio lag
 per station. It leaves the Console settings and aggregate suites unchanged.
-The boxed Sub-9kHz group shows the fixed 109 dB link and
-directional combined electrical and magnetic receiving antenna used for its
-GPSDO TCXO and OCXO suites. The boxed Earth–Moon–Earth group runs 5.8 GHz
+The Sub-9kHz group to its right shows the fixed 109 dB link and directional
+combined electrical and magnetic receiving antenna used for its GPSDO TCXO
+and OCXO suites. The full-width HF group below shows the link settings and
+210 dB ceiling shared by its four oscillator suites.
+The boxed Earth–Moon–Earth group runs 5.8 GHz
 focused tests with verified GPSDO references, custom wide EME capture, and
 late entry during an IC-class lead-in and automatic tuning during a CB-class
 lead-in. The boxed Acoustic

@@ -134,6 +134,31 @@ std::string fixed_doppler_text(const launch_command::MatrixLinkPatch& settings) 
         if(tuning::parse_doppler(preset).canonical==*settings.doppler)return std::string(preset);
     return *settings.doppler;
 }
+std::string_view observer_method_name(datapump::matrix::ObserverMethod method) {
+    using Method=datapump::matrix::ObserverMethod;
+    switch(method) {
+    case Method::first_tone:return "first-tone search";
+    case Method::tone_power:return "tone power search";
+    case Method::channel_power:return "channel radiometer";
+    case Method::wideband:return "wideband radiometer";
+    }
+    return "observer estimate";
+}
+std::string observer_duration(double seconds) {
+    std::ostringstream out;
+    out<<std::defaultfloat<<std::setprecision(4)
+        <<(seconds>=1.?seconds:seconds*1000.)<<(seconds>=1.?" s":" ms");
+    return out.str();
+}
+std::string fhss_description(const datapump::matrix::Profile& p) {
+    using Mode=datapump::matrix::FhssMode;
+    if(!p.fhss.enabled())return "FHSS off";
+    const auto mode=p.fhss.mode==Mode::fcc?"Fake: FCC":p.fhss.mode==Mode::eu?"Fake: EU":"Fake: List";
+    const auto count=1+(p.block_samples()-1)/p.dwell_samples();
+    return std::string(mode)+" · "+std::to_string(p.fhss.shifts_hz.size())+" RF channels · "+
+        launch_command::format_number(p.fhss.dwell_ms/1000.)+" s dwell · "+
+        std::to_string(count)+(count==1?" dwell":" dwells")+" per DATA word";
+}
 struct LinkPreset {
     std::string_view id, label, command;
 };
@@ -1127,7 +1152,7 @@ struct Controller::Impl {
                 const auto inputs=link_inputs(accepted_link_settings);
                 inputs.apply_channel(configured);
                 datapump::matrix::configure_fhss(configured,inputs.fhss,
-                    inputs.transmit_dbm-inputs.path_loss_db-inputs.noise_dbm_hz);
+                    inputs.transmit_dbm-inputs.path_loss_db-inputs.noise_dbm_hz,inputs.spread);
             }
             return configured;
         }
@@ -1381,6 +1406,10 @@ struct Controller::Impl {
         search.clock_sync=arrival_guidance(accepted_link_settings);
         return search;
     }
+    void show_list_feedback(std::string message) {
+        if(applied_link)message+="\nActive · "+fhss_description(applied_link->profile);
+        fields[index(Field::matrix_fhss_status)].text=std::move(message);
+    }
     void show_fhss(const datapump::matrix::Profile& p,const datapump::Crypto* key=nullptr,
                    std::optional<datapump::matrix::UtcTime> simulation_start={}) {
         auto& dwell=fields[index(Field::matrix_fhss_dwell)];
@@ -1392,13 +1421,15 @@ struct Controller::Impl {
         detail<<"Enter 2–200 RF Shift frequencies, one per line or separated by commas.\n"
             <<"Bare values are Hz. Units such as kHz and MHz are accepted.\n"
             <<"Apply list selects Fake: List. Use the same order at both ends.\n\n";
-        if(!p.fhss.enabled())detail<<"FHSS off";
-        else {
+        detail<<fhss_description(p);
+        if(p.fhss.enabled()) {
             const auto count=1+(p.block_samples()-1)/p.dwell_samples();
-            detail<<p.fhss.shifts_hz.size()<<" RF shifts · "<<seconds<<" dwell · "<<count<<" per DATA word\n"
-                <<"Fixed audio IF "<<launch_command::format_number(p.transmit_audio_center_hz())
+            if(p.fhss.mode==datapump::matrix::FhssMode::list&&
+               fields[index(Field::matrix_fhss_list)].text!=fhss::list_text(p.fhss.shifts_hz,'\n'))
+                detail<<"\nUsing the last applied list. Editor changes are still a draft.";
+            detail<<"\nFixed audio IF "<<launch_command::format_number(p.transmit_audio_center_hz())
                 <<" Hz. Illustrated RF tuning only.\n"
-                <<"Observer/RX monitors all hops at once, summing the full set and scanning subbands.\n\n";
+                <<"Observer/RX assumes continuous capture of all RF channels.\n\n";
             if(key&&simulation_start) {
                 const auto address=datapump::matrix::utc_transmit_word_address(p,*simulation_start,0);
                 const auto opening=datapump::matrix::utc_opening_address(*simulation_start,p.utc_opening_period());
@@ -1522,6 +1553,23 @@ struct Controller::Impl {
                     <<"× reference\n"<<std::fixed<<std::setprecision(2)
                     <<"Block E/N₀ "<<plan.block_en0_db<<" dB · provisional target "<<plan.required_en0_db
                     <<" dB · estimated margin "<<plan.margin_db<<" dB · requested "<<*settings.reserve_db<<" dB\n";
+                if(plan.fits) {
+                    if(plan.profile.fhss.enabled())display<<fhss_description(plan.profile)<<'\n';
+                    const auto observer=datapump::matrix::estimate_data_observer(plan);
+                    if(observer) {
+                        display<<"Observer · "<<observer_method_name(observer->method)<<" · modeled 90% detection by "
+                            <<observer_duration(observer->time_ratio*plan.word_seconds)<<" from DATA start";
+                        if(plan.profile.fhss.enabled()) {
+                            display<<" · "<<observer_duration(observer->seconds_from_emission)<<" from RF onset";
+                            const auto first_dwell=std::min(plan.word_seconds,plan.profile.fhss.dwell_ms/1000.);
+                            if(observer->time_ratio*plan.word_seconds<=first_dwell)
+                                display<<" · within the first dwell";
+                        }
+                        display<<" · ≤1% false alarm across search";
+                        if(observer->resolution_limited)display<<" · per-channel IQ interval limit";
+                        display<<"\n"<<std::fixed<<std::setprecision(2);
+                    } else display<<"Observer · no supported 90% detection estimate\n";
+                }
                 if(plan.uninterrupted_margin_db)
                     display<<plan.profile.tone_count()<<" tone visits in two independently keyed rounds · "
                         <<"contrast modeled with "<<100.*plan.modeled_outage_fraction<<"% tone loss\n"
@@ -1705,6 +1753,7 @@ struct Controller::Impl {
         } else {
             console<<"FSK "<<waveform_description(link.profile);
         }
+        if(link.profile.fhss.enabled())console<<separator<<link.profile.fhss.shifts_hz.size()<<" RF channels";
         if(!status.empty())console<<separator<<status;
         if(simulation&&replay_result) {
             const auto gpu_work=processing.rolling_projection?rolling_cell_counts(processing)[1]:processing.total_gpu_assignments();
@@ -2008,9 +2057,16 @@ struct Controller::Impl {
             out<<" · "<<launch_command::format_number(test.attenuation_db)<<" dB simulated attenuation";
         if(test.plan.fits&&test.replay_cn0_db_hz()!=test.plan.cn0_db_hz)
             out<<" · "<<std::fixed<<std::setprecision(2)<<test.replay_cn0_db_hz()<<" dB-Hz replay C/N₀";
-        if(test.observer_time_ratio)
-            out<<" · Modeled LPI Observer/RX ≈"<<std::defaultfloat<<std::setprecision(3)
-                <<*test.observer_time_ratio<<"×"<<std::fixed<<std::setprecision(2);
+        if(test.observer) {
+            out<<" · Modeled LPI Observer/RX ≈"<<std::defaultfloat<<std::setprecision(observer_ratio_digits)
+                <<test.observer->time_ratio<<"×"<<std::fixed<<std::setprecision(2);
+            out<<" ("<<observer_method_name(test.observer->method)<<", "
+                <<observer_duration(test.observer->time_ratio*test.plan.word_seconds)<<" from DATA start";
+            if(test.plan.profile.fhss.enabled())
+                out<<", "<<observer_duration(test.observer->seconds_from_emission)<<" from RF onset";
+            if(test.observer->resolution_limited)out<<", per-channel IQ interval limit";
+            out<<")";
+        } else if(test.plan.fits)out<<" · Observer/RX unavailable";
         if(const auto slew=test.plan.declared_oscillators.carrier_slew_hz_per_second)
             out<<" · slew ≤"<<launch_command::format_number(*slew)<<" Hz/s";
         if(row.phase==SuitePhase::running) {
@@ -3372,9 +3428,9 @@ void Controller::edit(Field field,std::string value) {
     if(state.text==value)return;
     state.text=std::move(value);++impl_->revision;
     if(field==Field::matrix_fhss_list) {
-        impl_->fields[index(Field::matrix_fhss_status)].text=
+        impl_->show_list_feedback(
             "Draft RF Shift list · Apply list to validate and use these frequencies.\n"
-            "Enter 2–200 distinct frequencies. Bare numbers are Hz. Use commas, semicolons or newlines.";
+            "Enter 2–200 distinct frequencies. Bare numbers are Hz. Use commas, semicolons or newlines.");
         return;
     }
     if(field==Field::matrix_link_command) {
@@ -3447,6 +3503,15 @@ void Controller::select(Field field,std::string value) {
     if((field==Field::matrix_link_rf_environment||field==Field::matrix_preamble_repeats)&&!state.enabled)return;
     const auto found=std::find_if(state.options.begin(),state.options.end(),[&](const auto& option){return option.id==value&&option.enabled;});
     if(found==state.options.end())return;
+    if(field==Field::matrix_fhss&&value=="fake-list"&&impl_->applied_fhss_list.empty()) {
+        // Keep the selected mode in sync with the accepted schedule. Editing
+        // the list alone must not switch the link or apply an unvalidated draft.
+        impl_->link_feedback_until.reset();
+        impl_->finish_link_feedback("Apply a list");
+        impl_->show_list_feedback("Fake: List needs 2–200 distinct RF shifts. Enter them here and choose Apply list.");
+        ++impl_->revision;
+        return;
+    }
     auto& simulation_model=impl_->fields[index(Field::matrix_simulation_model)].selected;
     if(field==Field::matrix_channel&&simulation_model!="manual") {
         simulation_model="manual";
@@ -3524,7 +3589,7 @@ void Controller::select(Field field,std::string value) {
                 const auto inputs=Impl::link_inputs(impl_->accepted_link_settings);
                 inputs.apply_channel(proposed);
                 datapump::matrix::configure_fhss(proposed,inputs.fhss,
-                    inputs.transmit_dbm-inputs.path_loss_db-inputs.noise_dbm_hz);
+                    inputs.transmit_dbm-inputs.path_loss_db-inputs.noise_dbm_hz,inputs.spread);
             }
             proposed.validate();
             if(!datapump::matrix::spread_compatible(proposed,impl_->accepted_link_settings.spread.value_or("none")))
@@ -3756,7 +3821,7 @@ void Controller::activate(Command command) {
             settings.fhss_list=fhss::list_text(fhss::parse_list(impl_->fields[index(Field::matrix_fhss_list)].text));
             load_link_settings(settings);
         } catch(const std::exception& error) {
-            impl_->fields[index(Field::matrix_fhss_status)].text=std::string("List rejected · ")+error.what();
+            impl_->show_list_feedback(std::string("List rejected · ")+error.what());
         }
         ++impl_->revision;
         return;
@@ -4415,7 +4480,15 @@ std::string Controller::command_label(Command command) const {
     }
     return {};
 }
-std::optional<double> Controller::observer_time_ratio() const { return impl_->observer_time_ratio; }
+std::optional<double> Controller::observer_time_ratio() const {
+    // Keep reporting the accepted link during ordinary edits, but never
+    // put its number beside a different, unaccepted hopping selection.
+    if(impl_->link_draft_changed&&
+       (impl_->fields[index(Field::matrix_fhss)].selected!=impl_->accepted_link_settings.fhss.value_or("off")||
+        impl_->fields[index(Field::matrix_fhss_dwell)].selected!=impl_->accepted_link_settings.fhss_dwell.value_or("auto")))
+        return {};
+    return impl_->observer_time_ratio;
+}
 const FieldState& Controller::field(Field field) const {
     static const FieldState empty;
     if(!owns(field))return empty;

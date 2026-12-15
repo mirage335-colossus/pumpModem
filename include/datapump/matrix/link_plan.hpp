@@ -142,11 +142,23 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile = {},
                    std::optional<Waveform> waveform = {});
 
 // Configure the selected IF waveform after resolving its nominal channel.
-// A manual waveform without a link estimate uses the frequency default.
-void configure_fhss(Profile&, const Fhss&, std::optional<double> cn0_db_hz = {});
+// Without a level, use the frequency default. A level alone denotes a flat
+// channel. Pass the actual spread declaration for a planned or edited link.
+void configure_fhss(Profile&, const Fhss&, std::optional<double> cn0_db_hz = {},
+                    std::string_view spread_id = "none");
 
-// Ideal known-noise radiometer detection time over one planned DATA word.
-// Uses the declared C/N0 unless a different receive level is supplied.
+enum class ObserverMethod { first_tone, tone_power, channel_power, wideband };
+
+struct DataObserverEstimate {
+    double time_ratio; // Scheduled elapsed time divided by one DATA word.
+    double seconds_from_emission; // Excludes only the leading quiet guard.
+    ObserverMethod method;
+    bool resolution_limited = false; // One per-channel IQ interval suffices.
+};
+
+// Same-site, known-noise reference. The optional level is for replay quotes.
+std::optional<DataObserverEstimate> estimate_data_observer(const LinkPlan&, std::optional<double> cn0_db_hz = {});
+// Compatibility accessor for the selected detector, including tone searches.
 std::optional<double> radiometer_data_time_ratio(const LinkPlan&, std::optional<double> cn0_db_hz = {});
 
 // At most one third of the linear energy surplus above the receiver target.

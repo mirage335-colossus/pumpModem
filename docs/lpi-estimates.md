@@ -28,7 +28,12 @@ T90 = ((2.326347874 + (1+rho)*1.281551566) / rho)^2 / B
 The removed Robust estimator normalized the intended receiver to an assumed
 18 dB one-symbol energy. That number was never a measured threshold of the
 current triad receiver. The [Matrix Console estimate](matrix-modem.md#observerrx-time)
-uses the planned DATA word and the gamma quantiles for the same ideal detector.
+now uses the declared flat or two-path diffuse model across all presets.
+It separately accounts for frequency search and signal covariance.
+The older independent Gaussian signal model above can give spuriously
+short times when only one tone is active in a wide hop set.
+[Original EME comparison](../_appraisal/algorithms-matrixModem/observer-screen/README.md#eme-focused-first-tone-detection) ·
+[Generalized calculation](../_appraisal/algorithms-matrixModem/observer-screen/README.md#observer-estimates-across-matrix-presets)
 
 The approximation depends on time-bandwidth product and the signal-present
 variance. Deterministic fixed-energy signals, correlated amplitude envelopes,

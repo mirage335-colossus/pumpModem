@@ -1816,8 +1816,28 @@ void matrix_fhss_controls_and_link_round_trip() {
     check(tab!=tabs.end()&&suite!=tabs.end()&&tab->frame.x+tab->frame.w<=suite->frame.x,
           "Matrix FHSS tab is missing or follows Test Suites");
 
+    const auto command=[&] {return launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);};
+    const auto initial=command();
+    const auto initial_ratio=app.field(F::matrix_observer_ratio).text;
+    app.select(F::matrix_fhss,"fake-list");
+    check(app.field(F::matrix_fhss).selected=="off"&&command()==initial&&
+          app.field(F::matrix_observer_ratio).text==initial_ratio&&
+          app.field(F::matrix_link_status).text=="Apply a list",
+          "An empty Matrix FHSS list replaced the accepted link");
+    app.select_page(page);
+    check(app.field(F::matrix_fhss_status).text.find("Apply list")!=std::string::npos,
+          "Matrix FHSS did not explain how to apply an empty list");
+    app.select_page(ui::Page::console);
     app.select(F::matrix_fhss,"fake-eu");
     app.select(F::matrix_fhss_dwell,"4");
+    const auto named=command();
+    const auto named_ratio=app.field(F::matrix_observer_ratio).text;
+    app.select(F::matrix_fhss,"fake-list");
+    check(named.fhss=="fake-eu"&&app.field(F::matrix_fhss).selected=="fake-eu"&&command()==named&&
+          named_ratio.starts_with("Observer/RX ≈")&&app.field(F::matrix_observer_ratio).text==named_ratio&&
+          app.field(F::matrix_link_status).text=="Apply a list"&&
+          app.field(F::matrix_console_status).text.find("200 RF channels")!=std::string::npos,
+          "An empty FHSS list appeared to replace the selected EU schedule");
     app.select_page(page);
     check(app.control(list).visible&&app.control(status).visible&&app.control(apply).enabled&&
           list.multiline&&list.scrollable&&list.byte_limit==8192&&
@@ -1827,17 +1847,31 @@ void matrix_fhss_controls_and_link_round_trip() {
           "Matrix FHSS page omitted the list editor or RF schedule");
     app.edit(F::matrix_fhss_list,"14 MHz, 14.01 MHz\n14.02 MHz");
     app.activate(apply);
-    const auto command=[&] {return launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);};
     const auto accepted=command();
+    const auto accepted_ratio=app.field(F::matrix_observer_ratio).text;
     check(app.field(F::matrix_fhss).selected=="fake-list"&&accepted.fhss=="fake-list"&&
-          accepted.fhss_dwell=="4"&&accepted.fhss_list.has_value(),
+          accepted.fhss_dwell=="4"&&accepted.fhss_list.has_value()&&
+          accepted_ratio.starts_with("Observer/RX ≈")&&accepted_ratio!=named_ratio&&
+          app.field(F::matrix_console_status).text.find("3 RF channels")!=std::string::npos,
           "Matrix FHSS list did not activate with the selected dwell");
     app.edit(F::matrix_fhss_list,"14 MHz, 14000 kHz");
     app.activate(apply);
     check(command()==accepted&&app.field(F::matrix_fhss).selected=="fake-list"&&
           !app.field(F::matrix_fhss_status).text.empty(),
           "Invalid Matrix FHSS list replaced the active schedule");
+    app.edit(F::matrix_fhss_list,"");
+    app.activate(apply);
+    check(command()==accepted&&app.field(F::matrix_fhss).selected=="fake-list"&&
+          app.field(F::matrix_observer_ratio).text==accepted_ratio&&
+          app.field(F::matrix_fhss_status).text.find("3 RF channels")!=std::string::npos,
+          "Clearing a Matrix FHSS draft discarded the applied three-channel schedule");
     app.select_page(ui::Page::console);
+    app.select(F::matrix_fhss,"fake-eu");
+    app.select(F::matrix_fhss,"fake-list");
+    check(command()==accepted&&app.field(F::matrix_fhss).selected=="fake-list"&&
+          app.field(F::matrix_fhss_list).text.empty()&&app.field(F::matrix_observer_ratio).text==accepted_ratio&&
+          app.field(F::matrix_fhss_status).text.find("Using the last applied list")!=std::string::npos,
+          "Matrix FHSS could not reuse the applied list after switching modes");
     app.select(F::matrix_fhss_dwell,"1");
     app.select(F::matrix_fhss,"off");
     app.toggle(F::developer_mode,true);
@@ -2345,15 +2379,13 @@ void matrix_console_key_workflow() {
     check(ratio.kind==ui::Kind::label&&std::string_view(ratio.help).find("radiometer")!=std::string_view::npos&&
           original_ratio.starts_with(ratio_prefix)&&original_ratio.ends_with("×"),
           "Matrix Console did not show a modeled observer ratio for Public Amateur");
-    // The default link is in the large-observation regime. Compare the
-    // presented ratio with the documented normal approximation at this link.
+    // The Console rounds the native estimate to four significant figures.
     const auto plan=default_matrix_link_plan();
-    const auto band_hz=plan.profile.position_count()*plan.profile.tone_spacing_hz();
-    const auto snr=std::pow(10.,plan.cn0_db_hz/10.)/band_hz;
-    const auto expected_ratio=std::pow((2.326347874+(1.+snr)*1.281551566)/snr,2.)/(band_hz*plan.word_seconds);
+    const auto estimate=matrix::estimate_data_observer(plan);
     const auto displayed_ratio=std::stod(original_ratio.substr(ratio_prefix.size()));
-    check(std::abs(displayed_ratio/expected_ratio-1.)<.05,
-          "Matrix observer ratio did not reflect the declared C/N₀, DATA band and word airtime");
+    check(estimate&&std::abs(displayed_ratio/estimate->time_ratio-1.)<.0006&&
+          app.field(F::matrix_link_plan).text.find("Observer · ")!=std::string::npos,
+          "Matrix observer ratio did not reflect the applied native estimate");
     const auto sizing=app.window_sizing();
     const auto frame=[&](const ui::Control& control) {
         return app.control_layout(control,sizing.min_width,sizing.min_height).frame;
@@ -2362,7 +2394,7 @@ void matrix_console_key_workflow() {
         app.toggle(F::developer_mode,developer_mode);
         const auto placement=frame(ratio),status=frame(key_status),key_row=frame(security);
         check(app.control(ratio).visible&&placement.y==key_row.y&&
-              placement.x>=status.x+status.w&&placement.w>0&&placement.x+placement.w<=sizing.min_width,
+              placement.x>=status.x+status.w&&placement.w>=176&&placement.x+placement.w<=sizing.min_width,
               "Matrix observer ratio does not fit to the right of the key status on the security row");
     }
     app.toggle(F::developer_mode,false);
@@ -4158,9 +4190,32 @@ void matrix_console_applies_link_presets() {
               launch_command::parse_matrix_link(input),
               "Matrix Console preset did not apply the exact declared link configuration");
     };
+    const auto& observer=matrix_console_field(F::matrix_observer_ratio);
+    const auto check_observer=[&](std::string_view method,std::string_view elapsed,double ratio,bool limited=false) {
+        const auto label=app.control(observer).label;
+        const auto& detail=app.field(F::matrix_link_plan).text;
+        check(label.starts_with("Observer/RX ≈")&&label.ends_with("×")&&
+              std::abs(std::stod(label.substr(std::string_view("Observer/RX ≈").size()))/ratio-1.)<.0006&&
+              detail.find(method)!=std::string::npos&&detail.find(elapsed)!=std::string::npos&&
+              (detail.find("per-channel IQ interval limit")!=std::string::npos)==limited,
+              "Matrix Console did not show the preset's observer method, time or ratio");
+    };
     check_preset("sub9","--tx-power 50mW --path-loss-db 109 --noise-dbm-hz -89 --extra-margin-db 3 "
         "--oscillator gpsdo-xo --rf-oscillator baseband-clock --spread-preset sub9-best --waveform auto "
         "--shift 0 --carrier 8125 --oscillator-environment verified-lock");
+    check_observer("first-tone search","117.3 s from DATA start",.00916229061);
+    app.select(F::matrix_fhss,"fake-fcc");
+    const auto rejected_deadline=std::chrono::steady_clock::now()+2s;
+    while(app.field(F::matrix_link_status).text=="Applying…"&&std::chrono::steady_clock::now()<rejected_deadline) {
+        app.tick();
+        std::this_thread::sleep_for(10ms);
+    }
+    check(app.field(F::matrix_link_status).text.starts_with("Rejected")&&
+          app.control(observer).label=="Observer/RX —",
+          "A rejected Sub9 hopping draft retained an observer estimate");
+    app.select(F::matrix_fhss,"off");
+    settle();
+    check_observer("first-tone search","117.3 s from DATA start",.00916229061);
     check_preset("acoustic","--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 60 "
         "--oscillator crystal --rf-oscillator crystal --spread-preset none --waveform auto "
         "--shift 0 --carrier auto --oscillator-environment auto");
@@ -4173,17 +4228,52 @@ void matrix_console_applies_link_presets() {
           "Acoustic Auto preset did not resolve to 62.5 Hz or retain its requested reserve");
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "Switching from Sub9 did not reset its absolute carrier for Acoustic");
+    check_observer("first-tone search","0.03125 ms from DATA start",.0000610351562,true);
+    app.select(F::matrix_fhss,"fake-fcc");
+    settle();
+    check_observer("first-tone search","60.79 ms from DATA start",.00151983063);
+    check(app.field(F::matrix_link_plan).text.find("0.7932 ms from RF onset")!=std::string::npos,
+          "Acoustic hopping did not separate the quiet guard from RF onset");
+    app.select(F::matrix_fhss,"off");
+    settle();
     check_preset("hf","--tx-power 2mW --path-loss-db 150 --noise-dbm-hz -170 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator cb-ssb --spread-preset hf-worst --waveform auto "
         "--shift 3e7 --carrier auto --oscillator-environment auto");
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "The HF preset did not keep an automatic absolute carrier");
+    check_observer("tone power search","372.9 ms from DATA start",.00189662475);
     check_preset("uhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
         "--shift 4.5e+08 --carrier auto --oscillator-environment auto");
+    check_observer("first-tone search","889.6 ms from DATA start",.00904991984);
+    app.select(F::matrix_fhss,"fake-fcc");
+    settle();
+    check_observer("first-tone search","1.479 s from DATA start",.015046176);
+    check(app.field(F::matrix_link_plan).text.find("1.419 s from RF onset")!=std::string::npos&&
+          app.field(F::matrix_fhss_status).text.find("40 s dwell")!=std::string::npos,
+          "UHF Auto hopping did not use the expected 40-second dwell");
+    app.select(F::matrix_fhss,"off");
+    settle();
     check_preset("vhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
         "--shift 1.44e+08 --carrier auto --oscillator-environment auto",true);
+    check_observer("first-tone search","889.6 ms from DATA start",.00678743988);
+    app.select(F::matrix_fhss,"fake-eu");
+    settle(true);
+    check_observer("first-tone search","1.479 s from DATA start",.011284632);
+    const auto vhf_eu_ratio=app.control(observer).label;
+    check(app.field(F::matrix_link_plan).text.find("200 RF channels")!=std::string::npos,
+          "VHF EU hopping omitted its RF channel count");
+    app.select(F::matrix_fhss,"fake-fcc");
+    settle(true);
+    check_observer("first-tone search","1.479 s from DATA start",.011284632);
+    check(app.control(observer).label==vhf_eu_ratio&&
+          app.field(F::matrix_link_plan).text.find("200 RF channels")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("1.419 s from RF onset")!=std::string::npos&&
+          app.field(F::matrix_fhss_status).text.find("40 s dwell")!=std::string::npos,
+          "VHF Auto hopping did not use the expected 40-second dwell");
+    app.select(F::matrix_fhss,"off");
+    settle(true);
     auto uhf_settings=launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);
     uhf_settings.shift_hz=450e6;
     app.edit(F::matrix_link_rf_shift,"4.5e8");
@@ -4218,6 +4308,29 @@ void matrix_console_applies_link_presets() {
           app.field(F::matrix_link_shift_oscillator).selected=="gpsdo-xo"&&
           app.field(F::matrix_profile).selected=="auto"&&app.field(F::matrix_link_carrier).text=="Auto",
           "EME did not use the declared baseband, independent GPSDO XO and Auto selections");
+    check(app.control(observer).label=="Observer/RX ≈0.0006394×"&&
+          eme_estimate.find("first-tone search")!=std::string::npos,
+          "EME did not show its first-tone observer estimate");
+    app.select(F::matrix_fhss,"fake-eu");
+    settle();
+    check(app.control(observer).label=="Observer/RX ≈0.01863×"&&
+          app.field(F::matrix_link_plan).text.find("20 RF channels")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("4 dwells per DATA word")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("29.81 ms from DATA start")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("9.807 ms from RF onset · within the first dwell")!=std::string::npos,
+          "EME EU hopping did not show the selected channels, dwells and observer timing");
+    app.select(F::matrix_fhss,"fake-fcc");
+    settle();
+    check(app.control(observer).label=="Observer/RX ≈0.01878×"&&
+          app.field(F::matrix_link_plan).text.find("75 RF channels")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("4 dwells per DATA word")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("30.04 ms from DATA start")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("10.04 ms from RF onset")!=std::string::npos,
+          "EME hopping did not distinguish scheduled time from emitted signal time");
+    app.select(F::matrix_fhss,"off");
+    settle();
+    check(app.control(observer).label=="Observer/RX ≈0.0006394×",
+          "Disabling EME hopping did not restore the fixed-band observer estimate");
 
     constexpr auto setup=ui::Page::matrix_setup;
     app.select_page(setup);
@@ -5728,7 +5841,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
             auto observer_plan=test_case.plan;
             if(acoustic)observer_plan.cn0_db_hz=3.29;
             const auto expected_ratio=matrix::radiometer_data_time_ratio(observer_plan);
-            check(expected_ratio&&std::abs(ratio / *expected_ratio - 1.)<.0051,
+            check(expected_ratio&&std::abs(ratio / *expected_ratio - 1.)<.0006,
                   "Matrix Test Suites observer ratio did not match the Console model at its replay C/N₀");
             const bool running=line.find(" · Running")!=std::string::npos;
             if(running)

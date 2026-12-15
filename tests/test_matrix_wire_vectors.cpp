@@ -957,38 +957,43 @@ void check_fhss_planning() {
     p.rf_shift_hz -= 1.;
     configure_fhss(p, list, 90.);
     require(p.fhss.dwell_ms == 40000, "Matrix granted a strong signal an unearned hopping advantage");
+    // At 20 dB-Hz the tone bank detects within the word. The old
+    // Gaussian-signal model incorrectly selected a two-second dwell.
     configure_fhss(p, list, 20.);
-    require(p.fhss.dwell_ms == 2000, "Matrix did not choose the longest shorter dwell clearing 1x");
-    const auto ratio = [](const Profile& p) {
-        LinkPlan plan{.profile = p, .fits = true, .cn0_db_hz = 20.,
+    require(p.fhss.dwell_ms == 40000, "Matrix ignored the tone search when choosing Auto dwell");
+    const auto weak_ratio = [](const Profile& p) {
+        LinkPlan plan{.profile = p, .fits = true, .cn0_db_hz = 14.,
                       .word_seconds = p.block_samples() / p.iq_rate_hz()};
-        return radiometer_data_time_ratio(plan).value();
+        const auto bound = estimate_data_observer(plan);
+        require(bound && bound->method == ObserverMethod::wideband &&
+                bound->seconds_from_emission > 0. &&
+                std::abs(bound->time_ratio * plan.word_seconds - bound->seconds_from_emission - .060) < 1.e-8,
+                "Matrix weak FHSS estimate lost the radiometer or real guard time");
+        return bound->time_ratio;
     };
-    const auto original = ratio(p);
-    require(original > 1., "Matrix shorter dwell did not reach the displayed Observer/RX target");
-    // Watching the entire hop set does not require integrating noise from
-    // the unoccupied gaps. Moving the same four channels farther apart
-    // cannot change the estimate.
+    configure_fhss(p, list, 14.);
+    const auto original = weak_ratio(p);
+    require(p.fhss.dwell_ms == 4000 && original > 1.,
+            "Matrix did not choose the longest shorter dwell clearing 1x");
+    // The full-bank detector counts occupied bandwidth once, excluding gaps.
     auto sparse = list;
     sparse.shifts_hz = {1e6, 1e9, 2e9, 3e9};
-    configure_fhss(p, sparse, 20.);
-    require(p.fhss.dwell_ms == 2000 && ratio(p) == original,
+    configure_fhss(p, sparse, 14.);
+    require(p.fhss.dwell_ms == 4000 && weak_ratio(p) == original,
             "Matrix observer lost coverage of widely separated channels");
-    // The full bank gets every burst, including repeat visits. Two
-    // disjoint channels double the independent noise bandwidth. At half
-    // the C/N0 a single channel therefore needs the same number of looks.
-    configure_fhss(p, Fhss{.mode = FhssMode::list, .dwell_ms = 400, .shifts_hz = {1e6, 3e9}});
-    const auto active_seconds = (p.data_energy_samples() +
-        2. * p.ramp_samples() * (p.block_samples() / p.dwell_samples())) / p.iq_rate_hz();
-    const LinkPlan full_bank{.profile = Profile{}, .fits = true,
-        .cn0_db_hz = 20. - 10. * std::log10(2.), .word_seconds = 2. * active_seconds};
-    require(ratio(p) <= radiometer_data_time_ratio(full_bank).value() + 1.e-10,
-            "Matrix Observer/RX assumed the observer missed some transmitted hops");
     auto crowded = list;
     crowded.shifts_hz = {1e6, 1e6+1, 1e6+2, 1e6+3};
-    configure_fhss(p, crowded, 20.);
-    require(p.fhss.dwell_ms == 40000 && ratio(p) < 1.,
+    configure_fhss(p, crowded, 14.);
+    const auto narrow = weak_ratio(p);
+    require(narrow > .23 * original && narrow < .27 * original,
             "Matrix double-counted noise bandwidth in overlapping hops");
+    // A two-channel bank has intermediate noise bandwidth.
+    const auto dwell = p.fhss.dwell_ms;
+    auto pair = list;
+    pair.shifts_hz = {1e6, 3e9};
+    configure_fhss(p, pair, 14.);
+    require(p.fhss.dwell_ms == dwell && weak_ratio(p) > narrow &&
+            weak_ratio(p) < original, "Matrix observer ignored a channel or repeated dwell");
     const auto named = [&](FhssMode mode, double rf, unsigned count, double spacing, unsigned dwell) {
         p.rf_shift_hz = rf - p.transmit_audio_center_hz();
         configure_fhss(p, Fhss{.mode = mode});
@@ -1012,6 +1017,113 @@ void check_fhss_planning() {
     require(plan.fits && plan.profile.fhss.enabled() && plan.margin_db >= inputs.reserve_db &&
             plan.word_seconds == plan.profile.block_samples() / plan.profile.iq_rate_hz() &&
             radiometer_data_time_ratio(plan).has_value(), "Matrix default link lost its FHSS timing or margin");
+}
+
+void check_eme_observer() {
+    LinkInputs in{.transmit_dbm = 10. * std::log10(1.5e6), .path_loss_db = 186.,
+        .noise_dbm_hz = -178., .reserve_db = 3., .shift_hz = 5.8e9, .baseband_oscillator = "crystal",
+        .shift_oscillator = "gpsdo-xo", .spread = "eme-focused",
+        .oscillator_environment = OscillatorEnvironment::verified_lock};
+    const auto quote = [&](FhssMode mode, unsigned dwell = 0) {
+        in.fhss = {.mode = mode, .dwell_ms = dwell};
+        return plan_link(in, Profile{.address_mode = AddressMode::utc});
+    };
+    const auto off = quote(FhssMode::off), eu = quote(FhssMode::eu), fcc = quote(FhssMode::fcc);
+    // Independent midpoint covariance calculation in observer-screen/eme-onset.cpp.
+    const auto check_onset = [](const LinkPlan& plan, double word, double quiet, double emitted) {
+        const auto estimate = estimate_data_observer(plan);
+        require(plan.fits && plan.simulation_channel == Channel::diffuse && plan.profile.position_count() == 64 &&
+                plan.profile.fsk_rate_hz() == 31.25 && plan.word_seconds == word &&
+                estimate && estimate->method == ObserverMethod::first_tone &&
+                std::abs(estimate->seconds_from_emission - emitted) < 1.e-7 &&
+                std::abs(estimate->time_ratio * word - quiet - emitted) < 1.e-7 &&
+                radiometer_data_time_ratio(plan) == estimate->time_ratio,
+                "Matrix EME observer lost the first-tone search, ramp, guard or word time");
+    };
+    check_onset(off, 1.024, 0., .000654791);
+    check_onset(eu, 1.6, .020, .009806933);
+    check_onset(fcc, 1.6, .020, .010041309);
+    check_onset(quote(FhssMode::fcc, 1000), 2., .060, .010041309);
+
+    // Across the old gap both kinds of estimate use a physical elapsed time.
+    for (const auto* plan : {&off, &fcc}) {
+        double previous = 0.;
+        for (double level : {35.25, 35., 34.5, 34.25, 32.5, 32.25, 30.75, 30.5, 20., 10.}) {
+            const auto q = estimate_data_observer(*plan, level);
+            require(q && q->time_ratio >= previous && q->seconds_from_emission > 0. &&
+                    std::abs(q->time_ratio * plan->word_seconds - q->seconds_from_emission -
+                             (plan == &fcc ? .020 : 0.)) < 1.e-8,
+                    "Matrix returned an earlier or missing estimate for a weaker replay");
+            previous = q->time_ratio;
+        }
+    }
+    require(estimate_data_observer(fcc, 35.25)->method == ObserverMethod::first_tone &&
+            estimate_data_observer(fcc, 35.)->method != ObserverMethod::first_tone &&
+            !estimate_data_observer(fcc, std::numeric_limits<double>::quiet_NaN()),
+            "Matrix lost the first-tone boundary or accepted an invalid level");
+}
+
+void check_observer_presets() {
+    const Profile utc{.address_mode = AddressMode::utc};
+    const auto elapsed = [](const LinkPlan& plan, ObserverMethod method) {
+        const auto observation = estimate_data_observer(plan);
+        require(plan.fits && observation && observation->method == method,
+                "Matrix observer failed to select the expected detector for a preset");
+        return observation->time_ratio * plan.word_seconds;
+    };
+    // Independent disk integration and split midpoint controls in
+    // _appraisal/algorithms-matrixModem/observer-screen/eme-onset.cpp.
+    LinkInputs acoustic{.transmit_dbm = 30., .path_loss_db = 4.21, .noise_dbm_hz = -73.5, .reserve_db = 60.,
+        .shift_oscillator = "crystal", .spread = "none"};
+    const auto flat = plan_link(acoustic, utc);
+    const auto limit = estimate_data_observer(flat);
+    const auto moderate = estimate_data_observer(flat, 35.);
+    require(limit && limit->resolution_limited && limit->seconds_from_emission == 1. / flat.profile.iq_rate_hz() &&
+            moderate && !moderate->resolution_limited && moderate->method == ObserverMethod::first_tone &&
+            std::abs(10. * std::log10(moderate->seconds_from_emission) + 35. - 11.291554450) < 1.e-7,
+            "Matrix flat-channel detection lost the native cadence or noncentral power law");
+    acoustic.fhss.mode = FhssMode::fcc;
+    const auto gated = plan_link(acoustic, utc);
+    require(std::abs(elapsed(gated, ObserverMethod::first_tone) - .0607932252) < 1.e-8,
+            "Matrix detected Acoustic FHSS during its quiet guard or ignored its ramp");
+
+    LinkInputs vhf{.transmit_dbm = 10. * std::log10(4.e4), .path_loss_db = 200., .noise_dbm_hz = -174.,
+        .shift_hz = 144.e6, .shift_oscillator = "ic-7100", .spread = "hf-best"};
+    for (const double rf : {144.e6, 450.e6}) {
+        vhf.shift_hz = rf;
+        vhf.fhss = {};
+        const auto off = plan_link(vhf, utc);
+        vhf.fhss.mode = FhssMode::fcc;
+        const auto hops = plan_link(vhf, utc);
+        require(std::abs(elapsed(off, ObserverMethod::first_tone) - .889643232) < 1.e-6 &&
+                std::abs(elapsed(hops, ObserverMethod::first_tone) - 1.47909894) < 1.e-6 &&
+                hops.profile.fhss.dwell_ms == 40000, "Matrix VHF/UHF observer or Auto dwell changed");
+        if (rf == 144.e6) {
+            vhf.fhss.dwell_ms = 1000;
+            const auto manual = plan_link(vhf, utc);
+            require(manual.profile.fhss.dwell_ms == 1000 && elapsed(manual, ObserverMethod::tone_power) > 1.,
+                    "Matrix rolling detection extrapolated the opening tone through a retune");
+        }
+    }
+    LinkInputs sub9{.transmit_dbm = 10. * std::log10(50.), .path_loss_db = 109., .noise_dbm_hz = -89.,
+        .baseband_oscillator = "gpsdo-xo", .spread = "sub9-best",
+        .oscillator_environment = OscillatorEnvironment::verified_lock, .carrier_hz = 8125.};
+    require(std::abs(elapsed(plan_link(sub9, utc), ObserverMethod::first_tone) - 117.2773) < .001,
+            "Matrix Sub9 observer lost the physical clock or delay units");
+    LinkInputs hf{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 150., .noise_dbm_hz = -170.,
+        .shift_hz = 30.e6, .shift_oscillator = "cb-ssb", .spread = "hf-worst"};
+    const auto off = plan_link(hf, utc);
+    hf.fhss.mode = FhssMode::eu;
+    const auto hops = plan_link(hf, utc);
+    const double first = elapsed(off, ObserverMethod::tone_power), across = elapsed(hops, ObserverMethod::tone_power);
+    require(std::abs(first - .372891599) < 1.e-7 && std::abs(across - .586203297) < 1.e-7,
+            "Matrix HF search did not match independent Doppler integration on the opening tone");
+    const auto single = estimate_data_observer(hops, 14.);
+    const auto repeated = estimate_data_observer(hops, 10.);
+    require(single && single->method == ObserverMethod::channel_power &&
+            single->time_ratio * hops.word_seconds < 40. && repeated &&
+            repeated->method == ObserverMethod::tone_power && repeated->time_ratio > 1.,
+            "Matrix lost the channel search or incorrectly reset a weak observation at the word boundary");
 }
 
 void check_fhss(const datapump::Crypto& key) {
@@ -1264,6 +1376,8 @@ int main() {
     check_wide_capture_waveform(key);
     check_sub9_waveform(key);
     check_fhss_planning();
+    check_eme_observer();
+    check_observer_presets();
     check_fhss(key);
     std::cout << "Matrix experimental wire vectors passed\n";
 }

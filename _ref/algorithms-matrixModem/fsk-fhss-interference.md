@@ -112,6 +112,16 @@ Matrix thresholds remain to be measured.
 [Channelized radiometer analysis](https://www.sciencedirect.com/science/article/abs/pii/S0165168405001192) ·
 [Jeon, Choi and Yoon, 2025](https://doi.org/10.1109/IWSSIP66997.2025.11151877)
 
+The [EME Focused first-tone calculation](../../_appraisal/algorithms-matrixModem/observer-screen/README.md#eme-focused-first-tone-detection)
+addresses a different regime. At the 53.76 dB-Hz Console preset the
+observer can detect the first emission within a fraction of one dwell.
+Treating the whole hop bank as a Gaussian signal with independent samples
+at the union bandwidth predicted earlier detection as channels were added.
+With one occupied tone, the same flat onset and a common search-wide
+false-alarm budget, the sufficient time for 90% detection rose from
+0.655 ms to 0.875 ms for 75 channels. The much larger difference for
+the transmitted schedule comes from the quiet edge and rising envelope.
+
 Adding noise can make **DATA relative to an otherwise identical
 cover-only emission** harder to recognize. That observer test answers a
 different question from testing any emission against ambient noise. At

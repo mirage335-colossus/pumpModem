@@ -642,7 +642,8 @@ const ui::FieldState& Application::field(ui::Field field) const {
         const auto ratio=impl_->matrix_controller.observer_time_ratio();
         if(!ratio||!impl_->controller.matrix_key_ready())return state;
         char buffer[32];
-        const auto number=std::to_chars(buffer,buffer+sizeof(buffer),*ratio,std::chars_format::general,2);
+        const auto number=std::to_chars(buffer,buffer+sizeof(buffer),*ratio,std::chars_format::general,
+                                        matrix_ui::observer_ratio_digits);
         if(number.ec==std::errc{})state.text="Observer/RX ≈"+std::string(buffer,number.ptr)+"×";
         return state;
     }

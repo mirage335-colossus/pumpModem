@@ -235,6 +235,14 @@ tuning::SpreadPreset spread(std::string_view id) {
     return tuning::parse_fast_spread_preset(id);
 }
 
+// Matrix uses two Gaussian paths for every nonzero spread declaration.
+// Manual fixed-ray fixtures are separate from planned links.
+void set_propagation(LinkPlan& plan, const tuning::SpreadPreset& channel) {
+    plan.doppler_hz = channel.doppler_hz;
+    plan.delay_ms = channel.delay_ms;
+    plan.simulation_channel = channel.doppler_hz || channel.delay_ms ? Channel::diffuse : Channel::flat;
+}
+
 double maximum_audio_frequency(const Profile& profile) {
     const auto center = profile.receive_audio_center_hz();
     const auto first = profile.position_begin();
@@ -1441,112 +1449,8 @@ LinkPlan plan_link_impl(const LinkInputs&, Profile, std::optional<Waveform>, std
 
 } // namespace
 
-namespace {
-std::optional<double> radiometer_seconds(double band_hz, double cn0_db_hz) {
-    const auto rho = std::pow(10., cn0_db_hz / 10.) / band_hz;
-    if (!(rho > 0.) || !std::isfinite(rho)) return {};
-
-    // Independent complex Gaussian cells. The power sum has unit scale
-    // in noise and scale 1+rho under signal plus noise. Estimate the noise
-    // dimensions needed for 1% false alarm and 90% detection.
-    constexpr double z_false_alarm = 2.326347874, z_detection = 1.281551566;
-    // Equate the Wilson–Hilferty gamma quantiles after scaling the
-    // signal-present quantile by 1+rho. The factored cube root avoids
-    // cancellation when the signal is far below the integrated noise.
-    const auto scale_root = std::cbrt(1. + rho);
-    const auto inverse_delta = (scale_root * scale_root + scale_root + 1.) / rho;
-    const auto q = (z_false_alarm + z_detection * scale_root) * (inverse_delta / 3.);
-    const auto root_looks = .5 * (q + std::hypot(q, 2. / 3.));
-    auto looks = std::ceil(root_looks * root_looks);
-    constexpr unsigned exact_look_limit = 128;
-    if (looks <= 2 * exact_look_limit) {
-        // Use the exact gamma tails for short observations, where the
-        // normal approximation would give poorly resolved times.
-        const auto survival = [](unsigned dimensions, double x) {
-            auto term = std::exp(-x);
-            auto sum = term;
-            for (unsigned k = 1; k < dimensions; ++k) {
-                term *= x / k;
-                sum += term;
-            }
-            return sum;
-        };
-        const auto detects = [&](unsigned dimensions) {
-            double low = 0., high = dimensions + 10. * std::sqrt(double(dimensions)) + 20.;
-            for (unsigned i = 0; i < 40; ++i) {
-                const auto mid = (low + high) / 2.;
-                if (survival(dimensions, mid) > .01) low = mid;
-                else high = mid;
-            }
-            return survival(dimensions, high / (1. + rho)) >= .9;
-        };
-        if (detects(exact_look_limit)) {
-            unsigned low = 1, high = exact_look_limit;
-            while (low < high) {
-                const auto mid = (low + high) / 2;
-                if (detects(mid)) high = mid;
-                else low = mid + 1;
-            }
-            looks = low;
-        } else {
-            looks = std::max(looks, double(exact_look_limit + 1));
-        }
-    }
-    const auto seconds = looks / band_hz;
-    return std::isfinite(seconds) && seconds > 0. ? std::optional{seconds} : std::nullopt;
-}
-
-// The observer records the whole spectrum continuously. A full-bank
-// power sum gets every emitted dwell. Do not charge noise from gaps or
-// count overlapping bandwidth twice. The same recording can also be
-// channelized and searched for conspicuous bursts anywhere in the bank.
-std::optional<double> hop_observer_ratio(const Profile& p, double cn0) {
-    const double band = p.position_count() * p.tone_spacing_hz();
-    auto shifts = p.fhss.shifts_hz;
-    if (shifts.size() < 2 || !p.dwell_samples() || !p.block_samples()) return {};
-    std::ranges::sort(shifts);
-    double union_hz = band;
-    for (std::size_t i = 1; i < shifts.size(); ++i)
-        union_hz += std::min(band, shifts[i] - shifts[i - 1]);
-
-    const auto dwells = 1 + (p.block_samples() - 1) / p.dwell_samples();
-    // Give the observer perfect timing and full power through the ramps.
-    const auto total = p.guarded_hops() ? (p.data_energy_samples() + 2. * p.ramp_samples() * dwells) /
-        p.iq_rate_hz() : p.block_samples() / p.iq_rate_hz();
-    const auto all = radiometer_seconds(union_hz, cn0);
-    if (!all) return {};
-    double ratio = *all / total;
-
-    // Also test simultaneous sliding subbands across the entire recording.
-    // Bound the busiest window at each width by counting even partial
-    // overlaps at full power. Every complete permutation visits each
-    // channel once. The final permutation can put its busiest visits first.
-    const auto active = p.guarded_hops() ? (p.tones_per_hop() * p.tone_samples() + 2. * p.ramp_samples()) /
-        p.iq_rate_hz() : p.fhss.dwell_ms / 1000.;
-    for (std::size_t width = 1; width * band < union_hz; width *= 2) {
-        std::size_t channels = 0;
-        for (std::size_t i = 0, left = 0; i < shifts.size(); ++i) {
-            while (shifts[i] - shifts[left] >= (width + 1) * band) ++left;
-            channels = std::max(channels, i - left + 1);
-        }
-        const auto visits = dwells / shifts.size() * channels + std::min(dwells % shifts.size(), channels);
-        const auto seconds = radiometer_seconds(width * band, cn0);
-        if (!seconds) return {};
-        ratio = std::min(ratio, *seconds / std::min(total, visits * active));
-    }
-    return ratio;
-}
-} // namespace
-
-std::optional<double> radiometer_data_time_ratio(const LinkPlan& plan, std::optional<double> cn0_db_hz) {
-    if (!plan.fits || !(plan.word_seconds > 0.)) return {};
-    const auto cn0 = cn0_db_hz.value_or(plan.cn0_db_hz);
-    if (plan.profile.fhss.enabled()) return hop_observer_ratio(plan.profile, cn0);
-    const auto seconds = radiometer_seconds(plan.profile.position_count() * plan.profile.tone_spacing_hz(), cn0);
-    return seconds ? std::optional{*seconds / plan.word_seconds} : std::nullopt;
-}
-
-void configure_fhss(Profile& profile, const Fhss& settings, std::optional<double> cn0_db_hz) {
+void configure_fhss(Profile& profile, const Fhss& settings, std::optional<double> cn0_db_hz,
+                    std::string_view spread_id) {
     if (!settings.enabled()) { profile.fhss = {}; return; }
     auto p = profile;
     p.fhss = settings;
@@ -1557,12 +1461,20 @@ void configure_fhss(Profile& profile, const Fhss& settings, std::optional<double
     if (!p.fhss.dwell_ms) p.fhss.dwell_ms = rf >= fhss_boundary_hz ? 400 : 40000;
     p.validate();
     if (!settings.dwell_ms && rf < fhss_boundary_hz && cn0_db_hz) {
-        // Take the longest shorter dwell which spreads the word and clears
-        // 1x, avoiding gratuitous extra retunes or padding-only improvements.
+        LinkPlan candidate;
+        candidate.fits = true;
+        candidate.cn0_db_hz = *cn0_db_hz;
+        set_propagation(candidate, spread(spread_id));
+        // Keep the Auto policy tied to the displayed ratio for this
+        // candidate's complete padded word. A bound is not a privacy test.
         for (auto it = fhss_dwells_ms.rbegin() + 1; it != fhss_dwells_ms.rend(); ++it) {
             p.fhss.dwell_ms = *it;
             if (p.guarded_hops() && !p.tones_per_hop()) break;
-            if (p.block_samples() > p.dwell_samples() && hop_observer_ratio(p, *cn0_db_hz).value_or(0.) > 1.) {
+            if (p.block_samples() <= p.dwell_samples()) continue;
+            candidate.profile = p;
+            candidate.word_seconds = p.block_samples() / p.iq_rate_hz();
+            const auto estimate = estimate_data_observer(candidate);
+            if (estimate && estimate->time_ratio > 1.) {
                 profile = std::move(p);
                 return;
             }
@@ -1748,7 +1660,7 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         double allowed_loss = 0.;
         for (;;) {
             auto& p = plan.profile;
-            configure_fhss(p, inputs.fhss, plan.cn0_db_hz);
+            configure_fhss(p, inputs.fhss, plan.cn0_db_hz, inputs.spread);
             if (!p.long_tone_energy()) {
                 plan.word_seconds = p.block_samples() / p.iq_rate_hz();
                 // Only complete, flat tones count toward the link budget.
@@ -1863,8 +1775,7 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
     result.search = search;
     result.received_dbm = inputs.transmit_dbm - inputs.path_loss_db;
     result.cn0_db_hz = result.received_dbm - inputs.noise_dbm_hz;
-    result.doppler_hz = channel.doppler_hz;
-    result.delay_ms = channel.delay_ms;
+    set_propagation(result, channel);
     result.declared_clock_error_ppm = baseband.clock_error_ppm;
     result.uncompensated_rf_error_hz = rf.error_hz;
     // Simulation uses the combined RF envelope and slew as one adversarial
@@ -1887,10 +1798,6 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
         .tuned_rf_error_hz = inputs.receive_tuned_rf_error_hz || inputs.wide_eme_coarse ?
             std::optional{rf_clock_error} : std::nullopt
     };
-    // Fast interprets every nonzero declaration as a two-path Gaussian
-    // diffuse stress with a full 2-sigma width. The manual fixed-ray fixture
-    // is separate from this operating declaration.
-    if (channel.doppler_hz != 0. || channel.delay_ms != 0.) result.simulation_channel = Channel::diffuse;
     if (wide_eme) return plan_wide_capture(std::move(result), inputs, channel, rf_clock_error, motion, waveform);
     if (sub9) {
         auto reference = plan_sub9(result, inputs, channel, rf_clock_error, 0., sub9_hold.has_value());

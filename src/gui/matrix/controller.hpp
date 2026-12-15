@@ -15,6 +15,9 @@ namespace datapump::gui::launch_command { struct MatrixLinkPatch; }
 namespace datapump::gui { struct ResourceHistory; }
 
 namespace datapump::gui::matrix_ui {
+// Retain the difference between the 20- and 75-channel EME searches.
+inline constexpr int observer_ratio_digits=4;
+
 class Controller {
 public:
     Controller(std::function<bool()> acquire_audio,

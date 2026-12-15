@@ -194,7 +194,7 @@ struct SuiteCase {
     matrix::LinkPlan plan;
     SpreadTestSuite suite;
     double attenuation_db = 0.;
-    std::optional<double> observer_time_ratio{};
+    std::optional<matrix::DataObserverEstimate> observer{};
     std::optional<AdmissionTest> admission_test{};
     unsigned overlap_run = 0;
     std::optional<double> overlap_db{};
@@ -286,7 +286,7 @@ inline std::optional<SuiteCase> plan_suite_case(SpreadTestSuite suite, std::stri
                 .plan = std::move(plan), .suite = suite,
                 .attenuation_db = acoustic && !admission_test ? acoustic_suite_margin_ceiling_db : 0.,
                 .admission_test = admission_test};
-            test.observer_time_ratio = matrix::radiometer_data_time_ratio(test.plan, test.replay_cn0_db_hz());
+            test.observer = matrix::estimate_data_observer(test.plan, test.replay_cn0_db_hz());
             return test;
         }
         // A rejection considers all eligible profiles. Lowering loss
@@ -316,7 +316,7 @@ inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, s
             if (plan.fits && plan.requires_automatic_tuning && suite != SpreadTestSuite::eme_cb_lead_in) {
                 plan.fits = false;
                 plan.limit = "This suite cannot replay automatic receiver tuning with its scheduled RF restarts.";
-                test->observer_time_ratio.reset();
+                test->observer.reset();
             }
             cases.push_back(std::move(*test));
         }

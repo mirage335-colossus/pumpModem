@@ -530,7 +530,7 @@ const insideGroup=(groupFrame,item)=>{
 const hfFrame=groupFrames.find(box=>insideGroup(box,control('HF Test Suites')));
 const sub9Frame=groupFrames.find(box=>insideGroup(box,control(sub9SuiteTitle)));
 const clockFrame=groupFrames.find(box=>insideGroup(box,control('Clock sync stress')));
-assert(clockFrame&&sub9Frame&&clockFrame.x>=sub9Frame.x+sub9Frame.w&&
+assert(clockFrame&&sub9Frame&&clockFrame.y===sub9Frame.y&&clockFrame.x+clockFrame.w<=sub9Frame.x&&
     insideGroup(clockFrame,control(clockSuiteAction))&&
     insideGroup(clockFrame,control('10ms sync · 10ms region · 0ms offset · 70ms audio')),
     'The browser omitted the separate Clock sync stress suite settings or action');
@@ -538,9 +538,12 @@ const emeFrame=groupFrames.find(box=>insideGroup(box,control('Earth–Moon–Ear
 const acousticFrame=groupFrames.find(box=>insideGroup(box,control(acousticSuiteTitle)));
 const vhfUhfFrame=groupFrames.find(box=>insideGroup(box,control('VHF and UHF Test Suites')));
 const falseAdmissionsFrame=groupFrames.find(box=>insideGroup(box,control('False Admissions')));
-const orderedFrames=[hfFrame,sub9Frame,emeFrame,acousticFrame,vhfUhfFrame,falseAdmissionsFrame];
+assert(hfFrame&&hfFrame.x===clockFrame.x&&hfFrame.x+hfFrame.w===sub9Frame.x+sub9Frame.w&&
+    hfFrame.y>=Math.max(clockFrame.y+clockFrame.h,sub9Frame.y+sub9Frame.h),
+    'The HF group did not span the second row below Clock sync stress and Sub9kHz');
+const orderedFrames=[hfFrame,emeFrame,acousticFrame,vhfUhfFrame,falseAdmissionsFrame];
 assert(orderedFrames.every((box,index)=>box&&(index===0||orderedFrames[index-1].y+orderedFrames[index-1].h<=box.y)),
-    'The browser did not publish six separate Matrix Test Suites groups in order');
+    'The browser did not publish the remaining Matrix Test Suites groups in order');
 const falseActions=snapshot.controls.filter(item=>item.kind==='action'&&insideGroup(falseAdmissionsFrame,item));
 assert.deepEqual(falseActions.map(item=>item.label).sort(),[
     'False Admissions All Test Suites','HF IC-7100','HF GPSDO','HF Mediocre','HF Free-Running Crystal',

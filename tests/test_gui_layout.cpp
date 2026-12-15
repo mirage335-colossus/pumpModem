@@ -755,7 +755,7 @@ void matrix_console_geometry() {
               developer[Slot::matrix_qr_brightness]==Rect{},
               "Matrix QR brightness and preset must share the tab row above the larger square QR");
         check(security.y==key.y&&key.y==open.y&&open.y==generate.y&&generate.y==cdma.y&&cdma.y==key_status.y&&
-              key_status.y==resume.y&&observer.y==cdma.y&&
+              key_status.y==resume.y&&observer.y==cdma.y&&observer.w>=176&&
               security.x+security.w<key.x&&key.x+key.w<open.x&&open.x+open.w<generate.x&&
               generate.x+generate.w<cdma.x&&cdma.w>=96&&cdma.x+cdma.w<key_status.x&&
               key_status.x+key_status.w<resume.x&&observer.x>=key_status.x+key_status.w&&
@@ -783,16 +783,22 @@ void matrix_console_geometry() {
               volume.w==96&&volume.x+volume.w==size.w-24&&volume.y+volume.h==size.h-16,
               "Matrix waterfall and bottom diagnostics must remain visible at supported sizes");
         const auto sub9=layout[Slot::matrix_sub9_suite_frame],stress=layout[Slot::matrix_clock_suite_frame];
+        const auto hf=layout[Slot::matrix_hf_suite_frame];
         const auto stress_title=layout[Slot::matrix_clock_suite_title],settings=layout[Slot::matrix_clock_suite_settings];
         const auto run=layout[Slot::matrix_clock_suite_run];
-        check(sub9.y==stress.y&&sub9.x+sub9.w<stress.x&&
+        check(stress.x==margin&&stress.y==fast_page_top+6&&stress.y==sub9.y&&stress.x+stress.w<sub9.x&&
               contains(stress,stress_title)&&contains(stress,settings)&&contains(stress,run)&&
+              contains(sub9,layout[Slot::matrix_sub9_suite_title])&&
+              contains(sub9,layout[Slot::matrix_sub9_suite_settings])&&
               contains(sub9,layout[Slot::matrix_sub9_suite_all])&&
               contains(sub9,layout[Slot::matrix_sub9_suite_tcxo])&&
               contains(sub9,layout[Slot::matrix_sub9_suite_ocxo])&&
               stress_title.y+stress_title.h<=settings.y+2&&settings.y+settings.h<=run.y&&
-              run.w>=250&&run.y+run.h<layout[Slot::matrix_eme_suite_frame].y,
-              "The clock stress suite must occupy its own box beside the Sub9 suite");
+              run.w>=250,"Clock sync stress must occupy the top left with Sub9 on its right");
+        check(hf.x==stress.x&&hf.x+hf.w==sub9.x+sub9.w&&
+              hf.y>std::max(stress.y+stress.h,sub9.y+sub9.h)&&hf.y+hf.h<layout[Slot::matrix_eme_suite_frame].y&&
+              contains(hf,layout[Slot::matrix_hf_suite_ic7100])&&contains(hf,layout[Slot::matrix_hf_suite_crystal]),
+              "The full-width HF group must fit between the top row and EME");
     }
 }
 }

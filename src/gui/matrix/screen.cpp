@@ -193,7 +193,9 @@ const std::vector<Control>& screen() {
                     "Auto uses the configured audio center plus the RF shift. An explicit frequency is the absolute carrier, including the RF shift. Enter Hz or a frequency with units.");
             c.slot=Slot::matrix_link_carrier;c.byte_limit=64;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_fhss,Command::none,Page::console,0,"FHSS",
-                    "Select the configured RF Shift hopping schedule. Hops are illustrated frequency shifts and do not retune hardware.");
+                    "Below 800 MHz Fake: EU and Fake: FCC use the same RF channels. "
+                    "For Fake: List, enter at least two RF shifts on Matrix FHSS and choose Apply list. "
+                    "These schedules illustrate hopping without retuning hardware.");
             c.slot=Slot::matrix_fhss;c.open_upward=true;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_fhss_dwell,Command::none,Page::console,0,"FHSS dwell",
                     "Auto uses 0.4 s at 800 MHz and above. Below 800 MHz it uses 40 s unless a shorter dwell reaches Observer/RX above 1× with full-spectrum monitoring.");
@@ -274,8 +276,11 @@ const std::vector<Control>& screen() {
             c.slot=Slot::matrix_key_status;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_observer_ratio,Command::none,Page::console,2,"",
                     "Estimated observer detection time divided by one 10-bit DATA word in the accepted link plan. "
-                    "Uses a same-site radiometer over the DATA band with known noise, 1% false alarm and "
-                    "90% detection per observation window. The same estimate applies in both security modes. "
+                    "Models a same-site observer with known noise and start, full frequency coverage, and a 90% "
+                    "detection goal. The selected tone search or radiometer has a ≤1% false-alarm budget across "
+                    "all frequencies at one preselected time. The link plan shows the RF channel count and dwells per word. "
+                    "Later hops cannot affect detection in the first dwell. "
+                    "Both key modes use the same estimate. "
                     "An observer using the public key can also run the Matrix decoder.");
             c.slot=Slot::matrix_observer_ratio;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),
         console_header_action(Command::acknowledge_key_failure,Slot::matrix_resume_key,"Resume key",
@@ -473,20 +478,15 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::text,Field::matrix_helper_high_db,Command::none,Page::matrix_simulation,7,"High pilot / DATA (dB)"),
         matrix_page(Kind::choice,Field::matrix_helper_aux_mode,Command::none,Page::matrix_simulation,7,"Auxiliary tone"),
         matrix_page(Kind::text,Field::matrix_helper_aux_db,Command::none,Page::matrix_simulation,7,"Auxiliary / DATA (dB)"),
-        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::label,Slot::matrix_hf_suite_frame,Command::none,""),
-        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::label,Slot::matrix_hf_suite_title,Command::none,"HF Test Suites"),
-        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_all,Command::matrix_run_hf_all_suites,
-            "HF - All Test Suites","Queue the four HF oscillator suites."),
-        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::label,Slot::matrix_hf_suite_settings,Command::none,
-            "1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss"),
-        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_ic7100,Command::matrix_run_hf_suite,"HF IC-7100 All Spreads",
-            "Run each declared spread at its highest accepted loss using a free-running crystal baseband and IC-7100 RF oscillator."),
-        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_gpsdo,Command::matrix_run_suite,"HF GPSDO - All Spreads",
-            "Run each declared spread at its highest accepted loss using the GPSDO XO model and its shared RF reference."),
-        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_mediocre,Command::matrix_run_hf_mediocre_suite,"HF Mediocre - All Spreads",
-            "Run each declared spread at its highest accepted loss using a free-running crystal baseband and CB / SSB, ATS Mini V4 RF model (±20 ppm per radio)."),
-        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_crystal,Command::matrix_run_hf_crystal_suite,"HF Free-Running Crystal - All Spreads",
-            "Run each declared spread at its highest accepted loss using independent free-running crystal baseband and RF oscillators."),
+        suite_panel_control(Slot::matrix_clock_suite_frame,Kind::label,Slot::matrix_clock_suite_frame,Command::none,""),
+        suite_panel_control(Slot::matrix_clock_suite_frame,Kind::label,Slot::matrix_clock_suite_title,Command::none,
+            "Clock sync stress"),
+        [] {auto value=suite_panel_control(Slot::matrix_clock_suite_frame,Kind::label,Slot::matrix_clock_suite_settings,Command::none,
+            "10ms sync · 10ms region · 0ms offset · 70ms audio");
+            value.font_size=11;return value;}(),
+        suite_panel_control(Slot::matrix_clock_suite_frame,Kind::action,Slot::matrix_clock_suite_run,
+            Command::matrix_run_clock_suite,"HF Mediocre - All Spreads (clock sync)",
+            "Run all HF Mediocre spreads with 10 ms Clock sync, 10 ms Region, 0 ms Offset and 70 ms Audio error."),
         suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_frame,Command::none,""),
         [] {auto value=suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::label,Slot::matrix_sub9_suite_title,Command::none,
             "Sub-9kHz · Directional electric + magnetic antenna","Directional combined electrical and magnetic receiving antenna.");
@@ -501,15 +501,20 @@ const std::vector<Control>& screen() {
             "Sub9kHz GPSDO TCXO - All Spreads","Run None, Sub9 Best and Sub9 Moderate using the GPSDO TCXO (no oven) declaration."),
         suite_panel_control(Slot::matrix_sub9_suite_frame,Kind::action,Slot::matrix_sub9_suite_ocxo,Command::matrix_run_sub9_ocxo_suite,
             "Sub9kHz GPSDO OCXO - All Spreads","Run None, Sub9 Best and Sub9 Moderate using the GPSDO OCXO declaration."),
-        suite_panel_control(Slot::matrix_clock_suite_frame,Kind::label,Slot::matrix_clock_suite_frame,Command::none,""),
-        suite_panel_control(Slot::matrix_clock_suite_frame,Kind::label,Slot::matrix_clock_suite_title,Command::none,
-            "Clock sync stress"),
-        [] {auto value=suite_panel_control(Slot::matrix_clock_suite_frame,Kind::label,Slot::matrix_clock_suite_settings,Command::none,
-            "10ms sync · 10ms region · 0ms offset · 70ms audio");
-            value.font_size=11;return value;}(),
-        suite_panel_control(Slot::matrix_clock_suite_frame,Kind::action,Slot::matrix_clock_suite_run,
-            Command::matrix_run_clock_suite,"HF Mediocre - All Spreads (clock sync)",
-            "Run all HF Mediocre spreads with 10 ms Clock sync, 10 ms Region, 0 ms Offset and 70 ms Audio error."),
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::label,Slot::matrix_hf_suite_frame,Command::none,""),
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::label,Slot::matrix_hf_suite_title,Command::none,"HF Test Suites"),
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_all,Command::matrix_run_hf_all_suites,
+            "HF - All Test Suites","Queue the four HF oscillator suites."),
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::label,Slot::matrix_hf_suite_settings,Command::none,
+            "1 mW TX · −174 dBm/Hz noise · 3 dB reserve · 30 MHz shift · Auto waveform · Up to 210 dB path loss"),
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_ic7100,Command::matrix_run_hf_suite,"HF IC-7100 All Spreads",
+            "Run each declared spread at its highest accepted loss using a free-running crystal baseband and IC-7100 RF oscillator."),
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_gpsdo,Command::matrix_run_suite,"HF GPSDO - All Spreads",
+            "Run each declared spread at its highest accepted loss using the GPSDO XO model and its shared RF reference."),
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_mediocre,Command::matrix_run_hf_mediocre_suite,"HF Mediocre - All Spreads",
+            "Run each declared spread at its highest accepted loss using a free-running crystal baseband and CB / SSB, ATS Mini V4 RF model (±20 ppm per radio)."),
+        suite_panel_control(Slot::matrix_hf_suite_frame,Kind::action,Slot::matrix_hf_suite_crystal,Command::matrix_run_hf_crystal_suite,"HF Free-Running Crystal - All Spreads",
+            "Run each declared spread at its highest accepted loss using independent free-running crystal baseband and RF oscillators."),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::label,Slot::matrix_eme_suite_frame,Command::none,""),
         suite_panel_control(Slot::matrix_eme_suite_frame,Kind::label,Slot::matrix_eme_suite_title,Command::none,
             "Earth–Moon–Earth Test Suites"),
