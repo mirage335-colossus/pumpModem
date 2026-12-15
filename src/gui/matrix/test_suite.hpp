@@ -190,7 +190,7 @@ struct SuiteResult {
 inline constexpr auto false_admission_compute_limit = std::chrono::minutes{15};
 
 inline constexpr double false_admission_duration(const matrix::Profile& profile) {
-    return std::max(20. * 60, 5. * profile.block_samples() / profile.iq_rate_hz());
+    return std::max(20. * 60, 5. * profile.mean_word_seconds());
 }
 
 inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::Search search,

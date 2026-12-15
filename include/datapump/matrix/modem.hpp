@@ -386,39 +386,44 @@ struct Profile {
     constexpr std::size_t flat_offset() const {
         return (hopping || fhss.dwell_ms == 400 ? 2 : 4) * ramp_samples();
     }
-    // Tone groups are fixed across DATA words, including a possibly
-    // shorter last group. Each slot has room for an isolated transmission.
-    // Adjacent DATA inside a dwell shares one envelope.
+    // Each group holds gcd(tones per word, tones per dwell) successive
+    // tones. Groups have no gaps. The first and last slot of a physical
+    // dwell also own its leading and trailing RF transitions respectively.
     struct DwellLayout {
         std::size_t tones, groups, slots, span, remainder;
-        std::size_t stride = 1;
+        std::size_t edge = 0, stride = 1;
         constexpr std::size_t phase(std::uint64_t ordinal) const {
             return (ordinal / stride % slots) * groups % slots;
         }
-        // Group index within its word and slot index within its RF dwell.
-        constexpr DataNeighbors joins(std::size_t group, std::size_t slot, DataNeighbors adjacent) const {
-            return {slot != 0 && (group != 0 || adjacent.previous),
-                    slot + 1 < slots && (group + 1 < groups || adjacent.next)};
-        }
-        constexpr std::size_t longest() const {
-            return groups * span + (groups + slots - 1) / slots * remainder;
+        constexpr std::size_t slot_start(std::size_t slot) const {
+            return slot ? edge + slot * span : 0;
         }
         constexpr std::size_t offset(std::size_t group, std::uint64_t ordinal) const {
-            return group * span + ((phase(ordinal) + group) / slots) * remainder;
+            const auto first = phase(ordinal), total = first + group;
+            return group * span + total / slots * remainder +
+                   (total % slots ? edge : 0) - (first ? edge : 0);
+        }
+        // A word includes floor(G/K) whole RF transitions plus at most
+        // one more. The extra transition can be split across two words.
+        constexpr std::size_t shortest() const {
+            return groups * span + groups / slots * remainder +
+                   (slots > 1 && groups % slots == slots - 1 ? edge : 0);
+        }
+        constexpr std::size_t longest() const {
+            return groups * span + (groups + slots - 1) / slots * remainder -
+                   (groups % slots == 1 ? edge : 0);
         }
         struct Position {
             std::uint64_t group;
             std::size_t slot, sample;
         };
-        // Invert the sampled calendar directly, including the last slot's
-        // residual samples. Splitting first keeps long stream offsets in range.
         constexpr Position locate(std::uint64_t ordinal, std::uint64_t sample) const {
             const auto dwell = slots * span + remainder;
             const auto first = phase(ordinal);
-            const auto shifted = sample % dwell + first * span;
+            const auto shifted = sample % dwell + slot_start(first);
             const auto local = static_cast<std::size_t>(shifted % dwell);
-            const auto slot = std::min(slots - 1, local / span);
-            return {(sample / dwell + shifted / dwell) * slots + slot - first, slot, local - slot * span};
+            const auto slot = local < edge ? 0 : std::min(slots - 1, (local - edge) / span);
+            return {(sample / dwell + shifted / dwell) * slots + slot - first, slot, local - slot_start(slot)};
         }
     };
     constexpr std::size_t pcm_grid_step() const {
@@ -428,43 +433,35 @@ struct Profile {
         const auto n = tone_count(), tone = tone_samples(), dwell = dwell_samples(), edge = flat_offset();
         if (!guarded_hops() || !n || !tone || dwell < 2 * edge + tone)
             return {0, 1, 1, n * tone, 0};
-        const auto q = (dwell - 2 * edge) / tone;
-        DwellLayout best{q, (n + q - 1) / q, 1, dwell, 0};
-        if (!fhss.enabled()) return best;
-        // Round group boundaries to exact 48 kHz frame positions. Put
-        // the residual samples in the last group of each physical dwell.
-        const auto step = pcm_grid_step();
-        // Long packed words still need frequent legal UTC launches. Each
-        // launch offset is fixed throughout a train. Only the address
-        // stride changes, so it adds no new projection patterns.
-        const auto calendar = [&](DwellLayout layout) {
-            if (address_mode == AddressMode::utc && layout.slots > 1 &&
-                layout.longest() > std::size_t(max_automatic_utc_opening_period.count() / iq_sample_period_ns()))
-                layout.stride = 1 + (layout.longest() - 1) / (2 * iq_rate());
-            return layout;
-        };
-        const auto whole = dwell / (n * tone + 2 * edge);
-        if (whole >= 2) {
-            const auto span = dwell / whole / step * step;
-            return calendar({n, 1, whole, span, dwell - whole * span});
+        const auto capacity = (dwell - 2 * edge) / tone;
+        if (!fhss.enabled()) return {capacity, (n + capacity - 1) / capacity, 1, dwell, 0};
+        const auto q = std::gcd(n, capacity);
+        DwellLayout layout{q, n / q, capacity / q, q * tone, dwell - capacity * tone, edge};
+        if (address_mode == AddressMode::utc && layout.slots > 1) {
+            // Interleave fixed launch offsets within the shortest word.
+            // Reserve the variability of the final gap before rounding on
+            // the shared IQ/PCM grid. A train keeps one offset throughout.
+            const auto maximum = std::size_t(max_automatic_utc_opening_period.count() / iq_sample_period_ns());
+            const auto extra = layout.longest() - layout.shortest();
+            const auto step = pcm_grid_step();
+            const auto interval = maximum > extra ? (maximum - extra) / step * step : 0;
+            // A long manual tone can leave more than the automatic
+            // launch budget at a retune. Keep the compact calendar's
+            // half-second minimum spacing so the default ±6 s capture
+            // window fits the 32-address receiver menu even then.
+            const auto max_stride = std::max<std::size_t>(1, layout.shortest() / (iq_rate() / 2));
+            layout.stride = interval ? std::min(max_stride, 1 + (layout.shortest() - 1) / interval)
+                                     : max_stride;
         }
-        // When whole words fit poorly, try halves and thirds. These
-        // bound acquisition to at most three distinct timing templates.
-        // Each edge slot reserves one retune quiet interval and two ramps.
-        for (std::size_t k : {2u, 3u}) {
-            const auto span = dwell / k / step * step;
-            if (span < edge + ramp_samples() + tone) continue;
-            const auto capacity = (span - edge - ramp_samples()) / tone;
-            const auto groups = (n + capacity - 1) / capacity;
-            if (groups * best.slots >= best.groups * k) continue;
-            const auto per_group = (n + groups - 1) / groups;
-            best = {per_group, groups, k, span, dwell - k * span};
-        }
-        return calendar(best);
+        return layout;
     }
     constexpr std::size_t tones_per_hop() const { return dwell_layout().tones; }
     constexpr std::size_t groups_per_word() const { return dwell_layout().groups; }
     constexpr std::size_t groups_per_dwell() const { return dwell_layout().slots; }
+    constexpr bool single_tone_dwell() const {
+        const auto layout = dwell_layout();
+        return layout.tones == 1 && layout.slots == 1;
+    }
     constexpr bool packed() const { return groups_per_dwell() > 1; }
     constexpr bool fractional_dwell() const {
         const auto layout = dwell_layout();
@@ -479,40 +476,42 @@ struct Profile {
     }
     constexpr std::size_t dwell_phase(std::uint64_t ordinal) const {
         const auto layout = dwell_layout();
-        return layout.phase(ordinal) * layout.span;
+        return layout.slot_start(layout.phase(ordinal));
     }
     constexpr std::size_t tone_offset(std::size_t slot, std::uint64_t ordinal = 0) const {
         const auto layout = dwell_layout();
         if (!layout.tones) return slot * tone_samples();
         const auto group = slot / layout.tones;
-        const bool interior = layout.groups > 1 && (layout.phase(ordinal) + group) % layout.slots != 0;
-        return layout.offset(group, ordinal) + (interior ? ramp_samples() : flat_offset()) +
+        const bool leading = (layout.phase(ordinal) + group) % layout.slots == 0;
+        return layout.offset(group, ordinal) + (leading ? flat_offset() : 0) +
             slot % layout.tones * tone_samples();
     }
     struct GroupEnvelope {
         std::size_t begin, end; // Half-open word-relative IQ interval.
         bool ramp_up, ramp_down;
     };
-    // The scored tone windows never move. Within one physical dwell extend
-    // the bordering keyed tones to meet at the public group boundary.
-    constexpr GroupEnvelope group_envelope(std::size_t group, std::uint64_t ordinal,
-                                           DataNeighbors adjacent = {}) const {
+    // Only the outer edges of an RF dwell have space outside the tones.
+    constexpr GroupEnvelope group_envelope(std::size_t group, std::uint64_t ordinal) const {
         const auto layout = dwell_layout();
         const auto slot = (layout.phase(ordinal) + group) % layout.slots;
-        const auto joined = layout.joins(group, slot, adjacent);
         const auto first = group * layout.tones;
-        const auto last = std::min(first + layout.tones, tone_count()) - 1;
-        return {joined.previous ? layout.offset(group, ordinal) : tone_offset(first, ordinal) - ramp_samples(),
-                joined.next ? layout.offset(group + 1, ordinal) :
-                              tone_offset(last, ordinal) + tone_samples() + ramp_samples(),
-                !joined.previous, !joined.next};
+        const auto count = std::min(layout.tones, tone_count() - first);
+        const auto start = tone_offset(first, ordinal);
+        return {start - (slot == 0 ? ramp_samples() : 0),
+                start + count * tone_samples() + (slot + 1 == layout.slots ? ramp_samples() : 0),
+                slot == 0, slot + 1 == layout.slots};
     }
-    // A fixed scoring span covers every flat tone. Only trailing padding
-    // may extend into the additional samples of a longer word slot.
-    constexpr std::size_t block_samples() const {
+    // An isolated train edge inside a physical dwell tapers within the
+    // scheduled samples. Adjacent DATA needs no transition at all.
+    constexpr DataNeighbors train_fades(std::uint64_t ordinal, DataNeighbors adjacent) const {
         const auto layout = dwell_layout();
-        return layout.offset(layout.groups, 0);
+        const auto first = layout.phase(ordinal);
+        return {!adjacent.previous && first != 0, !adjacent.next && (first + layout.groups) % layout.slots != 0};
     }
+    // The nominal first word can differ from both the shortest and the
+    // longest. A specific word's extent always comes from its address.
+    constexpr std::size_t block_samples() const { return word_samples(0); }
+    constexpr std::size_t min_word_samples() const { return dwell_layout().shortest(); }
     constexpr std::size_t max_word_samples() const {
         return dwell_layout().longest();
     }
@@ -530,8 +529,8 @@ struct Profile {
     constexpr double data_energy_samples() const {
         return fhss.enabled() ? double(tone_count()) * tone_samples() : double(block_samples());
     }
-    // Mean per queued word for compact transmission, including unscored
-    // edge extensions. Long rolling holds use their separate gain model.
+    // Mean per queued word, including just the physical RF ramps.
+    // Long rolling holds use their separate gain model.
     double mean_tx_active_samples() const;
     double mean_tx_energy_samples() const;
     float fhss_gain(std::size_t word_sample, unsigned rate = 0) const;
@@ -605,10 +604,10 @@ private:
         const auto word_duration = utc_slot();
         if (packed()) {
             const auto layout = dwell_layout();
-            const auto step = pcm_grid_step(), units = block_samples() / step;
+            const auto step = pcm_grid_step(), units = layout.shortest() / step;
             const auto minimum = units / layout.stride * step;
             const auto maximum = (units + layout.stride - 1) / layout.stride * step +
-                layout.longest() - block_samples();
+                layout.longest() - layout.shortest();
             const auto tick = std::chrono::nanoseconds(iq_sample_period_ns());
             return {maximum * tick, minimum * tick};
         }

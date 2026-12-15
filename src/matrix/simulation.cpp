@@ -596,11 +596,13 @@ public:
         // visit. Share this small immutable table instead of re-deriving the
         // full keyed codebook independently on each render lane.
         tones_.reserve(profile.tone_count() * payloads.size());
-        if (profile.guarded_hops()) neighbors_.reserve(payloads.size());
+        if (profile.guarded_hops()) fades_.reserve(payloads.size());
         for (std::size_t word = 0; word < payloads.size(); ++word) {
             execution::checkpoint();
             if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
-            if (profile.guarded_hops()) neighbors_.push_back(detail::data_neighbors(payloads, word));
+            if (profile.guarded_hops())
+                fades_.push_back(profile.train_fades(first_ordinal + word * profile.address_step(),
+                                                      detail::data_neighbors(payloads, word)));
             if (payloads[word] == quiet_transmit_slot) {
                 tones_.insert(tones_.end(), profile.tone_count(), detail::simulation_muted_tone);
                 continue;
@@ -699,12 +701,11 @@ private:
             const auto count = std::min<std::uint64_t>(layout_.tones, profile_.tone_count() - first);
             const auto group = position.group % layout_.groups;
             const auto ramp = profile_.ramp_samples();
-            const auto joined = layout_.joins(group, position.slot, neighbors_[word]);
             const auto local = position.sample;
-            const auto flat = layout_.groups > 1 && position.slot ? ramp : profile_.flat_offset();
+            const auto flat = position.slot ? 0 : profile_.flat_offset();
             const auto end = flat + count * tone_samples_;
-            const auto begin_edge = joined.previous ? 0 : flat - ramp;
-            const auto end_edge = joined.next ? layout_.span + (position.slot + 1 == layout_.slots ? layout_.remainder : 0) : end + ramp;
+            const auto begin_edge = position.slot ? 0 : flat - ramp;
+            const auto end_edge = position.slot + 1 == layout_.slots ? end + ramp : end;
             if (local < begin_edge || local >= end_edge) return {};
             std::size_t tone_index, phase_sample;
             double gain = 1.;
@@ -718,10 +719,24 @@ private:
                 tone_index = first + count - 1;
                 phase_sample = (local - end) % cell_samples;
             }
-            if (!joined.previous && local - begin_edge < ramp)
+            if (!position.slot && local - begin_edge < ramp)
                 gain = .5 - .5 * std::cos(std::numbers::pi * double(local - begin_edge) / double(ramp - 1));
-            if (!joined.next && end_edge - 1 - local < ramp)
-                gain = .5 + .5 * std::cos(std::numbers::pi * double(local - (end_edge - ramp)) / double(ramp - 1));
+            if (position.slot + 1 == layout_.slots && end_edge - 1 - local < ramp)
+                gain *= .5 + .5 * std::cos(std::numbers::pi * double(local - (end_edge - ramp)) / double(ramp - 1));
+            // A quiet neighboring word can start or stop a train inside a
+            // physical dwell. Its taper spans the word boundary and may
+            // cross multiple short tone groups.
+            if (fades_[word].previous || fades_[word].next) {
+                const auto ordinal = first_ordinal_ + word * profile_.address_step();
+                const auto word_local = layout_.offset(group, ordinal) + local;
+                if (fades_[word].previous && word_local < ramp)
+                    gain *= .5 - .5 * std::cos(std::numbers::pi * double(word_local) / double(ramp - 1));
+                if (fades_[word].next) {
+                    const auto length = layout_.offset(layout_.groups, ordinal);
+                    if (length - 1 - word_local < ramp)
+                        gain *= .5 - .5 * std::cos(std::numbers::pi * double(length - 1 - word_local) / double(ramp - 1));
+                }
+            }
             const auto tone = tones_[word * profile_.tone_count() + tone_index];
             if (tone == detail::simulation_muted_tone) return {};
             return oscillator(tone, phase_sample) * gain;
@@ -739,7 +754,7 @@ private:
     const std::array<std::complex<double>, cell_samples>& phases_;
     const std::vector<std::array<std::complex<double>, detail::interpolation_phases>>& response_;
     std::vector<std::uint32_t> tones_;
-    std::vector<DataNeighbors> neighbors_;
+    std::vector<DataNeighbors> fades_;
 };
 
 struct RenderedSource {
@@ -971,8 +986,7 @@ class DataOutageRestarts {
 public:
     DataOutageRestarts(const DeclaredOscillators& oscillator, const Profile& profile, const RenderedSource& source,
                        std::uint64_t first_ordinal,
-                       std::span<const SimulationDataOutage> outages, std::span<const std::uint16_t> payloads,
-                       std::uint64_t seed)
+                       std::span<const SimulationDataOutage> outages, std::uint64_t seed)
         : oscillator_(oscillator), rate_(profile.iq_rate_hz()) {
         using channel_model::detail::random_process_mix;
         for (const auto& outage : outages) {
@@ -988,8 +1002,7 @@ public:
             if (profile.guarded_hops()) {
                 const auto group = profile.tones_per_hop();
                 if (returning_tone % group == 0)
-                    return_start = profile.group_envelope(returning_tone / group, ordinal,
-                        detail::data_neighbors(payloads, outage.word_index)).begin;
+                    return_start = profile.group_envelope(returning_tone / group, ordinal).begin;
             }
             const auto after = (word + return_start) / cell_samples * cell_samples;
             const auto event_seed = random_process_mix(seed ^ random_process_mix(outage.word_index));
@@ -1193,8 +1206,17 @@ struct PhaseProcess {
 std::uint64_t overlap_word_bound(const Profile& profile, std::size_t payloads) {
     if (payloads > std::numeric_limits<std::uint64_t>::max() / 2)
         throw std::length_error("Matrix overlap source exceeds its address range");
-    return payloads + payloads / 100 + 8 + std::uint64_t(std::ceil(
-        (max_simulation_arrival_seconds + 1.) * profile.iq_rate_hz() / profile.block_samples()));
+    // Packed words have unequal lengths. Bound both endpoint calendar
+    // phases and clock separation before converting back to a word count.
+    const long double samples = 1.01L * profile.word_offset(0, payloads) +
+        (max_simulation_arrival_seconds + 1.) * profile.iq_rate_hz() +
+        (profile.packed() ? 3.L * profile.dwell_samples() : 0.L);
+    if (samples >= std::numeric_limits<std::uint64_t>::max())
+        throw std::length_error("Matrix overlap source exceeds its sample range");
+    const auto count = profile.word_index(0, static_cast<std::uint64_t>(std::ceil(samples)));
+    if (count > std::numeric_limits<std::uint64_t>::max() - 3)
+        throw std::length_error("Matrix overlap source exceeds its address range");
+    return count + 3;
 }
 
 // One continuously transmitting station in the same band. Only selected
@@ -1227,11 +1249,12 @@ struct OverlapSource {
                   profile.tone_samples() * std::generate_canonical<double, 53>(random);
               const auto end = clocks.source_sample(frames, profile.iq_rate_hz()) + advance +
                                detail::fractional_support_samples;
-              const auto count = std::ceil(end / profile.block_samples());
-              if (!(count > 0 && count <= overlap_word_bound(profile, payloads)) ||
-                  count > std::numeric_limits<SampleIndex>::max() / profile.block_samples())
+              if (!(end > 0 && end < double(std::numeric_limits<std::uint64_t>::max())))
                   throw std::length_error("Matrix overlap exceeds its reserved source horizon");
-              std::vector<std::uint16_t> data(static_cast<std::size_t>(count));
+              const auto last = profile.word_index(schedule.first_ordinal, static_cast<std::uint64_t>(std::ceil(end)));
+              if (last >= overlap_word_bound(profile, payloads))
+                  throw std::length_error("Matrix overlap exceeds its reserved source horizon");
+              std::vector<std::uint16_t> data(static_cast<std::size_t>(last + 1));
               for (auto& word : data) word = static_cast<std::uint16_t>(random() % words);
               const auto opening = utc_opening_address(*schedule.first_data_utc, profile);
               return LongSource(profile, Crypto::temporary(), schedule.first_ordinal, opening, data, {}, stop);
@@ -1659,8 +1682,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
             auto last = first + profile.tone_samples();
             if (profile.guarded_hops()) {
                 const auto group = profile.tones_per_hop();
-                const auto edge = profile.group_envelope(tone / group, ordinal,
-                    detail::data_neighbors(payloads, outage.word_index));
+                const auto edge = profile.group_envelope(tone / group, ordinal);
                 if (tone % group == 0) first = word_start + edge.begin;
                 if ((tone + 1) % group == 0 || tone + 1 == profile.tone_count()) last = word_start + edge.end;
             }
@@ -2017,7 +2039,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     }
     std::optional<DataOutageRestarts> data_restarts;
     if (outage_restarts)
-        data_restarts.emplace(*declared, profile, source, schedule.first_ordinal, settings.data_outages, payloads, settings.seed);
+        data_restarts.emplace(*declared, profile, source, schedule.first_ordinal, settings.data_outages, settings.seed);
     work.source_seconds = elapsed(source_started);
     work.render_seconds += work.source_seconds;
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");

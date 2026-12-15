@@ -343,7 +343,7 @@ channel effects. These examples do not establish regulatory compliance.
   looks for the longest supported dwell under 40 s that splits the word
   across hops and yields [Observer/RX](#observerrx-time) above 1× for the
   candidate waveform, spread and scheduled word. If none qualifies, Auto
-  minimizes average DATA word duration, including guards and padding.
+  minimizes average DATA word duration, including physical edge intervals.
   Equal word durations favor the longer dwell. Rolling words have no
   dwell padding, so their fallback stays at 40 s. Without a link C/N₀
   the below-800 MHz default remains 40 s. A manual dwell overrides Auto.
@@ -357,72 +357,80 @@ For example, append these options to a Matrix GUI link command.
 --fhss fake-list --fhss-dwell 0.4 --fhss-list '14 MHz,14.01 MHz,14.02 MHz'
 ```
 
-**Dwell sets the RF hop cadence.** Successive queued DATA words can share
-the same frequency. Each word keeps its own key address and payload. The
-transmitter sends no extra copies to fill the last dwell of a message.
-The receiver scores the next quiet word on the same calendar.
+**Dwell sets the RF hop cadence.** Queued DATA words can share an RF
+setting. Each word keeps its own key address and payload. The transmitter
+sends no extra copies to fill the last dwell. The receiver scores the next
+quiet word on the same calendar.
 
-For short tones the scheduler first checks how many complete guarded
-words fit in a dwell. When at least two fit, it distributes those words
-evenly. Otherwise it compares whole dwells with half- and third-dwell
-groups and chooses the shortest average time per word. This lets part of
-the next word use space left by the previous one. A word can continue
-across an RF change. Halves and thirds limit the blind receiver to three
-possible timing patterns. A dwell must fit at least one whole tone.
+For compact FHSS, let `D` be the dwell in samples, `E` the edge
+interval, `T` the tone length and `N` the number of tones per word.
+The number of complete useful tones per dwell is
+`Q = floor((D - 2*E) / T)`. Set `q = gcd(N,Q)`. A calendar cycle
+contains `K = Q/q` words and `G = N/q` physical dwells. Word boundaries
+fall on tone boundaries. A word starting at the beginning of a dwell
+starts at the RF boundary. An interior word starts at the first flat
+sample of its first tone. Any residual time stays at the physical dwell
+edge. The RF clock continues to advance by exactly `D` samples.
 
-**Queued DATA stays at full amplitude inside a dwell.** At a group or
-word boundary the outgoing tone continues to the boundary and the
-incoming tone starts there. The transmitter calculates its phase backward
-from the scheduled start of its scored samples. This leaves the keyed
-phase and timing of every receive window unchanged. The normal keyed
-phase changes between tones still apply.
+**Queued DATA stays at full amplitude inside a dwell.** The next keyed tone
+starts immediately after the preceding tone, including at a word boundary.
+The audio center oscillator advances continuously. Only the physical
+ramps extend beyond scored tone intervals.
+A physical RF change has quiet and a 20 ms raised-cosine ramp on each
+side. The edge interval is 40 ms at a 0.4 s dwell and 80 ms at longer
+dwells. At an interior start or end of a finite DATA train, the first or
+last 20 ms of DATA tapers within the scheduled samples. Quiet slots stay
+silent. The RF shift readout holds its setting through the guards.
 
-Each physical dwell reserves at least 20 ms of quiet per edge at 0.4 s
-and 60 ms per edge at longer dwells. There can be unused time after the
-last complete group. A 20 ms raised-cosine ramp opens and closes each
-run of DATA, including a run starting or ending partway through a dwell.
-Explicit quiet slots stay silent. The RF shift readout holds its setting
-through the guards and the audio center oscillator advances continuously
-across the transmission.
+The FHSS page and transmit joules per bit describe a continuous queue.
+Active time includes the physical ramps. The mean energy calculation
+accounts for their amplitude shape. Short trains can have less active time
+than the continuous estimate. The receiver scores the scheduled tone
+windows. A change in the transmit envelope alone does not establish a
+sensitivity or interception improvement.
 
-The FHSS tab and transmit joules per bit describe a continuous queue.
-They include the extended tones and account for the physical ramps.
-Short messages can spend less time transmitting. The receiver credits
-only its original flat tone windows. Removing envelope interruptions may
-help a physical radio hold its operating state, but does not by itself
-establish a receiver sensitivity improvement.
-
-Within a word, the receiver keeps the short coherent windows inside
-each group. Longer windows can span adjacent groups on the same RF
-setting, even when consecutive shuffled lists meet on the same channel.
-Carrier correction includes the actual time between flat tone onsets,
-including silence. A change of RF setting starts a new phase reference.
-The receiver adds power across that boundary. The optional covariance
-score also accounts for the time across gaps. The one-tone-per-dwell
-profile retains its energy detector without the coherent window search.
+Within a word, coherent windows can span adjacent tones on the same RF
+setting. A change of RF setting starts a new phase reference. The receiver
+adds power across that boundary. The optional covariance score accounts
+for elapsed time across physical gaps. A one-tone-per-dwell profile uses
+its energy detector without the coherent window search.
 
 For example, at 2 mW, 90 dB loss, −137 dBm/Hz noise, 10 dB reserve,
 crystal baseband, IC-7100 RF oscillator, 14 MHz shift and FT8 Disturbed
 spread, Fake FCC with Auto waveform sends 32 tones of 32 ms each.
 The table gives the repeating schedule with DATA queued. Active time
-includes ramps. The Matrix FHSS tab shows the corresponding timing.
+includes ramps and is a fraction of elapsed time.
 
-| Selected dwell | Queued DATA | Mean seconds per word | Active time |
-| --- | --- | ---: | ---: |
-| 0.4 s | 1 word over 4 dwells | 1.600 | 74.0% |
-| 1 s | 2 words over 3 dwells | 1.500 | 82.1% |
-| 2 s | 3 words over 2 dwells | 1.333 | 91.3% |
-| 4 s | 3 words per dwell | 1.333 | 93.3% |
-| 10 s | 8 words per dwell | 1.250 | 98.1% |
-| 20 s | 16 words per dwell | 1.250 | 99.1% |
-| 40 s or Auto | 33 words per dwell | 1.212 | 99.6% |
+| Selected dwell | Words per cycle | Dwells per cycle | Mean seconds per word | Active time |
+| --- | ---: | ---: | ---: | ---: |
+| 0.4 s | 5 | 16 | 1.280 | 90.0% |
+| 1 s | 13 | 16 | 1.231 | 87.2% |
+| 2 s | 57 | 32 | 1.123 | 93.2% |
+| 4 s | 15 | 4 | 1.067 | 97.0% |
+| 10 s | 307 | 32 | 1.042 | 98.6% |
+| 20 s | 155 | 8 | 1.032 | 99.4% |
+| 40 s or Auto | 1245 | 32 | 1.028 | 99.7% |
 
-At 4 s the three words previously had separate envelopes, with two
-269 ms silences. Joining them increases active audio from 3.192 s to
-3.730625 s. The receiver still scores 3.072 s of flat tones. The change
-to the envelope preserves the shared word calendar and addresses.
-**Update both endpoints together** for shared schedules. An older peer
-can use different timing and keys even with the same manual dwell.
+At 4 s the previous calendar averaged 1.23521 s of energy per word
+at the configured 2 mW power. The current calendar averages 1.06667 s
+of elapsed time and 1.03467 s of active time per word including ramps.
+Its energy is equivalent to about 1.02800 s at the configured power,
+or 0.20560 mJ per scheduled payload bit. The first dwell carries three
+complete words and the first 24 tones of the fourth. If the queue ends
+after three words, the last tone tapers to zero at 3.152 s from the RF
+boundary. That train uses 6.134 mJ at the configured power.
+
+A native IQ check starting at the RF boundary measured one complete
+dwell at each of the seven settings above, with more DATA queued.
+The maximum sample magnitude error against the scheduled flat tones,
+ramps and silence was below 0.000009 at unit amplitude. Integrated
+energy differed from the analytic estimate by less than 0.0002%.
+The three-word result uses a separate finite train. These checks cover
+the generated samples and exclude amplifier and tuning overhead.
+
+**Update both endpoints together.** The packed calendar and key domains
+changed to version 2. An older peer can use different timing and keys
+with the same manual dwell.
 
 Rolling holds can span many dwells. They retain the existing cell clock
 and apply the envelope within each hold, including a shortened final dwell.
@@ -433,22 +441,31 @@ rolling output requires a gated peak and mean power measurement and is
 currently rejected. Sub9, Helper, transmitted cover and the separate
 experimental in-band two-tone mode require RF hopping off.
 
-The focused native check `build/dev/test_matrix_simulation --fhss`
-covers shared dwells, UTC acquisition midway through a train, mismatched
-lists and keys, obstruction accounting, single-tone and rolling cases,
-and physical quiet completion. Its carrier checks include all the
-1 s and 2 s packing phases in the example above, nonzero coarse and
-fine frequency offsets, and a phase jump at an RF change. The native
-audio fixture checks direct and calibrated playback, including direct
-carrier phase across three words in a 4 s dwell.
+The focused native checks cover shared dwells, UTC acquisition midway
+through a train, mismatched lists and keys, obstruction accounting,
+direct and calibrated playback, and physical quiet completion.
+The audio checks compare keyed samples across tone and word boundaries
+and verify the physical retune guards.
 
-A native check of one-copy, one-cell profiles across nine compact
-waveforms and seven dwell settings rendered a full group cycle for each
-pair. All 509 joins preserved the expected keyed phase on each side.
-The scored IQ samples matched the isolated words exactly and the summed
-IQ energy agreed with the per-word estimate within 0.00022%. These
-checks cover generated samples. They do not measure a radio's response.
+At a 2 s dwell, the native CPU replay uses a configured start, Fake FCC,
+payload 173, a half-bin carrier offset, 32 tones of 32 ms and Gaussian
+noise seeds 8031–8062. At 14 dB flat-tone word energy to noise density,
+16 of 32 words on one frequency and 2 of 32 split after 25 tones with a
+half-turn at the RF change decoded and closed on scored quiet. No wrong
+word was decoded. At 44 dB the optional covariance detector initially
+accepted three unrelated-key words across the two cases. Packed FHSS now
+applies the existing keyed-position check to loud covariance candidates
+when energy alone is insufficient. With 0.5 Hz covariance width, all 64
+matching strong words decoded through quiet and none of the 64 wrong-key
+or 64 noise-only controls admitted DATA. These fixed draws do not qualify
+general sensitivity or false-admission probabilities.
 
+An earlier native sample check covered nine compact waveforms and seven
+dwell settings. Its 509 joins preserved the keyed phase on each side.
+The scored IQ matched isolated words and the energy estimate agreed within
+0.00022%. Those figures apply to the previous calendar.
+
+The following earlier receiver measurements used the previous calendar.
 Before the envelope change, a paired native CPU replay compared the
 previous group boundaries with the longer same-frequency receive
 windows. It used one known start,
@@ -695,21 +712,35 @@ after audio preparation and playback lead. An optional Helper can start earlier.
 The remaining DATA words follow at the configured waveform cadence.
 
 For [shared FHSS dwells](#matrix-rf-hopping) the public calendar counts
-groups from the Unix epoch. With `g` groups per word and `k` per dwell, the
-base start for word `w` is group `w*g` in dwell `floor(w*g/k)`. Each group
-boundary falls on both the IQ and 48 kHz PCM grids. Residual samples go
-into the last group in each dwell, so the RF clock stays exact. On the
-4 s schedule above, a station ready at 2 s can launch near 2.667 s and
-retune at exactly 4 s. A late receiver derives the same phase from each
-candidate word address.
+tones from the Unix epoch. Word `w` starts at tone `w*N`. Its physical
+dwell is `floor(w*N/Q)` and its tone position in that dwell is
+`w*N mod Q`. A zero position starts at the RF boundary. Other positions
+start at the corresponding flat tone onset after the leading edge interval.
+The residual samples remain at the physical edge. In the 4 s example,
+a station ready at 2 s can launch at 2.128 s and retune at exactly 4 s.
+A late receiver derives the same phase from each candidate word address.
 
-For packed words longer than 2.048 s, additional launch points keep the
-wait within that limit. Divide the shortest word span into `h` intervals
-on the common sample grid, where `h` is the longest word span divided by
-2 s and rounded up. The address is `w*h + i`, where `i` selects a launch
-offset. Each continuation adds `h`, keeping that offset fixed for the
-entire transmission, including its RF changes and scored quiet slots.
-Shorter packed words have `h = 1`.
+For packed words with a long launch interval, additional launch points
+target a maximum wait of 2.048 s. The calendar divides the shortest
+word span into `h` launch intervals on the common sample grid and
+reserves room for variation in word length. The address is `w*h + i`,
+where `i` selects a launch offset. Each continuation adds `h`, keeping
+that offset fixed for the entire transmission, including RF changes and
+scored quiet slots. Shorter packed words can have `h = 1`. With long
+manual tones, the residual time at the end of a dwell can itself exceed
+the launch target. In that case the calendar allows a longer interval
+at the boundary and spaces additional openings at least 0.5 s apart.
+This keeps the default ±6 s search within the 32-address limit.
+
+A native calendar check covered 322,962 word phases in 11,476 valid
+compact FHSS configurations. It used each non-Sub9 waveform and dwell,
+one through 32 cells per tone plus 64 where supported, and copy counts
+1, 2, 3, 5, 9, 32 and 64. Word offsets and their inverse agreed with
+direct tone counting. At the last launch substep of each shared-dwell
+phase the receiver menu included the opening. For example, standard
+one-copy words with 16- and 17-cell tones at 10 s dwell had maximum
+launch waits of 2.742 s and 2.261 s respectively, rounded up. This is
+a clock check. It does not establish decoding performance for all cases.
 
 Outside shared dwells, the 6.25 Hz profile launches on even Unix UTC seconds. Its opening uses a separate key
 context indexed by the even second divided by two. If the configured word
@@ -2673,12 +2704,12 @@ stops computation or replay, and **Replay** starts the retained episode again.
 
 The Console shows **Observer/RX** in both key modes. It divides the modeled
 time to detect DATA activity by the mean scheduled duration of one
-accepted 10-bit DATA word, including padding. For shared dwells the
+accepted 10-bit DATA word, including its share of physical edge time. For shared dwells the
 estimate bounds elapsed time over the possible opening phases. It counts
 new RF choices at physical dwell changes. A smaller ratio means earlier detection relative to
 that word. For comparisons across waveforms, read the **time from DATA
 start** in the link plan. It includes leading quiet. A hopping plan also
-shows the time from the first emission. Padding alone can change the ratio
+shows the time from the first emission. The word duration can change the ratio
 without changing either detection time.
 
 All presets, edits with an accepted link plan, Auto dwell candidates and
@@ -2691,46 +2722,30 @@ detector and one endpoint before observing any samples. The target is a
 chosen search. An observer may detect earlier. A longer bound alone cannot
 establish a privacy improvement.
 
-These are nominal Console results with Auto waveform and dwell. All times
-are from scheduled DATA start. The two named hopping modes have 200 shifts
-each in these examples below 800 MHz. EME uses 20 EU or 75 FCC shifts.
+On the [FHSS calendar](#matrix-rf-hopping), a train can start at an RF
+boundary or inside a dwell. The first-tone estimate checks both the
+external ramp and the shorter observation with the ramp inside the tone.
+Longer searches account for physical edge intervals crossed by the
+observed tones.
 
-| Preset | Off | Fake EU | Fake FCC | Detector at these settings |
-| --- | ---: | ---: | ---: | --- |
-| Acoustic | 31.25 µs¹ | 60.79 ms | 60.79 ms | First tone, fixed amplitude |
-| Sub9 | 117.3 s | Unsupported | Unsupported | First tone, diffuse |
-| EME | 0.655 ms | 29.81 ms | 30.04 ms | First tone, diffuse |
-| HF | 57.57 s | 3817 s | 3817 s | Sum of tone powers |
-| VHF | 889.6 ms | 1.479 s | 1.479 s | First tone, diffuse |
-| UHF | 889.6 ms | 1.479 s | 1.479 s | First tone, diffuse |
+For the 2 mW, 90 dB loss, −137 dBm/Hz, 10 dB reserve example with
+32 tones of 32 ms, the native estimate at a 4 s dwell is 73.10 ms
+from DATA start and 0.06853×. At 40 s it is 73.10 ms and 0.07110×.
+The sufficient detection time is the same in this example while the
+mean word duration changes. At 0.4 s it is 33.10 ms and 0.02586×.
 
-¹ The minimum reported aperture is one IQ interval at the planned
-per-channel rate. The Acoustic signal already exceeds the target there.
-The rate stays fixed as the number of monitored channels changes.
-
-**RF channels** count possible frequencies. **Dwells per DATA word** count
-time intervals in the schedule. The EME preset uses four 400 ms dwells in
-both modes. The observer searches 20 possible opening channels for EU
-and 75 for FCC. The modeled detection times fall within the first dwell,
-so later hops cannot affect them. The search threshold increases
-logarithmically with the number of possible opening frequencies.
-
-The Console shows up to four significant figures to distinguish
-**0.01863×** for EU from **0.01878×** for FCC. Both previously rounded
-to 0.019×. Below 800 MHz the named modes generate identical channel
-lists at the same settings, so equal ratios are expected.
+For the EME preset with 0.4 s dwell, the modeled times are 29.81 ms
+for Fake EU and 30.04 ms for Fake FCC. Their ratios are 0.02329× and
+0.02347×. These times fall within the first dwell. The observer searches
+20 possible opening channels for EU and 75 for FCC. Below 800 MHz the
+two named modes generate identical channel lists at the same settings,
+so equal results are expected. The Console uses up to four significant
+figures to distinguish nearby ratios.
 
 The HF preset uses 2 mW, 140 dB path loss, −146 dBm/Hz noise and an
-IC-7100 shift oscillator. Its nominal C/N₀ is 9.01 dB-Hz and its
-Auto word lasts 3276.8 s. Both named hopping modes use 200 channels
-and resolve to 20 s dwell. Their modeled time exceeds one word and
-assumes continued DATA. Earlier HF results at 150 dB loss and
-−170 dBm/Hz noise remain available as the 200 Hz C/N₀ control.
-
-At the EME preset, the 20 ms silent edge and rising power account for most
-of the increase over Off. The EU and FCC times from emission are 9.81 and 10.04 ms.
-With flat onsets, searching 75 channels instead of one changes the result
-from 0.655 to 0.875 ms. [EME controls and original modeling artifact](../_appraisal/algorithms-matrixModem/observer-screen/README.md#eme-focused-first-tone-detection)
+IC-7100 shift oscillator. Earlier published estimates for other presets
+and dwell settings used the previous calendar. Recalculate the link plan
+for the active settings to obtain the current estimate.
 
 **How to read the selected detector**
 
@@ -2749,12 +2764,12 @@ from 0.655 to 0.875 ms. [EME controls and original modeling artifact](../_apprai
 
 The longer searches use conservative probability bounds. They only credit
 scheduled flat intervals after the delayed path arrives. Elapsed time
-includes ramps, guards, unused airtime and the extended tones between
-groups. An observer that also uses the extensions may detect DATA sooner.
+includes ramps, guards and residual airtime at physical dwell edges. An
+interior opening can have a taper within its first tone.
 A result above 1× assumes
 continued DATA across words. Bounds can change in steps when an observation
-needs another tone or dwell, or a different detector. Auto keeps the
-[one-word dwell rule](#matrix-rf-hopping) as a planning heuristic.
+needs another tone or dwell, or a different detector. Auto uses the
+[candidate dwell rule](#matrix-rf-hopping) as a planning heuristic.
 
 These are theoretical estimates for DATA alone. Unknown arrival time,
 repeated testing, oscillator errors, uncertain noise, actual propagation,
@@ -4590,8 +4605,8 @@ List 3) and a big-endian 32-bit dwell in milliseconds. The
 `datapump/matrix-fsk/rf-hop/v1` domain also binds the ordered Shift values
 as big-endian IEEE 754 binary64 Hz, canonicalizing zero. The RF sequence
 uses Fisher–Yates permutations indexed by cycle, with rejection sampling
-for unbiased draws. For shared dwells, `datapump/matrix-fsk/address/packed/v1`
-and `datapump/matrix-fsk/address/utc/packed/v1` identify the two address
+for unbiased draws. For shared dwells, `datapump/matrix-fsk/address/packed/v2`
+and `datapump/matrix-fsk/address/utc/packed/v2` identify the two address
 modes. The RF permutation uses the launch offset and the global dwell
 number. Whitening, tone positions and phases remain word addressed.
 Other profiles restart the permutations for each word. Placement
@@ -5341,12 +5356,23 @@ representativeness.
 
 ## Evidence and limits
 
-The 15 December 2026 native FHSS validation on a Ryzen 5 PRO 5650U passed
-six of seven Matrix checks. The separate `matrix_assignment` timing test
-failed its processor-quota and host-pause checks across three runs. Its
-test object was byte-identical when rebuilt with the previous modem header.
-Keep the short logs in `local-evidence/dwell-pauses/` until those timing
-failures are resolved. Recheck with
+On 15 December 2026, the shared-dwell calendar passed all seven native
+Matrix checks on a Ryzen 5 PRO 5650U. The subsequent longest-word drift
+correction passed the native wire vectors and focused FHSS replay.
+WebAssembly wire vectors passed. The final browser runtime check exceeded
+CTest's 60 s limit, including an isolated rerun. The same SDK Node script
+and WebAssembly files passed all assertions directly in 64.285 s. Keep
+the short logs in `local-evidence/dense-tones/` until the browser timing
+discrepancy is resolved. Recheck with
+`ctest --test-dir build/wasm -R '^wasm_runtime$' --output-on-failure -j1`.
+
+The earlier FHSS validation passed six of seven Matrix checks.
+The separate `matrix_assignment` timing test failed its processor-quota
+and host-pause checks across three runs. Its test object was byte-identical
+when rebuilt with the previous modem header. It passed both subsequent
+calendar runs without scheduler changes. Keep the short logs in
+`local-evidence/dwell-pauses/` until the timing failures are explained.
+Recheck with
 `ctest --test-dir build/dev -R '^matrix_assignment$' --output-on-failure -j1`.
 
 Joint timing and carrier error can harm step-phase FSK, even when each

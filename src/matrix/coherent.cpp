@@ -497,7 +497,7 @@ CoherentGather gather_coherent(std::span<const Sample> spectra, const Hypothesis
     if (tones.size() < 2 || tones.size() > coherent_gather_tone_limit || !hypothesis.row_stride ||
         tone_samples % cell_samples || hypothesis.first_row >= available_rows ||
         count - 1 > (available_rows - 1 - hypothesis.first_row) / hypothesis.row_stride ||
-        tones_per_hop == 1 || tones_per_hop > count || clip_gains.size() != spectra.size())
+        tones_per_hop > count || clip_gains.size() != spectra.size())
         throw std::invalid_argument("Matrix coherent gather exceeds its bounded geometry.");
 
     CoherentGather gathered;
@@ -542,7 +542,6 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
     if (!std::isfinite(phase_trial.residual_hz) ||
         !std::isfinite(phase_trial.arrival_samples) ||
         phase_trial.tones_per_hop > count ||
-        (phase_trial.tones_per_hop == 1) ||
         (!clip_gains.empty() && clip_gains.size() != spectra.size()) ||
         (!shared_arrival_phases.empty() && shared_arrival_phases.size() != grid_positions) ||
         !std::isfinite(matrix_error_norm) || matrix_error_norm < 0 ||
@@ -554,6 +553,9 @@ CoherentMaximum score_coherent(std::span<const Sample> spectra, const Hypothesis
     const bool hopping = phase_trial.tones_per_hop != 0;
     const unsigned hop_tones = hopping ? phase_trial.tones_per_hop : count;
     const bool shared_groups = shared_rf_groups(tones, phase_trial.tones_per_hop);
+    // A single tone per physical RF dwell has no coherent pair. A synthetic
+    // one-tone group may still share its RF setting with adjacent groups.
+    if (hop_tones == 1 && !shared_groups) return {};
     // Preserve all short, group-local windows for fading and phase
     // disturbances. Only longer windows bridge the intervening silence,
     // and they stop at the first actual change of RF setting. This keeps

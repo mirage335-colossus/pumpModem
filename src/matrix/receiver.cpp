@@ -562,7 +562,8 @@ unsigned Search::tracking_radius_steps(const Profile& profile) const {
     // the nominal prediction. Leave one step for coarse onset quantization.
     const bool anchored = profile.wide_eme_capture || profile.short_ssb_rolling_waveform();
     const auto slip_words = anchored ? 2u : quiet_slots;
-    const double slip = double(profile.block_samples()) * slip_words * clock_tolerance_ppm /
+    const double slip = double(profile.packed() ? profile.max_word_samples() : profile.block_samples()) *
+                        slip_words * clock_tolerance_ppm /
                         (1.e6 - clock_tolerance_ppm);
     // Long-word energy can pass on either side of the true UTC onset. The
     // exact calendar binds the key to one launch point, but local timing
@@ -699,11 +700,29 @@ struct Receiver::Impl {
     unsigned accelerator_prefetch_skips = 0;
     double accelerator_prefetch_penalty = 0.;
     Affine tile_affine;
-    // Fractional dwell layouts use up to three public projection grids.
-    // A word address selects exactly one grid, even during cold acquisition.
+    // A word address selects one public projection grid, even during cold
+    // acquisition. Only grids present in the current menu are scored.
     std::size_t timing_phase = 0, projected_phase = 0;
     std::size_t phase_of(std::size_t address) const {
-        return profile.fractional_dwell() ? schedules[address].ordinal / address_stride % profile.groups_per_dwell() : 0;
+        const auto layout = profile.dwell_layout();
+        if (layout.slots == 1) return 0;
+        const auto ordinal = schedules[address].ordinal;
+        const auto slot = layout.phase(ordinal);
+        // All words starting inside a dwell and finishing before the
+        // next RF change project the same consecutive tone apertures.
+        // Stepping back K-G slots at a time finds a representative in
+        // [1,K-G] without searching the potentially long calendar.
+        if (slot && slot + layout.groups <= layout.slots)
+            return (layout.slots - 1) / (layout.slots - layout.groups);
+        return ordinal / address_stride % layout.slots;
+    }
+
+    std::size_t word_support(std::uint64_t address) const {
+        return profile.packed() ? profile.word_samples(address) : block;
+    }
+
+    std::size_t acquisition_support() const {
+        return profile.packed() ? profile.max_word_samples() : block;
     }
     Processing stats;
     std::size_t pending_capture_samples = 0;
@@ -747,7 +766,8 @@ struct Receiver::Impl {
               max_long_utc_candidates : max_utc_candidates),
           fit_radius((p.long_tone_energy() || p.sub9()) ? p.acquisition_step_samples() : p.tone_samples()),
           clock_support(s.clock_trial_ppm ? detail::fractional_support_samples + 1 +
-              std::uint64_t(std::ceil(block * s.clock_trial_ppm / (1.e6 - s.clock_trial_ppm))) : 0),
+              std::uint64_t(std::ceil((p.packed() ? p.max_word_samples() : block) * s.clock_trial_ppm /
+                                      (1.e6 - s.clock_trial_ppm))) : 0),
           left_support(s.clock_trial_ppm ? detail::fractional_support_samples : 0),
           track_steps(s.tracking_radius_steps(p)),
           // Compare a whole tone of adjacent onset hypotheses before committing
@@ -773,7 +793,8 @@ struct Receiver::Impl {
           aligned(s.configured_start), fixed_timing(s.configured_start) {
         stats.workers = workers;
         stats.compute = search.compute;
-        stats.acquisition_fill_samples = left_support + block + (fixed_timing ? 0 : fit_radius + clock_support);
+        stats.acquisition_fill_samples = left_support +
+            (fixed_timing ? word_support(ordinal) : acquisition_support()) + (fixed_timing ? 0 : fit_radius + clock_support);
         if (profile.long_tone_energy()) {
             // Retain a word and the full left/right tracking support. One
             // ingest chunk may finish several checkpoints before scoring.
@@ -1069,7 +1090,7 @@ struct Receiver::Impl {
             if (std::ranges::any_of(pairs, compatible))
                 std::erase_if(pairs, [&](const auto& pair) { return !compatible(pair); });
         }
-        if (!all_phases && profile.fractional_dwell())
+        if (!all_phases && profile.packed())
             std::erase_if(pairs, [&](const auto& pair) { return phase_of(pair.address) != timing_phase; });
         return pairs;
     }
@@ -3578,7 +3599,7 @@ struct Receiver::Impl {
         // Preserve the design's per-word allowance as well as an expected
         // one admission per day under the independent-placement model.
         constexpr double minimum_words = 10000.;
-        const double samples = std::max(86400. * rate, minimum_words * block);
+        const double samples = std::max(86400. * rate, minimum_words * acquisition_support());
         const double starts = std::ceil(samples / aperture_step) + 2. * track_steps + 3.;
         const auto clock_guard = std::chrono::nanoseconds(utc_search_radius).count();
         const auto padded_ns = 2. * (clock_guard + double(aperture_step) * profile.iq_sample_period_ns());
@@ -4067,7 +4088,7 @@ struct Receiver::Impl {
         }
         // Sub9 combines per-cell energies so diffuse spread or oscillator
         // motion can decorrelate the visits without losing their power.
-        std::vector<detail::CoherentMaximum> coherent(profile.sub9() || tones_per_hop == 1 ? 0 : families);
+        std::vector<detail::CoherentMaximum> coherent(profile.sub9() || profile.single_tone_dwell() ? 0 : families);
         score_coarse(hypotheses, narrow, wide, narrow_results, wide_results, coherent, tones_per_hop, stop);
         consume_energy(narrow_results, false);
         if (search.spread) consume_energy(wide_results, true);
@@ -4135,7 +4156,7 @@ struct Receiver::Impl {
                 if (ratio(peak) > ratio(statistical)) statistical = peak;
             }
         }
-        if (search.fine_phase_search && tones_per_hop != 1) {
+        if (search.fine_phase_search && !profile.single_tone_dwell()) {
             // Coefficients stay in the carrier's nearest oversampled FFT bin.
             // At the declared radius a single rectangular cell loses at most
             // 0.92 dB from sinc mismatch. This bank corrects independent
@@ -4150,7 +4171,7 @@ struct Receiver::Impl {
                     }
                 return values;
             }();
-            const auto frequency_step = double(sample_rate) / (2 * block);
+            const auto frequency_step = double(sample_rate) / (2 * acquisition_support());
             const auto count_each_side = unsigned(std::ceil(search.carrier_radius_hz / frequency_step));
             const auto frequencies = 2 * count_each_side + 1;
             const auto frequency_at = [&](unsigned i) {
@@ -4418,7 +4439,12 @@ struct Receiver::Impl {
                                              &output[i].coherent_opening);
             }
         }
-        if (covariance && !aligned && !profile.guarded_hops() && ratio(output.front().energy) <= 1.f)
+        // Several consecutive tones can share an RF setting even when
+        // the calendar group is only one tone. Strong unrelated FSK can
+        // then produce a covariance peak on its sidelobes. Check keyed
+        // placement on the current timing tile, including tracked DATA.
+        if (covariance && (profile.packed() || (!aligned && !profile.guarded_hops())) &&
+            ratio(output.front().energy) <= 1.f)
             verify_opening_finalists(statistical, statistical_finalists, start, count, stop);
         return output.front();
     }
@@ -4452,17 +4478,18 @@ struct Receiver::Impl {
     }
 
     SearchPeaks score(std::uint64_t start, unsigned count, std::stop_token stop) {
-        if (!profile.fractional_dwell() || schedules.size() == 1) {
+        if (!profile.packed() || schedules.size() == 1) {
             timing_phase = phase_of(0);
             return score_phase(start, count, stop);
         }
-        std::array<bool, 3> eligible{};
+        std::vector<std::size_t> eligible;
         for (const auto pair : start_addresses(start, count, 0, true))
-            eligible[phase_of(pair.address)] = true;
+            eligible.push_back(phase_of(pair.address));
+        std::ranges::sort(eligible);
+        eligible.erase(std::unique(eligible.begin(), eligible.end()), eligible.end());
         SearchPeaks result;
         result.energy.start = start;
-        for (std::size_t phase = 0; phase < eligible.size(); ++phase) {
-            if (!eligible[phase]) continue;
+        for (const auto phase : eligible) {
             timing_phase = phase;
             merge_trials(result, score_phase(start, count, stop));
         }
@@ -4474,7 +4501,8 @@ struct Receiver::Impl {
         score_trials(start, count, stop, {std::span(&result, 1), count, 0});
         if (search.helper_assistance) {
             const auto measured = Clock::now();
-            const auto samples = std::min<std::size_t>(block, 2 * sample_rate);
+            const auto support = profile.packed() ? word_support(timing_phase * address_stride) : block;
+            const auto samples = std::min<std::size_t>(support, 2 * sample_rate);
             const auto estimate = estimate_helper(aperture(start, samples), search.carrier_radius_hz, stop);
             stats.helper_carrier_hz = estimate ? std::optional(estimate->carrier_hz) : std::nullopt;
             stats.helper_observed_through = start + samples;
@@ -4538,8 +4566,9 @@ struct Receiver::Impl {
         // off by a whole tone. Fit the confirmed weak component instead.
         double mean = 0;
         if (separate) {
-            for (auto sample : aperture(peak.start, block)) mean += std::norm(sample);
-            mean /= block;
+            const auto support = word_support(schedule.ordinal);
+            for (auto sample : aperture(peak.start, support)) mean += std::norm(sample);
+            mean /= support;
         }
         energy_search.parallel(energies.size(), stop, [&](std::size_t fi) {
             const double f = peak.frequency + (int(fi) - frequency_steps) * .25;
@@ -4660,10 +4689,11 @@ struct Receiver::Impl {
         if (!aligned) {
             const auto starts = acquisition_starts();
             if (!starts) return std::nullopt;
-            return next + block + std::uint64_t(starts - 1) * aperture_step + fit_radius + clock_support;
+            return next + acquisition_support() + std::uint64_t(starts - 1) * aperture_step + fit_radius + clock_support;
         }
-        if (fixed_timing) return next + block;
-        return next + block + track_steps * aperture_step + fit_radius + clock_support;
+        const auto support = word_support(ordinal);
+        if (fixed_timing) return next + support;
+        return next + support + track_steps * aperture_step + fit_radius + clock_support;
     }
 
     bool ready() const {
@@ -4841,7 +4871,7 @@ struct Receiver::Impl {
         constexpr std::size_t max_scope_bins = 512;
         const auto available_end=origin+input.size();
         const auto scope_start=std::max(receipt.first_sample,origin);
-        const auto requested_end=receipt.first_sample+block;
+        const auto requested_end=receipt.first_sample+word_support(receipt.ordinal);
         const auto scope_end=std::min({requested_end,receipt.scored_through,available_end});
         receipt.scope_first_sample = scope_start;
         receipt.scope_sample_count=scope_end>scope_start?scope_end-scope_start:0;
@@ -4890,7 +4920,7 @@ struct Receiver::Impl {
     void commit_group(std::uint64_t start, unsigned count, const SearchPeaks& peaks,
                       std::vector<Receipt>& receipts, std::stop_token stop) {
         if (stop.stop_requested()) throw Error("Matrix reception stopped.");
-        const auto support_end = start + block + std::uint64_t(count - 1) * aperture_step +
+        const auto support_end = start + acquisition_support() + std::uint64_t(count - 1) * aperture_step +
                                  (fixed_timing ? 0 : fit_radius + clock_support);
         const auto retain_maximum = [](std::optional<float>& maximum, float score) {
             if (std::isfinite(score) && (!maximum || score > *maximum)) maximum = score;
@@ -4910,7 +4940,7 @@ struct Receiver::Impl {
         // Complete all configured branches before assigning either absence or DATA.
         // A single-tone dwell has no phase pair to score. Its completed
         // energy search still establishes both DATA and physical quiet.
-        const bool scored = (long_power || profile.sub9() || profile.tones_per_hop() == 1 ||
+        const bool scored = (long_power || profile.sub9() || profile.single_tone_dwell() ||
                              peaks.coherent.window) && std::isfinite(energy.score);
         const auto& primary = phase_admission ? phase_best : energy;
         const auto recovered = scored ? recover_overlap(start, count, primary, stop) : Peak{};
@@ -4930,7 +4960,9 @@ struct Receiver::Impl {
         // observed candidate is for inspection without a public slot.
         receipt.first_sample = admitted || !aligned ? peak.start : next;
         receipt.score_first_sample = winner.start;
-        receipt.scored_through = support_end;
+        receipt.scored_through = profile.packed() ?
+            start + word_support(schedule.ordinal) + std::uint64_t(count - 1) * aperture_step +
+                (fixed_timing ? 0 : fit_radius + clock_support) : support_end;
         receipt.carrier_hz = physical_frequency(winner.frequency);
         if (winner.restart_tone) {
             receipt.carrier_restart_tone = winner.restart_tone;
@@ -5045,7 +5077,7 @@ struct Receiver::Impl {
     }
 
     unsigned ready_groups(unsigned count) const {
-        if (long_power || profile.fractional_dwell()) return 1;
+        if (long_power || profile.packed()) return 1;
         // Four Sub9 starts share a bounded UTC menu. A larger speculative
         // batch would exceed the menu before scoring its oldest onset.
         if (profile.sub9() && !aligned) return 1;
@@ -5146,7 +5178,7 @@ struct Receiver::Impl {
                     commit_short_acquisition(start, count, {}, receipts, stop);
                 } else {
                     confirming_short_acquisition = false;
-                    stats.scored_through = start + block + std::uint64_t(total_starts - 1) * aperture_step +
+                    stats.scored_through = start + acquisition_support() + std::uint64_t(total_starts - 1) * aperture_step +
                                            fit_radius + clock_support;
                     next += std::uint64_t(total_starts) * aperture_step;
                     trim();
@@ -5347,7 +5379,7 @@ std::vector<Receipt> Receiver::push(std::span<const Sample> samples, std::stop_t
         samples = samples.subspan(part.size());
         if (stop.stop_requested()) throw Error("Matrix reception stopped.");
         if (impl_->received > std::numeric_limits<std::uint64_t>::max() - part.size() -
-                impl_->block - impl_->fit_radius - impl_->clock_support -
+                impl_->acquisition_support() - impl_->fit_radius - impl_->clock_support -
                 max_coarse_groups * max_starts * impl_->aperture_step)
             throw Error("Matrix input sample counter exhausted.");
         auto first = part.begin();
@@ -5390,7 +5422,7 @@ void Receiver::discontinuity() {
 
 std::optional<Receipt> Receiver::skip_input(std::size_t samples) {
     if (!samples) return {};
-    const auto maximum = std::numeric_limits<std::uint64_t>::max() - impl_->block -
+    const auto maximum = std::numeric_limits<std::uint64_t>::max() - impl_->acquisition_support() -
         impl_->fit_radius - impl_->clock_support - max_coarse_groups * max_starts * impl_->aperture_step;
     if (impl_->received > maximum || samples > maximum - impl_->received)
         throw Error("Matrix input sample counter exhausted.");

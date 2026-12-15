@@ -90,8 +90,8 @@ void append_u64(std::vector<std::uint8_t>& bytes, std::uint64_t value) {
 
 std::string_view schedule_version(const Profile& profile, std::optional<std::uint64_t> opening) {
     if (profile.packed())
-        return profile.address_mode == AddressMode::utc ? "datapump/matrix-fsk/address/utc/packed/v1" :
-                                                        "datapump/matrix-fsk/address/packed/v1";
+        return profile.address_mode == AddressMode::utc ? "datapump/matrix-fsk/address/utc/packed/v2" :
+                                                        "datapump/matrix-fsk/address/packed/v2";
     if (profile.address_mode != AddressMode::utc)
         return profile.utc_uniform_calendar() ? profile_address_version : address_version;
     if (profile.utc_uniform_calendar()) return profile.utc_exact_calendar() ? utc_uniform_version : utc_bucket_version;
@@ -303,23 +303,37 @@ void render_iq_tone(std::span<Sample> destination, int bin, std::uint8_t phase_q
     }
 }
 
-void render_iq_edge(std::span<Sample> destination, int bin, std::uint8_t phase_quarters,
-                    float amplitude, bool before, bool taper) {
+void render_iq_ramp(std::span<Sample> destination, int bin, std::uint8_t phase_quarters,
+                    float amplitude, bool before) {
     // Every scored tone lasts an integral number of cells. The prefix
     // counts back from its onset, and the suffix starts on the same phase.
     const auto& phases = detail::iq_grid_phases();
     auto phase = phase_quarters * (cell_samples / 4u);
     if (before) phase -= unsigned(bin) * unsigned(destination.size());
     for (std::size_t sample = 0; sample < destination.size(); ++sample) {
-        float gain = amplitude;
-        if (taper) {
-            const double fraction = static_cast<double>(sample) / (destination.size() - 1);
-            const float up = static_cast<float>(0.5 - 0.5 * std::cos(std::numbers::pi_v<double> * fraction));
-            gain *= before ? up : 1.f - up;
-        }
+        const double fraction = static_cast<double>(sample) / (destination.size() - 1);
+        const float up = static_cast<float>(0.5 - 0.5 * std::cos(std::numbers::pi_v<double> * fraction));
+        const float gain = amplitude * (before ? up : 1.f - up);
         destination[sample] = Sample(phases[phase & (cell_samples - 1u)]) * gain;
         phase += unsigned(bin);
     }
+}
+
+// The edge of a finite train may fall between two tone opportunities.
+// Keep its taper in the active word, including on a random-access PCM seek.
+template<class Value>
+void apply_train_fades(std::span<Value> samples, std::size_t first, std::size_t total,
+                       std::size_t ramp, DataNeighbors fades) {
+    const auto apply = [&](std::size_t base, bool rising) {
+        const auto end = std::min(first + samples.size(), base + ramp);
+        for (auto i = std::max(first, base); i < end; ++i) {
+            const auto from_edge = rising ? i - base : base + ramp - 1 - i;
+            samples[i - first] *= static_cast<float>(.5 - .5 * std::cos(
+                std::numbers::pi * double(from_edge) / double(ramp - 1)));
+        }
+    };
+    if (fades.previous) apply(0, true);
+    if (fades.next) apply(total - ramp, false);
 }
 
 struct AudioFrequencies {
@@ -594,15 +608,26 @@ void Profile::validate() const {
 
 std::uint64_t Profile::word_offset(std::uint64_t first_ordinal, std::uint64_t words) const {
     const auto layout = dwell_layout();
-    const auto block = layout.offset(layout.groups, 0);
+    const auto block = layout.groups * layout.span + layout.groups / layout.slots * layout.remainder;
     constexpr auto limit = std::numeric_limits<std::uint64_t>::max();
     if (!block || words > limit / block) throw std::overflow_error("Matrix word clock overflow.");
     const auto span = words * block;
     if (!layout.remainder) return span;
     const auto k = layout.slots, rem = layout.groups % k;
-    const auto gaps = words / k * rem + (layout.phase(first_ordinal) + words % k * rem) / k;
-    if (gaps > (limit - span) / layout.remainder) throw std::overflow_error("Matrix dwell clock overflow.");
-    return span + gaps * layout.remainder;
+    const auto first = layout.phase(first_ordinal);
+    const auto last = first + words % k * rem;
+    auto gaps = words / k * rem + last / k;
+    // The start and end slots may own different parts of the RF guard.
+    std::size_t extra = 0;
+    if (first && !(last % k)) {
+        --gaps;
+        extra = layout.remainder - layout.edge;
+    } else if (!first && last % k) {
+        extra = layout.edge;
+    }
+    if (extra > limit - span || gaps > (limit - span - extra) / layout.remainder)
+        throw std::overflow_error("Matrix dwell clock overflow.");
+    return span + gaps * layout.remainder + extra;
 }
 
 std::uint64_t Profile::word_index(std::uint64_t first_ordinal, std::uint64_t sample) const {
@@ -620,7 +645,7 @@ static std::uint64_t packed_opening_at_or_before(const Profile& p, std::uint64_t
     if (stride == 1) return word;
     const auto step = p.pcm_grid_step();
     const auto within = (sample - p.word_offset(0, word)) / step;
-    const auto offset = ((within + 1) * stride - 1) / (p.block_samples() / step);
+    const auto offset = ((within + 1) * stride - 1) / (p.min_word_samples() / step);
     return word * stride + std::min(stride - 1, offset);
 }
 
@@ -628,7 +653,7 @@ UtcTime utc_opening_time(std::uint64_t opening, const Profile& p) {
     if (!p.packed()) return utc_opening_time(opening, p.utc_opening_period());
     const auto stride = p.address_step();
     const auto step = p.pcm_grid_step();
-    const auto offset = (opening % stride) * (p.block_samples() / step) / stride * step;
+    const auto offset = (opening % stride) * (p.min_word_samples() / step) / stride * step;
     const auto base = p.word_offset(0, opening / stride);
     if (base > std::numeric_limits<std::uint64_t>::max() - offset)
         throw std::overflow_error("Matrix UTC packed opening exceeds the time range.");
@@ -891,16 +916,7 @@ void detail::long_tone_cell(const Schedule& schedule, std::uint16_t payload, std
 double Profile::mean_tx_active_samples() const {
     if (!guarded_hops()) return double(block_samples());
     const auto layout = dwell_layout();
-    if (layout.slots == 1) return double(tone_count() * tone_samples() + 2 * layout.groups * ramp_samples());
-    const auto period = layout.slots / std::gcd(layout.groups, layout.slots);
-    double active = 0.;
-    for (std::size_t word = 0; word < period; ++word) {
-        for (std::size_t group = 0; group < layout.groups; ++group) {
-            const auto envelope = group_envelope(group, word * layout.stride, {true, true});
-            active += double(envelope.end - envelope.begin);
-        }
-    }
-    return active / period;
+    return double(tone_count() * tone_samples()) + 2. * ramp_samples() * layout.groups / layout.slots;
 }
 
 double Profile::mean_tx_energy_samples() const {
@@ -928,10 +944,11 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
             const auto last_tone = end_tone - 1;
             const auto first_tone_bin = static_cast<int>(schedule.tones[first_tone].position[word]) + first_bin;
             const auto last_tone_bin = static_cast<int>(schedule.tones[last_tone].position[word]) + first_bin;
-            const auto edge = profile.group_envelope(first_tone / group, schedule.ordinal, adjacent);
+            const auto edge = profile.group_envelope(first_tone / group, schedule.ordinal);
             const auto onset = profile.tone_offset(first_tone, schedule.ordinal);
-            render_iq_edge(output.subspan(edge.begin, onset - edge.begin), first_tone_bin,
-                           schedule.tones[first_tone].phase_quarters, amplitude, true, edge.ramp_up);
+            if (edge.ramp_up)
+                render_iq_ramp(output.subspan(edge.begin, onset - edge.begin), first_tone_bin,
+                               schedule.tones[first_tone].phase_quarters, amplitude, true);
             for (auto tone_index = first_tone; tone_index < end_tone; ++tone_index) {
                 const auto offset = profile.tone_offset(tone_index, schedule.ordinal);
                 const auto bin = static_cast<int>(schedule.tones[tone_index].position[word]) + first_bin;
@@ -939,9 +956,12 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
                                schedule.tones[tone_index].phase_quarters, amplitude);
             }
             const auto finish = profile.tone_offset(last_tone, schedule.ordinal) + tone_samples;
-            render_iq_edge(output.subspan(finish, edge.end - finish), last_tone_bin,
-                           schedule.tones[last_tone].phase_quarters, amplitude, false, edge.ramp_down);
+            if (edge.ramp_down)
+                render_iq_ramp(output.subspan(finish, edge.end - finish), last_tone_bin,
+                               schedule.tones[last_tone].phase_quarters, amplitude, false);
         }
+        apply_train_fades(output, 0, output.size(), profile.ramp_samples(),
+                          profile.train_fades(schedule.ordinal, adjacent));
         return;
     }
     for (std::size_t tone_index = 0; tone_index < schedule.tones.size(); ++tone_index) {
@@ -1041,8 +1061,16 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
     }
 
     std::fill(destination.begin(), destination.end(), 0.0f);
-    const auto group = profile_.tones_per_hop();
-    for (std::size_t first_tone = 0; first_tone < tones_.size(); first_tone += group) {
+    // A short device buffer may intersect just one of thousands of
+    // groups. Seek on the same IQ clock as the random-access source.
+    const auto layout = profile_.dwell_layout();
+    const auto group_at = [&](std::size_t frame) {
+        return layout.locate(ordinal_, std::uint64_t(frame) * profile_.iq_rate() / audio_rate).group;
+    };
+    const auto group = layout.tones;
+    const auto last_group = group_at(last_frame);
+    for (std::size_t g = group_at(first_frame); g <= last_group; ++g) {
+        const auto first_tone = g * group;
         const auto end_tone = std::min(first_tone + group, tones_.size());
         const auto last_tone = end_tone - 1;
         const auto& first = tones_[first_tone];
@@ -1051,7 +1079,7 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
         const int last_tone_bin = static_cast<int>(last.position) + first_bin;
         const auto first_start = profile_.audio_samples(profile_.tone_offset(first_tone, ordinal_));
         const auto last_start = profile_.audio_samples(profile_.tone_offset(last_tone, ordinal_));
-        const auto edge = profile_.group_envelope(first_tone / group, ordinal_, adjacent_);
+        const auto edge = profile_.group_envelope(g, ordinal_);
         const auto begin = profile_.audio_samples(edge.begin);
         const auto finish = last_start + tone_audio_samples;
         render_audio_segment(destination, first_frame, begin, first_start - begin,
@@ -1069,6 +1097,8 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
                              frequencies, last_tone_bin, last.phase_quarters, amplitude_, last_start,
                              false, edge.ramp_down, carrier_start_frame_);
     }
+    apply_train_fades(destination, first_frame, sample_count_, profile_.audio_samples(profile_.ramp_samples()),
+                      profile_.train_fades(ordinal_, adjacent_));
     return count;
 }
 

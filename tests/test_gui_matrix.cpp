@@ -4235,20 +4235,22 @@ void matrix_console_applies_link_presets() {
     app.activate(load);
     settle();
     check(app.field(F::matrix_fhss_dwell).selected=="auto"&&
-          app.field(F::matrix_link_plan).text.find("40 s dwell · 33 DATA words per dwell")!=std::string::npos&&
-          app.field(F::matrix_fhss_status).text.find("39.85 s active per 40 s dwell")!=std::string::npos&&
-          app.field(F::matrix_link_plan).text.find("1.21 s per 10-bit word")!=std::string::npos,
+          app.field(F::matrix_link_plan).text.find("40 s dwell · 1245 DATA words per 32 dwells")!=std::string::npos&&
+          app.field(F::matrix_fhss_status).text.find("39.88 s active per 40 s dwell")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("1.03 s per 10-bit word")!=std::string::npos,
           "Matrix Console did not account for shared Auto FHSS dwells");
     app.select(F::matrix_fhss_dwell,"4");
     settle();
-    check(app.field(F::matrix_link_plan).text.find("4 s dwell · 3 DATA words per dwell")!=std::string::npos&&
-          app.field(F::matrix_fhss_status).text.find("3.730625 s active per 4 s dwell")!=std::string::npos&&
-          app.field(F::matrix_link_plan).text.find("1.33 s per 10-bit word")!=std::string::npos&&
+    check(app.field(F::matrix_link_plan).text.find("4 s dwell · 15 DATA words per 4 dwells")!=std::string::npos&&
+          app.field(F::matrix_fhss_status).text.find("3.88 s active per 4 s dwell")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("1.07 s per 10-bit word")!=std::string::npos&&
           launch_command::parse_matrix_link(app.field(F::matrix_link_command).text).fhss_dwell=="4",
           "Matrix Console lost the manual dwell or its shared word timing");
     app.select(F::matrix_fhss_dwell,"0.4");
     settle();
-    check(app.field(F::matrix_fhss_status).text.find("0.296 s active per 0.4 s dwell")!=std::string::npos,
+    check(app.field(F::matrix_fhss_status).text.find("0.36 s active per 0.4 s dwell")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("0.4 s dwell · 5 DATA words per 16 dwells")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("1.28 s per 10-bit word")!=std::string::npos,
           "Matrix Console lost the multi-dwell word timing");
     app.edit(command,"--tx-power 1W --path-loss-db 4.21 --noise-dbm-hz -73.5 --extra-margin-db 20 "
         "--oscillator crystal --rf-oscillator crystal --spread-preset acoustic-worst --waveform auto "
@@ -4309,7 +4311,7 @@ void matrix_console_applies_link_presets() {
     check_observer("first-tone search","0.03125 ms from DATA start",.0000610351562,true);
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
-    check_observer("first-tone search","60.79 ms from DATA start",.0607932252*59./40.);
+    check_observer("first-tone search","60.79 ms from DATA start",.0607932252*1245./640.);
     check(app.field(F::matrix_link_plan).text.find("0.7932 ms from RF onset")!=std::string::npos,
           "Acoustic hopping did not separate the quiet guard from RF onset");
     app.select(F::matrix_fhss,"off");
@@ -4391,17 +4393,17 @@ void matrix_console_applies_link_presets() {
           "EME did not show its first-tone observer estimate");
     app.select(F::matrix_fhss,"fake-eu");
     settle();
-    check(app.control(observer).label=="Observer/RX ≈0.01863×"&&
+    check(app.control(observer).label=="Observer/RX ≈0.02329×"&&
           app.field(F::matrix_link_plan).text.find("20 RF channels")!=std::string::npos&&
-          app.field(F::matrix_link_plan).text.find("4 dwells per DATA word")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("5 DATA words per 16 dwells")!=std::string::npos&&
           app.field(F::matrix_link_plan).text.find("29.81 ms from DATA start")!=std::string::npos&&
           app.field(F::matrix_link_plan).text.find("9.807 ms from RF onset · within the first dwell")!=std::string::npos,
           "EME EU hopping did not show the selected channels, dwells and observer timing");
     app.select(F::matrix_fhss,"fake-fcc");
     settle();
-    check(app.control(observer).label=="Observer/RX ≈0.01878×"&&
+    check(app.control(observer).label=="Observer/RX ≈0.02347×"&&
           app.field(F::matrix_link_plan).text.find("75 RF channels")!=std::string::npos&&
-          app.field(F::matrix_link_plan).text.find("4 dwells per DATA word")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("5 DATA words per 16 dwells")!=std::string::npos&&
           app.field(F::matrix_link_plan).text.find("30.04 ms from DATA start")!=std::string::npos&&
           app.field(F::matrix_link_plan).text.find("10.04 ms from RF onset")!=std::string::npos,
           "EME hopping did not distinguish scheduled time from emitted signal time");
@@ -5177,7 +5179,7 @@ void matrix_false_admission_suites() {
     for(auto& test:ranking) {
         auto& plan=test.plan;
         plan.fits=true;
-        plan.word_seconds=plan.profile.block_samples()/plan.profile.iq_rate_hz();
+        plan.word_seconds=plan.profile.mean_word_seconds();
         plan.estimated_receiver_work=plan.profile.waveform==matrix::Waveform::fast_62?2.:1.;
     }
     check(suite_lane_targets(ranking,5,2)==std::vector<unsigned>{3,2},

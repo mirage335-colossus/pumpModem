@@ -1329,7 +1329,7 @@ std::string Waterfall::scope_caption() const {
     const auto edge = profile.wide_if_capture ? profile.capture_iq_edge_hz() : rate / 2.;
     const auto iq_span = "I/Q baseband ±" + number(edge, 0) +
         " Hz · audio tune " + number(center_hz,0) + " Hz";
-    const auto word_samples=profile_?profile_->block_samples():matrix::Profile{}.block_samples();
+    const auto word_seconds=profile_.value_or(matrix::Profile{}).mean_word_seconds();
     const auto desired=scope_window_samples();
     const auto window_label=number(desired/rate,2)+" s window";
     if (!live_rows_.empty()) {
@@ -1361,13 +1361,13 @@ std::string Waterfall::scope_caption() const {
             const auto& capture=*live_rows_[i].capture;
             if(capture.first_sample+capture.sample_count>first&&capture.first_sample<end&&capture.gap_before)++gaps;
         }
-        const auto word_seconds=word_samples/rate;
         const auto sampled=live_rows_[anchor].capture->snapshot_step_samples!=0;
         const auto* reference=selected_ref();
         const auto latest=reference?latest_score_caption(*reference):std::string{};
         return std::string("Captured IQ") + (!latest.empty()?latest+" · ":
             reference?" · detector scored · ":" · waiting for detector · ") +
-            "ending at sample " + std::to_string(end) + " · " + window_label + " · configured word " +
+            "ending at sample " + std::to_string(end) + " · " + window_label +
+            (profile.packed()?" · mean configured word ":" · configured word ") +
             number(word_seconds,2) + " s · " + number(actual/rate,2) + (sampled ? " s span · sampled IQ" : " s history") +
             (live_iq_summary_enabled_ ? " · buffered overview" : "") +
             (gaps ? " · " + std::to_string(gaps) + " input gaps marked" : "") +
@@ -1384,7 +1384,7 @@ std::string Waterfall::scope_caption() const {
     const auto observed_end=std::min(end,observed.scope_first_sample+observed.scope_sample_count);
     const auto observed_count=observed_end>first?observed_end-first:0;
     const auto duration=observed_count/rate;
-    const auto expected=profile_?profile_->block_samples():0;
+    const auto expected=profile_?profile_->word_samples(receipt->ordinal):0;
     std::ostringstream text;
     text<<"Recorded IQ · "<<window_label<<" · "<<number(duration,2)<<" s recorded"
         <<(expected&&observed_count>=expected?" · full configured word":" · partial word")
@@ -1405,7 +1405,7 @@ double Waterfall::position_hz(std::size_t position) const {
 }
 
 std::size_t Waterfall::normal_scope_window_samples() const {
-    const auto word=profile_.value_or(matrix::Profile{}).block_samples();
+    const auto word=profile_.value_or(matrix::Profile{}).max_word_samples();
     return word+word/5;
 }
 

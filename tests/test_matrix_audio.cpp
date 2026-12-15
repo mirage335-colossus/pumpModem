@@ -20,6 +20,7 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <random>
 #include <span>
@@ -91,10 +92,10 @@ datapump::matrix::Schedule expected_utc_schedule(const datapump::matrix::Profile
     return make_schedule(profile, key, utc_transmit_word_address(profile, data_start, word));
 }
 
-void request_playback_data_time(datapump::matrix::UtcTime start) {
+void request_playback_data_time(datapump::matrix::UtcTime start, double advance_seconds = 1.5) {
     using namespace std::chrono;
     const auto now = time_point_cast<nanoseconds>(system_clock::now());
-    playback_schedule_lead = duration<double>(start - now).count() - 1.5;
+    playback_schedule_lead = duration<double>(start - now).count() - advance_seconds;
 }
 
 std::vector<float> make_capture() {
@@ -937,15 +938,16 @@ void require_playback_fhss_diagnostic() {
     Profile profile{.copies = 1, .address_mode = AddressMode::utc,
         .fhss = {.mode = FhssMode::list, .dwell_ms = 400, .shifts_hz = {14e6, 14.01e6, 14.02e6}}};
     const auto key = Crypto::amateur();
-    const auto start = utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}}, profile.utc_opening_period());
-    const auto opening = utc_opening_address(start, profile.utc_opening_period());
+    const auto start = utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}}, profile);
+    const auto opening = utc_opening_address(start, profile);
     const PlaybackFhssSchedule schedule{utc_transmit_word_address(profile, start, 0), opening, 17, 23, 3};
     const std::array<std::uint16_t, 3> words{713, quiet_transmit_slot, 714};
-    const auto word_frames = profile.audio_samples(profile.block_samples());
+    const auto quiet_start = profile.audio_samples(profile.word_offset(schedule.ordinal, 1));
+    const auto train_end = profile.audio_samples(profile.word_offset(schedule.ordinal, words.size()));
     if (playback_fhss_position(profile, schedule, words, 16) ||
         playback_fhss_position(profile, schedule, words, 39) ||
-        playback_fhss_position(profile, schedule, words, 40 + word_frames) ||
-        playback_fhss_position(profile, schedule, words, 40 + 3 * word_frames))
+        playback_fhss_position(profile, schedule, words, 40 + quiet_start) ||
+        playback_fhss_position(profile, schedule, words, 40 + train_end))
         throw std::runtime_error("FHSS diagnostic displayed a shift in a silent or absent slot");
     for (const std::size_t word : {std::size_t{0}, std::size_t{2}}) {
         const auto expected = expected_utc_schedule(profile, key, start, word);
@@ -983,26 +985,57 @@ void require_playback_fhss_diagnostic() {
         throw std::runtime_error("FHSS diagnostic lost the rolling dwell or its quiet interval");
 }
 
+// Independent calendar for compact FHSS. Each physical dwell contains Q
+// complete useful tones between its two edge intervals. DATA word boundaries
+// can fall inside a dwell, at a tone boundary.
+struct DenseFhssCalendar {
+    std::uint64_t dwell, edge, tone, count, capacity, stride;
+    explicit DenseFhssCalendar(const datapump::matrix::Profile& p)
+        : dwell(p.dwell_samples()), edge(p.flat_offset()), tone(p.tone_samples()),
+          count(p.tone_count()), capacity((dwell - 2 * edge) / tone), stride(p.address_step()) {}
+    std::uint64_t tone_number(std::uint64_t ordinal, std::uint64_t slot) const {
+        return ordinal / stride * count + slot;
+    }
+    std::uint64_t word_start(std::uint64_t ordinal) const {
+        const auto t = tone_number(ordinal, 0);
+        const auto local = t % capacity;
+        return t / capacity * dwell + (local ? edge + local * tone : 0);
+    }
+    std::uint64_t tone_start(std::uint64_t ordinal, std::uint64_t slot) const {
+        const auto t = tone_number(ordinal, slot);
+        return t / capacity * dwell + edge + t % capacity * tone;
+    }
+};
+
 void require_packed_fhss_diagnostic() {
     using namespace datapump;
     using namespace datapump::matrix;
     using namespace std::chrono;
     const auto key = Crypto::amateur();
     const std::array<std::uint16_t, 10> words{713, 714, 715, 716, quiet_transmit_slot, 718, 719, 720, 721, 722};
-    for (const unsigned dwell_ms : {1000u, 2000u, 4000u}) {
+    for (const auto [dwell_ms, capacity] : std::array<std::pair<unsigned, unsigned>, 5>{{
+             {400, 10}, {1000, 26}, {2000, 57}, {4000, 120}, {40000, 1245}}}) {
         Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_31,
             .fhss = {.mode = FhssMode::list, .dwell_ms = dwell_ms, .shifts_hz = {14e6, 14.01e6, 14.02e6}}};
         profile.validate();
-        const unsigned groups = dwell_ms == 1000 ? 3 : dwell_ms == 2000 ? 2 : 1;
-        if (!profile.packed() || profile.groups_per_word() != groups || profile.tone_count() != 32 ||
-            profile.tone_samples() * 1000 != 32 * profile.iq_rate())
-            throw std::runtime_error("Matrix packed FHSS fixture lost its fractional dwell geometry");
-        const auto start = utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}}, profile);
-        const auto opening = utc_opening_address(start, profile);
+        const DenseFhssCalendar cal(profile);
+        const auto q = std::gcd(cal.count, cal.capacity);
+        if (cal.capacity != capacity || !profile.packed() ||
+            profile.groups_per_word() != cal.count / q ||
+            profile.groups_per_dwell() != cal.capacity / q ||
+            profile.fractional_dwell() != (cal.count / q > 1) || cal.count != 32)
+            throw std::runtime_error("Matrix packed FHSS fixture lost its dense geometry");
+        // Launch late enough to cross a physical boundary even when
+        // ten words occupy only a small fraction of a 40 s dwell.
+        const auto epoch = utc_data_start_at_or_after(UtcTime{seconds{1'800'000'000}}, profile);
+        const auto cycle = profile.groups_per_dwell() * cal.stride;
+        const auto opening = utc_opening_address(epoch, profile) / cycle * cycle +
+            (capacity / cal.count) * cal.stride;
+        const auto start = utc_opening_time(opening, profile);
         const auto first = utc_transmit_word_address(profile, start, 0);
         const PlaybackFhssSchedule playback{first, opening, 17, 23, words.size()};
         constexpr std::uint64_t lead = 40;
-        const auto dwell = profile.dwell_samples();
+        const auto origin = cal.word_start(first);
         if (playback_fhss_position(profile, playback, words, 16) ||
             playback_fhss_position(profile, playback, words, lead) != PlaybackFhssPosition{0, 0})
             throw std::runtime_error("Matrix packed FHSS did not start tuning at the first guard");
@@ -1012,11 +1045,10 @@ void require_packed_fhss_diagnostic() {
         unsigned transitions = 0;
         for (std::size_t word = 0; word < words.size(); ++word) {
             const auto ordinal = utc_transmit_word_address(profile, start, word);
-            if (ordinal != first + word)
-                throw std::runtime_error("Matrix packed FHSS UTC addresses did not advance by one");
-            const auto offset = profile.word_offset(first, word);
-            const auto length = profile.word_samples(ordinal);
-            if (profile.word_index(first, offset) != word ||
+            const auto offset = cal.word_start(ordinal) - origin;
+            const auto length = cal.word_start(ordinal + cal.stride) - cal.word_start(ordinal);
+            if (ordinal != first + word * cal.stride || profile.word_offset(first, word) != offset ||
+                profile.word_samples(ordinal) != length || profile.word_index(first, offset) != word ||
                 profile.word_index(first, offset + length - 1) != word ||
                 profile.word_index(first, offset + length) != word + 1)
                 throw std::runtime_error("Matrix packed FHSS inverse word calendar failed");
@@ -1029,7 +1061,7 @@ void require_packed_fhss_diagnostic() {
             }
             const auto expected = word ? make_schedule(profile, key, ordinal) :
                 make_utc_opening_schedule(profile, key, opening);
-            const auto phase = profile.dwell_phase(ordinal);
+            const auto phase = cal.word_start(ordinal) % cal.dwell;
             const auto check_tuned = [&](std::uint64_t pcm, std::size_t hop) {
                 const auto position = playback_fhss_position(profile, playback, words, pcm);
                 if (!position || *position != PlaybackFhssPosition{word, hop} ||
@@ -1038,67 +1070,59 @@ void require_packed_fhss_diagnostic() {
                     throw std::runtime_error("Matrix packed FHSS lost its tuned guard or dwell");
             };
             check_tuned(frame, 0);
-            check_tuned(frame + profile.audio_samples(length) - 1, (phase + length - 1) / dwell);
-            for (std::size_t hop = 1; hop * dwell - phase < length; ++hop) {
-                const auto boundary = frame + profile.audio_samples(hop * dwell - phase);
+            check_tuned(frame + profile.audio_samples(length) - 1, (phase + length - 1) / cal.dwell);
+            for (std::size_t hop = 1; hop * cal.dwell - phase < length; ++hop) {
+                const auto boundary = frame + profile.audio_samples(hop * cal.dwell - phase);
                 check_tuned(boundary - 1, hop - 1);
                 check_tuned(boundary, hop);
             }
-            for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
-                const auto onset = profile.tone_offset(tone, ordinal) + profile.tone_samples() / 2;
-                const auto hop = (profile.dwell_phase(ordinal) + onset) / dwell;
-                const auto physical_dwell = (profile.dwell_phase(first) + offset + onset) / dwell;
+            for (std::size_t tone = 0; tone < cal.count; ++tone) {
+                const auto onset = cal.tone_start(ordinal, tone) - cal.word_start(ordinal);
+                if (profile.tone_offset(tone, ordinal) != onset)
+                    throw std::runtime_error("Matrix packed FHSS moved a useful tone");
+                const auto midpoint = onset + cal.tone / 2;
+                const auto hop = (phase + midpoint) / cal.dwell;
+                const auto physical_dwell = (cal.tone_start(ordinal, tone)) / cal.dwell;
                 const auto shift = profile.fhss.shifts_hz[expected.tones[tone].fhss_channel];
                 if (last_dwell && *last_dwell == physical_dwell && shift != last_shift)
                     throw std::runtime_error("Matrix packed FHSS changed frequency inside a physical dwell");
                 if (last_dwell && *last_dwell != physical_dwell && shift != last_shift) ++transitions;
                 last_dwell = physical_dwell;
                 last_shift = shift;
-                const auto position = playback_fhss_position(profile, playback, words,
-                    frame + profile.audio_samples(onset));
-                if (!position || *position != PlaybackFhssPosition{word, hop} ||
-                    playback_fhss_shift(profile, key, playback, *position) != shift)
-                    throw std::runtime_error("Matrix packed FHSS diagnostic disagreed with the UTC schedule");
+                check_tuned(frame + profile.audio_samples(midpoint), hop);
             }
-            const auto pcm = modulate_audio(profile, expected, words[word]);
-            if (pcm.size() != profile.audio_samples(length) ||
-                std::ranges::count_if(pcm, [](float sample) { return sample != 0.f; }) < 1.02 * audio_rate)
-                throw std::runtime_error("Matrix packed FHSS did not emit the complete word");
-            const AudioWaveform audio(profile, expected, words[word]);
-            std::array<float, 128> chunk{};
-            const auto seek = pcm.size() - 97;
-            if (audio.render(chunk, seek) != 97 ||
-                !std::equal(chunk.begin(), chunk.begin() + 97, pcm.begin() + seek,
-                            [](float a, float b) { return std::abs(a - b) < 1.e-6f; }))
-                throw std::runtime_error("Matrix packed FHSS PCM seek changed the final subslot");
         }
-        if (transitions < 2 ||
-            playback_fhss_position(profile, playback, words, lead + profile.audio_samples(profile.word_offset(first, words.size()))))
+        if (!transitions ||
+            playback_fhss_position(profile, playback, words, lead + profile.audio_samples(cal.word_start(first + words.size() * cal.stride) - origin)))
             throw std::runtime_error("Matrix packed FHSS missed a dwell transition or exceeded the schedule");
 
-        // Exercise both operating playback paths with a finite ordinal train.
-        // The fixture stores logical PCM, so direct playback can be compared
-        // sample-for-sample with the individual native word renderers.
         profile.address_mode = AddressMode::ordinal;
         constexpr std::array<std::uint16_t, 4> data{31, 32, 33, 34};
-        constexpr std::uint64_t ordinal = 0;
         const auto before = transmitted.size();
-        transmit(profile, key, ordinal, data, "fixture", .22f);
+        transmit(profile, key, 0, data, "fixture", .22f);
         const auto& direct = transmitted.back();
         if (transmitted.size() != before + 1 ||
-            direct.size() != profile.audio_samples(profile.word_offset(ordinal, data.size())))
+            direct.size() != profile.audio_samples(profile.word_offset(0, data.size())))
             throw std::runtime_error("Matrix packed FHSS direct playback lost its exact duration");
         const auto direct_size = direct.size();
         for (std::size_t word = 0; word < data.size(); ++word) {
-            const auto at = profile.audio_samples(profile.word_offset(ordinal, word));
-            const auto expected = modulate_audio(profile, make_schedule(profile, key, ordinal + word), data[word], .22f, at,
-                DataNeighbors{word > 0, word + 1 < data.size()});
+            const auto at = profile.audio_samples(profile.word_offset(0, word));
+            const auto schedule = make_schedule(profile, key, word);
+            const auto adjacent = DataNeighbors{word > 0, word + 1 < data.size()};
+            const auto expected = modulate_audio(profile, schedule, data[word], .22f, at, adjacent);
             if (!std::equal(expected.begin(), expected.end(), direct.begin() + at,
                             [](float a, float b) { return std::abs(a - b) < 1.e-6f; }))
                 throw std::runtime_error("Matrix packed FHSS direct playback changed a word");
+            const AudioWaveform audio(profile, schedule, data[word], .22f, at, adjacent);
+            std::array<float, 128> chunk{};
+            const auto seek = expected.size() - 97;
+            if (audio.render(chunk, seek) != 97 ||
+                !std::equal(chunk.begin(), chunk.begin() + 97, expected.begin() + seek,
+                            [](float a, float b) { return std::abs(a - b) < 1.e-6f; }))
+                throw std::runtime_error("Matrix packed FHSS PCM seek changed the final subslot");
         }
         RadioDriveReport report;
-        transmit(profile, key, ordinal, data, "fixture", RadioPower{}, report);
+        transmit(profile, key, 0, data, "fixture", RadioPower{}, report);
         if (!report.supported || transmitted.size() != before + 2 ||
             transmitted.back().size() != direct_size)
             throw std::runtime_error("Matrix packed FHSS calibrated playback lost its exact duration");
@@ -1110,10 +1134,10 @@ void require_packed_utc_playback_substeps() {
     using namespace std::chrono;
     using namespace datapump;
     using namespace datapump::matrix;
-    const Profile profile{.copies = 1, .address_mode = AddressMode::utc,
+    const Profile profile{.copies = 4, .address_mode = AddressMode::utc, .waveform = Waveform::fast_31,
         .fhss = {.mode = FhssMode::list, .dwell_ms = 40000, .shifts_hz = {14e6, 14.01e6, 14.02e6}}};
     const auto stride = profile.address_step();
-    if (!profile.packed() || profile.groups_per_dwell() != 7 || stride != 3)
+    if (!profile.packed() || profile.max_word_samples() <= 2 * profile.iq_rate() || stride <= 1)
         throw std::runtime_error("Matrix packed UTC fixture lost its long-word substeps");
     constexpr std::array<std::uint16_t, 3> words{317, 411, 901};
     bool exercised = false;
@@ -1122,13 +1146,17 @@ void require_packed_utc_playback_substeps() {
         // A separate key per attempt avoids a previous UTC reservation.
         const auto now = time_point_cast<nanoseconds>(system_clock::now());
         auto target = utc_opening_address(utc_data_start_at_or_after(now + seconds(8), profile), profile);
-        for (unsigned i = 0; i < 3 * 7 &&
+        for (std::uint64_t i = 0; i < stride * profile.groups_per_dwell() &&
              (target % stride == 0 || !profile.dwell_phase(target)); ++i) ++target;
         if (target % stride == 0 || !profile.dwell_phase(target))
             throw std::runtime_error("Matrix packed UTC fixture could not find a nonzero substep");
         const auto requested = utc_opening_time(target, profile);
         const auto key = Crypto::temporary();
-        request_playback_data_time(requested);
+        // The packed launch interval may be shorter than the usual
+        // fixture lead. Aim halfway between the two legal starts so
+        // rounding up cannot select the preceding substep.
+        const auto previous = utc_opening_time(target - 1, profile);
+        request_playback_data_time(requested, duration<double>(requested - previous).count() / 2.);
         const auto before = transmitted.size();
         const auto epochs = playback_epochs.size();
         std::optional<PlaybackFhssSchedule> published;
@@ -1173,15 +1201,16 @@ void require_fhss_adjacent_data() {
     using namespace datapump::matrix;
     constexpr double center = 1550.137;
     constexpr float amplitude = .22f;
-    constexpr std::array<std::uint16_t, 4> words{173, 991, 42, 317};
+    constexpr std::array<std::uint16_t, 5> words{173, 991, 42, 317, 721};
     const auto key = Crypto::amateur();
-    unsigned word_joins = 0, group_joins = 0, retunes = 0;
-    for (const unsigned dwell_ms : {1000u, 4000u}) {
+    unsigned word_joins = 0, tone_joins = 0, retunes = 0;
+    for (const unsigned dwell_ms : {400u, 1000u, 2000u, 4000u}) {
         const Profile profile{.copies = 1, .address_mode = AddressMode::ordinal, .waveform = Waveform::fast_31,
             .audio_carrier_hz = center,
             .fhss = {.mode = FhssMode::list, .dwell_ms = dwell_ms, .shifts_hz = {14e6, 14.01e6, 14.02e6}}};
         if (!profile.packed())
             throw std::runtime_error("Matrix adjacent DATA fixture did not select packed FHSS");
+        const DenseFhssCalendar cal(profile);
         std::vector<Schedule> schedules;
         for (std::size_t word = 0; word < words.size(); ++word)
             schedules.push_back(make_schedule(profile, key, word));
@@ -1189,75 +1218,69 @@ void require_fhss_adjacent_data() {
         transmit(profile, key, 0, words, "fixture", amplitude);
         const auto& pcm = transmitted.back();
         if (transmitted.size() != before + 1 ||
-            pcm.size() != profile.audio_samples(profile.word_offset(0, words.size())))
+            pcm.size() != profile.audio_samples(cal.word_start(words.size()) - cal.word_start(0)))
             throw std::runtime_error("Matrix adjacent DATA playback lost its exact duration");
 
-        const auto iq_start = [&](std::size_t word, std::size_t tone) {
-            return profile.word_offset(0, word) + profile.tone_offset(tone, word);
+        const auto onset = [&](std::size_t word, std::size_t tone) {
+            return profile.audio_samples(cal.tone_start(word, tone) - cal.word_start(0));
         };
         const auto analytic = [&](std::size_t word, std::size_t tone, std::size_t frame) {
             const auto& schedule = schedules[word];
             const auto& planned = schedule.tones[tone];
             const auto bin = first_bin + int(planned.position[words[word] ^ schedule.word_mask]);
-            const auto onset = profile.audio_samples(iq_start(word, tone));
             const double phase = 2 * std::numbers::pi *
-                (center * frame + bin * profile.bin_spacing_hz() * (double(frame) - double(onset))) / audio_rate +
+                (center * frame + bin * profile.bin_spacing_hz() * (double(frame) - double(onset(word, tone)))) / audio_rate +
                 planned.phase_quarters * std::numbers::pi / 2;
             return amplitude * std::cos(phase);
         };
-        const auto join = [&](std::size_t a, std::size_t ta, std::size_t b, std::size_t tb,
-                              std::uint64_t boundary, bool word_boundary) {
-            const auto frame = profile.audio_samples(boundary);
-            constexpr std::size_t half = 32;
-            if (frame < half || frame + half > pcm.size())
-                throw std::runtime_error("Matrix adjacent DATA fixture has an invalid join");
-            const bool same_dwell = (boundary - 1) / profile.dwell_samples() == boundary / profile.dwell_samples();
-            if (same_dwell) {
-                if (word_boundary) ++word_joins;
-                else ++group_joins;
-            } else ++retunes;
-            for (std::size_t i = frame - half; i < frame + half; ++i) {
-                const double expected = !same_dwell ? 0. : i < frame ? analytic(a, ta, i) : analytic(b, tb, i);
-                if (std::abs(pcm[i] - expected) > 2.e-5)
-                    throw std::runtime_error("Matrix adjacent DATA left a pause or crossed a retune");
-            }
-            // Render the same join in two requests, including a word boundary
-            // where the two requests belong to different waveform objects.
-            std::array<float, 2 * half> split{};
-            const auto render = [&](std::size_t word, std::size_t at, std::span<float> out) {
-                const auto origin = profile.audio_samples(profile.word_offset(0, word));
-                const AudioWaveform audio(profile, schedules[word], words[word], amplitude, origin,
-                    DataNeighbors{word > 0, word + 1 < words.size()});
-                if (audio.render(out, at - origin) != out.size())
-                    throw std::runtime_error("Matrix adjacent DATA chunk ended early");
-            };
-            render(a, frame - half, std::span(split).first(half));
-            render(b, frame, std::span(split).subspan(half));
-            for (std::size_t i = 0; i < split.size(); ++i)
-                if (std::abs(split[i] - pcm[frame - half + i]) > 1.e-6f)
-                    throw std::runtime_error("Matrix adjacent DATA changed at a chunk boundary");
-        };
         for (std::size_t word = 0; word < words.size(); ++word) {
-            if (word)
-                join(word - 1, profile.tone_count() - 1, word, 0, profile.word_offset(0, word), true);
-            for (std::size_t g = 1; g < profile.groups_per_word(); ++g) {
-                const auto first = g * profile.tones_per_hop();
-                if (first >= profile.tone_count()) continue;
-                join(word, first - 1, word, first,
-                     profile.word_offset(0, word) + profile.group_offset(g, word), false);
+            for (std::size_t tone = 0; tone < cal.count; ++tone) {
+                if (!word && !tone) continue;
+                const auto prev_word = tone ? word : word - 1;
+                const auto prev_tone = tone ? tone - 1 : cal.count - 1;
+                const auto current = cal.tone_start(word, tone);
+                const auto previous = cal.tone_start(prev_word, prev_tone);
+                const bool same_dwell = current / cal.dwell == previous / cal.dwell;
+                if (!same_dwell) {
+                    ++retunes;
+                    const auto boundary = profile.audio_samples(current / cal.dwell * cal.dwell - cal.word_start(0));
+                    for (std::size_t i = boundary - 32; i < boundary + 32; ++i)
+                        if (pcm[i] != 0.f)
+                            throw std::runtime_error("Matrix adjacent DATA crossed a physical retune");
+                    continue;
+                }
+                if (tone) ++tone_joins;
+                else ++word_joins;
+                const auto frame = onset(word, tone);
+                for (std::size_t i = frame - 32; i < frame + 32; ++i) {
+                    const auto expected = i < frame ? analytic(prev_word, prev_tone, i) : analytic(word, tone, i);
+                    if (std::abs(pcm[i] - expected) > 2.e-5)
+                        throw std::runtime_error("Matrix adjacent DATA left a pause or misplaced a keyed tone");
+                }
+                // Render across the join using separate requests, including
+                // the case where they belong to different DATA words.
+                std::array<float, 64> split{};
+                const auto render = [&](std::size_t w, std::size_t at, std::span<float> out) {
+                    const auto origin = profile.audio_samples(cal.word_start(w) - cal.word_start(0));
+                    const AudioWaveform audio(profile, schedules[w], words[w], amplitude, origin,
+                        DataNeighbors{w > 0, w + 1 < words.size()});
+                    if (audio.render(out, at - origin) != out.size())
+                        throw std::runtime_error("Matrix adjacent DATA chunk ended early");
+                };
+                render(prev_word, frame - 32, std::span(split).first(32));
+                render(word, frame, std::span(split).subspan(32));
+                for (std::size_t i = 0; i < split.size(); ++i)
+                    if (std::abs(split[i] - pcm[frame - 32 + i]) > 1.e-6f)
+                        throw std::runtime_error("Matrix adjacent DATA changed at a chunk boundary");
             }
         }
         if (pcm.front() != 0.f || std::abs(pcm.back()) > 1.e-6f)
             throw std::runtime_error("Matrix adjacent DATA extended beyond the train");
-        // An isolated word has no neighbors, as at a quiet marker.
         const auto isolated = modulate_audio(profile, schedules[1], words[1], amplitude,
-            profile.audio_samples(profile.word_offset(0, 1)), DataNeighbors{});
+            profile.audio_samples(cal.word_start(1) - cal.word_start(0)), DataNeighbors{});
         if (isolated.front() != 0.f || std::abs(isolated.back()) > 1.e-6f)
             throw std::runtime_error("Matrix adjacent DATA extended across a quiet marker");
         const auto pcm_size = pcm.size();
-
-        // Calibrated playback follows the same join policy. The audio
-        // converter may shift phase, so compare short power windows here.
         RadioDriveReport report;
         transmit(profile, key, 0, words, "fixture", RadioPower{}, report);
         const auto& calibrated = transmitted.back();
@@ -1268,15 +1291,15 @@ void require_fhss_adjacent_data() {
             for (std::size_t i = at; i < at + 128; ++i) sum += double(calibrated[i]) * calibrated[i];
             return sum / 128;
         };
-        const auto boundary = profile.audio_samples(profile.word_offset(0, 1));
-        if (dwell_ms == 4000) {
-            const auto reference = energy(profile.audio_samples(profile.tone_offset(0, 0)) + 256);
+        const auto boundary = onset(1, 0);
+        if (cal.tone_start(0, cal.count - 1) / cal.dwell == cal.tone_start(1, 0) / cal.dwell) {
+            const auto reference = energy(onset(0, 0) + 256);
             if (energy(boundary - 128) < .2 * reference || energy(boundary) < .2 * reference)
                 throw std::runtime_error("Matrix calibrated adjacent DATA inserted a pause");
         }
         transmitted.resize(before);
     }
-    if (!word_joins || !group_joins || !retunes)
+    if (!word_joins || !tone_joins || !retunes)
         throw std::runtime_error("Matrix adjacent DATA fixture missed a join or retune");
 }
 
@@ -1290,7 +1313,7 @@ void require_fhss_continuous_audio_center() {
         .fhss = {.mode = FhssMode::list, .dwell_ms = 4000, .shifts_hz = {14e6, 14.01e6, 14.02e6}}};
     const auto key = Crypto::amateur();
     constexpr std::array<std::uint16_t, 3> words{173, 991, 42};
-    if (!profile.packed() || profile.groups_per_dwell() != 3)
+    if (!profile.packed() || profile.groups_per_dwell() != 15)
         throw std::runtime_error("Matrix continuous-carrier fixture lost its shared dwell");
     fixture_iq_rate = profile.iq_rate();
     monitored_iq_samples.store(0);

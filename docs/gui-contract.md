@@ -107,7 +107,8 @@ previous mode selected. An empty or invalid draft preserves the last
 applied list. The Console reports the active RF channel count. The link
 plan and FHSS page show how many DATA words fit in the indicated number
 of dwells. The FHSS page gives mean active audio time per dwell with DATA
-queued, including the ramps and extended tones that join adjacent groups.
+queued, including the physical ramps. Adjacent DATA tones fill the
+scored intervals without extra tones between words.
 The three Fake modes keep the audio IF and external radio tuning fixed.
 During FHSS transmission, **RF shift** displays the current scheduled shift.
 It holds that value through the joined words, ramps and muted guards.

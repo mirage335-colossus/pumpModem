@@ -123,7 +123,7 @@ inline std::vector<unsigned> suite_lane_targets(std::span<const SuiteCase> cases
                 (plan.estimated_receiver_work + plan.profile.iq_rate_hz() / matrix::sample_rate);
         else
             work[i] = plan.estimated_receiver_work * plan.word_seconds +
-                double(plan.profile.block_samples()) / matrix::sample_rate;
+                plan.profile.mean_word_seconds() * plan.profile.iq_rate_hz() / matrix::sample_rate;
     }
     for (auto spare = worker_budget - accepted * base; spare; --spare) {
         auto best = cases.size();

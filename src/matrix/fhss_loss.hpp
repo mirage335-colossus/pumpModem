@@ -105,9 +105,13 @@ public:
             execution::checkpoint();
             if (payloads_[word] == quiet_transmit_slot) continue;
             const auto start = packed_ ? profile_.word_offset(first_ordinal_, word) : 0;
-            const auto length = packed_ ? profile_.word_samples(first_ordinal_ + word * profile_.address_step()) : 0;
-            const auto first_hop = packed_ ? (phase_ + start) / dwell_ : word * per_word_;
-            const auto last_hop = packed_ ? (phase_ + start + length - 1) / dwell_ : first_hop + per_word_ - 1;
+            const auto ordinal = first_ordinal_ + word * profile_.address_step();
+            // A word can share either edge dwell with another word. Count
+            // only dwells containing its tones, even when adjacent words
+            // are quiet, and deduplicate a dwell shared by DATA words.
+            const auto first_hop = packed_ ? (phase_ + start + profile_.tone_offset(0, ordinal)) / dwell_ : word * per_word_;
+            const auto last_hop = packed_ ? (phase_ + start + profile_.tone_offset(profile_.tone_count() - 1, ordinal) +
+                                           profile_.tone_samples() - 1) / dwell_ : first_hop + per_word_ - 1;
             for (auto draw = first_hop; draw <= last_hop; ++draw) {
                 if (previous == draw) continue;
                 previous = draw;

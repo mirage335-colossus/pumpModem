@@ -1525,9 +1525,18 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         for (std::size_t word = 0; word < payloads.size(); ++word) {
             if (payloads[word] == quiet_transmit_slot) continue;
             const auto word_offset = static_cast<std::size_t>(profile.word_offset(address, word));
+            const auto word_ordinal = address + word * profile.address_step();
+            const auto word_size = profile.word_samples(word_ordinal);
+            // Isolated guarded words can have a train taper extending into
+            // their scored tones. Use only the unaffected interior to measure
+            // unit DATA power, so normalization preserves the taper itself.
+            const auto margin = profile.guarded_hops() ? profile.ramp_samples() : std::size_t{0};
             for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
-                const auto offset = word_offset + profile.tone_offset(tone, address + word * profile.address_step());
-                const auto flat = data.subspan(offset, profile.tone_samples());
+                const auto tone_start = profile.tone_offset(tone, word_ordinal);
+                const auto begin = std::max(tone_start, margin);
+                const auto end = std::min(tone_start + profile.tone_samples(), word_size - margin);
+                if (end <= begin) continue;
+                const auto flat = data.subspan(word_offset + begin, end - begin);
                 for (const auto sample : flat) data_power += std::norm(std::complex<double>(sample));
                 data_samples += flat.size();
             }

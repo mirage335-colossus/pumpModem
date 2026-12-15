@@ -273,7 +273,7 @@ std::optional<double> carrier_slew_for_profile(const LinkInputs& inputs, const P
 double ordinary_carrier_envelope(const Profile& profile, double offset_hz, double initial_residual_hz,
                                  std::optional<double> slew_hz_per_second, double clock_ppm) {
     if (!slew_hz_per_second) return offset_hz;
-    const auto duration = double(profile.block_samples()) / profile.iq_rate_hz();
+    const auto duration = double(profile.max_word_samples()) / profile.iq_rate_hz();
     // The constant trial nearest the word midpoint covers motion to
     // either edge. The independent absolute envelope also covers the zero trial.
     const auto excursion = .5 * duration * *slew_hz_per_second / (1. - clock_ppm * 1.e-6);
@@ -299,7 +299,7 @@ double phase_diffusion_loss(const Profile& profile, double phase_rad_sqrt_s) {
 
 double stationary_motion_loss(const Profile& profile, double motion_amplitude_hz,
                               double initial_residual_hz) {
-    const auto seconds = static_cast<double>(profile.block_samples()) / profile.iq_rate();
+    const auto seconds = static_cast<double>(profile.max_word_samples()) / profile.iq_rate();
     const auto spacing = profile.bin_spacing_hz();
     const auto swing = 2. * std::numbers::pi * seconds / detail::carrier_wander_period_seconds;
     const auto variance = motion_amplitude_hz * motion_amplitude_hz * std::min(1., swing * swing / 12.);
@@ -394,7 +394,7 @@ double held_energy_target(const Profile& profile, const tuning::SpreadPreset& ch
         held_carrier_residual(profile, clock_ppm);
     const auto matched = wide_offset_response.value_or(diffuse ? 1. :
         rectangular_cell_power(residual, profile.bin_spacing_hz()));
-    const auto word_seconds = static_cast<double>(profile.block_samples()) / profile.iq_rate();
+    const auto word_seconds = static_cast<double>(profile.max_word_samples()) / profile.iq_rate();
     const auto timing_error = .5 * profile.acquisition_step_samples() / profile.iq_rate();
     const auto delay_seconds = channel.delay_ms / 1000.;
     const auto boundary = word_seconds * scale + delay_seconds + timing_error;
@@ -1036,7 +1036,7 @@ LinkPlan apply_wide_offset_quote(LinkPlan candidate, const Profile& profile, con
     candidate.profile = profile;
     candidate.search = with_carrier_restart(profile, std::move(quote.search), inputs, quote.work_limit - quote.work.relative);
     candidate.declared_oscillators.carrier_slew_hz_per_second = slew;
-    candidate.word_seconds = double(profile.block_samples()) / profile.iq_rate_hz();
+    candidate.word_seconds = profile.mean_word_seconds();
     candidate.block_en0_db = candidate.cn0_db_hz + 10. * std::log10(candidate.word_seconds);
     candidate.required_en0_db = quote.required_en0_db;
     candidate.margin_db = candidate.block_en0_db - quote.required_en0_db;
@@ -1465,10 +1465,9 @@ void configure_fhss(Profile& profile, const Fhss& settings, std::optional<double
         candidate.fits = true;
         candidate.cn0_db_hz = *cn0_db_hz;
         set_propagation(candidate, spread(spread_id));
-        // If no split word clears the observer target, minimize the time
-        // spent padding complete tones to dwell boundaries. Scan longest
-        // first so equal durations keep the larger coherent groups. Rolling
-        // holds have no dwell padding, so their fallback stays at 40 s.
+        // Compare complete stream word times. Scan longest first so equal
+        // durations retain the longer dwell. Rolling holds keep their
+        // existing checkpoint geometry.
         auto fallback_ms = p.fhss.dwell_ms;
         auto shortest_word = p.mean_word_seconds();
         // Keep the Auto policy tied to the displayed ratio for this
@@ -1481,7 +1480,7 @@ void configure_fhss(Profile& profile, const Fhss& settings, std::optional<double
                 shortest_word = word;
                 fallback_ms = *it;
             }
-            if (p.block_samples() <= p.dwell_samples()) continue;
+            if (p.word_samples(0) <= p.dwell_samples()) continue;
             candidate.profile = p;
             candidate.word_seconds = word;
             const auto estimate = estimate_data_observer(candidate);
@@ -1574,7 +1573,9 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
     }
     if (inputs.carrier_slew_hz_per_second)
         throw std::invalid_argument("Matrix rate-only carrier search requires a guarded rolling waveform.");
-    const auto word_seconds = static_cast<double>(profile.block_samples()) / profile.iq_rate();
+    // A later packed word may span a complete RF guard even when the
+    // first word ends before the retune. Cover every launch phase.
+    const auto word_seconds = static_cast<double>(profile.max_word_samples()) / profile.iq_rate();
     const auto residual_sweep = inputs.drift_hz_per_second * word_seconds / 4.;
     const auto radius = carrier_error + 2. * residual_sweep;
     if (radius > ordinary_carrier_limit_hz || residual_sweep > profile.bin_spacing_hz() / 2.)
@@ -1672,19 +1673,27 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         for (;;) {
             auto& p = plan.profile;
             configure_fhss(p, inputs.fhss, plan.cn0_db_hz, inputs.spread);
+            double loss = 0.;
             if (!p.long_tone_energy()) {
                 plan.word_seconds = p.mean_word_seconds();
-                // Count physical RF energy, including tapers and the keyed
-                // extensions between adjacent groups. The receiver's scored
-                // flats remain a separate quantity.
+                // Count physical RF energy, including the outer RF ramps.
+                // The receiver's scored flats remain a separate quantity.
                 const auto watts = std::pow(10., (inputs.transmit_dbm - 30.) / 10.);
                 plan.tx_joules_per_bit = watts * p.mean_tx_energy_samples() / p.iq_rate_hz() / 10.;
                 plan.search = plan_search_for_profile(inputs, p);
-                break;
+                // A train beginning or ending inside a shared dwell has a
+                // half-cosine taper within the scored tones. At most two
+                // tapers affect a word; their total missing amplitude is at
+                // most one ramp. Bound the coherent loss across the word.
+                if (p.packed()) {
+                    const double live = 1. - p.ramp_samples() / p.data_energy_samples();
+                    loss = -20. * std::log10(live);
+                }
+            } else {
+                const auto dwells = 1 + (p.block_samples() - 1) / p.dwell_samples();
+                const double live = 1. - (2. * p.flat_offset() * dwells) / p.block_samples();
+                loss = -20. * std::log10(live);
             }
-            const auto dwells = 1 + (p.block_samples() - 1) / p.dwell_samples();
-            const double live = 1. - (2. * p.flat_offset() * dwells) / p.block_samples();
-            const double loss = -20. * std::log10(live);
             if (plan.margin_db >= inputs.reserve_db + loss) {
                 plan.margin_db -= loss;
                 plan.required_en0_db += loss;

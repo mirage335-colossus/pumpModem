@@ -1642,10 +1642,14 @@ struct Controller::Impl {
                             <<observer_duration(observer->time_ratio*plan.word_seconds)<<" from DATA start";
                         if(plan.profile.fhss.enabled()) {
                             display<<" · "<<observer_duration(observer->seconds_from_emission)<<" from RF onset";
-                            // A late opening can start in the final group of a dwell.
-                            const auto first_dwell=plan.profile.packed()?
-                                plan.profile.dwell_layout().span/plan.profile.iq_rate_hz():
-                                std::min(plan.word_seconds,plan.profile.fhss.dwell_ms/1000.);
+                            // A packed opening can start partway through a dwell.
+                            // Only label a detection as in the first dwell when
+                            // it fits for every legal opening phase.
+                            const auto& profile=plan.profile;
+                            const auto layout=profile.dwell_layout();
+                            const auto first_samples=profile.dwell_samples()-layout.slot_start(layout.slots-1);
+                            const auto first_dwell=profile.packed()?first_samples/profile.iq_rate_hz():
+                                std::min(plan.word_seconds,first_samples/profile.iq_rate_hz());
                             if(observer->time_ratio*plan.word_seconds<=first_dwell)
                                 display<<" · within the first dwell";
                         }
@@ -1939,8 +1943,7 @@ struct Controller::Impl {
                     label<<" signal";
                     if(repeats) {
                         label<<" · lead-in ";
-                        write_airtime(label,static_cast<double>(lead_in_slots)*geometry.block_samples()/
-                            geometry.iq_rate_hz());
+                        write_airtime(label,static_cast<double>(lead_in_slots)*geometry.mean_word_seconds());
                     }
                 } else if(draft_error.empty())label<<"Enter message text or transmit bits";
                 if(last_simulation_seconds)label<<" · last "<<*last_simulation_seconds<<" s compute";

@@ -12,11 +12,13 @@
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -950,14 +952,19 @@ void check_sub9_waveform(const datapump::Crypto& key) {
 
 void check_fhss_planning() {
     Profile p{.copies = 1, .address_mode = AddressMode::utc};
+    const auto dense_mean = [](const Profile& profile) {
+        const auto capacity = (profile.dwell_samples() - 2 * profile.flat_offset()) / profile.tone_samples();
+        const auto q = std::gcd(profile.tone_count(), capacity);
+        return (profile.fhss.dwell_ms / 1000.) * (profile.tone_count() / q) / (capacity / q);
+    };
     const Fhss list{.mode = FhssMode::list, .shifts_hz = {1e6, 2e6, 3e6, 4e6}};
     p.rf_shift_hz = 800e6 - p.transmit_audio_center_hz();
     configure_fhss(p, list, 20.);
     require(p.fhss.dwell_ms == 400, "Matrix FHSS failed to apply the 800 MHz boundary at the RF carrier");
     p.rf_shift_hz -= 1.;
     configure_fhss(p, list, 90.);
-    require(p.fhss.dwell_ms == 40000 && p.words_per_dwell() == 7 && p.mean_word_seconds() == 40./7.,
-            "Matrix did not minimize the padded word for a strong signal");
+    require(p.fhss.dwell_ms == 40000 && std::abs(p.mean_word_seconds() - dense_mean(p)) < 1.e-9,
+            "Matrix did not minimize the dense word for a strong signal");
     // At 20 dB-Hz the tone bank still detects within this word.
     configure_fhss(p, list, 20.);
     const auto strong = estimate_data_observer(LinkPlan{.profile = p, .fits = true, .cn0_db_hz = 20.,
@@ -967,11 +974,12 @@ void check_fhss_planning() {
             "Matrix lost the tone search or the compact fallback when choosing Auto dwell");
     const auto weak_ratio = [](const Profile& p) {
         LinkPlan plan{.profile = p, .fits = true, .cn0_db_hz = 14.,
-                      .word_seconds = p.block_samples() / p.iq_rate_hz()};
+                      .word_seconds = p.mean_word_seconds()};
         const auto bound = estimate_data_observer(plan);
+        const auto guard = bound ? bound->time_ratio * plan.word_seconds - bound->seconds_from_emission : -1.;
         require(bound && bound->method == ObserverMethod::wideband &&
                 bound->seconds_from_emission > 0. &&
-                std::abs(bound->time_ratio * plan.word_seconds - bound->seconds_from_emission - .060) < 1.e-8,
+                (std::abs(guard - .060) < 1.e-8 || (p.packed() && std::abs(guard) < 1.e-8)),
                 "Matrix weak FHSS estimate lost the radiometer or real guard time");
         return bound->time_ratio;
     };
@@ -1019,7 +1027,7 @@ void check_fhss_planning() {
         .shift_oscillator = "ic-7100", .spread = "ft8-disturbed", .fhss = {.mode = FhssMode::fcc}};
     const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
     require(plan.fits && plan.profile.fhss.enabled() && plan.margin_db >= inputs.reserve_db &&
-            plan.word_seconds == plan.profile.block_samples() / plan.profile.iq_rate_hz() &&
+            plan.word_seconds == plan.profile.mean_word_seconds() &&
             radiometer_data_time_ratio(plan).has_value(), "Matrix default link lost its FHSS timing or margin");
     const auto quote = [&](double loss, unsigned dwell = 0) {
         auto link = inputs;
@@ -1028,24 +1036,41 @@ void check_fhss_planning() {
         return plan_link(link, Profile{.address_mode = AddressMode::utc});
     };
     const auto compact = quote(90.), manual = quote(90., 4000);
-    require(compact.fits && compact.profile.fhss.dwell_ms == 40000 && compact.profile.words_per_dwell() == 33 &&
-            compact.word_seconds == 40./33. &&
-            manual.fits && manual.profile.fhss.dwell_ms == 4000 && manual.word_seconds == 4./3. &&
+    require(compact.fits && compact.profile.fhss.dwell_ms == 40000 &&
+            std::abs(compact.word_seconds - dense_mean(compact.profile)) < 1.e-9 &&
+            manual.fits && manual.profile.fhss.dwell_ms == 4000 &&
+            std::abs(manual.word_seconds - dense_mean(manual.profile)) < 1.e-9 &&
             compact.profile.data_energy_samples() == manual.profile.data_energy_samples() &&
-            compact.margin_db == manual.margin_db && compact.tx_joules_per_bit < manual.tx_joules_per_bit,
+            compact.margin_db >= inputs.reserve_db && manual.margin_db >= inputs.reserve_db &&
+            compact.tx_joules_per_bit < manual.tx_joules_per_bit,
             "Matrix FHSS fallback changed a manual dwell or useful tone energy");
-    // At 4 s the third word starts after two 21,333-sample slots. Only
-    // the two physical edges taper. The useful energy stays at 32 cells.
-    const double ramp_energy = (3. * 320 + 1.) / 8.;
-    const double active = 2. * 21333 + 32 * 512 + 2 * 320;
-    require(manual.profile.mean_tx_active_samples() == active / 3. &&
-            std::abs(manual.tx_joules_per_bit - .002 * (active - 2 * (320 - ramp_energy)) /
-                     (3. * 16000 * 10)) < 1.e-12,
-            "Matrix FHSS failed to charge the joined tones and physical ramps to transmitted energy");
+    for (const auto* link : {&compact, &manual}) {
+        const auto& profile = link->profile;
+        const double ramps_per_word = 2. * profile.groups_per_word() / profile.groups_per_dwell();
+        const double ramp = profile.ramp_samples(), ramp_energy = (3. * ramp + 1.) / 8.;
+        const double active = profile.data_energy_samples() + ramps_per_word * ramp;
+        const double energy = profile.data_energy_samples() + ramps_per_word * ramp_energy;
+        require(std::abs(profile.mean_tx_active_samples() - active) < 1.e-8 &&
+                std::abs(profile.mean_tx_energy_samples() - energy) < 1.e-8 &&
+                std::abs(link->tx_joules_per_bit - .002 * energy / (profile.iq_rate_hz() * 10)) < 1.e-12,
+                "Matrix FHSS failed to charge the joined tones and physical ramps to transmitted energy");
+    }
     const auto longer = quote(110.), shortest = quote(110., 400), middle = quote(110., 2000);
     require(longer.fits && shortest.fits && middle.fits && longer.profile.fhss.dwell_ms == 40000 &&
-            longer.word_seconds == 40./7. && middle.word_seconds == 6. && shortest.word_seconds == 6.4,
+            std::abs(longer.word_seconds - dense_mean(longer.profile)) < 1.e-9 &&
+            std::abs(middle.word_seconds - dense_mean(middle.profile)) < 1.e-9 &&
+            std::abs(shortest.word_seconds - dense_mean(shortest.profile)) < 1.e-9,
             "Matrix did not minimize mean word duration across shared and split dwells");
+    // The 40 s profile's first word lasts 5.20 s, but a word crossing
+    // a hop lasts 5.28 s. Both drift settings exceed the radius floor.
+    auto drifting = inputs;
+    drifting.path_loss_db = 110.;
+    drifting.drift_hz_per_second = .9;
+    const auto lower = plan_search_for_profile(drifting, longer.profile);
+    drifting.drift_hz_per_second = 1.;
+    const auto upper = plan_search_for_profile(drifting, longer.profile);
+    require(std::abs(upper.carrier_radius_hz - lower.carrier_radius_hz - .1 * 5.28 / 2.) < 1.e-5,
+            "Matrix FHSS carrier search did not cover drift over the longest word");
     const auto rolling = quote(120.);
     require(rolling.fits && rolling.profile.long_tone_energy() && rolling.profile.fhss.dwell_ms == 40000 &&
             plan.profile.long_tone_energy() && plan.profile.fhss.dwell_ms == 1000,
@@ -1074,23 +1099,23 @@ void check_eme_observer() {
                 "Matrix EME observer lost the first-tone search, ramp, guard or word time");
     };
     check_onset(off, 1.024, 0., .000654791);
-    check_onset(eu, 1.6, .020, .009806933);
-    check_onset(fcc, 1.6, .020, .010041309);
-    check_onset(quote(FhssMode::fcc, 1000), 1.5, .060, .010041309);
+    check_onset(eu, 1.28, .020, .009806933);
+    check_onset(fcc, 1.28, .020, .010041309);
+    check_onset(quote(FhssMode::fcc, 1000), 16./13., .060, .010041309);
 
     // Across the old gap both kinds of estimate use a physical elapsed time.
     for (const auto* plan : {&off, &fcc}) {
         double previous = 0.;
         for (double level : {35.25, 35., 34.5, 34.25, 32.5, 32.25, 30.75, 30.5, 20., 10.}) {
             const auto q = estimate_data_observer(*plan, level);
+            const auto guard = q ? q->time_ratio * plan->word_seconds - q->seconds_from_emission : -1.;
             require(q && q->time_ratio >= previous && q->seconds_from_emission > 0. &&
-                    std::abs(q->time_ratio * plan->word_seconds - q->seconds_from_emission -
-                             (plan == &fcc ? .020 : 0.)) < 1.e-8,
+                    (std::abs(guard) < 1.e-8 || (plan == &fcc && std::abs(guard - .020) < 1.e-8)),
                     "Matrix returned an earlier or missing estimate for a weaker replay");
             previous = q->time_ratio;
         }
     }
-    require(estimate_data_observer(fcc, 35.25)->method == ObserverMethod::first_tone &&
+    require(estimate_data_observer(fcc, 40.)->method == ObserverMethod::first_tone &&
             estimate_data_observer(fcc, 35.)->method != ObserverMethod::first_tone &&
             !estimate_data_observer(fcc, std::numeric_limits<double>::quiet_NaN()),
             "Matrix lost the first-tone boundary or accepted an invalid level");
@@ -1117,7 +1142,7 @@ void check_observer_presets() {
             "Matrix flat-channel detection lost the native cadence or noncentral power law");
     acoustic.fhss.mode = FhssMode::fcc;
     const auto gated = plan_link(acoustic, utc);
-    require(gated.profile.fhss.dwell_ms == 40000 && gated.profile.words_per_dwell() == 59 &&
+    require(gated.profile.fhss.dwell_ms == 40000 && gated.profile.groups_per_dwell() == 1245 && gated.profile.groups_per_word() == 16 &&
             std::abs(elapsed(gated, ObserverMethod::first_tone) - .0607932252) < 1.e-8,
             "Matrix detected Acoustic FHSS during its quiet guard or ignored its ramp");
 
@@ -1184,6 +1209,41 @@ void check_fhss(const datapump::Crypto& key) {
     const Fhss channels{.mode = FhssMode::list, .dwell_ms = 400,
                         .shifts_hz = {0., 10'000., 20'000., 30'000., 40'000., 50'000.}};
     Profile base{.epoch = 0x1020304050607080ULL, .fhss = channels};
+    // At 16 kHz each fast-31 tone occupies 512 samples. Every useful
+    // opportunity is scored, including those crossing a DATA word boundary.
+    for (const auto [dwell, tones] : std::array<std::pair<unsigned, unsigned>, 5>{{
+             {400, 10}, {1000, 26}, {2000, 57}, {4000, 120}, {40000, 1245}}}) {
+        auto p = base;
+        p.copies = 1;
+        p.waveform = Waveform::fast_31;
+        p.fhss.dwell_ms = dwell;
+        require((p.dwell_samples() - 2 * p.flat_offset()) / p.tone_samples() == tones &&
+                p.tones_per_hop() * p.groups_per_dwell() == tones,
+                "Matrix FHSS discarded useful tone opportunities");
+        if (dwell == 4000)
+            require(p.groups_per_word() == 4 && p.groups_per_dwell() == 15 &&
+                    p.word_offset(0, 15) == 4 * p.dwell_samples(),
+                    "Matrix four-second dwells lost the 15-word calendar");
+    }
+    // With 16 or 17 cells, the leftover part of a 10 s dwell used to
+    // force a whole word's wait or more than 32 cold UTC candidates.
+    for (unsigned cells : {16u, 17u}) {
+        auto p = base;
+        p.address_mode = AddressMode::utc;
+        p.waveform = Waveform::standard;
+        p.copies = 1;
+        p.cells_per_tone = cells;
+        p.fhss.dwell_ms = 10000;
+        p.validate();
+        const auto start = utc_data_start_at_or_after(UtcTime{1'800'000'000s}, p);
+        const auto address = utc_opening_address(start, p);
+        const auto menu = utc_packed_addresses(p, start, start, {});
+        require(p.utc_key_slot() >= 500ms && p.utc_opening_period() < 3s &&
+                menu.first <= address && address - menu.first < menu.count &&
+                utc_opening_time(address + p.address_step(), p) - start ==
+                    p.word_samples(address) * std::chrono::nanoseconds{p.iq_sample_period_ns()},
+                "Matrix manual long tones exceeded the UTC menu or lost the physical dwell cadence");
+    }
     // A late opening, including one between 2 s and 4 s, must preserve
     // the exact RF clock. Exercise every sampled phase at each IQ rate.
     for (const auto waveform : supported_waveforms) {
@@ -1195,57 +1255,82 @@ void check_fhss(const datapump::Crypto& key) {
             p.copies = 1;
             p.fhss.dwell_ms = dwell;
             p.validate();
-            if (!p.packed()) continue;
-            const auto k = p.groups_per_dwell(), g = p.groups_per_word(), q = p.tones_per_hop();
-            const auto cycle = g * p.dwell_samples();
+            const auto n = p.tone_count(), tone = p.tone_samples(), dwell_samples = p.dwell_samples();
+            const auto edge = p.flat_offset(), ramp = p.ramp_samples();
+            const auto capacity = (dwell_samples - 2 * edge) / tone;
+            const auto q = std::gcd(n, capacity), g = n / q, k = capacity / q;
             const auto stride = p.address_step();
+            const auto cycle = g * dwell_samples;
             const auto first = (1'800'000'000ULL * p.iq_rate() / cycle) * k * stride;
-            const auto epoch = utc_opening_time(first, p);
-            const auto tick = std::chrono::nanoseconds{p.iq_sample_period_ns()};
-            require(p.word_offset(first, k) == cycle && p.utc_opening_period() <= max_automatic_utc_opening_period &&
-                    p.dwell_phase(first) == 0 && g == (p.tone_count() + q - 1) / q,
-                    "Matrix packed word and physical dwell cycles diverged");
-            if (dwell == 4000 && p.tone_count() == 32 && p.iq_rate() == 16000)
-                require(k == 3 && utc_data_start_at_or_after(epoch + 2s, p) == epoch + 2 * p.block_samples() * tick &&
-                        utc_opening_time(first + 3, p) == epoch + 4s,
-                        "Matrix packed UTC launch skipped the next word or shifted the next retune");
-            for (std::size_t i = 0; i < k * stride; ++i) {
-                const auto address = first + i;
-                const auto at = utc_opening_time(address, p);
-                const auto next = utc_opening_time(address + 1, p);
-                require(utc_data_start_at_or_after(at - 1ns, p) == at &&
-                        utc_data_start_at_or_after(at, p) == at && utc_data_start_at_or_after(at + 1ns, p) == next &&
-                        utc_opening_address(at, p) == address && next - at <= p.utc_opening_period() &&
-                        next - at >= p.utc_key_slot() && utc_transmit_word_address(p, at, 1) == address + stride &&
-                        utc_opening_time(address + stride, p) - at == p.word_samples(address) * tick &&
-                        p.word_index(address, cycle - 1) == k - 1 && p.word_index(address, cycle) == k &&
-                        p.audio_samples(p.word_samples(address)) * p.iq_rate() == p.word_samples(address) * audio_rate,
-                        "Matrix packed launch clock rounded or accumulated a sample gap");
-                const auto exact = utc_packed_addresses(p, at, next - 1ns, {0ns, 0ns});
-                require(exact.first == address && exact.count == 1, "Matrix UTC packed acquisition changed a grid endpoint");
-                for (std::size_t t = 0; t < p.tone_count(); t += q) {
-                    const auto first_flat = p.tone_offset(t, address);
-                    const auto end_flat = p.tone_offset(std::min(t + q, p.tone_count()) - 1, address) + p.tone_samples();
-                    const auto phase = (p.dwell_phase(address) + first_flat) % p.dwell_samples();
-                    require(phase >= p.flat_offset() && end_flat - first_flat + phase <= p.dwell_samples() - p.flat_offset() &&
-                            first_flat >= p.group_offset(t / q, address) + p.ramp_samples() &&
-                            end_flat + p.ramp_samples() <= p.group_offset(t / q + 1, address) &&
-                            end_flat <= p.block_samples(), "Matrix group crossed an RF or scoring boundary");
-                    const auto begin = p.group_offset(t / q, address);
-                    const auto end = p.group_offset(t / q + 1, address);
-                    const bool starts = (p.dwell_phase(address) + begin) % p.dwell_samples() == 0;
-                    const bool ends = (p.dwell_phase(address) + end) % p.dwell_samples() == 0;
-                    const auto edge = p.group_envelope(t / q, address, {true, true});
-                    require(edge.ramp_up == starts && edge.ramp_down == ends &&
-                            edge.begin == (starts ? first_flat - p.ramp_samples() : begin) &&
-                            edge.end == (ends ? end_flat + p.ramp_samples() : end),
-                            "Queued DATA tapered inside one RF dwell or filled an RF guard");
-                    const auto isolated = p.group_envelope(t / q, address);
-                    require(isolated.ramp_up == (starts || !t) &&
-                            isolated.ramp_down == (ends || t + q >= p.tone_count()),
-                            "Isolated DATA lost its train edge or stopped between groups");
+            require(p.tones_per_hop() == q && p.groups_per_word() == g && p.groups_per_dwell() == k &&
+                    p.packed() == (k > 1) && p.fractional_dwell() == (k > 1 && g > 1) &&
+                    p.single_tone_dwell() == (capacity == 1) &&
+                    p.word_offset(first, k) == cycle,
+                    "Matrix dense word and physical dwell cycles diverged");
+            const auto slot_start = [&](std::size_t slot) {
+                return slot ? edge + slot * q * tone : std::size_t{0};
+            };
+            auto shortest = std::numeric_limits<std::size_t>::max(), longest = std::size_t{0};
+            for (std::size_t j = 0; j < k; ++j) {
+                const auto address = first + j * stride;
+                const auto phase = j * g % k;
+                const auto offset = [&](std::size_t group) {
+                    const auto total = phase + group;
+                    return total / k * dwell_samples + slot_start(total % k) - slot_start(phase);
+                };
+                require(p.dwell_phase(address) == slot_start(phase) && p.word_samples(address) == offset(g) &&
+                        p.word_index(address, p.word_samples(address) - 1) == 0 &&
+                        p.word_index(address, p.word_samples(address)) == 1 &&
+                        p.word_index(address, cycle - 1) == k - 1 && p.word_index(address, cycle) == k,
+                        "Matrix dense word clock changed its phase or inverse");
+                shortest = std::min(shortest, offset(g));
+                longest = std::max(longest, offset(g));
+                const auto isolated = p.train_fades(address, {});
+                const auto joined = p.train_fades(address, {true, true});
+                require(isolated.previous == (phase != 0) &&
+                        isolated.next == ((phase + g) % k != 0) && !joined.previous && !joined.next,
+                        "Matrix dense train edge fades changed");
+                for (std::size_t group = 0; group < g; ++group) {
+                    const auto slot = (phase + group) % k;
+                    const auto onset = offset(group) + (slot ? 0 : edge);
+                    const auto finish = onset + q * tone;
+                    const auto envelope = p.group_envelope(group, address);
+                    require(p.group_offset(group, address) == offset(group) &&
+                            p.tone_offset(group * q, address) == onset &&
+                            p.tone_offset(group * q + q - 1, address) == finish - tone &&
+                            envelope.begin == onset - (slot ? 0 : ramp) &&
+                            envelope.end == finish + (slot + 1 == k ? ramp : 0) &&
+                            envelope.ramp_up == (slot == 0) && envelope.ramp_down == (slot + 1 == k),
+                            "Matrix dense group crossed a physical dwell or left a filler gap");
+                }
+                // Non-packed calendars retain their existing UTC bucket
+                // addressing. For packed words check every launch substep.
+                if (!p.packed()) continue;
+                for (std::size_t launch = 0; launch < stride; ++launch) {
+                    const auto at = address + launch;
+                    const auto epoch = utc_opening_time(at, p);
+                    const auto next = utc_opening_time(at + 1, p);
+                    const auto tick = std::chrono::nanoseconds{p.iq_sample_period_ns()};
+                    require(utc_data_start_at_or_after(epoch - 1ns, p) == epoch &&
+                            utc_data_start_at_or_after(epoch, p) == epoch &&
+                            utc_data_start_at_or_after(epoch + 1ns, p) == next &&
+                            utc_opening_address(epoch, p) == at &&
+                            next - epoch <= p.utc_opening_period() && next - epoch >= p.utc_key_slot() &&
+                            p.utc_opening_period() <= max_automatic_utc_opening_period &&
+                            utc_transmit_word_address(p, epoch, 1) == at + stride &&
+                            utc_opening_time(at + stride, p) - epoch == p.word_samples(at) * tick &&
+                            p.audio_samples(p.word_samples(at)) * p.iq_rate() == p.word_samples(at) * audio_rate,
+                            "Matrix dense UTC launch clock rounded or accumulated a sample gap");
+                    const auto exact = utc_packed_addresses(p, epoch, next - 1ns, {0ns, 0ns});
+                    require(exact.first == at && exact.count == 1,
+                            "Matrix dense UTC packed acquisition changed a grid endpoint");
                 }
             }
+            require(p.block_samples() == p.word_samples(0) && p.min_word_samples() == shortest &&
+                    p.max_word_samples() == longest &&
+                    std::abs(p.mean_word_seconds() - double(cycle) / (k * p.iq_rate())) < 1.e-9,
+                    "Matrix dense word duration bounds or average changed");
+
         }
     }
     const auto preview = [&](const Profile& profile, const datapump::Crypto& k, std::uint64_t address) {
@@ -1353,36 +1438,48 @@ void check_fhss(const datapump::Crypto& key) {
             profile.fhss.dwell_ms = dwell;
             profile.validate();
             const auto s = make_schedule(profile, key, ordinal);
-            const auto iq = modulate(profile, s, payload);
-            require(iq.size() == profile.word_samples(ordinal), "Matrix FHSS IQ length changed");
-            const auto group = profile.tones_per_hop();
-            const auto ramp = profile.ramp_samples();
-            const bool full = waveform == Waveform::standard && dwell == 400;
-            require(group && (s.tones.size() % group == 0) == full, "Matrix FHSS groups or final dwell changed");
+            const auto iq = modulate(profile, s, payload, 1.f, {true, true});
+            const auto isolated_iq = modulate(profile, s, payload);
+            require(iq.size() == profile.word_samples(ordinal) && isolated_iq.size() == iq.size(),
+                    "Matrix FHSS IQ length changed");
+            const auto group = profile.tones_per_hop(), ramp = profile.ramp_samples();
+            const auto fades = profile.train_fades(ordinal, {});
+            if (fades.previous)
+                require(std::abs(isolated_iq.front()) < 1.e-6 &&
+                        std::abs(std::abs(isolated_iq[ramp / 2]) - .5) < .05 &&
+                        std::abs(std::abs(iq.front()) - 1.) < 2.5e-5,
+                        "Matrix isolated FHSS train lost its leading taper");
+            if (fades.next)
+                require(std::abs(isolated_iq.back()) < 1.e-6 &&
+                        std::abs(std::abs(isolated_iq[iq.size() - 1 - ramp / 2]) - .5) < .05 &&
+                        std::abs(std::abs(iq.back()) - 1.) < 2.5e-5,
+                        "Matrix isolated FHSS train lost its trailing taper");
             for (std::size_t t = 0; t < s.tones.size(); t += group) {
                 const auto end = std::min(t + group, s.tones.size()) - 1;
-                const auto dwell_start = profile.group_offset(t / group, ordinal);
-                const auto up = profile.tone_offset(t, ordinal) - ramp;
-                const auto down = profile.tone_offset(end, ordinal) + profile.tone_samples();
-                const auto dwell_end = profile.group_offset(t / group + 1, ordinal);
-                const auto phase = profile.dwell_phase(ordinal);
-                if (!t || (phase + dwell_start) % profile.dwell_samples() == 0) {
-                    require(std::abs(iq[up]) < 1.e-6 && std::abs(std::abs(iq[up + ramp / 2]) - .5) < .05,
-                            "Matrix FHSS IQ leading ramp is incorrect");
-                    for (auto p = dwell_start; p < up; ++p)
-                        require(std::abs(iq[p]) < 1.e-6, "Matrix FHSS emitted during the leading quiet guard");
+                const auto envelope = profile.group_envelope(t / group, ordinal);
+                const auto onset = profile.tone_offset(t, ordinal);
+                const auto finish = profile.tone_offset(end, ordinal) + profile.tone_samples();
+                if (envelope.ramp_up) {
+                    const auto start = profile.group_offset(t / group, ordinal);
+                    require(std::abs(iq[envelope.begin]) < 1.e-6 &&
+                            std::abs(std::abs(iq[envelope.begin + ramp / 2]) - .5) < .05,
+                            "Matrix FHSS IQ leading physical ramp is incorrect");
+                    for (auto sample = start; sample < envelope.begin; ++sample)
+                        require(std::abs(iq[sample]) < 1.e-6, "Matrix FHSS emitted during a leading quiet guard");
                 } else {
-                    for (auto p = dwell_start; p < up + ramp; ++p)
-                        require(std::abs(std::abs(iq[p]) - 1.) < 1.e-6, "Matrix tapered a joined IQ prefix");
+                    require(envelope.begin == onset && std::abs(std::abs(iq[onset]) - 1.) < 2.5e-5,
+                            "Matrix FHSS tapered inside a physical dwell");
                 }
-                if (end + 1 == s.tones.size() || (phase + dwell_end) % profile.dwell_samples() == 0) {
-                    require(std::abs(iq[down + ramp - 1]) < 1.e-6 && std::abs(std::abs(iq[down + ramp / 2]) - .5) < .05,
-                            "Matrix FHSS IQ trailing ramp is incorrect");
-                    for (auto p = down + ramp; p < dwell_end; ++p)
-                        require(std::abs(iq[p]) < 1.e-6, "Matrix FHSS emitted during the trailing quiet guard");
+                if (envelope.ramp_down) {
+                    require(std::abs(iq[envelope.end - 1]) < 1.e-6 &&
+                            std::abs(std::abs(iq[finish + ramp / 2]) - .5) < .05,
+                            "Matrix FHSS IQ trailing physical ramp is incorrect");
+                    const auto end_group = profile.group_offset(t / group + 1, ordinal);
+                    for (auto sample = envelope.end; sample < end_group; ++sample)
+                        require(std::abs(iq[sample]) < 1.e-6, "Matrix FHSS emitted during a trailing quiet guard");
                 } else {
-                    for (auto p = down; p < dwell_end; ++p)
-                        require(std::abs(std::abs(iq[p]) - 1.) < 1.e-6, "Matrix tapered a joined IQ suffix");
+                    require(envelope.end == finish && std::abs(std::abs(iq[finish - 1]) - 1.) < 2.5e-5,
+                            "Matrix FHSS tapered inside a physical dwell");
                 }
             }
             const AudioWaveform audio(profile, s, payload);
@@ -1390,7 +1487,7 @@ void check_fhss(const datapump::Crypto& key) {
             require(pcm.size() == profile.audio_samples(iq.size()) && audio.size_samples() == pcm.size(),
                     "Matrix FHSS PCM length differs from IQ duration");
             // Seek across the beginning, a dwell boundary, and the final partial dwell.
-            for (const auto start : {std::size_t{0}, profile.audio_samples(profile.dwell_samples()) - 37,
+            for (const auto start : {std::size_t{0}, std::min(profile.audio_samples(profile.dwell_samples()), pcm.size() / 2) - 37,
                                      pcm.size() - 97}) {
                 std::array<float, 128> chunk{};
                 const auto n = audio.render(chunk, start);
@@ -1400,7 +1497,7 @@ void check_fhss(const datapump::Crypto& key) {
                             "Matrix FHSS PCM changed when rendered in chunks");
             }
             std::array<float, 128> split{};
-            const auto start = profile.audio_samples(profile.dwell_samples()) - 37;
+            const auto start = std::min(profile.audio_samples(profile.dwell_samples()), pcm.size() / 2) - 37;
             require(audio.render(std::span(split).first(39), start) == 39 &&
                     audio.render(std::span(split).subspan(39), start + 39) == split.size() - 39,
                     "Matrix FHSS split PCM render failed");
