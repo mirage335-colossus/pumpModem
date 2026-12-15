@@ -204,6 +204,23 @@ inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const 
 
 // Resolve only the keyed plan for the current word. Feed consecutive measured
 // samples from a flat tone to the same projection used for RX tone display.
+// Long tones repeat on the cell grid. A guarded RF change can mute the
+// onset cell completely. Choose a complete flat cell without changing the
+// keyed phase or retaining IQ across a long hold.
+inline std::size_t transmit_scope_offset(const Profile& profile, std::size_t slot) {
+    const auto onset = profile.tone_offset(slot);
+    if (!profile.fhss.enabled() || !profile.long_tone_energy()) return onset;
+    const auto dwell = profile.dwell_samples();
+    const auto edge = profile.flat_offset();
+    const auto first = onset / dwell * dwell;
+    for (const auto start : {first, first + dwell}) {
+        const auto offset = std::max(onset, (start + edge + cell_samples - 1) / cell_samples * cell_samples);
+        if (offset + cell_samples + edge <= std::min(start + dwell, profile.block_samples()) &&
+            offset + cell_samples <= onset + profile.tone_samples()) return offset;
+    }
+    return onset;
+}
+
 class TransmitToneObserver {
 public:
     TransmitToneObserver(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
@@ -245,14 +262,14 @@ public:
                 used += std::min(row_size - used, block - in_word);
                 continue;
             }
-            const auto in_word_first = profile_.tone_offset(*slot);
+            const auto in_word_first = transmit_scope_offset(profile_, *slot);
             if (in_word < in_word_first) {
                 used += std::min(row_size - used, in_word_first - in_word);
                 continue;
             }
             const auto tone_offset = in_word - in_word_first;
             if (tone_offset >= scope_length) {
-                used += std::min(row_size - used, tone_length - tone_offset);
+                used += std::min(row_size - used, profile_.tone_offset(*slot) + tone_length - in_word);
                 continue;
             }
             const auto first = sample - tone_offset;
@@ -298,6 +315,13 @@ private:
         ScopeTone tone{.first_sample = first, .end_sample = first + samples_.size(),
             .slot = static_cast<unsigned>(slot), .position = planned.position[masked_word_],
             .if_timebase = ScopeTimebase::from_profile(profile_)};
+        if (profile_.fhss.enabled()) {
+            const auto dwell = profile_.dwell_samples();
+            const auto hop = transmit_scope_offset(profile_, slot) / dwell;
+            tone.hop_shift_hz = hop == profile_.tone_offset(slot) / dwell ?
+                profile_.fhss.shifts_hz[planned.fhss_channel] :
+                fhss_shifts(profile_, key_, schedule_.ordinal, schedule_.utc_opening, hop, 1).front();
+        }
         project_scope_tone(tone, samples_);
         tone.expected_phase = keyed_phase_radians(planned.phase_quarters);
         tone.phase_correction = phase_correction_;

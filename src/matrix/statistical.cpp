@@ -66,9 +66,10 @@ Maximum StatisticalModel::score(std::span<const Sample> spectra, const Hypothesi
     // complete extent is reused across carrier and timing hypotheses.
     if (!std::isfinite(phase_trial.residual_hz) ||
         !std::isfinite(phase_trial.arrival_samples) ||
-        phase_trial.tones_per_hop > count || phase_trial.tones_per_hop == 1)
+        phase_trial.tones_per_hop > count)
         throw std::invalid_argument("Matrix statistical phase trial exceeds its configured bounds.");
 
+    // One tone per dwell leaves just the diagonal power terms.
     const bool hopping = phase_trial.tones_per_hop != 0;
     const unsigned hop_tones = hopping ? phase_trial.tones_per_hop : count;
     const unsigned cells = unsigned(tone_samples / cell_samples);

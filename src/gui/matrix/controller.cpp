@@ -1,6 +1,7 @@
 #include "controller.hpp"
 
 #include "../audio_controls.hpp"
+#include "../fhss_profile.hpp"
 #include "../launch_command.hpp"
 #include "../plot_render.hpp"
 #include "activity_window.hpp"
@@ -172,7 +173,8 @@ std::string environment_interval(double seconds) {
     return launch_command::format_number(seconds)+" s";
 }
 bool link_declaration(Field field) {
-    return field==Field::matrix_profile||(field>=Field::matrix_link_loss&&field<=Field::matrix_link_carrier_slew)||
+    return field==Field::matrix_profile||field==Field::matrix_fhss||field==Field::matrix_fhss_dwell||
+        (field>=Field::matrix_link_loss&&field<=Field::matrix_link_carrier_slew)||
         field==Field::matrix_link_tuned_rf_error||field==Field::matrix_link_if_frequency||
         field==Field::matrix_link_if_oscillator||field==Field::matrix_link_capture||field==Field::matrix_link_doppler;
 }
@@ -498,6 +500,14 @@ struct Controller::Impl {
             {"30000000","HF 30 MHz"},{"144000000","VHF 144 MHz"},
             {"450000000","UHF 450 MHz"},{"5800000000","EME 5.8 GHz"}});
         auto& cdma=fields[index(Field::matrix_cdma_channel)];
+        choice(fields[index(Field::matrix_fhss)],"off",{{"off","Off"},{"fake-fcc","Fake: FCC"},
+            {"fake-eu","Fake: EU"},{"fake-list","Fake: List"}});
+        auto& dwell=fields[index(Field::matrix_fhss_dwell)];
+        choice(dwell,"auto",{{"auto","Auto"}});
+        for(const auto ms:datapump::matrix::fhss_dwells_ms) {
+            const auto seconds=launch_command::format_number(ms/1000.);
+            dwell.options.push_back({seconds,seconds+" s"});
+        }
         cdma.selected="0";
         for(unsigned i=0;i<=datapump::matrix::max_cdma_channel;++i) {
             const auto id=std::to_string(i);
@@ -594,6 +604,7 @@ struct Controller::Impl {
     std::optional<datapump::matrix::LinkPlan> draft_link, applied_link;
     std::optional<double> applied_fsk_watts;
     std::optional<double> observer_time_ratio;
+    std::string applied_fhss_list;
     struct ConsoleLink {
         datapump::matrix::Profile profile;
         std::optional<double> margin_db;
@@ -867,6 +878,7 @@ struct Controller::Impl {
         text<<transmit_caption()<<" · ";
         if(!tones.empty()) {
             const auto& tone=*tones.back();
+            if(tone.hop_shift_hz)text<<"FHSS start shift "<<launch_command::format_number(*tone.hop_shift_hz)<<" Hz · ";
             text<<"Tone "<<tone.slot+1<<" · coherence ";
             if(std::isfinite(tone.coherence))text<<std::fixed<<std::setprecision(0)<<tone.coherence*100<<'%';
             else text<<"unavailable";
@@ -1039,6 +1051,7 @@ struct Controller::Impl {
         try {zero_shift=std::stod(fields[index(Field::matrix_shift)].text)==0.;}
         catch(const std::exception&) {}
         const bool guarded=fields[index(Field::matrix_position_pool)].selected=="guarded"&&zero_shift&&
+            !accepted_link_settings.fhss.has_value()&&
             !wide_offset_active()&&!sub9_active()&&
             !(applied_link&&applied_link->profile.audio_carrier_hz&&
               applied_link->profile.transmit_audio_center_hz()!=datapump::matrix::grid_center_hz);
@@ -1091,7 +1104,13 @@ struct Controller::Impl {
                 configured.rf_shift_hz=applied_link->profile.rf_shift_hz;
                 configured.absolute_carrier_hz=applied_link->profile.absolute_carrier_hz;
                 configured.cdma_channel=applied_link->profile.cdma_channel;
-            } else link_inputs(accepted_link_settings).apply_channel(configured);
+                configured.fhss=applied_link->profile.fhss;
+            } else {
+                const auto inputs=link_inputs(accepted_link_settings);
+                inputs.apply_channel(configured);
+                datapump::matrix::configure_fhss(configured,inputs.fhss,
+                    inputs.transmit_dbm-inputs.path_loss_db-inputs.noise_dbm_hz);
+            }
             return configured;
         }
         auto effective=applied_link->profile;
@@ -1148,6 +1167,11 @@ struct Controller::Impl {
             .ordinary_eme_capture=capture=="ordinary"?std::optional{true}:std::nullopt,.doppler={},.cdma_channel={}};
         const auto& channel=fields[index(Field::matrix_cdma_channel)].selected;
         if(channel!="0")settings.cdma_channel=static_cast<unsigned>(std::stoul(channel));
+        const auto& mode=fields[index(Field::matrix_fhss)].selected;
+        const auto& dwell=fields[index(Field::matrix_fhss_dwell)].selected;
+        if(mode!="off")settings.fhss=mode;
+        if(dwell!="auto")settings.fhss_dwell=dwell;
+        if(mode=="fake-list")settings.fhss_list=applied_fhss_list;
         if(fixed_doppler_available(settings)) {
             const auto doppler=tuning::parse_doppler(fields[index(Field::matrix_link_doppler)].text);
             if(doppler.velocity_c!=0.)settings.doppler=doppler.canonical;
@@ -1168,6 +1192,23 @@ struct Controller::Impl {
             .spread=*settings.spread};
         inputs.nominal_rf_shift_hz=settings.shift_hz;
         inputs.cdma_channel=settings.cdma_channel.value_or(0);
+        using datapump::matrix::FhssMode;
+        switch(fhss::parse(settings.fhss.value_or("off"))) {
+        case fhss::Preference::off:break;
+        case fhss::Preference::fcc:inputs.fhss.mode=FhssMode::fcc;break;
+        case fhss::Preference::eu:inputs.fhss.mode=FhssMode::eu;break;
+        case fhss::Preference::list:
+            if(!settings.fhss_list||settings.fhss_list->empty())
+                throw std::invalid_argument("Enter RF Shift frequencies on the FHSS tab and choose Apply list.");
+            inputs.fhss.mode=FhssMode::list;
+            inputs.fhss.shifts_hz=fhss::parse_list(*settings.fhss_list);
+            break;
+        }
+        if(settings.fhss_dwell&&*settings.fhss_dwell!="auto") {
+            for(const auto ms:datapump::matrix::fhss_dwells_ms)
+                if(*settings.fhss_dwell==launch_command::format_number(ms/1000.))inputs.fhss.dwell_ms=ms;
+            if(!inputs.fhss.dwell_ms)throw std::invalid_argument("Unsupported Matrix FHSS dwell.");
+        }
         if(settings.carrier)inputs.carrier_hz=settings.carrier->hz;
         if(settings.receive_tuned_rf_error_hz&&*settings.receive_tuned_rf_error_hz!=0.)
             inputs.receive_tuned_rf_error_hz=settings.receive_tuned_rf_error_hz;
@@ -1291,6 +1332,39 @@ struct Controller::Impl {
         if(applied_link)return applied_link->search;
         return datapump::matrix::plan_search_for_profile(link_inputs(accepted_link_settings),waveform);
     }
+    void show_fhss(const datapump::matrix::Profile& p,const datapump::Crypto* key=nullptr,
+                   std::optional<datapump::matrix::UtcTime> simulation_start={}) {
+        auto& dwell=fields[index(Field::matrix_fhss_dwell)];
+        const auto ms=p.fhss.enabled()?p.fhss.dwell_ms:
+            (p.nominal_carrier_hz()>=datapump::matrix::fhss_boundary_hz?400u:40000u);
+        const auto seconds=launch_command::format_number(ms/1000.)+" s";
+        dwell.display_text=dwell.selected=="auto"?"Auto "+seconds:"";
+        std::ostringstream detail;
+        detail<<"Enter 2–200 RF Shift frequencies, one per line or separated by commas.\n"
+            <<"Bare values are Hz. Units such as kHz and MHz are accepted.\n"
+            <<"Apply list selects Fake: List. Use the same order at both ends.\n\n";
+        if(!p.fhss.enabled())detail<<"FHSS off";
+        else {
+            const auto count=1+(p.block_samples()-1)/p.dwell_samples();
+            detail<<p.fhss.shifts_hz.size()<<" RF shifts · "<<seconds<<" dwell · "<<count<<" per DATA word\n"
+                <<"Fixed audio IF "<<launch_command::format_number(p.transmit_audio_center_hz())
+                <<" Hz. Illustrated RF tuning only.\n"
+                <<"Observer/RX monitors all hops at once, summing the full set and scanning subbands.\n\n";
+            if(key&&simulation_start) {
+                const auto address=datapump::matrix::utc_transmit_word_address(p,*simulation_start,0);
+                const auto opening=datapump::matrix::utc_opening_address(*simulation_start,p.utc_opening_period());
+                const auto preview=datapump::matrix::fhss_shifts(p,*key,address,opening,0,std::min<std::size_t>(count,12));
+                detail<<"Simulation · opening DATA address "<<address<<" · first "<<preview.size()<<" RF shifts in Hz\n";
+                for(std::size_t i=0;i<preview.size();++i)
+                    detail<<"+"<<launch_command::format_number(i*ms/1000.)<<" s   "
+                          <<launch_command::format_number(preview[i])<<'\n';
+                detail<<'\n';
+            }
+            detail<<"RF Shift channels in Hz\n";
+            for(const auto hz:p.fhss.shifts_hz)detail<<launch_command::format_number(hz)<<'\n';
+        }
+        fields[index(Field::matrix_fhss_status)].text=detail.str();
+    }
     void refresh_link_plan() {
         std::ostringstream display;
         display<<std::fixed<<std::setprecision(2);
@@ -1308,6 +1382,8 @@ struct Controller::Impl {
             const auto active=profile();
             draft_link=datapump::matrix::plan_link(inputs,configured_profile(),waveform_choice(settings.waveform.value_or("auto")));
             const auto& plan=*draft_link;
+            if(plan.fits)show_fhss(plan.profile);
+            else fields[index(Field::matrix_fhss_status)].text="Link rejected · "+plan.limit;
             if(!applied_link||link_draft_changed) {
                 display<<"Active waveform · "<<waveform_description(active);
                 if(active.long_tone_energy())
@@ -1434,6 +1510,7 @@ struct Controller::Impl {
         } catch(const std::exception& error) {
             refresh_oscillator_options();
             link_error=error.what();display<<link_error;
+            fields[index(Field::matrix_fhss_status)].text=link_error;
         }
         fields[index(Field::matrix_link_plan)].text=display.str();
     }
@@ -1465,6 +1542,11 @@ struct Controller::Impl {
             fields[index(Field::matrix_hopping)].selected="off";
         }
         if(plan.profile.long_tone_energy()||plan.profile.sub9())prepare_long_tone_fields();
+        else if(plan.profile.fhss.enabled()) {
+            for(const auto field:{Field::matrix_helper_tx,Field::matrix_helper_live_tx,
+                Field::matrix_helper_sim_assist,Field::matrix_helper_live_assist})
+                fields[index(field)].selected="off";
+        }
         fields[index(Field::matrix_start_mode)].selected="blind";
         fields[index(Field::matrix_search_kind)].selected="automatic";
         show_automatic_search(plan.search);
@@ -2795,6 +2877,9 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
         settings.carrier_motion.reset();
         settings.doppler.reset();
         settings.cdma_channel.reset();
+        settings.fhss.reset();
+        settings.fhss_dwell.reset();
+        settings.fhss_list.reset();
         settings.receive_tuned_rf_error_hz.reset();
         settings.if_frequency_hz.reset();
         settings.if_oscillator.reset();
@@ -2815,6 +2900,11 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     merge(&Patch::carrier);
     merge(&Patch::doppler);
     merge(&Patch::cdma_channel);
+    merge(&Patch::fhss);
+    merge(&Patch::fhss_dwell);
+    merge(&Patch::fhss_list);
+    if(settings.fhss=="fake-list"&&!settings.fhss_list&&!impl_->applied_fhss_list.empty())
+        settings.fhss_list=impl_->applied_fhss_list;
     merge(&Patch::receive_tuned_rf_error_hz);
     merge(&Patch::if_frequency_hz);
     merge(&Patch::if_oscillator);
@@ -2825,6 +2915,7 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     }
     if(settings.if_frequency_hz&&*settings.if_frequency_hz!=0.&&!settings.if_oscillator)
         settings.if_oscillator=impl_->fields[index(Field::matrix_link_if_oscillator)].selected;
+    const auto shifts=settings.fhss_list?fhss::parse_list(*settings.fhss_list):std::vector<double>{};
     const auto plan=Impl::plan_for(settings,impl_->configured_profile());
     if(!plan.fits)throw std::invalid_argument(plan.limit);
     const auto set_number=[&](Field field,double number) {
@@ -2838,6 +2929,12 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     impl_->fields[index(Field::matrix_link_rf_shift)].text=launch_command::format_matrix_rf_shift(*settings.shift_hz);
     impl_->fields[index(Field::matrix_link_doppler)].text=fixed_doppler_text(settings);
     impl_->fields[index(Field::matrix_cdma_channel)].selected=std::to_string(settings.cdma_channel.value_or(0));
+    impl_->fields[index(Field::matrix_fhss)].selected=settings.fhss.value_or("off");
+    impl_->fields[index(Field::matrix_fhss_dwell)].selected=settings.fhss_dwell.value_or("auto");
+    if(settings.fhss_list) {
+        impl_->applied_fhss_list=fhss::list_text(shifts);
+        impl_->fields[index(Field::matrix_fhss_list)].text=fhss::list_text(shifts,'\n');
+    }
     impl_->fields[index(Field::matrix_link_tuned_rf_error)].text=settings.receive_tuned_rf_error_hz.value_or(0.)==0.?
         "Auto":launch_command::format_number(*settings.receive_tuned_rf_error_hz);
     impl_->fields[index(Field::matrix_link_if_frequency)].text=settings.if_frequency_hz.value_or(0.)==0.?
@@ -3164,6 +3261,12 @@ void Controller::edit(Field field,std::string value) {
     if(field==Field::matrix_link_doppler&&!state.enabled)return;
     if(state.text==value)return;
     state.text=std::move(value);++impl_->revision;
+    if(field==Field::matrix_fhss_list) {
+        impl_->fields[index(Field::matrix_fhss_status)].text=
+            "Draft RF Shift list · Apply list to validate and use these frequencies.\n"
+            "Enter 2–200 distinct frequencies. Bare numbers are Hz. Use commas, semicolons or newlines.";
+        return;
+    }
     if(field==Field::matrix_link_command) {
         impl_->link_command_edited=true;
         return;
@@ -3228,7 +3331,8 @@ void Controller::select(Field field,std::string value) {
             impl_->fields[index(Field::matrix_cdma_channel)].selected);
         return;
     }
-    if(field==Field::matrix_cdma_channel&&!impl_->preset_available())return;
+    if((field==Field::matrix_cdma_channel||field==Field::matrix_fhss||field==Field::matrix_fhss_dwell)&&
+       !impl_->preset_available())return;
     auto& state=impl_->fields[index(field)];
     if((field==Field::matrix_link_rf_environment||field==Field::matrix_preamble_repeats)&&!state.enabled)return;
     const auto found=std::find_if(state.options.begin(),state.options.end(),[&](const auto& option){return option.id==value&&option.enabled;});
@@ -3305,6 +3409,12 @@ void Controller::select(Field field,std::string value) {
                 if(total%proposed.copies||!datapump::matrix::valid_long_tone_hold(
                     proposed.copies,proposed.cells_per_tone,proposed.iq_rate()))
                     throw std::invalid_argument("The current long-tone hold cannot be divided into that many supported visits. Change the cells per tone visit first.");
+            }
+            if(impl_->accepted_link_settings.fhss) {
+                const auto inputs=Impl::link_inputs(impl_->accepted_link_settings);
+                inputs.apply_channel(proposed);
+                datapump::matrix::configure_fhss(proposed,inputs.fhss,
+                    inputs.transmit_dbm-inputs.path_loss_db-inputs.noise_dbm_hz);
             }
             proposed.validate();
             if(!datapump::matrix::spread_compatible(proposed,impl_->accepted_link_settings.spread.value_or("none")))
@@ -3525,6 +3635,19 @@ void Controller::activate(Command command) {
     if(command==Command::matrix_previous||command==Command::matrix_next) {
         const auto current=impl_->plot_history().selected_row();
         impl_->move_history(command==Command::matrix_previous?current+1:(current?current-1:0));
+        return;
+    }
+    if(command==Command::matrix_fhss_apply) {
+        if(!enabled(command))return;
+        try {
+            auto settings=impl_->link_settings();
+            settings.fhss="fake-list";
+            settings.fhss_list=fhss::list_text(fhss::parse_list(impl_->fields[index(Field::matrix_fhss_list)].text));
+            load_link_settings(settings);
+        } catch(const std::exception& error) {
+            impl_->fields[index(Field::matrix_fhss_status)].text=std::string("List rejected · ")+error.what();
+        }
+        ++impl_->revision;
         return;
     }
     if(command==Command::matrix_load_link_command) {
@@ -3902,6 +4025,8 @@ void Controller::activate(Command command) {
         impl_->fields[index(Field::matrix_status)].text="Select a loaded waveform key before starting Matrix";
         ++impl_->revision;return;
     }
+    if(profile.fhss.enabled()&&key&&simulation.scheduled_data_utc&&!preview&&source=="simulation")
+        impl_->show_fhss(profile,&*key,simulation.scheduled_data_utc);
     if(transmit&&source=="simulation") {
         impl_->fields[index(Field::matrix_status)].text="Transmit is available in Live audio mode";
         ++impl_->revision;return;
@@ -4133,6 +4258,7 @@ bool Controller::enabled(Command command) const {
     if(selected_suite(command))return impl_->preset_available();
     if(command==Command::matrix_cancel_suite)return impl_->requested_suite.has_value()||
         (impl_->suite_running&&impl_->running&&!impl_->suite_cancelling);
+    if(command==Command::matrix_fhss_apply)return impl_->preset_available();
     if(command==Command::matrix_load_link_command)
         return !impl_->fields[index(Field::matrix_link_command)].text.empty();
     if(command==Command::matrix_delete_signal)return !impl_->fields[index(Field::matrix_signals)].selected.empty();
@@ -4184,7 +4310,8 @@ const FieldState& Controller::field(Field field) const {
     if(field==Field::matrix_suite_test_to_fail)impl_->fields[index(field)].enabled=!impl_->suite_active();
     if(field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3)
         impl_->fields[index(field)].enabled=!impl_->suite_active();
-    if(field==Field::matrix_link_preset||field==Field::matrix_cdma_channel)
+    if(field==Field::matrix_link_preset||field==Field::matrix_cdma_channel||
+       field==Field::matrix_fhss||field==Field::matrix_fhss_dwell)
         impl_->fields[index(field)].enabled=impl_->preset_available();
     return impl_->fields[index(field)];
 }

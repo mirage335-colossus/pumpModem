@@ -32,6 +32,7 @@ constexpr std::string_view mask_domain = "datapump/matrix-fsk/symbol-masks/v1";
 constexpr std::string_view placement_domain = "datapump/matrix-fsk/placement/v1";
 constexpr std::string_view phase_domain = "datapump/matrix-fsk/phase/v1";
 constexpr std::string_view hop_domain = "datapump/matrix-fsk/hop-shift/v1";
+constexpr std::string_view rf_hop_domain = "datapump/matrix-fsk/rf-hop/v1";
 constexpr std::string_view narrow_profile_suffix = "/hf128-experimental-v1";
 constexpr double tau = 2.0 * std::numbers::pi_v<double>;
 constexpr auto max_utc_time = std::chrono::nanoseconds::max().count();
@@ -124,6 +125,10 @@ std::vector<std::uint8_t> address_context(const ScheduleContext& source, std::st
         context.push_back(static_cast<std::uint8_t>(profile.waveform));
     }
     if (schedule.utc_opening) append_u64(context, *schedule.utc_opening);
+    if (profile.fhss.enabled()) {
+        context.push_back(static_cast<std::uint8_t>(profile.fhss.mode));
+        append_u32(context, profile.fhss.dwell_ms);
+    }
     return context;
 }
 
@@ -134,6 +139,8 @@ public:
     RandomStream(const Crypto& parent, const ScheduleContext& source, std::string_view domain, std::uint32_t item = 0)
         : key_(parent.confidentiality_child(address_context(source, domain, item))),
           epoch_(source.profile.epoch) {}
+    RandomStream(const Crypto& hop_key, std::uint64_t cycle)
+        : key_(hop_key), epoch_(cycle), purpose_(StreamPurpose::Fhss) {}
 
     std::uint8_t byte() {
         if (buffer_.empty() || cursor_ == buffer_.size()) refill();
@@ -156,7 +163,7 @@ public:
 
 private:
     void refill() {
-        buffer_ = key_.stream(StreamPurpose::Data, epoch_, offset_, 4096);
+        buffer_ = key_.stream(purpose_, epoch_, offset_, purpose_ == StreamPurpose::Fhss ? 800 : 4096);
         if (offset_ > std::numeric_limits<std::uint64_t>::max() - buffer_.size()) {
             throw std::overflow_error("Matrix schedule stream offset overflow");
         }
@@ -166,6 +173,7 @@ private:
 
     Crypto key_;
     std::uint64_t epoch_{};
+    StreamPurpose purpose_ = StreamPurpose::Data;
     std::uint64_t offset_{};
     Bytes buffer_;
     std::size_t cursor_ = 0;
@@ -183,6 +191,37 @@ void shuffle(std::span<int> values, RandomStream& random) {
         std::swap(values[remaining - 1], values[selected]);
     }
 }
+
+// A word starts a new independently addressed series of permutations.
+// Bind the ordered list once, without treating individual hops as changes
+// to the nominal FDMA channel. The IF placement also follows the hop key.
+Crypto rf_hop_key(const Crypto& key, const ScheduleContext& source) {
+    auto context = address_context(source, rf_hop_domain);
+    for (double shift : source.profile.fhss.shifts_hz)
+        append_u64(context, std::bit_cast<std::uint64_t>(shift == 0. ? 0. : shift));
+    return key.confidentiality_child(context);
+}
+
+class HopOrder {
+public:
+    HopOrder(const Crypto& key, const ScheduleContext& source)
+        : key(rf_hop_key(key, source)), order(source.profile.fhss.shifts_hz.size()) {}
+
+    std::uint8_t channel(std::size_t hop) {
+        const auto cycle = hop / order.size();
+        if (cycle != loaded) {
+            RandomStream random(key, cycle);
+            std::iota(order.begin(), order.end(), 0);
+            shuffle(order, random);
+            loaded = cycle;
+        }
+        return static_cast<std::uint8_t>(order[hop % order.size()]);
+    }
+    const Crypto key;
+private:
+    std::vector<int> order;
+    std::size_t loaded = std::numeric_limits<std::size_t>::max();
+};
 
 bool add_independent_row(std::array<std::uint16_t, 10>& basis, std::uint16_t row) {
     for (int bit = 9; bit >= 0; --bit) {
@@ -243,7 +282,7 @@ void render_iq_ramp(std::span<Sample> destination, int bin, std::uint8_t phase_q
     const float cycles_per_sample = static_cast<float>(bin) / cell_samples;
     const auto step = tone_step(cycles_per_sample);
     const float keyed_phase = static_cast<float>(phase_quarters) * static_cast<float>(std::numbers::pi_v<double> / 2.0);
-    const float phase = ramp_up ? keyed_phase - static_cast<float>(tau) * cycles_per_sample * static_cast<float>(hop_ramp_samples) : keyed_phase;
+    const float phase = ramp_up ? keyed_phase - static_cast<float>(tau) * cycles_per_sample * static_cast<float>(destination.size()) : keyed_phase;
     Sample value{std::cos(phase), std::sin(phase)};
     for (std::size_t sample = 0; sample < destination.size(); ++sample) {
         const double fraction = static_cast<double>(sample) / (destination.size() - 1);
@@ -422,7 +461,7 @@ UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last
 }
 
 ChannelAddress Profile::channel_address() const {
-    const double carrier = absolute_carrier_hz.value_or(rf_shift_hz + transmit_audio_center_hz());
+    const double carrier = nominal_carrier_hz();
     if (!std::isfinite(carrier) || std::abs(carrier) > max_rf_shift_hz + audio_rate ||
         !std::isfinite(rf_shift_hz) || std::abs(rf_shift_hz) > max_rf_shift_hz || cdma_channel > max_cdma_channel)
         throw std::invalid_argument("Invalid Matrix nominal frequency or CDMA channel");
@@ -463,6 +502,18 @@ void Profile::validate() const {
     if (wide_if_capture && (!wide_offset_pool() || iq_rate() != 8000))
         throw std::invalid_argument("Matrix wide IF capture requires the 8 kHz wide-offset tone pool");
     if (copies == 0 || copies > 64) throw std::invalid_argument("Matrix copies must be from 1 through 64");
+    if (fhss.enabled()) {
+        if (hopping || sub9())
+            throw std::invalid_argument("Matrix RF hopping is incompatible with Sub9 and experimental two-tone hopping.");
+        if (fhss.mode > FhssMode::list || fhss.shifts_hz.size() < 2 || fhss.shifts_hz.size() > 200 ||
+            std::ranges::find(fhss_dwells_ms, fhss.dwell_ms) == fhss_dwells_ms.end())
+            throw std::invalid_argument("Invalid Matrix FHSS channel set or dwell.");
+        for (auto it = fhss.shifts_hz.begin(); it != fhss.shifts_hz.end(); ++it)
+            if (!(*it >= 0. && *it <= max_rf_shift_hz) || std::find(fhss.shifts_hz.begin(), it, *it) != it)
+                throw std::invalid_argument("Matrix FHSS needs distinct RF shifts between 0 and 300 GHz.");
+        if (guarded_hops() && !tones_per_hop())
+            throw std::invalid_argument("No complete Matrix tone fits the FHSS dwell. Select a longer dwell.");
+    }
     const bool extended_hold = cells_per_tone == 64 && waveform == Waveform::standard &&
                                position_pool == PositionPool::hf_wide_352 && copies <= 4;
     const bool long_hold = wide_offset_pool()
@@ -524,6 +575,8 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
     schedule.utc_opening = opening;
     const ScheduleContext source{profile, schedule, schedule_version(profile, opening), profile.channel_address()};
     schedule.word_mask = payload_mask(key, source);
+    std::optional<HopOrder> hops;
+    if (profile.fhss.enabled()) hops.emplace(key, source);
     const auto active_tones = profile.tone_count();
     schedule.tones.resize(active_tones);
     if (profile.hopping) schedule.hop_shift_bins.resize(active_tones / 2);
@@ -614,7 +667,10 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
         auto& tone = schedule.tones[tone_index];
         const auto symbol = static_cast<std::size_t>(order[tone_index]);
         tone.symbol = static_cast<std::uint8_t>(symbol);
-        RandomStream phase(key, source, phase_domain, static_cast<std::uint32_t>(tone_index));
+        if (hops) tone.fhss_channel = hops->channel(profile.tone_offset(tone_index) / profile.dwell_samples());
+        const auto slot = std::uint32_t(tone_index) | (std::uint32_t(tone.fhss_channel) << 16);
+        const auto& placement_key = hops ? hops->key : key;
+        RandomStream phase(placement_key, source, phase_domain, slot);
         tone.phase_quarters = static_cast<std::uint8_t>(phase.byte() & 3U);
 
         std::array<std::uint16_t, grid_positions> position_map{};
@@ -623,7 +679,7 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
         for (std::size_t i = 0; i < map_size; ++i) {
             position_map[i] = static_cast<std::uint16_t>(map_begin + i * profile.position_stride());
         }
-        RandomStream placement(key, source, placement_domain, static_cast<std::uint32_t>(tone_index));
+        RandomStream placement(placement_key, source, placement_domain, slot);
         // Fisher-Yates directly over the uint16 map, retaining unbiased selection.
         for (std::size_t remaining = map_size; remaining > 1; --remaining) {
             const auto selected = placement.uniform(static_cast<std::uint32_t>(remaining));
@@ -645,6 +701,24 @@ Schedule make_schedule(const Profile& profile, const Crypto& key, std::uint64_t 
     profile.validate();
     if (profile.address_mode == AddressMode::utc) (void)utc_address_time(ordinal, profile.utc_key_slot());
     return make_addressed_schedule(profile, key, ordinal, {});
+}
+
+std::vector<double> fhss_shifts(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
+                               std::optional<std::uint64_t> opening, std::size_t first, std::size_t count) {
+    profile.validate();
+    if (!profile.fhss.enabled()) return {};
+    const auto limit = 1 + (profile.block_samples() - 1) / profile.dwell_samples();
+    if (count > 200 || first > limit || count > limit - first)
+        throw std::invalid_argument("Matrix FHSS preview exceeds its word or 200 hops.");
+    Schedule word;
+    word.ordinal = ordinal;
+    if (!profile.utc_uniform_calendar()) word.utc_opening = opening;
+    HopOrder hops(key, {profile, word, schedule_version(profile, word.utc_opening), profile.channel_address()});
+    std::vector<double> shifts;
+    shifts.reserve(count);
+    for (std::size_t i = 0; i < count; ++i)
+        shifts.push_back(profile.fhss.shifts_hz[hops.channel(first + i)]);
+    return shifts;
 }
 
 Schedule make_utc_opening_schedule(const Profile& profile, const Crypto& key, std::uint64_t opening) {
@@ -686,25 +760,26 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
         throw std::invalid_argument("Matrix output span must match the configured DATA block");
     const auto word = static_cast<std::uint16_t>((payload & 0x03ffU) ^ schedule.word_mask);
     const auto tone_samples = profile.tone_samples();
-    if (profile.hopping) {
+    if (profile.guarded_hops()) {
         std::fill(output.begin(), output.end(), Sample{});
-        for (std::size_t hop = 0; hop < schedule.hop_shift_bins.size(); ++hop) {
-            const auto first_tone = hop * 2;
+        const auto group = profile.tones_per_hop();
+        const auto ramp = profile.ramp_samples();
+        for (std::size_t first_tone = 0; first_tone < schedule.tones.size(); first_tone += group) {
+            const auto end_tone = std::min(first_tone + group, schedule.tones.size());
+            const auto last_tone = end_tone - 1;
             const auto first_tone_bin = static_cast<int>(schedule.tones[first_tone].position[word]) + first_bin;
-            const auto second_tone_bin = static_cast<int>(schedule.tones[first_tone + 1].position[word]) + first_bin;
-            const auto hop_offset = hop * hop_samples;
-            render_iq_ramp(output.subspan(hop_offset + hop_quiet_samples, hop_ramp_samples), first_tone_bin,
+            const auto last_tone_bin = static_cast<int>(schedule.tones[last_tone].position[word]) + first_bin;
+            render_iq_ramp(output.subspan(profile.tone_offset(first_tone) - ramp, ramp), first_tone_bin,
                            schedule.tones[first_tone].phase_quarters, amplitude, true);
-            for (std::size_t in_hop = 0; in_hop < 2; ++in_hop) {
-                const auto tone_index = first_tone + in_hop;
+            for (auto tone_index = first_tone; tone_index < end_tone; ++tone_index) {
                 const auto offset = profile.tone_offset(tone_index);
                 const auto bin = static_cast<int>(schedule.tones[tone_index].position[word]) + first_bin;
                 render_iq_tone(output.subspan(offset, tone_samples), bin,
                                schedule.tones[tone_index].phase_quarters, amplitude);
             }
-            const auto ramp_offset = hop_offset + hop_quiet_samples + hop_ramp_samples + 2 * cell_samples;
-            render_iq_ramp(output.subspan(ramp_offset, hop_ramp_samples), second_tone_bin,
-                           schedule.tones[first_tone + 1].phase_quarters, amplitude, false);
+            const auto ramp_offset = profile.tone_offset(last_tone) + tone_samples;
+            render_iq_ramp(output.subspan(ramp_offset, ramp), last_tone_bin,
+                           schedule.tones[last_tone].phase_quarters, amplitude, false);
         }
         return;
     }
@@ -719,6 +794,10 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
         detail::long_tone_cell(schedule, payload, tone_index, destination.first<cell_samples>(), amplitude);
         for (std::size_t offset = cell_samples; offset < destination.size(); offset += cell_samples)
             std::copy_n(destination.begin(), cell_samples, destination.begin() + offset);
+    }
+    if (profile.fhss.enabled() && profile.long_tone_energy()) {
+        for (std::size_t sample = 0; sample < output.size(); ++sample)
+            output[sample] *= profile.fhss_gain(sample);
     }
 }
 
@@ -750,6 +829,26 @@ AudioWaveform::AudioWaveform(const Profile& profile, const Schedule& schedule,
     sample_count_ = profile_.audio_samples(profile_.block_samples());
 }
 
+float Profile::fhss_gain(std::size_t word_sample, unsigned rate) const {
+    if (!fhss.enabled() || !long_tone_energy()) return 1.0f;
+    if (!rate) rate = static_cast<unsigned>(iq_rate());
+    const auto dwell = std::size_t(rate) * fhss.dwell_ms / 1000;
+    const auto quiet = std::size_t(rate) * (fhss.dwell_ms == 400 ? 20 : 60) / 1000;
+    const auto ramp = std::size_t(rate) * 20 / 1000;
+    const auto total = rate == audio_rate ? audio_samples(block_samples()) : block_samples();
+    if (!dwell || !ramp || word_sample >= total) return 0.0f;
+    const auto start = word_sample / dwell * dwell;
+    const auto length = std::min(dwell, total - start);
+    const auto offset = word_sample - start;
+    const auto edge_gain = [quiet, ramp](std::size_t distance) {
+        if (distance < quiet) return 0.0f;
+        if (distance >= quiet + ramp) return 1.0f;
+        const double fraction = static_cast<double>(distance - quiet) / ramp;
+        return static_cast<float>(0.5 - 0.5 * std::cos(std::numbers::pi_v<double> * fraction));
+    };
+    return std::min(edge_gain(offset), edge_gain(length - 1 - offset));
+}
+
 std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_frame) const {
     if (output.empty() || first_frame >= sample_count_) return 0;
     const auto count = std::min(output.size(), sample_count_ - first_frame);
@@ -761,7 +860,7 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
     const AudioFrequencies frequencies{std::llround(profile_.transmit_audio_center_hz() * units_per_hz),
         std::llround(profile_.bin_spacing_hz() * units_per_hz), units_per_hz};
     const auto tone_audio_samples = profile_.audio_samples(profile_.tone_samples());
-    if (!profile_.hopping) {
+    if (!profile_.guarded_hops()) {
         const auto last_tone = last_frame / tone_audio_samples;
         for (auto tone_index = first_frame / tone_audio_samples; tone_index <= last_tone; ++tone_index) {
             const auto& tone = tones_[tone_index];
@@ -770,33 +869,39 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
             render_audio_segment(destination, first_frame, tone_start, tone_audio_samples,
                                  frequencies, bin, tone.phase_quarters, amplitude_, tone_start);
         }
+        if (profile_.fhss.enabled() && profile_.long_tone_energy()) {
+            for (std::size_t sample = 0; sample < count; ++sample)
+                destination[sample] *= profile_.fhss_gain(first_frame + sample, audio_rate);
+        }
         return count;
     }
 
     std::fill(destination.begin(), destination.end(), 0.0f);
-    const auto audio_hop_samples = profile_.audio_samples(hop_samples);
-    const auto audio_ramp_samples = profile_.audio_samples(hop_ramp_samples);
-    const auto audio_flat_samples = profile_.audio_samples(cell_samples);
-    const auto last_hop = last_frame / audio_hop_samples;
-    for (auto hop = first_frame / audio_hop_samples; hop <= last_hop; ++hop) {
-        const auto first_tone = hop * 2;
-        const auto hop_start = hop * audio_hop_samples;
+    const auto group = profile_.tones_per_hop();
+    const auto ramp = profile_.ramp_samples();
+    const auto audio_ramp_samples = profile_.audio_samples(ramp);
+    for (std::size_t first_tone = 0; first_tone < tones_.size(); first_tone += group) {
+        const auto end_tone = std::min(first_tone + group, tones_.size());
+        const auto last_tone = end_tone - 1;
         const auto& first = tones_[first_tone];
-        const auto& second = tones_[first_tone + 1];
+        const auto& last = tones_[last_tone];
         const int first_tone_bin = static_cast<int>(first.position) + first_bin;
-        const int second_tone_bin = static_cast<int>(second.position) + first_bin;
+        const int last_tone_bin = static_cast<int>(last.position) + first_bin;
         const auto first_start = profile_.audio_samples(profile_.tone_offset(first_tone));
-        const auto second_start = profile_.audio_samples(profile_.tone_offset(first_tone + 1));
-        const auto ramp_up_start = hop_start + profile_.audio_samples(hop_quiet_samples);
-        const auto ramp_down_start = hop_start + profile_.audio_samples(hop_quiet_samples + hop_ramp_samples + 2 * cell_samples);
+        const auto last_start = profile_.audio_samples(profile_.tone_offset(last_tone));
+        const auto ramp_up_start = profile_.audio_samples(profile_.tone_offset(first_tone) - ramp);
+        const auto ramp_down_start = profile_.audio_samples(profile_.tone_offset(last_tone) + profile_.tone_samples());
         render_audio_segment(destination, first_frame, ramp_up_start, audio_ramp_samples,
                              frequencies, first_tone_bin, first.phase_quarters, amplitude_, first_start, true, false);
-        render_audio_segment(destination, first_frame, first_start, audio_flat_samples,
-                             frequencies, first_tone_bin, first.phase_quarters, amplitude_, first_start);
-        render_audio_segment(destination, first_frame, second_start, audio_flat_samples,
-                             frequencies, second_tone_bin, second.phase_quarters, amplitude_, second_start);
+        for (auto tone_index = first_tone; tone_index < end_tone; ++tone_index) {
+            const auto& tone = tones_[tone_index];
+            const auto tone_start = profile_.audio_samples(profile_.tone_offset(tone_index));
+            const auto bin = static_cast<int>(tone.position) + first_bin;
+            render_audio_segment(destination, first_frame, tone_start, tone_audio_samples,
+                                 frequencies, bin, tone.phase_quarters, amplitude_, tone_start);
+        }
         render_audio_segment(destination, first_frame, ramp_down_start, audio_ramp_samples,
-                             frequencies, second_tone_bin, second.phase_quarters, amplitude_, second_start, false, true);
+                             frequencies, last_tone_bin, last.phase_quarters, amplitude_, last_start, false, true);
     }
     return count;
 }

@@ -18,10 +18,11 @@
 namespace datapump::gui::launch_command {
 namespace {
 constexpr std::size_t maximum_command_size=8192,maximum_arguments=128;
+constexpr std::size_t maximum_matrix_command_size=maximum_command_size+fhss::list_byte_limit;
 bool space(char value) {return std::isspace(static_cast<unsigned char>(value))!=0;}
 [[noreturn]] void invalid(std::string message) {throw std::invalid_argument(std::move(message));}
-std::vector<std::string> tokenize(std::string_view command) {
-    if(command.size()>maximum_command_size)invalid("Launch command is too long (maximum 8192 bytes).");
+std::vector<std::string> tokenize(std::string_view command,std::size_t limit) {
+    if(command.size()>limit)invalid("Launch command is too long.");
     std::vector<std::string> arguments;
     std::string token;char quote=0;bool started=false;
     for(std::size_t i=0;i<command.size();++i) {
@@ -148,18 +149,33 @@ std::string quoted_argument(std::string_view value) {
     }
     return result+"'";
 }
-void validate_arguments(std::span<const std::string> arguments) {
+void validate_arguments(std::span<const std::string> arguments,bool matrix=false) {
     if(arguments.empty())invalid("Enter a launch command or settings flags.");
     if(arguments.size()>maximum_arguments)invalid("Launch command has too many arguments.");
     std::size_t total=0;
+    bool list_seen=false, next_is_list=false;
     for(const auto& argument:arguments) {
-        if(argument.size()>maximum_command_size-total)invalid("Launch command is too long (maximum 8192 bytes).");
-        total+=argument.size();
         if(argument.find('\0')!=std::string::npos)invalid("Launch command contains a null character.");
+        std::string_view value=argument;
+        const bool separate_list=next_is_list&&!value.starts_with("--");
+        next_is_list=false;
+        if(matrix&&(value=="--fhss-list"||value.starts_with("--fhss-list="))) {
+            if(list_seen)invalid("Repeated Matrix link option: --fhss-list.");
+            list_seen=true;
+            next_is_list=value=="--fhss-list";
+        }
+        // Only the bounded list payload is outside the ordinary argument budget.
+        if(separate_list||(matrix&&value.starts_with("--fhss-list="))) {
+            const auto prefix=separate_list?0:std::string_view("--fhss-list=").size();
+            if(value.size()-prefix>fhss::list_byte_limit)invalid("FHSS list exceeds 8192 bytes.");
+            value=value.substr(0,prefix);
+        }
+        if(value.size()>maximum_command_size-total)invalid("Launch command is too long.");
+        total+=value.size();
     }
 }
-std::vector<std::string> setting_tokens(std::string_view command) {
-    auto arguments=tokenize(command);
+std::vector<std::string> setting_tokens(std::string_view command,bool matrix=false) {
+    auto arguments=tokenize(command,matrix?maximum_matrix_command_size:maximum_command_size);
     // The executable token is optional and never executed or inspected.
     if(!arguments.empty()&&arguments.front().empty())invalid("Launch command has an empty executable name.");
     if(!arguments.empty()&&!std::string_view(arguments.front()).starts_with("--"))arguments.erase(arguments.begin());
@@ -198,6 +214,11 @@ void validate_matrix_carrier_motion(const MatrixCarrierMotion& motion) {
         invalid("Separate Matrix oscillator environments require an environmental slew preset for the link.");
     if(motion.baseband_environment=="offset-only"||motion.rf_environment=="offset-only")
         invalid("Matrix offset-only motion applies to the whole link.");
+}
+std::string matrix_fhss_dwell(std::string_view value) {
+    for(const auto choice:{"auto","0.4","1","2","4","10","20","40"})
+        if(value==choice)return choice;
+    invalid("--fhss-dwell must be auto, 0.4, 1, 2, 4, 10, 20 or 40 seconds.");
 }
 }
 
@@ -574,7 +595,7 @@ std::string format_matrix_rf_shift(double hz) {
 }
 
 MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> arguments) {
-    validate_arguments(arguments);
+    validate_arguments(arguments,true);
     MatrixLinkPatch result;
     bool whole_motion_seen=false;
     const auto motion=[&]() -> MatrixCarrierMotion& {
@@ -599,7 +620,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         const bool known=flag=="--modem"||flag=="--tx-power"||flag=="--path-loss-db"||
             flag=="--noise-dbm-hz"||flag=="--extra-margin-db"||flag=="--oscillator"||
             flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift"||flag=="--waveform"||flag=="--carrier"||flag=="--doppler"||
-            flag=="--cdma-channel"||
+            flag=="--cdma-channel"||flag=="--fhss"||flag=="--fhss-dwell"||flag=="--fhss-list"||
             flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment"||
             flag=="--baseband-oscillator-environment"||flag=="--rf-oscillator-environment"||
             flag=="--rx-tuning-error-hz"||flag=="--if-frequency"||flag=="--if-oscillator"||flag=="--receive-if";
@@ -617,6 +638,14 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         else if(flag=="--shift")result.shift_hz=parse_matrix_rf_shift(value);
         else if(flag=="--doppler")result.doppler=tuning::parse_doppler(value).canonical;
         else if(flag=="--carrier")result.carrier=parse_matrix_carrier(value);
+        else if(flag=="--fhss") {
+            if(result.fhss)invalid("Repeated Matrix link option: --fhss.");
+            result.fhss=fhss::id(fhss::parse(value));
+        } else if(flag=="--fhss-dwell") {
+            if(result.fhss_dwell)invalid("Repeated Matrix link option: --fhss-dwell.");
+            result.fhss_dwell=matrix_fhss_dwell(value);
+        }
+        else if(flag=="--fhss-list")result.fhss_list=fhss::list_text(fhss::parse_list(value));
         else if(flag=="--cdma-channel") {
             if(result.cdma_channel)invalid("Repeated Matrix link option: --cdma-channel.");
             const auto channel=unsigned_integer(value,flag);
@@ -670,7 +699,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
 }
 
 MatrixLinkPatch parse_matrix_link(std::string_view command) {
-    return parse_matrix_link_arguments(setting_tokens(command));
+    return parse_matrix_link_arguments(setting_tokens(command,true));
 }
 
 std::string format_matrix_link(const MatrixLinkPatch& settings) {
@@ -695,6 +724,9 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.doppler)add("--doppler",tuning::parse_doppler(*settings.doppler).canonical);
     if(settings.carrier)add("--carrier",settings.carrier->hz?numeric(*settings.carrier->hz):"auto");
     if(settings.cdma_channel)add("--cdma-channel",std::to_string(*settings.cdma_channel));
+    if(settings.fhss)add("--fhss",std::string(fhss::id(fhss::parse(*settings.fhss))));
+    if(settings.fhss_dwell)add("--fhss-dwell",matrix_fhss_dwell(*settings.fhss_dwell));
+    if(settings.fhss_list)add("--fhss-list",fhss::list_text(fhss::parse_list(*settings.fhss_list)));
     if(settings.receive_tuned_rf_error_hz)add("--rx-tuning-error-hz",
         *settings.receive_tuned_rf_error_hz==0.?"auto":numeric(*settings.receive_tuned_rf_error_hz));
     if(settings.if_frequency_hz)add("--if-frequency",*settings.if_frequency_hz==0.?"off":numeric(*settings.if_frequency_hz));

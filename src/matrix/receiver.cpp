@@ -1086,7 +1086,7 @@ struct Receiver::Impl {
             starts = unsigned(std::min<std::uint64_t>(starts, 1 +
                 (*search.acquisition_window_samples - (future - acquisition_origin)) / aperture_step));
         }
-        const unsigned stride = profile.hopping ? starts : std::min(starts, cells * stride_per_cell);
+        const unsigned stride = profile.guarded_hops() ? starts : std::min(starts, cells * stride_per_cell);
         const auto rows = std::size_t(starts) + std::size_t(tones - 1) * stride;
         const auto cache_rows = std::min(2u * count + 16u, prefetch_row_limit);
         plan.reserve(cache_rows);
@@ -1279,13 +1279,13 @@ struct Receiver::Impl {
         const unsigned cells = profile.cells_per_tone;
         const unsigned grid_stride = cells * (cell_samples / aperture_step);
         const auto sample_step = calendar_step ? calendar_step : aperture_step;
-        const unsigned stride = calendar_step || profile.hopping || affine != Affine{} ? start_count :
+        const unsigned stride = calendar_step || profile.guarded_hops() || affine != Affine{} ? start_count :
             std::min(start_count, grid_stride);
         const std::size_t row_count = start_count + (tones - 1) * stride;
         // Reuse the overlap between consecutive acquisition groups when each
         // row still names exactly the same aperture and independent noise
         // normalization. A tracked fit, gap or different row lattice misses.
-        const bool continuous_grid = !calendar_step && affine == Affine{} && !profile.hopping && stride == grid_stride;
+        const bool continuous_grid = !calendar_step && affine == Affine{} && !profile.guarded_hops() && stride == grid_stride;
         const auto old_rows = tile.energy.size() / projection_bins;
         const auto overlap_offset = projection_start && continuous_grid && !(require_exact && projected_matrix) &&
                                     start >= *projection_start && (start - *projection_start) % aperture_step == 0 ?
@@ -1426,7 +1426,7 @@ struct Receiver::Impl {
             };
             const auto steps_per_cell = std::size_t(cell_samples / aperture_step);
             if (calendar_step || cells == 1 || rows <= steps_per_cell || stride <= steps_per_cell ||
-                affine != Affine{} || profile.hopping) {
+                affine != Affine{} || profile.guarded_hops()) {
                 independent_rows();
                 return;
             }
@@ -1511,7 +1511,7 @@ struct Receiver::Impl {
         };
 
         const bool sliding_available = row_count > reused && reused == 0 && cells == 1 &&
-            search.fine_phase_search && aperture_step == 1 && affine == Affine{} && !profile.hopping &&
+            search.fine_phase_search && aperture_step == 1 && affine == Affine{} && !profile.guarded_hops() &&
             stride == start_count && start_count <= max_starts;
         const auto process_sliding = [&] {
             static const auto rotate = [] {
@@ -1575,7 +1575,7 @@ struct Receiver::Impl {
 #else
             false;
 #endif
-        const std::size_t cost_flags = std::size_t(profile.hopping) | (std::size_t(search.spread) << 1) |
+        const std::size_t cost_flags = std::size_t(profile.guarded_hops()) | (std::size_t(search.spread) << 1) |
             (std::size_t(search.keep_detector) << 2) | (std::size_t(search.fine_phase_search) << 3) |
             (std::size_t(affine.clock_ppm != 0) << 4) | (std::size_t(affine.drift != 0) << 5) |
             (std::size_t(calendar_step != 0) << 6);
@@ -3491,7 +3491,7 @@ struct Receiver::Impl {
 
     bool verify_openings() const {
         return !aligned && profile.address_mode == AddressMode::utc && !profile.sub9() &&
-            !profile.hopping && !search.fine_phase_search && !search.helper_assistance;
+            !profile.guarded_hops() && !search.fine_phase_search && !search.helper_assistance;
     }
 
     bool verify_coherent_openings() const {
@@ -3584,7 +3584,7 @@ struct Receiver::Impl {
     Peak recover_overlap(std::uint64_t start, unsigned count, const Peak& primary, std::stop_token stop) {
         Peak best;
         if (profile.address_mode != AddressMode::utc || profile.waveform != Waveform::fast_62 ||
-            profile.hopping || profile.cells_per_tone != 1 || tones != symbols || shift_count > 1 ||
+            profile.guarded_hops() || profile.cells_per_tone != 1 || tones != symbols || shift_count > 1 ||
             fixed_timing || search.fine_phase_search || search.helper_assistance ||
             search.energy_cutoff != energy_reference || search.acquisition_energy_cutoff ||
             search.coherent_cutoff != Search{}.coherent_cutoff) return best;
@@ -3877,7 +3877,8 @@ struct Receiver::Impl {
         const auto families = hypotheses.size();
         const auto energy_jobs = families * (search.spread ? 2 : 1);
         std::vector<detail::Maximum> results(energy_jobs);
-        const unsigned tones_per_hop = profile.hopping ? 2u : 0u;
+        const auto group = profile.tones_per_hop();
+        const unsigned tones_per_hop = group < tones ? static_cast<unsigned>(group) : 0u;
         const detail::ScoreBatch narrow{tile.energy, maps, hypotheses, tones, phase_map, map_bank};
         const detail::ScoreBatch wide{tile.spread, maps, hypotheses, tones, phase_map, map_bank};
         double upper_energy = -std::numeric_limits<double>::infinity();
@@ -3993,7 +3994,7 @@ struct Receiver::Impl {
         }
         // Sub9 combines per-cell energies so diffuse spread or oscillator
         // motion can decorrelate the visits without losing their power.
-        std::vector<detail::CoherentMaximum> coherent(profile.sub9() ? 0 : families);
+        std::vector<detail::CoherentMaximum> coherent(profile.sub9() || tones_per_hop == 1 ? 0 : families);
         score_coarse(hypotheses, narrow, wide, narrow_results, wide_results, coherent, tones_per_hop, stop);
         consume_energy(narrow_results, false);
         if (search.spread) consume_energy(wide_results, true);
@@ -4061,7 +4062,7 @@ struct Receiver::Impl {
                 if (ratio(peak) > ratio(statistical)) statistical = peak;
             }
         }
-        if (search.fine_phase_search) {
+        if (search.fine_phase_search && tones_per_hop != 1) {
             // Coefficients stay in the carrier's nearest oversampled FFT bin.
             // At the declared radius a single rectangular cell loses at most
             // 0.92 dB from sinc mismatch. This bank corrects independent
@@ -4344,7 +4345,7 @@ struct Receiver::Impl {
                                              &output[i].coherent_opening);
             }
         }
-        if (covariance && !aligned && !profile.hopping && ratio(output.front().energy) <= 1.f)
+        if (covariance && !aligned && !profile.guarded_hops() && ratio(output.front().energy) <= 1.f)
             verify_opening_finalists(statistical, statistical_finalists, start, count, stop);
         return output.front();
     }
@@ -4542,7 +4543,7 @@ struct Receiver::Impl {
             }
             const auto value = tile.complex[offset + fft_bin(unsigned(display.position), shift)];
             display.raw_phase = std::arg(value);
-            const auto phase_slot = profile.hopping ? slot % 2 : slot;
+            const auto phase_slot = profile.guarded_hops() ? slot % profile.tones_per_hop() : slot;
             const auto correction = tau / sample_rate *
                 ((first_bin + int(display.position)) * double(spacing_hz) * peak.fractional_arrival -
                  peak.frequency * double(phase_slot * profile.tone_samples()));
@@ -4615,6 +4616,7 @@ struct Receiver::Impl {
             const auto& scheduled = schedule.tones[slot];
             tone.slot = static_cast<unsigned>(slot);
             tone.position = scheduled.position[peak.word];
+            if (profile.fhss.enabled()) tone.hop_shift_hz = profile.fhss.shifts_hz[scheduled.fhss_channel];
             tone.expected_phase = detail::keyed_phase_radians(scheduled.phase_quarters);
             tone.if_timebase = timebase;
             const auto data = aperture(tone.first_sample, tone.end_sample - tone.first_sample);
@@ -4714,6 +4716,10 @@ struct Receiver::Impl {
             tone.end_sample = excerpt->first_sample + excerpt->captured;
             tone.slot = static_cast<unsigned>(slot);
             tone.position = scheduled.position[peak.word];
+            if (profile.fhss.enabled()) {
+                const auto hop = (tone_offset + clip_offset) / profile.dwell_samples();
+                tone.hop_shift_hz = fhss_shifts(profile, key, schedule.ordinal, schedule.utc_opening, hop, 1).front();
+            }
             tone.expected_phase = detail::keyed_phase_radians(scheduled.phase_quarters);
             tone.if_timebase = timebase;
             tone.sampled_excerpt = true;
@@ -4808,7 +4814,10 @@ struct Receiver::Impl {
         const auto& phase_best = ratio(peaks.statistical) > ratio(peaks.coherent) ? peaks.statistical : peaks.coherent;
         const bool phase_admission = ratio(energy) <= 1 && ratio(phase_best) > 1;
         // Complete all configured branches before assigning either absence or DATA.
-        const bool scored = (long_power || profile.sub9() || peaks.coherent.window) && std::isfinite(energy.score);
+        // A single-tone dwell has no phase pair to score. Its completed
+        // energy search still establishes both DATA and physical quiet.
+        const bool scored = (long_power || profile.sub9() || profile.tones_per_hop() == 1 ||
+                             peaks.coherent.window) && std::isfinite(energy.score);
         const auto& primary = phase_admission ? phase_best : energy;
         const auto recovered = scored ? recover_overlap(start, count, primary, stop) : Peak{};
         const auto& winner = ratio(primary) <= 1 && recovered.keyed_placement ? recovered : primary;
@@ -5197,8 +5206,9 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
         throw Error("Matrix configured UTC opening must match the first DATA word address.");
     if (search.fine_phase_search && profile.cells_per_tone != 1)
         throw Error("Matrix fine phase search currently requires one-cell tones.");
-    if (search.helper_assistance && (profile.position_pool != PositionPool::hf_guarded_128 || profile.nominal_shift_hz != 0))
-        throw Error("Matrix Helper assistance requires the guarded HF pool at zero nominal shift.");
+    if (search.helper_assistance && (profile.fhss.enabled() || profile.position_pool != PositionPool::hf_guarded_128 ||
+                                     profile.nominal_shift_hz != 0))
+        throw Error("Matrix Helper assistance requires the guarded HF pool at zero nominal shift with RF FHSS off.");
     impl_ = std::make_unique<Impl>(profile, key, search);
 }
 

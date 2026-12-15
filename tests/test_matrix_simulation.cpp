@@ -5975,6 +5975,97 @@ void matrix_channel_identity_reception() {
             "Matrix failed to receive on a matching nonzero CDMA channel");
 }
 
+void matrix_fhss_reception() {
+    using namespace datapump::matrix;
+    Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    profile.rf_shift_hz = 145'000'000.;
+    configure_fhss(profile, Fhss{.mode = FhssMode::list, .dwell_ms = 400,
+        .shifts_hz = {145'000'000., 146'000'000., 147'000'000.}});
+    const auto key = datapump::Crypto::amateur();
+    const auto opening = utc_data_start_at_or_after(UtcTime{std::chrono::seconds{1'800'000'000}},
+                                                   profile.utc_opening_period());
+    constexpr std::array<std::uint16_t, 2> payloads{173, 991};
+    constexpr std::size_t lead = 73;
+    Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 0.f, .workers = 2,
+        .compute = Compute::cpu, .keep_detector = true, .spread = false, .acquisition_window_samples = 256};
+    search.keep_tone_scope = true;
+    std::vector<Sample> capture(lead + 3 * profile.block_samples() + 2048);
+    std::mt19937_64 random(8031);
+    for (auto& sample : capture) sample = .002f * coherent_fixture_noise(random);
+    std::array<Schedule, 2> schedules;
+    for (std::size_t i = 0; i < payloads.size(); ++i) {
+        schedules[i] = i ? make_schedule(profile, key, utc_transmit_word_address(profile, opening, i)) :
+            make_utc_opening_schedule(profile, key, utc_opening_address(opening, profile.utc_opening_period()));
+        const auto word = modulate(profile, schedules[i], payloads[i]);
+        for (std::size_t n = 0; n < word.size(); ++n) capture[lead + i * word.size() + n] += word[n];
+    }
+    const auto replay = [&](const Profile& receiver_profile) {
+        Receiver receiver(receiver_profile, key, search);
+        receiver.set_capture_utc(opening - std::chrono::nanoseconds(lead * profile.iq_sample_period_ns()));
+        return receiver.push(capture);
+    };
+    const auto events = replay(profile);
+    require(events.size() == 3, "Matrix FHSS did not receive two DATA words and physical quiet");
+    for (std::size_t i = 0; i < payloads.size(); ++i) {
+        const auto& event = events[i];
+        require(event.decision == Decision::data && event.payload == payloads[i] &&
+                event.ordinal == utc_transmit_word_address(profile, opening, i),
+                "Matrix FHSS lost a scheduled UTC DATA word");
+        require(event.scope_tones.size() == schedules[i].tones.size(), "Matrix FHSS scope omitted scored tones");
+        bool changed = false;
+        const auto first_shift = event.scope_tones.front().hop_shift_hz;
+        for (const auto& tone : event.scope_tones) {
+            require(tone.slot < schedules[i].tones.size() && tone.hop_shift_hz ==
+                    profile.fhss.shifts_hz[schedules[i].tones[tone.slot].fhss_channel],
+                    "Matrix FHSS scope reported the wrong RF shift");
+            changed |= tone.hop_shift_hz != first_shift;
+        }
+        require(changed, "Matrix FHSS fixture did not exercise an RF hop");
+    }
+    require(events.back().decision == Decision::complete &&
+            events.back().ordinal == utc_transmit_word_address(profile, opening, payloads.size()) &&
+            events.back().scored_through > events[1].scored_through,
+            "Matrix FHSS completion did not score the physical quiet slot");
+    auto other = profile;
+    other.fhss.shifts_hz[1] += 250'000.;
+    require(replay(other).empty(), "Matrix FHSS admitted a different RF shift list");
+
+    // Streaming holds span many dwells. Verify a real TX excerpt beyond
+    // the initial quiet edge and recover a word from the gated IQ stream.
+    Profile rolling{.copies = 1, .cells_per_tone = 400, .address_mode = AddressMode::utc};
+    configure_fhss(rolling, profile.fhss);
+    Search stream{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 0.f, .workers = 2,
+        .compute = Compute::cpu, .keep_detector = false, .spread = false};
+    const Simulation settings{.channel = Channel::flat, .block_en0_db = 72., .carrier_hz = 0.,
+        .drift_hz_per_second = 0., .clock_ppm = 0., .arrival_seconds = 0., .delay_ms = 0.,
+        .spread_hz = 0., .scheduled_data_utc = opening};
+    std::vector<Receipt> received;
+    std::vector<ScopeTone> tx;
+    simulate(rolling, key, stream, std::span(payloads).first(1), settings, [&](SessionUpdate update) {
+        for (auto& item : update.receipts) received.push_back(std::move(item));
+    }, {}, {}, [&](ScopeTone tone) { tx.push_back(std::move(tone)); });
+    require(tx.size() == rolling.tone_count() && tx.front().first_sample > 0 &&
+            tx.front().hop_shift_hz && tx.front().coherence > .99,
+            "Matrix rolling FHSS scope recorded a muted dwell edge");
+    require(received.size() == 2 && received.front().payload == payloads.front() &&
+            received.front().decision == Decision::data && received.back().decision == Decision::complete,
+            "Matrix rolling FHSS simulation lost DATA or scored quiet");
+
+    // A .32 s tone fills the entire flat part of a .4 s dwell. There
+    // are no within-dwell phase pairs, even with covariance requested.
+    Profile single{.copies = 1, .cells_per_tone = 2, .address_mode = AddressMode::utc};
+    configure_fhss(single, profile.fhss);
+    require(single.tones_per_hop() == 1, "Matrix single-tone dwell fixture changed");
+    stream.diffuse_covariance_hz = .5f;
+    received.clear();
+    simulate(single, key, stream, std::span(payloads).first(1), settings, [&](SessionUpdate update) {
+        for (auto& item : update.receipts) received.push_back(std::move(item));
+    });
+    require(received.size() == 2 && received.front().payload == payloads.front() &&
+            received.front().decision == Decision::data && received.back().decision == Decision::complete,
+            "Matrix single-tone FHSS covariance lost DATA or scored quiet");
+}
+
 void sub9_blind_utc_capture() {
     using namespace datapump::matrix;
     using namespace std::chrono_literals;
@@ -6290,6 +6381,11 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--fhss") {
+            matrix_fhss_reception();
+            std::cout << "Matrix FHSS reception validation passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--channel-identity") {
             matrix_channel_identity_reception();
             std::cout << "Matrix channel identity reception validation passed\n";
@@ -6423,6 +6519,7 @@ int main(int argc, const char* const* argv) {
         fine_phase_acquisition();
         utc_calendar_reacquires_from_capture();
         matrix_channel_identity_reception();
+        matrix_fhss_reception();
         coarse_group_ordering();
         receive_partition_invariance();
         held_clock_tolerance();

@@ -77,7 +77,8 @@ void reserve_utc_transmit_address(const Profile& profile, const Bytes& fingerpri
                                   UtcTime data_start, UtcTime data_end) {
     constexpr std::size_t context_limit = 64;
     auto domain = std::tuple{fingerprint, profile.epoch, profile.copies, profile.cells_per_tone,
-        profile.channel_address(), profile.hopping, profile.position_pool, profile.waveform};
+        profile.channel_address(), profile.hopping, profile.position_pool, profile.waveform,
+        profile.fhss.mode, profile.fhss.dwell_ms};
     struct Reservation {
         decltype(domain) identity;
         UtcTime opened;
@@ -1328,6 +1329,13 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         !std::isfinite(power.cover_watts) || power.cover_watts < 0 ||
         !std::isfinite(power.calibrated_pep_watts) || power.calibrated_pep_watts <= 0)
         throw Error("Matrix FSK and calibrated PEP powers must be finite and positive, with nonnegative cover power.");
+    if (profile.fhss.enabled() && profile.long_tone_energy()) {
+        // The bounded long-hold measurement repeats stationary cells. The
+        // playback dwell gate changes both energy and reconstructed peaks, so
+        // that measurement cannot qualify this combination.
+        report.status = "Calibrated Matrix rolling long-hold RF hopping requires a gated power measurement.";
+        throw Error(report.status);
+    }
     if (profile.sub9()) {
         if (power.helper || power.cover_watts > 0) {
             report.status = "Matrix Sub9 calibrated transmission supports DATA without Helper or cover.";
@@ -1363,6 +1371,8 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             std::to_string(cover_ratio) + " exceeds the supported maximum of 16.";
         throw Error("Requested Matrix cover-to-FSK ratio exceeds the supported shaped-cover range of 16.");
     }
+    if (profile.fhss.enabled() && (power.helper || cover_ratio > 0))
+        throw Error("Matrix RF hopping requires Helper and cover off.");
     if (profile.hopping && cover_ratio > 0)
         throw Error("Matrix radio cover with FHSS requires a separately qualified retune and ramp spectrum.");
     const bool long_hold = profile.long_tone_energy();

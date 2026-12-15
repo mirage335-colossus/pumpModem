@@ -181,6 +181,7 @@ struct ScopeTone {
     std::uint64_t first_sample = 0, end_sample = 0;
     unsigned slot = 0;
     int position = -1;
+    std::optional<double> hop_shift_hz{}; // Illustrated RF dial at tone onset.
     // Fraction of projected short-aperture power in their coherent mean.
     float coherence = std::numeric_limits<float>::quiet_NaN();
     // Eight points centered on equal subdivisions of the observed interval.

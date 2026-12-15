@@ -315,6 +315,66 @@ channels reduce accidental decoding, including on the public Amateur key.
 Overlapping signals can still interfere and occasional false admissions are
 possible. A channel number provides no sender authentication or secrecy.
 
+### Matrix RF hopping
+
+**FHSS** and **FHSS dwell** sit beside **Carrier frequency** on Console.
+**Off** preserves the existing fixed-frequency waveform. The three **Fake**
+modes illustrate external RF tuning at a fixed audio IF. The keyed tone
+placement and dwell envelope affect the emitted audio, simulation and
+receiver timing. The program sends no radio tuning commands. The model
+assumes synchronized RF changes and uses the declared nominal link for
+channel effects. These examples do not establish regulatory compliance.
+
+- **Fake: FCC** and **Fake: EU** share the project's illustrative channel
+  sets. Below 800 MHz both use up to 200 closely spaced channels, separated
+  by 1.25 times the nominal modulation bandwidth. At and above 800 MHz the
+  named modes use their band-specific sets or explain that no set applies.
+  The cutoff uses the nominal absolute carrier, including RF shift.
+- **Fake: List** uses the ordered RF **Shift** settings entered on the
+  **Matrix FHSS** tab. Add the fixed transmit audio center to a Shift to
+  obtain its RF center. Enter 2–200 distinct values from 0 to 300 GHz.
+  Bare values are Hz. Units, newlines, commas, semicolons and end-of-line
+  `#` comments are accepted. **Apply list** validates the draft and selects
+  the list. Invalid drafts leave the active settings intact.
+- **Auto** uses 0.4 s at or above 800 MHz. Below that it starts from 40 s.
+  It uses the longest shorter supported dwell that splits the word across
+  hops and yields [Observer/RX](#observerrx-time) above 1×. A manual dwell
+  overrides Auto. Both stations must resolve the same dwell, ordered list,
+  mode and waveform. The tab reports the dwell count and shows up to
+  12 RF shifts from the start of a simulation's opening word.
+
+For example, append these options to a Matrix GUI link command.
+
+```sh
+--fhss fake-list --fhss-dwell 0.4 --fhss-list '14 MHz,14.01 MHz,14.02 MHz'
+```
+
+For short tones, each dwell has 20 ms of quiet per edge at 0.4 s and 60 ms
+per edge at longer dwells. A 20 ms raised-cosine ramp borders each end of
+the flat tones. Only complete flat tones count toward the receive energy
+budget. Unused time in the last dwell stays quiet. Each DATA word occupies
+a whole number of dwells and the next scored quiet word is separate.
+The receiver combines phase evidence within a dwell and power across
+dwells. A dwell must fit at least one whole tone. With exactly one tone
+per dwell the energy search supplies both DATA and quiet decisions.
+There are no phase pairs to combine.
+
+Rolling holds can span many dwells. They retain the existing cell clock
+and apply the envelope within each hold, including a shortened final dwell.
+The planner budgets the full quiet and ramp intervals as missing amplitude.
+Gated rolling simulation uses the CPU source renderer, with receiver work
+still assigned separately. Direct audio supports gated holds. Calibrated
+rolling output requires a gated peak and mean power measurement and is
+currently rejected. Sub9, Helper, transmitted cover and the separate
+experimental in-band two-tone mode require RF hopping off.
+
+The focused native check `build/dev/test_matrix_simulation --fhss`
+exercises a two-word UTC capture, a mismatched list, a single 320 ms tone
+per 400 ms dwell with covariance enabled, and rolling gated holds.
+It checks physical quiet completion. These are software regression cases.
+They establish neither hardware tuning performance nor a probability of
+interception.
+
 ### Sub9 waveform and carrier
 
 On Console, set **Doppler / delay** to **None** (0 Hz, 0 ms), **Sub9 best**
@@ -950,7 +1010,7 @@ UTC address and quiet timing as its one-visit equal-airtime counterpart.
 Auto considers a shorter visit within the selected long waveform only at
 the same airtime and energy, with sufficient modeled reserve and bounded
 extra receiver work. Explicit visit count remains available on Matrix Modem.
-Use the same visit schedule at both ends. Extended profiles disable optional
+Use the same visit schedule at both ends. Extended profiles disable experimental in-band
 hopping, Helper, transmitted cover and affine search. The standard rolling
 power route retains a ±100 ppm sample clock and a carrier location within
 ±31.25 Hz when its trajectory and tracking limits are met. Wider-spacing
@@ -2216,7 +2276,7 @@ for geometry selection. [ITU-R F.1487 spread convention](https://www.itu.int/dms
 
 Selecting a waveform explicitly restricts the plan to that geometry. The
 planner rejects a spread where no available geometry meets both conditions.
-The guarded position pool, Helper and hopping belong to the 6.25 Hz waveform.
+The guarded position pool, Helper and experimental two-tone hopping belong to the 6.25 Hz waveform.
 The compact profiles use position pools of 128, 64, 32 or 16 tones.
 All profiles preserve the 1,024 payload hypotheses.
 
@@ -2389,11 +2449,11 @@ two copies and single-cell tones the DATA block lasts 10.24 s. Hold supports
 1 through 32 cells, plus 64 cells on the standard wide grid with at most
 four copies. Standard live output renders audio in chunks, so longer
 durations do not require a full PCM tape in memory. The optional
-0.4 s hopping schedule uses two one-cell tones per hop and takes 12.8 s for the
+experimental in-band 0.4 s schedule uses two one-cell tones per hop and takes 12.8 s for the
 same word. Each hop has 20 ms quiet and 20 ms of raised-cosine ramp at each
 edge. The guarded HF pool uses 128 positions from 1,475 to 2,268.75 Hz before
 nominal shift. It uses a separately addressed codebook with two labels per
-position and needs at least two independently mapped copies with hopping off.
+position and needs at least two independently mapped copies with in-band hopping off.
 Each endpoint uses the selected one or two fully scored quiet blocks for
 completion. Capture interruptions leave the interrupted episode incomplete,
 and EOF supplies no quiet evidence. Following closure or loss of capture, the
@@ -2477,6 +2537,19 @@ components with 1% false alarm per observation window and 90% detection.
 Short windows use the gamma-distributed energy statistic. Longer windows
 use the Wilson–Hilferty approximation to its quantiles.
 [Radiometer reference](lpi-estimates.md#ideal-radiometer-comparison) · [Wilson and Hilferty](https://pmc.ncbi.nlm.nih.gov/articles/PMC1076144/)
+
+For RF hopping, assume **continuous capture of the entire hop set**.
+The whole-set energy sum receives every dwell. It integrates noise over
+the union of the channel bands, counting overlaps once and excluding empty
+gaps. The same recording also supports simultaneous searches of sliding
+subbands one, two, four and further powers of two channel widths wide.
+The estimate uses the fastest result, crediting even partial overlaps with
+full power and allowing the busiest visits to occur first. It gives the
+observer known active times and full power through ramps. No dwell is lost
+to retuning or limited ADC coverage. The 1% reference applies per test
+window. This comparison does not calibrate a joint false-alarm rate, model
+every signal classifier or give the observer a private hopping key.
+[Whole-band and channelized detection](../_ref/algorithms-matrixModem/fsk-fhss-interference.md#keyed-detection-can-have-an-advantage)
 
 The estimate concerns continuous DATA. A ratio above 1 assumes the emission
 continues beyond one word. It gives a reference for how readily a casual
@@ -4250,6 +4323,16 @@ an ordinal in place of the UTC address, and ends after the item index.
 The compact profiles use `datapump/matrix-fsk/address/profile/v2` for explicit
 ordinals and retain all the geometry fields. These UTC contexts use different
 key domains from previous UTC formats.
+Enabled [RF hopping](#matrix-rf-hopping) appends a mode byte (FCC 1, EU 2,
+List 3) and a big-endian 32-bit dwell in milliseconds. The
+`datapump/matrix-fsk/rf-hop/v1` domain also binds the ordered Shift values
+as big-endian IEEE 754 binary64 Hz, canonicalizing zero. Each word starts a
+fresh series of Fisher–Yates permutations using the FHSS keystream indexed
+by cycle, with rejection sampling for unbiased draws. Random access uses
+the word address and dwell number without replaying prior words. Placement
+and phase use the derived hop key and the RF index at tone onset. An
+individual retune never changes the nominal FDMA or CDMA address.
+
 Distinct contexts derive the whitening, label
 matrix, mask, slot order, placement, phase and hop streams. Purpose strings
 use the prefix `datapump/matrix-fsk/` and suffix `/v1` for `payload-whitening`,

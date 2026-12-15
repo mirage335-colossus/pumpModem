@@ -8,7 +8,7 @@
 #include <vector>
 
 namespace datapump::gui::ui {
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,
@@ -58,7 +58,8 @@ enum class Field {
     matrix_suite_overlap_1, matrix_suite_overlap_2, matrix_suite_overlap_3, matrix_qr_brightness,
     matrix_link_tuned_rf_error, matrix_link_if_frequency, matrix_link_if_oscillator, matrix_link_capture,
     matrix_preamble_repeats, matrix_header_status, matrix_link_preset, matrix_link_doppler,
-    matrix_observer_ratio, matrix_cdma_channel, count
+    matrix_observer_ratio, matrix_cdma_channel,
+    matrix_fhss, matrix_fhss_dwell, matrix_fhss_list, matrix_fhss_status, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -95,7 +96,7 @@ enum class Command {
     matrix_run_false_eme_wide_if, matrix_run_false_eme_cb_lead_in, matrix_run_false_eme_ic_lead_in,
     matrix_run_false_acoustic, matrix_run_false_vhf_cb, matrix_run_false_vhf_ic, matrix_run_false_vhf_gpsdo,
     matrix_run_false_uhf_ic, matrix_run_false_uhf_gpsdo, matrix_run_false_all_suites,
-    matrix_transmit_noise
+    matrix_transmit_noise, matrix_fhss_apply
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

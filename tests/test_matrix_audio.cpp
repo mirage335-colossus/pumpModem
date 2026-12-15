@@ -919,6 +919,31 @@ void require_compact_utc_skipped_key() {
         throw std::runtime_error("Matrix later compact opening drifted off its UTC grid or used the wrong physical key");
 }
 
+void require_fhss_audio() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .fhss = {.mode = FhssMode::list, .dwell_ms = 400,
+        .shifts_hz = {14'000'000., 14'010'000.}}};
+    const auto key = Crypto::amateur();
+    const RadioPower power;
+    RadioDriveReport report;
+    transmit(profile, key, 17, std::uint16_t{713}, "fixture", power, report);
+    if (!report.supported || report.reconstructed_pep_watts > power.calibrated_pep_watts ||
+        !(report.composite_mean_watts > .75 * power.fsk_watts &&
+          report.composite_mean_watts < .90 * power.fsk_watts) ||
+        transmitted.back().size() != profile.audio_samples(profile.block_samples()))
+        throw std::runtime_error("Matrix short FHSS lost its guarded calibrated envelope");
+
+    auto rolling = profile;
+    rolling.cells_per_tone = 400;
+    const auto before = playback_calls.load();
+    bool rejected = false;
+    try { transmit(rolling, key, 17, std::uint16_t{713}, "fixture", power, report); }
+    catch (const Error&) { rejected = report.status.find("gated power") != std::string::npos; }
+    if (!rejected || report.supported || playback_calls.load() != before)
+        throw std::runtime_error("Matrix used an ungated calibration for rolling FHSS playback");
+}
+
 void require_extended_calibrated_transmit() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -1768,6 +1793,7 @@ int main(int argc, char* argv[]) {
         require_utc_same_bucket_restart();
         require_compact_utc_skipped_key();
         require_extended_calibrated_transmit();
+        require_fhss_audio();
         require_noise_playback();
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";
         return 0;

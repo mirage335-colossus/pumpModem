@@ -89,7 +89,14 @@ Console holds Security, the named key entry selector, and the keyfile open
 and generation actions. **Observer/RX** on that row compares modeled signal
 detection time for a same-site wideband radiometer with one DATA word in the
 accepted link plan. Both security modes show the same estimate for a given link.
+The observer captures the whole hop set continuously.
 [Observer/RX assumptions](matrix-modem.md#observerrx-time)
+
+**FHSS** and **FHSS dwell** follow Carrier frequency on the first Console
+row. **Matrix FHSS** holds the multiline RF Shift list and **Apply list**.
+The three Fake modes keep the audio IF and external radio tuning fixed.
+[Channel sets, keyed order and Auto dwell](matrix-modem.md#matrix-rf-hopping)
+
 Matrix Setup holds calendar, audio, compute,
 wide EME capture, independent IF-radio and external receive-tuning declarations.
 **Lead-in repeats** sits beside **DSP workspace** in Developer mode. Its

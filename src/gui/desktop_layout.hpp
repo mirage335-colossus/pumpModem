@@ -84,6 +84,7 @@ enum class Slot {
     matrix_suite_overlap_1, matrix_suite_overlap_2, matrix_suite_overlap_3, matrix_suite_overlap_note,
     matrix_suite_run_all, matrix_suite_cancel, matrix_suite_test_to_fail, matrix_suite_status,
     matrix_suite_cpu_activity, matrix_suite_gpu_activity,
+    matrix_fhss, matrix_fhss_dwell, matrix_fhss_list, matrix_fhss_status, matrix_fhss_apply,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -336,15 +337,20 @@ struct DesktopLayout {
             const int available=std::clamp(matrix_link_width-reserved_width-
                 matrix_link_gap*(static_cast<int>(controls.size())-1),0,requested_total);
             int x=matrix_inset;
+            // Keep the editable carrier readable when the command panel takes
+            // a quarter of a narrow window. Share the remaining width.
+            const bool protect_carrier=y==matrix_link_first_y && available*172<110*requested_total;
             for(const auto& [slot,requested_width]:controls) {
-                const int control_width=requested_width*available/requested_total;
+                const int control_width=!protect_carrier?requested_width*available/requested_total:
+                    slot==Slot::matrix_link_carrier?std::min(available,110):
+                    requested_width*std::max(0,available-110)/(requested_total-172);
                 out[slot]={x,y,control_width,matrix_link_control_height};
                 x+=control_width+matrix_link_gap;
             }
         };
         place_row(matrix_link_first_y,{{Slot::matrix_link_power,90},{Slot::matrix_link_power_unit,64},
             {Slot::matrix_link_loss,92},{Slot::matrix_link_noise,112},{Slot::matrix_link_margin,96},
-            {Slot::matrix_link_carrier,172}},104+matrix_gap);
+            {Slot::matrix_link_carrier,172},{Slot::matrix_fhss,88},{Slot::matrix_fhss_dwell,98}},104+matrix_gap);
         if(matrix_developer_mode) {
             constexpr int baseband_width=172,shift_width=190,environment_width=120,environment_min_width=80;
             place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,baseband_width+environment_width+matrix_link_gap},
@@ -366,10 +372,19 @@ struct DesktopLayout {
             place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,194},{Slot::matrix_link_shift_oscillator,208},
                 {Slot::matrix_link_spread,202},{Slot::matrix_link_rf_shift,140},{Slot::matrix_link_doppler,120}});
         }
-        const auto& link_carrier=out[Slot::matrix_link_carrier];
-        const int matrix_link_status_x=link_carrier.x+link_carrier.w+matrix_gap;
+        const auto& fhss_dwell=out[Slot::matrix_fhss_dwell];
+        const int matrix_link_status_x=fhss_dwell.x+fhss_dwell.w+matrix_gap;
         out[Slot::matrix_link_status]={matrix_link_status_x,matrix_link_first_y,
             std::max(0,matrix_command_x-matrix_gap-matrix_link_status_x),matrix_link_control_height};
+        // The list and its independently scrollable schedule share the page.
+        // Leave room above each editor for the native control label.
+        const int fhss_left_width=(matrix_width-matrix_gap)*3/5;
+        const int fhss_y=fast_page_top+32;
+        const int fhss_editor_height=std::max(0,height-margin-fhss_y-action_height-16);
+        out[Slot::matrix_fhss_list]={matrix_inset,fhss_y,fhss_left_width,fhss_editor_height};
+        out[Slot::matrix_fhss_status]={matrix_inset+fhss_left_width+matrix_gap,fhss_y,
+            matrix_width-fhss_left_width-matrix_gap,fhss_editor_height+action_height+8};
+        out[Slot::matrix_fhss_apply]={matrix_inset,fhss_y+fhss_editor_height+8,160,action_height};
         if(matrix_developer_mode) {
             constexpr int matrix_load_width=48;
             const int load_width=std::min(matrix_load_width,matrix_command_width);

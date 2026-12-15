@@ -34,7 +34,8 @@ using Clock=std::chrono::steady_clock;
 namespace {
 bool is_matrix_page(ui::Page page) {
     return page==ui::Page::matrix_setup||page==ui::Page::matrix_simulation||
-           page==ui::Page::matrix_processing||page==ui::Page::matrix_transmission||page==ui::Page::matrix_test_suite;
+           page==ui::Page::matrix_processing||page==ui::Page::matrix_transmission||
+           page==ui::Page::matrix_fhss||page==ui::Page::matrix_test_suite;
 }
 bool starts_in_matrix(const Launch& launch) {
     return !launch.require_gpu&&!launch.finite_duplex&&!launch.smoke&&
@@ -955,6 +956,9 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"  --waveform auto --shift 14000000 --carrier auto --oscillator-environment auto\n"
                     <<"  --carrier auto|FREQUENCY selects the absolute carrier including RF shift.\n"
                     <<"  --cdma-channel 0..10 selects the shared Matrix code channel (default 0).\n"
+                    <<"  --fhss off|fake-fcc|fake-eu|fake-list selects the Matrix hopping profile.\n"
+                    <<"  --fhss-dwell auto|0.4|1|2|4|10|20|40 sets dwell in seconds.\n"
+                    <<"  --fhss-list 'FREQUENCY,FREQUENCY,...' supplies 2 to 200 Shift frequencies.\n"
                     <<"  --doppler VELOCITY gives a fixed external RF shift adjustment, e.g. \"100 knots\".\n"
                     <<"  --oscillator-environment auto|steady-room|indoor-hvac|rapid-thermal|verified-lock|offset-only (default auto).\n"
                     <<"  --baseband-oscillator-environment ID and --rf-oscillator-environment ID override the common preset for each reference.\n"

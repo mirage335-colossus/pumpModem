@@ -6,6 +6,7 @@
 #include "datapump/tuning.hpp"
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/long_diffuse.hpp"
+#include "illustrative_fhss.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1440,10 +1441,9 @@ LinkPlan plan_link_impl(const LinkInputs&, Profile, std::optional<Waveform>, std
 
 } // namespace
 
-std::optional<double> radiometer_data_time_ratio(const LinkPlan& plan, std::optional<double> cn0_db_hz) {
-    if (!plan.fits || !(plan.word_seconds > 0.)) return {};
-    const auto band_hz = plan.profile.position_count() * plan.profile.tone_spacing_hz();
-    const auto rho = std::pow(10., cn0_db_hz.value_or(plan.cn0_db_hz) / 10.) / band_hz;
+namespace {
+std::optional<double> radiometer_seconds(double band_hz, double cn0_db_hz) {
+    const auto rho = std::pow(10., cn0_db_hz / 10.) / band_hz;
     if (!(rho > 0.) || !std::isfinite(rho)) return {};
 
     // Independent complex Gaussian cells. The power sum has unit scale
@@ -1492,8 +1492,84 @@ std::optional<double> radiometer_data_time_ratio(const LinkPlan& plan, std::opti
             looks = std::max(looks, double(exact_look_limit + 1));
         }
     }
-    const auto ratio = looks / (band_hz * plan.word_seconds);
-    return std::isfinite(ratio) && ratio > 0. ? std::optional{ratio} : std::nullopt;
+    const auto seconds = looks / band_hz;
+    return std::isfinite(seconds) && seconds > 0. ? std::optional{seconds} : std::nullopt;
+}
+
+// The observer records the whole spectrum continuously. A full-bank
+// power sum gets every emitted dwell. Do not charge noise from gaps or
+// count overlapping bandwidth twice. The same recording can also be
+// channelized and searched for conspicuous bursts anywhere in the bank.
+std::optional<double> hop_observer_ratio(const Profile& p, double cn0) {
+    const double band = p.position_count() * p.tone_spacing_hz();
+    auto shifts = p.fhss.shifts_hz;
+    if (shifts.size() < 2 || !p.dwell_samples() || !p.block_samples()) return {};
+    std::ranges::sort(shifts);
+    double union_hz = band;
+    for (std::size_t i = 1; i < shifts.size(); ++i)
+        union_hz += std::min(band, shifts[i] - shifts[i - 1]);
+
+    const auto dwells = 1 + (p.block_samples() - 1) / p.dwell_samples();
+    // Give the observer perfect timing and full power through the ramps.
+    const auto total = p.guarded_hops() ? (p.data_energy_samples() + 2. * p.ramp_samples() * dwells) /
+        p.iq_rate_hz() : p.block_samples() / p.iq_rate_hz();
+    const auto all = radiometer_seconds(union_hz, cn0);
+    if (!all) return {};
+    double ratio = *all / total;
+
+    // Also test simultaneous sliding subbands across the entire recording.
+    // Bound the busiest window at each width by counting even partial
+    // overlaps at full power. Every complete permutation visits each
+    // channel once. The final permutation can put its busiest visits first.
+    const auto active = p.guarded_hops() ? (p.tones_per_hop() * p.tone_samples() + 2. * p.ramp_samples()) /
+        p.iq_rate_hz() : p.fhss.dwell_ms / 1000.;
+    for (std::size_t width = 1; width * band < union_hz; width *= 2) {
+        std::size_t channels = 0;
+        for (std::size_t i = 0, left = 0; i < shifts.size(); ++i) {
+            while (shifts[i] - shifts[left] >= (width + 1) * band) ++left;
+            channels = std::max(channels, i - left + 1);
+        }
+        const auto visits = dwells / shifts.size() * channels + std::min(dwells % shifts.size(), channels);
+        const auto seconds = radiometer_seconds(width * band, cn0);
+        if (!seconds) return {};
+        ratio = std::min(ratio, *seconds / std::min(total, visits * active));
+    }
+    return ratio;
+}
+} // namespace
+
+std::optional<double> radiometer_data_time_ratio(const LinkPlan& plan, std::optional<double> cn0_db_hz) {
+    if (!plan.fits || !(plan.word_seconds > 0.)) return {};
+    const auto cn0 = cn0_db_hz.value_or(plan.cn0_db_hz);
+    if (plan.profile.fhss.enabled()) return hop_observer_ratio(plan.profile, cn0);
+    const auto seconds = radiometer_seconds(plan.profile.position_count() * plan.profile.tone_spacing_hz(), cn0);
+    return seconds ? std::optional{*seconds / plan.word_seconds} : std::nullopt;
+}
+
+void configure_fhss(Profile& profile, const Fhss& settings, std::optional<double> cn0_db_hz) {
+    if (!settings.enabled()) { profile.fhss = {}; return; }
+    auto p = profile;
+    p.fhss = settings;
+    const auto rf = p.nominal_carrier_hz();
+    if (settings.mode != FhssMode::list)
+        p.fhss.shifts_hz = illustrative_fhss::shifts(settings.mode == FhssMode::fcc, rf,
+            p.transmit_audio_center_hz(), p.position_count() * p.tone_spacing_hz());
+    if (!p.fhss.dwell_ms) p.fhss.dwell_ms = rf >= fhss_boundary_hz ? 400 : 40000;
+    p.validate();
+    if (!settings.dwell_ms && rf < fhss_boundary_hz && cn0_db_hz) {
+        // Take the longest shorter dwell which spreads the word and clears
+        // 1x, avoiding gratuitous extra retunes or padding-only improvements.
+        for (auto it = fhss_dwells_ms.rbegin() + 1; it != fhss_dwells_ms.rend(); ++it) {
+            p.fhss.dwell_ms = *it;
+            if (p.guarded_hops() && !p.tones_per_hop()) break;
+            if (p.block_samples() > p.dwell_samples() && hop_observer_ratio(p, *cn0_db_hz).value_or(0.) > 1.) {
+                profile = std::move(p);
+                return;
+            }
+        }
+        p.fhss.dwell_ms = 40000;
+    }
+    profile = std::move(p);
 }
 
 double interruption_energy_limit(double uninterrupted_margin_db) {
@@ -1621,7 +1697,7 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
     return with_carrier_restart(profile, std::move(search), inputs);
 }
 
-LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
+static LinkPlan plan_fixed_if(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
     auto plan = plan_link_impl(inputs, profile, waveform, std::nullopt);
     if (plan.fits || waveform || inputs.wide_eme_capture || profile.wide_audio_capture() ||
         !inputs.allow_automatic_eme_capture ||
@@ -1658,6 +1734,52 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         plan.limit = "Matrix automatic EME tuning exceeds the time available in its bounded acquisition lead-in.";
     else if (coarse_plan.word_seconds > 0. && coarse_plan.margin_shortfall_db > 0.)
         return coarse_plan;
+    return plan;
+}
+
+LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
+    profile.fhss = {};
+    auto plan = plan_fixed_if(inputs, profile, waveform);
+    if (!inputs.fhss.enabled() || !plan.fits) return plan;
+    try {
+        // A rolling detector projects complete cells on its existing clock.
+        // Budget even the ramps as missing amplitude, twice in power dB
+        // for coherent projection, and give Auto a chance to buy more hold.
+        double allowed_loss = 0.;
+        for (;;) {
+            auto& p = plan.profile;
+            configure_fhss(p, inputs.fhss, plan.cn0_db_hz);
+            if (!p.long_tone_energy()) {
+                plan.word_seconds = p.block_samples() / p.iq_rate_hz();
+                // Only complete, flat tones count toward the link budget.
+                // Each additional 20 ms cosine ramp costs 3/8 full power.
+                const auto dwells = p.block_samples() / p.dwell_samples();
+                plan.tx_joules_per_bit *= 1. + .015 * dwells * p.iq_rate_hz() / p.data_energy_samples();
+                plan.search = plan_search_for_profile(inputs, p);
+                break;
+            }
+            const auto dwells = 1 + (p.block_samples() - 1) / p.dwell_samples();
+            const double live = 1. - (2. * p.flat_offset() * dwells) / p.block_samples();
+            const double loss = -20. * std::log10(live);
+            if (plan.margin_db >= inputs.reserve_db + loss) {
+                plan.margin_db -= loss;
+                plan.required_en0_db += loss;
+                break;
+            }
+            if (loss <= allowed_loss || !std::isfinite(loss)) {
+                plan.fits = false;
+                plan.limit = "Matrix FHSS quiet edges exceed the rolling link reserve.";
+                break;
+            }
+            auto adjusted = inputs;
+            adjusted.reserve_db += (allowed_loss = std::ceil(loss * 10.) / 10.);
+            plan = plan_fixed_if(adjusted, profile, waveform);
+            if (!plan.fits) break;
+        }
+    } catch (const std::exception& error) {
+        plan.fits = false;
+        plan.limit = error.what();
+    }
     return plan;
 }
 

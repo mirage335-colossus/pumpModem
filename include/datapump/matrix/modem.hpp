@@ -195,6 +195,17 @@ struct ChannelAddress {
     bool operator==(const ChannelAddress&) const = default;
 };
 
+enum class FhssMode : std::uint8_t { off, fcc, eu, list };
+inline constexpr std::array fhss_dwells_ms{400u, 1000u, 2000u, 4000u, 10000u, 20000u, 40000u};
+inline constexpr double fhss_boundary_hz = 800e6;
+struct Fhss {
+    FhssMode mode = FhssMode::off;
+    unsigned dwell_ms = 0; // Zero requests Auto in LinkInputs. Profiles carry resolved values.
+    std::vector<double> shifts_hz{}; // Ordered RF dial frequencies, excluding the fixed audio IF.
+    constexpr bool enabled() const { return mode != FhssMode::off; }
+    bool operator==(const Fhss&) const = default;
+};
+
 struct Profile {
     unsigned copies = 2;
     unsigned cells_per_tone = 1;
@@ -215,8 +226,12 @@ struct Profile {
     double rf_shift_hz = 0.;
     std::optional<double> absolute_carrier_hz{};
     unsigned cdma_channel = 0;
+    Fhss fhss{};
 
     ChannelAddress channel_address() const;
+    double nominal_carrier_hz() const {
+        return absolute_carrier_hz.value_or(rf_shift_hz + transmit_audio_center_hz());
+    }
 
     constexpr bool sub9() const { return waveform == Waveform::sub9; }
     constexpr bool wide_offset_pool() const {
@@ -346,13 +361,33 @@ struct Profile {
     }
     constexpr std::size_t tone_count() const { return symbols * std::size_t(copies); }
     constexpr std::size_t tone_samples() const { return cell_samples * std::size_t(cells_per_tone); }
+    // The old in-band pair waveform and illustrated RF hops share the
+    // guarded renderer. Rolling holds retain their checkpoint geometry.
+    constexpr bool guarded_hops() const { return hopping || (fhss.enabled() && !long_tone_energy()); }
+    constexpr std::size_t dwell_samples() const {
+        return hopping ? hop_samples : std::size_t(iq_rate()) * fhss.dwell_ms / 1000;
+    }
+    constexpr std::size_t ramp_samples() const { return std::size_t(iq_rate()) / 50; }
+    constexpr std::size_t flat_offset() const {
+        return (hopping || fhss.dwell_ms == 400 ? 2 : 4) * ramp_samples();
+    }
+    constexpr std::size_t tones_per_hop() const {
+        return guarded_hops() && tone_samples() && dwell_samples() > 2 * flat_offset()
+            ? (dwell_samples() - 2 * flat_offset()) / tone_samples() : 0;
+    }
     constexpr std::size_t tone_offset(std::size_t slot) const {
-        if (!hopping) return slot * tone_samples();
-        return slot / 2 * hop_samples + hop_flat_offset + (slot % 2) * cell_samples;
+        const auto q = tones_per_hop();
+        if (!q) return slot * tone_samples();
+        return slot / q * dwell_samples() + flat_offset() + (slot % q) * tone_samples();
     }
     constexpr std::size_t block_samples() const {
-        return hopping ? tone_count() / 2 * hop_samples : tone_count() * tone_samples();
+        const auto q = tones_per_hop();
+        return q ? ((tone_count() + q - 1) / q) * dwell_samples() : tone_count() * tone_samples();
     }
+    constexpr double data_energy_samples() const {
+        return fhss.enabled() ? double(tone_count()) * tone_samples() : double(block_samples());
+    }
+    float fhss_gain(std::size_t word_sample, unsigned rate = 0) const;
     // Long, non-hopped words can exceed a platform's IQ or PCM index range.
     constexpr bool long_waveform_samples_fit() const {
         const auto iq_per_visit = std::uint64_t(symbols) * cell_samples * cells_per_tone;
@@ -438,6 +473,7 @@ struct Tone {
     std::array<std::uint16_t, words> position{};
     std::uint8_t phase_quarters{};
     std::uint8_t symbol{};
+    std::uint8_t fhss_channel{}; // Shift index at this tone's onset.
 };
 
 struct Schedule {
@@ -469,6 +505,10 @@ private:
 
 Schedule make_schedule(const Profile&, const Crypto&, std::uint64_t ordinal);
 Schedule make_utc_opening_schedule(const Profile&, const Crypto&, std::uint64_t opening);
+// A bounded slice of the illustrated word-relative RF schedule. Random access
+// avoids retaining millions of hops for a multi-day rolling word.
+std::vector<double> fhss_shifts(const Profile&, const Crypto&, std::uint64_t ordinal,
+                               std::optional<std::uint64_t> opening, std::size_t first, std::size_t count);
 void modulate_into(const Profile&, const Schedule&, std::uint16_t payload, std::span<Sample>, float amplitude = 1);
 std::vector<Sample> modulate(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1);
 std::vector<float> modulate_audio(const Profile&, const Schedule&, std::uint16_t payload, float amplitude = 1);

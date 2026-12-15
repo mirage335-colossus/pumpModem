@@ -1542,6 +1542,7 @@ std::string Waterfall::tone_caption(bool fallback_to_iq) const {
             time+=" · overview uses measured excerpts";
         const auto coherence=std::isfinite(tone.coherence)?number(tone.coherence*100,0)+"%":"unavailable";
         return "Tone "+std::to_string(tone.slot+1)+" · coherence "+coherence+" · "+
+            (tone.hop_shift_hz?"FHSS start shift "+number(*tone.hop_shift_hz,2)+" Hz · ":"")+
             (unverified_alignment?"Phase alignment unverified · ":"")+frequency+time+
             " · "+scope_downmix_caption(tone.if_timebase)+" · "+
             (std::isfinite(tone.expected_phase)?"Blue reference · red measured":

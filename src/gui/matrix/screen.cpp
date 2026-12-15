@@ -149,7 +149,8 @@ bool owns(Field field) {
            field==Field::matrix_link_if_frequency||field==Field::matrix_link_if_oscillator||
            field==Field::matrix_link_capture||field==Field::matrix_preamble_repeats||
            field==Field::matrix_header_status||field==Field::matrix_link_preset||field==Field::matrix_link_doppler||
-           field==Field::matrix_cdma_channel;
+           field==Field::matrix_cdma_channel||
+           (field>=Field::matrix_fhss&&field<=Field::matrix_fhss_status);
 }
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
@@ -157,6 +158,7 @@ bool owns(Command command) {
            command==Command::matrix_load_link_command||
            command==Command::matrix_run_operation||
            command==Command::matrix_transmit_noise||
+           command==Command::matrix_fhss_apply||
            command==Command::matrix_zoom_in||command==Command::matrix_zoom_out||
            command==Command::matrix_run_suite||command==Command::matrix_cancel_suite||
            command==Command::matrix_run_hf_suite||command==Command::matrix_run_all_suites||
@@ -189,6 +191,12 @@ const std::vector<Control>& screen() {
         [] {auto c=matrix_page(Kind::text,Field::matrix_link_carrier,Command::none,Page::console,0,"Carrier frequency",
                     "Auto uses the configured audio center plus the RF shift. An explicit frequency is the absolute carrier, including the RF shift. Enter Hz or a frequency with units.");
             c.slot=Slot::matrix_link_carrier;c.byte_limit=64;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_fhss,Command::none,Page::console,0,"FHSS",
+                    "Select the configured RF Shift hopping schedule. Hops are illustrated frequency shifts and do not retune hardware.");
+            c.slot=Slot::matrix_fhss;c.open_upward=true;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_fhss_dwell,Command::none,Page::console,0,"FHSS dwell",
+                    "Auto uses 0.4 s at 800 MHz and above. Below 800 MHz it uses 40 s unless a shorter dwell reaches Observer/RX above 1× with full-spectrum monitoring.");
+            c.slot=Slot::matrix_fhss_dwell;c.open_upward=true;return c;}(),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_link_baseband,Command::none,Page::console,1,"Baseband osc.",
                     "Sets the relative audio-clock error used by the receiver's clock trials. GPSDO estimates apply to usable output within the tolerance shown on Matrix Modem.");
             c.slot=Slot::matrix_link_baseband;return c;}(),
@@ -217,7 +225,7 @@ const std::vector<Control>& screen() {
         [] {auto c=matrix_page(Kind::text,Field::matrix_link_command,Command::none,Page::console,0,"Link command",
                     "Copy the current command line, or paste a Matrix link command and select Load.");
             c.slot=Slot::matrix_link_command;c.multiline=true;c.scrollable=true;c.tab_navigation=true;
-            c.byte_limit=8192;c.font_size=12;c.developer_only=true;return c;}(),
+            c.byte_limit=16384;c.font_size=12;c.developer_only=true;return c;}(),
         [] {auto c=console_header_action(Command::matrix_load_link_command,Slot::matrix_load_link_command,"Load",
                                         "Load a Matrix link configuration from the command box.");
             c.developer_only=true;return c;}(),
@@ -373,7 +381,7 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::choice, Field::matrix_hold, Command::none, Page::matrix_setup, 7,
                     "Cells per tone visit", "More cells in a visit lower the symbol rate. The tone spacing stays fixed."),
         matrix_page(Kind::choice, Field::matrix_hopping, Command::none, Page::matrix_setup, 7,
-                    "Tone hopping", "Experimental 0.4 s two-tone hopping requires the 6.25 Hz rate / 6.25 Hz spacing waveform, one cell per tone, and the standard position pool."),
+                    "Experimental two-tone mode", "Experimental in-band 0.4 s two-tone hopping requires the 6.25 Hz rate / 6.25 Hz spacing waveform, one cell per tone, and the standard position pool. Matrix FHSS uses the separate RF Shift list."),
         matrix_page(Kind::text, Field::matrix_epoch, Command::none, Page::matrix_setup, 9,
                     "Address epoch", "Use the same address epoch at both stations. Scheduled UTC sets the waveform address for each transmission."),
         matrix_page(Kind::text, Field::matrix_en0, Command::none, Page::matrix_simulation, 1,
@@ -563,6 +571,28 @@ const std::vector<Control>& screen() {
         suite_overlap(Slot::matrix_suite_overlap_3,Field::matrix_suite_overlap_3,"Run 3 wrong-key overlap"),
         suite_panel_control(Slot::none,Kind::label,Slot::matrix_suite_overlap_note,Command::none,
                             "Relative to intended signal · False Admissions ignores these settings"),
+        [] {
+            auto value=matrix_page(Kind::text,Field::matrix_fhss_list,Command::none,Page::matrix_fhss,0,
+                "RF Shift frequency list",
+                "Enter 2–200 unique nonnegative RF Shift frequencies. Bare numbers are Hz. "
+                "Use Hz, kHz, MHz, GHz or THz, separated by commas, semicolons or newlines. "
+                "A # starts a comment through the end of the line. Hops are illustrated frequency shifts and do not retune hardware.");
+            value.slot=Slot::matrix_fhss_list;
+            value.multiline=true;value.scrollable=true;value.tab_navigation=true;value.byte_limit=8192;
+            value.purpose=ControlPurpose::setup;
+            return value;
+        }(),
+        [] {
+            auto value=readout(Field::matrix_fhss_status,"Schedule and validation",Page::matrix_fhss,0);
+            value.slot=Slot::matrix_fhss_status;value.scrollable=true;
+            return value;
+        }(),
+        [] {
+            auto value=matrix_page(Kind::action,Field::count,Command::matrix_fhss_apply,Page::matrix_fhss,0,
+                "Apply list","Validate and apply the RF Shift frequency list. Configure the same list and dwell at the peer.");
+            value.slot=Slot::matrix_fhss_apply;
+            return value;
+        }(),
         [] {
             auto value=matrix_page(Kind::toggle,Field::matrix_suite_test_to_fail,Command::none,Page::matrix_test_suite,
                                    0,"Test to Fail",

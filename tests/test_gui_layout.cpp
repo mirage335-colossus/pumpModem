@@ -679,6 +679,18 @@ void matrix_console_geometry() {
         const auto baseband=layout[Slot::matrix_link_baseband],shift=layout[Slot::matrix_link_shift_oscillator];
         const auto spread=layout[Slot::matrix_link_spread],rf_shift=layout[Slot::matrix_link_rf_shift];
         const auto link_status=layout[Slot::matrix_link_status],qr=layout[Slot::matrix_qr];
+        const auto carrier=layout[Slot::matrix_link_carrier],fhss=layout[Slot::matrix_fhss];
+        const auto dwell=layout[Slot::matrix_fhss_dwell];
+        const auto list=layout[Slot::matrix_fhss_list],schedule=layout[Slot::matrix_fhss_status];
+        const auto apply=layout[Slot::matrix_fhss_apply];
+        check(carrier.y==fhss.y&&fhss.y==dwell.y&&dwell.y==link_status.y&&
+              carrier.x+carrier.w<fhss.x&&fhss.x+fhss.w<dwell.x&&dwell.x+dwell.w<link_status.x&&
+              fhss.w>0&&dwell.w>0,
+              "Matrix FHSS selectors must follow the carrier and precede link status");
+        check(list.y==schedule.y&&list.x+list.w<schedule.x&&list.y+list.h<apply.y&&
+              apply.x==list.x&&apply.y+apply.h<=size.h-margin&&schedule.y+schedule.h<=size.h-margin&&
+              list.h>0&&schedule.h>0,
+              "Matrix FHSS list, schedule and Apply action must fit without overlap");
         const auto brightness=layout[Slot::matrix_qr_brightness],operation=layout[Slot::matrix_operation];
         const auto security=layout[Slot::matrix_security],key=layout[Slot::matrix_key_entry];
         const auto open=layout[Slot::matrix_open_keyfile],generate=layout[Slot::matrix_generate_keyfile];

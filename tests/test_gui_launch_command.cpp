@@ -490,6 +490,47 @@ void matrix_link_commands() {
     }
     rejects([]{(void)format_matrix_link({.cdma_channel=11});},
             "Out-of-range programmatic Matrix CDMA channel accepted");
+    for(const auto* profile:{"off","fake-fcc","fake-eu","fake-list"}) {
+        const auto patch=parse_matrix_link(std::string("--fhss=")+profile);
+        check(patch.fhss==profile&&!patch.fhss_dwell&&!patch.fhss_list&&
+              parse_matrix_link(format_matrix_link(patch))==patch,
+              "Matrix FHSS profile did not preserve omitted fields");
+    }
+    for(const auto* dwell:{"auto","0.4","1","2","4","10","20","40"}) {
+        const auto patch=parse_matrix_link(std::string("--fhss-dwell ")+dwell);
+        check(patch.fhss_dwell==dwell&&!patch.fhss&&!patch.fhss_list&&
+              parse_matrix_link(format_matrix_link(patch))==patch,
+              "Matrix FHSS dwell did not round trip independently");
+    }
+    const auto hopping=parse_matrix_link("--modem matrix --fhss fake-list --fhss-dwell 0.4 "
+                                         "--fhss-list '30.0015MHz,30.0075MHz' --cdma-channel 2");
+    check(hopping.fhss=="fake-list"&&hopping.fhss_dwell=="0.4"&&
+          hopping.fhss_list=="30001500,30007500"&&hopping.cdma_channel==2&&
+          parse_matrix_link(format_matrix_link(hopping))==hopping,
+          "Matrix FHSS settings failed to round trip with other link settings");
+    for(const auto* bad:{"--fhss unknown","--fhss-dwell 0.5","--fhss-dwell 0.40",
+                         "--fhss fake-eu --fhss fake-fcc","--fhss-dwell 4 --fhss-dwell 2",
+                         "--fhss-list '1MHz'","--fhss-list '1MHz,1MHz'",
+                         "--fhss-list '1MHz,2MHz' --fhss-list '3MHz,4MHz'","--fhss-list-file x"})
+        rejects([&]{(void)parse_matrix_link(bad);},std::string("Invalid Matrix FHSS command accepted: ")+bad);
+    rejects([]{(void)format_matrix_link({.fhss_dwell="3"});},
+            "Invalid programmatic Matrix FHSS dwell accepted");
+    // A full list may use the entire list byte allowance in addition to the
+    // surrounding command. Exercise both text and already split entry points.
+    std::string list;
+    for(unsigned i=0;i<200;++i) {
+        if(i)list+=',';
+        list+=std::to_string(30000000+i);
+    }
+    const auto canonical=list;
+    list.append(8192-list.size(),' ');
+    const auto large=parse_matrix_link("--modem matrix --fhss fake-list --fhss-list '"+list+"'");
+    const std::vector<std::string> hop_arguments{"--modem","matrix","--fhss","fake-list","--fhss-list="+list};
+    check(large.fhss_list==canonical&&parse_matrix_link_arguments(hop_arguments)==large&&
+          parse_matrix_link(format_matrix_link(large))==large,
+          "Full Matrix FHSS list exceeded the link command routing allowance");
+    rejects([&]{(void)parse_matrix_link("--fhss-list '"+list+" '");},
+            "Oversized Matrix FHSS list accepted");
     // Both sides of a channel boundary must survive command export exactly.
     for(const double boundary:{8125.005,8125.015,30001512.5}) {
         for(const double hz:{std::nextafter(boundary,0.),boundary,
@@ -682,6 +723,20 @@ void startup() {
     })==27&&called==1,"GUI startup callback must run once with the parsed settings");
     check(invoke({},[&](Launch launch){++called;check(!launch.settings&&!launch.simulation,
         "ordinary GUI startup defaults must remain unchanged");return 0;})==0,"empty startup failed");
+    std::string full_list;
+    for(unsigned i=0;i<200;++i) {
+        if(i)full_list+=',';
+        full_list+=std::to_string(30000000+i);
+    }
+    const auto canonical_list=full_list;
+    full_list.append(8192-full_list.size(),' ');
+    check(invoke({"--fhss-list",full_list,"--fhss-dwell=20","--modem=matrix","--fhss","fake-list"},
+                 [&](Launch launch) {
+        check(!launch.settings&&launch.matrix_link&&launch.matrix_link->fhss=="fake-list"&&
+              launch.matrix_link->fhss_dwell=="20"&&launch.matrix_link->fhss_list==canonical_list,
+              "Matrix FHSS arguments did not reach the launcher callback");
+        return 41;
+    })==41,"Full Matrix FHSS list failed through the actual launcher");
     check(invoke({"--modem=matrix"},[](Launch launch) {
         Application app(std::move(launch));
         using F=ui::Field;

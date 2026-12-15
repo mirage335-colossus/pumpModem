@@ -37,6 +37,8 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     const bool long_hold = profile.long_tone_energy()||profile.sub9();
     if (long_hold && (options.helper || options.cover_ratio > 0))
         throw Error("Extended weak-signal Matrix preview supports DATA-only waveforms.");
+    if (profile.fhss.enabled() && (options.helper || options.cover_ratio > 0))
+        throw Error("FHSS Matrix preview supports DATA-only waveforms.");
     if (options.helper) {
         options.helper->validate();
         if (profile.position_pool != PositionPool::hf_guarded_128 ||
@@ -87,7 +89,7 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
 
     const auto total_rows = ((long_hold ? data_samples : composite.size()) + cell_samples - 1) / cell_samples;
     const auto row_count = std::min(maximum_preview_rows, total_rows);
-    const double noise_power = double(profile.block_samples()) /
+    const double noise_power = profile.data_energy_samples() /
         (std::pow(10.0, options.block_en0_db / 10.0) * cell_samples);
     TransmitPreview result;
     result.rows.resize(row_count);
@@ -112,6 +114,10 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
         spectrum.fill({});
         std::copy_n(composite.begin() + static_cast<std::ptrdiff_t>(stored_sample),
                     available, spectrum.begin());
+        if (long_hold && profile.fhss.enabled()) {
+            for (std::size_t i = 0; i < available; ++i)
+                spectrum[i] *= profile.fhss_gain(first_sample + i);
+        }
         fft(spectrum, false, plan, stop);
         auto& output = result.rows[row_index];
         output.first_sample = first_sample;

@@ -671,7 +671,8 @@ bool same_schedule(const Schedule& a, const Schedule& b) {
     return a.ordinal == b.ordinal && a.utc_opening == b.utc_opening &&
            a.word_mask == b.word_mask && a.hop_shift_bins == b.hop_shift_bins &&
            std::ranges::equal(a.tones, b.tones, [](const Tone& x, const Tone& y) {
-               return x.symbol == y.symbol && x.phase_quarters == y.phase_quarters && x.position == y.position;
+               return x.symbol == y.symbol && x.phase_quarters == y.phase_quarters &&
+                      x.fhss_channel == y.fhss_channel && x.position == y.position;
            });
 }
 
@@ -936,6 +937,256 @@ void check_sub9_waveform(const datapump::Crypto& key) {
     check_slice(31 * tone_frames + 201 * audio_rate - 52);
 }
 
+void check_fhss_planning() {
+    Profile p{.copies = 1, .address_mode = AddressMode::utc};
+    const Fhss list{.mode = FhssMode::list, .shifts_hz = {1e6, 2e6, 3e6, 4e6}};
+    p.rf_shift_hz = 800e6 - p.transmit_audio_center_hz();
+    configure_fhss(p, list, 20.);
+    require(p.fhss.dwell_ms == 400, "Matrix FHSS failed to apply the 800 MHz boundary at the RF carrier");
+    p.rf_shift_hz -= 1.;
+    configure_fhss(p, list, 90.);
+    require(p.fhss.dwell_ms == 40000, "Matrix granted a strong signal an unearned hopping advantage");
+    configure_fhss(p, list, 20.);
+    require(p.fhss.dwell_ms == 2000, "Matrix did not choose the longest shorter dwell clearing 1x");
+    const auto ratio = [](const Profile& p) {
+        LinkPlan plan{.profile = p, .fits = true, .cn0_db_hz = 20.,
+                      .word_seconds = p.block_samples() / p.iq_rate_hz()};
+        return radiometer_data_time_ratio(plan).value();
+    };
+    const auto original = ratio(p);
+    require(original > 1., "Matrix shorter dwell did not reach the displayed Observer/RX target");
+    // Watching the entire hop set does not require integrating noise from
+    // the unoccupied gaps. Moving the same four channels farther apart
+    // cannot change the estimate.
+    auto sparse = list;
+    sparse.shifts_hz = {1e6, 1e9, 2e9, 3e9};
+    configure_fhss(p, sparse, 20.);
+    require(p.fhss.dwell_ms == 2000 && ratio(p) == original,
+            "Matrix observer lost coverage of widely separated channels");
+    // The full bank gets every burst, including repeat visits. Two
+    // disjoint channels double the independent noise bandwidth. At half
+    // the C/N0 a single channel therefore needs the same number of looks.
+    configure_fhss(p, Fhss{.mode = FhssMode::list, .dwell_ms = 400, .shifts_hz = {1e6, 3e9}});
+    const auto active_seconds = (p.data_energy_samples() +
+        2. * p.ramp_samples() * (p.block_samples() / p.dwell_samples())) / p.iq_rate_hz();
+    const LinkPlan full_bank{.profile = Profile{}, .fits = true,
+        .cn0_db_hz = 20. - 10. * std::log10(2.), .word_seconds = 2. * active_seconds};
+    require(ratio(p) <= radiometer_data_time_ratio(full_bank).value() + 1.e-10,
+            "Matrix Observer/RX assumed the observer missed some transmitted hops");
+    auto crowded = list;
+    crowded.shifts_hz = {1e6, 1e6+1, 1e6+2, 1e6+3};
+    configure_fhss(p, crowded, 20.);
+    require(p.fhss.dwell_ms == 40000 && ratio(p) < 1.,
+            "Matrix double-counted noise bandwidth in overlapping hops");
+    const auto named = [&](FhssMode mode, double rf, unsigned count, double spacing, unsigned dwell) {
+        p.rf_shift_hz = rf - p.transmit_audio_center_hz();
+        configure_fhss(p, Fhss{.mode = mode});
+        const auto& shifts = p.fhss.shifts_hz;
+        require(p.fhss.dwell_ms == dwell && shifts.size() == count && shifts[1] - shifts[0] == spacing,
+                "Matrix illustrated RF channel plan or dwell changed");
+    };
+    named(FhssMode::fcc, 450e6, 200, 2750., 40000);
+    named(FhssMode::eu, 144e6, 200, 2750., 40000);
+    named(FhssMode::fcc, 915e6, 50, 25000., 400);
+    named(FhssMode::eu, 865e6, 47, 100000., 400);
+    configure_fhss(p, Fhss{.mode = FhssMode::eu, .dwell_ms = 10000}, 20.);
+    require(p.fhss.dwell_ms == 10000, "Matrix ignored the manual dwell");
+    configure_fhss(p, {});
+    require(p.fhss == Fhss{}, "Matrix kept a stale RF schedule after disabling FHSS");
+
+    LinkInputs inputs{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 130.,
+        .noise_dbm_hz = -137., .reserve_db = 10., .shift_hz = 14e6, .baseband_oscillator = "crystal",
+        .shift_oscillator = "ic-7100", .spread = "ft8-disturbed", .fhss = {.mode = FhssMode::fcc}};
+    const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
+    require(plan.fits && plan.profile.fhss.enabled() && plan.margin_db >= inputs.reserve_db &&
+            plan.word_seconds == plan.profile.block_samples() / plan.profile.iq_rate_hz() &&
+            radiometer_data_time_ratio(plan).has_value(), "Matrix default link lost its FHSS timing or margin");
+}
+
+void check_fhss(const datapump::Crypto& key) {
+    using namespace std::chrono_literals;
+    constexpr std::uint64_t ordinal = 731;
+    constexpr std::uint16_t payload = 0x16d;
+    const Fhss channels{.mode = FhssMode::list, .dwell_ms = 400,
+                        .shifts_hz = {0., 10'000., 20'000., 30'000., 40'000., 50'000.}};
+    Profile base{.epoch = 0x1020304050607080ULL, .fhss = channels};
+    const auto preview = [&](const Profile& profile, const datapump::Crypto& k, std::uint64_t address) {
+        const auto n = 1 + (profile.block_samples() - 1) / profile.dwell_samples();
+        return fhss_shifts(profile, k, address, {}, 0, n);
+    };
+    const auto shifts = preview(base, key, ordinal);
+    require(shifts.size() >= 2 * channels.shifts_hz.size() && shifts == preview(base, key, ordinal),
+            "Matrix FHSS did not repeat its keyed schedule");
+    for (std::size_t first = 0; first + channels.shifts_hz.size() <= shifts.size(); first += channels.shifts_hz.size()) {
+        std::vector<double> cycle(shifts.begin() + first, shifts.begin() + first + channels.shifts_hz.size());
+        std::ranges::sort(cycle);
+        require(cycle == channels.shifts_hz, "Matrix FHSS cycle is not a permutation of the configured list");
+    }
+    require(fhss_shifts(base, key, ordinal, {}, 3, 5) == std::vector<double>(shifts.begin() + 3, shifts.begin() + 8),
+            "Matrix FHSS random access changed the hop order");
+    const auto schedule = make_schedule(base, key, ordinal);
+    require(same_schedule(schedule, make_schedule(base, key, ordinal)), "Matrix FHSS schedule is not repeatable");
+    for (std::size_t i = 0; i < schedule.tones.size(); ++i) {
+        const auto channel = schedule.tones[i].fhss_channel;
+        require(channel < channels.shifts_hz.size() &&
+                channels.shifts_hz[channel] == shifts[base.tone_offset(i) / base.dwell_samples()],
+                "Matrix FHSS tone did not use the RF shift at its onset");
+    }
+
+    auto changed = base;
+    changed.nominal_shift_hz = 10;
+    require(changed.channel_address() == base.channel_address() && preview(changed, key, ordinal) == shifts &&
+            same_schedule(schedule, make_schedule(changed, key, ordinal)),
+            "Matrix FHSS changed within the same nominal FDMA interval");
+    changed = base;
+    changed.rf_shift_hz = 25'000.;
+    require(preview(changed, key, ordinal) != shifts, "Matrix FHSS ignored the FDMA address");
+    changed = base;
+    changed.cdma_channel = 1;
+    require(preview(changed, key, ordinal) != shifts, "Matrix FHSS ignored the CDMA address");
+    require(preview(base, key, ordinal + 1) != shifts, "Matrix FHSS ignored the word address");
+    changed = base;
+    changed.epoch++;
+    require(preview(changed, key, ordinal) != shifts, "Matrix FHSS ignored the epoch");
+    changed = base;
+    changed.fhss.shifts_hz.back() += 5000.;
+    require(preview(changed, key, ordinal) != shifts, "Matrix FHSS ignored a list value");
+    changed = base;
+    std::swap(changed.fhss.shifts_hz[0], changed.fhss.shifts_hz[1]);
+    require(preview(changed, key, ordinal) != shifts, "Matrix FHSS ignored list order");
+    std::array<std::uint8_t, 64> root_a{}, root_b{};
+    root_a.fill(0x42);
+    root_b.fill(0xb7);
+    const auto other_key = datapump::Crypto::from_independent_roots(root_a, root_b);
+    require(preview(base, other_key, ordinal) != shifts, "Matrix FHSS ignored the key");
+
+    auto utc = base;
+    utc.address_mode = AddressMode::utc;
+    constexpr std::uint64_t opening = 900'000'001;
+    const auto first = make_utc_opening_schedule(utc, key, opening);
+    const auto restarted = make_utc_opening_schedule(utc, key, opening + 1);
+    require(first.ordinal == restarted.ordinal && first.utc_opening != restarted.utc_opening,
+            "Matrix FHSS restart fixture no longer shares a UTC bucket");
+    const auto utc_count = 1 + (utc.block_samples() - 1) / utc.dwell_samples();
+    const auto utc_first = fhss_shifts(utc, key, first.ordinal, opening, 0, utc_count);
+    const auto utc_restart = fhss_shifts(utc, key, restarted.ordinal, opening + 1, 0, utc_count);
+    require(utc_first != utc_restart &&
+            same_schedule(first, make_utc_opening_schedule(utc, key, opening)),
+            "Matrix FHSS UTC restart did not independently address the opening");
+
+    const auto rejects = [](auto&& operation) {
+        try { operation(); } catch (const std::invalid_argument&) { return true; }
+        return false;
+    };
+    const auto reject_profile = [&](const Profile& profile) {
+        require(rejects([&] { profile.validate(); }), "Matrix accepted invalid FHSS settings");
+    };
+    changed = base;
+    changed.fhss.dwell_ms = 401;
+    reject_profile(changed);
+    changed = base;
+    changed.fhss.shifts_hz = {0.};
+    reject_profile(changed);
+    changed.fhss.shifts_hz = {0., 0.};
+    reject_profile(changed);
+    changed.fhss.shifts_hz = {-1., 0.};
+    reject_profile(changed);
+    changed.fhss.shifts_hz = {0., std::numeric_limits<double>::quiet_NaN()};
+    reject_profile(changed);
+    changed.fhss.shifts_hz.assign(201, 0.);
+    reject_profile(changed);
+    changed = base;
+    changed.hopping = true;
+    reject_profile(changed);
+    changed = base;
+    changed.waveform = Waveform::sub9;
+    reject_profile(changed);
+    changed = base;
+    changed.cells_per_tone = 8;
+    reject_profile(changed);
+    require(rejects([&] { (void)fhss_shifts(base, key, ordinal, {}, shifts.size(), 1); }) &&
+            rejects([&] { (void)fhss_shifts(base, key, ordinal, {}, 0, 201); }),
+            "Matrix FHSS accepted an out-of-word or oversized preview");
+
+    for (const auto waveform : {Waveform::standard, Waveform::fast_62}) {
+        for (const unsigned dwell : {400u, 1000u}) {
+            auto profile = base;
+            profile.waveform = waveform;
+            profile.fhss.dwell_ms = dwell;
+            profile.validate();
+            const auto s = make_schedule(profile, key, ordinal);
+            const auto iq = modulate(profile, s, payload);
+            require(iq.size() == profile.block_samples(), "Matrix FHSS IQ length changed");
+            const auto group = profile.tones_per_hop();
+            const auto ramp = profile.ramp_samples();
+            const bool full = waveform == Waveform::standard && dwell == 400;
+            require(group && (s.tones.size() % group == 0) == full, "Matrix FHSS groups or final dwell changed");
+            for (std::size_t t = 0; t < s.tones.size(); t += group) {
+                const auto end = std::min(t + group, s.tones.size()) - 1;
+                const auto dwell_start = profile.tone_offset(t) - profile.flat_offset();
+                const auto up = profile.tone_offset(t) - ramp;
+                const auto down = profile.tone_offset(end) + profile.tone_samples();
+                require(std::abs(iq[up]) < 1.e-6 && std::abs(iq[down + ramp - 1]) < 1.e-6 &&
+                        std::abs(iq[up + ramp / 2]) > .45 && std::abs(iq[up + ramp / 2]) < .55,
+                        "Matrix FHSS IQ guard ramps are incorrect");
+                for (auto p = dwell_start; p < up; ++p)
+                    require(std::abs(iq[p]) < 1.e-6, "Matrix FHSS emitted during the leading quiet guard");
+                const auto dwell_end = std::min(dwell_start + profile.dwell_samples(), iq.size());
+                for (auto p = down + ramp; p < dwell_end; ++p)
+                    require(std::abs(iq[p]) < 1.e-6, "Matrix FHSS emitted during the trailing quiet guard");
+            }
+            const AudioWaveform audio(profile, s, payload);
+            const auto pcm = modulate_audio(profile, s, payload);
+            require(pcm.size() == profile.audio_samples(iq.size()) && audio.size_samples() == pcm.size(),
+                    "Matrix FHSS PCM length differs from IQ duration");
+            // Seek across the beginning, a dwell boundary, and the final partial dwell.
+            for (const auto start : {std::size_t{0}, profile.audio_samples(profile.dwell_samples()) - 37,
+                                     pcm.size() - 97}) {
+                std::array<float, 128> chunk{};
+                const auto n = audio.render(chunk, start);
+                require(n == std::min(chunk.size(), pcm.size() - start), "Matrix FHSS PCM seek length changed");
+                for (std::size_t i = 0; i < n; ++i)
+                    require(std::abs(chunk[i] - pcm[start + i]) < 1.e-6,
+                            "Matrix FHSS PCM changed when rendered in chunks");
+            }
+            std::array<float, 128> split{};
+            const auto start = profile.audio_samples(profile.dwell_samples()) - 37;
+            require(audio.render(std::span(split).first(39), start) == 39 &&
+                    audio.render(std::span(split).subspan(39), start + 39) == split.size() - 39,
+                    "Matrix FHSS split PCM render failed");
+            for (std::size_t i = 0; i < split.size(); ++i)
+                require(std::abs(split[i] - pcm[start + i]) < 1.e-6, "Matrix FHSS PCM split changed samples");
+        }
+    }
+
+    auto rolling = base;
+    rolling.copies = 1;
+    rolling.cells_per_tone = 800;
+    rolling.fhss.dwell_ms = 10000;
+    rolling.validate();
+    require(rolling.long_tone_energy() && !rolling.guarded_hops(), "Matrix FHSS rolling geometry changed");
+    const auto dwell = rolling.dwell_samples();
+    const auto total = rolling.block_samples();
+    require(total % dwell != 0 && rolling.fhss_gain(0) == 0 &&
+            rolling.fhss_gain(dwell - 1) == 0 && rolling.fhss_gain(dwell) == 0 &&
+            rolling.fhss_gain(total - 1) == 0 && rolling.fhss_gain(total) == 0 &&
+            rolling.fhss_gain(dwell / 2) == 1 && rolling.fhss_gain(total - dwell / 8) == 1,
+            "Matrix FHSS rolling envelope did not guard complete and partial dwells");
+    const auto rolling_schedule = make_schedule(rolling, key, ordinal);
+    const AudioWaveform rolling_audio(rolling, rolling_schedule, payload);
+    const auto audio_dwell = rolling.audio_samples(dwell);
+    const auto audio_total = rolling_audio.size_samples();
+    for (const auto start : {audio_dwell - 50, audio_dwell + 300, audio_total - 200}) {
+        std::array<float, 128> whole{}, split{};
+        require(rolling_audio.render(whole, start) == whole.size() &&
+                rolling_audio.render(std::span(split).first(39), start) == 39 &&
+                rolling_audio.render(std::span(split).subspan(39), start + 39) == split.size() - 39,
+                "Matrix FHSS rolling PCM seek failed");
+        for (std::size_t i = 0; i < whole.size(); ++i)
+            require(std::abs(whole[i] - split[i]) < 1.e-6, "Matrix FHSS rolling PCM seek changed samples");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1001,5 +1252,7 @@ int main() {
     check_channel_address(key);
     check_wide_capture_waveform(key);
     check_sub9_waveform(key);
+    check_fhss_planning();
+    check_fhss(key);
     std::cout << "Matrix experimental wire vectors passed\n";
 }

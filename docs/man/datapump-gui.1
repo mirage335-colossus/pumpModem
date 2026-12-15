@@ -339,6 +339,16 @@ Zero Shift is allowed. Carrier follows by the same delta, preserving its
 difference from Shift. The list illustrates 0.4-second residence, with fixed
 audio IF and radio tuning. It has no regulatory profile.
 .TP
+.BI \-\-fhss-dwell " auto|0.4|1|2|4|10|20|40"
+Matrix only. Set the RF dwell in seconds. Matrix also accepts the above
+FHSS modes and inline Shift list. The Matrix FHSS tab is available without
+Developer mode. Auto chooses 0.4 s at and above 800 MHz. Below 800 MHz it
+uses 40 s unless a shorter dwell spans multiple hops per word and the
+modeled Observer/RX time ratio exceeds one. The observer monitors the
+entire hop set. Both endpoints need the same ordered list and resolved
+dwell. The keyed schedule changes the audio envelope and tone mapping.
+External tuning stays fixed.
+.TP
 .BI \-\-fhss-list-file " PATH"
 Load a regular text file using the same frequency syntax; # starts an end-of-line
 comment. Cannot be combined with --fhss-list. Files are validated before settings

@@ -84,6 +84,8 @@ struct MatrixLinkPatch {
     std::optional<MatrixPower> transmit_power;
     std::optional<double> path_loss_db, noise_dbm_hz, reserve_db, shift_hz;
     std::optional<std::string> baseband_oscillator, shift_oscillator, spread, waveform;
+    // Omitted FHSS fields preserve the current selection and list.
+    std::optional<std::string> fhss, fhss_dwell, fhss_list;
     // Omission preserves the current declaration. Any supplied mode replaces it.
     std::optional<MatrixCarrierMotion> carrier_motion;
     std::optional<MatrixCarrier> carrier;

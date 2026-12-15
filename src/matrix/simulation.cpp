@@ -587,7 +587,7 @@ public:
     LongSource(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
                std::optional<std::uint64_t> utc_opening, std::span<const std::uint16_t> payloads,
                std::span<const SimulationDataOutage> outages, std::stop_token stop)
-        : extent_(profile.block_samples() * payloads.size()), tone_samples_(profile.tone_samples()),
+        : profile_(profile), extent_(profile.block_samples() * payloads.size()), tone_samples_(profile.tone_samples()),
           interpolate_phases_(profile.sub9()), phases_(detail::iq_grid_phases()),
           response_(long_tone_interpolation()) {
         // The bounded message needs only one selected tone per physical
@@ -645,7 +645,16 @@ public:
 private:
     std::complex<double> fractional_sample(std::uint64_t center, std::size_t phase) const {
         const auto local = center % tone_samples_;
-        if (center < extent_ && local >= detail::interpolation_left &&
+        // The cached sinusoid response is valid only when the complete sinc
+        // aperture lies on the flat part of the FHSS envelope. At a ramp or
+        // quiet edge, interpolate the gated integer samples themselves.
+        const bool flat_gate = !profile_.fhss.enabled() ||
+            (profile_.long_tone_energy() &&
+            (center >= detail::interpolation_left &&
+             profile_.fhss_gain((center - detail::interpolation_left) % profile_.block_samples()) == 1.f &&
+             profile_.fhss_gain((center + detail::interpolation_taps - detail::interpolation_left - 1) %
+                                profile_.block_samples()) == 1.f));
+        if (center < extent_ && local >= detail::interpolation_left && flat_gate &&
             tone_samples_ - local > detail::interpolation_taps - detail::interpolation_left - 1) {
             const auto tone = tone_at(center);
             if (tone == detail::simulation_muted_tone) return {};
@@ -676,10 +685,46 @@ private:
 
     std::complex<double> integer_sample(std::uint64_t coordinate) const {
         if (coordinate >= extent_) return {};
+        if (profile_.fhss.enabled() && !profile_.long_tone_energy()) {
+            // Random-access sources used by overlap and false-admission
+            // simulations must follow the same guarded dwell layout as
+            // modulate_into, including the keyed edge ramps.
+            const auto word = coordinate / profile_.block_samples();
+            const auto local = static_cast<std::size_t>(coordinate % profile_.block_samples());
+            const auto group = local / profile_.dwell_samples();
+            const auto in_dwell = local % profile_.dwell_samples();
+            const auto first = group * profile_.tones_per_hop();
+            if (first >= profile_.tone_count()) return {};
+            const auto count = std::min(profile_.tones_per_hop(), profile_.tone_count() - first);
+            const auto flat = profile_.flat_offset();
+            const auto ramp = profile_.ramp_samples();
+            const auto end = flat + count * tone_samples_;
+            std::size_t tone_index, phase_sample;
+            double gain = 1.;
+            if (in_dwell >= flat - ramp && in_dwell < flat) {
+                tone_index = first;
+                const auto offset = in_dwell - (flat - ramp);
+                phase_sample = (offset % cell_samples + cell_samples - ramp % cell_samples) % cell_samples;
+                gain = .5 - .5 * std::cos(std::numbers::pi * double(offset) / double(ramp - 1));
+            } else if (in_dwell >= flat && in_dwell < end) {
+                tone_index = first + (in_dwell - flat) / tone_samples_;
+                phase_sample = (in_dwell - flat) % tone_samples_;
+            } else if (in_dwell >= end && in_dwell - end < ramp) {
+                tone_index = first + count - 1;
+                phase_sample = tone_samples_ + in_dwell - end;
+                gain = .5 + .5 * std::cos(std::numbers::pi * double(in_dwell - end) / double(ramp - 1));
+            } else return {};
+            const auto tone = tones_[word * profile_.tone_count() + tone_index];
+            if (tone == detail::simulation_muted_tone) return {};
+            return oscillator(tone, phase_sample) * gain;
+        }
         const auto tone = tone_at(coordinate);
-        return tone == detail::simulation_muted_tone ? std::complex<double>{} : oscillator(tone, coordinate);
+        if (tone == detail::simulation_muted_tone) return {};
+        const auto value = oscillator(tone, coordinate);
+        return profile_.fhss.enabled() ? value * double(profile_.fhss_gain(coordinate % profile_.block_samples())) : value;
     }
 
+    Profile profile_;
     std::uint64_t extent_, tone_samples_;
     bool interpolate_phases_;
     const std::array<std::complex<double>, cell_samples>& phases_;
@@ -915,7 +960,15 @@ public:
         for (const auto& outage : outages) {
             if (!outage.phase_resets_on_return()) continue;
             const auto word = source.data_start + outage.word_index * profile.block_samples();
-            const auto after = word + (outage.first_tone + outage.tone_count) * profile.tone_samples();
+            const auto returning_tone = outage.first_tone + outage.tone_count;
+            auto return_start = profile.tone_offset(returning_tone);
+            // The first tone of a guarded dwell starts with a ramp. Keep the
+            // phase change in the muted interval before that ramp. The phase
+            // table changes only at cell boundaries, including when a dwell
+            // or its guard is shorter than a cell.
+            if (const auto group = profile.tones_per_hop(); group && returning_tone % group == 0)
+                return_start -= profile.ramp_samples();
+            const auto after = (word + return_start) / cell_samples * cell_samples;
             const auto event_seed = random_process_mix(seed ^ random_process_mix(outage.word_index));
             std::mt19937_64 phase_random(event_seed ^ 0x508c34718a82c13dULL);
             auto& event = events_.emplace_back(after, tau * (std::generate_canonical<double, 53>(phase_random) - .5));
@@ -1458,8 +1511,8 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
     if ((!observe && !observe_tone) || !source.physical_end || stop.stop_requested()) return;
     constexpr std::size_t max_rows = 512;
     const bool long_hold = uses_streamed_source(profile);
-    // Each long tone repeats the same cell. Sample its first cell so the
-    // transmit waterfall spans the holds and the scope sees the keyed phase.
+    // Each long tone repeats the same cell. For gated holds sample the
+    // first flat cell, keeping the waterfall and scope aligned.
     const auto row_step = long_hold ? profile.tone_samples() : std::size_t(cell_samples);
     const auto rows = 1 + (source.physical_end - 1) / row_step;
     try {
@@ -1472,6 +1525,10 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
             if (stop.stop_requested()) return;
             CaptureRow row;
             row.first_sample = index * row_step;
+            if (long_hold && profile.fhss.enabled()) {
+                const auto slot = index % profile.tone_count();
+                row.first_sample += detail::transmit_scope_offset(profile, slot) - profile.tone_offset(slot);
+            }
             row.sample_count = std::min<std::size_t>(cell_samples, source.physical_end - row.first_sample);
             if (long_hold) row.snapshot_step_samples = row_step;
             if (long_hold) {
@@ -1509,6 +1566,8 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
         throw std::length_error("Matrix simulation source horizon overflows");
     if (uses_streamed_source(profile) && (settings.helper || settings.cover_power_ratio))
         throw std::invalid_argument("Long and Sub9 Matrix simulations require Helper and cover off");
+    if (profile.fhss.enabled() && (settings.helper || settings.cover_power_ratio))
+        throw std::invalid_argument("FHSS Matrix simulations require Helper and cover off");
     std::size_t lead = 0, tail = 0;
     if (settings.helper) {
         settings.helper->validate();
@@ -1534,7 +1593,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     const auto source_bytes = simulation_source_workspace_bytes(profile, payloads.size(), settings.helper,
                                                                 settings.wrong_key_overlap_db.has_value());
     if (uses_streamed_source(profile)) {
-        const bool device_render = !profile.sub9() && settings.oscillators &&
+        const bool device_render = !profile.sub9() && !profile.fhss.enabled() && settings.oscillators &&
             (settings.channel == Channel::diffuse || settings.channel == Channel::flat) &&
             settings.path_gains.empty() && settings.impulses.empty() && !settings.radio_restart;
         check_operation_workspace(profile, search, source_bytes, device_render);
@@ -1553,14 +1612,26 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     for (std::size_t message = 0; message < payloads.size(); ++message) {
         if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
         execution::checkpoint();
+        if (payloads[message] == quiet_transmit_slot) {
+            source.resize(source.size() + block);
+            continue;
+        }
         const auto schedule = detail::transmission_word_schedule(profile, key, first_ordinal, message, utc_opening);
         const auto first = source.size();
         source.resize(first + block);
         modulate_into(profile, schedule, payloads[message], std::span(source).subspan(first, block));
     }
     for (const auto& outage : settings.data_outages) {
-        const auto first = data_start + outage.word_index * block + profile.tone_offset(outage.first_tone);
-        std::ranges::fill(std::span(source).subspan(first, outage.tone_count * profile.tone_samples()), Sample{});
+        const auto word_start = data_start + outage.word_index * block;
+        for (std::size_t tone = outage.first_tone; tone < outage.first_tone + outage.tone_count; ++tone) {
+            auto first = word_start + profile.tone_offset(tone);
+            auto last = first + profile.tone_samples();
+            if (const auto group = profile.tones_per_hop(); group) {
+                if (tone % group == 0) first -= profile.ramp_samples();
+                if ((tone + 1) % group == 0 || tone + 1 == profile.tone_count()) last += profile.ramp_samples();
+            }
+            std::ranges::fill(std::span(source).subspan(first, last - first), Sample{});
+        }
     }
     if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
     add_cover(source, data_start, data_samples, profile, settings);
@@ -2021,7 +2092,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     }
     work.channel_center_fading_db = sample_channel_center_fading(profile, settings, payloads, source.data_start,
                                                                  static_direct, static_delayed);
-    const auto noise_variance = static_cast<double>(profile.block_samples()) /
+    const auto noise_variance = profile.data_energy_samples() /
                                 std::pow(10.0, settings.block_en0_db / 10.0);
     const background_noise::Config noise_config{.mode = background_noise::Mode::RelativeWatts,
         .value = noise_variance, .reference_mean_square = 1., .reference_watts = 1.};
@@ -2441,7 +2512,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             work.render_status = "Vulkan render adapter unavailable: " + error;
     };
     const bool gpu_required = search.compute == Compute::gpu;
-    if (!restart && search.compute != Compute::cpu && use_batches && source.long_source &&
+    if (!restart && search.compute != Compute::cpu && use_batches && source.long_source && !profile.fhss.enabled() &&
         (gpu_required || output_count >= 3 * buffer_samples)) {
         if (settings.channel == Channel::bounded_rays || !path_levels.empty() || !impulse_levels.empty()) {
             work.render_status = "CPU renderer for the selected channel effects";
@@ -2470,6 +2541,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         } else {
             work.render_status = "CPU renderer for this capture length";
         }
+    } else if (!restart && profile.fhss.enabled() && profile.long_tone_energy()) {
+        work.render_status = "CPU renderer for gated FHSS source; receiver scoring retains selected backend";
     } else if (!restart && gpu_required) {
         work.render_status = "CPU renderer for this simulation model";
     }

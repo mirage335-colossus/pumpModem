@@ -1716,6 +1716,69 @@ std::string matrix_fsk_prefix(const matrix::Profile& profile) {
         " Hz rate / "+launch_command::format_number(profile.tone_spacing_hz())+" Hz spacing";
 }
 
+void matrix_fhss_controls_and_link_round_trip() {
+    using F=ui::Field;
+    using C=ui::Command;
+    constexpr auto page=ui::Page::matrix_fhss;
+    Application app({.simulation_only=true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select_page(ui::Page::console);
+    const auto& hopping=matrix_console_field(F::matrix_fhss);
+    const auto& dwell=matrix_console_field(F::matrix_fhss_dwell);
+    const auto& list=matrix_page_control(F::matrix_fhss_list,page);
+    const auto& status=matrix_page_control(F::matrix_fhss_status,page);
+    const auto& apply=matrix_page_action(C::matrix_fhss_apply,page);
+    const auto ids=[](const auto& options) {
+        std::vector<std::string> result;
+        for(const auto& option:options)result.push_back(option.id);
+        return result;
+    };
+    check(app.control(hopping).visible&&app.control(dwell).visible&&
+          app.field(F::matrix_fhss).selected=="off"&&app.field(F::matrix_fhss_dwell).selected=="auto"&&
+          ids(app.field(F::matrix_fhss).options)==std::vector<std::string>{"off","fake-fcc","fake-eu","fake-list"}&&
+          ids(app.field(F::matrix_fhss_dwell).options)==std::vector<std::string>{"auto","0.4","1","2","4","10","20","40"},
+          "Matrix Console omitted FHSS choices or changed the defaults");
+    const auto sizing=app.window_sizing();
+    const auto tabs=app.tab_layout(sizing.min_width,sizing.min_height);
+    const auto tab=std::find_if(tabs.begin(),tabs.end(),[](const auto& t){return t.visible&&t.page==page;});
+    const auto suite=std::find_if(tabs.begin(),tabs.end(),[](const auto& t){return t.visible&&t.page==ui::Page::matrix_test_suite;});
+    check(tab!=tabs.end()&&suite!=tabs.end()&&tab->frame.x+tab->frame.w<=suite->frame.x,
+          "Matrix FHSS tab is missing or follows Test Suites");
+
+    app.select(F::matrix_fhss,"fake-eu");
+    app.select(F::matrix_fhss_dwell,"4");
+    app.select_page(page);
+    check(app.control(list).visible&&app.control(status).visible&&app.control(apply).enabled&&
+          list.multiline&&list.scrollable&&list.byte_limit==8192&&
+          app.field(F::matrix_fhss_status).text.find("RF")!=std::string::npos&&
+          (app.field(F::matrix_fhss_status).text.find("dwell")!=std::string::npos||
+           app.field(F::matrix_fhss_status).text.find("Dwell")!=std::string::npos),
+          "Matrix FHSS page omitted the list editor or RF schedule");
+    app.edit(F::matrix_fhss_list,"14 MHz, 14.01 MHz\n14.02 MHz");
+    app.activate(apply);
+    const auto command=[&] {return launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);};
+    const auto accepted=command();
+    check(app.field(F::matrix_fhss).selected=="fake-list"&&accepted.fhss=="fake-list"&&
+          accepted.fhss_dwell=="4"&&accepted.fhss_list.has_value(),
+          "Matrix FHSS list did not activate with the selected dwell");
+    app.edit(F::matrix_fhss_list,"14 MHz, 14000 kHz");
+    app.activate(apply);
+    check(command()==accepted&&app.field(F::matrix_fhss).selected=="fake-list"&&
+          !app.field(F::matrix_fhss_status).text.empty(),
+          "Invalid Matrix FHSS list replaced the active schedule");
+    app.select_page(ui::Page::console);
+    app.select(F::matrix_fhss_dwell,"1");
+    app.select(F::matrix_fhss,"off");
+    app.toggle(F::developer_mode,true);
+    app.edit(F::matrix_link_command,launch_command::format_matrix_link(accepted));
+    app.activate(matrix_console_command(C::matrix_load_link_command));
+    check(command()==accepted&&app.field(F::matrix_fhss).selected=="fake-list"&&
+          app.field(F::matrix_fhss_dwell).selected=="4",
+          "Matrix FHSS link settings did not round-trip");
+    app.close();
+}
+
 matrix::LinkPlan default_matrix_link_plan() {
     const matrix::Profile profile{.address_mode=matrix::AddressMode::utc};
     return matrix::plan_link({.transmit_dbm=10.*std::log10(2.),.path_loss_db=130.,
@@ -6436,6 +6499,7 @@ int main(int argc,char* argv[]) {
         automatic_scope_tracks_visible_tones();
         live_is_the_default();
         matrix_console_key_workflow();
+        matrix_fhss_controls_and_link_round_trip();
         matrix_console_cdma_channels();
         matrix_console_qr_preview_tracks_text_draft();
         matrix_console_applies_only_supported_plans();

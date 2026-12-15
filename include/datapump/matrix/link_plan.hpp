@@ -63,6 +63,7 @@ struct LinkInputs {
     // physical shift and the nominal dial are identical.
     std::optional<double> nominal_rf_shift_hz{};
     std::optional<unsigned> cdma_channel{};
+    Fhss fhss{};
 
     // Resolve the same nominal channel for manual and planned waveforms.
     void apply_channel(Profile&) const;
@@ -139,6 +140,10 @@ struct LinkPlan {
 // visits requests that exact hold.
 LinkPlan plan_link(const LinkInputs& inputs, Profile profile = {},
                    std::optional<Waveform> waveform = {});
+
+// Configure the selected IF waveform after resolving its nominal channel.
+// A manual waveform without a link estimate uses the frequency default.
+void configure_fhss(Profile&, const Fhss&, std::optional<double> cn0_db_hz = {});
 
 // Ideal known-noise radiometer detection time over one planned DATA word.
 // Uses the declared C/N0 unless a different receive level is supplied.
