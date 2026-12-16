@@ -1,6 +1,7 @@
 #include "datapump/matrix/modem.hpp"
 
 #include "datapump/crypto.hpp"
+#include "tone_transition.hpp"
 
 #include <openssl/evp.h>
 
@@ -77,11 +78,6 @@ UtcAddressRange utc_candidate_points(UtcTime first_capture_start, UtcTime last_c
     if (last - first >= limit)
         throw std::invalid_argument("Matrix UTC capture interval exceeds the supported point menu.");
     return {first, static_cast<unsigned>(last - first + 1)};
-}
-
-std::complex<float> tone_step(float cycles_per_sample) {
-    const float angle = static_cast<float>(tau) * cycles_per_sample;
-    return {std::cos(angle), std::sin(angle)};
 }
 
 void append_u32(std::vector<std::uint8_t>& bytes, std::uint32_t value) {
@@ -310,29 +306,14 @@ void validate_message(const Profile& profile, const Schedule& schedule, std::uin
     }
 }
 
-void render_iq_tone(std::span<Sample> destination, int bin, std::uint8_t phase_quarters, float amplitude,
-                    bool coded_mfsk) {
-    if (coded_mfsk) {
-        // Match the streamed source exactly through the final partial cell.
-        const auto& phases = detail::iq_grid_phases();
-        unsigned phase = phase_quarters * (cell_samples / 4u);
-        for (auto& value : destination) {
-            value = Sample(phases[phase & (cell_samples - 1u)]) * amplitude;
-            phase += unsigned(bin);
-        }
-        return;
-    }
-    const float cycles_per_sample = static_cast<float>(bin) / cell_samples;
-    const auto step = tone_step(cycles_per_sample);
-    const float phase = static_cast<float>(phase_quarters) * static_cast<float>(std::numbers::pi_v<double> / 2.0);
-    Sample value{std::cos(phase), std::sin(phase)};
-    for (std::size_t sample = 0; sample < destination.size(); ++sample) {
-        destination[sample] = value * amplitude;
-        value *= step;
-        if ((sample & 255U) == 255U) {
-            const auto magnitude = std::abs(value);
-            if (magnitude > 0.0f) value /= magnitude;
-        }
+void render_iq_tone(std::span<Sample> destination, int bin, std::uint8_t phase_quarters, float amplitude) {
+    // The oscillator returns to its keyed phase after every integral
+    // placement. Avoid accumulated recurrence error at the joins.
+    const auto& phases = detail::iq_grid_phases();
+    unsigned phase = phase_quarters * (cell_samples / 4u);
+    for (auto& value : destination) {
+        value = Sample(phases[phase & (cell_samples - 1u)]) * amplitude;
+        phase += unsigned(bin);
     }
 }
 
@@ -372,6 +353,42 @@ void apply_train_fades(std::span<Value> samples, std::size_t first, std::size_t 
 struct AudioFrequencies {
     std::int64_t center, bin, units_per_hz;
 };
+
+// Absolute word coordinates keep a seek into either half of a glide exact.
+template<class Select, class Rotate>
+void shape_tone(const Profile& profile, DataNeighbors adjacent, std::size_t index,
+                std::size_t onset, std::size_t duration, bool ramp_up, bool ramp_down,
+                unsigned rate, std::size_t first, std::size_t end, Select select, Rotate rotate) {
+    if (!profile.smooth_tones()) return;
+    const auto current = select(index);
+    const auto half = [&](DataTone old_tone, DataTone new_tone, bool after) {
+        if (!profile.contains_position(old_tone.position) || !profile.contains_position(new_tone.position)) return;
+        const int delta = int(new_tone.position) - int(old_tone.position);
+        const int quarters = int(new_tone.phase_quarters) - int(old_tone.phase_quarters);
+        if (!delta && !quarters) return;
+        const auto boundary = after ? onset : onset + duration;
+        const detail::ToneGlide glide(old_tone.position, new_tone.position, quarters, profile.bin_spacing_hz(), rate);
+        const auto support = static_cast<std::size_t>(std::ceil(glide.width / 2.));
+        const auto begin = std::max(first, after ? boundary : boundary - support);
+        const auto stop = std::min(end, after ? boundary + support : boundary);
+        for (auto i = begin; i < stop; ++i) {
+            const auto d = static_cast<unsigned>(after ? i - boundary : boundary - i);
+            rotate(i, detail::glide_phase(delta, glide, after, d, profile.bin_spacing_hz(), rate));
+        }
+    };
+    if (!ramp_up && (index || adjacent.previous))
+        half(index ? select(index - 1) : adjacent.previous_tone, current, true);
+    if (!ramp_down && (index + 1 < profile.tone_count() || adjacent.next))
+        half(current, index + 1 < profile.tone_count() ? select(index + 1) : adjacent.next_tone, false);
+}
+
+template<class Value>
+void fade_unguarded(const Profile& profile, std::span<Value> samples, std::size_t first,
+                    std::size_t length, unsigned rate, DataNeighbors adjacent) {
+    if (profile.smooth_tones())
+        apply_train_fades(samples, first, length, detail::train_edge_samples(profile, rate),
+                          {!adjacent.previous, !adjacent.next});
+}
 
 std::int64_t audio_phase_numerator(std::int64_t frequency, std::int64_t frame, std::int64_t units_per_hz) {
     if (units_per_hz == 8) return frequency * frame;
@@ -1059,6 +1076,14 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
         throw std::invalid_argument("Matrix output span must match the configured DATA block");
     const auto word = static_cast<std::uint16_t>((payload & 0x03ffU) ^ schedule.word_mask);
     const auto tone_samples = profile.tone_samples();
+    const auto select = [&](std::size_t i) { return selected_tone(schedule.tones[i], word); };
+    const auto render = [&](std::size_t i, std::size_t offset, bool up, bool down) {
+        const auto tone = select(i);
+        render_iq_tone(output.subspan(offset, tone_samples), int(tone.position) + first_bin,
+                       tone.phase_quarters, amplitude);
+        shape_tone(profile, adjacent, i, offset, tone_samples, up, down, profile.iq_rate(), 0, output.size(),
+                   select, [&](std::size_t sample, double phase) { output[sample] *= Sample(std::polar(1., phase)); });
+    };
     if (profile.guarded_hops()) {
         std::fill(output.begin(), output.end(), Sample{});
         const auto group = profile.tones_per_hop();
@@ -1074,9 +1099,8 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
                                schedule.tones[first_tone].phase_quarters, amplitude, true);
             for (auto tone_index = first_tone; tone_index < end_tone; ++tone_index) {
                 const auto offset = profile.tone_offset(tone_index, schedule.ordinal);
-                const auto bin = static_cast<int>(schedule.tones[tone_index].position[word]) + first_bin;
-                render_iq_tone(output.subspan(offset, tone_samples), bin,
-                               schedule.tones[tone_index].phase_quarters, amplitude, profile.coded_mfsk);
+                render(tone_index, offset, tone_index == first_tone && edge.ramp_up,
+                       tone_index == last_tone && edge.ramp_down);
             }
             const auto finish = profile.tone_offset(last_tone, schedule.ordinal) + tone_samples;
             if (edge.ramp_down)
@@ -1088,13 +1112,11 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
         return;
     }
     for (std::size_t tone_index = 0; tone_index < schedule.tones.size(); ++tone_index) {
-        const auto& tone = schedule.tones[tone_index];
-        const auto bin = static_cast<int>(tone.position[word]) + first_bin;
-        auto destination = output.subspan(tone_index * tone_samples, tone_samples);
         if (!profile.long_tone_energy()) {
-            render_iq_tone(destination, bin, tone.phase_quarters, amplitude, profile.coded_mfsk);
+            render(tone_index, tone_index * tone_samples, false, false);
             continue;
         }
+        auto destination = output.subspan(tone_index * tone_samples, tone_samples);
         detail::long_tone_cell(schedule, payload, tone_index, destination.first<cell_samples>(), amplitude);
         for (std::size_t offset = cell_samples; offset < destination.size(); offset += cell_samples)
             std::copy_n(destination.begin(), cell_samples, destination.begin() + offset);
@@ -1103,6 +1125,7 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
         for (std::size_t sample = 0; sample < output.size(); ++sample)
             output[sample] *= profile.fhss_gain(sample);
     }
+    fade_unguarded(profile, output, 0, output.size(), profile.iq_rate(), adjacent);
 }
 
 std::vector<Sample> modulate(const Profile& profile, const Schedule& schedule,
@@ -1166,20 +1189,29 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
     const AudioFrequencies frequencies{std::llround(profile_.transmit_audio_center_hz() * units_per_hz),
         std::llround(profile_.bin_spacing_hz() * units_per_hz), units_per_hz};
     const auto tone_audio_samples = profile_.audio_samples(profile_.tone_samples());
+    const auto render = [&](std::size_t i, std::size_t onset, bool up, bool down) {
+        if (onset > last_frame || onset + tone_audio_samples <= first_frame) return;
+        const auto& tone = tones_[i];
+        const int bin = int(tone.position) + first_bin;
+        render_audio_segment(destination, first_frame, onset, tone_audio_samples, frequencies, bin,
+                             tone.phase_quarters, amplitude_, onset, false, false, carrier_start_frame_);
+        shape_tone(profile_, adjacent_, i, onset, tone_audio_samples, up, down, audio_rate, first_frame,
+                   first_frame + count, [&](std::size_t index) { return tones_[index]; },
+                   [&](std::size_t frame, double correction) {
+                       const double phase = audio_phase(frequencies, bin, tone.phase_quarters, frame, onset,
+                                                        carrier_start_frame_);
+                       destination[frame - first_frame] = amplitude_ * static_cast<float>(std::cos(phase + correction));
+                   });
+    };
     if (!profile_.guarded_hops()) {
         const auto last_tone = last_frame / tone_audio_samples;
-        for (auto tone_index = first_frame / tone_audio_samples; tone_index <= last_tone; ++tone_index) {
-            const auto& tone = tones_[tone_index];
-            const auto tone_start = tone_index * tone_audio_samples;
-            const auto bin = static_cast<int>(tone.position) + first_bin;
-            render_audio_segment(destination, first_frame, tone_start, tone_audio_samples,
-                                 frequencies, bin, tone.phase_quarters, amplitude_, tone_start, false, false,
-                                 carrier_start_frame_);
-        }
+        for (auto i = first_frame / tone_audio_samples; i <= last_tone; ++i)
+            render(i, i * tone_audio_samples, false, false);
         if (profile_.fhss.enabled() && profile_.long_tone_energy()) {
             for (std::size_t sample = 0; sample < count; ++sample)
                 destination[sample] *= profile_.fhss_gain(first_frame + sample, audio_rate);
         }
+        fade_unguarded(profile_, destination, first_frame, sample_count_, audio_rate, adjacent_);
         return count;
     }
 
@@ -1209,12 +1241,9 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
                              frequencies, first_tone_bin, first.phase_quarters, amplitude_, first_start,
                              edge.ramp_up, false, carrier_start_frame_);
         for (auto tone_index = first_tone; tone_index < end_tone; ++tone_index) {
-            const auto& tone = tones_[tone_index];
             const auto tone_start = profile_.audio_samples(profile_.tone_offset(tone_index, ordinal_));
-            const auto bin = static_cast<int>(tone.position) + first_bin;
-            render_audio_segment(destination, first_frame, tone_start, tone_audio_samples,
-                                 frequencies, bin, tone.phase_quarters, amplitude_, tone_start, false, false,
-                                 carrier_start_frame_);
+            render(tone_index, tone_start, tone_index == first_tone && edge.ramp_up,
+                   tone_index == last_tone && edge.ramp_down);
         }
         render_audio_segment(destination, first_frame, finish, profile_.audio_samples(edge.end) - finish,
                              frequencies, last_tone_bin, last.phase_quarters, amplitude_, last_start,

@@ -223,11 +223,17 @@ struct Fhss {
     bool operator==(const Fhss&) const = default;
 };
 
-// Only immediately adjacent DATA words can share an envelope. A quiet slot,
-// the beginning of a train and its end are always separate transmission edges.
+struct DataTone {
+    std::uint16_t position = grid_positions; // No selected adjacent tone.
+    std::uint8_t phase_quarters = 0;
+};
+
+// Only immediately adjacent DATA words can share an envelope. Their
+// selected endpoint tones also determine the two halves of the glide.
 struct DataNeighbors {
     bool previous = false;
     bool next = false;
+    DataTone previous_tone{}, next_tone{};
 };
 
 struct Profile {
@@ -604,6 +610,7 @@ struct Profile {
         return (wide_offset_pool() ? cells_per_tone >= wide_offset_long_tone_holds.front() : cells_per_tone > 64) ||
             (cells_per_tone == wide_eme_coarse_hold && eme_rolling_waveform());
     }
+    constexpr bool smooth_tones() const { return !sub9() && !long_tone_energy(); }
     constexpr unsigned long_checkpoint_factor() const {
         // Dedicated EME waveforms retain each rolling checkpoint.
         if (eme_rolling_waveform()) return 1;
@@ -704,6 +711,10 @@ struct Tone {
     std::uint32_t phase_group_offset{};
 };
 
+inline DataTone selected_tone(const Tone& tone, std::uint16_t masked_word) {
+    return {tone.position[masked_word], tone.phase_quarters};
+}
+
 struct Schedule {
     std::vector<Tone> tones;
     std::vector<std::int8_t> hop_shift_bins;
@@ -736,16 +747,11 @@ public:
     std::size_t render(std::span<float> output, std::size_t first_frame) const;
 
 private:
-    struct ToneState {
-        std::uint16_t position{};
-        std::uint8_t phase_quarters{};
-    };
-
     Profile profile_;
     std::uint64_t ordinal_{};
     std::uint64_t carrier_start_frame_{};
     DataNeighbors adjacent_;
-    std::vector<ToneState> tones_;
+    std::vector<DataTone> tones_;
     std::size_t sample_count_{};
     float amplitude_{};
 };

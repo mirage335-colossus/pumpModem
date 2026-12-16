@@ -11,6 +11,7 @@
 #include <numbers>
 #include <optional>
 #include <ranges>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -84,6 +85,73 @@ inline std::uint16_t noise_word(const Crypto& temporary_key, std::uint64_t word)
     const auto bytes = temporary_key.stream(StreamPurpose::Scrambler, word, 0, 2);
     return static_cast<std::uint16_t>((bytes[0] | (unsigned(bytes[1]) << 8)) & 0x03ffU);
 }
+
+struct TransmissionWord {
+    Schedule schedule;
+    std::uint16_t payload;
+    DataNeighbors adjacent;
+};
+
+// Retain one future schedule so sequential rendering derives each keyed word
+// once. Only the selected endpoint tones cross a DATA word boundary. Noise
+// uses this same addressed path with its disposable key and generated words.
+class TransmissionWordContext {
+public:
+    TransmissionWordContext(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
+                            std::optional<std::uint64_t> opening_address,
+                            std::span<const std::uint16_t> payloads, bool noise = false)
+        : profile_(profile), key_(key), first_ordinal_(first_ordinal), opening_(opening_address),
+          payloads_(payloads), noise_(noise) {}
+
+    TransmissionWord prepare(std::size_t word) {
+        if (!noise_ && (word >= payloads_.size() || payloads_[word] == quiet_transmit_slot))
+            throw std::invalid_argument("Matrix tone context requires a transmitted DATA word");
+        auto adjacent = data_neighbors(payloads_, word, noise_);
+        Schedule schedule;
+        if (cached_word_ && *cached_word_ == word) schedule = std::move(cached_schedule_);
+        else schedule = schedule_at(word);
+        cached_word_.reset();
+        const auto payload = payload_at(word);
+        if (profile_.smooth_tones()) {
+            if (adjacent.previous) {
+                if (previous_word_ && *previous_word_ == word - 1) adjacent.previous_tone = previous_tone_;
+                else {
+                    const auto previous = schedule_at(word - 1);
+                    adjacent.previous_tone = selected_tone(previous.tones.back(),
+                        payload_at(word - 1) ^ previous.word_mask);
+                }
+            }
+            if (adjacent.next) {
+                if (word == std::numeric_limits<std::size_t>::max())
+                    throw std::length_error("Matrix transmission word index overflow");
+                cached_schedule_ = schedule_at(word + 1);
+                cached_word_ = word + 1;
+                adjacent.next_tone = selected_tone(cached_schedule_.tones.front(),
+                    payload_at(word + 1) ^ cached_schedule_.word_mask);
+            }
+            previous_word_ = word;
+            previous_tone_ = selected_tone(schedule.tones.back(), payload ^ schedule.word_mask);
+        }
+        return {std::move(schedule), payload, adjacent};
+    }
+
+private:
+    Schedule schedule_at(std::size_t word) const {
+        return transmission_word_schedule(profile_, key_, first_ordinal_, word, opening_);
+    }
+    std::uint16_t payload_at(std::size_t word) const {
+        return noise_ ? noise_word(key_, word) : payloads_[word];
+    }
+    const Profile& profile_;
+    const Crypto& key_;
+    std::uint64_t first_ordinal_;
+    std::optional<std::uint64_t> opening_;
+    std::span<const std::uint16_t> payloads_;
+    bool noise_;
+    std::optional<std::size_t> cached_word_, previous_word_;
+    Schedule cached_schedule_;
+    DataTone previous_tone_;
+};
 
 inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const Sample> data,
                                                const ToneReference& reference = {}) {
@@ -354,10 +422,9 @@ private:
             schedule_word_ = word;
             const auto data = noise_ ? noise_word(key_, word) : payloads_[word];
             masked_word_ = (data & 0x03ffU) ^ schedule_.word_mask;
-            if (word_local_carrier_ && !profile_.fhss.enabled()) {
-                // Non-FHSS direct playback starts the carrier anew each word.
-                // Undo its offset against the continuous monitor. FHSS direct
-                // playback carries the audio center phase across the train.
+            if (word_local_carrier_ && !profile_.fhss.enabled() && !profile_.smooth_tones()) {
+                // Long held tones retain their word-local audio origin.
+                // Smooth DATA and FHSS share the continuous monitor carrier.
                 // A running noise stream can exceed the 32-bit PCM frame
                 // range even when every individual word fits on the host.
                 const auto frame = pcm_frame_at_iq(profile_, data_start_) +

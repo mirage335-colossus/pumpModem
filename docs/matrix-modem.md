@@ -2156,6 +2156,93 @@ keyed schedule domain. Ten looks retain the original schedule for the
 same geometry. The simulation report distinguishes
 `coded_mfsk`, `fsk_rate_hz` and `tone_positions` from the base lattice.
 
+**Tone transitions and occupied spectrum.** Coded MFSK slews frequency
+over 1.5 ms centered on a change of tone. The frequency follows the
+quintic smoothstep curve. Integrating that curve joins both original
+phases exactly, with a constant envelope and no extension of either
+symbol. The same rule applies to short manual profiles. Where two
+independently keyed phases differ, the shortest rotation also changes
+instantaneous frequency. Measure the distance in Hz from the midpoint
+of the two tones to the ±1,400 Hz edge in the direction of rotation.
+The transition in seconds is 1.5 divided by that distance for a
+quarter-turn and 2 divided by it for a half-turn. This reserves the
+longest changes for rotations toward a nearby band edge.
+
+At 62.5 symbols/s a fixed 3 ms trial with alternating half-turns on the
+lowest manual tone gave only 24.1 dB of integrated attenuation. A 6 ms
+rotation cost about 1.82 dB in flat-tone projection for alternating
+opposite edges and phases. A fixed 4.5 ms rotation missed the wanted
+word under a 20 dB stronger station, four erased tones and a half-turn
+on return. The adaptive rotation recovered the word and closing quiet
+at the original threshold, with little margin in that particular test.
+
+Both halves of a word join use the actual adjacent tones, including
+continuous random DATA. The 48 kHz audio center advances across words
+even with fractional tuning. Finite unguarded bursts taper for 4 ms
+inside each end, capped at one sixteenth of a tone for manual profiles.
+Guarded hops retain the existing RF ramps and silence.
+A simulated obstruction mutes the affected samples after waveform
+generation. The neighboring tones still follow the transmitted phase.
+Sub9 and long rolling holds retain their existing timing and waveform.
+
+`test_matrix_audio --hf-fsk-spectrum` measures two-word bursts of
+generated DATA with at least one second of zero padding at each end
+and no analysis window. It compares integrated power outside ±1.4 kHz
+with power inside, and separately compares the strongest outside and
+inside 6.25 Hz bands. It also checks energy beyond ±2 kHz where sampled.
+IQ uses both frequency signs and real audio uses the positive half.
+The 114 IQ and PCM checks cover both coded grids at 6.25 and 62.5
+symbols/s and the nine non-Sub9 manual grids at one cell per tone.
+They exercise keyed DATA, extreme frequency and phase changes, 400 ms
+FHSS guards and 113-frame PCM chunks. The reference is the DATA center
+on one RF setting. The test does not collapse a hopping radio's total
+RF span into that interval.
+
+In matched 8.192 s, 62.5-symbol/s coded bursts, integrated out-of-band
+power relative to in-band power changed as follows.
+
+| Generated DATA | Abrupt changes | Shaped changes |
+| --- | ---: | ---: |
+| Keyed IQ | −31.73 dB | −43.58 dB |
+| Alternating outer tones, IQ | −23.45 dB | −32.75 dB |
+| Alternating outer tones, real audio | −25.55 dB | −33.01 dB |
+| Alternating outer tones, IQ beyond ±2 kHz | −29.09 dB | −50.30 dB |
+
+In the shorter two-word check, projecting each actual symbol onto
+its original flat tone and summing squared magnitudes at matched
+energy cost 0.035 dB for keyed coded DATA and 0.118 dB at alternating
+edges. Fast manual DATA cost 0.061 dB keyed and 0.173 dB for alternating
+edges with half-turns. These are waveform comparisons, not measured
+changes in receiver threshold. In a separate 224-case single-word
+manual IQ check at 62.5 symbols/s (four starting positions, 14 ending
+positions and four relative phases), the worst integrated ratio was
+−27.43 dB, with −40.43 dB beyond ±2 kHz.
+
+As a separate check on unchanged rolling holds, 21 partial-word 48 kHz
+audio excerpts covered keyed tones, alternating edges with half-turns
+and repeated half-turns at the lower edge. These used the wide-offset
+pool at 62.5 Hz spacing (16, 32 and 64 cells at 32 kHz IQ, 48 at
+8 kHz) and 125 Hz spacing (32 and 64 cells at 32 kHz IQ, 32 at 8 kHz).
+The worst integrated ratio was −31.80 dB over a 2.048 s excerpt.
+Abrupt phase changes can remain audible on these slower holds.
+
+The 26 dB design target follows the bandwidth definition in
+[47 CFR 97.3(a)(8)](https://www.law.cornell.edu/cfr/text/47/97.3)
+and the 2.8 kHz limit for the emissions specified by
+[97.305(c)](https://www.law.cornell.edu/cfr/text/47/97.305) and
+[97.307(f)(3)](https://www.law.cornell.edu/cfr/text/47/97.307).
+Software checks cannot certify the complete RF emission. The optional
+Auxiliary center is 1,500 Hz above DATA. In a 1.024 s 40 W composite
+with 2 mW DATA the DATA-centered interval gave about −10.4 dB. Moving
+the measurement center up 125 Hz to include both pilots and Auxiliary
+gave −26.84 dB. A 10.24 s 1,500 W example gave −28.06 dB with a blank
+call and −27.46 dB with `blah` at that center. With 4 W DATA and only
+the +3 dB Auxiliary beacon, a 1.024 s example gave −36.50 dB at a
+measurement center 250 Hz above DATA. No transmitted frequency moved.
+The limited margin with both pilots depends on beacon contents, duration and
+measurement placement. Radio filters, keying transients and amplifier
+distortion require measurement at the transmitter output.
+
 **Receiver.** On the 8 kHz IQ stream the native CPU projects 128 samples
 coherently at a time on a 256-point FFT. Overlapping start hypotheses share
 projections. A single symbol sum uses disjoint looks of one timing
@@ -5139,7 +5226,19 @@ False Admissions excludes Console carriers.
 The separate guarded experiment and calibrated cover
 are incompatible with the Console carrier in calibrated playback.
 
-**Received signals** shows a measured Auxiliary frequency and reference
+In **Received signals**, the DATA time is an estimate from the first
+admitted DATA sample to the receiver's clock-adjusted end of the last
+DATA word. Each word uses its actual address and dwell layout. This span
+includes retune intervals between those words. It omits closing quiet,
+receiver search lookahead and any separate Helper lead or tail. The
+selected details give both duration and start offset in capture seconds.
+Previously the list showed only that offset. For example, a three-word
+`fox` capture at 8 kHz with 6,688 tones of 1.28 s per word began 0.387 s
+into capture. Its measured span was 25,679.694 s (7.13 h), close to the
+nominal 25,681.920 s. Clock and arrival fits can shift the endpoints.
+
+An **@** time locates the start of an Auxiliary observation. The row
+shows a measured Auxiliary frequency and reference
 level in dB relative to unit IQ, with a callsign only when recoverable.
 The live monitor and simulation replay use received IQ independently of
 DATA. A strong straight tone alone does not demonstrate a record. The
@@ -5147,7 +5246,11 @@ monitor checks local phase coherence, searches within 150 Hz of the
 expected Auxiliary frequency, then verifies the shaped phase reversal and
 smooth transitions before resolving the APSK points. Only a very clean
 record stands alone. Otherwise a second observation must agree in
-frequency and record timing. A separate weak-signal measurement removes
+frequency and record timing for a carrier report. Decoded text or a
+decoded blank additionally needs three matching records and a majority
+among nearby candidates within eight record intervals. **Blank callsign**
+indicates a decoded time-only record. **Callsign unresolved** leaves the
+contents unknown. A separate weak-signal measurement removes
 the two pilot components and compares phase on opposite sides of the
 reversal over many 400 ms records. It checks the phase slope within the
 reference plateau and compares other record timings to reject stationary
@@ -5161,6 +5264,26 @@ The result is a diagnostic, never evidence of sender identity, DATA, or
 message closure. The wide EME simulation tuner can use the midpoint of
 a strong measured pilot pair to center its next frequency trial. Ordinary
 keyed DATA still confirms tuning. No joint decoding is performed.
+
+At 8 kHz the Auxiliary monitor filters before reducing to 800 samples/s.
+Rectangular averaging alone let DATA alias into the metadata band even
+on a flat link. The 161-tap low-pass filter runs at the reduced output
+cadence and its 10 ms delay is removed from the reported time. The DATA
+receiver does no additional wideband search.
+
+The nine APSK symbols use 128 radii and 128 phases. Even a strong beacon
+can change gain by more than a radial step during the metadata. When the
+ordinary constant-channel decode fails on a strong shaped record, the
+8 kHz receiver can fit a direct path and a 2 ms echo with cubic complex
+gains. This extra fit uses the nearest 400 ms epoch, the public reversal,
+and the locally keyed padding hypothesis for calls up to eight characters.
+It checks the measured padding, rejects a competing printable continuation,
+and omits every fourth bucket from a second fit. The new channel must
+predict the withheld reference samples and both fits must give the same
+character decisions. The normal decoder retains its wider clock tolerance
+and 16-character capacity. The fallback requires sufficiently accurate UTC
+and enough undistorted records. Neither decoder reads the transmit entry.
+Short messages, deep fades and other delays can leave the callsign unresolved.
 
 Live monitoring consumes continuous capture IQ. Simulations inspect the
 whole capture up to 24 minutes and eight evenly spaced 180 s windows in
@@ -5250,6 +5373,53 @@ The Console recovered short DATA and physical quiet with the original
 40 W link settings, and showed decoded tones when inspecting replay.
 Turning both carriers off narrowed the spectrum from 159.4–3190.6 Hz to
 534.4–2503.1 Hz even with the callsign retained.
+
+**Large power differences in simulation.** With a 1,500 W combined
+budget, 2 mW DATA and a blank callsign, the same link allocates about
+921.90 W high, 462.04 W low and 116.06 W Auxiliary. The mean power
+difference is 58.75 dB. After 130 dB loss the declared total is
+−68.24 dBm and DATA is −126.99 dBm. DATA alone has 10.01 dB-Hz C/N₀.
+The 2,560 placements of 160 ms accumulate 409.6 s of tone energy for
+each ten bits, with a scheduled mean of 412.90 s including hop intervals.
+The current `ft8-disturbed` preset means HF common, 1 Hz and 2 ms.
+The native known-start comparison (seed 421, −11 Hz) scored 15.11 for
+DATA alone and 14.80 for DATA with the full carrier against 6.7 admission.
+Helper alone, noise alone and Helper with DATA reduced 30 dB scored
+3.34, 3.13 and 3.34. The unrelated key failed each check. A separate
+automatic Console simulation acquired all three words of `fox` and
+scored closing quiet without a configured start.
+
+This is a linear floating-point IQ result. The model includes oscillator
+motion and phase diffusion. It does not establish converter headroom,
+amplifier linearity, AGC behavior or the actual close-in noise spectrum
+of a radio. Strong pilots can raise the effective noise floor through
+[reciprocal mixing](https://www.analog.com/en/resources/technical-articles/specifications-and-measurement-of-local-oscillator-noise-in-integrated-circuit-base-station-mixers.html).
+The calibrated playback bound for this combination is about 5.08 kW
+peak envelope power, using the sum of component amplitudes and the
+1.8 Auxiliary peak factor. Actual peaks depend on relative phase and
+symbol timing. A 1,500 W peak rating alone cannot validate this mean-power
+example.
+
+**Auxiliary with DATA.** With 4 W DATA, Aux only +3 dB (7.98 W), 20 dB
+loss, −165 dBm/Hz, 3 dB reserve, crystal and IC-7100 at 14 MHz, HF common
+and Fake FCC, the Console caps simulated block E/N₀ at 100 dB. In the
+automatic UTC case starting at Unix second 1,800,000,000 (seed 1), the
+earlier receiver got 25 DATA words and quiet but no callsign. The updated
+receiver also recovered `blah`. Three separate Console runs with the
+25-word example recovered it. Three runs with the short `fox` message
+recovered DATA and detected the beacon but left its name unresolved.
+The message length determines how many independent records can be seen.
+
+Filtering by itself produced occasional wrong printable characters.
+Two agreeing channel fits even reported `K1TERT` for `K1TEST` on a
+fading control (rays 281 and 714). The stricter confirmation and withheld
+sample check rejected that error. A 16 s per case check with ten calls
+of zero to 16 characters, direct seeds 281, 972, 679, 713 and 973,
+echo seed plus 433 and 1 Hz / 2 ms fading yielded 257 resolved reports
+among 1,530 detections before transition shaping. Repeating with
+continuous shaped DATA across word joins yielded 424 resolved reports
+among 1,530 detections. Neither check produced a wrong name. These correlated observations
+from bounded software checks cannot establish a correct-identification rate.
 
 In the earlier Blackman flat-channel check with two 10-bit words, 8 kHz coded MFSK,
 two copies, four looks, +17 Hz offset, +18 ppm clock error, block E/N0

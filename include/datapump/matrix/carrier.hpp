@@ -26,6 +26,9 @@ struct AuxiliaryObservation {
     // A weak reversal estimate integrates this capture interval. Zero
     // denotes the ordinary individually resolved metadata record.
     std::uint64_t integration_samples = 0;
+    // A decoded time-only record has an empty callsign. An unresolved
+    // measurement carries no text and must not be labeled a blank transmission.
+    bool callsign_decoded = false;
 };
 
 // Immutable analytic source data for a native channel renderer. Only a

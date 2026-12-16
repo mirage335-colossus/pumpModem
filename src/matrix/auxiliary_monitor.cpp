@@ -29,6 +29,8 @@ constexpr unsigned weak_minimum_looks = 64;
 constexpr unsigned weak_pre = 16, weak_post = 16;
 constexpr unsigned weak_pre_start = 45, weak_post_start = 67;
 constexpr unsigned weak_looks = 256;
+constexpr unsigned input_filter_taps=161;
+constexpr unsigned input_filter_size=input_filter_taps+8000/sub_buckets_per_second-1;
 struct WeakMoment {
     double mean=0, square=0, power=0;
     Complex slope{};
@@ -50,6 +52,217 @@ unsigned nearest_symbol(Complex value) {
 bool printable_callsign(const std::string& text) {
     return !text.empty() && std::ranges::all_of(text, [](unsigned char c) { return c >= 32 && c <= 126; });
 }
+
+// The reference can fade appreciably across the nine 20 ms transitions.
+// For short calls, use the public time phase and the keyed padding at the
+// other end of the record as training. The fit is receive-only. Every
+// character pair (including padding) must still be measured and decoded.
+namespace fading_aux {
+constexpr unsigned pairs = helper::metadata_symbol_count-1;
+constexpr unsigned begin = 4, end = 124; // omit the outer tapers
+using Points = std::array<Complex,pairs>;
+using Samples = std::array<Complex,buckets_per_packet>;
+using Rows = std::array<Points,buckets_per_packet>;
+
+Complex predict(const Points& row,const Points& coefficients) {
+    Complex result{};
+    for(unsigned i=0;i<pairs;++i) result+=row[i]*coefficients[i];
+    return result;
+}
+
+// Reweight large residuals from DATA transitions. The inputs are normalized
+// to the received plateau. Fail closed on ill-conditioned or nonfinite fits.
+bool fit(const Rows& rows,const Samples& samples,Points& coefficients,unsigned passes,bool holdout=false) {
+    for(unsigned pass=0;pass<passes;++pass) {
+        std::array<Points,pairs> gram{};
+        Points rhs{};
+        for(unsigned i=begin;i<end;++i) {
+            if(holdout && i%4==3)continue;
+            const auto& row=rows[i];
+            const double weight=pass?1./(1.+std::norm((samples[i]-predict(row,coefficients))/.005)):1.;
+            for(unsigned j=0;j<pairs;++j) {
+                if(row[j]==Complex{})continue;
+                const auto factor=std::conj(row[j])*weight;
+                rhs[j]+=factor*samples[i];
+                for(unsigned k=0;k<pairs;++k)gram[j][k]+=factor*row[k];
+            }
+        }
+        for(unsigned j=0;j<pairs;++j) {
+            const double pivot=gram[j][j].real();
+            if(!(pivot>1.e-8))return false;
+            rhs[j]/=pivot;
+            for(unsigned k=j+1;k<pairs;++k)gram[j][k]/=pivot;
+            for(unsigned i=j+1;i<pairs;++i) {
+                rhs[i]-=gram[i][j]*rhs[j];
+                for(unsigned k=j+1;k<pairs;++k)gram[i][k]-=gram[i][j]*gram[j][k];
+            }
+        }
+        for(unsigned j=pairs;j-->0;) {
+            coefficients[j]=rhs[j];
+            for(unsigned k=j+1;k<pairs;++k)coefficients[j]-=gram[j][k]*coefficients[k];
+            if(!std::isfinite(std::norm(coefficients[j])))return false;
+        }
+    }
+    return true;
+}
+
+// Average the taper over a 2.5 ms bucket. Its integral is constant below
+// zero and has unit slope above one.
+double integral(double x) {
+    if(x<=0)return 0;
+    if(x>=1)return x-.5;
+    return x*x*x*x*x*(7+x*(-14+x*(10-2.5*x)));
+}
+struct Blend {
+    Complex known{};
+    std::array<double,pairs> weights{};
+};
+Blend blend(double t,Complex timestamp) {
+    constexpr double width=1./buckets_per_second;
+    const auto ramp=[&](double start,double length) {
+        return (integral((t+width-start)/length)-integral((t-start)/length))*(length/width);
+    };
+    Blend result;
+    if(t+width<=.132) {
+        result.known=1-ramp(.072,.008)-ramp(.080,.008);
+        return result;
+    }
+    // The time symbol follows the inverted reference, then eight pairs.
+    const double time_weight=ramp(.132,.020);
+    result.known=-(1-time_weight)-time_weight*timestamp;
+    for(unsigned j=0;j<pairs;++j) {
+        const double start=.152+.020*j;
+        if(t+width<=start)break;
+        const auto weight=ramp(start,.020);
+        if(j==0)result.known+=weight*timestamp;
+        else result.weights[j-1]+=weight;
+        result.weights[j]-=weight;
+    }
+    return result;
+}
+
+std::optional<helper::Metadata> recover(const Samples& corrected,Complex pre,double delta,
+                                        const Crypto& key,std::uint64_t anchor) {
+    // The normal record has 80 ms before the monitored reference. This
+    // additional fit needs a close UTC anchor. The usual phase decoder
+    // still covers the full clock window and 16 characters.
+    if((anchor>>16)>std::numeric_limits<std::uint32_t>::max())return {};
+    const auto epoch=std::llround((anchor/65536.-.080)/.4);
+    const auto ticks=(std::uint64_t(epoch)*131072+2)/5;
+    helper::MetadataPacket padding;
+    try { padding=helper::metadata_packet(ticks,{},&key); }
+    catch (const Error&) { return {}; }
+    const auto timestamp=constellation(padding.symbols[0]);
+    Points tail{};
+    for(unsigned i=0;i<pairs;++i) tail[i]=constellation(padding.symbols[i+1]);
+    Rows rows{};
+    Samples y{};
+    for(unsigned i=begin;i<end;++i)y[i]=corrected[i]/pre;
+    Points channel{};
+    // Two cubic complex gains span a direct waveform and the difference
+    // from a 2 ms delayed waveform. A flat channel needs only the first.
+    const auto train=[&](double timing,unsigned unknown,unsigned passes,bool validate=false) {
+        for(unsigned i=begin;i<end;++i) {
+            auto& row=rows[i];
+            row={};
+            const auto t=double(i)/buckets_per_second-timing;
+            auto a=blend(t,timestamp),b=blend(t-.002,timestamp);
+            bool skip=false;
+            for(unsigned j=0;j<unknown;++j)
+                if(a.weights[j] || b.weights[j])skip=true;
+            if(skip)continue;
+            for(unsigned j=unknown;j<pairs;++j) {
+                a.known+=a.weights[j]*tail[j];
+                b.known+=b.weights[j]*tail[j];
+            }
+            const auto x=(i+.5)/64.-1;
+            double scale=1.;
+            for(unsigned j=0;j<4;++j) {
+                row[j]=scale*a.known;
+                row[j+4]=scale*(b.known-a.known);
+                scale*=x;
+            }
+        }
+        if(!fit(rows,y,channel,passes,validate))return 1.;
+        double residual=0.,energy=0.;
+        for(unsigned i=begin;i<end;++i) {
+            if(validate && i%4!=3)continue;
+            if(rows[i][0]==Complex{}&&rows[i][4]==Complex{})continue;
+            residual+=std::norm(y[i]-predict(rows[i],channel));
+            energy+=std::norm(y[i]);
+        }
+        return residual/std::max(energy,1.e-12);
+    };
+    // Keep at least four padding pairs for channel identification.
+    double timing=delta,best=1.;
+    const auto trial=[&](double candidate) {
+        const auto score=train(candidate,4,1);
+        if(score<best) {best=score;timing=candidate;}
+    };
+    for(int k=-6;k<=6;++k)trial(delta+k*.0005);
+    const auto center=timing;
+    for(int k=-2;k<=2;++k)if(k)trial(center+k*.0001);
+    if(!(best<.0025))return {};
+
+    unsigned unknown=4;
+    const auto estimate=[&](Points& points,bool holdout) {
+        if(!(train(timing,unknown,3,holdout)<.0025))return false;
+        Samples residual{};
+        for(unsigned i=begin;i<end;++i) {
+            const auto t=double(i)/buckets_per_second-timing;
+            const auto a=blend(t,timestamp),b=blend(t-.002,timestamp);
+            const auto x=(i+.5)/64.-1;
+            Complex direct{},echo{};
+            for(unsigned j=4;j-->0;) {
+                direct=channel[j]+direct*x;
+                echo=channel[j+4]+echo*x;
+            }
+            direct-=echo;
+            for(unsigned j=0;j<pairs;++j)rows[i][j]=direct*a.weights[j]+echo*b.weights[j];
+            residual[i]=y[i]-direct*a.known-echo*b.known;
+        }
+        return fit(rows,residual,points,3,holdout);
+    };
+    Points points{};
+    for(unsigned pass=0;pass<2;++pass) {
+        if(!estimate(points,false))return {};
+        if(pass)break;
+        // Use additional matching padding to shorten the interpolation
+        // interval. Fit all pairs again, then verify each padding point.
+        while(unknown && std::abs(points[unknown-1]-tail[unknown-1])<.025)--unknown;
+        if(unknown==4)break;
+    }
+    // A small waveform residual alone cannot distinguish adjacent radii.
+    // Exclude one in four buckets from both fits. Require the new channel
+    // to predict those reference samples and the same text decisions.
+    Points check{};
+    if(!estimate(check,true))return {};
+    // Only the terminal run may be padding. Use a bounded distance to
+    // the keyed zero symbol there. Text always takes the nearest measured
+    // point and needs matching records from other epochs.
+    auto symbols=padding.symbols;
+    for(unsigned j=0;j<pairs;++j) {
+        if(!(std::abs(points[j])<1.1 && std::abs(check[j])<1.1))return {};
+        symbols[j+1]=nearest_symbol(points[j]);
+        if(j<unknown) {
+            if(nearest_symbol(check[j])!=symbols[j+1])return {};
+        } else {
+            if(std::abs(points[j]-tail[j])>.012 || std::abs(check[j]-tail[j])>.018)return {};
+            symbols[j+1]=padding.symbols[j+1];
+        }
+    }
+    // Do not silently shorten a competing printable interpretation at
+    // the first padding pair, even if the fitted point is close to zero.
+    const auto boundary=nearest_symbol(points[unknown]);
+    if(boundary!=symbols[unknown+1]) {
+        auto longer=symbols;
+        longer[unknown+1]=boundary;
+        const auto alternate=helper::decode_metadata_packet(longer,&key,anchor);
+        if(alternate && printable_callsign(alternate->callsign))return {};
+    }
+    return helper::decode_metadata_packet(symbols,&key,anchor);
+}
+} // namespace fading_aux
 }
 
 struct AuxiliaryMonitor::Impl {
@@ -61,6 +274,12 @@ struct AuxiliaryMonitor::Impl {
     unsigned next = 0, count = 0, samples_in_bucket = 0, bucket_samples = 0;
     double rate = 0, baseband = 0, audio = 0;
     Complex sum{}, half{}, oscillator{1, 0}, step{1, 0};
+    // Reject DATA before the 800 Hz metadata projections. Rectangular
+    // bucket averaging alone aliases the strong DATA tones into this band.
+    std::array<double,input_filter_size> input_filter{};
+    std::array<Complex,input_filter_size> input_history{};
+    bool filtered=false;
+    unsigned input_next=0, input_delay=0;
     std::array<Complex,2*buckets_per_packet> low{}, high{};
     std::array<Complex,reference_count> q_low{}, q_high{}, q_aux{};
     std::array<std::array<Complex,reference_count>,offset_count> projections{};
@@ -71,6 +290,8 @@ struct AuxiliaryMonitor::Impl {
     std::array<std::array<Complex,weak_post>,offset_count> weak_post_filter{};
     std::array<std::array<WeakMoment,weak_phases>,offset_count> weak{};
     std::optional<AuxiliaryObservation> pending_strong;
+    std::array<std::optional<AuxiliaryObservation>,8> recent_text;
+    unsigned next_text=0;
     std::optional<std::uint64_t> last_weak_check,weak_aperture_first;
     bool usable = false;
     std::optional<std::uint64_t> expected, last_report;
@@ -92,6 +313,23 @@ struct AuxiliaryMonitor::Impl {
         }
         bucket_samples = unsigned(rate / buckets_per_second);
         if(bucket_samples%2) { rate=0; return; }
+        if(rate==8000) {
+            constexpr unsigned taps=input_filter_taps;
+            const auto half_bucket=bucket_samples/2;
+            input_delay=(taps-1)/2;
+            std::array<double,taps> low_pass{};
+            double norm=0;
+            for(unsigned i=0;i<taps;++i) {
+                const auto x=double(i)-input_delay;
+                const auto sinc=x==0 ? 700./rate : std::sin(tau*350*x/rate)/(std::numbers::pi*x);
+                const auto window=.42-.5*std::cos(tau*i/(taps-1))+.08*std::cos(2*tau*i/(taps-1));
+                low_pass[i]=sinc*window;
+                norm+=low_pass[i];
+            }
+            for(unsigned i=0;i<taps;++i)for(unsigned j=0;j<half_bucket;++j)
+                input_filter[i+j]+=low_pass[i]/(norm*half_bucket);
+            filtered=true;
+        }
         step = std::polar(1., -tau*baseband/rate);
         for (unsigned i=0;i<low.size();++i) {
             const auto t=(double(i)-10)/sub_buckets_per_second;
@@ -171,8 +409,12 @@ struct AuxiliaryMonitor::Impl {
         next = count = samples_in_bucket = 0;
         sum = {};
         half = {};
+        input_next=0;
+        std::fill(input_history.begin(),input_history.end(),Complex{});
         last_report.reset();
         pending_strong.reset();
+        recent_text={};
+        next_text=0;
         last_weak_check.reset();
         weak_aperture_first.reset();
         for(auto& band:weak)for(auto& point:band)point={};
@@ -182,6 +424,7 @@ struct AuxiliaryMonitor::Impl {
     }
     std::optional<AuxiliaryObservation> inspect(bool& clean) const;
     std::optional<AuxiliaryObservation> inspect_weak();
+    void confirm_text(AuxiliaryObservation&,bool);
     std::optional<AuxiliaryObservation> confirm_strong(AuxiliaryObservation);
     std::optional<AuxiliaryObservation> append(std::span<const Sample>, std::uint64_t);
 };
@@ -401,7 +644,6 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect(bool& clean)
     // A complete, exceptionally clean record can stand by itself. This
     // admission uses its physical waveform residual, independent of text.
     clean=error<.01 && shaped_error<.00001 && symbol_error<.000003;
-    if (!(symbol_error<.0003)) return observation;
     std::optional<std::uint64_t> anchor;
     if(utc_zero) {
         const auto ticks=static_cast<long double>(*utc_zero)+
@@ -409,9 +651,43 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect(bool& clean)
         if(ticks>=0 && ticks<=std::numeric_limits<std::uint64_t>::max())
             anchor=static_cast<std::uint64_t>(ticks);
     }
-    const auto decoded=helper::decode_metadata_packet(symbols,&key,anchor);
-    if (decoded && printable_callsign(decoded->callsign)) observation.callsign=decoded->callsign;
+    auto decoded=symbol_error<.0003 ? helper::decode_metadata_packet(symbols,&key,anchor) : std::nullopt;
+    if (filtered && anchor && !clean && shaped_error<.08 && !decoded) {
+        decoded=fading_aux::recover(corrected,pre,delta,key,*anchor);
+    }
+    if (decoded && (decoded->callsign.empty() || printable_callsign(decoded->callsign))) {
+        observation.callsign=decoded->callsign;
+        observation.callsign_decoded=true;
+    }
     return observation;
+}
+
+void AuxiliaryMonitor::Impl::confirm_text(AuxiliaryObservation& found,bool clean) {
+    if(!found.callsign_decoded)return;
+    unsigned agree=0,disagree=0;
+    bool duplicate=false;
+    for(const auto& old:recent_text)if(old && found.first_sample>=old->first_sample) {
+        const auto seconds=double(found.first_sample-old->first_sample)/rate;
+        if(seconds<.24)duplicate=true;
+        const auto records=std::round(seconds/.4);
+        if(records>=1 && records<=recent_text.size() && std::abs(seconds-.4*records)<.008 &&
+           std::abs(found.frequency_hz-old->frequency_hz)<4.) {
+            if(found.callsign==old->callsign)++agree;
+            else ++disagree;
+        }
+    }
+    // Dense APSK can quantize to plausible but incorrect characters with
+    // residual DATA or channel variation. Compare independently encrypted
+    // nearby records. Two can share the same one-step radial error, so a
+    // non-pristine result needs three agreeing records and a majority.
+    if(!duplicate) {
+        recent_text[next_text]=found;
+        next_text=(next_text+1)%recent_text.size();
+    }
+    if(!clean && (agree<2 || agree<disagree)) {
+        found.callsign.clear();
+        found.callsign_decoded=false;
+    }
 }
 
 std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::confirm_strong(AuxiliaryObservation found) {
@@ -532,15 +808,29 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::append(
             const auto cycles=std::remainder(static_cast<long double>(baseband)*sample_index/rate, 1.L);
             oscillator=std::polar(1., -tau*double(cycles));
         }
-        sum+=Complex(input[i])*oscillator;
+        const auto mixed=Complex(input[i])*oscillator;
+        if(!filtered)sum+=mixed;
+        else {
+            input_history[input_next]=mixed;
+            input_next=(input_next+1)%input_history.size();
+        }
         oscillator*=step;
         ++samples_in_bucket;
+        if(filtered && samples_in_bucket%(bucket_samples/2)==0) {
+            sum={};
+            auto position=input_next;
+            for(unsigned j=0;j<input_filter.size();++j) {
+                position=position ? position-1 : unsigned(input_filter.size()-1);
+                sum+=input_filter[j]*input_history[position];
+            }
+            sum*=double(bucket_samples/2);
+        }
         if(samples_in_bucket==bucket_samples/2) {
             half=sum/double(bucket_samples/2);
             sum={};
         }
         if (samples_in_bucket != bucket_samples) continue;
-        history[next]={{half,sum/double(bucket_samples/2)},bucket_first};
+        history[next]={{half,sum/double(bucket_samples/2)},bucket_first>=input_delay ? bucket_first-input_delay : 0};
         next=(next+1)%history_size;
         count=std::min(count+1,history_size);
         samples_in_bucket=0;
@@ -549,9 +839,10 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::append(
         if (!last_report || at(0).first-*last_report >= std::uint64_t(rate*.24)) {
             bool clean=false;
             if (auto found=inspect(clean)) {
+                confirm_text(*found,clean);
                 if(auto confirmed=clean ? std::move(found) : confirm_strong(std::move(*found))) {
                     last_report=confirmed->first_sample;
-                    if(!result || result->callsign.empty() || !confirmed->callsign.empty())
+                    if(!result || !result->callsign_decoded || confirmed->callsign_decoded)
                         result=std::move(confirmed);
                 }
             }
@@ -560,7 +851,7 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::append(
         // A long estimate that includes a confirmed record must not move
         // the browser back in time or refresh that record during quiet.
         if (auto found=inspect_weak();found && (!last_report || found->first_sample>*last_report) &&
-            (!result || result->callsign.empty()))
+            (!result || !result->callsign_decoded))
             result=std::move(found);
     }
     expected=first+input.size();
@@ -572,7 +863,11 @@ AuxiliaryMonitor::AuxiliaryMonitor(const Profile& p,const Crypto* key,std::optio
 AuxiliaryMonitor::~AuxiliaryMonitor()=default;
 AuxiliaryMonitor::AuxiliaryMonitor(AuxiliaryMonitor&&) noexcept=default;
 AuxiliaryMonitor& AuxiliaryMonitor::operator=(AuxiliaryMonitor&&) noexcept=default;
-std::size_t AuxiliaryMonitor::working_bytes() noexcept { return sizeof(Impl); }
+std::size_t AuxiliaryMonitor::working_bytes() noexcept {
+    // Include the fixed equalizer scratch used during a strong observation.
+    return sizeof(Impl)+sizeof(fading_aux::Rows)+2*sizeof(fading_aux::Samples)+
+           sizeof(std::array<fading_aux::Points,fading_aux::pairs>);
+}
 void AuxiliaryMonitor::set_capture_clock(std::optional<std::uint64_t> first_sample_unix_q16, bool discontinuity) {
     impl_->utc_zero = first_sample_unix_q16;
     if (discontinuity) impl_->reset();

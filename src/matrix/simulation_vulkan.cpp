@@ -3,6 +3,7 @@
 #if defined(DATAPUMP_MATRIX_VULKAN)
 #include "scoring.hpp"
 #include "simulation_vulkan_shader.hpp"
+#include "tone_transition.hpp"
 #include "triad_vulkan_core.hpp"
 #include "vulkan_shader.hpp"
 
@@ -121,16 +122,22 @@ const vk::Spirv& wide_shader_binary() {
     return binary;
 }
 
-const vk::Spirv& data_shader_binary(bool wide_source, bool source_outages, bool restart_phase, bool carrier) {
-    if (carrier) {
+const vk::Spirv& data_shader_binary(bool wide_source, bool source_outages, bool restart_phase, bool carrier,
+                                   bool smooth_tones) {
+    if (carrier || smooth_tones) {
         // Compile each source combination once, with the beacon evaluated
         // before delayed-path and oscillator effects.
         static std::mutex mutex;
         static std::map<unsigned,vk::Spirv> binaries;
-        const unsigned mode=unsigned(wide_source)+2*unsigned(source_outages)+4*unsigned(restart_phase);
+        const unsigned mode=unsigned(wide_source)+2*unsigned(source_outages)+4*unsigned(restart_phase)+
+            8*unsigned(carrier)+16*unsigned(smooth_tones);
         std::lock_guard lock(mutex);
         if (auto it=binaries.find(mode);it!=binaries.end()) return it->second;
-        std::string defines="#version 450\n#define MATRIX_SOURCE_CARRIER\n";
+        std::string defines="#version 450\n";
+        if(carrier)defines+="#define MATRIX_SOURCE_CARRIER\n";
+        if(smooth_tones)defines+="#define MATRIX_SMOOTH_TONES\n#define MATRIX_TRANSITION_SAMPLES "+
+            std::to_string(mfsk_transition_samples)+"\n#define MATRIX_EDGE_SAMPLES "+
+            std::to_string(mfsk_edge_samples)+"\n";
         if(wide_source)defines+="#define MATRIX_WIDE_SOURCE\n";
         if(source_outages)defines+="#define MATRIX_SOURCE_OUTAGES\n";
         if(restart_phase)defines+="#define MATRIX_SOURCE_RESTART_PHASE\n";
@@ -200,7 +207,8 @@ struct SimulationVulkanDevice::Impl {
             carrier_quiet.assign(source.carrier_quiet.begin(),source.carrier_quiet.end());
             carrier_staging.reserve(20+20*simulation_vulkan_maximum_carrier_records+4*carrier_quiet.size());
         }
-        pipeline = std::make_unique<vk::Pipeline>(context, data_shader_binary(wide_source, source_outages, restart_phase, bool(carrier)),
+        pipeline = std::make_unique<vk::Pipeline>(context,
+            data_shader_binary(wide_source, source_outages, restart_phase, bool(carrier), source.smooth_tones),
                                                   6, push_bytes);
         quiet_pipeline = std::make_unique<vk::Pipeline>(context, noise_shader_binary(), 6, sizeof(Push));
         auto source_data = pack_source(source);
@@ -446,6 +454,11 @@ std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
                 if (tone == simulation_muted_tone) {
                     source_outages = true;
                     return false;
+                }
+                if (tone & simulation_outage_flag) {
+                    if (!source.smooth_tones) return true;
+                    source_outages = true;
+                    tone &= ~simulation_outage_flag;
                 }
                 return (tone & 511u) >= grid_positions || (tone >> 9) > 3;
             }))

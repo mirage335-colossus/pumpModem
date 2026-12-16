@@ -179,6 +179,50 @@ void utc_message_history_reacquires_after_a_gap() {
           "Restarting Matrix capture discarded its already observed incomplete DATA");
 }
 
+void received_data_duration() {
+    using namespace matrix;
+    matrix_ui::MessageHistory history;
+    ui::FieldState signals, detail;
+    constexpr std::uint64_t rate=8000, first=3120, word=68'485'120; // 0.39 s arrival, 8560.64 s word.
+    Receipt receipt;
+    receipt.address_mode=AddressMode::utc;
+    receipt.ordinal=877662969;
+    receipt.address_step=4180;
+    receipt.payload=0x17f;
+    receipt.detector.resize(1);
+    const auto receive=[&](Decision decision,std::uint64_t begin,std::uint64_t end) {
+        receipt.decision=decision;
+        receipt.first_sample=begin;
+        receipt.word_end_sample=end;
+        receipt.score_first_sample=begin-16;
+        receipt.scored_through=end+2*rate;
+        receipt.scope_first_sample=begin;
+        receipt.scope_sample_count=rate;
+        history.accept(receipt,signals,detail,1,rate);
+        receipt.ordinal+=receipt.address_step;
+    };
+    receive(Decision::data,first,first+word);
+    check(signals.records.front().cells[1].text=="2.38 h",
+          "Incoming Matrix duration used the arrival time, search support or scope excerpt");
+    receive(Decision::data,first+word,first+2*word);
+    receive(Decision::data,first+2*word,first+3*word);
+    const auto id=signals.records.front().id;
+    receive(Decision::quiet,first+3*word,first+4*word);
+    receive(Decision::complete,first+4*word,first+5*word);
+    check(signals.records.size()==1&&signals.records.front().cells[1].text=="7.13 h"&&
+          detail.text.find("DATA duration ~25681.920 s · start 0.390 s")!=std::string::npos,
+          "Matrix used UTC stride, capture offset or closing quiet in the received DATA duration");
+    const auto later=first+6*word;
+    receive(Decision::data,later,later+4000);
+    receive(Decision::data,later+4200,later+8280);
+    receive(Decision::complete,later+8280,later+12280);
+    check(detail.text.find("DATA duration ~1.035 s")!=std::string::npos,
+          "Matrix lost the interval between fitted variable-length DATA words");
+    history.select(id,signals,detail);
+    check(detail.text.find("25681.920 s")!=std::string::npos,
+          "Matrix changed a completed duration while navigating history");
+}
+
 void fast_waveform_history_and_axes() {
     using namespace matrix;
     Profile profile;
@@ -192,13 +236,14 @@ void fast_waveform_history_and_axes() {
     receipt.decision=Decision::data;
     receipt.payload=0x17f;
     receipt.ordinal=1;
-    receipt.first_sample=profile.block_samples();
+    receipt.first_sample=3*profile.block_samples();
+    receipt.word_end_sample=receipt.first_sample+profile.block_samples();
     receipt.address_step=profile.address_step();
     receipt.address_mode=AddressMode::utc;
-    history.accept(receipt,signals,detail,1,{},profile.iq_rate());
+    history.accept(receipt,signals,detail,1,profile.iq_rate());
     receipt.decision=Decision::complete;
     receipt.ordinal+=profile.address_step();
-    history.accept(receipt,signals,detail,1,{},profile.iq_rate());
+    history.accept(receipt,signals,detail,1,profile.iq_rate());
     check(detail.text.find("UTC addresses 1")!=std::string::npos,
           "Matrix treated a one-tick UTC episode as legacy ordinal reception");
     receipt.decision=Decision::data;
@@ -1969,7 +2014,7 @@ void matrix_auxiliary_history() {
     Receipt receipt;
     receipt.decision=Decision::data;
     receipt.payload=0x155;
-    history.accept(receipt,signals,detail,7,{},8000);
+    history.accept(receipt,signals,detail,7,8000);
     check(signals.records.size()==1,"Matrix DATA history missing before Auxiliary observation");
     const auto data_id=signals.records.front().id;
     AuxiliaryObservation observation;
@@ -1981,7 +2026,7 @@ void matrix_auxiliary_history() {
     check(signals.records.size()==2&&signals.records.front().id==data_id,
           "Auxiliary observation replaced the active Matrix DATA history");
     const auto& auxiliary=signals.records.back();
-    check(std::ranges::any_of(auxiliary.cells,[](const auto& cell) {
+    check(auxiliary.cells[1].text=="@0.20 s"&&std::ranges::any_of(auxiliary.cells,[](const auto& cell) {
         return cell.text.find("Auxiliary")!=std::string::npos;
     }),"Auxiliary observation missing its signal-browser label");
     history.select(auxiliary.id,signals,detail);
@@ -2000,22 +2045,31 @@ void matrix_auxiliary_history() {
     history.accept_auxiliary(observation,signals,detail,7,8000);
     check(signals.records.size()==3&&detail.text.find("Last decoded callsign K1TEST")!=std::string::npos,
           "An unresolved beacon erased or misidentified the previous Auxiliary callsign");
-    check(detail.text.find("over 102.4 s")!=std::string::npos,
+    check(detail.text.find("over 102.4 s")!=std::string::npos&&
+          detail.text.find("Callsign unresolved")!=std::string::npos&&
+          detail.text.find("Observation at 0.200 s")!=std::string::npos,
           "A multi-record Auxiliary measurement appeared to be instantaneous");
+    observation.integration_samples=0;
+    observation.callsign_decoded=true;
+    history.accept_auxiliary(observation,signals,detail,7,8000);
+    check(detail.text.find("Blank callsign")!=std::string::npos&&
+          detail.text.find("Last decoded callsign K1TEST")!=std::string::npos,
+          "Matrix did not distinguish a decoded blank callsign from an unresolved beacon");
+    observation.callsign_decoded=false;
     const auto beacon_id=signals.records.back().id;
     receipt.ordinal=1;
     receipt.decision=Decision::complete;
-    history.accept(receipt,signals,detail,7,{},8000);
+    history.accept(receipt,signals,detail,7,8000);
     const auto message=encode_message(MessageKind::text,Bytes{'H','e','l','l','o'});
     for(const auto word:message) {
         receipt.decision=Decision::data;
         receipt.payload=word;
         ++receipt.ordinal;
-        history.accept(receipt,signals,detail,7,{},8000);
+        history.accept(receipt,signals,detail,7,8000);
     }
     receipt.decision=Decision::complete;
     ++receipt.ordinal;
-    history.accept(receipt,signals,detail,7,{},8000);
+    history.accept(receipt,signals,detail,7,8000);
     history.select(beacon_id,signals,detail);
     check(detail.text.find("K1TEST")!=std::string::npos,
           "Received DATA text erased the independent Auxiliary callsign");
@@ -2032,10 +2086,10 @@ void matrix_auxiliary_history() {
         receipt.decision=Decision::data;
         receipt.payload=0x155;
         ++receipt.ordinal;
-        history.accept(receipt,signals,detail,8,{},8000);
+        history.accept(receipt,signals,detail,8,8000);
         receipt.decision=Decision::complete;
         ++receipt.ordinal;
-        history.accept(receipt,signals,detail,8,{},8000);
+        history.accept(receipt,signals,detail,8,8000);
     }
     check(signals.records.size()==matrix_ui::MessageHistory::maximum_records&&
           std::ranges::any_of(signals.records,[&](const auto& row){return row.id==beacon_id;}),
@@ -3279,6 +3333,7 @@ void simulation_through_application() {
             app.field(F::matrix_console_status).text+" · "+app.field(F::matrix_results).text);
     check(observed_continuous_replay,"Matrix replay did not advance measured capture before the first decoded word");
     check(app.field(F::matrix_signals).records.size()==1 &&
+          app.field(F::matrix_signal_detail).text.find("DATA duration ~")!=std::string::npos &&
           app.field(F::matrix_signal_detail).text.find("0010101100")!=std::string::npos,
           "Matrix Console did not receive the edited raw message and its final zero padding");
     check(app.field(F::matrix_decision).text.starts_with("Message complete\nUTC address "),
@@ -7582,6 +7637,7 @@ int main(int argc,char* argv[]) {
             return 0;
         }
         provisional_message_history();
+        received_data_duration();
         matrix_auxiliary_history();
         utc_message_history_reacquires_after_a_gap();
         fast_waveform_history_and_axes();

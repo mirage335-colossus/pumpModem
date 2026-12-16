@@ -22,6 +22,9 @@ inline constexpr std::uint64_t simulation_vulkan_coordinate_limit = std::uint64_
 inline constexpr auto simulation_vulkan_maximum_source_samples =
     simulation_vulkan_coordinate_limit - 2 * fractional_support_samples;
 inline constexpr std::uint32_t simulation_muted_tone = 0xffffffffu;
+// Receiver-side synthetic obstruction preserves the underlying transmitted
+// tone, so neighboring emitted transitions do not acquire a quiet-slot fade.
+inline constexpr std::uint32_t simulation_outage_flag = std::uint32_t{1} << 31;
 inline constexpr std::size_t simulation_vulkan_maximum_carrier_records = 1024;
 inline constexpr std::size_t simulation_vulkan_maximum_carrier_quiet = 512;
 // A maximal receive batch, 1000 ppm source-clock stretch, the maximum
@@ -45,6 +48,8 @@ struct SimulationVulkanSource {
     const CarrierWaveform* carrier = nullptr;
     std::uint64_t carrier_first_sample = 0;
     std::span<const std::pair<std::uint64_t, std::uint64_t>> carrier_quiet = {};
+    // Coded MFSK uses continuous-frequency transitions and finite-train fades.
+    bool smooth_tones = false;
 };
 
 struct SimulationVulkanChannel {

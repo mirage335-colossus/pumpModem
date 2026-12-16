@@ -33,7 +33,7 @@ public:
 
     void accept(const datapump::matrix::Receipt& receipt,
                 ui::FieldState& signals, ui::FieldState& detail,
-                std::uint64_t generation = 0, std::optional<std::uint64_t> event_end = {},
+                std::uint64_t generation = 0,
                 double iq_rate = datapump::matrix::sample_rate) {
         if (generation_ != generation) {
             abandon_pending();
@@ -65,7 +65,7 @@ public:
             quiet_seen_ = false;
             if (!active_) begin(receipt.ordinal, receipt.first_sample, utc_addressed, iq_rate);
             if (suppressed_) break;
-            observe(receipt, event_end);
+            observe(receipt);
             if (!receipt.payload) {
                 invalidate("invalid · missing DATA word");
             } else if (*receipt.payload > 0x3ff) {
@@ -79,21 +79,21 @@ public:
             break;
         case datapump::matrix::Decision::quiet:
             if (active_) {
-                observe(receipt, event_end);
+                observe(receipt);
                 quiet_seen_ = true;
                 if (!suppressed_ && !invalid_) show_quiet_candidate();
             }
             break;
         case datapump::matrix::Decision::uncertain:
             if (active_) {
-                if (!receipt.detector.empty()) observe(receipt, event_end);
+                if (!receipt.detector.empty()) observe(receipt);
                 invalidate("incomplete · uncertain observation");
             }
             quiet_seen_ = false;
             break;
         case datapump::matrix::Decision::complete:
             if (active_) {
-                observe(receipt, event_end);
+                observe(receipt);
                 finish(receipt.ordinal);
             }
             quiet_seen_ = false;
@@ -138,10 +138,11 @@ public:
             measurement<<" over "<<static_cast<double>(observation.integration_samples)/iq_rate<<" s";
         if(!call.empty())row.last_callsign=call;
         const bool previous=call.empty()&&!row.last_callsign.empty();
+        const std::string status=observation.callsign_decoded?"Blank callsign":"Callsign unresolved";
         row.label="Auxiliary · "+(previous?"Last "+row.last_callsign+" · ":
-            call.empty()?std::string{}:call+" · ")+measurement.str();
+            call.empty()?status+" · ":call+" · ")+measurement.str();
         row.detail="Received Auxiliary · unauthenticated\n"+measurement.str()+" relative to unit IQ\n"+
-            (call.empty()?"Callsign blank or unresolved":"Callsign "+call);
+            (call.empty()?status:"Callsign "+call);
         if(previous)row.detail+="\nLast decoded callsign "+row.last_callsign;
         project(signals,detail);
     }
@@ -237,7 +238,7 @@ private:
         std::string id;
         std::uint64_t generation = 0;
         std::uint64_t first_ordinal = 0, last_ordinal = 0;
-        std::uint64_t first_sample = 0;
+        std::uint64_t first_sample = 0, data_end_sample = 0;
         double iq_rate = datapump::matrix::sample_rate;
         bool utc_addressed = false, auxiliary = false;
         std::optional<Anchor> latest_data;
@@ -326,8 +327,7 @@ private:
         if (!timeline_selection_ && follow_newest) selected_id_ = active_id_;
     }
 
-    void observe(const datapump::matrix::Receipt& receipt,
-                 std::optional<std::uint64_t> event_end) {
+    void observe(const datapump::matrix::Receipt& receipt) {
         if (suppressed_) return;
         auto row = find(active_id_);
         if (row == records_.end()) return;
@@ -336,7 +336,7 @@ private:
         const auto capture_end = receipt.scope_sample_count ?
             receipt.scope_first_sample + receipt.scope_sample_count : 0;
         const auto tone_end = receipt.scope_tones.empty() ? 0 : receipt.scope_tones.back().end_sample;
-        const auto end = std::max({event_end.value_or(receipt.scored_through),
+        const auto end = std::max({receipt.word_end_sample ? receipt.word_end_sample : receipt.scored_through,
                                    capture_end, tone_end, first});
         row->events.push_back({receipt.ordinal, first, end});
         // Retain recent event coordinates even if an invalid episode continues
@@ -344,6 +344,8 @@ private:
         if (row->events.size() > datapump::matrix::message_word_limit() + 2)
             row->events.pop_front();
         if (receipt.decision == datapump::matrix::Decision::data) {
+            // The scope excerpt, search support and quiet slots can all end elsewhere.
+            row->data_end_sample = receipt.word_end_sample;
             const auto last_data_sample = tone_end ? tone_end - 1 :
                 capture_end ? capture_end - 1 : end > first ? end - 1 : receipt.first_sample;
             row->latest_data = Anchor{generation_, receipt.ordinal, last_data_sample};
@@ -439,6 +441,32 @@ private:
         active_id_.clear();
     }
 
+    static std::string time_cell(const Published& row) {
+        if (!row.auxiliary && row.data_end_sample <= row.first_sample) return "—";
+        const auto samples = row.auxiliary ? row.first_sample : row.data_end_sample - row.first_sample;
+        const auto seconds = static_cast<double>(samples) / row.iq_rate;
+        std::ostringstream value;
+        if (row.auxiliary) value << '@';
+        value << std::fixed << std::setprecision(2);
+        if (seconds >= 86400) value << seconds / 86400 << " d";
+        else if (seconds >= 3600) value << seconds / 3600 << " h";
+        else if (seconds >= 60) value << seconds / 60 << " min";
+        else value << seconds << " s";
+        return value.str();
+    }
+
+    static std::string describe(const Published& row) {
+        if (!row.auxiliary && row.data_end_sample <= row.first_sample) return row.detail;
+        std::ostringstream text;
+        text << row.detail << std::fixed << std::setprecision(3);
+        if (row.auxiliary) text << "\nObservation at ";
+        else text << "\nDATA duration ~"
+                  << static_cast<double>(row.data_end_sample - row.first_sample) / row.iq_rate
+                  << " s · start ";
+        text << static_cast<double>(row.first_sample) / row.iq_rate << " s into capture";
+        return text.str();
+    }
+
     void project(ui::FieldState& signals, ui::FieldState& detail) {
         signals.records.clear();
         signals.records.reserve(records_.size());
@@ -448,13 +476,10 @@ private:
             else ordinal << record.first_ordinal;
             if (!record.utc_addressed && record.last_ordinal != record.first_ordinal)
                 ordinal << "–" << record.last_ordinal;
-            std::ostringstream time;
-            time << std::fixed << std::setprecision(2)
-                 << static_cast<double>(record.first_sample) / record.iq_rate << " s";
             signals.records.push_back({record.id,
                 {{ordinal.str(), 5, 1, 90, 26, 12},
-                 {time.str(), 102, 1, 70, 26, 12},
-                 {record.label, 180, 1, -8, 26, 12}}, true, false});
+                 {time_cell(record), 102, 1, 82, 26, 12},
+                 {record.label, 190, 1, -8, 26, 12}}, true, false});
         }
         project_selection(signals, detail);
     }
@@ -462,11 +487,11 @@ private:
     void project_selection(ui::FieldState& signals, ui::FieldState& detail) {
         if (const auto found = find(selected_id_); found != records_.end()) {
             signals.selected = selected_id_;
-            detail.text = found->detail;
+            detail.text = describe(*found);
         } else if (!timeline_selection_ && !records_.empty()) {
             selected_id_ = records_.back().id;
             signals.selected = selected_id_;
-            detail.text = records_.back().detail;
+            detail.text = describe(records_.back());
         } else {
             selected_id_.clear();
             signals.selected.clear();

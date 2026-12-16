@@ -14,6 +14,7 @@
 #include "observation.hpp"
 #include "search_fft.hpp"
 #include "tone_observation.hpp"
+#include "tone_transition.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1248,6 +1249,7 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     std::optional<PlaybackMonitor> monitor;
     std::optional<PlaybackProgressReporter> progress;
     std::optional<PlaybackCarrier> playback_carrier;
+    std::optional<detail::TransmissionWordContext> tone_context;
     double data_gain = amplitude;
     const auto prepare = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address = {}) {
         prepared_address = address;
@@ -1268,18 +1270,18 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
             if (!calibrated) data_gain = amplitude / (1 + playback_carrier->peak());
         }
         waveforms.clear();
+        tone_context.emplace(profile, key, address, opening_address, payloads, noise);
         for (std::size_t i = 0; i < prepared_words; ++i) {
             if (stop.stop_requested()) throw Error("Matrix transmission stopped");
-            const auto word = noise ? detail::noise_word(key, i) : payloads[i];
-            if (word == quiet_transmit_slot) {
+            if (!noise && payloads[i] == quiet_transmit_slot) {
                 waveforms.emplace_back(std::nullopt);
                 continue;
             }
-            const auto schedule = detail::transmission_word_schedule(profile, key, address, i, opening_address);
-            const auto carrier_frame = profile.fhss.enabled()
+            const auto word = tone_context->prepare(i);
+            const auto carrier_frame = profile.fhss.enabled() || profile.smooth_tones()
                 ? detail::pcm_frame_at_iq(profile, profile.word_offset(address, i)) : 0;
-            waveforms.emplace_back(std::in_place, profile, schedule, word, static_cast<float>(data_gain), carrier_frame,
-                                   detail::data_neighbors(payloads, i, noise));
+            waveforms.emplace_back(std::in_place, profile, word.schedule, word.payload,
+                                   static_cast<float>(data_gain), carrier_frame, word.adjacent);
         }
         monitor.emplace(profile, key, address, payloads, 0, stop, observe, observe_tone, true, opening_address, noise);
     };
@@ -1306,11 +1308,11 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                 const auto word_frames = profile.audio_samples(profile.word_samples(word_address));
                 if (noise && !word_cursor && word_index) {
                     if (stop.stop_requested()) break;
-                    const auto schedule = detail::transmission_word_schedule(profile, key, prepared_address, word_index, opening);
-                    const auto carrier_frame = profile.fhss.enabled()
+                    const auto word = tone_context->prepare(word_index);
+                    const auto carrier_frame = profile.fhss.enabled() || profile.smooth_tones()
                         ? detail::pcm_frame_at_iq(profile, profile.word_offset(prepared_address, word_index)) : 0;
-                    waveforms.front().emplace(profile, schedule, detail::noise_word(key, word_index), static_cast<float>(data_gain),
-                                              carrier_frame, detail::data_neighbors(payloads, word_index, true));
+                    waveforms.front().emplace(profile, word.schedule, word.payload, static_cast<float>(data_gain),
+                                              carrier_frame, word.adjacent);
                 }
                 const auto destination = output.subspan(produced);
                 const auto& waveform = waveforms[noise ? 0 : word_index];
@@ -1709,13 +1711,14 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     auto& long_cell_ids = next.long_cell_ids;
     const auto fill_regular = [&](std::uint64_t address) {
         auto data = std::span(iq).subspan(lead, data_sample_count);
+        detail::TransmissionWordContext tone_context(profile, key, prepared_address, prepared_opening, payloads, noise);
         for (std::size_t i = 0; i < payloads.size(); ++i) {
             if (stop.stop_requested()) throw Error("Matrix calibrated transmission stopped");
             if (payloads[i] == quiet_transmit_slot) continue;
-            const auto schedule = schedule_for(i);
+            const auto word = tone_context.prepare(first_word + i);
             const auto offset = static_cast<std::size_t>(profile.word_offset(address, i));
-            modulate_into(profile, schedule, payload(i), data.subspan(offset, profile.word_samples(schedule.ordinal)),
-                          1.f, detail::data_neighbors(payloads, first_word + i, noise));
+            modulate_into(profile, word.schedule, word.payload, data.subspan(offset, profile.word_samples(word.schedule.ordinal)),
+                          1.f, word.adjacent);
         }
         long double data_power = 0;
         std::uint64_t data_samples = 0;
@@ -1724,10 +1727,11 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             const auto word_offset = static_cast<std::size_t>(profile.word_offset(address, word));
             const auto word_ordinal = address + word * profile.address_step();
             const auto word_size = profile.word_samples(word_ordinal);
-            // Isolated guarded words can have a train taper extending into
-            // their scored tones. Use only the unaffected interior to measure
-            // unit DATA power, so normalization preserves the taper itself.
-            const auto margin = profile.guarded_hops() ? profile.ramp_samples() : std::size_t{0};
+            // Measure unit DATA power away from finite train tapers. Raising
+            // the flat level to compensate for those edges would increase
+            // calibrated peaks and partly undo the intended taper.
+            const auto margin = profile.guarded_hops() ? profile.ramp_samples() : profile.smooth_tones() ?
+                detail::train_edge_samples(profile, profile.iq_rate()) : std::size_t{0};
             for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
                 const auto tone_start = profile.tone_offset(tone, word_ordinal);
                 const auto begin = std::max(tone_start, margin);

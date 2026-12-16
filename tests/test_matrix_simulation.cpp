@@ -1605,6 +1605,21 @@ void scope_timebase_scales_with_frequency_spacing() {
     }
 }
 
+// The coherent detector still projects onto a flat oscillator. Synthesize
+// its basis independently of burst tapers and transmitter transitions to
+// calibrate scope phase and reproduce conditioned noise at a known score.
+std::vector<datapump::matrix::Sample> reference_cells(const datapump::matrix::Profile& profile,
+                                                     const datapump::matrix::Schedule& schedule,
+                                                     std::uint16_t payload) {
+    using namespace datapump::matrix;
+    std::vector<Sample> data(profile.word_samples(schedule.ordinal));
+    for (std::size_t slot = 0; slot < profile.tone_count(); ++slot)
+        for (std::size_t j = 0; j < profile.tone_samples(); j += cell_samples)
+            detail::long_tone_cell(schedule, payload, slot,
+                std::span(data).subspan(profile.tone_offset(slot, schedule.ordinal) + j).first<cell_samples>());
+    return data;
+}
+
 void narrow_tone_scope() {
     using namespace datapump::matrix;
     const auto key = datapump::Crypto::amateur();
@@ -1633,7 +1648,7 @@ void narrow_tone_scope() {
 
     for (const auto& profile : {single, held, hopped}) {
         const auto schedule = make_schedule(profile, key, 0);
-        auto samples = modulate(profile, schedule, payload);
+        auto samples = reference_cells(profile, schedule, payload);
         const auto channel_phase = std::polar(1.f, .87f);
         for (auto& sample : samples) sample *= channel_phase;
         const auto half = profile.tone_samples() / 2;
@@ -1756,7 +1771,7 @@ void narrow_tone_scope() {
 
     // The data diagnostic is opt-in and still subordinate to detector capture.
     const auto schedule = make_schedule(single, key, 0);
-    const auto signal = modulate(single, schedule, payload);
+    const auto signal = reference_cells(single, schedule, payload);
     for (const auto keep_detector : {false, true}) {
         auto without_scope = search;
         without_scope.keep_detector = keep_detector;
@@ -2182,6 +2197,64 @@ void console_carrier_observed_after_channel() {
     }
 }
 
+void console_aux_only_declared_simulation() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    LinkInputs link{.transmit_dbm=10*std::log10(4000.), .path_loss_db=20,
+        .noise_dbm_hz=-165, .reserve_db=3, .shift_hz=14e6,
+        .baseband_oscillator="crystal", .shift_oscillator="ic-7100", .spread="ft8-disturbed"};
+    link.fhss.mode=FhssMode::fcc;
+    const auto plan=plan_link(link,Profile{.address_mode=AddressMode::utc});
+    const auto& profile=plan.profile;
+    auto search=plan.search;
+    require(plan.fits && profile.fhss.enabled() && !search.configured_start &&
+            !search.acquisition_window_samples,
+            "Matrix Aux-only Console case bypassed automatic blind acquisition");
+    search.compute=Compute::cpu;
+    search.workers=2;
+    search.keep_detector=search.keep_tone_scope=false;
+    // Match the Console's documented cap for links above the simulator's
+    // supported block E/N0 range, retaining its declared channel and clocks.
+    Simulation simulation{.block_en0_db=std::min(plan.block_en0_db,100.)};
+    apply_declared_simulation(simulation,plan);
+    simulation.scheduled_data_utc=UtcTime{std::chrono::seconds{1'800'000'000}};
+    simulation.carrier=CarrierSettings{.data_watts=4., .helper_watts=4.,
+        .callsign="blah", .aux_only="+3dB"};
+    constexpr std::string_view text="the quick brown fox jumps over the lazy dog";
+    const auto payloads=encode_message(MessageKind::text,
+        std::span(reinterpret_cast<const std::uint8_t*>(text.data()),text.size()));
+    std::vector<std::uint16_t> decoded;
+    std::uint64_t last_data_end=0, completed_through=0;
+    unsigned completions=0, callsigns=0;
+    const auto processing=simulate(profile,Crypto::amateur(),search,payloads,simulation,
+        [&](SessionUpdate update) {
+            for(const auto& receipt:update.receipts) {
+                if(receipt.decision==Decision::data) {
+                    decoded.push_back(receipt.payload.value());
+                    const auto fitted=std::uint64_t(std::llround(profile.word_samples(receipt.ordinal)/
+                        (1.+receipt.clock_ppm*1.e-6)));
+                    require(receipt.word_end_sample>receipt.first_sample &&
+                            receipt.word_end_sample-receipt.first_sample==fitted,
+                            "Matrix Aux-only DATA receipt lost its fitted physical word duration");
+                    last_data_end=receipt.word_end_sample;
+                } else if(receipt.decision==Decision::complete) {
+                    ++completions;
+                    completed_through=receipt.scored_through;
+                    require(receipt.scored_through>last_data_end+profile.block_samples()/2,
+                            "Matrix Aux-only completed without scoring the physical quiet slot");
+                }
+            }
+        },{},{},{},[&](CaptureRow row) {
+            if(!row.auxiliary || row.auxiliary->callsign.empty())return;
+            require(row.auxiliary->callsign=="blah",
+                    "Matrix Aux-only declared simulation decoded an incorrect callsign");
+            ++callsigns;
+        });
+    require(!processing.input_gaps && std::ranges::equal(decoded,payloads) &&
+            completions==1 && callsigns>0 && processing.received>=completed_through,
+            "Matrix Aux-only declared simulation lost DATA, measured callsign or physical closure");
+}
+
 void mfsk_strong_carrier_keeps_data_sensitivity() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -2240,20 +2313,30 @@ void mfsk_strong_carrier_keeps_data_sensitivity() {
     const auto code=make_mfsk_code(p,key,ordinal,mask);
     const auto wrong_code=make_mfsk_code(p,wrong,ordinal,wrong_mask);
     const auto clean=modulate(p,make_schedule(p,key,ordinal),payload);
-    const auto n=clean.size(), delay=std::size_t(.003*p.iq_rate());
+    const auto n=clean.size();
+    Simulation declared;
+    apply_declared_simulation(declared,plan);
     const auto cutoff=search.energy_cutoff_for(p,false);
     // Seed 12 reproduced the original miss. The opposite-frequency seed is
-    // a fresh holdout at the link's reserve boundary and tenfold carrier power.
-    for(const unsigned seed : {12u,213u}) {
-        const auto cn0=plan.cn0_db_hz-(seed==12?0:3);
+    // a holdout at the reserve boundary and tenfold carrier power. The last
+    // case uses the declared current spread, 1500 W combined Helper and an
+    // explicit blank call. The historical cases keep their 10 Hz / 3 ms law.
+    for(const unsigned seed : {12u,213u,421u}) {
+        const auto cn0=plan.cn0_db_hz-(seed==213?3:0);
         const auto sigma=std::sqrt(p.iq_rate()/(2*std::pow(10.,cn0/10)));
         const auto offset=seed==12?13.:-11.;
-        CarrierSettings settings{.data_watts=.002,.helper_watts=seed==12?40.:400.,.callsign="blah"};
+        const auto spread=seed==421?declared.spread_hz:10.;
+        const auto delay=std::size_t((seed==421?declared.delay_ms:3.)*.001*p.iq_rate());
+        CarrierSettings settings{.data_watts=.002,
+            .helper_watts=seed==12?40.:seed==213?400.:1500.,.callsign=seed==421?"":"blah"};
         const CarrierWaveform carrier(p,settings,ordinal,n);
-        std::vector<Sample> plain(n), mixed(n), beacon(n), background(n);
+        require(std::abs(carrier.pilot_watts()+carrier.auxiliary_watts()-(settings.helper_watts-.002))<1.e-9,
+                "Matrix strong-carrier test clipped the requested Helper power");
+        std::vector<Sample> plain(n), mixed(n), beacon(n), background(n), attenuated(n);
         std::mt19937_64 random(seed);
         std::normal_distribution<double> normal;
-        channel_model::detail::FixedGaussianRay direct(10,seed^22), echo(10,seed^334);
+        channel_model::detail::FixedGaussianRay direct(spread,seed^22), echo(spread,seed^334);
+        const auto attenuated_data_scale=std::pow(10.,-1.5);
         double phase=0;
         for(std::size_t i=0; i<n; ++i) {
             if((i+p.dwell_phase(ordinal))%p.dwell_samples()==0)
@@ -2270,10 +2353,11 @@ void mfsk_strong_carrier_keeps_data_sensitivity() {
             mixed[i]=Sample((data+auxiliary)*rotation)+noise;
             beacon[i]=Sample(auxiliary*rotation)+noise;
             background[i]=noise;
+            attenuated[i]=Sample((attenuated_data_scale*data+auxiliary)*rotation)+noise;
         }
-        std::array<float,4> scores{};
+        std::array<float,5> scores{};
         unsigned component=0;
-        for(const auto* input : {&plain,&mixed,&beacon,&background}) {
+        for(const auto* input : {&plain,&mixed,&beacon,&background,&attenuated}) {
             detail::MfskBank bank(p,search);
             bank.update(0,*input,{});
             const auto result=bank.score(code,0,0,cutoff);
@@ -2283,7 +2367,7 @@ void mfsk_strong_carrier_keeps_data_sensitivity() {
             if(input==&plain || input==&mixed)
                 require(result.word==(payload^mask) && result.score>cutoff,
                         "Matrix strong fading carrier masked otherwise decodable MFSK DATA");
-            else require(result.score<cutoff,"Matrix carrier or noise alone was admitted as MFSK DATA");
+            else require(result.score<cutoff,"Matrix carrier, noise or severely attenuated DATA was admitted as MFSK DATA");
         }
         require(scores[1]>=.9f*scores[0],
                 "Matrix strong carrier conditioning lost excessive DATA evidence");
@@ -2818,7 +2902,12 @@ void simulated_path_gain_and_impulses() {
         power[w] /= samples[w];
     }
     const auto background = profile.block_samples() * 1e-10;
-    require(std::abs(power[0] - 1.) < .01 && std::abs(power[1] - 4.) < .01 &&
+    // Only the first measurement window includes the DATA key-up taper.
+    const auto ramp = std::lround(.004 * profile.iq_rate());
+    double startup_energy = samples[0] - ramp;
+    for (long i = 0; i < ramp; ++i)
+        startup_energy += std::pow(.5 - .5 * std::cos(std::numbers::pi * i / (ramp - 1)), 2);
+    require(std::abs(power[0] - startup_energy / samples[0]) < .01 && std::abs(power[1] - 4.) < .01 &&
             std::abs(power[4] - 1.) < .01,
             "Matrix timed path gain did not scale the signal or restore it on time");
     require(std::abs(power[2] / background - 1.) < .25 &&
@@ -2881,7 +2970,12 @@ void simulated_data_outages() {
                 contiguous_source &= row.first_sample == source_rows * step;
                 for (unsigned i = 0; i < row.sample_count; ++i) {
                     const auto power = std::norm(row.iq[i]);
-                    expected_source_power &= is_muted(row.first_sample + i) ? power == 0.f : std::abs(power - 1.f) < 1.e-4f;
+                    const auto index = row.first_sample + i;
+                    const auto edge = std::min(index, data_end - 1 - index);
+                    const auto ramp = std::lround(.004 * profile.iq_rate());
+                    const auto gain = !rolling && edge < static_cast<std::size_t>(ramp)
+                        ? .5 - .5 * std::cos(std::numbers::pi * edge / (ramp - 1)) : 1.;
+                    expected_source_power &= is_muted(index) ? power == 0.f : std::abs(power - gain * gain) < 1.e-4;
                 }
                 if (++source_rows == data_end / step && rolling) stop.request_stop();
             }, {}, [&](CaptureRow row) {
@@ -2934,6 +3028,33 @@ void simulated_data_outages() {
     check(Profile{.copies = 4, .cells_per_tone = 400});
 }
 
+std::vector<datapump::matrix::Schedule> reference_train(const datapump::matrix::Profile& p,
+        const datapump::Crypto& key, std::size_t count, std::optional<datapump::matrix::UtcTime> opening = {}) {
+    using namespace datapump::matrix;
+    std::vector<Schedule> schedules(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (!opening) schedules[i] = make_schedule(p, key, i * p.address_step());
+        else if (!i) schedules[i] = make_utc_opening_schedule(p, key, utc_opening_address(*opening, p));
+        else schedules[i] = make_schedule(p, key, utc_transmit_word_address(p, *opening, i));
+    }
+    return schedules;
+}
+
+datapump::matrix::DataNeighbors active_neighbors(std::span<const datapump::matrix::Schedule> schedules,
+                                                 std::span<const std::uint16_t> payloads, std::size_t i) {
+    using namespace datapump::matrix;
+    DataNeighbors adjacent{i > 0, i + 1 < payloads.size()};
+    if (adjacent.previous) {
+        const auto& before = schedules[i - 1];
+        adjacent.previous_tone = selected_tone(before.tones.back(), payloads[i - 1] ^ before.word_mask);
+    }
+    if (adjacent.next) {
+        const auto& after = schedules[i + 1];
+        adjacent.next_tone = selected_tone(after.tones.front(), payloads[i + 1] ^ after.word_mask);
+    }
+    return adjacent;
+}
+
 void simulated_wrong_key_overlap_levels() {
     using namespace datapump::matrix;
     using namespace std::chrono;
@@ -2957,10 +3078,9 @@ void simulated_wrong_key_overlap_levels() {
         base.data_outages.push_back({word, unsigned(2 + word % (tones - outage_count - 4)), outage_count});
 
     std::vector<Sample> wanted;
+    const auto schedules = reference_train(profile, key, payloads.size(), opening);
     for (std::size_t i = 0; i < payloads.size(); ++i) {
-        const auto schedule = i ? make_schedule(profile, key, utc_transmit_word_address(profile, opening, i)) :
-            make_utc_opening_schedule(profile, key, utc_opening_address(opening, profile.utc_opening_period()));
-        const auto samples = modulate(profile, schedule, payloads[i]);
+        const auto samples = modulate(profile, schedules[i], payloads[i], 1.f, active_neighbors(schedules, payloads, i));
         wanted.insert(wanted.end(), samples.begin(), samples.end());
     }
     struct Powers {
@@ -3882,7 +4002,7 @@ void coherent_noise_finalist() {
                                                     profile.utc_opening_period());
     const auto key = datapump::Crypto::amateur();
     const auto schedule = make_utc_opening_schedule(profile, key, utc_opening_address(opening, profile.utc_opening_period()));
-    const auto direction = modulate(profile, schedule, 173);
+    const auto direction = reference_cells(profile, schedule, 173);
     const auto scale = std::sqrt(double(direction.size()));
     std::vector<Sample> iq(direction.size() + cell_samples);
     std::mt19937_64 random(4);
@@ -3938,45 +4058,51 @@ void coherent_interference_finalists() {
         const bool below = tone.position[547 ^ other.word_mask] < ref.position[173 ^ wanted.word_mask];
         tone.phase_quarters = (ref.phase_quarters + 3 * t + 2 * below) & 3;
     }
-    auto iq = modulate(profile, conditioned, 547);
-    iq.resize(iq.size() + cell_samples);
-    std::mt19937_64 random(4);
-    for (std::size_t i = 0; i < iq.size(); ++i)
-        iq[i] = iq[i] * Sample(std::polar(1., std::numbers::pi * i / (2 * cell_samples))) +
-                .002f * coherent_fixture_noise(random);
-    Receiver receiver(profile, key, search);
-    receiver.set_capture_utc(opening);
-    const auto receipts = receiver.push(iq);
-    const auto& processing = receiver.processing();
-    require(processing.coherent_maximum > search.coherent_cutoff && processing.acquisition_exhausted &&
-            processing.coherent_placement_rejections > 0 && receipts.empty(),
-            "Matrix admitted coherent FSK leakage that passed the white-noise check");
+    // Preserve the frozen above-cutoff interference projections. A shaped
+    // transmission with the same symbols can already fail the first gate.
+    for (bool shaped : {false, true}) {
+        auto iq = shaped ? modulate(profile, conditioned, 547) : reference_cells(profile, conditioned, 547);
+        iq.resize(iq.size() + cell_samples);
+        std::mt19937_64 random(4);
+        for (std::size_t i = 0; i < iq.size(); ++i)
+            iq[i] = iq[i] * Sample(std::polar(1., std::numbers::pi * i / (2 * cell_samples))) +
+                    .002f * coherent_fixture_noise(random);
+        Receiver receiver(profile, key, search);
+        receiver.set_capture_utc(opening);
+        const auto receipts = receiver.push(iq);
+        const auto& processing = receiver.processing();
+        require(processing.acquisition_exhausted && receipts.empty() &&
+                ((shaped && processing.coherent_maximum <= search.coherent_cutoff) ||
+                 (processing.coherent_maximum > search.coherent_cutoff && processing.coherent_placement_rejections > 0)),
+                "Matrix admitted coherent FSK leakage that passed the white-noise check");
 
-    // Place the receive aperture across two successive unrelated tones.
-    // Each string freezes quarter-turn corrections to the 33 source tones,
-    // chosen to align their projections toward words 177, 178 and 174
-    // under /channel/v1. Preserve the cases with 0, 2 and 3 loud rows.
-    const auto asynchronous = [&](unsigned payload, unsigned slip, std::string_view turns,
-                                  unsigned seed, float floor) {
-        const auto waveform = modulate(profile, other, payload);
-        constexpr std::array<Sample, 4> rotate{{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
-        std::mt19937_64 noise(seed);
-        std::vector<Sample> capture(waveform.size() + cell_samples);
-        for (auto& z : capture) z = floor * coherent_fixture_noise(noise);
-        for (std::size_t i = 0; i < waveform.size(); ++i) {
-            const auto j = i + slip;
-            capture[i] += waveform[j % waveform.size()] * rotate[turns.at(j / cell_samples) - '0'];
-        }
-        Receiver rx(profile, key, search);
-        rx.set_capture_utc(opening);
-        const auto events = rx.push(capture);
-        require(events.empty() && rx.processing().coherent_placement_rejections > 0 &&
-                rx.processing().coherent_maximum > search.coherent_cutoff,
-                "Matrix admitted a coherent wrong-key finalist straddling FSK transitions");
-    };
-    asynchronous(97, cell_samples / 2, "310121000211321123012023331320113", 714, .55f);
-    asynchronous(952, cell_samples / 2, "203330002231103303210111232222301", 123, .37f);
-    asynchronous(364, 5 * cell_samples / 8, "331213311330322223221210332222032", 123, .37f);
+        // Place the receive aperture across two successive unrelated tones.
+        // Each string freezes quarter-turn corrections to the 33 source tones,
+        // chosen to align their projections toward words 177, 178 and 174
+        // under /channel/v1. Preserve the cases with 0, 2 and 3 loud rows.
+        const auto asynchronous = [&](unsigned payload, unsigned slip, std::string_view turns,
+                                      unsigned seed, float floor) {
+            const auto waveform = shaped ? modulate(profile, other, payload) : reference_cells(profile, other, payload);
+            constexpr std::array<Sample, 4> rotate{{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
+            std::mt19937_64 noise(seed);
+            std::vector<Sample> capture(waveform.size() + cell_samples);
+            for (auto& z : capture) z = floor * coherent_fixture_noise(noise);
+            for (std::size_t i = 0; i < waveform.size(); ++i) {
+                const auto j = i + slip;
+                capture[i] += waveform[j % waveform.size()] * rotate[turns.at(j / cell_samples) - '0'];
+            }
+            Receiver rx(profile, key, search);
+            rx.set_capture_utc(opening);
+            const auto events = rx.push(capture);
+            const auto& work = rx.processing();
+            require(events.empty() && ((shaped && work.coherent_maximum <= search.coherent_cutoff) ||
+                    (work.coherent_placement_rejections > 0 && work.coherent_maximum > search.coherent_cutoff)),
+                    "Matrix admitted a coherent wrong-key finalist straddling FSK transitions");
+        };
+        asynchronous(97, cell_samples / 2, "310121000211321123012023331320113", 714, .55f);
+        asynchronous(952, cell_samples / 2, "203330002231103303210111232222301", 123, .37f);
+        asynchronous(364, 5 * cell_samples / 8, "331213311330322223221210332222032", 123, .37f);
+    }
 
     // Unmodified schedules. A 20 dB stronger other-key word overlaps
     // the wanted signal throughout, including the missing wanted tones.
@@ -4327,10 +4453,11 @@ void run() {
             "Matrix simulated TX scope omitted DATA or included virtual receiver quiet or sinc padding");
     require(tx_tones.size() == payloads.size() * short_word.tone_count(),
             "Matrix simulated TX tone scope omitted the scheduled tones");
-    constexpr std::array<Sample, 4> phase{{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}};
+    const std::array schedules{make_schedule(short_word, key, known_calendar.first_ordinal),
+                               make_schedule(short_word, key, known_calendar.first_ordinal + 1)};
     for (std::size_t i = 0; i < payloads.size(); ++i) {
-        const auto schedule = make_schedule(short_word, key, known_calendar.first_ordinal + i);
-        const auto expected = modulate(short_word, schedule, payloads[i]);
+        const auto& schedule = schedules[i];
+        const auto expected = modulate(short_word, schedule, payloads[i], 1.f, active_neighbors(schedules, payloads, i));
         for (std::size_t offset = 0; offset < expected.size(); offset += cell_samples) {
             const auto absolute = i * expected.size() + offset;
             const auto& row = tx_rows[absolute / cell_samples];
@@ -4343,10 +4470,29 @@ void run() {
             const auto& tone = tx_tones[i * short_word.tone_count() + slot];
             const auto& scheduled = schedule.tones[slot];
             const auto start = i * short_word.block_samples() + short_word.tone_offset(slot);
-            require(tone.slot == slot && tone.position == scheduled.position[payloads[i] ^ schedule.word_mask] &&
-                    tone.first_sample == start && tone.end_sample == start + short_word.tone_samples() &&
-                    tone.coherence > .999f && std::abs(tone.iq[3] - phase[scheduled.phase_quarters]) < .001f,
-                    "Matrix simulated TX tone projection changed the scheduled timing, phase or payload");
+            const auto position = scheduled.position[payloads[i] ^ schedule.word_mask];
+            require(tone.slot == slot && tone.position == position &&
+                    tone.first_sample == start && tone.end_sample == start + short_word.tone_samples(),
+                    "Matrix simulated TX tone projection changed the scheduled timing or payload");
+            // Compare the scope against the actual tapered, frequency-slewed
+            // aperture. A constant phasor would conceal the shaped samples.
+            std::array<std::complex<double>, cell_samples + 1> sums{};
+            for (int j = 0; j < cell_samples; ++j)
+                sums[j + 1] = sums[j] + std::complex<double>(expected[slot * cell_samples + j]) *
+                    std::polar(1., -2 * std::numbers::pi * (first_bin + position) * j / cell_samples);
+            const auto stride = cell_samples / tone.iq.size();
+            double power = 0;
+            for (std::size_t j = 0; j < tone.iq.size(); ++j) {
+                const auto center = j * stride + stride / 2;
+                const auto begin = center > cell_samples / 2 ? center - cell_samples / 2 : 0;
+                const auto end = std::min<std::size_t>(center + cell_samples / 2, cell_samples);
+                const auto desired = (sums[end] - sums[begin]) / double(end - begin);
+                require(std::abs(std::complex<double>(tone.iq[j]) - desired) < 1.e-5,
+                        "Matrix simulated TX scope lost the measured transition phase");
+                power += std::norm(sums[(j + 1) * stride] - sums[j * stride]) / stride;
+            }
+            require(std::abs(tone.coherence - std::norm(sums.back()) / (cell_samples * power)) < 1.e-5,
+                    "Matrix simulated TX scope coherence does not match measured DATA");
         }
     }
 
@@ -6870,7 +7016,9 @@ void check_fhss_utc_reception(const datapump::matrix::Profile& profile) {
     for (std::size_t i = 0; i < payloads.size(); ++i) {
         schedules[i] = i ? make_schedule(profile, key, utc_transmit_word_address(profile, opening, i)) :
             make_utc_opening_schedule(profile, key, utc_opening_address(opening, profile));
-        const auto word = modulate(profile, schedules[i], payloads[i], 1.f, DataNeighbors{i > 0, i + 1 < payloads.size()});
+    }
+    for (std::size_t i = 0; i < payloads.size(); ++i) {
+        const auto word = modulate(profile, schedules[i], payloads[i], 1.f, active_neighbors(schedules, payloads, i));
         const auto offset = profile.word_offset(first, i);
         for (std::size_t n = 0; n < word.size(); ++n) capture[lead + offset + n] += word[n];
     }
@@ -7004,11 +7152,11 @@ void matrix_fhss_packed_reception() {
     std::optional<std::uint64_t> last_dwell;
     std::optional<unsigned> last_channel;
     bool shared = false, hopped = false;
+    const auto schedules = reference_train(p, key, words.size(), opening);
     for (std::size_t i = 0; i < words.size(); ++i) {
         const auto address = utc_transmit_word_address(p, opening, i);
         require(address == first + i, "Matrix packed UTC word address did not advance once per word");
-        const auto schedule = i ? make_schedule(p, key, address) :
-            make_utc_opening_schedule(p, key, utc_opening_address(opening, p));
+        const auto& schedule = schedules[i];
         const auto offset = p.word_offset(first, i);
         for (std::size_t tone = 0; tone < p.tone_count(); ++tone) {
             const auto dwell = (p.dwell_phase(first) + offset + p.tone_offset(tone, address)) / p.dwell_samples();
@@ -7022,7 +7170,7 @@ void matrix_fhss_packed_reception() {
             last_dwell = dwell;
             last_channel = channel;
         }
-        const DataNeighbors neighbors{i > 0, i + 1 < words.size()};
+        const auto neighbors = active_neighbors(schedules, words, i);
         const auto word = modulate(p, schedule, words[i], 1.f, neighbors);
         check_fhss_joined_waveform(p, schedule, words[i], neighbors, word);
         require(word.size() == p.word_samples(address) &&
@@ -7202,13 +7350,13 @@ void matrix_fhss_fractional_dwell() {
         detail::FhssLoss last_loss = detail::FhssLoss::none;
         std::uint64_t dwells = 0, attenuated = 0, noisy = 0;
         bool shared_across_words = false, crossed_within_word = false;
+        const auto schedules = reference_train(p, key, words.size(), opening);
         for (std::size_t i = 0; i < words.size(); ++i) {
             const auto address = utc_transmit_word_address(p, opening, i);
             require(address == first + i, "Matrix fractional FHSS UTC address skipped a word");
-            const auto schedule = i ? make_schedule(p, key, address) :
-                make_utc_opening_schedule(p, key, utc_opening_address(opening, p));
+            const auto& schedule = schedules[i];
             const auto offset = p.word_offset(first, i);
-            const DataNeighbors neighbors{i > 0, i + 1 < words.size()};
+            const auto neighbors = active_neighbors(schedules, words, i);
             const auto iq = modulate(p, schedule, words[i], 1.f, neighbors);
             check_fhss_joined_waveform(p, schedule, words[i], neighbors, iq);
             require(iq.size() == p.word_samples(address) && p.word_index(first, offset) == i &&
@@ -7303,12 +7451,13 @@ void matrix_fhss_sampled_oscillators() {
             sim.radio_restart = SimulationRadioRestart{.start_seconds = .9, .duration_seconds = .2,
                 .before_fraction = -.5, .after_fraction = .5};
         }
+        const auto schedules = reference_train(p, key, words.size());
         std::vector<Sample> tx(p.word_offset(0, words.size()));
         for (std::size_t w = 0; w < words.size(); ++w) {
             const auto begin = p.word_offset(0, w);
             const auto length = p.word_samples(w * p.address_step());
-            modulate_into(p, make_schedule(p, key, w * p.address_step()), words[w],
-                          std::span(tx).subspan(begin, length), 1.f, detail::data_neighbors(words, w));
+            modulate_into(p, schedules[w], words[w],
+                          std::span(tx).subspan(begin, length), 1.f, active_neighbors(schedules, words, w));
         }
         struct Dwell {
             double dial = 0., slope = 0.;
@@ -7712,13 +7861,13 @@ void matrix_fhss_packed_utc_stride() {
         std::optional<std::uint64_t> last_dwell;
         std::optional<unsigned> last_channel;
         bool shared = false;
+        const auto schedules = reference_train(p, key, words.size(), opening);
         for (std::size_t i = 0; i < words.size(); ++i) {
             const auto address = utc_transmit_word_address(p, opening, i);
             require(address == first + i * h, "Matrix packed UTC skipped its address stride");
-            const auto schedule = i ? make_schedule(p, key, address) :
-                make_utc_opening_schedule(p, key, utc_opening_address(opening, p));
+            const auto& schedule = schedules[i];
             const auto offset = p.word_offset(first, i);
-            const DataNeighbors neighbors{i > 0, i + 1 < words.size()};
+            const auto neighbors = active_neighbors(schedules, words, i);
             const auto iq = modulate(p, schedule, words[i], 1.f, neighbors);
             check_fhss_joined_waveform(p, schedule, words[i], neighbors, iq);
             require(iq.size() == p.word_samples(address) && p.word_index(first, offset) == i,
@@ -8575,6 +8724,7 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 int main(int argc, const char* const* argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--helper-carrier") {
+            console_aux_only_declared_simulation();
             mfsk_strong_carrier_keeps_data_sensitivity();
             console_carrier_simulation_and_preview();
             console_carrier_observed_after_channel();
@@ -8717,6 +8867,7 @@ int main(int argc, const char* const* argv) {
         automatic_flat_word_respects_reserve_and_search_work();
         cover_geometry();
         helper_is_independent();
+        console_aux_only_declared_simulation();
         console_carrier_simulation_and_preview();
         console_carrier_observed_after_channel();
         mfsk_strong_carrier_keeps_data_sensitivity();

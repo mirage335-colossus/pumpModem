@@ -9,6 +9,7 @@
 #include <numbers>
 #include <random>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -154,8 +155,72 @@ void check_single_clean_record() {
     for(std::uint64_t i=0;i<n;++i)iq[i]=Sample(tx.sample(double(i)));
     AuxiliaryMonitor monitor(p,nullptr,0);
     const auto observed=feed(monitor,iq);
-    require(observed && observed->callsign.empty() && !observed->integration_samples,
+    require(observed && observed->callsign.empty() && observed->callsign_decoded && !observed->integration_samples,
             "a single clean blank Auxiliary record required a second record");
+    require(std::abs(double(observed->first_sample)-.08*p.iq_rate())<=2.,
+            "Auxiliary filter latency shifted the observed record timestamp");
+}
+
+void check_aux_only_with_data(bool hopping,std::string callsign,double offset,bool fading=false) {
+    Profile p{.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=1};
+    if(hopping) {
+        p.rf_shift_hz=14e6;
+        configure_fhss(p,Fhss{.mode=FhssMode::fcc,.dwell_ms=40000});
+    }
+    const auto rate=p.iq_rate();
+    constexpr unsigned seconds=16;
+    const CarrierSettings settings{.data_watts=4,.helper_watts=4,.callsign=std::move(callsign),.aux_only="+3dB"};
+    const auto key=datapump::Crypto::amateur();
+    const CarrierWaveform tx(p,settings,0,std::uint64_t(seconds)*rate);
+    AuxiliaryMonitor monitor(p,&key,0);
+    const auto wrong_key=datapump::Crypto::temporary();
+    AuxiliaryMonitor wrong(p,&wrong_key,0);
+    datapump::channel_model::detail::FixedGaussianRay direct(1,281),echo(1,714);
+    std::vector<std::complex<double>> delay(rate/500);
+    std::mt19937_64 random(197);
+    std::normal_distribution<float> normal;
+    std::vector<Sample> chunk(137),data;
+    std::uint64_t word=0, word_start=0;
+    unsigned resolved=0, detected=0;
+    for(std::uint64_t first=0;first<std::uint64_t(seconds)*rate;first+=chunk.size()) {
+        const auto count=std::min<std::uint64_t>(chunk.size(),std::uint64_t(seconds)*rate-first);
+        for(unsigned i=0;i<count;++i) {
+            const auto n=first+i;
+            const auto t=double(n)/rate;
+            if(n-word_start==data.size()) {
+                if(n)word+=p.address_step();
+                word_start=n;
+                data=modulate(p,make_schedule(p,key,word),173);
+            }
+            auto wanted=tx.sample(double(n))+std::complex<double>(data[n-word_start]);
+            if(fading) {
+                const auto delayed=std::exchange(delay[n%delay.size()],wanted);
+                wanted=(wanted*direct.value(t)+delayed*echo.value(t))/std::sqrt(2.);
+            }
+            chunk[i]=Sample(wanted*std::polar(1.,2*std::numbers::pi*(offset*t+.5*.03*t*t)))+
+                Sample(normal(random)*1.e-7,normal(random)*1.e-7);
+        }
+        const auto input=std::span(chunk).first(count);
+        if(fading) {
+            const auto unrelated=wrong.append(input,first);
+            require(!unrelated || !unrelated->callsign_decoded,"wrong key resolved an Auxiliary callsign");
+        }
+        if(const auto observed=monitor.append(input,first)) {
+            ++detected;
+            if(!observed->callsign_decoded)continue;
+            if(observed->callsign!=settings.callsign)
+                throw std::runtime_error("DATA interference decoded ["+observed->callsign+"] instead of ["+
+                    settings.callsign+"] at sample "+std::to_string(observed->first_sample));
+            require(observed->first_sample<first+count && observed->first_sample+rate*.35>=first,
+                    "Auxiliary antialias filter did not compensate its delay");
+            ++resolved;
+        }
+    }
+    require(detected>0,"modest-power Auxiliary not detected with DATA");
+    // The equalizer needs at least four pairs of padding. Longer calls
+    // may stay unresolved in fading, but must never be shortened.
+    if(!fading || settings.callsign.size()<=8)
+        require(resolved>0,"modest-power Auxiliary remained unresolved with DATA");
 }
 
 // Fixed training cases 11/23 were used to choose the 20 ms reversal
@@ -286,10 +351,11 @@ void check_keyed(const datapump::Crypto& key) {
     AuxiliaryMonitor monitor(p,&key,1'799'999'980ULL*65536);
     monitor.set_capture_clock(1'800'000'000ULL*65536, true);
     const auto observed=feed(monitor,iq);
-    require(observed && observed->callsign=="K1TEST","keyed callsign not recovered");
+    require(observed && observed->callsign=="K1TEST" && observed->callsign_decoded,"keyed callsign not recovered");
     AuxiliaryMonitor undated(p,&key);
     const auto unavailable=feed(undated,iq);
-    require(unavailable && unavailable->callsign.empty(),"keyed metadata decoded without UTC anchor");
+    require(unavailable && unavailable->callsign.empty() && !unavailable->callsign_decoded,
+            "keyed metadata decoded without UTC anchor");
 }
 }
 int main() {
@@ -306,6 +372,11 @@ int main() {
         check_background(Profile{.waveform=Waveform::fast_62});
         check_unresolved_beacon();
         check_single_clean_record();
+        check_aux_only_with_data(false,"blah",13);
+        check_aux_only_with_data(true,"blah",13);
+        check_aux_only_with_data(true,"N9ABC",-21);
+        for(const auto call:{"","K1TEST","123456789","ABCDEFGHIJKLMNOP"})
+            check_aux_only_with_data(true,call,13,true);
         check_weak_disturbed(197);
         check_weak_disturbed(281);
         check_weak_disturbed(977,true);

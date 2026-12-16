@@ -254,6 +254,9 @@ struct Receipt {
     // DATA reports its decoded address. Quiet uses the earliest tracked address.
     std::uint64_t ordinal = 0;
     std::uint64_t first_sample = 0;
+    // Exclusive fitted word boundary in capture samples, before any
+    // reacquisition overlap. Zero for observations without a tracked slot.
+    std::uint64_t word_end_sample = 0;
     std::uint64_t score_first_sample = 0;
     std::uint64_t scored_through = 0;
     double carrier_hz = 0;

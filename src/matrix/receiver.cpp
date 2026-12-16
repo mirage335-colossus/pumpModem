@@ -5328,6 +5328,7 @@ struct Receiver::Impl {
         search.configured_utc_opening.reset();
         next = receipt.first_sample + std::uint64_t(std::llround(
             profile.word_samples(receipt.ordinal) / (1. + tracked_clock_ppm * 1.e-6)));
+        receipt.word_end_sample = next;
         if (receipt.decision == Decision::complete && !fixed_timing) {
             if ((mfsk || long_power || profile.sub9()) && profile.address_mode == AddressMode::utc) {
                 // A newly opened message can follow the physical quiet

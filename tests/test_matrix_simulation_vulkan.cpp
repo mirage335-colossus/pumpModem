@@ -2,6 +2,7 @@
 #include "datapump/matrix/session.hpp"
 #include "matrix/scoring.hpp"
 #include "matrix/simulation_vulkan.hpp"
+#include "matrix/tone_transition.hpp"
 #include "triad_vulkan_loader.hpp"
 
 #include <algorithm>
@@ -36,18 +37,20 @@ constexpr std::uint64_t index_rollover = std::uint64_t{1} << 32;
 
 struct ToneFixture {
     std::uint64_t tone_samples, extent;
+    bool smooth_tones;
     std::array<Complex, cell_samples> phases;
     std::vector<std::uint32_t> tones;
     std::vector<std::array<Complex, interpolation_phases>> response{grid_positions};
 
-    ToneFixture(std::uint64_t tone_length, std::size_t count)
-        : tone_samples(tone_length), extent(tone_length * count), tones(count) {
+    ToneFixture(std::uint64_t tone_length, std::size_t count, bool smooth = false)
+        : tone_samples(tone_length), extent(tone_length * count), smooth_tones(smooth), tones(count) {
         for (std::size_t i = 0; i < phases.size(); ++i)
             phases[i] = std::polar(1., tau * static_cast<double>(i) / phases.size());
+        const unsigned first = smooth ? 112 : position_a, last = smooth ? 236 : position_b;
         for (std::size_t i = 0; i < tones.size(); ++i)
-            tones[i] = (i % 2 ? position_b : position_a) | (std::uint32_t((3 * i + 1) % 4) << 9);
+            tones[i] = (i % 2 ? last : first) | (std::uint32_t(smooth ? 1 : (3 * i + 1) % 4) << 9);
         const auto& taps = interpolation_table();
-        for (auto position : {position_a, position_b}) {
+        for (auto position : {first, last}) {
             const auto bin = first_bin + int(position);
             for (std::size_t phase = 0; phase < taps.size(); ++phase) {
                 for (std::size_t tap = 0; tap < taps[phase].size(); ++tap) {
@@ -58,15 +61,45 @@ struct ToneFixture {
         }
     }
 
-    SimulationVulkanSource source() const { return {extent, tone_samples, tones, phases, response}; }
+    SimulationVulkanSource source() const {
+        SimulationVulkanSource value{extent, tone_samples, tones, phases, response};
+        value.smooth_tones = smooth_tones;
+        return value;
+    }
 
     Complex integer_sample(std::int64_t sample) const {
         if (sample < 0 || std::uint64_t(sample) >= extent) return {};
-        const auto tone = tones[std::uint64_t(sample) / tone_samples];
-        if (tone == simulation_muted_tone) return {};
+        const auto slot = std::uint64_t(sample) / tone_samples;
+        const auto tone = tones[slot];
+        if (tone & simulation_outage_flag) return {};
         const auto phase = (first_bin + int(tone & 511u)) * (sample % cell_samples) +
             (tone >> 9) * (cell_samples / 4);
-        return std::polar(1., tau * static_cast<double>(phase) / cell_samples);
+        auto value = std::polar(1., tau * static_cast<double>(phase) / cell_samples);
+        if (!smooth_tones) return value;
+        const double local = double(std::uint64_t(sample) % tone_samples);
+        const double remaining = double(tone_samples) - local;
+        const auto previous = slot ? tones[slot - 1] : simulation_muted_tone;
+        const auto next = slot + 1 < tones.size() ? tones[slot + 1] : simulation_muted_tone;
+        // Independently integrate the smoothstep frequency ramp from the
+        // previous flat oscillator, then compare with the current tone.
+        const auto integrated_step = [](double u) {
+            return std::pow(u, 6) - 3. * std::pow(u, 5) + 2.5 * std::pow(u, 4);
+        };
+        constexpr double width = mfsk_transition_samples;
+        double phase_area = 0.;
+        if (local < width && previous != simulation_muted_tone) {
+            const double delta = int(tone & 511u) - int(previous & 511u);
+            phase_area = delta * (2. * width * integrated_step((local + width) / (2. * width)) - local);
+        } else if (remaining < width && next != simulation_muted_tone) {
+            const double delta = int(next & 511u) - int(tone & 511u);
+            phase_area = delta * 2. * width * integrated_step((width - remaining) / (2. * width));
+        }
+        value *= std::polar(1., tau * phase_area / cell_samples);
+        if (previous == simulation_muted_tone && local < mfsk_edge_samples)
+            value *= .5 - .5 * std::cos(std::numbers::pi * local / (mfsk_edge_samples - 1));
+        if (next == simulation_muted_tone && remaining <= mfsk_edge_samples)
+            value *= .5 - .5 * std::cos(std::numbers::pi * (remaining - 1.) / (mfsk_edge_samples - 1));
+        return value;
     }
 
     // Reference every fractional sample by summing the zero-extended waveform.
@@ -152,6 +185,8 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
                             double noise_variance, bool diffuse = true, std::uint64_t restart_sample = 0,
                             const CarrierSettings* carrier_settings = nullptr, double rate = iq_rate,
                             const datapump::Crypto* carrier_key = nullptr) {
+    if (restart_sample % cell_samples)
+        throw std::runtime_error("Renderer fixture restart must align with staged source phase cells");
     const SimulationVulkanChannel channel{.iq_rate = rate, .arrival = arrival, .delay_samples = delay,
         .support_end = tones.extent + delay + fractional_support_samples, .noise_variance = noise_variance,
         .model = diffuse ? SimulationVulkanChannel::diffuse : SimulationVulkanChannel::flat, .phase_staging = diffuse};
@@ -332,7 +367,11 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
     std::cout << "Vulkan simulation samples=" << tones.extent << " diffuse=" << diffuse
               << " variance=" << noise_variance << " max_iq_error=" << worst_error
               << " muted_tones=" << std::ranges::count(tones.tones, simulation_muted_tone)
+              << " obstructed_tones=" << std::ranges::count_if(tones.tones, [](auto tone) {
+                    return tone != simulation_muted_tone && (tone & simulation_outage_flag);
+                 })
               << " restart_phase=" << source.restart_phase << " carrier=" << bool(carrier)
+              << " smooth_tones=" << source.smooth_tones
               << " iq_rate=" << rate << '\n';
     return device->memory().buffer_bytes;
 }
@@ -589,6 +628,16 @@ int main(int argc, char** argv) {
         helper.aux_only="40W";
         ToneFixture short_mfsk(128,512);
         compare_capture(*adapter,short_mfsk,0.,true,0,&helper,8000,&key);
+        ToneFixture smooth_short(128,512,true);
+        compare_capture(*adapter,smooth_short,0.,true,0,nullptr,8000);
+        smooth_short.tones[3]=smooth_short.tones[4]=simulation_muted_tone;
+        smooth_short.tones[7]|=simulation_outage_flag;
+        smooth_short.tones[8]|=simulation_outage_flag;
+        // Staged source phase resets occur on 512-sample cells. Here the
+        // reset is inside the two short quiet tones covering samples 384–640.
+        compare_capture(*adapter,smooth_short,1.,false,cell_samples,&helper,8000,&key);
+        ToneFixture smooth_slow(1280,32,true);
+        compare_capture(*adapter,smooth_slow,0.,true,0,&helper,8000);
         helper.aux_only="Off";
         helper.helper_watts=40.;
         ToneFixture long_helper(1u<<22,3);
@@ -596,6 +645,10 @@ int main(int argc, char** argv) {
         if constexpr (std::numeric_limits<std::size_t>::digits > 32) {
             ToneFixture wide_helper(index_rollover+3*cell_samples,3);
             compare_capture(*adapter,wide_helper,0.,false,0,&helper);
+            ToneFixture smooth_wide(index_rollover+3*cell_samples,4,true);
+            smooth_wide.tones[1]|=simulation_outage_flag;
+            smooth_wide.tones[2]=simulation_muted_tone;
+            compare_capture(*adapter,smooth_wide,0.,false,0,&helper,8000);
         }
         compare_mapping_recovery(*adapter, tones);
         compare_shared_renderers(*adapter, tones);

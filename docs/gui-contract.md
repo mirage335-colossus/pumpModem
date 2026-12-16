@@ -45,7 +45,16 @@ entry enabled while disabling both pilot controls. A blank callsign is
 valid. Received Auxiliary observations appear separately in **Received
 signals** and cannot open or close a DATA message. DATA history rollover
 preserves the last decoded callsign. A weaker observation can update its
-frequency and level while retaining the last decoded text.
+frequency and level while retaining the last decoded text. A decoded
+time-only record is labeled **Blank callsign**. **Callsign unresolved**
+means the measurement does not establish what was sent.
+
+The DATA time column is the estimated span from the first received word
+through the fitted end of the last DATA word. It includes intervening hop
+intervals and excludes subsequent quiet, search lookahead and replay time.
+The details retain the start offset in the original capture. An **@** time
+on an Auxiliary row locates the measured record or integration window.
+Sparse observations cannot establish a continuous beacon duration.
 
 Live history keeps 512 rows, with the newest 128 shown during live follow.
 Simulation initially shows the emitted source, then incoming measurements

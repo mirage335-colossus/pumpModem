@@ -21,9 +21,8 @@ const double inverse_tau = 0.15915494309189533577lf;
 const uint response_start = 2 * source_cell_samples;
 const uint weight_start = response_start + 2 * position_count * interpolation_phases;
 const uint tone_start = weight_start + interpolation_phases * interpolation_taps;
-#ifdef MATRIX_SOURCE_OUTAGES
 const uint muted_tone = 0xffffffffu;
-#endif
+const uint outage_flag = 0x80000000u;
 
 struct Ray {
     double first, rate, origin;
@@ -104,6 +103,43 @@ vec2 source_table_at(uint slot) {
     return uintBitsToFloat(uvec2(constants[slot], constants[slot + 1]));
 }
 
+#ifdef MATRIX_SMOOTH_TONES
+double source_tone_samples() {
+#ifdef MATRIX_WIDE_SOURCE
+    return p.wide_tone_samples;
+#else
+    return double(p.tone_samples);
+#endif
+}
+
+uint source_tone_count() {
+#ifdef MATRIX_WIDE_SOURCE
+    return uint(round(p.wide_source_extent * p.inverse_tone_samples));
+#else
+    return p.source_extent / p.tone_samples;
+#endif
+}
+
+bool smooth_interior(uint slot, double within_tone) {
+    const double left = double(interpolation_left);
+    const double right = double(interpolation_taps - interpolation_left - 1);
+    const double transition = double(MATRIX_TRANSITION_SAMPLES);
+    const double edge = double(MATRIX_EDGE_SAMPLES);
+    double remaining = source_tone_samples() - within_tone;
+    if (within_tone < left + transition || remaining <= right + transition) return false;
+    if (within_tone < left + edge &&
+        (slot == 0u || constants[tone_start + slot - 1u] == muted_tone)) return false;
+    if (remaining <= right + edge &&
+        (slot + 1u == source_tone_count() || constants[tone_start + slot + 1u] == muted_tone)) return false;
+    return true;
+}
+
+double transition_integral(double distance) {
+    double u = (double(MATRIX_TRANSITION_SAMPLES) - distance) / (2.0lf * double(MATRIX_TRANSITION_SAMPLES));
+    return 2.0lf * double(MATRIX_TRANSITION_SAMPLES) * u*u*u*u * (2.5lf + u * (u - 3.0lf));
+}
+#endif
+
 #ifdef MATRIX_WIDE_SOURCE
 #define MatrixSourceIndex double
 #define matrix_source_extent p.wide_source_extent
@@ -138,6 +174,9 @@ bool interior_tone(double center, out uint tone) {
     if (within_tone < double(interpolation_left) ||
         p.wide_tone_samples - within_tone <= double(interpolation_taps - interpolation_left - 1)) return false;
     tone = constants[tone_start + index];
+#ifdef MATRIX_SMOOTH_TONES
+    if (!smooth_interior(index, within_tone)) return false;
+#endif
     return true;
 }
 
@@ -152,11 +191,19 @@ uint phase_index_at(double index) {
 uint integer_index(double coordinate) { return uint(coordinate); }
 uint tone_at(uint index) { return constants[tone_start + index / p.tone_samples]; }
 
+uint tone_index(uint index, out double within_tone) {
+    within_tone = double(index % p.tone_samples);
+    return index / p.tone_samples;
+}
+
 bool interior_tone(uint center, out uint tone) {
     uint within_tone = center % p.tone_samples;
     if (center >= matrix_source_extent || within_tone < uint(interpolation_left) ||
         p.tone_samples - within_tone <= uint(interpolation_taps - interpolation_left - 1)) return false;
     tone = tone_at(center);
+#ifdef MATRIX_SMOOTH_TONES
+    if (!smooth_interior(center / p.tone_samples, double(within_tone))) return false;
+#endif
     return true;
 }
 
@@ -173,9 +220,32 @@ vec2 oscillator(uint tone, MatrixSourceIndex index) {
 vec2 integer_sample(double coordinate) {
     if (coordinate < 0.0lf || coordinate >= double(matrix_source_extent)) return vec2(0.0);
     MatrixSourceIndex index = integer_index(coordinate);
-#ifdef MATRIX_SOURCE_OUTAGES
+#ifdef MATRIX_SMOOTH_TONES
+    double within_tone;
+    uint slot = tone_index(index, within_tone);
+    uint tone = constants[tone_start + slot];
+    if ((tone & outage_flag) != 0u) return vec2(0.0);
+    double remaining = source_tone_samples() - within_tone;
+    if (within_tone >= double(MATRIX_EDGE_SAMPLES) && remaining > double(MATRIX_EDGE_SAMPLES))
+        return oscillator(tone, index);
+    uint previous = slot > 0u ? constants[tone_start + slot - 1u] : muted_tone;
+    uint next = slot + 1u < source_tone_count() ? constants[tone_start + slot + 1u] : muted_tone;
+    double correction = 0.0lf;
+    if (within_tone < double(MATRIX_TRANSITION_SAMPLES) && previous != muted_tone)
+        correction = double(int(tone & 511u) - int(previous & 511u)) * transition_integral(within_tone);
+    else if (remaining <= double(MATRIX_TRANSITION_SAMPLES) && next != muted_tone)
+        correction = double(int(next & 511u) - int(tone & 511u)) * transition_integral(remaining);
+    double gain = 1.0lf;
+    if (previous == muted_tone && within_tone < double(MATRIX_EDGE_SAMPLES))
+        gain = 0.5lf - 0.5lf * cos(float(0.5lf*tau*within_tone/double(MATRIX_EDGE_SAMPLES - 1)));
+    if (next == muted_tone && remaining <= double(MATRIX_EDGE_SAMPLES))
+        gain *= 0.5lf - 0.5lf * cos(float(0.5lf*tau*(remaining - 1.0lf)/double(MATRIX_EDGE_SAMPLES - 1)));
+    vec2 result = oscillator(tone, index);
+    if (correction != 0.0lf) result = multiply(result, cis(tau * correction / double(source_cell_samples)));
+    return float(gain) * result;
+#elif defined(MATRIX_SOURCE_OUTAGES)
     uint tone = tone_at(index);
-    if (tone == muted_tone) return vec2(0.0);
+    if ((tone & outage_flag) != 0u) return vec2(0.0);
     return oscillator(tone, index);
 #else
     return oscillator(tone_at(index), index);
@@ -197,7 +267,7 @@ vec2 data_sample(double coordinate) {
     uint tone;
     if (interior_tone(center, tone)) {
 #ifdef MATRIX_SOURCE_OUTAGES
-        if (tone == muted_tone) return vec2(0.0);
+        if ((tone & outage_flag) != 0u) return vec2(0.0);
 #endif
         uint response_slot = response_start + 2 * ((tone & 511u) * interpolation_phases + phase_slot);
         return multiply(oscillator(tone, center), source_table_at(response_slot));

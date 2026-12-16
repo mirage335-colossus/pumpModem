@@ -18,6 +18,7 @@
 #include "matrix/scoring.hpp"
 #include "matrix/simulation_vulkan.hpp"
 #include "matrix/tone_observation.hpp"
+#include "matrix/tone_transition.hpp"
 #include "matrix/vulkan_placement.hpp"
 
 #include <algorithm>
@@ -622,6 +623,8 @@ public:
                std::span<const SimulationDataOutage> outages, std::stop_token stop)
         : profile_(profile), layout_(profile.dwell_layout()), first_ordinal_(first_ordinal),
           extent_(profile.word_offset(first_ordinal, payloads.size())), tone_samples_(profile.tone_samples()),
+          transition_samples_(detail::transition_support(profile)),
+          edge_samples_(profile.smooth_tones() ? detail::train_edge_samples(profile, profile.iq_rate()) : 0),
           interpolate_phases_(profile.sub9()), phases_(detail::iq_grid_phases()),
           response_(long_tone_interpolation()) {
         // The bounded message needs one selected tone per transmitted
@@ -646,7 +649,15 @@ public:
         }
         for (const auto& outage : outages) {
             const auto first = outage.word_index * profile.tone_count() + outage.first_tone;
-            std::ranges::fill(std::span(tones_).subspan(first, outage.tone_count), detail::simulation_muted_tone);
+            auto affected = std::span(tones_).subspan(first, outage.tone_count);
+            if (profile.smooth_tones()) {
+                // Obstruction follows emission. Retain the transmitted tone
+                // so neighboring glides do not acquire artificial train edges.
+                for (auto& tone : affected)
+                    if (tone != detail::simulation_muted_tone) tone |= detail::simulation_outage_flag;
+            } else {
+                std::ranges::fill(affected, detail::simulation_muted_tone);
+            }
         }
     }
 
@@ -700,7 +711,8 @@ private:
                 if (word < fades_.size() && position.sample >= flat && position.sample < end) {
                     const auto tone_offset = position.sample - flat;
                     const auto within_tone = tone_offset % tone_samples_;
-                    if (within_tone >= detail::interpolation_left && tone_samples_ - within_tone > right) {
+                    if (within_tone >= detail::interpolation_left + transition_samples_ &&
+                        tone_samples_ - within_tone > right + transition_samples_) {
                         const auto ordinal = first_ordinal_ + word * profile_.address_step();
                         const auto word_local = layout_.offset(group, ordinal) + position.sample;
                         const auto length = layout_.offset(layout_.groups, ordinal);
@@ -712,7 +724,7 @@ private:
                         if (train_is_flat) {
                             const auto tone_index = first + tone_offset / tone_samples_;
                             const auto tone = tones_[word * profile_.tone_count() + tone_index];
-                            if (tone == detail::simulation_muted_tone) return {};
+                            if (tone_is_silent(tone)) return {};
                             return oscillator(tone, within_tone) * response_[tone & tone_position_mask][phase];
                         }
                     }
@@ -721,13 +733,23 @@ private:
                 // The cached sinusoid response is valid only when the complete
                 // sinc aperture lies on the flat part of a rolling FHSS
                 // envelope. At a ramp or quiet edge use the actual taps.
-                const bool inside_tone = local >= detail::interpolation_left && tone_samples_ - local > right;
+                bool inside_tone = local >= detail::interpolation_left + transition_samples_ &&
+                    tone_samples_ - local > right + transition_samples_;
+                if (inside_tone && profile_.smooth_tones()) {
+                    const auto index = center / tone_samples_;
+                    if (local < detail::interpolation_left + edge_samples_ &&
+                        (!index || tones_[index - 1] == detail::simulation_muted_tone))
+                        inside_tone = false;
+                    if (tone_samples_ - local <= right + edge_samples_ &&
+                        (index + 1 == tones_.size() || tones_[index + 1] == detail::simulation_muted_tone))
+                        inside_tone = false;
+                }
                 const bool flat_envelope = inside_tone && (!profile_.fhss.enabled() ||
                      (profile_.fhss_gain((center - detail::interpolation_left) % profile_.block_samples()) == 1.f &&
                      profile_.fhss_gain((center + right) % profile_.block_samples()) == 1.f));
                 if (flat_envelope) {
                     const auto tone = tone_at(center);
-                    if (tone == detail::simulation_muted_tone) return {};
+                    if (tone_is_silent(tone)) return {};
                     return oscillator(tone, center) * response_[tone & tone_position_mask][phase];
                 }
             }
@@ -746,6 +768,9 @@ private:
     static constexpr std::uint32_t tone_position_mask = (1u << tone_phase_shift) - 1u;
     static_assert(grid_positions <= tone_position_mask + 1);
     std::uint32_t tone_at(std::uint64_t sample) const { return tones_[sample / tone_samples_]; }
+    static constexpr bool tone_is_silent(std::uint32_t tone) {
+        return tone == detail::simulation_muted_tone || (tone & detail::simulation_outage_flag) != 0;
+    }
 
     std::complex<double> oscillator(std::uint32_t tone, std::uint64_t sample) const {
         // All supported tones have integral cycles per placement, so the
@@ -753,6 +778,44 @@ private:
         const auto phase_index = (unsigned(first_bin + int(tone & tone_position_mask)) * unsigned(sample) +
                                  (tone >> tone_phase_shift) * (cell_samples / 4u)) & (cell_samples - 1u);
         return phases_[phase_index];
+    }
+
+    std::complex<double> transition_rotation(std::uint32_t before, std::uint32_t after,
+                                             bool following, unsigned distance) const {
+        const auto delta = int(after & tone_position_mask) - int(before & tone_position_mask);
+        if (profile_.coded_mfsk) return detail::mfsk_rotation(delta, distance);
+        const auto quarters = int((after >> tone_phase_shift) & 3u) - int((before >> tone_phase_shift) & 3u);
+        const detail::ToneGlide glide(before & tone_position_mask, after & tone_position_mask, quarters,
+                                      profile_.bin_spacing_hz(), profile_.iq_rate());
+        return std::polar(1., detail::glide_phase(delta, glide, following, distance,
+                                                 profile_.bin_spacing_hz(), profile_.iq_rate()));
+    }
+
+    double edge_gain(unsigned distance) const {
+        if (profile_.coded_mfsk) return detail::mfsk_edge_gain(distance);
+        return distance >= edge_samples_ ? 1. :
+            .5 - .5 * std::cos(std::numbers::pi * distance / (edge_samples_ - 1));
+    }
+
+    std::complex<double> shaped_oscillator(std::uint32_t tone, std::size_t index, std::uint64_t local,
+                                           bool previous, bool next, bool taper) const {
+        auto value = oscillator(tone, local);
+        if (local < std::max(transition_samples_, edge_samples_)) {
+            previous = previous && index && tones_[index - 1] != detail::simulation_muted_tone;
+            if (previous && local < transition_samples_)
+                value *= transition_rotation(tones_[index - 1], tone, true, static_cast<unsigned>(local));
+            else if (!previous && taper)
+                value *= edge_gain(static_cast<unsigned>(local));
+        }
+        const auto remaining = tone_samples_ - local;
+        if (remaining <= std::max(transition_samples_, edge_samples_)) {
+            next = next && index + 1 < tones_.size() && tones_[index + 1] != detail::simulation_muted_tone;
+            if (next && remaining < transition_samples_)
+                value *= transition_rotation(tone, tones_[index + 1], false, static_cast<unsigned>(remaining));
+            else if (!next && taper)
+                value *= edge_gain(static_cast<unsigned>(remaining - 1));
+        }
+        return value;
     }
 
     std::complex<double> integer_sample(std::uint64_t coordinate) const {
@@ -804,11 +867,17 @@ private:
                 }
             }
             const auto tone = tones_[word * profile_.tone_count() + tone_index];
-            if (tone == detail::simulation_muted_tone) return {};
+            if (tone_is_silent(tone)) return {};
+            if (profile_.smooth_tones() && local >= flat && local < end)
+                return shaped_oscillator(tone, word * profile_.tone_count() + tone_index, phase_sample,
+                    tone_index > first || position.slot != 0,
+                    tone_index + 1 < first + count || position.slot + 1 != layout_.slots, false) * gain;
             return oscillator(tone, phase_sample) * gain;
         }
         const auto tone = tone_at(coordinate);
-        if (tone == detail::simulation_muted_tone) return {};
+        if (tone_is_silent(tone)) return {};
+        if (profile_.smooth_tones())
+            return shaped_oscillator(tone, coordinate / tone_samples_, coordinate % tone_samples_, true, true, true);
         const auto value = oscillator(tone, coordinate);
         return profile_.fhss.enabled() ? value * double(profile_.fhss_gain(coordinate % profile_.block_samples())) : value;
     }
@@ -816,6 +885,7 @@ private:
     Profile profile_;
     Profile::DwellLayout layout_;
     std::uint64_t first_ordinal_, extent_, tone_samples_;
+    unsigned transition_samples_, edge_samples_;
     bool interpolate_phases_;
     const std::array<std::complex<double>, cell_samples>& phases_;
     const std::vector<std::array<std::complex<double>, detail::interpolation_phases>>& response_;
@@ -1961,6 +2031,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     setup_carrier();
     source.reserve(physical_end + sinc_padding);
     source.resize(data_start);
+    detail::TransmissionWordContext transmission(profile, key, first_ordinal, utc_opening, payloads);
     for (std::size_t message = 0; message < payloads.size(); ++message) {
         if (stop.stop_requested()) throw std::runtime_error("Matrix simulation cancelled");
         execution::checkpoint();
@@ -1969,11 +2040,11 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
             source.resize(source.size() + word_samples);
             continue;
         }
-        const auto schedule = detail::transmission_word_schedule(profile, key, first_ordinal, message, utc_opening);
+        const auto word = transmission.prepare(message);
         const auto first = source.size();
         source.resize(first + word_samples);
-        modulate_into(profile, schedule, payloads[message], std::span(source).subspan(first, word_samples),
-                      1.f, detail::data_neighbors(payloads, message));
+        modulate_into(profile, word.schedule, word.payload, std::span(source).subspan(first, word_samples),
+                      1.f, word.adjacent);
     }
     for (const auto& outage : settings.data_outages) {
         const auto word_start = data_start + profile.word_offset(first_ordinal, outage.word_index);
@@ -2062,6 +2133,15 @@ std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::siz
         return extra + bytes;
     }
     if (uses_streamed_source(profile)) return extra;
+    // The buffered renderer keeps one additional addressed schedule for
+    // the next word's selected endpoint while rendering the current word.
+    if (payload_count > 1 && profile.smooth_tones()) {
+        const auto ahead = sizeof(detail::TransmissionWordContext) +
+            std::uint64_t{profile.tone_count()} * (sizeof(Tone) + (profile.hopping ? sizeof(std::int8_t) : 0));
+        if (ahead > std::numeric_limits<std::uint64_t>::max() - extra)
+            throw std::length_error("Matrix DATA transition workspace exceeds its address range");
+        extra += ahead;
+    }
     const auto halo = detail::fractional_support_samples + (helper ? helper->lead_samples() + helper->tail_samples() : 0);
     const auto block_bytes = std::uint64_t{profile.max_word_samples()} * sizeof(Sample);
     const auto halo_bytes = std::uint64_t{halo} * sizeof(Sample);
@@ -2828,7 +2908,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     const auto phase = (absolute / cell_samples) % capture_stride;
                     if (auxiliary && absolute % beacon_period < beacon_window) {
                         if (auto measured = auxiliary->append(chunk.subspan(first, samples), absolute);
-                            measured && (!pending_auxiliary || pending_auxiliary->callsign.empty() ||
+                            measured && (!pending_auxiliary || !pending_auxiliary->callsign_decoded ||
                                          !measured->callsign.empty()))
                             pending_auxiliary = std::move(measured);
                     }
@@ -2983,6 +3063,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto capacity = std::min({maximum_gpu_lanes, max_lanes, search.vulkan_adapter_limit});
     const auto open_renderer = [&](const detail::MatrixVulkanAdapter& adapter, std::string& error, bool& busy) {
         auto device_source = source.long_source->device_source();
+        device_source.smooth_tones = profile.coded_mfsk;
         device_source.restart_phase = data_restarts.has_value();
         device_source.carrier = source.carrier.get();
         device_source.carrier_first_sample = source.data_start;

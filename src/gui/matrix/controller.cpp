@@ -833,7 +833,6 @@ struct Controller::Impl {
     std::deque<ResultEvent> result_events;
     std::string unavailable_message;
     std::uint64_t receive_generation=0;
-    datapump::matrix::Profile::DwellLayout receive_layout=datapump::matrix::Profile{}.dwell_layout();
     std::optional<std::uint64_t> open_message_ordinal;
     std::size_t completed_messages=0;
     struct PendingRadioReport {
@@ -3042,8 +3041,7 @@ struct Controller::Impl {
     }
     void accept_receipt(const std::shared_ptr<const datapump::matrix::Receipt>& observed) {
         const auto& receipt=*observed;
-        messages.accept(receipt,signals(),signal_detail(),receive_generation,receipt.detector.empty()?
-            std::nullopt:std::optional{receipt.first_sample+receive_layout.offset(receive_layout.groups,receipt.ordinal)},waterfall.iq_rate());
+        messages.accept(receipt,signals(),signal_detail(),receive_generation,waterfall.iq_rate());
         const auto address_label=receipt.address_mode==datapump::matrix::AddressMode::utc?"UTC address ":"ordinal ";
         const auto scored=static_cast<double>(receipt.scored_through)/waterfall.iq_rate();
         std::ostringstream line;
@@ -4685,7 +4683,6 @@ void Controller::activate(Command command) {
         // across half-duplex pauses without reusing a stale diagnostic timeline.
         if(command==Command::matrix_start) {
             ++impl_->receive_generation;
-            impl_->receive_layout=profile.dwell_layout();
             impl_->result_events.clear();
             impl_->open_message_ordinal.reset();
             impl_->pending_capture.clear();

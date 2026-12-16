@@ -570,6 +570,39 @@ void check_long_tone_visits(const datapump::Crypto& key) {
     }
 }
 
+// Independent continuous-time reference. Start on the old oscillator and
+// integrate the instantaneous frequency all the way through the join.
+std::complex<double> expected_baseband(const Profile& profile, const Schedule& schedule,
+                                       unsigned word, std::size_t slot, std::size_t local, unsigned rate) {
+    const auto duration = rate == audio_rate ? profile.audio_samples(profile.tone_samples()) : profile.tone_samples();
+    const auto frequency = [&](std::size_t i) { return profile.position_hz(schedule.tones[i].position[word]); };
+    const auto phase = [&](std::size_t i) { return schedule.tones[i].phase_quarters * .25; };
+    double cycles = phase(slot) + frequency(slot) * local / rate;
+    double gain = 1.;
+    const bool after = local < duration / 2;
+    const auto distance = after ? local : duration - local - 1;
+    if (after ? slot == 0 : slot + 1 == schedule.tones.size()) {
+        const auto ramp = std::lround(rate * (profile.coded_mfsk ? .004 : std::min(.004, .0625 / profile.fsk_rate_hz())));
+        if (distance < static_cast<std::size_t>(ramp))
+            gain = std::pow(std::sin(.5 * std::numbers::pi * distance / (ramp - 1)), 2);
+    } else {
+        const auto old = after ? slot - 1 : slot;
+        const auto turn = std::remainder(phase(old + 1) - phase(old), 1.);
+        const auto middle = .5 * (frequency(old) + frequency(old + 1));
+        const double width = turn == 0. ? .0015 :
+            (1. + 2. * std::abs(turn)) / (1400. - (turn > 0. ? middle : -middle));
+        const double t = (double(local) - (after ? 0. : duration)) / rate;
+        if (std::abs(t) < width / 2.) {
+            const double u = .5 + t / width;
+            const auto integral = std::pow(u, 6) - 3 * std::pow(u, 5) + 2.5 * std::pow(u, 4);
+            const auto step = 6 * std::pow(u, 5) - 15 * std::pow(u, 4) + 10 * std::pow(u, 3);
+            cycles = phase(old) + frequency(old) * t + (frequency(old + 1) - frequency(old)) * width * integral +
+                turn * step;
+        }
+    }
+    return std::polar(gain, 2 * std::numbers::pi * cycles);
+}
+
 void check_waveform_profiles(const datapump::Crypto& key) {
     using namespace std::chrono_literals;
     constexpr auto unix_time = UtcTime{std::chrono::milliseconds{1'800'000'000'000LL}};
@@ -659,22 +692,25 @@ void check_waveform_profiles(const datapump::Crypto& key) {
             const auto tone_index = test.selected_tone_indices[i];
             const auto first = tone_index * frames_per_tone;
             const auto bin = int(test.expected_positions[i]) + first_bin;
-            const auto baseband = bin * double(geometry.iq_rate) / cell_samples;
-            const auto phase = test.expected_phases[i] / 4.;
+            const auto word = test.payload ^ schedule.word_mask;
             for (const auto local : {std::size_t{0}, frames_per_tone / 3, frames_per_tone - 1}) {
-                const double cycles = ((grid_center_hz + profile.nominal_shift_hz) * double(first + local) +
-                                      baseband * double(local)) / audio_rate;
-                const double intended = std::cos(tau * (cycles + phase));
+                const auto center = (grid_center_hz + profile.nominal_shift_hz) * double(first + local) / audio_rate;
+                const auto intended = std::real(expected_baseband(profile, schedule, word, tone_index, local, audio_rate) *
+                                                std::polar(1., tau * center));
                 require(std::abs(pcm[first + local] - intended) < 1.e-6,
                         "Matrix waveform PCM did not contain the scheduled physical tone");
             }
             std::complex<double> signal = 0., adjacent = 0.;
+            double energy = 0.;
             for (std::size_t sample = 0; sample < cell_samples; ++sample) {
-                const auto value = std::complex<double>(iq[tone_index * cell_samples + sample]);
-                signal += value * std::polar(1., -tau * bin * sample / cell_samples);
-                adjacent += value * std::polar(1., -tau * (bin + 1) * sample / cell_samples);
+                const auto actual = std::complex<double>(iq[tone_index * cell_samples + sample]);
+                const auto shaped = expected_baseband(profile, schedule, word, tone_index, sample, geometry.iq_rate);
+                require(std::abs(actual - shaped) < 1.e-6, "Matrix keyed tone transition has the wrong phase or gain");
+                signal += actual * std::conj(shaped);
+                energy += std::norm(shaped);
+                adjacent += (actual - shaped) * std::polar(1., -tau * (bin + 1) * sample / cell_samples);
             }
-            require(std::abs(signal / double(cell_samples) - std::polar(1., tau * phase)) < 1.e-4 &&
+            require(energy > .8 * cell_samples && std::abs(signal / energy - 1.) < 1.e-4 &&
                     std::abs(adjacent / double(cell_samples)) < 1.e-4,
                     "Matrix waveform I/Q did not agree with its scheduled frequency bin and phase");
         }
@@ -2023,23 +2059,14 @@ void check_coded_mfsk_wire(const datapump::Crypto& key) {
     require(iq.size() == profile.word_samples(ordinal) && 1280 % cell_samples == 256,
             "Coded MFSK IQ did not span complete 1280-sample symbols");
     const auto word = static_cast<std::uint16_t>((payload & 0x03ffU) ^ expanded.word_mask);
-    const auto phase = expanded.tones.front().phase_quarters * (cell_samples / 4u);
     const auto next = make_schedule(profile, key, ordinal + 1);
     require(next.tones.front().phase_quarters == expanded.tones.back().phase_quarters,
             "Coded MFSK reset the baseband phase between adjacent words");
     for (std::size_t slot = 0; slot < symbols; ++slot) {
-        const auto bin = static_cast<unsigned>(expanded.tones[slot].position[word] + first_bin);
-        for (std::size_t local : {std::size_t{0}, std::size_t{511}, std::size_t{512},
-                                  std::size_t{1023}, std::size_t{1279}}) {
-            const auto index = slot * 1280 + local;
-            const auto phase_index = (bin * static_cast<unsigned>(local) + phase) & (cell_samples - 1);
-            const auto expected = Sample(detail::iq_grid_phases()[phase_index]);
-            require(std::abs(iq[index] - expected) < 1.e-5,
-                    "Coded MFSK IQ lost phase continuity at a 512-sample look or 1280-sample symbol edge");
-        }
-        if (slot + 1 < symbols) {
-            require(std::abs(iq[slot * 1280 + 1279] - Sample(detail::iq_grid_phases()[(bin * 1279 + phase) & (cell_samples - 1)])) < 1.e-5,
-                    "Coded MFSK final partial FFT cell changed phase unexpectedly");
+        for (std::size_t local = 0; local < profile.tone_samples(); ++local) {
+            const auto expected = expected_baseband(profile, expanded, word, slot, local, profile.iq_rate());
+            require(std::abs(std::complex<double>(iq[slot * 1280 + local]) - expected) < 1.e-5,
+                    "Coded MFSK IQ lost phase continuity at a look, partial cell or shaped symbol edge");
         }
     }
 
@@ -2109,17 +2136,10 @@ void check_coded_mfsk_wire(const datapump::Crypto& key) {
         require(modulated.size() == rate.word_samples(ordinal),
                 "Coded MFSK modulation did not match its selected symbol cadence");
         for (std::size_t slot = 0; slot < rate_schedule.tones.size(); ++slot) {
-            const auto& tone = rate_schedule.tones[slot];
-            const auto bin = static_cast<unsigned>(tone.position[masked_word] + first_bin);
-            for (unsigned look = 0; look < look_counts[variant]; ++look) {
-                for (const auto local : {std::size_t(look) * Profile::mfsk_look_samples,
-                         std::size_t(look + 1) * Profile::mfsk_look_samples - 1}) {
-                    const auto phase_index = (bin * static_cast<unsigned>(local) +
-                        tone.phase_quarters * (cell_samples / 4u)) & (cell_samples - 1);
-                    require(std::abs(modulated[slot * duration + local] -
-                                     Sample(detail::iq_grid_phases()[phase_index])) < 1.e-5,
-                            "Coded MFSK lost continuous phase at a look or symbol boundary");
-                }
+            for (std::size_t local = 0; local < duration; ++local) {
+                const auto expected = expected_baseband(rate, rate_schedule, masked_word, slot, local, rate.iq_rate());
+                require(std::abs(std::complex<double>(modulated[slot * duration + local]) - expected) < 1.e-5,
+                        "Coded MFSK lost continuous phase at a look or symbol boundary");
             }
         }
 
