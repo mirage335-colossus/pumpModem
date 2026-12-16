@@ -1,5 +1,6 @@
 #pragma once
 
+#include "datapump/execution_resources.hpp"
 #include "datapump/matrix/modem.hpp"
 
 #include <array>
@@ -15,8 +16,8 @@ namespace datapump::matrix::detail {
 
 struct LongDiffuseDevicePlan;
 
-// Applies the unscaled forward 1024-bin FFT to each aperture. Each aperture
-// consists of 512 complex samples followed by 512 zeros. A false result means
+// Applies an unscaled forward FFT to each aperture. Ordinary apertures
+// have 1024 bins, and coded MFSK apertures have 256 bins. A false result means
 // no physical Vulkan projection was completed; callers may discard the input.
 class ProjectionDevice {
 public:
@@ -24,7 +25,8 @@ public:
     ProjectionDevice(const ProjectionDevice&) = delete;
     ProjectionDevice& operator=(const ProjectionDevice&) = delete;
 
-    bool project(std::span<Sample> apertures, std::string& route_device, std::string& error);
+    bool project(std::span<Sample> apertures, std::string& route_device, std::string& error,
+                 unsigned fft_bins = 1024);
     // One to sixteen complete 16-cell checkpoints. Each cell has 512 raw
     // samples. Return exactly 1024 modular power deltas per checkpoint.
     // The raw input and output remain unchanged if the assignment fails.
@@ -55,6 +57,7 @@ struct ProjectionAssignment {
     std::string name;
     std::size_t rows;
     double seconds;
+    std::optional<execution::PciAddress> pci_address = {};
 };
 
 // Receiver-owned routing and timing for the existing FFT primitive. The
@@ -74,7 +77,7 @@ public:
     // On failure, discard all apertures. A device can fail after replacing
     // some rows, so retries need the caller's original samples.
     bool project(std::span<Sample> apertures, std::string& route_device, std::string& error,
-                 std::vector<ProjectionAssignment>& assignments, unsigned coordinators);
+                 std::vector<ProjectionAssignment>& assignments, unsigned coordinators, unsigned fft_bins = 1024);
     // Shard samples and results only on complete checkpoints. False means
     // every candidate increment must be discarded before retrying on CPU.
     bool project_long(std::span<const Sample> input, std::span<std::uint32_t> increments,

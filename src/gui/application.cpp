@@ -6,6 +6,7 @@
 #include "legacy/controller.hpp"
 #include "legacy/screen.hpp"
 #include "matrix/controller.hpp"
+#include "matrix/activity_window.hpp"
 #include "matrix/screen.hpp"
 #include "bitmap_sources.hpp"
 #include "gui_smoke.hpp"
@@ -792,12 +793,10 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         const auto& counts=suite_activity?impl_->matrix_controller.recent_suite_work():
             impl_->matrix_controller.recent_processing_work();
         const bool cpu=control.bitmap==ui::Bitmap::matrix_cpu_activity || control.bitmap==ui::Bitmap::matrix_suite_cpu_activity;
-        const bool known_device=!processing.device.empty()||processing.device_uuid||
-            processing.device_pci_address||processing.gpu.assignments;
-        std::optional<GpuIdentity> active_gpu;
-        if(!cpu&&!suite_activity&&known_device)active_gpu=GpuIdentity{processing.device_uuid,processing.device_pci_address};
+        const auto active_gpu=cpu||suite_activity?std::nullopt:
+            matrix_ui::processing_gpu(processing,history.get());
         const auto plot=plots::PlotSnapshot::resource_activity(cpu?ResourceMetric::cpu:ResourceMetric::gpu,
-            history,active_gpu,counts[cpu?0:1],!suite_activity&&processing.rolling_projection,suite_activity);
+            history,active_gpu,counts[cpu?0:1],!suite_activity&&processing.rolling_projection&&!processing.simulation_work,suite_activity);
         BitmapPresentation view;view.source=plot;view.title=control.label;
         view.revision=(history?history->revision:0)+(suite_activity?impl_->matrix_controller.suite_activity_revision():
             impl_->matrix_controller.activity_revision());

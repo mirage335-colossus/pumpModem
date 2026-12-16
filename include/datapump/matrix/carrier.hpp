@@ -23,6 +23,9 @@ struct AuxiliaryObservation {
     std::uint64_t first_sample = 0;
     double frequency_hz = 0, power_db = 0;
     std::string callsign;
+    // A weak reversal estimate integrates this capture interval. Zero
+    // denotes the ordinary individually resolved metadata record.
+    std::uint64_t integration_samples = 0;
 };
 
 // Immutable analytic source data for a native channel renderer. Only a

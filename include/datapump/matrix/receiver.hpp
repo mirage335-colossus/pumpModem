@@ -336,6 +336,7 @@ struct SimulationAdapterWork {
             std::uint32_t result_mask = 0; // bit -VkResult (host OOM 1, device OOM 2, mapping failed 5).
         } allocation_rejected, mapping_rejected;
     } memory;
+    std::optional<execution::PciAddress> pci_address = {};
 };
 
 struct SimulationWork {

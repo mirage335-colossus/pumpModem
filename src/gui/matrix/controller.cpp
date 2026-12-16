@@ -1274,6 +1274,16 @@ struct Controller::Impl {
         fields[index(Field::matrix_helper_live_tx)].enabled=!carrier&&(live_helper||
             (guarded&&!simulation_only&&fields[index(Field::matrix_radio_mode)].selected=="calibrated"));
         fields[index(Field::matrix_helper_stray_limit)].enabled=live_helper;
+        const auto selected_helper=[&](Field field) {
+            const auto& state=fields[index(field)];
+            return state.enabled&&state.selected=="on";
+        };
+        const bool show_carriers=carrier.has_value()||selected_helper(Field::matrix_helper_tx)||
+            selected_helper(Field::matrix_helper_live_tx)||selected_helper(Field::matrix_helper_live_assist)||
+            selected_helper(Field::matrix_helper_sim_assist);
+        const bool receive_band_changed=waterfall.set_carrier_band_visible(show_carriers);
+        const bool transmit_band_changed=transmit_waterfall.set_carrier_band_visible(show_carriers);
+        if(receive_band_changed||transmit_band_changed)++bitmap_revision;
     }
 
     datapump::matrix::Profile configured_waveform() const {
@@ -1995,8 +2005,8 @@ struct Controller::Impl {
         if(link.profile.fhss.enabled())console<<separator<<link.profile.fhss.shifts_hz.size()<<" RF channels";
         if(!status.empty())console<<separator<<status;
         if(simulation&&replay_result) {
-            const auto gpu_work=processing.rolling_projection?rolling_cell_counts(processing)[1]:processing.total_gpu_assignments();
-            if(gpu_work)console<<separator<<gpu_work<<(processing.rolling_projection?" GPU cells":" GPU jobs");
+            const auto gpu_work=processing_job_counts(processing)[1];
+            if(gpu_work)console<<separator<<gpu_work<<" GPU jobs";
         }
         if(link.margin_db) {
             console<<separator;
@@ -2827,13 +2837,15 @@ struct Controller::Impl {
     Command console_operation() const {
         return live_selected()?Command::matrix_transmit:Command::matrix_start;
     }
-    void begin_processing(Compute compute,bool rolling_projection) {
-        if(processing.compute!=compute||processing.rolling_projection!=rolling_projection)
+    void begin_processing(Compute compute,bool rolling_projection,bool simulation=false) {
+        if(processing.compute!=compute||processing.rolling_projection!=rolling_projection||
+           (rolling_projection && processing.simulation_work.has_value()!=simulation))
             assignment_activity.reset();
         else assignment_activity.begin_session();
         processing={};
         processing.compute=compute;
         processing.rolling_projection=rolling_projection;
+        if(simulation)processing.simulation_work.emplace();
         live_capture_queue_load=0.;
         backlog_since.reset();
         receive_backlog_warning=false;
@@ -3597,8 +3609,9 @@ void Controller::poll() {
     }
     impl_->pending.clear();
     const auto activity_revision=impl_->assignment_activity.revision();
-    const auto counts=impl_->processing.rolling_projection?rolling_cell_counts(impl_->processing):
-        ActivityWindow::Counts{impl_->processing.cpu_assignments(),impl_->processing.gpu_assignments()};
+    const auto& processing=impl_->processing;
+    const auto counts=processing.rolling_projection&&!processing.simulation_work?
+        rolling_cell_counts(processing):processing_job_counts(processing);
     impl_->assignment_activity.update(counts,Impl::ReplayClock::now());
     if(impl_->assignment_activity.revision()!=activity_revision)++impl_->revision;
     const auto suite_activity_revision=impl_->suite_assignment_activity.revision();
@@ -4677,7 +4690,7 @@ void Controller::activate(Command command) {
             impl_->open_message_ordinal.reset();
             impl_->pending_capture.clear();
             impl_->captured_through=0;
-            impl_->begin_processing(search.compute,long_tone);
+            impl_->begin_processing(search.compute,long_tone,impl_->simulation_run);
             impl_->waterfall.clear();
             impl_->waterfall.set_follow(true);
             impl_->move_history(0);

@@ -6,7 +6,9 @@
 namespace datapump::matrix {
 
 // Bounded receive-only monitor. A discontinuity discards the partial packet.
-// A call containing several packets returns the most recent observation.
+// Strong records are checked individually. Weak records accumulate the
+// fixed reversal over bounded receive intervals, independent of ciphertext.
+// A call containing several observations prefers resolved callsign text.
 class AuxiliaryMonitor {
 public:
     // The optional UTC anchor dates stream sample zero in Unix Q16 ticks.

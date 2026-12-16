@@ -1,4 +1,5 @@
 #include "../src/gui/plot_render.hpp"
+#include "../src/gui/matrix/activity_window.hpp"
 #include "../src/gui/theme.hpp"
 #include "../src/gui/bitmap_sources.hpp"
 #include "../src/gui/control_layout.hpp"
@@ -152,6 +153,33 @@ void gpu_activity_uses_selected_device() {
     auto mixed=std::make_shared<ResourceHistory>(*history);
     for(auto& frame:mixed->samples)
         frame.gpus.push_back({0,nvidia_nvml_uuid,80,{},GpuVendor::nvidia,nvidia_address});
+    const auto& devices=mixed->samples.front().gpus;
+    matrix::Processing processing;
+    processing.projection_vulkan.assignments=3;
+    processing.device_uuid=amd_vulkan_uuid;
+    processing.device_pci_address=amd_address;
+    check(plot(mixed,matrix_ui::processing_gpu(processing,mixed.get())).pixels()==selected.pixels(),
+          "Projection-only work followed a busier unrelated GPU");
+    processing.simulation_work.emplace();
+    auto& simulation=*processing.simulation_work;
+    simulation.render_vulkan.assignments=5;
+    auto& renderer=simulation.render_adapters.emplace_back();
+    renderer.uuid=amd_vulkan_uuid;
+    renderer.pci_address=amd_address;
+    renderer.render.units=2048;
+    processing.projection_vulkan={};
+    processing.device_uuid.reset();
+    processing.device_pci_address.reset();
+    check(plot(mixed,matrix_ui::processing_gpu(processing,mixed.get())).pixels()==selected.pixels(),
+          "Renderer-only work followed a busier unrelated GPU");
+    check(find_gpu_usage(active_amd,devices)==&devices.front() &&
+          find_gpu_usage(GpuIdentity{nvidia_vulkan_uuid,nvidia_address},devices)==&devices.back() &&
+          !find_gpu_usage(GpuIdentity{nvidia_nvml_uuid,amd_address},devices) &&
+          !find_gpu_usage(GpuIdentity{},devices),
+          "GPU identity lookup selected an unmatched or conflicting adapter");
+    auto duplicate=devices;
+    duplicate.push_back(devices.front());
+    check(!find_gpu_usage(active_amd,duplicate),"GPU identity lookup accepted an ambiguous PCI address");
     const auto nvidia=plot(mixed,GpuIdentity{nvidia_vulkan_uuid,nvidia_address});
     check(plot(mixed).pixels()==nvidia.pixels(),
           "Activity without a receiver-selected GPU must show the busiest monitored adapter");

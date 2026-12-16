@@ -745,7 +745,12 @@ fixture against the CPU scorer.
 ```sh
 cmake --build build/dev --target test_matrix_vulkan_coherent
 ./build/dev/test_matrix_vulkan_coherent
+./build/dev/test_matrix_vulkan_coherent --mfsk
 ```
+
+The MFSK check compares short-look FFTs and complete receiver decisions
+with the native CPU on the same IQ. It covers Helper off and 40 W, with
+and without Fake FCC hopping, and requires actual GPU projection work.
 
 For Matrix long diffuse projection and wide simulation coordinates, run the
 hardware checks below. These use bounded checkpoints and render windows,

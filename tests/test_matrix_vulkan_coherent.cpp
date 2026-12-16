@@ -1,8 +1,11 @@
 #include "datapump/crypto.hpp"
 #include "datapump/matrix/receiver.hpp"
+#include "datapump/matrix/link_plan.hpp"
+#include "datapump/matrix/carrier.hpp"
 #include "matrix/coherent.hpp"
 #include "matrix/long_power.hpp"
 #include "matrix/projection_device.hpp"
+#include "search_fft.hpp"
 
 #include <algorithm>
 #include <array>
@@ -708,13 +711,97 @@ void check_long_diffuse_receiver_projection() {
     std::cout << work.projection_route << " receiver_assignments=" << work.projection_vulkan.assignments
               << " receiver_cells=" << work.projection_vulkan.units << '\n';
 }
+void check_mfsk_projection(unsigned index) {
+    constexpr unsigned bins = 2 * Profile::mfsk_look_samples;
+    std::string error, device_name;
+    auto device = make_projection_device(error,index);
+    require(bool(device),"Cannot open MFSK projection adapter: " + error);
+    datapump::modem::detail::search_fft::FloatPlan fft(bins);
+    std::mt19937 random(49173);
+    std::normal_distribution<float> gaussian;
+    double maximum_error=0.;
+    for (const auto count : {1u,37u,64u,125u,1024u,1031u}) {
+        std::vector<Sample> input(count*bins);
+        for (unsigned row=0; row<count; ++row)
+            for (unsigned i=0; i<Profile::mfsk_look_samples; ++i) {
+                const float scale=row%3==0 ? 100.f : 1.f;
+                input[row*bins+i]={gaussian(random)*scale,gaussian(random)*scale};
+            }
+        auto expected=input;
+        for (unsigned row=0; row<count; ++row)
+            datapump::modem::detail::search_fft::fft(std::span(expected).subspan(row*bins,bins),false,fft);
+        require(device->project(input,device_name,error,bins),"MFSK device projection failed: " + error);
+        float peak=1.f,error_max=0.f;
+        for (std::size_t i=0; i<input.size(); ++i) {
+            peak=std::max(peak,std::abs(expected[i]));
+            error_max=std::max(error_max,std::abs(input[i]-expected[i]));
+        }
+        maximum_error=std::max(maximum_error,double(error_max/peak));
+        require(error_max/peak<.00001f,"MFSK Vulkan FFT differs from native projection");
+    }
+    std::cout<<"MFSK FFT device="<<device_name<<" max_relative_error="<<maximum_error<<'\n';
+}
+
+void check_mfsk_receiver_projection() {
+    const auto key=datapump::Crypto::amateur();
+    std::string discovery_error;
+    const auto devices=matrix_vulkan_adapters(discovery_error);
+    for (const bool hopping : {false,true}) for (const bool helper : {false,true}) {
+        Profile p{.copies=4,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=10};
+        if (hopping) {
+            p.rf_shift_hz=14e6;
+            configure_fhss(p,Fhss{.mode=FhssMode::fcc,.dwell_ms=400});
+        }
+        Search cpu_search{.ordinal_count=1,.quiet_slots=1,.carrier_radius_hz=0,.workers=2,
+            .compute=Compute::cpu,.keep_detector=false,.spread=false,.configured_start=true};
+        auto device_search=cpu_search;
+        device_search.compute=Compute::automatic;
+        device_search.projection_compute=StageCompute::accelerator;
+        Receiver cpu(p,key,cpu_search), gpu(p,key,device_search);
+        auto iq=modulate(p,make_schedule(p,key,0),173);
+        if (helper) {
+            const CarrierSettings settings{.data_watts=.002,.helper_watts=40.,.callsign="K1TEST"};
+            const CarrierWaveform carrier(p,settings,0,iq.size());
+            for (std::size_t i=0; i<iq.size(); ++i)iq[i]+=Sample(carrier.sample(double(i)));
+        }
+        iq.resize(iq.size()+p.word_samples(p.address_step()));
+        std::mt19937 random(hopping?711u:701u);
+        std::normal_distribution<float> normal;
+        for (auto& z : iq)z+=Sample{normal(random)*.1f,normal(random)*.1f};
+        std::vector<Receipt> expected, actual;
+        for (std::size_t first=0; first<iq.size(); first+=8192) {
+            const auto part=std::span<const Sample>(iq).subspan(first,std::min<std::size_t>(8192,iq.size()-first));
+            const auto a=cpu.push(part), b=gpu.push(part);
+            expected.insert(expected.end(),a.begin(),a.end());
+            actual.insert(actual.end(),b.begin(),b.end());
+        }
+        require(expected.size()==2&&actual.size()==expected.size(),"MFSK device receiver omitted DATA or scored quiet");
+        for (std::size_t i=0; i<expected.size(); ++i)
+            require(actual[i].decision==expected[i].decision && actual[i].payload==expected[i].payload &&
+                    actual[i].scored_through==expected[i].scored_through &&
+                    std::abs(actual[i].score-expected[i].score)<.001f,
+                    "MFSK device receiver changed DATA, quiet, score or completion timing");
+        const auto work=gpu.processing();
+        require(work.projection_vulkan.assignments>0 && work.projection_vulkan.units==work.projection.units &&
+                !work.input_gaps && work.received==iq.size() &&
+                std::ranges::any_of(work.adapters,[&](const auto& adapter) {
+                    const auto physical=std::ranges::find(devices,adapter.uuid,&MatrixVulkanAdapter::uuid);
+                    return adapter.projection.assignments>0 && work.device_uuid==adapter.uuid &&
+                        physical!=devices.end() && work.device_pci_address==physical->pci;
+                }),
+                "MFSK receiver did not report actual device projection assignments");
+        std::cout<<"MFSK receiver hopping="<<hopping<<" helper="<<helper<<" units="<<work.projection_vulkan.units
+                 <<" assignments="<<work.projection_vulkan.assignments<<" device="<<work.projection_device<<'\n';
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     try {
         std::string error;
         std::optional<unsigned> index;
-        enum class Check { coherent, long_fft, long_tensor, long_diffuse } check = Check::coherent;
+        enum class Check { coherent, long_fft, long_tensor, long_diffuse, mfsk } check = Check::coherent;
         for (int i = 1; i < argc; ++i) {
             const std::string_view option(argv[i]);
             if (option == "--device-index" && !index && i + 1 < argc) {
@@ -725,17 +812,24 @@ int main(int argc, char** argv) {
                 index = parsed_index;
             } else if ((option == "--long-fft" || option == "--long-tensor") && check == Check::coherent) {
                 check = option == "--long-fft" ? Check::long_fft : Check::long_tensor;
+            } else if (option == "--mfsk" && check == Check::coherent) {
+                check=Check::mfsk;
             } else if (option == "--long-diffuse" && check == Check::coherent) {
                 check = Check::long_diffuse;
             } else {
                 throw std::runtime_error("Usage: test_matrix_vulkan_coherent [--device-index N] "
-                    "[--long-fft | --long-tensor | --long-diffuse]");
+                    "[--long-fft | --long-tensor | --long-diffuse | --mfsk]");
             }
         }
         if (!index) {
             const auto devices = matrix_vulkan_adapters(error);
             if (devices.empty()) throw std::runtime_error("No physical Matrix Vulkan adapter: " + error);
             index = devices.front().index;
+        }
+        if (check == Check::mfsk) {
+            check_mfsk_projection(*index);
+            check_mfsk_receiver_projection();
+            return 0;
         }
         if (check == Check::long_diffuse) {
             check_long_diffuse_projection(*index);

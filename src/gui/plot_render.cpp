@@ -192,27 +192,7 @@ const GpuUsage* activity_gpu_usage(const ResourceActivity& chart, const Resource
         }
         return busiest;
     }
-    const auto& active=*chart.active_gpu;
-    const auto unique_match=[&](auto matches) -> const GpuUsage* {
-        const GpuUsage* found=nullptr;
-        for(const auto& gpu:sample.gpus) {
-            if(!matches(gpu))continue;
-            if(found)return nullptr;
-            found=&gpu;
-        }
-        return found;
-    };
-    if(active.uuid) {
-        if(const auto* gpu=unique_match([&](const auto& entry){return entry.uuid==active.uuid;})) {
-            if(active.pci_address && gpu->pci_address && active.pci_address!=gpu->pci_address)return nullptr;
-            return gpu;
-        }
-    }
-    // Driver APIs can expose a different UUID or none at all. A unique
-    // physical PCI address still identifies the measured adapter.
-    if(active.pci_address)
-        return unique_match([&](const auto& entry){return entry.pci_address==active.pci_address;});
-    return nullptr;
+    return find_gpu_usage(*chart.active_gpu,sample.gpus);
 }
 
 std::optional<double> activity_gpu_percent(const ResourceActivity& chart, const ResourceSample& sample) {

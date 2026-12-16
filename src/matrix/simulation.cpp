@@ -83,13 +83,15 @@ constexpr bool uses_streamed_source(const Profile& profile) {
 }
 
 constexpr bool uses_batched_channel(const Profile& profile) {
-    return profile.long_tone_energy() || (profile.coded_mfsk && !profile.fhss.enabled());
+    // Resolve phase jumps on the ordered preparation lane. Each renderer
+    // sees its own immutable radio window, including the delayed ray.
+    return profile.long_tone_energy() || profile.coded_mfsk;
 }
 
-// The non-hopping coded simulator shares rolling DATA's input and two
+// The coded simulator shares rolling DATA's input and two
 // overlapping diffusion slabs. Keep this charge out of live RX admission.
 constexpr std::uint64_t coded_channel_bytes(const Profile& profile) {
-    return profile.coded_mfsk && uses_batched_channel(profile) ? 32ULL * 1024 * 1024 : 0;
+    return profile.coded_mfsk ? 32ULL * 1024 * 1024 : 0;
 }
 
 std::size_t replay_fft_samples(const Profile& profile, const Simulation& settings) {
@@ -2784,10 +2786,12 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     };
     std::optional<AuxiliaryMonitor> auxiliary;
     std::optional<AuxiliaryObservation> pending_auxiliary;
-    // Retain enough contiguous IQ for a complete asynchronous record at
-    // each snapshot. On multi-hour captures only the display is sampled.
-    // DATA and propagation still consume the entire stream, as does live RX.
-    const auto beacon_cells = static_cast<std::size_t>(std::ceil(iq_rate / cell_samples));
+    // The monitor needs consecutive records even when the waterfall samples
+    // only one cell every few seconds. Spread up to eight three-minute
+    // observations across long captures, starting at the first sample.
+    // Short captures, live RX, DATA and propagation consume the full stream.
+    const auto beacon_window = static_cast<SampleIndex>(std::ceil(180. * iq_rate));
+    const auto beacon_period = std::max(beacon_window, 1 + (output_count - 1) / 8);
     if (capture_plan && settings.carrier) {
         const auto anchor = capture_utc ? std::chrono::duration<long double>(capture_utc->time_since_epoch()).count() : 0.L;
         auxiliary.emplace(profile, &key, static_cast<std::uint64_t>(std::max(0.L, anchor) * 65536));
@@ -2822,8 +2826,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     const auto absolute = offset + first;
                     const auto samples = std::min<std::size_t>(cell_samples, count - first);
                     const auto phase = (absolute / cell_samples) % capture_stride;
-                    if (auxiliary && (!phase || capture_stride-phase < beacon_cells ||
-                                      output_count-absolute <= beacon_cells*cell_samples)) {
+                    if (auxiliary && absolute % beacon_period < beacon_window) {
                         if (auto measured = auxiliary->append(chunk.subspan(first, samples), absolute);
                             measured && (!pending_auxiliary || pending_auxiliary->callsign.empty() ||
                                          !measured->callsign.empty()))
@@ -2995,7 +2998,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         }
         const auto memory = device->memory();
         vulkan_lanes.emplace_back(std::move(device), settings, noise_config);
-        work.render_adapters.push_back({adapter.uuid, adapter.name, {}, memory});
+        work.render_adapters.push_back({adapter.uuid, adapter.name, {}, memory, adapter.pci});
         return true;
     };
     const auto charge_setup = [&](Clock::time_point started) {
@@ -3041,8 +3044,10 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         } else {
             work.render_status = "CPU renderer for this capture length";
         }
-    } else if (!restart && profile.fhss.enabled() && profile.long_tone_energy()) {
+    } else if (!restart && profile.fhss.enabled() && uses_batched_channel(profile)) {
         work.render_status = "CPU renderer for gated FHSS source; receiver scoring retains selected backend";
+    } else if (!restart && search.compute == Compute::automatic && use_batches && source.long_source) {
+        work.render_status = "CPU renderer for a capture shorter than three render batches";
     } else if (!restart && gpu_required) {
         work.render_status = "CPU renderer for this simulation model";
     }

@@ -12,6 +12,7 @@
 #include "matrix/automatic_tuner.hpp"
 #include "../src/matrix/carrier_trajectory.hpp"
 #include "matrix/coherent_opening.hpp"
+#include "matrix/coded_mfsk.hpp"
 #include "matrix/statistical.hpp"
 #include "../src/matrix/cover.hpp"
 #include "../src/matrix/fractional.hpp"
@@ -2178,6 +2179,114 @@ void console_carrier_observed_after_channel() {
         require(identified >= 10, "Matrix Auxiliary lost repeated shifted callsigns");
         require(std::ranges::equal(decoded, payloads) && completions == 1,
                 "Strong offset pilots masked Matrix MFSK DATA or physical closure");
+    }
+}
+
+void mfsk_strong_carrier_keeps_data_sensitivity() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    // The reported 14 MHz, 2 mW, 130 dB, -137 dBm/Hz, 3 dB-reserve
+    // Auto geometry. Keep the sampled channel identical across components.
+    LinkInputs link{.transmit_dbm=10*std::log10(2.), .path_loss_db=130,
+        .noise_dbm_hz=-137, .reserve_db=3, .shift_hz=14e6,
+        .shift_oscillator="ic-7100", .spread="ft8-disturbed"};
+    link.fhss.mode=FhssMode::fcc;
+    const auto plan=plan_link(link);
+    const auto& p=plan.profile;
+    auto search=plan.search;
+    search.keep_detector=search.keep_tone_scope=false;
+    const auto key=Crypto::amateur(), wrong=Crypto::temporary();
+    // The same scalar normalization must preserve a coherent no-guard
+    // transmission, including a large common receive gain change.
+    {
+        const Profile coherent{.copies=8,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=4};
+        Search request{.carrier_radius_hz=0,.spread=false,.mfsk_coherent_symbol=true};
+        std::uint16_t coherent_mask=0;
+        const auto c=make_mfsk_code(coherent,key,17,coherent_mask);
+        auto samples=modulate(coherent,make_schedule(coherent,key,17),173);
+        const auto run=[&] {
+            detail::MfskBank bank(coherent,request);
+            bank.update(0,samples,{});
+            return bank.score(c,0,0,6.7f);
+        };
+        const auto original=run();
+        for(auto& z:samples)z*=.0001f;
+        const auto scaled=run();
+        require(original.word==(173u^coherent_mask) && scaled.word==original.word &&
+                original.score>6.7f && std::abs(original.score-scaled.score)<1.e-4f,
+                "Matrix MFSK conditioning changed coherent DATA with a common receive gain");
+        for(std::size_t i=0; i<samples.size(); ++i)
+            samples[i]*=1+float((i/coherent.tone_samples())%4);
+        const auto fading=run();
+        require(fading.word==original.word && fading.score>6.7f,
+                "Matrix MFSK normalization lost coherent DATA with varying tone levels");
+        request.mfsk_coherent_symbol=false;
+        for(auto& z:samples)z*=1.e4f;
+        for(std::size_t i=0; i<samples.size(); ++i) {
+            const auto envelope=.5*(1+std::cos(2*std::numbers::pi*i/samples.size()));
+            samples[i]+=Sample(std::polar(100.*envelope,
+                2*std::numbers::pi*1263*i/coherent.iq_rate()));
+        }
+        const auto changing_guard=run();
+        for(auto& z:samples)z*=.0001f;
+        const auto changing_gain=run();
+        require(changing_guard.word==original.word && changing_guard.score>6.7f &&
+                changing_gain.word==changing_guard.word &&
+                std::abs(changing_guard.score-changing_gain.score)<.002f,
+                "Matrix non-hopping guard conditioning depended on common receive gain");
+    }
+    constexpr unsigned ordinal=11, payload=173;
+    std::uint16_t mask=0, wrong_mask=0;
+    const auto code=make_mfsk_code(p,key,ordinal,mask);
+    const auto wrong_code=make_mfsk_code(p,wrong,ordinal,wrong_mask);
+    const auto clean=modulate(p,make_schedule(p,key,ordinal),payload);
+    const auto n=clean.size(), delay=std::size_t(.003*p.iq_rate());
+    const auto cutoff=search.energy_cutoff_for(p,false);
+    // Seed 12 reproduced the original miss. The opposite-frequency seed is
+    // a fresh holdout at the link's reserve boundary and tenfold carrier power.
+    for(const unsigned seed : {12u,213u}) {
+        const auto cn0=plan.cn0_db_hz-(seed==12?0:3);
+        const auto sigma=std::sqrt(p.iq_rate()/(2*std::pow(10.,cn0/10)));
+        const auto offset=seed==12?13.:-11.;
+        CarrierSettings settings{.data_watts=.002,.helper_watts=seed==12?40.:400.,.callsign="blah"};
+        const CarrierWaveform carrier(p,settings,ordinal,n);
+        std::vector<Sample> plain(n), mixed(n), beacon(n), background(n);
+        std::mt19937_64 random(seed);
+        std::normal_distribution<double> normal;
+        channel_model::detail::FixedGaussianRay direct(10,seed^22), echo(10,seed^334);
+        double phase=0;
+        for(std::size_t i=0; i<n; ++i) {
+            if((i+p.dwell_phase(ordinal))%p.dwell_samples()==0)
+                phase=std::generate_canonical<double,53>(random)*2*std::numbers::pi;
+            const auto rotation=std::polar(1.,phase+2*std::numbers::pi*offset*i/p.iq_rate());
+            const auto time=double(i)/p.iq_rate();
+            const auto d=std::sqrt(.5)*direct.value(time), e=std::sqrt(.5)*echo.value(time);
+            const auto data=std::complex<double>(clean[i])*d+
+                (i>=delay?std::complex<double>(clean[i-delay])*e:std::complex<double>{});
+            const auto auxiliary=carrier.sample(i)*d+
+                (i>=delay?carrier.sample(i-delay)*e:std::complex<double>{});
+            const Sample noise{float(sigma*normal(random)),float(sigma*normal(random))};
+            plain[i]=Sample(data*rotation)+noise;
+            mixed[i]=Sample((data+auxiliary)*rotation)+noise;
+            beacon[i]=Sample(auxiliary*rotation)+noise;
+            background[i]=noise;
+        }
+        std::array<float,4> scores{};
+        unsigned component=0;
+        for(const auto* input : {&plain,&mixed,&beacon,&background}) {
+            detail::MfskBank bank(p,search);
+            bank.update(0,*input,{});
+            const auto result=bank.score(code,0,0,cutoff);
+            scores[component++]=result.score;
+            require(bank.score(wrong_code,0,0,cutoff).score<cutoff,
+                    "Matrix strong carrier conditioning admitted an unrelated key");
+            if(input==&plain || input==&mixed)
+                require(result.word==(payload^mask) && result.score>cutoff,
+                        "Matrix strong fading carrier masked otherwise decodable MFSK DATA");
+            else require(result.score<cutoff,"Matrix carrier or noise alone was admitted as MFSK DATA");
+        }
+        require(scores[1]>=.9f*scores[0],
+                "Matrix strong carrier conditioning lost excessive DATA evidence");
     }
 }
 
@@ -8466,6 +8575,7 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 int main(int argc, const char* const* argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--helper-carrier") {
+            mfsk_strong_carrier_keeps_data_sensitivity();
             console_carrier_simulation_and_preview();
             console_carrier_observed_after_channel();
             console_carrier_power_and_timing();
@@ -8609,6 +8719,7 @@ int main(int argc, const char* const* argv) {
         helper_is_independent();
         console_carrier_simulation_and_preview();
         console_carrier_observed_after_channel();
+        mfsk_strong_carrier_keeps_data_sensitivity();
         console_carrier_power_and_timing();
         console_carrier_preserves_quiet_slots();
         simulated_tx_scope_bound();

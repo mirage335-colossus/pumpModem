@@ -123,7 +123,6 @@ public:
             row.auxiliary=true;
             row.id="matrix-auxiliary-"+std::to_string(next_id_++);
             row.generation=generation;
-            row.iq_rate=iq_rate;
             if(follow&&!timeline_selection_&&!active_)selected_id_=row.id;
             records_.push_back(std::move(row));
             trim_records();
@@ -131,9 +130,12 @@ public:
         }
         auto& row=*it;
         row.first_sample=observation.first_sample;
+        row.iq_rate=iq_rate;
         std::ostringstream measurement;
         measurement<<std::fixed<<std::setprecision(2)<<observation.frequency_hz<<" Hz · "
                    <<std::setprecision(1)<<observation.power_db<<" dB";
+        if(observation.integration_samples&&iq_rate>0)
+            measurement<<" over "<<static_cast<double>(observation.integration_samples)/iq_rate<<" s";
         if(!call.empty())row.last_callsign=call;
         const bool previous=call.empty()&&!row.last_callsign.empty();
         row.label="Auxiliary · "+(previous?"Last "+row.last_callsign+" · ":

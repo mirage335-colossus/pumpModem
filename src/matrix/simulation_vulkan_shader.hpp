@@ -241,7 +241,12 @@ vec2 carrier_sample(double coordinate) {
     // The DATA and beacon use the same transmitter sample clock. Each
     // propagation ray evaluates this source at its own emission coordinate.
     double local=coordinate-carrier_double(0u);
-    precise double time=local/carrier_double(2u);
+    const double rate=carrier_double(2u);
+    precise double quotient=local/rate;
+    // Some devices lower division through a reciprocal. Recover its
+    // residual before the many-hour source clock enters carrier phase.
+    precise double correction=fma(-quotient,rate,local)/rate;
+    precise double time=quotient+correction;
     double duration=carrier_double(4u);
     if (time<0.0lf || time>=duration) return vec2(0.0);
     float gain=carrier_ramp(min(time,duration-time),.004lf);

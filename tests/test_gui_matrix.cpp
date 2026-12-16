@@ -283,6 +283,7 @@ void matrix_waterfall_includes_measured_carriers() {
         for (const auto view:{WaterfallView::fft_power,WaterfallView::receive_spectrum}) {
             Waterfall waterfall;
             waterfall.configure_profile(profile);
+            waterfall.set_carrier_band_visible(true);
             waterfall.set_view(view);
             waterfall.push_live(row);
             const auto caption=waterfall.band_caption();
@@ -340,6 +341,7 @@ void matrix_carriers_do_not_change_data_contrast() {
         }
         Waterfall waterfall;
         waterfall.configure_profile(profile,0.,averaged);
+        waterfall.set_carrier_band_visible(true);
         waterfall.set_view(view);
         const auto capture=std::make_shared<const CaptureRow>(std::move(row));
         if(replay) {
@@ -368,6 +370,58 @@ void matrix_carriers_do_not_change_data_contrast() {
             }
         }
     }
+}
+
+void matrix_waterfall_carrier_band_visibility() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    Profile profile;
+    profile.waveform=Waveform::mid_15_62;
+    profile.position_pool=PositionPool::hf_guarded_128;
+    for(const auto view:{WaterfallView::fft_power,WaterfallView::receive_spectrum}) {
+        for(const bool replay:{false,true}) {
+            Waterfall waterfall;
+            waterfall.configure_profile(profile,0.,replay);
+            waterfall.set_view(view);
+            const auto narrow=waterfall.band_caption();
+            const auto split=narrow.find("–");
+            check(split!=std::string::npos,"Missing DATA band limits");
+            const auto low=std::stod(narrow.substr(0,split));
+            const auto high=std::stod(narrow.substr(split+std::string("–").size()));
+            const auto expected_low=profile.transmit_audio_center_hz()+profile.position_hz(profile.position_begin());
+            const auto expected_high=expected_low+(profile.position_extent()-1)*profile.bin_spacing_hz();
+            check(std::abs(low-expected_low)<.1&&std::abs(high-expected_high)<.1,
+                  "Disabled carrier expanded the DATA band");
+            waterfall.set_carrier_band_visible(true);
+            check(waterfall.band_caption()!=narrow,"Enabled carrier did not expand the display band");
+            waterfall.set_carrier_band_visible(false);
+            check(waterfall.band_caption()==narrow,"Disabling carrier did not restore the DATA band");
+            waterfall.set_position_range(150,20);
+            const auto explicit_range=waterfall.band_caption();
+            waterfall.set_carrier_band_visible(true);
+            check(waterfall.band_caption()==explicit_range,"Carrier expanded an explicit position range");
+        }
+    }
+    {
+        auto special=profile;
+        // Wide IF has its own physical capture geometry.
+        special.wide_if_capture=true;
+        Waterfall waterfall;
+        waterfall.configure_profile(special);
+        waterfall.set_view(WaterfallView::fft_power);
+        const auto caption=waterfall.band_caption();
+        waterfall.set_carrier_band_visible(true);
+        check(waterfall.band_caption()==caption,"Carrier changed the wide IF capture band");
+    }
+    auto sub9=profile;
+    sub9.wide_if_capture=false;
+    sub9.waveform=Waveform::sub9;
+    Waterfall waterfall;
+    waterfall.configure_profile(sub9);
+    waterfall.set_view(WaterfallView::fft_power);
+    const auto caption=waterfall.band_caption();
+    waterfall.set_carrier_band_visible(true);
+    check(waterfall.band_caption()==caption,"Carrier changed the Sub9 capture band");
 }
 
 void guarded_waterfall_marks_received_tone() {
@@ -1942,9 +1996,12 @@ void matrix_auxiliary_history() {
     const auto decoded_beacon_id=signals.records.back().id;
     history.select(decoded_beacon_id,signals,detail);
     observation.callsign.clear();
+    observation.integration_samples=819200;
     history.accept_auxiliary(observation,signals,detail,7,8000);
     check(signals.records.size()==3&&detail.text.find("Last decoded callsign K1TEST")!=std::string::npos,
           "An unresolved beacon erased or misidentified the previous Auxiliary callsign");
+    check(detail.text.find("over 102.4 s")!=std::string::npos,
+          "A multi-record Auxiliary measurement appeared to be instantaneous");
     const auto beacon_id=signals.records.back().id;
     receipt.ordinal=1;
     receipt.decision=Decision::complete;
@@ -5150,6 +5207,24 @@ void matrix_receiver_assignments_expire_by_wall_time() {
           "Matrix kept recent work after changing the activity scope");
     activity.update({1,3},start+15s);
     check(activity.recent()==ActivityWindow::Counts{1,3},"Matrix reused the prior activity baseline after a scope change");
+
+    datapump::matrix::Processing processing;
+    processing.rolling_projection=true;
+    processing.host_projection_assignments=4;
+    processing.gpu.assignments=3;
+    processing.projection.units=100;
+    processing.projection_vulkan.units=30;
+    processing.simulation_work.emplace();
+    processing.simulation_work->render_cpu={2,8192};
+    processing.simulation_work->render_vulkan={5,20480};
+    check(matrix_ui::processing_job_counts(processing)==ActivityWindow::Counts{6,8},
+          "Matrix mixed simulated render samples or rolling cells into job counts");
+    processing.rolling_projection=false;
+    check(matrix_ui::processing_job_counts(processing)==ActivityWindow::Counts{6,8},
+          "Matrix omitted nonrolling simulation render jobs");
+    processing.simulation_work.reset();
+    check(matrix_ui::processing_job_counts(processing)==ActivityWindow::Counts{4,3},
+          "Matrix counted render jobs after the simulation ended");
 }
 
 void matrix_test_suite_checks_data_and_scored_quiet() {
@@ -7513,6 +7588,7 @@ int main(int argc,char* argv[]) {
         wide_if_waterfall_shows_both_carrier_edges();
         matrix_waterfall_includes_measured_carriers();
         matrix_carriers_do_not_change_data_contrast();
+        matrix_waterfall_carrier_band_visibility();
         guarded_waterfall_marks_received_tone();
         waterfall_palette_preserves_fixed_power_scales();
         long_waterfall_scale_keeps_weak_tone_visible();

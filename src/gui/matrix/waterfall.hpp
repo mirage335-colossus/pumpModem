@@ -49,6 +49,11 @@ public:
     void set_replay_position(std::uint64_t through) { replay_through_ = through; }
     void configure_profile(const datapump::matrix::Profile&, double carrier_guard_hz = 0,
                            bool averaged_replay = false, double carrier_slew_hz_per_second = 0.);
+    bool set_carrier_band_visible(bool visible) {
+        const bool changed = carrier_band_visible_ != visible;
+        carrier_band_visible_ = visible;
+        return changed;
+    }
     void clear();
     void set_view(WaterfallView);
     void set_track(WaterfallTrack);
@@ -175,6 +180,7 @@ private:
     unsigned zoom_ = 0;
     std::size_t position_begin_ = 0, position_count_ = datapump::matrix::grid_positions;
     bool explicit_position_range_ = false;
+    bool carrier_band_visible_ = false;
     double carrier_guard_hz_ = 0;
     std::size_t live_spectrum_look_limit_ = 0;
     bool averaged_replay_ = false;

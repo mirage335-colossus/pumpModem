@@ -672,6 +672,9 @@ struct Receiver::Impl {
     };
     std::vector<Schedule> schedules;
     std::unique_ptr<detail::MfskBank> mfsk;
+    detail::StrategyCosts mfsk_projection_costs;
+    std::uint64_t mfsk_projection_retry_after = 0;
+
     std::vector<detail::MfskCode> mfsk_codes;
     AddressMenu schedule_menu;
     std::vector<std::uint32_t> maps;
@@ -1291,10 +1294,17 @@ struct Receiver::Impl {
         work.total_seconds += elapsed;
     }
 
-    void record_projection_adapters(std::span<const detail::ProjectionAssignment> assignments) {
+    void record_projection_adapters(std::span<const detail::ProjectionAssignment> assignments,
+                                    Work AdapterWork::* stage = &AdapterWork::projection) {
         for (const auto& assignment : assignments)
-            record_adapter(assignment.uuid, assignment.name, &AdapterWork::projection,
-                           assignment.rows, assignment.seconds);
+            record_adapter(assignment.uuid, assignment.name, stage, assignment.rows, assignment.seconds);
+        // CPU word scoring never supplies a device identity. Identify the
+        // busiest projection shard for telemetry until a scorer takes over.
+        if (stats.device.empty() && !assignments.empty()) {
+            const auto primary = std::ranges::max_element(assignments, {}, &detail::ProjectionAssignment::rows);
+            stats.device_uuid = primary->uuid;
+            stats.device_pci_address = primary->pci_address;
+        }
     }
 
     // Future apertures that host lanes project when they would otherwise
@@ -2796,10 +2806,9 @@ struct Receiver::Impl {
                     return false;
                 }
                 auto& work = tensor ? stats.projection_matrix_dft : stats.projection_vulkan;
+                record_projection_adapters(assignments, tensor ? &AdapterWork::tensor : &AdapterWork::projection);
                 for (const auto& assignment : assignments) {
                     add_work(work, assignment.rows, assignment.seconds);
-                    record_adapter(assignment.uuid, assignment.name,
-                        tensor ? &AdapterWork::tensor : &AdapterWork::projection, assignment.rows, assignment.seconds);
                     device_cells += assignment.rows;
                 }
                 rolling_projection_costs.record(shape, strategy, seconds(started_device));
@@ -4551,12 +4560,67 @@ struct Receiver::Impl {
 
     void project_mfsk(std::stop_token stop) {
         const auto projection = Clock::now();
-        const auto looks = mfsk->update(received - input.size(), input, stop);
+        const auto first = received - input.size();
+        const auto pending = mfsk->pending_looks(first,input.size());
+        const bool forced = search.projection_compute == StageCompute::accelerator;
+        const detail::StrategyCosts::Shape shape{pending, profile.mfsk_projection_step(),
+            search.spread ? search.spread_bins : 0, std::size_t(profile.fhss.enabled()) |
+            (std::size_t(search.mfsk_coherent_symbol)<<1)};
+        auto strategy = detail::Strategy::cpu;
+        detail::MfskBank::BatchProjector projector;
+        bool failed = false;
+#if defined(DATAPUMP_MATRIX_VULKAN)
+        const bool available = search.compute != Compute::cpu && search.projection_compute != StageCompute::cpu &&
+            stats.projection.assignments >= mfsk_projection_retry_after && (forced || pending >= 32);
+        if (forced || available) {
+            strategy = forced ? detail::Strategy::vulkan :
+                mfsk_projection_costs.choose_projection(shape,true,false,false,routing_pressure()).strategy;
+        }
+        if (strategy == detail::Strategy::vulkan) {
+            projector = [&](std::span<Sample> apertures) {
+                if (failed) return false;
+                if (stop.stop_requested()) throw Error("Matrix MFSK projection interrupted.");
+                const auto started_device = Clock::now();
+                std::vector<detail::ProjectionAssignment> assignments;
+                std::string device, error;
+                const bool completed = projection_device.project(apertures, device, error, assignments,
+                    energy_search.available_coordinators(), 2 * Profile::mfsk_look_samples);
+                if (!completed) {
+                    if (forced) throw Error("Required Vulkan MFSK projection unavailable · " + error);
+                    failed = true;
+                    mfsk_projection_retry_after = stats.projection.assignments + 64;
+                    stats.projection_status = "Vulkan MFSK projection unavailable · CPU fallback · " + error;
+                    return false;
+                }
+                mfsk_projection_retry_after = 0;
+                stats.projection_device = std::move(device);
+                record(stats.projection_vulkan, started_device, apertures.size() / (2 * Profile::mfsk_look_samples));
+                record_projection_adapters(assignments);
+                stats.projection_input_bytes += apertures.size_bytes();
+                stats.projection_output_bytes += apertures.size_bytes();
+                stats.projection_route = "Vulkan MFSK FFT + CPU power";
+                stats.projection_status = forced ? "Required Vulkan FFT · 256 bins" : "Automatic Vulkan FFT · 256 bins";
+                stats.route = "CPU + GPU";
+                return true;
+            };
+        }
+#else
+        if (forced) throw Error("Matrix MFSK Vulkan projection is unavailable in this build.");
+#endif
+        const auto looks = mfsk->update(first,input,stop,projector);
         if (!mfsk->retain_iq(search) && input.size() > Profile::mfsk_look_samples)
             input.erase(input.begin(), input.end() - Profile::mfsk_look_samples);
         if (looks) {
-            record(stats.projection, projection, looks);
+            const auto elapsed = seconds(projection);
+            if (!failed) mfsk_projection_costs.record(shape,strategy,elapsed);
+            record(stats.projection,projection,looks);
+            // Ordered power and conditional-moment updates stay on the CPU.
             ++stats.host_projection_assignments;
+            if (strategy == detail::Strategy::cpu || failed) {
+                stats.projection_route = search.mfsk_coherent_symbol ? "CPU MFSK coherent symbols" : "CPU MFSK short-look power";
+                if (stats.projection_vulkan.assignments && !mfsk_projection_retry_after)
+                    stats.projection_status = "Automatic CPU selection · Vulkan FFT used on earlier batches";
+            }
         }
     }
 
@@ -5506,12 +5570,12 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     if (search.mfsk_coherent_symbol && (!profile.coded_mfsk || search.spread ||
         !profile.mfsk_carrier_fits_symbol(search.carrier_radius_hz)))
         throw Error("Full-symbol MFSK integration requires at most half a cycle of carrier error per symbol.");
-    if (profile.coded_mfsk && (search.compute == Compute::gpu || search.projection_compute > StageCompute::cpu ||
+    if (profile.coded_mfsk && (search.compute == Compute::gpu || search.projection_compute > StageCompute::accelerator ||
         search.coherent_compute > StageCompute::cpu || search.tensor_compute > StageCompute::cpu ||
         search.fine_phase_search || search.helper_assistance || search.diffuse_covariance_hz ||
         search.drift_trial_hz_per_second || search.long_carrier_wander_hz || search.long_diffuse_projection ||
         search.wide_offset_flat_spread || search.clock_trial_ppm > 100.f))
-        throw Error("Coded MFSK requires CPU short-look reception within 100 ppm.");
+        throw Error("Coded MFSK requires native short-look scoring within 100 ppm and supports CPU or Vulkan FFT projection.");
     if (profile.coded_mfsk && (search.carrier_radius_hz > Profile::mfsk_bin_hz ||
         (search.spread && search.spread_bins > 1)) &&
         (!search.spread || !search.carrier_slew_hz_per_second || search.wide_offset_guard_hz < 50.f ||

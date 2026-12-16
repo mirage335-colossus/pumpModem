@@ -7,6 +7,7 @@
 #include <complex>
 #include <limits>
 #include <numbers>
+#include <vector>
 
 namespace datapump::matrix {
 namespace {
@@ -20,6 +21,19 @@ constexpr unsigned reference_count = 44;
 constexpr unsigned sub_buckets_per_second = 2*buckets_per_second;
 constexpr int max_offset = 150, offset_step = 2;
 constexpr unsigned offset_count = 2*max_offset/offset_step+1;
+// Forty 10 ms phases cover the public 400 ms record. Accumulate at most
+// 256 records, checking after 64. Ciphertext symbols never enter this bank.
+constexpr unsigned weak_phases = 40;
+constexpr unsigned weak_bucket_stride = 4;
+constexpr unsigned weak_minimum_looks = 64;
+constexpr unsigned weak_pre = 16, weak_post = 16;
+constexpr unsigned weak_pre_start = 45, weak_post_start = 67;
+constexpr unsigned weak_looks = 256;
+struct WeakMoment {
+    double mean=0, square=0, power=0;
+    Complex slope{};
+    unsigned count=0;
+};
 
 double smooth(double t) {
     t = std::clamp(t, 0., 1.);
@@ -52,6 +66,12 @@ struct AuxiliaryMonitor::Impl {
     std::array<std::array<Complex,reference_count>,offset_count> projections{};
     std::array<std::array<Complex,reference_count>,offset_count> projections_low{}, projections_high{};
     Complex high_on_low{}, high_on_high{}, aux_norm{};
+    std::array<std::array<Complex,weak_pre>,offset_count> weak_pre_filter{};
+    std::array<std::array<Complex,weak_pre/2>,offset_count> weak_early_filter{},weak_late_filter{};
+    std::array<std::array<Complex,weak_post>,offset_count> weak_post_filter{};
+    std::array<std::array<WeakMoment,weak_phases>,offset_count> weak{};
+    std::optional<AuxiliaryObservation> pending_strong;
+    std::optional<std::uint64_t> last_weak_check,weak_aperture_first;
     bool usable = false;
     std::optional<std::uint64_t> expected, last_report;
     Crypto key;
@@ -113,6 +133,38 @@ struct AuxiliaryMonitor::Impl {
                 projections_high[k][i]=std::conj(q_high[i])*rotation;
             }
         }
+        // Project both pilots out of each plateau before forming a weak
+        // reversal statistic. This uses only fixed receive geometry.
+        const auto prepare_filter=[&](auto& filters,unsigned first) {
+            const auto length=filters.front().size();
+            std::vector<Complex> lo(length),hi(length),want(length,1.);
+            const auto inner=[&](const auto& a,const auto& b) {
+                Complex value{};
+                for(unsigned i=0;i<length;++i)value+=std::conj(a[i])*b[i];
+                return value;
+            };
+            const auto normalize=[&](auto& a) {
+                const auto norm=std::sqrt(inner(a,a).real());
+                for(auto& value:a)value/=norm;
+            };
+            for(unsigned i=0;i<length;++i) {
+                lo[i]=low[first+i];
+                hi[i]=high[first+i];
+            }
+            normalize(lo);
+            const auto projection=inner(lo,hi);
+            for(unsigned i=0;i<length;++i)hi[i]-=projection*lo[i];
+            normalize(hi);
+            const auto a=inner(lo,want),b=inner(hi,want);
+            for(unsigned i=0;i<length;++i)want[i]-=a*lo[i]+b*hi[i];
+            const auto norm=inner(want,want).real();
+            for(unsigned k=0;k<offset_count;++k)for(unsigned i=0;i<length;++i)
+                filters[k][i]=std::conj(want[i])/norm*std::polar(1.,-tau*(-max_offset+int(k)*offset_step)*(first+i)/sub_buckets_per_second);
+        };
+        prepare_filter(weak_pre_filter,weak_pre_start);
+        prepare_filter(weak_early_filter,weak_pre_start);
+        prepare_filter(weak_late_filter,weak_pre_start+weak_pre/2);
+        prepare_filter(weak_post_filter,weak_post_start);
         usable=true;
     }
     void reset() {
@@ -120,15 +172,22 @@ struct AuxiliaryMonitor::Impl {
         sum = {};
         half = {};
         last_report.reset();
+        pending_strong.reset();
+        last_weak_check.reset();
+        weak_aperture_first.reset();
+        for(auto& band:weak)for(auto& point:band)point={};
     }
     const Bucket& at(unsigned i) const {
         return history[(next + 1 + i) % history_size];
     }
-    std::optional<AuxiliaryObservation> inspect() const;
+    std::optional<AuxiliaryObservation> inspect(bool& clean) const;
+    std::optional<AuxiliaryObservation> inspect_weak();
+    std::optional<AuxiliaryObservation> confirm_strong(AuxiliaryObservation);
     std::optional<AuxiliaryObservation> append(std::span<const Sample>, std::uint64_t);
 };
 
-std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect() const {
+std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect(bool& clean) const {
+    clean=false;
     if (!usable) return {};
     // Averaged white noise has no stable phase relation between adjacent
     // half-buckets. This inexpensive, frequency-independent test avoids
@@ -336,8 +395,13 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect() const {
     // The carrier observation needs the known smooth transition envelope
     // even when its much finer APSK radial/phase grid is unresolved. A
     // reversal in narrowband background noise alone is insufficient.
-    if (!(fit((early+late)/2,false)<.2)) return {};
-    if (!(fit((early+late)/2,true)<.0003)) return observation;
+    const auto shaped_error=fit((early+late)/2,false);
+    if (!(shaped_error<.2)) return {};
+    const auto symbol_error=fit((early+late)/2,true);
+    // A complete, exceptionally clean record can stand by itself. This
+    // admission uses its physical waveform residual, independent of text.
+    clean=error<.01 && shaped_error<.00001 && symbol_error<.000003;
+    if (!(symbol_error<.0003)) return observation;
     std::optional<std::uint64_t> anchor;
     if(utc_zero) {
         const auto ticks=static_cast<long double>(*utc_zero)+
@@ -348,6 +412,106 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect() const {
     const auto decoded=helper::decode_metadata_packet(symbols,&key,anchor);
     if (decoded && printable_callsign(decoded->callsign)) observation.callsign=decoded->callsign;
     return observation;
+}
+
+std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::confirm_strong(AuxiliaryObservation found) {
+    // Ambiguous records need another received reversal at the same physical
+    // phase and frequency. Their text has no role in this confirmation.
+    const auto old=pending_strong;
+    pending_strong=found;
+    if(!old || found.first_sample<=old->first_sample)return {};
+    const auto seconds=double(found.first_sample-old->first_sample)/rate;
+    const auto records=std::round(seconds/.4);
+    if(records<1 || records>8 || std::abs(seconds-.4*records)>.008 ||
+       std::abs(found.frequency_hz-old->frequency_hz)>4.)return {};
+    return found;
+}
+
+std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect_weak() {
+    if(!usable || (at(0).first/bucket_samples % weak_bucket_stride))return {};
+    const auto maximum_span=std::uint64_t(weak_looks*weak_phases*weak_bucket_stride)*bucket_samples;
+    if(weak_aperture_first && at(0).first-*weak_aperture_first>=maximum_span) {
+        for(auto& band:weak)for(auto& point:band)point={};
+        weak_aperture_first.reset();
+        last_weak_check.reset();
+    }
+    if(!weak_aperture_first)weak_aperture_first=at(0).first;
+    const auto phase=unsigned((at(0).first/bucket_samples/weak_bucket_stride)%weak_phases);
+    double pre_energy=0,post_energy=0;
+    for(unsigned i=0;i<weak_pre;++i)pre_energy+=std::norm(at((weak_pre_start+i)/2).sub[(weak_pre_start+i)%2]);
+    for(unsigned i=0;i<weak_post;++i)post_energy+=std::norm(at((weak_post_start+i)/2).sub[(weak_post_start+i)%2]);
+    if(!(pre_energy>1.e-18 && post_energy>1.e-18) || !std::isfinite(pre_energy+post_energy))return {};
+    for(unsigned k=0;k<offset_count;++k) {
+        Complex a{},b{},early{},late{};
+        for(unsigned i=0;i<weak_pre;++i)a+=weak_pre_filter[k][i]*at((weak_pre_start+i)/2).sub[(weak_pre_start+i)%2];
+        for(unsigned i=0;i<weak_post;++i)b+=weak_post_filter[k][i]*at((weak_post_start+i)/2).sub[(weak_post_start+i)%2];
+        for(unsigned i=0;i<weak_pre/2;++i){
+            const auto before=weak_pre_start+i,after=before+weak_pre/2;
+            early+=weak_early_filter[k][i]*at(before/2).sub[before%2];
+            late+=weak_late_filter[k][i]*at(after/2).sub[after%2];
+        }
+        // Independent plateau means have zero expected cross product in
+        // white noise. A shaped phase reversal makes this positive. The
+        // neighboring phases supply the baseline for stationary colored noise.
+        const auto variance=pre_energy/weak_pre/weak_pre*post_energy/weak_post/weak_post;
+        const auto power=-std::real(a*std::conj(b));
+        const auto score=std::clamp(power/std::sqrt(.5*variance),-5.,5.);
+        auto& point=weak[k][phase];
+        if(point.count<weak_looks)++point.count;
+        const auto weight=1./point.count;
+        point.mean+=weight*(score-point.mean);
+        point.square+=weight*(score*score-point.square);
+        point.power+=weight*(power-point.power);
+        point.slope+=weight*(late*std::conj(early)-point.slope);
+    }
+    const auto now=at(0).first;
+    if(last_weak_check && now-*last_weak_check<std::uint64_t(rate))return {};
+    last_weak_check=now;
+
+    double best=0;unsigned best_frequency=0,best_phase=0;
+    for(unsigned k=0;k<offset_count;++k) {
+        double baseline=0;unsigned ready=0;
+        for(const auto& point:weak[k])if(point.count>=weak_minimum_looks){baseline+=point.mean;++ready;}
+        if(ready!=weak_phases)continue;
+        baseline/=ready;
+        for(unsigned p=0;p<weak_phases;++p){const auto& point=weak[k][p];
+            const auto variance=std::max(.5,point.square-point.mean*point.mean);
+            const auto effective=double(point.count);
+            const auto score=(point.mean-baseline)*std::sqrt(effective/variance);
+            // An offset alias can turn stationary narrowband noise into
+            // an apparent reversal. The independently measured phase slope
+            // inside the first aperture must agree with this frequency.
+            if(point.mean>.2 && point.slope.real()>0 &&
+               std::abs(point.slope.imag())<.35*point.slope.real() && score>best) {
+                best=score;
+                best_frequency=k;
+                best_phase=p;
+            }
+        }
+    }
+    bool complete=true;
+    for(const auto& point:weak.front())complete&=point.count==weak_looks;
+    const auto power=weak[best_frequency][best_phase].power;
+    const auto aperture_first=*weak_aperture_first;
+    auto offset=double(-max_offset+int(best_frequency)*offset_step);
+    if(best_frequency>0 && best_frequency+1<offset_count) {
+        const auto a=weak[best_frequency-1][best_phase].mean;
+        const auto b=weak[best_frequency][best_phase].mean;
+        const auto c=weak[best_frequency+1][best_phase].mean;
+        const auto curvature=a-2*b+c;
+        if(curvature<0)offset+=offset_step*std::clamp(.5*(a-c)/curvature,-.5,.5);
+    }
+    if(complete) {
+        for(auto& band:weak)for(auto& point:band)point={};
+        weak_aperture_first.reset();
+    }
+    if(best<8.)return {};
+    AuxiliaryObservation result;
+    result.first_sample=aperture_first;
+    result.integration_samples=now+std::uint64_t(buckets_per_packet)*bucket_samples-aperture_first;
+    result.frequency_hz=audio+offset;
+    result.power_db=10*std::log10(std::max(1.e-18,power));
+    return result;
 }
 
 std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::append(
@@ -381,13 +545,23 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::append(
         count=std::min(count+1,history_size);
         samples_in_bucket=0;
         sum={};
-        if (count==history_size &&
-            (!last_report || at(0).first-*last_report >= std::uint64_t(rate*.24))) {
-            if (auto found=inspect()) {
-                last_report=found->first_sample;
-                result=std::move(found);
+        if (count!=history_size) continue;
+        if (!last_report || at(0).first-*last_report >= std::uint64_t(rate*.24)) {
+            bool clean=false;
+            if (auto found=inspect(clean)) {
+                if(auto confirmed=clean ? std::move(found) : confirm_strong(std::move(*found))) {
+                    last_report=confirmed->first_sample;
+                    if(!result || result->callsign.empty() || !confirmed->callsign.empty())
+                        result=std::move(confirmed);
+                }
             }
         }
+        // Accumulate every phase even during the strong detector's cooldown.
+        // A long estimate that includes a confirmed record must not move
+        // the browser back in time or refresh that record during quiet.
+        if (auto found=inspect_weak();found && (!last_report || found->first_sample>*last_report) &&
+            (!result || result->callsign.empty()))
+            result=std::move(found);
     }
     expected=first+input.size();
     return result;

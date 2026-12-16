@@ -109,11 +109,13 @@ the geometry ready for the next operation. **TX Volume** at the far right
 adjusts playback gain for the next live transmission. The default **100%** preserves the original sound-card
 output level. This setting leaves the system mixer, received audio, simulated
 levels and link-planner power unchanged. Higher values can clip ordinary output.
-The embedded counts report Matrix projection and scoring assignments over
-the last ten seconds, including the Vulkan and CUDA stages. The traces show Data Pump's process CPU utilization
+The embedded counts report completed work over the last ten seconds.
+**J** includes simulation rendering, projection and scoring assignments.
+Live rolling projection uses **C** for cells. The traces show Data Pump's process CPU utilization
 relative to available CPU capacity and the monitored GPU's device-wide
-utilization. Matrix matches the scoring adapter to driver telemetry using
-its device UUID or unique PCI address. Missing samples leave gaps. The display shows **N/A** when
+utilization. Matrix matches the receiver or rendering adapter to driver telemetry using
+its device UUID or unique PCI address. Short jobs can fall between samples.
+Missing samples leave gaps. The display shows **N/A** when
 the visible interval has no usable telemetry.
 **Auto** uses decoded tones when a measured tone is
 in the displayed time window and shows captured I/Q while waiting for tones.
@@ -259,6 +261,9 @@ requires Vulkan for coarse energy scoring and sends supported projection and
 coherent scoring work to devices. The host prepares work, checks device results
 against the CPU reference and handles unsupported trials and numerical fallback.
 Matrix Processing shows the active mode, work counts by stage and any fallback.
+Coded MFSK supports automatic Vulkan projection with CPU word scoring.
+The **GPU only** setting requires device word scoring and remains unavailable
+for this waveform.
 A running simulation retains the settings it started with.
 Agree on the address namespace (epoch), key, waveform, nominal channel,
 CDMA channel, copies, tone hold, hopping and position pool at both ends. Keep both clocks
@@ -1575,8 +1580,10 @@ Utilization covers the whole process, including sample generation and display
 work. The completed Console result shows the total GPU assignments.
 
 Large simulated captures with declared oscillators and either extended
-holds or non-hopping coded MFSK render waveform, propagation and fresh cryptographic noise in independent
-slabs. On eligible flat and diffuse channels, Automatic compares CPU render
+holds or coded MFSK render waveform, propagation and fresh cryptographic noise in independent
+slabs. For FHSS the host prepares each block's retunes and delayed-path
+history in order before parallel CPU rendering. On eligible non-hopping
+flat and diffuse channels, Automatic compares CPU render
 and Vulkan render wall time, including entropy generation and transfers.
 Each Vulkan device renders a bounded portion using the shared emitted tone
 table, the declared clock/carrier coefficients and the same covariance-normalized
@@ -5119,8 +5126,14 @@ the carrier clock. The mixture precedes oscillator errors, propagation,
 obstruction and receiver noise. Eligible Vulkan channel renderers
 generate the pilots and beacon from bounded batches of host-encoded APSK
 records in the existing channel model buffer. The simulator
-reports render routing separately from receiver compute. Coded MFSK scoring
-remains on the CPU. Hopping and unsupported channel effects use CPU rendering.
+reports render routing separately from receiver compute. Hopping and
+unsupported channel effects use CPU rendering. With or without hopping,
+the coded MFSK receiver can batch zero-padded 256-bin short-look FFTs on
+Vulkan. Automatic compares elapsed projection time including packing,
+transfer and ordered host processing. Power history, measured interference
+rejection, word scoring and physical quiet decisions stay on the CPU.
+If a device batch fails, Automatic discards the scratch results and uses
+the original IQ on the CPU. Matrix Processing reports this fallback.
 The Sub9 receiver samples at 2.56 Hz and cannot represent these records.
 False Admissions excludes Console carriers.
 The separate guarded experiment and calibrated cover
@@ -5132,8 +5145,16 @@ The live monitor and simulation replay use received IQ independently of
 DATA. A strong straight tone alone does not demonstrate a record. The
 monitor checks local phase coherence, searches within 150 Hz of the
 expected Auxiliary frequency, then verifies the shaped phase reversal and
-smooth transitions before resolving the APSK points. It can show
-measurements without a callsign. A previous callsign in the same receive
+smooth transitions before resolving the APSK points. Only a very clean
+record stands alone. Otherwise a second observation must agree in
+frequency and record timing. A separate weak-signal measurement removes
+the two pilot components and compares phase on opposite sides of the
+reversal over many 400 ms records. It checks the phase slope within the
+reference plateau and compares other record timings to reject stationary
+narrowband noise. The history resets on gaps and after 102.4 s. The browser
+shows the start and length of this measurement, which cannot decode a
+callsign. It requires neither repeated ciphertext nor a known payload.
+A previous callsign in the same receive
 session is explicitly marked as the last decoded value. This record has no
 checksum, so even a plausible-looking callsign can be wrong.
 The result is a diagnostic, never evidence of sender identity, DATA, or
@@ -5141,12 +5162,15 @@ message closure. The wide EME simulation tuner can use the midpoint of
 a strong measured pilot pair to center its next frequency trial. Ordinary
 keyed DATA still confirms tuning. No joint decoding is performed.
 
-Live monitoring consumes continuous capture IQ. Long simulations with sparse
-display snapshots inspect contiguous windows of about a second at those
-snapshots. They can miss a short beacon between windows. The DATA receiver
-still sees the whole capture. The spectrum views retain the full output of
-the existing display FFT. They include the carrier frequencies while
-estimating contrast from DATA bins away from the carriers. This display
+Live monitoring consumes continuous capture IQ. Simulations inspect the
+whole capture up to 24 minutes and eight evenly spaced 180 s windows in
+longer runs. The earlier one-second windows at sparse waterfall snapshots
+discarded the history needed to recognize a weak beacon. Short beacons
+between windows can still be missed. The DATA receiver sees the whole
+capture. The spectrum views retain the full output of the existing display
+FFT. Enabling Helper or Aux only widens the view to include the carrier
+frequencies while estimating contrast from DATA bins away from the carriers.
+With both off the normal range applies even if a callsign is stored. This display
 range adds no FSK positions, search hypotheses or detector FFTs. For held
 coded MFSK, the scope shows two-cycle measured excerpts. The filtered red
 trace uses received complex samples translated to the display IF. The
@@ -5172,6 +5196,29 @@ six spurious reports. The revised monitor produced none on the same
 samples. A separate weak beacon at +17 Hz produced observations without
 recoverable text. These checks do not bound the false alarm rate in the field.
 
+In the 100 mW Console case above, DATA originally arrived without an
+Auxiliary row. The revised receiver showed a separate unresolved beacon
+and retained both rows after replay. The native regression includes
+two 120 s disturbed-channel mixtures at the paired carrier level and
+one Aux-only mixture. All three detected a beacon without inventing a
+callsign. White noise, narrowband noise, and fading DATA with two pilots
+but no Auxiliary produced no reports in 180 s controls. A separate 600 s
+correlated noise run (coefficient 0.999, seed 67210) also had no reports.
+A prototype without the phase-slope check had admitted colored noise.
+
+The native Release build on a Ryzen 5 PRO 5650U (15 GiB visible RAM,
+integrated Radeon 1002:1638, Mesa RADV RENOIR 25.0.7, Vulkan 1.4.305)
+matched CPU DATA, quiet and timing with forced FP32 Vulkan FFT projection
+across Helper off/40 W and no hopping/Fake FCC. Six batch sizes from
+1 to 1,031 looks gave maximum relative complex error below 1.52 × 10⁻⁷.
+On a one-word automatic 100 mW Console run the GPU rendered 134,947,457
+of 137,044,609 samples and projected 6,528 of 1,070,661 looks. CPU
+projection won most short batches. Actual assignment counts depend on
+load. This checks routing and reception, without establishing a speedup.
+In the 3.2 kHz renderer fixture near sample 2³², correcting the source
+clock division with a fused multiply-add residual reduced a failing
+0.000416 IQ error to a maximum of 0.000103 on this device.
+
 The software Vulkan check used Mesa llvmpipe with test-only adapter
 discovery. It exercised a 1,048,576-sample channel batch on that Console
 profile with CPU MFSK scoring. Five carrier fixtures included a quiet
@@ -5181,15 +5228,30 @@ precision at large coordinates needed corrections. Maximum complex sample
 error against the native reference was below 0.0001 in these fixtures.
 Software rendering establishes neither physical GPU throughput nor utilization.
 
-For coded MFSK, a strong off-grid carrier can leak into rectangular DATA
-projections. When a single bin in the 1250–1500 Hz guard region holds at
-least an eighth of a 16 ms look's energy outside the search aperture, the
-receiver recomputes that look with a Blackman window. The score uses the
-same hypotheses and conditional moments. The window trades some noise
-bandwidth for lower sidelobes in those looks. It needs no callsign, pilot
-phase, transmitter configuration or change to the DATA calendar.
+For 8 kHz coded MFSK, a strong carrier can leak into DATA projections.
+The old Blackman window reduced sidelobes but still weighted DATA according
+to the fading pilots. The receiver now fits cubic complex envelopes around
+−1250, +1250 and +1500 Hz in each 16 ms look. It subtracts the fitted
+components and normalizes the residual before combining looks. The
+subtraction fades in as a measured guard bin rises from 1/16 to 1/8 of
+look power. The full DATA search must end at least three 31.25 Hz bins
+inside the pilot frequency. Wider searches lack this protection. The fit
+needs no decoded beacon, transmitter settings or change to the DATA calendar.
 
-In the native flat-channel check with two 10-bit words, 8 kHz coded MFSK,
+At 2 mW DATA and 40 W total with Fake FCC, 14 MHz, 130 dB path loss,
+−137 dBm/Hz, 3 dB reserve and FT8 disturbed, Auto uses 2,560 symbols
+at 6.25 Hz. In the matched 10 Hz, 3 ms two-ray fixture (seed 12, +13 Hz),
+adding Helper originally dropped the known-start score from 14.22 to
+3.78 against a 6.7 cutoff. After conditioning it scored 14.10. A separate
+400 W, −11 Hz case at the reserve boundary scored 9.73 versus 9.82
+without Helper. Beacon alone, noise and the unrelated key stayed below
+cutoff. These are controlled comparisons, distinct from blind acquisition.
+The Console recovered short DATA and physical quiet with the original
+40 W link settings, and showed decoded tones when inspecting replay.
+Turning both carriers off narrowed the spectrum from 159.4–3190.6 Hz to
+534.4–2503.1 Hz even with the callsign retained.
+
+In the earlier Blackman flat-channel check with two 10-bit words, 8 kHz coded MFSK,
 two copies, four looks, +17 Hz offset, +18 ppm clock error, block E/N0
 90 dB and the 40 W / 2 mW example above, both words and scored quiet
 recovered at 400 ms and 4 s dwell. Before windowing, both openings failed.
@@ -6608,6 +6670,14 @@ in isolation. The unshifted 40.96 s replay at reserve missed once at
 8.456 against 8.50. Eight further runs with propagation seed 15891 and
 fresh noise all decoded and closed correctly, and the unchanged complete
 replay passed on rerun. Individual reserve draws can still miss.
+During the Helper changes the same no-Helper replay missed at 8.398
+and 7.774 against 8.50. Nine of ten separate fresh-noise repeats passed.
+In a paired projection check at 7 dB-Hz with 256 symbols, ten looks
+per symbol, +0.12 Hz, 168 ms arrival, and the two adjacent timing trials,
+the earlier and current banks missed the same eight of twenty draws
+(native Gaussian noise seeds 36032–36051). Mean scores were 9.23 and
+9.31. This fixture compares the front ends at the reserve boundary,
+without replacing the blind replay test or measuring field reliability.
 
 The WebAssembly wire and runtime checks passed, including applying the
 example file and exporting every shift. Earlier CTest runs reached the

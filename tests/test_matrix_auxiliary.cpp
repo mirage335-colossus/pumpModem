@@ -1,6 +1,7 @@
 #include "datapump/helper_carrier.hpp"
 #include "datapump/matrix/auxiliary_monitor.hpp"
 #include "datapump/matrix/link_plan.hpp"
+#include "../src/channel_random_process.hpp"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -144,6 +145,115 @@ void check_unresolved_beacon() {
     require(unresolved>=4,"weak Auxiliary required a decodable callsign");
 }
 
+void check_single_clean_record() {
+    const Profile p{.waveform=Waveform::mid_15};
+    const CarrierSettings settings{.data_watts=.002,.helper_watts=.1,.callsign=""};
+    const auto n=std::uint64_t(.4*p.iq_rate());
+    const CarrierWaveform tx(p,settings,0,n);
+    std::vector<Sample> iq(n+p.iq_rate()/50);
+    for(std::uint64_t i=0;i<n;++i)iq[i]=Sample(tx.sample(double(i)));
+    AuxiliaryMonitor monitor(p,nullptr,0);
+    const auto observed=feed(monitor,iq);
+    require(observed && observed->callsign.empty() && !observed->integration_samples,
+            "a single clean blank Auxiliary record required a second record");
+}
+
+// Fixed training cases 11/23 were used to choose the 20 ms reversal
+// apertures. These untouched seeds test different fading and thermal noise.
+void check_weak_disturbed(unsigned seed,bool aux_only=false) {
+    const Profile p{.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=80};
+    const auto rate=p.iq_rate();
+    CarrierSettings settings{.data_watts=.002,.helper_watts=.1,.callsign="blah"};
+    if(aux_only)settings.aux_only="100mW";
+    constexpr unsigned seconds=120;
+    const CarrierWaveform tx(p,settings,0,std::uint64_t(seconds)*rate);
+    datapump::channel_model::detail::FixedGaussianRay direct(10,seed),echo(10,seed+37);
+    std::mt19937_64 random(seed);
+    std::normal_distribution<float> normal;
+    // 2 mW, 130 dB loss, -137 dBm/Hz. Unit DATA power has C/N0=10.0103 dB-Hz.
+    const auto sigma=std::sqrt(rate/(2*std::pow(10.,10.0102999566/10)));
+    AuxiliaryMonitor monitor(p,nullptr,0);
+    std::vector<Sample> chunk(137);
+    unsigned observations=0;
+    for(std::uint64_t first=0;first<std::uint64_t(seconds)*rate;first+=chunk.size()) {
+        const auto count=std::min<std::uint64_t>(chunk.size(),std::uint64_t(seconds)*rate-first);
+        for(unsigned i=0;i<count;++i) {
+            const auto n=first+i;
+            const auto t=double(n)/rate;
+            const auto wanted=(tx.sample(double(n))*direct.value(t)+
+                tx.sample(double(n)-rate*.003)*echo.value(t))/std::sqrt(2.);
+            const auto rotation=std::polar(1.,2*std::numbers::pi*(13*t+.5*.03*t*t));
+            chunk[i]=Sample(wanted*rotation)+Sample(normal(random)*sigma,normal(random)*sigma);
+        }
+        if(const auto observed=monitor.append(std::span(chunk).first(count),first)) {
+            require(observed->callsign.empty(),"weak beacon invented recoverable callsign text");
+            require(observed->integration_samples && observed->first_sample<first &&
+                    observed->integration_samples<=std::uint64_t(103*rate) &&
+                    observed->first_sample+observed->integration_samples<=first+count,
+                    "weak beacon did not describe its actual bounded observation interval");
+            const auto middle=(observed->first_sample+.5*observed->integration_samples)/rate;
+            require(std::abs(observed->frequency_hz-(3050+13+.03*middle))<6.,
+                    "weak beacon frequency followed an offset alias");
+            require(observed->power_db>-10 && observed->power_db<(aux_only?25:15),
+                    "weak beacon level included the noise or combined pilot power");
+            ++observations;
+        }
+    }
+    require(observations>0,"weak disturbed Auxiliary did not accumulate a visible beacon");
+}
+
+void check_long_background_and_quiet() {
+    const Profile p{.copies=1,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=1};
+    const auto rate=p.iq_rate();
+    const auto frequencies=carrier_frequencies(p);
+    const auto center=p.transmit_audio_center_hz();
+    constexpr unsigned seconds=180;
+    for(unsigned mode:{0u,1u,2u,3u}) {
+        AuxiliaryMonitor monitor(p,nullptr,0);
+        std::mt19937_64 random(41071+139*mode);
+        std::normal_distribution<float> normal;
+        std::complex<double> colored{};
+        std::vector<Sample> chunk(137),data;
+        const CarrierSettings settings{.data_watts=.002,.helper_watts=40.,.callsign=""};
+        const CarrierWaveform beacon(p,settings,0,3ULL*rate);
+        datapump::channel_model::detail::FixedGaussianRay direct(10,831+mode);
+        const auto key=datapump::Crypto::amateur();
+        std::uint64_t word=UINT64_MAX;
+        double phase=0;
+        for(std::uint64_t first=0;first<std::uint64_t(seconds)*rate;first+=chunk.size()) {
+            const auto count=std::min<std::uint64_t>(chunk.size(),std::uint64_t(seconds)*rate-first);
+            for(unsigned i=0;i<count;++i) {
+                const auto n=first+i;
+                const auto t=double(n)/rate;
+                Sample sample{normal(random)*20,normal(random)*20};
+                if(mode==1) {
+                    colored=.999*colored+std::complex<double>(sample)*std::sqrt(1-.999*.999);
+                    sample=Sample(colored*std::polar(1.,2*std::numbers::pi*(frequencies.auxiliary_hz-center+19.3)*t));
+                }
+                if(mode==2) {
+                    const auto index=n/p.block_samples();
+                    if(index!=word){word=index;data=modulate(p,make_schedule(p,key,word),unsigned(word*163+71)%1024);}
+                    auto wanted=std::complex<double>(data[n%data.size()]);
+                    for(const auto hz:{frequencies.low_hz,frequencies.high_hz})
+                        wanted+=50.*std::polar(1.,2*std::numbers::pi*(hz-center)*t);
+                    if(n%(rate*4)==0)phase=std::generate_canonical<double,53>(random)*2*std::numbers::pi;
+                    const auto in_hop=n%(rate*4);
+                    const auto gate=in_hop<rate*.08 || in_hop>rate*3.92 ? 0. : 1.;
+                    sample+=Sample(gate*wanted*direct.value(t)*std::polar(1.,phase+2*std::numbers::pi*17*t));
+                }
+                if(mode==3)sample+=Sample(beacon.sample(double(n)));
+                chunk[i]=sample;
+            }
+            if(const auto observed=monitor.append(std::span(chunk).first(count),first)) {
+                require(mode==3,"long noise, DATA or pilots alone admitted as Auxiliary");
+                require(observed->first_sample<3ULL*rate,
+                        "an ended beacon refreshed its timestamp from later quiet noise");
+                require(first<107ULL*rate,"weak accumulation retained a beacon beyond its measured support");
+            }
+        }
+    }
+}
+
 void check_keyed(const datapump::Crypto& key) {
     Profile p;
     p.waveform=Waveform::mid_15;
@@ -195,6 +305,11 @@ int main() {
         check_background(Profile{.waveform=Waveform::mid_15});
         check_background(Profile{.waveform=Waveform::fast_62});
         check_unresolved_beacon();
+        check_single_clean_record();
+        check_weak_disturbed(197);
+        check_weak_disturbed(281);
+        check_weak_disturbed(977,true);
+        check_long_background_and_quiet();
         p.waveform=Waveform::mid_15;
         exercise(p,17);
         exercise(p,17,true);

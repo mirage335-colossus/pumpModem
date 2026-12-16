@@ -5,6 +5,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -28,6 +29,28 @@ struct GpuUsage {
     GpuVendor vendor = GpuVendor::nvidia;
     std::optional<execution::PciAddress> pci_address;
 };
+
+// Driver APIs may expose different UUIDs for the same physical adapter.
+// Accept a unique PCI match when UUID matching is unavailable.
+inline const GpuUsage* find_gpu_usage(const GpuIdentity& identity,const std::vector<GpuUsage>& devices) {
+    const auto unique_match=[&](auto matches) -> const GpuUsage* {
+        const GpuUsage* found=nullptr;
+        for(const auto& device:devices)if(matches(device)) {
+            if(found)return nullptr;
+            found=&device;
+        }
+        return found;
+    };
+    if(identity.uuid) {
+        if(const auto* device=unique_match([&](const auto& entry){return entry.uuid==identity.uuid;})) {
+            if(identity.pci_address && device->pci_address && identity.pci_address!=device->pci_address)return nullptr;
+            return device;
+        }
+    }
+    if(identity.pci_address)
+        return unique_match([&](const auto& entry){return entry.pci_address==identity.pci_address;});
+    return nullptr;
+}
 
 struct ResourceSample {
     std::optional<double> cpu_busy_percent, cpu_capacity;

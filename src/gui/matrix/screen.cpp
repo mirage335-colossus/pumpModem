@@ -379,11 +379,11 @@ const std::vector<Control>& screen() {
         console_bottom_control(Kind::choice,Field::matrix_volume,Command::none,Slot::matrix_volume,"TX Volume",
             "Output gain for the next Live transmission. 100% preserves the existing Matrix audio level. Above 100% can clip. Independent of declared link power and Simulation."),
         [] {auto c=matrix_page(Kind::bitmap,Field::count,Command::none,Page::console,3,"CPU activity",
-                    "CPU work completed over ten seconds. C counts long-tone rolling projection cells. J counts jobs for other waveforms. The trace shows Data Pump's CPU utilization.");
+                    "CPU work completed over ten seconds. C counts live rolling projection cells. J counts receiver and simulation render jobs. The trace shows Data Pump's CPU utilization.");
             c.bitmap=Bitmap::matrix_cpu_activity;c.slot=Slot::matrix_cpu_activity;c.hide_label=true;
             c.bitmap_caption=BitmapCaption::overlay_error;return c;}(),
         [] {auto c=matrix_page(Kind::bitmap,Field::count,Command::none,Page::console,3,"GPU activity",
-                    "GPU work completed over ten seconds. C counts long-tone rolling projection cells. J counts jobs for other waveforms. The trace shows adapter utilization. Matrix Processing shows stage totals.");
+                    "GPU work completed over ten seconds. C counts live rolling projection cells. J counts receiver and simulation render jobs. The trace shows adapter utilization. Matrix Processing shows stage totals.");
             c.bitmap=Bitmap::matrix_gpu_activity;c.slot=Slot::matrix_gpu_activity;c.hide_label=true;
             c.bitmap_caption=BitmapCaption::overlay_error;return c;}(),
         [] {

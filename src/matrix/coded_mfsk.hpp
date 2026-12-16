@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -60,16 +61,50 @@ class MfskBank {
     std::array<std::array<double, 32>, 4> sums_{};
     std::array<std::array<std::complex<double>, 32>, 4> phasors_{};
     std::uint64_t origin_{}, next_{};
+    std::vector<Sample> device_apertures_;
+
+    // On the 8 kHz MFSK grid the two pilots and Auxiliary sit at
+    // -1250, +1250 and +1500 Hz. Fit a cubic complex envelope to each
+    // over one 16 ms look. Orthogonalize once in double precision, then
+    // use FP32 for the projections on each observed look.
+    using GuardBasis = std::array<std::array<Sample, look>, 12>;
+    static GuardBasis make_guard_basis() {
+        GuardBasis basis{};
+        std::array<std::array<std::complex<double>, look>, 12> precise{};
+        unsigned used = 0;
+        for (double hz : {-1250., 1250., 1500.}) {
+            for (unsigned degree = 0; degree < 4; ++degree) {
+                auto& v = precise[used];
+                for (unsigned i = 0; i < look; ++i)
+                    v[i] = std::pow((2. * i + 1 - look) / look, degree) *
+                        std::polar(1., 2 * std::numbers::pi * hz * i / 8000.);
+                for (unsigned j = 0; j < used; ++j) {
+                    std::complex<double> projection{};
+                    for (unsigned i = 0; i < look; ++i) projection += v[i] * std::conj(precise[j][i]);
+                    for (unsigned i = 0; i < look; ++i) v[i] -= projection * precise[j][i];
+                }
+                double power = 0.;
+                for (auto z : v) power += std::norm(z);
+                const auto length = std::sqrt(power);
+                for (unsigned i = 0; i < look; ++i) {
+                    v[i] /= length;
+                    basis[used][i] = Sample(v[i]);
+                }
+                ++used;
+            }
+        }
+        return basis;
+    }
 
     std::array<Sample, bins> transform(std::span<const Sample> input, std::stop_token stop,
-                                         std::optional<std::uint64_t> replay = {}) {
+                                         std::optional<std::uint64_t> replay = {},
+                                         std::span<const Sample> raw = {}) {
         std::array<Sample, bins> coefficients{};
         const auto samples = input.first<look>();
         bool elevated = false;
         double energy = 0.;
         for (const auto z : samples) energy += std::norm(z);
         if (!std::isfinite(energy)) throw Error("Nonfinite Matrix MFSK look energy.");
-        float gain = 1;
         if (fhss_) {
             if (replay) {
                 // Reprojection must not advance the live reference. Use
@@ -88,36 +123,45 @@ class MfskBank {
                 elevated = energy > 1.e4 * std::min(level_.previous, level_.current);
                 if (!erased_.empty()) erased_[next_ % erased_.size()] = false;
             }
-            if (energy == 0.) return coefficients;
-            gain = float(std::sqrt(look / energy));
-            for (unsigned i = 0; i < look; ++i) coefficients[i] = samples[i] * gain;
-        } else {
-            std::copy(samples.begin(), samples.end(), coefficients.begin());
         }
-        modem::detail::search_fft::fft(coefficients, false, fft_, stop);
-        // A strong off-grid line just outside the DATA band can leak into
-        // every rectangular projection. Use the received guard spectrum,
-        // never the transmitter settings or a decoded beacon, to select a
-        // low-sidelobe window for that look only.
-        // At 31.25 Hz/bin, bins 40..48 cover the 1250 Hz pilots and
-        // 1500 Hz auxiliary. Require a full eighth of the look in one bin,
-        // outside every DATA aperture, as in the burst test below.
+        // Use one reference on both sides of a fading guard carrier's
+        // conditioning threshold, including on non-hopping captures.
+        if (energy == 0.) return coefficients;
+        const float gain = float(std::sqrt(look / energy));
+        if (raw.size() == bins) {
+            for (unsigned i = 0; i < bins; ++i) coefficients[i] = raw[i] * gain;
+        } else {
+            for (unsigned i = 0; i < look; ++i) coefficients[i] = samples[i] * gain;
+            modem::detail::search_fft::fft(coefficients, false, fft_, stop);
+        }
+        // Keep the fit outside the full DATA aperture, including the
+        // configured carrier search. Only received power selects the blend.
+        constexpr unsigned pilot_bin = 40, auxiliary_bin = 48;
+        static_assert(pilot_bin * Profile::mfsk_bin_hz == 1250. && auxiliary_bin * Profile::mfsk_bin_hz == 1500.);
         const unsigned edge = positions_ / 2 * step_ + side_bins_;
-        if (energy > 0 && edge + 3 <= 40) {
-            const auto threshold = (fhss_ ? look : energy) * look / 8;
-            for (unsigned k = 40; k <= 48; k += 2) {
-                if (std::max(std::norm(coefficients[k]), std::norm(coefficients[bins-k])) < threshold)
-                    continue;
-                static const auto window = [] {
-                    std::array<float, look> w{};
-                    for (unsigned i = 0; i < look; ++i) {
-                        const auto phase = 2 * std::numbers::pi * (i + .5) / look;
-                        w[i] = float((.42 - .5 * std::cos(phase) + .08 * std::cos(2 * phase)) / .42);
-                    }
-                    return w;
-                }();
+        if (edge + 3 <= pilot_bin) {
+            double peak = 0.;
+            for (unsigned k = pilot_bin; k <= auxiliary_bin; k += 2)
+                peak = std::max({peak, double(std::norm(coefficients[k])), double(std::norm(coefficients[bins-k]))});
+            // Fade the fit in between 1/16 and 1/8 of the look power.
+            const auto fraction = std::clamp(16. * peak / (look * look) - 1., 0., 1.);
+            if (fraction > 0) {
+                const auto blend = float(fraction * fraction * (3. - 2. * fraction));
+                static const auto basis = make_guard_basis();
+                std::array<Sample, look> residual;
+                for (unsigned i = 0; i < look; ++i) residual[i] = samples[i] * gain;
+                for (const auto& b : basis) {
+                    Sample projection{};
+                    for (unsigned i = 0; i < look; ++i) projection += residual[i] * std::conj(b[i]);
+                    for (unsigned i = 0; i < look; ++i) residual[i] -= blend * projection * b[i];
+                }
+                // Weight by what remains after the fit. Otherwise pilot
+                // fading changes the relative weight of equal DATA looks.
+                double remaining = 0.;
+                for (auto z : residual) remaining += std::norm(z);
+                const auto scale = remaining > 0 ? float(std::sqrt(look / remaining)) : 0.f;
                 coefficients = {};
-                for (unsigned i = 0; i < look; ++i) coefficients[i] = samples[i] * gain * window[i];
+                for (unsigned i = 0; i < look; ++i) coefficients[i] = residual[i] * scale;
                 modem::detail::search_fft::fft(coefficients, false, fft_, stop);
                 return coefficients;
             }
@@ -134,8 +178,8 @@ class MfskBank {
         return coefficients;
     }
 
-    void project(std::span<const Sample> samples, std::stop_token stop) {
-        const auto coefficients = transform(samples, stop);
+    void project(std::span<const Sample> samples, std::stop_token stop, std::span<const Sample> raw = {}) {
+        const auto coefficients = transform(samples, stop, {}, raw);
         // Sub-look onset phases overlap in time. Each running sum uses
         // disjoint looks of one phase, never the intervening projections.
         const auto slot = next_ % previous_.size();
@@ -191,6 +235,9 @@ class MfskBank {
 
 public:
     struct Result { unsigned word; float score; };
+    static constexpr std::size_t maximum_device_looks = 1024;
+    using BatchProjector = std::function<bool(std::span<Sample>)>;
+
 
     // Four seconds of trim slack, plus ingest, timing, tracking and clock
     // support. Reserve once so growth cannot duplicate a full IQ word.
@@ -209,7 +256,9 @@ public:
     }
 
     static std::uint64_t workspace(const Profile& p, const Search& s) {
-        return sizeof(MfskBank) + (history_samples(p) / p.mfsk_projection_step() + 1) *
+        return sizeof(MfskBank) +
+            (s.compute != Compute::cpu && s.projection_compute != StageCompute::cpu ?
+                maximum_device_looks * bins * sizeof(Sample) : 0) + (history_samples(p) / p.mfsk_projection_step() + 1) *
             (sizeof(Row) + (retain_erasures(p, s) ? sizeof(std::uint8_t) : 0)) +
             (MfskFrequency::eligible(p, s) ? sizeof(MfskFrequency) + p.tone_count() * sizeof(Row) : 0) +
             p.tone_samples() / p.mfsk_projection_step() * (sizeof(Spectrum) + sizeof(Coefficients));
@@ -245,7 +294,15 @@ public:
         phasors_ = {};
     }
 
-    std::size_t update(std::uint64_t first, std::span<const Sample> input, std::stop_token stop) {
+    std::size_t pending_looks(std::uint64_t first, std::size_t samples) const {
+        const auto cursor = std::max(origin_ + next_ * hop_, first);
+        const auto offset = cursor - first;
+        if (offset >= samples || samples - offset < look) return 0;
+        return 1 + (samples - static_cast<std::size_t>(offset) - look) / hop_;
+    }
+
+    std::size_t update(std::uint64_t first, std::span<const Sample> input, std::stop_token stop,
+                       const BatchProjector& projector = {}) {
         auto cursor = origin_ + next_ * hop_;
         if (cursor < first) {
             // A UTC interval without any admissible start can pass without
@@ -254,9 +311,24 @@ public:
             cursor = first;
         }
         const auto old = next_;
-        for (; cursor + look <= first + input.size(); cursor += hop_) {
+        auto pending = pending_looks(first, input.size());
+        while (pending) {
             if (stop.stop_requested()) throw Error("Matrix MFSK projection interrupted.");
-            project(input.subspan(cursor - first, look), stop);
+            const auto count = projector ? std::min(maximum_device_looks, pending) : std::size_t{1};
+            pending -= count;
+            bool projected = false;
+            if (projector) {
+                device_apertures_.assign(count * bins, Sample{});
+                for (std::size_t i=0; i<count; ++i)
+                    std::copy_n(input.data() + (cursor - first + i * hop_), look,
+                                device_apertures_.data() + i * bins);
+                // A failed device may have changed part of this scratch.
+                // Preserve the original IQ for the entire CPU fallback.
+                projected = projector(device_apertures_);
+            }
+            for (std::size_t i=0; i<count; ++i, cursor+=hop_)
+                project(input.subspan(cursor - first, look), stop,
+                    projected ? std::span<const Sample>(device_apertures_).subspan(i*bins,bins) : std::span<const Sample>{});
         }
         return next_ - old;
     }

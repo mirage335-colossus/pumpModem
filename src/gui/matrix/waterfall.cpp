@@ -83,11 +83,11 @@ CaptureBins data_scale_bins(matrix::Profile profile, std::size_t begin, std::siz
 }
 
 struct CarrierScaleExclusion {
-    explicit CarrierScaleExclusion(const matrix::Profile& profile)
+    explicit CarrierScaleExclusion(const matrix::Profile& profile, bool visible)
         : frequencies(matrix::carrier_frequencies(profile)), center(profile.transmit_audio_center_hz()),
-          spacing(profile.bin_spacing_hz()), sub9(profile.sub9()) {}
+          spacing(profile.bin_spacing_hz()), enabled(visible && !profile.sub9()) {}
     bool contains(std::size_t fft_bin) const {
-        if (sub9) return false;
+        if (!enabled) return false;
         const auto hz=center+(static_cast<int>(fft_bin)-matrix::cell_samples/2)*spacing;
         const auto pilot_guard=std::max(25.,2*spacing);
         const auto auxiliary_guard=125.+spacing;
@@ -97,7 +97,7 @@ struct CarrierScaleExclusion {
     }
     matrix::CarrierFrequencies frequencies;
     double center, spacing;
-    bool sub9;
+    bool enabled;
 };
 
 std::span<const float> capture_power(const matrix::CaptureRow& capture, const matrix::Profile& /*profile*/) {
@@ -529,7 +529,7 @@ void Waterfall::calibrate_live_spectrum(LiveRow& row, std::span<const LiveRow> p
     const auto bins = data_scale_bins(profile, position_begin_, position_count_);
     const auto power = capture_power(capture, profile);
     if (power.size() < bins.begin + bins.count) return;
-    const CarrierScaleExclusion carriers(profile);
+    const CarrierScaleExclusion carriers(profile, carrier_band_visible_ && !explicit_position_range_);
     std::array<float, matrix::cell_samples> reference;
     auto count = std::size_t{0};
     auto peak = -std::numeric_limits<float>::infinity();
@@ -795,7 +795,7 @@ void Waterfall::begin_replay(std::span<const std::shared_ptr<const matrix::Captu
     if (!profile_ || averaged_replay_ || profile_->sub9()) return;
 
     const auto bins = data_scale_bins(*profile_, position_begin_, position_count_);
-    const CarrierScaleExclusion carriers(*profile_);
+    const CarrierScaleExclusion carriers(*profile_, carrier_band_visible_ && !explicit_position_range_);
     auto peak = modeled_fft_range.second;
     for (const auto& capture : captures) {
         if (!capture || !capture->noise_reference_db || !std::isfinite(*capture->noise_reference_db)) continue;
@@ -1078,7 +1078,7 @@ std::string Waterfall::inspector_text() const {
         if (!spectrum) return averaged_replay_ ? "Waiting for receive spectrum averages" : "Waiting for received spectrum";
         const auto profile = profile_.value_or(matrix::Profile{});
         const auto bins = receive_bins(profile, position_begin_, position_count_, carrier_guard_hz_, spectrum->fft_samples,
-                                       averaged_replay_, profile_.has_value() && !explicit_position_range_);
+                                       averaged_replay_, profile_.has_value() && carrier_band_visible_ && !explicit_position_range_);
         if (spectrum->power_db.size() < bins.begin + bins.count) return "No received spectrum in view";
         auto peak = -std::numeric_limits<float>::infinity();
         for (const auto power : spectrum->power_db.subspan(bins.begin, bins.count))
@@ -1095,7 +1095,7 @@ std::string Waterfall::inspector_text() const {
             return "No captured FFT samples in view";
         const auto profile = profile_.value_or(matrix::Profile{});
         const auto bins = capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_,
-                                       profile_.has_value() && !explicit_position_range_);
+                                       profile_.has_value() && carrier_band_visible_ && !explicit_position_range_);
         const auto power = capture_power(capture, profile);
         if (power.size() < bins.begin + bins.count) return "No captured FFT samples in view";
         float peak=-std::numeric_limits<float>::infinity();
@@ -1210,9 +1210,9 @@ std::string Waterfall::band_caption() const {
     const auto spectrum = receiving ? selected_receive_spectrum() : std::nullopt;
     const auto fft_samples = spectrum ? spectrum->fft_samples : matrix::cell_samples;
     const auto bins = receiving ? receive_bins(profile, position_begin_, position_count_, carrier_guard_hz_, fft_samples,
-                                               averaged_replay_, profile_.has_value() && !explicit_position_range_) :
+                                               averaged_replay_, profile_.has_value() && carrier_band_visible_ && !explicit_position_range_) :
         raw ? capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_,
-                           profile_.has_value() && !explicit_position_range_) :
+                           profile_.has_value() && carrier_band_visible_ && !explicit_position_range_) :
         CaptureBins{position_begin_, position_count_, matrix::first_bin};
     const auto center = profile.receive_audio_center_hz();
     const auto spacing = profile.iq_rate_hz() / fft_samples;
@@ -1757,9 +1757,9 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
     const auto selected_spectrum = receiving ? selected_receive_spectrum() : std::nullopt;
     const auto fft_samples = selected_spectrum ? selected_spectrum->fft_samples : matrix::cell_samples;
     const auto bins = receiving ? receive_bins(profile, position_begin_, position_count_, carrier_guard_hz_, fft_samples,
-                                               averaged, profile_.has_value() && !explicit_position_range_) :
+                                               averaged, profile_.has_value() && carrier_band_visible_ && !explicit_position_range_) :
         raw_view ? capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_,
-                                profile_.has_value() && !explicit_position_range_) :
+                                profile_.has_value() && carrier_band_visible_ && !explicit_position_range_) :
         CaptureBins{position_begin_, position_count_, matrix::first_bin};
     std::vector<std::shared_ptr<const matrix::CaptureRow>> captures;
     std::vector<SpectrumRow> spectra;

@@ -55,8 +55,9 @@ and brackets even after later quiet observations.
 The default **Receive spectrum** averages captured power across long
 simulation intervals and labels the FFT aperture and look count.
 **Captured FFT** shows the original snapshots and labels their cadence.
-Both spectrum views include the pilot and Auxiliary frequencies where supported.
-The DATA band sets the contrast, excluding carrier neighborhoods.
+Both spectrum views include the pilot and Auxiliary frequencies when Helper
+or Aux only is enabled. A stored callsign alone leaves the normal DATA view
+unchanged. The DATA band sets the contrast, excluding active carrier neighborhoods.
 **Receiver detector** uses its own scored time intervals, frequency grid and
 normalization. The waterfall scrollbar's down arrow returns to live.
 Selecting a received message
@@ -73,10 +74,13 @@ Beside the modem selector, the Matrix header identifies the active operation.
 A seriously backed-up receive queue or scorer shows a red warning. Capture
 overflow stays red until another receive session starts or received data is
 cleared.
-The CPU and GPU footer counts cover the last ten seconds. For long holds,
-they count completed rolling projection cells. Other profiles show job
-counts. The traces still show utilization. The GPU trace uses the selected
-adapter or the highest reported GPU utilization before Matrix selects one.
+The CPU and GPU footer counts cover the last ten seconds. During simulation
+**J** counts completed channel rendering and receiver jobs. Live rolling
+projection uses **C** for completed cells. Other live modes show jobs.
+The traces show sampled utilization. The GPU trace matches the active
+receiver or renderer to telemetry by UUID or unique PCI address. Before
+Matrix selects a device it shows the highest reported GPU utilization.
+Short GPU jobs may finish between utilization samples.
 Matrix Processing shows the active mode and the run's stage totals, CPU
 reference checks and per-adapter work.
 The volume sets software output gain for the next live transmission.
