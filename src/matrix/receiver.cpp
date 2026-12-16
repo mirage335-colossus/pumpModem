@@ -8,6 +8,7 @@
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/coherent.hpp"
 #include "matrix/coded_mfsk.hpp"
+#include "matrix/guard_projection.hpp"
 #include "matrix/coherent_opening.hpp"
 #include "matrix/coherent_tensor.hpp"
 #include "matrix/energy_search.hpp"
@@ -1148,6 +1149,19 @@ struct Receiver::Impl {
         return std::span(input).subspan(static_cast<std::size_t>(start - origin), count);
     }
 
+    bool manual_guard_enabled() const {
+        // The normalized 32 kHz profiles place the pilots at ±125 Hz and
+        // Auxiliary at 150 Hz. Never fit a guard overlapping the full public
+        // DATA search, or across a physical RF retune.
+        if (search.fine_phase_search || !detail::ManualGuardProjection::supports(profile)) return false;
+        const auto first = profile.position_begin();
+        const auto last = first + profile.position_extent() - 1;
+        const auto edge = std::max(std::abs(profile.position_hz(first)), std::abs(profile.position_hz(last))) /
+                          frequency_scale;
+        const auto spread = search.spread ? search.spread_bins * bin_hz : 0.;
+        return edge + (shift_count + 3) * bin_hz + spread < 125.;
+    }
+
     void prepare_cell(std::uint64_t start, std::size_t offset, std::span<Sample, projection_bins> scratch,
                       Affine affine, std::span<const std::complex<double>> clock_input = {}) const {
         std::fill(scratch.begin() + cell_samples, scratch.end(), Sample{});
@@ -1179,6 +1193,11 @@ struct Receiver::Impl {
                 phase *= step;
                 step *= change;
             }
+        }
+        if (manual_guard_enabled()) {
+            using Guard = detail::ManualGuardProjection;
+            const auto cell = scratch.first<cell_samples>();
+            Guard::subtract(cell, Guard::strength(cell));
         }
     }
 
@@ -4815,6 +4834,27 @@ struct Receiver::Impl {
             for (auto sample : aperture(peak.start, support)) mean += std::norm(sample);
             mean /= support;
         }
+        // A raw timing fit can follow pilot leakage by a whole tone even
+        // after a correct DATA decision. Condition the observed word and
+        // its timing margins once for all frequency trials. A truncated
+        // margin may leave a partial cell. Fit the last full cell from
+        // the original input to avoid subtracting twice in the overlap.
+        std::vector<Sample> conditioned;
+        if (!separate && manual_guard_enabled()) {
+            using Guard = detail::ManualGuardProjection;
+            const auto source = aperture(first, word_support(schedule.ordinal) + last_offset);
+            for (std::size_t i = 0; i < source.size(); i += cell_samples) {
+                if (stop.stop_requested()) throw Error("Matrix reception stopped.");
+                const auto offset = std::min(i, source.size() - cell_samples);
+                const auto cell = source.subspan(offset).first<cell_samples>();
+                const auto blend = Guard::strength(cell);
+                if (!(blend > 0.f)) continue;
+                if (conditioned.empty()) conditioned.assign(source.begin(), source.end());
+                auto output = std::span(conditioned).subspan(offset).first<cell_samples>();
+                if (offset != i) std::ranges::copy(cell, output.begin());
+                Guard::subtract(output, blend);
+            }
+        }
         energy_search.parallel(energies.size(), stop, [&](std::size_t fi) {
             const double f = peak.frequency + (int(fi) - frequency_steps) * .25;
             if (std::abs(f) > search.carrier_radius_hz + bin_hz / 2) return;
@@ -4827,7 +4867,9 @@ struct Receiver::Impl {
                 const auto step = std::polar(1., -tau * ((first_bin + int(position)) * double(spacing_hz) + f) /
                                                      sample_rate);
                 std::complex<double> rotation = 1.;
-                auto data = aperture(first + profile.tone_offset(slot, schedule.ordinal), tone_length + last_offset);
+                const auto offset = profile.tone_offset(slot, schedule.ordinal);
+                const auto data = conditioned.empty() ? aperture(first + offset, tone_length + last_offset) :
+                    std::span<const Sample>(conditioned).subspan(offset, tone_length + last_offset);
                 for (std::size_t i = 0; i < data.size(); ++i) {
                     auto sample = std::complex<double>(data[i]);
                     if (mean > 0) sample *= std::norm(sample) / mean - 1.;

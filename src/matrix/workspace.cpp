@@ -7,6 +7,7 @@
 
 #include "carrier_correction.hpp"
 #include "coded_mfsk.hpp"
+#include "guard_projection.hpp"
 #include "carrier_trajectory.hpp"
 #include "restart_scoring.hpp"
 
@@ -226,6 +227,10 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
     } else {
         // Source word, synthesized receive IQ, and conservative staging.
         bytes = add(bytes, multiply(multiply(3, samples), sizeof(Sample)));
+        if (!search.configured_start && !search.fine_phase_search && detail::ManualGuardProjection::supports(profile)) {
+            // One conditioned arrival-fit window shared by all frequency trials.
+            bytes = add(bytes, multiply(add(samples, 2 * profile.tone_samples()), sizeof(Sample)));
+        }
     }
 
     bytes = add(bytes, use.simulation_source_bytes);

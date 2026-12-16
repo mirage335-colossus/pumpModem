@@ -29,8 +29,9 @@ constexpr unsigned weak_minimum_looks = 64;
 constexpr unsigned weak_pre = 16, weak_post = 16;
 constexpr unsigned weak_pre_start = 45, weak_post_start = 67;
 constexpr unsigned weak_looks = 256;
+constexpr unsigned filter_rate=8000;
 constexpr unsigned input_filter_taps=161;
-constexpr unsigned input_filter_size=input_filter_taps+8000/sub_buckets_per_second-1;
+constexpr unsigned input_filter_size=input_filter_taps+filter_rate/sub_buckets_per_second-1;
 struct WeakMoment {
     double mean=0, square=0, power=0;
     Complex slope{};
@@ -52,6 +53,27 @@ unsigned nearest_symbol(Complex value) {
 bool printable_callsign(const std::string& text) {
     return !text.empty() && std::ranges::all_of(text, [](unsigned char c) { return c >= 32 && c <= 126; });
 }
+
+// The nearest pilot is 250 Hz from the Auxiliary center. Clock stretch
+// changes their separation, so the pilot fitted on the first plateau can
+// leave a rotating residual in later symbols. Reject it *before* folding
+// 800 samples/s to 400. Centering on the measured carrier preserves the
+// full acquisition range. Fold the adjacent-pair average into the FIR.
+constexpr unsigned half_width=15;
+const auto symbol_filter=[] {
+    std::array<double,2*half_width+2> weights{};
+    double total=0;
+    for(int k=-int(half_width);k<=int(half_width);++k) {
+        const auto x=std::numbers::pi*k;
+        const auto sinc=k==0 ? .5 : std::sin(.5*x)/x;
+        const auto tap=sinc*(.42+.5*std::cos(x/half_width)+.08*std::cos(2*x/half_width));
+        weights[k+int(half_width)]+=tap;
+        weights[k+int(half_width)+1]+=tap;
+        total+=2*tap;
+    }
+    for(auto& weight:weights)weight/=total;
+    return weights;
+}();
 
 // The reference can fade appreciably across the nine 20 ms transitions.
 // For short calls, use the public time phase and the keyed padding at the
@@ -278,7 +300,8 @@ struct AuxiliaryMonitor::Impl {
     // bucket averaging alone aliases the strong DATA tones into this band.
     std::array<double,input_filter_size> input_filter{};
     std::array<Complex,input_filter_size> input_history{};
-    bool filtered=false;
+    unsigned decimation=0;
+    Complex input_group{};
     unsigned input_next=0, input_delay=0;
     std::array<Complex,2*buckets_per_packet> low{}, high{};
     std::array<Complex,reference_count> q_low{}, q_high{}, q_aux{};
@@ -313,22 +336,26 @@ struct AuxiliaryMonitor::Impl {
         }
         bucket_samples = unsigned(rate / buckets_per_second);
         if(bucket_samples%2) { rate=0; return; }
-        if(rate==8000) {
+        if(rate>=filter_rate && std::fmod(rate,filter_rate)==0) {
+            // Group adjacent mixed samples on the 8 kHz clock. At 16 and
+            // 32 kHz this keeps both pilot beats below Nyquist, so the
+            // common 350 Hz low-pass can remove the far pilot before it
+            // aliases into the 800 Hz reference measurements.
+            decimation=unsigned(rate/filter_rate);
             constexpr unsigned taps=input_filter_taps;
-            const auto half_bucket=bucket_samples/2;
-            input_delay=(taps-1)/2;
+            constexpr unsigned half_bucket=filter_rate/sub_buckets_per_second;
+            input_delay=decimation*((taps-1)/2);
             std::array<double,taps> low_pass{};
             double norm=0;
             for(unsigned i=0;i<taps;++i) {
-                const auto x=double(i)-input_delay;
-                const auto sinc=x==0 ? 700./rate : std::sin(tau*350*x/rate)/(std::numbers::pi*x);
+                const auto x=double(i)-(taps-1)/2;
+                const auto sinc=x==0 ? 700./filter_rate : std::sin(tau*350*x/filter_rate)/(std::numbers::pi*x);
                 const auto window=.42-.5*std::cos(tau*i/(taps-1))+.08*std::cos(2*tau*i/(taps-1));
                 low_pass[i]=sinc*window;
                 norm+=low_pass[i];
             }
             for(unsigned i=0;i<taps;++i)for(unsigned j=0;j<half_bucket;++j)
-                input_filter[i+j]+=low_pass[i]/(norm*half_bucket);
-            filtered=true;
+                input_filter[i+j]+=low_pass[i]/(norm*half_bucket*decimation);
         }
         step = std::polar(1., -tau*baseband/rate);
         for (unsigned i=0;i<low.size();++i) {
@@ -409,6 +436,7 @@ struct AuxiliaryMonitor::Impl {
         next = count = samples_in_bucket = 0;
         sum = {};
         half = {};
+        input_group={};
         input_next=0;
         std::fill(input_history.begin(),input_history.end(),Complex{});
         last_report.reset();
@@ -517,9 +545,11 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect(bool& clean)
     const auto low_amplitude=(on_low-high_amplitude*high_on_low)/std::sqrt(double(reference_count));
     Complex r=std::pow(rotation,-10);
     std::array<Complex,buckets_per_packet> corrected{};
+    std::array<Complex,2*buckets_per_packet> sub{};
     for (unsigned i=0; i<corrected.size(); ++i) {
         for(unsigned j=0;j<2;++j) {
-            corrected[i] += .5*(at(i).sub[j]*r-low_amplitude*low[2*i+j]-high_amplitude*high[2*i+j]);
+            sub[2*i+j]=at(i).sub[j]*r-low_amplitude*low[2*i+j]-high_amplitude*high[2*i+j];
+            corrected[i]+=.5*sub[2*i+j];
             r *= rotation;
         }
     }
@@ -629,21 +659,40 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect(bool& clean)
         }
         return residual/std::max(signal,1.e-12);
     };
-    double early=delta-.0005, late=delta+.0005;
-    for (unsigned i=0; i<14; ++i) {
-        const auto a=(2*early+late)/3, b=(early+2*late)/3;
-        if (fit(a,false)<fit(b,false)) late=b;
-        else early=a;
-    }
+    const auto refine=[&] {
+        double early=delta-.0005, late=delta+.0005;
+        for (unsigned i=0; i<14; ++i) {
+            const auto a=(2*early+late)/3, b=(early+2*late)/3;
+            if (fit(a,false)<fit(b,false)) late=b;
+            else early=a;
+        }
+        return (early+late)/2;
+    };
     // The carrier observation needs the known smooth transition envelope
     // even when its much finer APSK radial/phase grid is unresolved. A
     // reversal in narrowband background noise alone is insufficient.
-    const auto shaped_error=fit((early+late)/2,false);
+    const auto delay=refine();
+    auto shaped_error=fit(delay,false);
     if (!(shaped_error<.2)) return {};
-    const auto symbol_error=fit((early+late)/2,true);
+    auto symbol_error=fit(delay,true);
     // A complete, exceptionally clean record can stand by itself. This
     // admission uses its physical waveform residual, independent of text.
     clean=error<.01 && shaped_error<.00001 && symbol_error<.000003;
+    // Filter only a measured strong pilot on a non-pristine record.
+    // Keep the original detection and single-record admission tests.
+    if(!clean && decimation && std::norm(high_amplitude)>std::norm(aux)) {
+        for(unsigned i=0;i<corrected.size();++i) {
+            Complex z{};
+            for(unsigned j=0;j<symbol_filter.size();++j) {
+                const int k=int(2*i+j)-int(half_width);
+                z+=symbol_filter[j]*sub[std::clamp(k,0,int(sub.size())-1)];
+            }
+            corrected[i]=z;
+        }
+        const auto filtered_delay=refine();
+        shaped_error=fit(filtered_delay,false);
+        symbol_error=fit(filtered_delay,true);
+    }
     std::optional<std::uint64_t> anchor;
     if(utc_zero) {
         const auto ticks=static_cast<long double>(*utc_zero)+
@@ -652,7 +701,7 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect(bool& clean)
             anchor=static_cast<std::uint64_t>(ticks);
     }
     auto decoded=symbol_error<.0003 ? helper::decode_metadata_packet(symbols,&key,anchor) : std::nullopt;
-    if (filtered && anchor && !clean && shaped_error<.08 && !decoded) {
+    if (decimation && anchor && !clean && shaped_error<.08 && !decoded) {
         decoded=fading_aux::recover(corrected,pre,delta,key,*anchor);
     }
     if (decoded && (decoded->callsign.empty() || printable_callsign(decoded->callsign))) {
@@ -809,14 +858,17 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::append(
             oscillator=std::polar(1., -tau*double(cycles));
         }
         const auto mixed=Complex(input[i])*oscillator;
-        if(!filtered)sum+=mixed;
-        else {
-            input_history[input_next]=mixed;
-            input_next=(input_next+1)%input_history.size();
-        }
         oscillator*=step;
         ++samples_in_bucket;
-        if(filtered && samples_in_bucket%(bucket_samples/2)==0) {
+        if(!decimation)sum+=mixed;
+        else {
+            input_group+=mixed;
+            if(samples_in_bucket%decimation)continue;
+            input_history[input_next]=input_group;
+            input_group={};
+            input_next=(input_next+1)%input_history.size();
+        }
+        if(decimation && samples_in_bucket%(bucket_samples/2)==0) {
             sum={};
             auto position=input_next;
             for(unsigned j=0;j<input_filter.size();++j) {
@@ -865,7 +917,7 @@ AuxiliaryMonitor::AuxiliaryMonitor(AuxiliaryMonitor&&) noexcept=default;
 AuxiliaryMonitor& AuxiliaryMonitor::operator=(AuxiliaryMonitor&&) noexcept=default;
 std::size_t AuxiliaryMonitor::working_bytes() noexcept {
     // Include the fixed equalizer scratch used during a strong observation.
-    return sizeof(Impl)+sizeof(fading_aux::Rows)+2*sizeof(fading_aux::Samples)+
+    return sizeof(Impl)+sizeof(fading_aux::Rows)+4*sizeof(fading_aux::Samples)+
            sizeof(std::array<fading_aux::Points,fading_aux::pairs>);
 }
 void AuxiliaryMonitor::set_capture_clock(std::optional<std::uint64_t> first_sample_unix_q16, bool discontinuity) {

@@ -1,6 +1,7 @@
 #include "datapump/helper_carrier.hpp"
 #include "datapump/matrix/auxiliary_monitor.hpp"
 #include "datapump/matrix/link_plan.hpp"
+#include "datapump/matrix/receiver.hpp"
 #include "../src/channel_random_process.hpp"
 #include <algorithm>
 #include <cmath>
@@ -319,6 +320,42 @@ void check_long_background_and_quiet() {
     }
 }
 
+void check_offset_pilots(Waveform grid,double ppm,double offset) {
+    const Profile p{.copies=1,.waveform=grid};
+    const auto rate=p.iq_rate();
+    const auto key=datapump::Crypto::amateur();
+    const auto wrong_key=datapump::Crypto::temporary();
+    const CarrierSettings settings{.data_watts=.002,.helper_watts=1500.,.callsign="K1TEST"};
+    const CarrierWaveform tx(p,settings,0,4ULL*rate,{},&key);
+    AuxiliaryMonitor monitor(p,&key,0), wrong(p,&wrong_key,0);
+    // There is no DATA in this capture. The pilots must not produce a
+    // DATA admission, and the transmitted call is unavailable to either RX.
+    Receiver rx(p,key,Search{.ordinal_count=1,.carrier_radius_hz=15.625f,.workers=1,
+        .compute=Compute::cpu,.keep_detector=false,.spread=false});
+    std::array<Sample,137> chunk{};
+    unsigned decoded=0;
+    for(int first=0;first<4*rate;first+=int(chunk.size())) {
+        const int count=std::min(int(chunk.size()),4*rate-first);
+        for(int i=0;i<count;++i) {
+            const auto t=double(first+i)/rate;
+            chunk[i]=Sample(tx.sample((first+i)*(1+ppm*1.e-6))*
+                std::polar(1.,2*std::numbers::pi*(offset*t+.015*t*t)));
+        }
+        const auto input=std::span(chunk).first(count);
+        const auto unrelated=wrong.append(input,first);
+        require(!unrelated || !unrelated->callsign_decoded,"wrong key resolved a pilot-backed callsign");
+        if(auto obs=monitor.append(input,first);obs && obs->callsign_decoded) {
+            require(obs->callsign=="K1TEST","pilot leakage produced an incorrect callsign");
+            require(std::abs(obs->frequency_hz-(3050+offset+1500*ppm*1.e-6))<.3,
+                    "Auxiliary frequency followed a pilot alias");
+            ++decoded;
+        }
+        for(const auto& r:rx.push(input))
+            require(r.decision!=Decision::data,"Helper alone produced a DATA admission");
+    }
+    require(decoded>0,"strong offset pilots masked a flat-channel callsign");
+}
+
 void check_keyed(const datapump::Crypto& key) {
     Profile p;
     p.waveform=Waveform::mid_15;
@@ -368,6 +405,8 @@ int main() {
         exercise(p,0,true,true,true);
         check_keyed(datapump::Crypto::amateur());
         check_keyed(datapump::Crypto::temporary());
+        check_offset_pilots(Waveform::fast_31,-92.,-11.);
+        check_offset_pilots(Waveform::fast_62,89.,12.);
         check_background(Profile{.waveform=Waveform::mid_15});
         check_background(Profile{.waveform=Waveform::fast_62});
         check_unresolved_beacon();

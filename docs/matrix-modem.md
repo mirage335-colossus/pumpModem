@@ -5265,18 +5265,32 @@ message closure. The wide EME simulation tuner can use the midpoint of
 a strong measured pilot pair to center its next frequency trial. Ordinary
 keyed DATA still confirms tuning. No joint decoding is performed.
 
-At 8 kHz the Auxiliary monitor filters before reducing to 800 samples/s.
-Rectangular averaging alone let DATA alias into the metadata band even
-on a flat link. The 161-tap low-pass filter runs at the reduced output
-cadence and its 10 ms delay is removed from the reported time. The DATA
-receiver does no additional wideband search.
+At 8, 16 and 32 kHz the Auxiliary monitor filters before reducing to
+800 samples/s. It first mixes to the Auxiliary center and averages pairs
+or groups of four at the two higher rates. This puts both pilot beats
+within the 8 kHz input band of the shared 161-tap, 350 Hz low-pass filter.
+The filter runs at the reduced output cadence and its 10 ms delay is
+removed from the reported time. Simple averaging all the way down to
+800 samples/s let DATA and the pilot 2,750 Hz below the beacon alias
+into the metadata band even on a flat link.
+
+Sample clock error also changes the separation of the nearer pilot and
+the beacon. A pilot fitted on the first plateau can leave a rotating
+residual 250 Hz away during the symbols. On a detected record with a
+stronger measured high pilot that fails the original pristine-record
+check, the monitor filters again around the measured beacon frequency.
+A centered 31-tap, 200 Hz low-pass precedes the final reduction to
+400 samples/s. The monitor refits timing and symbols without relaxing
+confirmation. Applying this filter to every record impaired single-record
+decoding of a clean blank beacon. The DATA search stays independent.
 
 The nine APSK symbols use 128 radii and 128 phases. Even a strong beacon
 can change gain by more than a radial step during the metadata. When the
 ordinary constant-channel decode fails on a strong shaped record, the
-8 kHz receiver can fit a direct path and a 2 ms echo with cubic complex
-gains. This extra fit uses the nearest 400 ms epoch, the public reversal,
-and the locally keyed padding hypothesis for calls up to eight characters.
+8, 16 and 32 kHz receivers can fit a direct path and a 2 ms echo with
+cubic complex gains. This extra fit uses the nearest 400 ms epoch, the
+public reversal and the locally keyed padding hypothesis for calls up
+to eight characters.
 It checks the measured padding, rejects a competing printable continuation,
 and omits every fourth bucket from a second fit. The new channel must
 predict the withheld reference samples and both fits must give the same
@@ -5284,6 +5298,24 @@ character decisions. The normal decoder retains its wider clock tolerance
 and 16-character capacity. The fallback requires sufficiently accurate UTC
 and enough undistorted records. Neither decoder reads the transmit entry.
 Short messages, deep fades and other delays can leave the callsign unresolved.
+
+**Flat link with strong pilots.** At 14 MHz with a crystal baseband,
+IC-7100 shift oscillator, 2 mW DATA, 1,500 W combined, 20 dB loss,
+−165 dBm/Hz noise and 3 dB reserve, Auto selected 62.5 Hz FSK and
+32 kHz IQ. Spread Off leaves clock error, frequency wander and phase
+diffusion enabled. At Unix second 1,800,000,000 with seed 1, the clock
+error was about +88.8 ppm and the observed offset about +12.2 Hz.
+The original monitor detected 13 Auxiliary observations during
+`the quick brown fox` and resolved none. With ideal oscillators it
+resolved all 14 observations. Replaying the original impaired IQ through
+the updated monitor resolved `blah` on 12 of the 13 observations with
+no incorrect text. At this UTC, `fox` also yielded a confirmed callsign
+with seeds 1, 2, 213, 421, 713, 972 and 973. A wrong-key run detected
+the beacon without reporting text. With Helper disabled there was no
+beacon report. A single 0.512 s word did not supply enough records for
+confirmation. A 16-character control remained unresolved with the
+declared oscillators. These are simulated examples, without a guarantee
+of decoding at every epoch, record length or physical receiver level.
 
 Live monitoring consumes continuous capture IQ. Simulations inspect the
 whole capture up to 24 minutes and eight evenly spaced 180 s windows in
@@ -5360,6 +5392,35 @@ subtraction fades in as a measured guard bin rises from 1/16 to 1/8 of
 look power. The full DATA search must end at least three 31.25 Hz bins
 inside the pilot frequency. Wider searches lack this protection. The fit
 needs no decoded beacon, transmitter settings or change to the DATA calendar.
+
+The short non-hopping 32 kHz FSK grid uses the same cubic fit on 512
+samples per look. It probes every fourth sample, then checks the full
+look before subtracting anything. The fit requires the wide HF pool
+with more than three bins between the pilots and the full search,
+including carrier and spread bins. Long holds and the experimental
+sample-grid phase search are excluded. Normalization uses the residual
+DATA-band median. All frequency trials in the subsequent arrival fit
+share one conditioned copy of the observed word and its timing margins.
+The input to the Auxiliary monitor and spectrum display is unchanged.
+
+On the flat 1,500 W case above, the original receiver recovered zero
+of 25 words of `the quick brown fox jumps over the lazy dog` at Unix
+second 1,800,000,000. Conditioning the FFT input recovered all 25 at
+that time. With starts requested at 1,797,460,471 and 1,797,460,502 it
+recovered only 23 and 22 words. Timing refinement on the raw pilot-rich
+input could move the next search off the word. Conditioning the timing
+fit recovered all 25 words and a single closing quiet interval at each
+of the three starts. Higher polynomial orders and tapering individual
+looks did not reliably fix this loss. No decoded callsign or transmitted
+signal settings enter the subtraction.
+
+The native Console simulation recovered `blah`, all 25 words and scored
+closure with no input gaps on CPU and in Automatic mode on the local
+Ryzen 5 PRO 5650U and RADV RENOIR system. Automatic used three Vulkan
+energy and two coherent assignments. The CPU rendered this short capture.
+In separate 32 kHz checks the fit left 1,280 isolated DATA-tone looks
+(32 positions, eight phases, five offsets spanning ±10 Hz) and 2,000
+white-noise looks unchanged. These checks do not measure field sensitivity.
 
 At 2 mW DATA and 40 W total with Fake FCC, 14 MHz, 130 dB path loss,
 −137 dBm/Hz, 3 dB reserve and FT8 disturbed, Auto uses 2,560 symbols
@@ -6848,6 +6909,13 @@ the earlier and current banks missed the same eight of twenty draws
 (native Gaussian noise seeds 36032–36051). Mean scores were 9.23 and
 9.31. This fixture compares the front ends at the reserve boundary,
 without replacing the blind replay test or measuring field reliability.
+
+During the 32 kHz pilot correction the same 8 kHz no-Helper replay
+missed at 8.486 against 8.50. Five fresh-noise repeats and the complete
+unchanged replay passed. Sharing the cubic basis construction changed
+the 8 kHz FP32 coefficients by at most 1.45 × 10⁻¹⁵ in absolute magnitude
+on the native build. This result is consistent with the earlier variation
+at reserve. The new DATA timing fit runs only at 32 kHz.
 
 The WebAssembly wire and runtime checks passed, including applying the
 example file and exporting every shift. Earlier CTest runs reached the

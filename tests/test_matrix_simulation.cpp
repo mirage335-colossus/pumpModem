@@ -2197,19 +2197,22 @@ void console_carrier_observed_after_channel() {
     }
 }
 
-void console_aux_only_declared_simulation() {
+void console_beacon_simulation(bool pilots, std::int64_t unix_seconds, std::string_view text) {
     using namespace datapump;
     using namespace datapump::matrix;
-    LinkInputs link{.transmit_dbm=10*std::log10(4000.), .path_loss_db=20,
+    const CarrierSettings carrier=pilots ?
+        CarrierSettings{.data_watts=.002, .helper_watts=1500., .callsign="blah"} :
+        CarrierSettings{.data_watts=4., .helper_watts=4., .callsign="blah", .aux_only="+3dB"};
+    LinkInputs link{.transmit_dbm=10*std::log10(1000*carrier.data_watts), .path_loss_db=20,
         .noise_dbm_hz=-165, .reserve_db=3, .shift_hz=14e6,
-        .baseband_oscillator="crystal", .shift_oscillator="ic-7100", .spread="ft8-disturbed"};
-    link.fhss.mode=FhssMode::fcc;
+        .baseband_oscillator="crystal", .shift_oscillator="ic-7100", .spread=pilots ? "none" : "ft8-disturbed"};
+    if(!pilots)link.fhss.mode=FhssMode::fcc;
     const auto plan=plan_link(link,Profile{.address_mode=AddressMode::utc});
     const auto& profile=plan.profile;
     auto search=plan.search;
-    require(plan.fits && profile.fhss.enabled() && !search.configured_start &&
+    require(plan.fits && profile.fhss.enabled()!=pilots && !search.configured_start &&
             !search.acquisition_window_samples,
-            "Matrix Aux-only Console case bypassed automatic blind acquisition");
+            "Matrix beacon Console case bypassed automatic blind acquisition");
     search.compute=Compute::cpu;
     search.workers=2;
     search.keep_detector=search.keep_tone_scope=false;
@@ -2217,10 +2220,12 @@ void console_aux_only_declared_simulation() {
     // supported block E/N0 range, retaining its declared channel and clocks.
     Simulation simulation{.block_en0_db=std::min(plan.block_en0_db,100.)};
     apply_declared_simulation(simulation,plan);
-    simulation.scheduled_data_utc=UtcTime{std::chrono::seconds{1'800'000'000}};
-    simulation.carrier=CarrierSettings{.data_watts=4., .helper_watts=4.,
-        .callsign="blah", .aux_only="+3dB"};
-    constexpr std::string_view text="the quick brown fox jumps over the lazy dog";
+    simulation.scheduled_data_utc=UtcTime{std::chrono::seconds{unix_seconds}};
+    simulation.carrier=carrier;
+    if(pilots)require(profile.iq_rate()==32000 && !profile.coded_mfsk && simulation.channel==Channel::flat &&
+            simulation.oscillators && simulation.oscillators->clock_bound_ppm>0 &&
+            simulation.oscillators->phase_rad_sqrt_s>0 && simulation.oscillators->wander,
+            "Matrix flat Helper fixture lost the short FSK grid or declared oscillators");
     const auto payloads=encode_message(MessageKind::text,
         std::span(reinterpret_cast<const std::uint8_t*>(text.data()),text.size()));
     std::vector<std::uint16_t> decoded;
@@ -2235,24 +2240,34 @@ void console_aux_only_declared_simulation() {
                         (1.+receipt.clock_ppm*1.e-6)));
                     require(receipt.word_end_sample>receipt.first_sample &&
                             receipt.word_end_sample-receipt.first_sample==fitted,
-                            "Matrix Aux-only DATA receipt lost its fitted physical word duration");
+                            "Matrix beacon DATA receipt lost its fitted physical word duration");
                     last_data_end=receipt.word_end_sample;
                 } else if(receipt.decision==Decision::complete) {
                     ++completions;
                     completed_through=receipt.scored_through;
                     require(receipt.scored_through>last_data_end+profile.block_samples()/2,
-                            "Matrix Aux-only completed without scoring the physical quiet slot");
+                            "Matrix beacon completed without scoring the physical quiet slot");
                 }
             }
         },{},{},{},[&](CaptureRow row) {
-            if(!row.auxiliary || row.auxiliary->callsign.empty())return;
+            if(!row.auxiliary || !row.auxiliary->callsign_decoded)return;
             require(row.auxiliary->callsign=="blah",
-                    "Matrix Aux-only declared simulation decoded an incorrect callsign");
+                    "Matrix beacon declared simulation decoded an incorrect callsign");
             ++callsigns;
         });
     require(!processing.input_gaps && std::ranges::equal(decoded,payloads) &&
             completions==1 && callsigns>0 && processing.received>=completed_through,
-            "Matrix Aux-only declared simulation lost DATA, measured callsign or physical closure");
+            "Matrix beacon declared simulation lost DATA, measured callsign or physical closure");
+}
+
+void console_beacon_simulations() {
+    constexpr std::string_view text="the quick brown fox jumps over the lazy dog";
+    console_beacon_simulation(false,1'800'000'000,text);
+    console_beacon_simulation(true,1'800'000'000,text);
+    // Different UTC addresses change both the keyed DATA tones and the
+    // APSK symbols. A raw arrival fit used to split this message in three.
+    console_beacon_simulation(true,1'797'460'502,text);
+    console_beacon_simulation(true,1'800'000'000,"fox");
 }
 
 void mfsk_strong_carrier_keeps_data_sensitivity() {
@@ -8724,7 +8739,7 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 int main(int argc, const char* const* argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--helper-carrier") {
-            console_aux_only_declared_simulation();
+            console_beacon_simulations();
             mfsk_strong_carrier_keeps_data_sensitivity();
             console_carrier_simulation_and_preview();
             console_carrier_observed_after_channel();
@@ -8867,7 +8882,7 @@ int main(int argc, const char* const* argv) {
         automatic_flat_word_respects_reserve_and_search_work();
         cover_geometry();
         helper_is_independent();
-        console_aux_only_declared_simulation();
+        console_beacon_simulations();
         console_carrier_simulation_and_preview();
         console_carrier_observed_after_channel();
         mfsk_strong_carrier_keeps_data_sensitivity();

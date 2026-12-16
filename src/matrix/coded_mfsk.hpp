@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/matrix/receiver.hpp"
+#include "guard_projection.hpp"
 #include "mfsk_frequency.hpp"
 #include "search_fft.hpp"
 
@@ -69,31 +70,7 @@ class MfskBank {
     // use FP32 for the projections on each observed look.
     using GuardBasis = std::array<std::array<Sample, look>, 12>;
     static GuardBasis make_guard_basis() {
-        GuardBasis basis{};
-        std::array<std::array<std::complex<double>, look>, 12> precise{};
-        unsigned used = 0;
-        for (double hz : {-1250., 1250., 1500.}) {
-            for (unsigned degree = 0; degree < 4; ++degree) {
-                auto& v = precise[used];
-                for (unsigned i = 0; i < look; ++i)
-                    v[i] = std::pow((2. * i + 1 - look) / look, degree) *
-                        std::polar(1., 2 * std::numbers::pi * hz * i / 8000.);
-                for (unsigned j = 0; j < used; ++j) {
-                    std::complex<double> projection{};
-                    for (unsigned i = 0; i < look; ++i) projection += v[i] * std::conj(precise[j][i]);
-                    for (unsigned i = 0; i < look; ++i) v[i] -= projection * precise[j][i];
-                }
-                double power = 0.;
-                for (auto z : v) power += std::norm(z);
-                const auto length = std::sqrt(power);
-                for (unsigned i = 0; i < look; ++i) {
-                    v[i] /= length;
-                    basis[used][i] = Sample(v[i]);
-                }
-                ++used;
-            }
-        }
-        return basis;
+        return make_carrier_guard_basis<look>({-1250. / 8000., 1250. / 8000., 1500. / 8000.});
     }
 
     std::array<Sample, bins> transform(std::span<const Sample> input, std::stop_token stop,
