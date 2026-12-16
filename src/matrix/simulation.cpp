@@ -78,7 +78,7 @@ constexpr std::size_t simulation_chunk_samples(const Profile& profile) {
 }
 
 constexpr bool uses_streamed_source(const Profile& profile) {
-    return profile.long_tone_energy() || profile.sub9();
+    return profile.long_tone_energy() || profile.sub9() || profile.coded_mfsk;
 }
 
 std::size_t replay_fft_samples(const Profile& profile, const Simulation& settings) {
@@ -590,14 +590,10 @@ public:
                std::span<const SimulationDataOutage> outages, std::stop_token stop)
         : profile_(profile), layout_(profile.dwell_layout()), first_ordinal_(first_ordinal),
           extent_(profile.word_offset(first_ordinal, payloads.size())), tone_samples_(profile.tone_samples()),
-          paired_cells_(profile.paired_cells), pair_offset_bins_(profile.pair_offset_bins()),
           interpolate_phases_(profile.sub9()), phases_(detail::iq_grid_phases()),
           response_(long_tone_interpolation()) {
-        if (paired_cells_ && (tone_samples_ < 2 * cell_samples || tone_samples_ % (2 * cell_samples) ||
-                              !pair_offset_bins_))
-            throw std::invalid_argument("Paired Matrix source requires an even number of physical cells per visit");
-        // The bounded message needs only one selected tone per physical
-        // visit. Share this small immutable table instead of re-deriving the
+        // The bounded message needs one selected tone per transmitted
+        // symbol. Share this small immutable table instead of re-deriving the
         // full keyed codebook independently on each render lane.
         tones_.reserve(profile.tone_count() * payloads.size());
         if (profile.guarded_hops()) fades_.reserve(payloads.size());
@@ -649,30 +645,60 @@ public:
     }
 
     detail::SimulationVulkanSource device_source() const {
-        return {extent_, tone_samples_, tones_, phases_, response_, pair_offset_bins_};
+        return {extent_, tone_samples_, tones_, phases_, response_};
     }
 
 private:
     std::complex<double> fractional_sample(std::uint64_t center, std::size_t phase) const {
         const auto local = center % tone_samples_;
-        // The cached sinusoid response is valid only when the complete sinc
-        // aperture lies on the flat part of the FHSS envelope. At a ramp or
-        // quiet edge, interpolate the gated integer samples themselves.
-        const bool flat_gate = !profile_.guarded_hops() && (!profile_.fhss.enabled() ||
-            (profile_.long_tone_energy() &&
-            (center >= detail::interpolation_left &&
-             profile_.fhss_gain((center - detail::interpolation_left) % profile_.block_samples()) == 1.f &&
-             profile_.fhss_gain((center + detail::interpolation_taps - detail::interpolation_left - 1) %
-                                profile_.block_samples()) == 1.f)));
-        const auto cell_local = center % cell_samples;
-        const bool inside_cell = !paired_cells_ ||
-            (cell_local >= detail::interpolation_left &&
-             cell_samples - cell_local > detail::interpolation_taps - detail::interpolation_left - 1);
-        if (center < extent_ && local >= detail::interpolation_left && flat_gate && inside_cell &&
-            tone_samples_ - local > detail::interpolation_taps - detail::interpolation_left - 1) {
-            const auto tone = tone_at(center);
-            if (tone == detail::simulation_muted_tone) return {};
-            return oscillator(tone, center) * response_[tone & tone_position_mask][phase];
+        const auto right = detail::interpolation_taps - detail::interpolation_left - 1;
+        if (center < extent_) {
+            if (profile_.guarded_hops()) {
+                // Packed FHSS inserts address-dependent spacing between dwell
+                // groups, and its edge/train ramps are not represented by
+                // fhss_gain(). Reuse the sinusoid response only when every
+                // sinc tap is inside one actual, flat tone placement.
+                const auto position = layout_.locate(first_ordinal_, center);
+                const auto word = position.group / layout_.groups;
+                const auto group = position.group % layout_.groups;
+                const auto first = group * layout_.tones;
+                const auto count = std::min<std::uint64_t>(layout_.tones, profile_.tone_count() - first);
+                const auto flat = position.slot ? 0 : profile_.flat_offset();
+                const auto end = flat + count * tone_samples_;
+                if (word < fades_.size() && position.sample >= flat && position.sample < end) {
+                    const auto tone_offset = position.sample - flat;
+                    const auto within_tone = tone_offset % tone_samples_;
+                    if (within_tone >= detail::interpolation_left && tone_samples_ - within_tone > right) {
+                        const auto ordinal = first_ordinal_ + word * profile_.address_step();
+                        const auto word_local = layout_.offset(group, ordinal) + position.sample;
+                        const auto length = layout_.offset(layout_.groups, ordinal);
+                        const auto ramp = profile_.ramp_samples();
+                        const bool train_is_flat =
+                            (!fades_[word].previous || word_local >= ramp + detail::interpolation_left) &&
+                            (!fades_[word].next ||
+                             (length > word_local && length - 1 - word_local >= ramp + right));
+                        if (train_is_flat) {
+                            const auto tone_index = first + tone_offset / tone_samples_;
+                            const auto tone = tones_[word * profile_.tone_count() + tone_index];
+                            if (tone == detail::simulation_muted_tone) return {};
+                            return oscillator(tone, within_tone) * response_[tone & tone_position_mask][phase];
+                        }
+                    }
+                }
+            } else {
+                // The cached sinusoid response is valid only when the complete
+                // sinc aperture lies on the flat part of a rolling FHSS
+                // envelope. At a ramp or quiet edge use the actual taps.
+                const bool inside_tone = local >= detail::interpolation_left && tone_samples_ - local > right;
+                const bool flat_envelope = inside_tone && (!profile_.fhss.enabled() ||
+                     (profile_.fhss_gain((center - detail::interpolation_left) % profile_.block_samples()) == 1.f &&
+                     profile_.fhss_gain((center + right) % profile_.block_samples()) == 1.f));
+                if (flat_envelope) {
+                    const auto tone = tone_at(center);
+                    if (tone == detail::simulation_muted_tone) return {};
+                    return oscillator(tone, center) * response_[tone & tone_position_mask][phase];
+                }
+            }
         }
         std::complex<double> value{};
         const auto& weights = detail::interpolation_table()[phase];
@@ -687,21 +713,11 @@ private:
     static constexpr unsigned tone_phase_shift = 9;
     static constexpr std::uint32_t tone_position_mask = (1u << tone_phase_shift) - 1u;
     static_assert(grid_positions <= tone_position_mask + 1);
-    std::uint32_t paired_tone(std::uint32_t tone, std::uint64_t cell) const {
-        if (!paired_cells_ || tone == detail::simulation_muted_tone || !(cell & 1u)) return tone;
-        const auto position = (tone & tone_position_mask) + pair_offset_bins_;
-        if (position >= grid_positions) throw std::logic_error("Paired Matrix tone exceeds the physical grid");
-        return (tone & ~tone_position_mask) | position;
-    }
-
-    std::uint32_t tone_at(std::uint64_t sample) const {
-        const auto tone = tones_[sample / tone_samples_];
-        return paired_tone(tone, sample / cell_samples);
-    }
+    std::uint32_t tone_at(std::uint64_t sample) const { return tones_[sample / tone_samples_]; }
 
     std::complex<double> oscillator(std::uint32_t tone, std::uint64_t sample) const {
-        // Each hold starts on a cell boundary, so its first oscillator index
-        // in the integer-grid phase table is the keyed quarter turn.
+        // All supported tones have integral cycles per placement, so the
+        // phase table starts each placement at its keyed quarter turn.
         const auto phase_index = (unsigned(first_bin + int(tone & tone_position_mask)) * unsigned(sample) +
                                  (tone >> tone_phase_shift) * (cell_samples / 4u)) & (cell_samples - 1u);
         return phases_[phase_index];
@@ -768,8 +784,6 @@ private:
     Profile profile_;
     Profile::DwellLayout layout_;
     std::uint64_t first_ordinal_, extent_, tone_samples_;
-    bool paired_cells_;
-    unsigned pair_offset_bins_;
     bool interpolate_phases_;
     const std::array<std::complex<double>, cell_samples>& phases_;
     const std::vector<std::array<std::complex<double>, detail::interpolation_phases>>& response_;
@@ -1635,7 +1649,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     if (payloads.size() + search.quiet_slots > std::numeric_limits<std::size_t>::max() / profile.max_word_samples())
         throw std::length_error("Matrix simulation source horizon overflows");
     if (uses_streamed_source(profile) && (settings.helper || settings.cover_power_ratio))
-        throw std::invalid_argument("Long and Sub9 Matrix simulations require Helper and cover off");
+        throw std::invalid_argument("Streamed and Sub9 Matrix simulations require Helper and cover off");
     if (profile.fhss.enabled() && (settings.helper || settings.cover_power_ratio))
         throw std::invalid_argument("FHSS Matrix simulations require Helper and cover off");
     std::size_t lead = 0, tail = 0;
@@ -1757,6 +1771,20 @@ std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::siz
         if (loss_bytes > std::numeric_limits<std::uint64_t>::max() - extra)
             throw std::length_error("Matrix FHSS loss workspace exceeds its address range");
         extra += loss_bytes;
+    }
+    if (profile.coded_mfsk) {
+        const auto tones = std::uint64_t{profile.tone_count()};
+        if (payload_count > std::numeric_limits<std::uint64_t>::max() / tones / sizeof(std::uint32_t))
+            throw std::length_error("Coded MFSK source workspace exceeds its address range");
+        auto bytes = static_cast<std::uint64_t>(payload_count) * tones * sizeof(std::uint32_t);
+        if (profile.guarded_hops()) {
+            if (payload_count > (std::numeric_limits<std::uint64_t>::max() - bytes) / sizeof(DataNeighbors))
+                throw std::length_error("Coded MFSK edge workspace exceeds its address range");
+            bytes += static_cast<std::uint64_t>(payload_count) * sizeof(DataNeighbors);
+        }
+        if (bytes > std::numeric_limits<std::uint64_t>::max() - extra)
+            throw std::length_error("Coded MFSK source workspace exceeds its address range");
+        return extra + bytes;
     }
     if (uses_streamed_source(profile)) return extra;
     const auto halo = detail::fractional_support_samples + (helper ? helper->lead_samples() + helper->tail_samples() : 0);

@@ -102,11 +102,7 @@ std::vector<std::uint32_t> pack_source(const SimulationVulkanSource& source) {
         for (auto response : row) iq(response);
     for (const auto& row : interpolation_table())
         for (auto weight : row) real(weight);
-    for (auto tone : source.tones) {
-        if (source.pair_offset_bins && tone != simulation_muted_tone)
-            tone |= source.pair_offset_bins << 11;
-        result.push_back(tone);
-    }
+    result.insert(result.end(), source.tones.begin(), source.tones.end());
     return result;
 }
 
@@ -283,8 +279,7 @@ struct SimulationVulkanDevice::Impl {
             .source_extent = wide_source ? 0 : static_cast<std::uint32_t>(extent),
             .tone_samples = wide_source ? 0 : static_cast<std::uint32_t>(tone_samples),
             .phase_enabled = !batch.phase.empty(), .noise_scale = static_cast<float>(std::sqrt(channel.noise_variance)),
-            .model = channel.model,
-            .static_direct = Sample(channel.static_direct), .static_delayed = Sample(channel.static_delayed)};
+            .model = channel.model, .static_direct = Sample(channel.static_direct), .static_delayed = Sample(channel.static_delayed)};
         const auto& local = context.local;
         const auto dispatches_before = local.vulkan_dispatches;
         const auto submissions_before = local.synchronizations;
@@ -360,8 +355,6 @@ std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
             throw Error("Matrix Vulkan simulation native layout is unavailable");
         bool source_outages = false;
         if (!source.extent || source.extent > simulation_vulkan_maximum_source_samples || !source.tone_samples ||
-            (source.pair_offset_bins && (source.pair_offset_bins >= grid_positions ||
-                source.tone_samples < 2 * cell_samples || source.tone_samples % (2 * cell_samples))) ||
             source.extent % source.tone_samples || source.tones.size() != source.extent / source.tone_samples ||
             source.tones.size() > (1u << 20) || source.phases.size() != cell_samples ||
             source.response.size() != grid_positions || std::ranges::any_of(source.tones, [&](auto tone) {
@@ -369,8 +362,7 @@ std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
                     source_outages = true;
                     return false;
                 }
-                return (tone & 511u) >= grid_positions ||
-                    (tone & 511u) + source.pair_offset_bins >= grid_positions || (tone >> 9) > 3;
+                return (tone & 511u) >= grid_positions || (tone >> 9) > 3;
             }))
             throw Error("Matrix Vulkan simulation source exceeds its bounded geometry");
         if (!(std::isfinite(channel.iq_rate) && channel.iq_rate > 0 &&

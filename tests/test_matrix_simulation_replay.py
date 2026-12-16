@@ -199,22 +199,34 @@ assert fields["input_gaps"] == "0" and float(fields["radio_restart_duration_seco
 assert fields["carrier_range_kind"] == "bound", trial
 assert float(fields["radio_restart_rf_before_hz"]) < -1100 and float(fields["radio_restart_rf_after_hz"]) > 1100, trial
 
-# The paired HF word spans 3,200 UTC intervals. Exercise the
-# 320-visit receiver with a non-grid arrival, the actual diffuse channel,
-# one missing visit at the carrier change and physical quiet completion.
+# Recover the automatic HF word under full carrier reversal, 64 missing
+# 160 ms symbols, the actual diffuse channel and a non-grid arrival.
 hf = run("--link-auto", "--tx-dbm", "3.01029995664", "--path-loss-db", "140", "--noise-dbm-hz", "-146",
          "--extra-margin-db", "3", "--oscillator", "crystal", "--rf-oscillator", "ic-7100", "--shift", "3e7",
          "--spread-preset", "hf-worst", "--seed", "15045", "--arrival", "3.17", "--arrival-window", "10.24",
-         "--data-utc-ns", "1800000000000000000", "--quiet-slots", "1", "--radio-restart", "3256.32:20.48:-1:1",
+         "--data-utc-ns", "1800000000000000000", "--quiet-slots", "1", "--radio-restart", "650.24:10.24:-1:1",
          workers=4)
 assert hf.returncode == 0, hf
 header, trial, *_ = hf.stdout.splitlines()
 planned, fields = fields_from(header), fields_from(trial)
-assert (planned["copies"], planned["hold"], planned["planned_carrier_restart_bins"]) == ("10", "320", "3"), header
-assert planned["paired_cells"] == "1" and planned["fsk_rate_hz"] == "15.625", header
+assert (planned["copies"], planned["hold"], planned["tone_positions"]) == ("256", "1", "32"), header
+assert planned["coded_mfsk"] == "1" and planned["fsk_rate_hz"] == "6.25", header
+assert float(fields["radio_restart_duration_seconds"]) == 10.24 and fields["carrier_range_kind"] == "bound", trial
+assert float(fields["radio_restart_rf_before_hz"]) == -30 and float(fields["radio_restart_rf_after_hz"]) == 30, trial
 assert fields["channel"] == "gaussian-rays" and fields["spread_hz"] == "30" and fields["delay_ms"] == "7", trial
-assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878909450", trial
+assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878906890", trial
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
+
+# Stable unshifted link. The coherent-symbol receiver combines the ten
+# projections before squaring, with the same public blind search.
+stable = run("--link-auto", "--path-loss-db", "164", "--shift", "0", "--rf-oscillator", "ic-7100",
+             "--spread-preset", "none", "--at-reserve", "--arrival", ".168", "--arrival-window", ".48",
+             "--seed", "15891", "--quiet-slots", "1", "--utc-clock-offset", "-5.75")
+assert stable.returncode == 0, stable
+header, trial, *_ = stable.stdout.splitlines()
+planned, fields = fields_from(header), fields_from(trial)
+assert planned["coded_mfsk"] == "1" and planned["word_seconds"] == "40.96", header
+assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == "0", trial
 
 # A shared GPSDO resolves to verified lock in Auto, with blind UTC acquisition
 # and a phase reset in the middle of the transmitted word.
@@ -251,7 +263,8 @@ fields = fields_from(trial)
 assert -.003 <= float(fields["radio_restart_rf_before_hz"]) < -.0025, trial
 assert .0025 < float(fields["radio_restart_rf_after_hz"]) <= .003, trial
 assert float(fields["radio_restart_duration_seconds"]) >= 3.84, trial
-assert fields["admitted_data_address"] == "21972656" and fields["completion_address"] == "21972657", trial
+assert planned["coded_mfsk"] == "1" and planned["word_seconds"] == "61.44", header
+assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878906280", trial
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
 
 # The logged VHF miss had a deep, slowly varying fade across the DATA word.

@@ -4246,27 +4246,13 @@ void declared_spread_weak_link_planning() {
                 "Matrix omitted the compatible broad profile when estimating an infeasible 190 dB link");
         link.path_loss_db = 174.;
         const auto plan = plan_link(link, geometry);
-        const bool paired = waveform == Waveform::mid_15_62 || waveform == Waveform::wide_125;
         require(plan.fits && plan.profile.iq_rate() == 8000 && plan.profile.waveform == waveform &&
-                plan.profile.long_tone_energy() && plan.profile.paired_cells == paired &&
-                plan.search.long_diffuse_projection == !paired && plan.margin_db >= link.reserve_db &&
+                plan.profile.long_tone_energy() && plan.search.long_diffuse_projection &&
                 plan.profile.utc_opening_period() == std::chrono::milliseconds{2048} &&
                 plan.simulation_channel == Channel::diffuse &&
                 plan.search.energy_cutoff_for(plan.profile, true) >= compact_acquisition_energy_cutoff,
                 "Matrix long diffuse search lost a compatible fast sample grid, UTC cadence or compact acquisition cutoff");
-        auto control = plan.profile;
-        if (paired) {
-            control = geometry;
-            control.waveform = waveform;
-            control.copies = 4;
-            control.cells_per_tone = waveform == Waveform::mid_15_62 ? 6400 : 12800;
-            const auto peer = plan_search_for_profile(link, plan.profile);
-            require(plan.profile.fsk_rate_hz() == 15.625 && plan.search.wide_offset_flat_spread &&
-                    peer.spread_bins == plan.search.spread_bins &&
-                    10. * std::log10(plan.word_seconds / control.mean_word_seconds()) <= 6.,
-                    "Matrix preferred rate exceeded the centered diffuse control budget");
-        }
-        const auto configured = plan_search_for_profile(link, control);
+        const auto configured = plan_search_for_profile(link, plan.profile);
         require(configured.long_diffuse_projection && configured.long_diffuse_doppler_hz == float(plan.doppler_hz),
                 "Matrix manual geometry discarded the declared Doppler model");
     }
@@ -4276,8 +4262,7 @@ void declared_spread_weak_link_planning() {
     link.shift_hz = 10.e6;
     const auto independent_rf = plan_link(link, geometry);
     require(independent_rf.fits && independent_rf.profile.waveform == Waveform::wide_125 &&
-            independent_rf.profile.paired_cells && independent_rf.search.wide_offset_flat_spread &&
-            independent_rf.search.clock_tolerance_ppm == 100.f && independent_rf.margin_db >= link.reserve_db &&
+            independent_rf.search.long_diffuse_projection && independent_rf.search.clock_tolerance_ppm == 100.f &&
             independent_rf.search.carrier_radius_hz > 10.f && independent_rf.search.carrier_radius_hz < 13.75f,
             "Matrix did not plan for bounded carrier motion and clock slip on a wide diffuse link without GPSDO");
     link.shift_hz = 30.e6;
@@ -4346,9 +4331,12 @@ void compact_rolling_link_for_ic7100() {
     for (double loss : {158.9, 159., 159.9, 160., 160.1}) {
         link.path_loss_db = loss;
         const auto plan = plan_link(link, geometry);
-        require(plan.fits && plan.profile.paired_cells && plan.profile.fsk_rate_hz() == 15.625 &&
-                plan.search.wide_offset_flat_spread && plan.margin_db >= link.reserve_db,
-                "Matrix rejected a feasible stronger diffuse link at the old C/N0 eligibility gate");
+        const auto held = plan_link(link, geometry, Waveform::wide_125);
+        require(held.fits && held.profile.long_tone_energy() && held.simulation_channel == Channel::diffuse &&
+                plan.fits && plan.profile.coded_mfsk && plan.profile.position_count() == 16 &&
+                plan.profile.fsk_rate_hz() == 6.25 && plan.search.spread && !plan.search.mfsk_coherent_symbol &&
+                plan.margin_db >= link.reserve_db,
+                "Matrix lost the held diffuse control or the stronger Auto MFSK link");
     }
 }
 
@@ -5806,9 +5794,8 @@ void environmental_carrier_planning() {
         });
         const auto explicit_search = plan_search_for_profile(deep, plan.profile);
         require(plan.fits && plan.profile.position_pool == PositionPool::hf_full_rolling &&
-                plan.profile.paired_cells && plan.profile.fsk_rate_hz() == 15.625 &&
-                plan.profile.copies == 7 && plan.profile.cells_per_tone == 39168 &&
-                plan.profile.rolling_hold_cells() == 274176 && plan.profile.long_checkpoint_factor() == 16 &&
+                plan.profile.copies == 9 && plan.profile.cells_per_tone == 8704 &&
+                plan.profile.rolling_hold_cells() == 78336 && plan.profile.long_checkpoint_factor() == 16 &&
                 plan.margin_db >= deep.reserve_db &&
                 plan.search.wide_offset_flat_spread && plan.search.wide_offset_section_bins.empty() && zero_path &&
                 plan.estimated_carrier_paths == bank.paths.size() &&
@@ -6959,6 +6946,56 @@ void matrix_fhss_packed_utc_stride() {
     }
 }
 
+void coded_mfsk_hf_reception() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    LinkInputs hf{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 140., .noise_dbm_hz = -146.,
+        .reserve_db = 3., .shift_hz = 30.e6, .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100",
+        .spread = "hf-worst", .oscillator_environment = OscillatorEnvironment::automatic,
+        .fhss = {.mode = FhssMode::fcc}};
+    const auto plan = plan_link(hf, Profile{.address_mode = AddressMode::utc});
+    const auto& p = plan.profile;
+    require(plan.fits && p.coded_mfsk && p.fsk_rate_hz() == 6.25 && p.fhss.dwell_ms == 20000,
+            "HF Auto lost independent symbols or the requested Fake FCC channel");
+    auto search = plan_search_for_profile(hf, p);
+    search.compute = Compute::cpu;
+    search.quiet_slots = 1;
+    search.acquisition_window_samples = std::size_t(.32 * p.iq_rate());
+    // Half a projection step late, near the UTC uncertainty edge. Include
+    // the declared 30 Hz / 7 ms paths, clock and radio wander at reserve.
+    Simulation simulation{.block_en0_db = plan.block_en0_db - hf.reserve_db, .seed = 15771, .arrival_seconds = .168};
+    apply_declared_simulation(simulation, plan);
+    simulation.scheduled_data_utc = utc_data_start_at_or_after(UtcTime{1'800'000'000s}, p);
+    simulation.capture_clock_offset = -5750ms;
+    std::vector<Receipt> results;
+    const auto stats = simulate(p, datapump::Crypto::amateur(), search, std::array<std::uint16_t, 1>{341}, simulation,
+        [&](SessionUpdate update) {
+            for (auto& receipt : update.receipts) results.push_back(std::move(receipt));
+        });
+    require(results.size() == 2 && results[0].decision == Decision::data && results[0].payload == 341 &&
+            results[0].scope_tones.size() == p.tone_count() && results[0].detector.size() == p.tone_count() &&
+            results[1].decision == Decision::complete && results[1].ordinal == results[0].ordinal + p.address_step() &&
+            stats.input_gaps == 0, "Coded HF MFSK missed DATA, its tone display or physical quiet");
+
+    // At 1 s, alternate RF boundaries split a 16 ms projection in half.
+    // A fixed-calendar push ending at a word must need no future samples.
+    Profile fixed{.copies = 8, .waveform = Waveform::mid_15_62, .coded_mfsk = true};
+    hf.fhss.dwell_ms = 1000;
+    configure_fhss(fixed, hf.fhss, plan.cn0_db_hz, hf.spread);
+    const auto key = datapump::Crypto::amateur();
+    Search aligned;
+    aligned.compute = Compute::cpu;
+    aligned.configured_start = true;
+    aligned.keep_detector = false;
+    Receiver receiver(fixed, key, aligned);
+    for (unsigned i = 0; i < 3; ++i) {
+        const auto samples = modulate(fixed, make_schedule(fixed, key, i), 341 + i);
+        const auto receipts = receiver.push(samples);
+        require(receipts.size() == 1 && receipts.front().payload == 341 + i &&
+                receipts.front().ordinal == i, "A half-look RF boundary borrowed samples from the following word");
+    }
+}
+
 void matrix_fhss_reception() {
     using namespace datapump::matrix;
     Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
@@ -7098,8 +7135,7 @@ void ic7100_link_and_reception(double shift_hz) {
     const auto first = profile.position_begin();
     const auto last = first + profile.position_extent() - 1;
     require(profile.iq_rate() == 8000 && profile.copies == 1 && profile.position_count() == 128 &&
-            profile.cells_per_tone == (uhf ? 48u : 96u) && profile.paired_cells == !uhf &&
-            !profile.wide_audio_capture() &&
+            profile.cells_per_tone == (uhf ? 48u : 64u) && !profile.wide_audio_capture() &&
             !plan.requires_automatic_tuning && !plan.recommended_lead_in_repeats &&
             plan.uncompensated_rf_error_hz == rf_tolerance && plan.search.carrier_radius_hz > rf_tolerance &&
             plan.search.carrier_slew_hz_per_second && *plan.search.carrier_slew_hz_per_second >= .004 * rf_tolerance &&
@@ -7108,7 +7144,7 @@ void ic7100_link_and_reception(double shift_hz) {
             plan.maximum_capture_audio_hz >= center + profile.position_hz(last) + plan.carrier_error_hz &&
             plan.minimum_capture_audio_hz >= wide_offset_audio_low_hz &&
             plan.maximum_capture_audio_hz <= wide_offset_audio_high_hz && spread_compatible(profile, link.spread),
-            band + " plan lost the full-pool SSB waveform, declared oscillator allowances or link reserve");
+            band + " plan lost the short full-pool SSB waveform, declared oscillator allowances or link reserve");
     const auto explicit_search = plan_search_for_profile(link, profile);
     require(explicit_search.carrier_radius_hz == plan.search.carrier_radius_hz &&
             explicit_search.carrier_slew_hz_per_second == plan.search.carrier_slew_hz_per_second &&
@@ -7481,6 +7517,7 @@ int main(int argc, const char* const* argv) {
         matrix_fhss_fractional_dwell();
         matrix_fhss_carrier_phase();
         matrix_fhss_packed_utc_stride();
+        coded_mfsk_hf_reception();
         matrix_fhss_reception();
         coarse_group_ordering();
         receive_partition_invariance();

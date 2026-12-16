@@ -1454,55 +1454,65 @@ void require_extended_calibrated_transmit() {
     }
     interrupted_opening_pcm.clear();
 
-    // The ten-round HF fixture has 320 keyed visits per word. Storing two
-    // 512-sample IQ cells for each visit would fit only 25 words inside the
-    // 8,388,608-sample buffer. The dictionary and indices fit all 64.
-    Profile interleaved{.copies = 10, .cells_per_tone = 160,
-        .position_pool = PositionPool::hf_full_rolling,
+    Profile coded{.copies = 2, .address_mode = AddressMode::utc,
         .waveform = Waveform::mid_15_62};
-    interleaved.paired_cells = true;
-    interleaved.validate();
+    coded.coded_mfsk = true;
+    coded.validate();
     std::array<std::uint16_t, 64> words{};
     for (std::size_t i = 0; i < words.size(); ++i) words[i] = static_cast<std::uint16_t>((713 + 37 * i) & 0x3ff);
     total_frames = 0;
     interrupted = false;
     try {
-        transmit(interleaved, key, ordinal, words, "interrupted-opening-fixture", power, report, {}, {}, {},
+        transmit(coded, key, ordinal, words, "interrupted-opening-fixture", power, report, {}, {}, {},
             [&](std::uint64_t, std::uint64_t total) { total_frames = total; });
     } catch (const Error& error) {
         interrupted = std::string_view(error.what()) == "fixture interrupted UTC playback during the opening word";
     }
-    const auto expected_frames = std::uint64_t(interleaved.block_samples()) * words.size() *
-        rate / interleaved.iq_rate();
+    const auto expected_frames = std::uint64_t(coded.block_samples()) * words.size() * rate / coded.iq_rate();
     if (!interrupted || !report.supported || interrupted_opening_pcm.size() != 4096 ||
         total_frames != expected_frames ||
         std::abs(report.composite_mean_watts / power.fsk_watts - 1.) > .01 ||
         report.reconstructed_pep_watts < .99 * report.sampled_peak_watts ||
         report.reconstructed_pep_watts > report.calibrated_pep_watts)
-        throw std::runtime_error("Matrix ten-visit calibrated TX exceeded its bounded cell-dictionary workspace.");
-    const auto paired_schedule = make_schedule(interleaved, key, ordinal);
-    std::array<Sample, 2 * cell_samples> paired_iq{};
-    detail::long_tone_cell(paired_schedule, words.front(), 0,
-        std::span(paired_iq).first<cell_samples>());
-    detail::long_tone_cell(paired_schedule, words.front(), 0,
-        std::span(paired_iq).subspan<cell_samples, cell_samples>(), 1.f, interleaved.pair_offset_bins());
-    std::array<float, 2 * cell_samples> paired_input_i{}, paired_input_q{};
-    for (std::size_t i = 0; i < paired_iq.size(); ++i) {
-        paired_input_i[i] = paired_iq[i].real() * scale;
-        paired_input_q[i] = paired_iq[i].imag() * scale;
+        throw std::runtime_error("Coded Matrix MFSK calibrated TX failed: interrupted=" + std::to_string(interrupted) +
+            " supported=" + std::to_string(report.supported) + " pcm=" + std::to_string(interrupted_opening_pcm.size()) +
+            " frames=" + std::to_string(total_frames) + "/" + std::to_string(expected_frames) +
+            " mean=" + std::to_string(report.composite_mean_watts) + " sampled=" +
+            std::to_string(report.sampled_peak_watts) + " pep=" + std::to_string(report.reconstructed_pep_watts) +
+            " limit=" + std::to_string(report.calibrated_pep_watts));
+    const auto coded_data_start = scheduled_data_time(coded);
+    const auto coded_opening = utc_opening_address(coded_data_start, coded);
+    const auto coded_schedule = expected_utc_schedule(coded, key, coded_data_start, 0);
+    const auto coded_iq = modulate(coded, coded_schedule, payload);
+    const auto coded_word = static_cast<std::uint16_t>(payload ^ coded_schedule.word_mask);
+    if (coded.tone_samples() != 1280 || coded.fsk_rate_hz() != 6.25 ||
+        coded_schedule.tones.size() != coded.tone_count() || coded_iq.size() != coded.block_samples())
+        throw std::runtime_error("Coded Matrix MFSK lost its 6.25-symbol/s word geometry.");
+    for (std::size_t tone = 0; tone < coded.tone_count(); ++tone) {
+        const auto bin = static_cast<int>(coded_schedule.tones[tone].position[coded_word]) + first_bin;
+        const auto phase = static_cast<float>(coded_schedule.tones[tone].phase_quarters) *
+            static_cast<float>(std::numbers::pi / 2.);
+        const auto expected = std::polar(1.f, phase + 2.f * std::numbers::pi_v<float> * bin / cell_samples * 1279.f);
+        if (std::abs(coded_iq[(tone + 1) * coded.tone_samples() - 1] - expected) > 2.e-4f ||
+            std::abs(coded_iq[tone * coded.tone_samples()] - std::polar(1.f, phase)) > 1.e-6f)
+            throw std::runtime_error("Coded Matrix MFSK did not hold each selected tone with phase continuity.");
     }
-    std::array<float, 8192> paired_real{}, paired_imag{};
-    audio::Resampler paired_ref_i(interleaved.iq_rate(), rate), paired_ref_q(interleaved.iq_rate(), rate);
-    const auto paired_rp = paired_ref_i.process(paired_input_i, paired_real, false);
-    const auto paired_ip = paired_ref_q.process(paired_input_q, paired_imag, false);
-    if (paired_rp.produced != paired_ip.produced || paired_rp.produced < interrupted_opening_pcm.size())
-        throw std::runtime_error("Paired Matrix TX fixture did not generate its reference PCM.");
-    const auto paired_step = 2 * std::numbers::pi * interleaved.transmit_audio_center_hz() / rate;
+    const auto coded_pcm_reference = modulate_audio(coded, coded_schedule, words.front(),
+        static_cast<float>(std::sqrt(power.fsk_watts / power.calibrated_pep_watts)));
+    double measured_audio_peak = 0;
+    for (const auto sample : coded_pcm_reference)
+        measured_audio_peak = std::max(measured_audio_peak, std::abs(double(sample)));
+    if (measured_audio_peak > std::sqrt(power.fsk_watts / power.calibrated_pep_watts) * (1. + 1.e-6) ||
+        report.sampled_peak_watts != power.fsk_watts || report.reconstructed_pep_watts != power.fsk_watts ||
+        std::abs(report.full_scale_peak_fraction - std::sqrt(power.fsk_watts / power.calibrated_pep_watts)) > 1.e-12)
+        throw std::runtime_error("Coded Matrix MFSK calibrated PEP exceeded its constant-envelope power reference: audio=" +
+            std::to_string(measured_audio_peak) + " expected=" + std::to_string(std::sqrt(power.fsk_watts / power.calibrated_pep_watts)) +
+            " reported=" + std::to_string(report.full_scale_peak_fraction) + " sampled=" +
+            std::to_string(report.sampled_peak_watts) + " pep=" + std::to_string(report.reconstructed_pep_watts));
     for (std::size_t i = 0; i < interrupted_opening_pcm.size(); ++i) {
-        const auto expected = (paired_real[i] * std::cos(paired_step * i) -
-                               paired_imag[i] * std::sin(paired_step * i)) * drive;
+        const auto expected = coded_pcm_reference[i];
         if (std::abs(interrupted_opening_pcm[i] - expected) > 1.e-7)
-            throw std::runtime_error("Paired Matrix calibrated TX did not alternate its actual keyed frequencies.");
+            throw std::runtime_error("Coded Matrix MFSK calibrated TX did not transmit the selected tone.");
     }
     interrupted_opening_pcm.clear();
 
@@ -1514,16 +1524,24 @@ void require_extended_calibrated_transmit() {
     const auto last_position = schedule.tones.back().position[payload ^ schedule.word_mask];
     if (preview.first_hz + peak * preview.bin_spacing_hz != grid_center_hz + profile.position_hz(last_position))
         throw std::runtime_error("Extended Matrix preview lost the scheduled frequency of the final tone.");
-    const auto paired_preview = preview_transmission(interleaved, key, ordinal, words.front(),
+    const auto coded_preview = preview_transmission(coded, key, coded_schedule.ordinal, payload,
+        {.block_en0_db = 90, .utc_opening = coded_opening});
+    const auto coded_row = std::ranges::max_element(coded_preview.rows[4].power_db) -
+        coded_preview.rows[4].power_db.begin();
+    const auto next_position = coded_schedule.tones[1].position[coded_word];
+    const auto coded_peak_hz = coded_preview.first_hz + coded_row * coded_preview.bin_spacing_hz;
+    if (std::abs(coded_peak_hz - (grid_center_hz + coded.position_hz(next_position))) >
+        coded_preview.bin_spacing_hz / 2)
+        throw std::runtime_error("Coded Matrix MFSK preview did not show the next selected tone.");
+
+    auto maximum_coded = coded;
+    maximum_coded.copies = 256;
+    maximum_coded.validate();
+    const auto maximum_preview = preview_transmission(maximum_coded, key, ordinal, payload,
         {.block_en0_db = 90});
-    const auto paired_row_peak = std::ranges::max_element(paired_preview.rows[1].power_db) -
-        paired_preview.rows[1].power_db.begin();
-    const auto first_position = paired_schedule.tones.front().position[words.front() ^ paired_schedule.word_mask];
-    const auto paired_peak_hz = paired_preview.first_hz + paired_row_peak * paired_preview.bin_spacing_hz;
-    const auto expected_paired_hz = grid_center_hz + interleaved.position_hz(first_position) +
-        interleaved.pair_offset_bins() * interleaved.bin_spacing_hz();
-    if (std::abs(paired_peak_hz - expected_paired_hz) > paired_preview.bin_spacing_hz / 2)
-        throw std::runtime_error("Paired Matrix preview did not show the alternating upper frequency.");
+    if (maximum_preview.rows.size() != 512 ||
+        maximum_preview.rows.back().first_sample >= maximum_coded.block_samples())
+        throw std::runtime_error("Maximum-size coded Matrix MFSK preview did not stay within bounded FFT rows.");
 }
 
 constexpr datapump::matrix::Profile crystal_audio_profile() {

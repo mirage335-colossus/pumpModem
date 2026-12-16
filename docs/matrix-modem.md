@@ -1751,123 +1751,124 @@ and mode.
 
 #### Preferred FSK rates in Auto
 
-Console presets, edits, suite rows and the native link planner use the
-same rule. First resolve the normal qualified plan for the requested
-reserve, with the selected RF guards and dwell calendar. For an ordinary
-one-cell waveform the physical FSK rate already equals the base rate
-(6.25, 15.625, 31.25 or 62.5 Hz). When the reference needs a longer hold,
-Auto first considers admitted one-cell plans. It may instead use paired
-cells on the rolling power receiver. Explicit waveforms, the explicitly
-configured deep centered hold and Sub9 keep their own schedules.
+Console presets, edits, suite rows and the link planner share one rule.
+Resolve the reference plan at the requested reserve and RF dwell first.
+Keep successful one-cell plans (6.25, 15.625, 31.25 or 62.5 Hz). For a
+slower reference, try qualified one-cell alternatives first, then independent
+coded MFSK at 6.25 symbols/s where the ordinary audio passband, oscillators
+and channel allow it. Explicit waveforms and Sub9 retain their dedicated
+geometries. A wider IF, specialized tuning or a channel outside this
+receiver's coverage keeps its qualified alternative.
 
-Compare two costs per ten DATA bits at the same declared transmit power.
-Both the scheduled word duration and the integrated RF energy must be
-at most **10^0.6 ≈ 3.98107 times** the original values. A fourfold increase
-costs **6.0206 dB** and fails. Shared dwells count their mean elapsed time
-and emitted ramps. Rolling energy sums squared gain, including a partial
-last dwell. The reserve calculation still excludes the guarded samples
-from useful signal. The limit concerns airtime and energy. It is separate
-from the required receiver margin and the hardware's workspace admission.
+Compare scheduled DATA time and integrated RF energy per ten bits at
+the same transmit power. **Each cost must be at most 10^0.6 ≈ 3.98107
+times the reference.** Quadrupling either costs 6.0206 dB and fails.
+Packed words count their mean physical elapsed time and ramp energy.
+Rolling energy integrates squared gain, including a partial last dwell.
+Guard intervals contribute no useful signal to the reserve estimate.
+Estimated acquisition work must fit the nominal fast-link reference or
+stay within 15% of a more demanding reference. One-lane DSP workspace
+without diagnostic plots must fit twice the reference. Live admission
+charges the requested workers, source buffers, detector and tone scope.
 
-For example, at 30 MHz with 0 dBm, −174 dBm/Hz, 175 dB loss, no spread,
-a crystal baseband, IC-7100 RF and 3 dB reserve, the reference has
-78,336 cells per symbol. Auto selects 311,808 cells, a 3.98039× increase.
-Another 256-cell checkpoint would exceed 6 dB. At 40 W, 200 dB loss,
-−174 dBm/Hz and HF Best, the 144 MHz IC-7100 preset can use 15.625 Hz
-in 196.608 s. At 450 MHz the longer paired schedule exceeds the carrier
-coverage and the shorter pair misses the reserve. The 48-cell hold remains
-available. Reducing that loss to 197 dB permits paired cells.
+**Coded MFSK.** Each 160 ms symbol carries one independently permuted
+label on 32 positions spaced by 62.5 Hz, or 16 spaced by 125 Hz on wider
+compatible channels. A keyed shuffle interleaves copies of 32 label
+equations over the 1,024 possible words. Every occurrence has its own
+frequency permutation. Adjacent symbols may coincide naturally. There
+is no repeating pair, per-symbol oscillator reset, filler or extra gap.
+All positions make whole baseband cycles per symbol and share a phase
+reference across successive DATA words. RF dwell edges retain the
+ordinary physical guards and ramps. Fake FHSS represents a radio
+following the same keyed channel sequence at each end. The receiver
+works in the resulting audio passband. Both ends need compatible
+software and matching declarations. The simulation report distinguishes
+`coded_mfsk`, `fsk_rate_hz` and `tone_positions` from the base lattice.
 
-**Paired cells.** For M physical positions, independently choose one of
-M/2 pairs at each keyed visit. Position k in the lower half alternates
-with its partner k + M/2 in the upper half every 512 IQ samples. Both
-use the same keyed starting phase. Integer numbers of cycles per cell
-make each switch phase continuous. There is no added pause, RF retune,
-filler or clock reset. A visit still carries a single placement decision.
-The pair flag adds a byte to the address domain. Both ends must use
-the same plan and software that understands this waveform.
+**Receiver.** On the 8 kHz IQ stream the native CPU projects 128 samples
+coherently at a time on a 256-point FFT. When carrier uncertainty plus
+the two-sigma Doppler width is at most 1 Hz and oscillator diffusion
+is at most 0.5 rad/√s, ten phase-aligned complex coefficients add before
+squaring. That gives a 160 ms coherent aperture. Other links add the
+powers of ten 16 ms projections. Above 15.625 Hz combined uncertainty
+the projection also includes the adjacent ±31.25 Hz half-bins. This
+integrates the declared carrier range without estimating a separate
+frequency trajectory. The receiver accepts a carrier radius up to
+31.25 Hz and clock error up to 100 ppm. A required GPU search reports
+unavailable for this mode. Helper and cover are off.
 
-The rolling receiver sums the two partner powers before subtracting
-stationary interference. It normalizes the excess by √2 for disjoint
-FFT apertures. The power response quote includes oscillator and Doppler
-covariance. A look can straddle a switch. For lag L containing j samples
-on the upper frequency, the two orientations together give the folded
-lag weight cos(jθ) + cos((L−j)θ), with θ the pair separation in radians
-per sample. Sum the signed terms over the complete stencil, take the
-least response across all integer cuts and charge interpolation, motion,
-clock uncertainty and the reduced placement alphabet. A flat half-cell
-split gives 0.25 power in each central bin. With the extra noise aperture
-this can cost eight times the duration in the narrow-bin limit. A diffuse
-channel or a wider admitted stencil can give a different result.
+HF Worst declares 30 Hz spread and 7 ms differential delay. A common
+phase is unreliable across a 160 ms tone and changes of frequency or
+RF channel. The receiver accumulates soft evidence across those
+boundaries. At each candidate symbol subtract the mean over possible
+positions and use the conditional variance over those positions.
+Undo the frequency permutations and accumulate a vector per label
+equation. The resulting 32 vectors score all 1,024 words exactly for
+this additive statistic. One sliding spectral history serves every
+16 ms start, legal UTC address and clock slope (nine equally spaced
+trials when clock uncertainty is nonzero). No transmitted payload,
+arrival or measured channel phase is supplied to the search.
 
-The search retains all 1,024 word hypotheses. It rechecks the carrier
-bank, restart coverage and real passband for the proposed duration.
-On 8 kHz rolling links, try durations in quarter increments of the seed
-word, rounded down to whole checkpoints, including the last checkpoint
-within the cost ceiling. The 2.048 s acquisition grid remains available
-through 6,400 cells per symbol. Longer pairs use 16 merged checkpoints.
-At comparable durations (within 15% of the first fit), prefer shorter
-keyed visits, up to ten rounds. For either an independent or paired
-promotion, estimated acquisition work must fit the nominal fast-link
-reference or stay within 15% of a more demanding reference. One-lane
-workspace must fit twice the reference. These checks compare receiver
-geometries. Actual live worker and memory admission still applies.
-The dedicated 32 kHz IF
-retains its supported hold choices and coarse tuning keeps its lead-in.
-If no preferred plan qualifies, the original plan remains available.
+The provisional link estimate uses the finite-window Gaussian tap
+covariance and phase diffusion at the declared carrier edge. It charges
+correlated side-bin noise, subtraction of the row mean, acquisition
+cutoff, timing quantization, mean slope mismatch, differential delay
+and train-edge exposure. A fitted reserve does not establish a miss
+or false-admission probability.
 
-**Receiver limit.** With no RF shift, no spread, a crystal baseband,
-IC-7100 RF, 13 dB-Hz and 3 dB reserve, 32 independent 6.25 Hz copies
-would double duration to 163.84 s, within the RF budget. The 100 ppm
-affine search instead exceeds the work and memory checks. Its work
-estimate is 5.17 with 592 MB for one lane, versus 0.207 and 223 MB for
-the 81.92 s held plan. At 12 dB-Hz, 64 copies also exceed the RF budget.
+**HF Console example.** At 2 mW, 140 dB loss, −146 dBm/Hz, crystal
+baseband, IC-7100 at 30 MHz, HF Worst and 3 dB requested reserve,
+Auto sends 8,192 symbols per ten-bit word. With Fake FCC and Auto
+dwell, 124 symbols fit each 20 s dwell.
 
-Two consecutive two-second quiet windows after first scoring on the
-Ryzen 5 PRO 5650U (15,677,412 KiB RAM, native Release, CPU, 24 workers,
-UTC, at reserve, seed 15065, fresh noise) took 7.98 and 7.99 s for
-32 copies. Auto keeps the 0.78125 Hz hold, which took 0.117 and 0.097 s
-(75.5 MiB peak process RSS). At 18 dB-Hz it uses four independent
-6.25 Hz copies, taking 0.590 and 0.624 s (55.4 MiB). All windows had
-zero gaps. These bounded pushes measure ongoing unsuccessful acquisition
-on these cases, without the initial fill. They give no general capacity
-guarantee. Reconsider the rejected promotion if the full affine search
-can sustain the incoming stream within available memory.
+| RF setting | Mean scheduled seconds per word | Modeled margin | Observer seconds from emission | Observer/RX |
+|---|---:|---:|---:|---:|
+| Off | 1,310.72 | 3.080 dB | 850.55 | 0.649× |
+| Fake FCC, 20 s | 1,321.29 | 3.077 dB | 170,785 | 129.26× |
+| Fake FCC, 0.4 s | 1,638.40 | 3.010 dB | 216,432 | 132.10× |
 
-**HF Console example.** At 2 mW, 140 dB loss, −146 dBm/Hz, 30 MHz and
-HF Worst, the selected 15.625 Hz waveform switches every 64 ms. The
-32 physical positions are spaced by 62.5 Hz and the pair separation is
-1 kHz. The 320 visits last 20.48 s apiece. A word occupies 6,553.6 s
-and 13.1072 J with hopping off, twice the unpaired control below, for a
-modeled 3.074 dB margin. With Fake FCC and a 20 s dwell the estimate
-is 3.004 dB. The higher switching rate does not increase payload throughput.
+The [observer model](#observerrx-time) selects wideband energy here.
+Its sufficient observation time can exceed the duration of a single
+message. The retired alternating-pair waveform took 6,553.6 s and
+13.1072 J with hopping off. Its predictable pair structure gave a
+modeled 161 s observation time. The new waveform uses 2.62144 J with
+hopping off and restores the approximately 851 s estimate of the slower
+independent-visit control. These are detector-specific comparisons.
+A public amateur key permits an observer to run the receiver as well.
 
-The [observer estimate](#observerrx-time) assumes a known switch clock
-and one unknown pair per visit. A 0.5 ms delayed path changes sign
-between frequencies 1 kHz apart, invalidating a single coherent template
-across switches. The tone search drops the delayed overlap in each cell,
-then adds separate powers. A rolling dwell contributes only complete flat
-cells to this bound. The first-tone detector stops at the first switch.
-With hopping off the HF model gives about **161 s** to detection versus
-**851 s** for the unpaired reference. This is a modeled disadvantage
-for this case despite the faster switching. Neither bound is a field
-measurement of intercept probability.
+**Bounded native checks.** On a Ryzen 5 PRO 5650U with 15,677,412 KiB RAM,
+the native Release CPU receiver with 24 workers recovered payload 341
+at reserve under the 20 s Fake FCC declaration with a 168 ms arrival,
+−5.75 s UTC error and propagation seed 15771. It produced 8,192 detector
+and scope entries, then scored one physical quiet slot. At 0.4 s, seed
+15772, 175 ms arrival and +5.75 s UTC error, it recovered 341 and 557,
+then closed on quiet. A non-hopping replay with a 10.24 s interruption
+at 650.24 s and RF returning from −30 to +30 Hz (15045) also closed
+correctly. Wrong-key and noise-only controls (15043 and 15044) admitted
+no DATA. The backgrounds use fresh randomness. These are bounded checks.
 
-**Bounded native checks.** On a Ryzen 5 PRO 5650U the CPU receiver recovered
-and confirmed one physical quiet slot at the 3 dB reserve for nominal
-arrivals of 3.200, 3.216 and 3.232 s within 10.24 s, with the declared
-clock and diffuse channel active. Propagation seeds were 15041, 15042
-and 15049. The first two also had UTC errors of −5.75 and +5.75 s.
-Wrong-key and noise-only controls (15043 and 15044) admitted no DATA or
-completion. The restart replay (15045) removed 20.48 s starting at
-3,256.32 s. It recovered the transmitted word and closed on physical quiet.
-With Fake FCC, 20 s and 0.4 s dwells also recovered and closed at the
-reserve (seeds 15048 and 15448, 3.17 s arrival and −5.75 s UTC error).
-These independent-noise checks do not estimate error probabilities.
+With detector output on, two consecutive two-second unsuccessful
+acquisition windows after first score on the non-hopping HF case took
+0.646 and 0.663 s wall time (173.1 MiB peak process RSS, no input gaps).
+The 20 s Fake FCC profile took 0.901 and 0.956 s for the same two
+post-fill intervals using local Gaussian IQ noise (MT19937 seed 15779,
+16,000-sample pushes, 173.1 MiB peak RSS). It scored 15,360 then 16,640
+samples, with no gaps or admitted words. These short checks exclude
+initial fill and do not certify other hardware, audio devices or sustained
+streaming.
+
+The earlier 32-copy ordinary one-cell search on a flat 13 dB-Hz link
+used about four seconds per second of input after fill. It remains
+outside the automatic work budget. With a crystal baseband, no RF
+shift and a flat channel at 10 dB-Hz and 3 dB reserve, adding only
+short-look powers missed a 245.76 s word in a bounded trial (15891).
+Using a full coherent symbol recovered DATA and quiet in the 40.96 s
+word geometry for propagation seeds 15891 and 15892. This comparison
+includes a change of schedule and fresh backgrounds.
 
 #### Shorter rolling visits
 
-The **unpaired** reference remains selectable on the explicit 15.625 Hz
+The **held-tone** reference remains selectable on the explicit 15.625 Hz
 grid with 62.5 Hz spacing. The following equal-energy comparisons and
 checks describe that reference, before the final Auto preference.
 
@@ -1913,7 +1914,7 @@ plus an index per slot. Measurement and playback follow the same sequence,
 including the actual transitions and quiet slots.
 
 **Bounded native checks.** With a Ryzen 5 PRO 5650U, 24 software workers
-and CPU processing, the ten-round HF preset recovered the word and
+and CPU processing, the ten-round HF reference recovered the word and
 confirmed one scored quiet slot 3 dB below nominal C/N₀. The blind arrival
 was 3.17 s in a 10.24 s window with UTC errors of −5.75 and +5.75 s
 (propagation seeds 15041 and 15042). A wrong key and noise alone admitted
@@ -1925,7 +1926,7 @@ fill, with all input scored and no gaps. At 142 dB loss the five-round
 1,280-cell schedule recovered and closed at reserve with +5.75 s UTC
 error (15047).
 
-With Fake FCC, Auto selected a 20 s RF dwell and the same 10.24 s
+With Fake FCC, the rolling reference used a 20 s RF dwell and the same 10.24 s
 FSK slots at 3.37 dB margin. The forced 0.4 s RF dwell spends a larger
 fraction of the word in guards. The planner needed a 13,107.2 s word with
 five 81.92 s visits per symbol to meet the requested reserve. Both
@@ -2962,7 +2963,9 @@ so equal results are expected. The Console uses up to four significant
 figures to distinguish nearby ratios.
 
 The HF preset uses 2 mW, 140 dB path loss, −146 dBm/Hz noise and an
-IC-7100 shift oscillator. Earlier published estimates for other presets
+IC-7100 shift oscillator. See the [current HF example](#preferred-fsk-rates-in-auto)
+for the symbol rate, RF dwell and modeled observation times.
+Earlier published estimates for other presets
 and dwell settings used the previous calendar. Recalculate the link plan
 for the active settings to obtain the current estimate.
 

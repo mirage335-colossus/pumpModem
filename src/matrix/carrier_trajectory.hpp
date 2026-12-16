@@ -27,7 +27,7 @@ inline constexpr double wide_offset_response_extent_bins = 8.;
 inline bool rolling_carrier_pool_maxima(std::span<const float, projection_bins> power,
                                        const Profile& profile, unsigned first_bin, std::span<float> maxima) {
     if (std::ranges::any_of(power, [](float value) { return !std::isfinite(value); })) return false;
-    const auto positions = profile.label_positions();
+    const auto positions = profile.position_count();
     const auto stride = 2 * profile.position_stride();
     constexpr auto mask = projection_bins - 1;
     const auto keep_max = [](float a, float b) { return std::max(a, b); };

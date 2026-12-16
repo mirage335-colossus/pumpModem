@@ -12,6 +12,7 @@
 #include <cmath>
 #include <complex>
 #include <limits>
+#include <numbers>
 
 namespace datapump::matrix {
 namespace {
@@ -37,6 +38,8 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     const bool long_hold = profile.long_tone_energy()||profile.sub9();
     if (long_hold && (options.helper || options.cover_ratio > 0))
         throw Error("Extended weak-signal Matrix preview supports DATA-only waveforms.");
+    if (profile.coded_mfsk && (options.helper || options.cover_ratio > 0))
+        throw Error("Coded Matrix MFSK preview supports DATA-only waveforms.");
     if (profile.fhss.enabled() && (options.helper || options.cover_ratio > 0))
         throw Error("FHSS Matrix preview supports DATA-only waveforms.");
     if (options.helper) {
@@ -49,7 +52,8 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     const std::size_t lead = options.helper ? options.helper->lead_samples() : 0;
     const std::size_t tail = options.helper ? options.helper->tail_samples() : 0;
     const auto data_samples = profile.word_samples(ordinal);
-    if (!long_hold && (data_samples > maximum_preview_samples ||
+    const bool coded_mfsk = profile.coded_mfsk;
+    if (!long_hold && !coded_mfsk && (data_samples > maximum_preview_samples ||
         lead > maximum_preview_samples - data_samples ||
         tail > maximum_preview_samples - data_samples - lead))
         throw Error("Matrix transmit preview exceeds its bounded source capacity.");
@@ -58,19 +62,12 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     if (schedule.ordinal != ordinal) throw Error("Matrix preview UTC opening does not match the DATA word address.");
     std::vector<Sample> waveform;
     if (long_hold) {
-        // Retain one keyed cell per physical frequency in the repeating
-        // long-hold pattern so the rows show the actual FSK cadence.
-        const auto cells_per_tone = profile.paired_cells ? 2u : 1u;
-        waveform.resize(profile.tone_count() * cells_per_tone * cell_samples);
-        for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
+        // Retain one keyed cell per frequency in the repeating long hold.
+        waveform.resize(profile.tone_count() * cell_samples);
+        for (std::size_t tone = 0; tone < profile.tone_count(); ++tone)
             detail::long_tone_cell(schedule, word, tone,
-                std::span(waveform).subspan((tone * cells_per_tone) * cell_samples).first<cell_samples>());
-            if (profile.paired_cells)
-                detail::long_tone_cell(schedule, word, tone,
-                    std::span(waveform).subspan((tone * cells_per_tone + 1) * cell_samples).first<cell_samples>(),
-                    1.f, profile.pair_offset_bins());
-        }
-    } else {
+                std::span(waveform).subspan(tone * cell_samples).first<cell_samples>());
+    } else if (!coded_mfsk) {
         waveform = modulate(profile, schedule, word);
     }
     if (options.cover_ratio > 0) {
@@ -82,6 +79,8 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     const auto data_start = lead;
     const auto data_end = data_start + waveform.size();
     std::vector<Sample> composite;
+    // Coded MFSK renders just the requested FFT rows below, with no
+    // full-word allocation or ancillary signals.
     if (!lead && !tail) {
         composite = std::move(waveform);
     } else {
@@ -93,7 +92,7 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     if (options.helper)
         mix_helper(composite, profile, data_start, data_end, *options.helper, stop);
 
-    const auto total_rows = ((long_hold ? data_samples : composite.size()) + cell_samples - 1) / cell_samples;
+    const auto total_rows = ((long_hold || coded_mfsk ? data_samples : composite.size()) + cell_samples - 1) / cell_samples;
     const auto row_count = std::min(maximum_preview_rows, total_rows);
     const double noise_power = profile.data_energy_samples() /
         (std::pow(10.0, options.block_en0_db / 10.0) * cell_samples);
@@ -105,6 +104,35 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     result.noise_reference_db = 10 * std::log10(noise_power);
     const FloatPlan plan(preview_columns, stop);
     std::array<std::complex<float>, preview_columns> spectrum{};
+    const auto layout = profile.dwell_layout();
+    const auto fades = profile.train_fades(ordinal, {});
+    const auto coded_sample = [&](std::size_t sample) -> Sample {
+        auto slot = sample / profile.tone_samples();
+        float gain = 1.f;
+        if (profile.guarded_hops()) {
+            const auto group = layout.locate(ordinal, sample).group;
+            const auto edge = profile.group_envelope(group, ordinal);
+            if (sample < edge.begin || sample >= edge.end) return {};
+            const auto first = group * layout.tones;
+            const auto onset = profile.tone_offset(first, ordinal);
+            const auto last = std::min<std::size_t>(first + layout.tones, profile.tone_count()) - 1;
+            slot = sample < onset ? first : std::min<std::size_t>(
+                last, first + (sample - onset) / profile.tone_samples());
+            const auto ramp = profile.ramp_samples();
+            const auto fade = [ramp](std::size_t i) {
+                return float(.5 - .5 * std::cos(std::numbers::pi * double(i) / (ramp - 1)));
+            };
+            if (edge.ramp_up && sample < onset) gain = fade(sample - edge.begin);
+            if (edge.ramp_down && edge.end - sample <= ramp) gain = fade(edge.end - 1 - sample);
+            if (fades.previous && sample < ramp) gain *= fade(sample);
+            if (fades.next && data_samples - sample <= ramp) gain *= fade(data_samples - 1 - sample);
+        }
+        const auto& tone = schedule.tones[slot];
+        const auto bin = int(tone.position[word ^ schedule.word_mask]) + first_bin;
+        const auto phase = tone.phase_quarters * (cell_samples / 4u) +
+            unsigned(bin) * unsigned(sample - profile.tone_offset(slot, ordinal));
+        return Sample(detail::iq_grid_phases()[phase & (cell_samples - 1u)]) * gain;
+    };
     const double row_stride = row_count == total_rows ? 1.0 :
         static_cast<double>(total_rows) / row_count;
     for (std::size_t row_index = 0; row_index < row_count; ++row_index) {
@@ -112,19 +140,20 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
             if (stop.stop_requested()) throw Error("Matrix transmit preview stopped.");
             execution::checkpoint();
         }
-        auto source_row = std::min(total_rows - 1,
+        const auto source_row = std::min(total_rows - 1,
             static_cast<std::size_t>(std::floor(row_index * row_stride)));
-        if (profile.paired_cells && ((source_row & 1u) != (row_index & 1u)) && source_row + 1 < total_rows)
-            ++source_row;
         const auto first_sample = source_row * cell_samples;
-        const auto cells_per_tone = profile.paired_cells ? 2u : 1u;
         const auto stored_sample = long_hold ?
-            ((source_row / profile.cells_per_tone) * cells_per_tone +
-             (profile.paired_cells ? (source_row % profile.cells_per_tone) % 2 : 0)) * cell_samples : first_sample;
-        const auto available = std::min<std::size_t>(cell_samples, composite.size() - stored_sample);
+            (source_row / profile.cells_per_tone) * cell_samples : first_sample;
+        const auto available = coded_mfsk ? std::min<std::size_t>(cell_samples, data_samples - first_sample) :
+            std::min<std::size_t>(cell_samples, composite.size() - stored_sample);
         spectrum.fill({});
-        std::copy_n(composite.begin() + static_cast<std::ptrdiff_t>(stored_sample),
-                    available, spectrum.begin());
+        if (coded_mfsk) {
+            for (std::size_t i = 0; i < available; ++i) spectrum[i] = coded_sample(first_sample + i);
+        } else {
+            std::copy_n(composite.begin() + static_cast<std::ptrdiff_t>(stored_sample),
+                        available, spectrum.begin());
+        }
         if (long_hold && profile.fhss.enabled()) {
             for (std::size_t i = 0; i < available; ++i)
                 spectrum[i] *= profile.fhss_gain(first_sample + i);

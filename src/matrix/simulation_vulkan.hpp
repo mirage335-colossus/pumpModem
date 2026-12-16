@@ -38,9 +38,6 @@ struct SimulationVulkanSource {
     std::span<const std::uint32_t> tones;
     std::span<const std::complex<double>> phases;
     std::span<const std::array<std::complex<double>, interpolation_phases>> response;
-    // When nonzero, each odd 512-sample cell uses this upper-grid offset
-    // while retaining the visit's keyed lower-grid tone and phase.
-    std::uint32_t pair_offset_bins = 0;
     bool restart_phase = false;
 };
 

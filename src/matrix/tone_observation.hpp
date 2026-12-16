@@ -341,10 +341,7 @@ private:
         if (profile_.fhss.enabled()) {
             const auto dwell = profile_.dwell_samples();
             const auto phase = profile_.dwell_phase(schedule_.ordinal);
-            const auto offset = transmit_scope_offset(profile_, slot, schedule_.ordinal);
-            if (profile_.paired_cells && (offset / cell_samples) % 2)
-                tone.position += int(profile_.pair_offset_bins());
-            const auto hop = (phase + offset) / dwell;
+            const auto hop = (phase + transmit_scope_offset(profile_, slot, schedule_.ordinal)) / dwell;
             tone.hop_shift_hz = hop == (phase + profile_.tone_offset(slot, schedule_.ordinal)) / dwell ?
                 profile_.fhss.shifts_hz[planned.fhss_channel] :
                 fhss_shifts(profile_, key_, schedule_.ordinal, schedule_.utc_opening, hop, 1).front();

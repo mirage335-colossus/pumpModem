@@ -245,9 +245,10 @@ struct Profile {
     std::optional<double> absolute_carrier_hz{};
     unsigned cdma_channel = 0;
     Fhss fhss{};
-    // Each rolling visit addresses a pair. Alternate its two grid positions
-    // every cell, preserving the slower public placement and acquisition clocks.
-    bool paired_cells = false;
+    static constexpr unsigned mfsk_look_samples = 128, mfsk_looks = 10;
+    static constexpr unsigned mfsk_clock_trials = 9;
+    // Code a keyed MFSK symbol over ten 16 ms FFT intervals at 6.25 symbols/s.
+    bool coded_mfsk = false;
 
     ChannelAddress channel_address() const;
     double nominal_carrier_hz() const {
@@ -261,22 +262,10 @@ struct Profile {
     constexpr unsigned compact_rolling_copies() const {
         return position_pool == PositionPool::hf_wide_offset && waveform == Waveform::wide_125 ? 2u : 1u;
     }
-    // Paired holds can land between catalogue levels. Keep the 2.048 s
-    // checkpoint through 6400 cells so extra duration can buy more visits
-    // without reducing timing resolution. Beyond this use merged rows.
-    static constexpr unsigned paired_checkpoint_factor(unsigned total) { return total <= 6400 ? 2 : 16; }
-    constexpr bool paired_rolling_hold() const {
-        if (!paired_cells || !wide_offset_pool() || iq_rate() != 8000 || position_count() < 8 ||
-            !copies || copies > max_rolling_visits || cells_per_tone > wide_offset_long_tone_holds.back() / copies)
-            return false;
-        const auto checkpoint = long_tone_checkpoint_cells * paired_checkpoint_factor(copies * cells_per_tone);
-        return cells_per_tone >= min_rolling_visit_checkpoints * checkpoint && cells_per_tone % checkpoint == 0;
-    }
     // A partition of a single catalogue hold retains its original clock.
     // Keep at least three checkpoints per visit, clear of the dedicated
     // short-SSB confirmation geometries and the four-position code.
     constexpr bool interleaved_rolling_waveform() const {
-        if (paired_cells) return copies > 1 && paired_rolling_hold();
         if (copies < 2 || copies > max_rolling_visits || !wide_offset_pool() || iq_rate() != 8000 ||
             compact_rolling_copies() != 1 || cells_per_tone > wide_offset_long_tone_holds.back() / copies)
             return false;
@@ -311,7 +300,6 @@ struct Profile {
             cells_per_tone == short_wide_offset_two_checkpoint_hold);
     }
     constexpr bool valid_rolling_tone_hold() const {
-        if (paired_cells && iq_rate() == 8000 && !short_ssb_rolling_waveform()) return paired_rolling_hold();
         return wide_capture_rolling_waveform() || interleaved_rolling_waveform() ||
             (iq_rate() == 8000 && copies == compact_rolling_copies() &&
             (cells_per_tone != short_wide_offset_two_checkpoint_hold || position_pool == PositionPool::hf_full_rolling) &&
@@ -374,7 +362,7 @@ struct Profile {
         }
     }
     constexpr double tone_spacing_hz() const { return bin_spacing_hz() * position_stride(); }
-    constexpr double fsk_rate_hz() const { return iq_rate_hz() / (paired_cells ? cell_samples : tone_samples()); }
+    constexpr double fsk_rate_hz() const { return iq_rate_hz() / tone_samples(); }
     constexpr std::uint32_t spacing_interval_samples() const { return cell_samples / position_stride(); }
     constexpr std::size_t position_begin() const {
         if (waveform != Waveform::standard)
@@ -397,8 +385,6 @@ struct Profile {
         }
         return grid_positions;
     }
-    constexpr std::size_t label_positions() const { return paired_cells ? position_count() / 2 : position_count(); }
-    constexpr unsigned pair_offset_bins() const { return paired_cells ? unsigned(label_positions() * position_stride()) : 0u; }
     constexpr std::size_t position_extent() const { return 1 + (position_count() - 1) * position_stride(); }
     constexpr bool contains_position(std::size_t index) const {
         return index >= position_begin() && index - position_begin() < position_extent() &&
@@ -418,9 +404,11 @@ struct Profile {
         return iq_samples / rate <= (std::numeric_limits<std::size_t>::max() - remainder) / audio_rate;
     }
     constexpr std::size_t tone_count() const { return symbols * std::size_t(copies); }
-    constexpr std::size_t tone_samples() const { return cell_samples * std::size_t(cells_per_tone); }
-    // The old in-band pair waveform and illustrated RF hops share the
-    // guarded renderer. Rolling holds retain their checkpoint geometry.
+    constexpr std::size_t tone_samples() const {
+        return coded_mfsk ? std::size_t(mfsk_looks) * mfsk_look_samples : cell_samples * std::size_t(cells_per_tone);
+    }
+    // Illustrated RF hops use the guarded renderer. Rolling holds retain their
+    // checkpoint geometry.
     constexpr bool guarded_hops() const { return hopping || (fhss.enabled() && !long_tone_energy()); }
     constexpr std::size_t dwell_samples() const {
         return hopping ? hop_samples : std::size_t(iq_rate()) * fhss.dwell_ms / 1000;
@@ -596,7 +584,6 @@ struct Profile {
         // Direct wide capture keeps two timing looks per held tone.
         if (wide_capture_rolling_waveform())
             return cells_per_tone / (2 * long_tone_checkpoint_cells);
-        if (paired_rolling_hold()) return paired_checkpoint_factor(rolling_hold_cells());
         if (wide_offset_pool()) return wide_offset_checkpoint_factor(rolling_hold_cells());
         return long_tone_checkpoint_factor(copies * cells_per_tone, iq_rate());
     }
@@ -606,7 +593,8 @@ struct Profile {
     }
     constexpr unsigned acquisition_step_samples() const {
         if (sub9()) return 8;
-        return long_tone_energy() ? rolling_checkpoint_cells() * long_checkpoint_factor() * cell_samples : cell_samples / 8;
+        return coded_mfsk ? mfsk_look_samples :
+            long_tone_energy() ? rolling_checkpoint_cells() * long_checkpoint_factor() * cell_samples : cell_samples / 8;
     }
     constexpr unsigned short_ssb_confirmation_starts() const {
         if (!short_ssb_rolling_waveform() || address_mode != AddressMode::utc) return 0;
@@ -697,6 +685,18 @@ struct Schedule {
     std::optional<std::uint64_t> utc_opening;
 };
 
+namespace detail {
+struct MfskCode {
+    struct Placement {
+        std::array<std::uint8_t, symbols> position{};
+        std::uint8_t symbol{};
+        std::uint32_t offset{};
+    };
+    std::array<std::array<std::uint8_t, words>, symbols> labels{};
+    std::vector<Placement> tones;
+};
+}
+
 // Chunkable real-audio rendering for long held-tone profiles.
 class AudioWaveform {
 public:
@@ -724,6 +724,7 @@ private:
 
 Schedule make_schedule(const Profile&, const Crypto&, std::uint64_t ordinal);
 Schedule make_utc_opening_schedule(const Profile&, const Crypto&, std::uint64_t opening);
+detail::MfskCode make_mfsk_code(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t& word_mask);
 // A bounded slice of the illustrated word-relative RF schedule. Random access
 // avoids retaining millions of hops for a multi-day rolling word.
 std::vector<double> fhss_shifts(const Profile&, const Crypto&, std::uint64_t ordinal,
@@ -740,7 +741,7 @@ namespace detail {
 const std::array<std::complex<double>, cell_samples>& iq_grid_phases();
 // Repeatable cell for a validated schedule, payload and tone slot.
 void long_tone_cell(const Schedule&, std::uint16_t payload, std::size_t slot,
-                    std::span<Sample, cell_samples>, float amplitude = 1.f, unsigned offset_bins = 0);
+                    std::span<Sample, cell_samples>, float amplitude = 1.f);
 }
 
 } // namespace datapump::matrix

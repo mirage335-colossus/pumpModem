@@ -6,6 +6,7 @@
 #include "datapump/types.hpp"
 
 #include "carrier_correction.hpp"
+#include "coded_mfsk.hpp"
 #include "carrier_trajectory.hpp"
 #include "restart_scoring.hpp"
 
@@ -115,6 +116,24 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
     const auto deepest = profile.long_checkpoint_factor() == max_long_checkpoint_factor;
     const auto addresses = profile.utc_exact_calendar() ?
         (deepest ? max_long_utc_candidates : max_utc_candidates) : max_utc_menu;
+    if (profile.coded_mfsk) {
+        // Address rebasing can temporarily own two compact map banks.
+        const auto code = add(sizeof(detail::MfskCode), multiply(tones, sizeof(detail::MfskCode::Placement)));
+        auto bytes = add(receiver_base_bytes, multiply(2 * addresses, code));
+        bytes = add(bytes, detail::MfskBank::workspace(profile));
+        bytes = add(bytes, multiply(detail::MfskBank::input_capacity(profile), sizeof(Sample)));
+        if (search.keep_detector) {
+            // A new receipt can coexist with the last acquisition observation.
+            bytes = add(bytes, multiply(tones, 2 * sizeof(DetectorRow)));
+            if (search.keep_tone_scope) {
+                // One expanded schedule, the scope projections and their IF traces.
+                bytes = add(bytes, multiply(tones, sizeof(Tone) + sizeof(ScopeTone) +
+                    sizeof(std::complex<double>) + 512 * sizeof(Sample)));
+            }
+        }
+        bytes = add(bytes, use.simulation_source_bytes);
+        return add(bytes, multiply(use.worker_stack_bytes, use.workers));
+    }
     const auto tracked_starts = std::uint64_t{2} * search.tracking_radius_steps(profile) + 1;
     const auto rolling_starts = std::max(tracked_starts, std::uint64_t{profile.short_ssb_confirmation_starts()});
     const auto coarse_starts = profile.sub9() ? sub9_starts_per_group :

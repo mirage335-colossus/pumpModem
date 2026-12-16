@@ -144,6 +144,8 @@ struct Search {
     // Dedicated 32 kHz rolling carrier bank for a guarded microwave IF.
     bool wide_eme_carrier_bank = false;
     std::optional<ClockSync> clock_sync{};
+    // Combine the ten complex looks before taking power on stable links.
+    bool mfsk_coherent_symbol = false;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.

@@ -314,9 +314,9 @@ std::optional<Waveform> waveform_choice(std::string_view id) {
 std::string waveform_description(const datapump::matrix::Profile& profile) {
     auto description=launch_command::format_number(profile.fsk_rate_hz())+" Hz rate / "+
         launch_command::format_number(profile.tone_spacing_hz())+" Hz spacing";
-    if(profile.paired_cells)
-        description+=" · paired FSK · "+launch_command::format_number(profile.tone_samples()/profile.iq_rate_hz())+
-            " s keyed visit";
+    if(profile.coded_mfsk)
+        description+=" · independently keyed MFSK · "+launch_command::format_number(profile.tone_samples()/profile.iq_rate_hz())+
+            " s per tone";
     return description;
 }
 void write_airtime(std::ostream& output,double seconds) {
@@ -1136,11 +1136,22 @@ struct Controller::Impl {
     }
 
     void show_effective_geometry() {
-        const auto automatic=wide_offset_active()||sub9_active();
+        const bool coded=applied_link&&applied_link->profile.coded_mfsk;
+        const auto automatic=wide_offset_active()||sub9_active()||coded;
         for(const auto field:{Field::matrix_hold,Field::matrix_copies,Field::matrix_position_pool,Field::matrix_hopping})
             fields[index(field)].enabled=!sub9_active();
-        fields[index(Field::matrix_hold)].display_text=automatic?
-            std::to_string(applied_link->profile.cells_per_tone)+" cells (Auto)":std::string{};
+        auto& copies=fields[index(Field::matrix_copies)];
+        copies.options={{"1","1"},{"2","2"},{"4","4"},{"8","8"},{"16","16"},
+            {"32","32"},{"64","64"}};
+        if(coded) {
+            const auto count=std::to_string(applied_link->profile.copies);
+            if(std::ranges::none_of(copies.options,[&](const auto& option){return option.id==count;}))
+                copies.options.push_back({count,count+" (Auto)",false});
+        }
+        fields[index(Field::matrix_hold)].display_text=coded?
+            launch_command::format_number(applied_link->profile.tone_samples()/applied_link->profile.iq_rate_hz())+
+                " s MFSK tone (Auto)":automatic?
+                    std::to_string(applied_link->profile.cells_per_tone)+" cells (Auto)":std::string{};
         fields[index(Field::matrix_copies)].display_text=automatic?
             std::to_string(applied_link->profile.copies)+" (Auto)":std::string{};
         fields[index(Field::matrix_position_pool)].display_text=automatic?
@@ -1202,11 +1213,15 @@ struct Controller::Impl {
         auto configured=configured_profile();
         if(!wide_offset_active()&&!sub9_active()) {
             if(applied_link) {
-                configured.audio_carrier_hz=applied_link->profile.audio_carrier_hz;
-                configured.rf_shift_hz=applied_link->profile.rf_shift_hz;
-                configured.absolute_carrier_hz=applied_link->profile.absolute_carrier_hz;
-                configured.cdma_channel=applied_link->profile.cdma_channel;
-                configured.fhss=applied_link->profile.fhss;
+                const auto& applied=applied_link->profile;
+                configured.coded_mfsk=applied.coded_mfsk&&configured.waveform==applied.waveform&&
+                    configured.copies==applied.copies&&configured.cells_per_tone==applied.cells_per_tone&&
+                    configured.position_pool==applied.position_pool&&configured.hopping==applied.hopping;
+                configured.audio_carrier_hz=applied.audio_carrier_hz;
+                configured.rf_shift_hz=applied.rf_shift_hz;
+                configured.absolute_carrier_hz=applied.absolute_carrier_hz;
+                configured.cdma_channel=applied.cdma_channel;
+                configured.fhss=applied.fhss;
             } else {
                 const auto inputs=link_inputs(accepted_link_settings);
                 inputs.apply_channel(configured);
@@ -1553,7 +1568,7 @@ struct Controller::Impl {
                 display<<"Active waveform · "<<waveform_description(active);
                 if(active.long_tone_energy())
                     display<<" · "<<active.copies<<(active.copies==1?" visit":" visits")
-                        <<(active.paired_cells?" per symbol · ":" per tone · ")
+                        <<" per tone · "
                         <<active.cells_per_tone<<" cells per visit";
                 display<<'\n';
             }
@@ -1623,9 +1638,12 @@ struct Controller::Impl {
                     display<<"25 mHz nominal bandwidth · five tones · "
                         <<launch_command::format_number(plan.profile.tone_samples()/plan.profile.iq_rate_hz())
                         <<" s per tone\n";
-                if(plan.profile.long_tone_energy())
+                if(plan.profile.coded_mfsk)
+                    display<<plan.profile.tone_count()<<" symbols · 160 ms each · "
+                        <<(plan.search.mfsk_coherent_symbol?"160 ms":"16 ms")<<" coherent integration · ";
+                else if(plan.profile.long_tone_energy())
                     display<<plan.profile.copies<<(plan.profile.copies==1?" visit":" visits")
-                        <<(plan.profile.paired_cells?" per symbol · ":" per tone · ")
+                        <<" per tone · "
                         <<plan.profile.cells_per_tone<<" cells per visit · ";
                 else
                     display<<plan.profile.copies<<" copies · "<<plan.profile.cells_per_tone<<" cells per tone · ";
@@ -1665,10 +1683,7 @@ struct Controller::Impl {
                     } else display<<"Observer · no supported 90% detection estimate\n";
                 }
                 if(plan.uninterrupted_margin_db) {
-                    if(plan.profile.paired_cells)
-                        display<<plan.profile.tone_count()<<" keyed tone visits with paired physical FSK · ";
-                    else
-                        display<<plan.profile.tone_count()<<" tone visits in two independently keyed rounds · ";
+                    display<<plan.profile.tone_count()<<" tone visits in two independently keyed rounds · ";
                     display<<"contrast modeled with "<<100.*plan.modeled_outage_fraction<<"% tone loss\n"
                         <<"Uninterrupted margin "<<*plan.uninterrupted_margin_db<<" dB\n";
                 }
@@ -1680,6 +1695,10 @@ struct Controller::Impl {
                         <<(millihertz?" mHz":" Hz")<<" declared carrier envelope\n"<<std::setprecision(2);
                     if(plan.search.long_diffuse_translations)
                         display<<"Common Doppler search · 3 carrier trials\n";
+                } else if(plan.profile.coded_mfsk) {
+                    display<<"Carrier coverage ±"<<plan.search.carrier_radius_hz<<" Hz · ±"
+                        <<plan.search.clock_trial_ppm<<" ppm clock · "
+                        <<(plan.search.spread?"center and two side bins":"center bin")<<"\n";
                 } else if(plan.profile.sub9()) {
                     display<<"Search ±"<<launch_command::format_number(1000. * plan.search.carrier_radius_hz)
                         <<" mHz · 200 s FFT power looks\n";
@@ -1692,8 +1711,8 @@ struct Controller::Impl {
                 else if(!plan.search.clock_trial_ppm&&plan.declared_clock_error_ppm>0.)
                     display<<"Nominal clock trial · ±"<<plan.declared_clock_error_ppm<<" ppm budgeted for flat tones\n";
                 if(plan.block_en0_db>100)display<<"Simulated block E/N₀ caps at 100 dB.\n";
-                if(plan.profile.long_tone_energy()) {
-                    display<<(plan.profile.paired_cells?"Paired FSK rolling power search · ":"Long-tone rolling power search · ")
+                if(plan.profile.long_tone_energy()||plan.profile.coded_mfsk) {
+                    display<<(plan.profile.coded_mfsk?"Independent MFSK · ":"Long-tone rolling power search · ")
                         <<static_cast<double>(plan.profile.acquisition_step_samples())/
                         plan.profile.iq_rate_hz()<<" s acquisition step\n";
                     if(!plan.search.carrier_slew_hz_per_second&&plan.search.long_carrier_wander_hz>0)
@@ -1745,7 +1764,7 @@ struct Controller::Impl {
             fields[index(Field::matrix_hold)].selected=std::to_string(plan.profile.cells_per_tone);
             fields[index(Field::matrix_hopping)].selected="off";
         }
-        if(plan.profile.long_tone_energy()||plan.profile.sub9())prepare_long_tone_fields();
+        if(plan.profile.long_tone_energy()||plan.profile.sub9()||plan.profile.coded_mfsk)prepare_long_tone_fields();
         else if(plan.profile.fhss.enabled()) {
             for(const auto field:{Field::matrix_helper_tx,Field::matrix_helper_live_tx,
                 Field::matrix_helper_sim_assist,Field::matrix_helper_live_assist})
@@ -1856,9 +1875,9 @@ struct Controller::Impl {
             status.remove_prefix(live_status_prefix.size());
             console<<live_status_prefix<<"FSK "<<launch_command::format_number(link.profile.fsk_rate_hz())
                 <<"Hz/"<<launch_command::format_number(link.profile.tone_spacing_hz())<<"Hz rate/spacing";
-            if(link.profile.paired_cells)
+            if(link.profile.coded_mfsk)
                 console<<separator<<launch_command::format_number(link.profile.tone_samples()/link.profile.iq_rate_hz())
-                    <<" s keyed visit";
+                    <<" s per keyed tone";
         } else {
             console<<"FSK "<<waveform_description(link.profile);
         }
@@ -2182,10 +2201,13 @@ struct Controller::Impl {
             out<<" · planned "<<std::fixed<<std::setprecision(test.suite==SpreadTestSuite::acoustic?2:1)
                 <<test.path_loss_db<<" dB loss · DATA ";
             write_airtime(out,test.plan.word_seconds);
-            if(test.plan.profile.sub9()||test.plan.profile.paired_cells)
+            if(test.plan.profile.sub9()||test.plan.profile.coded_mfsk)
                 out<<" · "<<launch_command::format_number(test.plan.profile.fsk_rate_hz())<<" Hz rate";
-            out<<" · "<<launch_command::format_number(test.plan.profile.tone_spacing_hz())<<" Hz spacing · "
-                <<test.plan.profile.cells_per_tone<<(test.plan.profile.paired_cells?" cells per paired visit":" cells per tone");
+            out<<" · "<<launch_command::format_number(test.plan.profile.tone_spacing_hz())<<" Hz spacing · ";
+            if(test.plan.profile.coded_mfsk)
+                out<<launch_command::format_number(test.plan.profile.tone_samples()/test.plan.profile.iq_rate_hz())
+                    <<" s per coded tone";
+            else out<<test.plan.profile.cells_per_tone<<" cells per tone";
             if(test.plan.profile.copies!=1)out<<" × "<<test.plan.profile.copies<<" copies";
             if(test.fhss.channels.enabled()) {
                 const auto& hops=test.plan.profile.fhss;
@@ -4267,8 +4289,9 @@ void Controller::activate(Command command) {
                 "Simulation cover power ratio must be from 0 through 16 (linear); 0 is Off";
             ++impl_->revision;return;
         }
-        if(long_tone&&simulation.cover_power_ratio>0) {
-            report_error("Long-tone simulation requires zero cover power.");
+        if((long_tone||profile.coded_mfsk)&&simulation.cover_power_ratio>0) {
+            report_error(profile.coded_mfsk?"Coded MFSK simulation requires zero cover power.":
+                                   "Long-tone simulation requires zero cover power.");
             return;
         }
         if(impl_->fields[index(Field::matrix_helper_tx)].selected=="on") {
@@ -4330,8 +4353,9 @@ void Controller::activate(Command command) {
             impl_->fields[index(Field::matrix_status)].text="Radio calibration inputs are invalid";
             ++impl_->revision;return;
         }
-        if(long_tone&&*cover>0) {
-            report_error("Long-tone transmission requires zero cover power.");
+        if((long_tone||profile.coded_mfsk)&&*cover>0) {
+            report_error(profile.coded_mfsk?"Coded MFSK transmission requires zero cover power.":
+                                   "Long-tone transmission requires zero cover power.");
             return;
         }
         datapump::matrix::RadioPower power{*fsk,*cover,*reference};
