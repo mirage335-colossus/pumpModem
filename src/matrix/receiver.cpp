@@ -986,9 +986,16 @@ struct Receiver::Impl {
     void date_capture(UtcTime time, std::optional<double> uncertainty) {
         capture_utc = CaptureAnchor{time, received,
             search.clock_sync ? search.clock_sync->window(uncertainty) : UtcArrivalWindow{}};
-        if ((!long_power && !profile.sub9()) || profile.address_mode != AddressMode::utc) return;
+        if ((!long_power && !mfsk && !profile.sub9()) || profile.address_mode != AddressMode::utc) return;
 
-        const auto spacing = std::uint64_t(std::ceil(60 * profile.iq_rate_hz()));
+        auto spacing = std::uint64_t(std::ceil(60 * profile.iq_rate_hz()));
+        if (mfsk) {
+            // Coded words can run for hours. Target half a timing step
+            // of slip at 100 ppm, retaining at most one date per minute
+            // on slower grids. Short words can use the latest stamp.
+            spacing = std::min(spacing, std::uint64_t(aperture_step) * 5000);
+            if (block < spacing) return;
+        }
         if (long_capture_history.empty() || received - long_capture_history.back().sample >= spacing) {
             long_capture_history.push_back(*capture_utc);
         } else if (long_capture_history.back().sample == received) {

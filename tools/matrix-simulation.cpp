@@ -23,6 +23,7 @@
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -704,6 +705,15 @@ Work work_delta(const Work& before, const Work& after) {
         .total_seconds = after.total_seconds - before.total_seconds};
 }
 
+// Preserve fractional dial and carrier settings without changing the
+// precision of the remaining plan and replay statistics.
+std::string frequency_hz(double value) {
+    std::array<char, 64> buffer;
+    const auto result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
+    if (result.ec != std::errc{}) throw std::runtime_error("Cannot format Matrix frequency");
+    return {buffer.data(), result.ptr};
+}
+
 std::string_view channel_id(Channel channel) {
     switch (channel) {
     case Channel::flat: return "flat";
@@ -1179,7 +1189,8 @@ int main(int argc, char** argv) {
                 inputs.carrier_slew_hz_per_second ? std::string_view{"custom"} :
                 oscillator_environment_id(inputs.oscillator_environment);
             std::cout << "link_auto=1 plan_fits=" << planned->fits << " waveform=" << waveform_id(profile.waveform)
-                      << " cdma_channel=" << profile.cdma_channel << " rf_shift_hz=" << profile.rf_shift_hz
+                      << " cdma_channel=" << profile.cdma_channel << " rf_shift_hz=" << frequency_hz(profile.rf_shift_hz)
+                      << " nominal_carrier_hz=" << frequency_hz(profile.nominal_carrier_hz())
                       << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
                       << " fsk_rate_hz=" << profile.fsk_rate_hz() << " coded_mfsk=" << profile.coded_mfsk
                       << " tone_positions=" << profile.position_count()
@@ -1206,7 +1217,7 @@ int main(int argc, char** argv) {
                       << " planned_automatic_tuning=" << planned->requires_automatic_tuning
                       << " planned_lead_in_repeats=" << planned->recommended_lead_in_repeats
                       << " estimated_tuning_seconds=" << planned->estimated_tuning_seconds
-                      << " planned_receive_audio_center_hz=" << profile.receive_audio_center_hz()
+                      << " planned_receive_audio_center_hz=" << frequency_hz(profile.receive_audio_center_hz())
                       << " planned_daily_carrier=" << (planned->search.long_carrier_wander_hz > 0.f &&
                                                          !planned->search.carrier_slew_hz_per_second)
                       << " planned_adaptive_sections=" << planned->search.wide_offset_section_bins.size()
@@ -1339,7 +1350,7 @@ int main(int argc, char** argv) {
                                                          oscillator.carrier_slew_hz_per_second ? "aperiodic" : "daily")
                           << " simulated_clock_bound_ppm=" << oscillator.clock_bound_ppm
                           << " simulated_rf_bound_ppm=" << oscillator.rf_bound_ppm
-                          << " simulated_rf_shift_hz=" << oscillator.shift_hz
+                          << " simulated_rf_shift_hz=" << frequency_hz(oscillator.shift_hz)
                           << " simulated_shared_reference=" << oscillator.shared_reference
                           << " simulated_phase_rad_sqrt_s=" << oscillator.phase_rad_sqrt_s
                           << " min_simulated_clock_ppm=" << oscillator.minimum_clock_ppm
@@ -1592,7 +1603,8 @@ int main(int argc, char** argv) {
         }
         std::cout << "trials=" << options.trials << " jobs=" << options.jobs
                   << " waveform=" << waveform_id(profile.waveform) << " iq_rate=" << profile.iq_rate_hz()
-                  << " cdma_channel=" << profile.cdma_channel << " rf_shift_hz=" << profile.rf_shift_hz
+                  << " cdma_channel=" << profile.cdma_channel << " rf_shift_hz=" << frequency_hz(profile.rf_shift_hz)
+                  << " nominal_carrier_hz=" << frequency_hz(profile.nominal_carrier_hz())
                   << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
                   << " fsk_rate_hz=" << profile.fsk_rate_hz() << " coded_mfsk=" << profile.coded_mfsk
                   << " tone_positions=" << profile.position_count()

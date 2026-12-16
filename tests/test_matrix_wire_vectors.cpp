@@ -1647,6 +1647,39 @@ void check_fhss(const datapump::Crypto& key) {
     }
 }
 
+void check_guarded_mfsk_aperture() {
+    constexpr Profile utc{.address_mode = AddressMode::utc};
+    // Independent absolute carriers, including both sides of the first
+    // two guarded transitions for this oscillator pair.
+    struct Point { double carrier, dbm; unsigned side; };
+    for (const auto [carrier, dbm, side] : {
+            Point{50'000, 3.5, 1}, Point{28'719'317, 4.5, 1}, Point{31'000'000, 5.1, 1},
+            Point{31'005'000, 5.1, 2}, Point{48'707'967, 5.1, 2}, Point{50'000'000, 5.1, 2},
+            Point{62'220'000, 7., 3}, Point{62'230'000, 7., 4}}) {
+        const auto audio = side == 1 ? 1550. : 1850.;
+        const LinkInputs input{.transmit_dbm = dbm, .path_loss_db = 140., .noise_dbm_hz = -146.,
+            .reserve_db = 3., .shift_hz = carrier - audio, .shift_oscillator = "ic-7100",
+            .spread = "hf-worst", .carrier_hz = carrier};
+        const auto plan = plan_link(input, utc);
+        const auto& p = plan.profile;
+        const auto s = plan_search_for_profile(input, p);
+        require(plan.fits && plan.margin_db >= input.reserve_db && plan.word_seconds <= 600. &&
+                p.coded_mfsk && p.fsk_rate_hz() >= 6.25 && p.nominal_carrier_hz() == carrier &&
+                p.receive_audio_center_hz() == audio && !p.fhss.enabled() &&
+                s.spread && s.spread_bins == side && plan.search.spread_bins == side &&
+                s.carrier_radius_hz <= side * Profile::mfsk_bin_hz,
+                "Auto missed the HF power budget, RF center or full MFSK coverage");
+        if (side > 1) {
+            const double guard = double(s.carrier_radius_hz) + s.wide_offset_guard_hz;
+            require(s.carrier_slew_hz_per_second && guard >= side * Profile::mfsk_bin_hz + 50. &&
+                    guard >= s.carrier_radius_hz + plan.doppler_hz + 50. &&
+                    plan.minimum_capture_audio_hz >= p.capture_audio_low_hz() &&
+                    plan.maximum_capture_audio_hz <= p.capture_audio_high_hz(),
+                    "MFSK aperture choice lost its spectral or Doppler guard");
+        }
+    }
+}
+
 void check_low_band_auto() {
     constexpr Profile utc{.address_mode = AddressMode::utc};
     LinkInputs link{.transmit_dbm = 10. * std::log10(13.), .path_loss_db = 120., .noise_dbm_hz = -108.,
@@ -2133,6 +2166,7 @@ int main() {
     check_observer_presets();
     check_fhss(key);
     check_coded_mfsk_wire(key);
+    check_guarded_mfsk_aperture();
     check_low_band_auto();
     check_preferred_rates();
     std::cout << "Matrix experimental wire vectors passed\n";

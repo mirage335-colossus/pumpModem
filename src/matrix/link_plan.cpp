@@ -1610,6 +1610,8 @@ bool coherent_mfsk(const Profile& p, const Search& search, double doppler, doubl
     return coherent * mfsk_required(cutoff, symbols * p.mfsk_looks) >= power * mfsk_required(cutoff, symbols);
 }
 
+double mfsk_wide_response(const Profile&, const Search&, unsigned side, double doppler_hz, double phase);
+
 LinkPlan plan_link_impl(const LinkInputs&, Profile, std::optional<Waveform>, std::optional<unsigned> sub9_hold,
                         std::vector<LinkPlan>* short_plans = nullptr);
 
@@ -1745,11 +1747,19 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
             if (!slew || *slew > maximum_declared_carrier_slew_hz_per_second)
                 throw std::invalid_argument("Guarded MFSK needs an oscillator environment or measured carrier slew bound.");
             search.spread = true;
-            search.spread_bins = std::clamp(1u + unsigned(std::ceil(search.carrier_radius_hz / Profile::mfsk_bin_hz)),
-                                             2u, Profile::mfsk_max_side_bins);
+            search.carrier_slew_hz_per_second = upward_float_bound(*slew);
+            const auto coverage = unsigned(std::ceil(search.carrier_radius_hz / Profile::mfsk_bin_hz));
+            search.spread_bins = std::clamp(1u + coverage, 2u, Profile::mfsk_max_side_bins);
+            // The first guarded aperture used to skip directly from three
+            // to seven bins. Five also cover this whole carrier interval.
+            // Include the outer pair only if the extra signal outweighs
+            // the additional noise and overlap with neighboring positions.
+            if (coverage == 2 &&
+                mfsk_wide_response(profile, search, 2, channel.doppler_hz, diffusion) >
+                mfsk_wide_response(profile, search, 3, channel.doppler_hz, diffusion))
+                search.spread_bins = 2;
             search.wide_offset_guard_hz = upward_float_bound(wide_offset_filter_guard_hz +
                 std::max(channel.doppler_hz, search.spread_bins * Profile::mfsk_bin_hz - search.carrier_radius_hz));
-            search.carrier_slew_hz_per_second = upward_float_bound(*slew);
             if (!wide_offset_capture(profile, search).fits(profile))
                 throw std::invalid_argument("Matrix MFSK exceeds the guarded SSB or I/Q passband.");
         }
@@ -1925,20 +1935,17 @@ double mfsk_window_deviation(unsigned side, unsigned stride, unsigned positions)
 // Minimum power over the declared envelope for the actual finite look.
 // Apply the rectangular bin sum in the lag domain once, then scan its
 // cosine series. A curvature bound covers offsets between samples.
-double mfsk_wide_response(const LinkPlan& plan) {
+double mfsk_wide_response(const Profile& p, const Search& search, unsigned side, double doppler_hz, double phase) {
     constexpr auto n = Profile::mfsk_look_samples;
     constexpr auto pi = std::numbers::pi;
-    const auto side = plan.search.spread_bins;
     const unsigned width = 2 * side + 1;
-    const auto& p = plan.profile;
-    const auto phase = plan.declared_oscillators.phase_rad_sqrt_s;
-    const auto slew = plan.search.carrier_slew_hz_per_second.value();
+    const auto slew = search.carrier_slew_hz_per_second.value();
     constexpr double step = Profile::mfsk_bin_hz / 16.;
     std::array<double, n> weights{};
     double allowance = 0.;
     for (unsigned lag = 1; lag < n; ++lag) {
         const double t = lag / p.iq_rate_hz();
-        const double x = pi * plan.doppler_hz * t;
+        const double x = pi * doppler_hz * t;
         const double angle = pi * lag / (2 * n);
         weights[lag] = 2. * (n - lag) / (n * n) * std::exp(-.5 * (x * x + phase * phase * t)) *
             std::sin(width * angle) / std::sin(angle);
@@ -1947,7 +1954,7 @@ double mfsk_wide_response(const LinkPlan& plan) {
             radians * slew * n / (2. * p.iq_rate_hz()));
     }
     double minimum = std::numeric_limits<double>::infinity();
-    for (unsigned k = 0; k <= std::ceil(plan.carrier_error_hz / step); ++k) {
+    for (unsigned k = 0; k <= std::ceil(search.carrier_radius_hz / step); ++k) {
         const double c = std::cos(2. * pi * k * step / p.iq_rate_hz());
         double power = double(width) / n, before = 1., current = c;
         for (unsigned lag = 1; lag < n; ++lag) {
@@ -2014,7 +2021,8 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             plan.maximum_capture_audio_hz = capture.high_hz;
         }
         const auto coherent = plan.search.mfsk_coherent_symbol;
-        const double response = plan.search.spread_bins > 1 ? mfsk_wide_response(plan) :
+        const double response = plan.search.spread_bins > 1 ?
+            mfsk_wide_response(p, plan.search, plan.search.spread_bins, plan.doppler_hz, references.phase_rad_sqrt_s) :
             mfsk_narrow_response(p, coherent ? p.tone_samples() : Profile::mfsk_look_samples,
                 plan.carrier_error_hz, plan.doppler_hz, references.phase_rad_sqrt_s, plan.search.spread);
         if (!(response > 0.)) continue;

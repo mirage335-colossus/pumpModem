@@ -7016,6 +7016,73 @@ void fast_coded_mfsk_reception() {
     }
 }
 
+void check_dated_mfsk_word(const datapump::matrix::Profile& p, datapump::matrix::Search search,
+                           datapump::matrix::Simulation sim) {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    search.compute = Compute::cpu;
+    search.quiet_slots = 2;
+    sim.scheduled_data_utc = utc_data_start_at_or_after(UtcTime{1'800'000'000s}, p);
+    std::vector<Receipt> results;
+    const auto stats = simulate(p, datapump::Crypto::amateur(), search, std::array<std::uint16_t, 1>{341}, sim,
+        [&](SessionUpdate update) {
+            for (auto& receipt : update.receipts) results.push_back(std::move(receipt));
+        });
+    require(!stats.input_gaps && (sim.wrong_key_control ? results.empty() :
+            results.size() == 3 && results[0].payload == 341 && results[0].decision == Decision::data &&
+            results[0].ordinal == utc_transmit_word_address(p, *sim.scheduled_data_utc, 0) &&
+            results[1].decision == Decision::quiet && results[2].decision == Decision::complete),
+            "UTC MFSK lost DATA, its opening address or physical quiet, or admitted a wrong key");
+}
+
+void coded_mfsk_clock_refresh() {
+    using namespace datapump::matrix;
+    // A timestamp refresh 60 s into this 76.8 s word is 6 ms off
+    // when projected back at the nominal rate. The step is only 4 ms.
+    const Profile p{.copies = 150, .address_mode = AddressMode::utc,
+        .waveform = Waveform::mid_15_62, .coded_mfsk = true, .mfsk_looks = 1};
+    Search search;
+    search.clock_trial_ppm = 100.f;
+    search.acquisition_window_samples = 32;
+    search.carrier_radius_hz = 1.f;
+    for (const auto sign : {-1, 1}) {
+        Simulation sim{.channel = Channel::flat, .block_en0_db = 65., .seed = 501680, .carrier_hz = 0.,
+            .drift_hz_per_second = 0., .clock_ppm = sign * search.clock_trial_ppm,
+            .arrival_seconds = .003, .delay_ms = 0., .spread_hz = 0.};
+        sim.capture_clock_offset = sign * utc_search_radius;
+        check_dated_mfsk_word(p, search, sim);
+    }
+}
+
+void guarded_mfsk_reception() {
+    using namespace datapump::matrix;
+    using namespace std::chrono_literals;
+    const LinkInputs link{.transmit_dbm = 10.3, .path_loss_db = 140., .noise_dbm_hz = -146.,
+        .reserve_db = 3., .shift_hz = 49'998'150., .shift_oscillator = "ic-7100",
+        .spread = "hf-worst", .carrier_hz = 50.e6};
+    const auto plan = plan_link(link, Profile{.address_mode = AddressMode::utc});
+    const auto& p = plan.profile;
+    auto search = plan_search_for_profile(link, p);
+    require(plan.fits && p.coded_mfsk && search.spread_bins == 2 && plan.word_seconds <= 60.,
+            "50 MHz Auto lost the five-bin MFSK plan");
+    search.acquisition_window_samples = unsigned(.48 * p.iq_rate());
+    // Use both clock and RF error endpoints, with the declared diffuse
+    // channel still active. The third case keeps the oscillator model.
+    for (const int sign : {-1, 1, 0}) {
+        Simulation sim{.block_en0_db = plan.block_en0_db, .seed = unsigned(502219 + sign), .arrival_seconds = .1715};
+        apply_declared_simulation(sim, plan);
+        sim.wrong_key_control = !sign;
+        if (sign) {
+            sim.oscillators.reset();
+            sim.clock_ppm = sign * plan.declared_clock_error_ppm;
+            sim.carrier_hz = sign * plan.uncompensated_rf_error_hz + 1.e-6 * sim.clock_ppm * p.transmit_audio_center_hz();
+            sim.drift_hz_per_second = 0.;
+        }
+        sim.capture_clock_offset = -5750ms;
+        check_dated_mfsk_word(p, search, sim);
+    }
+}
+
 void coded_mfsk_hf_reception() {
     using namespace datapump::matrix;
     using namespace std::chrono_literals;
@@ -7677,6 +7744,8 @@ int main(int argc, const char* const* argv) {
         matrix_fhss_carrier_phase();
         matrix_fhss_packed_utc_stride();
         fast_coded_mfsk_reception();
+        coded_mfsk_clock_refresh();
+        guarded_mfsk_reception();
         coded_mfsk_hf_reception();
         matrix_fhss_reception();
         coarse_group_ordering();

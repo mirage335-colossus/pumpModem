@@ -696,6 +696,97 @@ at 3.3, 1 and 0.66 mW respectively. Peak process RSS was 21, 85 and
 They measure blind search over continuous noise. Sustained device
 capacity and full-message throughput require separate checks.
 
+### Independent carriers from 50 kHz to 50 MHz
+
+Start from the HF link budget. Set **Carrier frequency** to the desired
+absolute RF center and **RF shift** to that center minus the audio center.
+For example, 48,707,967 Hz with 1,850 Hz audio uses a 48,706,117 Hz shift.
+This ten-minute HF Worst example plans 583.68 seconds of DATA at 6.25 Hz.
+
+```sh
+./datapump-gui --modem matrix --tx-power 5.1dBm --path-loss-db 140 --noise-dbm-hz -146 --extra-margin-db 3 --oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-worst --waveform auto --shift 48706117 --carrier 48707967 --fhss off --oscillator-environment auto
+```
+
+The table gives the range of **lowest modeled mW** across 20 independent
+carriers, with FHSS off. Each column changes only the Doppler and delay
+model. Each trial retains 140 dB net loss, −146 dBm/Hz noise, 3 dB reserve,
+crystal baseband and the IC-7100 RF error model. Use measured values for
+the actual path and antenna pair. These frequency samples are simulation
+inputs. They imply neither radio tuning coverage nor usable on-air channels.
+
+| Time per 10-bit DATA word | HF Worst | FT8 Disturbed | HF Midlatitude Moderate | HF Best |
+|---|---:|---:|---:|---:|
+| 10 s | 24.55–36.31 | 10–32.36 | 9.55–32.36 | 9.55–31.62 |
+| 1 min | 7.413–10.72 | 2.138–9.55 | 2.089–9.55 | 2.042–9.55 |
+| 10 min | 2.239–3.236 | 0.617–2.884 | 0.603–2.818 | 0.589–2.818 |
+| 30 min | 1.259–1.820 | 0.275–1.660 | 0.200–1.660 | 0.186–1.660 |
+| 1 h | 0.851–1.259 | 0.170–1.175 | 0.145–1.175 | 0.135–1.175 |
+| 2 h | 0.589–1.259 | 0.141–1.175 | 0.107–1.175 | 0.0977–1.175 |
+| 4 h | 0.417–1.023 | 0.120–0.912 | 0.0912–0.891 | 0.0832–0.891 |
+
+The native UTC Auto sweep used both endpoints and one random integer-Hz
+center per sixth of a decade. To reproduce the interior points, seed
+`std::mt19937` with 501650. For `j = 0…17`, take the next output divided
+by 2³² as `u` and round `50000 × 10^((j + u)/6)` to the nearest Hz. Use
+1,550 Hz audio through the 28,719,317 Hz sample and 1,850 Hz for the two
+highest samples. For each carrier and channel, scan upward from −12 to
++21 dBm in 0.1 dB increments. Record the first fitting plan at or below
+each time limit. The discrete schedules can leave adjacent budgets tied.
+The two final quiet slots add two word periods of listening. Lower power
+can increase the total energy needed to send the message.
+
+At fixed 2 mW and 50 MHz on HF Worst, choosing five FFT bins in place of
+seven reduced modeled DATA time from 1,597.44 to 1,413.12 s and energy
+from 0.3195 to 0.2826 J/bit. The ten-minute budget fell from 5.3 to
+5.1 dBm. Of the 560 budget comparisons, 48 took less power and the rest
+were unchanged. A separate 30-frequency check around search transitions
+also found no increases in the first fitting power. The comparison includes
+the full declared carrier uncertainty in both cases.
+
+**Reception checks.** Native CPU simulations used payload 341, a 171.5 ms
+arrival, a 480 ms acquisition window, −5.75 s date offset, fresh backgrounds
+and two scored quiet slots. The ten-minute points decoded on all 20 HF Worst
+carriers (seeds 501650–501669 in increasing order) and on seven FT8 Disturbed
+carriers (50,000, 551,276, 3,370,638, 11,486,204, 28,719,317, 48,707,967 and
+50,000,000 Hz, seeds 501670–501676). The one-minute HF Midlatitude Moderate
+and HF Best points decoded on the same list excluding 48,707,967 Hz
+(seeds 501690–501701, alternating by model).
+
+At 31.1, 48.707967 and 50 MHz on HF Worst, a separate 56.32 s check
+held the transmitted word fixed and tested
+both signed 100 ppm clock and RF error limits. Both five and seven bins
+decoded all six nominal signals. With 3 dB less signal, five bins decoded
+all six and seven missed one at 31.1 MHz. Three five-bin wrong-key checks
+admitted no DATA. These individual trials do not measure delivery probability.
+
+The 50 kHz FT8 Disturbed point at −9.2 dBm (9,953.28 s) missed twice with
+the declared oscillators and seed 501680. Dating the onset from the newest
+timestamp could exclude the correct UTC address. With the original onset
+date retained, it decoded with the declared oscillators and separately at
+both signed clock and RF limits. The 30-minute, one-hour and two-hour points
+also decoded at the same seed. A 76.8 s regression covers this timing error
+at both edges of the ±6 s UTC search.
+
+The 50 MHz HF Worst four-hour
+point decoded at +0.1 dBm with a 13,107.2 s rolling word (seed 501681).
+Short MFSK exceeded the receiver work or workspace allowance there.
+At +1.0 dBm, Auto instead fits 3,112.96 s of coded MFSK and reduces
+the modeled energy from 1.34 to 0.392 J/bit. Both +1.0 dBm and 2 mW
+decoded (seeds 501702–501703). At 50 kHz the four-hour
+points decoded at −10.8 dBm on HF Best and −3.8 dBm on HF Worst
+(10,485.76 and 14,008.32 s, seeds 501682 and 501683 respectively).
+
+**Receiver load.** A blind continuous-noise check used a Ryzen 5 PRO 5650U
+with 15 GiB RAM and 24 native CPU workers. Two-second pushes could end
+inside a scoring group. After filling the aperture and pushing 2.56 s more,
+the next two 2.56 s pushes advanced scoring by 5.12 s in each case, with
+no gaps or admissions. At the ten-minute HF Worst settings this took 0.69 s
+at 50 kHz and 0.76 s at 50 MHz. At the four-hour 50 kHz settings it took
+1.76 s on HF Best, 1.14 s on HF Worst and 1.64 s on FT8 Disturbed. At
+50 MHz and +1.0 dBm on HF Worst it took 0.25 s. Peak process RSS ranged
+from 90 to 1,029 MiB. These short post-fill intervals check scoring load
+only. They cannot establish sustained receiver capacity.
+
 ### Sub9 waveform and carrier
 
 On Console, set **Doppler / delay** to **None** (0 Hz, 0 ms), **Sub9 best**
@@ -2020,7 +2111,13 @@ the projection also includes the adjacent ±31.25 Hz half-bins.
 
 For a carrier radius above 31.25 Hz or a measured slew declaration,
 each 16 ms look covers the whole offset window, with up to 16 bins
-on each side (±500 Hz). This requires a bounded slew and at most
+on each side (±500 Hz). For radii above 31.25 through 62.5 Hz, compare
+the worst-case finite-window response for five and seven bins, including
+the correlated noise and overlap between positions. Five bins suffice
+when their response wins. Near the outer edge seven can recover enough
+additional signal to win, as on HF Worst at a 62.28 Hz radius. The
+selected width also determines the saturation allowance and filter guard.
+This requires a bounded slew and at most
 100 ppm clock error. An offset-only declaration cannot supply a slew.
 The automatic center is 1,850 Hz. Explicit carriers remain fixed.
 The full spectral window, Doppler allowance and 50 Hz filter guard
@@ -2043,6 +2140,12 @@ spaced clock trials unless the full displacement over the longest word
 is at most one eighth of a projection step. In that case the planner
 charges the full residual for a single nominal trial. No transmitted payload,
 arrival or measured channel phase is supplied to the search.
+
+Long coded words retain sparse capture dates alongside their projected
+history, as in the rolling receiver. The retention interval targets half
+an acquisition step at 100 ppm, capped at 60 s. Shorter words use the
+latest timestamp. A discontinuity clears the dates. The opening search
+keeps the same UTC limits and uses a date near the candidate onset.
 
 The provisional link estimate uses the finite-window Gaussian tap
 covariance and phase diffusion. For guarded MFSK it checks the weakest

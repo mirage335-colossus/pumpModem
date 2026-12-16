@@ -18,9 +18,40 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
+Preferred Numbers Higher FSK Rates and Shorter Duration Tones
+=================================================================
+It might be better if the preferred numbers 6.25 Hz , 15.625 Hz, 31.25 Hz, 62.5 Hz , etc, were used for the FSK rate until path loss, etc, was such that the penalty for doing so was more than 6dB more transmit time/energy, or 9dB if the tones were made half duration from 6dB sensitivity penalty
+
+Automatic configuration should apply such improvement broadly in all situations given from the console tab.
+
+
+
+
+
+
+
+SSB Satellite Messaging and Paging
+=================================================================
+Matrix Modem SSB satellite tab would have to rely on one of:
+
+- Predictive fixed doppler shift.
+
+- Satellite beacon reception.
+
+- Satellite repeater 'radar' echo, if distance is sufficient.
+
+FSK based CDMA and very high sensitivity raises the possibility of omnidirectional use of SSB linear transponder satellites coexisting with other simulatneous usage of the satellite.
+
+This could allow very constellations of simple, very 'dumb', and thus reliable - no batteries, no computers, no integrity concerns - satellites - to provide reliable messaging. Such satellites could also be incredibly tiny, cheap, and plentiful - using aerobraking on elliptical orbits to ensure timely disposal.
+
+
+
+
+
+
+
 Matrix Modem Limited Overlapping Transmission Tolerance
 ============================================================
-
 For all but the shortest range communications, quiet spectrum is a very good expectation. Other FSK transmissions, etc, will not be occurring in the same bandwidth.
 
 There are just two possible exceptions, for which disregarding wrong key overlapping signals may be important.

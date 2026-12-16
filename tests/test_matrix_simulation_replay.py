@@ -95,6 +95,14 @@ def plan(*arguments):
 
 automatic = plan()
 assert automatic["cdma_channel"] == "0" and float(automatic["rf_shift_hz"]) == 0, automatic
+# The dial is the RF translation, including when Auto chooses the audio center.
+# Fractional absolute carriers are already specified in the RF domain.
+for shift, carrier, nominal in (("27432189", "auto", 27432189 + 1550),
+                                ("43219876.125", "43.221726188MHz", 43221726.188)):
+    point = plan("--shift", shift, "--carrier", carrier, "--rf-oscillator", "ic-7100")
+    assert point["plan_fits"] == "1" and float(point["rf_shift_hz"]) == float(shift), point
+    assert float(point["nominal_carrier_hz"]) == nominal, point
+    assert float(point["planned_receive_audio_center_hz"]) == nominal - float(shift), point
 for channel in (0, 1, 10):
     selected = plan("--cdma-channel", str(channel), "--shift", "1.44e8",
                     "--rf-oscillator", "gpsdo-xo", "--oscillator-environment", "verified-lock")
