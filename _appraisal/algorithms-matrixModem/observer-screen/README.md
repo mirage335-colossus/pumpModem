@@ -316,6 +316,10 @@ channels. The latter assumes continued DATA across words. The
 [native regression](../../../tests/test_matrix_wire_vectors.cpp)
 checks these updated inputs and the original control remains unchanged.
 
+The [HF tone-duration comparison](hf-tone-duration.md) holds word energy
+fixed with hopping off and checks the effect of shorter visits and partial
+final tones on the modeled detection time.
+
 [Console preset checks](../../../tests/test_gui_matrix.cpp) and
 [native checks](../../../tests/test_matrix_wire_vectors.cpp) cover
 the [operator table](../../../docs/matrix-modem.md#observerrx-time).
