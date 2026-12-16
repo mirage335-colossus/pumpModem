@@ -717,6 +717,7 @@ struct MfskCode {
     struct Placement {
         std::array<std::uint8_t, symbols> position{};
         std::uint8_t symbol{};
+        std::uint16_t fhss_channel{};
         std::uint32_t offset{};
     };
     std::array<std::array<std::uint8_t, words>, symbols> labels{};

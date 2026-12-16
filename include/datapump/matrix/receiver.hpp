@@ -146,6 +146,9 @@ struct Search {
     std::optional<ClockSync> clock_sync{};
     // Combine the disjoint complex looks of each symbol before taking power.
     bool mfsk_coherent_symbol = false;
+    // Public propagation width for the optional guarded MFSK continuation
+    // search. This is independent of the much larger RF tuning uncertainty.
+    std::optional<float> mfsk_fhss_doppler_hz;
     void validate(std::uint32_t iq_rate = sample_rate) const;
     unsigned tracking_radius_steps(const Profile&) const;
     // The stationary energy threshold before any carrier-trajectory allowance.
@@ -284,6 +287,9 @@ struct Receipt {
     double carrier_wander_hz = 0;
     double carrier_wander_phase_radians = 0;
     bool section_tracked_carrier = false;
+    // Full aperture width of a DATA decision recovered with a prior FHSS
+    // frequency fit. Zero means the ordinary search made the decision.
+    unsigned fhss_tracking_bins = 0;
     // Independent frequency fit for the remainder of this DATA word. The
     // split is a scored tone boundary, not a measured RF interruption time.
     unsigned carrier_restart_tone = 0;

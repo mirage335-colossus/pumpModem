@@ -928,6 +928,7 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
         if (mfsk_code) {
             auto& placement = mfsk_code->tones[tone_index];
             placement.symbol = tone.symbol;
+            placement.fhss_channel = tone.fhss_channel;
             const auto offset = profile.tone_offset(tone_index, ordinal);
             if (offset > std::numeric_limits<std::uint32_t>::max())
                 throw std::overflow_error("Coded MFSK symbol offset exceeds its compact representation");

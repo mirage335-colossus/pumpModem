@@ -2166,9 +2166,53 @@ The automatic center is 1,850 Hz. Explicit carriers remain fixed.
 The full spectral window, Doppler allowance and 50 Hz filter guard
 must fit 250–3,500 Hz audio and ±1,650 Hz IQ. This approach uses one
 FFT history for all offsets. After admission, the receiver aligns the
-interior spectra of each decoded symbol and reports the peak in 31.25 Hz
-steps. This diagnostic does not guide the admission decision. A required
-GPU search reports unavailable for coded MFSK. Helper and cover are off.
+interior spectra of each decoded symbol and reports the aggregate peak
+in 31.25 Hz steps. A required GPU search reports unavailable for coded
+MFSK. Helper and cover are off.
+
+**FHSS frequency tracking.** On guarded coded MFSK, Auto also uses the
+decoded spectra to predict the next DATA word's offset at each scheduled
+dial. It normalizes each look by received power before pooling nearby
+dials. The fit separates a common offset from a term proportional to the
+change in dial frequency. A narrow hop set supplies a local offset only.
+On a wide list the receiver waits for well-separated observations. The
+fit uses the latest admitted word and can fill missing frequency groups
+from one preceding word. Weak or inconsistent measurements expire, and
+quiet, an uncertain decision or an input gap clears the prediction.
+No phase crosses a retune. The receiver has no access to the simulated
+oscillator trajectory or obstruction choices.
+
+Acquisition and the full continuation search always run as before.
+Only a continuation miss can trigger a narrower search. The window covers
+at least three bins and widens for Doppler, fit residuals and declared
+slew through the end of the next word. If there is no width saving the
+receiver skips the retry. It checks the predicted start and clock for
+each allowed continuation address and the strongest ordinary trial if
+different. Each retry scores all 1,024 words using power normalized across
+positions per symbol and the same conditional moment check. Its cutoff
+is at least the larger of 8.5 and the configured acquisition and tracking
+cutoffs, with an additional allowance for the possible candidate selections.
+The DATA diagnostic reports **FHSS frequency tracking** and the window
+width in bins only when this recovers a word. The link budget assumes
+no tracking gain.
+
+In a paired simulated replay, both receivers acquired 48 of 48 openings
+and closed on scored quiet. Correct second words increased from 26 to 39,
+with no incorrect DATA observed. The replay used Auto at 144 and 450 MHz,
+40 W, 193 dB loss, −174 dBm/Hz, 3 dB reserve, crystal and IC-7100 oscillators,
+HF Best and Fake FCC at 0.4, 20 and 40 s. Each combination used oscillator
+seeds 7633 and 16176 with +10 dB opening gain and −10, −8, −6 or −4 dB
+continuation gain. Each pair replayed the same post-channel IQ with blind
+UTC timing, a −5.75 s clock offset and one quiet slot. The additional
+workspace estimate was 27,224–79,448 bytes on the two-worker native CPU
+path (Ryzen 5 PRO 5650U). These selected fades exercise recovery. They
+do not estimate a general success probability or false-admission rate.
+
+Repeating the −6 dB condition with 30% FHSS loss and the same two
+fixture seeds gave six openings in 12 captures for both receivers.
+Neither acquired any of the four 0.4 s cases. Among the six acquired
+cases the ordinary receiver recovered two continuations and tracking
+recovered five. This method needs an admitted word before it can help.
 
 HF Worst declares 30 Hz spread and 7 ms differential delay. A common
 phase is unreliable across a 160 ms tone and changes of frequency or
@@ -6173,6 +6217,12 @@ and WebAssembly files passed all assertions directly in 64.285 s. Keep
 the short logs in `local-evidence/dense-tones/` until the browser timing
 discrepancy is resolved. Recheck with
 `ctest --test-dir build/wasm -R '^wasm_runtime$' --output-on-failure -j1`.
+
+During FHSS tracking validation the host-pause assertion in
+`matrix_assignment` failed once and passed on an unchanged isolated
+rerun. The other seven native checks and both WebAssembly checks passed.
+Keep `local-evidence/rftrack/assignment.log` and `assignment2.log` to
+compare the failure and rerun until the host-pause variation is explained.
 
 The earlier FHSS validation passed six of seven Matrix checks.
 The separate `matrix_assignment` timing test failed its processor-quota

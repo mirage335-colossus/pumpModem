@@ -2968,6 +2968,7 @@ struct Controller::Impl {
             if(receipt.carrier_restart_tone)line<<" · RF carrier change "<<receipt.carrier_hz<<" to "
                 <<receipt.carrier_after_restart_hz<<" Hz";
             if(receipt.helper_aided)line<<" · Helper-aided carrier hypothesis";
+            if(receipt.fhss_tracking_bins)line<<" · FHSS frequency tracking · "<<receipt.fhss_tracking_bins<<" bins";
             if(receipt.clock_ppm!=0||receipt.drift_hz_per_second!=0)
                 line<<std::showpos<<std::setprecision(2)<<" · clock "<<receipt.clock_ppm
                     <<" ppm · drift "<<std::setprecision(6)<<receipt.drift_hz_per_second

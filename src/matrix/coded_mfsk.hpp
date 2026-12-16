@@ -1,12 +1,14 @@
 #pragma once
 
 #include "datapump/matrix/receiver.hpp"
+#include "mfsk_frequency.hpp"
 #include "search_fft.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <stop_token>
 #include <vector>
@@ -27,6 +29,8 @@ class MfskBank {
     const bool coherent_;
     modem::detail::search_fft::FloatPlan fft_{bins};
     std::vector<Row> history_;
+    std::unique_ptr<MfskFrequency> frequency_;
+    std::vector<Row> predicted_;
     using Coefficients = std::array<Sample, 32>;
     std::vector<Spectrum> previous_;
     std::vector<Coefficients> complex_history_;
@@ -107,8 +111,9 @@ public:
         return retain_iq(s) ? history_samples(p) : 131072 + look;
     }
 
-    static std::uint64_t workspace(const Profile& p) {
+    static std::uint64_t workspace(const Profile& p, const Search& s) {
         return sizeof(MfskBank) + (history_samples(p) / p.mfsk_projection_step() + 1) * sizeof(Row) +
+            (MfskFrequency::eligible(p, s) ? sizeof(MfskFrequency) + p.tone_count() * sizeof(Row) : 0) +
             p.tone_samples() / p.mfsk_projection_step() * (sizeof(Spectrum) + sizeof(Coefficients));
     }
 
@@ -116,10 +121,21 @@ public:
         : positions_(unsigned(p.position_count())), step_(unsigned(p.position_stride() / 2)),
           side_bins_(search.spread ? search.spread_bins : 0), looks_(p.mfsk_looks),
           hop_(p.mfsk_projection_step()), phases_(look / hop_), coherent_(search.mfsk_coherent_symbol),
-          history_(history_samples(p) / hop_ + 1), previous_(looks_ * phases_),
+          history_(history_samples(p) / hop_ + 1),
+          frequency_(MfskFrequency::eligible(p, search) ? std::make_unique<MfskFrequency>(p, search) : nullptr),
+          predicted_(frequency_ ? p.tone_count() : 0), previous_(looks_ * phases_),
           complex_history_(coherent_ ? previous_.size() : 0) {}
 
+    void forget_frequency() {
+        if (frequency_) frequency_->reset();
+    }
+
+    unsigned tracking_bins() const {
+        return frequency_ && frequency_->side() ? 2 * frequency_->side() + 1 : 0;
+    }
+
     void reset(std::uint64_t first) {
+        forget_frequency();
         origin_ = first;
         next_ = 0;
         std::ranges::fill(previous_, Spectrum{});
@@ -146,12 +162,19 @@ public:
 
     Result score(const MfskCode& code, std::uint64_t start, float ppm, float cutoff) const {
         const auto scale = 1. / (1. + ppm * 1.e-6);
+        return score_rows(code, cutoff, [&](const auto& tone) -> const Row& {
+            return evidence(start, scale, tone.offset);
+        });
+    }
+
+private:
+    Result score_rows(const MfskCode& code, float cutoff, const auto& get) const {
         std::array<Spectrum, symbols> sums{};
         double variance = 0.;
         // Undo each fresh permutation. The label equations are shared
         // across copies, so only 32 small vectors enter the word search.
         for (const auto& tone : code.tones) {
-            const auto& row = evidence(start, scale, tone.offset);
+            const auto& row = get(tone);
             auto& s = sums[tone.symbol];
             for (unsigned i = 0; i < positions_; ++i)
                 s[i] += row.power[tone.position[i]] - row.mean;
@@ -174,7 +197,7 @@ public:
             const double tilt = cutoff / sigma;
             double log_mgf = 0.;
             for (const auto& tone : code.tones) {
-                const auto& row = evidence(start, scale, tone.offset);
+                const auto& row = get(tone);
                 const auto peak = *std::max_element(row.power.begin(), row.power.begin() + positions_);
                 double sum = 0.;
                 for (unsigned i = 0; i < positions_; ++i)
@@ -187,10 +210,61 @@ public:
         return {unsigned(best - scores.begin()), float(score)};
     }
 
+    auto transform(std::span<const Sample> input, std::stop_token stop) {
+        std::array<Sample, bins> coefficients{};
+        std::copy_n(input.begin(), look, coefficients.begin());
+        modem::detail::search_fft::fft(coefficients, false, fft_, stop);
+        return coefficients;
+    }
+
+public:
+    // On a continuation miss, project every possible physical position
+    // around the forecast for its dial. No current payload enters the fit.
+    bool project_prediction(const Profile& profile, const MfskCode& code, std::span<const Sample> input,
+                            float ppm, std::stop_token stop) {
+        const auto scale = 1. / (1. + ppm * 1.e-6);
+        const int side = frequency_->side();
+        for (std::size_t slot = 0; slot < code.tones.size(); ++slot) {
+            const auto& tone = code.tones[slot];
+            const int center = frequency_->center(profile.fhss.shifts_hz[tone.fhss_channel]);
+            std::array<double, 32> power{};
+            for (unsigned j = 0; j < looks_; ++j) {
+                const auto offset = std::size_t(std::llround(scale * (tone.offset + j * look)));
+                if (offset + look > input.size()) return false;
+                const auto fft = transform(input.subspan(offset), stop);
+                for (unsigned i = 0; i < positions_; ++i) {
+                    const auto k = (i - positions_ / 2) * step_ + center;
+                    for (int d = -side; d <= side; ++d)
+                        power[i] += std::norm(fft[(k + d) & (bins - 1)]);
+                }
+            }
+            // Give each permutation comparable weight even if one dwell
+            // has a radically different noise floor. Keep its exact moments.
+            auto& row = predicted_[slot];
+            row = {};
+            double total = 0.;
+            for (unsigned i = 0; i < positions_; ++i) total += power[i];
+            if (!(total > 0.) || !std::isfinite(total)) continue;
+            row.mean = 1.f;
+            for (unsigned i = 0; i < positions_; ++i) {
+                row.power[i] = float(power[i] * positions_ / total);
+                const auto delta = row.power[i] - row.mean;
+                row.variance += delta * delta / positions_;
+            }
+        }
+        return true;
+    }
+
+    Result score_prediction(const MfskCode& code, float cutoff) const {
+        return score_rows(code, cutoff, [&](const auto& tone) -> const Row& {
+            return predicted_[&tone - code.tones.data()];
+        });
+    }
+
     // A wide energy window does not identify a carrier trial. For the
     // receipt, align spectra on the decoded sequence and report its peak.
     // This post-decode estimate never narrows the acquisition window.
-    double carrier(const MfskCode& code, unsigned word, std::span<const Sample> input,
+    double carrier(const Profile& profile, const MfskCode& code, unsigned word, std::span<const Sample> input,
                    float ppm, std::stop_token stop) {
         constexpr int radius = Profile::mfsk_max_side_bins;
         std::array<double, 2 * radius + 1> power{};
@@ -203,24 +277,24 @@ public:
             for (unsigned j = edge; j + edge < looks_; ++j) {
                 const auto offset = std::size_t(std::llround(scale * (tone.offset + j * look)));
                 if (offset + look > input.size()) break;
-                std::array<Sample, bins> coefficients{};
-                std::copy_n(input.begin() + offset, look, coefficients.begin());
-                modem::detail::search_fft::fft(coefficients, false, fft_, stop);
+                const auto coefficients = transform(input.subspan(offset), stop);
+                if (frequency_) frequency_->observe(profile.fhss.shifts_hz[tone.fhss_channel], coefficients, k);
                 for (int d = -int(side_bins_); d <= int(side_bins_); ++d)
                     power[d + radius] += std::norm(coefficients[(k + d) & (bins - 1)]);
             }
         }
+        if (frequency_) frequency_->finish();
         const int peak = std::max_element(power.begin(), power.end()) - power.begin();
         return (peak - radius) * Profile::mfsk_bin_hz;
     }
 
     std::vector<DetectorRow> detector(const Profile& p, const MfskCode& code, unsigned word,
-                                      std::uint64_t start, float ppm) const {
+                                      std::uint64_t start, float ppm, bool predicted) const {
         std::vector<DetectorRow> result(code.tones.size());
         for (std::size_t slot = 0; slot < result.size(); ++slot) {
             const auto& tone = code.tones[slot];
             auto& output = result[slot];
-            const auto& row = evidence(start, 1. / (1. + ppm * 1.e-6), tone.offset);
+            const auto& row = predicted ? predicted_[slot] : evidence(start, 1. / (1. + ppm * 1.e-6), tone.offset);
             output.power_db.fill(-120.f);
             const auto pos = [&](unsigned k) { return p.position_begin() + p.position_stride() * k; };
             output.position = int(pos(tone.position[code.labels[tone.symbol][word]]));

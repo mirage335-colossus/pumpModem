@@ -120,7 +120,7 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
         // Address rebasing can temporarily own two compact map banks.
         const auto code = add(sizeof(detail::MfskCode), multiply(tones, sizeof(detail::MfskCode::Placement)));
         auto bytes = add(receiver_base_bytes, multiply(2 * addresses, code));
-        bytes = add(bytes, detail::MfskBank::workspace(profile));
+        bytes = add(bytes, detail::MfskBank::workspace(profile, search));
         bytes = add(bytes, multiply(detail::MfskBank::input_capacity(profile, search), sizeof(Sample)));
         if (search.keep_detector) {
             // A new receipt can coexist with the last acquisition observation.

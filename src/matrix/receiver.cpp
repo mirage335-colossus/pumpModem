@@ -282,6 +282,7 @@ struct Peak {
     Sub9Evidence sub9_evidence = Sub9Evidence::ordinary;
     bool keyed_placement = false;
     bool opening_rejected = false;
+    unsigned fhss_tracking_bins = 0;
 };
 
 float ratio(const Peak& peak) {
@@ -519,6 +520,8 @@ void Search::validate(std::uint32_t iq_rate) const {
     if (const auto slew = carrier_slew_hz_per_second;
         slew && !(*slew >= 0.f && *slew <= maximum_declared_carrier_slew_hz_per_second))
         throw Error("Matrix carrier slew must be between 0 and 1000 Hz/s.");
+    if (const auto width = mfsk_fhss_doppler_hz; width && (!(*width >= 0) || !std::isfinite(*width)))
+        throw Error("Matrix MFSK Doppler width must be finite and nonnegative.");
     if (long_diffuse_translations && (!long_diffuse_projection || iq_rate != sample_rate ||
         long_diffuse_doppler_hz != .5f || carrier_radius_hz > long_diffuse_max_carrier_hz ||
         clock_tolerance_ppm > long_diffuse_max_clock_ppm))
@@ -4576,6 +4579,41 @@ struct Receiver::Impl {
         for (const auto& peak : candidates)
             if (peak.score > result.energy.score) result.energy = peak;
         record(stats.cpu, scoring, candidates.size() * words);
+        // A prior cannot veto a broad decision. Only try the predicted
+        // continuation timing and the strongest ordinary timing after a
+        // miss. Charge all possible timing/clock selections for the retry.
+        const auto bins = mfsk->tracking_bins();
+        if (!bins || !aligned || !open || candidates.empty() || ratio(result.energy) > 1.f) return result;
+        const auto retry_cutoff = detail::carrier_trajectory_cutoff(
+            std::max({cutoff, compact_acquisition_energy_cutoff, search.energy_cutoff_for(profile, true)}),
+            candidates.size());
+        const auto retry = [&](Peak peak) {
+            const auto& code = mfsk_codes[peak.schedule];
+            const auto projection = Clock::now();
+            const auto samples = aperture(peak.start, *ready_through() - peak.start);
+            const auto projected = mfsk->project_prediction(profile, code, samples, peak.affine.clock_ppm, stop);
+            record(stats.projection, projection, profile.tone_count() * profile.mfsk_looks);
+            ++stats.host_projection_assignments;
+            if (!projected) return;
+            const auto begin = Clock::now();
+            const auto best = mfsk->score_prediction(code, retry_cutoff);
+            record(stats.cpu, begin, words);
+            if (best.score > retry_cutoff) {
+                peak.word = best.word;
+                peak.score = best.score;
+                peak.cutoff = retry_cutoff;
+                peak.fhss_tracking_bins = bins;
+                result.energy = peak;
+            }
+        };
+        // The tracked UTC interval can straddle two address buckets.
+        for (const auto& peak : candidates) {
+            if (peak.start != next || peak.affine.clock_ppm != tracked_clock_ppm) continue;
+            retry(peak);
+            if (result.energy.fhss_tracking_bins) return result;
+        }
+        if (result.energy.start != next || result.energy.affine.clock_ppm != tracked_clock_ppm)
+            retry(result.energy);
         return result;
     }
 
@@ -5045,7 +5083,7 @@ struct Receiver::Impl {
         }
         if (mfsk) {
             receipt.detector = mfsk->detector(profile, mfsk_codes[winner.schedule], winner.word,
-                                               winner.start, winner.affine.clock_ppm);
+                                               winner.start, winner.affine.clock_ppm, winner.fhss_tracking_bins != 0);
             return;
         }
         const bool admitted = receipt.decision == Decision::data;
@@ -5115,8 +5153,10 @@ struct Receiver::Impl {
             start + word_support(schedule.ordinal) + std::uint64_t(count - 1) * aperture_step +
                 (fixed_timing ? 0 : fit_radius + clock_support) : support_end;
         receipt.carrier_hz = physical_frequency(winner.frequency);
+        receipt.fhss_tracking_bins = winner.fhss_tracking_bins;
+        if (mfsk && !admitted) mfsk->forget_frequency();
         if (admitted && mfsk && search.wide_offset_guard_hz > 0) {
-            receipt.carrier_hz = mfsk->carrier(mfsk_codes[peak.schedule], peak.word,
+            receipt.carrier_hz = mfsk->carrier(profile, mfsk_codes[peak.schedule], peak.word,
                 std::span(input).subspan(peak.start - origin), peak.affine.clock_ppm, stop);
             peak.frequency = receipt.carrier_hz / frequency_scale;
         }

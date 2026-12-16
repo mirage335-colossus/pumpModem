@@ -7447,6 +7447,118 @@ void coded_mfsk_hf_reception() {
     }
 }
 
+void matrix_fhss_tracking() {
+    using namespace datapump::matrix;
+    constexpr double rf = 450e6;
+    LinkInputs link{.transmit_dbm = 36., .path_loss_db = 190., .noise_dbm_hz = -174.,
+        .reserve_db = 3., .shift_hz = rf, .shift_oscillator = "ic-7100", .spread = "hf-best"};
+    link.fhss = {.mode = FhssMode::list, .dwell_ms = 400,
+        .shifts_hz = {.31 * rf, .49 * rf, .73 * rf, .9 * rf, rf}};
+    Profile profile{.copies = 4, .waveform = Waveform::mid_15_62, .coded_mfsk = true, .mfsk_looks = 4};
+    link.apply_channel(profile);
+    profile.nominal_shift_hz = 300;
+    configure_fhss(profile, link.fhss);
+    auto aided = plan_search_for_profile(link, profile);
+    require(aided.mfsk_fhss_doppler_hz.has_value(), "Guarded FHSS plan omitted tracking bound");
+    aided.configured_start = true;
+    aided.clock_trial_ppm = 0;
+    aided.workers = 1;
+    aided.ordinal_count = 1;
+    aided.quiet_slots = 1;
+    aided.compute = Compute::cpu;
+    aided.keep_detector = false;
+    aided.keep_tone_scope = false;
+    auto unaided = aided;
+    unaided.mfsk_fhss_doppler_hz.reset();
+    const auto key = datapump::Crypto::amateur();
+    std::array<std::uint8_t, 64> serpent{}, aes{};
+    serpent.fill(0x5a);
+    aes.fill(0x93);
+    const auto wrong_key = datapump::Crypto::from_independent_roots(serpent, aes);
+    unsigned improved = 0, prior_matters = 0;
+
+    // Feed identical, continuously phase-rotated IQ to both receivers. The RF
+    // error scales with each hop's actual dial frequency and phase resets at retune.
+    for (const unsigned seed : {1u, 2u}) for (const int cn0 : {18, 21, 24}) {
+        Receiver tracked(profile, key, aided), baseline(profile, key, unaided), reversed(profile, key, aided);
+        std::mt19937_64 random(seed);
+        std::normal_distribution<double> noise;
+        const double ppm = (seed % 2 ? 1. : -1.) * (.48 + .08 * (seed % 6));
+        double phase = 0., previous = -1.;
+        bool second_data = false;
+        for (unsigned word = 0; word < 3; ++word) {
+            const auto address = word * profile.address_step();
+            auto iq = modulate(profile, make_schedule(profile, key, address), word == 0 ? 341 : 173);
+            // Alter only the previous carrier trajectory. Replaying the same
+            // second word then tests the fit independently of row weighting.
+            std::vector<Sample> opposite(word == 0 ? iq.size() : 0);
+            const auto dwell = profile.dwell_samples();
+            const auto shifts = fhss_shifts(profile, key, address, {}, 0,
+                1 + (iq.size() - 1 + profile.dwell_phase(address)) / dwell);
+            const auto scale = std::sqrt(profile.iq_rate_hz() * .5 / std::pow(10., (word ? cn0 : 38) / 10.));
+            for (std::size_t i = 0; i < iq.size(); ++i) {
+                const auto dial = shifts[(i + profile.dwell_phase(address)) / dwell];
+                if (dial != previous) {
+                    phase = std::generate_canonical<double, 53>(random) * 2 * std::numbers::pi;
+                    previous = dial;
+                }
+                const auto rotation = std::polar(1.f, float(phase));
+                const auto value = word == 2 ? Sample{} : iq[i] * rotation;
+                phase = std::remainder(phase + 2 * std::numbers::pi * dial * ppm * 1.e-6 / profile.iq_rate_hz(),
+                    2 * std::numbers::pi);
+                const Sample background{float(noise(random) * scale), float(noise(random) * scale)};
+                if (!word) opposite[i] = iq[i] * std::conj(rotation) + background;
+                iq[i] = value + background;
+            }
+            const auto a = tracked.push(iq);
+            const auto b = baseline.push(iq);
+            const auto c = reversed.push(word == 0 ? opposite : iq);
+            require(a.size() == 1 && b.size() == 1 && c.size() == 1, "FHSS tracking lost the configured word calendar");
+            const auto& x = a.front();
+            const auto& y = b.front();
+            require(y.fhss_tracking_bins == 0, "Disabled FHSS tracking assisted a decision");
+            if (word == 0) {
+                require(x.decision == Decision::data && x.payload == 341 &&
+                        y.decision == Decision::data && y.payload == 341 &&
+                        c.front().payload == 341 && x.fhss_tracking_bins == 0 && x.score == y.score,
+                        "FHSS tracking changed the first DATA word");
+            } else if (word == 1) {
+                second_data = x.decision == Decision::data;
+                if (y.decision == Decision::data)
+                    require(x.payload == y.payload && x.score == y.score && c.front().payload == y.payload &&
+                            c.front().score == y.score && !x.fhss_tracking_bins && !c.front().fhss_tracking_bins,
+                            "A carrier prediction displaced an ordinary FHSS decision");
+                if (x.fhss_tracking_bins) {
+                    require(second_data && x.payload == 173 && x.fhss_tracking_bins < 2 * aided.spread_bins + 1 &&
+                            x.cutoff >= compact_acquisition_energy_cutoff,
+                        "FHSS tracking reported assistance without correct DATA");
+                    ++improved;
+                    if (!c.front().payload) ++prior_matters;
+                }
+                require((!second_data || x.payload == 173) && (!c.front().payload || c.front().payload == 173),
+                        "FHSS tracking accepted incorrect DATA");
+            } else {
+                require(x.fhss_tracking_bins == 0 && x.decision != Decision::data,
+                    "FHSS tracking accepted noise after DATA");
+                if (second_data)
+                    require(x.decision == Decision::complete && !x.payload, "FHSS tracked DATA did not close on quiet");
+            }
+        }
+    }
+    require(improved && prior_matters, "FHSS frequency history did not improve a paired weak DATA decision");
+
+    // A different key must not turn a strong opening into a false tracked word.
+    Receiver receiver(profile, key, aided);
+    const auto opening = modulate(profile, make_schedule(profile, key, 0), 341);
+    const auto wrong = modulate(profile, make_schedule(profile, wrong_key, profile.address_step()), 173);
+    const auto first = receiver.push(opening);
+    const auto second = receiver.push(wrong);
+    require(first.size() == 1 && first.front().decision == Decision::data &&
+            first.front().fhss_tracking_bins == 0 && second.size() == 1 &&
+            second.front().decision != Decision::data && second.front().fhss_tracking_bins == 0,
+            "FHSS tracking accepted a wrong-key word after opening");
+}
+
 void matrix_fhss_reception() {
     using namespace datapump::matrix;
     Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
@@ -7887,6 +7999,7 @@ int main(int argc, const char* const* argv) {
             matrix_fhss_sampled_oscillators();
             matrix_fhss_delayed_retune();
             matrix_fhss_carrier_phase();
+            matrix_fhss_tracking();
             matrix_fhss_packed_utc_stride();
             matrix_fhss_reception();
             std::cout << "Matrix FHSS reception validation passed\n";
@@ -8034,6 +8147,7 @@ int main(int argc, const char* const* argv) {
         matrix_fhss_sampled_oscillators();
         matrix_fhss_delayed_retune();
         matrix_fhss_carrier_phase();
+        matrix_fhss_tracking();
         matrix_fhss_packed_utc_stride();
         fast_coded_mfsk_reception();
         coded_mfsk_clock_refresh();

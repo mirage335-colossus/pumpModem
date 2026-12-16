@@ -1774,6 +1774,7 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
                 std::max(channel.doppler_hz, search.spread_bins * Profile::mfsk_bin_hz - search.carrier_radius_hz));
             if (!wide_offset_capture(profile, search).fits(profile))
                 throw std::invalid_argument("Matrix MFSK exceeds the guarded SSB or I/Q passband.");
+            if (inputs.fhss.enabled()) search.mfsk_fhss_doppler_hz = upward_float_bound(channel.doppler_hz);
         }
         search.mfsk_coherent_symbol = coherent_mfsk(profile, search, channel.doppler_hz, diffusion);
         search.validate(profile.iq_rate());

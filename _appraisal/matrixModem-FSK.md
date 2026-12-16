@@ -327,6 +327,26 @@ working hold supports less path loss than requested, report the limiting
 capture, workspace or sensitivity model. [Wide-offset implementation and tests](../docs/matrix-modem.md#wide-offset-ssb-links) ·
 [HF simulator and filter assumptions](https://www.itu.int/rec/R-REC-F.1487/en)
 
+For guarded coded MFSK with RF hopping, retain frequency evidence from
+admitted DATA independently of the phase at each retune. Fit a common
+term and a dial-dependent slope only when the measured span supports it.
+Keep the full opening and continuation search. After a miss, try the
+predicted offsets only while the Doppler, dispersion and age allowances
+leave a narrower window. The paired fade checks in the
+[receiver guide](../docs/matrix-modem.md#preferred-fsk-rates-in-auto)
+support a continuation retry without crediting a gain in the link plan.
+
+A separate aligned IQ control changed only the sign of the preceding
+word's carrier trajectory. With the correct history the receiver recovered
+86 of 112 continuations, versus 79 with reversed history and 79 with the
+retry disabled. Five additional recoveries came at 450 MHz, two at
+144 MHz and none at 30 or 50 MHz. The five-dial lists spanned 31% to
+100% of each frequency with 0.4 s dwell and independent phase jumps.
+The fixture used four copies at 15.625 symbols/s, signed offsets of
++0.56, −0.64, +0.72 and −0.80 ppm, 38 dB-Hz opening C/N₀ and 12–30 dB-Hz continuation
+C/N₀ in 3 dB steps. This isolates a dependence on prior frequency evidence
+with the second word held fixed. It does not qualify blind acquisition.
+
 For unpredictable carrier motion specify the absolute offset envelope and
 a separate rate allowance. Default to an indoor HVAC allowance based on
 observed thermal behavior of each named reference or comparable equipment.
