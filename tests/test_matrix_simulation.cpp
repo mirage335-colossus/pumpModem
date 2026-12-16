@@ -1541,6 +1541,25 @@ void receive_partition_invariance() {
 
 void scope_timebase_scales_with_frequency_spacing() {
     using namespace datapump::matrix;
+    // A pilot 40 times the wanted amplitude must not dominate the red
+    // trace. The measured phase and amplitude are independent of blue.
+    {
+        constexpr auto n = Profile::mfsk_look_samples;
+        ScopeTone tone{.first_sample=37, .end_sample=37+n, .position=-first_bin,
+                       .if_timebase=ScopeTimebase{n,8000}};
+        constexpr Sample signal{.3f,-.4f};
+        std::array<Sample,n> samples;
+        for (unsigned i=0; i<n; ++i)
+            samples[i]=signal+Sample(std::polar(20.,2*std::numbers::pi*1250*i/8000));
+        detail::project_scope_tone(tone,samples,{.mfsk_excerpt=true});
+        require(tone.if_samples.size()==32 && tone.if_bin_end(0)==66,
+                "Matrix MFSK trace omitted the physical filter support when scrubbing");
+        for (std::size_t i=0; i<tone.if_samples.size(); ++i) {
+            const auto cycles=tone.if_timebase.cycles_at(tone.first_sample+tone.if_sample_center(i));
+            require(std::abs(tone.if_samples[i]-signal*Sample(std::polar(1.,2*std::numbers::pi*cycles)))<.005f,
+                    "Matrix MFSK scope mixed the strong Helper pilot into the DATA trace");
+        }
+    }
     // Exercise different display timebases with the native projector without
     // creating new on-air profiles. The input is a flat tone at grid center.
     constexpr std::uint32_t nominal_intervals[] = {1024, 511};
@@ -1839,6 +1858,31 @@ void cover_geometry() {
     };
     require(density(321.875) > 100 * (density(-500.) + density(1100.)),
             "Matrix guarded cover leaked energy outside the intended baseband pool");
+
+    // Include both the native FIR and an interpolated cover. An arbitrary
+    // preparation boundary must neither restart the stream nor change gain.
+    for (const auto& profile : {guarded, Profile{.waveform=Waveform::fast_62}}) {
+        constexpr auto count = 65537u;
+        std::vector<Sample> once(count), split(count), finite(count);
+        detail::cover::Stream whole(profile, .5, 17), pieces(profile, .5, 17);
+        whole.add(once);
+        for (std::size_t first = 0; first < count;) {
+            const auto size = std::min<std::size_t>(count - first, first % 3137 + 1);
+            pieces.add(std::span(split).subspan(first, size));
+            first += size;
+        }
+        require(once == split, "Matrix streaming cover changed across an audio preparation boundary");
+        detail::cover::add(finite, profile, .5, 17);
+        double power = 0, reference = 0, projection = 0;
+        for (std::size_t i = 0; i < count - 2048; ++i) {
+            power += std::norm(once[i]);
+            reference += std::norm(finite[i]);
+            projection += (std::conj(once[i]) * finite[i]).real();
+        }
+        require(std::abs(power / (count - 2048) - .5) < .04 &&
+                projection / std::sqrt(power * reference) > .999999,
+                "Matrix streaming cover lost its power target or finite-message FIR continuity");
+    }
 }
 
 void helper_is_independent() {
@@ -1852,6 +1896,21 @@ void helper_is_independent() {
     const auto lead = helper.lead_samples();
     std::vector<Sample> beacon(lead + profile.block_samples() + 2048);
     mix_helper(beacon, profile, lead, lead + profile.block_samples(), helper);
+    // Uneven slab boundaries cross the startup ramp, lead and APSK symbols.
+    // Compare with one intact tape before its final ramp and punctuation.
+    std::vector<Sample> stream(lead + 4096);
+    for (std::size_t i = 0; i < stream.size(); i += 137)
+        mix_streaming_helper(std::span(stream).subspan(i, std::min<std::size_t>(137, stream.size() - i)),
+                             profile, i, helper);
+    require(std::equal(stream.begin(), stream.end(), beacon.begin()),
+            "Matrix continuous guarded Helper reset a pilot, ramp or time record at a slab boundary");
+    // The last eight symbols encode the blank field. Pilot phase and legacy
+    // clear padding would both repeat at this offset within the next dwell.
+    constexpr auto start = 3 * sample_rate / 10;
+    constexpr auto dwell = 2 * sample_rate / 5;
+    require(!std::equal(stream.begin() + start, stream.begin() + start + 128, stream.begin() + start + dwell,
+                        [](Sample a, Sample b) { return std::abs(a - b) < .01f; }),
+            "Matrix guarded Helper repeated plain Auxiliary padding");
     const auto fit = estimate_helper(std::span(beacon).first(lead + 2048), 6.f);
     require(fit && std::abs(fit->carrier_hz) < .02, "Matrix did not measure the actual transmitted Helper pair");
 
@@ -2088,6 +2147,8 @@ void console_carrier_observed_after_channel() {
         configure_fhss(mfsk, Fhss{.mode = FhssMode::list, .dwell_ms = dwell,
                                     .shifts_hz = {145e6, 146e6, 147e6}});
         search.carrier_radius_hz = 31.25;
+        search.keep_detector = true;
+        search.keep_tone_scope = true;
         Simulation offset{.channel = Channel::flat, .block_en0_db = 90., .carrier_hz = 17.,
             .drift_hz_per_second = 0., .clock_ppm = 18., .arrival_seconds = 0., .delay_ms = 0.,
             .spread_hz = 0., .scheduled_data_utc = utc_data_start_at_or_after(
@@ -2097,7 +2158,14 @@ void console_carrier_observed_after_channel() {
         unsigned completions = 0, identified = 0;
         simulate(mfsk, key, search, payloads, offset, [&](SessionUpdate update) {
             for (const auto& receipt : update.receipts) {
-                if (receipt.decision == Decision::data) decoded.push_back(receipt.payload.value());
+                if (receipt.decision == Decision::data) {
+                    decoded.push_back(receipt.payload.value());
+                    require(receipt.scope_tones.size() == mfsk.tone_count() &&
+                            std::ranges::all_of(receipt.scope_tones, [](const ScopeTone& tone) {
+                                return tone.sampled_excerpt && tone.end_sample - tone.first_sample ==
+                                    tone.if_timebase.spacing_samples;
+                            }), "Matrix held MFSK lost its measured two-cycle scope excerpts");
+                }
                 if (receipt.decision == Decision::complete) ++completions;
             }
         }, {}, {}, {}, [&](CaptureRow row) {

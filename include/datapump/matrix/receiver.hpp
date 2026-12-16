@@ -221,6 +221,7 @@ struct ScopeTone {
     // decimated. Each sample is centered on its physical capture coordinate.
     ScopeTimebase if_timebase{};
     std::uint32_t if_sample_stride = 0;
+    std::uint32_t if_filter_radius = 0; // zero uses the triangular decimator's stride
     std::vector<Sample> if_samples{};
     std::uint64_t if_sample_center(std::size_t index) const {
         const auto first = std::min<std::uint64_t>(end_sample - first_sample - 1, if_sample_stride / 2);
@@ -228,7 +229,8 @@ struct ScopeTone {
     }
     // Exclusive right filter support in capture units, used when scrubbing.
     std::uint64_t if_bin_end(std::size_t index) const {
-        return std::min(end_sample - first_sample, if_sample_center(index) + if_sample_stride);
+        const auto support = if_filter_radius ? if_filter_radius : if_sample_stride;
+        return std::min(end_sample - first_sample, if_sample_center(index) + support);
     }
     double if_sample_offset(std::size_t index) const {
         return static_cast<double>(if_sample_center(index));

@@ -131,6 +131,9 @@ std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& sea
                     sizeof(std::complex<double>) + 512 * sizeof(Sample)));
             }
         }
+        const auto renderer_devices = std::min({use.workers, search.vulkan_adapter_limit,
+                                                use.renderer_adapters});
+        bytes = add(bytes, multiply(renderer_staging_bytes, renderer_devices));
         bytes = add(bytes, use.simulation_source_bytes);
         return add(bytes, multiply(use.worker_stack_bytes, use.workers));
     }

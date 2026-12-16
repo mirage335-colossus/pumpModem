@@ -531,6 +531,70 @@ void require_quiet_preset_audio() {
     fixture_iq_rate = sample_rate;
 }
 
+void require_continuous_carrier_noise() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::mid_15_62,
+                    .rf_shift_hz = 14e6, .coded_mfsk = true, .mfsk_looks = 1};
+    configure_fhss(profile, Fhss{.mode = FhssMode::list, .dwell_ms = 4000,
+                                 .shifts_hz = {14e6, 14.1e6, 14.2e6}});
+    for (bool calibrated : {false, true}) {
+        CarrierSettings carrier{.data_watts = .002, .helper_watts = .1, .callsign = "N0TEST",
+                                .aux_only = calibrated ? "4W" : "Off"};
+        const auto beacon_key = Crypto::amateur();
+        std::optional<RadioPower> power;
+        if (calibrated) {
+            power.emplace();
+            power->fsk_watts = carrier.data_watts;
+            power->carrier = carrier;
+        }
+        RadioDriveReport report;
+        const auto calls = playback_calls.load();
+        const auto epochs = playback_epochs.size();
+        std::optional<Crypto> disposable;
+        PlaybackFhssSchedule schedule;
+        noise_playback.emplace(6 * rate);
+        transmit_noise(profile, "fixture", .7f, power, report, noise_playback->stop.get_token(),
+            {}, {}, [](auto, auto total) {
+                if (total) throw std::runtime_error("Matrix noise exposed an artificial ending");
+            }, 1., [&](const Crypto& key, const PlaybackFhssSchedule& value) {
+                if (disposable || value.words || !value.utc_opening)
+                    throw std::runtime_error("Matrix noise reset its hopping schedule");
+                disposable = key;
+                schedule = value;
+            }, calibrated ? std::nullopt : std::optional{carrier});
+        if (playback_calls.load() != calls+1 || playback_epochs.size() != epochs+1 || !disposable ||
+            (calibrated && (!report.supported || !report.helper_mean_watts)))
+            throw std::runtime_error("Matrix noise did not retain the configured carrier for one playback");
+        const auto start = utc_opening_time(*schedule.utc_opening, profile);
+        const CarrierWaveform expected(profile, carrier, schedule.ordinal, std::nullopt, start, &beacon_key);
+        const double gain = calibrated ? double(float(std::sqrt(power->fsk_watts / power->calibrated_pep_watts))) :
+            .7f / (1 + expected.peak_amplitude());
+        const auto& pcm = transmitted.back();
+        std::size_t first = 0;
+        for (std::size_t word = 0; first < pcm.size(); ++word) {
+            const auto bytes = disposable->stream(StreamPurpose::Scrambler, word, 0, 2);
+            const auto data = std::uint16_t((bytes[0] | (unsigned(bytes[1]) << 8)) & 1023u);
+            const auto plan = expected_utc_schedule(profile, *disposable, start, word);
+            AudioWaveform random(profile, plan, data, float(gain), first, {word > 0, true});
+            std::vector<float> fsk(std::min(random.size_samples(), pcm.size()-first));
+            if (random.render(fsk, 0) != fsk.size() || fsk.empty())
+                throw std::runtime_error("Matrix noise reference word did not advance");
+            // Sample both within a shared dwell and across a real retune.
+            for (std::size_t i = 0; i < fsk.size(); i += 29) {
+                const auto frame = first+i;
+                const auto value = expected.sample(double(frame)*profile.iq_rate_hz()/rate);
+                const auto phase = 2*std::numbers::pi*profile.transmit_audio_center_hz()*frame/rate;
+                const auto composite = fsk[i] + gain*(value*std::polar(1.,phase)).real();
+                if (std::abs(composite - pcm[frame]) > 1.e-5)
+                    throw std::runtime_error("Matrix noise altered DATA gain, word phase or Helper/Aux timing");
+            }
+            first += fsk.size();
+        }
+        noise_playback.reset();
+    }
+}
+
 void require_noise_playback() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -583,15 +647,20 @@ void require_noise_playback() {
             if (!different_phase) throw std::runtime_error("Matrix noise used the public Amateur phase sequence");
         }
     }
+    require_continuous_carrier_noise();
     fixture_iq_rate = sample_rate;
     const Profile guarded{.position_pool = PositionPool::hf_guarded_128};
     RadioPower power;
     power.helper.emplace();
     power.cover_watts = .0005;
-    noise_playback.emplace(4096);
+    const auto guarded_calls = playback_calls.load();
+    // More than one minute crosses both the former restart and a new
+    // preflight boundary, with only one initial Helper lead.
+    noise_playback.emplace(62 * rate);
     transmit_noise(guarded, "fixture", .7f, power, report, noise_playback->stop.get_token());
     if (!report.supported || !report.helper_stray_db || *report.helper_stray_db > power.helper_stray_limit_db ||
-        !report.helper_mean_watts || report.full_scale_peak_fraction > 1 || !noise_playback->stop.stop_requested())
+        !report.helper_mean_watts || report.full_scale_peak_fraction > 1 || !noise_playback->stop.stop_requested() ||
+        playback_calls.load() != guarded_calls + 1 || transmitted.back().size() < 62 * rate)
         throw std::runtime_error("Matrix calibrated noise omitted the configured Helper or its drive checks");
     noise_playback.emplace(4096);
     power.calibrated_pep_watts = .00001;

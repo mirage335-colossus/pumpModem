@@ -11,6 +11,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <numbers>
 #include <numeric>
@@ -101,25 +102,25 @@ inline double hop_envelope(std::size_t sample) {
 
 template<class F>
 void visit_chunk(const Crypto& key, std::span<const double> h, double center,
-                 std::size_t length, std::size_t begin, bool hopping, std::uint32_t design_rate, F&& visit) {
+                 std::uint64_t length, std::uint64_t begin, bool hopping, std::uint32_t design_rate, F&& visit) {
     constexpr std::size_t bytes_per_sample = 8;
     const auto end = std::min(length, begin + chunk_samples);
     const auto halo_begin = begin > radius ? begin - radius : 0;
     const auto halo_end = std::min(length, end + radius);
-    const auto sample_count = halo_end - halo_begin;
+    const auto sample_count = static_cast<std::size_t>(halo_end - halo_begin);
     auto bytes = key.stream(StreamPurpose::Dsss, 0x4d41545249584356ULL,
                             halo_begin * bytes_per_sample, sample_count * bytes_per_sample);
     std::vector<std::complex<double>> white(sample_count);
     for (std::size_t i = 0; i < sample_count; ++i)
         white[i] = gaussian(bytes.data() + i * bytes_per_sample);
-    for (std::size_t n = begin; n < end; ++n) {
+    for (auto n = begin; n < end; ++n) {
         const double ramp = hopping ? hop_envelope(n) : 1;
         if (ramp == 0) continue;
         std::complex<double> value{};
         for (int k = -static_cast<int>(radius); k <= static_cast<int>(radius); ++k) {
-            const auto index = static_cast<std::ptrdiff_t>(n) + k;
-            if (index >= 0 && static_cast<std::size_t>(index) < length)
-                value += h[k + radius] * white[static_cast<std::size_t>(index) - halo_begin];
+            const auto index = static_cast<std::ptrdiff_t>(n - halo_begin) + k;
+            if (index >= 0 && static_cast<std::size_t>(index) < sample_count)
+                value += h[k + radius] * white[static_cast<std::size_t>(index)];
         }
         double taper = 1.0;
         if (n < radius) taper = .5 - .5 * std::cos(std::numbers::pi * (n + 1) / radius);
@@ -131,6 +132,67 @@ void visit_chunk(const Crypto& key, std::span<const double> h, double center,
         visit(n, value);
     }
 }
+
+// One independent cover stream per open-ended transmission. Addressing the
+// FIR halo by absolute sample reproduces the same white noise on either side
+// of every chunk. Only the opening is tapered. Both interpolators keep their
+// phase and pending input across arbitrary audio preparation boundaries.
+class Stream {
+public:
+    Stream(const Profile& profile, double power_ratio, std::optional<std::uint64_t> fixture_seed = {})
+        : key_(key_for(fixture_seed)), band_(band(profile)),
+          rate_(profile.waveform == Waveform::standard ? sample_rate : fast_cover_rate),
+          real_(rate_, profile.iq_rate()), imag_(rate_, profile.iq_rate()) {
+        if (!std::isfinite(power_ratio) || power_ratio < 0 || power_ratio > 16)
+            throw std::invalid_argument("Matrix cover power ratio must be finite and between 0 and 16");
+        if (profile.hopping || profile.fhss.enabled() || profile.sub9() || profile.coded_mfsk || profile.long_tone_energy())
+            throw std::invalid_argument("Matrix streaming cover requires a supported non-hopping DATA profile");
+        taps_ = filter(band_.edge_hz, band_.transition_hz, rate_);
+        // A complex white sample has unit mean power. Set the stationary
+        // mean once; normalizing each finite slab would step the gain.
+        const double gain = std::sqrt(power_ratio / std::inner_product(taps_.begin(), taps_.end(), taps_.begin(), 0.));
+        for (auto& tap : taps_) tap *= gain;
+    }
+
+    void add(std::span<Sample> active) {
+        std::array<float, chunk_samples> re, im;
+        while (!active.empty()) {
+            execution::checkpoint();
+            if (used_ == chunk_samples) refill();
+            const auto count = std::min(active.size(), chunk_samples);
+            const auto rp = real_.process(std::span(real_input_).subspan(used_), std::span(re).first(count));
+            const auto ip = imag_.process(std::span(imag_input_).subspan(used_), std::span(im).first(count));
+            if (rp.consumed != ip.consumed || rp.produced != ip.produced || (!rp.produced && !rp.consumed))
+                throw std::runtime_error("Matrix streaming cover interpolator lost I/Q progress");
+            used_ += rp.consumed;
+            for (std::size_t i = 0; i < rp.produced; ++i) active[i] += Sample{re[i], im[i]};
+            active = active.subspan(rp.produced);
+        }
+    }
+
+private:
+    void refill() {
+        if (next_ > std::numeric_limits<std::uint64_t>::max() / 8 - chunk_samples - radius)
+            throw std::length_error("Matrix cover stream exhausted its sample address space");
+        visit_chunk(key_, taps_, band_.center_hz, next_ + chunk_samples + radius, next_, false, rate_,
+            [&](std::uint64_t n, std::complex<double> value) {
+                const auto i = static_cast<std::size_t>(n - next_);
+                real_input_[i] = static_cast<float>(value.real());
+                imag_input_[i] = static_cast<float>(value.imag());
+            });
+        next_ += chunk_samples;
+        used_ = 0;
+    }
+
+    Crypto key_;
+    Band band_;
+    std::uint32_t rate_;
+    audio::Resampler real_, imag_;
+    std::array<double, 2 * radius + 1> taps_;
+    std::array<float, chunk_samples> real_input_, imag_input_;
+    std::uint64_t next_ = 0;
+    std::size_t used_ = chunk_samples;
+};
 
 template<class F>
 void visit_cover(const Crypto& key, std::span<const double> h, double center, std::size_t length,

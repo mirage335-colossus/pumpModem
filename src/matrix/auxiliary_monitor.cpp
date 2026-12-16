@@ -54,12 +54,12 @@ struct AuxiliaryMonitor::Impl {
     Complex high_on_low{}, high_on_high{}, aux_norm{};
     bool usable = false;
     std::optional<std::uint64_t> expected, last_report;
-    std::optional<Crypto> key;
+    Crypto key;
     std::optional<std::uint64_t> utc_zero;
     std::uint64_t bucket_first = 0;
 
-    explicit Impl(const Profile& p, const Crypto* receive_key, std::optional<std::uint64_t> utc) : utc_zero(utc) {
-        if(receive_key && receive_key->has_private_confidentiality()) key.emplace(*receive_key);
+    explicit Impl(const Profile& p, const Crypto* receive_key, std::optional<std::uint64_t> utc)
+        : key(receive_key ? *receive_key : Crypto::amateur()), utc_zero(utc) {
         if (p.sub9()) return;
         rate = p.iq_rate_hz();
         const auto frequencies=carrier_frequencies(p);
@@ -130,6 +130,19 @@ struct AuxiliaryMonitor::Impl {
 
 std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect() const {
     if (!usable) return {};
+    // Averaged white noise has no stable phase relation between adjacent
+    // half-buckets. This inexpensive, frequency-independent test avoids
+    // the frequency search and refinement on overlapping noise-only windows.
+    Complex lag{};
+    double lag_energy = 0.;
+    Complex previous = at(0).sub[0];
+    for (unsigned i = 1; i < 2*buckets_per_packet; ++i) {
+        const auto current = at(i/2).sub[i%2];
+        lag += current * std::conj(previous);
+        lag_energy += .5 * (std::norm(current) + std::norm(previous));
+        previous = current;
+    }
+    if (!(lag_energy > 0) || std::norm(lag) < .0225 * lag_energy * lag_energy) return {};
     // Search the frequency of the reference after projecting away both
     // continuously transmitted pilots. Their phase and amplitude are unknown.
     const auto reference=[&](unsigned i) { return at(5+i/2).sub[i%2]; };
@@ -243,6 +256,10 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect() const {
         const auto e=reversal_error(0,trial);
         if(e<error) {error=e; delta=trial;}
     }
+    // Require the known 8 ms down/up tapers to explain the reversal, after
+    // optimizing its fractional-bucket position. Slowly wandering noise can
+    // supply coherent opposite plateaus without this transition shape.
+    if (error > .5) return {};
 
     AuxiliaryObservation observation;
     const auto correction=std::llround(delta*rate);
@@ -316,6 +333,10 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect() const {
         if (fit(a,false)<fit(b,false)) late=b;
         else early=a;
     }
+    // The carrier observation needs the known smooth transition envelope
+    // even when its much finer APSK radial/phase grid is unresolved. A
+    // reversal in narrowband background noise alone is insufficient.
+    if (!(fit((early+late)/2,false)<.2)) return {};
     if (!(fit((early+late)/2,true)<.0003)) return observation;
     std::optional<std::uint64_t> anchor;
     if(utc_zero) {
@@ -324,7 +345,7 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect() const {
         if(ticks>=0 && ticks<=std::numeric_limits<std::uint64_t>::max())
             anchor=static_cast<std::uint64_t>(ticks);
     }
-    const auto decoded=helper::decode_metadata_packet(symbols,key ? &*key : nullptr,anchor);
+    const auto decoded=helper::decode_metadata_packet(symbols,&key,anchor);
     if (decoded && printable_callsign(decoded->callsign)) observation.callsign=decoded->callsign;
     return observation;
 }

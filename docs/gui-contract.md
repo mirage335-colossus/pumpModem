@@ -32,22 +32,31 @@ I/Q scope and waterfall. The draft selected for transmission has a trailing
 arrow. **Delete message** stays in the browser header. The standard top-right
 **Clear received** clears Matrix messages, plots and queued receiver work.
 **Transmit** sends the selected draft. **Transmit noise** on Console and
-Matrix Transmission sends random DATA with its own disposable key in Live
-audio. **Stop noise** and **Cancel** both return to receive without a
+Matrix Transmission sends continuous random DATA with its own disposable
+key in Live audio. With Helper or Aux only enabled, **Transmit noise uses
+the public Amateur key for the callsign even in private mode**.
+**Stop noise** and **Cancel** both return to receive without a
 message quiet wait. [Calibrated noise and Helper behavior](matrix-modem.md#transmit-noise)
 
 The [Matrix Helper Carrier row](matrix-modem.md#console-helper-carrier)
 reserves TX power for FSK and divides the remaining budget among the
-pilots and the repeating Auxiliary. **Aux only** keeps DATA and callsign
+pilots and the continuous Auxiliary. **Aux only** keeps DATA and callsign
 entry enabled while disabling both pilot controls. A blank callsign is
 valid. Received Auxiliary observations appear separately in **Received
-signals** and cannot open or close a DATA message.
+signals** and cannot open or close a DATA message. DATA history rollover
+preserves the last decoded callsign. A weaker observation can update its
+frequency and level while retaining the last decoded text.
 
 Live history keeps 512 rows, with the newest 128 shown during live follow.
-Simulation replay retains its bounded FFT snapshots at their capture times.
+Simulation initially shows the emitted source, then incoming measurements
+as they arrive. Replay uses the same bounded FFT snapshots at their capture
+times. Scrolling back through a scored word restores measured tone excerpts
+and brackets even after later quiet observations.
 The default **Receive spectrum** averages captured power across long
 simulation intervals and labels the FFT aperture and look count.
 **Captured FFT** shows the original snapshots and labels their cadence.
+Both spectrum views include the pilot and Auxiliary frequencies where supported.
+The DATA band sets the contrast, excluding carrier neighborhoods.
 **Receiver detector** uses its own scored time intervals, frequency grid and
 normalization. The waterfall scrollbar's down arrow returns to live.
 Selecting a received message

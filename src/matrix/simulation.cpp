@@ -82,6 +82,16 @@ constexpr bool uses_streamed_source(const Profile& profile) {
     return profile.long_tone_energy() || profile.sub9() || profile.coded_mfsk;
 }
 
+constexpr bool uses_batched_channel(const Profile& profile) {
+    return profile.long_tone_energy() || (profile.coded_mfsk && !profile.fhss.enabled());
+}
+
+// The non-hopping coded simulator shares rolling DATA's input and two
+// overlapping diffusion slabs. Keep this charge out of live RX admission.
+constexpr std::uint64_t coded_channel_bytes(const Profile& profile) {
+    return profile.coded_mfsk && uses_batched_channel(profile) ? 32ULL * 1024 * 1024 : 0;
+}
+
 std::size_t replay_fft_samples(const Profile& profile, const Simulation& settings) {
     auto slew = std::abs(settings.drift_hz_per_second);
     if (settings.oscillators) {
@@ -1503,7 +1513,7 @@ struct OverlapSource {
               const auto opening = utc_opening_address(*schedule.first_data_utc, profile);
               if (profile.fhss.enabled())
                   radio.emplace(profile, key, schedule.first_ordinal, opening, static_cast<SampleIndex>(std::ceil(end)),
-                                settings.seed ^ seed_mask, profile.long_tone_energy() ? batch_blocks : 1u);
+                                settings.seed ^ seed_mask, uses_batched_channel(profile) ? batch_blocks : 1u);
               return LongSource(profile, key, schedule.first_ordinal, opening, data, {}, stop);
           }()) {
         if (settings.channel != Channel::diffuse) return;
@@ -1570,7 +1580,8 @@ struct SimulationVulkanLane {
 
     std::size_t staging_bytes() const {
         auto bytes = entropy.capacity() + blocks.capacity() * sizeof(detail::SimulationVulkanBlock) +
-            source_phase.capacity() * sizeof(detail::SimulationSourcePhase);
+            source_phase.capacity() * sizeof(detail::SimulationSourcePhase) +
+            (device ? device->host_staging_bytes() : 0);
         for (const auto& window : knots) bytes += window.capacity() * sizeof(double);
         return bytes;
     }
@@ -1813,7 +1824,10 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
                               const ObserveTone& observe_tone, std::stop_token stop) {
     if ((!observe && !observe_tone) || !source.physical_end || stop.stop_requested()) return;
     constexpr std::size_t max_rows = 512;
-    const bool long_hold = uses_streamed_source(profile);
+    // Coded MFSK also has a streamed source, but its symbols can be
+    // shorter than a cell or span many cells. Keep a contiguous TX trace
+    // rather than feeding overlapping or incomplete visits to the scope.
+    const bool long_hold = profile.long_tone_energy() || profile.sub9();
     // Sample one physical cell per long visit. For gated visits use the
     // first flat cell, keeping the waterfall and scope aligned.
     const auto row_step = long_hold ? profile.tone_samples() : std::size_t(cell_samples);
@@ -1836,7 +1850,7 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
             }
             row.sample_count = std::min<std::size_t>(cell_samples, source.physical_end - row.first_sample);
             if (long_hold) row.snapshot_step_samples = row_step;
-            if (long_hold || source.carrier) {
+            if (source.long_source || source.carrier) {
                 for (unsigned i = 0; i < row.sample_count; ++i)
                     row.iq[i] = Sample(source.sample(double(row.first_sample + i)));
             } else {
@@ -1916,14 +1930,18 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     if (settings.carrier) {
         const auto quiet = std::uint64_t(std::ranges::count(payloads, quiet_transmit_slot));
         constexpr auto interval_bytes = sizeof(std::pair<SampleIndex, SampleIndex>);
-        const auto fixed = sizeof(CarrierWaveform) + (monitor_auxiliary ? AuxiliaryMonitor::working_bytes() : 0);
+        const auto carrier_staging = settings.oscillators && !profile.fhss.enabled() ?
+            maximum_gpu_lanes * (20+20*detail::simulation_vulkan_maximum_carrier_records+
+                4*quiet)*sizeof(std::uint32_t) : 0;
+        const auto fixed = sizeof(CarrierWaveform) + carrier_staging +
+            (monitor_auxiliary ? AuxiliaryMonitor::working_bytes() : 0);
         if (source_bytes > std::numeric_limits<std::uint64_t>::max() - fixed ||
             quiet > (std::numeric_limits<std::uint64_t>::max() - source_bytes - fixed) / interval_bytes)
             throw std::length_error("Matrix carrier source workspace exceeds its address range");
         source_bytes += fixed + quiet * interval_bytes;
     }
     if (uses_streamed_source(profile)) {
-        const bool device_render = !settings.carrier && !profile.sub9() && !profile.fhss.enabled() && settings.oscillators &&
+        const bool device_render = !profile.sub9() && !profile.fhss.enabled() && settings.oscillators &&
             (settings.channel == Channel::diffuse || settings.channel == Channel::flat) &&
             settings.path_gains.empty() && settings.impulses.empty() && !settings.radio_restart;
         check_operation_workspace(profile, search, source_bytes, device_render);
@@ -2000,19 +2018,19 @@ std::chrono::nanoseconds ClockSync::simulated_offset(std::uint64_t seed) const {
 
 std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::size_t payload_count,
                                                 const std::optional<HelperTransmit>& helper, bool overlap, bool fhss_loss) {
-    std::uint64_t extra = 0;
+    auto extra = coded_channel_bytes(profile);
     if (overlap) {
-        const auto lanes = profile.long_tone_energy() ? batch_blocks : 1u;
+        const auto lanes = uses_batched_channel(profile) ? batch_blocks : 1u;
         const auto bytes = profile.tone_count() * sizeof(std::uint32_t) + sizeof(std::uint16_t) +
             (profile.guarded_hops() ? sizeof(DataNeighbors) : 0);
         const auto count = overlap_word_bound(profile, payload_count);
-        extra = sizeof(OverlapSource) + lanes * sizeof(SimulationRays) + profile.tone_count() * sizeof(Tone);
+        extra += sizeof(OverlapSource) + lanes * sizeof(SimulationRays) + profile.tone_count() * sizeof(Tone);
         if (count > (std::numeric_limits<std::uint64_t>::max() - extra) / bytes)
             throw std::length_error("Matrix overlap source workspace exceeds its address range");
         extra += count * bytes;
     }
     if (fhss_loss) {
-        const auto lanes = profile.long_tone_energy() ? batch_blocks : 1u;
+        const auto lanes = uses_batched_channel(profile) ? batch_blocks : 1u;
         const auto loss_bytes = sizeof(detail::FhssLossPlan) +
             (lanes + 1) * (sizeof(detail::FhssLossPlan::Reader) + detail::FhssLossPlan::Reader::cache_bytes);
         if (loss_bytes > std::numeric_limits<std::uint64_t>::max() - extra)
@@ -2020,7 +2038,7 @@ std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::siz
         extra += loss_bytes;
     }
     if (profile.fhss.enabled()) {
-        const auto blocks = profile.long_tone_energy() ? batch_blocks : 1u;
+        const auto blocks = uses_batched_channel(profile) ? batch_blocks : 1u;
         const auto bytes = (overlap ? 2u : 1u) * (sizeof(HoppingRadio) + blocks * sizeof(RadioWindow) +
             2 * max_fhss_list_size * sizeof(double));
         if (bytes > std::numeric_limits<std::uint64_t>::max() - extra)
@@ -2057,7 +2075,7 @@ std::uint64_t simulation_false_admission_source_workspace_bytes(const Profile& p
     const auto visits = profile.tone_count();
     const auto burst_words = std::max<std::size_t>(3, acquisition_words().size());
     const auto slab_words = batch / profile.block_samples() + 4;
-    return std::uint64_t(slab_words + 2 * burst_words) * visits * sizeof(std::uint32_t) +
+    return coded_channel_bytes(profile) + std::uint64_t(slab_words + 2 * burst_words) * visits * sizeof(std::uint32_t) +
         simulation_interval_limit * (sizeof(SimulationImpulse) + sizeof(CaptureLevel)) + 64 * 1024;
 }
 
@@ -2413,7 +2431,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     std::optional<HoppingRadio> radio;
     if (profile.fhss.enabled() && !endurance)
         radio.emplace(profile, tx_key, schedule.first_ordinal, utc_opening, source.physical_end,
-                      settings.seed, profile.long_tone_energy() ? batch_blocks : 1u);
+                      settings.seed, uses_batched_channel(profile) ? batch_blocks : 1u);
     const auto oscillator_report = [&](SampleIndex count) -> std::optional<SimulationOscillatorReport> {
         if (!declared) return {};
         auto report = declared->report(count, iq_rate);
@@ -2766,6 +2784,10 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     };
     std::optional<AuxiliaryMonitor> auxiliary;
     std::optional<AuxiliaryObservation> pending_auxiliary;
+    // Retain enough contiguous IQ for a complete asynchronous record at
+    // each snapshot. On multi-hour captures only the display is sampled.
+    // DATA and propagation still consume the entire stream, as does live RX.
+    const auto beacon_cells = static_cast<std::size_t>(std::ceil(iq_rate / cell_samples));
     if (capture_plan && settings.carrier) {
         const auto anchor = capture_utc ? std::chrono::duration<long double>(capture_utc->time_since_epoch()).count() : 0.L;
         auxiliary.emplace(profile, &key, static_cast<std::uint64_t>(std::max(0.L, anchor) * 65536));
@@ -2799,11 +2821,15 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 for (std::size_t first = 0; first < count && !stop.stop_requested(); first += cell_samples) {
                     const auto absolute = offset + first;
                     const auto samples = std::min<std::size_t>(cell_samples, count - first);
-                    if (auxiliary) {
-                        if (auto measured = auxiliary->append(chunk.subspan(first, samples), absolute))
+                    const auto phase = (absolute / cell_samples) % capture_stride;
+                    if (auxiliary && (!phase || capture_stride-phase < beacon_cells ||
+                                      output_count-absolute <= beacon_cells*cell_samples)) {
+                        if (auto measured = auxiliary->append(chunk.subspan(first, samples), absolute);
+                            measured && (!pending_auxiliary || pending_auxiliary->callsign.empty() ||
+                                         !measured->callsign.empty()))
                             pending_auxiliary = std::move(measured);
                     }
-                    if ((absolute / cell_samples) % capture_stride != 0 && absolute + samples != output_count)
+                    if (phase && absolute + samples != output_count)
                         continue;
                     CaptureRow row;
                     row.first_sample = absolute;
@@ -2908,7 +2934,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     // rendering. Manual carrier and two-ray recurrences stay on their ordered
     // lane. Both paths use the same sample renderer and receiver executor.
     static_assert(batch_blocks * input_chunk == detail::simulation_vulkan_maximum_samples);
-    const auto use_batches = profile.long_tone_energy() && declared && !two_ray;
+    const auto use_batches = uses_batched_channel(profile) && !profile.sub9() && declared && !two_ray;
     const auto batches = use_batches ? batch_blocks : 1u;
     const auto buffer_samples = static_cast<std::size_t>(std::min<SampleIndex>(output_count,
         std::size_t(batches) * render_block_samples));
@@ -2955,6 +2981,9 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto open_renderer = [&](const detail::MatrixVulkanAdapter& adapter, std::string& error, bool& busy) {
         auto device_source = source.long_source->device_source();
         device_source.restart_phase = data_restarts.has_value();
+        device_source.carrier = source.carrier.get();
+        device_source.carrier_first_sample = source.data_start;
+        device_source.carrier_quiet = source.carrier_quiet;
         auto device = detail::make_simulation_vulkan_device(adapter, device_source, render_channel, error, &busy);
         if (!device) {
             if (busy) ++work.render_workspace_deferrals;
@@ -2983,7 +3012,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             work.render_status = "Vulkan render adapter unavailable: " + error;
     };
     const bool gpu_required = search.compute == Compute::gpu;
-    if (!restart && !source.carrier && search.compute != Compute::cpu && use_batches && source.long_source && !profile.fhss.enabled() &&
+    if (!restart && search.compute != Compute::cpu && use_batches && source.long_source && !profile.fhss.enabled() &&
         (gpu_required || output_count >= 3 * buffer_samples)) {
         if (settings.channel == Channel::bounded_rays || !path_levels.empty() || !impulse_levels.empty()) {
             work.render_status = "CPU renderer for the selected channel effects";
@@ -3012,8 +3041,6 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         } else {
             work.render_status = "CPU renderer for this capture length";
         }
-    } else if (source.carrier) {
-        work.render_status = "CPU renderer for independent Helper Carrier; receiver scoring retains selected backend";
     } else if (!restart && profile.fhss.enabled() && profile.long_tone_energy()) {
         work.render_status = "CPU renderer for gated FHSS source; receiver scoring retains selected backend";
     } else if (!restart && gpu_required) {

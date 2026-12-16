@@ -275,13 +275,26 @@ content stream. It leaves the selected key and both drafts alone and sends
 no acquisition phrase. On stop the receiver resumes with its selected key.
 There is no message-closing quiet wait after noise.
 
-The output follows the current waveform, channel, audio device and TX volume.
-Ordinary audio and constant-envelope Sub9 stream consecutive words.
-For other calibrated radio output, Matrix prepares up to one minute of
-DATA or one longer word at a time. It generates a fresh key for each burst
-and checks the actual composite against the selected peak-power and
-protected-band limits. Expect gaps between these scheduled bursts, each
-with its own Helper lead and tail when enabled.
+The output follows the current waveform, channel, audio device, TX volume,
+FHSS calendar and Console carrier settings. One playback session holds
+the DATA key and advances the word addresses until stopped. With Helper
+or Aux only enabled, **the callsign is public even in private mode**.
+Noise playback always uses the public Amateur key for the Auxiliary.
+The pilot and beacon clock runs across DATA words.
+
+Ordinary playback and analytically bounded calibrated modes generate
+successive words on demand. Calibrated composite playback prepares and
+checks bounded blocks ahead of audio output. Block boundaries preserve
+the interpolation state, random cover, Helper phase and DATA calendar.
+The guarded Helper starts with one lead. Peak drive and protected-band
+checks still apply. A failed check stops playback.
+
+The native audio fixture compares emitted samples against the disposable
+DATA schedule and public beacon across successive 512 ms words and a
+4 s hop. Direct paired pilots and calibrated Aux only each use one playback.
+A separate 62 s guarded Helper and cover check crosses a preparation
+boundary with one device open. The low PEP reference case rejects before
+opening the device. These checks use a simulated audio provider.
 
 Receivers using an unrelated key should reject the DATA, although statistical
 false admissions remain possible. The public Helper can still be detected.
@@ -1561,8 +1574,8 @@ reception, and Matrix Processing shows stage and per-adapter totals for each.
 Utilization covers the whole process, including sample generation and display
 work. The completed Console result shows the total GPU assignments.
 
-Large simulated captures with declared oscillators and extended holds
-render waveform, propagation and fresh cryptographic noise in independent
+Large simulated captures with declared oscillators and either extended
+holds or non-hopping coded MFSK render waveform, propagation and fresh cryptographic noise in independent
 slabs. On eligible flat and diffuse channels, Automatic compares CPU render
 and Vulkan render wall time, including entropy generation and transfers.
 Each Vulkan device renders a bounded portion using the shared emitted tone
@@ -5079,10 +5092,18 @@ linearity and actual output separately. A very strong carrier can overload
 a receiver or leak into the DATA band.
 
 Enter zero to 16 printable ASCII characters in **Helper Carrier Callsign**.
-The Auxiliary repeats continuously while sending DATA, including a time
-record when the field is blank. It uses the shared nine-symbol APSK codec.
-A private confidentiality key protects the character field. The time phase
-is public, and the record carries no authentication. The link command
+The Auxiliary sends successive records throughout DATA, including a time
+record when the field is blank. Matrix uses the same nine-symbol APSK
+codec and character cipher for public and private operation. The public
+Amateur key is known to everyone and provides no secrecy. The clear time
+phase repeats after 8.125 seconds. The encrypted 112 character and padding
+bits use the absolute 400 ms UTC epoch, so they still change when that
+phase repeats. The same key, epoch and text give the same result. Use a
+station-specific private key and never change the text within a key's
+epoch. Decoding requires a capture clock within about four seconds.
+Update both endpoints together for public callsigns. The older clear
+character format has no automatic fallback. No record authenticates the
+sender. The link command
 contains the configured callsign in plain text. The Matrix flags are
 `--helper-power`, `--helper-ratio-limit`, `--helper-callsign` and `--aux-only`.
 For example, `--tx-power 2mW --helper-power 40W --helper-ratio-limit 20
@@ -5095,19 +5116,23 @@ interval by removing 80 ms of straight lead. All nine 20 ms transitions
 remain intact. Each full hop starts a fresh record. A partial first or last
 hop can have less time available. Word boundaries within a dwell preserve
 the carrier clock. The mixture precedes oscillator errors, propagation,
-obstruction and receiver noise. The simulator uses the CPU channel renderer
-when the Console carrier is active and reports that choice separately from
-receiver compute. The Sub9 receiver samples at 2.56 Hz and cannot represent
-these records. The Console carrier also stays out of Transmit noise and
-False Admissions. The separate guarded experiment and calibrated cover
+obstruction and receiver noise. Eligible Vulkan channel renderers
+generate the pilots and beacon from bounded batches of host-encoded APSK
+records in the existing channel model buffer. The simulator
+reports render routing separately from receiver compute. Coded MFSK scoring
+remains on the CPU. Hopping and unsupported channel effects use CPU rendering.
+The Sub9 receiver samples at 2.56 Hz and cannot represent these records.
+False Admissions excludes Console carriers.
+The separate guarded experiment and calibrated cover
 are incompatible with the Console carrier in calibrated playback.
 
 **Received signals** shows a measured Auxiliary frequency and reference
 level in dB relative to unit IQ, with a callsign only when recoverable.
 The live monitor and simulation replay use received IQ independently of
 DATA. A strong straight tone alone does not demonstrate a record. The
-monitor searches within 150 Hz of the expected Auxiliary frequency, looks
-for the shaped phase reversal and fits the symbol sequence. It can show
+monitor checks local phase coherence, searches within 150 Hz of the
+expected Auxiliary frequency, then verifies the shaped phase reversal and
+smooth transitions before resolving the APSK points. It can show
 measurements without a callsign. A previous callsign in the same receive
 session is explicitly marked as the last decoded value. This record has no
 checksum, so even a plausible-looking callsign can be wrong.
@@ -5115,6 +5140,46 @@ The result is a diagnostic, never evidence of sender identity, DATA, or
 message closure. The wide EME simulation tuner can use the midpoint of
 a strong measured pilot pair to center its next frequency trial. Ordinary
 keyed DATA still confirms tuning. No joint decoding is performed.
+
+Live monitoring consumes continuous capture IQ. Long simulations with sparse
+display snapshots inspect contiguous windows of about a second at those
+snapshots. They can miss a short beacon between windows. The DATA receiver
+still sees the whole capture. The spectrum views retain the full output of
+the existing display FFT. They include the carrier frequencies while
+estimating contrast from DATA bins away from the carriers. This display
+range adds no FSK positions, search hypotheses or detector FFTs. For held
+coded MFSK, the scope shows two-cycle measured excerpts. The filtered red
+trace uses received complex samples translated to the display IF. The
+blue reference comes from the decoded schedule.
+
+With 2 mW DATA, 100 mW total, 130 dB path loss, −137 dBm/Hz, 10 dB
+reserve, crystal and IC-7100 clocks, FT8 disturbed and 14 MHz shift,
+Auto selected 6,688 visits of 1.28 s. The native Console check used one
+word and scored quiet. It showed the three carrier bands during simulation,
+then restored early and late measured tones while scrubbing after replay.
+An earlier detector-only history lost the start of this word when its
+2,048 rows rolled over. The receive view spanned 159.4–3190.6 Hz.
+With the Console carrier enabled and disabled, the receiver processed
+137,044,609 samples with zero input gaps and reported the same 1,070,661
+MFSK projection units. The CPU still has to synthesize the extra carriers
+when simulated channel rendering falls back to the host.
+The native GUI family test reached its existing timeout while other builds
+ran. The isolated GUI check passed in 114 seconds with the same timeout.
+
+Two 120 s narrowband noise controls at the expected Auxiliary frequency
+(8 kHz IQ, correlation coefficients 0.99 and 0.999) previously produced
+six spurious reports. The revised monitor produced none on the same
+samples. A separate weak beacon at +17 Hz produced observations without
+recoverable text. These checks do not bound the false alarm rate in the field.
+
+The software Vulkan check used Mesa llvmpipe with test-only adapter
+discovery. It exercised a 1,048,576-sample channel batch on that Console
+profile with CPU MFSK scoring. Five carrier fixtures included a quiet
+interval, a phase restart, 40 W Aux only, a long hold and coordinates
+beyond 2³² samples. An initial extra binding, envelope cancellation and phase
+precision at large coordinates needed corrections. Maximum complex sample
+error against the native reference was below 0.0001 in these fixtures.
+Software rendering establishes neither physical GPU throughput nor utilization.
 
 For coded MFSK, a strong off-grid carrier can leak into rectangular DATA
 projections. When a single bin in the 1250–1500 Hz guard region holds at

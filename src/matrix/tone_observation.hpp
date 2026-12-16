@@ -58,6 +58,7 @@ struct ToneReference {
     double carrier_hz = 0;
     double drift_hz_per_second = 0;
     double carrier_phase_offset_cycles = 0;
+    bool mfsk_excerpt = false;
 };
 
 constexpr float keyed_phase_radians(std::uint8_t quarters) {
@@ -114,6 +115,10 @@ inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const 
         static_cast<std::size_t>(tone.if_timebase.period_samples() / samples_per_cycle));
     const auto trace_stride = std::max(nominal_trace_stride, 1 + (data.size() - 1) / maximum_trace_points);
     const auto first_trace_center = std::min(trace_stride / 2, data.size() - 1);
+    constexpr auto look = Profile::mfsk_look_samples;
+    const bool filter_excerpt = reference.mfsk_excerpt && data.size() == look;
+    std::array<Sample, look> baseband;
+    tone.if_filter_radius = filter_excerpt ? look / 2 : 0;
     tone.if_sample_stride = static_cast<std::uint32_t>(trace_stride);
     tone.if_samples.resize(1 + (data.size() - 1 - first_trace_center) / trace_stride);
     const auto if_phase_step = tau / tone.if_timebase.period_samples();
@@ -168,6 +173,7 @@ inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const 
         }
         const auto translated = sample * rotation;
         prefix += translated;
+        if (filter_excerpt) baseband[i] = Sample(translated);
         if (i == next_trace_center) {
             if (trace_index)
                 tone.if_samples[trace_index - 1] = Sample(current_if_sum / current_if_weight);
@@ -190,6 +196,32 @@ inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const 
         step *= step_change;
     }
     tone.if_samples.back() = Sample(current_if_sum / current_if_weight);
+    if (filter_excerpt) {
+        // The four-sample decimator alone passes pilots into a 16 ms
+        // MFSK trace. Smooth the measured complex envelope before placing
+        // it at the display IF. Taper the edges of the observation too,
+        // so truncating the moving window does not admit strong sidelobes.
+        static const auto weights = [] {
+            std::array<float, look> result{};
+            for (unsigned i=0; i<look/2; ++i) {
+                const double angle = 2 * std::numbers::pi * i / look;
+                result[i] = float(.42 + .5 * std::cos(angle) + .08 * std::cos(2 * angle));
+            }
+            return result;
+        }();
+        for (std::size_t bin=0; bin<tone.if_samples.size(); ++bin) {
+            const auto center = tone.if_sample_center(bin);
+            Sample sum{};
+            float total=0;
+            for (std::size_t i=0; i<look; ++i) {
+                const auto taper = weights[look/2 - std::min(i,look-1-i)];
+                const auto weight = weights[i<center ? center-i : i-center] * taper;
+                sum += weight * baseband[i];
+                total += weight;
+            }
+            tone.if_samples[bin] = (sum / total) * std::polar(1.f,float(start_phase + center * if_phase_step));
+        }
+    }
     // Length-weighted coherent power relative to the mean projected power
     // of the eight disjoint short subapertures.
     if (slice_power > 0)
@@ -258,7 +290,8 @@ public:
         const auto tone_length = profile_.tone_samples();
         // Show a measured onset cell for an extended hold. Retaining its
         // entire duration would delay the scope and allocate up to 100 MiB.
-        const auto scope_length = profile_.long_tone_energy() || profile_.sub9()
+        const auto scope_length = profile_.long_tone_energy() || profile_.sub9() ||
+                                  (profile_.coded_mfsk && tone_length > profile_.spacing_interval_samples())
             ? profile_.spacing_interval_samples() : tone_length;
         const auto slots = std::views::iota(std::size_t{0}, profile_.tone_count());
         auto used = row.first_sample < data_start_ ?
@@ -346,7 +379,7 @@ private:
                 profile_.fhss.shifts_hz[planned.fhss_channel] :
                 fhss_shifts(profile_, key_, schedule_.ordinal, schedule_.utc_opening, hop, 1).front();
         }
-        project_scope_tone(tone, samples_);
+        project_scope_tone(tone, samples_, {.mfsk_excerpt = profile_.coded_mfsk});
         tone.expected_phase = keyed_phase_radians(planned.phase_quarters);
         tone.phase_correction = phase_correction_;
         tone.phase_alignment_verified = true;

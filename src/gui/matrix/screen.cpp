@@ -6,8 +6,8 @@ namespace datapump::gui::matrix_ui {
 using namespace ui;
 
 namespace {
-constexpr auto noise_help="Send random Matrix DATA with a temporary key until Stop noise or Cancel. "
-                          "Calibrated radio output can pause between bursts.";
+constexpr auto noise_help="Send continuous random Matrix DATA with a temporary key until Stop noise or Cancel. "
+                          "Helper and Aux only send the callsign with the public Amateur key, even in private mode.";
 Control control(Kind kind, Field field, Command command, Bitmap bitmap,
                 Page page, unsigned row, const char* label, const char* help = "") {
     Control result{kind, field, command, bitmap, page, row, label};

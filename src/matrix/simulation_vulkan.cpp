@@ -79,6 +79,10 @@ struct RestartPush {
 };
 static_assert(sizeof(Ray) == 48 && offsetof(Ray, covariance) == 24 && offsetof(Ray, offset) == 40);
 static_assert(sizeof(SimulationVulkanBlock) == 72 && offsetof(SimulationVulkanBlock, source_finished) == 64);
+// Match the std430 Models layout. The optional carrier records follow
+// the full block array, including on a short final submission.
+static_assert(maximum_blocks == 256 && ray_count == 4);
+constexpr auto carrier_offset = ray_count * sizeof(Ray) + maximum_blocks * sizeof(SimulationVulkanBlock);
 static_assert(sizeof(Push) == 80 && offsetof(Push, count) == 40 && offsetof(Push, static_direct) == 64);
 static_assert(sizeof(WidePush) == 104 && offsetof(WidePush, source_extent) == 80);
 static_assert(sizeof(RestartPush<Push>) == 96 && offsetof(RestartPush<Push>, source_phase_first) == 80);
@@ -117,7 +121,22 @@ const vk::Spirv& wide_shader_binary() {
     return binary;
 }
 
-const vk::Spirv& data_shader_binary(bool wide_source, bool source_outages, bool restart_phase) {
+const vk::Spirv& data_shader_binary(bool wide_source, bool source_outages, bool restart_phase, bool carrier) {
+    if (carrier) {
+        // Compile each source combination once, with the beacon evaluated
+        // before delayed-path and oscillator effects.
+        static std::mutex mutex;
+        static std::map<unsigned,vk::Spirv> binaries;
+        const unsigned mode=unsigned(wide_source)+2*unsigned(source_outages)+4*unsigned(restart_phase);
+        std::lock_guard lock(mutex);
+        if (auto it=binaries.find(mode);it!=binaries.end()) return it->second;
+        std::string defines="#version 450\n#define MATRIX_SOURCE_CARRIER\n";
+        if(wide_source)defines+="#define MATRIX_WIDE_SOURCE\n";
+        if(source_outages)defines+="#define MATRIX_SOURCE_OUTAGES\n";
+        if(restart_phase)defines+="#define MATRIX_SOURCE_RESTART_PHASE\n";
+        return binaries.emplace(mode,compile_vulkan_shader(defines+
+            std::string(simulation_vulkan_shader.substr(simulation_vulkan_shader.find('\n')+1)))).first->second;
+    }
     if (!source_outages && !restart_phase) return wide_source ? wide_shader_binary() : shader_binary();
     const auto compile = [](bool wide, bool restart) {
         std::string defines = wide ? "#define MATRIX_WIDE_SOURCE\n" : "";
@@ -153,6 +172,11 @@ struct SimulationVulkanDevice::Impl {
     vk::Context context;
     std::unique_ptr<vk::Pipeline> pipeline, quiet_pipeline;
     std::unique_ptr<vk::Buffer> entropy, models, phase, constants, knots, output;
+    std::optional<CarrierWaveform> carrier;
+    std::optional<CarrierGeometry> carrier_geometry;
+    std::uint64_t carrier_first = 0;
+    std::vector<std::pair<std::uint64_t,std::uint64_t>> carrier_quiet;
+    std::vector<std::uint32_t> carrier_staging;
     const SimulationVulkanChannel channel;
     const std::uint64_t extent, tone_samples;
     const bool wide_source, restart_phase;
@@ -168,7 +192,15 @@ struct SimulationVulkanDevice::Impl {
         const auto push_bytes = wide_source
             ? (restart_phase ? sizeof(RestartPush<WidePush>) : sizeof(WidePush))
             : (restart_phase ? sizeof(RestartPush<Push>) : sizeof(Push));
-        pipeline = std::make_unique<vk::Pipeline>(context, data_shader_binary(wide_source, source_outages, restart_phase),
+        if (source.carrier) {
+            carrier.emplace(*source.carrier);
+            carrier_geometry=carrier->renderer_geometry();
+            if (!carrier_geometry) throw Error("Matrix Vulkan carrier requires a continuous non-hopping source");
+            carrier_first=source.carrier_first_sample;
+            carrier_quiet.assign(source.carrier_quiet.begin(),source.carrier_quiet.end());
+            carrier_staging.reserve(20+20*simulation_vulkan_maximum_carrier_records+4*carrier_quiet.size());
+        }
+        pipeline = std::make_unique<vk::Pipeline>(context, data_shader_binary(wide_source, source_outages, restart_phase, bool(carrier)),
                                                   6, push_bytes);
         quiet_pipeline = std::make_unique<vk::Pipeline>(context, noise_shader_binary(), 6, sizeof(Push));
         auto source_data = pack_source(source);
@@ -194,7 +226,7 @@ struct SimulationVulkanDevice::Impl {
             return buffer;
         };
         entropy = mapped_buffer(simulation_vulkan_maximum_samples * entropy_bytes_per_sample);
-        models = mapped_buffer(ray_count * sizeof(Ray) + maximum_blocks * sizeof(SimulationVulkanBlock));
+        models = mapped_buffer(carrier_offset + carrier_staging.capacity() * sizeof(std::uint32_t));
         const auto diffusion_bytes = channel.phase_staging ? simulation_vulkan_maximum_samples * sizeof(double) : 0;
         const auto source_phase_bytes = restart_phase ?
             simulation_vulkan_maximum_source_phase_cells * sizeof(SimulationSourcePhase) : 0;
@@ -257,6 +289,53 @@ struct SimulationVulkanDevice::Impl {
             }
         }
 
+        if (carrier && !quiet) {
+            // The declared clock is monotone. Stage metadata covering both
+            // rays' emission times with a record halo at either boundary.
+            double first=std::numeric_limits<double>::infinity(),after=-first;
+            for(std::size_t b=0;b<batch.blocks.size();++b) {
+                if(batch.blocks[b].source_finished)continue;
+                const auto& c=batch.blocks[b].clock;
+                const double n=double(std::min<std::size_t>(simulation_vulkan_block_samples,
+                    count-b*simulation_vulkan_block_samples)-1);
+                const double origin=double(batch.first_sample+b*simulation_vulkan_block_samples)-channel.arrival;
+                first=std::min(first,origin+c[0]-channel.delay_samples);
+                after=std::max(after,origin+n+c[0]+n*(c[1]+n*(c[2]+n*c[3])));
+            }
+            const auto& g=*carrier_geometry;
+            const auto record_at=[&](double coordinate) {
+                const auto seconds=std::clamp((coordinate-double(carrier_first))/g.rate,0.,g.duration);
+                return static_cast<std::uint64_t>(std::floor(seconds/.4));
+            };
+            const auto first_record=record_at(first)>0 ? record_at(first)-1 : 0;
+            const auto last_record=record_at(after)+1;
+            const auto records=last_record-first_record+1;
+            if(records>simulation_vulkan_maximum_carrier_records)
+                throw Error("Matrix Vulkan carrier exceeded its bounded metadata window");
+            carrier_staging.clear();
+            const auto real=[&](double v) { carrier_staging.push_back(std::bit_cast<std::uint32_t>(float(v))); };
+            const auto wide=[&](double v) {
+                const auto bits=std::bit_cast<std::uint64_t>(v);
+                carrier_staging.push_back(std::uint32_t(bits));
+                carrier_staging.push_back(std::uint32_t(bits>>32));
+            };
+            wide(double(carrier_first));wide(g.rate);wide(g.duration);
+            for(auto frequency:g.frequencies)wide(frequency);
+            for(auto amplitude:g.amplitudes)real(amplitude);
+            carrier_staging.push_back(std::uint32_t(records));
+            wide(double(first_record));
+            carrier_staging.push_back(std::uint32_t(carrier_quiet.size()));carrier_staging.push_back(0);
+            for(auto index=first_record;index<=last_record;++index) {
+                const auto record=carrier->renderer_record(index);
+                real(record.scale);real(0);
+                for(auto point:record.symbols) { real(point.real());real(point.imag()); }
+            }
+            for(const auto& interval:carrier_quiet) {wide(double(interval.first));wide(double(interval.second));}
+            const auto bytes=carrier_staging.size()*sizeof(std::uint32_t);
+            std::memcpy(static_cast<std::byte*>(models->mapped) + carrier_offset, carrier_staging.data(), bytes);
+            stages.mapped_input_bytes+=bytes;
+        }
+
         stages.mapped_input_bytes += used_knots * sizeof(float) + batch.entropy.size_bytes();
         if (!quiet) {
             auto* model_bytes = static_cast<std::byte*>(models->mapped);
@@ -312,6 +391,8 @@ struct SimulationVulkanDevice::Impl {
         stages.mapped_output_bytes += sizeof(status);
         if (status) {
             stages.mapped_output_seconds += elapsed(mapped_output_started);
+            if (status & 8u)
+                throw Error("Matrix Vulkan simulation accessed an unstaged carrier record");
             if (status & 4u)
                 throw Error("Matrix Vulkan simulation accessed an unstaged transmitter-phase cell");
             throw Error(status & 1u ? "Matrix Vulkan simulation accessed an unstaged fading knot" :
@@ -331,6 +412,10 @@ std::optional<std::array<std::uint8_t, 16>> SimulationVulkanDevice::device_uuid(
 }
 
 SimulationAdapterWork::Memory SimulationVulkanDevice::memory() const { return impl_->memory; }
+std::size_t SimulationVulkanDevice::host_staging_bytes() const {
+    return impl_->carrier_staging.capacity()*sizeof(std::uint32_t) +
+        impl_->carrier_quiet.capacity()*sizeof(std::pair<std::uint64_t,std::uint64_t>);
+}
 
 bool SimulationVulkanDevice::render(const SimulationVulkanBatch& batch, std::span<Sample> output,
                                     std::stop_token stop, std::string& error, SimulationWork::VulkanStages* stages) {
@@ -365,6 +450,18 @@ std::unique_ptr<SimulationVulkanDevice> make_simulation_vulkan_device(
                 return (tone & 511u) >= grid_positions || (tone >> 9) > 3;
             }))
             throw Error("Matrix Vulkan simulation source exceeds its bounded geometry");
+        if (source.carrier) {
+            const auto geometry=source.carrier->renderer_geometry();
+            if(!geometry || geometry->rate<3200 || source.carrier_first_sample>source.extent ||
+                source.carrier_quiet.size()>simulation_vulkan_maximum_carrier_quiet)
+                throw Error("Matrix Vulkan carrier exceeds its source geometry");
+            std::uint64_t previous=0;
+            for(const auto& interval:source.carrier_quiet) {
+                if(interval.first<previous || interval.second<interval.first || interval.second>source.extent)
+                    throw Error("Matrix Vulkan carrier quiet intervals are invalid");
+                previous=interval.second;
+            }
+        }
         if (!(std::isfinite(channel.iq_rate) && channel.iq_rate > 0 &&
               std::isfinite(channel.arrival) && std::isfinite(channel.delay_samples) && channel.delay_samples >= 0 &&
               channel.support_end >= 0 && channel.support_end <= double(simulation_vulkan_coordinate_limit) &&
@@ -394,6 +491,7 @@ struct SimulationVulkanDevice::Impl {};
 SimulationVulkanDevice::~SimulationVulkanDevice() = default;
 std::optional<std::array<std::uint8_t, 16>> SimulationVulkanDevice::device_uuid() const { return {}; }
 SimulationAdapterWork::Memory SimulationVulkanDevice::memory() const { return {}; }
+std::size_t SimulationVulkanDevice::host_staging_bytes() const { return 0; }
 
 bool SimulationVulkanDevice::render(const SimulationVulkanBatch&, std::span<Sample>,
                                     std::stop_token, std::string& error, SimulationWork::VulkanStages*) {

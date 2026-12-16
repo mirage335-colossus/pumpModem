@@ -35,9 +35,9 @@ struct Record {
     std::array<Complex, helper::metadata_symbol_count> symbols{};
     double scale = 1;
     void prepare(std::uint64_t id, std::uint64_t index, const std::string& text,
-                 const Crypto* key, bool short_lead) {
+                 const Crypto& key, bool short_lead) {
         const auto ticks = (index * 131072 + 2) / 5;
-        const auto packet = helper::metadata_packet(ticks, text, key);
+        const auto packet = helper::metadata_packet(ticks, text, &key);
         for (std::size_t i = 0; i < symbols.size(); ++i)
             symbols[i] = helper::apsk_point(packet.symbols[i]);
         // Midpoint integration at 2 kHz covers each 8 ms taper with 16
@@ -66,10 +66,9 @@ CarrierFrequencies carrier_frequencies(const Profile& p) {
 }
 
 CarrierWaveform::CarrierWaveform(const Profile& p, const CarrierSettings& settings,
-        std::uint64_t first, std::uint64_t samples, std::optional<UtcTime> opening, const Crypto* key)
-    : start_(opening ? std::chrono::duration<long double>(opening->time_since_epoch()).count() : 0),
-      callsign_(settings.callsign), frequencies_(carrier_frequencies(p)),
-      center_(p.transmit_audio_center_hz()), rate_(p.iq_rate_hz()), duration_(samples / rate_) {
+        std::uint64_t first, std::optional<std::uint64_t> samples, std::optional<UtcTime> opening, const Crypto* key)
+    : key_(key ? *key : Crypto::amateur()), callsign_(settings.callsign), frequencies_(carrier_frequencies(p)),
+      center_(p.transmit_audio_center_hz()), rate_(p.iq_rate_hz()), duration_(samples.value_or(0) / rate_) {
     static std::atomic<std::uint64_t> next{1};
     id_ = next.fetch_add(1, std::memory_order_relaxed);
     const auto data = settings.data_watts;
@@ -100,14 +99,31 @@ CarrierWaveform::CarrierWaveform(const Profile& p, const CarrierSettings& settin
         phase_ = p.dwell_phase(first) / rate_;
         if (p.long_tone_energy()) rolling_word_ = p.block_samples() / rate_;
     }
-    if (key && key->has_private_confidentiality()) key_ = *key;
-    if (start_ < 0 || start_ + duration_ >= 4294967296.L)
+    const auto start_ns = opening ? opening->time_since_epoch().count() : 0;
+    if (start_ns < 0 || start_ns * 1.e-9L + duration_ >= 4294967296.L)
         throw std::invalid_argument("Matrix Auxiliary time is outside the Helper metadata calendar");
+    // Keep integral UTC throughout. Re-rounding a floating absolute time
+    // per sample can repeat or split a record at a half-dwell boundary.
+    start_ns_ = static_cast<std::uint64_t>(start_ns);
+    if (!samples) duration_ = 4294967296. - start_ns_ * 1.e-9;
 }
 
 double CarrierWaveform::high_audio_hz() const {
     return std::max(high_ ? frequencies_.high_hz + 50 : 0.,
                     auxiliary_ ? frequencies_.auxiliary_hz + 125 : 0.);
+}
+
+std::optional<CarrierGeometry> CarrierWaveform::renderer_geometry() const {
+    if (dwell_) return {};
+    return CarrierGeometry{rate_, duration_,
+        {frequencies_.low_hz-center_, frequencies_.high_hz-center_, frequencies_.auxiliary_hz-center_},
+        {low_, high_, auxiliary_}};
+}
+
+CarrierRecord CarrierWaveform::renderer_record(std::uint64_t index) const {
+    Record record;
+    record.prepare(id_, epoch_at(0) + index, callsign_, key_, false);
+    return {record.symbols, record.scale};
 }
 
 std::complex<double> CarrierWaveform::sample(double index) const {
@@ -132,12 +148,13 @@ std::complex<double> CarrierWaveform::sample(double index) const {
     Complex value{};
     if (high_) value = gain * (high_ * line(frequencies_.high_hz) + low_ * line(frequencies_.low_hz));
     if (local < 0) return value;
-    const auto elapsed = short_lead ? local : std::fmod(local, .4);
+    const auto ordinal = short_lead ? 0ULL : static_cast<std::uint64_t>(std::floor(local * 2.5));
+    const auto elapsed = local - ordinal * .4;
     if (short_lead && elapsed >= .320) return value;
-    const auto epoch = static_cast<std::uint64_t>(std::llround((start_ + time - elapsed) * 2.5L));
+    const auto epoch = epoch_at(dwell_ ? std::llround((time - local) * 1.e9) : 0) + ordinal;
     thread_local Record record;
     if (record.source != id_ || record.dwell != epoch)
-        record.prepare(id_, epoch, callsign_, key_ ? &*key_ : nullptr, short_lead);
+        record.prepare(id_, epoch, callsign_, key_, short_lead);
     return value + (gain * auxiliary_ * record.scale) * line(frequencies_.auxiliary_hz) *
         helper::auxiliary_record(elapsed, record.symbols, short_lead);
 }

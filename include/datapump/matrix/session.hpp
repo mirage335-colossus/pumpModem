@@ -314,13 +314,14 @@ void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_
               std::stop_token = {}, const Observe& = {}, const ObserveTone& = {},
               const PlaybackProgress& = {}, double playback_gain = 1.0);
 
-// Live random Matrix DATA until stopped. No caller key or message is used.
-// Direct audio streams consecutive words. Calibrated output repeats bounded
-// transmissions so every composite passes the normal finite-waveform checks.
-// Progress is cumulative across transmissions, with zero for the unknown total.
+// Live random Matrix DATA until stopped. A fresh disposable key supplies
+// the waveform and the random words. The independent Console Auxiliary
+// always uses the public Amateur key in this mode.
+// Progress is cumulative, with zero for the unknown total.
 void transmit_noise(const Profile&, std::string_view device, float amplitude,
                     const std::optional<RadioPower>&, RadioDriveReport&, std::stop_token,
                     const Observe& = {}, const ObserveTone& = {}, const PlaybackProgress& = {},
-                    double playback_gain = 1.0, const ObservePlaybackFhss& = {});
+                    double playback_gain = 1.0, const ObservePlaybackFhss& = {},
+                    const std::optional<CarrierSettings>& carrier = {});
 
 } // namespace datapump::matrix

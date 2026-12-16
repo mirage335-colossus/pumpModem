@@ -26,6 +26,11 @@ struct HelperTransmit {
 void mix_helper(std::span<Sample> composite, const Profile&, std::size_t data_start,
                 std::size_t data_end, const HelperTransmit&, std::stop_token = {});
 
+// The sample clock starts at the beginning of the single Helper lead.
+// Consecutive playback slabs have no end taper or repeated start ramp.
+void mix_streaming_helper(std::span<Sample> composite, const Profile&, std::uint64_t first_sample,
+                          const HelperTransmit&, std::stop_token = {});
+
 inline constexpr double helper_high_audio_hz = 2800;
 inline constexpr std::size_t helper_observation_samples = 2048;
 

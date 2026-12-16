@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/matrix/receiver.hpp"
+#include "datapump/matrix/carrier.hpp"
 #include "matrix/fractional.hpp"
 
 #include <memory>
@@ -21,6 +22,8 @@ inline constexpr std::uint64_t simulation_vulkan_coordinate_limit = std::uint64_
 inline constexpr auto simulation_vulkan_maximum_source_samples =
     simulation_vulkan_coordinate_limit - 2 * fractional_support_samples;
 inline constexpr std::uint32_t simulation_muted_tone = 0xffffffffu;
+inline constexpr std::size_t simulation_vulkan_maximum_carrier_records = 1024;
+inline constexpr std::size_t simulation_vulkan_maximum_carrier_quiet = 512;
 // A maximal receive batch, 1000 ppm source-clock stretch, the maximum
 // 0.5-second delay at 32 kHz, and alignment/interpolation support.
 inline constexpr std::size_t simulation_vulkan_maximum_source_phase_cells =
@@ -39,6 +42,9 @@ struct SimulationVulkanSource {
     std::span<const std::complex<double>> phases;
     std::span<const std::array<std::complex<double>, interpolation_phases>> response;
     bool restart_phase = false;
+    const CarrierWaveform* carrier = nullptr;
+    std::uint64_t carrier_first_sample = 0;
+    std::span<const std::pair<std::uint64_t, std::uint64_t>> carrier_quiet = {};
 };
 
 struct SimulationVulkanChannel {
@@ -84,6 +90,7 @@ public:
 
     std::optional<std::array<std::uint8_t, 16>> device_uuid() const;
     SimulationAdapterWork::Memory memory() const;
+    std::size_t host_staging_bytes() const;
     // Non-reentrant per renderer. A failed assignment never modifies
     // output and can be rendered by the existing CPU path.
     bool render(const SimulationVulkanBatch&, std::span<Sample> output, std::stop_token, std::string& error,

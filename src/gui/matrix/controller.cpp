@@ -3176,6 +3176,18 @@ struct Controller::Impl {
         if(simulation_ready)replay_console_link=operation_console_link;
         start_playback();
     }
+    bool display_captures(std::uint64_t through) {
+        bool updated=false;
+        while(replay_capture_index<replay_captures.size()) {
+            const auto& row=replay_captures[replay_capture_index];
+            if(row->first_sample+row->sample_count>through)break;
+            if(row->auxiliary)messages.accept_auxiliary(*row->auxiliary,signals(),signal_detail(),receive_generation,waterfall.iq_rate());
+            waterfall.push_live(row);
+            ++replay_capture_index;
+            updated=true;
+        }
+        return updated;
+    }
     void advance_playback() {
         const auto now=ReplayClock::now();
         replay_position_seconds=std::min(replay_duration_seconds,replay_position_seconds+
@@ -3186,15 +3198,7 @@ struct Controller::Impl {
         next_replay_frame=now+std::chrono::milliseconds(33);
         const auto through=ended?replay_end_sample:static_cast<std::uint64_t>(
             replay_position_seconds*waterfall.iq_rate());
-        bool updated=false;
-        while(replay_capture_index<replay_captures.size()) {
-            const auto& row=replay_captures[replay_capture_index];
-            if(row->first_sample+row->sample_count>through)break;
-            if(row->auxiliary)messages.accept_auxiliary(*row->auxiliary,signals(),signal_detail(),receive_generation,waterfall.iq_rate());
-            waterfall.push_live(row);
-            ++replay_capture_index;
-            updated=true;
-        }
+        bool updated=display_captures(through);
         while(replay_index<computed_receipts.size()&&computed_receipts[replay_index]->scored_through<=through) {
             const auto& receipt=computed_receipts[replay_index++];
             waterfall.push(receipt);
@@ -3515,6 +3519,25 @@ void Controller::poll() {
         ++impl_->bitmap_revision;
         ++impl_->revision;
     }
+    // Show the generated TX trace until measured channel output arrives.
+    // The running simulation and the paced replay share immutable captures,
+    // but disclose them at their respective capture cursors.
+    if(impl_->simulation_run&&impl_->running&&!impl_->discard_receive_output&&!impl_->replay_captures.empty()) {
+        const auto& last=*impl_->replay_captures.back();
+        const auto through=last.first_sample+last.sample_count;
+        if(impl_->simulation_output_active) {
+            impl_->simulation_output_active=false;
+            auto& scope=impl_->fields[index(Field::matrix_scope_view)];
+            scope.selected=impl_->receive_scope_view;
+            scope.enabled=true;
+            impl_->move_history(0);
+        }
+        if(impl_->display_captures(through)) {
+            impl_->waterfall.set_replay_position(through);
+            ++impl_->bitmap_revision;
+            ++impl_->revision;
+        }
+    }
     for(auto& update:impl_->pending) {
         if(impl_->live_listener)impl_->live_capture_queue_load=update.live_capture_queue_load;
         if(update.tuning)impl_->simulation_tuning=std::move(update.tuning);
@@ -3561,8 +3584,8 @@ void Controller::poll() {
         }
         for(auto& receipt:update.receipts) {
             auto immutable=std::make_shared<const datapump::matrix::Receipt>(std::move(receipt));
-            if(impl_->simulation_run)impl_->computed_receipts.push_back(std::move(immutable));
-            else {
+            if(impl_->simulation_run)impl_->computed_receipts.push_back(immutable);
+            if(!impl_->simulation_run||impl_->running) {
                 impl_->waterfall.push(immutable);
                 impl_->accept_receipt(immutable);
                 ++impl_->bitmap_revision;
@@ -4534,7 +4557,7 @@ void Controller::activate(Command command) {
         }
         radio_power=std::move(power);
     }
-    if(!noise&&(transmit||source=="simulation"||preview)) {
+    if(transmit||source=="simulation"||preview) {
         simulation.carrier=impl_->console_carrier();
         if(radio_power)radio_power->carrier=simulation.carrier;
     }
@@ -4664,8 +4687,9 @@ void Controller::activate(Command command) {
                 impl_->applied_link->declared_oscillators.carrier_slew_hz_per_second.value_or(0.):0.;
             const auto search_slew=std::max(double(search.drift_trial_hz_per_second),
                 double(search.carrier_slew_hz_per_second.value_or(0.f)));
-            impl_->waterfall.configure_profile(profile,guard_hz,source=="simulation"&&(long_tone||profile.sub9()),
+            impl_->waterfall.configure_profile(profile,guard_hz,source=="simulation"&&(long_tone||profile.sub9()||profile.coded_mfsk),
                                                std::max(declared_slew,search_slew));
+            if(impl_->simulation_run)impl_->waterfall.begin_replay({});
             impl_->refresh_processing();
             ++impl_->bitmap_revision;
             if(source=="simulation") {
@@ -4689,8 +4713,6 @@ void Controller::activate(Command command) {
         transmit_plot_profile.wide_if_capture=false;
         transmit_plot_profile.wide_eme_capture=false;
         impl_->transmit_waterfall.configure_profile(transmit_plot_profile);
-        if(profile.waveform==Waveform::standard)
-            impl_->transmit_waterfall.set_position_range(0,datapump::matrix::grid_positions);
         impl_->move_history(0);
         ++impl_->bitmap_revision;
         impl_->refresh_decision();
@@ -4701,7 +4723,8 @@ void Controller::activate(Command command) {
         impl_->messages.reset_pending(impl_->signals(),impl_->signal_detail());
     }
     impl_->fields[index(Field::matrix_status)].text=noise?
-        (radio_power?"Transmitting calibrated noise bursts":"Transmitting noise"):transmit?
+        (simulation.carrier?"Transmitting noise · public Amateur beacon":
+         radio_power?"Transmitting calibrated random DATA":"Transmitting noise"):transmit?
         "Transmitting "+std::to_string(words.size()-std::ranges::count(words,datapump::matrix::quiet_transmit_slot))+
         " ten-bit words":command==Command::matrix_preview?
         "Generating expected emitted TX composite preview":source=="simulation"?
@@ -4710,7 +4733,7 @@ void Controller::activate(Command command) {
     impl_->live_ready=false;
     if(transmit&&radio_power)
         impl_->fields[index(Field::matrix_radio_readout)].text=noise?
-            "Checking and transmitting calibrated noise bursts…":"Checking and transmitting the calibrated composite…";
+            "Checking and transmitting calibrated random DATA…":"Checking and transmitting the calibrated composite…";
     impl_->worker=datapump::execution::Task([state=impl_.get(),profile,search,source,simulation,words,device,command,
         workspace_percent=selected_workspace_percent,
         radio_power,playback_gain,inter_message_quiet_slots,scheduled_address,noise,transmit,key=std::move(key)](std::stop_token stop) mutable {
@@ -4767,7 +4790,8 @@ void Controller::activate(Command command) {
             } else if(transmit) {
                 if(noise) {
                     datapump::matrix::transmit_noise(profile,device,.7f,radio_power,radio_report,stop,
-                        observe_transmit,observe_tones,observe_playback,playback_gain,observe_fhss);
+                        observe_transmit,observe_tones,observe_playback,playback_gain,observe_fhss,
+                        simulation.carrier);
                 } else if(radio_power) {
                     datapump::matrix::transmit(profile,*key,0,words,device,*radio_power,
                         radio_report,stop,observe_transmit,observe_tones,observe_playback,playback_gain,

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 
@@ -128,24 +129,21 @@ std::size_t HelperTransmit::tail_samples() const {
     return static_cast<std::size_t>(std::llround(checked_duration(tail_seconds) * sample_rate));
 }
 
-void mix_helper(std::span<Sample> composite, const Profile& profile, std::size_t data_start,
-                std::size_t data_end, const HelperTransmit& settings, std::stop_token stop) {
+namespace {
+void mix_helper_span(std::span<Sample> composite, const Profile& profile, std::uint64_t first,
+                     std::uint64_t begin, bool final, const HelperTransmit& settings, std::stop_token stop) {
     profile.validate();
     settings.validate();
     if (profile.position_pool != PositionPool::hf_guarded_128 || profile.nominal_shift_hz != 0)
         throw std::invalid_argument("Matrix Helper needs the guarded 128-position pool at zero nominal shift");
 
-    const auto lead = settings.lead_samples();
-    const auto tail = settings.tail_samples();
-    if (data_start < lead || data_start > data_end || data_end > composite.size() ||
-        tail > composite.size() - data_end)
-        throw std::invalid_argument("Matrix composite lacks the configured Helper lead or tail support");
-    const auto begin = data_start - lead;
-    const auto end = data_end + tail;
+    if (composite.size() > std::numeric_limits<std::uint64_t>::max() - first)
+        throw std::length_error("Matrix Helper sample clock overflow");
     const long double start_seconds = static_cast<long double>(begin) / sample_rate;
-    const long double end_seconds = static_cast<long double>(end) / sample_rate;
+    const long double through = static_cast<long double>(first + composite.size()) / sample_rate;
+    const auto end_seconds = final ? std::optional{through} : std::nullopt;
     if (settings.auxiliary_to_data_db && (profile.epoch >= 4294967296ULL ||
-        end_seconds >= 4294967296.L - static_cast<long double>(profile.epoch)))
+        through >= 4294967296.L - static_cast<long double>(profile.epoch)))
         throw std::invalid_argument("Matrix Auxiliary timecode exceeds the native Helper calendar");
 
     // The shared analytic generator has its own unit PCM headroom. Generate
@@ -162,15 +160,18 @@ void mix_helper(std::span<Sample> composite, const Profile& profile, std::size_t
     if (settings.auxiliary_to_data_db) {
         auto auxiliary_plan = pair_plan;
         auxiliary_plan.auxiliary_frequency_hz = helper::auxiliary_frequency_hz;
-        with_auxiliary.emplace(helper::Options{}, auxiliary_plan, profile.epoch);
+        // The guarded experiment sends an empty public callsign. Its padding
+        // still uses the same per-dwell character cipher as the Console.
+        with_auxiliary.emplace(helper::Options{}, auxiliary_plan, profile.epoch, true, Crypto::amateur());
         auxiliary_gain = amplitude(*settings.auxiliary_to_data_db) / (basis_gain * helper::auxiliary_amplitude_fraction);
     }
     const double pilot_gain = amplitude(settings.high_pilot_to_data_db) / (basis_gain * helper::pilot_amplitude_fraction);
-    for (auto i = begin; i < end; ++i) {
-        if ((i - begin) % 4096 == 0) {
+    for (std::size_t n = 0; n < composite.size(); ++n) {
+        if (n % 4096 == 0) {
             if (stop.stop_requested()) throw Error("Matrix Helper generation stopped");
             execution::checkpoint();
         }
+        const auto i = first + n;
         const auto seconds = static_cast<long double>(i) / sample_rate;
         const auto pilots = pair.mix_analytic({}, seconds, audio_rate, end_seconds, start_seconds);
         auto value = pilot_gain * pilots;
@@ -181,8 +182,25 @@ void mix_helper(std::span<Sample> composite, const Profile& profile, std::size_t
         // Shift the canonical audio placement into the same signed IQ band
         // as Matrix DATA. The center is integer Hz, hence the second wrap.
         const double cycles = -double(grid_center_hz) * double(i % sample_rate) / sample_rate;
-        composite[i] += static_cast<Sample>(value * std::polar(1., tau * std::remainder(cycles, 1.)));
+        composite[n] += static_cast<Sample>(value * std::polar(1., tau * std::remainder(cycles, 1.)));
     }
+}
+} // namespace
+
+void mix_helper(std::span<Sample> composite, const Profile& profile, std::size_t data_start,
+                std::size_t data_end, const HelperTransmit& settings, std::stop_token stop) {
+    const auto lead = settings.lead_samples();
+    const auto tail = settings.tail_samples();
+    if (data_start < lead || data_start > data_end || data_end > composite.size() ||
+        tail > composite.size() - data_end)
+        throw std::invalid_argument("Matrix composite lacks the configured Helper lead or tail support");
+    const auto begin = data_start - lead;
+    mix_helper_span(composite.subspan(begin, data_end + tail - begin), profile, begin, begin, true, settings, stop);
+}
+
+void mix_streaming_helper(std::span<Sample> composite, const Profile& profile, std::uint64_t first_sample,
+                          const HelperTransmit& settings, std::stop_token stop) {
+    mix_helper_span(composite, profile, first_sample, 0, false, settings, stop);
 }
 
 std::optional<HelperEstimate> estimate_helper(std::span<const Sample> observed,

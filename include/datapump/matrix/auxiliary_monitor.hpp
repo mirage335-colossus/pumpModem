@@ -10,7 +10,8 @@ namespace datapump::matrix {
 class AuxiliaryMonitor {
 public:
     // The optional UTC anchor dates stream sample zero in Unix Q16 ticks.
-    // A private key and an anchor are both required for keyed metadata.
+    // Both public and private callsigns require a dated capture. A null
+    // key selects the public amateur key. Undated signals remain visible.
     explicit AuxiliaryMonitor(const Profile&, const Crypto* receive_key = nullptr,
                               std::optional<std::uint64_t> first_sample_unix_q16 = {});
     ~AuxiliaryMonitor();

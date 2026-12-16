@@ -29,7 +29,7 @@ struct CaptureBins {
 };
 
 CaptureBins capture_bins(const matrix::Profile& profile, std::size_t begin, std::size_t count,
-                         double guard_hz = 0.) {
+                         double guard_hz = 0., bool include_carriers = false) {
     if (profile.sub9()) {
         constexpr auto half = std::size_t(matrix::cell_samples / 2);
         const auto guard = static_cast<std::size_t>(std::ceil(std::min(guard_hz / profile.bin_spacing_hz(), double(half))));
@@ -38,21 +38,35 @@ CaptureBins capture_bins(const matrix::Profile& profile, std::size_t begin, std:
         const auto after = std::min<std::size_t>(matrix::cell_samples, capture_begin + count + guard);
         return {first, after - first, -static_cast<int>(half)};
     }
-    if (!profile.wide_if_capture) {
-        const auto guard = static_cast<std::size_t>(std::ceil(std::min(
-            guard_hz / profile.bin_spacing_hz(), double(matrix::grid_positions))));
-        const auto guarded_begin = begin - std::min(begin, guard);
-        const auto end = std::min<std::size_t>(matrix::grid_positions, begin + count + guard);
-        return {guarded_begin, end - guarded_begin, matrix::first_bin};
-    }
     constexpr auto half = std::size_t(matrix::cell_samples / 2);
-    const auto radius = std::min(half - 1, static_cast<std::size_t>(profile.capture_iq_edge_hz() / profile.bin_spacing_hz()));
-    return {half - radius, 2 * radius + 1, -static_cast<int>(half)};
+    if (profile.wide_if_capture) {
+        const auto radius = std::min(half - 1, static_cast<std::size_t>(profile.capture_iq_edge_hz() / profile.bin_spacing_hz()));
+        return {half - radius, 2 * radius + 1, -static_cast<int>(half)};
+    }
+    const auto spacing = profile.bin_spacing_hz();
+    const auto guard = static_cast<int>(std::ceil(std::min(guard_hz / spacing, double(half))));
+    int low = std::max(matrix::first_bin, matrix::first_bin + static_cast<int>(begin) - guard);
+    int high = std::min(matrix::first_bin + matrix::grid_positions - 1,
+                        matrix::first_bin + static_cast<int>(begin + count - 1) + guard);
+    if (include_carriers) {
+        // The display includes the fixed pilots and the modulated Auxiliary
+        // even before any signal has been observed. Allow for its sidebands.
+        const auto frequencies = matrix::carrier_frequencies(profile);
+        const auto center = profile.transmit_audio_center_hz();
+        const auto carrier_low = std::min({frequencies.low_hz, frequencies.high_hz, frequencies.auxiliary_hz});
+        const auto carrier_high = std::max({frequencies.low_hz, frequencies.high_hz, frequencies.auxiliary_hz});
+        low = std::min(low, static_cast<int>(std::floor((carrier_low - center - 125.) / spacing)) - guard);
+        high = std::max(high, static_cast<int>(std::ceil((carrier_high - center + 125.) / spacing)) + guard);
+    }
+    low = std::clamp(low, -static_cast<int>(half), static_cast<int>(half) - 1);
+    high = std::clamp(high, low, static_cast<int>(half) - 1);
+    return {static_cast<std::size_t>(low + static_cast<int>(half)), static_cast<std::size_t>(high - low + 1),
+            -static_cast<int>(half)};
 }
 
 CaptureBins receive_bins(const matrix::Profile& profile, std::size_t begin, std::size_t count,
-                         double guard_hz, std::size_t fft_samples, bool full_fft) {
-    const auto coarse = capture_bins(profile, begin, count, guard_hz);
+                         double guard_hz, std::size_t fft_samples, bool full_fft, bool include_carriers) {
+    const auto coarse = capture_bins(profile, begin, count, guard_hz, include_carriers);
     if (!full_fft) return coarse;
     const auto factor = static_cast<int>(fft_samples / matrix::cell_samples);
     const auto first = -static_cast<int>(fft_samples / 2);
@@ -60,8 +74,35 @@ CaptureBins receive_bins(const matrix::Profile& profile, std::size_t begin, std:
     return {static_cast<std::size_t>(low - first), (coarse.count - 1) * factor + 1, first};
 }
 
-std::span<const float> capture_power(const matrix::CaptureRow& capture, const matrix::Profile& profile) {
-    return profile.wide_if_capture || profile.sub9() ? std::span<const float>(capture.wide_power_db) : capture.power_db;
+CaptureBins data_scale_bins(matrix::Profile profile, std::size_t begin, std::size_t count) {
+    // Display the whole capture band, but estimate the noise floor and
+    // adaptive contrast from the keyed DATA band. Wide IF and carrier guard
+    // bins can contain much stronger pilots.
+    profile.wide_if_capture=false;
+    return capture_bins(profile,begin,count);
+}
+
+struct CarrierScaleExclusion {
+    explicit CarrierScaleExclusion(const matrix::Profile& profile)
+        : frequencies(matrix::carrier_frequencies(profile)), center(profile.transmit_audio_center_hz()),
+          spacing(profile.bin_spacing_hz()), sub9(profile.sub9()) {}
+    bool contains(std::size_t fft_bin) const {
+        if (sub9) return false;
+        const auto hz=center+(static_cast<int>(fft_bin)-matrix::cell_samples/2)*spacing;
+        const auto pilot_guard=std::max(25.,2*spacing);
+        const auto auxiliary_guard=125.+spacing;
+        return std::abs(hz-frequencies.low_hz)<=pilot_guard ||
+               std::abs(hz-frequencies.high_hz)<=pilot_guard ||
+               std::abs(hz-frequencies.auxiliary_hz)<=auxiliary_guard;
+    }
+    matrix::CarrierFrequencies frequencies;
+    double center, spacing;
+    bool sub9;
+};
+
+std::span<const float> capture_power(const matrix::CaptureRow& capture, const matrix::Profile& /*profile*/) {
+    return capture.wide_power_db.size() == matrix::cell_samples ?
+        std::span<const float>(capture.wide_power_db) : std::span<const float>(capture.power_db);
 }
 
 struct Color {
@@ -398,7 +439,12 @@ std::pair<std::uint64_t,std::uint64_t> tone_interval(std::uint64_t first,double 
 }
 
 void Waterfall::push(std::shared_ptr<const matrix::Receipt> receipt) {
-    if (!receipt || receipt->detector.empty()) return;
+    if (!receipt) return;
+    if (replay_through_ && (!receipt->detector.empty() || !receipt->scope_tones.empty())) {
+        replay_receipts_.push_back(receipt);
+        if (replay_receipts_.size() > history_capacity) replay_receipts_.pop_front();
+    }
+    if (receipt->detector.empty()) return;
     // Scored detector rows annotate the already visible capture timeline at
     // their original sample positions; the raw spectrum remains untouched.
     if (!live_rows_.empty()) {
@@ -424,7 +470,7 @@ void Waterfall::push(std::shared_ptr<const matrix::Receipt> receipt) {
     const auto excess = rows_.size() > capacity ? rows_.size() - capacity : 0;
     if (excess) {
         const auto retained = rows_.begin() + static_cast<std::ptrdiff_t>(excess);
-        if (live_seek_ && live_seek_->sampled_excerpt &&
+        if (!replay_through_ && live_seek_ && live_seek_->sampled_excerpt &&
             std::ranges::any_of(rows_.begin(), retained, [&](const RowRef& row) {
                 return row.receipt == live_seek_->data.receipt && row.index == live_seek_->data.index;
             })) live_seek_.reset();
@@ -448,6 +494,7 @@ void Waterfall::configure_profile(const matrix::Profile& profile, double carrier
     position_begin_ = profile.position_begin();
     // The spectrum includes the FFT bins between the keyed tone positions.
     position_count_ = profile.position_extent();
+    explicit_position_range_ = false;
     live_spectrum_look_limit_ = 0;
     if (!averaged_replay && !profile.sub9() && profile.long_tone_energy()) {
         live_spectrum_look_limit_ = std::min<std::size_t>(256, profile.cells_per_tone / 4);
@@ -479,13 +526,16 @@ void Waterfall::calibrate_live_spectrum(LiveRow& row, std::span<const LiveRow> p
     const auto& capture = *row.capture;
     if (replay_through_ || averaged_replay_ || capture.noise_reference_db) return;
     const auto profile = profile_.value_or(matrix::Profile{});
-    const auto bins = capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_);
+    const auto bins = data_scale_bins(profile, position_begin_, position_count_);
     const auto power = capture_power(capture, profile);
     if (power.size() < bins.begin + bins.count) return;
+    const CarrierScaleExclusion carriers(profile);
     std::array<float, matrix::cell_samples> reference;
     auto count = std::size_t{0};
     auto peak = -std::numeric_limits<float>::infinity();
-    for (const auto bin : power.subspan(bins.begin, bins.count)) {
+    for (std::size_t index=bins.begin;index<bins.begin+bins.count;++index) {
+        if(carriers.contains(index))continue;
+        const auto bin=power[index];
         if (!std::isfinite(bin)) continue;
         reference[count++] = bin;
         peak = std::max(peak, bin);
@@ -537,7 +587,7 @@ void Waterfall::average_live_spectrum(LiveRow& row, std::span<const LiveRow> pre
     const auto& profile = *profile_;
     const auto limit = live_spectrum_look_limit_;
     const auto power = capture_power(*row.capture, profile);
-    const auto expected_bins = profile.wide_if_capture ? std::size_t(matrix::cell_samples) : matrix::grid_positions;
+    const auto expected_bins = std::size_t(matrix::cell_samples);
     if (power.size() != expected_bins) return;
     auto* last = contiguous ? preceding.back().spectrum_average.get() : nullptr;
     // Replacing an early retained row may leave fewer available inputs than
@@ -669,6 +719,15 @@ void Waterfall::push_live(matrix::CaptureRow capture) {
 void Waterfall::push_live(std::shared_ptr<const matrix::CaptureRow> capture) {
     if(!capture||!capture->sample_count||capture->sample_count>capture->iq.size()||
        capture->first_sample>std::numeric_limits<std::uint64_t>::max()-capture->sample_count)return;
+    if (capture->wide_power_db.empty()) {
+        // Accept older or synthetic DATA-grid-only rows without inventing
+        // measurements outside their recorded bandwidth.
+        auto full = std::make_shared<matrix::CaptureRow>(*capture);
+        full->wide_power_db.assign(matrix::cell_samples, std::numeric_limits<float>::quiet_NaN());
+        std::copy(full->power_db.begin(), full->power_db.end(),
+                  full->wide_power_db.begin() + matrix::cell_samples / 2 + matrix::first_bin);
+        capture = std::move(full);
+    }
     bool appended = false;
     const auto capture_sample = capture->first_sample;
     if (!live_rows_.empty() && capture_sample <= live_rows_.back().capture->first_sample) {
@@ -683,6 +742,7 @@ void Waterfall::push_live(std::shared_ptr<const matrix::CaptureRow> capture) {
         } else {
             live_rows_.clear();
             rows_.clear();
+            replay_receipts_.clear();
             selected_row_ = 0;
             live_seek_.reset();
             reset_iq_summary();
@@ -734,14 +794,24 @@ void Waterfall::begin_replay(std::span<const std::shared_ptr<const matrix::Captu
     replay_through_ = 0;
     if (!profile_ || averaged_replay_ || profile_->sub9()) return;
 
-    const auto bins = capture_bins(*profile_, position_begin_, position_count_, carrier_guard_hz_);
+    const auto bins = data_scale_bins(*profile_, position_begin_, position_count_);
+    const CarrierScaleExclusion carriers(*profile_);
     auto peak = modeled_fft_range.second;
     for (const auto& capture : captures) {
         if (!capture || !capture->noise_reference_db || !std::isfinite(*capture->noise_reference_db)) continue;
         const auto power = capture_power(*capture, *profile_);
-        if (power.size() < bins.begin + bins.count) continue;
-        for (const auto level : power.subspan(bins.begin, bins.count))
+        // Legacy grid-only captures have no measurements outside the DATA
+        // grid. Intersect their recorded bins with the displayed FFT range.
+        const auto grid_offset=std::size_t(matrix::cell_samples/2+matrix::first_bin);
+        const auto offset=power.size()==matrix::grid_positions?grid_offset:std::size_t{0};
+        const auto low=std::max(bins.begin,offset);
+        const auto high=std::min(bins.begin+bins.count,offset+power.size());
+        if(low>=high)continue;
+        for (auto index=low;index<high;++index) {
+            if(carriers.contains(index))continue;
+            const auto level=power[index-offset];
             if (std::isfinite(level)) peak = std::max(peak, double(level) - *capture->noise_reference_db);
+        }
     }
     if (peak > modeled_fft_range.second) {
         constexpr double scale_step_db = 6.;
@@ -751,6 +821,7 @@ void Waterfall::begin_replay(std::span<const std::shared_ptr<const matrix::Captu
 
 void Waterfall::clear() {
     rows_.clear();
+    replay_receipts_.clear();
     live_rows_.clear();
     search_observation_.reset();
     replay_through_.reset();
@@ -769,6 +840,7 @@ void Waterfall::set_position_range(std::size_t begin,std::size_t count) {
         throw std::invalid_argument("Matrix waterfall position range exceeds the public grid");
     position_begin_=begin;
     position_count_=count;
+    explicit_position_range_=true;
 }
 void Waterfall::set_search_observation(std::shared_ptr<const matrix::Receipt> receipt) {
     if(receipt&&(receipt->decision!=matrix::Decision::uncertain||receipt->payload))receipt.reset();
@@ -853,14 +925,41 @@ std::pair<std::uint64_t,std::uint64_t> Waterfall::detector_interval(const RowRef
     return tone_interval(first,ppm,rows.size(),reference.index,profile_,receipt.ordinal);
 }
 
+template<class Visit>
+bool Waterfall::visit_detector_rows(std::uint64_t first, std::uint64_t end, Visit&& visit) const {
+    if (!replay_through_) {
+        for (const auto& ref : rows_) {
+            const auto [a,b]=detector_interval(ref);
+            if (a<end && b>first && visit(ref,a,b)) return true;
+        }
+        return false;
+    }
+    // Seek directly to the visible portion of each word. Expanding the
+    // entire simulation into individual RowRefs can cost millions of rows.
+    for (const auto& receipt : replay_receipts_) {
+        if (follow_ && receipt->scored_through>*replay_through_) continue;
+        const auto count=rows_for_track(*receipt,track_).size();
+        std::size_t low=0, high=count;
+        while (low<high) {
+            const auto mid=low+(high-low)/2;
+            if (detector_interval({receipt,mid}).second<=first)low=mid+1;
+            else high=mid;
+        }
+        for (;low<count;++low) {
+            const RowRef ref{receipt,low};
+            const auto [a,b]=detector_interval(ref);
+            if (a>=end)break;
+            if (b>first && visit(ref,a,b))return true;
+        }
+    }
+    return false;
+}
+
 bool Waterfall::has_visible_detector() const {
     const auto end=selected_capture_end();
     const auto duration=waterfall_window_samples();
     const auto first=end>duration?end-duration:0;
-    return std::ranges::any_of(rows_,[&](const RowRef& reference) {
-        const auto [row_first,row_end]=detector_interval(reference);
-        return row_first<end&&row_end>first;
-    });
+    return visit_detector_rows(first,end,[](const RowRef&,auto,auto){return true;});
 }
 
 Waterfall::Cursor Waterfall::cursor() const {
@@ -887,11 +986,7 @@ Waterfall::Cursor Waterfall::cursor() const {
 }
 
 bool Waterfall::seek_data(std::uint64_t sample,std::uint64_t ordinal) {
-    for(std::size_t age=0;age<rows_.size();++age) {
-        const auto& row=rows_[rows_.size()-1-age];
-        if(row.receipt->decision!=matrix::Decision::data||row.receipt->ordinal!=ordinal)continue;
-        const auto [first,end]=row_interval(row);
-        if(sample<first||sample>=end)continue;
+    const auto seek=[&](const RowRef& row,std::size_t age) {
         const auto& tones=row.receipt->scope_tones;
         const auto excerpt=std::ranges::upper_bound(tones,sample,{},&matrix::ScopeTone::end_sample);
         const bool retained_excerpt=excerpt!=tones.end()&&excerpt->sampled_excerpt&&excerpt->first_sample<=sample;
@@ -914,6 +1009,27 @@ bool Waterfall::seek_data(std::uint64_t sample,std::uint64_t ordinal) {
         select_row(raw_age);
         live_seek_=LiveSeek{sample,row,retained_excerpt};
         return true;
+    };
+    if(replay_through_ && !live_rows_.empty()) {
+        for(const auto& receipt:replay_receipts_) {
+            if(receipt->ordinal!=ordinal||receipt->decision!=matrix::Decision::data)continue;
+            std::size_t low=0, high=receipt->detector.size();
+            while(low<high) {
+                const auto mid=low+(high-low)/2;
+                if(row_interval({receipt,mid}).second<=sample)low=mid+1;
+                else high=mid;
+            }
+            if(low<receipt->detector.size()&&row_interval({receipt,low}).first<=sample)
+                return seek({receipt,low},0);
+        }
+        return false;
+    }
+    for(std::size_t age=0;age<rows_.size();++age) {
+        const auto& row=rows_[rows_.size()-1-age];
+        if(row.receipt->decision!=matrix::Decision::data||row.receipt->ordinal!=ordinal)continue;
+        const auto [first,end]=row_interval(row);
+        if(sample<first||sample>=end)continue;
+        return seek(row,age);
     }
     return false;
 }
@@ -962,7 +1078,7 @@ std::string Waterfall::inspector_text() const {
         if (!spectrum) return averaged_replay_ ? "Waiting for receive spectrum averages" : "Waiting for received spectrum";
         const auto profile = profile_.value_or(matrix::Profile{});
         const auto bins = receive_bins(profile, position_begin_, position_count_, carrier_guard_hz_, spectrum->fft_samples,
-                                       averaged_replay_);
+                                       averaged_replay_, profile_.has_value() && !explicit_position_range_);
         if (spectrum->power_db.size() < bins.begin + bins.count) return "No received spectrum in view";
         auto peak = -std::numeric_limits<float>::infinity();
         for (const auto power : spectrum->power_db.subspan(bins.begin, bins.count))
@@ -978,7 +1094,8 @@ std::string Waterfall::inspector_text() const {
         if(capture.first_sample>=end||(end>duration&&capture.first_sample+capture.sample_count<=end-duration))
             return "No captured FFT samples in view";
         const auto profile = profile_.value_or(matrix::Profile{});
-        const auto bins = capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_);
+        const auto bins = capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_,
+                                       profile_.has_value() && !explicit_position_range_);
         const auto power = capture_power(capture, profile);
         if (power.size() < bins.begin + bins.count) return "No captured FFT samples in view";
         float peak=-std::numeric_limits<float>::infinity();
@@ -1093,8 +1210,9 @@ std::string Waterfall::band_caption() const {
     const auto spectrum = receiving ? selected_receive_spectrum() : std::nullopt;
     const auto fft_samples = spectrum ? spectrum->fft_samples : matrix::cell_samples;
     const auto bins = receiving ? receive_bins(profile, position_begin_, position_count_, carrier_guard_hz_, fft_samples,
-                                               averaged_replay_) :
-        raw ? capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_) :
+                                               averaged_replay_, profile_.has_value() && !explicit_position_range_) :
+        raw ? capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_,
+                           profile_.has_value() && !explicit_position_range_) :
         CaptureBins{position_begin_, position_count_, matrix::first_bin};
     const auto center = profile.receive_audio_center_hz();
     const auto spacing = profile.iq_rate_hz() / fft_samples;
@@ -1483,15 +1601,23 @@ Waterfall::ToneTimeline Waterfall::tone_timeline() const {
     };
     if(live_seek_)include(live_seek_->data.receipt);
     const matrix::Receipt* previous=nullptr;
-    for(const auto& row:rows_) {
-        if(!row.receipt||row.receipt.get()==previous)continue;
-        previous=row.receipt.get();
-        if(previous->decision!=matrix::Decision::data||(live_seek_&&row.receipt==live_seek_->data.receipt))continue;
-        include(row.receipt);
+    const auto consider=[&](const auto& receipt) {
+        if(!receipt || receipt.get()==previous)return;
+        previous=receipt.get();
+        if(previous->decision!=matrix::Decision::data || (live_seek_&&receipt==live_seek_->data.receipt))return;
+        include(receipt);
+    };
+    if(replay_through_) {
+        for(const auto& receipt:replay_receipts_)consider(receipt);
+    } else {
+        for(const auto& row:live_rows_)consider(row.receipt);
+        for(const auto& row:rows_)consider(row.receipt);
     }
-    if(live_seek_)std::ranges::sort(timeline.receipts,{},[](const auto& receipt){
+    std::ranges::sort(timeline.receipts,{},[](const auto& receipt){
         return receipt->first_sample;
     });
+    const auto repeated=std::ranges::unique(timeline.receipts);
+    timeline.receipts.erase(repeated.begin(),repeated.end());
     return timeline;
 }
 
@@ -1631,8 +1757,9 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
     const auto selected_spectrum = receiving ? selected_receive_spectrum() : std::nullopt;
     const auto fft_samples = selected_spectrum ? selected_spectrum->fft_samples : matrix::cell_samples;
     const auto bins = receiving ? receive_bins(profile, position_begin_, position_count_, carrier_guard_hz_, fft_samples,
-                                               averaged) :
-        raw_view ? capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_) :
+                                               averaged, profile_.has_value() && !explicit_position_range_) :
+        raw_view ? capture_bins(profile, position_begin_, position_count_, carrier_guard_hz_,
+                                profile_.has_value() && !explicit_position_range_) :
         CaptureBins{position_begin_, position_count_, matrix::first_bin};
     std::vector<std::shared_ptr<const matrix::CaptureRow>> captures;
     std::vector<SpectrumRow> spectra;
@@ -1658,9 +1785,7 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
     // snapshots retained in that part of the capture.
     std::vector<ScoredInterval> scores;
     std::optional<ScoredInterval> sought;
-    for (const auto& reference:rows_) {
-        const auto [row_first,row_end]=detector_interval(reference);
-        if(row_first>=end||row_end<=first)continue;
+    visit_detector_rows(first,end,[&](const RowRef& reference,auto row_first,auto row_end) {
         const auto& receipt=*reference.receipt;
         const auto rows=rows_for_track(receipt,track);
         const ScoredInterval interval{reference.receipt,branch_for_track(receipt,track),&rows[reference.index],
@@ -1668,7 +1793,8 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
         if(live_seek_&&reference.receipt==live_seek_->data.receipt&&reference.index==live_seek_->data.index)
             sought=interval;
         else scores.push_back(interval);
-    }
+        return false;
+    });
     if(sought)scores.push_back(*sought);
     return BitmapSource([captures=std::move(captures),spectra=std::move(spectra),scores=std::move(scores),
                          view,track,follow,bins,profile,first,end,duration,raw_view,receiving,spectrum_range,

@@ -4925,10 +4925,23 @@ struct Receiver::Impl {
             if (profile.fhss.enabled()) tone.hop_shift_hz = profile.fhss.shifts_hz[scheduled.fhss_channel];
             tone.expected_phase = detail::keyed_phase_radians(scheduled.phase_quarters);
             tone.if_timebase = timebase;
+            // A coded word can span thousands of visits with hundreds
+            // of IF cycles each. Retain a resolved, measured two-cycle
+            // excerpt at the center of a held visit. Keep the original
+            // clock and keyed phase origin for both mixers.
+            const auto span = tone.end_sample - tone.first_sample;
+            if (mfsk && profile.tone_samples() > 2 * timebase.spacing_samples && span > timebase.spacing_samples) {
+                tone.first_sample += (span - timebase.spacing_samples) / 2;
+                tone.end_sample = tone.first_sample + timebase.spacing_samples;
+                tone.sampled_excerpt = true;
+                tone.excerpt_carrier_hz = receipt.scope_carrier_hz;
+            }
+            const auto observed_offset = tone.first_sample - peak.start;
             const auto data = aperture(tone.first_sample, tone.end_sample - tone.first_sample);
-            projected[slot] = detail::project_scope_tone(tone, data, {.samples_after_onset = offset - onset,
-                .samples_since_word = static_cast<double>(offset), .clock_scale = clock_scale,
-                .carrier_hz = physical_frequency(peak.frequency), .drift_hz_per_second = physical_drift(peak.affine.drift)});
+            projected[slot] = detail::project_scope_tone(tone, data, {.samples_after_onset = observed_offset - onset,
+                .samples_since_word = static_cast<double>(observed_offset), .clock_scale = clock_scale,
+                .carrier_hz = physical_frequency(peak.frequency), .drift_hz_per_second = physical_drift(peak.affine.drift),
+                .mfsk_excerpt = bool(mfsk)});
         });
         std::erase_if(receipt.scope_tones, [](const ScopeTone& tone) { return tone.position < 0; });
 

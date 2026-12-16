@@ -7,6 +7,7 @@
 #include "../src/gui/matrix/test_suite_failures.hpp"
 #include "../src/gui/matrix/tone_scope.hpp"
 #include "../src/gui/matrix/waterfall.hpp"
+#include "../src/matrix/observation.hpp"
 #include "datapump/execution_resources.hpp"
 #include "datapump/clock_sync.hpp"
 #include "datapump/matrix/link_plan.hpp"
@@ -31,6 +32,7 @@
 #include <span>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 using namespace datapump;
@@ -256,6 +258,118 @@ void wide_if_waterfall_shows_both_carrier_edges() {
           "Wide IF expanded the keyed detector grid when displaying raw FFT capture");
 }
 
+void matrix_waterfall_includes_measured_carriers() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    for (const auto waveform : {Waveform::standard, Waveform::mid_15_62}) {
+        Profile profile;
+        profile.waveform=waveform;
+        profile.position_pool=PositionPool::hf_guarded_128;
+        const auto carriers=carrier_frequencies(profile);
+        const auto center=profile.transmit_audio_center_hz();
+        CaptureRow row;
+        for (std::size_t i=0;i<row.iq.size();++i) {
+            std::complex<double> sample{};
+            for (const auto frequency:{carriers.low_hz,carriers.high_hz,carriers.auxiliary_hz})
+                sample+=std::polar(.1,2*std::numbers::pi*(frequency-center)*i/profile.iq_rate_hz());
+            row.iq[i]=Sample(sample);
+        }
+        modem::detail::search_fft::FloatPlan plan(cell_samples);
+        datapump::matrix::detail::measure_capture_row(row,plan);
+        check(row.wide_power_db.size()==cell_samples&&
+              std::equal(row.power_db.begin(),row.power_db.end(),
+                         row.wide_power_db.begin()+cell_samples/2+first_bin),
+              "Matrix capture lost its full FFT or changed the DATA-grid indexing");
+        for (const auto view:{WaterfallView::fft_power,WaterfallView::receive_spectrum}) {
+            Waterfall waterfall;
+            waterfall.configure_profile(profile);
+            waterfall.set_view(view);
+            waterfall.push_live(row);
+            const auto caption=waterfall.band_caption();
+            const auto split=caption.find("–");
+            check(split!=std::string::npos,"Matrix capture omitted frequency limits");
+            const auto low=std::stod(caption.substr(0,split));
+            const auto high=std::stod(caption.substr(split+std::string("–").size()));
+            constexpr unsigned width=900,height=8;
+            const auto image=paint_waterfall(waterfall,width,height);
+            for (const auto frequency:{carriers.low_hz,carriers.high_hz,carriers.auxiliary_hz}) {
+                check(low<frequency&&frequency<high,"Matrix waterfall clipped a carrier frequency");
+                const auto x=static_cast<unsigned>((frequency-low)/(high-low)*width);
+                const auto peak=waterfall_pixel(image,x,height-1)[0];
+                check(peak>waterfall_pixel(image,(x+width/2)%width,height-1)[0],
+                      "Matrix waterfall did not render a measured carrier at its frequency");
+            }
+        }
+    }
+}
+
+void matrix_carriers_do_not_change_data_contrast() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    Profile profile;
+    profile.waveform=Waveform::mid_15_62;
+    profile.position_pool=PositionPool::hf_guarded_128;
+    const auto carriers=carrier_frequencies(profile);
+    const auto center=profile.transmit_audio_center_hz();
+    const auto bin=[&](double hz) {
+        return cell_samples/2+static_cast<int>(std::lround((hz-center)/profile.bin_spacing_hz()));
+    };
+    const auto data_hz=center+profile.position_hz(profile.position_begin()+3*profile.position_stride());
+    constexpr unsigned width=900,height=4;
+    const auto render=[&](bool bright, WaterfallView view, bool replay, bool averaged) {
+        CaptureRow row;
+        row.power_db.fill(-90.f);
+        row.wide_power_db.assign(cell_samples,-90.f);
+        row.wide_power_db[bin(data_hz)]=-80.f;
+        row.power_db[bin(data_hz)-cell_samples/2-first_bin]=-80.f;
+        if (bright) {
+            row.wide_power_db[bin(carriers.low_hz)]=-10.f;
+            row.wide_power_db[bin(carriers.high_hz)]=-10.f;
+            const auto side=static_cast<int>(std::floor(125./profile.bin_spacing_hz()));
+            for(int delta=-side;delta<=side;++delta)
+                row.wide_power_db[bin(carriers.auxiliary_hz)+delta]=-10.f;
+        }
+        if (replay) row.noise_reference_db=-90.f;
+        if (averaged) {
+            auto summary=std::make_shared<AveragedCaptureSpectrum>();
+            summary->fft_samples=cell_samples;
+            summary->looks=1;
+            summary->noise_reference_db=-90.f;
+            summary->power_db=row.wide_power_db;
+            row.averaged_spectrum=std::move(summary);
+        }
+        Waterfall waterfall;
+        waterfall.configure_profile(profile,0.,averaged);
+        waterfall.set_view(view);
+        const auto capture=std::make_shared<const CaptureRow>(std::move(row));
+        if(replay) {
+            const std::array captures{capture};
+            waterfall.begin_replay(captures);
+        }
+        waterfall.push_live(capture);
+        if(replay)waterfall.set_replay_position(cell_samples);
+        const auto caption=waterfall.band_caption();
+        const auto split=caption.find("–");
+        const auto low=std::stod(caption.substr(0,split));
+        const auto high=std::stod(caption.substr(split+std::string("–").size()));
+        const auto x=static_cast<unsigned>((data_hz-low)/(high-low)*width);
+        const auto y=height-1;
+        const auto image=paint_waterfall(waterfall,width,height);
+        return std::tuple{waterfall_pixel(image,x,y),waterfall_pixel(image,x+12,y),caption};
+    };
+    for(const auto view:{WaterfallView::receive_spectrum,WaterfallView::fft_power}) {
+        for(const bool replay:{false,true}) {
+            for(const bool averaged:{false,true}) {
+                if(averaged&&(view!=WaterfallView::receive_spectrum||!replay))continue;
+                const auto [base_data,base_noise,base_caption]=render(false,view,replay,averaged);
+                const auto [data,noise,caption]=render(true,view,replay,averaged);
+                check(data==base_data&&noise==base_noise&&caption==base_caption,
+                      "Matrix bright carriers changed DATA or background display contrast");
+            }
+        }
+    }
+}
+
 void guarded_waterfall_marks_received_tone() {
     using namespace matrix;
     using namespace matrix_ui;
@@ -443,6 +557,8 @@ void receive_spectrum_keeps_noise_scale_and_guarded_frequency_bins() {
     constexpr std::array<unsigned char,3> blank{12,16,22};
     Waterfall waterfall;
     waterfall.configure_profile(profile, 12.5, true);
+    // These pixel assertions use a fixed DATA crop and its configured guards.
+    waterfall.set_position_range(profile.position_begin(),profile.position_extent());
     waterfall.set_view(WaterfallView::receive_spectrum);
     waterfall.set_replay_position(0);
     waterfall.set_zoom(4);
@@ -514,6 +630,7 @@ void replay_waterfall_extends_its_scale_for_strong_measured_bins() {
 
     Waterfall baseline;
     baseline.configure_profile(profile);
+    baseline.set_position_range(profile.position_begin(),profile.position_extent());
     baseline.set_view(WaterfallView::receive_spectrum);
     baseline.begin_replay(std::span{captures}.first(1));
     baseline.push_live(quiet);
@@ -522,6 +639,7 @@ void replay_waterfall_extends_its_scale_for_strong_measured_bins() {
 
     Waterfall replay;
     replay.configure_profile(profile);
+    replay.set_position_range(profile.position_begin(),profile.position_extent());
     replay.set_view(WaterfallView::receive_spectrum);
     replay.begin_replay(captures);
     for(const auto& capture:captures)replay.push_live(capture);
@@ -633,6 +751,7 @@ void long_live_waterfall_averages_weak_tones_in_linear_power() {
     profile.cells_per_tone=400;
     Waterfall waterfall;
     waterfall.configure_profile(profile);
+    waterfall.set_position_range(profile.position_begin(),profile.position_extent());
     waterfall.set_view(WaterfallView::receive_spectrum);
     const auto capture=[&](std::uint64_t index, bool tone=false, bool broadband=false, bool gap=false) {
         CaptureRow row;
@@ -687,6 +806,7 @@ void long_live_waterfall_rebuilds_recent_average_after_scrollback_replacement() 
     profile.cells_per_tone=400;
     Waterfall waterfall;
     waterfall.configure_profile(profile);
+    waterfall.set_position_range(profile.position_begin(),profile.position_extent());
     waterfall.set_view(WaterfallView::receive_spectrum);
     const auto capture=[&](std::uint64_t index) {
         CaptureRow row;
@@ -747,6 +867,7 @@ void receive_spectrum_maps_full_cell_fft_and_retains_live_floor() {
     constexpr unsigned width=128, height=2, tone=21;
     Waterfall replay;
     replay.configure_profile(profile, 0., true);
+    replay.set_position_range(profile.position_begin(),profile.position_extent());
     replay.set_view(WaterfallView::receive_spectrum);
     replay.set_replay_position(0);
     replay.set_zoom(7);
@@ -766,6 +887,7 @@ void receive_spectrum_maps_full_cell_fft_and_retains_live_floor() {
 
     Waterfall live;
     live.configure_profile(profile);
+    live.set_position_range(profile.position_begin(),profile.position_extent());
     live.set_view(WaterfallView::receive_spectrum);
     live.set_zoom(7);
     const auto add_live = [&](unsigned cell, float floor) {
@@ -1815,10 +1937,58 @@ void matrix_auxiliary_history() {
           "Auxiliary observation omitted its measured frequency or bypassed received-text filtering");
     observation.callsign="K1TEST";
     history.accept_auxiliary(observation,signals,detail,7,8000);
+    check(signals.records.size()==3,
+          "Distinct received Auxiliary callsigns were merged");
+    const auto decoded_beacon_id=signals.records.back().id;
+    history.select(decoded_beacon_id,signals,detail);
     observation.callsign.clear();
     history.accept_auxiliary(observation,signals,detail,7,8000);
-    check(signals.records.size()==2&&detail.text.find("Last decoded callsign K1TEST")!=std::string::npos,
+    check(signals.records.size()==3&&detail.text.find("Last decoded callsign K1TEST")!=std::string::npos,
           "An unresolved beacon erased or misidentified the previous Auxiliary callsign");
+    const auto beacon_id=signals.records.back().id;
+    receipt.ordinal=1;
+    receipt.decision=Decision::complete;
+    history.accept(receipt,signals,detail,7,{},8000);
+    const auto message=encode_message(MessageKind::text,Bytes{'H','e','l','l','o'});
+    for(const auto word:message) {
+        receipt.decision=Decision::data;
+        receipt.payload=word;
+        ++receipt.ordinal;
+        history.accept(receipt,signals,detail,7,{},8000);
+    }
+    receipt.decision=Decision::complete;
+    ++receipt.ordinal;
+    history.accept(receipt,signals,detail,7,{},8000);
+    history.select(beacon_id,signals,detail);
+    check(detail.text.find("K1TEST")!=std::string::npos,
+          "Received DATA text erased the independent Auxiliary callsign");
+
+    // A new capture generation with unresolved metadata must leave the
+    // previous decoded beacon available without attributing it to the new one.
+    observation.first_sample=3200;
+    history.accept_auxiliary(observation,signals,detail,8,8000);
+    const auto unresolved_id=signals.records.back().id;
+    history.select(unresolved_id,signals,detail);
+    check(detail.text.find("K1TEST")==std::string::npos,
+          "An unresolved beacon inherited a different capture generation's callsign");
+    for(std::size_t i=0;i<matrix_ui::MessageHistory::maximum_records+5;++i) {
+        receipt.decision=Decision::data;
+        receipt.payload=0x155;
+        ++receipt.ordinal;
+        history.accept(receipt,signals,detail,8,{},8000);
+        receipt.decision=Decision::complete;
+        ++receipt.ordinal;
+        history.accept(receipt,signals,detail,8,{},8000);
+    }
+    check(signals.records.size()==matrix_ui::MessageHistory::maximum_records&&
+          std::ranges::any_of(signals.records,[&](const auto& row){return row.id==beacon_id;}),
+          "DATA rollover discarded the last decoded Auxiliary callsign");
+    history.select(beacon_id,signals,detail);
+    check(detail.text.find("K1TEST")!=std::string::npos,
+          "The retained Auxiliary callsign cannot be selected after DATA rollover");
+    history.erase_selected(signals,detail);
+    check(std::ranges::none_of(signals.records,[&](const auto& row){return row.id==beacon_id;}),
+          "Deleting the retained Auxiliary record did not remove it");
     history.clear(signals,detail);
     check(signals.records.empty()&&signals.selected.empty()&&detail.text.empty(),
           "Clearing Matrix history left an Auxiliary observation");
@@ -2381,6 +2551,53 @@ void automatic_scope_tracks_visible_tones() {
           "Auto scope did not restore tones when scrolling back to their interval");
 }
 
+void replay_retains_scored_tones_beyond_detector_ring() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    const Profile p{.copies=70,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=80};
+    Waterfall plot;
+    plot.configure_profile(p);
+    plot.begin_replay({});
+    plot.set_view(WaterfallView::receive_spectrum);
+    auto data=std::make_shared<Receipt>();
+    data->decision=Decision::data;
+    data->payload=173;
+    data->detector.resize(p.tone_count());
+    data->scored_through=p.block_samples();
+    auto& tone=data->scope_tones.emplace_back();
+    tone.if_timebase=ScopeTimebase::from_profile(p);
+    tone.first_sample=p.tone_offset(0)+p.tone_samples()/2;
+    tone.end_sample=tone.first_sample+tone.if_timebase.spacing_samples;
+    tone.sampled_excerpt=true;
+    tone.position=data->detector.front().position=176;
+    tone.coherence=1;
+    tone.iq.fill(Sample{.5f,.25f});
+    // Sparse FFT snapshots miss the actual excerpt. The quiet word alone
+    // also exceeds the bounded detector ring used during live reception.
+    for (const auto first : {std::uint64_t{0},tone.end_sample+512,2*p.block_samples()-cell_samples}) {
+        CaptureRow row;
+        row.first_sample=first;
+        row.noise_reference_db=-70.f;
+        row.power_db.fill(-70.f);
+        plot.push_live(std::move(row));
+    }
+    plot.set_replay_position(2*p.block_samples());
+    plot.push(data);
+    auto quiet=std::make_shared<Receipt>();
+    quiet->decision=Decision::complete;
+    quiet->first_sample=quiet->score_first_sample=p.block_samples();
+    quiet->scored_through=2*p.block_samples();
+    quiet->detector.resize(p.tone_count());
+    plot.push(quiet);
+    plot.select_row(1);
+    check(plot.tone_caption(true).starts_with("Tone 1 · coherence 100%") &&
+          plot.seek_data(tone.first_sample,data->ordinal) && plot.cursor().receipt==data,
+          "Matrix scrollback lost an early decoded MFSK excerpt after the quiet word");
+    plot.begin_replay({});
+    check(!plot.seek_data(tone.first_sample,data->ordinal),
+          "Matrix retained a stale decoded MFSK excerpt in the next simulation");
+}
+
 void matrix_transmit_rejects_invalid_configuration() {
     using F=ui::Field;
     using C=ui::Command;
@@ -2476,6 +2693,20 @@ void live_is_the_default() {
           noise.field(F::matrix_message_bits).text==draft_bits,
           "Starting Matrix noise replaced the operator's draft");
     noise.close();
+
+    unsigned beacon_acquires=0;
+    matrix_ui::Controller beacon([&] {++beacon_acquires;return false;},
+        []() -> std::optional<Crypto> {throw std::runtime_error("Noise requested a private callsign key");});
+    beacon.selected(true);
+    beacon.select(F::matrix_carrier_power,"40");
+    beacon.edit(F::matrix_carrier_callsign,"K1TEST");
+    beacon.activate(C::matrix_transmit_noise);
+    beacon.select(F::matrix_aux_only,"4W");
+    beacon.activate(C::matrix_transmit_noise);
+    check(beacon_acquires==2&&beacon.field(F::matrix_carrier_callsign).text=="K1TEST"&&
+          beacon.field(F::matrix_message_bits).text.empty(),
+          "Matrix beacon noise required a draft or changed the callsign");
+    beacon.close();
 
     unsigned forbidden_noise_acquires=0;
     matrix_ui::Controller offline([&] {++forbidden_noise_acquires;return false;},
@@ -7280,6 +7511,8 @@ int main(int argc,char* argv[]) {
         utc_message_history_reacquires_after_a_gap();
         fast_waveform_history_and_axes();
         wide_if_waterfall_shows_both_carrier_edges();
+        matrix_waterfall_includes_measured_carriers();
+        matrix_carriers_do_not_change_data_contrast();
         guarded_waterfall_marks_received_tone();
         waterfall_palette_preserves_fixed_power_scales();
         long_waterfall_scale_keeps_weak_tone_visible();
@@ -7305,6 +7538,7 @@ int main(int argc,char* argv[]) {
         iq_scope_keeps_its_time_scale();
         tone_scope_displays_the_measured_fixed_if();
         automatic_scope_tracks_visible_tones();
+        replay_retains_scored_tones_beyond_detector_ring();
         live_is_the_default();
         matrix_transmit_rejects_invalid_configuration();
         matrix_console_key_workflow();

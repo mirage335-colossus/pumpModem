@@ -138,6 +138,7 @@ private:
     double position_hz(std::size_t position) const;
     std::pair<std::uint64_t, std::uint64_t> row_interval(const RowRef&) const;
     std::pair<std::uint64_t, std::uint64_t> detector_interval(const RowRef&) const;
+    template<class Visit> bool visit_detector_rows(std::uint64_t first, std::uint64_t end, Visit&&) const;
     std::string latest_score_caption(const RowRef&) const;
     bool has_visible_detector() const;
     ToneTimeline tone_timeline() const;
@@ -146,6 +147,9 @@ private:
     const RowRef* selected_ref() const;
 
     std::vector<RowRef> rows_;
+    // A coded word can outgrow the entire snapshot ring. Share the
+    // controller's bounded immutable receipts, without copying the IQ.
+    std::deque<std::shared_ptr<const datapump::matrix::Receipt>> replay_receipts_;
     std::vector<LiveRow> live_rows_;
     std::deque<IQSummaryBucket> live_iq_summary_;
     std::deque<IQSummaryBucket> live_iq_cell_summary_;
@@ -170,6 +174,7 @@ private:
     bool follow_ = true;
     unsigned zoom_ = 0;
     std::size_t position_begin_ = 0, position_count_ = datapump::matrix::grid_positions;
+    bool explicit_position_range_ = false;
     double carrier_guard_hz_ = 0;
     std::size_t live_spectrum_look_limit_ = 0;
     bool averaged_replay_ = false;

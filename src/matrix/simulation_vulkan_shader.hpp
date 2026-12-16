@@ -36,7 +36,13 @@ struct Block {
     uint source_finished;
 };
 layout(std430, binding = 0) readonly buffer Entropy { uvec4 entropy[]; };
-layout(std430, binding = 1) readonly buffer Models { Ray rays[4]; Block blocks[]; };
+layout(std430, binding = 1) readonly buffer Models {
+    Ray rays[4];
+    Block blocks[256];
+#ifdef MATRIX_SOURCE_CARRIER
+    uint carrier[];
+#endif
+};
 layout(std430, binding = 2) readonly buffer Diffusion { double phase[]; };
 layout(std430, binding = 3) readonly buffer Constants { uint constants[]; };
 layout(std430, binding = 4) readonly buffer Knots { float knots[]; };
@@ -176,11 +182,7 @@ vec2 integer_sample(double coordinate) {
 #endif
 }
 
-#ifdef MATRIX_SOURCE_RESTART_PHASE
-vec2 unrotated_source_sample(double coordinate) {
-#else
-vec2 source_sample(double coordinate) {
-#endif
+vec2 data_sample(double coordinate) {
     if (coordinate < 0.0lf || coordinate >= double(matrix_source_extent) + 24.0lf) return vec2(0.0);
     MatrixSourceIndex center = integer_index(coordinate);
     double fraction = coordinate - double(center);
@@ -208,8 +210,94 @@ vec2 source_sample(double coordinate) {
     return result;
 }
 
-#ifdef MATRIX_SOURCE_RESTART_PHASE
+#ifdef MATRIX_SOURCE_CARRIER
+double carrier_double(uint slot) {
+    return packDouble2x32(uvec2(carrier[slot], carrier[slot+1]));
+}
+float carrier_float(uint slot) { return uintBitsToFloat(carrier[slot]); }
+float carrier_ramp(double seconds, double length) {
+    if (seconds <= 0.0lf) return 0.0;
+    if (seconds >= length) return 1.0;
+    return float(0.5lf - 0.5lf*cos(float(3.14159265358979323846lf*seconds/length)));
+}
+float carrier_smooth(double x) {
+    double t=clamp(x,0.0lf,1.0lf);
+    // Preserve the shaped transition near its endpoints. Evaluating the
+    // seventh-degree polynomial in float magnifies cancellation beside
+    // milliwatt DATA and a many-watt Auxiliary.
+    return float(t*t*t*t*(35.0lf+t*(-84.0lf+t*(70.0lf-20.0lf*t))));
+}
+vec2 carrier_point(uint slot) {
+    return uintBitsToFloat(uvec2(carrier[slot],carrier[slot+1]));
+}
+vec2 carrier_oscillator(double frequency, double time) {
+    // Reduce in cycles before multiplying by tau, matching the native
+    // source even after billions of source samples.
+    precise double cycles=frequency*time;
+    precise double reduced=cycles-floor(cycles+0.5lf);
+    return cis(tau*reduced);
+}
+vec2 carrier_sample(double coordinate) {
+    // The DATA and beacon use the same transmitter sample clock. Each
+    // propagation ray evaluates this source at its own emission coordinate.
+    double local=coordinate-carrier_double(0u);
+    precise double time=local/carrier_double(2u);
+    double duration=carrier_double(4u);
+    if (time<0.0lf || time>=duration) return vec2(0.0);
+    float gain=carrier_ramp(min(time,duration-time),.004lf);
+    uint record_count=carrier[15u];
+    uint quiet_count=carrier[18u];
+    uint quiet_start=20u+record_count*20u;
+    // Quiet intervals are sorted. Find the following interval once, then
+    // apply the same independent 4 ms edge tapers as the CPU source.
+    uint left=0u,right=quiet_count;
+    while(left<right) {
+        uint mid=(left+right)/2u;
+        if(carrier_double(quiet_start+4u*mid)<=coordinate) left=mid+1u;
+        else right=mid;
+    }
+    if(left>0u) {
+        double after=carrier_double(quiet_start+4u*(left-1u)+2u);
+        if(coordinate<after) return vec2(0.0);
+        gain*=carrier_ramp((coordinate-after)/carrier_double(2u),.004lf);
+    }
+    if(left<quiet_count)
+        gain*=carrier_ramp((carrier_double(quiet_start+4u*left)-coordinate)/carrier_double(2u),.004lf);
+    if(gain==0.0) return vec2(0.0);
+    vec2 result=carrier_float(12u)*carrier_oscillator(carrier_double(6u),time)+
+                carrier_float(13u)*carrier_oscillator(carrier_double(8u),time);
+    double record=floor(time/.4lf);
+    double staged=record-carrier_double(16u);
+    if(staged<0.0lf || staged>=double(record_count)) {
+        atomicOr(status,8u);
+        return vec2(0.0);
+    }
+    uint first=20u+20u*uint(staged);
+    double elapsed=time-record*.4lf;
+    double t=clamp(min(elapsed,.4lf-elapsed)/.008lf,0.0lf,1.0lf);
+    float envelope=float(t*t*t*(10.0lf+t*(-15.0lf+6.0lf*t)));
+    float reversal=elapsed<.160lf ? 1.0-carrier_smooth((elapsed-.152lf)/.008lf) :
+        -carrier_smooth((elapsed-.160lf)/.008lf);
+    vec2 modulation=vec2(reversal,0.0);
+    if(elapsed>=.212lf) {
+        double position=(elapsed-.212lf)/.020lf;
+        uint symbol=uint(floor(position));
+        vec2 previous=symbol==0u ? vec2(1.0,0.0) : carrier_point(first+2u+2u*min(symbol-1u,8u));
+        vec2 current=carrier_point(first+2u+2u*min(symbol,8u));
+        modulation=reversal*mix(previous,current,carrier_smooth(position-double(symbol)));
+    }
+    result+=carrier_float(14u)*carrier_float(first)*envelope*
+        multiply(carrier_oscillator(carrier_double(10u),time),modulation);
+    return gain*result;
+}
+#endif
+
 vec2 source_sample(double coordinate) {
+    vec2 value=data_sample(coordinate);
+#ifdef MATRIX_SOURCE_CARRIER
+    value+=carrier_sample(coordinate);
+#endif
+#ifdef MATRIX_SOURCE_RESTART_PHASE
     if (coordinate < 0.0lf || coordinate >= double(matrix_source_extent) + 24.0lf) return vec2(0.0);
     const double samples_per_cell = double(source_cell_samples);
     precise double relative = coordinate - p.source_phase_first;
@@ -218,15 +306,13 @@ vec2 source_sample(double coordinate) {
         atomicOr(status, 4u);
         return vec2(0.0);
     }
-    // The host appends transmitter coefficients after any receive diffusion.
     uint first = (p.phase_enabled != 0 ? p.count : 0u) + 3u * uint(cell);
     precise double local = relative - cell * samples_per_cell;
     precise double angle = phase[first] + local * (phase[first + 1] + local * phase[first + 2]);
-    // Apply transmitter phase at each ray's emission time. An echo may
-    // still contain the prior transmitter phase after direct arrival changes.
-    return multiply(unrotated_source_sample(coordinate), cis(angle));
-}
+    value=multiply(value,cis(angle));
 #endif
+    return value;
+}
 
 float ray_value(uint ray, double seconds) {
     Ray r = rays[ray];

@@ -1,4 +1,5 @@
 #include "channel_random_process.hpp"
+#include "datapump/matrix/session.hpp"
 #include "matrix/scoring.hpp"
 #include "matrix/simulation_vulkan.hpp"
 #include "triad_vulkan_loader.hpp"
@@ -148,13 +149,29 @@ struct EntropyFixture {
 };
 
 std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixture& tones,
-                            double noise_variance, bool diffuse = true, std::uint64_t restart_sample = 0) {
-    const SimulationVulkanChannel channel{.iq_rate = iq_rate, .arrival = arrival, .delay_samples = delay,
+                            double noise_variance, bool diffuse = true, std::uint64_t restart_sample = 0,
+                            const CarrierSettings* carrier_settings = nullptr, double rate = iq_rate,
+                            const datapump::Crypto* carrier_key = nullptr) {
+    const SimulationVulkanChannel channel{.iq_rate = rate, .arrival = arrival, .delay_samples = delay,
         .support_end = tones.extent + delay + fractional_support_samples, .noise_variance = noise_variance,
         .model = diffuse ? SimulationVulkanChannel::diffuse : SimulationVulkanChannel::flat, .phase_staging = diffuse};
     std::string error;
     auto source = tones.source();
     source.restart_phase = restart_sample != 0;
+    std::optional<CarrierWaveform> carrier;
+    std::vector<std::pair<std::uint64_t,std::uint64_t>> quiet;
+    if (carrier_settings) {
+        Profile profile;
+        if(rate==8000)profile.waveform=Waveform::mid_15;
+        if(profile.iq_rate_hz()!=rate)throw std::runtime_error("Carrier fixture rate mismatch");
+        carrier.emplace(profile,*carrier_settings,0,tones.extent,
+            UtcTime{std::chrono::seconds{1'800'000'000}},carrier_key);
+        source.carrier=&*carrier;
+        for(std::size_t i=0;i<tones.tones.size();++i)
+            if(tones.tones[i]==simulation_muted_tone)
+                quiet.emplace_back(i*tones.tone_samples,(i+1)*tones.tone_samples);
+        source.carrier_quiet=quiet;
+    }
     const RestartFixture restart{restart_sample};
     auto device = make_simulation_vulkan_device(adapter, source, channel, error);
     if (!device || device->device_uuid() != adapter.uuid)
@@ -181,8 +198,8 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
         std::array<std::vector<double>, 4> knots;
         if (!finished && diffuse) {
             const auto source_offset = integer_source ? 0. : -arrival;
-            const auto start = (double(first_sample) + source_offset - 2) / iq_rate;
-            const auto end = (double(first_sample + count) + source_offset + 2) / iq_rate;
+            const auto start = (double(first_sample) + source_offset - 2) / rate;
+            const auto end = (double(first_sample + count) + source_offset + 2) / rate;
             const auto direct_knots = direct.knot_windows(start, end, simulation_vulkan_maximum_ray_knots,
                 std::span(knots).first<2>());
             const auto echo_knots = echo.knot_windows(start, end, simulation_vulkan_maximum_ray_knots,
@@ -211,6 +228,20 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
             4 * 48 + batch.blocks.size_bytes() + batch.phase.size_bytes() + batch.source_phase.size_bytes();
         auto mapped_input_bytes = batch.entropy.size_bytes() + model_bytes;
         for (const auto& ray : rays) mapped_input_bytes += ray.knots.size() * sizeof(float);
+        if(carrier && !finished) {
+            const auto clamp_record=[&](double sample) {
+                return std::uint64_t(std::floor(std::clamp(sample/rate,0.,tones.extent/rate)/.4));
+            };
+            double first=std::numeric_limits<double>::infinity(),last=-first;
+            for(std::size_t b=0;b<blocks.size();++b) {
+                const double n=double(std::min<std::size_t>(block,count-b*block)-1);
+                first=std::min(first,double(first_sample+b*block)+blocks[b].clock[0]-arrival-delay);
+                last=std::max(last,double(first_sample+b*block)+n+polynomial(blocks[b].clock,n)-arrival);
+            }
+            const auto opening=clamp_record(first)>0 ? clamp_record(first)-1 : 0;
+            const auto records=clamp_record(last)+2-opening;
+            mapped_input_bytes+=80+records*80+quiet.size()*16;
+        }
         const auto mapped_output_bytes = sizeof(std::uint32_t) + output.size() * sizeof(Sample);
         if (stages.mapped_input_bytes != mapped_input_bytes || stages.mapped_output_bytes != mapped_output_bytes ||
             stages.dispatches != 1 || stages.submissions != 1 || stages.timed_submissions > 1 ||
@@ -227,6 +258,16 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
 
         const auto emitted = [&](double coordinate) {
             auto value = tones.sample(coordinate);
+            if(carrier) {
+                double gain=1;
+                const auto ramp=[](double t) {return .5-.5*std::cos(std::numbers::pi*std::clamp(t,0.,1.));};
+                for(const auto& interval:quiet) {
+                    if(coordinate>=interval.first && coordinate<interval.second) {gain=0;break;}
+                    if(coordinate>=interval.second) gain*=ramp((coordinate-interval.second)/rate/.004);
+                    if(coordinate<interval.first) gain*=ramp((interval.first-coordinate)/rate/.004);
+                }
+                value+=gain*carrier->sample(coordinate);
+            }
             if (source.restart_phase && coordinate >= 0. && coordinate < tones.extent + fractional_support_samples)
                 value *= std::polar(1., restart.motion(coordinate).angle());
             return value;
@@ -238,7 +279,7 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
             const double coordinate = double(first_sample + i) + polynomial(coefficients.clock, local) - arrival;
             Complex signal{};
             if (!finished && coordinate >= 0 && coordinate < channel.support_end) {
-                const auto time = coordinate / iq_rate;
+                const auto time = coordinate / rate;
                 signal = diffuse ? ray_scale * (emitted(coordinate) * direct.value(time) +
                     emitted(coordinate - delay) * echo.value(time)) : emitted(coordinate);
                 signal *= std::polar(1., polynomial(coefficients.carrier, local) + (diffuse ? phase[i] : 0.));
@@ -291,8 +332,47 @@ std::size_t compare_capture(const MatrixVulkanAdapter& adapter, const ToneFixtur
     std::cout << "Vulkan simulation samples=" << tones.extent << " diffuse=" << diffuse
               << " variance=" << noise_variance << " max_iq_error=" << worst_error
               << " muted_tones=" << std::ranges::count(tones.tones, simulation_muted_tone)
-              << " restart_phase=" << source.restart_phase << '\n';
+              << " restart_phase=" << source.restart_phase << " carrier=" << bool(carrier)
+              << " iq_rate=" << rate << '\n';
     return device->memory().buffer_bytes;
+}
+
+void compare_coded_mfsk_dispatch(const MatrixVulkanAdapter& adapter) {
+    // A bounded prefix of the reported multi-hour geometry verifies the
+    // complete simulator can actually select its device renderer.
+    Profile profile{.copies=209,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=80};
+    const auto key=datapump::Crypto::amateur();
+    const std::array<std::uint16_t,1> words{173};
+    Search search{.ordinal_count=1,.carrier_radius_hz=0,.workers=2,.compute=Compute::automatic,
+                  .keep_detector=false,.spread=false};
+    search.vulkan_adapter_limit=1;
+    search.vulkan_adapter_rotation=adapter.index;
+    Simulation channel{.channel=Channel::diffuse,.block_en0_db=15.,.carrier_hz=0.,
+        .drift_hz_per_second=0.,.clock_ppm=0.,.arrival_seconds=0.,.delay_ms=3.,.spread_hz=10.,
+        .oscillators=SimulationOscillators{.wander=false}};
+    channel.carrier=CarrierSettings{.data_watts=.002,.helper_watts=.1,.callsign="blah"};
+    bool device_ran=false;
+    std::stop_source stop;
+    try {
+        simulate(profile,key,search,words,channel,[&](SessionUpdate update) {
+            if(!update.processing.simulation_work)return;
+            const auto& work=*update.processing.simulation_work;
+            if(work.render_vulkan.units) {
+                if(work.render_vulkan_stages.failed_batches)
+                    throw std::runtime_error("Coded MFSK carrier renderer fell back after a device failure");
+                device_ran=true;
+                std::cout<<"Coded MFSK Helper Vulkan prefix samples="<<work.render_vulkan.units
+                         <<" batches="<<work.render_vulkan.assignments<<" renderer="<<adapter.name
+                         <<" receiver="<<update.processing.route<<'\n';
+                stop.request_stop();
+            } else if(work.render_cpu.units>=4*simulation_vulkan_maximum_samples) {
+                throw std::runtime_error("Coded MFSK Helper never dispatched its eligible device renderer: "+work.render_status);
+            }
+        },stop.get_token());
+    } catch(const std::exception&) {
+        if(!stop.stop_requested())throw;
+    }
+    if(!device_ran)throw std::runtime_error("No device-rendered coded MFSK Helper prefix");
 }
 
 // Run before any concurrent fixtures. Override only the loader's local
@@ -500,8 +580,26 @@ int main(int argc, char** argv) {
             compare_capture(*adapter, long_tones, 0.);
             compare_capture(*adapter, long_tones, 0., true, 2 * long_tones.tone_samples);
         }
+        CarrierSettings helper{.data_watts=.002,.helper_watts=.1,.callsign="blah"};
+        ToneFixture mfsk(10240,16);
+        compare_capture(*adapter,mfsk,0.,true,0,&helper,8000);
+        mfsk.tones[3]=mfsk.tones[4]=simulation_muted_tone;
+        compare_capture(*adapter,mfsk,1.,false,3*mfsk.tone_samples,&helper,8000);
+        const auto key=datapump::Crypto::temporary();
+        helper.aux_only="40W";
+        ToneFixture short_mfsk(128,512);
+        compare_capture(*adapter,short_mfsk,0.,true,0,&helper,8000,&key);
+        helper.aux_only="Off";
+        helper.helper_watts=40.;
+        ToneFixture long_helper(1u<<22,3);
+        compare_capture(*adapter,long_helper,1.,true,0,&helper);
+        if constexpr (std::numeric_limits<std::size_t>::digits > 32) {
+            ToneFixture wide_helper(index_rollover+3*cell_samples,3);
+            compare_capture(*adapter,wide_helper,0.,false,0,&helper);
+        }
         compare_mapping_recovery(*adapter, tones);
         compare_shared_renderers(*adapter, tones);
+        compare_coded_mfsk_dispatch(*adapter);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

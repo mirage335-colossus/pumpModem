@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <deque>
 #include <iomanip>
+#include <iterator>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -106,9 +107,16 @@ public:
     void accept_auxiliary(const datapump::matrix::AuxiliaryObservation& observation,
                           ui::FieldState& signals, ui::FieldState& detail,
                           std::uint64_t generation, double iq_rate) {
-        auto it=std::find_if(records_.begin(),records_.end(),[&](const Published& row) {
+        auto call=received_text(std::string_view(observation.callsign).substr(0,16));
+        std::ranges::replace(call,'\n','_');
+        auto reverse=std::find_if(records_.rbegin(),records_.rend(),[&](const Published& row) {
             return row.auxiliary && row.generation==generation;
         });
+        auto it=reverse==records_.rend()?records_.end():std::prev(reverse.base());
+        // A newly decoded name may belong to a different beacon. Keep its
+        // observation separate from the previous name and from all DATA.
+        if(it!=records_.end()&&!call.empty()&&!it->last_callsign.empty()&&it->last_callsign!=call)
+            it=records_.end();
         if(it==records_.end()) {
             const bool follow=selected_id_.empty()||(!records_.empty()&&selected_id_==records_.back().id);
             Published row;
@@ -118,13 +126,11 @@ public:
             row.iq_rate=iq_rate;
             if(follow&&!timeline_selection_&&!active_)selected_id_=row.id;
             records_.push_back(std::move(row));
-            if(records_.size()>maximum_records)records_.pop_front();
+            trim_records();
             it=std::prev(records_.end());
         }
         auto& row=*it;
         row.first_sample=observation.first_sample;
-        auto call=received_text(std::string_view(observation.callsign).substr(0,16));
-        std::ranges::replace(call,'\n','_');
         std::ostringstream measurement;
         measurement<<std::fixed<<std::setprecision(2)<<observation.frequency_hz<<" Hz · "
                    <<std::setprecision(1)<<observation.power_db<<" dB";
@@ -256,6 +262,26 @@ private:
                             [&](const auto& record) { return record.id == id; });
     }
 
+    // Keep the latest decoded beacon available through ordinary DATA history
+    // rollover. A new decoded beacon replaces that protection, and explicit
+    // deletion or clearing still removes the selected record.
+    void trim_records() {
+        while(records_.size()>maximum_records) {
+            std::string beacon;
+            for(auto it=records_.rbegin();it!=records_.rend();++it) {
+                if(it->auxiliary&&!it->last_callsign.empty()) {
+                    beacon=it->id;
+                    break;
+                }
+            }
+            auto oldest=std::find_if(records_.begin(),records_.end(),[&](const Published& row) {
+                return row.id!=beacon&&(!active_||row.id!=active_id_);
+            });
+            if(oldest==records_.end())break;
+            records_.erase(oldest);
+        }
+    }
+
     void erase_id(std::string_view id) {
         const auto found = find(id);
         if (found != records_.end()) records_.erase(found);
@@ -294,7 +320,7 @@ private:
         const bool follow_newest = selected_id_.empty() ||
             (!records_.empty() && selected_id_ == records_.back().id);
         records_.push_back(std::move(row));
-        while (records_.size() > maximum_records) records_.pop_front();
+        trim_records();
         if (!timeline_selection_ && follow_newest) selected_id_ = active_id_;
     }
 

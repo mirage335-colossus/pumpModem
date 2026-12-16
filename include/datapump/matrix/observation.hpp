@@ -43,7 +43,8 @@ struct CaptureRow {
     // Expected simulated background noise per unwindowed FFT bin. An absent
     // value leaves the spectrum on its dBFS reference.
     std::optional<float> noise_reference_db{};
-    // Wide IF rows also retain the full FFT, ordered from negative Nyquist.
+    // Full physical FFT, ordered from negative Nyquist. This includes
+    // Auxiliary and pilot frequencies outside the keyed DATA grid.
     std::vector<float> wide_power_db{};
     // Bounded long-simulation spectrum, independent of the cell IQ snapshot.
     std::shared_ptr<const AveragedCaptureSpectrum> averaged_spectrum;
