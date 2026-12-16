@@ -1647,6 +1647,58 @@ void check_fhss(const datapump::Crypto& key) {
     }
 }
 
+void check_low_band_auto() {
+    constexpr Profile utc{.address_mode = AddressMode::utc};
+    LinkInputs link{.transmit_dbm = 10. * std::log10(13.), .path_loss_db = 120., .noise_dbm_hz = -108.,
+        .reserve_db = 10., .shift_hz = 1.e6, .shift_oscillator = "ic-7100", .spread = "ft8-disturbed",
+        .fhss = {.mode = FhssMode::fcc}};
+    Profile reference{.copies = 4, .cells_per_tone = 12800, .address_mode = AddressMode::utc};
+    if (reference.long_waveform_samples_fit()) {
+        const auto plan = plan_link(link, utc);
+        const auto& p = plan.profile;
+        link.apply_channel(reference);
+        configure_fhss(reference, link.fhss, plan.cn0_db_hz, link.spread);
+        require(plan.fits && plan.margin_db >= link.reserve_db && p.copies == 16 && p.cells_per_tone == 3200 &&
+                p.fhss == reference.fhss && p.fhss.dwell_ms == 20000 &&
+                p.block_samples() == reference.block_samples() && p.utc_key_slot() == reference.utc_key_slot() &&
+                p.mean_tx_energy_samples() == reference.mean_tx_energy_samples() &&
+                p.acquisition_step_samples() == reference.acquisition_step_samples(),
+                "Weak-link Auto changed energy, RF cadence or calendar instead of shortening FSK visits");
+        auto search = plan_search_for_profile(link, p);
+        search.quiet_slots = 2;
+        (void)search.tracking_radius_steps(p);
+        auto excess = p;
+        excess.copies = 20;
+        excess.cells_per_tone = 2560;
+        excess.validate();
+        require_error([&] { (void)search.tracking_radius_steps(excess); },
+                      "Extra visits evaded the tracked scoring bound at the second quiet slot");
+    }
+    link.fhss = {};
+    link.shift_hz = 1.9e6;
+    link.path_loss_db = 140.;
+    link.noise_dbm_hz = -146.;
+    link.reserve_db = 3.;
+    for (const auto [mw, rate, limit] : {std::array{13., 15.625, 10.}, {3.3, 6.25, 60.}, {1., 6.25, 500.}}) {
+        link.transmit_dbm = 10. * std::log10(mw);
+        const auto plan = plan_link(link, utc);
+        require(plan.fits && plan.margin_db >= link.reserve_db && plan.word_seconds <= limit &&
+                plan.profile.coded_mfsk && plan.profile.fsk_rate_hz() == rate && plan.carrier_error_hz > 2. &&
+                plan.search.mfsk_coherent_symbol && plan_search_for_profile(link, plan.profile).mfsk_coherent_symbol &&
+                plan.estimated_receiver_work <= 1.,
+                "160 m Auto lost short coherent symbols at a supported carrier error");
+        auto longer = plan.profile;
+        longer.mfsk_looks = 20;
+        require(!plan_search_for_profile(link, longer).mfsk_coherent_symbol,
+                "Coherent MFSK exceeded half a cycle of carrier error");
+        auto distant = link;
+        distant.transmit_dbm += 19.;
+        distant.path_loss_db += 19.;
+        require(plan_link(distant, utc).word_seconds == plan.word_seconds,
+                "Equivalent low-band power and loss changes altered the DATA schedule");
+    }
+}
+
 void check_preferred_rates() {
     const Profile utc{.address_mode = AddressMode::utc};
     LinkInputs hf{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 130.,
@@ -1658,12 +1710,20 @@ void check_preferred_rates() {
             weak.estimated_receiver_work < 1., "Auto reverted to multi-minute tones on the weak HF link");
     auto locked = hf;
     locked.shift_oscillator = "gpsdo-xo";
-    const auto extended = plan_link(locked, utc);
+    const auto coherent = plan_link(locked, utc);
+    require(coherent.fits && coherent.margin_db >= locked.reserve_db && coherent.search.mfsk_coherent_symbol &&
+            coherent.profile.fsk_rate_hz() == 6.25 && coherent.word_seconds <= 926.72 &&
+            coherent.preferred_rate_note.empty(),
+            "Auto lost preferred coherent symbols on the narrow HF link");
+    auto marginal = hf;
+    marginal.shift_hz = 1.9e6;
+    marginal.path_loss_db = 129.8;
+    const auto extended = plan_link(marginal, utc);
     // Unrestricted Auto reference at the same reserve. Without hopping
     // both emitted energy and time scale with the 8 x 32-cell duration.
     constexpr Profile reference{.copies = 8, .cells_per_tone = 32, .address_mode = AddressMode::utc};
     const auto cost = extended.word_seconds / reference.mean_word_seconds();
-    require(extended.fits && extended.margin_db >= locked.reserve_db &&
+    require(extended.fits && extended.margin_db >= marginal.reserve_db &&
             extended.profile.fsk_rate_hz() >= 2 * reference.fsk_rate_hz() &&
             cost > std::pow(10., .6) && cost <= std::pow(10., .9) &&
             extended.preferred_rate_note.find("9 dB") != std::string::npos,
@@ -2073,6 +2133,7 @@ int main() {
     check_observer_presets();
     check_fhss(key);
     check_coded_mfsk_wire(key);
+    check_low_band_auto();
     check_preferred_rates();
     std::cout << "Matrix experimental wire vectors passed\n";
 }

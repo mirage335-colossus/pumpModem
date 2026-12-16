@@ -74,6 +74,9 @@ inline constexpr unsigned wide_offset_extended_two_visit_hold = 43008;
 inline constexpr unsigned wide_offset_longer_two_visit_hold = 131072;
 // Bound the restart search at 320 tones, including all 319 split points.
 inline constexpr unsigned max_rolling_visits = 10;
+// Ordinary rolling powers have no split-point search. The tracked tile,
+// clock uncertainty and workspace can lower the 64-copy profile limit.
+inline constexpr unsigned max_ordinary_rolling_visits = 64;
 inline constexpr unsigned min_rolling_visit_checkpoints = 3;
 inline constexpr std::array wide_offset_long_tone_holds{short_wide_offset_hold, short_wide_offset_single_visit_hold,
     short_wide_offset_two_checkpoint_hold, 96u, 192u, 416u, 800u,
@@ -101,13 +104,15 @@ constexpr unsigned long_tone_checkpoint_factor(unsigned total_cells, int iq_rate
 constexpr bool valid_long_tone_hold(unsigned copies, unsigned cells_per_tone, int iq_rate = sample_rate) {
     if (iq_rate == sample_rate && copies == 4 && cells_per_tone == extended_centered_visit_cells)
         return true;
-    if ((iq_rate != sample_rate && iq_rate != 8000) || (copies != 1 && copies != 2 && copies != 4) ||
-        cells_per_tone < long_tone_holds.front() ||
+    if ((iq_rate != sample_rate && iq_rate != 8000) || !copies || copies == 3 ||
+        copies > max_ordinary_rolling_visits ||
+        (copies <= 4 ? cells_per_tone < long_tone_holds.front() : cells_per_tone <= 64) ||
         cells_per_tone > long_tone_holds.back() / copies)
         return false;
     const unsigned total = copies * cells_per_tone;
     const unsigned checkpoint = long_tone_checkpoint_cells * long_tone_checkpoint_factor(total, iq_rate);
-    if (cells_per_tone % checkpoint != 0) return false;
+    if (cells_per_tone % checkpoint != 0 || cells_per_tone < min_rolling_visit_checkpoints * checkpoint)
+        return false;
     for (const auto hold : long_tone_holds)
         if (total == hold) return true;
     return false;
@@ -379,6 +384,11 @@ struct Profile {
     }
     constexpr double tone_spacing_hz() const { return bin_spacing_hz() * position_stride(); }
     constexpr double fsk_rate_hz() const { return iq_rate_hz() / tone_samples(); }
+    // Within half a cycle the finite-symbol response is weakest at the
+    // carrier bound. Doppler and phase diffusion weight the lag covariance.
+    constexpr bool mfsk_carrier_fits_symbol(double radius_hz) const {
+        return radius_hz * tone_samples() <= .5 * iq_rate_hz();
+    }
     constexpr std::uint32_t spacing_interval_samples() const { return cell_samples / position_stride(); }
     constexpr std::size_t position_begin() const {
         if (waveform != Waveform::standard)
@@ -591,7 +601,7 @@ struct Profile {
         return std::chrono::nanoseconds(std::int64_t(block_samples()) * iq_sample_period_ns());
     }
     constexpr bool long_tone_energy() const {
-        return cells_per_tone >= (wide_offset_pool() ? wide_offset_long_tone_holds.front() : long_tone_holds.front()) ||
+        return (wide_offset_pool() ? cells_per_tone >= wide_offset_long_tone_holds.front() : cells_per_tone > 64) ||
             (cells_per_tone == wide_eme_coarse_hold && eme_rolling_waveform());
     }
     constexpr unsigned long_checkpoint_factor() const {

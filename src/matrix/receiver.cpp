@@ -5443,8 +5443,9 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
         if (search.acquisition_window_samples && *search.acquisition_window_samples > 20 * profile.iq_rate_hz())
             throw Error("Matrix Sub9 acquisition start window exceeds 20 seconds.");
     }
-    if (search.mfsk_coherent_symbol && (!profile.coded_mfsk || search.spread || search.carrier_radius_hz > 1.f))
-        throw Error("Full-symbol MFSK integration requires narrow carrier coverage up to 1 Hz.");
+    if (search.mfsk_coherent_symbol && (!profile.coded_mfsk || search.spread ||
+        !profile.mfsk_carrier_fits_symbol(search.carrier_radius_hz)))
+        throw Error("Full-symbol MFSK integration requires at most half a cycle of carrier error per symbol.");
     if (profile.coded_mfsk && (search.compute == Compute::gpu || search.projection_compute > StageCompute::cpu ||
         search.coherent_compute > StageCompute::cpu || search.tensor_compute > StageCompute::cpu ||
         search.fine_phase_search || search.helper_assistance || search.diffuse_covariance_hz ||
@@ -5486,8 +5487,9 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
             detail::wide_offset_center_guard_hz(*trajectory) + search.spread_bins * profile.bin_spacing_hz())
             throw Error("Matrix flat spectral aperture exceeds the declared wide-offset capture guard.");
     }
-    if (search.long_carrier_wander_hz > 0 && !profile.long_tone_energy())
-        throw Error("Matrix carrier trajectory search requires extended rolling-power holds.");
+    if (search.long_carrier_wander_hz > 0 && (!profile.long_tone_energy() ||
+        (!profile.wide_offset_pool() && profile.copies > 4)))
+        throw Error("Matrix carrier trajectories need rolling holds with supported section boundaries.");
     if (search.long_diffuse_projection && !profile.long_tone_energy())
         throw Error("Matrix long diffuse projection requires extended rolling-power holds.");
     if (search.long_diffuse_translations && profile.waveform != Waveform::standard)

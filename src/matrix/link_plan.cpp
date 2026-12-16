@@ -1594,11 +1594,13 @@ double mfsk_required(double cutoff, double looks) {
 bool coherent_mfsk(const Profile& p, const Search& search, double doppler, double diffusion) {
     const double radius = search.carrier_radius_hz;
     const double seconds = tone_seconds(p);
-    // Within half a cycle all lag cosines decrease with frequency error,
-    // so the edge response bounds every carrier inside the search.
-    if (search.spread || radius + doppler > 1. || (radius + doppler) * seconds > .5 ||
+    // Doppler width is charged in the covariance below. It is not a
+    // second deterministic carrier displacement.
+    if (search.spread || !p.mfsk_carrier_fits_symbol(radius) ||
         diffusion * std::sqrt(seconds) > .2) return false;
-    if (p.mfsk_looks == 1) return true;
+    // A single FFT already integrates the entire symbol. There is no
+    // second coefficient to combine and no need for a complex history.
+    if (p.mfsk_looks == 1) return false;
     // Compare full-aperture E/N0 at one copy. More copies reduce the
     // relative skew penalty of coherent accumulation. The selected mode
     // still has to meet reserve after the actual timing and dwell losses.
@@ -2101,6 +2103,57 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
     });
 }
 
+// If coded MFSK cannot buy shorter symbols, try more keyed rounds of
+// the selected rolling word. Its sample count, projection history, grid,
+// clock tolerance and fixed-carrier motion allowance stay unchanged.
+LinkPlan shorten_rolling_visits(LinkPlan baseline, const LinkInputs& inputs) {
+    const auto& original = baseline.profile;
+    if (!original.long_tone_energy() || original.wide_offset_pool() ||
+        baseline.search.carrier_restart_bins || baseline.search.long_carrier_wander_hz ||
+        inputs.experimental_daily_carrier)
+        return baseline;
+    const auto total = original.copies * original.cells_per_tone;
+    const auto channel = spread(inputs.spread);
+    const auto diffuse = baseline.search.long_diffuse_projection ?
+        std::optional{diffuse_plan(original, baseline.search)} : std::nullopt;
+    const auto workspace_limit = 2 * reference_workspace(baseline);
+    auto best = baseline;
+    for (auto visits = max_ordinary_rolling_visits; visits > std::max(4u, original.copies); --visits) {
+        if (total % visits || !valid_long_tone_hold(visits, total / visits, original.iq_rate())) continue;
+        auto candidate = baseline;
+        auto& p = candidate.profile;
+        p.copies = visits;
+        p.cells_per_tone = total / visits;
+        p.fhss = {};
+        if (!compatible(p, channel)) continue;
+        auto tracking = candidate.search;
+        tracking.quiet_slots = 2;
+        try {
+            (void)tracking.tracking_radius_steps(p);
+        } catch (const Error&) {
+            continue; // Preserve the full two-quiet-slot tracking window.
+        }
+        candidate.required_en0_db = held_energy_target(p, channel, baseline.declared_clock_error_ppm,
+            candidate.search, diffuse ? &*diffuse : nullptr) + baseline.oscillator_motion_loss_db +
+            (diffuse ? 0. : phase_diffusion_loss(p, baseline.declared_oscillators.phase_rad_sqrt_s));
+        candidate.margin_db = candidate.block_en0_db - candidate.required_en0_db;
+        if (!std::isfinite(candidate.margin_db) ||
+            (baseline.fits ? candidate.margin_db < inputs.reserve_db : candidate.margin_db <= best.margin_db)) continue;
+        const auto work = estimate_receive_work(p, candidate.search, {});
+        if (work.relative > max_long_interleaved_work || reference_workspace(candidate) > workspace_limit) continue;
+        candidate.estimated_receiver_work = work.relative;
+        candidate.estimated_word_scores_per_second = work.word_scores;
+        // A rejected IF quote has yet to pass through the RF calendar.
+        if (original.fhss.enabled()) apply_dwell(candidate, inputs);
+        if (candidate.word_seconds > baseline.word_seconds || candidate.tx_joules_per_bit > baseline.tx_joules_per_bit)
+            continue;
+        candidate.fits = candidate.margin_db >= inputs.reserve_db;
+        if (candidate.fits) return candidate;
+        if (!baseline.fits) best = std::move(candidate);
+    }
+    return best;
+}
+
 LinkPlan prefer_cell_rate(LinkPlan baseline, const LinkInputs& inputs, Profile configured,
                           std::vector<LinkPlan>& short_plans) {
     if (baseline.profile.sub9() || (inputs.carrier_hz && *inputs.carrier_hz < 9000.)) return baseline;
@@ -2157,7 +2210,9 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
         }
     }
     if (waveform) return plan;
-    return prefer_cell_rate(std::move(plan), inputs, profile, short_plans);
+    plan = prefer_cell_rate(std::move(plan), inputs, profile, short_plans);
+    if (!plan.fits) return plan;
+    return shorten_rolling_visits(std::move(plan), inputs);
 }
 
 void LinkInputs::apply_channel(Profile& profile) const {
@@ -2586,6 +2641,12 @@ LinkPlan plan_link_impl(const LinkInputs& inputs, Profile profile, std::optional
             return interleaved;
         }
         return std::move(best);
+    }
+    // At a deep sensitivity boundary the across-tone mean can cost less
+    // than the added timing loss. Quote that benefit even on a near miss.
+    if (!waveform && have_candidate && result.profile.long_tone_energy()) {
+        result = shorten_rolling_visits(std::move(result), inputs);
+        if (result.fits) return result;
     }
     if (viable.empty() && (limited_by_rolling_carrier || uses_environment(inputs)) &&
         profile.position_pool == PositionPool::hf_wide_352) {

@@ -1146,16 +1146,19 @@ struct Controller::Impl {
 
     void show_effective_geometry() {
         const bool coded=applied_link&&applied_link->profile.coded_mfsk;
-        const auto automatic=wide_offset_active()||sub9_active()||coded;
+        const bool extra_visits=applied_link&&applied_link->profile.long_tone_energy()&&applied_link->profile.copies>4;
+        const auto automatic=wide_offset_active()||sub9_active()||coded||extra_visits;
         for(const auto field:{Field::matrix_hold,Field::matrix_copies,Field::matrix_position_pool,Field::matrix_hopping})
             fields[index(field)].enabled=!sub9_active();
-        auto& copies=fields[index(Field::matrix_copies)];
-        copies.options={{"1","1"},{"2","2"},{"4","4"},{"8","8"},{"16","16"},
-            {"32","32"},{"64","64"}};
-        if(coded) {
-            const auto count=std::to_string(applied_link->profile.copies);
-            if(std::ranges::none_of(copies.options,[&](const auto& option){return option.id==count;}))
-                copies.options.push_back({count,count+" (Auto)",false});
+        // Auto can choose visit counts and divisions outside the manual menus.
+        // Keep only the current extra value, plus the permanent Sub9 entry.
+        for(const auto field:{Field::matrix_copies,Field::matrix_hold}) {
+            auto& state=fields[index(field)];
+            std::erase_if(state.options,[&](const auto& option) {
+                return !option.enabled&&!(field==Field::matrix_hold&&option.id=="20");
+            });
+            if(std::ranges::none_of(state.options,[&](const auto& option){return option.id==state.selected;}))
+                state.options.push_back({state.selected,state.selected+(field==Field::matrix_hold?" cells (Auto)":" (Auto)"),false});
         }
         fields[index(Field::matrix_hold)].display_text=coded?
             launch_command::format_number(applied_link->profile.tone_samples()/applied_link->profile.iq_rate_hz())+
@@ -1673,7 +1676,9 @@ struct Controller::Impl {
                 else if(plan.profile.long_tone_energy())
                     display<<plan.profile.copies<<(plan.profile.copies==1?" visit":" visits")
                         <<" per tone · "
-                        <<plan.profile.cells_per_tone<<" cells per visit · ";
+                        <<plan.profile.cells_per_tone<<" cells per visit · "
+                        <<launch_command::format_number(plan.profile.tone_samples()/plan.profile.iq_rate_hz())
+                        <<" s per visit · ";
                 else
                     display<<plan.profile.copies<<" copies · "<<plan.profile.cells_per_tone<<" cells per tone · ";
                 write_airtime(display,plan.word_seconds);
@@ -3823,6 +3828,8 @@ void Controller::select(Field field,std::string value) {
                 if(guarded&&field==Field::matrix_position_pool&&copies=="1")copies="2";
             }
             auto proposed=impl_->configured_profile();
+            if(proposed.long_tone_energy()&&proposed.copies>4)
+                throw std::invalid_argument("More than four visits per long tone require Auto. Select one, two or four visits for a manual hold.");
             const bool split_hold=field==Field::matrix_copies&&proposed.long_tone_energy();
             if(split_hold) {
                 const auto total=proposed.cells_per_tone*static_cast<unsigned>(std::stoul(previous_copies));

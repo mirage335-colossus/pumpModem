@@ -631,6 +631,71 @@ strength with 0.4 s, 4 s and Auto dwell but missed at reserve (8.34).
 These small checks do not establish reception probabilities, interception
 performance or hardware range.
 
+### Low-power 160 m links
+
+For a 160 m simulation, start with the HF noise and oscillator settings.
+This example uses a 1.9 MHz shift, an automatic 1,550 Hz audio center,
+FT8 Disturbed (1 Hz spread, 2 ms delay), 159 dB net loss and no hopping.
+The US 160 m band spans 1.8–2.0 MHz. The 1 MHz example below is a
+separate planner check. [US frequency allocations](https://www.law.cornell.edu/cfr/text/47/97.301)
+
+```sh
+./datapump-gui --modem matrix --tx-power 80mW --path-loss-db 159 --noise-dbm-hz -146 --extra-margin-db 3 --oscillator crystal --rf-oscillator ic-7100 --spread-preset ft8-disturbed --waveform auto --shift 1900000 --carrier auto --fhss off --oscillator-environment auto
+```
+
+Replace the illustrative loss and noise with measurements for the antenna
+pair, path and time of operation. For example, a hypothetical 500 mW signal
+reported at −20 dB in the [2,500 Hz WSPR reference bandwidth](https://wsjt.sourceforge.io/WSPR_QST_Nov_2010.pdf#page=3)
+has C/N₀ near 14 dB-Hz. At −146 dBm/Hz that implies −132 dBm received,
+or about 159 dB net loss including both antennas. An extra 10 dB of
+loss, noise or reserve requires ten times the power for the same schedule.
+The HF preset's 140 dB loss is a much stronger path.
+
+The table gives approximate minimum **modeled** powers for a ten-bit
+DATA word. A native UTC Auto sweep used 0.1 dB steps from −10 through
++27 dBm at 140 dB loss and scaled the same budgets by the difference in
+net loss, noise and reserve. Allow one further word duration for each
+quiet slot at the end of a message. Quiet slots consume no TX power.
+
+| DATA time budget | 140 dB loss, −146 dBm/Hz, 3 dB reserve | 159 dB, −146 dBm/Hz, 3 dB | 120 dB, −108 dBm/Hz, 10 dB |
+|---|---:|---:|---:|
+| 10 s | 12.03 mW | 955 mW | 3.81 W |
+| 1 min | 3.17 mW | 252 mW | 1 W |
+| 10 min | 0.934 mW | 74.2 mW | 296 mW |
+| 30 min or 1 h | 0.661 mW | 52.5 mW | 209 mW |
+| 2 h | 0.468 mW | 37.2 mW | 148 mW |
+| 4 h | 0.230 mW | 18.2 mW | 72.5 mW |
+
+The 30- and 60-minute budgets reach the same point because the next
+slower eligible geometry takes over an hour. At 159 dB, **80 mW**
+gives 491.52 s of DATA at 6.25 symbols/s. **53 mW** keeps this rate
+and takes 1,223.68 s. **38 mW** needs 1.28 s placements and 6,553.6 s,
+while **19 mW** needs 51.2 s visits and 8,192 s. Lower power can cost
+more total energy. Changing only the spread to HF Worst raises the
+ten-minute estimate to about 178 mW. Measure the spread before relying
+on a narrower model.
+
+At 159 dB, native CPU simulations at 1 W, 260, 80, 53, 38 and 19 mW
+each recovered payload 341 and both quiet slots with zero gaps. They
+used channel seeds 20211–20216 respectively, fresh noise, 171.5 ms
+arrival, a 480 ms acquisition window and −5.75 s capture clock offset.
+At 140 dB, 13, 3.3 and 1 mW also decoded with the declared oscillators
+and separately at both signed 100 ppm clock and corresponding RF
+offset endpoints. The 3.3 mW checks decoded again with 3 dB less
+signal, and one wrong-key control admitted no DATA (seeds 20000–20012).
+These are individual simulated paths. They establish neither a minimum
+power for a particular distance nor a delivery probability.
+
+**Receiver load.** A separate uninterrupted noise check used the 140 dB
+settings, two quiet slots and 24 native CPU workers on a Ryzen 5 PRO 5650U
+with 15 GiB of RAM. After filling each acquisition aperture and processing
+one more two-second chunk, the next two chunks advanced scoring by four
+seconds without gaps. The two calls together took 0.089, 0.50 and 1.49 s
+at 3.3, 1 and 0.66 mW respectively. Peak process RSS was 21, 85 and
+197 MiB. These brief checks used the coherent CPU path without a GPU.
+They measure blind search over continuous noise. Sustained device
+capacity and full-message throughput require separate checks.
+
 ### Sub9 waveform and carrier
 
 On Console, set **Doppler / delay** to **None** (0 Hz, 0 ms), **Sub9 best**
@@ -1329,11 +1394,13 @@ centered channel. A constant-shift diagnostic, `--common-doppler-hz`, applies
 the same shift to simulated propagation without changing the declaration or
 giving the receiver the shift. [Bank and limits](../_ref/algorithms-matrixModem/fsk-long-duration.md#bounded-common-doppler-search-for-hf-typical)
 
-An ordinary extended word supports one, two or four visits per logical tone, with
-at least 400 cells in each visit and the existing checkpoint-aligned total
-per logical tone. Each of the 32 coded labels appears once per round in a
-keyed order. A label's visits are one round apart, with frequency and phase
-chosen independently for each physical slot. A repeated word uses the same
+Manual extended words support one, two or four visits per logical tone,
+with at least 400 cells per visit. Auto can partition an ordinary rolling
+word into 5–64 visits if each contains more than 64 cells and at least
+three whole checkpoints. The total must remain in the supported catalogue.
+Each round covers all 32 symbols in the same keyed order. The new schedules
+also refresh the label mapping per round. Frequency and phase are chosen
+independently for each physical slot. A repeated word uses the same
 UTC address and quiet timing as its one-visit equal-airtime counterpart.
 Auto considers a shorter visit within the selected long waveform only at
 the same airtime and energy, with sufficient modeled reserve and bounded
@@ -1939,10 +2006,12 @@ same geometry. The simulation report distinguishes
 coherently at a time on a 256-point FFT. Overlapping start hypotheses share
 projections. A single symbol sum uses disjoint looks of one timing
 phase. The narrow search considers adding complex coefficients before
-squaring when carrier uncertainty plus Doppler width stays within 1 Hz
-and half a cycle over the symbol, with at most 0.2 rad RMS oscillator
-diffusion. Within these bounds the edge of the carrier interval gives the
-weakest coherent response. Compare its predicted energy requirement with
+squaring when carrier uncertainty spans at most half a cycle from the
+center over one symbol, with at most 0.2 rad RMS oscillator diffusion.
+For example, ±2.15 Hz costs at most 0.344 cycles in 160 ms. Doppler
+spread enters the lag covariance separately. Within these bounds the edge
+of the carrier interval gives the weakest coherent response. Compare its
+predicted energy requirement with
 adding the separate 16 ms powers, including the detector's correction for
 the number of looks. Use power addition outside the bounds or when it wins.
 The planner still charges timing, delay and dwell losses before accepting
@@ -2006,8 +2075,9 @@ takes 1.28 s. The 209 copies (6,688 placements) take 8,560.64 s per
 word, compared with 245.76 s per selection and 15,728.64 s per word
 on the earlier rolling plan. Reducing path loss to 120, 114, 108 and
 103 dB selects 6.25, 15.625, 31.25 and 62.5 symbols/s respectively.
-A locked GPSDO-XO shift at the original loss selects 5,816.32 s,
-about 6.47 dB above its 1,310.72 s unrestricted reference.
+A GPSDO-XO shift at the original loss now selects 926.72 s at 6.25
+symbols/s. The absolute 1 Hz gate previously forced 5,816.32 s,
+about 6.47 dB above the 1,310.72 s unrestricted reference.
 
 A bounded UTC planner comparison against the preceding fixed 160 ms
 coded selector varied C/N₀ after reserve from −10 to 90 dB-Hz in
@@ -2136,8 +2206,66 @@ Using a full coherent symbol recovered DATA and quiet in the 40.96 s
 word geometry for propagation seeds 15891 and 15892. This comparison
 includes a change of schedule and fresh backgrounds.
 
+In the low-band Auto regression run, that unchanged 40.96 s test
+missed once at reserve (8.391 against 8.50) and passed on rerun.
+An additional fixed screen of eight fresh backgrounds per level at
+seed 15891 closed 8/8 words at nominal strength and 6/8 with 3 dB
+less signal. The [160 m](#low-power-160-m-links) 3.3 mW case at seed
+20009 closed 8/8 at each level. There were no wrong words or gaps.
+Allow for misses near the provisional cutoff.
+
 #### Shorter rolling visits
 
+**Ordinary rolling words.** When short coded symbols cannot meet reserve,
+Auto tries finer divisions of the selected catalogue hold. Every additional
+visit carries DATA. The search keeps the fixed or diffuse carrier coverage,
+charges the shorter timing support and actual RF guards, and checks tracking
+through two quiet slots. Extra schedules must fit the existing work limit
+and twice the reference one-lane workspace at most. Daily trajectories
+retain their original section boundaries. Wide-offset words keep their
+own restart and interleaving limits.
+
+At a 1 MHz shift, 13 mW, 120 dB loss, −108 dBm/Hz, 10 dB reserve,
+crystal audio, IC-7100, FT8 Disturbed and Fake FCC Auto, the receiver
+gets −0.86 dB-Hz before reserve. At the 6.25 symbols/s preferred rate,
+256 copies of 32 placements give at most 1,310.72 s of active DATA.
+Even ignoring all losses, the coded power statistic would need about
+67,100 s at the requested reserve. With `N` such placements, compare
+available linear energy `0.0820 × 0.16 × N` with the leading acquisition
+threshold `8.5 × √N`. This is a limit of this
+detector and codebook. It does not bound other receiver designs.
+
+Auto now divides each 51,200-cell allocation into **16 visits of
+512 s** instead of four of 2,048 s. A 20-visit partition would require
+18,560 tracked rows at 100 ppm with two quiet slots, exceeding the
+18,432-row limit. The RF calendar still changes every 20 s within a
+visit. DATA remains 262,144 s per ten bits at 338.3 J/bit, with a
+modeled 10.65 dB margin. A complete native CPU replay at the declared
+level recovered 341 and both quiet slots with zero input gaps over
+2,517,871,665 IQ samples. It used 24 workers on a Ryzen 5 PRO 5650U,
+fresh noise, propagation seed 20161, 171.5 ms arrival and −5.75 s UTC
+offset. Peak process RSS was 384.5 MiB. The same noise and loss inputs
+at 1.9 MHz with hopping off permit ten visits at 819.2 s each.
+
+A planning comparison evaluated the centered diffuse weighting outside
+its qualified envelope at the full carrier error and 1 Hz Doppler. Both
+the 1 and 1.9 MHz cases chose one 160 ms cell per look. The projected
+contrast allowances differed from ordinary powers by +0.24 and −0.18 dB
+respectively. Neither bought a shorter word. A translated bank would
+need its own cutoff and workspace assessment. The diffuse projection
+limits remain unchanged.
+
+In 1,824 UTC quotes against `b3ddeb8a`, all 1,660 previously feasible
+cases still fit and 12 additional cases met reserve. Of the original
+fits, 618 used faster FSK. Nine of those took up to 12% more word time
+for 1.28 s placements in place of 64 s holds. Four used 6.25 instead
+of 15.625 symbols/s and cut word time by over half. The grid combined
+1, 1.9 and 14 MHz, crystal with IC-7100 or a shared GPSDO OCXO,
+None, HF Best, FT8 Disturbed or HF Worst, hopping off, Fake FCC,
+four listed shifts 4 kHz apart or Fake EU at 400 ms, and 19 C/N₀
+levels after reserve from −13 to +32 dB-Hz. These are planner results.
+
+**Wide-offset words.**
 The **held-tone** reference remains selectable on the explicit 15.625 Hz
 grid with 62.5 Hz spacing. The following equal-energy comparisons and
 checks describe that reference, before the final Auto preference.
@@ -3298,8 +3426,8 @@ uses the admitted DSP allowance and its geometry and arithmetic bounds.
 The ordinary waveform with **6.25 Hz tone spacing** supports an explicit longer link
 with **4 visits** and **204800 cells per tone visit**. Use the same setting at
 both endpoints and a declared oscillator and spread that support the centered
-rolling projection. Start with an accepted link, select the hold on **Matrix
-Modem**, then enter the higher path loss on the **Console** to apply its
+rolling projection. Start with an accepted link, select four visits and the
+hold on **Matrix Modem**, then enter the higher path loss on the **Console** to apply its
 updated timing and margin. The link command carries the declarations. Set the
 manual visit length at each endpoint before loading a command for the higher
 loss. The prefix grows to about **400 MiB** before tracking,
@@ -3477,7 +3605,7 @@ envelope. Matched native plan-only checks used None, 1 mW, 30 MHz,
 
 | Equipment | Auto quote | Conditional comparison |
 | --- | --- | --- |
-| GPSDO XO | 194.0 dB, 24.27 days, four 102,400-cell visits at 6.25 Hz spacing | 179.8 dB, 9.71 days, 409,600 cells at 15.625 Hz spacing with Indoor operation |
+| GPSDO XO | 194.0 dB, 24.27 days, 32 visits of 12,800 cells at 6.25 Hz spacing | 179.8 dB, 9.71 days, 409,600 cells at 15.625 Hz spacing with Indoor operation |
 | IC-7100 | 178.6 dB, 9.71 days under bounded slew | 184.2 dB, 12.14 days under the experimental daily model |
 | CB SSB and free-running crystal | 157.2 dB, 98.304 s, 48 cells | Earlier 176.2 and 175.2 dB quotes each used a 409,600-cell daily trajectory |
 

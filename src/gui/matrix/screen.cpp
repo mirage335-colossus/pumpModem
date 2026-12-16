@@ -407,7 +407,7 @@ const std::vector<Control>& screen() {
                     "Slew override (Hz/s)","Enter a measured maximum for the relative TX/RX carrier, including relevant warm-up and environmental changes. Select an environment on Console to clear the override. Use daily to reproduce the historical periodic stress.");
             value.developer_only=true;value.byte_limit=40;return value;}(),
         matrix_page(Kind::choice, Field::matrix_copies, Command::none, Page::matrix_setup, 7,
-                    "Copies per word", "Ordinary copies add airtime and energy. For extended holds, one, two or four visits per tone share the existing airtime and energy budget."),
+                    "Copies per word", "Ordinary copies add airtime and energy. Extended holds split the same airtime and energy across visits. Select one, two or four visits manually. Auto can choose more."),
         matrix_page(Kind::choice, Field::matrix_hold, Command::none, Page::matrix_setup, 7,
                     "Cells per tone visit", "More cells in a visit lower the symbol rate. The tone spacing stays fixed."),
         matrix_page(Kind::choice, Field::matrix_hopping, Command::none, Page::matrix_setup, 7,

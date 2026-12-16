@@ -3796,8 +3796,12 @@ void matrix_console_applies_only_supported_plans() {
             "--rf-oscillator baseband-clock --shift 3e+07 --spread-preset none --waveform auto --oscillator-environment verified-lock");
         app.activate(load);
         settle();
-        check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_copies).selected=="4",
-            "Matrix did not apply the existing GPSDO flat-channel boundary");
+        check(app.field(F::matrix_link_status).text=="Accepted"&&app.field(F::matrix_copies).selected=="32"&&
+              app.field(F::matrix_hold).selected=="12800",
+            "Matrix did not apply the shorter visits at the GPSDO flat-channel boundary");
+        app.select(F::matrix_copies,"4");
+        check(app.field(F::matrix_copies).selected=="4"&&app.field(F::matrix_hold).selected=="102400",
+            "Matrix lost the manual four-visit schedule when leaving Auto");
         const auto visit=std::to_string(deep_profile.cells_per_tone);
         app.select(F::matrix_hold,visit);
         app.edit(F::matrix_link_loss,"195.5");
@@ -4350,6 +4354,46 @@ void matrix_console_applies_link_presets() {
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset ft8-disturbed --waveform auto "
         "--shift 1.4e+07 --carrier auto --oscillator-environment auto",.78125,209,1.28,
         "weak HF command");
+
+    const auto rolling=matrix::plan_link({.transmit_dbm=10.*std::log10(13.),.path_loss_db=120.,
+        .noise_dbm_hz=-108.,.reserve_db=10.,.shift_hz=1.e6,.shift_oscillator="ic-7100",
+        .spread="ft8-disturbed",.fhss={.mode=matrix::FhssMode::fcc}},{.address_mode=matrix::AddressMode::utc});
+    const auto& visits=rolling.profile;
+    check(rolling.fits&&rolling.margin_db>=10.&&visits.long_tone_energy()&&!visits.wide_offset_pool()&&
+          visits.copies>4&&visits.copies*visits.cells_per_tone==51200,
+          "The weak 1 MHz command did not shorten the rolling visits at constant airtime");
+    std::string weak_command="./datapump-gui --modem matrix --tx-power 13mW --path-loss-db 120 "
+        "--noise-dbm-hz -108 --extra-margin-db 10 --oscillator crystal --rf-oscillator ic-7100 "
+        "--spread-preset ft8-disturbed --waveform auto --shift 1e+06 --carrier auto --fhss fake-fcc "
+        "--oscillator-environment auto";
+    const auto requested_rolling=launch_command::parse_matrix_link(weak_command);
+    for(int load_count=0;load_count<2;++load_count) {
+        app.edit(command,weak_command);
+        app.activate(load);
+        settle();
+        weak_command=app.field(F::matrix_link_command).text;
+        const auto shown=[&](F field,unsigned count,const char* suffix) {
+            const auto& state=app.field(field);
+            return state.selected==std::to_string(count)&&state.display_text==state.selected+suffix&&
+                std::ranges::any_of(state.options,[&](const auto& option){return option.id==state.selected;});
+        };
+        check(launch_command::parse_matrix_link(weak_command)==requested_rolling&&
+              app.field(F::matrix_profile).selected=="auto"&&app.field(F::matrix_fhss_dwell).selected=="auto"&&
+              shown(F::matrix_copies,visits.copies," (Auto)")&&shown(F::matrix_hold,visits.cells_per_tone," cells (Auto)")&&
+              app.field(F::matrix_console_status).text.starts_with(matrix_fsk_prefix(visits))&&
+              app.field(F::matrix_link_plan).text.find(launch_command::format_number(
+                  visits.tone_samples()/visits.iq_rate_hz())+" s per visit")!=std::string::npos,
+              "Matrix Console lost the resolved Auto visit count, duration or RF settings on load");
+    }
+    app.edit(command,"--shift 1.9e6 --fhss off");
+    app.activate(load);
+    settle();
+    for(const auto field:{F::matrix_copies,F::matrix_hold}) {
+        const auto& state=app.field(field);
+        check(std::ranges::any_of(state.options,[&](const auto& option) {
+                  return option.id==state.selected&&!option.enabled&&option.label==state.display_text;
+              }),"Matrix lost the 160 m Auto-only visit geometry outside the manual menus");
+    }
 
     app.toggle(F::developer_mode,false);
     const auto check_preset=[&](const char* id,std::string_view input,bool allow_wide_if=false) {

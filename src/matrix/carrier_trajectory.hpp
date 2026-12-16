@@ -595,7 +595,7 @@ inline CarrierTrajectoryGeometry wide_offset_carrier_trajectories(const Profile&
 inline CarrierTrajectoryGeometry carrier_trajectories(const Profile& profile, const Search& search) {
     if (profile.wide_offset_pool()) return wide_offset_carrier_trajectories(profile, search);
     CarrierTrajectoryGeometry bank;
-    if (!valid_long_tone_hold(profile.copies, profile.cells_per_tone) ||
+    if (profile.copies > 4 || !valid_long_tone_hold(profile.copies, profile.cells_per_tone) ||
         !(search.long_carrier_wander_hz > 0)) return bank;
 
     constexpr double tau = 2 * std::numbers::pi;

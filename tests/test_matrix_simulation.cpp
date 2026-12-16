@@ -358,8 +358,9 @@ void automatic_link_plan() {
     stable.shift_oscillator = "off";
     stable.experimental_daily_carrier = false;
     const auto stationary = plan_link(stable);
-    require(stationary.fits && stationary.profile.long_tone_energy() && stationary.search.long_diffuse_projection &&
-            stationary.word_seconds < 81920. &&
+    require(stationary.fits && stationary.margin_db >= stable.reserve_db && stationary.profile.coded_mfsk &&
+            stationary.search.mfsk_coherent_symbol && stationary.profile.fsk_rate_hz() == .78125 &&
+            stationary.word_seconds <= 9052.16 &&
             stationary.oscillator_motion_loss_db == 0. && stationary.search.long_carrier_wander_hz == 0.f &&
             stationary.estimated_receiver_work < long_hold.estimated_receiver_work,
             "Matrix charged unnecessary trajectory work or failed to distinguish declared oscillator quality");
@@ -4125,7 +4126,7 @@ void gpsdo_diffuse_link_plan() {
 
 void interleaved_weak_link_boundary() {
     using namespace datapump::matrix;
-    const Profile visits{.copies = 4, .cells_per_tone = 102400, .address_mode = AddressMode::utc};
+    const Profile visits{.copies = 32, .cells_per_tone = 12800, .address_mode = AddressMode::utc};
     if (!visits.long_waveform_samples_fit()) return;
 
     LinkInputs link{.path_loss_db = 193.9, .shift_hz = 30.e6,
@@ -4143,11 +4144,17 @@ void interleaved_weak_link_boundary() {
             std::abs(boundary.margin_db - (established.margin_db - .1)) < 1.e-9,
         "Matrix discarded an eligible interleaving at its planned loss boundary");
 
+    // Fewer boundaries recover just enough timing support on the last
+    // tenth of a decibel. Quote the same best geometry across rejection.
+    link.path_loss_db = 194.08;
+    const auto last = plan_link(link, {.address_mode = AddressMode::utc});
     link.path_loss_db = 194.1;
     const auto rejected = plan_link(link, {.address_mode = AddressMode::utc});
-    require(!rejected.fits && rejected.profile.copies == visits.copies &&
-            rejected.profile.cells_per_tone == visits.cells_per_tone &&
-            std::abs(rejected.margin_shortfall_db - (.1 + link.reserve_db - boundary.margin_db)) < 1.e-9,
+    require(last.fits && last.margin_db >= link.reserve_db && last.profile.copies == 16 &&
+            last.profile.block_samples() == visits.block_samples() &&
+            !rejected.fits && rejected.profile.copies == last.profile.copies &&
+            rejected.profile.cells_per_tone == last.profile.cells_per_tone &&
+            std::abs(rejected.margin_shortfall_db - (.02 + link.reserve_db - last.margin_db)) < 1.e-9,
         "Matrix omitted the interleaved profile when quoting the remaining shortfall");
 
     const auto schedule = make_utc_opening_schedule(boundary.profile, datapump::Crypto::amateur(), 877480160);
@@ -4159,7 +4166,10 @@ void interleaved_weak_link_boundary() {
             }),
         "Matrix changed keyed tone coverage for a boundary interleaving");
 
-    auto manual = visits;
+    // Compare the two explicit four-visit profiles at equal map and
+    // tracking sizes to isolate growth in the rolling prefix.
+    const Profile four_visits{.copies = 4, .cells_per_tone = 102400, .address_mode = AddressMode::utc};
+    auto manual = four_visits;
     manual.cells_per_tone = extended_centered_visit_cells;
     if (!manual.long_waveform_samples_fit()) return;
     manual.validate();
@@ -4179,7 +4189,7 @@ void interleaved_weak_link_boundary() {
         "Explicit Matrix deep hold changed the acquisition lattice or continuation address");
 
     const WorkspaceUse use{.workers = 1};
-    const auto short_bytes = estimate_workspace_bytes(visits, search, use);
+    const auto short_bytes = estimate_workspace_bytes(four_visits, search, use);
     const auto long_bytes = estimate_workspace_bytes(manual, search, use);
     const auto prefix_growth = visits.block_samples() / visits.acquisition_step_samples() *
         2 * cell_samples * sizeof(std::uint32_t);
@@ -7037,6 +7047,32 @@ void coded_mfsk_hf_reception() {
             results[1].decision == Decision::complete && results[1].ordinal == results[0].ordinal + p.address_step() &&
             stats.input_gaps == 0, "Coded HF MFSK missed DATA, its tone display or physical quiet");
 
+    // Same noise and loss budget near 160 m. The RF error exceeds 1 Hz
+    // but stays below half a cycle across a full 160 ms keyed placement.
+    const LinkInputs low{.transmit_dbm = 10. * std::log10(3.3), .path_loss_db = 140., .noise_dbm_hz = -146.,
+        .reserve_db = 3., .shift_hz = 1.9e6, .shift_oscillator = "ic-7100", .spread = "ft8-disturbed"};
+    const auto short_word = plan_link(low, Profile{.address_mode = AddressMode::utc});
+    const auto& low_profile = short_word.profile;
+    auto low_search = plan_search_for_profile(low, low_profile);
+    low_search.compute = Compute::cpu;
+    low_search.quiet_slots = 2;
+    low_search.acquisition_window_samples = unsigned(.48 * low_profile.iq_rate());
+    Simulation low_signal{.block_en0_db = short_word.block_en0_db,
+        .seed = 20009, .arrival_seconds = .1715};
+    apply_declared_simulation(low_signal, short_word);
+    low_signal.scheduled_data_utc = utc_data_start_at_or_after(UtcTime{1'800'000'000s}, low_profile);
+    low_signal.capture_clock_offset = -5750ms;
+    results.clear();
+    const auto decoded = simulate(low_profile, datapump::Crypto::amateur(), low_search,
+        std::array<std::uint16_t, 1>{341}, low_signal, [&](SessionUpdate update) {
+            for (auto& receipt : update.receipts) results.push_back(std::move(receipt));
+        });
+    require(short_word.fits && low_search.mfsk_coherent_symbol && low_profile.fsk_rate_hz() == 6.25 &&
+            !decoded.input_gaps && results.size() == 3 && results[0].payload == 341 &&
+            results[0].decision == Decision::data && results[1].decision == Decision::quiet &&
+            results[2].decision == Decision::complete,
+            "Low-band coherent MFSK lost DATA or the two scored quiet slots");
+
     // At 1 s, alternate RF boundaries split a 16 ms projection in half.
     // A fixed-calendar push ending at a word must need no future samples.
     Profile fixed{.copies = 8, .waveform = Waveform::mid_15_62, .coded_mfsk = true};
@@ -7077,17 +7113,46 @@ void matrix_fhss_reception() {
     const Simulation settings{.channel = Channel::flat, .block_en0_db = 72., .carrier_hz = 0.,
         .drift_hz_per_second = 0., .clock_ppm = 0., .arrival_seconds = 0., .delay_ms = 0.,
         .spread_hz = 0., .scheduled_data_utc = opening};
-    std::vector<Receipt> received;
-    std::vector<ScopeTone> tx;
-    simulate(rolling, key, stream, payloads, settings, [&](SessionUpdate update) {
-        for (auto& item : update.receipts) received.push_back(std::move(item));
-    }, {}, {}, [&](ScopeTone tone) { tx.push_back(std::move(tone)); });
-    require(tx.size() == rolling.tone_count() && tx.front().first_sample > 0 &&
-            tx.front().hop_shift_hz && tx.front().coherence > .99,
-            "Matrix rolling FHSS scope recorded a muted dwell edge");
-    require(received.size() == 2 && received.front().payload == payloads.front() &&
-            received.front().decision == Decision::data && received.back().decision == Decision::complete,
-            "Matrix rolling FHSS simulation lost DATA or scored quiet");
+    // Exercise both the original hold and its five shorter visits through
+    // the same UTC, gated-IQ and physical quiet calendar.
+    const auto block = rolling.block_samples();
+    const auto ordinal = utc_transmit_word_address(rolling, opening, 0);
+    for (const auto visits : {1u, 5u}) {
+        rolling.copies = visits;
+        rolling.cells_per_tone = 400 / visits;
+        require(rolling.long_tone_energy() && rolling.block_samples() == block &&
+                utc_transmit_word_address(rolling, opening, 0) == ordinal,
+                "Matrix shorter rolling visits changed the DATA calendar");
+        std::vector<Receipt> received;
+        std::vector<ScopeTone> tx;
+        auto tracker = stream;
+        auto signal = settings;
+        if (visits > 1) {
+            tracker.quiet_slots = 2;
+            tracker.clock_tolerance_ppm = 100;
+            signal.clock_ppm = -100;
+        }
+        const auto stats = simulate(rolling, key, tracker, payloads, signal, [&](SessionUpdate update) {
+            for (auto& item : update.receipts) received.push_back(std::move(item));
+        }, {}, {}, [&](ScopeTone tone) { tx.push_back(std::move(tone)); });
+        require(tx.size() == rolling.tone_count() && tx.front().first_sample > 0 &&
+                tx.front().hop_shift_hz && tx.front().coherence > .99,
+                "Matrix rolling FHSS scope recorded a muted dwell edge");
+        const auto schedule = make_schedule(rolling, key, ordinal);
+        const auto masked = payloads.front() ^ schedule.word_mask;
+        for (std::size_t slot = 0; slot < tx.size(); ++slot)
+            require(tx[slot].slot == slot && tx[slot].position == schedule.tones[slot].position[masked] &&
+                    tx[slot].first_sample >= rolling.tone_offset(slot) &&
+                    tx[slot].end_sample <= rolling.tone_offset(slot) + rolling.tone_samples(),
+                    "Matrix rolling FHSS lost a keyed visit or its timing");
+        require(received.size() == 1 + tracker.quiet_slots && received.front().payload == payloads.front() &&
+                received.front().ordinal == ordinal && received.front().decision == Decision::data &&
+                (tracker.quiet_slots == 1 || received[1].decision == Decision::quiet) &&
+                received.back().decision == Decision::complete &&
+                received.back().scored_through >= (1 + tracker.quiet_slots) * block &&
+                stats.rolling_projection && !stats.input_gaps,
+                "Matrix rolling FHSS simulation lost DATA or scored quiet");
+    }
 
     // A .32 s tone fills the entire flat part of a .4 s dwell. There
     // are no within-dwell phase pairs, even with covariance requested.
@@ -7095,7 +7160,7 @@ void matrix_fhss_reception() {
     configure_fhss(single, profile.fhss);
     require(single.tones_per_hop() == 1, "Matrix single-tone dwell fixture changed");
     stream.diffuse_covariance_hz = .5f;
-    received.clear();
+    std::vector<Receipt> received;
     simulate(single, key, stream, payloads, settings, [&](SessionUpdate update) {
         for (auto& item : update.receipts) received.push_back(std::move(item));
     });
