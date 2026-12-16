@@ -1043,6 +1043,39 @@ void check_fhss_planning() {
     require(lower_dials.fits && lower_dials.declared_oscillators.shift_hz == lf.shift_hz &&
             lower_dials.profile.channel_address() == packet.channel_address(),
             "A supplied list narrowed the nominal oscillator envelope or changed the keyed channel");
+    // Named sets can extend well beyond the nominal dial. Their generated
+    // bandwidth depends on the selected waveform, so quote the resolved list.
+    for (const auto mode : {FhssMode::fcc, FhssMode::eu}) {
+        LinkInputs named_link{.transmit_dbm = 30., .path_loss_db = 120., .noise_dbm_hz = -146.,
+            .shift_hz = 144000100., .shift_oscillator = "ic-7100", .spread = "hf-best",
+            .if_radio = IfRadio{10000000., "gpsdo-tcxo"}, .nominal_rf_shift_hz = 144e6,
+            .fhss = {.mode = mode, .dwell_ms = 1000}};
+        const auto named_plan = plan_link(named_link, Profile{.address_mode = AddressMode::utc});
+        require(named_plan.fits && !named_plan.profile.fhss.shifts_hz.empty(), "Named FHSS plan failed");
+        const auto& model = named_plan.declared_oscillators;
+        double converter = named_link.shift_hz - named_link.if_radio->frequency_hz;
+        for (const auto dial : named_plan.profile.fhss.shifts_hz)
+            converter = std::max(converter, std::abs(dial + 100. - 10000000.));
+        const auto motion = estimate_oscillator_motion(named_link);
+        const auto if_error = 10000000. * 1.e-6 * motion.if_radio->ppm;
+        const auto expected = converter * 1.e-6 * motion.rf.ppm + if_error;
+        require(converter > named_link.shift_hz - named_link.if_radio->frequency_hz &&
+                std::abs(model.shift_hz - (10000000. + converter)) < 1.e-7 &&
+                std::abs(named_plan.uncompensated_rf_error_hz - expected) < 1.e-8 &&
+                model.fhss_correction_hz == 100. && model.fhss_if_hz == 10000000. &&
+                std::abs(model.fhss_if_error_hz - if_error) < 1.e-10 &&
+                plan_search_for_profile(named_link, named_plan.profile).carrier_radius_hz ==
+                    named_plan.search.carrier_radius_hz,
+                "Named FHSS lost its worst converter, IF, correction or receive bound");
+    }
+    LinkInputs zero_dial{.transmit_dbm = 30., .path_loss_db = 120., .noise_dbm_hz = -146.,
+        .shift_hz = 0., .shift_oscillator = "ic-7100", .spread = "hf-best",
+        .fhss = {.mode = FhssMode::fcc, .dwell_ms = 1000}};
+    const auto zero = plan_link(zero_dial, Profile{.address_mode = AddressMode::utc});
+    require(zero.fits && zero.declared_oscillators.shift_hz > 0. &&
+            zero.uncompensated_rf_error_hz > 0. && zero.declared_oscillators.fhss_correction_hz == 0. &&
+            plan_search_for_profile(zero_dial, zero.profile).carrier_radius_hz == zero.search.carrier_radius_hz,
+            "Named FHSS from a zero nominal dial lost the RF oscillator bound");
     lf.spread = "hf-worst";
     require(!plan_search_for_profile(lf, packet).mfsk_coherent_symbol,
             "Wide Doppler was allowed to cohere across a full long symbol");
@@ -1099,9 +1132,23 @@ void check_fhss_planning() {
             "Matrix FHSS carrier search did not cover drift over the longest word");
     const auto mfsk = quote(120.);
     require(mfsk.fits && mfsk.profile.coded_mfsk && mfsk.profile.fsk_rate_hz() == 6.25 &&
-            mfsk.margin_db >= inputs.reserve_db && mfsk.profile.fhss.dwell_ms == 40000 &&
-            plan.profile.coded_mfsk && plan.profile.fsk_rate_hz() == .78125 && plan.profile.fhss.dwell_ms == 2000,
-            "Matrix lost a shorter weak-link cadence or qualifying observer choice");
+            mfsk.margin_db >= inputs.reserve_db && mfsk.profile.fhss.dwell_ms == 40000,
+            "Matrix lost a shorter weak-link cadence");
+    // The generated RF channels extend beyond the nominal 14 MHz dial.
+    // At 130 dB their full oscillator bound moves the short-cadence
+    // qualification boundary. The nearest screened point retains the
+    // shorter cadence and qualifying observer choice.
+    const auto guarded = quote(130.), nearby = quote(129.5), short_dwell = quote(130., 4000);
+    const auto observer = estimate_data_observer(nearby);
+    require(guarded.fits && guarded.profile.coded_mfsk && guarded.margin_db >= inputs.reserve_db &&
+            guarded.declared_oscillators.shift_hz > inputs.shift_hz &&
+            guarded.search.carrier_radius_hz == plan_search_for_profile(inputs, guarded.profile).carrier_radius_hz &&
+            nearby.fits && nearby.profile.coded_mfsk && nearby.profile.fsk_rate_hz() == .78125 &&
+            nearby.profile.fhss.dwell_ms == 2000 && nearby.margin_db >= inputs.reserve_db &&
+            observer && observer->time_ratio > 1. &&
+            short_dwell.fits && short_dwell.profile.coded_mfsk && short_dwell.profile.fsk_rate_hz() == .78125 &&
+            short_dwell.margin_db >= inputs.reserve_db && short_dwell.word_seconds < 1.1 * guarded.word_seconds,
+            "Matrix lost the guarded weak-link bound or a viable shorter cadence");
 }
 
 void check_eme_observer() {
@@ -1235,8 +1282,8 @@ void check_observer_presets() {
     require(console_off.fits && console_eu.fits && console_fcc.fits &&
             std::abs(console_off.cn0_db_hz - 9.01029995664) < 1.e-8 &&
             console_off.word_seconds == 1280. && console_eu.profile.fhss.dwell_ms == 20000 &&
-            console_fcc.profile.fhss.dwell_ms == 20000 && console_eu.profile.copies == 250 &&
-            console_fcc.profile.copies == 250 && console_off.profile.position_count() == 32 &&
+            console_fcc.profile.fhss.dwell_ms == 20000 && console_eu.profile.copies == 255 &&
+            console_fcc.profile.copies == 255 && console_off.profile.position_count() == 32 &&
             std::abs(elapsed(console_off, ObserverMethod::wideband) - 850.547177357) < 1.e-6 &&
             std::abs(elapsed(console_eu, ObserverMethod::wideband) - 170784.6024) < .001 &&
             std::abs(elapsed(console_fcc, ObserverMethod::wideband) - 170784.6024) < .001,
@@ -1245,7 +1292,7 @@ void check_observer_presets() {
     for (const auto* plan : {&console_off, &console_eu, &console_fcc}) {
         const auto& p = plan->profile;
         require(p.coded_mfsk && p.fsk_rate_hz() == 6.25 && p.tone_spacing_hz() == 62.5 &&
-                p.tone_count() == 8000 && plan->margin_db >= console_hf.reserve_db &&
+                p.tone_count() == (p.fhss.enabled() ? 8160u : 8000u) && plan->margin_db >= console_hf.reserve_db &&
                 plan->word_seconds <= 1322. && plan->tx_joules_per_bit <= .263 &&
                 plan->estimated_receiver_work <= 1. && plan->search.clock_trial_ppm == 100.f &&
                 plan->search.spread && plan->search.carrier_radius_hz >= 30.f,
@@ -1255,8 +1302,15 @@ void check_observer_presets() {
         console_hf.fhss.dwell_ms = dwell;
         const auto trial = plan_link(console_hf, utc);
         const auto peer = plan_search_for_profile(console_hf, trial.profile);
-        require(trial.fits && trial.profile.coded_mfsk && trial.profile.fsk_rate_hz() == 6.25 &&
+        // The full generated RF envelope makes 6.25 Hz fall short of the
+        // reserve at the first three dwells. At 4 s its qualifying 255-copy
+        // search exceeds the receiver work limit. The 3.125 Hz placement
+        // remains within the budget for all four dwells.
+        const auto expected_rate = dwell <= 4000 ? 3.125 : 6.25;
+        require(trial.fits && trial.profile.coded_mfsk && trial.profile.fsk_rate_hz() == expected_rate &&
                 trial.profile.fhss.dwell_ms == dwell &&
+                trial.word_seconds <= 1824. && trial.tx_joules_per_bit <= .263 &&
+                trial.estimated_receiver_work <= 1.0656 &&
                 trial.margin_db >= console_hf.reserve_db && trial.search.spread == peer.spread &&
                 trial.search.clock_trial_ppm == peer.clock_trial_ppm && trial.search.carrier_radius_hz == peer.carrier_radius_hz,
                 "Matrix HF peer lost the selected dwell or short-symbol receiver");
@@ -1799,10 +1853,20 @@ void check_preferred_rates() {
     for (const unsigned dwell : {400u, 1000u}) {
         flat.fhss = {.mode = FhssMode::fcc, .dwell_ms = dwell};
         const auto short_dwell = plan_link(flat, utc);
+        // At 156 dB, the generated channels' RF error puts the two-copy
+        // 15.625 Hz candidate just below reserve. The 6.25 Hz alternative
+        // qualifies. A nearby point still exercises the two-copy choice.
+        auto nearby = flat;
+        nearby.path_loss_db = 155.9;
+        const auto two_copy = plan_link(nearby, utc);
         require(short_dwell.fits && short_dwell.margin_db >= flat.reserve_db &&
-                short_dwell.profile.fhss.dwell_ms == dwell && short_dwell.profile.fsk_rate_hz() == 15.625 &&
+                short_dwell.profile.fhss.dwell_ms == dwell && short_dwell.profile.fsk_rate_hz() == 6.25 &&
                 short_dwell.profile.coded_mfsk && short_dwell.search.mfsk_coherent_symbol &&
-                short_dwell.profile.copies == 2, "Matrix lost coherent MFSK with a short selected dwell");
+                short_dwell.profile.copies == 1 && short_dwell.word_seconds <= 6.4 &&
+                two_copy.fits && two_copy.margin_db >= nearby.reserve_db && two_copy.profile.coded_mfsk &&
+                two_copy.search.mfsk_coherent_symbol && two_copy.profile.fsk_rate_hz() == 15.625 &&
+                two_copy.profile.copies == 2 && two_copy.word_seconds <= 5.12,
+                "Matrix lost coherent MFSK with a short selected dwell");
     }
 
     LinkInputs radio{.transmit_dbm = 10. * std::log10(4.e4), .path_loss_db = 200.,

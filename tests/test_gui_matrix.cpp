@@ -4479,8 +4479,9 @@ void matrix_console_applies_link_presets() {
     settle();
     check(app.field(F::matrix_fhss_status).text.find("20 s dwell")!=std::string::npos&&
           app.field(F::matrix_console_status).text.starts_with("FSK 6.25 Hz rate / 62.5 Hz spacing")&&
-          app.field(F::matrix_copies).display_text=="250 (Auto)",
+          app.field(F::matrix_copies).display_text=="255 (Auto)",
           "HF Fake FCC changed the MFSK symbol cadence or the resolved copy count");
+    check_observer("wideband radiometer","1.708e+05 s from DATA start",129.76);
     app.select(F::matrix_fhss,"off");
     settle();
     check_preset("uhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "

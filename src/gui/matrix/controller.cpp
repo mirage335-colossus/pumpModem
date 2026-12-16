@@ -2337,7 +2337,10 @@ struct Controller::Impl {
         if(const auto& model=row.oscillators) {
             out<<"\n  Simulated oscillators · Clock "<<std::defaultfloat<<std::setprecision(5)
                 <<model->minimum_clock_ppm<<" to "<<model->maximum_clock_ppm<<" ppm · RF "
+                <<(model->carrier_ranges_are_bounds?"bounds ":"")
                 <<model->minimum_rf_hz<<" to "<<model->maximum_rf_hz<<" Hz";
+            if(test.plan.profile.fhss.enabled())
+                out<<" · "<<model->fhss_retunes<<" RF retunes · randomized TX/RX phase";
             if(model->carrier_slew_hz_per_second)
                 out<<" · Carrier slew "<<(model->carrier_ranges_are_bounds?"bounds ":"")
                     <<model->minimum_carrier_slew_hz_per_second<<" to "
@@ -3430,8 +3433,11 @@ void Controller::poll() {
                   <<(model->carrier_ranges_are_bounds?"\nSimulated carrier bounds ":"\nObserved carrier center ")
                   <<normalized(model->minimum_carrier_hz)<<" to "
                   <<normalized(model->maximum_carrier_hz)<<" Hz"
-                  <<" · RF "<<normalized(model->minimum_rf_hz)<<" to "<<normalized(model->maximum_rf_hz)<<" Hz"
+                  <<" · RF "<<(model->carrier_ranges_are_bounds?"bounds ":"")
+                  <<normalized(model->minimum_rf_hz)<<" to "<<normalized(model->maximum_rf_hz)<<" Hz"
                   <<" · Clock "<<normalized(model->minimum_clock_ppm)<<" to "<<normalized(model->maximum_clock_ppm)<<" ppm";
+            if(model->fhss_retunes)
+                report<<" · "<<model->fhss_retunes<<" RF retunes · randomized TX/RX phase";
             if(model->carrier_slew_hz_per_second)
                 report<<(model->carrier_ranges_are_bounds?"\nSimulated carrier slew bounds ":"\nSimulated carrier slew ")
                       <<normalized(model->minimum_carrier_slew_hz_per_second)<<" to "

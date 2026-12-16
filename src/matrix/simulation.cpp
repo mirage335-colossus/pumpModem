@@ -340,6 +340,7 @@ struct IntegratedChunk {
     double initial = 0, step = 0, quadratic = 0, cubic = 0;
 
     double at(double index) const { return initial + index * (step + index * (quadratic + index * cubic)); }
+    double derivative(double index) const { return step + index * (2. * quadratic + 3. * index * cubic); }
 };
 
 IntegratedChunk integrated_chunk(const DailyCurve& curve, SampleIndex offset, std::size_t count,
@@ -420,6 +421,24 @@ struct DeclaredOscillators {
         if (settings.tuned_rf_error_hz && *settings.tuned_rf_error_hz < full * scale)
             return *settings.tuned_rf_error_hz / scale;
         return full;
+    }
+
+    // The existing IF stress uses one normalized trajectory for both
+    // stages. Keep the IF contribution fixed as the converter changes
+    // frequency (and possibly sign). External tuning contracts the
+    // combined trajectory by the same fraction on every channel.
+    double hop_ratio(double dial) const {
+        const auto& m = settings;
+        const double full = declared_rf_ppm() * rf_scale;
+        if (full == 0.) return 0.;
+        const auto converter = m.shift_hz - m.fhss_if_hz;
+        const auto actual = dial + m.fhss_correction_hz - m.fhss_if_hz;
+        return ((full - m.fhss_if_error_hz) * (actual / converter) + m.fhss_if_error_hz) / full;
+    }
+
+    IntegratedChunk rf_chunk(SampleIndex offset, std::size_t count, double rate) const {
+        return bounded_clock ? integrated_chunk(rf_at(offset), rate, tau) :
+            integrated_chunk(rf, offset, count, rate, tau);
     }
 
     FrequencyPoint rf_at(SampleIndex sample) const {
@@ -954,24 +973,25 @@ public:
 
     bool replaces_rf() const { return before_rf_.has_value(); }
 
-    std::complex<double> sample(const RenderedSource& source, double index) const {
+    std::complex<double> sample(const RenderedSource& source, double index, double rf_ratio) const {
         if (index < 0. || (index >= first_ && index < after_)) return {};
         const auto value = source.sample(index);
         if (index >= after_) {
             const auto phase = after_rf_ ? tau * rf_point(*after_rf_, index - after_).integral : 0.;
-            return value * std::polar(1., restart_phase_ + phase);
+            return value * std::polar(1., restart_phase_ + rf_ratio * phase);
         }
         if (!before_rf_) return value;
-        return value * std::polar(1., tau * rf_point(*before_rf_, index).integral);
+        return value * std::polar(1., tau * rf_point(*before_rf_, index).integral * rf_ratio);
     }
 
-    void describe(SimulationOscillatorReport& report, double last_source_sample, const RenderedSource& source) const {
+    void describe(SimulationOscillatorReport& report, double last_source_sample, const RenderedSource& source,
+                  const auto& ratio_at) const {
         report.radio_restart.emplace();
         report.radio_restart->start_seconds = (first_ - source.data_start) / rate_;
         report.radio_restart->duration_seconds = (after_ - first_) / rate_;
         if (!before_rf_) return;
-        report.radio_restart->rf_before_hz = rf_point(*before_rf_, first_).frequency;
-        report.radio_restart->rf_after_hz = rf_point(*after_rf_, 0.).frequency;
+        report.radio_restart->rf_before_hz = rf_point(*before_rf_, first_).frequency * ratio_at(first_ - 1);
+        report.radio_restart->rf_after_hz = rf_point(*after_rf_, 0.).frequency * ratio_at(after_);
         if (!report.observed_samples) return;
         const auto before = rf_point(*before_rf_, 0.).frequency;
         double low = before, high = before;
@@ -1058,6 +1078,15 @@ public:
     }
 
     bool replaces_rf() const { return replaces_rf_; }
+
+    // A hopping outage return needs the full RF integral before phase
+    // reduction. Its independent restart phase stays in radians.
+    double hopping_phase(double index, double ratio) const {
+        const auto sample = static_cast<std::size_t>(index);
+        const auto next = std::ranges::upper_bound(events_, sample, {}, &Event::after);
+        const auto phase = next == events_.begin() ? 0. : std::prev(next)->phase;
+        return phase + ratio * integrated_chunk(rf_at(sample, next), rate_, tau).at(index - double(sample));
+    }
 
     void fill(std::size_t first, std::span<detail::SimulationSourcePhase> coefficients) const {
         auto next = std::ranges::upper_bound(events_, first, {}, &Event::after);
@@ -1217,9 +1246,167 @@ std::optional<double> sample_channel_center_fading(const Profile& profile, const
     return used && power > 0. ? std::optional{10. * std::log10(power / used)} : std::nullopt;
 }
 
+// Prepare in calendar order. Each parallel render block receives its
+// own immutable window, including the preceding TX phases until the
+// corresponding delayed rays drain.
+struct RadioWindow {
+    struct Setting {
+        double first = 0., ratio = 1., receiver_phase = 0.;
+        std::complex<double> transmitter{1., 0.};
+    };
+    // At 3200 Hz a 4096-sample block plus 0.1% slip and a 500 ms
+    // echo spans under five 400 ms dwells. Allow shortened final
+    // rolling dwells at word edges as well.
+    std::array<Setting, 12> settings{};
+    std::size_t count = 1;
+    IntegratedChunk rf;
+
+    const Setting& at(double sample) const {
+        auto n = count - 1;
+        while (n && sample < settings[n].first) --n;
+        return settings[n];
+    }
+    double correction(double sample, double i) const {
+        const auto& s = at(sample);
+        return s.receiver_phase + (s.ratio - 1.) * rf.at(i);
+    }
+};
+
+class HoppingRadio {
+public:
+    HoppingRadio(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
+                 std::optional<std::uint64_t> opening, SampleIndex end, std::uint64_t seed, unsigned blocks)
+        : p_(profile), key_(key), ordinal_(ordinal), opening_(opening), end_(end),
+          seed_(seed), windows_(blocks) {}
+
+    const RadioWindow* prepare(std::size_t block, SampleIndex offset, std::size_t count, double advance,
+                               double delay, const IntegratedChunk& clock, const DeclaredOscillators* clocks,
+                               bool include_rf, double manual_scale = 1.) {
+        const auto start = double(offset) + advance;
+        const auto coordinate = [&](std::size_t i) {
+            const double absolute = double(offset + i);
+            return (clocks ? absolute + clock.at(double(i)) : absolute * manual_scale) + advance;
+        };
+        const auto first = coordinate(0);
+        const auto last = coordinate(count - 1);
+        const auto keep = first - delay;
+        while (recent_.count > 1 && recent_.settings[1].first <= keep) {
+            --recent_.count;
+            std::copy_n(recent_.settings.begin() + 1, recent_.count, recent_.settings.begin());
+        }
+        recent_.rf = clocks && include_rf ? clocks->rf_chunk(offset, count, p_.iq_rate_hz()) : IntegratedChunk{};
+        while (next_ < end_ && double(next_) <= last) {
+            const auto boundary = next_;
+            const double dial = dial_at(boundary, &next_);
+            if (previous_ == dial) continue;
+            const auto ratio = clocks ? clocks->hop_ratio(dial) : 1.;
+            if (!previous_) {
+                recent_.settings[0].ratio = ratio;
+                low_ = high_ = ratio;
+            } else {
+                // Invert the same monotone clock as the interpolator.
+                // At <=1000 ppm, five iterations resolve a sample fraction.
+                auto i = double(boundary) - first;
+                if (clocks && include_rf)
+                    for (unsigned n = 0; n < 5; ++n) i = (double(boundary) - start) - clock.at(i);
+                const auto& old = recent_.settings[recent_.count - 1];
+                // Only the derivative changes in the RF integral. Separate
+                // synthesizer changes from clock, fading and noise draws.
+                const auto phase = old.receiver_phase + (old.ratio - ratio) * recent_.rf.at(i) +
+                    jump(boundary, 0x86f5aa2ac94ef76bULL);
+                const auto tx = jump(boundary, 0xb7c4ec6e725e17b1ULL);
+                if (double(boundary) <= keep) recent_.count = 0;
+                if (recent_.count == recent_.settings.size())
+                    throw std::length_error("Matrix FHSS retune window exceeds the sampled delay support");
+                recent_.settings[recent_.count++] = {double(boundary), ratio, std::remainder(phase, tau),
+                                                     std::polar(1., tx)};
+                ++retunes_;
+                low_ = std::min(low_, ratio);
+                high_ = std::max(high_, ratio);
+            }
+            previous_ = dial;
+        }
+        windows_[block] = recent_;
+        return &windows_[block];
+    }
+
+    void describe(SimulationOscillatorReport& report, double audio_scale) const {
+        report.fhss_retunes = retunes_;
+        if (!report.observed_samples || !previous_) return;
+        // Dial and oscillator extrema need not coincide. Report bounds
+        // on their products. A synthesizer step is not oscillator drift.
+        const auto a = report.minimum_rf_hz, b = report.maximum_rf_hz;
+        const auto bounds = std::minmax({low_ * a, high_ * a, low_ * b, high_ * b});
+        report.minimum_rf_hz = bounds.first;
+        report.maximum_rf_hz = bounds.second;
+        const auto audio = std::minmax({audio_scale * report.minimum_clock_ppm,
+                                       audio_scale * report.maximum_clock_ppm});
+        report.minimum_carrier_hz = bounds.first + audio.first;
+        report.maximum_carrier_hz = bounds.second + audio.second;
+        report.carrier_ranges_are_bounds = true;
+        if (report.carrier_slew_hz_per_second) {
+            report.minimum_carrier_slew_hz_per_second = -*report.carrier_slew_hz_per_second;
+            report.maximum_carrier_slew_hz_per_second = *report.carrier_slew_hz_per_second;
+        }
+    }
+
+    double dial_at(SampleIndex sample, SampleIndex* next = nullptr) {
+        const auto word = p_.word_index(ordinal_, sample);
+        const auto address = ordinal_ + word * p_.address_step();
+        const auto begin = p_.word_offset(ordinal_, word);
+        const auto phase = p_.dwell_phase(address);
+        const auto dwell = p_.dwell_samples();
+        const auto hop = (phase + sample - begin) / dwell;
+        const auto length = p_.word_samples(address);
+        if (word != page_word_ || hop < page_first_ || hop - page_first_ >= shifts_.size()) {
+            const auto limit = 1 + (phase + length - 1) / dwell;
+            const auto keyed = opening_ && word ?
+                utc_transmit_word_address(p_, utc_opening_time(*opening_, p_), word) : address;
+            shifts_ = fhss_shifts(p_, key_, keyed, word ? std::nullopt : opening_, hop,
+                                  std::min<std::size_t>(max_fhss_list_size, limit - hop));
+            page_word_ = word;
+            page_first_ = hop;
+        }
+        // Packed words can share a dwell. Rolling words restart their
+        // calendar after a partial final dwell.
+        if (next) {
+            *next = begin + (hop + 1) * dwell - phase;
+            if (!p_.packed()) *next = std::min(*next, begin + length);
+        }
+        return shifts_[hop - page_first_];
+    }
+
+private:
+    double jump(SampleIndex edge, std::uint64_t domain) const {
+        using channel_model::detail::random_process_mix;
+        const auto bits = random_process_mix(seed_ ^ domain ^ random_process_mix(edge));
+        return tau * std::ldexp(double(bits >> 11), -53);
+    }
+
+    const Profile& p_;
+    const Crypto& key_;
+    std::uint64_t ordinal_;
+    std::optional<std::uint64_t> opening_;
+    SampleIndex end_, next_ = 0;
+    std::uint64_t seed_, retunes_ = 0, page_word_ = 0, page_first_ = 0;
+    std::vector<RadioWindow> windows_;
+    RadioWindow recent_;
+    std::vector<double> shifts_;
+    std::optional<double> previous_;
+    double low_ = 1., high_ = 1.;
+};
+
 struct SimulationBlock {
     IntegratedChunk clock, carrier;
     bool source_finished = false;
+    const RadioWindow* radio = nullptr;
+
+    // A single block can straddle a dial change. Apply the tuner's
+    // virtual IF to the frequency present at this sample.
+    bool in_band(double index, double i, double rate, double passband) const {
+        const auto slope = carrier.derivative(i) + (radio->at(index).ratio - 1.) * radio->rf.derivative(i);
+        return std::abs(slope) * rate / tau < passband;
+    }
 };
 
 struct SourceSchedule {
@@ -1263,6 +1450,8 @@ struct OverlapSource {
     std::vector<SimulationRays> rays;
     std::complex<double> gain, static_direct{}, static_delayed{};
     double advance;
+    Crypto key = Crypto::temporary();
+    std::optional<HoppingRadio> radio;
     LongSource waveform;
 
     OverlapSource(const Profile& profile, const Simulation& settings, const SimulationOscillators& model,
@@ -1291,7 +1480,10 @@ struct OverlapSource {
               std::vector<std::uint16_t> data(static_cast<std::size_t>(last + 1));
               for (auto& word : data) word = static_cast<std::uint16_t>(random() % words);
               const auto opening = utc_opening_address(*schedule.first_data_utc, profile);
-              return LongSource(profile, Crypto::temporary(), schedule.first_ordinal, opening, data, {}, stop);
+              if (profile.fhss.enabled())
+                  radio.emplace(profile, key, schedule.first_ordinal, opening, static_cast<SampleIndex>(std::ceil(end)),
+                                settings.seed ^ seed_mask, profile.long_tone_energy() ? batch_blocks : 1u);
+              return LongSource(profile, key, schedule.first_ordinal, opening, data, {}, stop);
           }()) {
         if (settings.channel != Channel::diffuse) return;
         if (settings.spread_hz > 0.) {
@@ -1307,18 +1499,25 @@ struct OverlapSource {
     }
 
     void add(SampleIndex offset, std::span<Sample> input, const SimulationBlock& block,
-             std::span<const double> phase, std::size_t lane, double rate, double delay, bool diffuse) {
+             std::span<const double> phase, std::size_t lane, double rate, double delay, bool diffuse,
+             double passband) {
         if (block.source_finished) return; // Outside the current IF or settling.
+        const auto emitted = [&](double index) {
+            const auto value = waveform.sample(index);
+            return block.radio ? value * block.radio->at(index).transmitter : value;
+        };
         for (std::size_t i = 0; i < input.size(); ++i) {
             const double index = double(offset + i) + block.clock.at(double(i)) + advance;
-            auto value = waveform.sample(index);
+            if (block.radio && !block.in_band(index, i, rate, passband)) continue;
+            auto value = emitted(index);
             if (diffuse) {
                 const auto seconds = index / rate;
                 const auto d = rays.empty() ? static_direct : rays[lane].direct->value(seconds);
                 const auto r = rays.empty() ? static_delayed : rays[lane].delayed->value(seconds);
-                value = (value * d + waveform.sample(index - delay) * r) * .7071067811865475244;
+                value = (value * d + emitted(index - delay) * r) * .7071067811865475244;
             }
-            const auto angle = block.carrier.at(double(i)) + (phase.empty() ? 0. : phase[i]);
+            const auto angle = block.carrier.at(double(i)) + (phase.empty() ? 0. : phase[i]) +
+                (block.radio ? block.radio->correction(index, i) : 0.);
             input[i] += static_cast<Sample>(value * std::polar(1., angle) * gain);
         }
     }
@@ -1772,6 +1971,14 @@ std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::siz
             throw std::length_error("Matrix FHSS loss workspace exceeds its address range");
         extra += loss_bytes;
     }
+    if (profile.fhss.enabled()) {
+        const auto blocks = profile.long_tone_energy() ? batch_blocks : 1u;
+        const auto bytes = (overlap ? 2u : 1u) * (sizeof(HoppingRadio) + blocks * sizeof(RadioWindow) +
+            2 * max_fhss_list_size * sizeof(double));
+        if (bytes > std::numeric_limits<std::uint64_t>::max() - extra)
+            throw std::length_error("Matrix FHSS radio workspace exceeds its address range");
+        extra += bytes;
+    }
     if (profile.coded_mfsk) {
         const auto tones = std::uint64_t{profile.tone_count()};
         if (payload_count > std::numeric_limits<std::uint64_t>::max() / tones / sizeof(std::uint32_t))
@@ -1948,6 +2155,25 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
              !(*model.carrier_slew_hz_per_second >= 0 &&
                *model.carrier_slew_hz_per_second <= maximum_declared_carrier_slew_hz_per_second)))
             throw std::invalid_argument("Invalid declared Matrix oscillator settings");
+        if (profile.fhss.enabled()) {
+            if (!std::isfinite(model.fhss_correction_hz) || !(model.fhss_if_hz >= 0.) ||
+                !(model.fhss_if_error_hz >= 0.) ||
+                (model.fhss_if_hz == 0. && model.fhss_if_error_hz != 0.) ||
+                (model.fhss_if_hz > 0. && (model.shared_reference || model.fhss_if_hz >= model.shift_hz ||
+                 model.fhss_if_error_hz > model.rf_bound_ppm * fraction_per_ppm * model.shift_hz + 1.e-10)))
+                throw std::invalid_argument("Invalid Matrix FHSS converter or IF declaration");
+            // Direct simulator callers may provide only the nominal dial.
+            for (const auto dial : profile.fhss.shifts_hz) {
+                const auto excursion = std::abs(dial + model.fhss_correction_hz - model.fhss_if_hz);
+                if (excursion + model.fhss_if_hz > std::abs(model.shift_hz)) {
+                    if (model.fhss_if_hz > 0.)
+                        throw std::invalid_argument("Matrix FHSS converter exceeds the declared IF envelope");
+                    model.shift_hz = excursion;
+                }
+            }
+            if (!(std::abs(model.shift_hz) <= 300e9))
+                throw std::invalid_argument("Matrix FHSS shift exceeds the supported range");
+        }
         if (const auto tuned = model.tuned_rf_error_hz) {
             if (!std::isfinite(*tuned) || !(*tuned > 0.) || model.shared_reference || model.shift_hz == 0. ||
                 (model.wander && !model.carrier_slew_hz_per_second))
@@ -1962,7 +2188,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         const bool restart_replaces_rf = (settings.radio_restart || outage_retunes) && declared->has_independent_rf();
         if (outage_retunes && restart_replaces_rf && declared->daily_wander())
             throw std::invalid_argument("Matrix DATA outage RF returns require a bounded or stationary oscillator model");
-        const auto excursion = declared->maximum_excursion(settings.common_doppler_hz, restart_replaces_rf);
+        const auto excursion = declared->maximum_excursion(settings.common_doppler_hz,
+                                                          restart_replaces_rf || profile.fhss.enabled());
         const auto band_edge = (tone_edge + ray_edge) * (1. + model.clock_bound_ppm * fraction_per_ppm);
         const auto capture_edge = profile.wide_eme_capture || (model.tuned_rf_error_hz && profile.wide_offset_pool()) ?
             std::min(iq_rate / 2., double(profile.capture_iq_edge_hz())) : iq_rate / 2.;
@@ -2135,17 +2362,23 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         iq_rate, output_count, [](const auto& event) {
         return amplitude_scale(event.excess_db);
     });
+    std::optional<HoppingRadio> radio;
+    if (profile.fhss.enabled() && !endurance)
+        radio.emplace(profile, tx_key, schedule.first_ordinal, utc_opening, source.physical_end,
+                      settings.seed, profile.long_tone_energy() ? batch_blocks : 1u);
     const auto oscillator_report = [&](SampleIndex count) -> std::optional<SimulationOscillatorReport> {
         if (!declared) return {};
         auto report = declared->report(count, iq_rate);
         if (restart) {
             const auto source_sample = count ? declared->source_sample(count - 1, iq_rate) - arrival : 0.;
-            restart->describe(report, std::clamp(source_sample, 0., double(source.physical_end)), source);
+            restart->describe(report, std::clamp(source_sample, 0., double(source.physical_end)), source,
+                [&](SampleIndex sample) { return radio ? declared->hop_ratio(radio->dial_at(sample)) : 1.; });
         }
         if (data_restarts && count) {
             const auto sample = declared->source_sample(count - 1, iq_rate) - arrival;
             data_restarts->describe(report, static_cast<std::size_t>(std::clamp(sample, 0., double(source.physical_end))));
         }
+        if (radio) radio->describe(report, declared->audio_scale);
         return report;
     };
     std::optional<detail::AutomaticTuner> tuner;
@@ -2234,6 +2467,11 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                                                                  schedule.first_ordinal, static_direct, static_delayed);
     const auto noise_variance = profile.data_energy_samples() /
                                 std::pow(10.0, settings.block_en0_db / 10.0);
+    // At low C/N0 a +90 dB dwell can exceed the input guard in units
+    // where the wanted amplitude is one. Set a single capture gain before
+    // any draws, keeping nominal noise RMS <= 1 and all ratios intact.
+    const double capture_gain = fhss_loss ? 1. / std::sqrt(std::max(1., noise_variance)) : 1.;
+    const double captured_noise = noise_variance * capture_gain * capture_gain;
     const background_noise::Config noise_config{.mode = background_noise::Mode::RelativeWatts,
         .value = noise_variance, .reference_mean_square = 1., .reference_watts = 1.};
     double phase = 0;
@@ -2245,6 +2483,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const auto channel_end = streamed_source ? source.physical_end : source.horizon;
     const auto support_end = channel_end + delay_samples + detail::fractional_support_samples;
     const auto rf_in_carrier = !(restart && restart->replaces_rf()) && !(data_restarts && data_restarts->replaces_rf());
+    const double passband = tuner ? profile.capture_iq_edge_hz() - tone_edge - ray_edge - settings.spread_hz :
+                                    std::numeric_limits<double>::infinity();
     const auto prepare = [&](SampleIndex offset, std::size_t count, std::span<double> diffusion,
                              OverlapSource* other = nullptr) {
         SimulationBlock block;
@@ -2274,15 +2514,14 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             block.carrier.initial -= tau * std::remainder(offset_hz * double(offset) / iq_rate, 1.);
             block.carrier.step -= radians_per_sample;
             const auto residual = [&](double index) {
-                return (block.carrier.step + index * (2. * block.carrier.quadratic +
-                    3. * index * block.carrier.cubic)) * iq_rate / tau;
+                return block.carrier.derivative(index) * iq_rate / tau;
             };
             // A conservative virtual analog IF admits the complete tone
             // footprint only while it fits inside the passband. Reject it
             // before sampling so far-off RF cannot alias into tuner evidence.
             const auto edge = std::max(std::abs(residual(0.)), std::abs(residual(count))) +
                 tone_edge + ray_edge + settings.spread_hz;
-            block.source_finished = tuner->settling() || edge >= profile.capture_iq_edge_hz();
+            block.source_finished = tuner->settling() || (!radio && edge >= profile.capture_iq_edge_hz());
         }
         return block;
     };
@@ -2297,12 +2536,15 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         const auto wanted = [&](double index) -> std::complex<double> {
             if (lane.fhss_loss && lane.fhss_loss->at(index - double(source.data_start)) == detail::FhssLoss::attenuated)
                 return {};
-            return emitted(index);
+            const auto value = emitted(index);
+            return block.radio ? value * block.radio->at(index).transmitter : value;
         };
         const auto propagated = [&](std::size_t i) {
             if (block.source_finished) return std::complex<double>{};
             const double tx_index = source_index(i);
             const double tx_seconds = tx_index / iq_rate;
+            if (tuner && block.radio && !block.in_band(tx_index, i, iq_rate, passband))
+                return std::complex<double>{};
             auto value = wanted(tx_index);
             if (tx_index >= 0 && tx_index < support_end) {
                 if (lane.direct) {
@@ -2321,20 +2563,22 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     const auto rotation = std::polar(1., std::numbers::pi * settings.spread_hz * tx_seconds);
                     value = (value * std::conj(rotation) + echo * bounded_echo_phase * rotation) * .7071067811865475244;
                 }
+                const auto retune = block.radio ? block.radio->correction(tx_index, double(i)) : 0.;
                 if (declared) {
                     const auto offset_phase = diffusion.empty() ? 0. : diffusion[i];
-                    value *= std::polar(1., offset_phase + block.carrier.at(double(i)));
+                    value *= std::polar(1., offset_phase + block.carrier.at(double(i)) + retune);
                 } else {
                     const double frequency = settings.carrier_hz + settings.common_doppler_hz +
                         settings.drift_hz_per_second * tx_seconds;
                     phase += tau * (previous_frequency + frequency) * .5 / iq_rate;
                     previous_frequency = frequency;
-                    value *= std::polar(1., phase);
+                    value *= std::polar(1., phase + retune);
                 }
             }
             return value;
         };
         const auto store = [&](std::size_t i, std::complex<double> value) {
+            value *= capture_gain;
             chunk[i] = {static_cast<float>(value.real()), static_cast<float>(value.imag())};
         };
         // One renderer call processes at most one input block. Keep the
@@ -2376,7 +2620,14 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                                   [&](double index) { return wrong_source->sample(index); });
         } else if (restart) {
             render_sampled_source(offset, chunk, diffusion, block, lane,
-                                  [&](double index) { return restart->sample(source, index); });
+                                  [&](double index) { return restart->sample(source, index,
+                                      block.radio ? block.radio->at(index).ratio : 1.); });
+        } else if (data_restarts && block.radio && data_restarts->replaces_rf() && !block.source_finished) {
+            render_sampled_source(offset, chunk, diffusion, block, lane, [&](double index) {
+                const auto value = source.sample(index);
+                if (index < 0. || value == std::complex<double>{}) return value;
+                return value * std::polar(1., data_restarts->hopping_phase(index, block.radio->at(index).ratio));
+            });
         } else if (data_restarts && !block.source_finished) {
             const auto first_source = double(offset) + block.clock.initial - arrival;
             const auto last = chunk.size() - 1;
@@ -2484,7 +2735,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     if (!capture_spectrum) return {};
                     try {
                         capture_spectrum->collect(offset, chunk, through, stop);
-                        return capture_spectrum->finish(through, noise_variance);
+                        return capture_spectrum->finish(through, captured_noise);
                     } catch (...) {
                         // The optional average can fail independently of raw FFT and IQ observations.
                         capture_spectrum.reset();
@@ -2503,8 +2754,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     if (capture_stride > 1) row.snapshot_step_samples = capture_stride * cell_samples;
                     // A unit-normalized FFT averages independent complex
                     // samples, making expected bin power variance / samples.
-                    if (noise_variance > 0)
-                        row.noise_reference_db = static_cast<float>(10 * std::log10(noise_variance / double(samples)));
+                    if (captured_noise > 0)
+                        row.noise_reference_db = static_cast<float>(10 * std::log10(captured_noise / double(samples)));
                     row.averaged_spectrum = spectrum_through(absolute + samples);
                     std::copy_n(chunk.begin() + first, samples, row.iq.begin());
                     detail::measure_capture_row(row, *capture_plan, profile.wide_audio_capture() || profile.sub9());
@@ -2763,6 +3014,19 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             work.phase_seconds += elapsed(phase_started);
         }
         phase_ready = false;
+        if (radio) {
+            const auto phase_started = Clock::now();
+            // Ahead preparation writes only the next slab's clocks. Resolve
+            // radio changes once before handing off to render lanes.
+            for (unsigned j = 0; j < blocks; ++j) {
+                const auto index = j * render_block_samples;
+                auto& block = current_phase->blocks[j];
+                if (block.source_finished && !tuner) break;
+                block.radio = radio->prepare(j, offset + index, std::min(render_block_samples, count - index),
+                    -arrival, delay_samples, block.clock, declared ? &*declared : nullptr, rf_in_carrier, clock_scale);
+            }
+            work.phase_seconds += elapsed(phase_started);
+        }
         if (stop.stop_requested()) break;
 
         const auto render_started = Clock::now();
@@ -2922,7 +3186,11 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             for (unsigned i = 0; i < blocks && !stop.stop_requested(); ++i) {
                 const auto first = i * render_block_samples;
                 const auto size = std::min(render_block_samples, count - first);
-                current_phase->blocks[i] = prepare(offset + first, size, current_phase->phase(first, size), overlap.get());
+                auto& block = current_phase->blocks[i];
+                block = prepare(offset + first, size, current_phase->phase(first, size), overlap.get());
+                if (overlap->radio)
+                    block.radio = overlap->radio->prepare(i, offset + first, size, overlap->advance,
+                        delay_samples, block.clock, &overlap->clocks, true);
             }
             const auto active = std::min({blocks, max_lanes, available_lanes});
             const auto mix = [&](std::size_t lane) {
@@ -2931,7 +3199,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                     const auto size = std::min(render_block_samples, count - first);
                     overlap->add(offset + first, chunk.subspan(first, size), prepared[i],
                                  current_phase->phase(first, size), lane, iq_rate, delay_samples,
-                                 settings.channel == Channel::diffuse);
+                                 settings.channel == Channel::diffuse, passband);
                 }
             };
             if (active == 1) mix(0);

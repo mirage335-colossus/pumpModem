@@ -171,9 +171,9 @@ OscillatorSlewEstimate reference_motion(const tuning::OscillatorPreset& oscillat
 // List entries are actual external RF dials. The nominal shift still
 // selects the keyed channel. Size the oscillator model for the largest
 // converter excursion including the nominal dial and its tuning correction.
-// The named illustrations retain their nominal-link model.
+// Named sets are resolved by plan_link before quoting the final geometry.
 double oscillator_shift(const LinkInputs& inputs) {
-    if (inputs.fhss.mode != FhssMode::list || inputs.fhss.shifts_hz.empty()) return inputs.shift_hz;
+    if (!inputs.fhss.enabled() || inputs.fhss.shifts_hz.empty()) return inputs.shift_hz;
     const auto correction = inputs.shift_hz - inputs.nominal_rf_shift_hz.value_or(inputs.shift_hz);
     const auto intermediate = inputs.if_radio ? inputs.if_radio->frequency_hz : 0.;
     const auto nominal = std::abs(inputs.shift_hz) - intermediate;
@@ -319,7 +319,12 @@ LinkPlan declared_link(const LinkInputs& inputs, const Profile& profile, const t
         .rf_slew_ppm_per_second = uses_environment(inputs) ?
             std::optional{shift_hz == 0. ? 0. : rf_slew} : std::nullopt,
         .tuned_rf_error_hz = inputs.receive_tuned_rf_error_hz || inputs.wide_eme_coarse ?
-            std::optional{rf_clock_error} : std::nullopt
+            std::optional{rf_clock_error} : std::nullopt,
+        .fhss_correction_hz = inputs.fhss.enabled() ?
+            inputs.shift_hz - inputs.nominal_rf_shift_hz.value_or(inputs.shift_hz) : 0.,
+        .fhss_if_hz = inputs.fhss.enabled() && inputs.if_radio ? inputs.if_radio->frequency_hz : 0.,
+        .fhss_if_error_hz = inputs.fhss.enabled() && motion.if_radio ?
+            motion.if_radio->ppm * 1.e-6 * inputs.if_radio->frequency_hz : 0.
     };
     return result;
 }
@@ -1689,6 +1694,13 @@ bool spread_compatible(const Profile& profile, std::string_view spread_id) {
 }
 
 Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile) {
+    // A public caller may supply only the named mode. The resolved profile
+    // carries the actual channels used by the transmitter and receiver.
+    if (inputs.fhss.enabled() && inputs.fhss.shifts_hz.empty() && !profile.fhss.shifts_hz.empty()) {
+        auto resolved = inputs;
+        resolved.fhss.shifts_hz = profile.fhss.shifts_hz;
+        return plan_search_for_profile(resolved, profile);
+    }
     validate_input(inputs);
     profile.validate();
     if (inputs.wide_eme_capture && !profile.wide_eme_capture)
@@ -2190,7 +2202,7 @@ LinkPlan prefer_cell_rate(LinkPlan baseline, const LinkInputs& inputs, Profile c
 
 } // namespace
 
-LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
+static LinkPlan plan_link_once(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
     profile.fhss = {};
     profile.coded_mfsk = false;
     profile.mfsk_looks = 10;
@@ -2221,6 +2233,43 @@ LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Wave
     plan = prefer_cell_rate(std::move(plan), inputs, profile, short_plans);
     if (!plan.fits) return plan;
     return shorten_rolling_visits(std::move(plan), inputs);
+}
+
+LinkPlan plan_link(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
+    if (inputs.fhss.mode != FhssMode::fcc && inputs.fhss.mode != FhssMode::eu)
+        return plan_link_once(inputs, profile, waveform);
+
+    // The illustrative list depends on the selected waveform bandwidth.
+    // Quote again with its actual converter envelope when geometry changes.
+    // The private list affects only oscillator bounds. configure_fhss still
+    // generates the named channels and preserves their keyed order.
+    auto resolved = inputs;
+    resolved.fhss.shifts_hz.clear();
+    for (;;) {
+        auto plan = plan_link_once(resolved, profile, waveform);
+        if (!plan.profile.fhss.enabled()) return plan;
+        auto actual = inputs;
+        actual.fhss.shifts_hz = plan.profile.fhss.shifts_hz;
+        const auto shift = oscillator_shift(actual);
+        const auto quoted = oscillator_shift(resolved);
+        if (std::abs(shift) <= std::abs(quoted)) {
+            if (shift == quoted) return plan;
+            // A narrower generated set can follow a change of geometry.
+            // The quote used the wider bound. Publish the actual search and
+            // oscillator declaration for the selected list.
+            const auto channel = spread(actual.spread);
+            const auto refs = oscillator_references(actual);
+            const auto declaration = declared_link(actual, plan.profile, channel, refs, rf_motion(actual, refs.motion));
+            plan.declared_oscillators = declaration.declared_oscillators;
+            plan.declared_clock_error_ppm = declaration.declared_clock_error_ppm;
+            plan.uncompensated_rf_error_hz = declaration.uncompensated_rf_error_hz;
+            plan.search = plan_search_for_profile(actual, plan.profile);
+            return plan;
+        }
+        // Only increase the quoted envelope. The list depends on a finite
+        // set of waveform bandwidths, so this also resolves geometry cycles.
+        resolved.fhss.shifts_hz = actual.fhss.shifts_hz;
+    }
 }
 
 void LinkInputs::apply_channel(Profile& profile) const {

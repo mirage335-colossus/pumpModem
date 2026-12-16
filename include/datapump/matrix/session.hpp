@@ -43,6 +43,9 @@ struct SimulationOscillators {
     // External hardware keeps independent RF error within this bound over
     // the capture. The receiver still has the declared oscillator slew budget.
     std::optional<double> tuned_rf_error_hz;
+    // For FHSS, shift_hz sizes the combined RF envelope. Only the
+    // converter follows the signed, corrected dial. The IF stays fixed.
+    double fhss_correction_hz = 0, fhss_if_hz = 0, fhss_if_error_hz = 0;
 };
 
 struct SimulationRadioRestart {
@@ -75,6 +78,8 @@ struct SimulationOscillatorReport {
     // Independent RF returns may report conservative combined-carrier bounds.
     bool carrier_ranges_are_bounds = false;
     std::optional<double> tuned_rf_error_hz;
+    // Actual dial changes in the processed DATA calendar, excluding initial tune.
+    std::uint64_t fhss_retunes = 0;
 };
 
 // The simulated tuner scans overlapping views of the wide EME IF. A

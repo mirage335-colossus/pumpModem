@@ -6251,7 +6251,9 @@ void matrix_fhss_loss() {
             const auto y = std::complex<double>(row.iq[i]);
             const auto loss = capture_loss.at(double(row.first_sample + i));
             const auto group = loss == FhssLoss::none ? 0u : loss == FhssLoss::attenuated ? 1u : 2u;
-            energy[group] += std::norm(group == 1 ? y : y - x);
+            // Retuning changes phase even on unobstructed dwells. Compare
+            // magnitudes here so this check isolates the obstruction.
+            energy[group] += group == 1 ? std::norm(y) : std::pow(std::abs(y) - std::abs(x), 2);
             reference[group] += std::norm(x);
             ++samples[group];
         }
@@ -6264,6 +6266,28 @@ void matrix_fhss_loss() {
             energy[0] / reference[0] < .01 && energy[1] / reference[1] < .01 &&
             energy[2] / samples[2] > 1000.,
             "Matrix FHSS loss failed to suppress signal or raise receiver noise");
+
+    // At low C/N0 the +90 dB dwell must stay inside the input guard
+    // while preserving both noise contrast and the FFT calibration.
+    auto weak = settings;
+    weak.block_en0_db = 0.;
+    detail::FhssLossPlan::Reader weak_loss(capture_plan);
+    std::array<double, 2> power{};
+    std::array<unsigned, 2> used{};
+    bool reference_ok = true;
+    const auto weak_result = simulate(profile, key, search, payloads, weak, [](SessionUpdate) {},
+        {}, {}, {}, [&](CaptureRow row) {
+            reference_ok &= row.noise_reference_db &&
+                std::abs(*row.noise_reference_db + 10. * std::log10(row.sample_count)) < .001;
+            for (std::size_t i = 0; i < row.sample_count; ++i) {
+                const auto noisy = unsigned(weak_loss.at(double(row.first_sample + i)) == FhssLoss::noisy);
+                power[noisy] += std::norm(row.iq[i]);
+                ++used[noisy];
+            }
+        });
+    require(!weak_result.input_gaps && reference_ok && used[0] > 100 && used[1] > 100 &&
+            std::abs(10. * std::log10((power[1] / used[1]) / (power[0] / used[0])) - 90.) < 1.,
+            "Matrix weak FHSS capture lost noise contrast, FFT calibration or IQ samples");
 
     // Probe a bounded prefix of the real streaming renderer. The observer
     // samples the full timeline at its normal stride, so classify each sample
@@ -6744,6 +6768,270 @@ void matrix_fhss_fractional_dwell() {
                 }) && !joined.empty() && joined.back().decision == Decision::complete,
                 "Matrix fractional FHSS could not join inside a dwell");
     }
+}
+
+void matrix_fhss_sampled_oscillators() {
+    using namespace datapump::matrix;
+    constexpr double tau = 2 * std::numbers::pi;
+    constexpr std::array<std::uint16_t, 8> words{173, 991, 125, 444, 222, 333, 19, 712};
+    const auto key = datapump::Crypto::amateur();
+    // Compare the actual post-channel samples with the keyed transmitted
+    // waveform. The short IQ snapshots are sufficient to measure phase slope
+    // and extrapolate phase to each physical dwell boundary.
+    enum class Stress { independent, intermediate, shared, tuned, restart };
+    const auto capture = [&](bool hopping, bool declared, std::uint64_t seed, Stress stress = Stress::independent) {
+        Profile p{.copies = 1, .waveform = Waveform::fast_31};
+        if (hopping) configure_fhss(p, Fhss{.mode = FhssMode::list, .dwell_ms = 1000,
+                                           .shifts_hz = {14e6, 28e6}});
+        Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 31.25f,
+            .workers = 1, .compute = Compute::cpu, .keep_detector = false, .spread = false,
+            .acquisition_window_samples = 0};
+        Simulation sim{.channel = Channel::flat, .block_en0_db = 100., .seed = seed,
+            .carrier_hz = 0., .drift_hz_per_second = 0., .clock_ppm = 0.,
+            .arrival_seconds = 0., .delay_ms = 0., .spread_hz = 0.};
+        if (declared) sim.oscillators = SimulationOscillators{
+            .rf_bound_ppm = .8, .shift_hz = 28e6, .wander = false};
+        if (stress == Stress::intermediate) {
+            sim.oscillators->shift_hz = 29e6;
+            sim.oscillators->fhss_correction_hz = 1e6;
+            sim.oscillators->fhss_if_hz = 18e6;
+            sim.oscillators->fhss_if_error_hz = 2.;
+        } else if (stress == Stress::shared) {
+            sim.oscillators->clock_bound_ppm = .8;
+            sim.oscillators->shared_reference = true;
+        } else if (stress == Stress::tuned) {
+            sim.oscillators->tuned_rf_error_hz = 4.;
+        } else if (stress == Stress::restart) {
+            sim.radio_restart = SimulationRadioRestart{.start_seconds = .9, .duration_seconds = .2,
+                .before_fraction = -.5, .after_fraction = .5};
+        }
+        std::vector<Sample> tx(p.word_offset(0, words.size()));
+        for (std::size_t w = 0; w < words.size(); ++w) {
+            const auto begin = p.word_offset(0, w);
+            const auto length = p.word_samples(w * p.address_step());
+            modulate_into(p, make_schedule(p, key, w * p.address_step()), words[w],
+                          std::span(tx).subspan(begin, length), 1.f, detail::data_neighbors(words, w));
+        }
+        struct Dwell {
+            double dial = 0., slope = 0.;
+            std::uint64_t first = 0;
+            std::complex<double> phase{}, differences{};
+            std::size_t pairs = 0;
+            std::vector<std::pair<std::uint64_t, std::complex<double>>> samples;
+        };
+        std::vector<Dwell> dwells(hopping ? 2 + tx.size() / p.dwell_samples() : 1);
+        if (hopping) {
+            for (std::size_t w = 0; w < words.size(); ++w) {
+                const auto ordinal = w * p.address_step();
+                const auto count = 1 + (p.dwell_phase(ordinal) + p.word_samples(ordinal) - 1) / p.dwell_samples();
+                const auto shifts = fhss_shifts(p, key, ordinal, {}, 0, count);
+                for (std::size_t h = 0; h < count; ++h) {
+                    const auto dwell = (p.dwell_phase(0) + p.word_offset(0, w)) /
+                                       p.dwell_samples() + h;
+                    require(dwell < dwells.size(), "FHSS sample fixture exceeded its dwell table");
+                    if (dwells[dwell].dial)
+                        require(dwells[dwell].dial == shifts[h], "FHSS fixture changed dial inside a shared dwell");
+                    dwells[dwell].dial = shifts[h];
+                }
+            }
+        }
+        std::optional<SimulationOscillatorReport> report;
+        (void)simulate(p, key, search, words, sim, [&](SessionUpdate update) {
+            if (update.oscillators) report = update.oscillators;
+        }, {}, {}, {}, [&](CaptureRow row) {
+            constexpr std::size_t lag = 128;
+            std::array<std::complex<double>, cell_samples> phases{};
+            std::array<std::optional<std::size_t>, cell_samples> indices{};
+            for (std::size_t i = 0; i < row.sample_count; ++i) {
+                const auto n = row.first_sample + i;
+                if (n >= tx.size() || std::norm(tx[n]) < .8f) continue;
+                // There is no phase to measure while the radio is muted.
+                if (const auto& outage = sim.radio_restart; outage &&
+                    n >= std::ceil(outage->start_seconds * p.iq_rate_hz()) &&
+                    n < std::ceil((outage->start_seconds + outage->duration_seconds) * p.iq_rate_hz())) continue;
+                const auto d = hopping ? (p.dwell_phase(0) + n) / p.dwell_samples() : 0;
+                if (d >= dwells.size()) continue;
+                auto& dwell = dwells[d];
+                const auto phase = std::complex<double>(row.iq[i]) / std::complex<double>(tx[n]);
+                if (i >= lag && indices[i - lag] && *indices[i - lag] == d) {
+                    dwell.differences += phase * std::conj(phases[i - lag]);
+                    ++dwell.pairs;
+                }
+                phases[i] = phase;
+                indices[i] = d;
+                dwell.samples.emplace_back(n, phase);
+            }
+        });
+        if (declared) require(report.has_value(), "FHSS sample fixture lost its oscillator report");
+        for (auto& dwell : dwells) {
+            if (!dwell.pairs) continue;
+            dwell.slope = std::arg(dwell.differences) * p.iq_rate_hz() / (tau * 128.);
+            dwell.first = dwell.samples.front().first;
+            // Use the lag estimate to unwrap, then fit all the samples.
+            // A lag-only estimate is noisy for short partial dwells.
+            double t_sum = 0., tt_sum = 0., r_sum = 0., tr_sum = 0.;
+            const auto anchor = dwell.samples.front().second;
+            for (const auto& [n, phase] : dwell.samples) {
+                const double t = double(n - dwell.first) / p.iq_rate_hz();
+                const double residual = std::arg(phase * std::conj(anchor) * std::polar(1., -tau * dwell.slope * t));
+                t_sum += t;
+                tt_sum += t * t;
+                r_sum += residual;
+                tr_sum += t * residual;
+            }
+            const double count = double(dwell.samples.size());
+            const double delta = (count * tr_sum - t_sum * r_sum) / (count * tt_sum - t_sum * t_sum);
+            dwell.slope += delta / tau;
+            dwell.phase = anchor * std::polar(1., (r_sum - delta * t_sum) / count);
+            dwell.samples.clear();
+        }
+        return std::tuple{std::move(dwells), report, p.dwell_samples(), p.dwell_phase(0), p.iq_rate_hz()};
+    };
+    const auto [fixed, fixed_report, dwell_samples, initial_phase, fixed_rate] = capture(false, false, 19);
+    require(fixed[0].pairs > 100 && std::abs(fixed[0].slope) < .001 &&
+            std::abs(std::arg(fixed[0].phase)) < .01,
+            "Non-hopping simulation changed the fixed waveform");
+    for (const bool declared : {false, true}) {
+        const auto [dwells, report, length, start, rate] = capture(true, declared, 20);
+        const auto [repeat, repeat_report, repeat_length, repeat_start, repeat_rate] = capture(true, declared, 20);
+        require(length == repeat_length && start == repeat_start && dwells.size() == repeat.size(),
+                "FHSS sample fixture changed its calendar");
+        unsigned changed = 0, repeated = 0, jumps = 0, measured = 0;
+        bool low_dial = false, high_dial = false;
+        std::optional<double> fraction;
+        for (std::size_t d = 0; d < dwells.size(); ++d) {
+            const auto& now = dwells[d];
+            if (now.pairs < 100) continue;
+            ++measured;
+            low_dial |= now.dial == 14e6;
+            high_dial |= now.dial == 28e6;
+            if (declared) {
+                const double ratio = now.slope / now.dial;
+                require(std::abs(ratio) > 1.e-9 && std::abs(ratio) <= .80001e-6,
+                        "FHSS RF error was absent or exceeded its fractional bound");
+                if (!fraction) fraction = ratio;
+                require(std::abs(ratio - *fraction) < 1.e-10,
+                        "FHSS RF error did not follow the actual dial");
+            } else require(std::abs(now.slope) < .001, "Undeclared FHSS introduced a frequency error");
+            require(std::abs(std::arg(now.phase * std::conj(repeat[d].phase))) < .01,
+                    "FHSS phase was not reproducible from its seed");
+            if (!d || dwells[d - 1].pairs < 100) continue;
+            const auto& before = dwells[d - 1];
+            const auto boundary = d * length - start;
+            // Extrapolate both measured phases to the common boundary.
+            const auto at_boundary = [&](const auto& x) {
+                return x.phase * std::polar(1., tau * x.slope *
+                    (double(boundary) - double(x.first)) / rate);
+            };
+            const auto jump = std::abs(std::arg(at_boundary(now) * std::conj(at_boundary(before))));
+            if (now.dial == before.dial) {
+                ++repeated;
+                require(jump < .01, "FHSS reset phase on an unchanged dial");
+            } else {
+                ++changed;
+                jumps += jump > .1;
+            }
+        }
+        require(measured >= 5 && low_dial && high_dial && changed && repeated && jumps,
+                "FHSS sample fixture did not exercise changes, repeats and phase resets");
+        if (declared)
+            require(report && report->carrier_ranges_are_bounds && report->fhss_retunes == changed,
+                    "FHSS oscillator report omitted actual retunes");
+    }
+
+    // The IF remains fixed while the converter changes. Its independent
+    // contribution and the dial correction must survive the hop scaling.
+    bool positive = false, negative = false;
+    for (std::uint64_t seed = 20; seed < 52 && !(positive && negative); ++seed) {
+        const auto [dwells, report, length, start, rate] = capture(true, true, seed, Stress::intermediate);
+        std::optional<double> scale;
+        bool low = false, high = false;
+        for (const auto& dwell : dwells) {
+            if (dwell.pairs < 100) continue;
+            low |= dwell.dial == 14e6;
+            high |= dwell.dial == 28e6;
+            // The low dial is below the IF. Its converter term changes sign.
+            const double bound = (23.2 - 2.) * (dwell.dial + 1e6 - 18e6) / 11e6 + 2.;
+            const double observed = dwell.slope / bound;
+            require(std::abs(observed) <= 1.00001, "FHSS IF error exceeded its declared bound");
+            if (!scale) scale = observed;
+            require(std::abs(observed - *scale) < 5.e-5, "FHSS IF and converter scaled incorrectly");
+        }
+        require(scale && low && high && report && report->carrier_ranges_are_bounds,
+                "FHSS IF sample fixture missed a dial");
+        positive |= *scale > .01;
+        negative |= *scale < -.01;
+    }
+    require(positive && negative, "FHSS IF fixture did not exercise both oscillator error signs");
+    for (auto stress : {Stress::shared, Stress::tuned, Stress::restart}) {
+        const auto [dwells, report, length, start, rate] = capture(true, true, 20, stress);
+        require(report && !start && dwells.size() > 2, "FHSS oscillator stress lost its calendar");
+        const auto full = std::abs(report->maximum_rf_hz) > std::abs(report->minimum_rf_hz) ?
+            report->maximum_rf_hz : report->minimum_rf_hz;
+        if (stress == Stress::tuned)
+            require(std::abs(full) <= 4. && std::abs(full) > .01, "FHSS tuned residual left its envelope");
+        if (stress == Stress::restart) {
+            const auto& restart = report->radio_restart;
+            require(restart && restart->rf_before_hz && restart->rf_after_hz &&
+                    std::abs(*restart->rf_before_hz + .4e-6 * dwells[0].dial) < 1.e-7 &&
+                    std::abs(*restart->rf_after_hz - .4e-6 * dwells[1].dial) < 1.e-7,
+                    "Matrix radio restart reported envelope offsets instead of active dial errors");
+        }
+        for (const auto& dwell : dwells) {
+            if (dwell.pairs < 100) continue;
+            const double fraction = stress == Stress::shared ? report->maximum_clock_ppm * 1.e-6 :
+                stress == Stress::restart ? (dwell.first < length ? -.4e-6 : .4e-6) : full / 28e6;
+            // The shared reference also moves the individual audio tones.
+            require(std::abs(dwell.slope - fraction * dwell.dial) < (stress == Stress::shared ? .02 : .001),
+                    "Matrix shared, tuned or restarted RF offset lost its hop scaling");
+        }
+    }
+}
+
+void matrix_fhss_delayed_retune() {
+    using namespace datapump::matrix;
+    using Complex = std::complex<double>;
+    const auto key = datapump::Crypto::amateur();
+    Profile p{.copies = 1, .waveform = Waveform::fast_31};
+    configure_fhss(p, Fhss{.mode = FhssMode::list, .dwell_ms = 1000, .shifts_hz = {14e6, 28e6}});
+    constexpr std::array<std::uint16_t, 3> data{173, 991, 125};
+    const auto edge = p.dwell_samples() - p.dwell_phase(0);
+    const auto delay = p.dwell_samples() / 4;
+    Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 31.25f,
+        .workers = 1, .compute = Compute::cpu, .keep_detector = false, .spread = false,
+        .acquisition_window_samples = 0};
+    std::vector<Complex> tx(2 * edge), flat(tx.size()), rays(tx.size());
+    const auto save = [](auto& buffer) {
+        return [&buffer](CaptureRow row) {
+            for (std::size_t i = 0; i < row.sample_count && row.first_sample + i < buffer.size(); ++i)
+                buffer[row.first_sample + i] = row.iq[i];
+        };
+    };
+    Simulation simulation{.channel = Channel::flat, .block_en0_db = 100., .seed = 19,
+        .carrier_hz = 0., .drift_hz_per_second = 0., .clock_ppm = 0.,
+        .arrival_seconds = 0., .delay_ms = 0., .spread_hz = 0.};
+    (void)simulate(p, key, search, data, simulation, [](SessionUpdate) {}, {}, save(tx), {}, save(flat));
+    simulation.channel = Channel::bounded_rays;
+    simulation.delay_ms = 250.;
+    (void)simulate(p, key, search, data, simulation, [](SessionUpdate) {}, {}, {}, {}, save(rays));
+
+    // Subtract the direct path. Relative to the earlier flat capture,
+    // the delayed ray contains just the new RX phase until the new TX
+    // phase arrives. After the delay it again has its original phase.
+    std::array<Complex, 3> echo{};
+    std::array<Complex, 2> direct{};
+    for (auto i = edge - delay; i < edge + 2 * delay; ++i) {
+        if (std::norm(tx[i]) < .8 || std::norm(tx[i - delay]) < .8) continue;
+        const unsigned region = i < edge ? 0 : i < edge + delay ? 1 : 2;
+        echo[region] += (std::numbers::sqrt2 * rays[i] - flat[i]) / flat[i - delay];
+        direct[i >= edge] += flat[i] / tx[i];
+    }
+    const auto rx = echo[1] * std::conj(echo[0]);
+    const auto both = direct[1] * std::conj(direct[0]);
+    require(std::ranges::all_of(echo, [](Complex z) { return std::abs(z) > 100.; }) &&
+            std::abs(std::arg(echo[2] * std::conj(echo[0]))) < .01 &&
+            std::abs(std::arg(rx)) > .1 && std::abs(std::arg(both * std::conj(rx))) > .1,
+            "Matrix delayed FHSS path lost the separate TX and RX phase changes");
 }
 
 void matrix_fhss_carrier_phase() {
@@ -7596,6 +7884,8 @@ int main(int argc, const char* const* argv) {
             matrix_fhss_short_dwell_reception();
             matrix_fhss_packed_reception();
             matrix_fhss_fractional_dwell();
+            matrix_fhss_sampled_oscillators();
+            matrix_fhss_delayed_retune();
             matrix_fhss_carrier_phase();
             matrix_fhss_packed_utc_stride();
             matrix_fhss_reception();
@@ -7741,6 +8031,8 @@ int main(int argc, const char* const* argv) {
         matrix_fhss_short_dwell_reception();
         matrix_fhss_packed_reception();
         matrix_fhss_fractional_dwell();
+        matrix_fhss_sampled_oscillators();
+        matrix_fhss_delayed_retune();
         matrix_fhss_carrier_phase();
         matrix_fhss_packed_utc_stride();
         fast_coded_mfsk_reception();

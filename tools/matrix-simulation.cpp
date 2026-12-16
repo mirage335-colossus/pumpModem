@@ -1361,6 +1361,9 @@ int main(int argc, char** argv) {
                           << " min_simulated_carrier_hz=" << oscillator.minimum_carrier_hz
                           << " max_simulated_carrier_hz=" << oscillator.maximum_carrier_hz
                           << " simulated_oscillator_samples=" << oscillator.observed_samples;
+                if (profile.fhss.enabled())
+                    std::cout << " simulated_fhss_retunes=" << oscillator.fhss_retunes
+                              << " simulated_fhss_phase=independent-tx-rx";
                 if (oscillator.tuned_rf_error_hz)
                     std::cout << " simulated_rx_tuning_error_hz=" << *oscillator.tuned_rf_error_hz;
                 if (oscillator.carrier_slew_hz_per_second)

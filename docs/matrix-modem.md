@@ -345,11 +345,6 @@ hops. These examples do not establish regulatory compliance.
   to stop hopping. The displayed nominal RF tone limits include the fixed
   audio center and the first and last available tone positions. Allow
   separately for modulation skirts, oscillator error and tuning transients.
-  The oscillator budget covers the nominal dial and the largest converter
-  excursion over the list, including any fixed tuning correction and
-  independent IF. Search and simulation use this single envelope. The
-  nominal channel address and list order stay unchanged. The illustrative
-  FCC and EU sets continue to use the nominal oscillator budget.
   Both ends need support for lists longer than 200. Existing lists retain
   their original key derivation.
 - **Auto** uses 0.4 s at or above 800 MHz. Below that, the planner first
@@ -363,6 +358,40 @@ hops. These examples do not establish regulatory compliance.
   Both stations must resolve the same dwell, ordered list,
   mode and waveform. The tab reports the dwell count and shows up to
   12 RF shifts from the start of a simulation's opening word.
+
+**Oscillator and retune model.** For List, Fake FCC and Fake EU, the
+receiver search covers the nominal dial and the largest absolute converter
+frequency of the resolved list. Named lists depend on waveform bandwidth.
+The planner checks the generated frequencies again after waveform selection.
+This can change the quote close to a reserve or receiver-work limit. The
+generators, nominal address and keyed ordering are unchanged.
+
+In simulation the oscillator follows the actual keyed dial. For a pairwise
+reference error in ppm, a shift of 14 MHz contributes 14 Hz per ppm and a
+shift of 28 MHz contributes 28 Hz per ppm. The same fractional error and
+wander continue across both. With a separate IF, the signed converter
+frequency is the dial plus tuning correction minus IF. Multiply each
+stage's frequency by its own ppm rating and sum the resulting errors
+in Hz using the existing common normalized RF trajectory. The IF term
+stays fixed across hops. A tuned residual scales this combined trajectory.
+The shared-clock option uses the baseband reference for RF too. Manual
+offsets entered directly in Hz remain absolute. Only the simulator sees
+the realized errors. The reported RF and carrier ranges are conservative
+bounds, and slew describes motion within one setting.
+
+At each actual frequency change the model draws separate TX and RX phase
+offsets uniformly over a cycle, reproducible from the simulation seed.
+TX phase follows each path through its delay. RX phase applies at reception,
+including to an echo from the previous setting. Returning to an earlier
+frequency after another setting counts as a new tune. Repeated settings,
+word boundaries and processing blocks do not reset phase. Frequency lock
+alone does not enable phase-coherent retuning. This generic assumption
+reflects the [possible LO phase uncertainty after tuning](https://files.ettus.com/manual/page_sync.html).
+Some synthesizers support [explicit phase resynchronization](https://www.analog.com/en/resources/technical-articles/2017/08/30/16/09/phase-alignment-and-control-on-the-adf4356-5356-devices.html).
+The distribution has no specific radio calibration. The simulation retains
+common propagation and background settings across frequencies, ideal
+matched hop timing and the configured guards. It adds no hardware-specific
+settling delay or frequency-selective RF front end.
 
 For example, append these options to a Matrix GUI link command.
 
@@ -462,6 +491,20 @@ through a train, mismatched lists and keys, obstruction accounting,
 direct and calibrated playback, and physical quiet completion.
 The audio checks compare keyed samples across tone and word boundaries
 and verify the physical retune guards.
+Native simulation checks also remove the known modulation from received
+IQ to measure phase slope at 14 and 28 MHz, including a converter crossing
+the IF, shared and tuned references and a radio restart. A 250 ms echo
+straddling a retune checks phase ordering in the ideal baseband channel.
+The loss check measures +90 dB contrast and validates the FFT noise reference.
+
+A UTC planner check crossed 50 kHz, 175 kHz, 1.9, 14, 30, 144, 450, 915,
+2,450 and 5,800 MHz with both named modes and a three-dial list (95%,
+100% and 105% of nominal), Auto/0.4/20/40 s dwell, IC-7100/GPSDO XO/shared
+crystal and 5/15/35 dB-Hz. It used HF Best below 1 GHz and EME Focused
+above. All 720 accepted plans covered the largest dial, met reserve and
+matched the peer's reconstructed carrier radius, slew and clock trials.
+Another 348 quotes declined and 12 requests had no matching illustrative
+set. This checks planning consistency only.
 
 The earlier 5.8 GHz focused EME plan (1,500 W, 186 dB loss, −178 dBm/Hz,
 3 dB reserve, crystal baseband, verified GPSDO-XO shift, Auto waveform,
@@ -2212,14 +2255,17 @@ service or field performance.
 
 **HF Console example.** At 2 mW, 140 dB loss, −146 dBm/Hz, crystal
 baseband, IC-7100 at 30 MHz, HF Worst and 3 dB requested reserve,
-Auto sends 8,000 symbols per ten-bit word with hopping off or Auto dwell. With Fake FCC and Auto
-dwell, 124 symbols fit each 20 s dwell.
+Auto sends 8,000 symbols per ten-bit word with hopping off. With Fake FCC
+and Auto dwell, 124 symbols fit each 20 s dwell and a word uses 8,160.
+The list reaches 30.4975 MHz. At 0.4, 1 and 2 s dwells the 6.25 Hz
+candidate falls just below reserve even at 256 copies. At 4 s its search
+exceeds the work budget. These four dwells select 3.125 Hz instead.
 
 | RF setting | Mean scheduled seconds per word | Modeled margin | Observer seconds from emission | Observer/RX |
 |---|---:|---:|---:|---:|
 | Off | 1,280.00 | 3.008 dB | 850.55 | 0.664× |
-| Fake FCC, 20 s | 1,290.32 | 3.006 dB | 170,785 | 132.36× |
-| Fake FCC, 0.4 s | 1,625.60 | 3.007 dB | 216,432 | 133.14× |
+| Fake FCC, 20 s | 1,316.13 | 3.008 dB | 170,785 | 129.76× |
+| Fake FCC, 0.4 s | 1,446.40 | 3.018 dB | 216,432 | 149.64× |
 
 The [observer model](#observerrx-time) selects wideband energy here.
 Its sufficient observation time can exceed the duration of a single
@@ -2315,6 +2361,10 @@ An additional fixed screen of eight fresh backgrounds per level at
 seed 15891 closed 8/8 words at nominal strength and 6/8 with 3 dB
 less signal. The [160 m](#low-power-160-m-links) 3.3 mW case at seed
 20009 closed 8/8 at each level. There were no wrong words or gaps.
+During the FHSS update the same non-hopping 40.96 s control passed,
+missed at 8.237 against 8.50, then passed on an unchanged replay.
+Eight fresh backgrounds per level gave 8/8 nominal and 5/8 at reserve
+with no wrong words or gaps.
 Allow for misses near the provisional cutoff.
 
 #### Shorter rolling visits
@@ -3598,6 +3648,28 @@ and UHF it repeats the suite's 0.1 dB loss search, since dwell guards can
 reduce the supported path loss. Fixed-loss cases retain their declared loss.
 The log explains skipped cases, including missing lists, incompatible Sub9
 waveforms and Acoustic tones too long for a 0.4 s dwell.
+
+The oscillator report counts actual RF changes after the first tune.
+Earlier hopping replays used one fixed RF error scale and omitted
+synthesizer phase changes. Re-run them before relying on their sensitivity
+or completion results. Earlier non-hopping controls keep their meaning.
+
+In weak-link loss runs the simulator uses one gain throughout the capture,
+limiting nominal complex noise RMS to one. The same gain applies to signal,
+noise, echoes and the FFT noise reference, preserving the full +90 dB
+contrast without tripping the receiver's external IQ amplitude guard.
+The old unit-signal scaling produced 1,197 artificial input gaps in a
+0.4 s HF check with 39 noisy dwells.
+
+**Bounded replay check.** The native suite adapter ran one DATA word on
+HF Worst, IC-7100, 159 dB fixed loss (15 dB-Hz), Fake FCC, UTC 1800000000,
+seed 0x15492 and two CPU workers. At 0.4, 20 and 40 s the simulator counted
+255, 4 and 2 changes. All three recovered DATA and scored quiet at nominal
+strength and again with 3 dB attenuation. With fresh 30% obstruction
+draws, 0.4 s missed (22 muted and 35 noisy of 256), 20 s recovered and
+closed (one muted of five), and 40 s missed (two muted and one noisy of
+three). All nine captures had zero input gaps. These are individual draws
+at a bounded test loss, independent of the suite's maximum-loss search.
 
 Each transmitted dwell has an independent chance of obstruction, selectable
 from 1%, 5%, 10% through 90% in steps of 10%, 95% and 99%. An independent
