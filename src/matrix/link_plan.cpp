@@ -561,14 +561,16 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, 
 Search with_carrier_restart(const Profile& profile, Search search, const LinkInputs& inputs,
                             double available_extra_work = .3) {
     search.carrier_restart_bins.reset();
-    if (!uses_environment(inputs) || (profile.wide_eme_capture && profile.cells_per_tone == wide_eme_coarse_hold) ||
-        !profile.long_tone_energy() || profile.tone_count() > 64 ||
+    if (!uses_environment(inputs) || !profile.supports_carrier_restart() ||
         profile.hopping || search.long_diffuse_projection || search.clock_trial_ppm || search.drift_trial_hz_per_second ||
         !search.carrier_radius_hz || search.configured_start) return search;
 
     // A direct wide capture retains both sides of the RF restart. Charge
     // its larger center bank against the full remaining wide-IF work quote.
-    const auto maximum_extra_work = profile.wide_eme_capture ? available_extra_work : std::min(.3, available_extra_work);
+    // The interleaved route charges every possible split confirmation against
+    // its complete nominal work budget, including the unsuccessful search.
+    const auto maximum_extra_work = profile.wide_eme_capture || profile.interleaved_rolling_waveform() ?
+        available_extra_work : std::min(.3, available_extra_work);
     const auto original_work = estimate_receive_work(profile, search, {}).relative;
     // Keep the existing capture guard. The restart's raw plane localizes
     // settled fragments; a uniform flat plane also tolerates their motion.
@@ -872,7 +874,7 @@ std::optional<WideOffsetQuote> quote_deep_wide_offset(const Profile& profile, co
     search.energy_cutoff = detail::carrier_trajectory_cutoff(long_acquisition_energy_cutoff, 1);
     search.acquisition_energy_cutoff = detail::carrier_trajectory_cutoff(compact_acquisition_energy_cutoff, 1);
     const auto work = estimate_receive_work(profile, search, trajectory);
-    const auto extended_two_visits = wide_offset_daily_two_visit_hold(profile.copies, profile.cells_per_tone);
+    const auto extended_two_visits = profile.four_position_daily_visits();
     const auto extended_work = extended_two_visits ?
         (profile.wide_if_capture ? max_extended_aurora_wide_if_work : max_extended_aurora_work) :
         (profile.wide_if_capture ? max_extended_wide_if_work : max_extended_wide_offset_work);
@@ -1445,6 +1447,55 @@ LinkPlan plan_sub9(LinkPlan result, const LinkInputs& inputs, const tuning::Spre
     return result;
 }
 
+// Auto and a receiver reconstructing the selected profile must use the
+// same spread apertures, including the extended adaptive alternative.
+std::optional<WideOffsetQuote> quote_rolling_profile(const Profile& profile, const tuning::SpreadPreset& channel,
+    const Search& search, double diffusion, double available, double reserve, std::optional<WideOffsetPowerResponse>& power) {
+    const bool extended_hold = profile.rolling_hold_cells() > legacy_wide_offset_deep_hold;
+    auto quote = quote_wide_offset(profile, channel, search, diffusion, available, reserve, power, extended_hold);
+    if (!profile.wide_eme_capture && !extended_hold && (!quote || available - quote->required_en0_db < reserve)) {
+        auto extended = quote_wide_offset(profile, channel, search, diffusion, available, reserve, power, true);
+        if (extended && (!quote || extended->required_en0_db < quote->required_en0_db)) quote = std::move(extended);
+    }
+    return quote;
+}
+
+// Select the pool, passband and word energy first. Subdividing a hold
+// afterwards must never steer the pool comparison toward fewer positions
+// or a longer word just because the new schedule costs more to score.
+LinkPlan interleave_rolling_plan(LinkPlan baseline, const LinkInputs& inputs) {
+    auto profile = baseline.profile;
+    const auto slew = baseline.declared_oscillators.carrier_slew_hz_per_second;
+    const auto total = profile.cells_per_tone;
+    if (!profile.wide_offset_pool() || profile.iq_rate() != 8000 || profile.copies != 1 || !slew)
+        return baseline;
+
+    // At most one additional baseline's worth of one-lane workspace for
+    // the new maps and scoring rows. Actual device/worker admission remains
+    // separate. Keep even the full restart fallback inside nominal work.
+    const auto workspace_limit = 2 * reference_workspace(baseline);
+    const auto channel = spread(inputs.spread);
+    std::optional<WideOffsetPowerResponse> power;
+    for (auto visits = max_rolling_visits; visits > 1; --visits) {
+        if (total % visits) continue;
+        profile.copies = visits;
+        profile.cells_per_tone = total / visits;
+        if (!profile.interleaved_rolling_waveform() || !compatible(profile, channel)) continue;
+        const auto search = wide_offset_search(profile, channel, baseline.carrier_error_hz,
+            baseline.declared_clock_error_ppm, inputs, slew);
+        auto quote = quote_rolling_profile(profile, channel, search, baseline.declared_oscillators.phase_rad_sqrt_s,
+            baseline.block_en0_db, inputs.reserve_db, power);
+        if (!quote) continue;
+        auto candidate = apply_wide_offset_quote(baseline, profile, inputs, baseline.carrier_error_hz,
+            slew, std::move(*quote));
+        if (candidate.fits && candidate.search.carrier_restart_bins >= baseline.search.carrier_restart_bins &&
+            candidate.estimated_receiver_work <= short_compact_word_work_limit &&
+            reference_workspace(candidate) <= workspace_limit)
+            return candidate;
+    }
+    return baseline;
+}
+
 LinkPlan plan_link_impl(const LinkInputs&, Profile, std::optional<Waveform>, std::optional<unsigned> sub9_hold);
 
 } // namespace
@@ -1560,14 +1611,7 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
         const auto available = inputs.transmit_dbm - inputs.path_loss_db - inputs.noise_dbm_hz +
             10. * std::log10(double(profile.block_samples()) / profile.iq_rate());
         std::optional<WideOffsetPowerResponse> power;
-        const bool extended_hold = profile.cells_per_tone > legacy_wide_offset_deep_hold;
-        auto quote = quote_wide_offset(profile, channel, search, diffusion, available,
-            inputs.reserve_db, power, extended_hold);
-        if (!profile.wide_eme_capture && !extended_hold && (!quote || available - quote->required_en0_db < inputs.reserve_db)) {
-            auto extended = quote_wide_offset(profile, channel, search, diffusion, available,
-                inputs.reserve_db, power, true);
-            if (extended && (!quote || extended->required_en0_db < quote->required_en0_db)) quote = std::move(extended);
-        }
+        auto quote = quote_rolling_profile(profile, channel, search, diffusion, available, inputs.reserve_db, power);
         if (!quote) throw std::invalid_argument("Matrix wide carrier search exceeds the bounded rolling motion or work budget.");
         return with_carrier_restart(profile, std::move(quote->search), inputs, quote->work_limit - quote->work.relative);
     }
@@ -1623,7 +1667,8 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
 
 static LinkPlan plan_fixed_if(const LinkInputs& inputs, Profile profile, std::optional<Waveform> waveform) {
     auto plan = plan_link_impl(inputs, profile, waveform, std::nullopt);
-    if (plan.fits || waveform || inputs.wide_eme_capture || profile.wide_audio_capture() ||
+    if (plan.fits) return interleave_rolling_plan(std::move(plan), inputs);
+    if (waveform || inputs.wide_eme_capture || profile.wide_audio_capture() ||
         !inputs.allow_automatic_eme_capture ||
         inputs.shift_hz == 0. || inputs.receive_tuned_rf_error_hz ||
         (inputs.carrier_hz && *inputs.carrier_hz < 9000.) || profile.position_pool != PositionPool::hf_wide_352)

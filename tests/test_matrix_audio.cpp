@@ -1454,6 +1454,33 @@ void require_extended_calibrated_transmit() {
     }
     interrupted_opening_pcm.clear();
 
+    // The ten-visit HF schedule has 320 physical tones per word. A bounded
+    // 8,388,608-sample IQ buffer holds 51 expanded words, while cells plus
+    // 16-bit timeline indices still hold and transmit more than that.
+    Profile interleaved{.copies = 10, .cells_per_tone = 160,
+        .position_pool = PositionPool::hf_full_rolling,
+        .waveform = Waveform::mid_15_62};
+    interleaved.validate();
+    std::array<std::uint16_t, 64> words{};
+    for (std::size_t i = 0; i < words.size(); ++i) words[i] = static_cast<std::uint16_t>((713 + 37 * i) & 0x3ff);
+    total_frames = 0;
+    interrupted = false;
+    try {
+        transmit(interleaved, key, ordinal, words, "interrupted-opening-fixture", power, report, {}, {}, {},
+            [&](std::uint64_t, std::uint64_t total) { total_frames = total; });
+    } catch (const Error& error) {
+        interrupted = std::string_view(error.what()) == "fixture interrupted UTC playback during the opening word";
+    }
+    const auto expected_frames = std::uint64_t(interleaved.block_samples()) * words.size() *
+        rate / interleaved.iq_rate();
+    if (!interrupted || !report.supported || interrupted_opening_pcm.size() != 4096 ||
+        total_frames != expected_frames ||
+        std::abs(report.composite_mean_watts / power.fsk_watts - 1.) > .01 ||
+        report.reconstructed_pep_watts < .99 * report.sampled_peak_watts ||
+        report.reconstructed_pep_watts > report.calibrated_pep_watts)
+        throw std::runtime_error("Matrix ten-visit calibrated TX exceeded its bounded cell-dictionary workspace.");
+    interrupted_opening_pcm.clear();
+
     const auto preview = preview_transmission(profile, key, ordinal, payload, {.block_en0_db = 90});
     if (preview.rows.size() != 512 || preview.rows.front().first_sample != 0 ||
         preview.rows.back().first_sample < profile.block_samples() - profile.tone_samples())

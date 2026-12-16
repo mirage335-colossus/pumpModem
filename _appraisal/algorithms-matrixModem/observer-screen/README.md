@@ -310,7 +310,7 @@ for the same detector model.
 That HF control uses the former Console link inputs. The updated Console
 uses 2 mW, 140 dB path loss, −146 dBm/Hz noise and an IC-7100 shift
 oscillator. Its 9.0103 dB-Hz C/N₀ gives an Auto word of 3276.8 s.
-The native tone-power estimate is 57.5697 s with hopping off and
+Before the shorter rolling visits, the native tone-power estimate was 57.5697 s with hopping off and
 3816.72 s for either named mode at the resolved 20 s dwell and 200
 channels. The latter assumes continued DATA across words. The
 [native regression](../../../tests/test_matrix_wire_vectors.cpp)
@@ -318,7 +318,12 @@ checks these updated inputs and the original control remains unchanged.
 
 The [HF tone-duration comparison](hf-tone-duration.md) holds word energy
 fixed with hopping off and checks the effect of shorter visits and partial
-final tones on the modeled detection time.
+final tones on the modeled detection time. With ten visits the estimate
+selects the wideband detector at 850.547 s with hopping off and about
+170,786 s for either 200-channel list at a 20 s dwell. The latter bound
+assumes continued DATA across many words. The increase comes from the
+detector model switching to the radiometer. It cannot quantify the change
+in a real observer's detection time.
 
 [Console preset checks](../../../tests/test_gui_matrix.cpp) and
 [native checks](../../../tests/test_matrix_wire_vectors.cpp) cover

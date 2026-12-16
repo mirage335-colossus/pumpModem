@@ -141,7 +141,7 @@ inline std::optional<WideOffsetTrajectory> wide_offset_trajectory(const Profile&
     if (!profile.wide_offset_pool() || !profile.valid_rolling_tone_hold() ||
         (profile.wide_capture_rolling_waveform() &&
          (!profile.wide_eme_capture || !search.wide_eme_carrier_bank || !search.carrier_slew_hz_per_second)) ||
-        (profile.copies > 1 && profile.waveform != Waveform::wide_125) ||
+        (profile.interleaved_rolling_waveform() && !search.carrier_slew_hz_per_second) ||
         !(search.carrier_radius_hz <= profile.capture_iq_edge_hz()) ||
         !(search.clock_tolerance_ppm >= 0 && search.clock_tolerance_ppm <= 1000) ||
         !(search.long_carrier_wander_hz > 0 && search.long_carrier_wander_hz <= search.carrier_radius_hz))

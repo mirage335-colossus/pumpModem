@@ -1196,10 +1196,41 @@ void check_observer_presets() {
     require(console_off.fits && console_eu.fits && console_fcc.fits &&
             std::abs(console_off.cn0_db_hz - 9.01029995664) < 1.e-8 &&
             console_off.word_seconds == 3276.8 && console_eu.profile.fhss.dwell_ms == 20000 &&
-            std::abs(elapsed(console_off, ObserverMethod::tone_power) - 57.5697314453) < 1.e-6 &&
-            std::abs(elapsed(console_eu, ObserverMethod::tone_power) - 3816.72) < .001 &&
-            std::abs(elapsed(console_fcc, ObserverMethod::tone_power) - 3816.72) < .001,
+            console_fcc.profile.fhss.dwell_ms == 20000 && console_eu.profile.copies == 10 &&
+            console_fcc.profile.copies == 10 && console_off.profile.position_count() == 32 &&
+            std::abs(elapsed(console_off, ObserverMethod::wideband) - 850.547177357) < 1.e-6 &&
+            std::abs(elapsed(console_eu, ObserverMethod::wideband) - 170785.83138) < .001 &&
+            std::abs(elapsed(console_fcc, ObserverMethod::wideband) - 170785.83138) < .001,
             "Matrix HF Console preset lost its link budget or observer timing");
+
+    // Tightening the reserve steps back through equal-energy schedules.
+    // At two visits the observer crosses its threshold partway through
+    // the second tone. Preserve the original single-visit control too.
+    console_hf.fhss = {};
+    struct VisitCase { double reserve; unsigned copies; double seconds; std::uint64_t hash; };
+    for (const auto test : {VisitCase{3., 10, 850.547177357, 0x1c1f27d14e3fa6d8ULL},
+                            VisitCase{3.5, 5, 143.326683483, 0x20ce88df94b0199dULL},
+                            VisitCase{3.9, 2, 73.0873414714, 0xef57ed25cdb90f34ULL},
+                            VisitCase{4., 1, 57.5697314453, 0x763c86ed4ca76dabULL}}) {
+        console_hf.reserve_db = test.reserve;
+        const auto plan = plan_link(console_hf, utc);
+        const auto& p = plan.profile;
+        const auto peer = plan_search_for_profile(console_hf, p);
+        require(plan.fits && plan.margin_db >= test.reserve && p.copies == test.copies &&
+                p.cells_per_tone * p.copies == 1600 && p.acquisition_step_samples() == 32 * cell_samples &&
+                p.utc_key_slot() == std::chrono::milliseconds(2048) && p.address_step() == 1600 &&
+                plan.tx_joules_per_bit == console_off.tx_joules_per_bit && plan.estimated_receiver_work <= 1. &&
+                plan.search.carrier_restart_bins == 3 && peer.carrier_restart_bins == plan.search.carrier_restart_bins &&
+                peer.spread_bins == plan.search.spread_bins && peer.wide_offset_section_bins == plan.search.wide_offset_section_bins &&
+                std::abs(elapsed(plan, p.copies == 10 ? ObserverMethod::wideband : ObserverMethod::tone_power) -
+                         test.seconds) < 1.e-6,
+                "Matrix HF visit selection lost reserve, UTC timing, restart coverage or observer prefix");
+        const auto schedule = make_schedule(p, test_key(), 878906250);
+        require(fingerprint(p, schedule).fnv64 == test.hash, "Matrix HF interleaved keyed schedule changed");
+        for (std::size_t i = symbols; i < schedule.tones.size(); ++i)
+            require(schedule.tones[i].symbol == schedule.tones[i % symbols].symbol,
+                    "Matrix HF interleaved symbols lost round spacing");
+    }
 }
 
 void check_fhss(const datapump::Crypto& key) {

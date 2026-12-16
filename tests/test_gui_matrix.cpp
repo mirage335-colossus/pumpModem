@@ -4321,7 +4321,10 @@ void matrix_console_applies_link_presets() {
         "--shift 3e7 --carrier auto --oscillator-environment auto");
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "The HF preset did not keep an automatic absolute carrier");
-    check_observer("tone power search","57.57 s from DATA start",.01756888777);
+    check(app.field(F::matrix_hold).display_text=="160 cells (Auto)"&&
+          app.field(F::matrix_copies).display_text=="10 (Auto)",
+          "The HF preset did not show its ten shorter visits");
+    check_observer("wideband radiometer","850.5 s from DATA start",.25956639934);
     check_preset("uhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
         "--shift 4.5e+08 --carrier auto --oscillator-environment auto");

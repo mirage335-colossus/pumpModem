@@ -1204,7 +1204,7 @@ centered channel. A constant-shift diagnostic, `--common-doppler-hz`, applies
 the same shift to simulated propagation without changing the declaration or
 giving the receiver the shift. [Bank and limits](../_ref/algorithms-matrixModem/fsk-long-duration.md#bounded-common-doppler-search-for-hf-typical)
 
-An extended word supports one, two or four visits per logical tone, with
+An ordinary extended word supports one, two or four visits per logical tone, with
 at least 400 cells in each visit and the existing checkpoint-aligned total
 per logical tone. Each of the 32 coded labels appears once per round in a
 keyed order. A label's visits are one round apart, with frequency and phase
@@ -1745,6 +1745,73 @@ Default runs rendered 837,285,973 of 839,383,125 samples on the GPUs.
 All six runs preserved the same search coverage, `t` payload and physical
 quiet completion. This allocation check is one fresh-noise run per revision
 and mode.
+
+#### Shorter rolling visits
+
+At 2 mW, 140 dB loss and −146 dBm/Hz, the **HF** preset sends 320
+frequency slots of **10.24 seconds** each. The earlier schedule used
+32 slots of 102.4 seconds. Both send ten bits in **3,276.8 seconds**
+using 6.5536 J of DATA with hopping off. The shorter slots lower the
+energy in an individual visit by 10 dB at fixed power. The keyed
+placement can select the same position in adjacent slots.
+
+| Requested reserve | Rounds of 32 | Seconds per visit | Modeled margin |
+|---:|---:|---:|---:|
+| 3 dB | 10 | 10.24 | 3.436 dB |
+| 3.5 dB | 5 | 20.48 | 3.790 dB |
+| 3.9 dB | 2 | 51.20 | 3.989 dB |
+| 4 dB | 1 | 102.40 | 4.000 dB |
+
+Each round visits all 32 symbols in the same keyed order, with new
+label equations, masks, placements and phases. Both ends must resolve
+the same visits and hold. The receiver projects 64 ms cells and adds
+their normalized powers. It needs no common phase across visits through
+the two diffuse HF Worst paths (30 Hz spread and 7 ms delay). The
+[equal-energy calculation](../_appraisal/algorithms-matrixModem/observer-screen/hf-tone-duration.md)
+includes timing loss from the arrival grid and sample-clock uncertainty.
+Increasing the slot rate leaves the payload rate unchanged.
+
+After selecting the passband, position pool and word energy, the planner
+partitions eligible 8 kHz rolling holds with a declared carrier slew into
+at most ten rounds. Each visit must contain at least three whole original
+checkpoints. This preserves the FFT history grid, UTC addresses and word
+duration, including on deeper holds. The four-position code, experimental
+daily trajectories, short SSB and dedicated wide EME geometries retain
+their own schedules. Sub9 has a separate planner.
+
+Starting with the most rounds, the planner requotes capture, motion,
+timing, spread, requested reserve and restart coverage. It accepts a
+subdivision within the nominal fast-link work reference and at most twice
+the original one-lane workspace estimate. That work includes checking
+every possible restart split against all 1,024 words. Local admission still
+accounts for actual workers, devices and workspace. Calibrated nonhopping
+transmission stores one IQ cell per distinct position and quarter-phase,
+plus an index per slot. Measurement and playback follow the same sequence,
+including the actual transitions and quiet slots.
+
+**Bounded native checks.** With a Ryzen 5 PRO 5650U, 24 software workers
+and CPU processing, the ten-round HF preset recovered the word and
+confirmed one scored quiet slot 3 dB below nominal C/N₀. The blind arrival
+was 3.17 s in a 10.24 s window with UTC errors of −5.75 and +5.75 s
+(propagation seeds 15041 and 15042). A wrong key and noise alone admitted
+no DATA or completion (15043 and 15044). An RF interruption at 1,628.16 s
+for 10.24 s with opposite RF tolerance endpoints also recovered and closed
+(15045). The continuous search won that case. A separate noise run
+(15046) took 0.81 and 0.86 s for two consecutive 12.288 s windows after
+fill, with all input scored and no gaps. At 142 dB loss the five-round
+1,280-cell schedule recovered and closed at reserve with +5.75 s UTC
+error (15047).
+
+With Fake FCC, Auto selected a 20 s RF dwell and the same 10.24 s
+FSK slots at 3.37 dB margin. The forced 0.4 s RF dwell spends a larger
+fraction of the word in guards. The planner needed a 13,107.2 s word with
+five 81.92 s visits per symbol to meet the requested reserve. Both
+configurations recovered and closed at reserve with −5.75 s UTC error
+(seeds 15048 and 15448, 10.24 and 20 s blind arrival windows respectively).
+RF dwell and FSK slot duration are independent on this rolling waveform.
+These runs use fresh background noise. They check specific
+captures and local processing cost. They establish neither an error rate
+nor a measured change in interception probability.
 
 #### Wide-offset SSB links
 
@@ -2784,6 +2851,9 @@ for the active settings to obtain the current estimate.
 - **Tone power search** adds short projections while allowing the phase to
   change. It accounts for the number of unknown tone and RF choices. Several
   observations of a single stable tone share its frequency hypothesis.
+  On nonhopping rolling holds it can stop after part of the final tone,
+  retaining earlier words' observations and charging the whole position
+  search for each tone touched.
 - A **channel radiometer** can sum power within each possible RF band during
   the opening dwell. A **wideband radiometer** sums across the entire union
   of bands, excluding gaps and counting overlaps once. Extra bandwidth adds

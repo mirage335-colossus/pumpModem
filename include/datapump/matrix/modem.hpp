@@ -72,6 +72,9 @@ inline constexpr unsigned wide_offset_affine_max_hold = 1600;
 inline constexpr unsigned wide_offset_quadratic_max_hold = 8448;
 inline constexpr unsigned wide_offset_extended_two_visit_hold = 43008;
 inline constexpr unsigned wide_offset_longer_two_visit_hold = 131072;
+// Bound the restart search at 320 tones, including all 319 split points.
+inline constexpr unsigned max_rolling_visits = 10;
+inline constexpr unsigned min_rolling_visit_checkpoints = 3;
 inline constexpr std::array wide_offset_long_tone_holds{short_wide_offset_hold, short_wide_offset_single_visit_hold,
     short_wide_offset_two_checkpoint_hold, 96u, 192u, 416u, 800u,
     wide_offset_affine_max_hold, 2304u, 3200u, 6400u, 7680u, 7936u, wide_offset_quadratic_max_hold,
@@ -255,6 +258,25 @@ struct Profile {
     constexpr unsigned compact_rolling_copies() const {
         return position_pool == PositionPool::hf_wide_offset && waveform == Waveform::wide_125 ? 2u : 1u;
     }
+    // A partition of a single catalogue hold retains its original clock.
+    // Keep at least three checkpoints per visit, clear of the dedicated
+    // short-SSB confirmation geometries and the four-position code.
+    constexpr bool interleaved_rolling_waveform() const {
+        if (copies < 2 || copies > max_rolling_visits || !wide_offset_pool() || iq_rate() != 8000 ||
+            compact_rolling_copies() != 1 || cells_per_tone > wide_offset_long_tone_holds.back() / copies)
+            return false;
+        const auto total = copies * cells_per_tone;
+        const auto checkpoint = long_tone_checkpoint_cells * wide_offset_checkpoint_factor(total);
+        return cells_per_tone >= min_rolling_visit_checkpoints * checkpoint && cells_per_tone % checkpoint == 0 &&
+            valid_wide_offset_long_tone_hold(1, total);
+    }
+    constexpr unsigned rolling_hold_cells() const {
+        return interleaved_rolling_waveform() ? copies * cells_per_tone : cells_per_tone;
+    }
+    constexpr bool supports_carrier_restart() const {
+        return long_tone_energy() && (tone_count() <= 64 || interleaved_rolling_waveform()) &&
+            !(wide_eme_capture && cells_per_tone == wide_eme_coarse_hold);
+    }
     constexpr bool eme_rolling_waveform() const {
         return waveform == Waveform::fast_62 && position_pool == PositionPool::hf_wide_offset &&
             address_mode == AddressMode::utc &&
@@ -274,7 +296,8 @@ struct Profile {
             cells_per_tone == short_wide_offset_two_checkpoint_hold);
     }
     constexpr bool valid_rolling_tone_hold() const {
-        return wide_capture_rolling_waveform() || (iq_rate() == 8000 && copies == compact_rolling_copies() &&
+        return wide_capture_rolling_waveform() || interleaved_rolling_waveform() ||
+            (iq_rate() == 8000 && copies == compact_rolling_copies() &&
             (cells_per_tone != short_wide_offset_two_checkpoint_hold || position_pool == PositionPool::hf_full_rolling) &&
             valid_wide_offset_long_tone_hold(copies, cells_per_tone));
     }
@@ -297,11 +320,13 @@ struct Profile {
         return wide_if_capture ? wide_if_iq_edge_hz : wide_offset_iq_edge_hz;
     }
     constexpr bool daily_carrier_model() const {
-        return wide_offset_pool() && cells_per_tone > wide_offset_quadratic_max_hold;
+        return wide_offset_pool() && rolling_hold_cells() > wide_offset_quadratic_max_hold;
+    }
+    constexpr bool four_position_daily_visits() const {
+        return compact_rolling_copies() == 2 && wide_offset_daily_two_visit_hold(copies, cells_per_tone);
     }
     constexpr bool bounded_carrier_scoring() const {
-        return wide_audio_capture() || position_pool == PositionPool::hf_full_rolling ||
-            (position_pool == PositionPool::hf_wide_offset && wide_offset_daily_two_visit_hold(copies, cells_per_tone));
+        return wide_audio_capture() || position_pool == PositionPool::hf_full_rolling || four_position_daily_visits();
     }
     constexpr int iq_rate() const {
         switch (waveform) {
@@ -553,7 +578,7 @@ struct Profile {
         // Direct wide capture keeps two timing looks per held tone.
         if (wide_capture_rolling_waveform())
             return cells_per_tone / (2 * long_tone_checkpoint_cells);
-        if (wide_offset_pool()) return wide_offset_checkpoint_factor(cells_per_tone);
+        if (wide_offset_pool()) return wide_offset_checkpoint_factor(rolling_hold_cells());
         return long_tone_checkpoint_factor(copies * cells_per_tone, iq_rate());
     }
     constexpr unsigned rolling_checkpoint_cells() const {

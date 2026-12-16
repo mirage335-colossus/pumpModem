@@ -374,7 +374,7 @@ double tone_power_time(const Profile& p, const Observer& observer, const FlatWin
         if (!std::isfinite(n)) return;
         const double words = std::floor((n - 1.) / groups_per_word);
         const auto last = static_cast<std::size_t>(n - 1. - words * groups_per_word);
-        const double elapsed = windows.preceding_time(words) + finish(last);
+        const double elapsed = windows.preceding_time(words) + finish(last, n);
         best = std::min(best, elapsed);
     };
     if (std::isfinite(best)) return best;
@@ -386,7 +386,22 @@ double tone_power_time(const Profile& p, const Observer& observer, const FlatWin
             const double changes = (n - 1.) * hops_per_tone;
             const double trials = n * log_positions + (1. + changes) * log_channels;
             return observer.sufficient(n * first, n * count, trials, fraction);
-        }, [&](std::size_t last) { return p.tone_offset(last) / p.iq_rate_hz() + tone; });
+        }, [&](std::size_t last, double tones) {
+            const auto tone_start = p.tone_offset(last) / p.iq_rate_hz();
+            if (!p.long_tone_energy() || p.fhss.enabled() || p.hopping) return tone_start + tone;
+
+            // The repeated search above finds the first sufficient whole-tone
+            // endpoint. The final held tone may contribute only part of its
+            // power-look sequence, with the same false-alarm charge for every
+            // position touched so far.
+            const auto prefix = search(count, [&](double n) {
+                return observer.sufficient((tones - 1.) * first + n * step,
+                    (tones - 1.) * count + n, tones * log_positions, fraction);
+            });
+            // tone_start already includes the delay of every preceding tone
+            // in this word. The detector also keeps looks from earlier words.
+            return tone_start + std::min(tone, observer.delay + prefix * step);
+        });
     } else {
         // A rolling tone can cross RF boundaries. Use complete dwells,
         // omitting a shortened tail unless the entire word fits one dwell.
@@ -406,7 +421,7 @@ double tone_power_time(const Profile& p, const Observer& observer, const FlatWin
                 const double positions = 1. + n * splits + (n - 1.) / groups;
                 const double trials = positions * log_positions + n * log_channels;
                 return observer.sufficient(n * length, n * looks_bound, trials, fraction_bound);
-            }, [&](std::size_t last) { return last * windows.dwell + windows.start + windows.full; });
+            }, [&](std::size_t last, double) { return last * windows.dwell + windows.start + windows.full; });
         }
     }
     return best;

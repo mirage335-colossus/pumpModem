@@ -3575,12 +3575,12 @@ struct Receiver::Impl {
                     const auto nominees = detail::nominate_carrier_restarts(power, maps_for_address, tones,
                                                                            -shift_count, shift_count, minimum, stop);
                     if (nominees.empty()) return;
-                    std::array<std::uint32_t, 64> offsets{};
+                    std::vector<std::uint32_t> offsets(tones);
                     auto& peak = peaks[index];
                     for (const auto& candidate : nominees) {
                         // Confirm every competing keyed word at the same
                         // split and center pair as the nominated word.
-                        const auto bins = std::span(offsets).first(tones);
+                        const auto bins = std::span(offsets);
                         std::ranges::fill(bins.first(candidate.split), std::uint32_t(candidate.before_shift));
                         std::ranges::fill(bins.subspan(candidate.split), std::uint32_t(candidate.after_shift));
                         const auto result = detail::score_cpu({.rows = power, .positions = maps_for_address,
@@ -5361,8 +5361,7 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
         if (search.acquisition_window_samples && *search.acquisition_window_samples > 20 * profile.iq_rate_hz())
             throw Error("Matrix Sub9 acquisition start window exceeds 20 seconds.");
     }
-    if (search.carrier_restart_bins && (!profile.long_tone_energy() || profile.tone_count() > 64 ||
-        (profile.wide_eme_capture && profile.cells_per_tone == wide_eme_coarse_hold) ||
+    if (search.carrier_restart_bins && (!profile.supports_carrier_restart() ||
         2 * std::ceil(search.carrier_radius_hz / (profile.bin_spacing_hz() / 2.)) + 1 > projection_bins ||
         (profile.wide_offset_pool() && *search.carrier_restart_bins * profile.bin_spacing_hz() > search.wide_offset_guard_hz)))
         throw Error("Matrix carrier restart exceeds the rolling tone or capture bounds.");

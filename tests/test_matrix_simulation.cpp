@@ -5790,9 +5790,13 @@ void environmental_carrier_planning() {
         });
         const auto explicit_search = plan_search_for_profile(deep, plan.profile);
         require(plan.fits && plan.profile.position_pool == PositionPool::hf_full_rolling &&
-                plan.profile.cells_per_tone == 78336 && plan.margin_db >= deep.reserve_db &&
+                plan.profile.copies == 9 && plan.profile.cells_per_tone == 8704 &&
+                plan.profile.rolling_hold_cells() == 78336 && plan.profile.long_checkpoint_factor() == 16 &&
+                plan.margin_db >= deep.reserve_db &&
                 plan.search.wide_offset_flat_spread && plan.search.wide_offset_section_bins.empty() && zero_path &&
                 plan.estimated_carrier_paths == bank.paths.size() &&
+                plan.search.carrier_restart_bins == explicit_search.carrier_restart_bins &&
+                plan.search.wide_offset_section_bins == explicit_search.wide_offset_section_bins &&
                 plan.search.spread_bins == explicit_search.spread_bins &&
                 plan.search.wide_offset_guard_hz == explicit_search.wide_offset_guard_hz,
                 "Matrix did not count the whole-word constant carrier path in the deep IC-7100 quote");

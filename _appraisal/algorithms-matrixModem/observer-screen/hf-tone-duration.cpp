@@ -38,7 +38,8 @@ int main() {
     const LinkInputs hf{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 140.,
         .noise_dbm_hz = -146., .reserve_db = 3., .shift_hz = 30e6, .baseband_oscillator = "crystal",
         .shift_oscillator = "ic-7100", .spread = "hf-worst"};
-    const auto base = plan_link(hf, Profile{.address_mode = AddressMode::utc});
+    // Keep the original single-visit reference before Auto partitions it.
+    const auto base = plan_link_impl(hf, Profile{.address_mode = AddressMode::utc}, {}, {});
     const auto& p = base.profile;
     if (!base.fits || p.position_pool != PositionPool::hf_full_rolling || p.copies != 1 ||
         p.cells_per_tone != 1600 || p.waveform != Waveform::mid_15_62 || p.fhss.enabled() ||
@@ -61,8 +62,8 @@ int main() {
             a.acquisition_step_samples() != p.acquisition_step_samples())
             throw std::runtime_error("Unequal word duration or incompatible timing grid");
 
-        // Extrapolate outside the catalogue. Retain the original clock,
-        // carrier envelope and carrier restart work assumption.
+        // Retain the original clock, carrier envelope and restart work
+        // assumption, including for visits outside the current catalogue.
         const auto shape = detail::bounded_slew_trajectory(a, search, a.iq_rate_hz() / detail::projection_bins);
         const auto work = trajectory_work(a, search, shape);
         const auto quote = quote_deep_wide_offset(a, channel, search, shape, work, response);

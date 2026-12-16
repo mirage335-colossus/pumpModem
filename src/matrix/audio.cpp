@@ -1338,7 +1338,7 @@ void for_each_upsampled(std::size_t source_size, std::uint32_t iq_rate, std::sto
 }
 
 RadioMeasures measure_radio_waveform(std::span<const Sample> source, const Profile& profile, std::stop_token stop,
-                                     std::size_t measured_tone_cells = 1) {
+                                     std::size_t measured_tone_cells, std::span<const std::uint16_t> long_cell_ids) {
     if (source.empty()) throw Error("Matrix radio waveform is empty");
     RadioMeasures measures;
     long double power_sum = 0;
@@ -1348,13 +1348,15 @@ RadioMeasures measure_radio_waveform(std::span<const Sample> source, const Profi
         measures.sampled_peak_watts = std::max(measures.sampled_peak_watts, power);
     }
     const bool long_hold = profile.long_tone_energy();
-    const auto measured_samples = long_hold ? source.size() * measured_tone_cells : source.size();
-    const auto total_samples = long_hold ? source.size() * profile.cells_per_tone : source.size();
+    const auto measured_samples = long_hold ? long_cell_ids.size() * measured_tone_cells * cell_samples : source.size();
+    const auto total_samples = long_hold ? long_cell_ids.size() * profile.cells_per_tone * cell_samples : source.size();
     const auto cell_frames = profile.audio_samples(cell_samples);
     const auto tone_frames = measured_tone_cells * cell_frames;
     const auto stationary_cell_start = (measured_tone_cells / 2) * cell_frames;
     const auto read = [&](std::size_t index) {
-        if (long_hold) index = index / (measured_tone_cells * cell_samples) * cell_samples + index % cell_samples;
+        if (long_hold)
+            index = std::size_t(long_cell_ids[index / (measured_tone_cells * cell_samples)]) * cell_samples +
+                index % cell_samples;
         return source[index];
     };
     for_each_upsampled(measured_samples, profile.iq_rate(), stop, read, [&](Sample sample, std::uint64_t frame) {
@@ -1469,9 +1471,15 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             throw Error("Extended Matrix DATA cannot use bounded reconstruction at this IQ rate.");
         measured_tone_cells = 2 * halo_cells + 1;
     }
-    const auto stored_data_samples = long_hold
-        ? payloads.size() * profile.tone_count() * cell_samples : data_sample_count;
-    if (stored_data_samples > std::max(calibrated_iq_sample_limit, long_hold ? std::size_t{0} : profile.max_word_samples()))
+    // One cell per occupied (position, quarter phase), plus cell zero
+    // for physical silence. Charge every tone's index, even on repeats.
+    const auto long_cell_count = long_hold ? payloads.size() * profile.tone_count() : 0;
+    constexpr std::size_t max_cells = 1 + 4 * grid_positions;
+    static_assert(max_cells <= std::numeric_limits<std::uint16_t>::max());
+    const auto stored_data_samples = long_hold ? std::min(max_cells, 1 + long_cell_count) * cell_samples : data_sample_count;
+    if (long_hold ? stored_data_samples * sizeof(Sample) + long_cell_count * sizeof(std::uint16_t) >
+                        calibrated_iq_sample_limit * sizeof(Sample)
+                  : stored_data_samples > std::max(calibrated_iq_sample_limit, profile.max_word_samples()))
         throw Error("Calibrated Matrix transmission exceeds its 8388608-sample DATA workspace bound.");
 
     std::vector<Sample> helper_iq;
@@ -1508,6 +1516,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     }
 
     std::vector<Sample> iq(power.helper ? helper_iq.size() : stored_data_samples);
+    std::vector<std::uint16_t> long_cell_ids(long_cell_count);
     const auto fill_regular = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address) {
         auto data = std::span(iq).subspan(helper_lead, data_sample_count);
         for (std::size_t i = 0; i < payloads.size(); ++i) {
@@ -1555,6 +1564,13 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         for (auto& sample : iq) sample *= physical_scale;
     };
     const auto fill_long = [&](std::uint64_t address, std::optional<std::uint64_t> opening_address) {
+        // A UTC re-prepare can address a different word. Clear both the
+        // dictionary and the physical index list so unused entries from the
+        // prior address cannot affect measured peaks or playback.
+        std::ranges::fill(iq, Sample{});
+        std::ranges::fill(long_cell_ids, std::uint16_t{});
+        std::array<std::uint16_t, max_cells> ids{};
+        std::uint16_t next = 1;
         for (std::size_t word = 0; word < payloads.size(); ++word) {
             if (stop.stop_requested()) throw Error("Matrix calibrated transmission stopped");
             // The zero-initialized cells leave both the RF envelope and the
@@ -1562,11 +1578,16 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             if (payloads[word] == quiet_transmit_slot) continue;
             const auto schedule = detail::transmission_word_schedule(profile, key, address, word, opening_address);
             for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
-                auto cell = std::span(iq).subspan((word * profile.tone_count() + tone) * cell_samples)
-                    .first<cell_samples>();
-                // Apply RF power after generating the unit-amplitude cell.
-                detail::long_tone_cell(schedule, payloads[word], tone, cell);
-                for (auto& sample : cell) sample *= physical_scale;
+                const auto& scheduled_tone = schedule.tones[tone];
+                const auto position = scheduled_tone.position[payloads[word] ^ schedule.word_mask];
+                auto& id = ids[4 * position + scheduled_tone.phase_quarters];
+                if (!id) {
+                    id = next++;
+                    auto cell = std::span(iq).subspan(std::size_t(id) * cell_samples).first<cell_samples>();
+                    detail::long_tone_cell(schedule, payloads[word], tone, cell);
+                    for (auto& sample : cell) sample *= physical_scale;
+                }
+                long_cell_ids[word * profile.tone_count() + tone] = id;
             }
         }
     };
@@ -1589,7 +1610,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         if (long_hold) fill_long(address, opening_address);
         else fill_regular(address, opening_address);
 
-        const auto measured = measure_radio_waveform(iq, profile, stop, measured_tone_cells);
+        const auto measured = measure_radio_waveform(iq, profile, stop, measured_tone_cells, long_cell_ids);
         report.composite_mean_watts = measured.mean_watts;
         report.sampled_peak_watts = measured.sampled_peak_watts;
         report.reconstructed_pep_watts = measured.reconstructed_pep_watts;
@@ -1644,7 +1665,9 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
                 for (std::size_t i = 0; i < count; ++i) {
                     const auto index = source_index + i;
                     const auto stored = long_hold
-                        ? index / profile.tone_samples() * cell_samples + index % cell_samples : index;
+                        ? std::size_t(long_cell_ids[index / profile.tone_samples()]) * cell_samples +
+                            index % cell_samples
+                        : index;
                     real_input[i] = iq[stored].real();
                     imag_input[i] = iq[stored].imag();
                 }

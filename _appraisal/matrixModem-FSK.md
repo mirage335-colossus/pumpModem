@@ -133,6 +133,15 @@ Establish that each required surviving footprint distinguishes all words, by a b
 
 For the extended production power detector, first compare one, two and four visits at the same airtime and energy. Exact round spacing distributes a single contiguous loss while each visit has its own keyed RF placement. Keep the single-visit schedule available and charge the extra keyed scoring, timing and workspace costs. Use independent timed blackout, stronger-path and impulsive-noise controls with the declared channel intact. Field performance and minimum viable receive windows remain separate from these stress cases. [Native equal-airtime checks](../docs/matrix-modem.md#equal-airtime-interleaving-checks) · [Exposure and timing model](../_ref/algorithms-matrixModem/fsk-long-duration.md#interruptions-and-interleaved-visits)
 
+For the 8 kHz rolling detector with a declared slew bound, subdivide a
+single catalogue hold into up to ten equal rounds when the original
+timing grid, receive work, workspace and reserve permit. Keep at least
+three checkpoints per visit. Repeat the keyed symbol order and derive
+fresh label equations and masks at the zero-based round index. Position
+and phase remain addressed by physical slot. Keep the separate two-round
+four-position code. Both peers need the same schedule.
+[Selection and receiver checks](../docs/matrix-modem.md#shorter-rolling-visits)
+
 The ordinary 6.25 Hz profile also supports an explicit four-visit hold of
 204,800 cells per visit with a compatible stable-carrier projection. Both
 stations configure the hold. It uses the existing 16-checkpoint merge and UTC

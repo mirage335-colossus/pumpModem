@@ -4,9 +4,9 @@ import subprocess
 import sys
 
 
-def run(*arguments):
+def run(*arguments, workers=1):
     return subprocess.run(
-        [sys.argv[1], "--compute", "cpu", "--workers", "1", "--no-detector", *arguments],
+        [sys.argv[1], "--compute", "cpu", "--workers", str(workers), "--no-detector", *arguments],
         capture_output=True, check=False, text=True, timeout=15,
     )
 
@@ -198,6 +198,22 @@ assert fields["data_words"] == fields["completion_count"] == "1" and fields["wro
 assert fields["input_gaps"] == "0" and float(fields["radio_restart_duration_seconds"]) == 55., trial
 assert fields["carrier_range_kind"] == "bound", trial
 assert float(fields["radio_restart_rf_before_hz"]) < -1100 and float(fields["radio_restart_rf_after_hz"]) > 1100, trial
+
+# The Console HF word still spans 1,600 UTC intervals. Exercise the new
+# 320-tone receiver with a non-grid arrival, the actual diffuse channel,
+# one missing visit at the carrier change and physical quiet completion.
+hf = run("--link-auto", "--tx-dbm", "3.01029995664", "--path-loss-db", "140", "--noise-dbm-hz", "-146",
+         "--extra-margin-db", "3", "--oscillator", "crystal", "--rf-oscillator", "ic-7100", "--shift", "3e7",
+         "--spread-preset", "hf-worst", "--seed", "15045", "--arrival", "3.17", "--arrival-window", "10.24",
+         "--data-utc-ns", "1800000000000000000", "--quiet-slots", "1", "--radio-restart", "1628.16:10.24:-1:1",
+         workers=4)
+assert hf.returncode == 0, hf
+header, trial, *_ = hf.stdout.splitlines()
+planned, fields = fields_from(header), fields_from(trial)
+assert (planned["copies"], planned["hold"], planned["planned_carrier_restart_bins"]) == ("10", "160", "3"), header
+assert fields["channel"] == "gaussian-rays" and fields["spread_hz"] == "30" and fields["delay_ms"] == "7", trial
+assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878907850", trial
+assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
 
 # A shared GPSDO resolves to verified lock in Auto, with blind UTC acquisition
 # and a phase reset in the middle of the transmitted word.

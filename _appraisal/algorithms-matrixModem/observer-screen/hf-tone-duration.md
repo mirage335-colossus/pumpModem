@@ -4,7 +4,16 @@
 same margin for 160 tones of 20.48 s as for 32 tones of 102.4 s. The two
 schedules send the same ten bits over 3,276.8 s. This tests whether the
 transmitter can change frequency more often while keeping word energy fixed.
-Only the 32-tone reference is an admitted HF preset configuration.
+At that revision only the 32-tone reference was admitted.
+
+**Implementation update after `29126c19`.** The [rolling planner](../../../docs/matrix-modem.md#shorter-rolling-visits)
+now selects 320 tones at 3 dB reserve. At 3.5, 3.9 and 4 dB it selects
+160, 64 and 32 tones respectively, retaining the same word energy and UTC
+clock. The original table below records the pre-change estimator and
+independent prefix calculation. The current reproduction starts before
+schedule subdivision and its `observer_s` column now agrees with
+`prefix_s`, including 73.08734 s for the 64-tone case. The 800- and
+1,600-tone rows remain extrapolations.
 
 ## Reference and controls
 
@@ -44,14 +53,17 @@ tones seconds_per_tone word_seconds margin_dB work_index observer_s prefix_s
 Half-time control margin_dB 2.40455
 ```
 
-The extra visits are arithmetic extrapolations. The [profile catalogue](../../../include/datapump/matrix/modem.hpp)
-and [carrier search](../../../src/matrix/carrier_trajectory.hpp) require
-one visit on this grid. The work index extrapolates the current search
+The extra visits were arithmetic extrapolations. At the reference revision
+the [profile catalogue](../../../include/datapump/matrix/modem.hpp)
+and [carrier search](../../../src/matrix/carrier_trajectory.hpp) required
+one visit on this grid. The work index extrapolates that search
 including carrier restart, which the [receiver](../../../src/matrix/receiver.cpp)
-limits to 64 tones. It measures relative modeled work, not CPU seconds.
+then limited to 64 tones. It measures relative modeled work in units of
+the nominal fast-link reference.
 Timing uncertainty takes a growing fraction of each short visit as the
-count increases. Actual acquisition, error rates, quiet completion and
-real-time service for these alternatives remain untested.
+count increases. The later bounded receiver checks linked above cover
+acquisition, quiet completion and CPU service on specific cases. Error
+probabilities remain unmeasured.
 
 ## Observer interpretation
 
@@ -61,7 +73,7 @@ The observer knows the start, frequency grid and noise density. One
 preselected test targets 90% activity detection with at most 1% false alarm.
 A public-key observer could also run the decoder.
 
-`observer_s` applies the current estimator. After the first tone, its
+`observer_s` in this table applies the original estimator. After the first tone, its
 tone-power search tests whole-tone endpoints. `prefix_s` also allows
 the last tone to contribute part of its sequence of power measurements.
 Each tone loses the first 7 ms to delay. The calculation uses the same

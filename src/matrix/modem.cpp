@@ -573,7 +573,7 @@ void Profile::validate() const {
             valid_long_tone_hold(copies, cells_per_tone, iq_rate());
     if (wide_offset_pool() && !long_hold)
         throw std::invalid_argument("Matrix wide-offset profiles require a supported rolling hold "
-            "with two visits for the four-tone pool and one visit for the other pools");
+            "with two visits for the four-tone pool or an aligned visit schedule for the other pools");
     if (!cells_per_tone || (cells_per_tone > 32 && !extended_hold && !long_hold)) {
         throw std::invalid_argument("Matrix tone hold exceeds the supported geometry. Long holds require hopping off and a checkpoint-aligned hold over one, two or four visits.");
     }
@@ -803,9 +803,11 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
     const auto group_tones = profile.tones_per_hop();
     std::size_t rf_start = 0;
     for (std::size_t tone_index = 0; tone_index < active_tones; ++tone_index) {
-        // Independently keyed labels give the second visit new discrimination
-        // between words, even where their first labels coincide.
-        if ((two_wide_offset_visits || two_sub9_visits) && tone_index == symbols) make_labels(1);
+        // Give each rolling round new discrimination between words, even
+        // where their first labels coincide. Preserve older schedule domains.
+        if (tone_index && tone_index % symbols == 0 &&
+            (two_wide_offset_visits || two_sub9_visits || profile.interleaved_rolling_waveform()))
+            make_labels(static_cast<std::uint32_t>(tone_index / symbols));
         auto& tone = schedule.tones[tone_index];
         const auto symbol = static_cast<std::size_t>(order[tone_index]);
         tone.symbol = static_cast<std::uint8_t>(symbol);
