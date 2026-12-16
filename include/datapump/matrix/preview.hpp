@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/matrix/helper.hpp"
+#include "datapump/matrix/carrier.hpp"
 
 #include <array>
 #include <cstdint>
@@ -33,6 +34,7 @@ struct TransmitPreviewOptions {
     double block_en0_db = 32;
     // Two-second start index. Pass the resulting DATA key address as ordinal.
     std::optional<std::uint64_t> utc_opening;
+    std::optional<CarrierSettings> carrier{};
 };
 
 // Deterministic expected transmit spectrum before the modeled propagation path.

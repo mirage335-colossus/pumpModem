@@ -1786,6 +1786,100 @@ void matrix_clock_sync_controls() {
     }
 }
 
+void matrix_auxiliary_history() {
+    using namespace matrix;
+    matrix_ui::MessageHistory history;
+    ui::FieldState signals,detail;
+    Receipt receipt;
+    receipt.decision=Decision::data;
+    receipt.payload=0x155;
+    history.accept(receipt,signals,detail,7,{},8000);
+    check(signals.records.size()==1,"Matrix DATA history missing before Auxiliary observation");
+    const auto data_id=signals.records.front().id;
+    AuxiliaryObservation observation;
+    observation.first_sample=1600;
+    observation.frequency_hz=3050.25;
+    observation.power_db=-32.5;
+    observation.callsign="K1<TEST>";
+    history.accept_auxiliary(observation,signals,detail,7,8000);
+    check(signals.records.size()==2&&signals.records.front().id==data_id,
+          "Auxiliary observation replaced the active Matrix DATA history");
+    const auto& auxiliary=signals.records.back();
+    check(std::ranges::any_of(auxiliary.cells,[](const auto& cell) {
+        return cell.text.find("Auxiliary")!=std::string::npos;
+    }),"Auxiliary observation missing its signal-browser label");
+    history.select(auxiliary.id,signals,detail);
+    check(detail.text.find("unauthenticated")!=std::string::npos&&
+          detail.text.find("Hz")!=std::string::npos&&
+          detail.text.find("<")==std::string::npos&&detail.text.find(">")==std::string::npos,
+          "Auxiliary observation omitted its measured frequency or bypassed received-text filtering");
+    observation.callsign="K1TEST";
+    history.accept_auxiliary(observation,signals,detail,7,8000);
+    observation.callsign.clear();
+    history.accept_auxiliary(observation,signals,detail,7,8000);
+    check(signals.records.size()==2&&detail.text.find("Last decoded callsign K1TEST")!=std::string::npos,
+          "An unresolved beacon erased or misidentified the previous Auxiliary callsign");
+    history.clear(signals,detail);
+    check(signals.records.empty()&&signals.selected.empty()&&detail.text.empty(),
+          "Clearing Matrix history left an Auxiliary observation");
+}
+
+void matrix_carrier_console_controls() {
+    using F=ui::Field;
+    using C=ui::Command;
+    Application app({.simulation_only=true});
+    app.select(F::fast_mode,"matrix");
+    app.start();
+    app.select_page(ui::Page::console);
+    const auto& power=matrix_console_field(F::matrix_carrier_power);
+    const auto& ratio=matrix_console_field(F::matrix_carrier_ratio);
+    const auto& call=matrix_console_field(F::matrix_carrier_callsign);
+    const auto& aux=matrix_console_field(F::matrix_aux_only);
+    const auto& status=matrix_console_field(F::matrix_carrier_status);
+    check(app.control(power).visible&&app.control(ratio).visible&&app.control(call).visible&&
+          app.control(aux).visible&&app.control(status).visible&&call.kind==ui::Kind::text&&call.byte_limit==16,
+          "Matrix Console omitted the Helper Carrier row");
+    std::vector<std::string> aux_ids;
+    for(const auto& option:app.field(F::matrix_aux_only).options)aux_ids.push_back(option.id);
+    check(aux_ids==std::vector<std::string>{"Off","+3dB","-3dB","-20dB","40W","4W","100mW","2mW"},
+          "Matrix Aux only choices changed");
+    app.select(F::matrix_profile,"auto");
+    app.select(F::matrix_fhss,"fake-fcc");
+    app.select(F::matrix_carrier_power,"40");
+    app.select(F::matrix_carrier_ratio,"20");
+    app.edit(F::matrix_carrier_callsign,"K1TEST");
+    check(app.field(F::matrix_carrier_power).enabled&&app.field(F::matrix_carrier_ratio).enabled&&
+          app.field(F::matrix_carrier_callsign).enabled,
+          "Matrix Helper controls were gated with Auto and FHSS");
+    const auto command=[&] {return launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);};
+    auto paired=command();
+    check(paired.helper_power_w==40&&paired.helper_ratio_limit_db==20&&paired.helper_callsign=="K1TEST",
+          "Matrix Helper settings were not saved in the link command");
+    app.select(F::matrix_aux_only,"-20dB");
+    check(!app.field(F::matrix_carrier_power).enabled&&!app.field(F::matrix_carrier_ratio).enabled&&
+          app.field(F::matrix_carrier_callsign).enabled&&command().aux_only=="-20dB",
+          "Matrix Aux only did not disable the pilot controls");
+    app.select(F::matrix_aux_only,"Off");
+    check(app.field(F::matrix_carrier_power).enabled&&app.field(F::matrix_carrier_ratio).enabled&&
+          app.field(F::matrix_carrier_power).selected=="40"&&app.field(F::matrix_carrier_ratio).selected=="20",
+          "Matrix Aux only discarded the saved pilot settings");
+    app.edit(F::matrix_carrier_callsign,"");
+    auto blank=command();
+    check(blank.helper_callsign.has_value()&&blank.helper_callsign->empty(),
+          "Matrix failed to save an explicitly blank callsign");
+    app.toggle(F::developer_mode,true);
+    app.select(F::matrix_carrier_power,"4");
+    app.edit(F::matrix_carrier_callsign,"W1OTHER");
+    app.select(F::matrix_aux_only,"4W");
+    app.edit(F::matrix_link_command,launch_command::format_matrix_link(blank));
+    app.activate(matrix_console_command(C::matrix_load_link_command));
+    check(command()==blank&&app.field(F::matrix_carrier_power).selected=="40"&&
+          app.field(F::matrix_carrier_ratio).selected=="20"&&
+          app.field(F::matrix_carrier_callsign).text.empty()&&app.field(F::matrix_aux_only).selected=="Off",
+          "Matrix Helper command import did not restore blank callsign and power settings");
+    app.close();
+}
+
 void matrix_fhss_controls_and_link_round_trip() {
     using F=ui::Field;
     using C=ui::Command;
@@ -7182,6 +7276,7 @@ int main(int argc,char* argv[]) {
             return 0;
         }
         provisional_message_history();
+        matrix_auxiliary_history();
         utc_message_history_reacquires_after_a_gap();
         fast_waveform_history_and_axes();
         wide_if_waterfall_shows_both_carrier_edges();
@@ -7214,6 +7309,7 @@ int main(int argc,char* argv[]) {
         matrix_transmit_rejects_invalid_configuration();
         matrix_console_key_workflow();
         matrix_clock_sync_controls();
+        matrix_carrier_console_controls();
         matrix_fhss_controls_and_link_round_trip();
         matrix_console_cdma_channels();
         matrix_console_qr_preview_tracks_text_draft();

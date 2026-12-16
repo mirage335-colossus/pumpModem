@@ -83,6 +83,8 @@ struct MatrixCarrierMotion {
 struct MatrixLinkPatch {
     std::optional<MatrixPower> transmit_power;
     std::optional<double> path_loss_db, noise_dbm_hz, reserve_db, shift_hz;
+    std::optional<double> helper_power_w, helper_ratio_limit_db;
+    std::optional<std::string> helper_callsign, aux_only;
     std::optional<std::string> baseband_oscillator, shift_oscillator, spread, waveform;
     // Omitted FHSS fields preserve the current selection and list.
     std::optional<std::string> fhss, fhss_dwell, fhss_list;

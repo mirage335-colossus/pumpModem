@@ -955,6 +955,8 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"  Default link: --tx-power 2mW --path-loss-db 130 --noise-dbm-hz -137 --extra-margin-db 10\n"
                     <<"  --oscillator crystal --rf-oscillator ic-7100 --spread-preset ft8-disturbed\n"
                     <<"  --waveform auto --shift 14000000 --carrier auto --oscillator-environment auto\n"
+                    <<"  --helper-power WATTS --helper-ratio-limit 10|20|40|60|80|90 --helper-callsign TEXT\n"
+                    <<"  --aux-only Off|+3dB|-3dB|-20dB|40W|4W|100mW|2mW selects auxiliary-only carrier power.\n"
                     <<"  --carrier auto|FREQUENCY selects the absolute carrier including RF shift.\n"
                     <<"  --cdma-channel 0..10 selects the shared Matrix code channel (default 0).\n"
                     <<"  --fhss off|fake-fcc|fake-eu|fake-list selects the Matrix hopping profile.\n"

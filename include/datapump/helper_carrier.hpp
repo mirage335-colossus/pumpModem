@@ -154,6 +154,10 @@ std::uint32_t minimum_output_rate(const Options&,const PlacementBand&,
 long double protected_endpoint(std::uint64_t epoch,long double start_seconds,long double end_seconds);
 
 // 128 radii [0.2,1], 128 phases; high seven bits select radius, low seven phase.
+// One locally scheduled Auxiliary record. The shorter straight lead lets
+// the entire nine-symbol record fit a Matrix hop's 320 ms flat interval.
+std::complex<double> auxiliary_record(long double elapsed,
+    std::span<const std::complex<double>, metadata_symbol_count> symbols, bool short_lead);
 std::complex<double> apsk_point(std::uint32_t symbol);
 
 class Generator {

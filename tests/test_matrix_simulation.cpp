@@ -1,5 +1,6 @@
 #include "datapump/background_noise.hpp"
 #include "datapump/crypto.hpp"
+#include "datapump/helper_carrier.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/matrix/preview.hpp"
@@ -841,6 +842,17 @@ void automatic_tuner_recenters_from_keyed_data() {
         for (unsigned i = 4; i <= 5; ++i) centered.observe(look, i * look.size(), {}, {});
         require(centered.dispatching_data() && !centered.report().confirmed && centered.report().commands == 1,
                 "Matrix tuning muted a centered DATA candidate or skipped keyed confirmation");
+    }
+    {
+        AutomaticTuner pair(0., word_samples, 3502., 100., {});
+        std::array<Sample, AutomaticTuner::look_samples> look{};
+        for (std::size_t i = 0; i < look.size(); ++i) {
+            const auto t = 2 * std::numbers::pi * i / AutomaticTuner::sample_rate;
+            look[i] = Sample(std::polar(1., 2250 * t) + std::polar(.708, -250 * t));
+        }
+        for (unsigned i = 1; i <= 3; ++i) pair.observe(look, i * look.size(), {}, {});
+        require(pair.report().offset_hz == 1000 && !pair.report().confirmed,
+                "Matrix tuning did not center the pilot pair or bypassed keyed confirmation");
     }
     AutomaticTuner tuner(0., word_samples, 3502., 77.34 * word_seconds + 62.5, {});
     std::array<Sample, AutomaticTuner::look_samples> tone;
@@ -1967,6 +1979,315 @@ void simulated_tx_scope_bound() {
             tx_tones.front().first_sample == lead + profile.tone_offset(first_complete_tone) &&
             tx_tones.back().end_sample == data_end,
             "Matrix simulated TX tone scope included a truncated tone or Helper outside DATA");
+}
+
+void console_carrier_simulation_and_preview() {
+    using namespace datapump::matrix;
+    const auto key = datapump::Crypto::amateur();
+    Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    profile.rf_shift_hz = 145'000'000.;
+    configure_fhss(profile, Fhss{.mode = FhssMode::list, .dwell_ms = 400,
+                               .shifts_hz = {145'000'000., 146'000'000., 147'000'000.}});
+    CarrierSettings carrier{.data_watts = .001, .helper_watts = .01, .ratio_limit_db = 20,
+                            .callsign = "K1TEST"};
+    const auto start = utc_data_start_at_or_after(UtcTime{std::chrono::seconds{1'800'000'000}}, profile);
+    const auto key_address = utc_transmit_word_address(profile, start, 0);
+    const CarrierWaveform expected(profile, carrier, key_address, profile.word_samples(key_address), start, &key);
+    const auto plain_preview = preview_transmission(profile, key, key_address, 173);
+    TransmitPreviewOptions preview_options;
+    preview_options.carrier = carrier;
+    const auto preview = preview_transmission(profile, key, key_address, 173, preview_options);
+    require(preview.rows.size() == plain_preview.rows.size() && !preview.rows.empty(),
+            "Matrix carrier changed preview timing");
+    bool spectrum_changed = false;
+    for (std::size_t row = 0; row < preview.rows.size(); ++row)
+        for (std::size_t column = 0; column < preview_columns; ++column)
+            spectrum_changed |= std::abs(preview.rows[row].power_db[column] -
+                                         plain_preview.rows[row].power_db[column]) > .1f;
+    require(spectrum_changed, "Matrix carrier missing from transmit preview");
+
+    // Capture the same pre-channel source aperture with and without the
+    // independently generated carrier. Stop before running receiver search.
+    Search search{.first_ordinal = key_address, .ordinal_count = 1, .carrier_radius_hz = 0,
+                  .workers = 1, .compute = Compute::cpu};
+    Simulation simulation;
+    simulation.channel = Channel::flat;
+    simulation.carrier_hz = simulation.drift_hz_per_second = simulation.clock_ppm = 0;
+    simulation.delay_ms = simulation.spread_hz = 0;
+    const std::array<std::uint16_t, 1> payloads{173};
+    const auto aperture = [&](bool enabled) {
+        if (enabled) simulation.carrier = carrier;
+        else simulation.carrier.reset();
+        std::optional<CaptureRow> row;
+        std::stop_source stop;
+        try {
+            (void)simulate(profile, key, search, payloads, simulation, [](SessionUpdate) {}, stop.get_token(),
+                [&](CaptureRow value) {
+                    if (value.first_sample < profile.flat_offset()) return;
+                    row = std::move(value);
+                    stop.request_stop();
+                });
+        } catch (const std::runtime_error& error) {
+            if (std::string_view(error.what()) != "Matrix simulation cancelled") throw;
+        }
+        require(row.has_value(), "Matrix carrier simulation did not publish a transmit aperture");
+        return *row;
+    };
+    const auto plain = aperture(false);
+    const auto mixed = aperture(true);
+    require(plain.first_sample == mixed.first_sample && plain.sample_count == mixed.sample_count,
+            "Matrix carrier changed transmit aperture coordinates");
+    for (std::size_t i = 0; i < std::min<std::size_t>(32, mixed.sample_count); ++i) {
+        const auto additive = expected.sample(double(mixed.first_sample + i));
+        require(std::abs(std::complex<double>(mixed.iq[i]) - std::complex<double>(plain.iq[i]) - additive) < 2.e-5,
+                "Matrix simulated carrier differs from the independent source waveform");
+    }
+}
+
+void console_carrier_observed_after_channel() {
+    using namespace datapump::matrix;
+    const auto key = datapump::Crypto::amateur();
+    Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    profile.rf_shift_hz = 145e6;
+    configure_fhss(profile, Fhss{.mode = FhssMode::list, .dwell_ms = 400,
+                                 .shifts_hz = {145e6, 146e6, 147e6}});
+    const std::array<std::uint16_t, 2> payloads{173, 991};
+    Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 0, .workers = 2,
+        .compute = Compute::cpu, .keep_detector = false, .spread = false, .acquisition_window_samples = 256};
+    Simulation simulation{.channel = Channel::flat, .block_en0_db = 95., .carrier_hz = 0.,
+        .drift_hz_per_second = 0., .clock_ppm = 0., .arrival_seconds = 0., .delay_ms = 0., .spread_hz = 0.};
+    simulation.carrier = CarrierSettings{.data_watts = .002, .helper_watts = 40.,
+                                          .callsign = "K1TEST", .aux_only = "40W"};
+    for (bool blackout : {false, true}) {
+        if (blackout) simulation.path_gains.push_back({{0., profile.word_offset(0, payloads.size()) / profile.iq_rate_hz()}, std::nullopt});
+        std::vector<std::uint16_t> decoded;
+        unsigned completions = 0, auxiliary = 0;
+        simulate(profile, key, search, payloads, simulation, [&](SessionUpdate update) {
+            for (const auto& receipt : update.receipts) {
+                if (receipt.decision == Decision::data) decoded.push_back(receipt.payload.value());
+                if (receipt.decision == Decision::complete) ++completions;
+            }
+        }, {}, {}, {}, [&](CaptureRow row) {
+            if (row.auxiliary) ++auxiliary;
+        });
+        if (!blackout) {
+            require(std::ranges::equal(decoded, payloads) && completions == 1 && auxiliary >= 2,
+                    "Matrix receiver lost FHSS Auxiliary, DATA, or scored quiet");
+        } else {
+            require(!auxiliary && decoded.empty() && !completions,
+                    "Matrix displayed transmitted data or Auxiliary through a complete channel blackout");
+        }
+    }
+
+    // Offset pilots are not orthogonal to a 16 ms DATA projection. A
+    // 40 W combined beacon must not mask 2 mW DATA in this flat channel.
+    for (unsigned dwell : {400u, 4000u}) {
+        Profile mfsk{.copies = 2, .address_mode = AddressMode::utc, .waveform = Waveform::mid_15_62,
+                     .coded_mfsk = true, .mfsk_looks = 4};
+        mfsk.rf_shift_hz = 145e6;
+        configure_fhss(mfsk, Fhss{.mode = FhssMode::list, .dwell_ms = dwell,
+                                    .shifts_hz = {145e6, 146e6, 147e6}});
+        search.carrier_radius_hz = 31.25;
+        Simulation offset{.channel = Channel::flat, .block_en0_db = 90., .carrier_hz = 17.,
+            .drift_hz_per_second = 0., .clock_ppm = 18., .arrival_seconds = 0., .delay_ms = 0.,
+            .spread_hz = 0., .scheduled_data_utc = utc_data_start_at_or_after(
+                UtcTime{std::chrono::seconds{1'800'000'000}}, mfsk)};
+        offset.carrier = CarrierSettings{.data_watts = .002, .helper_watts = 40., .callsign = "K1TEST"};
+        std::vector<std::uint16_t> decoded;
+        unsigned completions = 0, identified = 0;
+        simulate(mfsk, key, search, payloads, offset, [&](SessionUpdate update) {
+            for (const auto& receipt : update.receipts) {
+                if (receipt.decision == Decision::data) decoded.push_back(receipt.payload.value());
+                if (receipt.decision == Decision::complete) ++completions;
+            }
+        }, {}, {}, {}, [&](CaptureRow row) {
+            if (!row.auxiliary || row.auxiliary->callsign.empty()) return;
+            require(row.auxiliary->callsign == "K1TEST" &&
+                    std::abs(row.auxiliary->frequency_hz - 3067.) < .5,
+                    "Matrix Auxiliary misidentified a shifted beacon");
+            ++identified;
+        });
+        require(identified >= 10, "Matrix Auxiliary lost repeated shifted callsigns");
+        require(std::ranges::equal(decoded, payloads) && completions == 1,
+                "Strong offset pilots masked Matrix MFSK DATA or physical closure");
+    }
+}
+
+void console_carrier_power_and_timing() {
+    using namespace datapump::matrix;
+    const Profile profile{};
+    const double rate = profile.iq_rate_hz();
+    const auto samples = static_cast<std::uint64_t>(rate * 2);
+    CarrierSettings settings{.data_watts = .01, .helper_watts = 1, .ratio_limit_db = 10};
+    const CarrierWaveform capped(profile, settings, 0, samples);
+    require(std::abs(capped.pilot_watts() + capped.auxiliary_watts() - .1) < 1.e-12 &&
+            std::abs(capped.auxiliary_watts() - .1 * datapump::helper::auxiliary_power_fraction) < 1.e-12,
+            "Matrix shared Helper power did not respect the ratio ceiling");
+
+    const CarrierSettings beacon{.data_watts = .002, .helper_watts = 40., .callsign = "K1TEST"};
+    const CarrierWaveform paired(profile, beacon, 0, samples);
+    const double high_watts = paired.pilot_watts() / (1 + std::pow(10., -.3));
+    require(std::abs(high_watts * std::pow(10., -.9) - paired.auxiliary_watts()) < 1.e-10 &&
+            std::abs(paired.auxiliary_watts() + paired.pilot_watts() - 39.998) < 1.e-10 &&
+            paired.auxiliary_watts() > 3.,
+            "Matrix beacon power did not follow both pilots above weak DATA");
+
+    // Measure the emitted components over twenty complete metadata records.
+    // The ordinary 8 kHz waveform has no FHSS or burst edges in this aperture.
+    {
+        Profile ordinary;
+        ordinary.waveform = Waveform::mid_15;
+        const auto iq_rate = ordinary.iq_rate_hz();
+        require(iq_rate == 8000 && !ordinary.fhss.enabled(), "Unexpected Matrix power fixture geometry");
+        const CarrierWaveform waveform(ordinary, beacon, 0, static_cast<std::uint64_t>(10 * iq_rate));
+        const auto frequencies = carrier_frequencies(ordinary);
+        constexpr std::size_t count = 64000;
+        const auto first = static_cast<std::uint64_t>(.8 * iq_rate);
+        std::vector<std::complex<double>> emitted(count);
+        std::complex<double> high{}, low{};
+        const auto reference = [&](double hz, double index) {
+            return std::polar(1., 2 * std::numbers::pi *
+                std::remainder((hz - ordinary.transmit_audio_center_hz()) * index / iq_rate, 1.));
+        };
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto index = double(first + i);
+            emitted[i] = waveform.sample(index);
+            high += emitted[i] * std::conj(reference(frequencies.high_hz, index));
+            low += emitted[i] * std::conj(reference(frequencies.low_hz, index));
+        }
+        high /= double(count);
+        low /= double(count);
+        double residual = 0;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto index = double(first + i);
+            residual += std::norm(emitted[i] - high * reference(frequencies.high_hz, index) -
+                                             low * reference(frequencies.low_hz, index));
+        }
+        const double expected_high = (beacon.helper_watts - beacon.data_watts) /
+            (1 + std::pow(10., -.3) + std::pow(10., -.9));
+        const double measured_high = std::norm(high) * beacon.data_watts;
+        const double measured_low = std::norm(low) * beacon.data_watts;
+        const double measured_aux = residual / count * beacon.data_watts;
+        require(std::abs(measured_high / expected_high - 1) < .005 &&
+                std::abs(measured_low / (expected_high * std::pow(10., -.3)) - 1) < .005 &&
+                std::abs(measured_aux / (expected_high * std::pow(10., -.9)) - 1) < .015,
+                "Matrix emitted high, low or Auxiliary power disagrees with the 0, -3, -9 dB split");
+    }
+
+    const std::array<std::pair<std::string_view, double>, 7> choices{{
+        {"+3dB", .01 * std::pow(10., .3)}, {"-3dB", .01 * std::pow(10., -.3)},
+        {"-20dB", .0001}, {"40W", 40}, {"4W", 4}, {"100mW", .1}, {"2mW", .002}}};
+    for (const auto& [choice, watts] : choices) {
+        settings.aux_only = choice;
+        const CarrierWaveform auxiliary(profile, settings, 0, samples);
+        require(auxiliary.pilot_watts() == 0 && std::abs(auxiliary.auxiliary_watts() - watts) < 1.e-12,
+                "Matrix Aux-only selection emitted pilots or used the wrong power");
+        // Measure one complete, ungated 400 ms record away from the burst edges.
+        double mean = 0;
+        constexpr unsigned count = 3200;
+        for (unsigned i = 0; i < count; ++i)
+            mean += std::norm(auxiliary.sample(rate * (.8 + .4 * (i + .5) / count)));
+        mean /= count;
+        require(std::abs(mean / (watts / settings.data_watts) - 1) < .003,
+                "Matrix auxiliary waveform mean does not match the selected power");
+    }
+
+    settings.aux_only = "2mW";
+    settings.callsign.clear();
+    const CarrierWaveform blank(profile, settings, 0, samples);
+    settings.callsign = "K1TEST";
+    const CarrierWaveform named(profile, settings, 0, samples);
+    double difference = 0, blank_energy = 0;
+    for (unsigned i = 0; i < 512; ++i) {
+        const auto t = rate * (.212 + .18 * (i + .5) / 512);
+        blank_energy += std::norm(blank.sample(t));
+        difference += std::norm(blank.sample(t) - named.sample(t));
+    }
+    require(blank_energy > 0 && difference > .01 * blank_energy,
+            "Matrix blank callsign suppressed the auxiliary or named metadata was ignored");
+
+    // Pilots remain phase coherent across a DATA word boundary, even when
+    // the boundary falls inside a metadata record.
+    settings.aux_only = "Off";
+    settings.helper_watts = .03;
+    settings.ratio_limit_db = 20;
+    const auto boundary = profile.word_offset(0, 1);
+    const CarrierWaveform continuous(profile, settings, 0, boundary * 2);
+    const auto frequencies = carrier_frequencies(profile);
+    const auto pilot_projection = [&](double first) {
+        std::complex<double> sum{};
+        constexpr unsigned count = 256;
+        for (unsigned i = 0; i < count; ++i) {
+            const double index = first + i;
+            const double cycles = (frequencies.high_hz - profile.transmit_audio_center_hz()) * index / rate;
+            sum += continuous.sample(index) * std::polar(1., -2 * std::numbers::pi * cycles);
+        }
+        return sum / double(count);
+    };
+    const auto before = pilot_projection(double(boundary) - 512);
+    const auto after = pilot_projection(double(boundary) + 256);
+    require(std::abs(before) > .1 && std::abs(after - before) < .03 * std::abs(before),
+            "Matrix pilot phase or amplitude reset at a DATA word boundary");
+
+    Profile short_hop{.copies = 1, .waveform = Waveform::fast_62};
+    Profile long_hop = short_hop;
+    configure_fhss(short_hop, Fhss{.mode = FhssMode::list, .dwell_ms = 400, .shifts_hz = {145e6, 146e6}});
+    configure_fhss(long_hop, Fhss{.mode = FhssMode::list, .dwell_ms = 4000, .shifts_hz = {145e6, 146e6}});
+    const CarrierWaveform short_carrier(short_hop, settings, 0, short_hop.iq_rate() * 9);
+    const CarrierWaveform long_carrier(long_hop, settings, 0, long_hop.iq_rate() * 9);
+    const auto at = [](const CarrierWaveform& carrier, const Profile& p, double t) {
+        return std::abs(carrier.sample(t * p.iq_rate_hz()));
+    };
+    require(at(short_carrier, short_hop, .01) == 0 && at(long_carrier, long_hop, .01) == 0 &&
+            at(short_carrier, short_hop, .05) > .1 && at(long_carrier, long_hop, .05) == 0 &&
+            at(short_carrier, short_hop, .39) == 0 && at(long_carrier, long_hop, .39) > .1 &&
+            at(long_carrier, long_hop, 4.01) == 0,
+            "Matrix Helper did not follow the selected physical FHSS dwell gates");
+
+    bool rejected = false;
+    try {
+        Profile sub9;
+        sub9.waveform = Waveform::sub9;
+        (void)CarrierWaveform(sub9, settings, 0, 100);
+    } catch (const std::invalid_argument&) { rejected = true; }
+    require(rejected, "Matrix accepted a carrier waveform outside the Sub9 IQ bandwidth");
+}
+
+void console_carrier_preserves_quiet_slots() {
+    using namespace datapump::matrix;
+    Profile profile{.copies = 1, .cells_per_tone = short_wide_offset_hold,
+        .position_pool = PositionPool::hf_wide_offset, .address_mode = AddressMode::utc,
+        .waveform = Waveform::fast_62, .wide_eme_capture = true};
+    const auto key = datapump::Crypto::amateur();
+    const std::array<std::uint16_t, 3> payloads{173, quiet_transmit_slot, 991};
+    Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 0,
+                  .workers = 1, .compute = Compute::cpu};
+    Simulation simulation;
+    simulation.channel = Channel::flat;
+    simulation.carrier_hz = simulation.drift_hz_per_second = simulation.clock_ppm = 0;
+    simulation.delay_ms = simulation.spread_hz = 0;
+    simulation.inter_message_quiet_slots = 1;
+    simulation.carrier = CarrierSettings{.data_watts = .01, .helper_watts = .02};
+    bool quiet = false, resumed = false, silent = true;
+    std::stop_source stop;
+    try {
+        (void)simulate(profile, key, search, payloads, simulation, [](SessionUpdate) {}, stop.get_token(),
+            [&](CaptureRow row) {
+                const auto word = profile.word_index(0, row.first_sample);
+                if (word == 1) {
+                    quiet = true;
+                    silent &= std::ranges::all_of(std::span(row.iq).first(row.sample_count),
+                        [](Sample sample) { return sample == Sample{}; });
+                } else if (word == 2) {
+                    resumed = std::ranges::any_of(std::span(row.iq).first(row.sample_count),
+                        [](Sample sample) { return sample != Sample{}; });
+                    stop.request_stop();
+                }
+            });
+    } catch (const std::runtime_error& error) {
+        if (std::string_view(error.what()) != "Matrix simulation cancelled") throw;
+    }
+    require(quiet && silent && resumed, "Matrix carrier crossed a scheduled quiet slot or failed to resume");
 }
 
 void simulation_uses_fresh_gaussian_background() {
@@ -8076,6 +8397,13 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--helper-carrier") {
+            console_carrier_simulation_and_preview();
+            console_carrier_observed_after_channel();
+            console_carrier_power_and_timing();
+            console_carrier_preserves_quiet_slots();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--clock-sync") {
             utc_calendar_reacquires_from_capture();
             return 0;
@@ -8211,6 +8539,10 @@ int main(int argc, const char* const* argv) {
         automatic_flat_word_respects_reserve_and_search_work();
         cover_geometry();
         helper_is_independent();
+        console_carrier_simulation_and_preview();
+        console_carrier_observed_after_channel();
+        console_carrier_power_and_timing();
+        console_carrier_preserves_quiet_slots();
         simulated_tx_scope_bound();
         simulation_uses_fresh_gaussian_background();
         false_admission_simulation();

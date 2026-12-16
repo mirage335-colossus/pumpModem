@@ -15,6 +15,7 @@
 #include "datapump/clock_sync.hpp"
 #include "datapump/qr.hpp"
 #include "datapump/execution.hpp"
+#include "datapump/helper_carrier.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/radio.hpp"
 #include "datapump/matrix/preview.hpp"
@@ -384,13 +385,19 @@ std::string power_triplet(double watts) {
 std::string radio_report_text(const datapump::matrix::RadioPower& power,
                               const datapump::matrix::RadioDriveReport& report) {
     std::ostringstream text;
-    text<<(power.helper?"Helper calibrated transmit estimate\n":"Helper-off calibrated transmit estimate\n")
+    text<<(power.carrier?"Console carrier calibrated transmit estimate\n":
+        power.helper?"Helper calibrated transmit estimate\n":"Helper-off calibrated transmit estimate\n")
         <<"Requested FSK: "<<power_triplet(power.fsk_watts)<<"\n"
         <<"Requested shaped cover: "<<power_triplet(power.cover_watts)<<"\n"
-        <<"Composite mean: "<<power_triplet(report.composite_mean_watts)<<"\n"
-        <<"Sampled composite peak: "<<power_triplet(report.sampled_peak_watts)<<"\n"
-        <<"Reconstructed PEP: "<<power_triplet(report.reconstructed_pep_watts)<<"\n"
-        <<"Calibrated radio PEP reference: "<<power_triplet(report.calibrated_pep_watts)<<"\n";
+        <<"Composite mean: "<<power_triplet(report.composite_mean_watts)<<"\n";
+    if(power.carrier) {
+        if(report.helper_mean_watts)text<<"Estimated carrier mean: "<<power_triplet(*report.helper_mean_watts)<<"\n";
+        text<<"Composite PEP upper bound: "<<power_triplet(report.reconstructed_pep_watts)<<"\n";
+    } else {
+        text<<"Sampled composite peak: "<<power_triplet(report.sampled_peak_watts)<<"\n"
+            <<"Reconstructed PEP: "<<power_triplet(report.reconstructed_pep_watts)<<"\n";
+    }
+    text<<"Calibrated radio PEP reference: "<<power_triplet(report.calibrated_pep_watts)<<"\n";
     if(power.helper) {
         text<<"Requested Helper: high pilot "<<power.helper->high_pilot_to_data_db
             <<" dB / DATA · auxiliary ";
@@ -453,6 +460,12 @@ struct Controller::Impl {
         choice(fields[index(Field::matrix_radio_fsk_unit)],"mw",{{"w","W"},{"mw","mW"},{"uw","uW"},{"dbm","dBm"}});
         choice(fields[index(Field::matrix_radio_cover_unit)],"mw",{{"w","W"},{"mw","mW"},{"dbm","dBm"}});
         choice(fields[index(Field::matrix_radio_reference_unit)],"w",{{"w","W"},{"mw","mW"},{"dbm","dBm"}});
+        choice(fields[index(Field::matrix_carrier_power)],"0",{{"0","Off"},{"1500","1.5 kW"},{"100","100 W"},
+            {"40","40 W"},{"10","10 W"},{"4","4 W"},{"1","1 W"},{"0.1","100 mW"},{"0.002","2 mW"},{"0.001","1 mW"}});
+        choice(fields[index(Field::matrix_carrier_ratio)],"90",{{"10","10 dB"},{"20","20 dB"},{"40","40 dB"},
+            {"60","60 dB"},{"80","80 dB"},{"90","90 dB"}});
+        choice(fields[index(Field::matrix_aux_only)],"Off",{{"Off","Off"},{"+3dB","+3dB"},{"-3dB","-3dB"},
+            {"-20dB","-20dB"},{"40W","40W"},{"4W","4W"},{"100mW","100mW"},{"2mW","2mW"}});
         choice(fields[index(Field::matrix_helper_tx)],"off",{{"off","Off"},{"on","On · experimental Helper waveform"}});
         choice(fields[index(Field::matrix_helper_aux_mode)],"off",{{"off","Off"},{"on","On"}});
         choice(fields[index(Field::matrix_helper_live_assist)],"off",{{"off","Off"},{"on","On · guarded receiver assistance"}});
@@ -1038,7 +1051,16 @@ struct Controller::Impl {
     }
     void select_message(std::string_view id) {
         const auto anchor=messages.latest_data(id);
-        if(!anchor)return;
+        if(!anchor) {
+            if(messages.is_auxiliary(id)) {
+                messages.select(id,signals(),signal_detail());
+                unavailable_message=id;
+                history_dragging=false;
+                resume_history_after_idle();
+                ++revision;
+            }
+            return;
+        }
         if(!transmitting_plots()&&anchor->generation==receive_generation&&
            waterfall.seek_data(anchor->sample,anchor->ordinal)) {
             fields[index(Field::matrix_scope_view)].selected=receive_scope_view;
@@ -1055,7 +1077,7 @@ struct Controller::Impl {
         }
     }
     void show_unavailable_message() {
-        if(signals().selected!=unavailable_message||unavailable_message.empty())return;
+        if(signals().selected!=unavailable_message||unavailable_message.empty()||messages.is_auxiliary(unavailable_message))return;
         const std::string_view notice=transmitting_plots()?"\nPlots are showing transmit output.":
             "\nPlot samples for this message are outside the current receive history.";
         auto& text=signal_detail().text;
@@ -1171,7 +1193,61 @@ struct Controller::Impl {
         fields[index(Field::matrix_hopping)].display_text=automatic?"Off (Auto)":"";
     }
 
+    void store_carrier(launch_command::MatrixLinkPatch& settings) const {
+        const auto& power=fields[index(Field::matrix_carrier_power)].selected;
+        const auto& ratio=fields[index(Field::matrix_carrier_ratio)].selected;
+        const auto& call=fields[index(Field::matrix_carrier_callsign)].text;
+        const auto& aux=fields[index(Field::matrix_aux_only)].selected;
+        settings.helper_power_w=power=="0"?std::nullopt:std::optional{std::stod(power)};
+        settings.helper_ratio_limit_db=ratio=="90"?std::nullopt:std::optional{std::stod(ratio)};
+        settings.helper_callsign=call.empty()&&power=="0"&&aux=="Off"?std::nullopt:std::optional{call};
+        settings.aux_only=aux=="Off"?std::nullopt:std::optional{aux};
+    }
+
+    std::optional<datapump::matrix::CarrierSettings> console_carrier() const {
+        const auto& aux=fields[index(Field::matrix_aux_only)].selected;
+        const auto power=std::stod(fields[index(Field::matrix_carrier_power)].selected);
+        if(!power&&aux=="Off")return {};
+        return datapump::matrix::CarrierSettings{
+            .data_watts=declared_fsk_watts().value_or(0.),.helper_watts=power,
+            .ratio_limit_db=std::stod(fields[index(Field::matrix_carrier_ratio)].selected),
+            .callsign=fields[index(Field::matrix_carrier_callsign)].text,.aux_only=aux};
+    }
+
+    void carrier_changed() {
+        store_carrier(accepted_link_settings);
+        if(!link_command_edited)
+            fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(accepted_link_settings);
+        update_helper_fields();
+        ++revision;
+    }
+
     void update_helper_fields() {
+        const bool aux_only=fields[index(Field::matrix_aux_only)].selected!="Off";
+        fields[index(Field::matrix_carrier_power)].enabled=!aux_only;
+        fields[index(Field::matrix_carrier_ratio)].enabled=!aux_only;
+        auto& status=fields[index(Field::matrix_carrier_status)];
+        status.text.clear();
+        const auto carrier=console_carrier();
+        if(carrier) {
+            fields[index(Field::matrix_helper_tx)].selected="off";
+            fields[index(Field::matrix_helper_live_tx)].selected="off";
+            try {
+                const auto p=profile();
+                const datapump::matrix::CarrierWaveform source(p,*carrier,0,p.block_samples());
+                std::ostringstream text;
+                text<<std::setprecision(4);
+                if(!source.peak_amplitude())text<<"No power left after FSK";
+                else {
+                    if(!aux_only) {
+                        const auto high=source.pilot_watts()/(1+datapump::helper::low_pilot_relative_power);
+                        text<<"High "<<high<<" W · Low "<<source.pilot_watts()-high<<" W · ";
+                    }
+                    text<<"Aux "<<source.auxiliary_watts()<<" W";
+                }
+                status.text=text.str();
+            } catch(const std::exception& e) {status.text=e.what();}
+        }
         bool zero_shift=false;
         try {zero_shift=std::stod(fields[index(Field::matrix_shift)].text)==0.;}
         catch(const std::exception&) {}
@@ -1190,13 +1266,13 @@ struct Controller::Impl {
             fields[index(field)].enabled=shared_helper_settings;
         fields[index(Field::matrix_helper_aux_db)].enabled=shared_helper_settings&&
             fields[index(Field::matrix_helper_aux_mode)].selected=="on";
-        fields[index(Field::matrix_helper_tx)].enabled=guarded;
+        fields[index(Field::matrix_helper_tx)].enabled=guarded&&!carrier;
         fields[index(Field::matrix_helper_live_assist)].enabled=guarded&&!simulation_only&&
             fields[index(Field::matrix_source)].selected=="live";
         fields[index(Field::matrix_helper_sim_assist)].enabled=guarded&&
             fields[index(Field::matrix_source)].selected=="simulation";
-        fields[index(Field::matrix_helper_live_tx)].enabled=live_helper||
-            (guarded&&!simulation_only&&fields[index(Field::matrix_radio_mode)].selected=="calibrated");
+        fields[index(Field::matrix_helper_live_tx)].enabled=!carrier&&(live_helper||
+            (guarded&&!simulation_only&&fields[index(Field::matrix_radio_mode)].selected=="calibrated"));
         fields[index(Field::matrix_helper_stray_limit)].enabled=live_helper;
     }
 
@@ -1316,6 +1392,7 @@ struct Controller::Impl {
             .wide_eme_capture=capture=="wide-eme"||capture=="wide-eme-coarse"?std::optional{true}:std::nullopt,
             .wide_eme_coarse=capture=="wide-eme-coarse"?std::optional{true}:std::nullopt,
             .ordinary_eme_capture=capture=="ordinary"?std::optional{true}:std::nullopt,.doppler={},.cdma_channel={}};
+        store_carrier(settings);
         const auto& channel=fields[index(Field::matrix_cdma_channel)].selected;
         if(channel!="0")settings.cdma_channel=static_cast<unsigned>(std::stoul(channel));
         const auto& mode=fields[index(Field::matrix_fhss)].selected;
@@ -3113,6 +3190,7 @@ struct Controller::Impl {
         while(replay_capture_index<replay_captures.size()) {
             const auto& row=replay_captures[replay_capture_index];
             if(row->first_sample+row->sample_count>through)break;
+            if(row->auxiliary)messages.accept_auxiliary(*row->auxiliary,signals(),signal_detail(),receive_generation,waterfall.iq_rate());
             waterfall.push_live(row);
             ++replay_capture_index;
             updated=true;
@@ -3235,6 +3313,10 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
         settings.clock_sync.reset();
         settings.audio_error.reset();
         settings.cdma_channel.reset();
+        settings.helper_power_w.reset();
+        settings.helper_ratio_limit_db.reset();
+        settings.helper_callsign.reset();
+        settings.aux_only.reset();
         settings.fhss.reset();
         settings.fhss_dwell.reset();
         settings.fhss_list.reset();
@@ -3260,6 +3342,10 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     merge(&Patch::clock_sync);
     merge(&Patch::audio_error);
     merge(&Patch::cdma_channel);
+    merge(&Patch::helper_power_w);
+    merge(&Patch::helper_ratio_limit_db);
+    merge(&Patch::helper_callsign);
+    merge(&Patch::aux_only);
     merge(&Patch::fhss);
     merge(&Patch::fhss_dwell);
     merge(&Patch::fhss_list);
@@ -3284,6 +3370,13 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     const auto set_number=[&](Field field,double number) {
         impl_->fields[index(field)].text=launch_command::format_number(number);
     };
+    auto& carrier_power=impl_->fields[index(Field::matrix_carrier_power)];
+    carrier_power.selected=launch_command::format_number(settings.helper_power_w.value_or(0.));
+    if(std::ranges::none_of(carrier_power.options,[&](const auto& option){return option.id==carrier_power.selected;}))
+        carrier_power.options.push_back({carrier_power.selected,carrier_power.selected+" W"});
+    impl_->fields[index(Field::matrix_carrier_ratio)].selected=launch_command::format_number(settings.helper_ratio_limit_db.value_or(90.));
+    impl_->fields[index(Field::matrix_carrier_callsign)].text=settings.helper_callsign.value_or("");
+    impl_->fields[index(Field::matrix_aux_only)].selected=settings.aux_only.value_or("Off");
     set_number(Field::matrix_radio_fsk,settings.transmit_power->value);
     impl_->fields[index(Field::matrix_radio_fsk_unit)].selected=settings.transmit_power->unit;
     set_number(Field::matrix_link_loss,*settings.path_loss_db);
@@ -3399,6 +3492,8 @@ void Controller::poll() {
     if(!impl_->pending_capture.empty()) {
         for(auto& row:impl_->pending_capture) {
             impl_->captured_through=row.first_sample+row.sample_count;
+            if(row.auxiliary)impl_->messages.accept_auxiliary(*row.auxiliary,impl_->signals(),impl_->signal_detail(),
+                impl_->receive_generation,impl_->waterfall.iq_rate());
             impl_->waterfall.push_live(std::move(row));
         }
         impl_->pending_capture.clear();
@@ -3665,6 +3760,15 @@ void Controller::edit(Field field,std::string value) {
         return;
     }
     if(state.text==value)return;
+    if(field==Field::matrix_carrier_callsign) {
+        if(value.size()>16||std::ranges::any_of(value,[](unsigned char c){return c<32||c>126;})) {
+            impl_->fields[index(Field::matrix_carrier_status)].text="Use up to 16 printable ASCII characters";
+            ++impl_->revision;return;
+        }
+        state.text=std::move(value);
+        impl_->carrier_changed();
+        return;
+    }
     state.text=std::move(value);++impl_->revision;
     if(field==Field::matrix_fhss_list) {
         impl_->show_list_feedback(
@@ -3739,7 +3843,9 @@ void Controller::select(Field field,std::string value) {
     if((field==Field::matrix_cdma_channel||field==Field::matrix_fhss||field==Field::matrix_fhss_dwell)&&
        !impl_->preset_available())return;
     auto& state=impl_->fields[index(field)];
-    if((field==Field::matrix_link_rf_environment||field==Field::matrix_preamble_repeats)&&!state.enabled)return;
+    const bool carrier_control=field==Field::matrix_carrier_power||field==Field::matrix_carrier_ratio||field==Field::matrix_aux_only;
+    if((carrier_control||field==Field::matrix_helper_tx||field==Field::matrix_helper_live_tx||
+        field==Field::matrix_link_rf_environment||field==Field::matrix_preamble_repeats)&&!state.enabled)return;
     const auto found=std::find_if(state.options.begin(),state.options.end(),[&](const auto& option){return option.id==value&&option.enabled;});
     if(found==state.options.end())return;
     if(field==Field::matrix_fhss&&value=="fake-list"&&impl_->applied_fhss_list.empty()) {
@@ -3778,6 +3884,7 @@ void Controller::select(Field field,std::string value) {
     if(state.selected==value)return;
     const auto previous=state.selected;
     state.selected=std::move(value);
+    if(carrier_control) {impl_->carrier_changed();return;}
     if(field==Field::matrix_cdma_channel) {
         // Rekey without replacing manual waveform or receiver search settings.
         const auto channel=static_cast<unsigned>(std::stoul(state.selected));
@@ -4427,6 +4534,10 @@ void Controller::activate(Command command) {
         }
         radio_power=std::move(power);
     }
+    if(!noise&&(transmit||source=="simulation"||preview)) {
+        simulation.carrier=impl_->console_carrier();
+        if(radio_power)radio_power->carrier=simulation.carrier;
+    }
     auto words=std::vector<std::uint16_t>{};
     unsigned inter_message_quiet_slots=0;
     try {
@@ -4644,6 +4755,7 @@ void Controller::activate(Command command) {
                 datapump::matrix::TransmitPreviewOptions options;
                 options.cover_ratio=simulation.cover_power_ratio;
                 options.helper=simulation.helper;
+                options.carrier=simulation.carrier;
                 options.block_en0_db=simulation.block_en0_db;
                 if(simulation.scheduled_data_utc)
                     options.utc_opening=datapump::matrix::utc_opening_address(*simulation.scheduled_data_utc,
@@ -4662,7 +4774,7 @@ void Controller::activate(Command command) {
                         inter_message_quiet_slots,observe_fhss);
                 } else {
                     datapump::matrix::transmit(profile,*key,0,words,device,.7f,stop,
-                        observe_transmit,observe_tones,observe_playback,playback_gain,inter_message_quiet_slots,observe_fhss);
+                        observe_transmit,observe_tones,observe_playback,playback_gain,inter_message_quiet_slots,observe_fhss,simulation.carrier);
                 }
                 if(radio_power) {
                     std::lock_guard lock(state->mutex);

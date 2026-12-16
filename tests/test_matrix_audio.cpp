@@ -1385,6 +1385,54 @@ void require_fhss_continuous_audio_center() {
     transmitted.resize(before);
 }
 
+void require_carrier_audio() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    Profile profile;
+    profile.copies = 1;
+    profile.fhss = {.mode = FhssMode::list, .dwell_ms = 400,
+                    .shifts_hz = {14'000'000., 14'010'000.}};
+    const auto key = Crypto::amateur();
+    const std::array words{std::uint16_t{713}, std::uint16_t{42}};
+    CarrierSettings settings;
+    settings.data_watts = .01;
+    settings.helper_watts = .1;
+    settings.ratio_limit_db = 20;
+    settings.callsign = "W1TEST";
+    transmit(profile, key, 17, words, "fixture", .2f);
+    const auto baseline = transmitted.back();
+    transmit(profile, key, 17, words, "fixture", .2f, {}, {}, {}, {}, 1., 0, {}, settings);
+    const auto& mixed = transmitted.back();
+    if (mixed.size() != baseline.size()) throw std::runtime_error("Helper changed DATA duration");
+    double difference = 0;
+    for (std::size_t frame = 0; frame < mixed.size(); ++frame) {
+        if (!std::isfinite(mixed[frame]) || std::abs(mixed[frame]) > .20001)
+            throw std::runtime_error("Helper exceeded uncalibrated peak bound");
+        difference += std::abs(mixed[frame] - baseline[frame]);
+    }
+    if (difference < 1) throw std::runtime_error("Helper was absent from live PCM");
+
+    RadioPower power{.fsk_watts = .01, .calibrated_pep_watts = 10., .carrier = settings};
+    RadioDriveReport report;
+    transmit(profile, key, 17, words, "fixture", power, report);
+    if (!report.supported || !report.helper_mean_watts || *report.helper_mean_watts <= 0 ||
+        report.reconstructed_pep_watts > power.calibrated_pep_watts)
+        throw std::runtime_error("Helper calibrated playback was not reported");
+    const auto calls = playback_calls.load();
+    power.calibrated_pep_watts = .001;
+    bool rejected = false;
+    try { transmit(profile, key, 17, words, "fixture", power, report); }
+    catch (const Error&) { rejected = true; }
+    if (!rejected || report.supported || playback_calls.load() != calls)
+        throw std::runtime_error("Helper calibrated playback exceeded peak budget");
+    playback_passband = 2000;
+    rejected = false;
+    try { transmit(profile, key, 17, words, "fixture", .2f, {}, {}, {}, {}, 1., 0, {}, settings); }
+    catch (const Error&) { rejected = true; }
+    playback_passband = 24000;
+    if (!rejected) throw std::runtime_error("Helper accepted insufficient output passband");
+}
+
 void require_fhss_audio() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -1876,6 +1924,11 @@ int main(int argc, char* argv[]) {
             require_noise_playback();
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--helper-audio") {
+            require_carrier_audio();
+            std::cout << "Matrix Helper carrier PCM passed.\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--coded-audio") {
             require_extended_calibrated_transmit();
             std::cout << "Matrix coded MFSK calibrated PCM passed.\n";
@@ -2364,6 +2417,7 @@ int main(int argc, char* argv[]) {
         require_fhss_adjacent_data();
         require_fhss_continuous_audio_center();
         require_fhss_audio();
+        require_carrier_audio();
         require_noise_playback();
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";
         return 0;

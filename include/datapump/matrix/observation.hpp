@@ -1,6 +1,6 @@
 #pragma once
 
-#include "datapump/matrix/modem.hpp"
+#include "datapump/matrix/carrier.hpp"
 
 #include <array>
 #include <cstddef>
@@ -47,6 +47,7 @@ struct CaptureRow {
     std::vector<float> wide_power_db{};
     // Bounded long-simulation spectrum, independent of the cell IQ snapshot.
     std::shared_ptr<const AveragedCaptureSpectrum> averaged_spectrum;
+    std::optional<AuxiliaryObservation> auxiliary{};
 };
 
 } // namespace datapump::matrix

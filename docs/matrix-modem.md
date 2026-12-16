@@ -5051,6 +5051,98 @@ The separate emitted-composite preview shows the expected TX spectrum with the
 configured DATA noise reference and source time. It uses the native waveform,
 including the selected cover and Helper, before the propagation channel.
 
+### Console Helper Carrier
+
+**TX power** is the mean power of active FSK. **Helper Carrier Power** is
+the combined output budget. With **Aux only** Off, zero disables the carrier.
+The two pilots and the modulated Auxiliary share the smaller of the power
+remaining after FSK and the **Helper Carrier Ratio Limit** times FSK power
+(convert dB to a power ratio). A budget at or below FSK leaves no carrier.
+The low pilot runs 3 dB below the high pilot and the Auxiliary runs 9 dB
+below the high pilot. These are active mean powers. The beacon can be
+much stronger than DATA. For example, a 40 W budget with 2 mW FSK and
+the 90 dB ratio limit leaves 39.998 W for all three carriers. The Console
+shows 24.58 W for the high pilot, 12.32 W for the low pilot and 3.095 W
+for the Auxiliary. The link plan continues to use the declared FSK power
+alone.
+
+**Aux only** keeps FSK and suppresses both pilots. Its three dB choices
+are relative to FSK. Its four wattage choices specify independent Auxiliary
+power. In either case the selected power applies to the shaped record mean,
+including punctuation and symbol transitions. Retune guards, quiet slots and
+burst edges reduce whole-transmission energy. The other two power controls
+are disabled and retain their selections. In ordinary playback a common
+gain reserves peak headroom for the composite. Calibrated playback checks a
+conservative peak bound against the radio PEP reference and TX Volume.
+These controls do not set physical radio gain. Verify the radio passband,
+linearity and actual output separately. A very strong carrier can overload
+a receiver or leak into the DATA band.
+
+Enter zero to 16 printable ASCII characters in **Helper Carrier Callsign**.
+The Auxiliary repeats continuously while sending DATA, including a time
+record when the field is blank. It uses the shared nine-symbol APSK codec.
+A private confidentiality key protects the character field. The time phase
+is public, and the record carries no authentication. The link command
+contains the configured callsign in plain text. The Matrix flags are
+`--helper-power`, `--helper-ratio-limit`, `--helper-callsign` and `--aux-only`.
+For example, `--tx-power 2mW --helper-power 40W --helper-ratio-limit 20
+--helper-callsign=N0CALL` reserves 2 mW for FSK and allows 200 mW of
+additional carrier power. With `--aux-only 100mW` this becomes 2 mW of FSK
+and 100 mW of Auxiliary alone.
+
+The normal record lasts 400 ms. A 400 ms hop uses the full 320 ms flat
+interval by removing 80 ms of straight lead. All nine 20 ms transitions
+remain intact. Each full hop starts a fresh record. A partial first or last
+hop can have less time available. Word boundaries within a dwell preserve
+the carrier clock. The mixture precedes oscillator errors, propagation,
+obstruction and receiver noise. The simulator uses the CPU channel renderer
+when the Console carrier is active and reports that choice separately from
+receiver compute. The Sub9 receiver samples at 2.56 Hz and cannot represent
+these records. The Console carrier also stays out of Transmit noise and
+False Admissions. The separate guarded experiment and calibrated cover
+are incompatible with the Console carrier in calibrated playback.
+
+**Received signals** shows a measured Auxiliary frequency and reference
+level in dB relative to unit IQ, with a callsign only when recoverable.
+The live monitor and simulation replay use received IQ independently of
+DATA. A strong straight tone alone does not demonstrate a record. The
+monitor searches within 150 Hz of the expected Auxiliary frequency, looks
+for the shaped phase reversal and fits the symbol sequence. It can show
+measurements without a callsign. A previous callsign in the same receive
+session is explicitly marked as the last decoded value. This record has no
+checksum, so even a plausible-looking callsign can be wrong.
+The result is a diagnostic, never evidence of sender identity, DATA, or
+message closure. The wide EME simulation tuner can use the midpoint of
+a strong measured pilot pair to center its next frequency trial. Ordinary
+keyed DATA still confirms tuning. No joint decoding is performed.
+
+For coded MFSK, a strong off-grid carrier can leak into rectangular DATA
+projections. When a single bin in the 1250–1500 Hz guard region holds at
+least an eighth of a 16 ms look's energy outside the search aperture, the
+receiver recomputes that look with a Blackman window. The score uses the
+same hypotheses and conditional moments. The window trades some noise
+bandwidth for lower sidelobes in those looks. It needs no callsign, pilot
+phase, transmitter configuration or change to the DATA calendar.
+
+In the native flat-channel check with two 10-bit words, 8 kHz coded MFSK,
+two copies, four looks, +17 Hz offset, +18 ppm clock error, block E/N0
+90 dB and the 40 W / 2 mW example above, both words and scored quiet
+recovered at 400 ms and 4 s dwell. Before windowing, both openings failed.
+The monitor recovered the correct callsign on 25 of 26 and 18 of 21
+observations respectively. Fitting both ends of each APSK transition
+removed a one-character error seen with sequential quantization. An
+independent −21 Hz, −14 ppm check with a different callsign recovered both
+words and closure with hopping off and at both dwell lengths.
+
+At 2 µW DATA with the same 40 W budget, both openings still failed at
++17 Hz, even with block E/N0 at 90 dB. The monitor recovered the callsign
+on 25 of 26 and 19 of 21 observations. These are individual simulated
+captures, with observations counted independently of DATA decisions.
+They do not qualify radio dynamic range, delivery probability or callsign
+accuracy in other channels.
+
+### Guarded Helper experiment
+
 The guarded profile supports an experimental Helper pair and canonical
 Auxiliary waveform. Helper lead and tail are independent of DATA timing.
 The optional receiver aid measures the common carrier from observed IQ and
@@ -6387,8 +6479,8 @@ whole searches, low-power first-word trials, broader spread handling, and live
 latency and backlog measurements.
 The standard experimental profile leaves FHSS, Helper and cover off. The
 [Sub9 profile](#sub9-waveform-and-carrier) has separate operating bounds.
-Auxiliary metadata receive, wider words and wire interoperability with other
-implementations remain open. The
+Auxiliary metadata reception in weak or dispersive channels, wider words
+and wire interoperability with other implementations remain unqualified. The
 [FSK specification](../_appraisal/matrixModem-FSK.md) and the
 [detector prototype](../_appraisal/algorithms-matrixModem/detector-ui/README.md)
 retain their wider scope.

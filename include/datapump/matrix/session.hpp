@@ -3,6 +3,7 @@
 #include "datapump/matrix/receiver.hpp"
 #include "datapump/matrix/radio.hpp"
 #include "datapump/matrix/helper.hpp"
+#include "datapump/matrix/carrier.hpp"
 #include "datapump/matrix/observation.hpp"
 #include "datapump/types.hpp"
 
@@ -217,6 +218,7 @@ struct Simulation {
     unsigned fhss_loss_percent = 0;
     // Deterministic test fixture only. Normal simulations use fresh OS entropy.
     std::optional<std::uint64_t> fhss_loss_fixture_seed{};
+    std::optional<CarrierSettings> carrier{};
 };
 
 struct SessionUpdate {
@@ -295,7 +297,8 @@ void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               float amplitude, std::stop_token = {}, const Observe& = {}, const ObserveTone& = {},
               const PlaybackProgress& = {}, double playback_gain = 1.0,
-              unsigned inter_message_quiet_slots = 0, const ObservePlaybackFhss& = {});
+              unsigned inter_message_quiet_slots = 0, const ObservePlaybackFhss& = {},
+              const std::optional<CarrierSettings>& carrier = {});
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, float amplitude, std::stop_token = {}, const Observe& = {},
               const ObserveTone& = {}, const PlaybackProgress& = {}, double playback_gain = 1.0);

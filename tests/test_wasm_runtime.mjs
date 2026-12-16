@@ -247,7 +247,7 @@ const matrixDecision=()=>snapshot.controls.find(item=>item.kind==='text'&&item.l
 const matrixStatus=()=>snapshot.controls.find(item=>item.kind==='label'&&/^(?:Live - )?FSK /.test(item.text));
 const matrixScroll=()=>snapshot.controls.find(item=>item.kind==='scrollbar'&&item.label==='Waterfall history');
 const matrixReplayComplete=()=>matrixStatus()?.text.includes(' · Sim 1/1 words · closed')&&
-    control('Cancel')?.enabled===false&&control('Received messages')?.records.length===1;
+    control('Cancel')?.enabled===false&&control('Received signals')?.records.length===1;
 const matrixTransmitBits=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Transmit bits'));
 const matrixMessageText=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Message text'));
 const matrixLayout=()=>{
@@ -266,7 +266,7 @@ const matrixLayout=()=>{
     const visualization=control('Waterfall plane').geometry;
     const playback=control('Replay speed').geometry;
     const volume=control('TX Volume').geometry;
-    const text=matrixMessageText().geometry.frame,history=control('Received messages').geometry.frame;
+    const text=matrixMessageText().geometry.frame,history=control('Received signals').geometry.frame;
     const remove=control('Delete message').geometry.frame,clear=control('Clear received').geometry.frame;
     assert(scope.w>=snapshot.layout.width-2*16-32,'Matrix scope is not full width on Console');
     assert(scope.y+scope.h<=waterfall.y,'Matrix scope is not above its waterfall');
@@ -299,6 +299,16 @@ const matrixLayout=()=>{
         'A Matrix timeline plot is missing scroll or Ctrl+scroll');
 };
 matrixLayout();
+const carrierFields=['Helper Carrier Power','Helper Carrier Ratio Limit','Helper Carrier Callsign','Aux only'];
+const carrierFrames=carrierFields.map(label=>control(label).geometry.frame);
+assert(carrierFrames.every((frame,index)=>frame.y===carrierFrames[0].y&&frame.w>0&&
+    (!index||frame.x>=carrierFrames[index-1].x+carrierFrames[index-1].w)),
+    'Matrix carrier controls overlap or are not in one row');
+assert.equal(control('Aux only').selected,'Off');
+await act(2,control('Aux only').id,'40W');
+assert(!control('Helper Carrier Power').enabled&&!control('Helper Carrier Ratio Limit').enabled&&
+    control('Helper Carrier Callsign').enabled,'Aux only gated the wrong Matrix carrier controls');
+await act(2,control('Aux only').id,'Off');
 assert.equal(control('Replay speed').selected,'fit3','Matrix did not default to fitting replay into 3 s');
 assert.equal(control('Link command'),undefined,'Matrix exposed the diagnostic Link command outside Developer mode');
 assert.equal(control('Load'),undefined,'Matrix exposed Link command loading outside Developer mode');
@@ -848,14 +858,14 @@ await act(4,control('Run simulation').id);
 await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 173'),15000);
 await wait(matrixReplayComplete,15000);
 assert.equal(control('Scope view').selected,'auto','Matrix did not restore the saved receive scope when TX finished');
-assert.match(control('Selected message · exact bits').text,/0010101101/,'Matrix raw message detail lost exact bits');
+assert.match(control('Selected signal · details').text,/0010101101/,'Matrix raw message detail lost exact bits');
 assert(matrixScroll().scroll.maximum>0);
 assert.equal(matrixScroll().scroll.position,matrixScroll().scroll.maximum);
 const tailDecision=matrixDecision().text;
 assert.match(tailDecision,/^Message complete\nUTC address .* · latest scored at [\d.]+ s/,
     'Replay did not keep the last published decision and its score time visible');
-const receivedMessage=control('Received messages').records[0].id;
-await act(2,control('Received messages').id,receivedMessage);
+const receivedMessage=control('Received signals').records[0].id;
+await act(2,control('Received signals').id,receivedMessage);
 const matrixMessagePosition=matrixScroll().scroll.position;
 assert(matrixMessagePosition>0&&matrixMessagePosition<matrixScroll().scroll.maximum);
 assert.match(matrixDecision().text,/^DATA accepted · word 173/);
@@ -877,7 +887,7 @@ assert.match(matrixScope().caption,/6\.14 s window · configured word 5\.12 s/,'
 await act(16,matrixScroll().id,'',0,matrixMessagePosition+8);
 assert(matrixDecision().text.startsWith(`Message complete\nUTC address ${receivedAddress+1} ·`));
 assert.match(control('Received words and closure').text,/MESSAGE COMPLETE.*1 scored quiet slot/);
-await act(2,control('Received messages').id,receivedMessage);
+await act(2,control('Received signals').id,receivedMessage);
 assert.equal(matrixScroll().scroll.position,matrixMessagePosition);
 await act(2,control('Waterfall plane').id,'fft');
 assert.equal(matrixWaterfall().label,'Captured FFT waterfall');
@@ -913,7 +923,7 @@ assert.equal(matrixDecision().text,tailDecision,'Matrix zoom idle did not restor
 await act(2,control('Scope view').id,'input');
 await act(16,matrixScroll().id,'',1,0);
 assert.equal(matrixScroll().scroll.position,0);
-assert.equal(control('Received messages').selected,receivedMessage);
+assert.equal(control('Received signals').selected,receivedMessage);
 assert.match(matrixScope().caption,/^Captured IQ .*ending at sample 512\b/);
 await new Promise(resolve=>setTimeout(resolve,3100));
 await tick();
@@ -931,7 +941,7 @@ assert.equal(matrixScope().label,'TX tone trace');
 assert.match(matrixScope().caption,/Simulated TX source.*coherence 100%.*ending at sample 16384/);
 assert.equal(matrixWaterfall().label,'TX waterfall');
 assert.match(matrixWaterfall().caption,/Simulated TX source.*FFT bin power/);
-assert.equal(control('Received messages').records.length,1);
+assert.equal(control('Received signals').records.length,1);
 const matrixProcessingTab=snapshot.tabs.find(tab=>tab.label==='Matrix Processing');
 await act(11,matrixProcessingTab.id);
 assert.match(control('Receiver processing').text,/^Automatic · 2 workers · /);
@@ -946,8 +956,8 @@ await act(11,matrixProcessingTab.id);
 assert.equal(control('Clear received').enabled,true,'Matrix Processing lost the shared Clear received action');
 await act(4,control('Clear received').id);
 await act(11,matrixConsoleTab.id);
-assert.equal(control('Received messages').records.length,0);
-assert.equal(control('Selected message · exact bits').text,'');
+assert.equal(control('Received signals').records.length,0);
+assert.equal(control('Selected signal · details').text,'');
 assert.equal(matrixScroll().scroll.maximum,0,'Matrix Clear left replay plot history');
 assert.equal(control('Replay').enabled,false,'Matrix Clear left the discarded replay available');
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
@@ -1194,18 +1204,18 @@ await act(4,control('Run simulation').id);
 await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 173'),15000);
 await wait(matrixReplayComplete,15000);
 assert.match(matrixWaterfall().caption,/1\.25 mHz steps \/ 5\.00 mHz resolution/);
-assert.equal(control('Received messages').records.length,1);
+assert.equal(control('Received signals').records.length,1);
 await act(1,control('Link command').id,'--modem matrix --carrier auto --path-loss-db 100 --spread-preset none --waveform 62.5');
 await act(4,control('Load').id);
 await act(4,control('Run simulation').id);
 await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 173'),15000);
 await wait(matrixReplayComplete,15000);
-const fastMessage=control('Received messages').records[0].id;
-await act(2,control('Received messages').id,fastMessage);
+const fastMessage=control('Received signals').records[0].id;
+await act(2,control('Received signals').id,fastMessage);
 assert.match(matrixDecision().text,/^DATA accepted · word 173\nUTC address /);
 const fastReceivedAddress=Number(matrixDecision().text.match(/UTC address (\d+)/)?.[1]);
 assert(fastReceivedAddress>0,'Matrix compact DATA omitted its UTC key address');
-const fastAddressRange=control('Selected message · exact bits').text.match(/UTC addresses (\d+)–(\d+)/);
+const fastAddressRange=control('Selected signal · details').text.match(/UTC addresses (\d+)–(\d+)/);
 assert.equal(Number(fastAddressRange?.[1]),fastReceivedAddress);
 const fastClosingAddress=Number(fastAddressRange?.[2]);
 assert.equal(fastClosingAddress,fastReceivedAddress+1,

@@ -36,7 +36,7 @@ struct WorkspaceUse {
     unsigned workers = 0;
     unsigned renderer_adapters = 0;
     unsigned scoring_adapters = 0;
-    // Additional, already-sized simulation source and staging storage.
+    // Additional, already-sized source, staging and observation storage.
     std::uint64_t simulation_source_bytes = 0;
     // Set to zero when the caller intentionally omits worker stack charging.
     std::size_t worker_stack_bytes = 0;

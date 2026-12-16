@@ -463,6 +463,24 @@ void invalid_commands() {
 }
 void matrix_link_commands() {
     using namespace launch_command;
+    for(const std::string aux:{"Off","+3dB","-3dB","-20dB","40W","4W","100mW","2mW"}) {
+        MatrixLinkPatch helper;
+        helper.helper_power_w=.1;
+        helper.helper_ratio_limit_db=40;
+        helper.helper_callsign="--A's call";
+        helper.aux_only=aux;
+        check(parse_matrix_link(format_matrix_link(helper))==helper,
+              "Matrix Helper options did not round trip");
+    }
+    const auto no_call=parse_matrix_link("--helper-power 100mW --helper-callsign= --aux-only Off");
+    check(no_call.helper_power_w==.1&&no_call.helper_callsign==""&&no_call.aux_only=="Off"&&
+          parse_matrix_link(format_matrix_link(no_call))==no_call,
+          "Matrix Helper empty callsign or power was lost");
+    for(const auto bad:{"--helper-power -1","--helper-ratio-limit 30","--helper-interval never",
+                         "--aux-only 1W","--helper-callsign '12345678901234567'",
+                         "--helper-callsign 'line\nbreak'","--helper-power 0 --helper-power 1",
+                         "--helper-callsign= --helper-callsign=test"})
+        rejects([&]{(void)parse_matrix_link(bad);},"Invalid Matrix Helper option accepted");
     const auto full=parse_matrix_link("'./GUI location/datapump-gui' --modem=matrix --tx-power '4.125 mW' "
         "--path-loss-db=156.75 --noise-dbm-hz -174.25 --extra-margin-db 3.125 --oscillator crystal "
         "--rf-oscillator baseband-clock --spread-preset acoustic-worst --shift='-0.125 kHz' --waveform 6.25 "

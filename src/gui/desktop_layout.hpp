@@ -91,6 +91,8 @@ enum class Slot {
     matrix_fhss, matrix_fhss_dwell, matrix_fhss_list, matrix_fhss_status, matrix_fhss_apply,
     matrix_clock_accuracy, matrix_clock_region, matrix_clock_offset, matrix_audio_error,
     matrix_clock_suite_frame, matrix_clock_suite_title, matrix_clock_suite_settings, matrix_clock_suite_run,
+    matrix_carrier_power, matrix_carrier_ratio,
+    matrix_carrier_callsign, matrix_aux_only, matrix_carrier_status,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -315,20 +317,21 @@ struct DesktopLayout {
         const int matrix_link_second_y=matrix_link_first_y+matrix_link_row_spacing;
         const int matrix_clock_y=matrix_link_second_y+matrix_link_row_spacing;
         const int matrix_key_y=matrix_clock_y+matrix_link_row_spacing;
-        const int matrix_operation_y=matrix_key_y+matrix_link_row_spacing;
+        const int matrix_helper_y=matrix_key_y+matrix_link_row_spacing;
+        const int matrix_operation_y=matrix_helper_y+matrix_link_row_spacing;
         const int matrix_draft_action_y=matrix_operation_y+matrix_link_control_height+2;
         const int matrix_message_y=matrix_draft_action_y+compact_action_height;
-        const int matrix_message_height=matrix_height(28,50);
+        const int matrix_message_height=matrix_height(24,46);
         const bool matrix_tiny=height<matrix_min_height;
         const int matrix_browser_header_y=matrix_message_y+matrix_message_height+4;
         const int matrix_signals_y=matrix_browser_header_y+21;
-        const int matrix_signals_height=matrix_height(32,77);
+        const int matrix_signals_height=matrix_height(16,61);
         const int matrix_browser_action_width=std::min(112,matrix_waterfall_width/4);
         const int matrix_delete_signal_x=matrix_inset+matrix_waterfall_width-matrix_browser_action_width;
-        const int matrix_scope_frame_h=matrix_height(matrix_tiny?32:40,79);
+        const int matrix_scope_frame_h=matrix_height(matrix_tiny?16:24,63);
         constexpr int matrix_scope_selector_height=22,matrix_scope_selector_width=124;
         const int matrix_scope_y=matrix_signals_y+matrix_signals_height+4;
-        const int matrix_waterfall_y=matrix_scope_y+matrix_scope_frame_h+22;
+        const int matrix_waterfall_y=matrix_scope_y+matrix_scope_frame_h+18;
         constexpr int matrix_control_height=26,matrix_control_gap=8;
         const int matrix_playback_y=height-margin-matrix_control_height;
         const int matrix_view_y=matrix_playback_y-label_height-6-matrix_control_height;
@@ -355,7 +358,7 @@ struct DesktopLayout {
                 matrix_tabs_y,matrix_qr_choice_width,28};
         }
         constexpr int matrix_qr_y=fast_page_top+4;
-        const int matrix_qr_size=std::min(matrix_operation_y-label_height-4-matrix_qr_y,
+        const int matrix_qr_size=std::min(matrix_helper_y-label_height-4-matrix_qr_y,
                                           std::max(116,matrix_width-1004));
         const int matrix_command_width=std::min(matrix_width,matrix_developer_mode?
             std::clamp(matrix_width/4,230,330):matrix_qr_size);
@@ -452,6 +455,18 @@ struct DesktopLayout {
         out[Slot::matrix_observer_ratio]={matrix_key_x,matrix_key_text_y,
             std::min(matrix_observer_ratio_width,matrix_key_text_width),matrix_key_text_line_height};
         out[Slot::matrix_resume_key]={matrix_resume_x,matrix_key_y,matrix_resume_width,matrix_link_control_height};
+        // The carrier row spans the window below the QR code and key controls.
+        constexpr std::array matrix_carrier_controls{Slot::matrix_carrier_power,Slot::matrix_carrier_ratio,
+            Slot::matrix_carrier_callsign,Slot::matrix_aux_only};
+        constexpr std::array matrix_carrier_widths{158,184,194,112};
+        int matrix_carrier_x=matrix_inset;
+        for(std::size_t i=0;i<matrix_carrier_controls.size();++i) {
+            out[matrix_carrier_controls[i]]={matrix_carrier_x,matrix_helper_y,
+                matrix_carrier_widths[i],matrix_link_control_height};
+            matrix_carrier_x+=matrix_carrier_widths[i]+matrix_control_gap;
+        }
+        out[Slot::matrix_carrier_status]={matrix_carrier_x,matrix_helper_y,
+            std::max(0,width-matrix_inset-matrix_carrier_x),matrix_link_control_height};
         const bool matrix_compact_operations=width<1100;
         const int matrix_operation_width=matrix_compact_operations?104:std::clamp(matrix_width/5,138,196);
         constexpr int matrix_cancel_width=160; // Leaves room for "Cancel quiet wait" and button padding.

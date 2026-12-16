@@ -81,13 +81,13 @@ Control console_message_editor(Field field,const char* label) {
     return value;
 }
 Control console_signals() {
-    auto value=matrix_page(Kind::list,Field::matrix_signals,Command::none,Page::console,3,"Received messages");
+    auto value=matrix_page(Kind::list,Field::matrix_signals,Command::none,Page::console,3,"Received signals");
     value.slot=Slot::matrix_signals;
     value.scrollable=true;
     value.follow_tail=true;
     value.reveal_selection=true;
     value.list_row_height=32;
-    value.empty_text="No received messages yet";
+    value.empty_text="No received signals yet";
     return value;
 }
 Control console_header_action(Command command,Slot slot,const char* label,const char* help,unsigned instance=0) {
@@ -158,6 +158,7 @@ bool owns(Field field) {
            field==Field::matrix_link_capture||field==Field::matrix_preamble_repeats||
            field==Field::matrix_header_status||field==Field::matrix_link_preset||field==Field::matrix_link_doppler||
            field==Field::matrix_cdma_channel||
+           (field>=Field::matrix_carrier_power&&field<=Field::matrix_carrier_status)||
            (field>=Field::matrix_fhss&&field<=Field::matrix_fhss_status)||
            (field>=Field::matrix_clock_accuracy&&field<=Field::matrix_audio_error);
 }
@@ -291,6 +292,21 @@ const std::vector<Control>& screen() {
                     "Both key modes use the same estimate. "
                     "An observer using the public key can also run the Matrix decoder.");
             c.slot=Slot::matrix_observer_ratio;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_carrier_power,Command::none,Page::console,2,"Helper Carrier Power",
+                    "Select the combined output power budget. The FSK power is reserved first and Helper uses the remaining budget.");
+            c.slot=Slot::matrix_carrier_power;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_carrier_ratio,Command::none,Page::console,2,"Helper Carrier Ratio Limit",
+                    "Cap the remaining Helper Carrier power relative to the FSK transmission power.");
+            c.slot=Slot::matrix_carrier_ratio;return c;}(),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_carrier_callsign,Command::none,Page::console,2,"Helper Carrier Callsign",
+                    "Enter up to 16 printable ASCII characters. Blank is allowed. The auxiliary repeats this record throughout transmission.");
+            c.slot=Slot::matrix_carrier_callsign;c.byte_limit=16;return c;}(),
+        [] {auto c=matrix_page(Kind::choice,Field::matrix_aux_only,Command::none,Page::console,2,"Aux only",
+                    "Suppress Helper pilots. The auxiliary power is additive to FSK, relative in dB or absolute in watts.");
+            c.slot=Slot::matrix_aux_only;return c;}(),
+        [] {auto c=matrix_page(Kind::label,Field::matrix_carrier_status,Command::none,Page::console,2,"",
+                    "Effective Helper Carrier power and configuration status.");
+            c.slot=Slot::matrix_carrier_status;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),
         console_header_action(Command::acknowledge_key_failure,Slot::matrix_resume_key,"Resume key",
                               "Acknowledge the keyfile failure and resume using the previously loaded key.",1),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_source,Command::none,Page::console,2,"Operation",
@@ -329,7 +345,7 @@ const std::vector<Control>& screen() {
         console_signals(),
         console_header_action(Command::matrix_delete_signal,Slot::matrix_delete_signal,"Delete message",
                               "Delete the selected received message, including a provisional message."),
-        console_readout(Field::matrix_signal_detail,Slot::matrix_signal_detail,"Selected message · exact bits"),
+        console_readout(Field::matrix_signal_detail,Slot::matrix_signal_detail,"Selected signal · details"),
         [] {auto value=console_plot(Bitmap::matrix_scope,Slot::matrix_scope,"Observed IQ trace",
                     "Captured I/Q or narrowband tone measurements. Long-hold excerpts are shown side by side when the elapsed-time scale is too wide. Ctrl+wheel zooms in or out. Live follow and normal zoom resume after three seconds.");
             value.hide_label=true;value.wide_bitmap=true;return value;}(),

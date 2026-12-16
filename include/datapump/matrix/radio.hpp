@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/matrix/helper.hpp"
+#include "datapump/matrix/carrier.hpp"
 
 #include <optional>
 #include <string>
@@ -13,6 +14,9 @@ struct RadioPower {
     double calibrated_pep_watts = 100;
     std::optional<HelperTransmit> helper;
     double helper_stray_limit_db = -30;
+    // Console carrier settings are independent of the experimental guarded
+    // Helper controls. The two transmitters cannot be enabled together.
+    std::optional<CarrierSettings> carrier{};
 };
 
 struct RadioDriveReport {

@@ -734,6 +734,16 @@ void matrix_console_geometry() {
         const auto open=layout[Slot::matrix_open_keyfile],generate=layout[Slot::matrix_generate_keyfile];
         const auto cdma=layout[Slot::matrix_cdma_channel],observer=layout[Slot::matrix_observer_ratio];
         const auto key_status=layout[Slot::matrix_key_status],resume=layout[Slot::matrix_resume_key];
+        const auto carrier_power=layout[Slot::matrix_carrier_power],carrier_ratio=layout[Slot::matrix_carrier_ratio];
+        const auto carrier_call=layout[Slot::matrix_carrier_callsign];
+        const auto aux_only=layout[Slot::matrix_aux_only],carrier_status=layout[Slot::matrix_carrier_status];
+        check(carrier_power.y==carrier_ratio.y&&carrier_ratio.y==carrier_call.y&&
+              carrier_call.y==aux_only.y&&aux_only.y==carrier_status.y&&
+              carrier_power.x+carrier_power.w<carrier_ratio.x&&carrier_ratio.x+carrier_ratio.w<carrier_call.x&&
+              carrier_call.x+carrier_call.w<aux_only.x&&
+              aux_only.x+aux_only.w<carrier_status.x&&carrier_status.w>0&&
+              carrier_power.y-label_height>=qr.y+qr.h&&carrier_power.y-label_height>=security.y+security.h,
+              "Matrix carrier controls must share a row below the QR and key controls");
         const auto action=layout[Slot::matrix_run_operation];
         const auto cancel=layout[Slot::matrix_cancel],message=layout[Slot::matrix_message_editor];
         const auto transmit_noise=layout[Slot::matrix_transmit_noise];

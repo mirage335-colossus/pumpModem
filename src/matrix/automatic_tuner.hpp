@@ -173,8 +173,21 @@ private:
                 peak_bin = bin;
             }
         }
-        if (!(peak > floor_sum * (simulation_tuning_peak_to_floor / (2 * detector_width + 1))))
-            return {};
+        const auto threshold = floor_sum * (simulation_tuning_peak_to_floor / (2 * detector_width + 1));
+        if (!(peak > threshold)) return {};
+        // On the wide EME IF the two Matrix pilots straddle DATA by
+        // 1250 Hz each. A single strong pilot is a poor center estimate.
+        // Only use a second, distinct peak with the expected separation
+        // and relative level. Both looks and keyed DATA confirmation remain.
+        constexpr auto separation = static_cast<int>(2500. / bin_hz);
+        static_assert(separation * bin_hz == 2500.);
+        for (int delta = -1; delta <= 1; ++delta) {
+            const int lower = peak_bin - separation + delta;
+            const auto companion = power(lower);
+            if (companion > threshold && companion >= .25 * peak && companion <= .85 * peak &&
+                companion >= power(lower - 1) && companion >= power(lower + 1))
+                return .5 * (peak_bin + lower) * bin_hz;
+        }
         return peak_bin * bin_hz;
     }
 

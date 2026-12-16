@@ -1,4 +1,5 @@
 #include "datapump/matrix/session.hpp"
+#include "datapump/matrix/auxiliary_monitor.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/matrix/workspace.hpp"
 #include "datapump/background_noise.hpp"
@@ -813,13 +814,33 @@ private:
 struct RenderedSource {
     std::vector<Sample> samples;
     std::optional<LongSource> long_source;
+    // The independent carrier is added before propagation, including in
+    // random-access and streamed sources. Quiet placeholders remain silent.
+    std::shared_ptr<const CarrierWaveform> carrier;
+    std::vector<std::pair<SampleIndex, SampleIndex>> carrier_quiet;
+    double carrier_ramp = 0;
     SampleIndex data_start = 0;
     SampleIndex physical_end = 0;
     SampleIndex horizon = 0; // Includes logical DATA quiet slots, not stored zeros.
 
     std::complex<double> sample(double index) const {
-        if (long_source) return long_source->sample(index);
-        return detail::sample_bandlimited(samples, index);
+        auto value = long_source ? long_source->sample(index) : detail::sample_bandlimited(samples, index);
+        if (!carrier || index < 0 || index >= double(physical_end)) return value;
+        double gain = 1;
+        if (!carrier_quiet.empty()) {
+            const auto next = std::upper_bound(carrier_quiet.begin(), carrier_quiet.end(), index,
+                [](double position, const auto& interval) { return position < double(interval.first); });
+            if (next != carrier_quiet.begin() && index < double(std::prev(next)->second)) return value;
+            const auto ramp = [](double t) {
+                t = std::clamp(t, 0., 1.);
+                return .5 - .5 * std::cos(std::numbers::pi * t);
+            };
+            if (next != carrier_quiet.begin())
+                gain *= ramp((index - double(std::prev(next)->second)) / carrier_ramp);
+            if (next != carrier_quiet.end())
+                gain *= ramp((double(next->first) - index) / carrier_ramp);
+        }
+        return value + gain * carrier->sample(index - double(data_start));
     }
 };
 
@@ -1815,7 +1836,7 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
             }
             row.sample_count = std::min<std::size_t>(cell_samples, source.physical_end - row.first_sample);
             if (long_hold) row.snapshot_step_samples = row_step;
-            if (long_hold) {
+            if (long_hold || source.carrier) {
                 for (unsigned i = 0; i < row.sample_count; ++i)
                     row.iq[i] = Sample(source.sample(double(row.first_sample + i)));
             } else {
@@ -1842,7 +1863,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
                              std::span<const std::uint16_t> payloads,
                              Search& search,
                              const Simulation& settings, std::stop_token stop,
-                             const Observe& observe, const ObserveTone& observe_tone) {
+                             const Observe& observe, const ObserveTone& observe_tone, bool monitor_auxiliary) {
     RenderedSource rendered;
     auto& source = rendered.samples;
     if (payloads.size() + search.quiet_slots > std::numeric_limits<std::size_t>::max() / profile.max_word_samples())
@@ -1852,6 +1873,8 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     if (profile.fhss.enabled() && (settings.helper || settings.cover_power_ratio))
         throw std::invalid_argument("FHSS Matrix simulations require Helper and cover off");
     std::size_t lead = 0, tail = 0;
+    if (settings.carrier && settings.helper)
+        throw std::invalid_argument("Matrix simulation cannot combine the Console carrier with experimental Helper");
     if (settings.helper) {
         settings.helper->validate();
         if (profile.position_pool != PositionPool::hf_guarded_128 ||
@@ -1874,13 +1897,37 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     rendered.data_start = data_start;
     rendered.physical_end = physical_end;
     rendered.horizon = data_end + trailing;
-    const auto source_bytes = simulation_source_workspace_bytes(profile, payloads.size(), settings.helper,
+    const auto setup_carrier = [&] {
+        if (!settings.carrier) return;
+        rendered.carrier = std::make_shared<const CarrierWaveform>(profile, *settings.carrier,
+            first_ordinal, data_samples, utc_opening ? std::optional{utc_opening_time(*utc_opening, profile)}
+                                                     : std::nullopt, &key);
+        rendered.carrier_ramp = .004 * profile.iq_rate_hz();
+        rendered.carrier_quiet.reserve(std::ranges::count(payloads, quiet_transmit_slot));
+        for (std::size_t word = 0; word < payloads.size(); ++word) {
+            if (payloads[word] != quiet_transmit_slot) continue;
+            const auto first = data_start + profile.word_offset(first_ordinal, word);
+            const auto end = data_start + profile.word_offset(first_ordinal, word + 1);
+            rendered.carrier_quiet.emplace_back(first, end);
+        }
+    };
+    auto source_bytes = simulation_source_workspace_bytes(profile, payloads.size(), settings.helper,
         settings.wrong_key_overlap_db.has_value(), settings.fhss_loss_percent != 0);
+    if (settings.carrier) {
+        const auto quiet = std::uint64_t(std::ranges::count(payloads, quiet_transmit_slot));
+        constexpr auto interval_bytes = sizeof(std::pair<SampleIndex, SampleIndex>);
+        const auto fixed = sizeof(CarrierWaveform) + (monitor_auxiliary ? AuxiliaryMonitor::working_bytes() : 0);
+        if (source_bytes > std::numeric_limits<std::uint64_t>::max() - fixed ||
+            quiet > (std::numeric_limits<std::uint64_t>::max() - source_bytes - fixed) / interval_bytes)
+            throw std::length_error("Matrix carrier source workspace exceeds its address range");
+        source_bytes += fixed + quiet * interval_bytes;
+    }
     if (uses_streamed_source(profile)) {
-        const bool device_render = !profile.sub9() && !profile.fhss.enabled() && settings.oscillators &&
+        const bool device_render = !settings.carrier && !profile.sub9() && !profile.fhss.enabled() && settings.oscillators &&
             (settings.channel == Channel::diffuse || settings.channel == Channel::flat) &&
             settings.path_gains.empty() && settings.impulses.empty() && !settings.radio_restart;
         check_operation_workspace(profile, search, source_bytes, device_render);
+        setup_carrier();
         rendered.long_source.emplace(profile, key, first_ordinal, utc_opening, payloads, settings.data_outages, stop);
         observe_transmitted_tail(rendered, profile, key, first_ordinal, utc_opening, payloads, data_start,
                                  !settings.data_outages.empty(), observe, observe_tone, stop);
@@ -1891,6 +1938,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     if (!search.workspace_bytes && source_bytes > 512ULL * 1024 * 1024)
         throw std::length_error("Matrix simulation source samples exceed their 512 MiB bound");
     check_operation_workspace(profile, search, source_bytes);
+    setup_carrier();
     source.reserve(physical_end + sinc_padding);
     source.resize(data_start);
     for (std::size_t message = 0; message < payloads.size(); ++message) {
@@ -2086,7 +2134,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         if (!payloads.empty() || profile.address_mode != AddressMode::utc || profile.hopping ||
             requested.configured_start || requested.acquisition_window_samples ||
             settings.channel != Channel::flat || !settings.oscillators || settings.wrong_key_control ||
-            settings.helper || settings.cover_power_ratio || settings.radio_restart || !settings.data_outages.empty() ||
+            settings.helper || settings.carrier || settings.cover_power_ratio || settings.radio_restart || !settings.data_outages.empty() ||
             !settings.impulses.empty() || !settings.path_gains.empty() || settings.inter_message_quiet_slots ||
             observe || observe_tone || observe_received)
             throw std::invalid_argument("Matrix false-admission simulation requires continuous blind UTC flat-channel capture");
@@ -2274,7 +2322,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     auto search = requested;
     auto source = endurance ? RenderedSource{} :
         render_source(profile, tx_key, schedule.first_ordinal, utc_opening, payloads,
-                      search, settings, stop, observe, observe_tone);
+                      search, settings, stop, observe, observe_tone, bool(observe_received));
     std::optional<detail::FhssLossPlan> fhss_loss;
     std::optional<SimulationFhssLossReport> fhss_loss_report;
     if (settings.fhss_loss_percent) {
@@ -2716,6 +2764,12 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         endurance_report->transmitted_words = wrong_source->transmitted_words();
         endurance_report->in_band_words = wrong_source->in_band_words();
     };
+    std::optional<AuxiliaryMonitor> auxiliary;
+    std::optional<AuxiliaryObservation> pending_auxiliary;
+    if (capture_plan && settings.carrier) {
+        const auto anchor = capture_utc ? std::chrono::duration<long double>(capture_utc->time_since_epoch()).count() : 0.L;
+        auxiliary.emplace(profile, &key, static_cast<std::uint64_t>(std::max(0.L, anchor) * 65536));
+    }
     const auto consume = [&](SampleIndex offset, std::span<const Sample> chunk,
                              std::size_t first, std::span<const SimulationBlock> prepared) {
         const auto count = chunk.size();
@@ -2745,10 +2799,18 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 for (std::size_t first = 0; first < count && !stop.stop_requested(); first += cell_samples) {
                     const auto absolute = offset + first;
                     const auto samples = std::min<std::size_t>(cell_samples, count - first);
+                    if (auxiliary) {
+                        if (auto measured = auxiliary->append(chunk.subspan(first, samples), absolute))
+                            pending_auxiliary = std::move(measured);
+                    }
                     if ((absolute / cell_samples) % capture_stride != 0 && absolute + samples != output_count)
                         continue;
                     CaptureRow row;
                     row.first_sample = absolute;
+                    if (pending_auxiliary) {
+                        row.auxiliary.emplace(std::move(*pending_auxiliary));
+                        pending_auxiliary.reset();
+                    }
                     row.sample_count = samples;
                     row.gap_before = std::exchange(capture_gap, false);
                     if (capture_stride > 1) row.snapshot_step_samples = capture_stride * cell_samples;
@@ -2873,7 +2935,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     SimulationPhaseSlab* next_phase = nullptr;
     bool phase_ready = false;
     const auto base_buffer_bytes = input.capacity() * sizeof(Sample) + phase_buffer.diffusion.capacity() * sizeof(double) +
-        (tuner ? tuner->working_bytes() : 0);
+        (tuner ? tuner->working_bytes() : 0) + (auxiliary ? AuxiliaryMonitor::working_bytes() : 0);
     work.peak_buffer_bytes = base_buffer_bytes;
     const auto prepare_slab = [&](SimulationPhaseSlab& slab, SampleIndex first, std::size_t count) {
         for (std::size_t position = 0; position < count && !stop.stop_requested(); position += render_block_samples) {
@@ -2921,7 +2983,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             work.render_status = "Vulkan render adapter unavailable: " + error;
     };
     const bool gpu_required = search.compute == Compute::gpu;
-    if (!restart && search.compute != Compute::cpu && use_batches && source.long_source && !profile.fhss.enabled() &&
+    if (!restart && !source.carrier && search.compute != Compute::cpu && use_batches && source.long_source && !profile.fhss.enabled() &&
         (gpu_required || output_count >= 3 * buffer_samples)) {
         if (settings.channel == Channel::bounded_rays || !path_levels.empty() || !impulse_levels.empty()) {
             work.render_status = "CPU renderer for the selected channel effects";
@@ -2950,6 +3012,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         } else {
             work.render_status = "CPU renderer for this capture length";
         }
+    } else if (source.carrier) {
+        work.render_status = "CPU renderer for independent Helper Carrier; receiver scoring retains selected backend";
     } else if (!restart && profile.fhss.enabled() && profile.long_tone_energy()) {
         work.render_status = "CPU renderer for gated FHSS source; receiver scoring retains selected backend";
     } else if (!restart && gpu_required) {

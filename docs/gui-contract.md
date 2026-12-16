@@ -36,6 +36,13 @@ Matrix Transmission sends random DATA with its own disposable key in Live
 audio. **Stop noise** and **Cancel** both return to receive without a
 message quiet wait. [Calibrated noise and Helper behavior](matrix-modem.md#transmit-noise)
 
+The [Matrix Helper Carrier row](matrix-modem.md#console-helper-carrier)
+reserves TX power for FSK and divides the remaining budget among the
+pilots and the repeating Auxiliary. **Aux only** keeps DATA and callsign
+entry enabled while disabling both pilot controls. A blank callsign is
+valid. Received Auxiliary observations appear separately in **Received
+signals** and cannot open or close a DATA message.
+
 Live history keeps 512 rows, with the newest 128 shown during live follow.
 Simulation replay retains its bounded FFT snapshots at their capture times.
 The default **Receive spectrum** averages captured power across long

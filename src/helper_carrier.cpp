@@ -337,6 +337,13 @@ long double protected_endpoint(std::uint64_t epoch,long double start,long double
         return std::max(end,end+(punctuation_protected_end-local));
     return end;
 }
+std::complex<double> auxiliary_record(long double elapsed,
+        std::span<const std::complex<double>, metadata_symbol_count> symbols, bool short_lead) {
+    const auto skip = short_lead ? .080L : 0.L;
+    if (!(elapsed >= 0 && elapsed < dwell - skip)) return {};
+    const auto envelope = smooth(std::min(elapsed, dwell - skip - elapsed) / .008L);
+    return envelope * auxiliary_modulation(elapsed + skip, symbols, true);
+}
 std::complex<double> apsk_point(std::uint32_t symbol) {
     if(symbol>=(1U<<14))throw Error("invalid APSK-16384 symbol");
     const auto radius=.2+.8*static_cast<double>(symbol>>7)/127;

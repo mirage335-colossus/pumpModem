@@ -35,6 +35,8 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     if (!std::isfinite(options.block_en0_db) || options.block_en0_db < -40 ||
         options.block_en0_db > 100)
         throw Error("Matrix preview block E/N0 must be between -40 and 100 dB.");
+    if (options.carrier && options.helper)
+        throw Error("Matrix preview cannot combine the Console carrier with experimental Helper.");
     const bool long_hold = profile.long_tone_energy()||profile.sub9();
     if (long_hold && (options.helper || options.cover_ratio > 0))
         throw Error("Extended weak-signal Matrix preview supports DATA-only waveforms.");
@@ -52,6 +54,9 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     const std::size_t lead = options.helper ? options.helper->lead_samples() : 0;
     const std::size_t tail = options.helper ? options.helper->tail_samples() : 0;
     const auto data_samples = profile.word_samples(ordinal);
+    std::optional<CarrierWaveform> carrier;
+    if (options.carrier) carrier.emplace(profile, *options.carrier, ordinal, data_samples,
+        options.utc_opening ? std::optional{utc_opening_time(*options.utc_opening, profile)} : std::nullopt, &key);
     const bool coded_mfsk = profile.coded_mfsk;
     if (!long_hold && !coded_mfsk && (data_samples > maximum_preview_samples ||
         lead > maximum_preview_samples - data_samples ||
@@ -157,6 +162,10 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
         if (long_hold && profile.fhss.enabled()) {
             for (std::size_t i = 0; i < available; ++i)
                 spectrum[i] *= profile.fhss_gain(first_sample + i);
+        }
+        if (carrier) {
+            for (std::size_t i = 0; i < available; ++i)
+                spectrum[i] += static_cast<Sample>(carrier->sample(double(first_sample + i)));
         }
         fft(spectrum, false, plan, stop);
         auto& output = result.rows[row_index];

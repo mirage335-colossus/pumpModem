@@ -95,6 +95,11 @@ void helper_callsign(std::string_view text) {
     if(text.size()>16||std::any_of(text.begin(),text.end(),[](unsigned char ch){return ch<32||ch>126;}))
         invalid("Helper carrier callsign must contain at most 16 printable ASCII characters.");
 }
+std::string matrix_aux_only(std::string_view text) {
+    if(text=="Off"||text=="+3dB"||text=="-3dB"||text=="-20dB"||
+       text=="40W"||text=="4W"||text=="100mW"||text=="2mW")return std::string(text);
+    invalid("--aux-only must be Off, +3dB, -3dB, -20dB, 40W, 4W, 100mW, or 2mW.");
+}
 unsigned workspace(std::string_view text) {
     if(text=="auto")return 0;
     if(!text.empty()&&text.back()=='%')text.remove_suffix(1);
@@ -618,6 +623,8 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
             continue;
         }
         const bool known=flag=="--modem"||flag=="--tx-power"||flag=="--path-loss-db"||
+            flag=="--helper-power"||flag=="--helper-ratio-limit"||flag=="--helper-callsign"||
+            flag=="--aux-only"||
             flag=="--noise-dbm-hz"||flag=="--extra-margin-db"||flag=="--oscillator"||
             flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift"||flag=="--waveform"||flag=="--carrier"||flag=="--doppler"||
             flag=="--cdma-channel"||flag=="--fhss"||flag=="--fhss-dwell"||flag=="--fhss-list"||
@@ -629,10 +636,24 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         std::string_view value;
         if(equal!=std::string_view::npos)value=argument.substr(equal+1);
         else if(i+1<arguments.size()&&!std::string_view(arguments[i+1]).starts_with("--"))value=arguments[++i];
-        if(value.empty())invalid("Missing value for "+std::string(flag)+".");
+        else invalid("Missing value for "+std::string(flag)+".");
+        if(value.empty()&&flag!="--helper-callsign")invalid("Missing value for "+std::string(flag)+".");
         if(flag=="--modem") {
             if(value!="matrix")invalid("Matrix link commands require --modem matrix.");
         } else if(flag=="--tx-power")result.transmit_power=matrix_power(value);
+        else if(flag=="--helper-power") {
+            if(result.helper_power_w)invalid("Repeated Matrix link option: --helper-power.");
+            result.helper_power_w=helper_power(value);
+        } else if(flag=="--helper-ratio-limit") {
+            if(result.helper_ratio_limit_db)invalid("Repeated Matrix link option: --helper-ratio-limit.");
+            result.helper_ratio_limit_db=helper_ratio(value);
+        } else if(flag=="--helper-callsign") {
+            if(result.helper_callsign)invalid("Repeated Matrix link option: --helper-callsign.");
+            helper_callsign(value);result.helper_callsign=value;
+        } else if(flag=="--aux-only") {
+            if(result.aux_only)invalid("Repeated Matrix link option: --aux-only.");
+            result.aux_only=matrix_aux_only(value);
+        }
         else if(flag=="--path-loss-db")result.path_loss_db=number(value,flag,0,largest);
         else if(flag=="--noise-dbm-hz")result.noise_dbm_hz=number(value,flag,-largest,largest);
         else if(flag=="--extra-margin-db")result.reserve_db=number(value,flag,0,largest);
@@ -722,6 +743,10 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
         if(unit==matrix_power_units.end())invalid("Matrix power unit must be w, mw, uw, or dbm.");
         add("--tx-power",numeric(power.value)+std::string(unit->second));
     }
+    if(settings.helper_power_w)add("--helper-power",numeric(*settings.helper_power_w));
+    if(settings.helper_ratio_limit_db)add("--helper-ratio-limit",numeric(*settings.helper_ratio_limit_db));
+    if(settings.helper_callsign)arguments.push_back("--helper-callsign="+*settings.helper_callsign);
+    if(settings.aux_only)add("--aux-only",matrix_aux_only(*settings.aux_only));
     if(settings.path_loss_db)add("--path-loss-db",numeric(*settings.path_loss_db));
     if(settings.noise_dbm_hz)add("--noise-dbm-hz",numeric(*settings.noise_dbm_hz));
     if(settings.reserve_db)add("--extra-margin-db",numeric(*settings.reserve_db));

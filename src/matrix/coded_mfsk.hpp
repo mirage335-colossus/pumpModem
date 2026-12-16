@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <span>
 #include <stop_token>
 #include <vector>
@@ -65,6 +66,10 @@ class MfskBank {
         std::array<Sample, bins> coefficients{};
         const auto samples = input.first<look>();
         bool elevated = false;
+        double energy = 0.;
+        for (const auto z : samples) energy += std::norm(z);
+        if (!std::isfinite(energy)) throw Error("Nonfinite Matrix MFSK look energy.");
+        float gain = 1;
         if (fhss_) {
             if (replay) {
                 // Reprojection must not advance the live reference. Use
@@ -78,21 +83,45 @@ class MfskBank {
             // A noise burst can otherwise outweigh an entire clean word.
             // The common real gain preserves phase and is independent of
             // the keyed positions, timing hypothesis and decoded payload.
-            double energy = 0.;
-            for (const auto z : samples) energy += std::norm(z);
-            if (!std::isfinite(energy)) throw Error("Nonfinite Matrix MFSK look energy.");
             if (!replay) {
                 if (next_ % phases_ == 0) level_.observe(energy, next_ % level_period_ == 0);
                 elevated = energy > 1.e4 * std::min(level_.previous, level_.current);
                 if (!erased_.empty()) erased_[next_ % erased_.size()] = false;
             }
             if (energy == 0.) return coefficients;
-            const float gain = float(std::sqrt(look / energy));
+            gain = float(std::sqrt(look / energy));
             for (unsigned i = 0; i < look; ++i) coefficients[i] = samples[i] * gain;
         } else {
             std::copy(samples.begin(), samples.end(), coefficients.begin());
         }
         modem::detail::search_fft::fft(coefficients, false, fft_, stop);
+        // A strong off-grid line just outside the DATA band can leak into
+        // every rectangular projection. Use the received guard spectrum,
+        // never the transmitter settings or a decoded beacon, to select a
+        // low-sidelobe window for that look only.
+        // At 31.25 Hz/bin, bins 40..48 cover the 1250 Hz pilots and
+        // 1500 Hz auxiliary. Require a full eighth of the look in one bin,
+        // outside every DATA aperture, as in the burst test below.
+        const unsigned edge = positions_ / 2 * step_ + side_bins_;
+        if (energy > 0 && edge + 3 <= 40) {
+            const auto threshold = (fhss_ ? look : energy) * look / 8;
+            for (unsigned k = 40; k <= 48; k += 2) {
+                if (std::max(std::norm(coefficients[k]), std::norm(coefficients[bins-k])) < threshold)
+                    continue;
+                static const auto window = [] {
+                    std::array<float, look> w{};
+                    for (unsigned i = 0; i < look; ++i) {
+                        const auto phase = 2 * std::numbers::pi * (i + .5) / look;
+                        w[i] = float((.42 - .5 * std::cos(phase) + .08 * std::cos(2 * phase)) / .42);
+                    }
+                    return w;
+                }();
+                coefficients = {};
+                for (unsigned i = 0; i < look; ++i) coefficients[i] = samples[i] * gain * window[i];
+                modem::detail::search_fft::fft(coefficients, false, fft_, stop);
+                return coefficients;
+            }
+        }
         if (elevated) {
             // A 40 dB jump by itself could be strong DATA. Protect a tone
             // carrying at least an eighth of the energy anywhere in the

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/matrix/message.hpp"
+#include "datapump/matrix/carrier.hpp"
 #include "datapump/matrix/receiver.hpp"
 #include "datapump/received_text.hpp"
 #include "../ui_contract.hpp"
@@ -100,6 +101,43 @@ public:
         project(signals, detail);
     }
 
+    // Auxiliary diagnostics cannot open, close, replace, or authenticate a
+    // DATA episode. Coalesce a continuous beacon so it cannot evict DATA.
+    void accept_auxiliary(const datapump::matrix::AuxiliaryObservation& observation,
+                          ui::FieldState& signals, ui::FieldState& detail,
+                          std::uint64_t generation, double iq_rate) {
+        auto it=std::find_if(records_.begin(),records_.end(),[&](const Published& row) {
+            return row.auxiliary && row.generation==generation;
+        });
+        if(it==records_.end()) {
+            const bool follow=selected_id_.empty()||(!records_.empty()&&selected_id_==records_.back().id);
+            Published row;
+            row.auxiliary=true;
+            row.id="matrix-auxiliary-"+std::to_string(next_id_++);
+            row.generation=generation;
+            row.iq_rate=iq_rate;
+            if(follow&&!timeline_selection_&&!active_)selected_id_=row.id;
+            records_.push_back(std::move(row));
+            if(records_.size()>maximum_records)records_.pop_front();
+            it=std::prev(records_.end());
+        }
+        auto& row=*it;
+        row.first_sample=observation.first_sample;
+        auto call=received_text(std::string_view(observation.callsign).substr(0,16));
+        std::ranges::replace(call,'\n','_');
+        std::ostringstream measurement;
+        measurement<<std::fixed<<std::setprecision(2)<<observation.frequency_hz<<" Hz · "
+                   <<std::setprecision(1)<<observation.power_db<<" dB";
+        if(!call.empty())row.last_callsign=call;
+        const bool previous=call.empty()&&!row.last_callsign.empty();
+        row.label="Auxiliary · "+(previous?"Last "+row.last_callsign+" · ":
+            call.empty()?std::string{}:call+" · ")+measurement.str();
+        row.detail="Received Auxiliary · unauthenticated\n"+measurement.str()+" relative to unit IQ\n"+
+            (call.empty()?"Callsign blank or unresolved":"Callsign "+call);
+        if(previous)row.detail+="\nLast decoded callsign "+row.last_callsign;
+        project(signals,detail);
+    }
+
     // Keep the observed bits and mark the episode incomplete across an input gap.
     void gap(ui::FieldState& signals, ui::FieldState& detail) {
         if (active_) invalidate("incomplete · input gap");
@@ -136,6 +174,11 @@ public:
         timeline_selection_ = true;
         selected_id_ = found->id;
         project_selection(signals, detail);
+    }
+
+    bool is_auxiliary(std::string_view id) const {
+        const auto row = find(id);
+        return row != records_.end() && row->auxiliary;
     }
 
     std::optional<Anchor> latest_data(std::string_view id) const {
@@ -188,10 +231,10 @@ private:
         std::uint64_t first_ordinal = 0, last_ordinal = 0;
         std::uint64_t first_sample = 0;
         double iq_rate = datapump::matrix::sample_rate;
-        bool utc_addressed = false;
+        bool utc_addressed = false, auxiliary = false;
         std::optional<Anchor> latest_data;
         std::deque<Event> events;
-        std::string label, detail;
+        std::string label, detail, last_callsign;
     };
 
     std::deque<Published> records_;
@@ -373,7 +416,8 @@ private:
         signals.records.reserve(records_.size());
         for (const auto& record : records_) {
             std::ostringstream ordinal;
-            ordinal << record.first_ordinal;
+            if(record.auxiliary)ordinal<<"Aux";
+            else ordinal << record.first_ordinal;
             if (!record.utc_addressed && record.last_ordinal != record.first_ordinal)
                 ordinal << "–" << record.last_ordinal;
             std::ostringstream time;
