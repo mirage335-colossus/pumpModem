@@ -172,9 +172,18 @@ std::string fhss_description(const datapump::matrix::Profile& p) {
         std::to_string(p.groups_per_dwell())+" DATA words per "+std::to_string(p.groups_per_word())+" dwells":
         p.words_per_dwell()>1?std::to_string(p.words_per_dwell())+" DATA words per dwell":
         std::to_string(count)+(count==1?" dwell":" dwells")+" per DATA word";
-    return std::string(mode)+" · "+std::to_string(p.fhss.shifts_hz.size())+" RF channels · "+
-        launch_command::format_number(p.fhss.dwell_ms/1000.)+" s dwell · "+
-        cadence;
+    auto description=std::string(mode)+" · "+std::to_string(p.fhss.shifts_hz.size())+" RF channels · "+
+        launch_command::format_number(p.fhss.dwell_ms/1000.)+" s dwell · "+cadence;
+    if(p.fhss.mode==datapump::matrix::FhssMode::list&&!p.fhss.shifts_hz.empty()) {
+        const auto [lo,hi]=std::minmax_element(p.fhss.shifts_hz.begin(),p.fhss.shifts_hz.end());
+        const auto begin=p.position_begin();
+        const auto first=p.transmit_audio_center_hz()+p.position_hz(begin);
+        const auto last=p.transmit_audio_center_hz()+p.position_hz(begin+p.position_extent()-1);
+        description+="\nNominal RF tone centers "+launch_command::format_number(*lo+first)+"–"+
+            launch_command::format_number(*hi+last)+" Hz · "+launch_command::format_number(last-first)+
+            " Hz span per hop";
+    }
+    return description;
 }
 struct LinkPreset {
     std::string_view id, label, command;
@@ -1332,7 +1341,7 @@ struct Controller::Impl {
         case fhss::Preference::eu:hops.mode=FhssMode::eu;break;
         case fhss::Preference::list:
             hops.mode=FhssMode::list;
-            if(!list.empty())hops.shifts_hz=fhss::parse_list(list);
+            if(!list.empty())hops.shifts_hz=fhss::parse_matrix_list(list);
             break;
         }
         if(dwell!="auto") {
@@ -1514,7 +1523,7 @@ struct Controller::Impl {
         const auto seconds=launch_command::format_number(ms/1000.)+" s";
         dwell.display_text=dwell.selected=="auto"?"Auto "+seconds:"";
         std::ostringstream detail;
-        detail<<"Enter 2–200 RF Shift frequencies, one per line or separated by commas.\n"
+        detail<<"Enter 2–"<<fhss::matrix_list_limit<<" RF Shift frequencies, one per line or separated by commas.\n"
             <<"Bare values are Hz. Units such as kHz and MHz are accepted.\n"
             <<"Apply list selects Fake: List. Use the same order at both ends.\n\n";
         detail<<fhss_description(p);
@@ -1545,7 +1554,11 @@ struct Controller::Impl {
                 detail<<'\n';
             }
             detail<<"RF Shift channels in Hz\n";
-            for(const auto hz:p.fhss.shifts_hz)detail<<launch_command::format_number(hz)<<'\n';
+            const auto shown=p.fhss.mode==datapump::matrix::FhssMode::list&&p.fhss.shifts_hz.size()>200?
+                std::size_t{20}:p.fhss.shifts_hz.size();
+            for(std::size_t i=0;i<shown;++i)detail<<launch_command::format_number(p.fhss.shifts_hz[i])<<'\n';
+            if(shown<p.fhss.shifts_hz.size())
+                detail<<"… "<<p.fhss.shifts_hz.size()-shown<<" more · full list in the editor and link command\n";
         }
         fields[index(Field::matrix_fhss_status)].text=detail.str();
     }
@@ -1811,7 +1824,7 @@ struct Controller::Impl {
         link_draft_changed=false;
         link_apply_at.reset();
         std::string feedback=conditional_carrier_motion(plan)?"Daily model only":"Accepted";
-        const auto rf_shift=plan.declared_oscillators.shift_hz;
+        const auto rf_shift=effective_rf_shift(accepted_link_settings);
         if(rf_shift!=*accepted_link_settings.shift_hz) {
             const auto external=rf_shift-accepted_link_settings.if_frequency_hz.value_or(0.);
             feedback+=" · Set RF "+launch_command::format_matrix_rf_shift(std::round(external*1000.)/1000.);
@@ -3253,7 +3266,7 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     }
     if(settings.if_frequency_hz&&*settings.if_frequency_hz!=0.&&!settings.if_oscillator)
         settings.if_oscillator=impl_->fields[index(Field::matrix_link_if_oscillator)].selected;
-    const auto shifts=settings.fhss_list?fhss::parse_list(*settings.fhss_list):std::vector<double>{};
+    const auto shifts=settings.fhss_list?fhss::parse_matrix_list(*settings.fhss_list):std::vector<double>{};
     const auto plan=Impl::plan_for(settings,impl_->configured_profile());
     if(!plan.fits)throw std::invalid_argument(plan.limit);
     const auto imported_clock=clock_sync::parse(settings.clock_sync.value_or("default"));
@@ -3644,7 +3657,7 @@ void Controller::edit(Field field,std::string value) {
     if(field==Field::matrix_fhss_list) {
         impl_->show_list_feedback(
             "Draft RF Shift list · Apply list to validate and use these frequencies.\n"
-            "Enter 2–200 distinct frequencies. Bare numbers are Hz. Use commas, semicolons or newlines.");
+            "Enter 2–512 distinct frequencies. Bare numbers are Hz. Use commas, semicolons or newlines.");
         return;
     }
     if(field==Field::matrix_link_command) {
@@ -3721,7 +3734,7 @@ void Controller::select(Field field,std::string value) {
         // Keep the selected mode in sync with the accepted schedule. Editing
         // the list alone must not switch the link or apply an unvalidated draft.
         impl_->block_transmit(Impl::TransmitBlock::list,"Apply a list");
-        impl_->show_list_feedback("Fake: List needs 2–200 distinct RF shifts. Enter them here and choose Apply list.");
+        impl_->show_list_feedback("Fake: List needs 2–512 distinct RF shifts. Enter them here and choose Apply list.");
         ++impl_->revision;
         return;
     }
@@ -4051,7 +4064,7 @@ void Controller::activate(Command command) {
         try {
             auto settings=impl_->link_settings();
             settings.fhss="fake-list";
-            settings.fhss_list=fhss::list_text(fhss::parse_list(impl_->fields[index(Field::matrix_fhss_list)].text));
+            settings.fhss_list=fhss::list_text(fhss::parse_matrix_list(impl_->fields[index(Field::matrix_fhss_list)].text));
             load_link_settings(settings);
         } catch(const std::exception& error) {
             impl_->block_transmit(Impl::TransmitBlock::list,"Apply a list");

@@ -168,6 +168,21 @@ OscillatorSlewEstimate reference_motion(const tuning::OscillatorPreset& oscillat
     return {percent, ppm, seconds, environment};
 }
 
+// List entries are actual external RF dials. The nominal shift still
+// selects the keyed channel. Size the oscillator model for the largest
+// converter excursion including the nominal dial and its tuning correction.
+// The named illustrations retain their nominal-link model.
+double oscillator_shift(const LinkInputs& inputs) {
+    if (inputs.fhss.mode != FhssMode::list || inputs.fhss.shifts_hz.empty()) return inputs.shift_hz;
+    const auto correction = inputs.shift_hz - inputs.nominal_rf_shift_hz.value_or(inputs.shift_hz);
+    const auto intermediate = inputs.if_radio ? inputs.if_radio->frequency_hz : 0.;
+    const auto nominal = std::abs(inputs.shift_hz) - intermediate;
+    double converter = nominal;
+    for (const auto dial : inputs.fhss.shifts_hz)
+        converter = std::max(converter, std::abs(dial + correction - intermediate));
+    return converter == nominal ? inputs.shift_hz : intermediate + converter;
+}
+
 struct OscillatorReferences {
     tuning::OscillatorPreset baseband;
     OscillatorMotionEstimate motion;
@@ -199,7 +214,7 @@ OscillatorReferences oscillator_references(const LinkInputs& inputs) {
     baseband.clock_error_ppm = clock.ppm;
     OscillatorMotionEstimate motion{clock, shared ? clock : reference_motion(shift, rf_environment, automatic_lock), shared};
     auto phase_degrees = std::hypot(baseband.phase_noise_degrees_per_sqrt_second,
-        inputs.shift_hz == 0. || shared ? 0. : shift.phase_noise_degrees_per_sqrt_second);
+        oscillator_shift(inputs) == 0. || shared ? 0. : shift.phase_noise_degrees_per_sqrt_second);
     if (inputs.if_radio) {
         const auto radio = oscillator(inputs.if_radio->oscillator, false);
         motion.if_radio = reference_motion(radio, rf_environment, automatic_lock);
@@ -211,12 +226,14 @@ OscillatorReferences oscillator_references(const LinkInputs& inputs) {
 struct RfMotion {
     double error_hz;
     double slew_ppm_hz_per_second;
+    double shift_hz;
 };
 
 RfMotion rf_motion(const LinkInputs& inputs, const OscillatorMotionEstimate& motion) {
     const auto if_hz = inputs.if_radio ? inputs.if_radio->frequency_hz : 0.;
-    const auto converter_hz = std::abs(inputs.shift_hz) - if_hz;
-    RfMotion result{motion.rf.ppm * 1.e-6 * converter_hz, converter_hz * motion.rf.ppm_per_second()};
+    const auto shift = oscillator_shift(inputs);
+    const auto converter_hz = std::abs(shift) - if_hz;
+    RfMotion result{motion.rf.ppm * 1.e-6 * converter_hz, converter_hz * motion.rf.ppm_per_second(), shift};
     if (motion.if_radio) {
         result.error_hz += motion.if_radio->ppm * 1.e-6 * if_hz;
         result.slew_ppm_hz_per_second += if_hz * motion.if_radio->ppm_per_second();
@@ -261,7 +278,7 @@ std::optional<double> carrier_slew_for_profile(const LinkInputs& inputs, const P
         if (motion.if_radio)
             rf_slew += std::abs(translation) * motion.if_radio->ppm_per_second();
         else
-            rf_slew = (std::abs(inputs.shift_hz) + std::abs(translation)) * motion.rf.ppm_per_second();
+            rf_slew = (std::abs(oscillator_shift(inputs)) + std::abs(translation)) * motion.rf.ppm_per_second();
         audio_hz += std::max(0., -translation);
     }
     if (profile.wide_eme_capture) audio_hz = std::max(audio_hz, double(profile.capture_audio_high_hz()));
@@ -286,13 +303,13 @@ LinkPlan declared_link(const LinkInputs& inputs, const Profile& profile, const t
     result.uncompensated_rf_error_hz = rf.error_hz;
     // Simulation uses the combined RF envelope and slew as one adversarial
     // trajectory. It can realize the full summed excursion with a single curve.
-    const auto shift_hz = std::abs(inputs.shift_hz);
+    const auto shift_hz = std::abs(rf.shift_hz);
     const auto rf_ppm = inputs.if_radio ? rf.error_hz / (shift_hz * 1.e-6) : motion.rf.ppm;
     const auto rf_slew = inputs.if_radio ? rf.slew_ppm_hz_per_second / shift_hz : motion.rf.ppm_per_second();
     result.declared_oscillators = {
         .clock_bound_ppm = baseband.clock_error_ppm,
         .rf_bound_ppm = shift_hz == 0. ? 0. : rf_ppm,
-        .shift_hz = inputs.shift_hz,
+        .shift_hz = rf.shift_hz,
         .phase_rad_sqrt_s = diffusion,
         .shared_reference = motion.shared_reference && shift_hz != 0.,
         .wander = uses_environment(inputs) || inputs.carrier_slew_hz_per_second || inputs.experimental_daily_carrier,
@@ -1546,6 +1563,51 @@ LinkPlan interleave_rolling_plan(LinkPlan baseline, const LinkInputs& inputs) {
     return baseline;
 }
 
+// Expected contrast of one coherent look at the edge of the declared
+// carrier envelope. The Gaussian tap spectrum has sigma B/2. Use the
+// finite FFT window and account for correlated half-bin powers.
+double mfsk_narrow_response(const Profile& p, unsigned n, double radius, double doppler,
+                            double phase, bool broad) {
+    constexpr auto pi = std::numbers::pi;
+    const auto width = broad ? 3. : 1.;
+    double response = width / n;
+    for (unsigned lag = 1; lag < n; ++lag) {
+        const double t = lag / p.iq_rate_hz();
+        const double x = pi * doppler * t;
+        const auto covariance = std::exp(-.5 * (x * x + phase * phase * t));
+        const auto bins = broad ? 1. + 2. * std::cos(pi * lag / n) : 1.;
+        response += 2. * (n - lag) / (n * n) * covariance * bins *
+            std::cos(2. * pi * radius * t);
+    }
+    const auto overlap = 1. / (n * std::sin(pi / (2. * n)));
+    const auto deviation = broad ? std::sqrt(width + 4. * overlap * overlap) : 1.;
+    // Subtract an upper bound on the signal in the mean over positions.
+    // The outer projections are shared with the adjoining tone at 62.5 Hz.
+    return (response - width / p.position_count()) / deviation;
+}
+
+double mfsk_required(double cutoff, double looks) {
+    // First skew correction for the conditional tail of the sum of powers.
+    return cutoff * std::sqrt(looks) + cutoff * cutoff / 3.;
+}
+
+bool coherent_mfsk(const Profile& p, const Search& search, double doppler, double diffusion) {
+    const double radius = search.carrier_radius_hz;
+    const double seconds = tone_seconds(p);
+    // Within half a cycle all lag cosines decrease with frequency error,
+    // so the edge response bounds every carrier inside the search.
+    if (search.spread || radius + doppler > 1. || (radius + doppler) * seconds > .5 ||
+        diffusion * std::sqrt(seconds) > .2) return false;
+    if (p.mfsk_looks == 1) return true;
+    // Compare full-aperture E/N0 at one copy. More copies reduce the
+    // relative skew penalty of coherent accumulation. The selected mode
+    // still has to meet reserve after the actual timing and dwell losses.
+    const double cutoff = search.energy_cutoff_for(p, true);
+    const auto coherent = mfsk_narrow_response(p, p.tone_samples(), radius, doppler, diffusion, false);
+    const auto power = mfsk_narrow_response(p, Profile::mfsk_look_samples, radius, doppler, diffusion, false);
+    return coherent * mfsk_required(cutoff, symbols * p.mfsk_looks) >= power * mfsk_required(cutoff, symbols);
+}
+
 LinkPlan plan_link_impl(const LinkInputs&, Profile, std::optional<Waveform>, std::optional<unsigned> sub9_hold,
                         std::vector<LinkPlan>* short_plans = nullptr);
 
@@ -1689,12 +1751,7 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
             if (!wide_offset_capture(profile, search).fits(profile))
                 throw std::invalid_argument("Matrix MFSK exceeds the guarded SSB or I/Q passband.");
         }
-        // Use a whole coherent symbol only when even the edge of the
-        // declared channel moves less than a sixth-turn per symbol and
-        // oscillator diffusion stays below 0.2 rad rms.
-        search.mfsk_coherent_symbol = !search.spread && carrier_error + channel.doppler_hz <= 1. &&
-            (carrier_error + channel.doppler_hz) * tone_seconds(profile) <= .16 &&
-            diffusion * std::sqrt(tone_seconds(profile)) <= .2;
+        search.mfsk_coherent_symbol = coherent_mfsk(profile, search, channel.doppler_hz, diffusion);
         search.validate(profile.iq_rate());
         return search;
     }
@@ -1907,34 +1964,6 @@ double mfsk_wide_response(const LinkPlan& plan) {
     return (minimum - allowance - mean) / mfsk_window_deviation(side, stride, p.position_count());
 }
 
-// Expected contrast of one coherent look at the edge of the declared
-// carrier envelope. The Gaussian tap spectrum has sigma B/2. Use the
-// finite FFT window and account for correlated half-bin powers.
-double mfsk_response(const LinkPlan& plan) {
-    if (plan.search.spread_bins > 1) return mfsk_wide_response(plan);
-    const unsigned n = plan.search.mfsk_coherent_symbol ?
-        plan.profile.tone_samples() : Profile::mfsk_look_samples;
-    constexpr auto pi = std::numbers::pi;
-    const auto& p = plan.profile;
-    const auto phase = plan.declared_oscillators.phase_rad_sqrt_s;
-    const bool broad = plan.search.spread;
-    const auto width = broad ? 3. : 1.;
-    double response = width / n;
-    for (unsigned lag = 1; lag < n; ++lag) {
-        const double t = lag / p.iq_rate_hz();
-        const double x = pi * plan.doppler_hz * t;
-        const auto covariance = std::exp(-.5 * (x * x + phase * phase * t));
-        const auto bins = broad ? 1. + 2. * std::cos(pi * lag / n) : 1.;
-        response += 2. * (n - lag) / (n * n) * covariance * bins *
-            std::cos(2. * pi * plan.carrier_error_hz * t);
-    }
-    const auto overlap = 1. / (n * std::sin(pi / (2. * n)));
-    const auto deviation = broad ? std::sqrt(width + 4. * overlap * overlap) : 1.;
-    // Subtract an upper bound on the signal in the mean over positions.
-    // The outer projections are shared with the adjoining tone at 62.5 Hz.
-    return (response - width / p.position_count()) / deviation;
-}
-
 std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs, Profile p) {
     if (p.hopping || p.position_pool != PositionPool::hf_wide_352 || inputs.experimental_daily_carrier)
         return {};
@@ -1982,7 +2011,10 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             plan.minimum_capture_audio_hz = capture.low_hz;
             plan.maximum_capture_audio_hz = capture.high_hz;
         }
-        const double response = mfsk_response(plan);
+        const auto coherent = plan.search.mfsk_coherent_symbol;
+        const double response = plan.search.spread_bins > 1 ? mfsk_wide_response(plan) :
+            mfsk_narrow_response(p, coherent ? p.tone_samples() : Profile::mfsk_look_samples,
+                plan.carrier_error_hz, plan.doppler_hz, references.phase_rad_sqrt_s, plan.search.spread);
         if (!(response > 0.)) continue;
         const auto cutoff = plan.search.energy_cutoff_for(p, true);
         // At high power the desired signal itself contributes to the
@@ -1993,7 +2025,6 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
         const double illuminated = 1. + std::floor(4. * side / p.position_stride());
         const auto minimum_tones = (channel.doppler_hz ? 2. : 1.) * cutoff * cutoff *
             illuminated / (p.position_count() - illuminated);
-        const bool coherent = plan.search.mfsk_coherent_symbol;
         for (p.copies = 1; p.copies <= 256; ++p.copies) {
             if (p.tone_count() <= minimum_tones) continue;
             const auto active = p.tone_count() * tone_seconds(p);
@@ -2003,9 +2034,7 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
             plan.block_en0_db = plan.cn0_db_hz + 10. * std::log10(active);
             // Solving S / sqrt(1 + (S / saturation)^2) >= cutoff
             // charges the signal's contribution even below saturation.
-            // The first skew correction for a sum of exponential powers
-            // approximates the receiver's conditional tail check.
-            const auto required = cutoff * std::sqrt(looks) + cutoff * cutoff / 3.;
+            const auto required = mfsk_required(cutoff, looks);
             const auto ideal = 10. * std::log10(required / response) -
                 5. * std::log10(1. - minimum_tones / p.tone_count());
             if (plan.block_en0_db - ideal < inputs.reserve_db) continue;

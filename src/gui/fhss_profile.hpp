@@ -1,5 +1,6 @@
 #pragma once
 #include "datapump/modem.hpp"
+#include "datapump/matrix/modem.hpp"
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -14,9 +15,13 @@
 
 namespace datapump::gui::fhss {
 inline constexpr std::size_t list_limit=200,list_byte_limit=8192;
+inline constexpr std::size_t matrix_list_limit=datapump::matrix::max_fhss_list_size;
+inline constexpr std::size_t matrix_list_byte_limit=16384;
+inline constexpr std::size_t matrix_command_byte_limit=24576;
 // Pure argument/editor parsing. File access is confined to the controller.
-inline std::vector<double> parse_list(std::string_view text) {
-    if(text.size()>list_byte_limit)throw std::invalid_argument("FHSS list exceeds 8192 bytes");
+inline std::vector<double> parse_list(std::string_view text,std::size_t count_limit=list_limit,
+                                      std::size_t byte_limit=list_byte_limit) {
+    if(text.size()>byte_limit)throw std::invalid_argument("FHSS list exceeds "+std::to_string(byte_limit)+" bytes");
     std::string uncommented(text);
     for(std::size_t at=0;(at=uncommented.find('#',at))!=std::string::npos;) {
         const auto end=uncommented.find('\n',at);
@@ -35,11 +40,15 @@ inline std::vector<double> parse_list(std::string_view text) {
         const auto hz=frequency_input::parse(item);
         if(!hz||*hz<0)throw std::invalid_argument("FHSS list requires nonnegative finite Shift frequencies in Hz, kHz, MHz, GHz or THz");
         if(std::find(result.begin(),result.end(),*hz)!=result.end())throw std::invalid_argument("FHSS list contains a duplicate frequency");
-        if(result.size()==list_limit)throw std::invalid_argument("FHSS list permits at most 200 frequencies");
+        if(result.size()==count_limit)
+            throw std::invalid_argument("FHSS list permits at most "+std::to_string(count_limit)+" frequencies");
         result.push_back(*hz);
     }
-    if(result.size()<2)throw std::invalid_argument("FHSS list requires 2–200 distinct frequencies");
+    if(result.size()<2)throw std::invalid_argument("FHSS list requires 2–"+std::to_string(count_limit)+" distinct frequencies");
     return result;
+}
+inline std::vector<double> parse_matrix_list(std::string_view text) {
+    return parse_list(text,matrix_list_limit,matrix_list_byte_limit);
 }
 inline std::string list_text(std::span<const double> list,char separator=',') {
     std::string result;

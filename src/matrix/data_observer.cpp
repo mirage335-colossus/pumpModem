@@ -57,7 +57,7 @@ double first_tone_response(double duration, double ramp, double delay, double do
 
 // Unknown phase, deterministic amplitude. The normalized power is half a
 // noncentral chi-square with two degrees of freedom. Mix integer gamma tails
-// with Poisson weights. Even 352 positions x 200 shifts need E/N0 below 32.
+// with Poisson weights. Even 352 positions x 512 shifts need E/N0 below 32.
 double flat_target(double threshold) {
     const auto detects = [threshold](double energy) {
         double poisson = std::exp(-energy), term = std::exp(-threshold);

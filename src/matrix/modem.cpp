@@ -2,6 +2,8 @@
 
 #include "datapump/crypto.hpp"
 
+#include <openssl/evp.h>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -33,6 +35,8 @@ constexpr std::string_view placement_domain = "datapump/matrix-fsk/placement/v1"
 constexpr std::string_view phase_domain = "datapump/matrix-fsk/phase/v1";
 constexpr std::string_view hop_domain = "datapump/matrix-fsk/hop-shift/v1";
 constexpr std::string_view rf_hop_domain = "datapump/matrix-fsk/rf-hop/v1";
+constexpr std::string_view long_list_domain = "datapump/matrix-fsk/rf-hop/list-sha512/v1";
+constexpr std::size_t original_hop_limit = 200;
 constexpr std::string_view narrow_profile_suffix = "/hf128-experimental-v1";
 constexpr double tau = 2.0 * std::numbers::pi_v<double>;
 constexpr auto max_utc_time = std::chrono::nanoseconds::max().count();
@@ -213,10 +217,24 @@ void shuffle(std::span<int> values, RandomStream& random) {
 Crypto rf_hop_key(const Crypto& key, const ScheduleContext& source) {
     Schedule origin{};
     if (source.profile.packed()) origin.ordinal = source.schedule.ordinal % source.profile.address_step();
+    const auto& shifts = source.profile.fhss.shifts_hz;
+    const bool long_list = shifts.size() > original_hop_limit;
     auto context = address_context({source.profile, source.profile.packed() ? origin : source.schedule,
-                                    source.version, source.channel}, rf_hop_domain);
-    for (double shift : source.profile.fhss.shifts_hz)
+                                    source.version, source.channel}, long_list ? long_list_domain : rf_hop_domain);
+    const auto prefix = context.size();
+    context.reserve(prefix + shifts.size() * sizeof(double));
+    for (double shift : shifts)
         append_u64(context, std::bit_cast<std::uint64_t>(shift == 0. ? 0. : shift));
+    // Bind longer lists in a separate domain with bounded HKDF info.
+    // Preserve every previously supported list and named schedule verbatim.
+    if (long_list) {
+        std::array<std::uint8_t, 64> digest;
+        if (EVP_Digest(context.data() + prefix, context.size() - prefix, digest.data(), nullptr,
+                       EVP_sha512(), nullptr) != 1)
+            throw std::runtime_error("Matrix FHSS list digest failed.");
+        context.resize(prefix);
+        context.insert(context.end(), digest.begin(), digest.end());
+    }
     return key.confidentiality_child(context);
 }
 
@@ -234,7 +252,7 @@ public:
         first = ordinal / layout.slots * layout.groups + tail;
     }
 
-    std::uint8_t channel(std::size_t hop) {
+    std::uint16_t channel(std::size_t hop) {
         if (hop > std::numeric_limits<std::uint64_t>::max() - first)
             throw std::overflow_error("Matrix FHSS hop overflow.");
         const auto index = first + hop;
@@ -245,7 +263,7 @@ public:
             shuffle(order, random);
             loaded = cycle;
         }
-        return static_cast<std::uint8_t>(order[index % order.size()]);
+        return static_cast<std::uint16_t>(order[index % order.size()]);
     }
     const Crypto key;
 private:
@@ -577,12 +595,23 @@ void Profile::validate() const {
     if (fhss.enabled()) {
         if (hopping || sub9())
             throw std::invalid_argument("Matrix RF hopping is incompatible with Sub9 and experimental two-tone hopping.");
-        if (fhss.mode > FhssMode::list || fhss.shifts_hz.size() < 2 || fhss.shifts_hz.size() > 200 ||
+        const auto limit = fhss.mode == FhssMode::list ? max_fhss_list_size : original_hop_limit;
+        if (fhss.mode > FhssMode::list || fhss.shifts_hz.size() < 2 || fhss.shifts_hz.size() > limit ||
             std::ranges::find(fhss_dwells_ms, fhss.dwell_ms) == fhss_dwells_ms.end())
             throw std::invalid_argument("Invalid Matrix FHSS channel set or dwell.");
-        for (auto it = fhss.shifts_hz.begin(); it != fhss.shifts_hz.end(); ++it)
-            if (!(*it >= 0. && *it <= max_rf_shift_hz) || std::find(fhss.shifts_hz.begin(), it, *it) != it)
-                throw std::invalid_argument("Matrix FHSS needs distinct RF shifts between 0 and 300 GHz.");
+        const auto valid = [](double hz) { return hz >= 0. && hz <= max_rf_shift_hz; };
+        if (!std::ranges::all_of(fhss.shifts_hz, valid))
+            throw std::invalid_argument("Matrix FHSS needs RF shifts between 0 and 300 GHz.");
+        // Preserve the keyed order. Most large lists are already sorted.
+        std::span<const double> shifts = fhss.shifts_hz;
+        std::vector<double> sorted;
+        if (!std::ranges::is_sorted(shifts)) {
+            sorted = fhss.shifts_hz;
+            std::ranges::sort(sorted);
+            shifts = sorted;
+        }
+        if (std::ranges::adjacent_find(shifts) != shifts.end())
+            throw std::invalid_argument("Matrix FHSS needs distinct RF shifts.");
         if (guarded_hops() && !tones_per_hop())
             throw std::invalid_argument("No complete Matrix tone fits the FHSS dwell. Select a longer dwell.");
     }
@@ -946,8 +975,8 @@ std::vector<double> fhss_shifts(const Profile& profile, const Crypto& key, std::
     profile.validate();
     if (!profile.fhss.enabled()) return {};
     const auto limit = 1 + (profile.dwell_phase(ordinal) + profile.word_samples(ordinal) - 1) / profile.dwell_samples();
-    if (count > 200 || first > limit || count > limit - first)
-        throw std::invalid_argument("Matrix FHSS preview exceeds its word or 200 hops.");
+    if (count > max_fhss_list_size || first > limit || count > limit - first)
+        throw std::invalid_argument("Matrix FHSS preview exceeds its word or the hop preview limit.");
     Schedule word;
     word.ordinal = ordinal;
     if (!profile.utc_uniform_calendar()) word.utc_opening = opening;

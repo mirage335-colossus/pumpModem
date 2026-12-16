@@ -9,6 +9,7 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <numbers>
@@ -1015,12 +1016,36 @@ void check_fhss_planning() {
     };
     named(FhssMode::fcc, 450e6, 200, 2750., 40000);
     named(FhssMode::eu, 144e6, 200, 2750., 40000);
+    named(FhssMode::fcc, 175000., 200, 2750., 40000);
+    named(FhssMode::eu, 175000., 200, 2750., 40000);
     named(FhssMode::fcc, 915e6, 50, 25000., 400);
     named(FhssMode::eu, 865e6, 47, 100000., 400);
     configure_fhss(p, Fhss{.mode = FhssMode::eu, .dwell_ms = 10000}, 20.);
     require(p.fhss.dwell_ms == 10000, "Matrix ignored the manual dwell");
     configure_fhss(p, {});
     require(p.fhss == Fhss{}, "Matrix kept a stale RF schedule after disabling FHSS");
+
+    // The most demanding entry need not be the nominal dial or the
+    // last hop. Preserve list order and key address while covering it.
+    LinkInputs lf{.transmit_dbm = 10. * std::log10(500.), .path_loss_db = 127.,
+        .noise_dbm_hz = -100., .shift_hz = 175000., .shift_oscillator = "ic-7100", .spread = "hf-best",
+        .fhss = {.mode = FhssMode::list, .shifts_hz = {165000., 180000., 175000., 170000.}}};
+    const auto weak = plan_link(lf, Profile{.address_mode = AddressMode::utc});
+    const auto& packet = weak.profile;
+    require(weak.fits && weak.margin_db >= lf.reserve_db && packet.fhss.shifts_hz == lf.fhss.shifts_hz &&
+            packet.rf_shift_hz == lf.shift_hz && weak.declared_oscillators.shift_hz == 180000. &&
+            std::abs(weak.uncompensated_rf_error_hz - .18) < 1.e-9 &&
+            weak.search.carrier_radius_hz >= .42875 && packet.coded_mfsk && packet.fsk_rate_hz() == 3.125 &&
+            weak.search.mfsk_coherent_symbol && plan_search_for_profile(lf, packet).mfsk_coherent_symbol &&
+            weak.word_seconds < 2000., "A supplied shift list lost RF coverage or useful coherent accumulation");
+    lf.fhss.shifts_hz = {170000., 165000.};
+    const auto lower_dials = plan_link(lf, Profile{.address_mode = AddressMode::utc});
+    require(lower_dials.fits && lower_dials.declared_oscillators.shift_hz == lf.shift_hz &&
+            lower_dials.profile.channel_address() == packet.channel_address(),
+            "A supplied list narrowed the nominal oscillator envelope or changed the keyed channel");
+    lf.spread = "hf-worst";
+    require(!plan_search_for_profile(lf, packet).mfsk_coherent_symbol,
+            "Wide Doppler was allowed to cohere across a full long symbol");
 
     LinkInputs inputs{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 130.,
         .noise_dbm_hz = -137., .reserve_db = 10., .shift_hz = 14e6, .baseband_oscillator = "crystal",
@@ -1482,7 +1507,30 @@ void check_fhss(const datapump::Crypto& key) {
     reject_profile(changed);
     changed.fhss.shifts_hz = {0., std::numeric_limits<double>::quiet_NaN()};
     reject_profile(changed);
-    changed.fhss.shifts_hz.assign(201, 0.);
+    changed.fhss.shifts_hz.clear();
+    for (unsigned i = 0; i < max_fhss_list_size; ++i)
+        changed.fhss.shifts_hz.push_back(159512.5 + 62.5 * i);
+    changed.copies = 32; // Two tones per dwell and one complete 512-hop permutation.
+    const auto dense = preview(changed, key, 0);
+    auto ordered = dense;
+    std::ranges::sort(ordered);
+    require(ordered == changed.fhss.shifts_hz, "Dense Matrix FHSS cycle wrapped or omitted high channels");
+    const auto actual = make_schedule(changed, key, 0);
+    for (std::size_t i = 0; i < actual.tones.size(); ++i)
+        require(changed.fhss.shifts_hz.at(actual.tones[i].fhss_channel) == dense.at(i / 2),
+                "Dense Matrix FHSS DATA and RF preview chose different channels");
+    std::swap(changed.fhss.shifts_hz[500], changed.fhss.shifts_hz[501]);
+    const auto reordered = preview(changed, key, 0);
+    require(std::inner_product(reordered.begin(), reordered.end(), dense.begin(), 0,
+                               std::plus<>{}, std::not_equal_to<>{}) > 2,
+            "Matrix FHSS ignored the order of entries beyond the original list limit");
+    changed.copies = 64;
+    require(rejects([&] { (void)fhss_shifts(changed, key, ordinal, {}, 0, max_fhss_list_size + 1); }),
+            "Matrix FHSS accepted an oversized preview");
+    changed.fhss.shifts_hz.push_back(200000.);
+    reject_profile(changed);
+    changed.fhss.shifts_hz.pop_back();
+    changed.fhss.shifts_hz.back() = changed.fhss.shifts_hz.front();
     reject_profile(changed);
     changed = base;
     changed.hopping = true;
@@ -1493,9 +1541,8 @@ void check_fhss(const datapump::Crypto& key) {
     changed = base;
     changed.cells_per_tone = 8;
     reject_profile(changed);
-    require(rejects([&] { (void)fhss_shifts(base, key, ordinal, {}, shifts.size(), 1); }) &&
-            rejects([&] { (void)fhss_shifts(base, key, ordinal, {}, 0, 201); }),
-            "Matrix FHSS accepted an out-of-word or oversized preview");
+    require(rejects([&] { (void)fhss_shifts(base, key, ordinal, {}, shifts.size(), 1); }),
+            "Matrix FHSS accepted an out-of-word preview");
 
     for (const auto waveform : {Waveform::standard, Waveform::fast_62}) {
         for (const unsigned dwell : {400u, 1000u}) {

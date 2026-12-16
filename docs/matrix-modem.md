@@ -325,8 +325,8 @@ possible. A channel number provides no sender authentication or secrecy.
 modes illustrate external RF tuning at a fixed audio IF. The keyed tone
 placement and dwell envelope affect the emitted audio, simulation and
 receiver timing. The program sends no radio tuning commands. The model
-assumes synchronized RF changes and uses the declared nominal link for
-channel effects. These examples do not establish regulatory compliance.
+assumes synchronized RF changes and a common path and noise floor across
+hops. These examples do not establish regulatory compliance.
 
 - **Fake: FCC** and **Fake: EU** share the project's illustrative channel
   sets. Below 800 MHz both use up to 200 closely spaced channels, separated
@@ -335,13 +335,23 @@ channel effects. These examples do not establish regulatory compliance.
   The cutoff uses the nominal absolute carrier, including RF shift.
 - **Fake: List** uses the ordered RF **Shift** settings entered on the
   **Matrix FHSS** tab. Add the fixed transmit audio center to a Shift to
-  obtain its RF center. Enter 2–200 distinct values from 0 to 300 GHz.
+  obtain its RF center. Enter 2–512 distinct values from 0 to 300 GHz
+  in up to 16 KiB of text.
   Bare values are Hz. Units, newlines, commas, semicolons and end-of-line
   `#` comments are accepted. **Apply list** validates the draft and selects
   the list. Before the first valid Apply, selecting **Fake: List** keeps
   the previous mode selected and prompts you to apply a list. Editing or
   clearing the draft leaves the last applied list intact. Select **Off**
-  to stop hopping.
+  to stop hopping. The displayed nominal RF tone limits include the fixed
+  audio center and the first and last available tone positions. Allow
+  separately for modulation skirts, oscillator error and tuning transients.
+  The oscillator budget covers the nominal dial and the largest converter
+  excursion over the list, including any fixed tuning correction and
+  independent IF. Search and simulation use this single envelope. The
+  nominal channel address and list order stay unchanged. The illustrative
+  FCC and EU sets continue to use the nominal oscillator budget.
+  Both ends need support for lists longer than 200. Existing lists retain
+  their original key derivation.
 - **Auto** uses 0.4 s at or above 800 MHz. Below that, the planner first
   looks for the longest supported dwell under 40 s that splits the word
   across hops and yields [Observer/RX](#observerrx-time) above 1× for the
@@ -515,6 +525,111 @@ The longer windows use at most the existing full-word set of window
 sizes and retain the provisional cutoff. These small, fixed-geometry
 checks do not qualify false-admission rates, sensitivity in fading,
 hardware tuning performance or interception probability.
+
+### LowFER with an RF shift list
+
+For a US 1750 m link, load the following Console command, then paste
+[the 448-shift list](lowfer-62.5hz.txt) into **Matrix FHSS** and select
+**Apply list**. Both stations need the same ordered entries. With a local
+development build, the executable is in `build/dev/`.
+
+```sh
+./datapump-gui --modem matrix --tx-power 50mW --path-loss-db 107 --noise-dbm-hz -100 --extra-margin-db 3 --oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto --shift 175000 --carrier auto --oscillator-environment auto
+```
+
+Use the oscillator names as stability models. Start with **None** for a
+single stable path. Try **Sub9 moderate** (0.005 Hz, 0.05 ms) and **HF best**
+(0.1 Hz, 0.5 ms) as sensitivity checks against measured spread, keeping
+the waveform on Auto. The Sub9 waveform itself is for direct low-frequency
+audio. The list steps from 159,512.5 to 187,450 Hz in 62.5 Hz increments.
+With the example's 1,550 Hz audio center and 32 positions from −1,000 to
++937.5 Hz, the **RF tones** cover 160,062.5–189,937.5 Hz. Each hop spans
+1,937.5 Hz between tone centers. The 448 overlapping windows give 479
+distinct nominal tone frequencies. The one-grid-step clearance at either
+edge is an example choice. Check the reported limits again if Auto changes
+the waveform or audio center. No LF-specific clipping or gating is applied.
+
+**Power and range.** US [47 CFR §15.217](https://www.ecfr.gov/current/title-47/section-15.217)
+limits total input to the final RF stage to 1 W excluding heater power,
+and the combined feed line, antenna and ground lead to 15 m. Emissions
+outside 160–190 kHz must be at least 20 dB below the unmodulated carrier.
+Check the full hopping and modulation bandwidth and stability under
+[§15.215(c)](https://www.ecfr.gov/current/title-47/section-15.215) and
+the [interference rules](https://www.ecfr.gov/current/title-47/section-15.5).
+Console TX power is the signal power used in the link budget. Measure
+final-stage input and the emissions separately.
+
+Include matching, antenna efficiency, propagation and receive gain in
+the net loss. Measure noise density at that same receive reference after
+directional E/H combining. A [capacity hat and low-loss loading](https://www.lwca.net/library/articles/k0lr/antennas/loferant.htm)
+help, but efficiency is installation-dependent. For scale, 50 mW of RF
+at an assumed 0.1% antenna efficiency radiates 50 µW. The ideal short
+vertical reference in [ITU-R P.368](https://www.itu.int/rec/R-REC-P.368-10-202208-I/en)
+gives `300 mV/m × sqrt(50 µW / 1 kW) / distance_km`, or 0.22 µV/m at
+300 km **before** ground attenuation. Use local conductivity, terrain,
+time of day and [noise measurements](https://www.itu.int/rec/R-REC-P.372/en)
+for a real path. No distance is implied by the example loss.
+
+Check the **within-hop** antenna response too. For a single resonance
+at `f0`, the illustrative power loss at `f` is
+`10 log10(1 + Q²(f/f0 − f0/f)²)` dB. At loaded Q = 100 the worst nominal
+tone loses 25.06 dB with fixed 175 kHz tuning, or 3.90 dB with retuning
+to each hop's tone midpoint. Even the latter consumes more than the
+example reserve. Include it in loss if uncorrected. Verify external
+settling during the RF guards. The guarded 128-position standard profile
+spans only 793.75 Hz but missed 3 dB reserve at 9.99 dB-Hz in this check.
+
+**Native Auto examples.** With those 448 dials, 50 mW, 107 dB net loss
+and HF best, average time per queued ten-bit DATA word depends strongly on
+the assumed noise density. An extra 10 dB loss has the same budget effect
+as raising the noise by 10 dB.
+
+| Noise (dBm/Hz) | C/N₀ (dB-Hz) | FSK rate (Hz) | Auto dwell (s) | Mean DATA (s) |
+|---:|---:|---:|---:|---:|
+| −110 | 19.99 | 15.625 | 4 | 4.27 |
+| −100 | 9.99 | 6.25 | 20 | 41.29 |
+| −90 | −0.01 | 3.125 | 20 | 1,950.97 |
+
+At 9.99 dB-Hz, 4 s and 0.4 s dwells took 42.67 and 51.20 s per word.
+All three dwells decoded two words and closed on quiet at nominal strength
+(seeds 18438–40). The modeled
+[Observer/RX](#observerrx-time) at Auto dwell was 14.62× with hopping off,
+14.82× with four shifts just 10 Hz apart, 54.23× with 165, 170, 175 and
+180 kHz shifts and 198.7× with the 448 shifts. Evenly spacing 15 or 200
+shifts over the same endpoints also gave 198.7×. The winning wideband
+detector counts overlapping spectrum once. These estimates apply to
+continuous DATA and a key-blind observer. A receiver with the public
+key can use the actual schedule. Interference to another receiver also
+depends on its passband, received level, overlap and dwell time.
+
+At −0.01 dB-Hz with the four 5 kHz-spaced dials, the earlier 0.16-cycle
+cutoff forced 64 s tones and 8,192 s per word. Coherently combining
+twenty 16 ms looks now gives 0.32 s tones and 1,940.65 s per word.
+With 500 mW, 127 dB loss and −100 dBm/Hz, the CPU
+simulation decoded payload 341 and closed on one quiet slot at the
+3 dB reserve with declared motion (seed 18427) and at both signed
+100 ppm clock extremes with corresponding RF offsets (18425–6).
+Forcing power addition with the same propagation seed and fresh noise
+missed the 8.50 cutoff at 4.51 versus 9.97 coherently. With the 448
+shifts at 50 mW and 117 dB loss the 1,950.97 s
+word decoded at reserve (18442). A wrong-key control at 107 dB loss
+gave no admission (18443).
+At 2 mW and 93 dB loss with four shifts a two-word draw (18432) decoded
+both at nominal strength but missed at reserve (8.35).
+
+**Margin matters.** With the 448 shifts, Auto dwell and 50 mW at 107 dB
+loss, six of six two-word trials closed correctly at nominal strength.
+After a 3 dB signal reduction, three of six closed with the 3 dB plan.
+A separate draw also missed at 6.77 against 8.50. Requesting 6 dB margin retained
+6.25 Hz but changed eight copies to 27 and mean word time to 139.35 s.
+All six then closed with the same 3 dB signal reduction. The native UTC
+simulations used propagation seeds 18441–46, fresh noise on each run,
+171.5 ms arrival, −5.75 s capture bias,
+payloads 341 and 173 and one quiet slot. The earlier 15-shift check from
+159,700 through 187,280 Hz in 1,970 Hz steps also passed at nominal
+strength with 0.4 s, 4 s and Auto dwell but missed at reserve (8.34).
+These small checks do not establish reception probabilities, interception
+performance or hardware range.
 
 ### Sub9 waveform and carrier
 
@@ -1823,10 +1938,15 @@ same geometry. The simulation report distinguishes
 **Receiver.** On the 8 kHz IQ stream the native CPU projects 128 samples
 coherently at a time on a 256-point FFT. Overlapping start hypotheses share
 projections. A single symbol sum uses disjoint looks of one timing
-phase. The narrow search adds complex coefficients before squaring
-when carrier uncertainty plus Doppler width stays within 1 Hz and
-0.16 cycle over the symbol, with at most 0.2 rad RMS oscillator
-diffusion. Otherwise it adds the coherent looks' powers. Above 15.625 Hz combined uncertainty
+phase. The narrow search considers adding complex coefficients before
+squaring when carrier uncertainty plus Doppler width stays within 1 Hz
+and half a cycle over the symbol, with at most 0.2 rad RMS oscillator
+diffusion. Within these bounds the edge of the carrier interval gives the
+weakest coherent response. Compare its predicted energy requirement with
+adding the separate 16 ms powers, including the detector's correction for
+the number of looks. Use power addition outside the bounds or when it wins.
+The planner still charges timing, delay and dwell losses before accepting
+the requested reserve. Above 15.625 Hz combined uncertainty
 the projection also includes the adjacent ±31.25 Hz half-bins.
 
 For a carrier radius above 31.25 Hz or a measured slew declaration,
@@ -2998,7 +3118,8 @@ receiver again searches UTC addresses from the observation timestamps.
 
 **Matrix Simulation** defaults to **Declared**, using the accepted link's
 oscillator and spread settings. The sample-clock error changes source time
-and the audio frequencies. RF error scales with the declared RF shift.
+and the audio frequencies. RF error scales with the declared RF shift,
+including the [list excursion](#matrix-rf-hopping) when applicable.
 A shared reference uses the same relative error for both, with no second
 independent phase-noise contribution. Off contributes exactly zero. The
 transmit sample grid is the time reference. The relative sample-rate error
@@ -4973,7 +5094,10 @@ key domains from previous UTC formats.
 Enabled [RF hopping](#matrix-rf-hopping) appends a mode byte (FCC 1, EU 2,
 List 3) and a big-endian 32-bit dwell in milliseconds. The
 `datapump/matrix-fsk/rf-hop/v1` domain also binds the ordered Shift values
-as big-endian IEEE 754 binary64 Hz, canonicalizing zero. The RF sequence
+as big-endian IEEE 754 binary64 Hz, canonicalizing zero. For lists of
+201–512 entries, use `datapump/matrix-fsk/rf-hop/list-sha512/v1` and
+append the SHA-512 digest of those same concatenated frequency bytes
+instead of the raw list to keep the derivation context bounded. The RF sequence
 uses Fisher–Yates permutations indexed by cycle, with rejection sampling
 for unbiased draws. For shared dwells, `datapump/matrix-fsk/address/packed/v2`
 and `datapump/matrix-fsk/address/utc/packed/v2` identify the two address
@@ -5855,6 +5979,39 @@ assignment count alongside the decisions, elapsed time and full search work.
 See the [Matrix accelerator build options](building.md#matrix-modem-accelerators).
 
 ### Checks of calculated link settings
+
+The [LowFER comparison](#lowfer-with-an-rf-shift-list) against `d24a88b2`
+used 1,320 UTC Auto quotes at 175 kHz, 500 mW, −100 dBm/Hz and 3 dB
+reserve. Eleven loss points from 97 to 133 dB covered four oscillator
+pairs and six spreads from None to HF Worst. Of 528 quotes with hopping
+off or the four 5 kHz-spaced shifts, the same 506 met reserve. Nine
+rates increased. Eight words shortened and 46 lengthened when the list
+needed wider oscillator coverage. The remaining 792 illustrative FCC/EU
+controls retained the same 754 admissions. These controls test the named
+generators independently of any LF band plan.
+
+With the 448-entry example, a native CPU noise acquisition check on a
+Ryzen 5 PRO 5650U (24 workers, 8 kHz IQ) excluded initial fill and the
+next two seconds. At 9.99 dB-Hz, two further two-second pushes took
+0.075 and 0.066 s, advancing scoring by 4.00 s total, peak RSS 19 MiB.
+At −0.01 dB-Hz, they took 1.055 and 1.088 s, advancing by 3.84 s total,
+peak RSS 215 MiB. Both had zero gaps and zero receipts. This checks
+short post-fill service only. It does not qualify sustained operation.
+
+The dense-list change passed the seven native Matrix checks and GUI
+launch parsing across separate runs. The wire check exercised all 512
+indices. The native GUI applied and reloaded the 448-shift grid. A GUI
+suite completion wait expired during concurrent compilation and passed
+in isolation. The unshifted 40.96 s replay at reserve missed once at
+8.456 against 8.50. Eight further runs with propagation seed 15891 and
+fresh noise all decoded and closed correctly, and the unchanged complete
+replay passed on rerun. Individual reserve draws can still miss.
+
+The WebAssembly wire and runtime checks passed, including applying the
+example file and exporting every shift. Earlier CTest runs reached the
+60 s aggregate timeout. Direct runs passed in 68–70 s. The aggregate
+allowance is now 120 s with unchanged per-operation deadlines. The
+expanded runtime check finished in 52.91 s on the validation host.
 
 A bounded Release CPU simulation used the same one-cell geometry and affine
 trials as the link planner. Each wanted capture hid its actual ordinal in an

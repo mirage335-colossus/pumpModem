@@ -207,6 +207,7 @@ struct ChannelAddress {
 };
 
 enum class FhssMode : std::uint8_t { off, fcc, eu, list };
+inline constexpr std::size_t max_fhss_list_size = 512;
 inline constexpr std::array fhss_dwells_ms{400u, 1000u, 2000u, 4000u, 10000u, 20000u, 40000u};
 inline constexpr double fhss_boundary_hz = 800e6;
 struct Fhss {
@@ -687,7 +688,7 @@ struct Tone {
     std::array<std::uint16_t, words> position{};
     std::uint8_t phase_quarters{};
     std::uint8_t symbol{};
-    std::uint8_t fhss_channel{}; // Shift index at this tone's onset.
+    std::uint16_t fhss_channel{}; // Shift index at this tone's onset.
     // Compact FHSS only. IQ samples from the first flat tone on this
     // uninterrupted RF setting to the first flat tone in this group.
     std::uint32_t phase_group_offset{};

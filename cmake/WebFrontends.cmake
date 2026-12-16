@@ -57,7 +57,9 @@ if(DATAPUMP_BUILD_WASM)
     add_test(NAME wasm_runtime COMMAND "${DATAPUMP_NODE_EXECUTABLE}"
       "${CMAKE_SOURCE_DIR}/tests/test_wasm_runtime.mjs"
       "$<TARGET_FILE:datapump-wasm>" "${CMAKE_CURRENT_BINARY_DIR}/datapump-wasm.wasm")
-    set_tests_properties(wasm_runtime PROPERTIES LABELS "web" TIMEOUT 60)
+    # This serial integration check includes a planner wait of up to 60 s
+    # plus file, key, simulation and audio operations with their own deadlines.
+    set_tests_properties(wasm_runtime PROPERTIES LABELS "web" TIMEOUT 120)
     # Fast Modem audio/fiber regression: this retained workload does not
     # exercise Robust. Baseline compilation checks a slower browser engine.
     add_test(NAME wasm_live COMMAND "${DATAPUMP_NODE_EXECUTABLE}" --liftoff-only

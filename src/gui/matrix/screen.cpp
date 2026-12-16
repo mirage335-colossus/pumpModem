@@ -1,4 +1,5 @@
 #include "screen.hpp"
+#include "../fhss_profile.hpp"
 #include "datapump/matrix/message.hpp"
 
 namespace datapump::gui::matrix_ui {
@@ -251,7 +252,7 @@ const std::vector<Control>& screen() {
         [] {auto c=matrix_page(Kind::text,Field::matrix_link_command,Command::none,Page::console,0,"Link command",
                     "Copy the current command line, or paste a Matrix link command and select Load.");
             c.slot=Slot::matrix_link_command;c.multiline=true;c.scrollable=true;c.tab_navigation=true;
-            c.byte_limit=16384;c.font_size=12;c.developer_only=true;return c;}(),
+            c.byte_limit=fhss::matrix_command_byte_limit;c.font_size=12;c.developer_only=true;return c;}(),
         [] {auto c=console_header_action(Command::matrix_load_link_command,Slot::matrix_load_link_command,"Load",
                                         "Load a Matrix link configuration from the command box.");
             c.developer_only=true;return c;}(),
@@ -633,11 +634,12 @@ const std::vector<Control>& screen() {
         [] {
             auto value=matrix_page(Kind::text,Field::matrix_fhss_list,Command::none,Page::matrix_fhss,0,
                 "RF Shift frequency list",
-                "Enter 2–200 unique nonnegative RF Shift frequencies. Bare numbers are Hz. "
+                "Enter 2–512 unique nonnegative RF Shift frequencies. Bare numbers are Hz. "
                 "Use Hz, kHz, MHz, GHz or THz, separated by commas, semicolons or newlines. "
                 "A # starts a comment through the end of the line. Hops are illustrated frequency shifts and do not retune hardware.");
             value.slot=Slot::matrix_fhss_list;
-            value.multiline=true;value.scrollable=true;value.tab_navigation=true;value.byte_limit=8192;
+            value.multiline=true;value.scrollable=true;value.tab_navigation=true;
+            value.byte_limit=fhss::matrix_list_byte_limit;
             value.purpose=ControlPurpose::setup;
             return value;
         }(),

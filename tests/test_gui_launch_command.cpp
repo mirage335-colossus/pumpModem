@@ -545,12 +545,12 @@ void matrix_link_commands() {
     // A full list may use the entire list byte allowance in addition to the
     // surrounding command. Exercise both text and already split entry points.
     std::string list;
-    for(unsigned i=0;i<200;++i) {
+    for(unsigned i=0;i<512;++i) {
         if(i)list+=',';
         list+=std::to_string(30000000+i);
     }
     const auto canonical=list;
-    list.append(8192-list.size(),' ');
+    list.append(16384-list.size(),' ');
     const auto large=parse_matrix_link("--modem matrix --fhss fake-list --fhss-list '"+list+"'");
     const std::vector<std::string> hop_arguments{"--modem","matrix","--fhss","fake-list","--fhss-list="+list};
     check(large.fhss_list==canonical&&parse_matrix_link_arguments(hop_arguments)==large&&
@@ -558,6 +558,10 @@ void matrix_link_commands() {
           "Full Matrix FHSS list exceeded the link command routing allowance");
     rejects([&]{(void)parse_matrix_link("--fhss-list '"+list+" '");},
             "Oversized Matrix FHSS list accepted");
+    rejects([&]{(void)parse_matrix_link("--fhss-list '"+canonical+",31000000'");},
+            "Matrix accepted more than 512 RF shifts");
+    rejects([&]{(void)parse("--fhss-list '"+canonical+"'");},
+            "The Matrix list allowance leaked into the Robust command parser");
     // Both sides of a channel boundary must survive command export exactly.
     for(const double boundary:{8125.005,8125.015,30001512.5}) {
         for(const double hz:{std::nextafter(boundary,0.),boundary,
@@ -825,7 +829,7 @@ void startup() {
         using F=ui::Field;
         check(app.field(F::matrix_link_capture).selected=="auto"&&
               app.field(F::matrix_link_plan).text.starts_with("Link settings accepted")&&
-              app.field(F::matrix_link_plan).text.find("31.25 Hz rate / 31.25 Hz spacing")!=std::string::npos&&
+              app.field(F::matrix_link_plan).text.find("62.5 Hz rate / 62.5 Hz spacing")!=std::string::npos&&
               app.field(F::matrix_preamble_repeats).selected=="auto"&&!app.field(F::matrix_preamble_repeats).enabled,
               "Verified-lock EME startup failed to keep ordinary capture without an acquisition lead-in");
         return 13;

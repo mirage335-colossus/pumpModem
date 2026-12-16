@@ -1840,7 +1840,7 @@ void matrix_fhss_controls_and_link_round_trip() {
           "An empty FHSS list appeared to replace the selected EU schedule");
     app.select_page(page);
     check(app.control(list).visible&&app.control(status).visible&&app.control(apply).enabled&&
-          list.multiline&&list.scrollable&&list.byte_limit==8192&&
+          list.multiline&&list.scrollable&&list.byte_limit==16384&&
           app.field(F::matrix_fhss_status).text.find("RF")!=std::string::npos&&
           (app.field(F::matrix_fhss_status).text.find("dwell")!=std::string::npos||
            app.field(F::matrix_fhss_status).text.find("Dwell")!=std::string::npos),
@@ -1880,6 +1880,30 @@ void matrix_fhss_controls_and_link_round_trip() {
     check(command()==accepted&&app.field(F::matrix_fhss).selected=="fake-list"&&
           app.field(F::matrix_fhss_dwell).selected=="4",
           "Matrix FHSS link settings did not round-trip");
+    app.edit(F::matrix_link_command,
+        "--modem matrix --tx-power 50mW --path-loss-db 107 --noise-dbm-hz -100 "
+        "--extra-margin-db 3 --oscillator crystal --rf-oscillator ic-7100 "
+        "--spread-preset hf-best --waveform auto --shift 175000 --carrier auto --fhss off");
+    app.activate(matrix_console_command(C::matrix_load_link_command));
+    app.select_page(page);
+    std::string grid;
+    for(unsigned i=0;i<448;++i)grid+=launch_command::format_number(159512.5+62.5*i)+"\n";
+    app.edit(F::matrix_fhss_list,grid);
+    app.activate(apply);
+    const auto applied=command();
+    const auto& detail=app.field(F::matrix_fhss_status).text;
+    check(applied.fhss=="fake-list"&&applied.shift_hz==175000.&&
+          detail.find("448 RF channels")!=std::string::npos&&
+          detail.find("Nominal RF tone centers 160062.5–189937.5 Hz")!=std::string::npos&&
+          detail.find("1937.5 Hz span per hop")!=std::string::npos,
+          "Matrix did not account for the fixed audio IF and occupied tone positions in a supplied list");
+    app.select_page(ui::Page::console);
+    app.select(F::matrix_fhss,"off");
+    app.edit(F::matrix_link_command,launch_command::format_matrix_link(applied));
+    app.activate(matrix_console_command(C::matrix_load_link_command));
+    grid.pop_back();
+    check(command()==applied&&app.field(F::matrix_fhss_list).text==grid,
+          "Matrix changed or truncated a dense RF shift list on reload");
     app.close();
 }
 

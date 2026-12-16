@@ -18,7 +18,7 @@
 namespace datapump::gui::launch_command {
 namespace {
 constexpr std::size_t maximum_command_size=8192,maximum_arguments=128;
-constexpr std::size_t maximum_matrix_command_size=maximum_command_size+fhss::list_byte_limit;
+constexpr std::size_t maximum_matrix_command_size=fhss::matrix_command_byte_limit;
 bool space(char value) {return std::isspace(static_cast<unsigned char>(value))!=0;}
 [[noreturn]] void invalid(std::string message) {throw std::invalid_argument(std::move(message));}
 std::vector<std::string> tokenize(std::string_view command,std::size_t limit) {
@@ -167,7 +167,7 @@ void validate_arguments(std::span<const std::string> arguments,bool matrix=false
         // Only the bounded list payload is outside the ordinary argument budget.
         if(separate_list||(matrix&&value.starts_with("--fhss-list="))) {
             const auto prefix=separate_list?0:std::string_view("--fhss-list=").size();
-            if(value.size()-prefix>fhss::list_byte_limit)invalid("FHSS list exceeds 8192 bytes.");
+            if(value.size()-prefix>fhss::matrix_list_byte_limit)invalid("Matrix FHSS list exceeds 16384 bytes.");
             value=value.substr(0,prefix);
         }
         if(value.size()>maximum_command_size-total)invalid("Launch command is too long.");
@@ -654,7 +654,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
             if(result.fhss_dwell)invalid("Repeated Matrix link option: --fhss-dwell.");
             result.fhss_dwell=matrix_fhss_dwell(value);
         }
-        else if(flag=="--fhss-list")result.fhss_list=fhss::list_text(fhss::parse_list(value));
+        else if(flag=="--fhss-list")result.fhss_list=fhss::list_text(fhss::parse_matrix_list(value));
         else if(flag=="--cdma-channel") {
             if(result.cdma_channel)invalid("Repeated Matrix link option: --cdma-channel.");
             const auto channel=unsigned_integer(value,flag);
@@ -735,7 +735,7 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.cdma_channel)add("--cdma-channel",std::to_string(*settings.cdma_channel));
     if(settings.fhss)add("--fhss",std::string(fhss::id(fhss::parse(*settings.fhss))));
     if(settings.fhss_dwell)add("--fhss-dwell",matrix_fhss_dwell(*settings.fhss_dwell));
-    if(settings.fhss_list)add("--fhss-list",fhss::list_text(fhss::parse_list(*settings.fhss_list)));
+    if(settings.fhss_list)add("--fhss-list",fhss::list_text(fhss::parse_matrix_list(*settings.fhss_list)));
     if(settings.clock_sync)add("--clock-sync",clock_sync::format(clock_sync::parse(*settings.clock_sync)));
     if(settings.audio_error) {
         const auto seconds=clock_sync::parse_audio_error(*settings.audio_error);

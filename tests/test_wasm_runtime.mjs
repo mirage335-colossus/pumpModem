@@ -414,6 +414,19 @@ await act(1,control('Link command').id,matrixFhssCommand);
 await act(4,control('Load').id);
 assert.equal(control('FHSS').selected,'fake-list','Loading Matrix FHSS settings did not restore the list');
 assert.equal(control('FHSS dwell').selected,'4','Loading Matrix FHSS settings did not restore dwell');
+const denseShifts=fs.readFileSync(new URL('../docs/lowfer-62.5hz.txt',import.meta.url),'utf8');
+const denseGrid=Array.from({length:448},(_,i)=>159512.5+62.5*i);
+await act(1,control('Link command').id,'--modem matrix --tx-power 50mW --path-loss-db 107 --noise-dbm-hz -100 '+
+    '--extra-margin-db 3 --oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best '+
+    '--waveform auto --shift 175000 --carrier auto --oscillator-environment auto');
+await act(4,control('Load').id);
+await act(11,matrixFhssTab.id);
+await act(1,control('RF Shift frequency list').id,denseShifts);
+await act(4,control('Apply list').id);
+assert.match(control('Schedule and validation').text,/448 RF channels[\s\S]*160062\.5–189937\.5 Hz/);
+await act(11,matrixConsoleTab.id);
+assert(control('Link command').text.includes('--fhss-list '+denseGrid.join(',')),
+    'Matrix lost a shift from the full 62.5 Hz grid');
 await act(1,control('Link command').id,defaultLink);
 await act(4,control('Load').id);
 assert.equal(matrixMessageText().text,'Matrix message QR draft','Developer mode toggle lost the text draft');
