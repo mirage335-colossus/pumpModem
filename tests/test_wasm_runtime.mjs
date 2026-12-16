@@ -465,7 +465,7 @@ for(let block=0;block<15;block++){
     await tick();
 }
 await wait(()=>matrixStatus()?.text.includes('0s/1s scored'));
-assert.equal(matrixStatus().text,'Live - FSK 6.25Hz/6.25Hz rate/spacing - 0s/1s scored - +4.0dB');
+assert.equal(matrixStatus().text,'Live - FSK 15.625Hz/62.5Hz rate/spacing - 0.064 s per keyed tone - 0s/1s scored - +4.8dB');
 assert.equal(matrixHeader()?.text,'Matrix receiving','Matrix did not show the ready live receiver in its top row');
 
 const matrixSuiteTab=snapshot.tabs.at(-1);
@@ -1094,7 +1094,8 @@ assert.equal(control('Link command').text,savedUhfCommand,'Returning to Select p
 assert.equal(control('Lead-in repeats').enabled,false,'UHF enabled a tuning preamble');
 await act(11,matrixSetupTab.id);
 assert.equal(control('Receive IF').selected,'auto','The UHF preset forced a receive IF');
-assert.match(control('Link estimate and selected settings').text,/^\d+ tone positions · \S+ Hz audio center$/m,
+assert.match(control('Link estimate and selected settings').text,/6\.25 Hz rate \/ 62\.5 Hz spacing · independently keyed MFSK/);
+assert.match(control('Link estimate and selected settings').text,/^32 tone positions · 1850 Hz audio center$/m,
     'The UHF plan did not fit ordinary audio capture');
 await act(11,matrixConsoleTab.id);
 await act(5,control('Noise (dBm/Hz)').id,'-173');
@@ -1138,7 +1139,7 @@ const verifiedEmeCommand='--modem matrix --tx-power 1500W --path-loss-db 186 --n
     '--shift 5.8e+09 --carrier auto --oscillator-environment verified-lock';
 await act(1,control('Link command').id,verifiedEmeCommand);
 await act(4,control('Load').id);
-await wait(()=>control('Lead-in repeats')?.enabled===false&&matrixStatus()?.text.startsWith('FSK 31.25 Hz'));
+await wait(()=>control('Lead-in repeats')?.enabled===false&&matrixStatus()?.text.startsWith('FSK 62.5 Hz rate / 62.5 Hz spacing · independently keyed MFSK'));
 assert.equal(control('Lead-in repeats').displayText,'Auto · Off',
     'The verified-lock command retained the coarse capture’s automatic lead-in');
 await act(11,matrixSetupTab.id);

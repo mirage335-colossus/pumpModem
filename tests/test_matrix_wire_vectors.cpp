@@ -1065,17 +1065,18 @@ void check_fhss_planning() {
     // a hop lasts 5.28 s. Both drift settings exceed the radius floor.
     auto drifting = inputs;
     drifting.path_loss_db = 110.;
+    const auto held = plan_link(drifting, Profile{.address_mode = AddressMode::utc}, Waveform::standard);
     drifting.drift_hz_per_second = .9;
-    const auto lower = plan_search_for_profile(drifting, longer.profile);
+    const auto lower = plan_search_for_profile(drifting, held.profile);
     drifting.drift_hz_per_second = 1.;
-    const auto upper = plan_search_for_profile(drifting, longer.profile);
+    const auto upper = plan_search_for_profile(drifting, held.profile);
     require(std::abs(upper.carrier_radius_hz - lower.carrier_radius_hz - .1 * 5.28 / 2.) < 1.e-5,
             "Matrix FHSS carrier search did not cover drift over the longest word");
     const auto mfsk = quote(120.);
     require(mfsk.fits && mfsk.profile.coded_mfsk && mfsk.profile.fsk_rate_hz() == 6.25 &&
             mfsk.margin_db >= inputs.reserve_db && mfsk.profile.fhss.dwell_ms == 40000 &&
-            plan.profile.long_tone_energy() && plan.profile.fhss.dwell_ms == 1000,
-            "Matrix changed a rolling fallback or qualifying observer choice");
+            plan.profile.coded_mfsk && plan.profile.fsk_rate_hz() == .78125 && plan.profile.fhss.dwell_ms == 2000,
+            "Matrix lost a shorter weak-link cadence or qualifying observer choice");
 }
 
 void check_eme_observer() {
@@ -1085,7 +1086,7 @@ void check_eme_observer() {
         .oscillator_environment = OscillatorEnvironment::verified_lock};
     const auto quote = [&](FhssMode mode, unsigned dwell = 0) {
         in.fhss = {.mode = mode, .dwell_ms = dwell};
-        return plan_link(in, Profile{.address_mode = AddressMode::utc});
+        return plan_link(in, Profile{.address_mode = AddressMode::utc}, Waveform::fast_31);
     };
     const auto off = quote(FhssMode::off), eu = quote(FhssMode::eu), fcc = quote(FhssMode::fcc);
     // Independent midpoint covariance calculation in observer-screen/eme-onset.cpp.
@@ -1155,12 +1156,24 @@ void check_observer_presets() {
         const auto off = plan_link(vhf, utc);
         vhf.fhss.mode = FhssMode::fcc;
         const auto hops = plan_link(vhf, utc);
-        require(std::abs(elapsed(off, ObserverMethod::first_tone) - .889643232) < 1.e-6 &&
-                std::abs(elapsed(hops, ObserverMethod::first_tone) - 1.47909894) < 1.e-6 &&
-                hops.profile.fhss.dwell_ms == 40000, "Matrix VHF/UHF observer or Auto dwell changed");
+        const bool uhf = rf == 450.e6;
+        require(off.profile.coded_mfsk && hops.profile.coded_mfsk &&
+                std::abs(elapsed(off, ObserverMethod::wideband) - 25.1728798) < 1.e-6 &&
+                std::abs(elapsed(hops, uhf ? ObserverMethod::tone_power : ObserverMethod::wideband) -
+                         (uhf ? 37.28 : 1132.263450717)) < 1.e-6 &&
+                hops.profile.fhss.dwell_ms == (uhf ? 40000u : 20000u),
+                "Matrix VHF/UHF observer or Auto dwell changed");
+        // Keep the independent single-tone onset controls on the original
+        // explicitly selected 15.625 Hz lattice with extended holds.
+        const auto held_hops = plan_link(vhf, utc, Waveform::mid_15);
+        vhf.fhss = {};
+        const auto held = plan_link(vhf, utc, Waveform::mid_15);
+        require(std::abs(elapsed(held, ObserverMethod::first_tone) - .889643232) < 1.e-6 &&
+                std::abs(elapsed(held_hops, ObserverMethod::first_tone) - 1.47909894) < 1.e-6 &&
+                held_hops.profile.fhss.dwell_ms == 40000, "Matrix held VHF/UHF observer or dwell changed");
         if (rf == 144.e6) {
-            vhf.fhss.dwell_ms = 1000;
-            const auto manual = plan_link(vhf, utc);
+            vhf.fhss = {.mode = FhssMode::fcc, .dwell_ms = 1000};
+            const auto manual = plan_link(vhf, utc, Waveform::mid_15);
             require(manual.profile.fhss.dwell_ms == 1000 && elapsed(manual, ObserverMethod::tone_power) > 1.,
                     "Matrix rolling detection extrapolated the opening tone through a retune");
         }
@@ -1196,9 +1209,9 @@ void check_observer_presets() {
     const auto console_fcc = plan_link(console_hf, utc);
     require(console_off.fits && console_eu.fits && console_fcc.fits &&
             std::abs(console_off.cn0_db_hz - 9.01029995664) < 1.e-8 &&
-            console_off.word_seconds == 1310.72 && console_eu.profile.fhss.dwell_ms == 20000 &&
-            console_fcc.profile.fhss.dwell_ms == 20000 && console_eu.profile.copies == 256 &&
-            console_fcc.profile.copies == 256 && console_off.profile.position_count() == 32 &&
+            console_off.word_seconds == 1280. && console_eu.profile.fhss.dwell_ms == 20000 &&
+            console_fcc.profile.fhss.dwell_ms == 20000 && console_eu.profile.copies == 250 &&
+            console_fcc.profile.copies == 250 && console_off.profile.position_count() == 32 &&
             std::abs(elapsed(console_off, ObserverMethod::wideband) - 850.547177357) < 1.e-6 &&
             std::abs(elapsed(console_eu, ObserverMethod::wideband) - 170784.6024) < .001 &&
             std::abs(elapsed(console_fcc, ObserverMethod::wideband) - 170784.6024) < .001,
@@ -1207,7 +1220,7 @@ void check_observer_presets() {
     for (const auto* plan : {&console_off, &console_eu, &console_fcc}) {
         const auto& p = plan->profile;
         require(p.coded_mfsk && p.fsk_rate_hz() == 6.25 && p.tone_spacing_hz() == 62.5 &&
-                p.tone_count() == 8192 && plan->margin_db >= console_hf.reserve_db &&
+                p.tone_count() == 8000 && plan->margin_db >= console_hf.reserve_db &&
                 plan->word_seconds <= 1322. && plan->tx_joules_per_bit <= .263 &&
                 plan->estimated_receiver_work <= 1. && plan->search.clock_trial_ppm == 100.f &&
                 plan->search.spread && plan->search.carrier_radius_hz >= 30.f,
@@ -1217,7 +1230,8 @@ void check_observer_presets() {
         console_hf.fhss.dwell_ms = dwell;
         const auto trial = plan_link(console_hf, utc);
         const auto peer = plan_search_for_profile(console_hf, trial.profile);
-        require(trial.fits && trial.profile.coded_mfsk && trial.profile.fhss.dwell_ms == dwell &&
+        require(trial.fits && trial.profile.coded_mfsk && trial.profile.fsk_rate_hz() == 6.25 &&
+                trial.profile.fhss.dwell_ms == dwell &&
                 trial.margin_db >= console_hf.reserve_db && trial.search.spread == peer.spread &&
                 trial.search.clock_trial_ppm == peer.clock_trial_ppm && trial.search.carrier_radius_hz == peer.carrier_radius_hz,
                 "Matrix HF peer lost the selected dwell or short-symbol receiver");
@@ -1588,6 +1602,51 @@ void check_fhss(const datapump::Crypto& key) {
 
 void check_preferred_rates() {
     const Profile utc{.address_mode = AddressMode::utc};
+    LinkInputs hf{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 130.,
+        .noise_dbm_hz = -137., .reserve_db = 10., .shift_hz = 14.e6,
+        .shift_oscillator = "ic-7100", .spread = "ft8-disturbed"};
+    const auto weak = plan_link(hf, utc);
+    require(weak.fits && weak.profile.coded_mfsk && weak.profile.fsk_rate_hz() == .78125 &&
+            weak.profile.copies == 209 && weak.word_seconds == 8560.64 && weak.margin_db >= hf.reserve_db &&
+            weak.estimated_receiver_work < 1., "Auto reverted to multi-minute tones on the weak HF link");
+    auto locked = hf;
+    locked.shift_oscillator = "gpsdo-xo";
+    const auto extended = plan_link(locked, utc);
+    // Unrestricted Auto reference at the same reserve. Without hopping
+    // both emitted energy and time scale with the 8 x 32-cell duration.
+    constexpr Profile reference{.copies = 8, .cells_per_tone = 32, .address_mode = AddressMode::utc};
+    const auto cost = extended.word_seconds / reference.mean_word_seconds();
+    require(extended.fits && extended.margin_db >= locked.reserve_db &&
+            extended.profile.fsk_rate_hz() >= 2 * reference.fsk_rate_hz() &&
+            cost > std::pow(10., .6) && cost <= std::pow(10., .9) &&
+            extended.preferred_rate_note.find("9 dB") != std::string::npos,
+            "Auto lost the bounded short-tone allowance or silently reduced reserve");
+
+    // Changing the same link budget via power, path loss, noise or margin
+    // must select the same schedule. Cross every preferred rate in turn.
+    double previous = weak.word_seconds;
+    for (const auto [gain, rate] : {std::pair{6., 6.25}, {10., 6.25}, {16., 15.625},
+                                   {19., 15.625}, {22., 31.25}, {27., 62.5}}) {
+        auto loss = hf, power = hf, noise = hf, margin = hf;
+        loss.path_loss_db -= gain;
+        power.transmit_dbm += gain;
+        noise.noise_dbm_hz -= gain;
+        margin.path_loss_db -= gain - 5.;
+        margin.reserve_db -= 5.;
+        const auto plan = plan_link(loss, utc);
+        require(plan.fits && plan.profile.fsk_rate_hz() == rate && plan.word_seconds < previous &&
+                plan.margin_db >= loss.reserve_db && plan.estimated_receiver_work <= 1.,
+                "Matrix Auto lost a preferred cadence or granularity as signal improved");
+        for (const auto& equivalent : {power, noise, margin}) {
+            const auto peer = plan_link(equivalent, utc);
+            require(peer.fits && peer.margin_db >= equivalent.reserve_db && peer.word_seconds == plan.word_seconds &&
+                    peer.profile.copies == plan.profile.copies && peer.profile.waveform == plan.profile.waveform &&
+                    peer.profile.mfsk_looks == plan.profile.mfsk_looks &&
+                    peer.profile.coded_mfsk == plan.profile.coded_mfsk,
+                    "Equivalent Console budgets produced different automatic schedules");
+        }
+        previous = plan.word_seconds;
+    }
     // The old 32-copy affine receiver in this budget fell behind continuous
     // input. Check that the replacement can coherently combine all ten looks.
     LinkInputs flat{.path_loss_db = 161., .shift_oscillator = "ic-7100", .spread = "none"};
@@ -1601,10 +1660,83 @@ void check_preferred_rates() {
         flat.fhss = {.mode = FhssMode::fcc, .dwell_ms = dwell};
         const auto short_dwell = plan_link(flat, utc);
         require(short_dwell.fits && short_dwell.margin_db >= flat.reserve_db &&
-                short_dwell.profile.fhss.dwell_ms == dwell && short_dwell.profile.fsk_rate_hz() == 6.25 &&
-                !short_dwell.profile.coded_mfsk && short_dwell.profile.cells_per_tone == 1 &&
-                short_dwell.profile.copies == 4, "Matrix lost an independent-cell plan with a short selected dwell");
+                short_dwell.profile.fhss.dwell_ms == dwell && short_dwell.profile.fsk_rate_hz() == 15.625 &&
+                short_dwell.profile.coded_mfsk && short_dwell.search.mfsk_coherent_symbol &&
+                short_dwell.profile.copies == 2, "Matrix lost coherent MFSK with a short selected dwell");
     }
+
+    LinkInputs radio{.transmit_dbm = 10. * std::log10(4.e4), .path_loss_db = 200.,
+                     .shift_oscillator = "ic-7100", .spread = "hf-best"};
+    const auto guarded = [&](const LinkInputs& link) {
+        const auto plan = plan_link(link, utc);
+        const auto& s = plan.search;
+        require(plan.fits && plan.profile.coded_mfsk && plan.profile.fsk_rate_hz() >= 6.25 &&
+                plan.margin_db >= link.reserve_db && plan.estimated_receiver_work <= 1. &&
+                plan.profile.transmit_audio_center_hz() == 1850. && s.carrier_slew_hz_per_second &&
+                s.spread && s.spread_bins * Profile::mfsk_bin_hz >= plan.carrier_error_hz &&
+                plan.minimum_capture_audio_hz >= 250. && plan.maximum_capture_audio_hz <= 3500.,
+                "Auto lost the guarded MFSK plan or under-covered its declared radio");
+        return plan;
+    };
+    for (const double shift : {50.e6, 144.e6, 450.e6}) {
+        radio.shift_hz = shift;
+        const auto plan = guarded(radio);
+        const auto held = plan_link(radio, utc, Waveform::mid_15);
+        const auto cap = std::pow(10., .6);
+        require(held.fits && !held.profile.coded_mfsk && plan.word_seconds <= cap * held.word_seconds &&
+                plan.tx_joules_per_bit <= cap * held.tx_joules_per_bit,
+                "Auto bypassed the time or energy limit or replaced an explicit waveform");
+        if (shift == 50.e6) continue;
+        for (const auto dwell : fhss_dwells_ms) {
+            auto hopping = radio;
+            hopping.fhss = {.mode = FhssMode::fcc, .dwell_ms = dwell};
+            const auto result = guarded(hopping);
+            const auto reference = plan_link(hopping, utc, Waveform::mid_15);
+            require(result.profile.fhss.dwell_ms == dwell && result.word_seconds <= cap * reference.word_seconds &&
+                    result.tx_joules_per_bit <= cap * reference.tx_joules_per_bit,
+                    "Guarded MFSK lost the requested dwell or exceeded the guarded DATA budget");
+        }
+        auto moving = radio;
+        moving.oscillator_environment = OscillatorEnvironment::rapid_thermal;
+        require(!guarded(moving).preferred_rate_note.empty(),
+                "Auto omitted the missing held-waveform comparison at high carrier slew");
+        moving.oscillator_environment = OscillatorEnvironment::offset_only;
+        require(!plan_link(moving, utc).fits, "Wide MFSK assumed a slew bound from oscillator ppm alone");
+        for (const double slew : {0., .3}) {
+            auto measured = radio;
+            measured.carrier_slew_hz_per_second = slew;
+            require(guarded(measured).declared_oscillators.carrier_slew_hz_per_second == slew,
+                    "Guarded MFSK changed the measured carrier slew");
+        }
+    }
+    auto tuned = radio;
+    tuned.receive_tuned_rf_error_hz = 100.;
+    require(guarded(tuned).carrier_error_hz < 101., "Auto ignored external receiver tuning");
+    auto diffuse = radio;
+    diffuse.spread = "aurora-worst";
+    diffuse.fhss = {.mode = FhssMode::eu, .dwell_ms = 400};
+    require(guarded(diffuse).profile.tone_spacing_hz() == 125., "Broad Doppler lost its wider MFSK grid");
+    auto limited = radio;
+    limited.path_loss_db = 202.;
+    guarded(limited);
+    limited.fhss = {.mode = FhssMode::list, .dwell_ms = 400,
+                    .shifts_hz = {449.97e6, 449.98e6, 449.99e6, 450.e6}};
+    const auto over = plan_link(limited, utc);
+    require(over.fits && over.profile.coded_mfsk && over.margin_db >= limited.reserve_db &&
+            over.profile.fhss == limited.fhss && over.preferred_rate_note.find("No viable") != std::string::npos,
+            "Auto allowed a reference that misses reserve to veto the custom dwell");
+    limited.path_loss_db = 201.;
+    require(guarded(limited).profile.fhss == limited.fhss, "Auto lost a valid custom RF list");
+    radio.carrier_hz = radio.shift_hz + 1550.;
+    const auto clipped = plan_link(radio, utc);
+    require(!clipped.profile.coded_mfsk && clipped.preferred_rate_note.find("passband") != std::string::npos,
+            "Auto silently recentered an explicit carrier outside the MFSK passband");
+    radio.carrier_hz = radio.shift_hz + 1850.;
+    guarded(radio);
+    radio.carrier_hz.reset();
+    radio.shift_hz = 500.e6;
+    require(!plan_link(radio, utc).profile.coded_mfsk,
+            "Auto silently truncated an excessive carrier offset to the widest MFSK window");
 }
 
 void check_coded_mfsk_wire(const datapump::Crypto& key) {
@@ -1743,6 +1875,85 @@ void check_coded_mfsk_wire(const datapump::Crypto& key) {
     wide.validate();
     require(wide.tone_samples() == 1280 && wide.fsk_rate_hz() == 6.25 && wide.position_count() == 16,
             "Coded MFSK wide-125 profile lost its valid 16-tone alphabet");
+
+    std::array<std::uint64_t, 8> signatures{};
+    constexpr std::array<unsigned, 8> look_counts{1, 2, 4, 10, 20, 40, 80, 160};
+    for (std::size_t variant = 0; variant < look_counts.size(); ++variant) {
+        auto rate = profile;
+        rate.mfsk_looks = look_counts[variant];
+        rate.validate();
+        const auto duration = std::size_t(look_counts[variant]) * Profile::mfsk_look_samples;
+        require(rate.tone_samples() == duration && rate.fsk_rate_hz() == 8000. / duration &&
+                rate.tone_count() == symbols && rate.word_samples(ordinal) == symbols * duration &&
+                rate.acquisition_step_samples() <= duration / 4 &&
+                duration % rate.acquisition_step_samples() == 0,
+                "Coded MFSK did not derive symbol cadence and word duration from its look count");
+
+        std::uint16_t rate_mask{};
+        const auto rate_code = make_mfsk_code(rate, key, ordinal, rate_mask);
+        const auto rate_schedule = make_schedule(rate, key, ordinal);
+        require(rate_code.tones.size() == symbols && rate_schedule.tones.size() == symbols &&
+                rate_code.labels.size() == symbols && rate_mask == rate_schedule.word_mask,
+                "Coded MFSK changed its 32 keyed equations when symbol cadence changed");
+        if (look_counts[variant] != 10)
+            require(rate_code.labels != compact.labels || rate_mask != expanded.word_mask,
+                    "Coded MFSK cadence was omitted from the keyed schedule domain");
+        signatures[variant] = fingerprint(rate, rate_schedule).fnv64;
+
+        const auto modulated = modulate(rate, rate_schedule, payload);
+        const auto masked_word = static_cast<std::uint16_t>((payload & 0x03ffU) ^ rate_schedule.word_mask);
+        require(modulated.size() == rate.word_samples(ordinal),
+                "Coded MFSK modulation did not match its selected symbol cadence");
+        for (std::size_t slot = 0; slot < rate_schedule.tones.size(); ++slot) {
+            const auto& tone = rate_schedule.tones[slot];
+            const auto bin = static_cast<unsigned>(tone.position[masked_word] + first_bin);
+            for (unsigned look = 0; look < look_counts[variant]; ++look) {
+                for (const auto local : {std::size_t(look) * Profile::mfsk_look_samples,
+                         std::size_t(look + 1) * Profile::mfsk_look_samples - 1}) {
+                    const auto phase_index = (bin * static_cast<unsigned>(local) +
+                        tone.phase_quarters * (cell_samples / 4u)) & (cell_samples - 1);
+                    require(std::abs(modulated[slot * duration + local] -
+                                     Sample(detail::iq_grid_phases()[phase_index])) < 1.e-5,
+                            "Coded MFSK lost continuous phase at a look or symbol boundary");
+                }
+            }
+        }
+
+        if (look_counts[variant] == 1 || look_counts[variant] == 4) {
+            auto hopped = rate;
+            hopped.fhss = Fhss{.mode = FhssMode::list, .dwell_ms = 400,
+                .shifts_hz = {0., 10'000., 20'000., 30'000., 40'000., 50'000.}};
+            hopped.validate();
+            constexpr std::uint64_t hopped_ordinal = 12345;  // Several RF dwells per word.
+            std::uint16_t hopped_mask{};
+            const auto hopped_code = make_mfsk_code(hopped, key, hopped_ordinal, hopped_mask);
+            require(hopped.guarded_hops() && hopped_mask == make_schedule(hopped, key, hopped_ordinal).word_mask,
+                    "Short-symbol MFSK lost its public RF dwell calendar");
+            bool saw_guarded_transition = false;
+            for (std::size_t slot = 0; slot < hopped_code.tones.size(); ++slot) {
+                require(hopped_code.tones[slot].offset == hopped.tone_offset(slot, hopped_ordinal),
+                        "Short-symbol MFSK changed an RF dwell's physical tone offset");
+                if (slot) {
+                    const auto elapsed = hopped_code.tones[slot].offset - hopped_code.tones[slot - 1].offset;
+                    require(elapsed >= hopped.tone_samples(),
+                            "Short-symbol MFSK overlapped a guarded RF transition");
+                    saw_guarded_transition |= elapsed > hopped.tone_samples();
+                }
+            }
+            require(saw_guarded_transition, "Short-symbol MFSK filled physical RF dwell guards with DATA");
+        }
+    }
+    for (std::size_t a = 0; a < signatures.size(); ++a)
+        for (std::size_t b = a + 1; b < signatures.size(); ++b)
+            require(signatures[a] != signatures[b],
+                    "Coded MFSK wire scheduling did not distinguish two symbol cadences");
+    for (const unsigned invalid_looks : {0u, 3u, 161u}) {
+        auto invalid = profile;
+        invalid.mfsk_looks = invalid_looks;
+        try { invalid.validate(); }
+        catch (const std::invalid_argument&) { continue; }
+        throw std::runtime_error("Coded MFSK accepted an unsupported number of coherent FFT looks");
+    }
 }
 
 } // namespace

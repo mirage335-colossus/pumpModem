@@ -1217,6 +1217,10 @@ struct Controller::Impl {
                 configured.coded_mfsk=applied.coded_mfsk&&configured.waveform==applied.waveform&&
                     configured.copies==applied.copies&&configured.cells_per_tone==applied.cells_per_tone&&
                     configured.position_pool==applied.position_pool&&configured.hopping==applied.hopping;
+                if(configured.coded_mfsk) {
+                    configured.mfsk_looks=applied.mfsk_looks;
+                    configured.nominal_shift_hz=applied.nominal_shift_hz;
+                }
                 configured.audio_carrier_hz=applied.audio_carrier_hz;
                 configured.rf_shift_hz=applied.rf_shift_hz;
                 configured.absolute_carrier_hz=applied.absolute_carrier_hz;
@@ -1602,11 +1606,12 @@ struct Controller::Impl {
                     <<" Hz residual · ±"<<plan.uncompensated_rf_error_hz<<" Hz before tuning\n";
             if(inputs.spread=="eme-focused")display<<"Compensate bulk lunar Doppler at the station.\n";
             if(!plan.fits) {link_error=plan.limit;display<<link_error<<'\n';}
+            if(!plan.preferred_rate_note.empty())display<<plan.preferred_rate_note<<'\n';
             if(plan.carrier_error_hz>31.25)
                 display<<"Declared oscillator allowance ±"<<plan.carrier_error_hz<<" Hz\n";
             if(plan.word_seconds>0) {
                 display<<waveform_description(plan.profile)<<'\n';
-                if(plan.profile.wide_offset_pool()) {
+                if(plan.profile.wide_offset_pool()||plan.search.wide_offset_guard_hz>0) {
                     const bool wide_capture=plan.profile.wide_if_capture||plan.profile.wide_eme_capture;
                     const auto tx_center=plan.profile.transmit_audio_center_hz();
                     const auto rx_center=plan.profile.receive_audio_center_hz();
@@ -1638,9 +1643,20 @@ struct Controller::Impl {
                     display<<"25 mHz nominal bandwidth · five tones · "
                         <<launch_command::format_number(plan.profile.tone_samples()/plan.profile.iq_rate_hz())
                         <<" s per tone\n";
-                if(plan.profile.coded_mfsk)
-                    display<<plan.profile.tone_count()<<" symbols · 160 ms each · "
-                        <<(plan.search.mfsk_coherent_symbol?"160 ms":"16 ms")<<" coherent integration · ";
+                if(plan.profile.coded_mfsk) {
+                    const auto symbol_ms=1000.*plan.profile.tone_samples()/plan.profile.iq_rate_hz();
+                    const auto look_ms=1000.*datapump::matrix::Profile::mfsk_look_samples/
+                        plan.profile.iq_rate_hz();
+                    display<<plan.profile.tone_count()<<" symbols · "
+                        <<launch_command::format_number(symbol_ms)<<" ms each · ";
+                    if(plan.search.mfsk_coherent_symbol)
+                        display<<launch_command::format_number(symbol_ms)<<" ms full-symbol coherent integration · ";
+                    else if(plan.profile.mfsk_looks==1)
+                        display<<launch_command::format_number(look_ms)<<" ms coherent integration · ";
+                    else
+                        display<<plan.profile.mfsk_looks<<" × "<<launch_command::format_number(look_ms)
+                            <<" ms coherent looks combined by power · ";
+                }
                 else if(plan.profile.long_tone_energy())
                     display<<plan.profile.copies<<(plan.profile.copies==1?" visit":" visits")
                         <<" per tone · "
@@ -1698,7 +1714,7 @@ struct Controller::Impl {
                 } else if(plan.profile.coded_mfsk) {
                     display<<"Carrier coverage ±"<<plan.search.carrier_radius_hz<<" Hz · ±"
                         <<plan.search.clock_trial_ppm<<" ppm clock · "
-                        <<(plan.search.spread?"center and two side bins":"center bin")<<"\n";
+                        <<(plan.search.spread?"center and "+std::to_string(2*plan.search.spread_bins)+" side bins":"center bin")<<"\n";
                 } else if(plan.profile.sub9()) {
                     display<<"Search ±"<<launch_command::format_number(1000. * plan.search.carrier_radius_hz)
                         <<" mHz · 200 s FFT power looks\n";
@@ -4131,8 +4147,11 @@ void Controller::activate(Command command) {
             search.fine_phase_search=acquisition=="fine";
             search.long_carrier_wander_hz=0.;
         }
-        if(!std::isfinite(search.carrier_radius_hz)||search.carrier_radius_hz<0||search.carrier_radius_hz>31.25f) {
-            impl_->fields[index(Field::matrix_status)].text="Carrier search radius must be from 0 through 31.25 Hz";
+        const auto maximum_radius=profile.coded_mfsk&&search.wide_offset_guard_hz>0?
+            datapump::matrix::Profile::mfsk_bin_hz*datapump::matrix::Profile::mfsk_max_side_bins:31.25;
+        if(!std::isfinite(search.carrier_radius_hz)||search.carrier_radius_hz<0||search.carrier_radius_hz>maximum_radius) {
+            impl_->fields[index(Field::matrix_status)].text="Carrier search radius must be from 0 through "+
+                launch_command::format_number(maximum_radius)+" Hz";
             ++impl_->revision;return;
         }
         if(search.fine_phase_search&&profile.cells_per_tone!=1) {
@@ -4501,8 +4520,7 @@ void Controller::activate(Command command) {
             impl_->waterfall.clear();
             impl_->waterfall.set_follow(true);
             impl_->move_history(0);
-            const auto guard_hz=double(search.carrier_radius_hz)+
-                (profile.wide_offset_pool()?search.wide_offset_guard_hz:0.)+
+            const auto guard_hz=double(search.carrier_radius_hz)+search.wide_offset_guard_hz+
                 (profile.hopping?6*profile.bin_spacing_hz():0.);
             const auto declared_slew=impl_->applied_link?
                 impl_->applied_link->declared_oscillators.carrier_slew_hz_per_second.value_or(0.):0.;

@@ -245,10 +245,25 @@ struct Profile {
     std::optional<double> absolute_carrier_hz{};
     unsigned cdma_channel = 0;
     Fhss fhss{};
-    static constexpr unsigned mfsk_look_samples = 128, mfsk_looks = 10;
+    static constexpr unsigned mfsk_look_samples = 128;
+    static constexpr std::array mfsk_lengths{1u, 2u, 4u, 10u, 20u, 40u, 80u, 160u};
+    // At 8 kHz each short look is padded to twice its length for the FFT.
+    static constexpr double mfsk_bin_hz = 8000. / (2 * mfsk_look_samples);
+    static constexpr unsigned mfsk_max_side_bins = 16;
     static constexpr unsigned mfsk_clock_trials = 9;
-    // Code a keyed MFSK symbol over ten 16 ms FFT intervals at 6.25 symbols/s.
+    // One keyed placement spans whole 16 ms FFT intervals. Ten is the
+    // original 6.25-symbol/s wire format.
     bool coded_mfsk = false;
+    unsigned mfsk_looks = 10;
+    constexpr unsigned mfsk_projection_step() const {
+        return mfsk_looks == 1 ? mfsk_look_samples / 4 :
+               mfsk_looks <= 10 ? mfsk_look_samples / 2 : mfsk_look_samples;
+    }
+    // Short words incur less than an eighth of a projection step of
+    // displacement even at full clock error. Charge that error directly.
+    constexpr unsigned mfsk_slopes(double ppm) const {
+        return max_word_samples() * ppm / (1.e6 - ppm) <= mfsk_projection_step() / 8. ? 1 : mfsk_clock_trials;
+    }
 
     ChannelAddress channel_address() const;
     double nominal_carrier_hz() const {
@@ -593,8 +608,9 @@ struct Profile {
     }
     constexpr unsigned acquisition_step_samples() const {
         if (sub9()) return 8;
-        return coded_mfsk ? mfsk_look_samples :
-            long_tone_energy() ? rolling_checkpoint_cells() * long_checkpoint_factor() * cell_samples : cell_samples / 8;
+        if (coded_mfsk)
+            return mfsk_looks < 10 ? mfsk_projection_step() : mfsk_look_samples * (mfsk_looks / 10);
+        return long_tone_energy() ? rolling_checkpoint_cells() * long_checkpoint_factor() * cell_samples : cell_samples / 8;
     }
     constexpr unsigned short_ssb_confirmation_starts() const {
         if (!short_ssb_rolling_waveform() || address_mode != AddressMode::utc) return 0;

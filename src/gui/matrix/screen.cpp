@@ -418,7 +418,7 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::text, Field::matrix_seed, Command::none, Page::matrix_simulation, 1,
                     "Channel seed", "Nonnegative integer for repeatable propagation and oscillator effects. Every simulation draws fresh background noise."),
         simulation_diagnostic(Kind::text,Field::matrix_carrier_radius,1,
-                              "Carrier radius (Hz)","Search radius is 0–31.25 Hz. Fine phase acquire covers the declared radius around coarse-bin residuals. Larger radii cost more work."),
+                              "Carrier radius (Hz)","Ordinary search covers up to 31.25 Hz. Guarded MFSK covers up to 500 Hz within its planned audio band. Fine phase acquire uses coarse-bin residuals."),
         simulation_diagnostic(Kind::text,Field::matrix_start_window,1,
                               "Start search window (ms)","Fine blind acquisition searches local start offsets through this window, up to 20000 ms. Independent of simulated arrival offset."),
         simulation_diagnostic(Kind::text,Field::matrix_clock_trial,4,

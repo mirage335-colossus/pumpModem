@@ -481,7 +481,10 @@ void require_quiet_preset_audio() {
                        .oscillator_environment = OscillatorEnvironment::verified_lock} :
             LinkInputs{.transmit_dbm = 30., .path_loss_db = 4.21, .noise_dbm_hz = -73.5, .reserve_db = 60.,
                        .shift_oscillator = "crystal", .spread = "none"};
-        const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc});
+        // This fixture exercises the ordinary phase-coherent opening gate.
+        // Keep it on the existing 62.5 Hz one-cell modem while Auto also
+        // tests the independent-symbol MFSK receiver elsewhere.
+        const auto plan = plan_link(inputs, Profile{.address_mode = AddressMode::utc}, Waveform::fast_62);
         if (!plan.fits) throw std::runtime_error("Matrix quiet PCM preset failed planning");
         auto search = plan.search;
         search.compute = Compute::cpu;
@@ -1460,27 +1463,50 @@ void require_extended_calibrated_transmit() {
     coded.validate();
     std::array<std::uint16_t, 64> words{};
     for (std::size_t i = 0; i < words.size(); ++i) words[i] = static_cast<std::uint16_t>((713 + 37 * i) & 0x3ff);
-    total_frames = 0;
-    interrupted = false;
-    try {
-        transmit(coded, key, ordinal, words, "interrupted-opening-fixture", power, report, {}, {}, {},
-            [&](std::uint64_t, std::uint64_t total) { total_frames = total; });
-    } catch (const Error& error) {
-        interrupted = std::string_view(error.what()) == "fixture interrupted UTC playback during the opening word";
-    }
-    const auto expected_frames = std::uint64_t(coded.block_samples()) * words.size() * rate / coded.iq_rate();
-    if (!interrupted || !report.supported || interrupted_opening_pcm.size() != 4096 ||
-        total_frames != expected_frames ||
-        std::abs(report.composite_mean_watts / power.fsk_watts - 1.) > .01 ||
-        report.reconstructed_pep_watts < .99 * report.sampled_peak_watts ||
-        report.reconstructed_pep_watts > report.calibrated_pep_watts)
-        throw std::runtime_error("Coded Matrix MFSK calibrated TX failed: interrupted=" + std::to_string(interrupted) +
-            " supported=" + std::to_string(report.supported) + " pcm=" + std::to_string(interrupted_opening_pcm.size()) +
-            " frames=" + std::to_string(total_frames) + "/" + std::to_string(expected_frames) +
-            " mean=" + std::to_string(report.composite_mean_watts) + " sampled=" +
-            std::to_string(report.sampled_peak_watts) + " pep=" + std::to_string(report.reconstructed_pep_watts) +
-            " limit=" + std::to_string(report.calibrated_pep_watts));
-    const auto coded_data_start = scheduled_data_time(coded);
+    const auto check_coded_playback = [&](const Profile& selected) {
+        total_frames = 0;
+        interrupted = false;
+        try {
+            transmit(selected, key, ordinal, words, "interrupted-opening-fixture", power, report, {}, {}, {},
+                [&](std::uint64_t, std::uint64_t total) { total_frames = total; });
+        } catch (const Error& error) {
+            interrupted = std::string_view(error.what()) == "fixture interrupted UTC playback during the opening word";
+        }
+        const auto expected_frames = std::uint64_t(selected.block_samples()) * words.size() * rate / selected.iq_rate();
+        if (!interrupted || !report.supported || interrupted_opening_pcm.size() != 4096 ||
+            total_frames != expected_frames ||
+            std::abs(report.composite_mean_watts / power.fsk_watts - 1.) > .01 ||
+            report.reconstructed_pep_watts < .99 * report.sampled_peak_watts ||
+            report.reconstructed_pep_watts > report.calibrated_pep_watts)
+            throw std::runtime_error("Coded Matrix MFSK calibrated TX failed: interrupted=" + std::to_string(interrupted) +
+                " supported=" + std::to_string(report.supported) + " pcm=" + std::to_string(interrupted_opening_pcm.size()) +
+                " frames=" + std::to_string(total_frames) + "/" + std::to_string(expected_frames) +
+                " mean=" + std::to_string(report.composite_mean_watts) + " sampled=" +
+                std::to_string(report.sampled_peak_watts) + " pep=" + std::to_string(report.reconstructed_pep_watts) +
+                " limit=" + std::to_string(report.calibrated_pep_watts));
+        const auto coded_data_start = scheduled_data_time(selected);
+        const auto coded_schedule = expected_utc_schedule(selected, key, coded_data_start, 0);
+        const auto coded_pcm_reference = modulate_audio(selected, coded_schedule, words.front(),
+            static_cast<float>(std::sqrt(power.fsk_watts / power.calibrated_pep_watts)));
+        double measured_audio_peak = 0;
+        for (const auto sample : coded_pcm_reference)
+            measured_audio_peak = std::max(measured_audio_peak, std::abs(double(sample)));
+        if (measured_audio_peak > std::sqrt(power.fsk_watts / power.calibrated_pep_watts) * (1. + 1.e-6) ||
+            report.sampled_peak_watts != power.fsk_watts || report.reconstructed_pep_watts != power.fsk_watts ||
+            std::abs(report.full_scale_peak_fraction - std::sqrt(power.fsk_watts / power.calibrated_pep_watts)) > 1.e-12)
+            throw std::runtime_error("Coded Matrix MFSK calibrated PEP exceeded its constant-envelope power reference: audio=" +
+                std::to_string(measured_audio_peak) + " expected=" + std::to_string(std::sqrt(power.fsk_watts / power.calibrated_pep_watts)) +
+                " reported=" + std::to_string(report.full_scale_peak_fraction) + " sampled=" +
+                std::to_string(report.sampled_peak_watts) + " pep=" + std::to_string(report.reconstructed_pep_watts));
+        for (std::size_t i = 0; i < interrupted_opening_pcm.size(); ++i) {
+            const auto expected = coded_pcm_reference[i];
+            if (std::abs(interrupted_opening_pcm[i] - expected) > 1.e-7)
+                throw std::runtime_error("Coded Matrix MFSK calibrated TX did not transmit the selected tone.");
+        }
+        interrupted_opening_pcm.clear();
+        return coded_data_start;
+    };
+    const auto coded_data_start = check_coded_playback(coded);
     const auto coded_opening = utc_opening_address(coded_data_start, coded);
     const auto coded_schedule = expected_utc_schedule(coded, key, coded_data_start, 0);
     const auto coded_iq = modulate(coded, coded_schedule, payload);
@@ -1497,25 +1523,6 @@ void require_extended_calibrated_transmit() {
             std::abs(coded_iq[tone * coded.tone_samples()] - std::polar(1.f, phase)) > 1.e-6f)
             throw std::runtime_error("Coded Matrix MFSK did not hold each selected tone with phase continuity.");
     }
-    const auto coded_pcm_reference = modulate_audio(coded, coded_schedule, words.front(),
-        static_cast<float>(std::sqrt(power.fsk_watts / power.calibrated_pep_watts)));
-    double measured_audio_peak = 0;
-    for (const auto sample : coded_pcm_reference)
-        measured_audio_peak = std::max(measured_audio_peak, std::abs(double(sample)));
-    if (measured_audio_peak > std::sqrt(power.fsk_watts / power.calibrated_pep_watts) * (1. + 1.e-6) ||
-        report.sampled_peak_watts != power.fsk_watts || report.reconstructed_pep_watts != power.fsk_watts ||
-        std::abs(report.full_scale_peak_fraction - std::sqrt(power.fsk_watts / power.calibrated_pep_watts)) > 1.e-12)
-        throw std::runtime_error("Coded Matrix MFSK calibrated PEP exceeded its constant-envelope power reference: audio=" +
-            std::to_string(measured_audio_peak) + " expected=" + std::to_string(std::sqrt(power.fsk_watts / power.calibrated_pep_watts)) +
-            " reported=" + std::to_string(report.full_scale_peak_fraction) + " sampled=" +
-            std::to_string(report.sampled_peak_watts) + " pep=" + std::to_string(report.reconstructed_pep_watts));
-    for (std::size_t i = 0; i < interrupted_opening_pcm.size(); ++i) {
-        const auto expected = coded_pcm_reference[i];
-        if (std::abs(interrupted_opening_pcm[i] - expected) > 1.e-7)
-            throw std::runtime_error("Coded Matrix MFSK calibrated TX did not transmit the selected tone.");
-    }
-    interrupted_opening_pcm.clear();
-
     const auto preview = preview_transmission(profile, key, ordinal, payload, {.block_en0_db = 90});
     if (preview.rows.size() != 512 || preview.rows.front().first_sample != 0 ||
         preview.rows.back().first_sample < profile.block_samples() - profile.tone_samples())
@@ -1533,6 +1540,13 @@ void require_extended_calibrated_transmit() {
     if (std::abs(coded_peak_hz - (grid_center_hz + coded.position_hz(next_position))) >
         coded_preview.bin_spacing_hz / 2)
         throw std::runtime_error("Coded Matrix MFSK preview did not show the next selected tone.");
+
+    // Use a separate channel for the second reservation at this UTC opening.
+    auto fast_coded = coded;
+    fast_coded.mfsk_looks = 1;
+    fast_coded.cdma_channel = 1;
+    fast_coded.validate();
+    check_coded_playback(fast_coded);
 
     auto maximum_coded = coded;
     maximum_coded.copies = 256;
@@ -1693,9 +1707,12 @@ void require_wide_long_audio_capture(LongAudioCapture capture = LongAudioCapture
             .reserve_db = 3., .shift_hz = 450e6, .baseband_oscillator = "crystal", .shift_oscillator = "ic-7100",
             .spread = "hf-best"};
         const auto plan = plan_link(inputs, {.address_mode = AddressMode::utc});
-        if (!plan.fits || plan.profile.wide_audio_capture() || plan.search.carrier_radius_hz < 450. ||
+        if (!plan.fits || !plan.profile.coded_mfsk || plan.profile.position_count() != 32 ||
+            plan.profile.fsk_rate_hz() != 6.25 || plan.profile.tone_spacing_hz() != 62.5 ||
+            plan.profile.transmit_audio_center_hz() != 1850. || plan.profile.wide_audio_capture() ||
+            plan.search.carrier_radius_hz < 450. || plan.search.wide_offset_guard_hz <= 0. ||
             plan.minimum_capture_audio_hz > 400. || plan.maximum_capture_audio_hz < 3300.)
-            throw std::runtime_error("Matrix UHF did not plan the full IC-7100 tolerance in standard audio: " + plan.limit);
+            throw std::runtime_error("Matrix UHF did not plan full-window MFSK through standard audio: " + plan.limit);
         profile = plan.profile;
         required_high_hz = plan.maximum_capture_audio_hz;
     }
@@ -1859,6 +1876,11 @@ int main(int argc, char* argv[]) {
             require_noise_playback();
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--coded-audio") {
+            require_extended_calibrated_transmit();
+            std::cout << "Matrix coded MFSK calibrated PCM passed.\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--quiet-presets") {
             require_quiet_preset_audio();
             return 0;
@@ -1911,7 +1933,7 @@ int main(int argc, char* argv[]) {
             return 0;
         }
         if (argc != 1) throw std::invalid_argument(
-            "Usage: test_matrix_audio [--wide-long|--wide-if|--eme-wide|--eme-train|--uhf-audio|--vhf-cb-audio|"
+            "Usage: test_matrix_audio [--coded-audio|--wide-long|--wide-if|--eme-wide|--eme-train|--uhf-audio|--vhf-cb-audio|"
             "--vhf-aurora-audio|--sub9-audio|--noise]");
         require_capture_overflow_report();
         require_wide_if_conversion();

@@ -139,7 +139,10 @@ std::vector<std::uint8_t> address_context(const ScheduleContext& source, std::st
         context.push_back(static_cast<std::uint8_t>(profile.fhss.mode));
         append_u32(context, profile.fhss.dwell_ms);
     }
-    if (profile.coded_mfsk) context.push_back(0xc1);
+    if (profile.coded_mfsk) {
+        context.push_back(0xc1);
+        if (profile.mfsk_looks != 10) append_u32(context, profile.mfsk_looks);
+    }
     return context;
 }
 
@@ -566,8 +569,8 @@ void Profile::validate() const {
         throw std::invalid_argument("Matrix wide IF capture requires the 8 kHz wide-offset tone pool");
     if (coded_mfsk && (position_pool != PositionPool::hf_wide_352 || wide_audio_capture() || hopping ||
                        (waveform != Waveform::mid_15_62 && waveform != Waveform::wide_125) ||
-                       cells_per_tone != 1 || copies == 0 || copies > 256))
-        throw std::invalid_argument("Coded Matrix MFSK requires the 8 kHz HF-wide 6.25-symbol/s profile, one FFT cell per base symbol, and 1–256 copies");
+                       cells_per_tone != 1 || std::ranges::find(mfsk_lengths, mfsk_looks) == mfsk_lengths.end()))
+        throw std::invalid_argument("Coded Matrix MFSK requires the 8 kHz HF-wide profile and a supported symbol duration");
     if (copies == 0 || copies > (coded_mfsk ? 256u : 64u))
         throw std::invalid_argument(coded_mfsk ? "Coded Matrix MFSK supports 1–256 copies" :
                                                   "Matrix copies must be from 1 through 64");
@@ -616,7 +619,10 @@ void Profile::validate() const {
         high + extra_extent >= static_cast<double>(audio_rate) / 2.0) {
         throw std::invalid_argument("Matrix FSK allocation exceeds the non-aliased audio band");
     }
-    if (!long_hold && max_word_samples() > std::size_t(symbols) * 64 * cell_samples * 32) {
+    // Coded DATA uses the streaming source and a compact placement bank.
+    // Bound IQ history and keep even the padded PCM word indexable on 32 bits.
+    const auto sample_limit = coded_mfsk ? (std::size_t{1} << 27) : std::size_t(symbols) * 64 * cell_samples * 32;
+    if (!long_hold && max_word_samples() > sample_limit) {
         throw std::invalid_argument("Matrix block exceeds the configured waveform bound");
     }
     if (long_hold && !long_waveform_samples_fit()) {
@@ -862,7 +868,7 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
                 if (group_tones) {
                     if (!tone_index || tone.fhss_channel != previous_channel)
                         rf_start = onset;
-                    // Validated compact words are bounded to 2^25 IQ samples.
+                    // Even the longest validated coded word fits 32 bits.
                     tone.phase_group_offset = static_cast<std::uint32_t>(onset - rf_start);
                 }
             }

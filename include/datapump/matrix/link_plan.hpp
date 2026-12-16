@@ -129,6 +129,9 @@ struct LinkPlan {
     bool requires_automatic_tuning = false;
     unsigned recommended_lead_in_repeats = 0;
     double estimated_tuning_seconds = 0., estimated_tuning_sweep_seconds = 0.;
+    // Auto can admit a short-symbol search even if the held receiver
+    // cannot provide any time/energy comparison at this carrier slew.
+    std::string preferred_rate_note;
 };
 
 // Returns a theoretical energy estimate and a receiver search proposal ranked

@@ -1102,13 +1102,12 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             [&](const audio::StreamFormat& format) {
                 if (format.logical_rate != audio_sample_rate)
                     throw Error("Matrix requires 48 kHz logical audio capture");
-                const auto guard_hz = double(search.carrier_radius_hz) +
-                    (profile.wide_offset_pool() ? search.wide_offset_guard_hz : 0.) +
+                const auto guard_hz = double(search.carrier_radius_hz) + search.wide_offset_guard_hz +
                     (profile.sub9() ? 2 * profile.tone_spacing_hz() : 0.);
                 const auto [low_edge, high_edge] = audio_band_edges(profile, center_frequency, guard_hz);
                 if (profile.sub9() && std::max(center_frequency - low_edge, high_edge - center_frequency) > iq_passband_hz)
                     throw Error("Matrix Sub9 carrier search exceeds the qualified ±1.0752 Hz IQ band");
-                if (profile.wide_offset_pool() &&
+                if (search.wide_offset_guard_hz > 0 &&
                     (low_edge < profile.capture_audio_low_hz() || high_edge > profile.capture_audio_high_hz() ||
                      std::max(center_frequency - low_edge, high_edge - center_frequency) >
                          std::min(iq_passband_hz, double(profile.capture_iq_edge_hz()))))
@@ -1444,7 +1443,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             throw Error(report.status);
         }
         // Each coded symbol is a constant-envelope tone. The supported grid
-        // spacing makes an integer number of RF cycles in the 160 ms symbol,
+        // spacing makes an integer number of baseband cycles in each symbol,
         // so adjacent symbols retain phase without materializing the word.
         // Count real RF gate ramps in mean power while the known envelope
         // bounds PEP at the configured FSK power.

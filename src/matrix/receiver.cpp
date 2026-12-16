@@ -471,9 +471,9 @@ void Search::validate(std::uint32_t iq_rate) const {
     // public Search settings have been validated in physical units.
     if (wide_eme_carrier_bank && (iq_rate != 32000 || !carrier_slew_hz_per_second))
         throw Error("Matrix wide EME requires a 32 kHz rate-bounded carrier bank.");
-    const auto guarded_rolling = wide_offset_guard_hz > 0 && (iq_rate == 8000 || wide_eme_carrier_bank);
+    const auto guarded_capture = wide_offset_guard_hz > 0 && (iq_rate == 8000 || wide_eme_carrier_bank);
     const auto max_carrier = wide_eme_carrier_bank ? wide_eme_iq_edge_hz :
-        guarded_rolling ? wide_if_iq_edge_hz : 31.25;
+        guarded_capture ? wide_if_iq_edge_hz : 31.25;
     const auto max_guard = wide_eme_carrier_bank ? wide_eme_max_guard_hz : 350.f;
     if (!ordinal_count || ordinal_count > 16 || (quiet_slots != 1 && quiet_slots != 2) ||
         (compute != Compute::automatic && compute != Compute::cpu && compute != Compute::gpu) || first_ordinal >
@@ -508,7 +508,7 @@ void Search::validate(std::uint32_t iq_rate) const {
     if (carrier_restart_bins && (*carrier_restart_bins > 16 || !carrier_radius_hz || long_diffuse_projection ||
         clock_trial_ppm || drift_trial_hz_per_second || fine_phase_search))
         throw Error("Matrix carrier restart requires bounded nominal-rate power apertures.");
-    if (wide_offset_flat_spread && (!spread || !guarded_rolling))
+    if (wide_offset_flat_spread && (!spread || !guarded_capture))
         throw Error("Matrix flat spread weighting requires the guarded wide-offset spread aperture.");
     if (!wide_offset_section_bins.empty() && (!wide_offset_flat_spread ||
         wide_offset_section_bins.size() > LongWanderSearch::max_adaptive_rows ||
@@ -801,7 +801,7 @@ struct Receiver::Impl {
         stats.compute = search.compute;
         if (p.coded_mfsk) {
             mfsk = std::make_unique<detail::MfskBank>(p, s);
-            input.reserve(detail::MfskBank::input_capacity(p));
+            input.reserve(detail::MfskBank::input_capacity(p, s));
             stats.projection_route = s.mfsk_coherent_symbol ? "CPU MFSK coherent symbols" : "CPU MFSK short-look power";
             stats.route = "CPU";
         }
@@ -4541,7 +4541,9 @@ struct Receiver::Impl {
 
     void project_mfsk(std::stop_token stop) {
         const auto projection = Clock::now();
-        const auto looks = mfsk->update(origin, input, stop);
+        const auto looks = mfsk->update(received - input.size(), input, stop);
+        if (!mfsk->retain_iq(search) && input.size() > Profile::mfsk_look_samples)
+            input.erase(input.begin(), input.end() - Profile::mfsk_look_samples);
         if (looks) {
             record(stats.projection, projection, looks);
             ++stats.host_projection_assignments;
@@ -4552,14 +4554,14 @@ struct Receiver::Impl {
         const auto scoring = Clock::now();
         const auto pairs = start_addresses(start, count, 0, true);
         const auto limit = search.clock_trial_ppm;
-        const auto slopes = limit > 0.f ? Profile::mfsk_clock_trials : 1u;
+        const auto slopes = profile.mfsk_slopes(limit);
         const float cutoff = search.energy_cutoff_for(profile, !aligned);
         std::vector<Peak> candidates(pairs.size() * slopes);
         energy_search.parallel(candidates.size(), stop, [&](std::size_t trial) {
             const auto [row, address] = pairs[trial / slopes];
             const auto arrival = start + row * std::uint64_t(aperture_step);
-            const auto ppm = limit * (2.f * float(trial % slopes) / (Profile::mfsk_clock_trials - 1) - 1.f);
-            const auto best = mfsk->score(mfsk_codes[address], arrival, ppm);
+            const auto ppm = slopes == 1 ? 0.f : limit * (2.f * float(trial % slopes) / (slopes - 1) - 1.f);
+            const auto best = mfsk->score(mfsk_codes[address], arrival, ppm, cutoff);
             candidates[trial] = Peak{arrival, address, best.word, 0, 0., best.score, cutoff, search.spread,
                 0., {ppm, 0.f}};
         });
@@ -4842,7 +4844,8 @@ struct Receiver::Impl {
         const auto remove = static_cast<std::size_t>(next - origin - retain);
         // Move a long coded word in batches, never once per short start.
         if (mfsk && remove < 4u * profile.iq_rate()) return;
-        input.erase(input.begin(), input.begin() + remove);
+        if (!mfsk || mfsk->retain_iq(search))
+            input.erase(input.begin(), input.begin() + remove);
         origin += remove;
         std::erase_if(prefetched_spectra, [&](const auto& entry) {
             if (entry.first >= origin) return false;
@@ -5105,6 +5108,11 @@ struct Receiver::Impl {
             start + word_support(schedule.ordinal) + std::uint64_t(count - 1) * aperture_step +
                 (fixed_timing ? 0 : fit_radius + clock_support) : support_end;
         receipt.carrier_hz = physical_frequency(winner.frequency);
+        if (admitted && mfsk && search.wide_offset_guard_hz > 0) {
+            receipt.carrier_hz = mfsk->carrier(mfsk_codes[peak.schedule], peak.word,
+                std::span(input).subspan(peak.start - origin), peak.affine.clock_ppm, stop);
+            peak.frequency = receipt.carrier_hz / frequency_scale;
+        }
         if (winner.restart_tone) {
             receipt.carrier_restart_tone = winner.restart_tone;
             receipt.carrier_after_restart_hz = physical_frequency(winner.restart_shift * bin_hz);
@@ -5441,13 +5449,18 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
         search.coherent_compute > StageCompute::cpu || search.tensor_compute > StageCompute::cpu ||
         search.fine_phase_search || search.helper_assistance || search.diffuse_covariance_hz ||
         search.drift_trial_hz_per_second || search.long_carrier_wander_hz || search.long_diffuse_projection ||
-        search.carrier_radius_hz > 31.25f || search.clock_trial_ppm > 100.f))
-        throw Error("Coded MFSK requires CPU short-look reception within 31.25 Hz and 100 ppm.");
+        search.wide_offset_flat_spread || search.clock_trial_ppm > 100.f))
+        throw Error("Coded MFSK requires CPU short-look reception within 100 ppm.");
+    if (profile.coded_mfsk && (search.carrier_radius_hz > Profile::mfsk_bin_hz ||
+        (search.spread && search.spread_bins > 1)) &&
+        (!search.spread || !search.carrier_slew_hz_per_second || search.wide_offset_guard_hz < 50.f ||
+         search.carrier_radius_hz > search.spread_bins * Profile::mfsk_bin_hz))
+        throw Error("Coded MFSK spectral window does not cover the declared carrier radius.");
     if (search.carrier_restart_bins && (!profile.supports_carrier_restart() ||
         2 * std::ceil(search.carrier_radius_hz / (profile.bin_spacing_hz() / 2.)) + 1 > projection_bins ||
         (profile.wide_offset_pool() && *search.carrier_restart_bins * profile.bin_spacing_hz() > search.wide_offset_guard_hz)))
         throw Error("Matrix carrier restart exceeds the rolling tone or capture bounds.");
-    if (profile.wide_offset_pool()) {
+    if (profile.wide_offset_pool() || (profile.coded_mfsk && search.wide_offset_guard_hz > 0)) {
         const auto center = profile.receive_audio_center_hz();
         const auto first = profile.position_hz(profile.position_begin());
         const auto last = profile.position_hz(profile.position_begin() + profile.position_extent() - 1);
@@ -5456,6 +5469,13 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
             center + last + guard > profile.capture_audio_high_hz() ||
             std::max(std::abs(first), std::abs(last)) + guard > profile.capture_iq_edge_hz())
             throw Error("Matrix wide-offset reception exceeds its qualified real-audio or I/Q capture span.");
+        if (profile.coded_mfsk && (!search.spread ||
+            guard < search.spread_bins * Profile::mfsk_bin_hz + 50.))
+            throw Error("Coded MFSK spectral window exceeds the guarded receive band.");
+    } else if (search.wide_offset_guard_hz != 0.f || search.carrier_slew_hz_per_second) {
+        throw Error("Matrix wide-offset search requires its guarded tone pool.");
+    }
+    if (profile.wide_offset_pool()) {
         const auto trajectory = detail::wide_offset_trajectory(profile, search);
         if (!profile.long_tone_energy() || search.configured_start || search.long_diffuse_projection || !trajectory)
             throw Error("Matrix wide-offset reception requires the bounded blind carrier-trajectory search.");
@@ -5465,8 +5485,6 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
         if (search.wide_offset_flat_spread && search.wide_offset_guard_hz <
             detail::wide_offset_center_guard_hz(*trajectory) + search.spread_bins * profile.bin_spacing_hz())
             throw Error("Matrix flat spectral aperture exceeds the declared wide-offset capture guard.");
-    } else if (search.wide_offset_guard_hz != 0.f || search.carrier_slew_hz_per_second) {
-        throw Error("Matrix wide-offset search requires its guarded tone pool.");
     }
     if (search.long_carrier_wander_hz > 0 && !profile.long_tone_energy())
         throw Error("Matrix carrier trajectory search requires extended rolling-power holds.");

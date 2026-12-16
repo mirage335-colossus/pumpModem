@@ -34,6 +34,9 @@ The VHF and UHF presets use 144 MHz and 450 MHz RF shifts,
 respectively. Both use 40 W, 200 dB path loss, −174 dBm/Hz noise, a 3 dB
 reserve, a crystal baseband, an IC-7100-class RF reference, and HF Best
 spread. Waveform, carrier, and oscillator environments are set to Auto.
+Both presets use [coded MFSK](#preferred-fsk-rates-in-auto) with a
+1,850 Hz audio center. Auto selects 15.625 symbols/s for VHF and
+6.25 symbols/s for UHF. Use matching Auto plans at both ends.
 The QR preview shows the active outgoing text draft. Use the
 dropdown to the left of **Select preset** to set
 **Normal**, **Dim**, **Dark**, or **Off**. Click the preview to enlarge it
@@ -397,30 +400,33 @@ its energy detector without the coherent window search.
 
 For example, at 2 mW, 90 dB loss, −137 dBm/Hz noise, 10 dB reserve,
 crystal baseband, IC-7100 RF oscillator, 14 MHz shift and FT8 Disturbed
-spread, Fake FCC with Auto waveform sends 32 tones of 32 ms each.
+spread, Fake FCC with Auto waveform sends 32 tones of 16 ms each.
 The table gives the repeating schedule with DATA queued. Active time
 includes ramps and is a fraction of elapsed time.
 
 | Selected dwell | Words per cycle | Dwells per cycle | Mean seconds per word | Active time |
 | --- | ---: | ---: | ---: | ---: |
-| 0.4 s | 5 | 16 | 1.280 | 90.0% |
-| 1 s | 13 | 16 | 1.231 | 87.2% |
-| 2 s | 57 | 32 | 1.123 | 93.2% |
-| 4 s | 15 | 4 | 1.067 | 97.0% |
-| 10 s | 307 | 32 | 1.042 | 98.6% |
-| 20 s | 155 | 8 | 1.032 | 99.4% |
-| 40 s or Auto | 1245 | 32 | 1.028 | 99.7% |
+| 0.4 s | 5 | 8 | 0.640 | 90.0% |
+| 1 s | 13 | 8 | 0.615 | 87.2% |
+| 2 s | 115 | 32 | 0.557 | 94.0% |
+| 4 s | 15 | 2 | 0.533 | 97.0% |
+| 10 s | 615 | 32 | 0.520 | 98.8% |
+| 20 s | 155 | 4 | 0.516 | 99.4% |
+| 40 s or Auto | 1245 | 16 | 0.514 | 99.7% |
 
-At 4 s the previous calendar averaged 1.23521 s of energy per word
-at the configured 2 mW power. The current calendar averages 1.06667 s
-of elapsed time and 1.03467 s of active time per word including ramps.
+At 4 s the first dwell carries seven words and the first 16 tones of
+the eighth. The planner estimates 0.10280 mJ per payload bit at 2 mW.
+
+The earlier 31.25 Hz control used 32 ms tones. At 4 s its previous
+calendar averaged 1.23521 s of energy per word at 2 mW. With shared
+dwells it averages 1.06667 s elapsed and 1.03467 s active per word.
 Its energy is equivalent to about 1.02800 s at the configured power,
 or 0.20560 mJ per scheduled payload bit. The first dwell carries three
 complete words and the first 24 tones of the fourth. If the queue ends
 after three words, the last tone tapers to zero at 3.152 s from the RF
 boundary. That train uses 6.134 mJ at the configured power.
 
-A native IQ check starting at the RF boundary measured one complete
+A native IQ check of that 31.25 Hz control measured one complete
 dwell at each of the seven settings above, with more DATA queued.
 The maximum sample magnitude error against the scheduled flat tones,
 ramps and silence was below 0.000009 at unit amplitude. Integrated
@@ -447,10 +453,11 @@ direct and calibrated playback, and physical quiet completion.
 The audio checks compare keyed samples across tone and word boundaries
 and verify the physical retune guards.
 
-The 5.8 GHz focused EME plan (1,500 W, 186 dB loss, −178 dBm/Hz,
+The earlier 5.8 GHz focused EME plan (1,500 W, 186 dB loss, −178 dBm/Hz,
 3 dB reserve, crystal baseband, verified GPSDO-XO shift, Auto waveform,
-Fake FCC at 1 s) selects 32 tones, 13 groups per dwell and a 16 kHz IQ
-grid. On a Ryzen 5 PRO 5650U with 15 GiB of RAM, 24 receiver workers
+Fake FCC at 1 s) used 32 tones, 13 groups per dwell and a 16 kHz IQ
+grid. The ordinary 31.25 Hz control retains this geometry. Current
+[Auto](#preferred-fsk-rates-in-auto) uses 32 coded 16 ms tones at 8 kHz IQ. On a Ryzen 5 PRO 5650U with 15 GiB of RAM, 24 receiver workers
 and automatic processing on the local Radeon (RADV RENOIR), the receiver
 at `13775e38` overflowed its converted-IQ queue after 39.34 s of input.
 With [phase reuse and grouped scoring](#coarse-scoring-rounds), two
@@ -1751,27 +1758,53 @@ and mode.
 
 #### Preferred FSK rates in Auto
 
-Console presets, edits, suite rows and the link planner share one rule.
-Resolve the reference plan at the requested reserve and RF dwell first.
-Keep successful one-cell plans (6.25, 15.625, 31.25 or 62.5 Hz). For a
-slower reference, try qualified one-cell alternatives first, then independent
-coded MFSK at 6.25 symbols/s where the ordinary audio passband, oscillators
-and channel allow it. Explicit waveforms and Sub9 retain their dedicated
-geometries. A wider IF, specialized tuning or a channel outside this
-receiver's coverage keeps its qualified alternative.
+The Console uses the shared link planner for presets, edits and loaded
+commands. It first resolves the ordinary or rolling reference with its
+RF dwell calendar. It considers one-cell alternatives, then compares
+coded MFSK at each eligible cadence. The entered reserve remains a
+minimum. Explicit waveforms, Sub9, wide IF, automatic receiver tuning,
+experimental daily motion and unsupported channel declarations keep
+their dedicated paths.
 
-Compare scheduled DATA time and integrated RF energy per ten bits at
-the same transmit power. **Each cost must be at most 10^0.6 ≈ 3.98107
-times the reference.** Quadrupling either costs 6.0206 dB and fails.
-Packed words count their mean physical elapsed time and ramp energy.
-Rolling energy integrates squared gain, including a partial last dwell.
-Guard intervals contribute no useful signal to the reserve estimate.
-Estimated acquisition work must fit the nominal fast-link reference or
-stay within 15% of a more demanding reference. One-lane DSP workspace
-without diagnostic plots must fit twice the reference. Live admission
-charges the requested workers, source buffers, detector and tone scope.
+| Symbols/s | Time on one keyed selection | 16 ms looks | Projection step | Acquisition step |
+|---:|---:|---:|---:|---:|
+| 62.5 | 16 ms | 1 | 4 ms | 4 ms |
+| 31.25 | 32 ms | 2 | 8 ms | 8 ms |
+| 15.625 | 64 ms | 4 | 8 ms | 8 ms |
+| 6.25 | 160 ms | 10 | 8 ms | 16 ms |
 
-**Coded MFSK.** Each 160 ms symbol carries one independently permuted
+For each rate, try whole copy counts from 1 through 256. Keep the
+shortest scheduled ten-bit word among qualifying preferred rates,
+breaking ties by emitted energy then faster cadence. An already
+preferred reference only changes for a lower cost in **both** measures.
+When necessary, try 320, 640, 1,280 and 2,560 ms per selection in
+that order, with 16 ms projection steps and ten starts per symbol.
+Each symbol must still fit the selected dwell. Delay, Doppler, guard
+bands, clock uncertainty and the cost of the complete search constrain
+the choice. A change of cadence or Auto dwell can increase elapsed
+time even as the signal improves.
+
+Compare mean scheduled DATA time and integrated RF energy per ten bits
+at the same power. The target for each is **6 dB** (3.981 times the
+viable reference). Coded MFSK may go up to **9 dB** (7.943 times)
+when it at least halves tone residence. The link estimate calls out
+this extra allowance. Packed words include ramp energy and physical
+retune guards. Rolling energy integrates squared gain. The reserve
+calculation excludes untransmitted signal. A failed reference cannot
+veto an otherwise viable coded plan by its quoted duration. The
+estimate flags the missing comparison in this case.
+
+Estimated acquisition work must fit the nominal fast-link budget or
+stay within 15% of a more demanding viable reference. One-lane DSP
+workspace without diagnostic plots must fit twice that reference.
+Without a viable reference the nominal work budget applies. Live
+admission separately charges workers, source buffers, detector and
+tone scope. The coded word is bounded to 2²⁷ IQ samples. When neither
+the detector nor guarded carrier diagnostics need the original IQ,
+the receiver keeps spectral history and only the raw overlap needed
+for the next projection.
+
+**Coded MFSK.** Each symbol carries one independently permuted
 label on 32 positions spaced by 62.5 Hz, or 16 spaced by 125 Hz on wider
 compatible channels. A keyed shuffle interleaves copies of 32 label
 equations over the 1,024 possible words. Every occurrence has its own
@@ -1782,20 +1815,31 @@ reference across successive DATA words. RF dwell edges retain the
 ordinary physical guards and ramps. Fake FHSS represents a radio
 following the same keyed channel sequence at each end. The receiver
 works in the resulting audio passband. Both ends need compatible
-software and matching declarations. The simulation report distinguishes
+software and matching declarations. Non-default look counts enter the
+keyed schedule domain. Ten looks retain the original schedule for the
+same geometry. The simulation report distinguishes
 `coded_mfsk`, `fsk_rate_hz` and `tone_positions` from the base lattice.
 
 **Receiver.** On the 8 kHz IQ stream the native CPU projects 128 samples
-coherently at a time on a 256-point FFT. When carrier uncertainty plus
-the two-sigma Doppler width is at most 1 Hz and oscillator diffusion
-is at most 0.5 rad/√s, ten phase-aligned complex coefficients add before
-squaring. That gives a 160 ms coherent aperture. Other links add the
-powers of ten 16 ms projections. Above 15.625 Hz combined uncertainty
-the projection also includes the adjacent ±31.25 Hz half-bins. This
-integrates the declared carrier range without estimating a separate
-frequency trajectory. The receiver accepts a carrier radius up to
-31.25 Hz and clock error up to 100 ppm. A required GPU search reports
-unavailable for this mode. Helper and cover are off.
+coherently at a time on a 256-point FFT. Overlapping start hypotheses share
+projections. A single symbol sum uses disjoint looks of one timing
+phase. The narrow search adds complex coefficients before squaring
+when carrier uncertainty plus Doppler width stays within 1 Hz and
+0.16 cycle over the symbol, with at most 0.2 rad RMS oscillator
+diffusion. Otherwise it adds the coherent looks' powers. Above 15.625 Hz combined uncertainty
+the projection also includes the adjacent ±31.25 Hz half-bins.
+
+For a carrier radius above 31.25 Hz or a measured slew declaration,
+each 16 ms look covers the whole offset window, with up to 16 bins
+on each side (±500 Hz). This requires a bounded slew and at most
+100 ppm clock error. An offset-only declaration cannot supply a slew.
+The automatic center is 1,850 Hz. Explicit carriers remain fixed.
+The full spectral window, Doppler allowance and 50 Hz filter guard
+must fit 250–3,500 Hz audio and ±1,650 Hz IQ. This approach uses one
+FFT history for all offsets. After admission, the receiver aligns the
+interior spectra of each decoded symbol and reports the peak in 31.25 Hz
+steps. This diagnostic does not guide the admission decision. A required
+GPU search reports unavailable for coded MFSK. Helper and cover are off.
 
 HF Worst declares 30 Hz spread and 7 ms differential delay. A common
 phase is unreliable across a 160 ms tone and changes of frequency or
@@ -1805,38 +1849,129 @@ positions and use the conditional variance over those positions.
 Undo the frequency permutations and accumulate a vector per label
 equation. The resulting 32 vectors score all 1,024 words exactly for
 this additive statistic. One sliding spectral history serves every
-16 ms start, legal UTC address and clock slope (nine equally spaced
-trials when clock uncertainty is nonzero). No transmitted payload,
+start, legal UTC address and clock slope. The receiver uses nine equally
+spaced clock trials unless the full displacement over the longest word
+is at most one eighth of a projection step. In that case the planner
+charges the full residual for a single nominal trial. No transmitted payload,
 arrival or measured channel phase is supplied to the search.
 
 The provisional link estimate uses the finite-window Gaussian tap
-covariance and phase diffusion at the declared carrier edge. It charges
-correlated side-bin noise, subtraction of the row mean, acquisition
-cutoff, timing quantization, mean slope mismatch, differential delay
-and train-edge exposure. A fitted reserve does not establish a miss
-or false-admission probability.
+covariance and phase diffusion. For guarded MFSK it checks the weakest
+response across the carrier range, with allowances for between-sample
+curvature and within-look slew. It accounts for shared bins in
+overlapping position windows and the correlation of zero-padded FFT
+bins in the variance after subtracting the position mean. It also charges
+acquisition cutoff, timing quantization, mean slope mismatch, differential delay
+and train-edge exposure. It charges partial-look power loss, the finite
+score ceiling from signal in the position variance, and an approximate
+first-order skew correction for accumulated exponential powers. A few
+bright tones in a partial aperture previously caused wrong-key or early
+admissions on short, strong signals. A candidate crossing the nominal
+cutoff now also has to pass a conditional exponential-moment check.
+For a fixed word under independent uniform permutations, evaluate the
+log moment of each centered row at the cutoff divided by total standard
+deviation. Sum over placements and subtract that sum from the scaled
+winning evidence. The result must exceed half the squared cutoff.
+This check can only lower the score. Neither the model nor these
+bounded trials establish a miss or false-admission probability.
+
+**Examples across link budgets.** With crystal baseband, IC-7100 and
+3 dB reserve, the 4 W, 144 MHz HF Best case at 130 dB loss and
+−174 dBm/Hz uses 64 independently keyed 16 ms tones. Fake FCC
+selects 40 s dwells and averages 1.028 s per word, down from 41.124 s.
+
+At 2 mW, 14 MHz, FT8 Disturbed, 130 dB loss, −137 dBm/Hz and
+10 dB reserve with the same oscillators and no hopping, each placement
+takes 1.28 s. The 209 copies (6,688 placements) take 8,560.64 s per
+word, compared with 245.76 s per selection and 15,728.64 s per word
+on the earlier rolling plan. Reducing path loss to 120, 114, 108 and
+103 dB selects 6.25, 15.625, 31.25 and 62.5 symbols/s respectively.
+A locked GPSDO-XO shift at the original loss selects 5,816.32 s,
+about 6.47 dB above its 1,310.72 s unrestricted reference.
+
+A bounded UTC planner comparison against the preceding fixed 160 ms
+coded selector varied C/N₀ after reserve from −10 to 90 dB-Hz in
+1 dB steps. The nine declarations were the 4 W case, the 14 MHz
+case with hopping off and Fake FCC, the same non-hopping case with
+GPSDO-XO shift, HF Worst with Fake FCC, the two non-hopping VHF/UHF
+cases below, verified-lock focused EME with Fake FCC at 1 s, and flat
+zero-shift IC-7100. Of 909 quotes, all 838 previously accepted cases
+still fit and 19 more fit. Among the 838, 633 increased cadence and
+690 shortened DATA. Three chose a slower preferred cadence for a
+much shorter word. These counts describe modeled plans only.
+
+On the Ryzen 5 PRO 5650U below, native CPU simulations at the requested
+reserve recovered 341 and scored physical quiet for both new examples
+(seed 17154, 172 ms arrival, −5.75 s capture-clock error, 480 ms
+acquisition search, fresh backgrounds). The VHF case also recovered
+a second word 173 (17155). Both rejected wrong-key replays (17156).
+The weak case recovered with diagnostics off as well (17157).
+
+For a separate noise-only check, the native Release CPU receiver used
+24 workers, detector history on, and Gaussian IQ (seed 17244). After
+the initial fill and first scoring push, two successive 16,000-sample
+pushes took 0.027 and 0.027 s at VHF, scoring 16,000 samples each.
+On weak HF they took 0.651 and 0.403 s, scoring 20,480 then 10,240
+samples as the search advanced by whole groups. Peak process RSS was
+15,020 and 659,384 KiB respectively. Neither run admitted noise or
+reported an input gap. These short runs do not qualify sustained
+service or field performance.
 
 **HF Console example.** At 2 mW, 140 dB loss, −146 dBm/Hz, crystal
 baseband, IC-7100 at 30 MHz, HF Worst and 3 dB requested reserve,
-Auto sends 8,192 symbols per ten-bit word. With Fake FCC and Auto
+Auto sends 8,000 symbols per ten-bit word with hopping off or Auto dwell. With Fake FCC and Auto
 dwell, 124 symbols fit each 20 s dwell.
 
 | RF setting | Mean scheduled seconds per word | Modeled margin | Observer seconds from emission | Observer/RX |
 |---|---:|---:|---:|---:|
-| Off | 1,310.72 | 3.080 dB | 850.55 | 0.649× |
-| Fake FCC, 20 s | 1,321.29 | 3.077 dB | 170,785 | 129.26× |
-| Fake FCC, 0.4 s | 1,638.40 | 3.010 dB | 216,432 | 132.10× |
+| Off | 1,280.00 | 3.008 dB | 850.55 | 0.664× |
+| Fake FCC, 20 s | 1,290.32 | 3.006 dB | 170,785 | 132.36× |
+| Fake FCC, 0.4 s | 1,625.60 | 3.007 dB | 216,432 | 133.14× |
 
 The [observer model](#observerrx-time) selects wideband energy here.
 Its sufficient observation time can exceed the duration of a single
 message. The retired alternating-pair waveform took 6,553.6 s and
 13.1072 J with hopping off. Its predictable pair structure gave a
-modeled 161 s observation time. The new waveform uses 2.62144 J with
+modeled 161 s observation time. The new waveform uses 2.56 J with
 hopping off and restores the approximately 851 s estimate of the slower
 independent-visit control. These are detector-specific comparisons.
 A public amateur key permits an observer to run the receiver as well.
 
-**Bounded native checks.** On a Ryzen 5 PRO 5650U with 15,677,412 KiB RAM,
+**VHF and UHF Console examples.** Both use 40 W, 200 dB path loss,
+−174 dBm/Hz, 3 dB reserve, crystal baseband, IC-7100 RF and HF Best.
+The 32 positions are spaced by 62.5 Hz. Times are mean scheduled seconds
+per ten-bit DATA word. The reference uses the 15.625 Hz rolling lattice
+with FHSS off.
+
+| Shift | Reference | Auto, FHSS off | Modeled margin | Required audio | Fake FCC or EU, Auto dwell |
+|---|---:|---:|---:|---:|---:|
+| 144 MHz | 131.072 s | 30.720 s | 3.03 dB | 612.5–3,025 Hz | 30.968 s at 20 s |
+| 450 MHz | 98.304 s | 143.360 s | 3.10 dB | 300–3,337.5 Hz | 143.936 s at 40 s |
+
+Without hopping VHF uses 76.56% less time and energy at 15.625 symbols/s.
+UHF uses 45.83% more (1.64 dB) for independent 160 ms symbols. With a
+0.4 s dwell they take 38.4 and 179.2 s respectively. Shorter symbols alone do not establish
+a lower probability of interception.
+
+At the modeled reserve, the non-hopping 40 W VHF simulation recovered
+two words on one propagation draw (17155) and missed acquisition on
+another (17157, detector display off). A modeled reserve does not
+guarantee recovery through a particular fade.
+
+An earlier fixed-160-ms planner check compared 1,925 non-hopping links against `6c5d8ac3`.
+It used the default ordinal calendar, crystal baseband, IC-7100, GPSDO XO,
+CB SSB and crystal RF references, 14, 30, 50, 144, 450 and 5,800 MHz shifts,
+plus zero shift with IC-7100. The channels were flat, HF Best, HF
+Typical, HF Moderate, HF Worst, Aurora Worst and EME Focused.
+The 3 dB reserve was fixed, with C/N₀ of 3, 6, 9.0103, 10, 13, 16,
+20.0206, 26, 35, 54 and 65 dB-Hz. Of the 139 additional MFSK selections,
+131 replaced slower plans and eight reached reserve on previously
+rejected links. All 139 had a reference duration. The largest time
+ratio was 1.875×. No accepted link became rejected. Repeating the new
+planner check with UTC addressing selected MFSK on the same 430 links.
+These are selection checks. They do not measure decoding success.
+
+**Earlier fixed-rate native checks.** On a Ryzen 5 PRO 5650U with 15,677,412 KiB RAM,
 the native Release CPU receiver with 24 workers recovered payload 341
 at reserve under the 20 s Fake FCC declaration with a 168 ms arrival,
 −5.75 s UTC error and propagation seed 15771. It produced 8,192 detector
@@ -1856,6 +1991,21 @@ post-fill intervals using local Gaussian IQ noise (MT19937 seed 15779,
 samples, with no gaps or admitted words. These short checks exclude
 initial fill and do not certify other hardware, audio devices or sustained
 streaming.
+
+On the same CPU, guarded MFSK recovered 341 and scored physical quiet
+at both RF shifts, 3 dB below nominal signal, with 168 ms arrival,
+−5.75 s capture-clock error and a 320 ms acquisition window. Flat tests
+covered 0 Hz, both signed RF tolerances and 15.625 Hz at +100 ppm
+(seeds 15960–15963). Further trials covered a one-second restart between
+opposite RF limits at 45% of the word (15964), Fake FCC at 0.4 s (15965)
+and Aurora Worst with that dwell (15967). Rapid Thermal and measured
+slew bounds of 0 and 0.3 Hz/s each used seed 15968.
+Wrong-key controls (15966) admitted no DATA. Two post-fill noise pushes
+at 0.4 s dwell (16,000 samples each, MT19937 seed 15977) scored 15,360
+then 16,640 samples in 0.036–0.041 s each at VHF and 0.061–0.079 s at
+UHF, with no admissions or gaps. Peak process RSS for the combined
+probe was 39,912 KiB. These checks use fresh simulation backgrounds
+and establish neither a statistical error rate nor radio performance.
 
 The earlier 32-copy ordinary one-cell search on a flat 13 dB-Hz link
 used about four seconds per second of input after fill. It remains
@@ -1977,53 +2127,39 @@ reference, and abrupt radio retuning lies outside the declared
 continuous-motion envelope.
 [Measured HF Doppler and delay](https://www.frontiersin.org/journals/astronomy-and-space-sciences/articles/10.3389/fspas.2026.1848834/full)
 
-For the **VHF** preset at **144 MHz**, Auto uses a 64-cell visit with
-2.048 s checkpoints, taking 131.072 s per DATA word at 4.96 dB modeled
-margin. The previous 96-cell plan took 196.608 s. Both plans use the full
-128-position pool. On a Ryzen 5 PRO 5650U with four CPU workers, two
-30 s noise-only windows took 0.027–0.028 compute seconds per scored
-second with the 64-cell plan, compared with 0.030 for the previous plan.
-The 48-cell candidate at 144 MHz also met the reserve, with quiet service
-of 0.041–0.060 compute seconds per scored second.
-Bounded confirmation added about 0.17 s of receiver time to a matched
-short-lead DATA replay. It also recovered a diffuse 60 s arrival and
-scored quiet, where the old waveform admitted a false DATA word. Use
-matching Auto plans at both peers because the 64-cell VHF timing differs
-from the earlier plan.
+**Rolling references for VHF and UHF.** The
+[current Auto plans](#preferred-fsk-rates-in-auto) use independent MFSK.
+The 128-position rolling references remain relevant to explicit waveform
+selection and to links where short symbols miss the reserve or cost limit.
 
-For the **UHF** preset at **450 MHz**, Auto can retain all 128 positions
-at 15.625 Hz spacing in ordinary SSB capture. The IC-7100-class
-declaration requires ±450 Hz of relative RF offset and about 1.8 Hz/s of
-slew. When the established holds cannot meet
-the reserve, Auto can use a single 48-cell visit per tone with 1.024 s
-checkpoints. The shorter word limits the excursion that any one carrier
-search must cover. A passing cold search compares a further timing
-neighborhood covering both sides of the UTC allowance plus three tone dwells.
-An ambiguous result can extend the comparison in bounded batches for up to
-another half word of starts. The receiver retains the best candidate at
-the original admission cutoff, so the added comparison costs time and
-history without raising the minimum receive score. Once DATA sets
-the timing, successor searches stay near that sample position and allow for
-sample-clock slip, reducing overlap with the preceding word. The 450 MHz
-case takes 98.304 s per DATA word and quotes
-3.47 dB of margin against the requested 3 dB. The receiver needs roughly
-298–3,386 Hz of usable audio and the full ±450.28 Hz carrier search.
-An IC-7100-class declaration models the reference. Icom specifies its
-oscillator tolerance at 430 MHz and lists up to 35 W on the 430/440 MHz
-bands. [IC-7100 specifications](https://www.icomjapan.com/lineup/products/131/#Specifications)
+At 144 MHz the 64-cell rolling reference used 2.048 s checkpoints,
+131.072 s per word and 4.96 dB modeled margin. On a Ryzen 5 PRO 5650U
+with four CPU workers, two 30 s noise windows took 0.027–0.028 compute
+seconds per scored second. The 96-cell predecessor took 196.608 s per
+word and 0.030 compute seconds per scored second. A 48-cell alternative
+met reserve but took 0.041–0.060. The 64-cell receiver added about 0.17 s
+for bounded confirmation on a short-lead replay and recovered a diffuse
+60 s arrival where the predecessor admitted false DATA.
 
-Native diffuse replays covered both signs near the RF limit with ±5.75 s
-of capture-clock mismatch, a DATA continuation and physical quiet. A
-fixed 16-candidate confirmation missed a 19.7 s arrival. With 22 candidates
-the receiver recovered that case but admitted the wrong word at 30 s and
-60 s arrivals. Bounded sequential confirmation recovered both longer
-arrivals, including a 60 s replay with 3 dB higher received signal. The
-simulator permits up to 60 s of leading capture before DATA. Ordinary
-48 kHz PCM recovered DATA and scored quiet at −449 and +449 Hz and
-rejected a narrower negotiated band. Separate wrong-key controls admitted
-false DATA at both 144 and 450 MHz. With four CPU workers on a Ryzen 5 PRO
-5650U, two warmed 30 s noise-only windows took 0.086–0.135 compute seconds
-per scored second, with no gaps or DATA admissions.
+At 450 MHz the 48-cell rolling reference used 15.625 Hz spacing, 1.024 s
+checkpoints, 98.304 s per word and 3.47 dB modeled margin. It required
+about 298–3,386 Hz of usable audio, ±450.28 Hz carrier coverage and
+about 1.8 Hz/s of slew. The IC-7100-class setting models the oscillator.
+Icom specifies its tolerance at 430 MHz and lists up to 35 W on the
+430/440 MHz bands. [IC-7100 specifications](https://www.icomjapan.com/lineup/products/131/#Specifications)
+
+For this rolling receiver, fixed 16-candidate confirmation missed a
+19.7 s arrival. With 22 candidates it recovered that case but admitted
+the wrong word at 30 and 60 s. Bounded sequential confirmation covered
+both sides of the UTC allowance plus three tone dwells, extending by up to
+half a word for ambiguous starts at the same cutoff. It recovered both
+later arrivals, including a 60 s replay with 3 dB more signal. Once DATA
+established timing, a local search allowed for clock slip. Replays covered
+both carrier signs, ±5.75 s UTC error, continuation and quiet. Ordinary
+48 kHz PCM recovered DATA and quiet at ±449 Hz and rejected a narrower
+capture band. The four-worker CPU used 0.086–0.135 compute seconds per
+scored second over two warmed 30 s noise windows with no gaps or admissions.
+Separate wrong-key controls admitted false DATA on both rolling references.
 
 A native steady-tone converter check over 250–3,500 Hz at the 1,850 Hz
 center measured less than 0.002 dB of desired-signal gain variation and
@@ -2642,8 +2778,8 @@ refinement uses its existing absolute work cap to preserve
 interruption tolerance. The wide-offset planner retains the shorter full-pool
 alternative to extended four-tone holds when it fits the nominal receiver
 work reference. These refinements have separate bounds from the base ranking.
-After resolving a held reference and its RF calendar, Auto applies the
-[preferred FSK rates and 6 dB cost limit](#preferred-fsk-rates-in-auto).
+After resolving the reference and its RF calendar, Auto applies the
+[preferred FSK rates and DATA cost allowances](#preferred-fsk-rates-in-auto).
 
 | FSK rate (Hz) | Tone spacing (Hz) | One-copy DATA airtime |
 | ---: | ---: | ---: |
@@ -2766,8 +2902,13 @@ acquisition, 20 ms input chunks, CPU processing and fresh quiet noise. They
 show the compute cost of the faster search on this host. Finite samples,
 over-the-air sensitivity and broader hardware capacity remain distinct.
 
-The Console EME preset with a verified GPSDO and EME Focused spread uses
-31.25 Hz rate and spacing. Compared with 15.625 Hz, it reduces DATA and each
+The Console EME preset with a verified GPSDO and EME Focused spread
+uses [62.5 Hz coded MFSK](#preferred-fsk-rates-in-auto). Without hopping,
+DATA and each quiet slot last 0.512 s. Modeled margin is 28.87 dB and
+DATA energy at 1.5 kW is 768 J per word.
+
+The earlier 31.25 Hz control used equal rate and spacing. Compared
+with 15.625 Hz, it reduces DATA and each
 quiet slot from 2.048 to 1.024 seconds with about 28.0 dB modeled margin
 against a 3 dB reserve. The 2 kHz nominal placement band has 64 positions
 instead of 128. Peers using Auto need the same selection rules to agree on
@@ -2949,14 +3090,14 @@ Longer searches account for physical edge intervals crossed by the
 observed tones.
 
 For the 2 mW, 90 dB loss, −137 dBm/Hz, 10 dB reserve example with
-32 tones of 32 ms, the native estimate at a 4 s dwell is 73.10 ms
-from DATA start and 0.06853×. At 40 s it is 73.10 ms and 0.07110×.
+32 tones of 16 ms, the native estimate at a 4 s dwell is 72.94 ms
+from DATA start and 0.1368×. At 40 s it is 72.94 ms and 0.1419×.
 The sufficient detection time is the same in this example while the
-mean word duration changes. At 0.4 s it is 33.10 ms and 0.02586×.
+mean word duration changes. At 0.4 s it is 32.94 ms and 0.05148×.
 
-For the EME preset with 0.4 s dwell, the modeled times are 29.81 ms
-for Fake EU and 30.04 ms for Fake FCC. Their ratios are 0.02329× and
-0.02347×. These times fall within the first dwell. The observer searches
+For the Auto EME preset with 0.4 s dwell, the modeled times are 29.68 ms
+for Fake EU and 29.92 ms for Fake FCC. Their ratios are 0.04637× and
+0.04675×. These times fall within the first dwell. The observer searches
 20 possible opening channels for EU and 75 for FCC. Below 800 MHz the
 two named modes generate identical channel lists at the same settings,
 so equal results are expected. The Console uses up to four significant
@@ -3227,12 +3368,14 @@ and about 10.2 dB of modeled required E/N₀. Verify the reference stability
 over the operating interval before applying the locked estimate.
 [GPS-disciplined clock response to environmental transients](https://www.nist.gov/publications/measurement-transient-environmental-effects-gps-disciplined-clocks)
 
-A bounded 178 dB CPU replay of the shared-reference Auto plan recovered the
-scheduled DATA and scored quiet after an oscillator phase interruption. A
-165 dB replay with a separate RF GPSDO and ordinary crystal audio clock did
+A bounded 178 dB CPU replay of the earlier shared-reference Auto plan
+recovered DATA and scored quiet after an oscillator phase interruption.
+At the same loss, current Auto uses coded MFSK at 1.5625 symbols/s and
+4,198.4 s per word. The native replay recovered DATA and quiet again.
+A 165 dB replay with a separate RF GPSDO and ordinary crystal audio clock did
 the same after a 3.84 s RF outage and a return from −2.80 mHz to +2.85 mHz.
-Both replays used blind UTC acquisition with −5.75 s of clock mismatch.
-A wrong-key control on the shared-reference case admitted zero DATA.
+The replays used blind UTC acquisition with −5.75 s of clock mismatch.
+An earlier wrong-key control on the shared-reference case admitted zero DATA.
 The deep 194.0 dB quote describes a 24.27-day word under the locked model.
 
 Under the declared CB and crystal bounds, the native rate-only search
@@ -3408,8 +3551,9 @@ reserve. At 5.8 GHz the ordinary OCXO Auto allowance of ±580 Hz and
 11.6 Hz/s exceeds the legacy narrow rolling search budget. The verified-lock
 model budgets about ±0.58 Hz of reference error. The focused spread applies
 around the tuned carrier. Compensate bulk lunar Doppler at the station.
-Auto selects 31.25 Hz rate and spacing for both profiles, with 1.024 s of
-DATA airtime and 28.01 dB estimated margin. The verified OCXO allowance is
+Without hopping, Auto selects 62.5 Hz rate and spacing for both profiles,
+with 0.512 s of DATA airtime and 28.89 dB estimated margin.
+The verified OCXO allowance is
 0.058 Hz/s carrier slew. The verified hobbyist XO allowance is 0.58 Hz/s.
 
 The other three EME cases use a separate crystal audio clock. **EME Wide IF**
@@ -3516,7 +3660,8 @@ under operator control.
 
 At 5.8 GHz, 1.5 kW, 186 dB loss, −178 dBm/Hz noise and a 3 dB reserve, the
 verified-lock GPSDO hobbyist XO RF reference with a separate crystal audio
-clock uses the ordinary 31.25 Hz waveform, 1.024 s per word, and no lead-in.
+clock uses coded MFSK at 62.5 symbols/s, 0.512 s per word without hopping,
+and no lead-in.
 **Lead-in repeats: Auto** sends a lead-in when the resolved link needs
 coarse tuning. An operator can also select Off or a repeat count on any
 Wide EME link. Each repeat
@@ -5130,7 +5275,9 @@ scored span or any opening fails the check. The interval can be up to
 seven days of simulated input. This developer probe leaves the GUI Test
 Suites at one replay per case.
 
-These two-worker CPU replays on a Ryzen 5 PRO 5650U each produced **zero
+These historical two-worker CPU replays used the then-current Console
+plans, including the VHF and UHF rolling references. On a Ryzen 5 PRO
+5650U they each produced **zero
 openings and zero input gaps**. Times are scored onset spans in seconds.
 Scores are raw detector maxima before the finalist checks.
 

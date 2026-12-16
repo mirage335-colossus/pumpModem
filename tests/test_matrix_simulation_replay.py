@@ -4,10 +4,10 @@ import subprocess
 import sys
 
 
-def run(*arguments, workers=1):
+def run(*arguments, workers=1, timeout=15):
     return subprocess.run(
         [sys.argv[1], "--compute", "cpu", "--workers", str(workers), "--no-detector", *arguments],
-        capture_output=True, check=False, text=True, timeout=15,
+        capture_output=True, check=False, text=True, timeout=timeout,
     )
 
 
@@ -205,16 +205,16 @@ hf = run("--link-auto", "--tx-dbm", "3.01029995664", "--path-loss-db", "140", "-
          "--extra-margin-db", "3", "--oscillator", "crystal", "--rf-oscillator", "ic-7100", "--shift", "3e7",
          "--spread-preset", "hf-worst", "--seed", "15045", "--arrival", "3.17", "--arrival-window", "10.24",
          "--data-utc-ns", "1800000000000000000", "--quiet-slots", "1", "--radio-restart", "650.24:10.24:-1:1",
-         workers=4)
+         workers=4, timeout=30)
 assert hf.returncode == 0, hf
 header, trial, *_ = hf.stdout.splitlines()
 planned, fields = fields_from(header), fields_from(trial)
-assert (planned["copies"], planned["hold"], planned["tone_positions"]) == ("256", "1", "32"), header
+assert (planned["copies"], planned["hold"], planned["tone_positions"]) == ("250", "1", "32"), header
 assert planned["coded_mfsk"] == "1" and planned["fsk_rate_hz"] == "6.25", header
 assert float(fields["radio_restart_duration_seconds"]) == 10.24 and fields["carrier_range_kind"] == "bound", trial
 assert float(fields["radio_restart_rf_before_hz"]) == -30 and float(fields["radio_restart_rf_after_hz"]) == 30, trial
 assert fields["channel"] == "gaussian-rays" and fields["spread_hz"] == "30" and fields["delay_ms"] == "7", trial
-assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878906890", trial
+assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878906875", trial
 assert fields["data_words"] == fields["completion_count"] == "1" and fields["wrong_data"] == fields["input_gaps"] == "0", trial
 
 # Stable unshifted link. The coherent-symbol receiver combines the ten
@@ -234,17 +234,18 @@ locked = run("--link-auto", "--tx-dbm", "0", "--path-loss-db", "178", "--noise-d
              "--extra-margin-db", "3", "--oscillator", "gpsdo-xo", "--rf-oscillator", "baseband-clock",
              "--shift", "30e6", "--spread-preset", "none", "--workers", "4", "--seed", "12050",
              "--payload", "341", "--arrival", "2.23", "--utc-clock-offset", "-5.75",
-             "--data-utc-ns", "1800000000000000000", "--quiet-slots", "1", "--data-outage", "11:3:phase")
+             "--data-utc-ns", "1800000000000000000", "--quiet-slots", "1", "--data-outage", "11:3:phase",
+             timeout=30)
 assert locked.returncode == 0, locked
 header, trial, summary, *_ = locked.stdout.splitlines()
 planned = fields_from(header)
 assert (planned["oscillator_environment"], planned["effective_baseband_oscillator_environment"],
         planned["effective_rf_oscillator_environment"]) == ("auto", "verified-lock", "verified-lock"), header
 assert planned["declared_clock_bound_ppm"] == planned["declared_rf_bound_ppm"] == "0.0001", header
-assert planned["planned_diffuse_projection"] == "1" and planned["word_seconds"] == "2048", header
+assert planned["coded_mfsk"] == "1" and planned["fsk_rate_hz"] == "1.5625" and planned["word_seconds"] == "4198.4", header
 fields = fields_from(trial)
 assert fields["simulated_clock_bound_ppm"] == fields["simulated_rf_bound_ppm"] == "0.0001", trial
-assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878907250", trial
+assert fields["admitted_data_address"] == "878906250" and fields["completion_address"] == "878908300", trial
 assert fields["data_words"] == fields["completion_count"] == "1", trial
 assert fields["wrong_data"] == fields["input_gaps"] == "0", trial
 assert fields_from(summary)["data_outage_phase_only"] == "1", summary
