@@ -347,6 +347,18 @@ The fixture used four copies at 15.625 symbols/s, signed offsets of
 C/N₀ in 3 dB steps. This isolates a dependence on prior frequency evidence
 with the second word held fixed. It does not qualify blind acquisition.
 
+For coded MFSK with FHSS, bound each 16 ms observation before accumulating
+power or complex coefficients. Use the measured energy of the whole
+look for a common gain and reject extreme broadband bursts against
+recent received levels. Protect a concentrated tone regardless of its
+frequency. Keep the noise reference independent of keys, payloads and
+retrospective frequency trials. Compute the conditional moments on the
+resulting evidence. [Jiang and Wang (2002)](https://hub.hku.hk/bitstream/10722/42925/1/81212.pdf?accept=1)
+studied self-normalization for orthogonal noncoherent FFH/MFSK under
+multitone interference. Matrix uses overlapping projections, keyed coding
+and sometimes coherent accumulation, so its evidence comes from
+[paired receiver replays](../docs/matrix-modem.md#paired-fhss-obstruction-replays).
+
 For unpredictable carrier motion specify the absolute offset envelope and
 a separate rate allowance. Default to an indoor HVAC allowance based on
 observed thermal behavior of each named reference or comparable equipment.

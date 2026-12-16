@@ -7447,6 +7447,97 @@ void coded_mfsk_hf_reception() {
     }
 }
 
+void matrix_fhss_obstructed_mfsk() {
+    using namespace datapump::matrix;
+    const auto key = datapump::Crypto::amateur();
+    std::array<std::uint8_t, 64> serpent{}, aes{};
+    serpent.fill(0x5a);
+    aes.fill(0x93);
+    const auto other = datapump::Crypto::from_independent_roots(serpent, aes);
+
+    for (bool coherent : {false, true}) {
+        LinkInputs link{.shift_hz = coherent ? 1.9e6 : 450e6, .shift_oscillator = "ic-7100",
+            .spread = "hf-best", .fhss = {.mode = FhssMode::fcc, .dwell_ms = 400}};
+        Profile p{.copies = 4, .waveform = Waveform::mid_15_62, .coded_mfsk = true,
+                  .mfsk_looks = coherent ? 10u : 4u};
+        link.apply_channel(p);
+        if (!coherent) p.nominal_shift_hz = 300;
+        configure_fhss(p, link.fhss);
+        auto search = plan_search_for_profile(link, p);
+        require(search.mfsk_coherent_symbol == coherent, "Obstruction check lost its MFSK combining mode");
+        search.acquisition_window_samples = 2560;
+        search.workers = search.ordinal_count = search.quiet_slots = 1;
+        search.compute = Compute::cpu;
+        search.keep_detector = search.keep_tone_scope = false;
+
+        // Unknown onset. The first dwell is noisy. Later dwells include
+        // complete attenuation, followed by a clean continuation and quiet.
+        constexpr std::size_t onset = 1372;
+        const auto second = p.address_step();
+        const auto start = onset + p.word_samples(0);
+        std::vector<Sample> iq(start + p.word_samples(second) + p.word_samples(2 * second) + 4096);
+        std::vector<Sample> noise_only(iq.size());
+        const auto first_word = modulate(p, make_schedule(p, key, 0), 341);
+        const auto next_word = modulate(p, make_schedule(p, key, second), 173);
+        std::copy(first_word.begin(), first_word.end(), iq.begin() + onset);
+        std::copy(next_word.begin(), next_word.end(), iq.begin() + start);
+        std::mt19937_64 rng(12345);
+        std::normal_distribution<float> normal;
+        for (std::size_t i = 0; i < iq.size(); ++i) {
+            const auto dwell = i < onset ? 0 : (i - onset) / p.dwell_samples();
+            const bool opening = i >= onset && i < start;
+            const bool noisy = opening && (dwell % 10 == 0 || dwell % 10 == 6);
+            if (opening && dwell % 10 == 3) iq[i] = {};
+            // The gain and the disturbance labels are private to the fixture.
+            const float sigma = noisy ? 31622.777f : 1.f;
+            noise_only[i] = Sample{normal(rng), normal(rng)} * sigma;
+            iq[i] = iq[i] * std::polar(1.f, float(dwell) * 1.37f) + noise_only[i];
+        }
+        const auto replay = [&](const auto& receiver_key, std::span<const Sample> samples, std::size_t chunk) {
+            Receiver receiver(p, receiver_key, search);
+            std::vector<Receipt> receipts;
+            for (std::size_t pos = 0; pos < samples.size(); pos += chunk)
+                for (auto& r : receiver.push(samples.subspan(pos, std::min(chunk, samples.size() - pos))))
+                    receipts.push_back(std::move(r));
+            return receipts;
+        };
+        const auto recovered = replay(key, iq, 997);
+        require(recovered.size() == 3 && recovered[0].payload == 341 && recovered[1].payload == 173 &&
+                recovered[2].decision == Decision::complete && !recovered[2].payload,
+                "Obstructed FHSS MFSK lost the opening, continuation or physical quiet");
+        const auto noisy_start = replay(key, std::span(iq).subspan(onset - 64), 2048);
+        require(noisy_start.size() == 3 && noisy_start[0].payload == 341 && noisy_start[1].payload == 173 &&
+                noisy_start[2].decision == Decision::complete, "FHSS required a clean initial noise reference");
+        for (auto& sample : iq) sample *= 1.f / 65536;
+        const auto scaled = replay(key, iq, 4096);
+        require(scaled.size() == 3 && scaled[0].payload == 341 && scaled[1].payload == 173 &&
+                scaled[2].decision == Decision::complete && scaled[0].first_sample == recovered[0].first_sample &&
+                scaled[0].score == recovered[0].score && scaled[1].score == recovered[1].score,
+                "Obstructed FHSS MFSK changed with gain or input chunk boundaries");
+        require(replay(other, iq, 997).empty() && replay(key, noise_only, 4096).empty(),
+                "Obstructed FHSS MFSK accepted a different key or noise");
+
+        // A large increase in level need not be interference. A strong
+        // off-grid tone with an echo must survive even with a very quiet
+        // prefix. Use a long dwell so the low reference covers the word.
+        link.fhss.dwell_ms = 40000;
+        configure_fhss(p, link.fhss);
+        const auto strong = modulate(p, make_schedule(p, key, 0), 341);
+        iq.resize(onset + strong.size() + p.max_word_samples() + 4096);
+        const double hz = coherent ? 1.5 : 219.;
+        for (std::size_t i = 0; i < iq.size(); ++i) {
+            iq[i] = Sample{normal(rng), normal(rng)} * 1.e-5f;
+            if (i < onset || i >= onset + strong.size()) continue;
+            const auto j = i - onset;
+            const auto echo = j >= 19 ? .25f * strong[j - 19] : Sample{};
+            iq[i] += (strong[j] + echo) * std::polar(1.f, float(2 * std::numbers::pi * hz * j / p.iq_rate()));
+        }
+        const auto loud = replay(key, iq, 997);
+        require(loud.size() == 2 && loud[0].payload == 341 && loud[1].decision == Decision::complete,
+                "FHSS blanked a strong signal after quiet");
+    }
+}
+
 void matrix_fhss_tracking() {
     using namespace datapump::matrix;
     constexpr double rf = 450e6;
@@ -8000,6 +8091,7 @@ int main(int argc, const char* const* argv) {
             matrix_fhss_delayed_retune();
             matrix_fhss_carrier_phase();
             matrix_fhss_tracking();
+            matrix_fhss_obstructed_mfsk();
             matrix_fhss_packed_utc_stride();
             matrix_fhss_reception();
             std::cout << "Matrix FHSS reception validation passed\n";
@@ -8148,6 +8240,7 @@ int main(int argc, const char* const* argv) {
         matrix_fhss_delayed_retune();
         matrix_fhss_carrier_phase();
         matrix_fhss_tracking();
+        matrix_fhss_obstructed_mfsk();
         matrix_fhss_packed_utc_stride();
         fast_coded_mfsk_reception();
         coded_mfsk_clock_refresh();

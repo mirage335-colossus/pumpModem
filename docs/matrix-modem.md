@@ -2170,6 +2170,32 @@ interior spectra of each decoded symbol and reports the aggregate peak
 in 31.25 Hz steps. A required GPU search reports unavailable for coded
 MFSK. Helper and cover are off.
 
+**FHSS obstruction tolerance.** During both acquisition and tracking,
+the coded MFSK receiver normalizes the 128 complex samples in each
+16 ms look to unit RMS before the FFT. This bounds each look's contribution
+to the sliding power or complex sum. It preserves phase within the look.
+An empty look contributes zero. A completely attenuated hop that still
+contains ordinary background noise can contribute noise.
+
+The receiver also discards exceptionally loud broadband looks before
+accumulation. It takes the peak power of each group of four disjoint looks
+and keeps the lowest nonzero group peak in the current and preceding
+intervals. Each interval spans the shorter of one dwell and one maximum
+word, rounded down to whole looks. For a rise above 40 dB relative to that
+reference, it checks the full unpadded FFT grid. A bin carrying at least
+one eighth of the look's energy protects a strong tone. These are receiver
+heuristics. A capture that starts in interference can use normalization
+immediately, but needs a lower reference before it can reject a burst.
+A sustained gain change can temporarily suppress weak signals until the
+reference expires. A physical gap clears the history.
+
+The same evidence supplies all payload hypotheses and the conditional
+moment check. Guarded MFSK retains one byte per projected look so that
+frequency retries and carrier measurements reuse the original rejection
+decisions without advancing the noise reference. No outage map, extra
+admission trial, longer transmission or lower cutoff is required.
+See the [paired obstruction replays](#paired-fhss-obstruction-replays).
+
 **FHSS frequency tracking.** On guarded coded MFSK, Auto also uses the
 decoded spectra to predict the next DATA word's offset at each scheduled
 dial. It normalizes each look by received power before pooling nearby
@@ -2208,8 +2234,9 @@ workspace estimate was 27,224–79,448 bytes on the two-worker native CPU
 path (Ryzen 5 PRO 5650U). These selected fades exercise recovery. They
 do not estimate a general success probability or false-admission rate.
 
-Repeating the −6 dB condition with 30% FHSS loss and the same two
-fixture seeds gave six openings in 12 captures for both receivers.
+Before the obstruction correction, repeating the −6 dB condition with
+30% FHSS loss and the same two fixture seeds gave six openings in 12
+captures for both receivers.
 Neither acquired any of the four 0.4 s cases. Among the six acquired
 cases the ordinary receiver recovered two continuations and tracking
 recovered five. This method needs an admitted word before it can help.
@@ -2409,6 +2436,10 @@ During the FHSS update the same non-hopping 40.96 s control passed,
 missed at 8.237 against 8.50, then passed on an unchanged replay.
 Eight fresh backgrounds per level gave 8/8 nominal and 5/8 at reserve
 with no wrong words or gaps.
+During the FHSS obstruction checks this same non-hopping control
+missed at 8.439 against 8.50. The unchanged replay passed. Eight fresh
+backgrounds at each level gave 8/8 both at nominal strength and at
+reserve without wrong DATA or gaps.
 Allow for misses near the provisional cutoff.
 
 #### Shorter rolling visits
@@ -3705,7 +3736,8 @@ contrast without tripping the receiver's external IQ amplitude guard.
 The old unit-signal scaling produced 1,197 artificial input gaps in a
 0.4 s HF check with 39 noisy dwells.
 
-**Bounded replay check.** The native suite adapter ran one DATA word on
+**Earlier bounded replay check.** Before the coded MFSK obstruction
+correction, the native suite adapter ran one DATA word on
 HF Worst, IC-7100, 159 dB fixed loss (15 dB-Hz), Fake FCC, UTC 1800000000,
 seed 0x15492 and two CPU workers. At 0.4, 20 and 40 s the simulator counted
 255, 4 and 2 changes. All three recovered DATA and scored quiet at nominal
@@ -3812,6 +3844,66 @@ reserve, a 30 MHz RF shift, Auto waveform selection and the Auto oscillator
 environment for each equipment pair. Each case chooses
 the highest accepted path loss at or below 210 dB in 0.1 dB steps. Accepted
 loss can differ with the platform's supported sample range.
+
+#### Paired FHSS obstruction replays
+
+The native CPU check compared the receiver at `4918552f` with the
+obstruction correction on the same post-channel IQ in each pair. Success
+required every expected word in order and scored quiet closure. An opening
+alone did not count for a two-word message.
+
+| Obstruction per dwell | Captures | Previous complete | Revised complete |
+|---|---:|---:|---:|
+| Off | 42 | 41 | 41 |
+| 10% | 8 | 4 | 8 |
+| 30% | 66 | 14 | 57 |
+| 50% | 8 | 0 | 7 |
+| 70% | 8 | 0 | 1 |
+
+At 30%, correct openings rose from 18 to 60. Three revised receptions
+closed after the first word and missed the continuation. No previously
+decoded word was lost. Neither receiver produced incorrect DATA or
+admitted DATA in eight further wrong-key captures. These small case sets
+differ in geometry and signal strength. They do not estimate a general
+loss curve, false admission probability or on-air range.
+
+The checks used Fake FCC, blind UTC acquisition, a −5.75 s clock offset,
+one quiet slot, crystal and IC-7100 oscillator models, −174 dBm/Hz,
+3 dB reserve and two CPU workers on a Ryzen 5 PRO 5650U. The two-word
+cases included HF Worst at zero shift and HF Best at 14, 144 and 450 MHz.
+At 30% obstruction, seeds 7633 and 16176 covered 0.4, 20 and 40 s dwells.
+Of these, the eight 0.4 s captures went from zero openings to eight.
+Seven also recovered the second word and closed on quiet. Additional
+short-dwell pairs covered 1.9 MHz FT8 Disturbed, weaker signals and
+single-word HF cases. Fresh 1 s dwell checks with seeds
+50147 and 61871 recovered six of eight complete messages at 30% and one
+of eight at 70%. A word wholly lost in one long dwell has no surviving
+payload evidence. Interference can also look like physical quiet.
+
+The 0.4 s comparison with seeds 4511 and 8191 used 1 mW and 155 dB
+loss at zero shift or 152 dB at 14 MHz. At 144 and 450 MHz it used 40 W
+and 193 dB loss with +10 dB on the opening and −6 dB on the continuation.
+The two-word holdouts used nominal and 3 dB weaker paths with seeds
+12931 and 23487. The single-word checks used seeds 20009 and 8769 at
+159 dB loss and included 160 dB loss for the 1.9 MHz coherent case.
+Over the first 108 paired captures, adding burst rejection to normalization
+recovered four more openings and seven more continuations. Both a
+sustained gain rise and a separate gap/reset control recovered both
+words and closed on quiet on all eight clean 0.4 s captures.
+
+With two passes per binary on those eight clean captures, median receiver
+processing time was 1.29 ms per input second before and 1.31 ms after.
+This short CPU check timed native IQ ingestion through decisions with the
+detector display off. Estimated receiver workspace increased by at most
+5,461 bytes in the 108 development captures. The later 1 s checks used
+separate captures.
+
+An additional HF IC-7100 comparison outside the table used the suite's
+30 MHz shift, HF Worst, 1 mW, 30% obstruction and seeds 0x15492 and 9251.
+The fixed 157 dB loss kept all received IQ available for paired replay.
+At 0.4, 20 and 40 s dwell the previous receiver completed respectively
+0/2, 1/2 and 1/2 single-word messages. The revised receiver completed
+2/2 at each dwell. This check did not search for a new path-loss ceiling.
 
 #### Comparing the earlier HF suites with Auto
 

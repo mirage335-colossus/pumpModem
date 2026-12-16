@@ -4591,7 +4591,7 @@ struct Receiver::Impl {
             const auto& code = mfsk_codes[peak.schedule];
             const auto projection = Clock::now();
             const auto samples = aperture(peak.start, *ready_through() - peak.start);
-            const auto projected = mfsk->project_prediction(profile, code, samples, peak.affine.clock_ppm, stop);
+            const auto projected = mfsk->project_prediction(profile, code, samples, peak.start, peak.affine.clock_ppm, stop);
             record(stats.projection, projection, profile.tone_count() * profile.mfsk_looks);
             ++stats.host_projection_assignments;
             if (!projected) return;
@@ -5157,7 +5157,7 @@ struct Receiver::Impl {
         if (mfsk && !admitted) mfsk->forget_frequency();
         if (admitted && mfsk && search.wide_offset_guard_hz > 0) {
             receipt.carrier_hz = mfsk->carrier(profile, mfsk_codes[peak.schedule], peak.word,
-                std::span(input).subspan(peak.start - origin), peak.affine.clock_ppm, stop);
+                std::span(input).subspan(peak.start - origin), peak.start, peak.affine.clock_ppm, stop);
             peak.frequency = receipt.carrier_hz / frequency_scale;
         }
         if (winner.restart_tone) {
