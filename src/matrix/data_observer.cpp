@@ -333,11 +333,20 @@ std::optional<DataObserverEstimate> packed_observer(const LinkPlan& plan, const 
 // piece, not once per Doppler look. No access to the keyed schedule is needed.
 double tone_power_time(const Profile& p, const Observer& observer, const FlatWindows& windows,
                        double log_frequencies) {
-    const double tone = 1. / p.fsk_rate_hz();
+    const double tone = p.tone_samples() / p.iq_rate_hz();
     const bool rolling = p.fhss.enabled() && !p.guarded_hops();
-    const double first = rolling ? std::min(tone - windows.start, windows.full) : tone - observer.delay;
+    // On paired visits the observer knows the switch clock. Project each
+    // cell separately, dropping the delayed overlap at every switch. The
+    // two rays need not have the same relative phase at both frequencies.
+    const double usable = 1. / p.fsk_rate_hz() - observer.delay;
+    const auto flat_start = rolling ? p.flat_offset() : 0u;
+    const auto flat_end = rolling ? std::min(p.dwell_samples(), p.block_samples()) - flat_start : p.block_samples();
+    const auto first_cell = (flat_start + cell_samples - 1) / cell_samples;
+    const auto end_cell = std::min(p.tone_samples(), flat_end) / cell_samples;
+    const double first = p.paired_cells ? (double(end_cell) - first_cell) * usable :
+        rolling ? std::min(tone - windows.start, windows.full) : tone - observer.delay;
     if (!(first > 0.)) return std::numeric_limits<double>::infinity();
-    const double log_positions = std::log(double(p.position_count()));
+    const double log_positions = std::log(double(p.label_positions()));
     const double log_channels = log_frequencies - log_positions;
     // For a fixed group shape, the threshold per group decreases with
     // count, as does the bound on normalized fading variance.
@@ -360,12 +369,19 @@ double tone_power_time(const Profile& p, const Observer& observer, const FlatWin
 
     // A long opening tone can span many Doppler looks with one common
     // frequency. Find a sufficient integer prefix without sampling a signal.
-    const double count = looks(first), step = first / count;
+    const auto per_cell = looks(usable);
+    const double count = p.paired_cells ? (end_cell - first_cell) * per_cell : looks(first);
+    const double step = first / count;
+    const auto elapsed_prefix = [&](double n) {
+        if (!p.paired_cells) return windows.start + n * step;
+        const auto cells = std::ceil(n / per_cell);
+        return first_cell / p.fsk_rate_hz() + cells * observer.delay + n * step;
+    };
     const double fraction = capture(step);
     const double opening = search(count, [&](double n) {
         return observer.sufficient(n * step, n, log_frequencies, fraction);
     });
-    double best = windows.start + opening * step;
+    double best = std::isfinite(opening) ? elapsed_prefix(opening) : opening;
     // Continue observation across words without expanding a repeated waveform.
     const auto repeated = [&](double groups_per_word, const auto& detects, const auto& finish) {
         double groups = groups_per_word;
@@ -400,7 +416,7 @@ double tone_power_time(const Profile& p, const Observer& observer, const FlatWin
             });
             // tone_start already includes the delay of every preceding tone
             // in this word. The detector also keeps looks from earlier words.
-            return tone_start + std::min(tone, observer.delay + prefix * step);
+            return tone_start + std::min(tone, elapsed_prefix(prefix));
         });
     } else {
         // A rolling tone can cross RF boundaries. Use complete dwells,
@@ -410,6 +426,19 @@ double tone_power_time(const Profile& p, const Observer& observer, const FlatWin
         // the common guaranteed exposure. D is dwell time, T is tone time.
         const double groups = std::max<std::size_t>(1, p.block_samples() / p.dwell_samples());
         const double splits = std::min(windows.dwell, windows.word) / tone;
+        if (p.paired_cells) {
+            // Arbitrary RF boundaries can lose a partial cell at each end.
+            // Use the guaranteed whole-cell count in every full dwell.
+            const auto whole = (flat_end - flat_start) / cell_samples;
+            if (whole <= 1) return best;
+            const double cells = whole - 1;
+            repeated(groups, [&](double n) {
+                const double positions = 1. + n * splits + (n - 1.) / groups;
+                return observer.sufficient(n * cells * usable, n * cells * per_cell,
+                    positions * log_positions + n * log_channels, fraction);
+            }, [&](std::size_t last, double) { return last * windows.dwell + windows.start + windows.full; });
+            return best;
+        }
         const double length = windows.full - splits * observer.delay;
         if (length > 0.) {
             const double max_piece = std::min(tone, windows.full);
@@ -455,10 +484,12 @@ std::optional<DataObserverEstimate> estimate_data_observer(const LinkPlan& plan,
 
     // One endpoint, chosen before seeing the recording. Bonferroni controls
     // the entire frequency bank, including overlapping or correlated trials.
-    const double log_frequencies = std::log(double(channels * p.position_count()));
+    const auto labels = p.label_positions();
+    const double log_frequencies = std::log(double(channels * labels));
     const double threshold = log_frequencies - std::log(false_alarm);
     const double needed = (diffuse ? threshold / -std::log(detection) - 1. : flat_target(threshold)) / observer.power;
     double horizon = p.guarded_hops() ? ramp + tone : tone - quiet;
+    // For rolling pairs this horizon ends at the first physical switch.
     if (gated) horizon = std::min(horizon, ramp + windows.full + observer.delay);
     if (observer.doppler > 0.) horizon = std::min(horizon, 1. / observer.doppler);
     const auto detects = [&](double t) {

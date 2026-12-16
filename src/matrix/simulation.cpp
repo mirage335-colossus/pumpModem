@@ -590,8 +590,12 @@ public:
                std::span<const SimulationDataOutage> outages, std::stop_token stop)
         : profile_(profile), layout_(profile.dwell_layout()), first_ordinal_(first_ordinal),
           extent_(profile.word_offset(first_ordinal, payloads.size())), tone_samples_(profile.tone_samples()),
+          paired_cells_(profile.paired_cells), pair_offset_bins_(profile.pair_offset_bins()),
           interpolate_phases_(profile.sub9()), phases_(detail::iq_grid_phases()),
           response_(long_tone_interpolation()) {
+        if (paired_cells_ && (tone_samples_ < 2 * cell_samples || tone_samples_ % (2 * cell_samples) ||
+                              !pair_offset_bins_))
+            throw std::invalid_argument("Paired Matrix source requires an even number of physical cells per visit");
         // The bounded message needs only one selected tone per physical
         // visit. Share this small immutable table instead of re-deriving the
         // full keyed codebook independently on each render lane.
@@ -645,7 +649,7 @@ public:
     }
 
     detail::SimulationVulkanSource device_source() const {
-        return {extent_, tone_samples_, tones_, phases_, response_};
+        return {extent_, tone_samples_, tones_, phases_, response_, pair_offset_bins_};
     }
 
 private:
@@ -660,7 +664,11 @@ private:
              profile_.fhss_gain((center - detail::interpolation_left) % profile_.block_samples()) == 1.f &&
              profile_.fhss_gain((center + detail::interpolation_taps - detail::interpolation_left - 1) %
                                 profile_.block_samples()) == 1.f)));
-        if (center < extent_ && local >= detail::interpolation_left && flat_gate &&
+        const auto cell_local = center % cell_samples;
+        const bool inside_cell = !paired_cells_ ||
+            (cell_local >= detail::interpolation_left &&
+             cell_samples - cell_local > detail::interpolation_taps - detail::interpolation_left - 1);
+        if (center < extent_ && local >= detail::interpolation_left && flat_gate && inside_cell &&
             tone_samples_ - local > detail::interpolation_taps - detail::interpolation_left - 1) {
             const auto tone = tone_at(center);
             if (tone == detail::simulation_muted_tone) return {};
@@ -679,7 +687,17 @@ private:
     static constexpr unsigned tone_phase_shift = 9;
     static constexpr std::uint32_t tone_position_mask = (1u << tone_phase_shift) - 1u;
     static_assert(grid_positions <= tone_position_mask + 1);
-    std::uint32_t tone_at(std::uint64_t sample) const { return tones_[sample / tone_samples_]; }
+    std::uint32_t paired_tone(std::uint32_t tone, std::uint64_t cell) const {
+        if (!paired_cells_ || tone == detail::simulation_muted_tone || !(cell & 1u)) return tone;
+        const auto position = (tone & tone_position_mask) + pair_offset_bins_;
+        if (position >= grid_positions) throw std::logic_error("Paired Matrix tone exceeds the physical grid");
+        return (tone & ~tone_position_mask) | position;
+    }
+
+    std::uint32_t tone_at(std::uint64_t sample) const {
+        const auto tone = tones_[sample / tone_samples_];
+        return paired_tone(tone, sample / cell_samples);
+    }
 
     std::complex<double> oscillator(std::uint32_t tone, std::uint64_t sample) const {
         // Each hold starts on a cell boundary, so its first oscillator index
@@ -750,6 +768,8 @@ private:
     Profile profile_;
     Profile::DwellLayout layout_;
     std::uint64_t first_ordinal_, extent_, tone_samples_;
+    bool paired_cells_;
+    unsigned pair_offset_bins_;
     bool interpolate_phases_;
     const std::array<std::complex<double>, cell_samples>& phases_;
     const std::vector<std::array<std::complex<double>, detail::interpolation_phases>>& response_;
@@ -1560,7 +1580,7 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
     if ((!observe && !observe_tone) || !source.physical_end || stop.stop_requested()) return;
     constexpr std::size_t max_rows = 512;
     const bool long_hold = uses_streamed_source(profile);
-    // Each long tone repeats the same cell. For gated holds sample the
+    // Sample one physical cell per long visit. For gated visits use the
     // first flat cell, keeping the waterfall and scope aligned.
     const auto row_step = long_hold ? profile.tone_samples() : std::size_t(cell_samples);
     const auto rows = 1 + (source.physical_end - 1) / row_step;

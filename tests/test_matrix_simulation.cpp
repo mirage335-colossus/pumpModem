@@ -4246,13 +4246,27 @@ void declared_spread_weak_link_planning() {
                 "Matrix omitted the compatible broad profile when estimating an infeasible 190 dB link");
         link.path_loss_db = 174.;
         const auto plan = plan_link(link, geometry);
+        const bool paired = waveform == Waveform::mid_15_62 || waveform == Waveform::wide_125;
         require(plan.fits && plan.profile.iq_rate() == 8000 && plan.profile.waveform == waveform &&
-                plan.profile.long_tone_energy() && plan.search.long_diffuse_projection &&
+                plan.profile.long_tone_energy() && plan.profile.paired_cells == paired &&
+                plan.search.long_diffuse_projection == !paired && plan.margin_db >= link.reserve_db &&
                 plan.profile.utc_opening_period() == std::chrono::milliseconds{2048} &&
                 plan.simulation_channel == Channel::diffuse &&
                 plan.search.energy_cutoff_for(plan.profile, true) >= compact_acquisition_energy_cutoff,
                 "Matrix long diffuse search lost a compatible fast sample grid, UTC cadence or compact acquisition cutoff");
-        const auto configured = plan_search_for_profile(link, plan.profile);
+        auto control = plan.profile;
+        if (paired) {
+            control = geometry;
+            control.waveform = waveform;
+            control.copies = 4;
+            control.cells_per_tone = waveform == Waveform::mid_15_62 ? 6400 : 12800;
+            const auto peer = plan_search_for_profile(link, plan.profile);
+            require(plan.profile.fsk_rate_hz() == 15.625 && plan.search.wide_offset_flat_spread &&
+                    peer.spread_bins == plan.search.spread_bins &&
+                    10. * std::log10(plan.word_seconds / control.mean_word_seconds()) <= 6.,
+                    "Matrix preferred rate exceeded the centered diffuse control budget");
+        }
+        const auto configured = plan_search_for_profile(link, control);
         require(configured.long_diffuse_projection && configured.long_diffuse_doppler_hz == float(plan.doppler_hz),
                 "Matrix manual geometry discarded the declared Doppler model");
     }
@@ -4262,7 +4276,8 @@ void declared_spread_weak_link_planning() {
     link.shift_hz = 10.e6;
     const auto independent_rf = plan_link(link, geometry);
     require(independent_rf.fits && independent_rf.profile.waveform == Waveform::wide_125 &&
-            independent_rf.search.long_diffuse_projection && independent_rf.search.clock_tolerance_ppm == 100.f &&
+            independent_rf.profile.paired_cells && independent_rf.search.wide_offset_flat_spread &&
+            independent_rf.search.clock_tolerance_ppm == 100.f && independent_rf.margin_db >= link.reserve_db &&
             independent_rf.search.carrier_radius_hz > 10.f && independent_rf.search.carrier_radius_hz < 13.75f,
             "Matrix did not plan for bounded carrier motion and clock slip on a wide diffuse link without GPSDO");
     link.shift_hz = 30.e6;
@@ -4331,7 +4346,8 @@ void compact_rolling_link_for_ic7100() {
     for (double loss : {158.9, 159., 159.9, 160., 160.1}) {
         link.path_loss_db = loss;
         const auto plan = plan_link(link, geometry);
-        require(plan.fits && plan.search.long_diffuse_projection,
+        require(plan.fits && plan.profile.paired_cells && plan.profile.fsk_rate_hz() == 15.625 &&
+                plan.search.wide_offset_flat_spread && plan.margin_db >= link.reserve_db,
                 "Matrix rejected a feasible stronger diffuse link at the old C/N0 eligibility gate");
     }
 }
@@ -5790,8 +5806,9 @@ void environmental_carrier_planning() {
         });
         const auto explicit_search = plan_search_for_profile(deep, plan.profile);
         require(plan.fits && plan.profile.position_pool == PositionPool::hf_full_rolling &&
-                plan.profile.copies == 9 && plan.profile.cells_per_tone == 8704 &&
-                plan.profile.rolling_hold_cells() == 78336 && plan.profile.long_checkpoint_factor() == 16 &&
+                plan.profile.paired_cells && plan.profile.fsk_rate_hz() == 15.625 &&
+                plan.profile.copies == 7 && plan.profile.cells_per_tone == 39168 &&
+                plan.profile.rolling_hold_cells() == 274176 && plan.profile.long_checkpoint_factor() == 16 &&
                 plan.margin_db >= deep.reserve_db &&
                 plan.search.wide_offset_flat_spread && plan.search.wide_offset_section_bins.empty() && zero_path &&
                 plan.estimated_carrier_paths == bank.paths.size() &&
@@ -7081,7 +7098,8 @@ void ic7100_link_and_reception(double shift_hz) {
     const auto first = profile.position_begin();
     const auto last = first + profile.position_extent() - 1;
     require(profile.iq_rate() == 8000 && profile.copies == 1 && profile.position_count() == 128 &&
-            profile.cells_per_tone == (uhf ? 48u : 64u) && !profile.wide_audio_capture() &&
+            profile.cells_per_tone == (uhf ? 48u : 96u) && profile.paired_cells == !uhf &&
+            !profile.wide_audio_capture() &&
             !plan.requires_automatic_tuning && !plan.recommended_lead_in_repeats &&
             plan.uncompensated_rf_error_hz == rf_tolerance && plan.search.carrier_radius_hz > rf_tolerance &&
             plan.search.carrier_slew_hz_per_second && *plan.search.carrier_slew_hz_per_second >= .004 * rf_tolerance &&
@@ -7090,7 +7108,7 @@ void ic7100_link_and_reception(double shift_hz) {
             plan.maximum_capture_audio_hz >= center + profile.position_hz(last) + plan.carrier_error_hz &&
             plan.minimum_capture_audio_hz >= wide_offset_audio_low_hz &&
             plan.maximum_capture_audio_hz <= wide_offset_audio_high_hz && spread_compatible(profile, link.spread),
-            band + " plan lost the short full-pool SSB waveform, declared oscillator allowances or link reserve");
+            band + " plan lost the full-pool SSB waveform, declared oscillator allowances or link reserve");
     const auto explicit_search = plan_search_for_profile(link, profile);
     require(explicit_search.carrier_radius_hz == plan.search.carrier_radius_hz &&
             explicit_search.carrier_slew_hz_per_second == plan.search.carrier_slew_hz_per_second &&

@@ -290,7 +290,18 @@ scoring and projection state. Report measured computation separately from
 modeled RF margin. Both peers must obtain compatible waveform geometry from
 shared declarations irrespective of their local devices or worker budget.
 
-Use the preferred base rates and spacings for ordinary links. A weak-link
+Use the preferred base rates and spacings for ordinary links. Auto now
+compares both scheduled DATA duration and emitted energy to the qualified
+reference at the same reserve. Cap each increase at 6 dB. When independent
+one-cell positions do not fit, a rolling visit may alternate between two
+separated grid frequencies at the physical cell rate. Retain one keyed
+label per pair, charge both noise apertures, and minimize over the unknown
+cut of each FFT look. A flat half-cell split can lose 9.03 dB in duration
+with single-bin apertures. The diffuse HF Worst example instead fits in
+twice the original duration, with a periodic structure a listener can also
+exploit. [Planner, numerical limits and receiver checks](../docs/matrix-modem.md#preferred-fsk-rates-in-auto)
+
+A weak-link
 profile may extend dwell across several short receive cells while keeping the
 base tone spacing compatible with Doppler. Such a profile must cover its
 declared sample-clock error at acquisition and through physical quiet closure,

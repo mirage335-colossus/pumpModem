@@ -139,6 +139,7 @@ std::vector<std::uint8_t> address_context(const ScheduleContext& source, std::st
         context.push_back(static_cast<std::uint8_t>(profile.fhss.mode));
         append_u32(context, profile.fhss.dwell_ms);
     }
+    if (profile.paired_cells) context.push_back(1);
     return context;
 }
 
@@ -274,7 +275,8 @@ void validate_message(const Profile& profile, const Schedule& schedule, std::uin
         if (tone.phase_quarters >= 4) throw std::invalid_argument("Matrix schedule has an invalid keyed phase");
         if (tone.symbol >= symbols) throw std::invalid_argument("Matrix schedule has an invalid symbol");
         if (std::ranges::any_of(tone.position, [&](std::uint16_t position) {
-                return !profile.contains_position(position);
+                return !profile.contains_position(position) ||
+                    (profile.paired_cells && !profile.contains_position(position + profile.pair_offset_bins()));
             })) {
             throw std::invalid_argument("Matrix schedule contains a tone outside its configured grid");
         }
@@ -533,6 +535,9 @@ ChannelAddress Profile::channel_address() const {
 }
 
 void Profile::validate() const {
+    if (paired_cells && (!wide_offset_pool() || !valid_rolling_tone_hold() ||
+                         position_count() < 8 || cells_per_tone % 2 || hopping))
+        throw std::invalid_argument("Matrix paired FSK requires even rolling visits and at least eight positions");
     if (address_mode != AddressMode::ordinal && address_mode != AddressMode::utc)
         throw std::invalid_argument("Matrix address mode is unsupported");
     if (std::ranges::find(supported_waveforms, waveform) == supported_waveforms.end())
@@ -722,7 +727,7 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
     if (profile.hopping) schedule.hop_shift_bins.resize(active_tones / 2);
 
     const auto compact = profile.waveform != Waveform::standard;
-    const unsigned label_bits = profile.sub9() ? 10 : compact ? std::bit_width(profile.position_count()) - 1 : 8;
+    const unsigned label_bits = profile.sub9() ? 10 : compact ? std::bit_width(profile.label_positions()) - 1 : 8;
     const auto label_mask = (1u << label_bits) - 1;
     const bool two_wide_offset_visits = profile.position_pool == PositionPool::hf_wide_offset &&
         profile.waveform == Waveform::wide_125 && profile.copies == 2;
@@ -835,7 +840,7 @@ Schedule make_addressed_schedule(const Profile& profile, const Crypto& key, std:
         tone.phase_quarters = static_cast<std::uint8_t>(phase.byte() & 3U);
 
         std::array<std::uint16_t, grid_positions> position_map{};
-        const std::size_t map_size = profile.hopping ? 340 : profile.position_count();
+        const std::size_t map_size = profile.hopping ? 340 : profile.label_positions();
         const std::size_t map_begin = profile.hopping ? 6 : profile.position_begin();
         for (std::size_t i = 0; i < map_size; ++i) {
             position_map[i] = static_cast<std::uint16_t>(map_begin + i * profile.position_stride());
@@ -905,9 +910,9 @@ const std::array<std::complex<double>, cell_samples>& detail::iq_grid_phases() {
 }
 
 void detail::long_tone_cell(const Schedule& schedule, std::uint16_t payload, std::size_t slot,
-                            std::span<Sample, cell_samples> destination, float amplitude) {
+                            std::span<Sample, cell_samples> destination, float amplitude, unsigned offset_bins) {
     const auto& tone = schedule.tones[slot];
-    const auto bin = static_cast<int>(tone.position[payload ^ schedule.word_mask]) + first_bin;
+    const auto bin = static_cast<int>(tone.position[payload ^ schedule.word_mask] + offset_bins) + first_bin;
     const auto& phases = iq_grid_phases();
     for (unsigned offset = 0; offset < cell_samples; ++offset) {
         const auto phase = (unsigned(bin) * offset + tone.phase_quarters * (cell_samples / 4u)) & (cell_samples - 1u);
@@ -922,6 +927,22 @@ double Profile::mean_tx_active_samples() const {
 }
 
 double Profile::mean_tx_energy_samples() const {
+    if (fhss.enabled() && long_tone_energy()) {
+        const auto dwell = dwell_samples();
+        const auto full = block_samples() / dwell;
+        const auto tail = block_samples() % dwell;
+        // Rolling ramps sample [0, pi), with a zero at each outside edge.
+        const auto edges = 2 * flat_offset();
+        const auto ramps = .75 * ramp_samples() - 1.;
+        double energy = full * (double(dwell - edges) + ramps);
+        if (tail >= edges) return energy + double(tail - edges) + ramps;
+        // Only the last truncated dwell can have overlapping ramps.
+        for (std::size_t i = 0; i < tail; ++i) {
+            const double gain = fhss_gain(full * dwell + i);
+            energy += gain * gain;
+        }
+        return energy;
+    }
     if (!guarded_hops()) return double(block_samples());
     const auto layout = dwell_layout();
     // Sum of squared raised-cosine samples including both endpoints.
@@ -975,8 +996,12 @@ void modulate_into(const Profile& profile, const Schedule& schedule, std::uint16
             continue;
         }
         detail::long_tone_cell(schedule, payload, tone_index, destination.first<cell_samples>(), amplitude);
-        for (std::size_t offset = cell_samples; offset < destination.size(); offset += cell_samples)
-            std::copy_n(destination.begin(), cell_samples, destination.begin() + offset);
+        if (profile.paired_cells)
+            detail::long_tone_cell(schedule, payload, tone_index, destination.subspan<cell_samples, cell_samples>(),
+                                   amplitude, profile.pair_offset_bins());
+        const auto period = profile.paired_cells ? 2 * cell_samples : cell_samples;
+        for (std::size_t offset = period; offset < destination.size(); offset += period)
+            std::copy_n(destination.begin(), period, destination.begin() + offset);
     }
     if (profile.fhss.enabled() && profile.long_tone_energy()) {
         for (std::size_t sample = 0; sample < output.size(); ++sample)
@@ -1044,13 +1069,13 @@ std::size_t AudioWaveform::render(std::span<float> output, std::size_t first_fra
     const std::int64_t units_per_hz = profile_.sub9() || profile_.audio_carrier_hz ? 1'000'000'000 : 8;
     const AudioFrequencies frequencies{std::llround(profile_.transmit_audio_center_hz() * units_per_hz),
         std::llround(profile_.bin_spacing_hz() * units_per_hz), units_per_hz};
-    const auto tone_audio_samples = profile_.audio_samples(profile_.tone_samples());
+    const auto tone_audio_samples = profile_.audio_samples(profile_.paired_cells ? cell_samples : profile_.tone_samples());
     if (!profile_.guarded_hops()) {
         const auto last_tone = last_frame / tone_audio_samples;
         for (auto tone_index = first_frame / tone_audio_samples; tone_index <= last_tone; ++tone_index) {
-            const auto& tone = tones_[tone_index];
-            const auto tone_start = profile_.audio_samples(profile_.tone_offset(tone_index, ordinal_));
-            const auto bin = static_cast<int>(tone.position) + first_bin;
+            const auto& tone = tones_[profile_.paired_cells ? tone_index / profile_.cells_per_tone : tone_index];
+            const auto tone_start = tone_index * tone_audio_samples;
+            const auto bin = static_cast<int>(tone.position + (tone_index % 2) * profile_.pair_offset_bins()) + first_bin;
             render_audio_segment(destination, first_frame, tone_start, tone_audio_samples,
                                  frequencies, bin, tone.phase_quarters, amplitude_, tone_start, false, false,
                                  carrier_start_frame_);

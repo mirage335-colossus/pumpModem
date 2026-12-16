@@ -1181,6 +1181,8 @@ int main(int argc, char** argv) {
             std::cout << "link_auto=1 plan_fits=" << planned->fits << " waveform=" << waveform_id(profile.waveform)
                       << " cdma_channel=" << profile.cdma_channel << " rf_shift_hz=" << profile.rf_shift_hz
                       << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
+                      << " fsk_rate_hz=" << profile.fsk_rate_hz() << " paired_cells=" << profile.paired_cells
+                      << " label_positions=" << profile.label_positions()
                       << " iq_rate=" << profile.iq_rate_hz() << " planned_path_loss_db=" << inputs.path_loss_db
                       << " word_seconds=" << planned->word_seconds
                       << " data_word_iq_samples=" << (planned->word_seconds > 0. ? profile.block_samples() : 0)

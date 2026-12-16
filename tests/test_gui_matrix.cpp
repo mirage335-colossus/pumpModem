@@ -2393,7 +2393,7 @@ void live_is_the_default() {
     receiver.poll();
     check(receiver.field(F::matrix_message_bits).text=="0101111111"&&
           receiver.field(F::matrix_message_bits).display_text=="10 bits"&&
-          receiver.field(F::matrix_operation_status).text=="TX ~4.4 h · quiet 4.4 h",
+          receiver.field(F::matrix_operation_status).text=="TX ~13.1 h · quiet 13.1 h",
           "Matrix t did not fit one DATA word with its quiet slot timed separately");
     check(receiver.enabled(C::matrix_run_operation),"Matrix disabled a valid live transmission");
     receiver.activate(C::matrix_run_operation);
@@ -4321,10 +4321,12 @@ void matrix_console_applies_link_presets() {
         "--shift 3e7 --carrier auto --oscillator-environment auto");
     check(app.field(F::matrix_link_carrier).text=="Auto",
           "The HF preset did not keep an automatic absolute carrier");
-    check(app.field(F::matrix_hold).display_text=="160 cells (Auto)"&&
+    check(app.field(F::matrix_hold).display_text=="320 cells (Auto)"&&
+          app.field(F::matrix_console_status).text.starts_with("FSK 15.625 Hz rate / 62.5 Hz spacing")&&
+          app.field(F::matrix_console_status).text.find("20.48 s keyed visit")!=std::string::npos&&
           app.field(F::matrix_copies).display_text=="10 (Auto)",
-          "The HF preset did not show its ten shorter visits");
-    check_observer("wideband radiometer","850.5 s from DATA start",.25956639934);
+          "The HF preset did not distinguish physical FSK cells from ten keyed visits");
+    check_observer("tone power search","161 s from DATA start",.02456378937);
     check_preset("uhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
         "--shift 4.5e+08 --carrier auto --oscillator-environment auto");
@@ -4340,19 +4342,19 @@ void matrix_console_applies_link_presets() {
     check_preset("vhf","--tx-power 40W --path-loss-db 200 --noise-dbm-hz -174 --extra-margin-db 3 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best --waveform auto "
         "--shift 1.44e+08 --carrier auto --oscillator-environment auto",true);
-    check_observer("first-tone search","889.6 ms from DATA start",.00678743988);
+    check_observer("tone power search","6.016 s from DATA start",.03059895833);
     app.select(F::matrix_fhss,"fake-eu");
     settle(true);
-    check_observer("first-tone search","1.479 s from DATA start",.011284632);
+    check_observer("channel radiometer","34.24 s from DATA start",.1741613083);
     const auto vhf_eu_ratio=app.control(observer).label;
     check(app.field(F::matrix_link_plan).text.find("200 RF channels")!=std::string::npos,
           "VHF EU hopping omitted its RF channel count");
     app.select(F::matrix_fhss,"fake-fcc");
     settle(true);
-    check_observer("first-tone search","1.479 s from DATA start",.011284632);
+    check_observer("channel radiometer","34.24 s from DATA start",.1741613083);
     check(app.control(observer).label==vhf_eu_ratio&&
           app.field(F::matrix_link_plan).text.find("200 RF channels")!=std::string::npos&&
-          app.field(F::matrix_link_plan).text.find("1.419 s from RF onset")!=std::string::npos&&
+          app.field(F::matrix_link_plan).text.find("34.18 s from RF onset")!=std::string::npos&&
           app.field(F::matrix_fhss_status).text.find("40 s dwell")!=std::string::npos,
           "VHF Auto hopping did not use the expected 40-second dwell");
     app.select(F::matrix_fhss,"off");

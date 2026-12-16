@@ -98,6 +98,16 @@ vec2 source_table_at(uint slot) {
     return uintBitsToFloat(uvec2(constants[slot], constants[slot + 1]));
 }
 
+uint unpack_tone(uint packed, bool upper) {
+#ifdef MATRIX_SOURCE_OUTAGES
+    if (packed == muted_tone) return packed;
+#endif
+    uint offset = packed >> 11;
+    uint tone = packed & 0x7ffu;
+    if (upper && offset != 0u) tone = (tone & ~511u) | ((tone & 511u) + offset);
+    return tone;
+}
+
 #ifdef MATRIX_WIDE_SOURCE
 #define MatrixSourceIndex double
 #define matrix_source_extent p.wide_source_extent
@@ -122,7 +132,9 @@ uint tone_index(double index, out double within_tone) {
 
 uint tone_at(double index) {
     double within_tone;
-    return constants[tone_start + tone_index(index, within_tone)];
+    uint packed = constants[tone_start + tone_index(index, within_tone)];
+    bool upper = mod(floor(index / double(source_cell_samples)), 2.0lf) != 0.0lf;
+    return unpack_tone(packed, upper);
 }
 
 bool interior_tone(double center, out uint tone) {
@@ -131,7 +143,11 @@ bool interior_tone(double center, out uint tone) {
     uint index = tone_index(center, within_tone);
     if (within_tone < double(interpolation_left) ||
         p.wide_tone_samples - within_tone <= double(interpolation_taps - interpolation_left - 1)) return false;
-    tone = constants[tone_start + index];
+    double within_cell = center - double(source_cell_samples) * floor(center / double(source_cell_samples));
+    uint packed = constants[tone_start + index];
+    if ((packed >> 11) != 0u && (within_cell < double(interpolation_left) ||
+        double(source_cell_samples) - within_cell <= double(interpolation_taps - interpolation_left - 1))) return false;
+    tone = unpack_tone(packed, mod(floor(center / double(source_cell_samples)), 2.0lf) != 0.0lf);
     return true;
 }
 
@@ -144,12 +160,19 @@ uint phase_index_at(double index) {
 #define matrix_source_extent p.source_extent
 
 uint integer_index(double coordinate) { return uint(coordinate); }
-uint tone_at(uint index) { return constants[tone_start + index / p.tone_samples]; }
+uint tone_at(uint index) {
+    uint packed = constants[tone_start + index / p.tone_samples];
+    return unpack_tone(packed, ((index / source_cell_samples) & 1u) != 0u);
+}
 
 bool interior_tone(uint center, out uint tone) {
     uint within_tone = center % p.tone_samples;
     if (center >= matrix_source_extent || within_tone < uint(interpolation_left) ||
         p.tone_samples - within_tone <= uint(interpolation_taps - interpolation_left - 1)) return false;
+    uint within_cell = center % source_cell_samples;
+    uint packed = constants[tone_start + center / p.tone_samples];
+    if ((packed >> 11) != 0u && (within_cell < uint(interpolation_left) ||
+        source_cell_samples - within_cell <= uint(interpolation_taps - interpolation_left - 1))) return false;
     tone = tone_at(center);
     return true;
 }
@@ -159,7 +182,7 @@ uint phase_index_at(uint index) { return index; }
 
 vec2 oscillator(uint tone, MatrixSourceIndex index) {
     uint position = tone & 511u;
-    uint quarter_phase = tone >> 9;
+    uint quarter_phase = (tone >> 9) & 3u;
     uint phase_index = (uint(first_bin + int(position)) * phase_index_at(index) + quarter_phase * 128u) & 511u;
     return source_table_at(2 * phase_index);
 }

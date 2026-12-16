@@ -2801,6 +2801,20 @@ struct Receiver::Impl {
 #endif
     }
 
+    // Combine the two physical apertures before centering each keyed row.
+    // Both orientations contribute even for an acquisition window straddling
+    // a cell edge. Preserve the null mean and variance of one power look.
+    void rolling_row(std::uint64_t onset, unsigned cells, std::span<float, projection_bins> row,
+                     unsigned plane = long_diffuse_nominal_plane) const {
+        if (!profile.paired_cells) return long_power->row(onset, cells, row, plane);
+        std::array<float, projection_bins> power;
+        long_power->row(onset, cells, power, plane);
+        const auto offset = 2 * profile.pair_offset_bins(); // half-bin FFT grid
+        for (unsigned bin = 0; bin < projection_bins; ++bin)
+            row[bin] = 1.f + (power[bin] + power[(bin + offset) % projection_bins] - 2.f) /
+                std::numbers::sqrt2_v<float>;
+    }
+
     void project_long(std::uint64_t start, unsigned count, std::stop_token stop,
                       unsigned diffuse_plane = long_diffuse_nominal_plane) {
         const auto rows = std::size_t(count) * tones;
@@ -2812,7 +2826,7 @@ struct Receiver::Impl {
             const auto slot = row / count;
             const auto onset = start + (row % count) * aperture_step + profile.tone_offset(slot);
             const auto values = std::span(tile.energy).subspan(row * projection_bins, projection_bins);
-            long_power->row(onset, profile.cells_per_tone, std::span<float, projection_bins>(values), diffuse_plane);
+            rolling_row(onset, profile.cells_per_tone, std::span<float, projection_bins>(values), diffuse_plane);
         });
         // Remove stationary spectral structure from the whole candidate
         // word. At this accumulation depth even a weak constant line or
@@ -2852,7 +2866,7 @@ struct Receiver::Impl {
             const auto length = bank.geometry.cell_edges[part + 1] - first;
             const auto weight = float(length) / profile.cells_per_tone;
             const std::span<float, projection_bins> values(bank.subrows.data() + row * projection_bins, projection_bins);
-            long_power->row(onset + profile.tone_offset(tone) + std::uint64_t(first) * cell_samples, length, values);
+            rolling_row(onset + profile.tone_offset(tone) + std::uint64_t(first) * cell_samples, length, values);
             // Remove persistent power in the physical bin before sliding it
             // along a trajectory. Otherwise a stationary blocker could
             // manufacture a plausible moving feature after the correction.
@@ -3916,7 +3930,7 @@ struct Receiver::Impl {
         const auto shift = search.long_diffuse_translations ? 0 : int(std::lround(peak.frequency / bin_hz));
         const auto& schedule = schedules[peak.schedule];
         const auto first = profile.position_begin();
-        const auto positions = profile.position_count();
+        const auto positions = profile.label_positions();
         const auto step = profile.position_stride();
         detail::KeyedPlacementTail tail;
         std::array<float, grid_positions> marks;
@@ -4915,9 +4929,19 @@ struct Receiver::Impl {
             tone.if_timebase = timebase;
             tone.sampled_excerpt = true;
             tone.excerpt_carrier_hz = carrier;
-            detail::project_scope_tone(tone, std::span(excerpt->samples).first(excerpt->captured),
-                {.samples_after_onset = double(clip_offset), .samples_since_word = double(tone_offset + clip_offset),
-                 .carrier_hz = carrier, .carrier_phase_offset_cycles = carrier_phase_offset});
+            const auto samples = std::span(excerpt->samples).first(excerpt->captured);
+            const detail::ToneReference reference{.samples_after_onset = double(clip_offset),
+                .samples_since_word = double(tone_offset + clip_offset), .carrier_hz = carrier,
+                .carrier_phase_offset_cycles = carrier_phase_offset};
+            const auto lower = detail::project_scope_tone(tone, samples, reference);
+            if (profile.paired_cells) {
+                // Acquisition resolves the pair, not the cell phase. Display
+                // the stronger measured partner in this diagnostic excerpt.
+                auto upper = tone;
+                upper.position += int(profile.pair_offset_bins());
+                if (std::norm(detail::project_scope_tone(upper, samples, reference)) > std::norm(lower))
+                    tone = std::move(upper);
+            }
         }
     }
 
@@ -5361,6 +5385,9 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
         if (search.acquisition_window_samples && *search.acquisition_window_samples > 20 * profile.iq_rate_hz())
             throw Error("Matrix Sub9 acquisition start window exceeds 20 seconds.");
     }
+    if (profile.paired_cells && ((search.spread && search.spread_bins >= profile.pair_offset_bins() / 2) ||
+        search.carrier_restart_bins.value_or(0) >= profile.pair_offset_bins() / 2))
+        throw Error("Matrix paired FSK requires nonoverlapping power apertures.");
     if (search.carrier_restart_bins && (!profile.supports_carrier_restart() ||
         2 * std::ceil(search.carrier_radius_hz / (profile.bin_spacing_hz() / 2.)) + 1 > projection_bins ||
         (profile.wide_offset_pool() && *search.carrier_restart_bins * profile.bin_spacing_hz() > search.wide_offset_guard_hz)))

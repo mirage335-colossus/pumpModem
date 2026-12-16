@@ -1073,7 +1073,8 @@ void check_fhss_planning() {
             "Matrix FHSS carrier search did not cover drift over the longest word");
     const auto rolling = quote(120.);
     require(rolling.fits && rolling.profile.long_tone_energy() && rolling.profile.fhss.dwell_ms == 40000 &&
-            plan.profile.long_tone_energy() && plan.profile.fhss.dwell_ms == 1000,
+            plan.profile.long_tone_energy() && plan.profile.paired_cells &&
+            plan.profile.fhss.dwell_ms == 2000 && *radiometer_data_time_ratio(plan) > 1.,
             "Matrix changed a rolling fallback or qualifying observer choice");
 }
 
@@ -1121,6 +1122,128 @@ void check_eme_observer() {
             "Matrix lost the first-tone boundary or accepted an invalid level");
 }
 
+void check_preferred_rates() {
+    const Profile utc{.address_mode = AddressMode::utc};
+    // A 32-copy affine search fits the RF budget but falls behind the
+    // continuous input after initial fill. Keep the efficient held receiver.
+    LinkInputs flat{.path_loss_db = 161., .shift_oscillator = "ic-7100", .spread = "none"};
+    const auto held_flat = plan_link(flat, utc);
+    require(held_flat.fits && held_flat.profile.cells_per_tone == 8 && held_flat.word_seconds == 81.92 &&
+            held_flat.estimated_receiver_work < 1.,
+            "Matrix promoted the overloaded 32-copy acquisition search");
+    flat.path_loss_db = 156.;
+    for (const unsigned dwell : {400u, 1000u}) {
+        flat.fhss = {.mode = FhssMode::fcc, .dwell_ms = dwell};
+        const auto short_dwell = plan_link(flat, utc);
+        require(short_dwell.fits && short_dwell.margin_db >= flat.reserve_db &&
+                short_dwell.profile.fhss.dwell_ms == dwell && short_dwell.profile.fsk_rate_hz() == 6.25 &&
+                short_dwell.profile.cells_per_tone == 1 && short_dwell.profile.copies == 4,
+                "Matrix lost an independent-cell plan with a short selected dwell");
+    }
+    // With an 800-cell reference the 3,168-cell checkpoint fits.
+    // The next one would quadruple duration (6.0206 dB).
+    flat.fhss = {};
+    flat.shift_hz = 30.e6;
+    flat.path_loss_db = 165.;
+    const auto boundary = plan_link(flat, utc);
+    const auto cells = boundary.profile.rolling_hold_cells();
+    require(boundary.fits && boundary.profile.paired_cells && cells == 3168 &&
+            10. * std::log10(cells / 800.) <= 6. && 10. * std::log10((cells + 32) / 800.) > 6.,
+            "Matrix lost the final complete checkpoint inside the 6 dB transmit budget");
+    LinkInputs hf{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 140.,
+        .noise_dbm_hz = -146., .shift_hz = 30.e6, .shift_oscillator = "ic-7100", .spread = "hf-worst"};
+    const auto control = plan_link(hf, utc, Waveform::mid_15_62);
+    const auto fast = plan_link(hf, utc);
+    const auto& p = fast.profile;
+    require(fast.fits && fast.margin_db >= hf.reserve_db && !control.profile.paired_cells &&
+            p.paired_cells && p.fsk_rate_hz() == 15.625 && p.position_count() == 32 &&
+            p.label_positions() == 16 && p.pair_offset_bins() == 64 && p.address_step() == 3200 &&
+            p.copies == 10 && p.cells_per_tone == 320 && fast.word_seconds == 2 * control.word_seconds &&
+            fast.tx_joules_per_bit == 2 * control.tx_joules_per_bit && fast.estimated_receiver_work <= 1. &&
+            fast.search.carrier_restart_bins == control.search.carrier_restart_bins,
+            "Matrix HF Auto lost preferred physical FSK, the declared link or the complete receiver budget");
+    const auto key = test_key();
+    auto schedule = make_schedule(p, key, 878906250);
+    require(fingerprint(p, schedule).fnv64 == 0xce489734aa32833eULL,
+            "Matrix paired HF label or addressing domain changed");
+    std::array<std::uint16_t, words> order{};
+    std::iota(order.begin(), order.end(), 0);
+    const auto compare = [&](auto a, auto b) {
+        for (const auto& tone : schedule.tones)
+            if (tone.position[a] != tone.position[b]) return tone.position[a] < tone.position[b];
+        return false;
+    };
+    std::ranges::sort(order, compare);
+    for (std::size_t i = 1; i < words; ++i)
+        require(compare(order[i-1], order[i]), "Two paired HF words share a schedule");
+    for (const auto& tone : schedule.tones)
+        for (auto position : tone.position)
+            require(p.contains_position(position) && p.contains_position(position + p.pair_offset_bins()),
+                    "Matrix paired FSK left its physical allocation");
+    // Independent rectangular DFT of the emitted waveform. A half-cell
+    // cut in a flat channel leaves half the joint central-bin power.
+    auto short_pair = p;
+    short_pair.copies = 1;
+    short_pair.cells_per_tone = 64;
+    const auto short_schedule = make_schedule(short_pair, key, 878906250);
+    std::vector<Sample> iq(short_pair.block_samples());
+    modulate_into(short_pair, short_schedule, 0, iq);
+    const auto lower = int(short_schedule.tones[0].position[short_schedule.word_mask]) + first_bin;
+    const auto power = [&](unsigned start, int bin) {
+        std::complex<double> sum{};
+        for (unsigned i = 0; i < cell_samples; ++i)
+            sum += std::complex<double>(iq[start + i]) *
+                std::polar(1., -2. * std::numbers::pi * bin * i / cell_samples);
+        return std::norm(sum / double(cell_samples));
+    };
+    for (unsigned cut : {0u, 128u, 256u, 384u, 512u}) {
+        const auto portion = double(cut) / cell_samples;
+        require(std::abs(power(cut, lower) - (1. - portion) * (1. - portion)) < 1.e-6 &&
+                std::abs(power(cut, lower + p.pair_offset_bins()) - portion * portion) < 1.e-6 &&
+                iq[cut] == iq[cut + 2 * cell_samples],
+                "Paired FSK changed the alternating frequencies, phase repeat or split-look power");
+    }
+    auto gated = short_pair;
+    configure_fhss(gated, Fhss{.mode = FhssMode::fcc, .dwell_ms = 1000});
+    double energy = 0.;
+    for (std::size_t i = 0; i < gated.block_samples(); ++i) {
+        const double gain = gated.fhss_gain(i);
+        energy += gain * gain;
+    }
+    require(gated.block_samples() % gated.dwell_samples() != 0 &&
+            std::abs(energy - gated.mean_tx_energy_samples()) < .01,
+            "Matrix rolling energy quote missed a ramp or the shortened last dwell");
+    schedule.tones.front().position[0] += p.pair_offset_bins();
+    bool rejected = false;
+    try { AudioWaveform invalid(p, schedule, 0); }
+    catch (const std::invalid_argument&) { rejected = true; }
+    require(rejected, "An upper-half tone was accepted as a paired label");
+
+    // Keep the exact sub-fourfold boundary, including real RF edge energy.
+    for (auto dwell : {0u, 400u, 1000u, 4000u, 20000u, 40000u}) {
+        hf.fhss = {.mode = FhssMode::fcc, .dwell_ms = dwell};
+        const auto held = plan_link(hf, utc, Waveform::mid_15_62);
+        const auto active = plan_link(hf, utc);
+        const auto peer = plan_search_for_profile(hf, active.profile);
+        require(held.fits && active.fits && active.profile.paired_cells && active.margin_db >= hf.reserve_db &&
+                (dwell == 0 || active.profile.fhss.dwell_ms == dwell) &&
+                10. * std::log10(active.word_seconds / held.word_seconds) <= 6. &&
+                10. * std::log10(active.tx_joules_per_bit / held.tx_joules_per_bit) <= 6. &&
+                active.search.spread_bins == peer.spread_bins &&
+                active.search.wide_offset_section_bins == peer.wide_offset_section_bins &&
+                active.search.carrier_restart_bins == peer.carrier_restart_bins,
+                "Matrix paired FHSS exceeded the transmit budget or disagreed with its peer");
+    }
+    LinkInputs uhf{.transmit_dbm = 10. * std::log10(4.e4), .path_loss_db = 200., .noise_dbm_hz = -174.,
+        .shift_hz = 450.e6, .shift_oscillator = "ic-7100", .spread = "hf-best"};
+    const auto limited = plan_link(uhf, utc);
+    uhf.path_loss_db -= 3.;
+    const auto stronger = plan_link(uhf, utc);
+    require(limited.fits && !limited.profile.paired_cells && stronger.fits && stronger.profile.paired_cells &&
+            stronger.profile.fsk_rate_hz() == 15.625 && stronger.margin_db >= uhf.reserve_db,
+            "UHF Auto did not follow the carrier and link limits when the path loss changed");
+}
+
 void check_observer_presets() {
     const Profile utc{.address_mode = AddressMode::utc};
     const auto elapsed = [](const LinkPlan& plan, ObserverMethod method) {
@@ -1148,18 +1271,28 @@ void check_observer_presets() {
 
     LinkInputs vhf{.transmit_dbm = 10. * std::log10(4.e4), .path_loss_db = 200., .noise_dbm_hz = -174.,
         .shift_hz = 144.e6, .shift_oscillator = "ic-7100", .spread = "hf-best"};
+    // At 0.1 Hz Doppler use one power look per 64 ms cell. The second
+    // HF Best ray has a half-cycle phase change across a 1 kHz pair.
+    // Losing 0.5 ms from every cell needs 94 looks instead of 93.
+    auto paired = plan_link(vhf, utc);
+    require(paired.profile.paired_cells && paired.delay_ms == .5 &&
+            std::abs(elapsed(paired, ObserverMethod::tone_power) - 94 * .064) < 1.e-8,
+            "A delayed paired ray was combined coherently across physical switches");
+    paired.delay_ms = 0.;
+    require(std::abs(elapsed(paired, ObserverMethod::tone_power) - 93 * .064) < 1.e-8,
+            "Paired observation lost a cell with no delayed overlap");
     for (const double rf : {144.e6, 450.e6}) {
         vhf.shift_hz = rf;
         vhf.fhss = {};
-        const auto off = plan_link(vhf, utc);
+        const auto off = plan_link(vhf, utc, Waveform::mid_15);
         vhf.fhss.mode = FhssMode::fcc;
-        const auto hops = plan_link(vhf, utc);
+        const auto hops = plan_link(vhf, utc, Waveform::mid_15);
         require(std::abs(elapsed(off, ObserverMethod::first_tone) - .889643232) < 1.e-6 &&
                 std::abs(elapsed(hops, ObserverMethod::first_tone) - 1.47909894) < 1.e-6 &&
                 hops.profile.fhss.dwell_ms == 40000, "Matrix VHF/UHF observer or Auto dwell changed");
         if (rf == 144.e6) {
             vhf.fhss.dwell_ms = 1000;
-            const auto manual = plan_link(vhf, utc);
+            const auto manual = plan_link(vhf, utc, Waveform::mid_15);
             require(manual.profile.fhss.dwell_ms == 1000 && elapsed(manual, ObserverMethod::tone_power) > 1.,
                     "Matrix rolling detection extrapolated the opening tone through a retune");
         }
@@ -1171,9 +1304,9 @@ void check_observer_presets() {
             "Matrix Sub9 observer lost the physical clock or delay units");
     LinkInputs hf{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 150., .noise_dbm_hz = -170.,
         .shift_hz = 30.e6, .shift_oscillator = "cb-ssb", .spread = "hf-worst"};
-    const auto off = plan_link(hf, utc);
+    const auto off = plan_link(hf, utc, Waveform::mid_15_62);
     hf.fhss.mode = FhssMode::eu;
-    const auto hops = plan_link(hf, utc);
+    const auto hops = plan_link(hf, utc, Waveform::mid_15_62);
     const double first = elapsed(off, ObserverMethod::tone_power), across = elapsed(hops, ObserverMethod::tone_power);
     require(std::abs(first - .372891599) < 1.e-7 && std::abs(across - .586203297) < 1.e-7,
             "Matrix HF search did not match independent Doppler integration on the opening tone");
@@ -1184,15 +1317,15 @@ void check_observer_presets() {
             repeated->method == ObserverMethod::tone_power && repeated->time_ratio > 1.,
             "Matrix lost the channel search or incorrectly reset a weak observation at the word boundary");
 
-    // The current HF Console preset uses a different link from the historical
-    // independent 200 Hz C/N0 control above.
+    // Preserve the unpaired HF controls on the explicit lattice. These
+    // use different link declarations from the 200 Hz C/N0 control above.
     LinkInputs console_hf{.transmit_dbm = 10. * std::log10(2.), .path_loss_db = 140.,
         .noise_dbm_hz = -146., .shift_hz = 30.e6, .shift_oscillator = "ic-7100", .spread = "hf-worst"};
-    const auto console_off = plan_link(console_hf, utc);
+    const auto console_off = plan_link(console_hf, utc, Waveform::mid_15_62);
     console_hf.fhss.mode = FhssMode::eu;
-    const auto console_eu = plan_link(console_hf, utc);
+    const auto console_eu = plan_link(console_hf, utc, Waveform::mid_15_62);
     console_hf.fhss.mode = FhssMode::fcc;
-    const auto console_fcc = plan_link(console_hf, utc);
+    const auto console_fcc = plan_link(console_hf, utc, Waveform::mid_15_62);
     require(console_off.fits && console_eu.fits && console_fcc.fits &&
             std::abs(console_off.cn0_db_hz - 9.01029995664) < 1.e-8 &&
             console_off.word_seconds == 3276.8 && console_eu.profile.fhss.dwell_ms == 20000 &&
@@ -1213,7 +1346,7 @@ void check_observer_presets() {
                             VisitCase{3.9, 2, 73.0873414714, 0xef57ed25cdb90f34ULL},
                             VisitCase{4., 1, 57.5697314453, 0x763c86ed4ca76dabULL}}) {
         console_hf.reserve_db = test.reserve;
-        const auto plan = plan_link(console_hf, utc);
+        const auto plan = plan_link(console_hf, utc, Waveform::mid_15_62);
         const auto& p = plan.profile;
         const auto peer = plan_search_for_profile(console_hf, p);
         require(plan.fits && plan.margin_db >= test.reserve && p.copies == test.copies &&
@@ -1633,6 +1766,7 @@ int main() {
     check_fhss_planning();
     check_eme_observer();
     check_observer_presets();
+    check_preferred_rates();
     check_fhss(key);
     std::cout << "Matrix experimental wire vectors passed\n";
 }

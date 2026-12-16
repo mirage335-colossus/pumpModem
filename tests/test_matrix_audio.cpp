@@ -1454,12 +1454,13 @@ void require_extended_calibrated_transmit() {
     }
     interrupted_opening_pcm.clear();
 
-    // The ten-visit HF schedule has 320 physical tones per word. A bounded
-    // 8,388,608-sample IQ buffer holds 51 expanded words, while cells plus
-    // 16-bit timeline indices still hold and transmit more than that.
+    // The ten-round HF fixture has 320 keyed visits per word. Storing two
+    // 512-sample IQ cells for each visit would fit only 25 words inside the
+    // 8,388,608-sample buffer. The dictionary and indices fit all 64.
     Profile interleaved{.copies = 10, .cells_per_tone = 160,
         .position_pool = PositionPool::hf_full_rolling,
         .waveform = Waveform::mid_15_62};
+    interleaved.paired_cells = true;
     interleaved.validate();
     std::array<std::uint16_t, 64> words{};
     for (std::size_t i = 0; i < words.size(); ++i) words[i] = static_cast<std::uint16_t>((713 + 37 * i) & 0x3ff);
@@ -1479,6 +1480,30 @@ void require_extended_calibrated_transmit() {
         report.reconstructed_pep_watts < .99 * report.sampled_peak_watts ||
         report.reconstructed_pep_watts > report.calibrated_pep_watts)
         throw std::runtime_error("Matrix ten-visit calibrated TX exceeded its bounded cell-dictionary workspace.");
+    const auto paired_schedule = make_schedule(interleaved, key, ordinal);
+    std::array<Sample, 2 * cell_samples> paired_iq{};
+    detail::long_tone_cell(paired_schedule, words.front(), 0,
+        std::span(paired_iq).first<cell_samples>());
+    detail::long_tone_cell(paired_schedule, words.front(), 0,
+        std::span(paired_iq).subspan<cell_samples, cell_samples>(), 1.f, interleaved.pair_offset_bins());
+    std::array<float, 2 * cell_samples> paired_input_i{}, paired_input_q{};
+    for (std::size_t i = 0; i < paired_iq.size(); ++i) {
+        paired_input_i[i] = paired_iq[i].real() * scale;
+        paired_input_q[i] = paired_iq[i].imag() * scale;
+    }
+    std::array<float, 8192> paired_real{}, paired_imag{};
+    audio::Resampler paired_ref_i(interleaved.iq_rate(), rate), paired_ref_q(interleaved.iq_rate(), rate);
+    const auto paired_rp = paired_ref_i.process(paired_input_i, paired_real, false);
+    const auto paired_ip = paired_ref_q.process(paired_input_q, paired_imag, false);
+    if (paired_rp.produced != paired_ip.produced || paired_rp.produced < interrupted_opening_pcm.size())
+        throw std::runtime_error("Paired Matrix TX fixture did not generate its reference PCM.");
+    const auto paired_step = 2 * std::numbers::pi * interleaved.transmit_audio_center_hz() / rate;
+    for (std::size_t i = 0; i < interrupted_opening_pcm.size(); ++i) {
+        const auto expected = (paired_real[i] * std::cos(paired_step * i) -
+                               paired_imag[i] * std::sin(paired_step * i)) * drive;
+        if (std::abs(interrupted_opening_pcm[i] - expected) > 1.e-7)
+            throw std::runtime_error("Paired Matrix calibrated TX did not alternate its actual keyed frequencies.");
+    }
     interrupted_opening_pcm.clear();
 
     const auto preview = preview_transmission(profile, key, ordinal, payload, {.block_en0_db = 90});
@@ -1489,6 +1514,16 @@ void require_extended_calibrated_transmit() {
     const auto last_position = schedule.tones.back().position[payload ^ schedule.word_mask];
     if (preview.first_hz + peak * preview.bin_spacing_hz != grid_center_hz + profile.position_hz(last_position))
         throw std::runtime_error("Extended Matrix preview lost the scheduled frequency of the final tone.");
+    const auto paired_preview = preview_transmission(interleaved, key, ordinal, words.front(),
+        {.block_en0_db = 90});
+    const auto paired_row_peak = std::ranges::max_element(paired_preview.rows[1].power_db) -
+        paired_preview.rows[1].power_db.begin();
+    const auto first_position = paired_schedule.tones.front().position[words.front() ^ paired_schedule.word_mask];
+    const auto paired_peak_hz = paired_preview.first_hz + paired_row_peak * paired_preview.bin_spacing_hz;
+    const auto expected_paired_hz = grid_center_hz + interleaved.position_hz(first_position) +
+        interleaved.pair_offset_bins() * interleaved.bin_spacing_hz();
+    if (std::abs(paired_peak_hz - expected_paired_hz) > paired_preview.bin_spacing_hz / 2)
+        throw std::runtime_error("Paired Matrix preview did not show the alternating upper frequency.");
 }
 
 constexpr datapump::matrix::Profile crystal_audio_profile() {

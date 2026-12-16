@@ -58,12 +58,18 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
     if (schedule.ordinal != ordinal) throw Error("Matrix preview UTC opening does not match the DATA word address.");
     std::vector<Sample> waveform;
     if (long_hold) {
-        // The extended DATA waveform repeats an identical I/Q cell during
-        // each hold. Retain one actual keyed cell per tone for the FFT rows.
-        waveform.resize(profile.tone_count() * cell_samples);
-        for (std::size_t tone = 0; tone < profile.tone_count(); ++tone)
+        // Retain one keyed cell per physical frequency in the repeating
+        // long-hold pattern so the rows show the actual FSK cadence.
+        const auto cells_per_tone = profile.paired_cells ? 2u : 1u;
+        waveform.resize(profile.tone_count() * cells_per_tone * cell_samples);
+        for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
             detail::long_tone_cell(schedule, word, tone,
-                std::span(waveform).subspan(tone * cell_samples).first<cell_samples>());
+                std::span(waveform).subspan((tone * cells_per_tone) * cell_samples).first<cell_samples>());
+            if (profile.paired_cells)
+                detail::long_tone_cell(schedule, word, tone,
+                    std::span(waveform).subspan((tone * cells_per_tone + 1) * cell_samples).first<cell_samples>(),
+                    1.f, profile.pair_offset_bins());
+        }
     } else {
         waveform = modulate(profile, schedule, word);
     }
@@ -106,10 +112,15 @@ TransmitPreview preview_transmission(const Profile& profile, const Crypto& key,
             if (stop.stop_requested()) throw Error("Matrix transmit preview stopped.");
             execution::checkpoint();
         }
-        const auto source_row = std::min(total_rows - 1,
+        auto source_row = std::min(total_rows - 1,
             static_cast<std::size_t>(std::floor(row_index * row_stride)));
+        if (profile.paired_cells && ((source_row & 1u) != (row_index & 1u)) && source_row + 1 < total_rows)
+            ++source_row;
         const auto first_sample = source_row * cell_samples;
-        const auto stored_sample = long_hold ? (source_row / profile.cells_per_tone) * cell_samples : first_sample;
+        const auto cells_per_tone = profile.paired_cells ? 2u : 1u;
+        const auto stored_sample = long_hold ?
+            ((source_row / profile.cells_per_tone) * cells_per_tone +
+             (profile.paired_cells ? (source_row % profile.cells_per_tone) % 2 : 0)) * cell_samples : first_sample;
         const auto available = std::min<std::size_t>(cell_samples, composite.size() - stored_sample);
         spectrum.fill({});
         std::copy_n(composite.begin() + static_cast<std::ptrdiff_t>(stored_sample),
