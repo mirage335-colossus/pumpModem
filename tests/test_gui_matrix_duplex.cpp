@@ -1,0 +1,292 @@
+#include "../src/gui/matrix/controller.hpp"
+#include "datapump/audio.hpp"
+#include "datapump/crypto.hpp"
+#include "datapump/matrix/link_plan.hpp"
+#include "datapump/matrix/message.hpp"
+#include "datapump/utc_timing.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <iostream>
+#include <mutex>
+#include <optional>
+#include <random>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+namespace {
+using namespace std::chrono_literals;
+namespace matrix = datapump::matrix;
+namespace ui = datapump::gui::ui;
+using F = ui::Field;
+using C = ui::Command;
+
+std::atomic<unsigned> capture_opens{}, capture_active{}, output_attempts{};
+std::atomic<bool> capture_overlap{}, fail_output{}, output_open{};
+bool finish_output{}, feed_peer{}, fail_capture{};
+std::mutex fixture_mutex;
+std::condition_variable_any fixture_changed;
+std::optional<matrix::AudioWaveform> peer_wave;
+matrix::UtcTime capture_start;
+std::size_t peer_offset = 0, capture_length = 0;
+
+void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+
+template<class Predicate>
+void wait_for(datapump::gui::matrix_ui::Controller& controller, Predicate predicate,
+              const char* message, std::chrono::seconds timeout = 25s) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        controller.poll();
+        if (predicate()) return;
+        std::this_thread::sleep_for(2ms);
+    }
+    throw std::runtime_error(message);
+}
+}
+
+namespace datapump::audio {
+void playback(std::uint32_t rate, const std::string&, const PlaybackCallback& next,
+              std::stop_token stop, StreamFormatCallback on_format, double, ChannelMode) {
+    ++output_attempts;
+    if (fail_output.load()) throw std::runtime_error("fixture output unavailable");
+    StreamFormat format;
+    format.logical_rate = format.hardware_rate = rate;
+    format.usable_passband_hz = rate / 2.;
+    detail::UtcPlaybackScope utc_scope(true);
+    if (on_format) on_format(format);
+    std::array<float, 4096> samples{};
+    if (!next(samples)) return;
+    output_open = true;
+    fixture_changed.notify_all();
+    // Keep the output owner open while the independent input stream delivers
+    // the peer's word. Cancellation must release this owner.
+    std::unique_lock lock(fixture_mutex);
+    const bool finish = fixture_changed.wait(lock, stop, [] { return finish_output; });
+    lock.unlock();
+    if (finish) {
+        while (!stop.stop_requested() && next(samples)) {}
+    }
+    output_open = false;
+}
+void capture(std::uint32_t rate, const std::string&, const CaptureCallback& chunk,
+             std::stop_token stop, StreamFormatCallback on_format, Options options) {
+    ++capture_opens;
+    if (capture_active.fetch_add(1)) capture_overlap = true;
+    struct CloseCapture { ~CloseCapture() { --capture_active; } } close_capture;
+    if (rate != 48000 || !options.capture_timing)
+        throw std::runtime_error("fixture needs timestamped 48 kHz capture");
+    StreamFormat format;
+    format.logical_rate = format.hardware_rate = rate;
+    format.usable_passband_hz = rate / 2.;
+    format.capture_callback_may_block = true;
+    if (on_format) on_format(format);
+    {
+        std::unique_lock lock(fixture_mutex);
+        fixture_changed.wait(lock, stop, [] { return feed_peer || fail_capture; });
+        if (fail_capture) throw std::runtime_error("fixture input disconnected");
+    }
+    std::array<float, 2048> storage{};
+    std::mt19937 random(846117);
+    std::normal_distribution<float> noise(0.f, .015f);
+    std::size_t cursor = 0;
+    while (!stop.stop_requested() && cursor < capture_length) {
+        const auto count = std::min(storage.size(), capture_length - cursor);
+        auto samples = std::span(storage).first(count);
+        std::fill(samples.begin(), samples.end(), 0.f);
+        const auto first = std::max(cursor, peer_offset);
+        const auto last = std::min(cursor + count, peer_offset + peer_wave->size_samples());
+        if (first < last) {
+            auto part = samples.subspan(first - cursor, last - first);
+            if (peer_wave->render(part, first - peer_offset) != part.size())
+                throw std::runtime_error("fixture short render");
+        }
+        for (auto& sample : samples) sample += noise(random);
+        const auto seconds = std::chrono::duration<long double>(capture_start.time_since_epoch()).count() +
+                             static_cast<long double>(cursor) / rate;
+        options.capture_timing({seconds, .0005, 1. / rate, TimingQuality::bounded});
+        if (!chunk(samples)) return;
+        cursor += count;
+    }
+    std::unique_lock lock(fixture_mutex);
+    fixture_changed.wait(lock, stop, [] { return false; });
+}
+}
+
+int main() {
+    try {
+        using namespace matrix;
+        const auto key = datapump::Crypto::amateur();
+        const Profile base{.address_mode = AddressMode::utc};
+        const auto plan = plan_link({.transmit_dbm=30., .path_loss_db=4.21,
+            .noise_dbm_hz=-73.5, .reserve_db=60., .shift_hz=0.,
+            .baseband_oscillator="crystal", .shift_oscillator="crystal", .spread="none"}, base);
+        require(plan.fits, "acoustic fixture plan rejected");
+        const auto start = utc_data_start_at_or_after(
+            UtcTime{std::chrono::seconds{1800000000}}, plan.profile);
+        capture_start = start - 370ms;
+        peer_offset = 48000 * 370 / 1000;
+        const auto schedule = make_utc_opening_schedule(plan.profile, key,
+                                                        utc_opening_address(start, plan.profile));
+        const std::array<std::uint8_t, 1> peer_text{'t'};
+        const auto words = encode_message(MessageKind::text, peer_text);
+        require(words.size() == 1, "fixture text must encode to one word");
+        peer_wave.emplace(plan.profile, schedule, words.front(), .22f);
+        capture_length = peer_offset + peer_wave->size_samples() * 3 + 48000 * 14;
+
+        datapump::gui::matrix_ui::Controller controller([] { return true; }, [key] { return key; });
+        require(controller.field(F::matrix_source).selected == "live", "default source changed");
+        controller.toggle(F::matrix_gpu, false);
+        controller.selected(true);
+        controller.select(F::matrix_link_preset, "acoustic");
+        controller.select(F::matrix_source, "duplex");
+        controller.edit(F::matrix_message_text, "e");
+        wait_for(controller, [&] { return controller.listening(); }, "duplex capture did not start");
+        require(capture_opens == 1, "capture opened more than once before TX");
+
+        fail_output = true;
+        require(controller.enabled(C::matrix_transmit), "duplex TX unavailable");
+        controller.activate(C::matrix_transmit);
+        wait_for(controller, [&] { return output_attempts >= 1 && !controller.transmitting(); },
+                 "failed output did not finish");
+        require(controller.listening() && capture_opens == 1, "output failure stopped capture");
+        require(controller.field(F::matrix_status).text.find("fixture output unavailable") != std::string::npos,
+                "output failure was not reported");
+
+        fail_output = false;
+        wait_for(controller, [&] { return controller.enabled(C::matrix_transmit_noise); },
+                 "output failure prevented noise transmission");
+        controller.activate(C::matrix_transmit_noise);
+        wait_for(controller, [&] { return output_open.load(); }, "noise output did not open");
+        require(controller.listening() && capture_opens == 1, "noise transmission stopped capture");
+        controller.activate(C::matrix_cancel);
+        wait_for(controller, [&] { return !controller.transmitting() && !output_open.load(); },
+                 "noise cancellation did not release output");
+        require(controller.listening() && capture_opens == 1, "noise cancellation restarted capture");
+
+        // Clearing received history may restart the input timeline, but must
+        // leave the independent output owner alone.
+        controller.activate(C::matrix_transmit_noise);
+        wait_for(controller, [&] { return output_open.load(); }, "second noise output did not open");
+        require(controller.enabled(C::matrix_clear_received), "clear received unavailable during duplex TX");
+        controller.activate(C::matrix_clear_received);
+        wait_for(controller, [&] { return capture_opens >= 2 && controller.listening(); },
+                 "clear received did not restart capture");
+        require(capture_opens == 2 && capture_active == 1 && output_open && controller.transmitting(),
+                "clear received disrupted duplex output");
+
+        // Entering simulation must stop both live owners, including a held TX.
+        controller.select(F::matrix_source, "simulation");
+        wait_for(controller, [&] {
+            return !controller.listening() && !controller.transmitting() && !output_open && capture_active == 0;
+        }, "switching to simulation left live audio open");
+
+        // Ordinary Live audio retains its pause-before-TX behavior.
+        controller.select(F::matrix_source, "live");
+        wait_for(controller, [&] { return controller.listening(); }, "ordinary live capture did not start");
+        const auto half_duplex_capture = capture_opens.load();
+        controller.activate(C::matrix_transmit_noise);
+        wait_for(controller, [&] { return output_open.load(); }, "ordinary live output did not open");
+        require(!controller.listening() && capture_active == 0 && capture_opens == half_duplex_capture,
+                "ordinary live TX did not pause capture");
+        controller.activate(C::matrix_cancel);
+        wait_for(controller, [&] { return controller.listening() && !controller.transmitting() && !output_open; },
+                 "ordinary live capture did not resume");
+        require(capture_opens == half_duplex_capture + 1 && capture_active == 1,
+                "ordinary live capture did not reopen exactly once");
+
+        controller.select(F::matrix_source, "duplex");
+        require(controller.listening(), "switching to duplex stopped capture");
+        controller.activate(C::matrix_transmit_noise);
+        wait_for(controller, [&] { return output_open.load(); }, "noise did not start before input loss");
+        {
+            std::lock_guard lock(fixture_mutex);
+            fail_capture = true;
+        }
+        fixture_changed.notify_all();
+        wait_for(controller, [&] {
+            return controller.field(F::matrix_status).text.find("fixture input disconnected") != std::string::npos;
+        }, "capture failure during playback was lost");
+        require(!controller.listening() && output_open && controller.transmitting() &&
+                controller.field(F::matrix_header_status).text_tone == ui::TextTone::negative,
+                "input loss ended playback or the header still implied reception");
+        controller.activate(C::matrix_cancel);
+        wait_for(controller, [&] { return !controller.active() && !output_open; },
+                 "playback could not be stopped after input loss");
+        {
+            std::lock_guard lock(fixture_mutex);
+            fail_capture = false;
+        }
+        controller.select(F::matrix_source, "simulation");
+        controller.select(F::matrix_source, "duplex");
+        wait_for(controller, [&] { return controller.listening(); }, "duplex input could not reopen");
+        const auto duplex_capture = capture_opens.load();
+        wait_for(controller, [&] { return controller.enabled(C::matrix_transmit); },
+                 "output failure prevented retry");
+        controller.activate(C::matrix_transmit);
+        wait_for(controller, [&] { return output_open.load(); }, "duplex output did not open");
+        require(controller.listening() && controller.transmitting() && capture_opens == duplex_capture,
+                "capture did not remain active during TX");
+        controller.poll();
+        require(controller.field(F::matrix_header_status).text.find("receiving") != std::string::npos,
+                "duplex status did not indicate reception");
+        require(controller.field(F::matrix_scope_view).selected == "transmit",
+                "duplex TX did not initially show transmit scope");
+        controller.select(F::matrix_scope_view, "tones");
+        require(controller.field(F::matrix_scope_view).selected == "tones",
+                "duplex scope could not switch to receive");
+        {
+            std::lock_guard lock(fixture_mutex);
+            feed_peer = true;
+        }
+        fixture_changed.notify_all();
+        wait_for(controller, [&] {
+            const auto& detail = controller.field(F::matrix_signal_detail).text;
+            return detail.find("Bits: 0101111111") != std::string::npos &&
+                   detail.find("UTC addresses") != std::string::npos;
+        }, "peer word was not decoded during local TX", 40s);
+        require(controller.processing().scored_through > 0, "receiver made no scoring progress");
+        require(controller.listening() && output_open && capture_opens == duplex_capture, "RX/TX overlap lost");
+        {
+            std::lock_guard lock(fixture_mutex);
+            feed_peer = false;
+            finish_output = true;
+        }
+        fixture_changed.notify_all();
+        wait_for(controller, [&] { return !controller.transmitting() && !output_open.load(); },
+                 "completed TX did not release output");
+        require(controller.field(F::matrix_status).text == "Transmission completed", "TX completion was not reported");
+        require(controller.listening() && capture_opens == duplex_capture, "TX completion restarted capture");
+        require(controller.field(F::matrix_scope_view).selected == "tones",
+                "TX completion lost the chosen receive scope");
+        require(!controller.enabled(C::matrix_transmit) && !controller.enabled(C::matrix_transmit_noise) &&
+                controller.command_label(C::matrix_cancel).starts_with("Cancel ("),
+                "duplex completion bypassed the TX quiet wait");
+        {
+            std::lock_guard lock(fixture_mutex);
+            finish_output = false;
+        }
+        wait_for(controller, [&] { return controller.enabled(C::matrix_transmit_noise); },
+                 "quiet wait did not finish");
+        controller.activate(C::matrix_transmit_noise);
+        wait_for(controller, [&] { return output_open.load(); }, "final duplex output did not open");
+        require(controller.listening() && capture_active == 1, "final duplex input was not open");
+        controller.close();
+        wait_for(controller, [&] {
+            return controller.ready_to_close() && !output_open && capture_active == 0;
+        }, "duplex shutdown did not release both audio owners");
+        require(!capture_overlap, "capture owners overlapped");
+        std::cout << "Matrix duplex capture, peer decode, output failure and cancellation passed\n";
+    } catch (const std::exception& e) {
+        std::cerr << "Matrix duplex fixture: " << e.what() << '\n';
+        return 1;
+    }
+}

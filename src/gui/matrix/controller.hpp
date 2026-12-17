@@ -35,6 +35,7 @@ public:
     std::vector<ui::ServiceCompletion> take_service_completions();
     void restart_live();
     bool listening() const;
+    bool transmitting() const;
     ui::SimulationStartup simulation_startup() const;
     void set_devices(const std::vector<audio::Device>&);
     void poll();

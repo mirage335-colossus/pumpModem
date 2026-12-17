@@ -1402,6 +1402,13 @@ void matrix_workspace_visibility() {
     };
     app.application.select_page(ui::Page::console);refresh();
     auto* window=application_window();require(window,"Matrix workspace fixture has no native window");
+    auto* operation_label=find_label(*window,"Operation",true);
+    NativeChoice* operation=nullptr;
+    if(operation_label)for(int i=0;i<operation_label->parent()->children();++i)
+        if(auto* choice=dynamic_cast<NativeChoice*>(operation_label->parent()->child(i)))operation=choice;
+    require(operation&&operation->visible_r()&&operation->active_r()&&operation->size()==4&&
+            literal_menu_text(operation->text(2))=="Live duplex audio"&&operation->menu()[2].active(),
+            "The Matrix Console did not offer live duplex audio");
     auto* developer=dynamic_cast<NativeCheckbox*>(find_button(*window,"Developer mode"));
     require(developer&&app.application.page()==ui::Page::console&&developer->visible_r()&&
         !developer->value()&&!find_label(*window,"DSP workspace",true),

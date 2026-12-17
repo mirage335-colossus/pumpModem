@@ -2819,6 +2819,10 @@ void live_is_the_default() {
         return control.page==ui::Page::console&&
             (control.command==C::matrix_start||control.command==C::matrix_transmit);
     }),"Matrix Console still declares a separate simulation or transmit action");
+    app.select(F::matrix_source,"duplex");
+    check(app.field(F::matrix_source).selected=="duplex"&&
+          app.control(action).label=="Transmit"&&!app.control(action).enabled,
+          "Matrix duplex did not use the live Console action");
     app.select(F::matrix_source,"simulation");
     check(app.control(action).visible&&app.control(action).enabled&&app.control(action).label=="Run simulation",
           "Changing Matrix Operation did not update the action for Simulation");
@@ -2865,7 +2869,9 @@ void live_is_the_default() {
     matrix_ui::Controller offline([&] {++forbidden_noise_acquires;return false;},
         [] {return std::optional{Crypto::amateur()};},true);
     offline.selected(true);
-    check(!offline.enabled(C::matrix_transmit_noise),"Simulation-only Matrix enabled noise playback");
+    offline.select(F::matrix_source,"duplex");
+    check(offline.field(F::matrix_source).selected=="simulation"&&!offline.enabled(C::matrix_transmit_noise),
+          "Simulation-only Matrix allowed duplex or noise playback");
     offline.activate(C::matrix_transmit_noise);
     check(forbidden_noise_acquires==0,"Simulation-only Matrix attempted noise playback");
     offline.close();

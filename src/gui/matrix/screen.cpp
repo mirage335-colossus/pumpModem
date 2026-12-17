@@ -325,7 +325,7 @@ const std::vector<Control>& screen() {
         console_header_action(Command::acknowledge_key_failure,Slot::matrix_resume_key,"Resume key",
                               "Acknowledge the keyfile failure and resume using the previously loaded key.",1),
         [] {auto c=matrix_page(Kind::choice,Field::matrix_source,Command::none,Page::console,2,"Operation",
-                        "Receive from the configured audio device or run the configured simulation.");
+                        "Live audio pauses reception to transmit. Live duplex audio keeps receiving while sending. Use simultaneous input and output with enough isolation to avoid receiving your own signal.");
             c.slot=Slot::matrix_operation;return c;}(),
         [] {auto c=matrix_page(Kind::action,Field::count,Command::matrix_run_operation,Page::console,2,"Transmit");
             c.slot=Slot::matrix_run_operation;return c;}(),

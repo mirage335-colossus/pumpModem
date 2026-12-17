@@ -8,9 +8,26 @@ and receiver paths.
 
 ## Operation
 
-Selecting Matrix Modem opens **Console** in native Live receive mode. Listening
-starts automatically when the audio device is available and resumes after
-transmission. Console shows captured I/Q and its FFT before detector scoring.
+Selecting Matrix Modem opens **Console** and starts listening automatically
+when the audio device is available. The default **Operation → Live audio**
+pauses input for transmission and reopens it afterward.
+
+Choose **Live duplex audio** to keep receiving while transmitting. Once input
+is ready, **Transmit** and **Transmit noise** open playback independently.
+Capture, scoring, incoming messages and their quiet slots continue on the
+same timeline. **Cancel** stops playback and leaves the listener running.
+The usual transmit quiet wait still applies after sending DATA. During
+playback, **Scope view** initially shows **Transmit output**. Select **Auto**,
+**Captured I/Q** or **Decoded tones** to inspect reception while sending.
+The display returns to receive follow when playback ends.
+
+Duplex requires simultaneous input and output on the selected audio route.
+Use separate, adequately isolated signal paths. Matrix does not cancel local
+echo, so a coupled output can mask a peer or appear as a received message.
+If the output cannot open, Matrix reports the failure and keeps listening.
+Switching to **Simulation** stops both streams.
+
+Console shows captured I/Q and its FFT before detector scoring.
 With the 6.25 Hz profile the rows are 160 ms. It retains
 512 rows and displays the newest 128 rows during live follow, about 82 seconds
 of history and 20.48 seconds in the live viewport. Frequency is translated by
@@ -47,8 +64,8 @@ area. Copy the accepted declarations for diagnostics, or paste a Matrix
 link command and choose **Load** to apply its link budget, oscillator and
 spread settings. The preset selector is available in both views.
 Advanced waveform overrides and message drafts are configured separately.
-The Console action follows **Operation**. It shows **Transmit** for
-Live audio and **Run simulation** for Simulation. Switching into Simulation
+The Console action shows **Transmit** for either live mode and
+**Run simulation** for Simulation. Switching into Simulation
 clears the plots and their cursors. The received-message browser keeps up to
 64 records. Starting a new simulation, changing keys or clearing history
 removes earlier messages.
@@ -325,11 +342,12 @@ numeric value.
 
 ### Transmit noise
 
-In Live audio, **Transmit noise** sends random ten-bit Matrix DATA until you
+In either live mode, **Transmit noise** sends random ten-bit Matrix DATA until you
 choose **Stop noise** or **Cancel**. It works with empty editors. Each start
 creates a temporary key in memory for both the waveform and a separate random
 content stream. It leaves the selected key and both drafts alone and sends
-no acquisition phrase. On stop the receiver resumes with its selected key.
+no acquisition phrase. In duplex the receiver keeps listening with its
+selected key throughout. In ordinary Live audio it resumes on stop.
 There is no message-closing quiet wait after noise.
 
 The output follows the current waveform, channel, audio device, TX volume,
@@ -7075,6 +7093,14 @@ corrections apply to the simulation and do not establish physical channel
 representativeness.
 
 ## Evidence and limits
+
+The [live duplex fixture](../tests/test_gui_matrix_duplex.cpp) uses the native
+Matrix controller, waveform and receiver with substitute audio endpoints.
+It decodes a peer's `t` over timestamped noisy input while playback of a
+local `e` is open. It also checks independent input and output failures,
+cancellation, clearing history, mode changes and closing both streams.
+This checks concurrent operation in software. Device timing, acoustic
+isolation and simultaneous radio operation still depend on the installation.
 
 The [native and WebAssembly wire vectors](../tests/test_matrix_wire_vectors.cpp)
 cover separate text and file framing. On both builds, incremental XZ compression

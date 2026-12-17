@@ -304,7 +304,9 @@ public:
         if (!observe_ || !produced) return;
         supplied_ += produced;
         const auto now = Clock::now();
-        if (supplied_ == total_ || (!total_ && supplied_ == produced) || now >= next_) {
+        // A cancellation before the periodic update still owes quiet time
+        // once any part of a DATA word was handed to the output.
+        if (supplied_ == total_ || supplied_ == produced || now >= next_) {
             observe_(supplied_, total_);
             next_ = now + interval_;
         }
