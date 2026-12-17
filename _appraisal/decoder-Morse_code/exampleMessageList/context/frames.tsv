@@ -59,3 +59,5 @@ P	repeater-courtesy	Battery-state alternative on GB3TD	A one-character change ca
 VK2RMP	repeater-beacon	Published leading identifier of an experimental telemetry message	It is only the start of the message. Allow variable readings.	https://www.iars.org.au/?page_id=2427
 QF55LR TEMP {VALUE}	repeater-beacon	Locator before a temperature reading	The initial mixed group is a locator even though it resembles a call.	https://www.iars.org.au/?page_id=2427
 SYSTEM VOLTS {VALUE}	repeater-beacon	Telemetry field in the same message	Compare candidate decimal points to individual marks. Do not predict the value.	https://www.iars.org.au/?page_id=2427
+HAM SINCE {YEAR}	experience	Year the operator first obtained a license	A two-digit or four-digit year may follow. Avoid turning a year into a signal report.	https://cwops.org/wp-content/uploads/2025/04/CW-Academy-Fundamental-Curriculum-v2.0.htm
+ARL {COUNT}	nts-check	Numbered radiogram preamble check	The figures count groups in the text. Keep this distinct from ARL plus a spelled-out message number inside the text.	https://www.arrl.org/files/file/Public%20Service/MPG104A.pdf#page=14

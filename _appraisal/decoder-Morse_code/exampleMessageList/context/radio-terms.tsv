@@ -285,3 +285,23 @@ IBP	beacon	International Beacon Project	Near a propagation check or a scheduled 
 NCDXF	beacon	Foundation collaborating with IARU on the beacon network	The organization name need not occur in a beacon transmission	https://www.ncdxf.org/beacon/intro.html
 NAQCC	club	North American QRP CW Club	Near a sprint or slow-speed net	https://naqcc.info/
 QRPP	activity	Very low power operation	NAQCC uses below one watt for its QRPp events. Retain the second P as a possibility	https://naqcc.info/
+FAV22	practice	French Morse teaching service	Groups and French text at scheduled speeds on 3881 and 6825 kHz. A service label is not by itself an ID transcript	https://www.uft.net/reseau-f9tm/le-reseau-f9tm-et-fav22/
+OHARC	club	Oak Hill Amateur Radio Club in Austin	Contextual expansion near N5OAK. Other clubs can share these initials	https://n5oak.org/
+THE OAK	repeater-name	Nickname of the 147.320 MHz Oak Hill repeater in Austin	Useful local reference in conversation. No evidence here that it forms part of the Morse ID	https://n5oak.org/repeaters
+ELECRAFT	equipment	Amateur transceiver manufacturer	Expect a possible model number after the name, especially in a station description	https://www.arrl.org/files/file/Ham%20Radio%20License%20Manual/HRLM%203rd%20ed/Choosing%20a%20Ham%20Radio-2014.pdf#page=24
+ICOM	equipment	Amateur transceiver manufacturer	Expect a possible model number after the name, especially in a station description	https://www.arrl.org/files/file/Ham%20Radio%20License%20Manual/HRLM%203rd%20ed/Choosing%20a%20Ham%20Radio-2014.pdf#page=24
+KENWOOD	equipment	Amateur transceiver manufacturer	Expect a possible model number after the name, especially in a station description	https://www.arrl.org/files/file/Ham%20Radio%20License%20Manual/HRLM%203rd%20ed/Choosing%20a%20Ham%20Radio-2014.pdf#page=24
+YAESU	equipment	Amateur transceiver manufacturer	Expect a possible model number after the name, especially in a station description	https://www.arrl.org/files/file/Ham%20Radio%20License%20Manual/HRLM%203rd%20ed/Choosing%20a%20Ham%20Radio-2014.pdf#page=24
+K4D	equipment	Elecraft transceiver model also used at W1AW	This pattern can resemble a special event call. RIG or ELECRAFT supports the model reading	https://www.arrl.org/news/elecraft-donates-amateur-radio-station-to-w1aw
+QCX	equipment	Single-band Morse transceiver kit	Look for QRP Labs, a band or a power value. Do not require a Q-signal reading	https://www.qrp-labs.com/qcx
+QCX+	equipment	Successor to the QCX kit	A plus sign near a rig model need not mark the end of a message	https://www.qrp-labs.com/qcx
+IARU	organization	International Amateur Radio Union	Near a national society, beacon system or contest	https://www.iaru.org/about-us/
+DMR	mode	Digital mobile radio	Mode or repeater discussion, sometimes near a talkgroup	https://www.arrl.org/files/file/On%20the%20Air%20Email/OTA%20Repeaters.pdf#page=2
+D-STAR	mode	Digital repeater and radio system	The hyphen can be literal	https://www.arrl.org/files/file/On%20the%20Air%20Email/OTA%20Repeaters.pdf#page=2
+DSTAR	mode	Unpunctuated spelling of D-STAR	Possible dropped punctuation in a mode name	https://www.arrl.org/files/file/On%20the%20Air%20Email/OTA%20Repeaters.pdf#page=2
+C4FM	mode	Digital modulation associated with System Fusion	A digit between letters may form a mode name	https://www.arrl.org/files/file/On%20the%20Air%20Email/OTA%20Repeaters.pdf#page=2
+SYSTEM FUSION	mode	Radio system supporting digital and analog operation	Equipment or repeater discussion	https://www.arrl.org/files/file/On%20the%20Air%20Email/OTA%20Repeaters.pdf#page=2
+IOTA	activity	Islands on the Air	Near an island reference or contest call	https://hf.rsgbcc.org/cgi-bin/hfcontest_rules.pl?contest=iota&year=2026
+WWFF	activity	World Wide Flora and Fauna	A 44 can help recognize an activation call	https://wwff.co/rules-faq/how-to-activate-a-wwff-reference/
+ALLSTAR	link	Radio linking system	Near node numbers or linked repeaters. The number is not a signal report	https://n5oak.org/repeaters
+ECHOLINK	link	Amateur radio linking service	An Internet node label may differ from the RF identifier	https://n5oak.org/repeaters

@@ -1,0 +1,58 @@
+call	name	region	output_mhz	evidence	morse_text	note	source
+W5KA	Austin Amateur Radio Club	Lakeway, Texas, Baylor Scott and White	145.180	listed	-	Club lists FM and DMR.	https://austinhams.org/repeaters/
+W5KA	Austin Amateur Radio Club	North Austin, Texas, Pickle Research Center	146.880	listed	-	FM and C4FM; Texas Nexus connection listed.	https://austinhams.org/repeaters/
+W5KA	Austin Amateur Radio Club	Central Austin, Texas, Buckman Mountain	146.940	listed	-	FM at KVUE towers.	https://austinhams.org/repeaters/
+W5KA	Austin Amateur Radio Club	Central Austin, Texas, Buckman Mountain	224.800	listed	-	FM at KVUE towers.	https://austinhams.org/repeaters/
+W5KA	Austin Amateur Radio Club	North Austin, Texas, Pickle Research Center	444.100	listed	-	FM and C4FM.	https://austinhams.org/repeaters/
+W5KA	Austin Amateur Radio Club	Central Austin, Texas, Buckman Mountain	444.200	listed	-	FM at KVUE towers.	https://austinhams.org/repeaters/
+W5KA	Austin Amateur Radio Club	South Austin Medical Center, Texas	146.780	listed	-	FM and D-Star; C module.	https://austinhams.org/repeaters/
+W5KA	Austin Amateur Radio Club	South Austin Medical Center, Texas	440.650	listed	-	FM and D-Star; B module.	https://austinhams.org/repeaters/
+W5KA	Austin Amateur Radio Club	South Austin Medical Center, Texas	1293.100	listed	-	FM and D-Star; A module.	https://austinhams.org/repeaters/
+W5FC	Dallas Amateur Radio Club	Dallas, Texas	146.880	listed	-	Analog; AllStar node also listed.	https://w5fc.org/repeaters/
+W5FC	Dallas Amateur Radio Club	Dallas, Texas	224.880	listed	-	Analog 1.25 m.	https://w5fc.org/repeaters/
+W5FC	Dallas Amateur Radio Club	Dallas, Texas	442.425	listed	-	Analog and C4FM; Texas Nexus listed.	https://w5fc.org/repeaters/
+W5FC	Dallas Amateur Radio Club	Dallas, Texas	145.130	listed	-	D-Star digital.	https://w5fc.org/repeaters/
+W5FC	Dallas Amateur Radio Club	Dallas, Texas	440.575	listed	-	D-Star digital.	https://w5fc.org/repeaters/
+W5FC	Dallas Amateur Radio Club	Dallas, Texas	1295.000	listed	-	D-Star digital.	https://w5fc.org/repeaters/
+W5NC	Northwest Amateur Radio Society	Tomball, Texas	146.660	listed	-	Analog; AllStar connected per club.	https://nars.w5nc.net/index.php/repeater-system/repeater-status
+W5NC	Northwest Amateur Radio Society	Klein, Texas	444.375	listed	-	Analog; AllStar connected per club.	https://nars.w5nc.net/index.php/repeater-system/repeater-status
+W5NC	Northwest Amateur Radio Society	Houston, Texas	443.075	listed	-	Analog; listed offline.	https://nars.w5nc.net/index.php/repeater-system/repeater-status
+W5VOM	Northwest Amateur Radio Society	Klein, Texas	440.300	listed	-	DMR; status bullets give color 3 slot 1. Later prose reverses calls and locations.	https://nars.w5nc.net/index.php/repeater-system/repeater-status
+K5MAP	Northwest Amateur Radio Society	Richmond, Texas	443.750	listed	-	DMR; status bullets give color 9 slot 2. Later prose reverses calls and locations.	https://nars.w5nc.net/index.php/repeater-system/repeater-status
+W5SFA	Stephen F Austin Radio Club	Bellville, Texas	145.410	listed	-	Analog linked with 444.875.	https://www.w5sfa.org/repeaters.htm
+W5SFA	Stephen F Austin Radio Club	Bellville, Texas	444.875	listed	-	C4FM linked with 145.410.	https://www.w5sfa.org/repeaters.htm
+W5SFA	Stephen F Austin Radio Club	Bellville, Texas	146.930	listed	-	D-Star 2 m.	https://www.w5sfa.org/repeaters.htm
+W5SFA	Stephen F Austin Radio Club	Bellville, Texas	440.700	listed	-	D-Star 70 cm.	https://www.w5sfa.org/repeaters.htm
+W5SFA	Stephen F Austin Radio Club	Columbus, Texas	147.140	listed	-	Analog unlinked per 2025 listing.	https://www.w5sfa.org/repeaters.htm
+N5TT	Williamson County Amateur Radio Club	Round Rock Seton Ascension Williamson, Texas	146.640	listed	-	Club lists access to N5TT system here. Individual transmitter ID unconfirmed.	https://wcarc.com/index.html
+N5TT	Williamson County Amateur Radio Club	Taylor, Texas	145.450	listed	-	Club lists access to N5TT system here. Individual transmitter ID unconfirmed.	https://wcarc.com/index.html
+N5TT	Williamson County Amateur Radio Club	Cedar Park, Texas	146.900	listed	-	Club lists access to N5TT system here. Individual transmitter ID unconfirmed.	https://wcarc.com/index.html
+N5TT	Williamson County Amateur Radio Club	Cedar Park, Texas	444.600	listed	-	Club lists access to N5TT system here. Individual transmitter ID unconfirmed.	https://wcarc.com/index.html
+N5TT	Williamson County Amateur Radio Club	Sun City Georgetown, Texas	145.270	listed	-	Club lists access to N5TT system here. Individual transmitter ID unconfirmed.	https://wcarc.com/index.html
+W5WB	Southwest Dallas County Amateur Radio Club	Cedar Hill, Texas	147.060	text	W5WB	Historical guide specifies periodic Morse ID using this call.	https://www.swdcarc.com/wp-content/uploads/2018/04/W5WB_Repeater_User-BEmods.pdf#page=1
+W5AUY	Southwest Dallas County Amateur Radio Club	Cedar Hill, Texas	444.500	text	W5AUY	Historical guide specifies periodic Morse ID using this call.	https://www.swdcarc.com/wp-content/uploads/2018/04/W5WB_Repeater_User-BEmods.pdf#page=1
+W5NGU	Denton County Amateur Radio Association	TWU Guinn Hall, Texas	146.920	listed	-	Primary ARES repeater.	https://dcara.net/repeaters/
+W5NGU	Denton County Amateur Radio Association	County EOC, Texas	145.170	listed	-	General use.	https://dcara.net/repeaters/
+WD5U	Denton County Amateur Radio Association	Rosston Tower, Texas	145.490	listed	-	General use.	https://dcara.net/repeaters/
+KE5GDB	Denton County Amateur Radio Association	Rosston Tower, Texas	224.200	listed	-	General use.	https://dcara.net/repeaters/
+KC5MPX	Denton County Amateur Radio Association	Grapevine, Texas	224.540	listed	-	General use.	https://dcara.net/repeaters/
+AF5RS	Denton County Amateur Radio Association	TWU Stark Hall, Texas	224.920	listed	-	General use.	https://dcara.net/repeaters/
+W5NGU	Denton County Amateur Radio Association	Rosston Tower, Texas	440.425	listed	-	Fusion and analog.	https://dcara.net/repeaters/
+W5NGU	Denton County Amateur Radio Association	County EOC, Texas	444.050	listed	-	General use.	https://dcara.net/repeaters/
+WA5LIE	Denton County Amateur Radio Association	TWU Stark Hall, Texas	443.525	listed	-	Fusion digital only.	https://dcara.net/repeaters/
+W5NGU	Denton County Amateur Radio Association	eCOMM-701 Cleatus, Texas	441.325	listed	-	Portable repeater.	https://dcara.net/repeaters/
+W5NGU	Denton County Amateur Radio Association	Rosston Tower, Texas	927.1375	listed	-	General use.	https://dcara.net/repeaters/
+W5NGU	Denton County Amateur Radio Association	County EOC, Texas	927.6125	listed	-	General use.	https://dcara.net/repeaters/
+N5LS	Denton County Amateur Radio Association	TWU Stark Hall, Texas	440.6625	listed	-	DMR color 1.	https://dcara.net/repeaters/
+N5LS	Denton County Amateur Radio Association	TWU Stark Hall, Texas	927.6625	listed	-	DMR color 1.	https://dcara.net/repeaters/
+W5NGU	Denton County Amateur Radio Association	County EOC, Texas	147.450	listed	-	D-Star C module.	https://dcara.net/repeaters/
+W5NGU	Denton County Amateur Radio Association	County EOC, Texas	442.925	listed	-	D-Star B module.	https://dcara.net/repeaters/
+W5NGU	Denton County Amateur Radio Association	County EOC, Texas	1293.400	listed	-	D-Star A module.	https://dcara.net/repeaters/
+KE5YAP	Denton County Amateur Radio Association	Rosston Tower, Texas	147.490	listed	-	D-Star C module.	https://dcara.net/repeaters/
+KE5YAP	Denton County Amateur Radio Association	Rosston Tower, Texas	440.7125	listed	-	D-Star B module.	https://dcara.net/repeaters/
+KE5YAP	Denton County Amateur Radio Association	Rosston Tower, Texas	1293.200	listed	-	D-Star A module.	https://dcara.net/repeaters/
+N5OAK	The Oak (Oak Hill Amateur Radio Club)	South Austin, Texas	147.320	listed	-	NXP campus. One of three linked outputs with 114.8 Hz access. The club describes a courtesy tone but gives no keyed text here.	https://n5oak.org/repeaters
+N5OAK	Oak Hill Amateur Radio Club	Johnson City, Texas	147.250	listed	-	Linked to The Oak and UT Campus via AllStar. Access tone 114.8 Hz.	https://n5oak.org/repeaters
+N5OAK	Oak Hill Amateur Radio Club (UT Campus)	Central Austin, Texas	441.775	listed	-	University of Texas. Linked to The Oak and Johnson City. Access tone 114.8 Hz.	https://n5oak.org/repeaters
+N5OAK	Oak Hill Amateur Radio Club (DMR)	North Austin, Texas	441.300	listed	-	Club marks the DMR installation offline. Exclude from the three linked analog outputs.	https://n5oak.org/repeaters
+W5MOT	Motorola predecessor to The Oak	Austin, Texas	147.320	listed	-	Historical predecessor. Oak Hill club took over in 2015. Relevant to older recordings.	https://n5oak.org/

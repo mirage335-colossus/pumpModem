@@ -1,6 +1,6 @@
 # Morse messages for Data Pump
 
-[**Decoder context and factual references**](context/README.md) supplement the examples with real repeater names and calls, documented Morse IDs, scheduled beacons, vocabulary, shorthand, phrase patterns and competing interpretations. The [combined lookup](context/lookup.tsv) groups candidates with identical marks so that spacing, frequency and conversational cues can be compared. Its sources and reuse notes are separate from the fictional messages below.
+[**Decoder context and factual references**](context/README.md) supplement the examples with real repeater names and calls, documented Morse IDs, scheduled beacons, vocabulary, shorthand, phrase patterns and competing interpretations. The [coverage audit](context/COVERAGE.md) explains N5OAK, the broader FM and club callsign sources, and the comparison against independent practice texts. The [combined lookup](context/lookup.tsv) groups candidates with identical marks so that spacing, frequency and conversational cues can be compared. Its sources and reuse notes are separate from the fictional messages below.
 
 ## Practice messages
 

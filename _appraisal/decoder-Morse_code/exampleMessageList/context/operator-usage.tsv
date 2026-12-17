@@ -1,0 +1,139 @@
+form	domain	meaning	cue	source
+HXA	nts-handling	Collect telephone delivery authorization within a stated distance	ARRL handling instruction in the preamble. A following number can limit miles. The landline terminology reflects the manual.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+HXB	nts-handling	Cancel if delivery misses the specified time limit	The following figure gives hours after filing. A service message goes back to origin.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+HXC	nts-handling	Report delivery date and time to origin	Look for an instruction following precedence.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+HXD	nts-handling	Report the route and timing of message handling	The origin wants handling stations and times, or delivery details.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+HXE	nts-handling	Obtain a reply from the addressee and send it back	The request concerns delivery of a formal message.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+HXF	nts-handling	Delay delivery until the specified date	A date follows the code.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+HXG	nts-handling	Avoid delivery costs and notify origin if necessary	Older instruction mentions mail or toll calls.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+HX	nts-handling	Introduces optional handling instructions	Between precedence and originating station. Multiple instructions can share the prefix when no numbers intervene.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+HXAC	nts-handling	Combined authorization and delivery reporting instructions	ARRL example of combining two letters after HX. Not a station call.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+HXA50	nts-handling	Collect delivery authorized within fifty miles	Illustrative preamble group. Digits belong to the instruction.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+HXT	nts-handling	Identifies a special traffic test	The next number identifies the test. Keep it separate from the later check count.	https://www.arrl.org/ntsletterissue?issue=2026-03-03
+R	nts-handling	Routine precedence when in the preamble	After the message number this can label routine traffic. In a reply it can acknowledge receipt.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+P	nts-handling	Priority precedence	An isolated letter after the message number can be the priority level.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+W	nts-handling	Welfare precedence	A preamble field for inquiry or advice about people in a disaster area.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+NR 207 R	nts-handling	Example of message number followed by routine precedence	The message number is 207. The next field is the handling order.	https://www.arrl.org/chapter-six-arrl-precedences-and-handling-instructions
+QSK	nts-procedure	Full break-in indication before sending traffic	In an NTS exchange, may occur once before NR or BOOK for a series.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=19
+QSM	nts-procedure	Repeat the last message sent	Here a request for a whole message rather than one word.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=8
+QSZ	nts-procedure	Ask for each group twice or a specified number of times	A number may specify the repetition count.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=8
+PBL	nts-procedure	Preamble of a formal message	A part name may limit a fill request to the first line.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=8
+ADR	nts-procedure	Address section of a formal message	Can constrain a request for a missing group to the address.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=8
+TXT	nts-procedure	Text section of a formal message	May identify where a requested group occurred.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=8
+SIG	nts-procedure	Signature section of a formal message	In casual CW the same letters can mean signal.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=8
+IN TXT	nts-procedure	Restrict a fill to the message text	May precede or follow the request.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=8
+IN SIG	nts-procedure	Restrict a fill to the signature	Part qualifier can resolve repeated anchor words.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=8
+IN PBL	nts-procedure	Restrict a fill to the preamble	Useful when an anchor appears in multiple parts.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=8
+WA EAST	nts-procedure	Request the word after EAST	Example of a fill request. The response can be a single group.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=19
+CTY ORIG	nts-procedure	Request city of origin	An address-part fill in the manual example.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=19
+PLC ORIG	nts-procedure	Place of message origin	Can differ from the location of the originating radio station.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=44
+STN ORIG	nts-procedure	Station of origin	Identifies the first amateur handler in the preamble.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=45
+ST ADR	nts-procedure	Street address	Request or qualify a group in the address part.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=8
+OP NOTE	nts-procedure	Operator note attached to an address or signature	May carry delivery or reply information.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=44
+TEL NR	nts-procedure	Telephone number	Within a formal message address. Keep the following digits literal.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=45
+TEL PFX	nts-procedure	Telephone exchange prefix	May identify only the middle group of telephone figures.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=45
+LAST FOUR	nts-procedure	Last four telephone digits	A fill may target this part of the number.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=44
+PFX	nts-procedure	Telephone prefix	In this field it is distinct from the area code. In a call discussion it can mean a callsign prefix.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=44
+CK	nts-procedure	Count of text groups in the preamble	Compare the text count with the check field. Do not count the whole message.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=44
+GRP	nts-procedure	Group of message characters	A group can contain letters or figures without internal word spacing.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=43
+<AR> B	nts-procedure	Message ends with further messages to follow	Joined AR precedes B, which indicates more traffic.	https://ema.arrl.org/q-signals-and-other-shortcuts/
+<AR> N	nts-procedure	Message ends with no further messages	Joined AR precedes N, which indicates the series has ended.	https://ema.arrl.org/q-signals-and-other-shortcuts/
+<AR> B 1	nts-procedure	One further message follows	Joined AR precedes B and a digit. The manual also describes a shortened ending.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=43
+<AR> 1	nts-procedure	Short indication of one further message	After the joined AR, a one can stand in for B1.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=45
+SVC	nts-procedure	Service message	May come before NR when the message concerns handling or delivery.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=45
+PREC	nts-procedure	Precedence field	Indicates handling order in formal traffic.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=44
+X	nts-procedure	Substitute for a period inside formal message text	The manual avoids the literal Morse period in record copy. X is not used as the final text group.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=45
+R	nts-procedure	Decimal separator in a mixed figure group	For example 146R670 can represent 146.670. The surrounding figures matter.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=44
+II	nts-procedure	Short conversational indication of a sending error	Manual also describes the joined signal. Formal radiograms use a query for correction.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=43
+?	nts-procedure	Say again or correct a group	In formal traffic the query can introduce a correction or repeat. Context distinguishes a literal punctuation reading.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=8
+SU	cw-farewell	See you	An alternative farewell spelling to CU in the traffic manual.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=45
+EE	cw-farewell	Two short dits as a farewell	Separated letters can produce the customary last exchange of dits.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=43
+23TTZ	cw-cut-number	Possible time 2300 UTC	The manual illustrates this cut-number group. T can be a zero in numeric groups.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=45
+ARL	nts-numbered	Indicates numbered radiogram material	In the preamble check, ARL precedes the numeric text group count. In the text it precedes a spelled-out message number and is itself counted.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=14
+ARL ONE	nts-numbered	Report that everyone at the location is safe	A standard numbered message, not a literal claim about a known station.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL TWO	nts-numbered	Plan to return home soon	Numbered message in the text field.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL THREE	nts-numbered	Hospital care and recovery report	An additional location can fill the blank.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FOUR	nts-numbered	Report of limited property damage	A numbered relief message may reassure a distant recipient.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FIVE	nts-numbered	Notice of relocation and future contact	An address change can be conveyed through a coded message.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SIX	nts-numbered	Promise of contact as soon as possible	Short numbered message in formal traffic.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SEVEN	nts-numbered	Request a reply through an amateur operator	Look for the delivering station as the intended route.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL EIGHT	nts-numbered	Request for additional mobile or portable equipment	Equipment type may be inserted in the message.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL NINE	nts-numbered	Request for more radio operators	Numbered emergency traffic expression.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL TEN	nts-numbered	Request to contact a person for emergency coordination	A name or contact is inserted.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL ELEVEN	nts-numbered	Request to establish radio communications	Following fields can name a station or group and a frequency.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL TWELVE	nts-numbered	Request for news after a long silence	Numbered text rather than a signal report.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FIFTEEN	nts-numbered	Ask about condition and needed assistance	May appear in welfare traffic.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL NINETEEN	nts-numbered	Ask about a person's welfare	Additional identifying contact information may follow.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL TWENTY FIVE	nts-numbered	Request local weather information	Weather in numbered traffic can resemble a casual WX exchange.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL THIRTEEN	nts-numbered	Local medical emergency	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FOURTEEN	nts-numbered	Worsening local damage from a specified cause	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SIXTEEN	nts-numbered	Severe local property damage	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SEVENTEEN	nts-numbered	Alternative REACT communications contact and channel	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL EIGHTEEN	nts-numbered	Urgent contact request at a specified address or number	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL TWENTY	nts-numbered	Stranded sender requesting assistance	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL TWENTY ONE	nts-numbered	Availability of search and rescue assistance	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL TWENTY TWO	nts-numbered	Request for accurate current conditions	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL TWENTY THREE	nts-numbered	Request for access and travel route	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL TWENTY FOUR	nts-numbered	Request for local evacuation planning	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL TWENTY SIX	nts-numbered	Urgent evacuation care for injured or sick people	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL TWENTY SEVEN	nts-numbered	Sender reports personal safety	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL TWENTY EIGHT	nts-numbered	Household reports safety	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL TWENTY NINE	nts-numbered	Sender located at a shelter	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL THIRTY	nts-numbered	Sender located at home	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL THIRTY ONE	nts-numbered	Sender at a relative or friend residence	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL THIRTY TWO	nts-numbered	Sender at a hotel	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL THIRTY THREE	nts-numbered	Safe sender moving to safer location	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL THIRTY FOUR	nts-numbered	Evacuation toward a shelter	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL THIRTY FIVE	nts-numbered	Evacuation toward a friend or family residence	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL THIRTY SIX	nts-numbered	Evacuating safely	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL THIRTY SEVEN	nts-numbered	Staying at home	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL THIRTY EIGHT	nts-numbered	Contact deferred until possible	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL THIRTY NINE	nts-numbered	Communications outage report	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FORTY	nts-numbered	Request to share the message	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FORTY ONE	nts-numbered	Message routing and delivery confirmation	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FORTY SIX	nts-numbered	Birthday greeting	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FORTY SEVEN	nts-numbered	Delivery confirmation for earlier message	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FORTY EIGHT	nts-numbered	Failed delivery due to inoperative telephone	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FORTY NINE	nts-numbered	Failed contact or missing delivery confirmation	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FIFTY	nts-numbered	Amateur radio greeting	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FIFTY ONE	nts-numbered	Public service greeting and visit report	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FIFTY TWO	nts-numbered	Enjoyed previous meeting and hopes for another	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FIFTY THREE	nts-numbered	Acknowledgment and thanks for received item	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FIFTY FOUR	nts-numbered	Thanks for good wishes	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FIFTY FIVE	nts-numbered	Delight at favorable news	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FIFTY SIX	nts-numbered	Congratulations on achievement	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FIFTY SEVEN	nts-numbered	Wish to be together	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FIFTY EIGHT	nts-numbered	Wishes for enjoyable time and return notice	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL FIFTY NINE	nts-numbered	Congratulations on new child	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SIXTY	nts-numbered	Best wishes for specified occasion	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SIXTY ONE	nts-numbered	Christmas and New Year greetings	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SIXTY TWO	nts-numbered	Seasonal greetings for a specified holiday	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SIXTY THREE	nts-numbered	Good wishes for a competition	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SIXTY FOUR	nts-numbered	Safe arrival at a location	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SIXTY FIVE	nts-numbered	Arrival schedule and meeting request	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SIXTY SIX	nts-numbered	DX cards held by QSL bureau	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SIXTY SEVEN	nts-numbered	Undeliverable message and reason	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SIXTY EIGHT	nts-numbered	Recovery wishes during illness	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SIXTY NINE	nts-numbered	Welcome to an organization	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SEVENTY	nts-numbered	Thanks for a contact with band mode and time	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SEVENTY ONE	nts-numbered	Coordination of digital network access	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SEVENTY TWO	nts-numbered	Emergency group communications frequency and mode	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SEVENTY THREE	nts-numbered	Agency contact on a specified channel	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SEVENTY FOUR	nts-numbered	Agency contact on a frequency and mode	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SEVENTY FIVE	nts-numbered	Priority entry frequencies and modes	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SEVENTY SIX	nts-numbered	Point to point liaison request	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SEVENTY EIGHT	nts-numbered	Periodic situation reports	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL SEVENTY NINE	nts-numbered	Periodic weather observations	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL EIGHTY	nts-numbered	Operational readiness updates	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL EIGHTY TWO	nts-numbered	Digital traffic station connection and download at intervals	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL EIGHTY THREE	nts-numbered	RRI Winlink gateway connection and download at intervals	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL EIGHTY FOUR	nts-numbered	Activation request for a region net	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL EIGHTY FIVE	nts-numbered	Activation request for an area net	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL EIGHTY SIX	nts-numbered	Request for state or section net frequencies and modes	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL EIGHTY SEVEN	nts-numbered	Temporary message center establishment request	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL EIGHTY EIGHT	nts-numbered	Welfare traffic liaison request	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL EIGHTY NINE	nts-numbered	Priority or emergency traffic liaison request	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL NINETY	nts-numbered	National SOS Radio Network station list request	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL NINETY ONE	nts-numbered	Local cellular data and telephone disruptions	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL NINETY TWO	nts-numbered	Local Internet service disruption	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf
+ARL NINETY THREE	nts-numbered	Local broadcast stations off air	Standard numbered message. Insert fields where the code requires them.	https://nts2.arrl.org/wp-content/uploads/2025/01/ARL-Numbered-Texts.pdf

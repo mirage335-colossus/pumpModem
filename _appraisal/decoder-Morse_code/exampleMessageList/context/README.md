@@ -1,19 +1,22 @@
 # Morse context for Data Pump
 
-Start with [lookup.tsv](lookup.tsv) for **4,315 distinct candidate spellings** and their International Morse. Use [frames.tsv](frames.tsv) to identify fields and [the station tables](#station-evidence) to check an identifier against independent clues. The [400 practice messages](../messages.txt) remain separate. This directory is a reference for interpreting received signals. Loading the tables does not establish what a station sent.
+Start with [lookup.tsv](lookup.tsv) for **23,153 distinct candidate spellings** and their International Morse. Read the [coverage audit](COVERAGE.md) for what was missed, the new sources and limits, and [N5OAK in Austin](COVERAGE.md#oak-hill). Use [frames.tsv](frames.tsv) and [activity-frames.tsv](activity-frames.tsv) to identify fields, then check an identifier against [the station evidence](#station-evidence). The [400 practice messages](../messages.txt) remain separate. This directory is a reference for interpreting received signals. Loading the tables does not establish what a station sent.
+
+The [FM candidates](fm-calls.tsv) and the [U.S. club register](us-clubs.tsv) serve different purposes. The former supplies possible frequencies. The latter establishes only a license record. Together with the individual station sources there are **8,496 repeater-related calls on 13,143 distinct call/output pairs**. Only 16 source rows specify complete Morse IDs. The broader station vocabularies are optional. See [reuse and checks](#reuse-and-checks) for smaller builds.
 
 ## A real ambiguity
 
-Two repeaters have calls that differ only in the placement of one character boundary within a run of six dots.
+Three repeater calls differ only in the placement of one character boundary within a run of six dots. The third surfaced when the original list was checked against a wider sample.
 
 | Call | Marks with letter spaces | Listed output | Operator evidence |
 | --- | --- | ---: | --- |
 | GB3IH | `--. -... ...-- .. ....` | 439.725 MHz | [South Anglia Repeater Group](https://sargroup.co.uk/) lists the Ipswich Hospital station. The listing does not establish its complete Morse text. |
+| GB3SS | `--. -... ...-- ... ...` | 145.600 MHz | [Moray Firth Amateur Radio Society](https://www.mfars.club/gb3ss/) lists analog and digital voice. Exact keyed text remains unknown. |
 | GB3HI | `--. -... ...-- .... ..` | 145.700 MHz | [Central Scotland FM Group](https://www.csfmg.com/GB3/GB3HI.htm) describes the Isle of Mull station and its Morse ID `GB3HI G`. The last G is a tone letter. |
 
-If all six dots are distinct but their spacing is unclear, count how strongly the gap after the second dot competes with the gap after the fourth. Receiver tuning and approximate location can help. A separate G is further evidence for the second reading. It could be clipped, or it could belong to another transmission. With an unlabeled audio clip, the audio pitch does **not** identify which radio frequency was tuned. Preserve both calls and alternatives outside the list.
+If all six dots are distinct but their spacing is unclear, compare gaps after the second, third and fourth dots. Receiver tuning and approximate location can help. A separate G is further evidence for GB3HI. It could be clipped, or it could belong to another transmission. With an unlabeled audio clip, the audio pitch does **not** identify which radio frequency was tuned. Preserve all three calls and alternatives outside the list.
 
-This issue occurs throughout the collection. Removing gaps gives **285 mark strings shared by 685 spellings**. The calculation groups exact dot/dash sequences and ignores every character and word gap. It includes aliases and punctuation, and says nothing about how often people confuse those readings. For example, `TEST`, `NV`, `DIT` and a literal hyphen all yield `-....-`. A contest invitation, a state field, keying instruction and a hyphenated expression favor different answers.
+This issue occurs throughout the collection. Removing gaps gives **1,723 mark strings shared by 3,807 spellings** in the full index, versus 299 shared by 719 spellings in the smaller curated index. The calculation groups exact dot/dash sequences and ignores every character and word gap. It includes aliases and punctuation, and says nothing about how often people confuse those readings. For example, `TEST`, `NV`, `DIT` and a literal hyphen all yield `-....-`. A contest invitation, a state field, keying instruction and a hyphenated expression favor different answers.
 
 ## Files and provenance
 
@@ -21,36 +24,40 @@ The tables are UTF-8 TSV with a header, literal tabs and LF records. Fields have
 
 | File | What it contributes |
 | --- | --- |
-| [words.tsv](words.tsv) | 2,480 distinct English words and familiar spellings grouped by topic. Includes ordinary connective words, inflections, punctuation-free contractions, numbers, local time, weather, geography, social conversation, equipment and station messages. |
-| [phrases.tsv](phrases.tsv) | 828 short expressions and phrase fragments in 17 settings, including invitations, turns, signal reports, fills, common prose, club activities, cards and closing exchanges. |
+| [words.tsv](words.tsv) and [word-extensions.tsv](word-extensions.tsv) | 2,480 original words plus 195 additional words and spellings grouped by topic. Includes ordinary connective words, inflections, punctuation-free contractions, numbers, local time, weather, geography, social conversation, equipment and station messages. |
+| [phrases.tsv](phrases.tsv) | 830 short expressions and phrase fragments in 17 settings, including invitations, turns, signal reports, fills, common prose, club activities, cards and closing exchanges. |
 | [abbreviations.tsv](abbreviations.tsv) | 298 uses of 282 forms. Includes conversational variants and older telegraph language. The historical category deserves a separate prior. |
+| [operator-usage.tsv](operator-usage.tsv) | 138 additional procedure and traffic readings, including all 87 assigned ARL numbers in the January 2025 reference and seven basic HX handling instructions. |
 | [q-codes.tsv](q-codes.tsv) | 115 senses of 98 signals. Separates ITU radio meanings, ARRL traffic-net signals and amateur shorthand. |
-| [radio-terms.tsv](radio-terms.tsv) | 286 technical terms, activity and club names, equipment, propagation, units, scheduled station clues and report examples. |
+| [radio-terms.tsv](radio-terms.tsv) | 306 technical terms, activity and club names, equipment, propagation, units, scheduled station clues and report examples. |
 | [regional.tsv](regional.tsv) | 122 entries about French, Spanish, Italian, German and Japanese practice. Includes proposed expressions, contest vocabulary and teaching labels, each with context. |
 | [signals.tsv](signals.tsv) | 32 procedural and punctuation readings with exact mark sequences. Includes joined and spaced alternatives and Japanese code changes. |
 | [contest-fields.tsv](contest-fields.tsv) | 111 event-specific readings, invitations, cut numbers and examples of possible fields. Rules are evidence for structure. Example numbers do not estimate their frequency. |
-| [frames.tsv](frames.tsv) | 60 possible phrase and field sequences with alternatives and role cues. |
+| [frames.tsv](frames.tsv) and [activity-frames.tsv](activity-frames.tsv) | 62 general pattern rows and 30 activity-specific rows. A single pattern may apply to several events. |
 | [locations.tsv](locations.tsv) | 105 location interpretations, including 85 ARRL/RAC sections, US and Canadian postal forms and two former section codes. |
+| [call-series.tsv](call-series.tsv) | 952 international allocation ranges grouped under 205 labels. See [split and shared allocations](COVERAGE.md#international-call-series) before matching amateur calls. |
 | [call-prefixes.tsv](call-prefixes.tsv) and [call-qualifiers.tsv](call-qualifiers.tsv) | 185 selected international prefixes and 36 narrower usage clues, separate from whole words. |
-| [repeaters-na.tsv](repeaters-na.tsv), [repeaters-eu.tsv](repeaters-eu.tsv), [repeaters-world.tsv](repeaters-world.tsv) | Named repeater systems, sites, output frequencies and documented ID or courtesy behavior where available. |
+| [repeaters-na.tsv](repeaters-na.tsv), [repeaters-eu.tsv](repeaters-eu.tsv), [repeaters-world.tsv](repeaters-world.tsv), [repeaters-texas.tsv](repeaters-texas.tsv) and [repeaters-id.tsv](repeaters-id.tsv) | Named repeater systems, sites, output frequencies and documented ID or courtesy behavior where available. |
+| [fm-calls.tsv](fm-calls.tsv) | 8,439 distinct call candidates with 13,038 possible FM output frequencies paired to calls, including conflicting and inactive reports. |
+| [us-clubs.tsv](us-clubs.tsv) | 11,945 distinct active amateur club calls from the December 13, 2026 FCC snapshot. The numeric key identifies the license. |
 | [ibp.tsv](ibp.tsv) | 18 International Beacon Project identifiers with locations, locators and schedule offsets. |
-| [practice-counts.tsv](practice-counts.tsv) and [practice-coverage.tsv](practice-coverage.tsv) | Observed use of selected words in a small, separately identified set of practice texts. [Method and denominators](#which-words-are-common). |
+| [practice-counts.tsv](practice-counts.tsv), [practice-coverage.tsv](practice-coverage.tsv) and [practice-audit.tsv](practice-audit.tsv) | Observed use of selected words in a small, separately identified set of practice texts. [Method and denominators](#which-words-are-common). |
 
 **Three kinds of evidence matter.** A station operator can document a particular identifier. A contest organizer or handbook can document a convention. A plausible combination of these facts is still a hypothesis. In particular, the English vocabulary and phrases are independently curated candidate lists. They combine everyday language, conventional short expressions and newly assembled variants. No claim is made that every combination was heard on air or that the list is a frequency ranking. Compare the [SKCC contact guide](https://www.skccgroup.com/member_services/beginners_corner/), [IARU operating guide, chapter II.9](https://www.arrl.org/files/file/DXCC/Eth-operating-EN-ARRL-CORR-JAN-2011.pdf#page=22), [ARRL CW traffic procedures](https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf) and [CWops practice instructions](https://cwops.org/wp-content/uploads/2024/01/Practice-Instructions-and-Homework-Assignments-Beginner-CW-Rev-4.2.7.2.pdf#page=42). A source in a TSV row supports the underlying concept, code or convention. The interpretation cues and the construction of illustrative exchanges are editorial judgments.
 
 ## Station evidence
 
-There are **112 repeater calls on 134 distinct call/output pairs** spanning North America, Europe, Oceania, East Asia, southern Africa and Brazil. The sample is selective. A club can reuse a call at several sites or on different bands. A site name sometimes describes a coverage area or network. Use it as metadata unless there is evidence that the name was keyed. The frequency column is in MHz at the output, not the required input to the repeater.
+The five individually sourced repeater tables cover **136 calls on 199 distinct call/output pairs** spanning North America, Europe, Oceania, East Asia, southern Africa and Brazil. The sample is selective. A club can reuse a call at several sites or on different bands. A site name sometimes describes a coverage area or network. Use it as metadata unless there is evidence that the name was keyed. Here `output_mhz` is the output frequency in MHz. In the wider [FM table](fm-calls.tsv), `outputs_hz` is a list of integer Hz. Read each frequency with its corresponding flag. The [audit](COVERAGE.md#the-wider-fm-table) explains why the two collections overlap only partially.
 
 | Value in `evidence` | Rows | Interpretation of `morse_text` |
 | --- | ---: | --- |
-| `text` | 12 | The operator or club specifies Morse ID text, in some cases in a historical or test configuration. |
-| `fragment` | 1 | Only a stable portion of a longer CW message is used. |
-| `courtesy` | 6 | A separate character or short group associated with access, between transmissions or with a controller state. |
+| `text` | 16 | The operator or club specifies Morse ID text, in some cases in a historical or test configuration. |
+| `fragment` | 6 | Only a stable portion of a longer CW message is used. |
+| `courtesy` | 7 | A separate character or short group associated with access, between transmissions or with a controller state. |
 | `cw` | 15 | A source describes CW identification or capability, without establishing an exact, reliable string. |
-| `listed` | 101 | Station details only. Some services are digital or identify by voice. |
+| `listed` | 157 | Station details only. Some services are digital or identify by voice. |
 
-A dash in the text column is a missing value. The two GB3TD courtesy rows describe one call/output pair. Its [operating guide](https://www.rrg.org.uk/gb3td/GB3TD_userguide_2022.pdf#page=1) gives K on normal access and P under battery backup. A [VK2RMP description](https://www.iars.org.au/?page_id=2427) gives a changing temperature and voltage after identification. The [Quinte club report](https://www.quintearc.ca/qrm/2025/QRM%202025-10.pdf#page=4) even describes an incorrect CW ID. A database match cannot resolve a contradiction with strong acoustic evidence by itself.
+A dash in the text column is a missing value. Two W3GA rows describe one service, with separate site and conditional Morse evidence. The two GB3TD courtesy rows also describe one service. Its [operating guide](https://www.rrg.org.uk/gb3td/GB3TD_userguide_2022.pdf#page=1) gives K on normal access and P under battery backup. A [VK2RMP description](https://www.iars.org.au/?page_id=2427) gives a changing temperature and voltage after identification. The [Quinte club report](https://www.quintearc.ca/qrm/2025/QRM%202025-10.pdf#page=4) even describes an incorrect CW ID. A database match cannot resolve a contradiction with strong acoustic evidence by itself.
 
 Recheck the linked operator source, local reception and service status before using an entry as a strong prior. Record the date of an actual reception separately. These are documentary snapshots, with no live reception verification. A frequency match alone should not produce an ID, and a known call should not complete a clipped ending without an uncertainty indication.
 
@@ -83,11 +90,12 @@ Use one or more literal alternatives from the signal, then compare the retained 
 
 ### Interpreting frames and calls
 
-In [frames.tsv](frames.tsv), braces enclose variable fields. The patterns are possible sequences, not full grammars. Repeated field names suggest a repeat but allow corrections. Static examples from a rulebook are not proof of what was heard.
+In both pattern tables, braces enclose variable fields. The patterns are possible sequences, not full grammars. Repeated field names suggest a repeat but allow corrections. Static examples from a rulebook are not proof of what was heard.
 
 - `TX` and `RX` denote sending and addressed calls. `PREFIX` is an additional operating prefix. `IBP` is a beacon call. Test both sides of a slash. Match a complete call candidate before applying a prefix hint.
 - `RST` denotes readability 1–5, strength 1–9 and tone 1–9, sometimes with cuts or a qualifier. [ARRL reporting guidance](https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1) describes C, K and X. `SERIAL`, `COUNT`, `POWER`, `AGE`, `VALUE`, `DATE` and `MEMBER` are different fields even when they share digits. Keep leading zeros, decimal markers and units.
 - `CQZONE`, `ITUZONE`, `HQ`, `GRID6`, `CLASS`, `PRECEDENCE`, `STATE`, `PROVINCE` and `SECTION` depend on the event. A six-place Maidenhead candidate has two letters A–R, two digits and two letters A–X. This is a spelling check. It cannot establish a transmitter's position. `CHECK` can be a group count or a year, depending on the service.
+- `YEAR` can follow HAM SINCE. `IOTA`, `PARK`, `SUMMIT` and `WWFF` identify sites in different programs. An `OTHER` prefix on a site field introduces another reference. `DISTRICT` and `DOK` are distinct event-specific geographic or club codes. In WAE QTC traffic, `SERIES` precedes a count. `TIME` is the earlier UTC contact time and `WORKED` is the earlier correspondent, who may differ from both current operators.
 - `TEXT`, `NAME`, `PLACE`, `OLD`, `NEW`, `ANCHOR`, `LEFT` and `RIGHT` allow open text or reference spans. Do not limit an unknown field to familiar words.
 
 [ITU allocations](https://www.itu.int/gladapp/Allocation/CallSigns) describe administrations. They do not establish a license, an award entity or a current location. Compare [Liechtenstein's HB0 explanation](https://www.llv.li/de/landesverwaltung/amt-fuer-kommunikation/funkfrequenzen/funkdienste/amateurfunk) with the broader HB entry for Switzerland. The [UK award conventions](https://rsgb.org/main/operating/amateur-radio-awards/worked-all-uk-crown-dependency-prefixes-awards/) supply narrower examples, with exceptions and changes over time. Do not treat missing prefixes as invalid.
@@ -96,7 +104,7 @@ Location fields use [USPS](https://pe.usps.com/text/pub28/28apb.htm), [Canada Po
 
 ## Which words are common?
 
-There is no frequency estimate here for a random amateur conversation. The closest available checks apply to quite different material.
+There is no frequency estimate here for a random amateur conversation. The [expanded check](COVERAGE.md#practice-prose) covers 86 practice files. The earlier samples below remain for comparison. Their 15 files are included in the larger check. Do not add the totals.
 
 The [earlier analysis of selected receiver annotations](../../../../_ref/decoder-Morse_code/Astra-6.3/10-timing-audit.md#what-a-single-missing-boundary-can-reveal) found strong concentration in a few on-air groups. It also showed exactly how a whole-group rule can damage unfamiliar spelling. Those training annotations and their transcript counts were not imported into this lookup.
 
@@ -117,12 +125,19 @@ For reproduction, use only the files linked in [practice-coverage.tsv](practice-
 
 The project's original selection, organization, explanations, patterns and index builder use the [repository CC0 dedication](../../../../LICENSE). The data are meant for reuse, including derivatives compiled into Data Pump. No runtime attribution mechanism, network access or Python runtime is needed for the data. This package adds no attribution or share-alike condition. Public identifiers and conventional expressions are used as factual references. No endorsement is implied. The links do not relicense the source publications, brands, recordings or third-party databases.
 
-The [US Copyright Office](https://www.copyright.gov/help/faq/faq-protect.html) distinguishes facts and names from their expression. [17 USC §103](https://www.law.cornell.edu/uscode/text/17/103) addresses protection in a compilation. [EU Directive 96/9/EC, articles 3 and 7](https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=celex%3A31996L0009) also makes database selection and extraction relevant. The references here were independently organized from factual sources, with original explanatory text. No bulk commercial repeater directory or third-party conversation corpus was included. CC0 applies to rights the project can grant and supplies no worldwide title warranty.
+The [US Copyright Office](https://www.copyright.gov/help/faq/faq-protect.html) distinguishes facts and names from their expression. [17 USC §103](https://www.law.cornell.edu/uscode/text/17/103) addresses protection in a compilation. [EU Directive 96/9/EC, articles 3 and 7](https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=celex%3A31996L0009) also makes database selection and extraction relevant. The references here were independently organized from factual sources, with original explanatory text. The [source and reuse notes](COVERAGE.md#reuse-boundaries) distinguish the FCC public-domain data and the factual projection from HearHam, which permits offline application use. No raw directory, third-party conversation corpus or third-party software is bundled. CC0 applies to rights the project can grant and supplies no worldwide title warranty.
 
 The [offline builder](build_lookup.py) checks source row structure, symbol patterns, selected numerical constraints, the beacon cycle, the practice word references, alignment with the previous 400 examples and exact equality with the saved lookup. From this directory run
 
 ```sh
 python3 -B build_lookup.py
+```
+
+The full saved index combines station discovery and language candidates. For narrower distributions, generate a subset directly. `curated` skips both large station inputs. `fcc` adds the FCC club list to the curated material and omits the HearHam projection. These selections also remove the corresponding tags from overlapping entries.
+
+```sh
+python3 -B build_lookup.py --emit --scope curated
+python3 -B build_lookup.py --emit --scope fcc
 ```
 
 To produce a candidate replacement after editing the tables, use `python3 -B build_lookup.py --emit` and capture standard output. Diagnostics go to standard error. Review the new data before replacing the saved table. A clean check confirms internal consistency. It does not verify the continuing existence of a station, the correctness of a transcript or the benefit of any scoring algorithm.

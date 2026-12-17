@@ -47,6 +47,7 @@ These are new descriptive calculations and constructed tests, separate from the 
 | [08 · Study design](08-study-design.md) | How could a compact duration record, synchronized observations and independent labels support a fair test? |
 | [09 · Mode comparisons](09-mode-comparisons.md) | What do participation surveys, contact logs, message formats and bandwidth calculations establish? |
 | [10 · Timing and context study](10-timing-audit.md) | How were the within-group, between-group, spacing and contextual results computed? |
+| [11 · Further timing and practice sources](11-coverage-review.md) | How well do trained rhythm tasks and repeated French practice broadcasts represent natural sending? |
 
 ## A practical research priority
 
