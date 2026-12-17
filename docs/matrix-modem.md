@@ -3856,8 +3856,8 @@ makes the unwanted station stronger. The setting compares nominal received
 powers before fading and interruptions. **No overlap** retains the ordinary
 noise, channel and scheduled outage.
 
-Runs **4–6** test **FHSS** independently with the same suite settings. They
-default to **Fake: FCC** with **0.4 s**, **20 s** and **40 s** dwells,
+Runs **4–7** test **FHSS** independently with the same suite settings. They
+default to **Fake: FCC** with **0.4 s**, **20 s**, **40 s** and **0.4 s** dwells,
 respectively, and **30% FHSS loss** each. Each run can use a different
 channel set, dwell (including Auto) and loss probability. **Fake: List**
 uses the last successfully applied list on the Matrix FHSS tab. The planner
@@ -3866,6 +3866,33 @@ and UHF it repeats the suite's 0.1 dB loss search, since dwell guards can
 reduce the supported path loss. Fixed-loss cases retain their declared loss.
 The log explains skipped cases, including missing lists, incompatible Sub9
 waveforms and Acoustic tones too long for a 0.4 s dwell.
+
+Each run has its own **carrier** selector. Runs 1–6 default to **None**.
+Run 7 defaults to **Helper Carrier +13dB**, so it uses Run 4's default
+hopping conditions with added pilots and Auxiliary. The two runs draw
+their obstructions independently. Changing one run leaves the others alone.
+
+* **None** sends DATA without pilots or an Auxiliary beacon.
+* **Helper Carrier** sets total power to 2 mW, 100 mW, 4 W, 40 W or
+  1.5 kW, or to +3, +13, +16, +17, +26 or +42 dB relative to that
+  suite's DATA power. DATA keeps its declared power. The remainder feeds
+  the two pilots and the beacon using the Console split. For example, the
+  HF suite's 1 mW DATA gives a +13 dB total of about 19.95 mW.
+* **Aux only** keeps DATA, omits pilots and sends the beacon at +3, −3
+  or −10 dB relative to DATA.
+
+Regular suites use a blank callsign and the standard 90 dB ratio limit,
+independent of the Console. The report identifies selected carriers and
+explains skipped cases when a fixed total leaves no power after DATA or
+the Sub9 waveform cannot carry the beacon. DATA reception and scored
+quiet remain the success criteria.
+
+In four native CPU checks of the EME GPSDO OCXO suite, default Run 7
+recovered DATA and scored quiet twice. Each miss had one fully attenuated
+dwell and one elevated-noise dwell out of three. Switching just Run 7
+to Fake EU, 20 s, 5% loss and Aux only −10 dB gave four completions,
+each with one unobstructed dwell. These checks verify settings and
+reporting. The small independent draws cannot compare sensitivity.
 
 The oscillator report counts actual RF changes after the first tune.
 Earlier hopping replays used one fixed RF error scale and omitted
@@ -3904,8 +3931,9 @@ interruption. The log gives transmitted, fully attenuated and noisy dwell
 counts. A short replay can have uneven counts or no obstructions.
 
 **Skip** omits a run. To replay a single baseline, select **no overlap** for
-run 3 and skip the other five runs. Skipping all six leaves regular suites
-idle. Neither False Admissions test reads these settings.
+run 3, set its carrier to **None** and skip the other six runs. Skipping
+all seven leaves regular suites idle. Neither False Admissions test reads
+these settings.
 
 Starting a suite fixes the selection for that batch and all its Test to Fail
 rounds. Runs have independent seeds and can execute concurrently. The report

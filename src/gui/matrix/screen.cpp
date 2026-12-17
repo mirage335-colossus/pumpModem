@@ -126,18 +126,20 @@ Control suite_action(Slot slot,Command command,const char* label,const char* hel
     value.slot=slot;
     return value;
 }
-Control suite_overlap(Slot slot,Field field,const char* label) {
-    auto value=matrix_page(Kind::choice,field,Command::none,Page::matrix_test_suite,0,label,
-        "Set wrong-key power relative to the intended signal. Skip omits the run. No overlap tests the intended signal alone. False Admissions ignores these settings.");
-    value.slot=slot;
-    value.open_upward=true;
-    return value;
-}
-Control suite_fhss(Slot slot,Field field,const char* label,const char* help) {
+Control suite_choice(Slot slot,Field field,const char* label,const char* help) {
     auto value=matrix_page(Kind::choice,field,Command::none,Page::matrix_test_suite,0,label,help);
     value.slot=slot;
     value.open_upward=true;
     return value;
+}
+Control suite_overlap(Slot slot,Field field,const char* label) {
+    return suite_choice(slot,field,label,
+        "Set wrong-key power relative to the intended signal. Skip omits the run. No overlap tests the intended signal alone. False Admissions ignores these settings.");
+}
+Control suite_carrier(Slot slot,Field field,const char* label) {
+    return suite_choice(slot,field,label,
+        "Helper power includes DATA. Aux only keeps DATA and sends the beacon without pilots. "
+        "None keeps DATA alone. False Admissions ignores this setting.");
 }
 Control suite_activity(Slot slot,Bitmap bitmap,const char* label,const char* help) {
     auto value=control(Kind::bitmap,Field::count,Command::none,bitmap,Page::matrix_test_suite,0,label,help);
@@ -154,6 +156,7 @@ bool owns(Field field) {
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
            (field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3)||
            (field>=Field::matrix_suite_fhss_4&&field<=Field::matrix_suite_loss_6)||
+           (field>=Field::matrix_suite_carrier_1&&field<=Field::matrix_suite_loss_7)||
            field==Field::matrix_qr_brightness||field==Field::matrix_link_tuned_rf_error||
            field==Field::matrix_link_if_frequency||field==Field::matrix_link_if_oscillator||
            field==Field::matrix_link_capture||field==Field::matrix_preamble_repeats||
@@ -629,25 +632,38 @@ const std::vector<Control>& screen() {
         suite_overlap(Slot::matrix_suite_overlap_2,Field::matrix_suite_overlap_2,"Run 2 wrong-key overlap"),
         suite_overlap(Slot::matrix_suite_overlap_3,Field::matrix_suite_overlap_3,"Run 3 wrong-key overlap"),
         suite_panel_control(Slot::none,Kind::label,Slot::matrix_suite_overlap_note,Command::none,
-                            "Relative to intended signal · False Admissions ignores these settings"),
-        suite_fhss(Slot::matrix_suite_fhss_4,Field::matrix_suite_fhss_4,"Run 4 FHSS",
+                            "Overlap and carrier levels in dB are relative to DATA · False Admissions ignores these settings"),
+        suite_carrier(Slot::matrix_suite_carrier_1,Field::matrix_suite_carrier_1,"Run 1 carrier"),
+        suite_carrier(Slot::matrix_suite_carrier_2,Field::matrix_suite_carrier_2,"Run 2 carrier"),
+        suite_carrier(Slot::matrix_suite_carrier_3,Field::matrix_suite_carrier_3,"Run 3 carrier"),
+        suite_choice(Slot::matrix_suite_fhss_4,Field::matrix_suite_fhss_4,"Run 4 FHSS",
                    "Skip omits this run. Fake: List uses the last list applied on Matrix FHSS. False Admissions ignores this setting."),
-        suite_fhss(Slot::matrix_suite_dwell_4,Field::matrix_suite_dwell_4,"Run 4 FHSS dwell",
+        suite_choice(Slot::matrix_suite_dwell_4,Field::matrix_suite_dwell_4,"Run 4 FHSS dwell",
                    "Select the dwell duration for run 4. False Admissions ignores this setting."),
-        suite_fhss(Slot::matrix_suite_loss_4,Field::matrix_suite_loss_4,"Run 4 FHSS loss",
+        suite_choice(Slot::matrix_suite_loss_4,Field::matrix_suite_loss_4,"Run 4 FHSS loss",
                    "Each transmitted dwell has this chance of obstruction. Half the time the signal is lost, otherwise the noise floor rises 90 dB. False Admissions ignores this setting."),
-        suite_fhss(Slot::matrix_suite_fhss_5,Field::matrix_suite_fhss_5,"Run 5 FHSS",
+        suite_carrier(Slot::matrix_suite_carrier_4,Field::matrix_suite_carrier_4,"Run 4 carrier"),
+        suite_choice(Slot::matrix_suite_fhss_5,Field::matrix_suite_fhss_5,"Run 5 FHSS",
                    "Skip omits this run. Fake: List uses the last list applied on Matrix FHSS. False Admissions ignores this setting."),
-        suite_fhss(Slot::matrix_suite_dwell_5,Field::matrix_suite_dwell_5,"Run 5 FHSS dwell",
+        suite_choice(Slot::matrix_suite_dwell_5,Field::matrix_suite_dwell_5,"Run 5 FHSS dwell",
                    "Select the dwell duration for run 5. False Admissions ignores this setting."),
-        suite_fhss(Slot::matrix_suite_loss_5,Field::matrix_suite_loss_5,"Run 5 FHSS loss",
+        suite_choice(Slot::matrix_suite_loss_5,Field::matrix_suite_loss_5,"Run 5 FHSS loss",
                    "Each transmitted dwell has this chance of obstruction. Half the time the signal is lost, otherwise the noise floor rises 90 dB. False Admissions ignores this setting."),
-        suite_fhss(Slot::matrix_suite_fhss_6,Field::matrix_suite_fhss_6,"Run 6 FHSS",
+        suite_carrier(Slot::matrix_suite_carrier_5,Field::matrix_suite_carrier_5,"Run 5 carrier"),
+        suite_choice(Slot::matrix_suite_fhss_6,Field::matrix_suite_fhss_6,"Run 6 FHSS",
                    "Skip omits this run. Fake: List uses the last list applied on Matrix FHSS. False Admissions ignores this setting."),
-        suite_fhss(Slot::matrix_suite_dwell_6,Field::matrix_suite_dwell_6,"Run 6 FHSS dwell",
+        suite_choice(Slot::matrix_suite_dwell_6,Field::matrix_suite_dwell_6,"Run 6 FHSS dwell",
                    "Select the dwell duration for run 6. False Admissions ignores this setting."),
-        suite_fhss(Slot::matrix_suite_loss_6,Field::matrix_suite_loss_6,"Run 6 FHSS loss",
+        suite_choice(Slot::matrix_suite_loss_6,Field::matrix_suite_loss_6,"Run 6 FHSS loss",
                    "Each transmitted dwell has this chance of obstruction. Half the time the signal is lost, otherwise the noise floor rises 90 dB. False Admissions ignores this setting."),
+        suite_carrier(Slot::matrix_suite_carrier_6,Field::matrix_suite_carrier_6,"Run 6 carrier"),
+        suite_choice(Slot::matrix_suite_fhss_7,Field::matrix_suite_fhss_7,"Run 7 FHSS",
+                   "Skip omits this run. Fake: List uses the last list applied on Matrix FHSS. False Admissions ignores this setting."),
+        suite_choice(Slot::matrix_suite_dwell_7,Field::matrix_suite_dwell_7,"Run 7 FHSS dwell",
+                   "Select the dwell duration for run 7. False Admissions ignores this setting."),
+        suite_choice(Slot::matrix_suite_loss_7,Field::matrix_suite_loss_7,"Run 7 FHSS loss",
+                   "Each transmitted dwell has this chance of obstruction. Half the time the signal is lost, otherwise the noise floor rises 90 dB. False Admissions ignores this setting."),
+        suite_carrier(Slot::matrix_suite_carrier_7,Field::matrix_suite_carrier_7,"Run 7 carrier"),
         [] {
             auto value=matrix_page(Kind::text,Field::matrix_fhss_list,Command::none,Page::matrix_fhss,0,
                 "RF Shift frequency list",

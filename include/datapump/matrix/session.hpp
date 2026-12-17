@@ -272,6 +272,11 @@ double playback_fhss_shift(const Profile&, const Crypto&, const PlaybackFhssSche
 std::uint64_t simulation_source_workspace_bytes(const Profile&, std::size_t payload_count,
                                                 const std::optional<HelperTransmit>& = {}, bool overlap = false,
                                                 bool fhss_loss = false);
+// Add the carrier generator, quiet intervals, optional device staging and
+// optional receive monitor to a source workspace estimate.
+std::uint64_t simulation_carrier_workspace_bytes(std::uint64_t source_bytes, std::uint64_t quiet_count,
+                                                 bool declared_oscillators, bool hopping,
+                                                 bool monitor_auxiliary, double carrier_radius_hz);
 std::uint64_t simulation_false_admission_source_workspace_bytes(const Profile&);
 
 // Transmit observers see the bounded pre-channel display. The final observer

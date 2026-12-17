@@ -65,7 +65,10 @@ enum class Field {
     matrix_suite_dwell_4, matrix_suite_dwell_5, matrix_suite_dwell_6,
     matrix_suite_loss_4, matrix_suite_loss_5, matrix_suite_loss_6,
     matrix_carrier_power, matrix_carrier_ratio,
-    matrix_carrier_callsign, matrix_aux_only, matrix_carrier_status, count
+    matrix_carrier_callsign, matrix_aux_only, matrix_carrier_status,
+    matrix_suite_carrier_1, matrix_suite_carrier_2, matrix_suite_carrier_3,
+    matrix_suite_carrier_4, matrix_suite_carrier_5, matrix_suite_carrier_6, matrix_suite_carrier_7,
+    matrix_suite_fhss_7, matrix_suite_dwell_7, matrix_suite_loss_7, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

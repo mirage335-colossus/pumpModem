@@ -93,6 +93,9 @@ enum class Slot {
     matrix_clock_suite_frame, matrix_clock_suite_title, matrix_clock_suite_settings, matrix_clock_suite_run,
     matrix_carrier_power, matrix_carrier_ratio,
     matrix_carrier_callsign, matrix_aux_only, matrix_carrier_status,
+    matrix_suite_carrier_1, matrix_suite_carrier_2, matrix_suite_carrier_3,
+    matrix_suite_carrier_4, matrix_suite_carrier_5, matrix_suite_carrier_6, matrix_suite_carrier_7,
+    matrix_suite_fhss_7, matrix_suite_dwell_7, matrix_suite_loss_7,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -255,35 +258,39 @@ struct DesktopLayout {
             Slot::matrix_false_suite_vhf_gpsdo,Slot::matrix_false_suite_uhf_ic,Slot::matrix_false_suite_uhf_gpsdo},
             matrix_false_suite_actions_y+2*matrix_suite_action_row_step);
 
-        constexpr int matrix_overlap_y=matrix_false_suite_y+matrix_suite_height+
-            2*matrix_suite_action_row_step+matrix_suite_gap+label_height;
+        constexpr int matrix_run_note_y=matrix_false_suite_y+matrix_suite_height+
+            2*matrix_suite_action_row_step+matrix_suite_gap;
+        out[Slot::matrix_suite_overlap_note]={matrix_suite_x,matrix_run_note_y,matrix_suite_width,label_height};
+        constexpr int matrix_overlap_y=matrix_run_note_y+label_height+matrix_suite_gap+label_height;
+        constexpr int run_row_step=unslotted_height+matrix_suite_gap+label_height;
         constexpr std::array overlap_slots{Slot::matrix_suite_overlap_1,Slot::matrix_suite_overlap_2,
                                            Slot::matrix_suite_overlap_3};
-        const int overlap_width=std::max(0,std::min(196,(matrix_suite_width-2*matrix_suite_gap)/3));
-        for(std::size_t i=0;i<overlap_slots.size();++i)
-            out[overlap_slots[i]]={matrix_suite_x+int(i)*(overlap_width+matrix_suite_gap),
-                matrix_overlap_y,overlap_width,unslotted_height};
-        const int note_offset=int(overlap_slots.size())*(overlap_width+matrix_suite_gap);
-        out[Slot::matrix_suite_overlap_note]={matrix_suite_x+note_offset,matrix_overlap_y,
-            std::max(0,matrix_suite_width-note_offset),unslotted_height};
+        constexpr std::array carrier_slots{Slot::matrix_suite_carrier_1,Slot::matrix_suite_carrier_2,
+                                           Slot::matrix_suite_carrier_3};
+        const int overlap_width=std::max(0,(matrix_suite_width-2*matrix_suite_gap)/3);
+        for(std::size_t i=0;i<overlap_slots.size();++i) {
+            const int x=matrix_suite_x+int(i)*(overlap_width+matrix_suite_gap);
+            out[overlap_slots[i]]={x,matrix_overlap_y,overlap_width,unslotted_height};
+            out[carrier_slots[i]]={x,matrix_overlap_y+run_row_step,overlap_width,unslotted_height};
+        }
         constexpr std::array suite_toolbar{
             std::pair{Slot::matrix_suite_run_all,4},std::pair{Slot::matrix_suite_cancel,2},
             std::pair{Slot::matrix_suite_test_to_fail,3},std::pair{Slot::matrix_suite_status,9},
             std::pair{Slot::matrix_suite_cpu_activity,3},std::pair{Slot::matrix_suite_gpu_activity,3}};
-        constexpr int matrix_fhss_suite_y=matrix_overlap_y+unslotted_height+matrix_suite_gap+label_height;
+        constexpr int matrix_fhss_suite_y=matrix_overlap_y+2*run_row_step;
         constexpr std::array fhss_suite_rows{
-            std::array{Slot::matrix_suite_fhss_4,Slot::matrix_suite_dwell_4,Slot::matrix_suite_loss_4},
-            std::array{Slot::matrix_suite_fhss_5,Slot::matrix_suite_dwell_5,Slot::matrix_suite_loss_5},
-            std::array{Slot::matrix_suite_fhss_6,Slot::matrix_suite_dwell_6,Slot::matrix_suite_loss_6}};
-        const int fhss_suite_column_width=std::max(0,(matrix_suite_width-2*matrix_suite_gap)/3);
+            std::array{Slot::matrix_suite_fhss_4,Slot::matrix_suite_dwell_4,Slot::matrix_suite_loss_4,Slot::matrix_suite_carrier_4},
+            std::array{Slot::matrix_suite_fhss_5,Slot::matrix_suite_dwell_5,Slot::matrix_suite_loss_5,Slot::matrix_suite_carrier_5},
+            std::array{Slot::matrix_suite_fhss_6,Slot::matrix_suite_dwell_6,Slot::matrix_suite_loss_6,Slot::matrix_suite_carrier_6},
+            std::array{Slot::matrix_suite_fhss_7,Slot::matrix_suite_dwell_7,Slot::matrix_suite_loss_7,Slot::matrix_suite_carrier_7}};
+        const int fhss_suite_column_width=std::max(0,(matrix_suite_width-3*matrix_suite_gap)/4);
         for(std::size_t row=0;row<fhss_suite_rows.size();++row)
             for(std::size_t column=0;column<fhss_suite_rows[row].size();++column)
                 out[fhss_suite_rows[row][column]]={
                     matrix_suite_x+int(column)*(fhss_suite_column_width+matrix_suite_gap),
-                    matrix_fhss_suite_y+int(row)*(unslotted_height+label_height+matrix_suite_gap),
+                    matrix_fhss_suite_y+int(row)*run_row_step,
                     fhss_suite_column_width,unslotted_height};
-        constexpr int matrix_suite_toolbar_y=matrix_fhss_suite_y+
-            2*(unslotted_height+label_height+matrix_suite_gap)+unslotted_height+matrix_suite_gap;
+        constexpr int matrix_suite_toolbar_y=matrix_fhss_suite_y+int(fhss_suite_rows.size())*run_row_step-label_height;
         const int toolbar_width=std::max(0,matrix_suite_width-int(suite_toolbar.size()-1)*matrix_suite_gap);
         int toolbar_weight=0;
         for(const auto& [slot,weight]:suite_toolbar)toolbar_weight+=weight;

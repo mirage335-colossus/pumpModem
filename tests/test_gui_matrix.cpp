@@ -5673,11 +5673,15 @@ void matrix_test_suite_admits_long_cases_with_headroom() {
 }
 
 constexpr std::array matrix_suite_fhss_fields{
-    ui::Field::matrix_suite_fhss_4,ui::Field::matrix_suite_fhss_5,ui::Field::matrix_suite_fhss_6};
+    ui::Field::matrix_suite_fhss_4,ui::Field::matrix_suite_fhss_5,ui::Field::matrix_suite_fhss_6,ui::Field::matrix_suite_fhss_7};
 constexpr std::array matrix_suite_dwell_fields{
-    ui::Field::matrix_suite_dwell_4,ui::Field::matrix_suite_dwell_5,ui::Field::matrix_suite_dwell_6};
+    ui::Field::matrix_suite_dwell_4,ui::Field::matrix_suite_dwell_5,ui::Field::matrix_suite_dwell_6,ui::Field::matrix_suite_dwell_7};
 constexpr std::array matrix_suite_loss_fields{
-    ui::Field::matrix_suite_loss_4,ui::Field::matrix_suite_loss_5,ui::Field::matrix_suite_loss_6};
+    ui::Field::matrix_suite_loss_4,ui::Field::matrix_suite_loss_5,ui::Field::matrix_suite_loss_6,ui::Field::matrix_suite_loss_7};
+constexpr std::array matrix_suite_carrier_fields{
+    ui::Field::matrix_suite_carrier_1,ui::Field::matrix_suite_carrier_2,ui::Field::matrix_suite_carrier_3,
+    ui::Field::matrix_suite_carrier_4,ui::Field::matrix_suite_carrier_5,ui::Field::matrix_suite_carrier_6,
+    ui::Field::matrix_suite_carrier_7};
 
 void matrix_suite_fhss_runs() {
     using namespace matrix_ui;
@@ -5691,6 +5695,7 @@ void matrix_suite_fhss_runs() {
     check(runs[0].channels.mode==Mode::fcc&&runs[0].channels.dwell_ms==400&&
           runs[1].channels.mode==Mode::fcc&&runs[1].channels.dwell_ms==20000&&
           runs[2].channels.mode==Mode::fcc&&runs[2].channels.dwell_ms==40000&&
+          runs[3].channels.mode==Mode::fcc&&runs[3].channels.dwell_ms==400&&
           std::ranges::all_of(runs,[](const auto& run) {return run.loss_percent==30;}),
           "Matrix FHSS suite defaults changed");
 
@@ -5699,13 +5704,13 @@ void matrix_suite_fhss_runs() {
     runs[1].channels.mode=Mode::eu;
     runs[1].loss_percent=1;
     const auto fcc=expand_suite_runs(baseline,skip_overlaps,runs);
-    check(fcc.size()==3&&fcc[0].plan.fits,"EME FCC FHSS run was not admitted");
+    check(fcc.size()==4&&fcc[0].plan.fits,"EME FCC FHSS run was not admitted");
     const auto& shifts=fcc[0].plan.profile.fhss.shifts_hz;
     check(shifts.size()>=2,"FCC FHSS plan did not provide a channel list");
     runs[2].channels={.mode=Mode::list,.dwell_ms=400,.shifts_hz={shifts[0],shifts[1]}};
     runs[2].loss_percent=95;
     const auto expanded=expand_suite_runs(baseline,skip_overlaps,runs);
-    check(expanded.size()==3,"Independent FHSS suite runs were not expanded");
+    check(expanded.size()==4,"Independent FHSS suite runs were not expanded");
     for(std::size_t i=0;i<expanded.size();++i) {
         const auto& test=expanded[i];
         const auto inputs=suite_case_link_inputs(test);
@@ -5730,33 +5735,37 @@ void matrix_suite_fhss_runs() {
     skipped[1].channels={};
     skipped[2].channels.shifts_hz.clear();
     const auto partial=expand_suite_runs(baseline,skip_overlaps,skipped);
-    check(partial.size()==2&&partial[0].run==4&&partial[1].run==6&&!partial[1].plan.fits&&
+    check(partial.size()==3&&partial[0].run==4&&partial[1].run==6&&!partial[1].plan.fits&&
+          partial[2].run==7&&partial[2].carrier&&
           partial[1].plan.limit.find("Apply a list")!=std::string::npos,
           "Skipped or unapplied FHSS runs were incorrectly admitted");
     const auto mixed=expand_suite_runs(baseline,std::array<std::string_view,3>{"skip","-3dB","skip"},runs);
-    check(mixed.size()==4&&mixed[0].run==2&&mixed[0].overlap_db==-3.&&
+    check(mixed.size()==5&&mixed[0].run==2&&mixed[0].overlap_db==-3.&&
           !mixed[0].fhss.channels.enabled()&&mixed[1].run==4&&!mixed[1].overlap_db,
           "FHSS runs inherited a legacy wrong-key overlap");
     const auto hf=plan_suite_case(SpreadTestSuite::hf_mediocre,"none","HF",{});
     check(hf&&hf->plan.fits,"HF baseline was not admitted");
     const auto hf_runs=expand_suite_runs(std::array{*hf},skip_overlaps,default_suite_fhss_runs());
-    check(hf_runs.size()==3&&hf_runs[0].plan.fits&&hf_runs[0].path_loss_db<hf->path_loss_db&&
+    check(hf_runs.size()==4&&hf_runs[0].plan.fits&&hf_runs[0].path_loss_db<hf->path_loss_db&&
           hf_runs[0].plan.profile.fhss.dwell_ms==400,
           "Short-dwell FHSS run failed to search the supported HF loss grid");
     const auto sub9=plan_suite_case(SpreadTestSuite::sub9_tcxo,"none","Sub9",{});
     check(sub9&&sub9->plan.fits,"Sub9 baseline was not admitted");
     const std::array sub9_baseline{*sub9};
     const auto unsupported=expand_suite_runs(sub9_baseline,skip_overlaps,runs);
-    check(unsupported.size()==3&&std::ranges::none_of(unsupported,[](const auto& test) {
+    check(unsupported.size()==4&&std::ranges::none_of(unsupported,[](const auto& test) {
         return test.plan.fits;
     }),"An unsupported Sub9 FHSS run was admitted");
     const auto admissions=plan_false_admission_suite(SpreadTestSuite::acoustic);
-    const auto unchanged=expand_suite_runs(admissions,skip_overlaps,runs);
+    auto carriers=default_suite_carriers;
+    carriers.fill("Aux only -10dB");
+    const auto unchanged=expand_suite_runs(admissions,skip_overlaps,runs,carriers);
     check(admissions.size()==2&&unchanged.size()==2,"FHSS changed the False Admissions case count");
     for(std::size_t i=0;i<unchanged.size();++i)
         check(unchanged[i].admission_test==admissions[i].admission_test&&unchanged[i].run==0&&
               !unchanged[i].fhss.channels.enabled()&&!unchanged[i].plan.profile.fhss.enabled()&&
-              unchanged[i].path_loss_db==admissions[i].path_loss_db,
+              unchanged[i].path_loss_db==admissions[i].path_loss_db&&!unchanged[i].carrier&&
+              !unchanged[i].plan.search.track_helper,
               "FHSS settings leaked into False Admissions");
 
     unsigned progress=0;
@@ -5781,6 +5790,71 @@ void matrix_suite_fhss_runs() {
     const auto noisy=metric(" with +90 dB noise");
     check(transmitted>0&&attenuated<=transmitted&&noisy<=transmitted-attenuated,
           "Obstructed FHSS suite reported inconsistent dwell counts");
+
+    // The same relative Helper selection follows the DATA declaration of
+    // each suite. Run 7 stays independent even when Run 4 has 99% loss.
+    for(const auto* batch:{&expanded,&hf_runs}) {
+        const auto& seventh=batch->back();
+        const auto watts=batch==&expanded?1500.:.001;
+        check(seventh.run==7&&seventh.plan.fits&&!seventh.overlap_db&&seventh.carrier&&
+              seventh.fhss.loss_percent==30&&seventh.plan.profile.fhss.dwell_ms==400&&
+              seventh.plan.search.track_helper&&seventh.carrier->data_watts==watts&&
+              std::abs(seventh.carrier->helper_watts/watts-std::pow(10.,1.3))<1.e-10&&
+              std::ranges::none_of(*batch|std::views::take(3),[](const auto& c){return c.carrier.has_value();}),
+              "Matrix Run 7 did not use its independent relative Helper budget");
+    }
+    const auto& seventh=expanded.back();
+    check(suite_case_memory(seventh,2,0,0,0)>suite_case_memory(expanded.front(),2,0,0,0),
+          "Matrix suite admission omitted carrier source storage");
+    const auto replay=simulate_suite_case(seventh,matrix::Compute::cpu,0x15493,
+        matrix::UtcTime{1'800'000'000s},[](double,const matrix::Processing&){},{},2);
+    check(replay.receive_service&&replay.receive_service->capture_seconds>0&&
+          replay.detail.find(" transmitted dwells")!=std::string::npos,
+          "Run 7 did not complete a real obstructed FHSS simulation");
+
+    // Use the real transmitter to check how each choice divides power.
+    constexpr std::array fixed_watts{.002,.1,4.,40.,1500.};
+    constexpr std::array relative_db{3.,13.,16.,17.,26.,42.};
+    constexpr std::array aux_db{3.,-3.,-10.};
+    for(std::size_t i=1;i<suite_carrier_choices.size();++i) {
+        auto test=*hf;
+        apply_suite_carrier(test,suite_carrier_choices[i].name);
+        check(test.plan.fits&&test.carrier&&test.carrier->data_watts==.001,
+              "HF run changed DATA power or lost its carrier");
+        const matrix::CarrierWaveform source(test.plan.profile,*test.carrier,0,test.plan.profile.block_samples());
+        const auto aux_first=1+fixed_watts.size()+relative_db.size();
+        const auto expected=i<aux_first ?
+            (i<=fixed_watts.size()?fixed_watts.at(i-1):.001*std::pow(10.,relative_db.at(i-1-fixed_watts.size())/10.))-.001 :
+            .001*std::pow(10.,aux_db.at(i-aux_first)/10.);
+        check((source.pilot_watts()>0)==(i<aux_first)&&test.plan.search.track_helper==(i<aux_first)&&
+              std::abs(source.auxiliary_watts()+source.pilot_watts()-expected)<expected*1.e-10,
+              "Matrix run did not use the selected Helper budget or Aux-only power");
+    }
+
+    const std::array hf_baseline{*hf};
+    carriers[0]="Helper Carrier 100mW";
+    carriers[1]="None";
+    carriers[6]="None";
+    const auto custom=expand_suite_runs(hf_baseline,default_wrong_key_overlap_choices,runs,carriers);
+    check(custom.size()==7&&custom[0].carrier&&custom[0].plan.search.track_helper&&
+          custom[0].carrier->helper_watts==.1&&custom[0].overlap_db==-20.&&
+          !custom[1].carrier&&custom[1].overlap_db==-3.&&!custom[6].carrier&&
+          !custom[6].plan.search.track_helper&&custom[6].fhss.channels.enabled()&&
+          custom[2].carrier&&custom[3].carrier&&!custom[3].plan.search.track_helper&&
+          !hf->carrier&&!hf->plan.search.track_helper,
+          "Suite carrier selection leaked between runs or changed the cached plan");
+    const auto& aux=custom[2];
+    const matrix::CarrierWaveform beacon(aux.plan.profile,*aux.carrier,0,aux.plan.profile.block_samples());
+    check(beacon.pilot_watts()==0.&&std::abs(beacon.auxiliary_watts()-.0001)<1.e-12,
+          "Suite Aux only -10dB did not retain DATA and suppress pilots");
+    auto insufficient=planned.front();
+    apply_suite_carrier(insufficient,"Helper Carrier 1.5kW");
+    check(!insufficient.plan.fits&&!insufficient.carrier&&
+          insufficient.plan.limit.find("must exceed")!=std::string::npos,
+          "A Helper budget equal to DATA silently ran without pilots");
+    auto unavailable=*sub9;
+    apply_suite_carrier(unavailable,"Aux only +3dB");
+    check(!unavailable.plan.fits&&!unavailable.carrier,"Sub9 admitted an unavailable Auxiliary waveform");
 }
 
 void matrix_false_admission_suites() {
@@ -5855,6 +5929,8 @@ void matrix_false_admission_suites() {
     app.select(F::matrix_suite_overlap_1,"+3dB");
     app.select(F::matrix_suite_overlap_2,"-10dB");
     app.select(F::matrix_suite_overlap_3,"-20dB");
+    app.select(F::matrix_suite_carrier_1,"Aux only -10dB");
+    app.select(F::matrix_suite_carrier_7,"Helper Carrier +42dB");
     // Even with nondefault regular-run settings, False Admissions still
     // schedules exactly its background and wrong-key captures.
     for(std::size_t i=0;i<matrix_suite_fhss_fields.size();++i) {
@@ -5897,11 +5973,16 @@ void matrix_false_admission_suites() {
     check(app.field(F::matrix_suite_results).text.find("FHSS loss")==std::string::npos&&
           app.field(F::matrix_suite_results).text.find("Run 4 ·")==std::string::npos&&
           app.field(F::matrix_suite_results).text.find("Run 5 ·")==std::string::npos&&
-          app.field(F::matrix_suite_results).text.find("Run 6 ·")==std::string::npos,
-          "False Admissions applied the regular-suite FHSS settings");
+          app.field(F::matrix_suite_results).text.find("Run 6 ·")==std::string::npos&&
+          app.field(F::matrix_suite_results).text.find("Run 7 ·")==std::string::npos&&
+          app.field(F::matrix_suite_results).text.find("Helper Carrier")==std::string::npos&&
+          app.field(F::matrix_suite_results).text.find("Aux only")==std::string::npos,
+          "False Admissions applied the regular-suite FHSS or carrier settings");
     check(!app.control(run_all).enabled&&app.control(cancel).enabled,
         "Matrix False Admissions did not interlock suite actions");
-    for(std::size_t i=0;i<3;++i)
+    for(const auto field:matrix_suite_carrier_fields)
+        check(!app.control(matrix_page_control(field,page)).enabled,"Active suite allowed carrier changes");
+    for(std::size_t i=0;i<matrix_suite_fhss_fields.size();++i)
         check(!app.control(matrix_page_control(matrix_suite_fhss_fields[i],page)).enabled&&
               !app.control(matrix_page_control(matrix_suite_dwell_fields[i],page)).enabled&&
               !app.control(matrix_page_control(matrix_suite_loss_fields[i],page)).enabled,
@@ -5986,8 +6067,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         &matrix_page_control(F::matrix_suite_overlap_1,page),
         &matrix_page_control(F::matrix_suite_overlap_2,page),
         &matrix_page_control(F::matrix_suite_overlap_3,page)};
-    std::array<const ui::Control*,9> fhss_controls{};
-    for(std::size_t i=0;i<3;++i) {
+    std::array<const ui::Control*,3*matrix_suite_fhss_fields.size()> fhss_controls{};
+    for(std::size_t i=0;i<matrix_suite_fhss_fields.size();++i) {
         fhss_controls[3*i]=&matrix_page_control(matrix_suite_fhss_fields[i],page);
         fhss_controls[3*i+1]=&matrix_page_control(matrix_suite_dwell_fields[i],page);
         fhss_controls[3*i+2]=&matrix_page_control(matrix_suite_loss_fields[i],page);
@@ -6050,11 +6131,22 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               app.control(*overlap_controls[i]).enabled&&app.control(*overlap_controls[i]).label==
                   "Run "+std::to_string(i+1)+" wrong-key overlap",
               "Matrix omitted or mislabeled an editable run-specific overlap selector");
-    const std::array<std::string_view,3> default_dwells{"0.4","20","40"};
+    for(std::size_t i=0;i<matrix_suite_carrier_fields.size();++i) {
+        const auto field=matrix_suite_carrier_fields[i];
+        const auto& item=matrix_page_control(field,page);
+        const auto& state=app.field(field);
+        check(item.kind==ui::Kind::choice&&app.control(item).enabled&&app.control(item).visible&&
+              app.control(item).label=="Run "+std::to_string(i+1)+" carrier"&&
+              state.selected==(i==6?"Helper Carrier +13dB":"None")&&state.options.size()==15&&
+              std::ranges::equal(state.options,matrix_ui::suite_carrier_choices,{},
+                  &ui::Option::id,&matrix_ui::SuiteCarrierChoice::name),
+              "Matrix omitted a run-specific carrier choice or changed its default");
+    }
+    const std::array<std::string_view,4> default_dwells{"0.4","20","40","0.4"};
     const std::array<std::string_view,4> fhss_options{"skip","fake-fcc","fake-eu","fake-list"};
     const std::array<std::string_view,8> dwell_options{"auto","0.4","1","2","4","10","20","40"};
     const std::array<std::string_view,13> loss_options{"1","5","10","20","30","40","50","60","70","80","90","95","99"};
-    for(std::size_t i=0;i<3;++i) {
+    for(std::size_t i=0;i<matrix_suite_fhss_fields.size();++i) {
         const auto prefix="Run "+std::to_string(i+4)+" FHSS";
         const auto& mode=app.field(matrix_suite_fhss_fields[i]);
         const auto& dwell=app.field(matrix_suite_dwell_fields[i]);
@@ -6071,10 +6163,11 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     {
         // Exercise the default FHSS settings on the short Acoustic case,
         // then cancel before the rest of the suite tests.
+        app.select(F::matrix_suite_carrier_2,"Aux only -10dB");
         app.activate(run_acoustic);
         const auto deadline=std::chrono::steady_clock::now()+15s;
         const auto& log=app.field(F::matrix_suite_results).text;
-        while(log.find("Run 6 · Fake: FCC · 40 s dwell · 30% FHSS loss · ")==std::string::npos&&
+        while(log.find("Run 7 · Fake: FCC · 0.4 s dwell · 30% FHSS loss · Helper Carrier +13dB · ")==std::string::npos&&
               std::chrono::steady_clock::now()<deadline) {
             app.tick();
             std::this_thread::sleep_for(10ms);
@@ -6082,12 +6175,16 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         check(log.find("Run 4 · Fake: FCC · 0.4 s dwell · 30% FHSS loss · ")!=std::string::npos&&
               log.find("Run 5 · Fake: FCC · 20 s dwell · 30% FHSS loss · ")!=std::string::npos&&
               log.find("Run 6 · Fake: FCC · 40 s dwell · 30% FHSS loss · ")!=std::string::npos&&
+              log.find("Run 7 · Fake: FCC · 0.4 s dwell · 30% FHSS loss · Helper Carrier +13dB · ")!=std::string::npos&&
+              log.find("Run 2 · wrong key -3dB · Aux only -10dB · ")!=std::string::npos&&
               fhss_controls_enabled(false)&&app.control(cancel).enabled,
-              "Matrix did not queue and lock the three default FHSS runs");
+              "Matrix did not queue and lock the four FHSS runs with independent carrier settings");
         app.select(matrix_suite_fhss_fields[0],"skip");
         app.select(matrix_suite_dwell_fields[1],"1");
         app.select(matrix_suite_loss_fields[2],"99");
+        app.select(F::matrix_suite_carrier_7,"None");
         check(app.field(matrix_suite_fhss_fields[0]).selected=="fake-fcc"&&
+              app.field(F::matrix_suite_carrier_7).selected=="Helper Carrier +13dB"&&
               app.field(matrix_suite_dwell_fields[1]).selected=="20"&&
               app.field(matrix_suite_loss_fields[2]).selected=="30",
               "An active Matrix suite accepted a change to its FHSS snapshot");
@@ -6104,6 +6201,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
               app.field(F::matrix_suite_results).text.find("Queued")==std::string::npos,
               "Cancelling Matrix FHSS runs left controls locked or work queued");
         for(const auto field:matrix_suite_fhss_fields)app.select(field,"skip");
+        app.select(F::matrix_suite_carrier_2,"None");
     }
     app.select(overlap_fields[0],"skip");
     app.select(overlap_fields[1],"skip");
@@ -6139,10 +6237,11 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto overlap_layout0=layout_of(*overlap_controls[0]).frame;
     const auto overlap_layout1=layout_of(*overlap_controls[1]).frame;
     const auto overlap_layout2=layout_of(*overlap_controls[2]).frame;
-    constexpr std::array<std::array<ui::Field,3>,3> fhss_fields{{
+    constexpr std::array<std::array<ui::Field,3>,4> fhss_fields{{
         {F::matrix_suite_fhss_4,F::matrix_suite_dwell_4,F::matrix_suite_loss_4},
         {F::matrix_suite_fhss_5,F::matrix_suite_dwell_5,F::matrix_suite_loss_5},
-        {F::matrix_suite_fhss_6,F::matrix_suite_dwell_6,F::matrix_suite_loss_6}}};
+        {F::matrix_suite_fhss_6,F::matrix_suite_dwell_6,F::matrix_suite_loss_6},
+        {F::matrix_suite_fhss_7,F::matrix_suite_dwell_7,F::matrix_suite_loss_7}}};
     constexpr std::array<std::string_view,3> fhss_labels{" FHSS"," FHSS dwell"," FHSS loss"};
     const auto viewport=ui::matrix_page_rect(sizing.min_width,sizing.min_height);
     int previous_row_bottom=overlap_layout2.y+overlap_layout2.h;
@@ -7213,7 +7312,7 @@ void matrix_sub9_test_suites() {
     const auto outcome="Matrix Sub-9kHz did not complete one pass/fail replay per case and record its interruption\n"+
         status+"\n"+std::to_string(passed)+" passed, "+std::to_string(failed)+" failed with a DATA verdict, "+
         std::to_string(planned)+" planned 109 dB losses, "+std::to_string(interruptions)+" interruptions\n"+log;
-    const auto unsupported=3*cases.size();
+    const auto unsupported=matrix_suite_fhss_fields.size()*cases.size();
     check(app.control(run).enabled&&!app.control(cancel).enabled&&status.starts_with("Finished · ")&&
           status.ends_with(" · "+std::to_string(unsupported)+" skipped")&&
           count(" · Skipped · Matrix RF hopping is incompatible with Sub9")==unsupported&&

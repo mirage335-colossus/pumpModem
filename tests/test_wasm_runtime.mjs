@@ -535,11 +535,32 @@ assert.equal(control('Cancel')?.enabled,false);
 assert.equal(control('Test to Fail')?.kind,'toggle','Matrix Test Suites omitted the browser toggle');
 assert.equal(control('Test to Fail')?.checked,false,'Matrix Test Suites defaulted to continuous mode');
 const overlapLabels=[1,2,3].map(n=>`Run ${n} wrong-key overlap`);
-const fhssLabels=[4,5,6].flatMap(n=>[`Run ${n} FHSS`,`Run ${n} FHSS dwell`,`Run ${n} FHSS loss`]);
-const fhssDefaults=['fake-fcc','0.4','30','fake-fcc','20','30','fake-fcc','40','30'];
+const carrierLabels=[1,2,3,4,5,6,7].map(n=>`Run ${n} carrier`);
+const carrierOptions=['None','Helper Carrier 2mW','Helper Carrier 100mW','Helper Carrier 4W',
+    'Helper Carrier 40W','Helper Carrier 1.5kW','Helper Carrier +3dB','Helper Carrier +13dB',
+    'Helper Carrier +16dB','Helper Carrier +17dB','Helper Carrier +26dB','Helper Carrier +42dB',
+    'Aux only +3dB','Aux only -3dB','Aux only -10dB'];
+const carrierDefaults=['None','None','None','None','None','None','Helper Carrier +13dB'];
+assert.deepEqual(carrierLabels.map(label=>control(label)?.selected),carrierDefaults,
+    'Matrix Test Suites changed its carrier defaults');
+for(const label of carrierLabels) {
+    const field=control(label);
+    assert(field?.enabled,'A Matrix suite carrier selector is unavailable');
+    assert.deepEqual(field.options.map(o=>o.id),carrierOptions);
+    assert.deepEqual(field.options.map(o=>o.label),carrierOptions);
+}
+await act(2,control(carrierLabels[0]).id,'Helper Carrier 2mW');
+await act(2,control(carrierLabels[3]).id,'Aux only -10dB');
+await act(2,control(carrierLabels[6]).id,'Helper Carrier +42dB');
+assert.deepEqual(carrierLabels.map(label=>control(label)?.selected),
+    ['Helper Carrier 2mW','None','None','Aux only -10dB','None','None','Helper Carrier +42dB'],
+    'Changing one run changed another run’s carrier');
+for(let i=0;i<carrierLabels.length;i++)await act(2,control(carrierLabels[i]).id,carrierDefaults[i]);
+const fhssLabels=[4,5,6,7].flatMap(n=>[`Run ${n} FHSS`,`Run ${n} FHSS dwell`,`Run ${n} FHSS loss`]);
+const fhssDefaults=['fake-fcc','0.4','30','fake-fcc','20','30','fake-fcc','40','30','fake-fcc','0.4','30'];
 assert.deepEqual(fhssLabels.map(label=>control(label)?.selected),fhssDefaults,
     'Matrix Test Suites changed its FHSS defaults');
-for(const n of [4,5,6]) {
+for(const n of [4,5,6,7]) {
     assert.deepEqual(control(`Run ${n} FHSS`).options.map(o=>o.id),['skip','fake-fcc','fake-eu','fake-list']);
     assert.deepEqual(control(`Run ${n} FHSS dwell`).options.map(o=>o.id),['auto','0.4','1','2','4','10','20','40']);
     assert.deepEqual(control(`Run ${n} FHSS loss`).options.map(o=>o.id),
@@ -618,21 +639,26 @@ await wait(()=>suiteResults()?.startsWith('False Admissions')&&
     suiteResults().includes('Wrong-key transmission · Target 1200 s')&&
     /Rendered IQ samples CPU [1-9]/.test(suiteResults()));
 assert.doesNotMatch(suiteResults(),/Run [123] · /);
-assert.doesNotMatch(suiteResults(),/Run [456] · |FHSS loss/);
+assert.doesNotMatch(suiteResults(),/Run [4567] · |FHSS loss|Helper Carrier|Aux only/);
 await act(4,control('Cancel').id);
 await wait(()=>suiteResults()?.includes('Cancelled')&&control('False Admissions All Test Suites')?.enabled);
 assert(!suiteResults().includes(' · Failed'),'The browser could not start the Acoustic plan');
 for(let i=0;i<fhssLabels.length;i++)await act(2,control(fhssLabels[i]).id,fhssDefaults[i]);
-// Check the three FHSS runs on one short case, then cancel the batch.
+// Check the four FHSS runs on one short case, then cancel the batch.
+await act(2,control(carrierLabels[3]).id,'Aux only -10dB');
 await act(4,control('Acoustic - All Spreads').id);
-await wait(()=>suiteResults()?.includes('Run 4 · Fake: FCC · 0.4 s dwell · 30% FHSS loss · ')&&
+await wait(()=>suiteResults()?.includes('Run 4 · Fake: FCC · 0.4 s dwell · 30% FHSS loss · Aux only -10dB · ')&&
     suiteResults().includes('Run 5 · Fake: FCC · 20 s dwell · 30% FHSS loss · ')&&
-    suiteResults().includes('Run 6 · Fake: FCC · 40 s dwell · 30% FHSS loss · '));
+    suiteResults().includes('Run 6 · Fake: FCC · 40 s dwell · 30% FHSS loss · ')&&
+    suiteResults().includes('Run 7 · Fake: FCC · 0.4 s dwell · 30% FHSS loss · Helper Carrier +13dB · '));
 assert(fhssLabels.every(label=>!control(label).enabled),'An active suite allowed editing its FHSS settings');
+assert(carrierLabels.every(label=>!control(label).enabled),'An active suite allowed editing its carrier settings');
 await act(4,control('Cancel').id);
 await wait(()=>suiteResults()?.includes('Cancelled')&&control('Acoustic - All Spreads')?.enabled);
 assert(fhssLabels.every(label=>control(label).enabled),'Cancelling a suite left FHSS controls locked');
-for(const n of [4,5,6])await act(2,control(`Run ${n} FHSS`).id,'skip');
+assert(carrierLabels.every(label=>control(label).enabled),'Cancelling a suite left carrier controls locked');
+for(const n of [4,5,6,7])await act(2,control(`Run ${n} FHSS`).id,'skip');
+await act(2,control(carrierLabels[3]).id,carrierDefaults[3]);
 // Keep the full spread/plan checks below on the standalone baseline.
 await act(2,control(overlapLabels[0]).id,'skip');
 await act(2,control(overlapLabels[1]).id,'skip');
@@ -643,6 +669,7 @@ assert.equal([...suiteResults().matchAll(/ · Running\b/g)].length,1,'Browser su
 assert(snapshot.controls.some(item=>item.kind==='label'&&item.text?.includes('Browser runs one case at a time')),
     'Browser suite did not explain why the other cases are queued');
 assert(overlapLabels.every(label=>!control(label).enabled));
+assert(carrierLabels.every(label=>!control(label).enabled));
 assert.doesNotMatch(suiteResults(),/^Run [12] · /m);
 assert.equal([...suiteResults().matchAll(/^Run 3 · no overlap · /gm)].length,130);
 const combinedReport=suiteResults().replace(/^Run 3 · no overlap · /gm,'');

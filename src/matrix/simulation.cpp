@@ -2025,16 +2025,8 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
         settings.wrong_key_overlap_db.has_value(), settings.fhss_loss_percent != 0);
     if (settings.carrier) {
         const auto quiet = std::uint64_t(std::ranges::count(payloads, quiet_transmit_slot));
-        constexpr auto interval_bytes = sizeof(std::pair<SampleIndex, SampleIndex>);
-        const auto carrier_staging = settings.oscillators && !profile.fhss.enabled() ?
-            maximum_gpu_lanes * (20+20*detail::simulation_vulkan_maximum_carrier_records+
-                4*quiet)*sizeof(std::uint32_t) : 0;
-        const auto fixed = sizeof(CarrierWaveform) + carrier_staging +
-            (monitor_auxiliary ? AuxiliaryMonitor::working_bytes(search.carrier_radius_hz) : 0);
-        if (source_bytes > std::numeric_limits<std::uint64_t>::max() - fixed ||
-            quiet > (std::numeric_limits<std::uint64_t>::max() - source_bytes - fixed) / interval_bytes)
-            throw std::length_error("Matrix carrier source workspace exceeds its address range");
-        source_bytes += fixed + quiet * interval_bytes;
+        source_bytes = simulation_carrier_workspace_bytes(source_bytes, quiet, bool(settings.oscillators),
+            profile.fhss.enabled(), monitor_auxiliary, search.carrier_radius_hz);
     }
     if (uses_streamed_source(profile)) {
         const bool device_render = !profile.sub9() && !profile.fhss.enabled() && settings.oscillators &&
@@ -2173,6 +2165,25 @@ std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::siz
         (block_bytes && payload_count > (std::numeric_limits<std::uint64_t>::max() - halo_bytes - extra) / block_bytes))
         throw std::length_error("Matrix simulation source workspace exceeds its address range");
     return payload_count * block_bytes + halo_bytes + extra;
+}
+
+std::uint64_t simulation_carrier_workspace_bytes(std::uint64_t source_bytes, std::uint64_t quiet_count,
+        bool declared_oscillators, bool hopping, bool monitor_auxiliary, double carrier_radius_hz) {
+    // The device staging reservation includes four words per quiet interval
+    // for each lane, in addition to the interval vector on the host.
+    constexpr std::uint64_t word_bytes = sizeof(std::uint32_t);
+    constexpr std::uint64_t staging_base = maximum_gpu_lanes *
+        (20 + 20 * detail::simulation_vulkan_maximum_carrier_records) * word_bytes;
+    constexpr std::uint64_t staging_per_quiet = maximum_gpu_lanes * 4 * word_bytes;
+    constexpr std::uint64_t interval_bytes = sizeof(std::pair<SampleIndex, SampleIndex>);
+    const bool stage = declared_oscillators && !hopping;
+    const std::uint64_t fixed = sizeof(CarrierWaveform) + (stage ? staging_base : 0) +
+        (monitor_auxiliary ? AuxiliaryMonitor::working_bytes(carrier_radius_hz) : 0);
+    const auto maximum = std::numeric_limits<std::uint64_t>::max();
+    const auto per_quiet = interval_bytes + (stage ? staging_per_quiet : 0);
+    if (source_bytes > maximum - fixed || quiet_count > (maximum - source_bytes - fixed) / per_quiet)
+        throw std::length_error("Matrix carrier source workspace exceeds its address range");
+    return source_bytes + fixed + quiet_count * per_quiet;
 }
 
 std::uint64_t simulation_false_admission_source_workspace_bytes(const Profile& profile) {

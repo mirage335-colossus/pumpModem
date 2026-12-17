@@ -192,11 +192,16 @@ A complete pasted link command starts from the default IF, tuner and timing sett
 A partial command edits its supplied fields.
 The tab runs individual suites, all suites in a selected group, or all regular
 reception suites. Wrong-key runs 1–3 default to −20 dB, −3 dB and
-no overlap. Runs 4–6 each have **FHSS**, **FHSS dwell** and **FHSS loss**
-selectors. Their defaults are **Fake: FCC**, dwells of **0.4 s**, **20 s**
-and **40 s** respectively, and **30%** loss per transmitted dwell.
-**Skip** omits a run. The separate False Admissions group always runs
-its own background and wrong-key controls, independent of all six selectors.
+no overlap. Runs 4–7 have no wrong-key overlap. Each has **FHSS**,
+**FHSS dwell** and **FHSS loss** selectors. Their defaults are **Fake: FCC**,
+dwells of **0.4 s**, **20 s**, **40 s** and **0.4 s** respectively, and
+**30%** loss per transmitted dwell. **Skip** omits a run.
+
+All seven runs have independent carrier selectors. Runs 1–6 default to
+**None** and Run 7 defaults to **Helper Carrier +13dB**. **None** keeps the
+DATA test active. Each batch uses a snapshot of the selections, including
+when **Test to Fail** repeats a round. The separate False Admissions group
+always runs its own background and wrong-key controls independently.
 It shows CPU and GPU activity and admits concurrent cases on native builds.
 Completed replays log an estimated processing ceiling relative to real time,
 with receiver timing, scoring contention and concurrent-case overlap.

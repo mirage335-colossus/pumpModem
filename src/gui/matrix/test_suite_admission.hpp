@@ -33,9 +33,17 @@ inline std::uint64_t suite_case_memory(const SuiteCase& test, unsigned workers, 
         carrier = matrix::WorkspaceCarrier{paths, test.plan.estimated_carrier_centers,
                                            test.plan.estimated_carrier_projection_rows};
     }
-    const auto source_bytes = test.admission_test ? matrix::simulation_false_admission_source_workspace_bytes(profile) :
-        matrix::simulation_source_workspace_bytes(profile, suite_case_payloads(test).size(), {},
+    const auto payloads = test.admission_test ? std::span<const std::uint16_t>{} : suite_case_payloads(test);
+    auto source_bytes = test.admission_test ? matrix::simulation_false_admission_source_workspace_bytes(profile) :
+        matrix::simulation_source_workspace_bytes(profile, payloads.size(), {},
             test.overlap_db.has_value(), test.fhss.channels.enabled() && test.fhss.loss_percent != 0);
+    if (!test.admission_test && test.carrier) {
+        // Suite simulations use declared oscillators and do not request
+        // captured-IQ Auxiliary monitoring.
+        const auto quiet = std::uint64_t(std::ranges::count(payloads, matrix::quiet_transmit_slot));
+        source_bytes = matrix::simulation_carrier_workspace_bytes(source_bytes, quiet, true,
+            profile.fhss.enabled(), false, search.carrier_radius_hz);
+    }
     return matrix::estimate_workspace_bytes(profile, search,
         {.workers = workers, .renderer_adapters = renderer_adapters,
          .scoring_adapters = scoring_adapters, .simulation_source_bytes = source_bytes,

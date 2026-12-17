@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/execution.hpp"
+#include "datapump/matrix/carrier.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/tuning.hpp"
 
@@ -12,6 +13,7 @@
 #include <span>
 #include <stop_token>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -149,24 +151,29 @@ inline constexpr std::string_view false_admission_suite_name(SpreadTestSuite sui
     }
 }
 
+inline constexpr double suite_data_watts(SpreadTestSuite suite) {
+    if (suite == SpreadTestSuite::acoustic) return 1.;
+    if (is_eme_spread_test_suite(suite)) return eme_suite_power_watts;
+    if (is_vhf_uhf_spread_test_suite(suite)) return vhf_uhf_suite_power_watts;
+    return is_sub9_spread_test_suite(suite) ? .05 : .001;
+}
+
 inline matrix::LinkInputs spread_test_suite_link_inputs(SpreadTestSuite suite, std::string_view spread,
                                                       double path_loss_db, bool false_admissions = false) {
     const auto settings = spread_test_settings(suite);
+    const auto transmit_dbm = 10. * std::log10(suite_data_watts(suite) * 1000.);
     if (suite == SpreadTestSuite::acoustic)
-        return {.transmit_dbm = 30., .path_loss_db = path_loss_db, .noise_dbm_hz = -73.5,
+        return {.transmit_dbm = transmit_dbm, .path_loss_db = path_loss_db, .noise_dbm_hz = -73.5,
             .reserve_db = false_admissions ? false_admission_acoustic_reserve_db : acoustic_suite_margin_ceiling_db,
             .shift_hz = settings.shift_hz,
             .baseband_oscillator = settings.baseband_oscillator, .shift_oscillator = settings.shift_oscillator,
             .spread = spread, .oscillator_environment = matrix::OscillatorEnvironment::verified_lock};
     const bool sub9 = is_sub9_spread_test_suite(suite);
     const bool eme = is_eme_spread_test_suite(suite);
-    const bool vhf_uhf = is_vhf_uhf_spread_test_suite(suite);
     const bool wide_eme = is_eme_extended_spread_test_suite(suite);
     const auto environment = eme && !wide_eme ? matrix::OscillatorEnvironment::verified_lock :
         matrix::OscillatorEnvironment::automatic;
-    const auto transmit_mw = eme ? eme_suite_power_watts * 1000. :
-        (vhf_uhf ? vhf_uhf_suite_power_watts * 1000. : (sub9 ? 50. : 1.));
-    return {.transmit_dbm = 10. * std::log10(transmit_mw), .path_loss_db = path_loss_db,
+    return {.transmit_dbm = transmit_dbm, .path_loss_db = path_loss_db,
         .noise_dbm_hz = eme ? -178. : (sub9 ? -89. : -174.), .reserve_db = 3.,
         .shift_hz = settings.shift_hz, .baseband_oscillator = settings.baseband_oscillator,
         .shift_oscillator = settings.shift_oscillator, .spread = spread,
@@ -188,17 +195,45 @@ inline constexpr std::array wrong_key_overlap_choices{
 inline constexpr std::array<std::string_view,3> default_wrong_key_overlap_choices{
     "-20dB","-3dB","no overlap"};
 
+// Helper power includes DATA. Resolve relative settings against each
+// individual suite's transmitter, even in a multi-band batch.
+struct SuiteCarrierChoice {
+    std::string_view name;
+    double watts = 0.;
+    double relative_db = 0.;
+    std::string_view aux_only{};
+};
+inline constexpr std::array suite_carrier_choices{
+    SuiteCarrierChoice{.name="None"},
+    SuiteCarrierChoice{.name="Helper Carrier 2mW", .watts=.002},
+    SuiteCarrierChoice{.name="Helper Carrier 100mW", .watts=.1},
+    SuiteCarrierChoice{.name="Helper Carrier 4W", .watts=4.},
+    SuiteCarrierChoice{.name="Helper Carrier 40W", .watts=40.},
+    SuiteCarrierChoice{.name="Helper Carrier 1.5kW", .watts=1500.},
+    SuiteCarrierChoice{.name="Helper Carrier +3dB", .relative_db=3.},
+    SuiteCarrierChoice{.name="Helper Carrier +13dB", .relative_db=13.},
+    SuiteCarrierChoice{.name="Helper Carrier +16dB", .relative_db=16.},
+    SuiteCarrierChoice{.name="Helper Carrier +17dB", .relative_db=17.},
+    SuiteCarrierChoice{.name="Helper Carrier +26dB", .relative_db=26.},
+    SuiteCarrierChoice{.name="Helper Carrier +42dB", .relative_db=42.},
+    SuiteCarrierChoice{.name="Aux only +3dB", .aux_only="+3dB"},
+    SuiteCarrierChoice{.name="Aux only -3dB", .aux_only="-3dB"},
+    SuiteCarrierChoice{.name="Aux only -10dB", .aux_only="-10dB"}};
+using SuiteCarrierRuns = std::array<std::string,7>;
+inline const SuiteCarrierRuns default_suite_carriers{
+    "None","None","None","None","None","None","Helper Carrier +13dB"};
+
 // An off entry omits the run. A list is a snapshot of the last validated
 // Shift list, independent of the Console's current hopping mode.
 struct SuiteFhssRun {
     matrix::Fhss channels{};
     unsigned loss_percent = 30;
 };
-using SuiteFhssRuns = std::array<SuiteFhssRun,3>;
+using SuiteFhssRuns = std::array<SuiteFhssRun,4>;
 inline constexpr std::array suite_loss_percentages{1u,5u,10u,20u,30u,40u,50u,60u,70u,80u,90u,95u,99u};
 inline SuiteFhssRuns default_suite_fhss_runs() {
     SuiteFhssRuns result{};
-    constexpr std::array dwells{400u,20000u,40000u};
+    constexpr std::array dwells{400u,20000u,40000u,400u};
     for(std::size_t i=0;i<result.size();++i)
         result[i].channels={.mode=matrix::FhssMode::fcc,.dwell_ms=dwells[i]};
     return result;
@@ -215,12 +250,39 @@ struct SuiteCase {
     unsigned run = 0;
     std::optional<double> overlap_db{};
     SuiteFhssRun fhss{};
+    std::string_view carrier_label{};
+    std::optional<matrix::CarrierSettings> carrier{};
 
     double replay_block_en0_db() const { return std::min(100., plan.block_en0_db - attenuation_db); }
     double replay_cn0_db_hz() const {
         return plan.cn0_db_hz + (replay_block_en0_db() - plan.block_en0_db);
     }
 };
+
+inline void apply_suite_carrier(SuiteCase& test, std::string_view name) {
+    const auto choice=std::ranges::find(suite_carrier_choices,name,&SuiteCarrierChoice::name);
+    if(choice==suite_carrier_choices.end())
+        throw std::invalid_argument("Unknown Matrix suite carrier choice");
+    test.carrier_label={};
+    test.carrier.reset();
+    test.plan.search.track_helper=false;
+    if(test.admission_test || choice==suite_carrier_choices.begin())return;
+    test.carrier_label=choice->name;
+    if(!test.plan.fits)return;
+    const auto data=suite_data_watts(test.suite);
+    const auto total=choice->relative_db ? data*std::pow(10.,choice->relative_db/10.) : choice->watts;
+    const bool pilots=choice->aux_only.empty();
+    if(test.plan.profile.sub9() || (pilots && total<=data)) {
+        test.plan.fits=false;
+        test.plan.limit=test.plan.profile.sub9() ? "Sub9 IQ cannot carry the Matrix Auxiliary waveform" :
+            "Helper Carrier total power must exceed this suite's DATA power";
+        test.observer.reset();
+        return;
+    }
+    test.carrier=matrix::CarrierSettings{.data_watts=data,.helper_watts=total,
+        .aux_only=pilots ? "Off" : std::string(choice->aux_only)};
+    test.plan.search.track_helper=pilots;
+}
 
 // Applied to the per-run copies only. The cached link plans also serve the
 // ordinary HF Mediocre and aggregate suites.
@@ -303,7 +365,8 @@ inline std::optional<SuiteCase> plan_suite_case(SpreadTestSuite suite, std::stri
 
 template<class Choice>
 inline std::vector<SuiteCase> expand_suite_runs(std::span<const SuiteCase> planned,
-        const std::array<Choice,3>& choices,const SuiteFhssRuns& hopping={},std::stop_token stop={}) {
+        const std::array<Choice,3>& choices,const SuiteFhssRuns& hopping={},
+        const SuiteCarrierRuns& carriers=default_suite_carriers,std::stop_token stop={}) {
     std::vector<SuiteCase> expanded;
     for(const auto& base:planned) {
         if(base.admission_test) {
@@ -319,6 +382,7 @@ inline std::vector<SuiteCase> expand_suite_runs(std::span<const SuiteCase> plann
             auto test=base;
             test.run=unsigned(index+1);
             test.overlap_db=selected->relative_received_power_db;
+            apply_suite_carrier(test,carriers[test.run-1]);
             expanded.push_back(std::move(test));
         }
         for(std::size_t index=0;index<hopping.size();++index) {
@@ -346,6 +410,7 @@ inline std::vector<SuiteCase> expand_suite_runs(std::span<const SuiteCase> plann
                 }
             }
             test.run=unsigned(4+index);
+            apply_suite_carrier(test,carriers[test.run-1]);
             expanded.push_back(std::move(test));
         }
     }

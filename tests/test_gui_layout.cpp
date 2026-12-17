@@ -15,13 +15,15 @@ bool contains(Rect outer, Rect inner) {
         inner.x + inner.w <= outer.x + outer.w && inner.y + inner.h <= outer.y + outer.h;
 }
 bool contains_desktop_slot(Rect window,Slot slot,Rect rect) {
-    if(slot!=Slot::matrix_suite_results)return contains(window,rect);
-    // Only the suite result editor may extend below the physical window.
-    // Its page scrolls and reserves room for the vertical scrollbar.
-    const auto viewport=matrix_page_rect(window.w,window.h);
-    return rect.y>=viewport.y&&rect.y<=window.h&&rect.x>=viewport.x&&
-        rect.x+rect.w<=viewport.x+viewport.w-page_scrollbar_width&&
-        contains(Rect{window.x,window.y,window.w,window.h+160},rect);
+    const bool toolbar=slot>=Slot::matrix_suite_run_all&&slot<=Slot::matrix_suite_gpu_activity;
+    if(!toolbar&&slot!=Slot::matrix_suite_results)return contains(window,rect);
+    // At the end of the scroll range the complete toolbar and results
+    // must fit together, with the scrollbar outside their right edge.
+    auto viewport=matrix_page_rect(window.w,window.h);
+    const auto results=DesktopLayout(window.w,window.h)[Slot::matrix_suite_results];
+    viewport.y=std::max(viewport.y,results.y+results.h+margin-viewport.h);
+    viewport.w-=page_scrollbar_width;
+    return contains(viewport,rect);
 }
 void established_default() {
     const DesktopLayout layout;
@@ -690,15 +692,26 @@ void matrix_console_geometry() {
         const auto suite_toolbar=layout[Slot::matrix_suite_run_all];
         const auto suite_overlap=layout[Slot::matrix_suite_overlap_3];
         constexpr std::array fhss_rows{
-            std::array{Slot::matrix_suite_fhss_4,Slot::matrix_suite_dwell_4,Slot::matrix_suite_loss_4},
-            std::array{Slot::matrix_suite_fhss_5,Slot::matrix_suite_dwell_5,Slot::matrix_suite_loss_5},
-            std::array{Slot::matrix_suite_fhss_6,Slot::matrix_suite_dwell_6,Slot::matrix_suite_loss_6}};
+            std::array{Slot::matrix_suite_fhss_4,Slot::matrix_suite_dwell_4,Slot::matrix_suite_loss_4,Slot::matrix_suite_carrier_4},
+            std::array{Slot::matrix_suite_fhss_5,Slot::matrix_suite_dwell_5,Slot::matrix_suite_loss_5,Slot::matrix_suite_carrier_5},
+            std::array{Slot::matrix_suite_fhss_6,Slot::matrix_suite_dwell_6,Slot::matrix_suite_loss_6,Slot::matrix_suite_carrier_6},
+            std::array{Slot::matrix_suite_fhss_7,Slot::matrix_suite_dwell_7,Slot::matrix_suite_loss_7,Slot::matrix_suite_carrier_7}};
         int previous_bottom=suite_overlap.y+suite_overlap.h;
+        constexpr std::array carriers{Slot::matrix_suite_carrier_1,Slot::matrix_suite_carrier_2,Slot::matrix_suite_carrier_3};
+        int carrier_right=0;
+        for(const auto slot:carriers) {
+            const auto rect=layout[slot];
+            check(rect.w>=250&&rect.h>0&&rect.y-label_height>=previous_bottom&&rect.x>=carrier_right&&
+                  rect.x+rect.w<=suite_viewport.x+suite_viewport.w-page_scrollbar_width,
+                  "Matrix suite carrier controls must fit the scrollable viewport");
+            carrier_right=rect.x+rect.w;
+        }
+        previous_bottom=layout[carriers.front()].y+layout[carriers.front()].h;
         for(const auto& row:fhss_rows) {
             int previous_right=0;
             for(const auto slot:row) {
                 const auto rect=layout[slot];
-                check(rect.w>=200&&rect.h>0&&rect.y-label_height>=previous_bottom&&
+                check(rect.w>=(size.w>=min_width?250:200)&&rect.h>0&&rect.y-label_height>=previous_bottom&&
                       rect.x>=previous_right&&rect.x+rect.w<=suite_viewport.x+suite_viewport.w-page_scrollbar_width,
                       "Matrix suite FHSS controls must fit the scrollable viewport with room for labels");
                 previous_right=rect.x+rect.w;

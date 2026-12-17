@@ -14,6 +14,7 @@ constexpr double tau = 2 * std::numbers::pi;
 double auxiliary_power(std::string_view choice, double data) {
     if (choice == "+3dB") return data * std::pow(10., .3);
     if (choice == "-3dB") return data * std::pow(10., -.3);
+    if (choice == "-10dB") return data * .1;
     if (choice == "-20dB") return data * .01;
     if (choice == "40W") return 40;
     if (choice == "4W") return 4;
