@@ -2725,16 +2725,16 @@ void matrix_transmit_rejects_invalid_configuration() {
             !controller.enabled(C::matrix_run_operation)&&controller.field(F::matrix_link_status).text_tone==ui::TextTone::alert;
     };
     check(controller.enabled(C::matrix_transmit),"Matrix valid transmission was disabled");
-    controller.edit(F::matrix_cdma_channel,"Team");
+    controller.edit(F::matrix_fec_channel,"Team");
     check(blocked(),"Matrix accepted an uppercase channel for transmission");
-    controller.edit(F::matrix_cdma_channel,"dog25");
+    controller.edit(F::matrix_fec_channel,"dog25");
     check(blocked(),"Matrix accepted a mixed channel for transmission");
     controller.activate(C::matrix_transmit);
     controller.activate(C::matrix_transmit_noise);
     controller.activate(C::matrix_run_operation);
     check(audio_attempts==0,"An invalid channel allowed direct Matrix transmission");
-    controller.edit(F::matrix_cdma_channel,"field");
-    check(controller.enabled(C::matrix_transmit),"A corrected CDMA name did not restore transmission");
+    controller.edit(F::matrix_fec_channel,"field");
+    check(controller.enabled(C::matrix_transmit),"A corrected FEC name did not restore transmission");
     controller.select(F::matrix_fhss,"fake-list");
     check(blocked()&&controller.field(F::matrix_link_status).text=="Apply a list"&&
           controller.field(F::matrix_fhss_status).text_tone==ui::TextTone::alert,
@@ -3603,7 +3603,7 @@ void matrix_console_qr_preview_tracks_text_draft() {
     app.close();
 }
 
-void matrix_console_cdma_channels() {
+void matrix_console_fec_channels() {
     using F = ui::Field;
     using C = ui::Command;
     using namespace std::chrono_literals;
@@ -3612,21 +3612,27 @@ void matrix_console_cdma_channels() {
     app.start();
     app.select_page(ui::Page::console);
 
-    const auto& channel = matrix_console_field(F::matrix_cdma_channel);
+    const auto& channel = matrix_console_field(F::matrix_fec_channel);
     const auto& command = matrix_console_field(F::matrix_link_command);
     const auto& load = matrix_console_command(C::matrix_load_link_command);
     const auto view = app.control(channel);
-    const auto& state = app.field(F::matrix_cdma_channel);
+    const auto& state = app.field(F::matrix_fec_channel);
+    const std::string_view help(channel.help);
+    check(view.label == "FEC Channels" && help.find("Both stations must use the same channel") != std::string_view::npos &&
+          help.ends_with("Beware this is not Spread-Spectrum, SNR will degrade far more rapidly with overlapping frequency use "
+                         "due to competing FSK tones directly reducing quiet vs active tone energy and being indistinguishable "
+                         "before error correction."),
+          "Matrix FEC Channels lost its setup guidance or interference warning");
     check(channel.kind == ui::Kind::text && channel.byte_limit == 5 &&
           view.visible && view.enabled && state.text == "0" && state.options.size() == 12 &&
           state.options.back().id == "suggest" && state.options.back().label == "Suggest",
-          "Matrix Console did not expose editable CDMA presets and Suggest");
+          "Matrix Console did not expose editable FEC presets and Suggest");
     for (unsigned n = 0; n <= 10; ++n) {
         const auto id = std::to_string(n);
         const auto label = n ? id : "0 (default)";
         check(std::ranges::any_of(state.options, [&](const auto& option) {
                   return option.id == id && option.label == label;
-              }), "Matrix CDMA channel options have incorrect values or labels");
+              }), "Matrix FEC channel options have incorrect values or labels");
     }
     const auto settle = [&] {
         const auto deadline = std::chrono::steady_clock::now() + 2s;
@@ -3636,24 +3642,24 @@ void matrix_console_cdma_channels() {
             std::this_thread::sleep_for(10ms);
         }
         check(app.field(F::matrix_link_status).text == "Accepted",
-              "Matrix rejected a valid CDMA channel configuration");
+              "Matrix rejected a valid FEC channel configuration");
     };
     const auto exported_channel = [&] {
-        return launch_command::parse_matrix_link(app.field(F::matrix_link_command).text).cdma_channel.value_or("0");
+        return launch_command::parse_matrix_link(app.field(F::matrix_link_command).text).fec_channel.value_or("0");
     };
 
     app.preset(channel, "7");
     settle();
     check(state.text == "7" && exported_channel() == "7" &&
-          app.field(F::matrix_link_plan).text.find("Active channel 14001550.000 Hz · 25.000 Hz grid · CDMA 7") != std::string::npos,
-          "Matrix did not apply and export the selected CDMA channel");
+          app.field(F::matrix_link_plan).text.find("Active channel 14001550.000 Hz · 25.000 Hz grid · FEC channel 7") != std::string::npos,
+          "Matrix did not apply and export the selected FEC channel");
     for (const auto* invalid : {"", "Team", "a-b", "a b", "é", "25dog", "1e0", "dog25"}) {
         app.edit(channel, invalid);
         check(!app.enabled(C::matrix_start) && !app.enabled(C::matrix_preview) &&
               app.field(F::matrix_link_status).text_tone == ui::TextTone::alert &&
               app.field(F::matrix_link_status).text == "1–5 letters (a–z)\nor 1–5 digits" &&
               exported_channel() == "7",
-              "An invalid CDMA edit changed the active channel or allowed simulation");
+              "An invalid FEC edit changed the active channel or allowed simulation");
     }
     // Suggest can replace an invalid draft and repeat without leaving the action selected.
     for (unsigned i = 0; i < 3; ++i) {
@@ -3662,39 +3668,40 @@ void matrix_console_cdma_channels() {
         check(state.text.size() == 5 && state.text != previous && state.text.front() != '0' &&
               state.text.find_first_not_of("0123456789") == std::string::npos &&
               exported_channel() == state.text && app.enabled(C::matrix_start) &&
-              app.field(F::matrix_link_plan).text.find("CDMA " + state.text) != std::string::npos,
-              "Suggest did not apply a fresh five-digit CDMA channel from 10000 to 99999");
+              app.field(F::matrix_link_plan).text.find("FEC channel " + state.text) != std::string::npos,
+              "Suggest did not apply a fresh five-digit FEC channel from 10000 to 99999");
     }
     app.edit(channel, "field");
     settle();
     check(state.text == "field" && exported_channel() == "field" &&
-          app.field(F::matrix_link_plan).text.find("CDMA field") != std::string::npos &&
+          app.field(F::matrix_link_plan).text.find("FEC channel field") != std::string::npos &&
           app.enabled(C::matrix_start), "Matrix did not apply a full-length channel name");
     app.edit(channel, "fields");
     check(state.text == "field" && exported_channel() == "field",
-          "An overlength CDMA channel replaced the accepted name");
+          "An overlength FEC channel replaced the accepted name");
     const auto saved = app.field(F::matrix_link_command).text;
     app.toggle(F::developer_mode, true); // Link command editing is a Developer control.
     app.edit(command, "--path-loss-db 129");
     app.activate(load);
     settle();
     check(state.text == "field" && exported_channel() == "field",
-          "A partial Matrix link command lost the selected CDMA channel");
-    app.edit(command, "--cdma-channel 4");
+          "A partial Matrix link command lost the selected FEC channel");
+    app.edit(command, "--fec-channel 4");
     app.activate(load);
     settle();
-    check(state.text == "4" && exported_channel() == "4",
-          "Matrix did not load an explicit CDMA channel");
+    check(state.text == "4" && exported_channel() == "4" &&
+          app.field(F::matrix_link_command).text.find("--fec-channel 4") != std::string::npos,
+          "Matrix did not load and export the selected FEC channel");
     app.edit(command, saved);
     app.activate(load);
     settle();
     check(state.text == "field" && exported_channel() == "field",
-          "A saved Matrix link command did not restore its CDMA channel");
+          "A saved Matrix link command did not restore its FEC channel");
     app.toggle(F::developer_mode, false);
     app.select(F::matrix_link_preset, "hf");
     settle();
     check(state.text == "field" && exported_channel() == "field",
-          "A Matrix link preset unexpectedly changed the operating CDMA channel");
+          "A Matrix link preset unexpectedly changed the operating FEC channel");
     app.toggle(F::developer_mode, true);
     app.edit(command, "--tx-power 2mW --path-loss-db 130 --noise-dbm-hz -137 --extra-margin-db 10 "
         "--oscillator crystal --rf-oscillator ic-7100 --spread-preset ft8-disturbed "
@@ -3702,15 +3709,15 @@ void matrix_console_cdma_channels() {
     app.activate(load);
     settle();
     check(state.text == "0" && exported_channel() == "0",
-          "A complete legacy Matrix link command did not restore the default CDMA channel");
+          "A complete legacy Matrix link command did not restore the default FEC channel");
     app.edit(F::matrix_shift, "20");
     app.preset(channel, "10");
     check(app.field(F::matrix_link_plan).text.starts_with("Manual waveform settings") &&
-          app.field(F::matrix_link_plan).text.find("Active channel 14001575.000 Hz · 25.000 Hz grid · CDMA 10") != std::string::npos,
+          app.field(F::matrix_link_plan).text.find("Active channel 14001575.000 Hz · 25.000 Hz grid · FEC channel 10") != std::string::npos,
           "A Matrix channel change lost the manual shift or the accepted RF translation");
     app.edit(channel, "01");
     check(exported_channel() == "01" &&
-          app.field(F::matrix_link_plan).text.find("14001575.000 Hz · 25.000 Hz grid · CDMA 01") != std::string::npos,
+          app.field(F::matrix_link_plan).text.find("14001575.000 Hz · 25.000 Hz grid · FEC channel 01") != std::string::npos,
           "An exact named channel lost its leading zero or reset the manual waveform");
     app.close();
 }
@@ -7766,9 +7773,9 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
 
 int main(int argc,char* argv[]) {
     try {
-        if(argc==2&&std::string_view(argv[1])=="--cdma-channel") {
-            matrix_console_cdma_channels();
-            std::cout << "Matrix Console CDMA channel checks passed\n";
+        if(argc==2&&std::string_view(argv[1])=="--fec-channel") {
+            matrix_console_fec_channels();
+            std::cout << "Matrix Console FEC channel checks passed\n";
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--overlap") {
@@ -7864,7 +7871,7 @@ int main(int argc,char* argv[]) {
         matrix_clock_sync_controls();
         matrix_carrier_console_controls();
         matrix_fhss_controls_and_link_round_trip();
-        matrix_console_cdma_channels();
+        matrix_console_fec_channels();
         matrix_console_qr_preview_tracks_text_draft();
         matrix_console_applies_only_supported_plans();
         matrix_console_applies_sub9_carrier_presets();

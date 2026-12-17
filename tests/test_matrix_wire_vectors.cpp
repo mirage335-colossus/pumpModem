@@ -736,11 +736,11 @@ void check_named_channels(const datapump::Crypto& private_key) {
         std::vector<Schedule> schedules;
         std::vector<std::vector<double>> shifts;
         for (const auto label : labels) {
-            const auto channel = CdmaChannel::parse(label);
-            require(channel.text() == label, "Matrix changed a named CDMA spelling");
-            Profile profile{.epoch = 0x1020304050607080ULL, .cdma_channel = channel, .fhss = hops};
+            const auto channel = FecChannel::parse(label);
+            require(channel.text() == label, "Matrix changed a named FEC spelling");
+            Profile profile{.epoch = 0x1020304050607080ULL, .fec_channel = channel, .fhss = hops};
             profile.validate();
-            require(profile.channel_address().cdma_channel == channel, "Matrix lost the named channel address");
+            require(profile.channel_address().fec_channel == channel, "Matrix lost the named channel address");
             const auto count = 1 + (profile.block_samples() - 1) / profile.dwell_samples();
             const auto order = fhss_shifts(profile, key, ordinal, {}, 0, count);
             require(fhss_shifts(profile, key, ordinal, {}, 2, 3) ==
@@ -764,16 +764,16 @@ void check_named_channels(const datapump::Crypto& private_key) {
     LinkInputs link{.transmit_dbm = 30., .path_loss_db = 120., .noise_dbm_hz = -146.,
                     .shift_hz = 144000100., .shift_oscillator = "ic-7100", .spread = "hf-best",
                     .if_radio = IfRadio{10000000., "gpsdo-tcxo"}, .nominal_rf_shift_hz = 144e6,
-                    .cdma_channel = CdmaChannel::parse("01"), .fhss = {.mode = FhssMode::fcc, .dwell_ms = 1000}};
-    Profile manual{.cdma_channel = CdmaChannel::parse("a")};
+                    .fec_channel = FecChannel::parse("01"), .fhss = {.mode = FhssMode::fcc, .dwell_ms = 1000}};
+    Profile manual{.fec_channel = FecChannel::parse("a")};
     link.apply_channel(manual);
-    require(manual.cdma_channel.text() == "01", "Matrix link did not route the named CDMA channel");
+    require(manual.fec_channel.text() == "01", "Matrix link did not route the named FEC channel");
     const auto plan = plan_link(link, Profile{.address_mode = AddressMode::utc});
-    require(plan.fits && plan.profile.cdma_channel == manual.cdma_channel,
-            "Matrix link planning lost the named CDMA channel");
-    link.cdma_channel.reset();
+    require(plan.fits && plan.profile.fec_channel == manual.fec_channel,
+            "Matrix link planning lost the named FEC channel");
+    link.fec_channel.reset();
     link.apply_channel(manual);
-    require(manual.cdma_channel.text() == "01", "Matrix absent link override replaced the profile channel");
+    require(manual.fec_channel.text() == "01", "Matrix absent link override replaced the profile channel");
 }
 
 void check_channel_address(const datapump::Crypto& key) {
@@ -806,18 +806,18 @@ void check_channel_address(const datapump::Crypto& key) {
             Profile{.rf_shift_hz = -1550.}.channel_address() == ChannelAddress{0, 25'000, 0},
             "Matrix signed FDMA midpoints must round away from zero");
 
-    // Fingerprint the generated schedules. The fingerprint header does not encode CDMA.
+    // Fingerprint the generated schedules. The fingerprint header does not encode FEC.
     std::array<std::uint64_t, 11> hashes{};
     for (unsigned channel = 0; channel < hashes.size(); ++channel) {
         auto profile = microwave;
-        profile.cdma_channel = channel;
+        profile.fec_channel = channel;
         profile.validate();
         require(profile.channel_address() == ChannelAddress{center.center_millihz, center.interval_millihz, channel},
-                "Matrix CDMA selection changed its FDMA address");
+                "Matrix FEC selection changed its FDMA address");
         hashes[channel] = fingerprint(profile, make_schedule(profile, key, ordinal)).fnv64;
     }
     std::ranges::sort(hashes);
-    require(std::ranges::adjacent_find(hashes) == hashes.end(), "Matrix reused a keyed schedule across CDMA channels");
+    require(std::ranges::adjacent_find(hashes) == hashes.end(), "Matrix reused a keyed schedule across FEC channels");
 
     const auto reject = [](const Profile& profile) {
         try { profile.validate(); } catch (const std::invalid_argument&) { return; }
@@ -825,19 +825,19 @@ void check_channel_address(const datapump::Crypto& key) {
     };
     const auto invalid_channel = [](auto&& operation) {
         try { operation(); } catch (const std::invalid_argument&) { return; }
-        throw std::runtime_error("Matrix accepted an invalid CDMA channel");
+        throw std::runtime_error("Matrix accepted an invalid FEC channel");
     };
-    invalid_channel([] { (void)CdmaChannel{11}; });
-    invalid_channel([] { (void)CdmaChannel{std::numeric_limits<unsigned>::max()}; });
+    invalid_channel([] { (void)FecChannel{11}; });
+    invalid_channel([] { (void)FecChannel{std::numeric_limits<unsigned>::max()}; });
     for (const auto label : {"", "123456", "abcdef", "suggest", "dog25", "25dog", "1e0", "a0", "0a",
                              "a b", "a-b", "a_b", "A", "aB", "\xC3\xA9"}) {
-        invalid_channel([&] { (void)CdmaChannel::parse(label); });
+        invalid_channel([&] { (void)FecChannel::parse(label); });
     }
     for (unsigned preset = 0; preset <= 10; ++preset) {
         const auto label = std::to_string(preset);
-        const auto parsed = CdmaChannel::parse(label);
-        require(parsed == CdmaChannel{preset} && parsed.text() == label,
-                "Matrix CDMA preset did not retain its canonical spelling");
+        const auto parsed = FecChannel::parse(label);
+        require(parsed == FecChannel{preset} && parsed.text() == label,
+                "Matrix FEC preset did not retain its canonical spelling");
     }
     reject(Profile{.rf_shift_hz = std::numeric_limits<double>::quiet_NaN()});
     reject(Profile{.rf_shift_hz = std::numeric_limits<double>::infinity()});
@@ -977,11 +977,11 @@ void check_sub9_waveform(const datapump::Crypto& key) {
 
     // The audio center for a negative translation can lose one bit of the
     // explicit carrier. Key exactly the same DATA as a direct-audio station.
-    LinkInputs tuning{.shift_hz = -100., .carrier_hz = 8125.015, .cdma_channel = 3};
+    LinkInputs tuning{.shift_hz = -100., .carrier_hz = 8125.015, .fec_channel = 3};
     tuning.apply_channel(translated);
     auto direct = profile;
     direct.audio_carrier_hz = 8125.015;
-    direct.cdma_channel = 3;
+    direct.fec_channel = 3;
     require(translated.channel_address() == ChannelAddress{8'125'020, 10, 3} &&
             same_schedule(make_utc_opening_schedule(direct, key, opening),
                           make_utc_opening_schedule(translated, key, opening)),
@@ -1610,8 +1610,8 @@ void check_fhss(const datapump::Crypto& key) {
     changed.rf_shift_hz = 25'000.;
     require(preview(changed, key, ordinal) != shifts, "Matrix FHSS ignored the FDMA address");
     changed = base;
-    changed.cdma_channel = 1;
-    require(preview(changed, key, ordinal) != shifts, "Matrix FHSS ignored the CDMA address");
+    changed.fec_channel = 1;
+    require(preview(changed, key, ordinal) != shifts, "Matrix FHSS ignored the FEC address");
     require(preview(base, key, ordinal + 1) != shifts, "Matrix FHSS ignored the word address");
     changed = base;
     changed.epoch++;
@@ -1670,11 +1670,11 @@ void check_fhss(const datapump::Crypto& key) {
     std::ranges::sort(ordered);
     require(ordered == changed.fhss.shifts_hz, "Dense Matrix FHSS cycle wrapped or omitted high channels");
     auto named_list = changed;
-    named_list.cdma_channel = CdmaChannel::parse("field");
-    require(preview(named_list, key, 0) != dense, "Long FHSS list ignored a full-length CDMA name");
+    named_list.fec_channel = FecChannel::parse("field");
+    require(preview(named_list, key, 0) != dense, "Long FHSS list ignored a full-length FEC name");
     named_list.fhss.shifts_hz.resize(200);
     require(fhss_shifts(named_list, key, 0, {}, 0, 200).size() == 200,
-            "Full-length CDMA name prevented a 200-hop permutation");
+            "Full-length FEC name prevented a 200-hop permutation");
     const auto actual = make_schedule(changed, key, 0);
     for (std::size_t i = 0; i < actual.tones.size(); ++i)
         require(changed.fhss.shifts_hz.at(actual.tones[i].fhss_channel) == dense.at(i / 2),
@@ -2298,14 +2298,14 @@ int main() {
 
     auto microwave = hopping_negative;
     microwave.rf_shift_hz = 5'800'000'000.;
-    microwave.cdma_channel = 10;
+    microwave.fec_channel = 10;
     auto named = microwave;
-    named.cdma_channel = CdmaChannel::parse("field");
+    named.fec_channel = FecChannel::parse("field");
 
     const std::array<VectorCase, 8> vectors{{
-        {"microwave CDMA field", named, 0x123456789abcdef0ULL, 0x025, 0x933e75deU, 0x87878905c3ac809eULL, 0x019e,
+        {"microwave FEC field", named, 0x123456789abcdef0ULL, 0x025, 0x933e75deU, 0x87878905c3ac809eULL, 0x019e,
          {0, 1, 7, 16, 31, 127}, {244, 71, 80, 103, 319, 62}, {26, 30, 13, 15, 22, 25}, {2, 2, 3, 0, 1, 0}},
-        {"microwave CDMA 10", microwave, 0x123456789abcdef0ULL, 0x025, 0x63c63fd2U, 0x2977f3cb85bbd352ULL, 0x013b,
+        {"microwave FEC 10", microwave, 0x123456789abcdef0ULL, 0x025, 0x63c63fd2U, 0x2977f3cb85bbd352ULL, 0x013b,
          {0, 1, 7, 16, 31, 127}, {157, 41, 236, 44, 251, 195}, {14, 18, 9, 27, 1, 13}, {0, 1, 3, 0, 0, 2}},
         {"wide-positive", wide_positive, 7, 0x16d, 0xd36e33baU, 0x576273f46f4d669aULL, 0x00a7, {0, 1, 7, 16, 31, 63}, {77, 342, 137, 200, 54, 170}, {30, 8, 11, 28, 29, 2}, {2, 1, 2, 1, 2, 2}},
         {"wide-negative", wide_negative, 0x1122334455667788ULL, 0x025, 0xd0e57a53U, 0xa04f12aba2315b13ULL, 0x00a3, {0, 1, 7, 16, 31, 127}, {201, 290, 17, 302, 283, 190}, {13, 7, 31, 21, 11, 20}, {2, 3, 0, 2, 1, 3}},

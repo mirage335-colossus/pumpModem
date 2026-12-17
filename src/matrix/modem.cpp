@@ -113,8 +113,8 @@ std::vector<std::uint8_t> address_context(const ScheduleContext& source, std::st
     const auto pool_domain = profile.position_pool == PositionPool::hf_guarded_128
         ? narrow_profile_suffix : std::string_view{};
     std::vector<std::uint8_t> context;
-    const auto preset = channel.cdma_channel.preset();
-    const auto name = channel.cdma_channel.text();
+    const auto preset = channel.fec_channel.preset();
+    const auto name = channel.fec_channel.text();
     context.reserve(version.size() + channel_version.size() + domain.size() + pool_domain.size() + 35 +
                     (preset ? 0 : name.size()) +
                     (utc || compact ? 11 : 0) + (schedule.utc_opening ? 8 : 0));
@@ -589,7 +589,7 @@ ChannelAddress Profile::channel_address() const {
     auto index = static_cast<std::int64_t>(magnitude * 1000. / double(interval));
     const double midpoint = double((2 * index + 1) * interval) / 2000.;
     if (magnitude >= midpoint) ++index;
-    return {(carrier < 0 ? -index : index) * interval, static_cast<std::uint32_t>(interval), cdma_channel};
+    return {(carrier < 0 ? -index : index) * interval, static_cast<std::uint32_t>(interval), fec_channel};
 }
 
 void Profile::validate() const {

@@ -101,7 +101,7 @@ struct MatrixLinkPatch {
     // current selection when applying a partial declaration.
     std::optional<std::string> doppler;
     // Matrix logical channel. Omission preserves the current selection.
-    std::optional<std::string> cdma_channel;
+    std::optional<std::string> fec_channel;
     // Canonical clock policy and audio allowance text. Omission preserves
     // the current setting; explicit defaults remain distinct from zero.
     std::optional<std::string> clock_sync, audio_error;

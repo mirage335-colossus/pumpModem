@@ -8,16 +8,16 @@
 
 namespace datapump::matrix {
 
-inline constexpr unsigned max_cdma_channel = 10; // Last numbered preset.
+inline constexpr unsigned max_fec_channel = 10; // Last numbered preset.
 
 // A channel is a public name or number. Only canonical preset spellings
 // use the original one-byte address. In particular, "01" is distinct from "1".
-class CdmaChannel {
+class FecChannel {
 public:
     static constexpr unsigned max_length = 5;
 
-    constexpr CdmaChannel(unsigned preset = 0) {
-        if (preset > max_cdma_channel) throw std::invalid_argument("Invalid Matrix CDMA channel preset");
+    constexpr FecChannel(unsigned preset = 0) {
+        if (preset > max_fec_channel) throw std::invalid_argument("Invalid Matrix FEC channel preset");
         if (preset == 10) {
             label_[0] = '1';
             label_[1] = '0';
@@ -37,9 +37,9 @@ public:
         return true;
     }
 
-    static constexpr CdmaChannel parse(std::string_view text) {
-        if (!valid(text)) throw std::invalid_argument("CDMA channel must be 1 to 5 lowercase letters (a-z) or 1 to 5 digits (0-9)");
-        CdmaChannel result;
+    static constexpr FecChannel parse(std::string_view text) {
+        if (!valid(text)) throw std::invalid_argument("FEC channel must be 1 to 5 lowercase letters (a-z) or 1 to 5 digits (0-9)");
+        FecChannel result;
         result.size_ = static_cast<std::uint8_t>(text.size());
         text.copy(result.label_.data(), text.size());
         return result;
@@ -51,7 +51,7 @@ public:
         if (text() == "10") return 10;
         return {};
     }
-    constexpr bool operator==(const CdmaChannel&) const = default;
+    constexpr bool operator==(const FecChannel&) const = default;
 
 private:
     std::array<char, max_length> label_{};

@@ -3616,7 +3616,7 @@ void sub9_automatic_tone_hold() {
         auto translated = inputs;
         translated.oscillator_environment = OscillatorEnvironment::verified_lock;
         translated.shift_hz = shift;
-        translated.cdma_channel = 6;
+        translated.fec_channel = 6;
         constexpr double midpoint = 8125.015;
         for (const double carrier : {std::nextafter(midpoint, 0.), midpoint, std::nextafter(midpoint, 9000.)}) {
             translated.carrier_hz = carrier;
@@ -6927,7 +6927,7 @@ void matrix_channel_identity_reception() {
     using namespace datapump::matrix;
     Profile receiver_profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
     receiver_profile.rf_shift_hz = 100'000'000.;
-    receiver_profile.cdma_channel = 0;
+    receiver_profile.fec_channel = 0;
     const auto opening = utc_data_start_at_or_after(UtcTime{std::chrono::seconds{1'800'000'000}},
                                                     receiver_profile.utc_opening_period());
     const auto address = utc_opening_address(opening, receiver_profile.utc_opening_period());
@@ -6971,26 +6971,26 @@ void matrix_channel_identity_reception() {
         adjacent.rf_shift_hz += offset;
         require(replay(adjacent, offset).empty(), "Matrix admitted a neighboring nominal frequency on the Amateur key");
         auto code = receiver_profile;
-        code.cdma_channel = 1;
-        require(replay(code, offset).empty(), "Matrix admitted a different CDMA channel on the Amateur key");
+        code.fec_channel = 1;
+        require(replay(code, offset).empty(), "Matrix admitted a different FEC channel on the Amateur key");
     }
-    receiver_profile.cdma_channel = 10;
+    receiver_profile.fec_channel = 10;
     const auto selected = replay(receiver_profile, 0.);
     require(selected.size() == 2 && selected.front().payload == payload && selected.back().decision == Decision::complete,
-            "Matrix failed to receive on a matching nonzero CDMA channel");
+            "Matrix failed to receive on a matching nonzero FEC channel");
 
-    receiver_profile.cdma_channel = CdmaChannel::parse("01");
+    receiver_profile.fec_channel = FecChannel::parse("01");
     const auto named = replay(receiver_profile, 0.);
     require(named.size() == 2 && named.front().decision == Decision::data && named.front().acquired &&
             named.front().payload == payload && named.back().decision == Decision::complete &&
             named.back().scored_through > named.front().scored_through,
-            "Matrix failed to receive and close on a matching named CDMA channel");
+            "Matrix failed to receive and close on a matching named FEC channel");
     auto other = receiver_profile;
-    other.cdma_channel = 1;
+    other.fec_channel = 1;
     require(replay(other, 0.).empty(), "Matrix admitted preset 1 on named channel 01");
-    receiver_profile.cdma_channel = CdmaChannel::parse("a");
-    other.cdma_channel = CdmaChannel::parse("b");
-    require(replay(other, 0.).empty(), "Matrix admitted a different lowercase CDMA channel");
+    receiver_profile.fec_channel = FecChannel::parse("a");
+    other.fec_channel = FecChannel::parse("b");
+    require(replay(other, 0.).empty(), "Matrix admitted a different lowercase FEC channel");
 }
 
 void eme_fhss_blind_acquisition() {

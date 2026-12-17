@@ -636,7 +636,7 @@ void require_noise_playback() {
     using namespace datapump;
     using namespace datapump::matrix;
     const Profile profile{.copies = 1, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62,
-                          .rf_shift_hz = 14e6, .cdma_channel = 7};
+                          .rf_shift_hz = 14e6, .fec_channel = 7};
     const auto frames = profile.audio_samples(profile.block_samples());
     fixture_iq_rate = profile.iq_rate();
     RadioDriveReport report;
@@ -1715,7 +1715,7 @@ void require_extended_calibrated_transmit() {
     // Use a separate channel for the second reservation at this UTC opening.
     auto fast_coded = coded;
     fast_coded.mfsk_looks = 1;
-    fast_coded.cdma_channel = 1;
+    fast_coded.fec_channel = 1;
     fast_coded.validate();
     check_coded_playback(fast_coded);
 
@@ -2692,10 +2692,10 @@ int main(int argc, char* argv[]) {
         adjacent.rf_shift_hz = 25.;
         transmit(adjacent, key, 0, first_word, "fixture", .22f);
         auto different_code = clock_fixture;
-        different_code.cdma_channel = 10;
+        different_code.fec_channel = 10;
         transmit(different_code, key, 0, first_word, "fixture", .22f);
         if (transmitted.size() != before_rollback + 3 || playback_epochs.size() != before_rollback_epochs + 3)
-            throw std::runtime_error("Matrix UTC reservation conflated independent FDMA or CDMA channels");
+            throw std::runtime_error("Matrix UTC reservation conflated independent FDMA or FEC channels");
 
         require_fast_utc_audio();
         require_quiet_preset_audio();

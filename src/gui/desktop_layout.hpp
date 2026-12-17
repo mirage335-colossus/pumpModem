@@ -74,7 +74,7 @@ enum class Slot {
     matrix_vhf_uhf_suite_frame, matrix_vhf_uhf_suite_title, matrix_vhf_uhf_suite_settings, matrix_vhf_uhf_suite_all,
     matrix_vhf_suite_cb, matrix_vhf_suite_ic, matrix_vhf_suite_gpsdo,
     matrix_uhf_suite_ic, matrix_uhf_suite_gpsdo,
-    matrix_observer_ratio, matrix_cdma_channel,
+    matrix_observer_ratio, matrix_fec_channel,
     matrix_false_suite_frame, matrix_false_suite_title, matrix_false_suite_settings, matrix_false_suite_all,
     matrix_false_suite_hf, matrix_false_suite_hf_gpsdo, matrix_false_suite_hf_mediocre, matrix_false_suite_hf_crystal,
     matrix_false_suite_sub9_tcxo, matrix_false_suite_sub9_ocxo,
@@ -392,7 +392,7 @@ struct DesktopLayout {
                 x+=control_width+matrix_link_gap;
             }
         };
-        // The two-line CDMA warning needs 17 columns at the default 8 × 18
+        // The two-line FEC channel warning needs 17 columns at the default 8 × 18
         // cell size. Use the status area’s empty caption space above the row.
         constexpr int matrix_link_status_width=17*8,matrix_link_status_height=2*18;
         place_row(matrix_link_first_y,{{Slot::matrix_link_power,90},{Slot::matrix_link_power_unit,64},
@@ -446,7 +446,7 @@ struct DesktopLayout {
             out[Slot::matrix_qr]={matrix_command_x,matrix_qr_y,matrix_command_width,matrix_command_width};
         }
         constexpr std::array matrix_key_controls{Slot::matrix_security,Slot::matrix_key_entry,
-            Slot::matrix_open_keyfile,Slot::matrix_generate_keyfile,Slot::matrix_cdma_channel};
+            Slot::matrix_open_keyfile,Slot::matrix_generate_keyfile,Slot::matrix_fec_channel};
         // Share the row's spacing with the four-digit observer estimate,
         // keeping the key controls and key status at their existing widths.
         constexpr int matrix_key_gap=4,matrix_resume_width=100,matrix_observer_ratio_width=176;

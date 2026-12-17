@@ -500,7 +500,7 @@ void matrix_link_commands() {
           !partial.path_loss_db&&!partial.shift_oscillator&&!partial.waveform&&!partial.carrier_motion&&!partial.carrier&&
           parse_matrix_link(format_matrix_link(partial))==partial,
           "A partial Matrix command replaced omitted fields or lost the dBm declaration");
-    check(!partial.cdma_channel,"A partial Matrix command must preserve the selected CDMA channel");
+    check(!partial.fec_channel,"A partial Matrix command must preserve the selected FEC channel");
     check(!partial.clock_sync&&!partial.audio_error&&
           format_matrix_link(partial).find("--clock-sync")==std::string::npos&&
           format_matrix_link(partial).find("--audio-error")==std::string::npos,
@@ -529,19 +529,20 @@ void matrix_link_commands() {
     rejects([]{(void)format_matrix_link({.audio_error="61s"});},
             "Invalid programmatic Matrix audio allowance exported");
     for(unsigned channel=0;channel<=10;++channel) {
-        const auto patch=parse_matrix_link("--cdma-channel="+std::to_string(channel));
-        check(patch.cdma_channel==std::to_string(channel)&&parse_matrix_link(format_matrix_link(patch))==patch,
-              "Matrix CDMA channel did not round trip, including explicit default");
+        const auto patch=parse_matrix_link("--fec-channel="+std::to_string(channel));
+        check(patch.fec_channel==std::to_string(channel)&&parse_matrix_link(format_matrix_link(patch))==patch,
+              "Matrix FEC channel did not round trip, including explicit default");
     }
     for(const auto* channel:{"01","11","a","abcd","abcde","10000","99999","00001"}) {
-        const auto patch=parse_matrix_link(std::string("--cdma-channel=")+channel);
-        check(patch.cdma_channel&&*patch.cdma_channel==channel&&
+        const auto patch=parse_matrix_link(std::string("--fec-channel=")+channel);
+        check(patch.fec_channel&&*patch.fec_channel==channel&&
+              format_matrix_link(patch).find(std::string("--fec-channel ")+channel)!=std::string::npos&&
               parse_matrix_link(format_matrix_link(patch))==patch,
-              "Named Matrix CDMA channel did not round trip");
+              "Named Matrix FEC channel did not round trip");
     }
     for(const auto* channel:{"A","dog25","25dog","abcdef","123456"}) {
-        rejects([&]{(void)format_matrix_link({.cdma_channel=channel});},
-                "Invalid programmatic Matrix CDMA channel was exported");
+        rejects([&]{(void)format_matrix_link({.fec_channel=channel});},
+                "Invalid programmatic Matrix FEC channel was exported");
     }
     for(const auto* profile:{"off","fake-fcc","fake-eu","fake-list"}) {
         const auto patch=parse_matrix_link(std::string("--fhss=")+profile);
@@ -556,9 +557,9 @@ void matrix_link_commands() {
               "Matrix FHSS dwell did not round trip independently");
     }
     const auto hopping=parse_matrix_link("--modem matrix --fhss fake-list --fhss-dwell 0.4 "
-                                         "--fhss-list '30.0015MHz,30.0075MHz' --cdma-channel 2");
+                                         "--fhss-list '30.0015MHz,30.0075MHz' --fec-channel 2");
     check(hopping.fhss=="fake-list"&&hopping.fhss_dwell=="0.4"&&
-          hopping.fhss_list=="30001500,30007500"&&hopping.cdma_channel=="2"&&
+          hopping.fhss_list=="30001500,30007500"&&hopping.fec_channel=="2"&&
           parse_matrix_link(format_matrix_link(hopping))==hopping,
           "Matrix FHSS settings failed to round trip with other link settings");
     for(const auto* bad:{"--fhss unknown","--fhss-dwell 0.5","--fhss-dwell 0.40",
@@ -595,7 +596,7 @@ void matrix_link_commands() {
             MatrixLinkPatch patch;
             patch.carrier=MatrixCarrier{hz};
             patch.shift_hz=hz;
-            patch.cdma_channel="10";
+            patch.fec_channel="10";
             check(parse_matrix_link(format_matrix_link(patch))==patch,
                   "Matrix frequency near a channel boundary lost precision on export");
         }
@@ -691,11 +692,11 @@ void matrix_link_commands() {
                         "--modem robust --tx-power 1W","--shift --path-loss-db 5","--oscillator baseband-clock",
                         "--shift '45,00 kHz'","--shift '1,,000 kHz'","--shift '4.5e,8 Hz'","--doppler 1c",
                         "--carrier -1Hz","--carrier nAn","--carrier 1e10000Hz","--carrier ' '",
-                        "--cdma-channel -1","--cdma-channel 1.5","--cdma-channel abc_def",
-                        "--cdma-channel abcdef","--cdma-channel ab09cdef12","--cdma-channel suggest",
-                        "--cdma-channel dog25","--cdma-channel 1e0",
-                        "--cdma-channel A","--cdma-channel é","--cdma-channel",
-                        "--cdma-channel 0 --cdma-channel 1",
+                        "--fec-channel -1","--fec-channel 1.5","--fec-channel abc_def",
+                        "--fec-channel abcdef","--fec-channel ab09cdef12","--fec-channel suggest",
+                        "--fec-channel dog25","--fec-channel 1e0",
+                        "--fec-channel A","--fec-channel é","--fec-channel",
+                        "--fec-channel 0 --fec-channel 1","--cdma-channel field",
                         "--spread-preset 'unknown'","--waveform 15.625-22","--path-loss-db 150;echo","--rate 3600",
                         "--carrier-slew-hz-per-second -0.01","--oscillator-environment snow",
                         "--experimental-daily-carrier=yes","--experimental-daily-carrier --carrier-slew-hz-per-second 0",

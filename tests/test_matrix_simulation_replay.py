@@ -94,7 +94,7 @@ def plan(*arguments):
 
 
 automatic = plan()
-assert automatic["cdma_channel"] == "0" and float(automatic["rf_shift_hz"]) == 0, automatic
+assert automatic["fec_channel"] == "0" and float(automatic["rf_shift_hz"]) == 0, automatic
 # The dial is the RF translation, including when Auto chooses the audio center.
 # Fractional absolute carriers are already specified in the RF domain.
 for shift, carrier, nominal in (("27432189", "auto", 27432189 + 1550),
@@ -104,23 +104,24 @@ for shift, carrier, nominal in (("27432189", "auto", 27432189 + 1550),
     assert float(point["nominal_carrier_hz"]) == nominal, point
     assert float(point["planned_receive_audio_center_hz"]) == nominal - float(shift), point
 for channel in (0, 1, 10, "01", "11", "10000", "99999", "a", "abcd", "abcde", "00001"):
-    selected = plan("--cdma-channel", str(channel), "--shift", "1.44e8",
+    selected = plan("--fec-channel", str(channel), "--shift", "1.44e8",
                     "--rf-oscillator", "gpsdo-xo", "--oscillator-environment", "verified-lock")
-    assert selected["cdma_channel"] == str(channel), selected
+    assert selected["fec_channel"] == str(channel), selected
     assert float(selected["rf_shift_hz"]) == 144000000, selected
 for channel in ("-1", "1.5", "100000", "abc_def", "abcdef", "ab09cdef12", "dog25", "25dog", "1e0", "suggest", "A", "é"):
-    assert_rejected("--cdma-channel", "--cdma-channel", channel)
-assert_rejected("Repeated option --cdma-channel", "--cdma-channel", "0", "--cdma-channel", "1")
+    assert_rejected("--fec-channel", "--fec-channel", channel)
+assert_rejected("Unknown option --cdma-channel", "--cdma-channel", "field")
+assert_rejected("Repeated option --fec-channel", "--fec-channel", "0", "--fec-channel", "1")
 assert_rejected("Repeated option --shift", "--shift", "0", "--shift", "1")
 assert_rejected("--shift", "--shift", "nan")
 
 # Manual waveform controls use the same channel and nominal RF translation.
 manual_channel = run("--waveform", "62.5", "--copies", "1", "--en0", "60", "--quiet-slots", "1",
                      "--configured-start", "--channel", "flat", "--data-address", "4",
-                     "--cdma-channel", "10", "--shift", "144000000")
+                     "--fec-channel", "10", "--shift", "144000000")
 assert manual_channel.returncode == 0, manual_channel
 manual_summary = fields_from(next(line for line in manual_channel.stdout.splitlines() if line.startswith("trials=")))
-assert manual_summary["cdma_channel"] == "10" and float(manual_summary["rf_shift_hz"]) == 144000000, manual_summary
+assert manual_summary["fec_channel"] == "10" and float(manual_summary["rf_shift_hz"]) == 144000000, manual_summary
 assert automatic["oscillator_environment"] == "auto", automatic
 assert float(automatic["resolved_carrier_slew_hz_per_second"]) > 0, automatic
 assert float(automatic["resolved_rf_slew_ppm_per_second"]) == 0, automatic

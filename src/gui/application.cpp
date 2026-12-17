@@ -280,8 +280,8 @@ void Application::preset(const ui::Control& declaration,const std::string& id) {
     const auto& options=control(declaration).state.options;
     const auto found=std::find_if(options.begin(),options.end(),[&](const auto& option){return option.id==id&&option.enabled;});
     if(found==options.end())return;
-    if(declaration.field==ui::Field::matrix_cdma_channel&&id=="suggest") {
-        impl_->matrix_controller.suggest_cdma_channel();
+    if(declaration.field==ui::Field::matrix_fec_channel&&id=="suggest") {
+        impl_->matrix_controller.suggest_fec_channel();
         return;
     }
     if(declaration.field==ui::Field::matrix_radio_fsk) {
@@ -961,7 +961,7 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
                     <<"  --helper-power WATTS --helper-ratio-limit 10|20|40|60|80|90 --helper-callsign TEXT\n"
                     <<"  --aux-only Off|+3dB|-3dB|-20dB|40W|4W|100mW|2mW selects auxiliary-only carrier power.\n"
                     <<"  --carrier auto|FREQUENCY selects the absolute carrier including RF shift.\n"
-                    <<"  --cdma-channel LABEL selects the shared Matrix code channel (1–5 lowercase ASCII letters or 1–5 digits, default 0).\n"
+                    <<"  --fec-channel LABEL selects the shared Matrix FEC channel (1–5 lowercase ASCII letters or 1–5 digits, default 0).\n"
                     <<"  --fhss off|fake-fcc|fake-eu|fake-list selects the Matrix hopping profile.\n"
                     <<"  --fhss-dwell auto|0.4|1|2|4|10|20|40 sets dwell in seconds.\n"
                     <<"  --fhss-list 'FREQUENCY,FREQUENCY,...' supplies 2 to 512 Shift frequencies (16 KiB maximum).\n"

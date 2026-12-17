@@ -58,7 +58,7 @@ enum class Field {
     matrix_suite_overlap_1, matrix_suite_overlap_2, matrix_suite_overlap_3, matrix_qr_brightness,
     matrix_link_tuned_rf_error, matrix_link_if_frequency, matrix_link_if_oscillator, matrix_link_capture,
     matrix_preamble_repeats, matrix_header_status, matrix_link_preset, matrix_link_doppler,
-    matrix_observer_ratio, matrix_cdma_channel,
+    matrix_observer_ratio, matrix_fec_channel,
     matrix_fhss, matrix_fhss_dwell, matrix_fhss_list, matrix_fhss_status,
     matrix_clock_accuracy, matrix_clock_region, matrix_clock_offset, matrix_audio_error,
     matrix_suite_fhss_4, matrix_suite_fhss_5, matrix_suite_fhss_6,

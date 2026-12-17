@@ -2293,7 +2293,7 @@ void LinkInputs::apply_channel(Profile& profile) const {
     // by one ULP across a channel midpoint (e.g. 8125.015 Hz at -100 Hz).
     profile.absolute_carrier_hz = carrier_hz;
     profile.rf_shift_hz = nominal_rf_shift_hz.value_or(shift_hz);
-    profile.cdma_channel = cdma_channel.value_or(profile.cdma_channel);
+    profile.fec_channel = fec_channel.value_or(profile.fec_channel);
 }
 
 namespace {

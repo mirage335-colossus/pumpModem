@@ -1,6 +1,6 @@
 #pragma once
 
-#include "datapump/matrix/cdma_channel.hpp"
+#include "datapump/matrix/fec_channel.hpp"
 
 #include <algorithm>
 #include <array>
@@ -208,7 +208,7 @@ inline constexpr double max_rf_shift_hz = 300.e9;
 struct ChannelAddress {
     std::int64_t center_millihz;
     std::uint32_t interval_millihz;
-    CdmaChannel cdma_channel;
+    FecChannel fec_channel;
     bool operator==(const ChannelAddress&) const = default;
 };
 
@@ -256,7 +256,7 @@ struct Profile {
     // Keep an explicit absolute carrier intact across IF conversions.
     double rf_shift_hz = 0.;
     std::optional<double> absolute_carrier_hz{};
-    CdmaChannel cdma_channel{};
+    FecChannel fec_channel{};
     Fhss fhss{};
     static constexpr unsigned mfsk_look_samples = 128;
     static constexpr std::array mfsk_lengths{1u, 2u, 4u, 10u, 20u, 40u, 80u, 160u};

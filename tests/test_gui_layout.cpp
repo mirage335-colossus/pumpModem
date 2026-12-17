@@ -755,7 +755,7 @@ void matrix_console_geometry() {
         const auto brightness=layout[Slot::matrix_qr_brightness],operation=layout[Slot::matrix_operation];
         const auto security=layout[Slot::matrix_security],key=layout[Slot::matrix_key_entry];
         const auto open=layout[Slot::matrix_open_keyfile],generate=layout[Slot::matrix_generate_keyfile];
-        const auto cdma=layout[Slot::matrix_cdma_channel],observer=layout[Slot::matrix_observer_ratio];
+        const auto fec_channel=layout[Slot::matrix_fec_channel],observer=layout[Slot::matrix_observer_ratio];
         const auto key_status=layout[Slot::matrix_key_status],resume=layout[Slot::matrix_resume_key];
         const auto carrier_power=layout[Slot::matrix_carrier_power],carrier_ratio=layout[Slot::matrix_carrier_ratio];
         const auto carrier_call=layout[Slot::matrix_carrier_callsign];
@@ -806,7 +806,7 @@ void matrix_console_geometry() {
             const auto side=(*console)[console==&layout?Slot::matrix_qr:Slot::matrix_link_command];
             check(status.w>=17*8&&status.h>=2*18&&status.y>=last.y-label_height&&
                   status.y+status.h==last.y+last.h&&last.x+last.w<status.x&&status.x+status.w<side.x,
-                  "Matrix CDMA warning must fit two lines between FHSS dwell and the side panel");
+                  "Matrix FEC channel warning must fit two lines between FHSS dwell and the side panel");
         }
         const auto dev_baseband=developer[Slot::matrix_link_baseband],dev_shift=developer[Slot::matrix_link_shift_oscillator];
         const auto baseband_env=developer[Slot::matrix_link_environment],rf_env=developer[Slot::matrix_link_rf_environment];
@@ -830,12 +830,12 @@ void matrix_console_geometry() {
               layout[Slot::matrix_link_command]==Rect{}&&developer[Slot::matrix_qr]==Rect{}&&
               developer[Slot::matrix_qr_brightness]==Rect{},
               "Matrix QR brightness and preset must share the tab row above the larger square QR");
-        check(security.y==key.y&&key.y==open.y&&open.y==generate.y&&generate.y==cdma.y&&cdma.y==resume.y&&
+        check(security.y==key.y&&key.y==open.y&&open.y==generate.y&&generate.y==fec_channel.y&&fec_channel.y==resume.y&&
               observer.x==key_status.x&&observer.y+observer.h==key_status.y&&
-              observer.y>=cdma.y-8&&key_status.y+key_status.h==cdma.y+cdma.h&&
+              observer.y>=fec_channel.y-8&&key_status.y+key_status.h==fec_channel.y+fec_channel.h&&
               (size.w<min_width||observer.w>=176)&&
               security.x+security.w<key.x&&key.x+key.w<open.x&&open.x+open.w<generate.x&&
-              generate.x+generate.w<cdma.x&&cdma.w>=96&&cdma.x+cdma.w<key_status.x&&
+              generate.x+generate.w<fec_channel.x&&fec_channel.w>=96&&fec_channel.x+fec_channel.w<key_status.x&&
               key_status.x+key_status.w<resume.x&&observer.w<=key_status.w&&
               (size.w<min_width||key_status.w>=190)&&resume.x+resume.w<qr.x&&
               resume.y+resume.h<=operation.y-label_height,

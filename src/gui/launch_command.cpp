@@ -4,7 +4,7 @@
 #include "datapump/tuning.hpp"
 #include "datapump/clock_sync.hpp"
 #include "datapump/matrix/link_plan.hpp"
-#include "datapump/matrix/cdma_channel.hpp"
+#include "datapump/matrix/fec_channel.hpp"
 #include "datapump/wrong_key_admission.hpp"
 #include <algorithm>
 #include <array>
@@ -628,7 +628,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
             flag=="--aux-only"||
             flag=="--noise-dbm-hz"||flag=="--extra-margin-db"||flag=="--oscillator"||
             flag=="--rf-oscillator"||flag=="--spread-preset"||flag=="--shift"||flag=="--waveform"||flag=="--carrier"||flag=="--doppler"||
-            flag=="--cdma-channel"||flag=="--fhss"||flag=="--fhss-dwell"||flag=="--fhss-list"||
+            flag=="--fec-channel"||flag=="--fhss"||flag=="--fhss-dwell"||flag=="--fhss-list"||
             flag=="--carrier-slew-hz-per-second"||flag=="--oscillator-environment"||
             flag=="--baseband-oscillator-environment"||flag=="--rf-oscillator-environment"||
             flag=="--rx-tuning-error-hz"||flag=="--if-frequency"||flag=="--if-oscillator"||flag=="--receive-if"||
@@ -677,9 +677,9 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
             result.fhss_dwell=matrix_fhss_dwell(value);
         }
         else if(flag=="--fhss-list")result.fhss_list=fhss::list_text(fhss::parse_matrix_list(value));
-        else if(flag=="--cdma-channel") {
-            if(result.cdma_channel)invalid("Repeated Matrix link option: --cdma-channel.");
-            result.cdma_channel=std::string(matrix::CdmaChannel::parse(value).text());
+        else if(flag=="--fec-channel") {
+            if(result.fec_channel)invalid("Repeated Matrix link option: --fec-channel.");
+            result.fec_channel=std::string(matrix::FecChannel::parse(value).text());
         }
         else if(flag=="--rx-tuning-error-hz")
             result.receive_tuned_rf_error_hz=value=="auto"?0.:number(value,flag,0,3500.);
@@ -756,7 +756,7 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.shift_hz)add("--shift",numeric(*settings.shift_hz));
     if(settings.doppler)add("--doppler",tuning::parse_doppler(*settings.doppler).canonical);
     if(settings.carrier)add("--carrier",settings.carrier->hz?numeric(*settings.carrier->hz):"auto");
-    if(settings.cdma_channel)add("--cdma-channel",std::string(matrix::CdmaChannel::parse(*settings.cdma_channel).text()));
+    if(settings.fec_channel)add("--fec-channel",std::string(matrix::FecChannel::parse(*settings.fec_channel).text()));
     if(settings.fhss)add("--fhss",std::string(fhss::id(fhss::parse(*settings.fhss))));
     if(settings.fhss_dwell)add("--fhss-dwell",matrix_fhss_dwell(*settings.fhss_dwell));
     if(settings.fhss_list)add("--fhss-list",fhss::list_text(fhss::parse_matrix_list(*settings.fhss_list)));
