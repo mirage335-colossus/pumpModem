@@ -369,7 +369,11 @@ void Application::select(ui::Field field,std::string id) {
         else if(id=="private")activate(ui::Command::open_keyfile);
     } else if(legacy_ui::owns(field)) {if(impl_->legacy_selected())impl_->legacy_controller.select(field,std::move(id));}
     else if(fast_ui::owns(field)) {if(impl_->fast_selected()&&!impl_->legacy_controller.active())impl_->fast_controller.select(field,std::move(id));}
-    else if(matrix_ui::owns(field)) {if(impl_->matrix_selected())impl_->matrix_controller.select(field,std::move(id));}
+    else if(matrix_ui::owns(field)) {
+        if(!impl_->matrix_selected())return;
+        impl_->matrix_controller.select(field,std::move(id));
+        if(!page_visible(page()))select_page(ui::Page::console);
+    }
     else if(impl_->regular_selected()&&!impl_->auxiliary_active()) {
         impl_->controller.select(field,std::move(id));impl_->sync_matrix_key();
     }
@@ -442,6 +446,7 @@ void Application::activate(ui::Command command) {
         if(!impl_->matrix_selected())return;
         if(command==ui::Command::matrix_load_link_command&&!enabled(command))return;
         impl_->matrix_controller.activate(command);
+        if(!page_visible(page()))select_page(ui::Page::console);
         return;
     }
     if(!impl_->regular_selected()||impl_->auxiliary_active())return;
@@ -555,6 +560,7 @@ bool Application::page_visible(ui::Page page) const {
     } else if(impl_->matrix_selected()) {
         if(page!=ui::Page::console&&!matrix_page)return false;
         if(launch.simulation_only&&page==ui::Page::matrix_transmission)return false;
+        if(page==ui::Page::matrix_fhss)return field(ui::Field::matrix_fhss).selected=="fake-list";
     } else if(!impl_->regular_selected()||fast_page||matrix_page)return false;
     const auto& definitions=ui::pages();
     const auto found=std::find_if(definitions.begin(),definitions.end(),[&](const auto& item){return item.id==page;});
@@ -638,9 +644,10 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         if(!current.empty())view.label=current;
         const bool available=enabled(declaration.command);
         view.enabled=view.enabled&&available;
-        if(declaration.command==ui::Command::acknowledge_key_failure||declaration.command==ui::Command::matrix_toggle_signal_text||
-           declaration.command==ui::Command::matrix_use_text_draft||declaration.command==ui::Command::matrix_use_bits_draft)
+        if(declaration.command==ui::Command::acknowledge_key_failure||declaration.command==ui::Command::matrix_toggle_signal_text)
             view.visible=view.visible&&available;
+        if(declaration.command==ui::Command::matrix_file_draft)
+            view.visible=view.visible&&impl_->matrix_controller.has_attachment();
     }
     if(declaration.scope==ui::ScreenScope::regular) {
         view.visible=view.visible&&impl_->regular_selected();

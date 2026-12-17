@@ -2193,6 +2193,12 @@ void matrix_carrier_console_controls() {
     app.close();
 }
 
+bool tab_visible(const Application& app,ui::Page page) {
+    const auto size=app.window_sizing();
+    return std::ranges::any_of(app.tab_layout(size.min_width,size.min_height),
+        [page](const auto& tab){return tab.page==page&&tab.visible;});
+}
+
 void matrix_fhss_controls_and_link_round_trip() {
     using F=ui::Field;
     using C=ui::Command;
@@ -2217,30 +2223,34 @@ void matrix_fhss_controls_and_link_round_trip() {
           ids(app.field(F::matrix_fhss_dwell).options)==std::vector<std::string>{"auto","0.4","1","2","4","10","20","40"},
           "Matrix Console omitted FHSS choices or changed the defaults");
     const auto sizing=app.window_sizing();
+    check(!tab_visible(app,page)&&!tab_visible(app,ui::Page::matrix_test_suite),
+          "Matrix exposed unused FHSS or developer tabs");
+    app.toggle(F::developer_mode,true);
     const auto tabs=app.tab_layout(sizing.min_width,sizing.min_height);
-    const auto tab=std::find_if(tabs.begin(),tabs.end(),[](const auto& t){return t.visible&&t.page==page;});
     const auto suite=std::find_if(tabs.begin(),tabs.end(),[](const auto& t){return t.visible&&t.page==ui::Page::matrix_test_suite;});
-    check(tab!=tabs.end()&&suite!=tabs.end()&&tab->frame.x+tab->frame.w<=suite->frame.x,
-          "Matrix FHSS tab is missing or follows Test Suites");
+    check(!tab_visible(app,page)&&suite!=tabs.end(),
+          "Matrix showed FHSS without a list or hid Test Suites in Developer mode");
+    app.toggle(F::developer_mode,false);
 
     const auto command=[&] {return launch_command::parse_matrix_link(app.field(F::matrix_link_command).text);};
     const auto initial=command();
     const auto initial_ratio=app.field(F::matrix_observer_ratio).text;
     app.select(F::matrix_fhss,"fake-list");
-    check(app.field(F::matrix_fhss).selected=="off"&&command()==initial&&
+    check(app.field(F::matrix_fhss).selected=="fake-list"&&tab_visible(app,page)&&command()==initial&&
           app.field(F::matrix_observer_ratio).text==initial_ratio&&
           app.field(F::matrix_link_status).text=="Apply a list",
-          "An empty Matrix FHSS list replaced the accepted link");
+          "An empty Matrix FHSS list did not open the editor without replacing the accepted link");
     app.select_page(page);
     check(app.field(F::matrix_fhss_status).text.find("Apply list")!=std::string::npos,
           "Matrix FHSS did not explain how to apply an empty list");
-    app.select_page(ui::Page::console);
     app.select(F::matrix_fhss,"fake-eu");
+    check(!tab_visible(app,page)&&app.page()==ui::Page::console,
+          "Matrix FHSS did not return to Console when the EU schedule hid its tab");
     app.select(F::matrix_fhss_dwell,"4");
     const auto named=command();
     const auto named_ratio=app.field(F::matrix_observer_ratio).text;
     app.select(F::matrix_fhss,"fake-list");
-    check(named.fhss=="fake-eu"&&app.field(F::matrix_fhss).selected=="fake-eu"&&command()==named&&
+    check(named.fhss=="fake-eu"&&app.field(F::matrix_fhss).selected=="fake-list"&&tab_visible(app,page)&&command()==named&&
           named_ratio.starts_with("Observer/RX ≈")&&app.field(F::matrix_observer_ratio).text==named_ratio&&
           app.field(F::matrix_link_status).text=="Apply a list"&&
           app.field(F::matrix_console_status).text.find("200 RF channels")!=std::string::npos,
@@ -2285,13 +2295,18 @@ void matrix_fhss_controls_and_link_round_trip() {
     app.edit(F::matrix_link_command,launch_command::format_matrix_link(accepted));
     app.activate(matrix_console_command(C::matrix_load_link_command));
     check(command()==accepted&&app.field(F::matrix_fhss).selected=="fake-list"&&
-          app.field(F::matrix_fhss_dwell).selected=="4",
+          app.field(F::matrix_fhss_dwell).selected=="4"&&tab_visible(app,page),
           "Matrix FHSS link settings did not round-trip");
     app.edit(F::matrix_link_command,
         "--modem matrix --tx-power 50mW --path-loss-db 107 --noise-dbm-hz -100 "
         "--extra-margin-db 3 --oscillator crystal --rf-oscillator ic-7100 "
         "--spread-preset hf-best --waveform auto --shift 175000 --carrier auto --fhss off");
     app.activate(matrix_console_command(C::matrix_load_link_command));
+    check(!tab_visible(app,page),"Loading an FHSS Off link left the list tab visible");
+    app.select(F::matrix_fhss,"fake-list");
+    check(tab_visible(app,page),"Reusing an applied list did not restore its editor");
+    app.toggle(F::developer_mode,false);
+    check(tab_visible(app,page),"Matrix FHSS list editor incorrectly required Developer mode");
     app.select_page(page);
     std::string grid;
     for(unsigned i=0;i<448;++i)grid+=launch_command::format_number(159512.5+62.5*i)+"\n";
@@ -2306,6 +2321,8 @@ void matrix_fhss_controls_and_link_round_trip() {
           "Matrix did not account for the fixed audio IF and occupied tone positions in a supplied list");
     app.select_page(ui::Page::console);
     app.select(F::matrix_fhss,"off");
+    check(!tab_visible(app,page),"Matrix FHSS remained visible after selecting Off");
+    app.toggle(F::developer_mode,true);
     app.edit(F::matrix_link_command,launch_command::format_matrix_link(applied));
     app.activate(matrix_console_command(C::matrix_load_link_command));
     grid.pop_back();
@@ -3332,12 +3349,20 @@ void matrix_private_message_workflow(bool long_replay=false) {
     app.select(F::fast_mode,"matrix");
     app.select_page(ui::Page::console);
     const auto& attach=matrix_console_command(C::matrix_attach_file);
+    const auto& file_draft=matrix_console_command(C::matrix_file_draft);
+    const auto& switch_draft=matrix_console_command(C::matrix_use_text_draft);
+    const auto& use_bits=matrix_console_command(C::matrix_use_bits_draft);
     const auto& save=matrix_console_command(C::matrix_save_file);
     const auto& text=matrix_console_field(F::matrix_message_text);
     const auto& security=matrix_console_field(F::matrix_security);
     check(!app.field(F::shellcode_mode).checked&&!app.field(F::shellcode_mode).enabled&&
           !app.control(attach).enabled&&!app.control(save).enabled,
           "Public Matrix inherited Shellcode or enabled private file controls");
+    check(app.control(attach).visible&&!app.control(file_draft).visible&&
+          std::string_view(attach.help).find("private encryption key")!=std::string_view::npos&&
+          app.control(switch_draft).visible&&app.control(switch_draft).label=="Use text  +"&&
+          app.control(use_bits).visible&&app.control(use_bits).label=="Use bits",
+          "The public Matrix Console hid its draft controls, selection or attachment requirement");
     app.toggle(F::shellcode_mode,true);
     check(!app.field(F::shellcode_mode).checked&&!app.field(F::shellcode_mode).enabled,
           "Public Matrix accepted a direct Shellcode toggle");
@@ -3390,22 +3415,23 @@ void matrix_private_message_workflow(bool long_replay=false) {
     app.complete_service({request.id,false,files.unsafe_input.string()});
     check(wait_for([&]{return app.control(text).label.find("received.bin")!=std::string::npos;},8s),
           "Matrix did not replace an unsafe selected basename");
-    app.activate(attach);
+    app.activate(file_draft);
     app.activate(attach);
     request=service(S::open_file);
     app.complete_service({request.id,false,files.input.string()});
-    check(app.control(attach).label.find("Remove file")!=std::string::npos&&
+    check(app.control(file_draft).visible&&app.control(file_draft).label=="Remove file"&&
+          app.control(attach).visible&&app.control(attach).label=="Attach file…"&&!app.control(attach).enabled&&
+          app.control(switch_draft).label=="Use text"&&app.control(use_bits).label=="Use bits"&&
           app.control(text).label.find(files.input.filename().string())!=std::string::npos&&
           app.field(F::matrix_message_text).text==long_text,
           "Private Matrix did not retain text and display the attached filename");
-    const auto& switch_draft=matrix_console_command(C::matrix_use_text_draft);
     const auto prepared=matrix::prepare_private_file(files.input.filename().string(),bytes);
     const auto file_bits=std::to_string(matrix::private_message_word_count({},prepared.filename,prepared.xz_file.size())*10)+" bits";
     if(long_replay) {
         check(app.field(F::matrix_message_bits).display_text=="Compressing…"&&
               !app.control(matrix_console_command(C::matrix_run_operation)).enabled,
               "Matrix allowed a partially compressed attachment to start");
-        app.activate(attach);
+        app.activate(file_draft);
         app.tick();
         check(app.field(F::matrix_message_bits).text==first_bits,
               "Removing a pending file did not cancel compression");
@@ -3418,13 +3444,14 @@ void matrix_private_message_workflow(bool long_replay=false) {
     check(app.control(text).label.starts_with("File → ")&&
           app.field(F::matrix_message_bits).display_text==file_bits,"Matrix airtime did not use the XZ source size");
     app.activate(switch_draft);
-    check(app.control(switch_draft).label=="Use file"&&app.field(F::matrix_message_bits).text==first_bits,
+    check(app.control(switch_draft).label=="Use text  +"&&app.control(file_draft).label=="Use file"&&
+          app.field(F::matrix_message_bits).text==first_bits,
           "Matrix did not restore the independent text draft");
-    app.activate(switch_draft);
+    app.activate(file_draft);
     check(app.control(text).label.starts_with("File → ")&&app.field(F::matrix_message_bits).display_text==file_bits,
           "Matrix failed to restore the file draft");
-    app.activate(attach);
-    check(app.control(attach).label.find("Attach file")!=std::string::npos&&
+    app.activate(file_draft);
+    check(app.control(attach).enabled&&!app.control(file_draft).visible&&
           app.field(F::matrix_message_text).text==long_text,"Removing a Matrix attachment lost the text draft");
     app.select(F::matrix_compute,"cpu");
     app.select(F::matrix_link_preset,"acoustic");
@@ -3613,6 +3640,12 @@ void console_detector_layout(Application& app) {
 void simulation_through_application() {
     using F = ui::Field;
     using C = ui::Command;
+    {
+        Application hidden_launch({.page=ui::Page::matrix_simulation,.simulation_only=true});
+        check(hidden_launch.field(F::fast_mode).selected=="matrix"&&hidden_launch.page()==ui::Page::console&&
+              !tab_visible(hidden_launch,ui::Page::matrix_simulation),
+              "An explicit hidden Matrix launch page bypassed Developer mode");
+    }
     Application app({.simulation_only = true});
 
     app.select(F::fast_mode, "matrix");
@@ -3624,10 +3657,16 @@ void simulation_through_application() {
     app.start();
     check(app.simulation_startup().ready,
           "Matrix simulation should start in simulation-only mode");
+    check(!tab_visible(app,ui::Page::matrix_setup)&&!tab_visible(app,ui::Page::matrix_simulation)&&
+          !tab_visible(app,ui::Page::matrix_processing)&&!tab_visible(app,ui::Page::matrix_transmission)&&
+          !tab_visible(app,ui::Page::matrix_test_suite),
+          "Matrix exposed developer tabs during routine operation");
+    app.toggle(F::developer_mode,true);
     const auto tabs = app.tab_layout(900, 720);
     check(std::ranges::any_of(tabs, [](const auto& tab) {
         return tab.page == ui::Page::matrix_simulation && tab.visible && tab.frame.x + tab.frame.w < 900;
     }), "Matrix simulation tab is outside the normal window");
+    app.toggle(F::developer_mode,false);
 
     const auto& operation = matrix_console_field(F::matrix_source);
     const auto operation_view = app.control(operation);
@@ -3685,6 +3724,7 @@ void simulation_through_application() {
           operation_layout(operation_status).frame==ordinary_status,
           "Hiding the Matrix workspace did not preserve its value and restore the Console status width");
     app.select(F::matrix_workspace,"auto");
+    app.toggle(F::developer_mode,true);
 
     // Keep the GUI replay fixture strong and flat, with one word and one copy.
     app.select_page(ui::Page::matrix_setup);
@@ -3705,7 +3745,6 @@ void simulation_through_application() {
     // This replay inspects the ordinary 5.12 s waveform. Give the
     // explicit lattice enough link budget to apply before manual edits.
     app.select_page(ui::Page::console);
-    app.toggle(F::developer_mode,true);
     app.edit(matrix_console_field(F::matrix_link_command),"--path-loss-db 90 --waveform 6.25");
     app.activate(matrix_console_command(C::matrix_load_link_command));
     const auto apply_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
@@ -3713,21 +3752,23 @@ void simulation_through_application() {
         app.tick();
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    app.toggle(F::developer_mode,false);
     app.select_page(ui::Page::matrix_setup);
-    check(app.field(F::matrix_profile).selected=="6.25"&&
+    check(app.page()==ui::Page::matrix_setup&&app.field(F::matrix_profile).selected=="6.25"&&
           app.field(F::matrix_link_status).text.starts_with("Accepted"),
           "Matrix did not apply the ordinary 6.25 Hz scope fixture");
     app.select(F::matrix_copies, "1");
 
     app.select_page(ui::Page::matrix_simulation);
     const auto& acquisition=matrix_page_control(F::matrix_search_kind,ui::Page::matrix_simulation);
-    check(!app.control(acquisition).visible&&app.control(matrix_page_control(
-          F::matrix_simulation_model,ui::Page::matrix_simulation)).visible,
-          "Matrix mixed diagnostic search overrides into the ordinary simulation controls");
-    app.toggle(F::developer_mode,true);
-    check(app.control(acquisition).visible,"Matrix developer controls lost diagnostic acquisition options");
+    const auto& model=matrix_page_control(F::matrix_simulation_model,ui::Page::matrix_simulation);
+    check(app.control(acquisition).visible&&app.control(model).visible,
+          "Matrix Simulation lost its model or acquisition options");
     app.toggle(F::developer_mode,false);
+    check(app.page()==ui::Page::console&&!tab_visible(app,ui::Page::matrix_simulation)&&
+          !app.control(acquisition).visible&&!app.control(model).visible,
+          "Disabling Developer mode did not return Matrix Simulation to Console");
+    app.toggle(F::developer_mode,true);
+    app.select_page(ui::Page::matrix_simulation);
     app.select(F::matrix_channel, "flat");
     app.edit(F::matrix_en0, "50");
     app.edit(F::matrix_arrival, "0");
@@ -4069,9 +4110,16 @@ void matrix_console_qr_preview_tracks_text_draft() {
 
     app.select(F::matrix_qr_brightness,"dark");
     app.edit(bits,"0101101011");
+    const auto& use_bits=matrix_console_command(C::matrix_use_bits_draft);
+    const auto& use_text=matrix_console_command(C::matrix_use_text_draft);
+    check(app.control(use_bits).visible&&app.control(use_bits).label=="Use bits  +"&&
+          app.control(use_text).visible&&app.control(use_text).label=="Use text",
+          "The Matrix draft marker did not follow raw edits");
     check(render_matrix_bitmap(app,ui::Bitmap::matrix_qr)==blank,
           "Raw-bit Matrix drafts leaked stale text into the QR preview");
     app.activate(C::matrix_use_text_draft);
+    check(app.control(use_text).label=="Use text  +"&&app.control(use_bits).label=="Use bits",
+          "The draft marker did not return to text");
     const auto restored=render_matrix_bitmap(app,ui::Bitmap::matrix_qr);
     const auto encoded_text_bits=app.field(F::matrix_message_bits).text;
     check(restored==text_qr&&app.field(F::matrix_message_text).text=="matrix text QR draft"&&
@@ -4284,13 +4332,13 @@ void matrix_console_applies_only_supported_plans() {
           default_status.starts_with(matrix_fsk_prefix(default_plan.profile))&&
           default_status.find("dB est")!=std::string::npos,
           "Matrix Console did not show the geometry and margin of its default automatic plan");
-    app.select_page(ui::Page::matrix_setup);
-    check(app.control(matrix_page_control(F::matrix_link_plan,ui::Page::matrix_setup)).visible,
-          "Matrix Setup lost its detailed estimate");
     const auto& slew=matrix_page_control(F::matrix_link_carrier_slew,ui::Page::matrix_setup);
     check(slew.developer_only&&!app.control(slew).visible&&app.field(F::matrix_link_carrier_slew).text=="preset",
           "Matrix exposed the measured override in routine operation");
     app.toggle(F::developer_mode,true);
+    app.select_page(ui::Page::matrix_setup);
+    check(app.control(matrix_page_control(F::matrix_link_plan,ui::Page::matrix_setup)).visible,
+          "Matrix Setup lost its detailed estimate");
     check(app.control(slew).visible&&app.control(slew).enabled,
           "Developer mode did not expose the Matrix carrier slew declaration");
     app.toggle(F::developer_mode,false);
@@ -5193,6 +5241,7 @@ void matrix_console_applies_link_presets() {
               });
           }),"Matrix omitted a labeled link preset or its initial placeholder");
     app.select(brightness,"dim");
+    app.toggle(F::developer_mode,true);
     for(const auto page:{ui::Page::matrix_setup,ui::Page::matrix_simulation,ui::Page::matrix_processing,
                         ui::Page::matrix_test_suite}) {
         app.select_page(page);
@@ -5205,13 +5254,14 @@ void matrix_console_applies_link_presets() {
               app.field(F::matrix_qr_brightness).selected=="dim",
               "Hidden Console controls accepted input on another Matrix tab");
     }
-    app.select_page(ui::Page::console);
+    app.toggle(F::developer_mode,false);
     check(app.control(preset).visible&&app.control(brightness).visible&&
           app.field(F::matrix_link_preset).selected=="select"&&app.field(F::matrix_qr_brightness).selected=="dim",
           "Returning to Console did not restore its controls and selections");
     app.select(brightness,"dark");
     Application live_app({});
     live_app.select(F::fast_mode,"matrix");
+    live_app.toggle(F::developer_mode,true);
     live_app.select_page(ui::Page::matrix_transmission);
     check(live_app.page()==ui::Page::matrix_transmission&&!live_app.control(preset).visible&&
           !live_app.control(brightness).visible,
@@ -5583,6 +5633,7 @@ void matrix_console_applies_link_presets() {
           "Disabling EME hopping did not restore the fixed-band observer estimate");
 
     constexpr auto setup=ui::Page::matrix_setup;
+    app.toggle(F::developer_mode,true);
     app.select_page(setup);
     const auto& radio_if=matrix_page_control(F::matrix_link_if_frequency,setup);
     const auto& if_reference=matrix_page_control(F::matrix_link_if_oscillator,setup);
@@ -5599,7 +5650,6 @@ void matrix_console_applies_link_presets() {
     check(std::ranges::any_of(app.field(F::matrix_link_capture).options,[](const auto& option) {
         return option.id=="ordinary"&&option.enabled;
     }),"Matrix Setup cannot restrict automatic plans to ordinary capture hardware");
-    app.toggle(F::developer_mode,true);
     app.select_page(ui::Page::console);
     const auto lead_in_state=app.control(lead_in);
     check(lead_in_state.visible&&!lead_in_state.enabled&&lead_in_state.label=="Lead-in repeats"&&
@@ -6473,6 +6523,7 @@ void matrix_false_admission_suites() {
     app.select(F::fast_mode,"matrix");
     app.start();
     app.select(F::matrix_compute,"cpu");
+    app.toggle(F::developer_mode,true);
     app.select_page(page);
     const auto& run_all=matrix_page_action(C::matrix_run_false_all_suites,page);
     const auto& run_acoustic=matrix_page_action(C::matrix_run_false_acoustic,page);
@@ -6594,6 +6645,9 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     {
         Application desktop({});
         desktop.select(F::fast_mode,"matrix");
+        check(!tab_visible(desktop,page)&&!tab_visible(desktop,ui::Page::matrix_transmission),
+              "Matrix advanced tabs were visible before enabling Developer mode");
+        desktop.toggle(F::developer_mode,true);
         check_last_tab(desktop,true);
     }
 
@@ -6617,6 +6671,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto tab_is_visible=[&] {
         return std::ranges::any_of(app.tab_layout(1100,760),[](const auto& tab) {return tab.page==page&&tab.visible;});
     };
+    check(!tab_is_visible(),"Matrix Test Suites was visible before enabling Developer mode");
+    app.toggle(F::developer_mode,true);
     check_last_tab(app,false);
     app.select_page(page);
     const auto& run_hf=matrix_page_action(C::matrix_run_hf_suite,page);
@@ -7834,6 +7890,7 @@ void matrix_sub9_test_suites() {
     app.start();
     app.select(F::matrix_compute,"cpu");
     const auto console_command=app.field(F::matrix_link_command).text;
+    app.toggle(F::developer_mode,true);
     app.select_page(page);
     const auto& run=matrix_page_action(C::matrix_run_sub9_all_suites,page);
     const auto& run_all=matrix_page_action(C::matrix_run_all_suites,page);

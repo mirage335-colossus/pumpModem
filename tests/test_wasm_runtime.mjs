@@ -201,6 +201,11 @@ assert(!snapshot.controls.some(item=>item.label==='Receiver decision'),
     'Matrix receiver display leaked into Console before selecting Matrix');
 await act(2,modem.id,matrixOption.id);
 await act(11,matrixConsoleTab.id);
+const matrixAdvancedTabs=['Matrix Modem','Matrix Simulation','Matrix Processing','Matrix Transmission','Test Suites'];
+assert(matrixAdvancedTabs.every(label=>!snapshot.tabs.some(tab=>tab.label===label)),
+    'Matrix advanced tabs appeared outside Developer mode');
+assert(control('Use text  +'),'Matrix did not mark its active text draft');
+assert(control('Use bits')&&control('Attach file…'),'Matrix draft controls were hidden');
 for(const [label,property,expected] of [
     ['TX power','text','2'],['Unit','selected','mw'],['Loss (dB)','text','130'],
     ['Noise (dBm/Hz)','text','-137'],['Margin (dB)','text','10'],['Baseband osc.','selected','crystal'],
@@ -419,16 +424,19 @@ await act(5,control('FEC Channels').id,'0');
 assert.equal(control('Link command').text,defaultLink);
 assert.equal(control('RF env.')?.selected,'inherit','Matrix did not inherit the automatic oscillator environment');
 assert(control('Load')?.enabled,'Developer mode did not expose Link command loading');
-const matrixFhssTab=snapshot.tabs.find(tab=>tab.label==='Matrix FHSS');
-const matrixFhssSuite=snapshot.tabs.find(tab=>tab.label==='Test Suites');
-assert(matrixFhssTab&&matrixFhssSuite&&matrixFhssTab.frame.x+matrixFhssTab.frame.w<=matrixFhssSuite.frame.x,
-    'Matrix FHSS tab is missing or follows Test Suites');
+assert(!snapshot.tabs.some(tab=>tab.label==='Matrix FHSS'),'Matrix FHSS appeared without a list');
+assert(snapshot.tabs.some(tab=>tab.label==='Test Suites'),'Developer mode did not reveal Test Suites');
 assert.equal(control('FHSS')?.selected,'off','Matrix FHSS did not default to Off');
 assert.equal(control('FHSS dwell')?.selected,'auto','Matrix FHSS dwell did not default to Auto');
 assert.deepEqual(control('FHSS').options.map(option=>option.id),['off','fake-fcc','fake-eu','fake-list']);
 assert.deepEqual(control('FHSS dwell').options.map(option=>option.id),['auto','0.4','1','2','4','10','20','40']);
 await act(2,control('FHSS').id,'fake-eu');
 await act(2,control('FHSS dwell').id,'4');
+await act(2,control('FHSS').id,'fake-list');
+const matrixFhssTab=snapshot.tabs.find(tab=>tab.label==='Matrix FHSS');
+const matrixFhssSuite=snapshot.tabs.find(tab=>tab.label==='Test Suites');
+assert(matrixFhssTab&&matrixFhssSuite&&matrixFhssTab.frame.x+matrixFhssTab.frame.w<=matrixFhssSuite.frame.x,
+    'Matrix FHSS list editor is missing or follows Test Suites');
 await act(11,matrixFhssTab.id);
 assert(control('RF Shift frequency list')?.multiline&&control('Apply list')?.enabled,
     'Matrix FHSS did not expose its editable list and apply action');
@@ -459,7 +467,9 @@ await act(1,control('Link command').id,'--modem matrix --tx-power 50mW --path-lo
     '--extra-margin-db 3 --oscillator crystal --rf-oscillator ic-7100 --spread-preset hf-best '+
     '--waveform auto --shift 175000 --carrier auto --oscillator-environment auto');
 await act(4,control('Load').id);
-await act(11,matrixFhssTab.id);
+assert(!snapshot.tabs.some(tab=>tab.label==='Matrix FHSS'),'A complete non-list command kept Matrix FHSS open');
+await act(2,control('FHSS').id,'fake-list');
+await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix FHSS').id);
 await act(1,control('RF Shift frequency list').id,denseShifts);
 await act(4,control('Apply list').id);
 assert.match(control('Schedule and validation').text,/448 RF channels[\s\S]*160062\.5–189937\.5 Hz/);
@@ -520,6 +530,7 @@ await wait(()=>matrixStatus()?.text.includes('0s/1s scored'));
 assert.equal(matrixStatus().text,'Live - FSK 15.625Hz/62.5Hz rate/spacing - 0.064 s per keyed tone - 0s/1s scored - +4.8dB');
 assert.equal(matrixHeader()?.text,'Matrix receiving','Matrix did not show the ready live receiver in its top row');
 
+await act(3,control('Developer mode').id,'',1);
 const matrixSuiteTab=snapshot.tabs.at(-1);
 assert.equal(matrixSuiteTab?.label,'Test Suites','Test Suites is not the last Matrix tab in the browser runtime');
 assert(snapshot.tabs.slice(0,-1).every(tab=>tab.frame.x+tab.frame.w<=matrixSuiteTab.frame.x),
@@ -812,8 +823,8 @@ assert(!suiteResults().includes('Queued'),'Cancellation left a subsequent Matrix
 await wait(()=>received.slice(suiteStart).filter(message=>message.type===102)
     .map(message=>decodeFrame(frame(102,message.bytes)).event)
     .some(event=>event.kind===0&&event.stream!==stream));
-await act(11,matrixConsoleTab.id);
-assert(matrixPreset()&&control('QR brightness'),'Returning to Console did not restore its tab-row controls');
+await act(3,control('Developer mode').id,'',0);
+assert(matrixPreset()&&control('QR brightness'),'Leaving Test Suites via Developer mode did not restore the Console controls');
 assert.equal(control('QR brightness').selected,'dark','Changing tabs lost the QR brightness selection');
 assert.equal(control('Operation').selected,'live','Matrix suite changed the Console operation');
 assert.equal(control('DSP workspace'),undefined,'Matrix Console showed DSP workspace outside Developer mode');
@@ -831,7 +842,8 @@ assert.equal(control('DSP workspace'),undefined,'Matrix Console kept showing DSP
 assert.equal(control('Baseband env.'),undefined,'Matrix Console kept showing the baseband environment after leaving Developer mode');
 assert.equal(control('RF env.'),undefined,'Matrix Console kept showing the RF environment after leaving Developer mode');
 await act(2,control('Operation').id,'simulation');
-await act(11,matrixSuiteTab.id);
+await act(3,control('Developer mode').id,'',1);
+await act(11,snapshot.tabs.find(tab=>tab.label==='Test Suites').id);
 await act(4,control(vhfUhfAllAction).id);
 await wait(()=>suiteResults()?.includes('\nUHF GPSDO\n')&&suiteResults()?.includes(' · Running'));
 const vhfUhfReport=suiteResults().replace(/^Run 3 · no overlap · /gm,'');
@@ -896,9 +908,12 @@ await act(2,control('Waveform profile').id,'6.25');
 await act(2,control('Copies per word').id,'1');
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
 assert.equal(control('Simulation words'),undefined,'Matrix Simulation still offers a separate payload');
-assert.equal(control('Search mode'),undefined,'Matrix Simulation showed diagnostics without Developer mode');
-assert.equal(control('Acquisition'),undefined,'Matrix Simulation showed search overrides without Developer mode');
+await act(3,control('Developer mode').id,'',0);
+assert(snapshot.tabs.find(tab=>tab.label==='Console')?.selected&&
+    matrixAdvancedTabs.every(label=>!snapshot.tabs.some(tab=>tab.label===label)),
+    'Leaving Developer mode did not return to Console and hide advanced tabs');
 await act(3,control('Developer mode').id,'',1);
+await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
 await act(2,control('Manual channel').id,'flat');
 await act(2,control('Search mode').id,'blind');
 await act(1,control('Block E/N0 (dB)').id,'50');
@@ -917,6 +932,7 @@ assert.equal(matrixTransmitBits().text,'1111101000 0011111111','Matrix A should 
 assert.match(matrixMessageText().label,/ →$/);
 await act(1,matrixTransmitBits().id,'0010101101');
 assert.match(matrixTransmitBits().label,/ →$/);
+assert(control('Use bits  +'),'Matrix did not mark its active bits draft');
 await act(4,control('Use text').id);
 assert.match(matrixMessageText().label,/ →$/);
 await act(4,control('Use bits').id);
@@ -1012,13 +1028,14 @@ assert.match(matrixScope().caption,/Simulated TX source.*coherence 100%.*ending 
 assert.equal(matrixWaterfall().label,'TX waterfall');
 assert.match(matrixWaterfall().caption,/Simulated TX source.*FFT bin power/);
 assert.equal(control('Received signals').records.length,1);
+await act(3,control('Developer mode').id,'',1);
 const matrixProcessingTab=snapshot.tabs.find(tab=>tab.label==='Matrix Processing');
 await act(11,matrixProcessingTab.id);
 assert.match(control('Receiver processing').text,/^Automatic · 2 workers · /);
 assert.match(control('Receiver processing').text,/Simulation rendered samples · CPU [1-9]\d* \/ GPU 0\b/);
 assert.match(control('Receiver processing').text,/without Vulkan scoring/);
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
-assert.equal(control('Carrier radius (Hz)'),undefined,'Simulation still shows receiver overrides with Developer mode off');
+assert(control('Carrier radius (Hz)'),'Developer Matrix Simulation omitted the receiver overrides');
 assert.match(control('Applied simulation model').text,/Receiver overrides active/);
 await act(11,matrixConsoleTab.id);
 await act(2,control('Scope view').id,'input');
@@ -1040,8 +1057,8 @@ assert.match(control('Receiver processing').text,/Energy scoring: 0 CPU \/ 0 GPU
 
 // WebAssembly has no physical GPU scorer. An explicit GPU-only run must show
 // that failure while retaining the applied choice in Processing.
-const matrixSetupTab=snapshot.tabs.find(tab=>tab.label==='Matrix Modem');
-await act(11,matrixSetupTab.id);
+const matrixSetupTab=()=>snapshot.tabs.find(tab=>tab.label==='Matrix Modem');
+await act(11,matrixSetupTab().id);
 assert.equal(control('Radio IF (Hz)')?.text,'Off','Matrix Setup must default to the existing single RF reference');
 assert.equal(control('IF radio oscillator')?.selected,'ic-7100','Matrix Setup lost the independent IF reference');
 assert.equal(control('Tuned RX error (±Hz)')?.text,'Auto','Matrix Setup assumed a manual tune by default');
@@ -1058,7 +1075,7 @@ await act(4,control('Run simulation').id);
 await wait(()=>matrixStatus()?.text.includes('GPU scoring was required but is unavailable'));
 await act(11,matrixProcessingTab.id);
 assert.match(control('Receiver processing').text,/^GPU only · .* · 0 samples · /);
-await act(11,matrixSetupTab.id);
+await act(11,matrixSetupTab().id);
 await act(2,control('Compute').id,'automatic');
 
 // Send one live word through the actual hosted playback path, with the test
@@ -1081,7 +1098,7 @@ await act(1,control('Link command').id,
     '--modem matrix --carrier 8.12515kHz --shift 0 --path-loss-db 154 --oscillator off --spread-preset sub9-moderate --waveform auto');
 await act(4,control('Load').id);
 await wait(()=>matrixStatus()?.text.includes('FSK 0.0025 Hz rate / 0.005 Hz spacing'));
-await act(11,matrixSetupTab.id);
+await act(11,matrixSetupTab().id);
 for(const label of ['Copies per word','Cells per tone visit']) {
     const geometry=control(label);
     assert(geometry?.selected==='2'&&!geometry.enabled,'Sub9 Moderate lost its protected Auto geometry');
@@ -1185,7 +1202,7 @@ await wait(()=>snapshot.controls.some(item=>item.kind==='label'&&item.text==='Ac
 await wait(()=>matrixPreset()?.selected==='select',2500);
 assert.equal(control('Link command').text,savedUhfCommand,'Returning to Select preset reloaded the link');
 assert.equal(control('Lead-in repeats').enabled,false,'UHF enabled a tuning preamble');
-await act(11,matrixSetupTab.id);
+await act(11,matrixSetupTab().id);
 assert.equal(control('Receive IF').selected,'auto','The UHF preset forced a receive IF');
 assert.match(control('Link estimate and selected settings').text,/6\.25 Hz rate \/ 62\.5 Hz spacing · independently keyed MFSK/);
 assert.match(control('Link estimate and selected settings').text,/^32 tone positions · 1850 Hz audio center$/m,
@@ -1201,7 +1218,7 @@ await wait(()=>/--doppler \S+/.test(control('Link command')?.text??''));
 assert.equal(control('RF shift').text,'450,000 kHz','Fixed Doppler changed the nominal RF shift');
 assert.equal(Number(control('Link command').text.match(/--shift (\S+)/)?.[1]),450e6,
     'Fixed Doppler overwrote the nominal RF shift in the saved link command');
-await act(11,matrixSetupTab.id);
+await act(11,matrixSetupTab().id);
 const adjustedShift=control('Link estimate and selected settings').text.match(/^Adjusted RF shift[^\n]*?([\d,]+(?:\.\d+)?)\s*kHz\b/m);
 assert(adjustedShift,'Matrix did not show the effective RF shift for external tuning');
 assert(Math.abs(Number(adjustedShift[1].replaceAll(',',''))-449999.92278)<.001,
@@ -1235,7 +1252,7 @@ await act(4,control('Load').id);
 await wait(()=>control('Lead-in repeats')?.enabled===false&&matrixStatus()?.text.startsWith('FSK 62.5 Hz rate / 62.5 Hz spacing · independently keyed MFSK'));
 assert.equal(control('Lead-in repeats').displayText,'Auto · Off',
     'The verified-lock command retained the coarse capture’s automatic lead-in');
-await act(11,matrixSetupTab.id);
+await act(11,matrixSetupTab().id);
 assert.equal(control('Receive IF').selected,'auto','The verified-lock command retained an explicit coarse IF');
 await act(11,matrixConsoleTab.id);
 await chooseMatrixPreset('Acoustic');
@@ -1243,7 +1260,7 @@ await wait(()=>control('Link command')?.text.includes('--extra-margin-db 60'));
 assert.equal(control('Lead-in repeats').enabled,false,'The Acoustic preset retained a usable EME lead-in control');
 assert.match(matrixStatus()?.text??'',/^FSK 62\.5 Hz rate \/ 62\.5 Hz spacing/,
     'Acoustic Auto preset did not resolve to 62.5 Hz rate and spacing');
-await act(11,matrixSetupTab.id);
+await act(11,matrixSetupTab().id);
 const acousticEstimate=control('Link estimate and selected settings').text;
 assert(acousticEstimate.includes('62.5 Hz rate / 62.5 Hz spacing')&&
     acousticEstimate.includes('1 copies · 1 cells per tone · 0.51 s per 10-bit word')&&

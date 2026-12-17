@@ -438,11 +438,12 @@ Fl_Widget* find_label(Fl_Group& parent,const std::string& text,bool visible_only
     }
     return nullptr;
 }
-Fl_Button* find_button(Fl_Group& parent,const std::string& text) {
+Fl_Button* find_button(Fl_Group& parent,const std::string& text,bool visible_only=false) {
     for(int i=0;i<parent.children();++i) {
         auto* child=parent.child(i);
+        if(visible_only&&!child->visible_r())continue;
         if(auto* button=dynamic_cast<Fl_Button*>(child);button&&button->label()&&text==button->label())return button;
-        if(auto* group=dynamic_cast<Fl_Group*>(child))if(auto* found=find_button(*group,text))return found;
+        if(auto* group=dynamic_cast<Fl_Group*>(child))if(auto* found=find_button(*group,text,visible_only))return found;
     }
     return nullptr;
 }
@@ -1413,8 +1414,33 @@ void matrix_workspace_visibility() {
     require(developer&&app.application.page()==ui::Page::console&&developer->visible_r()&&
         !developer->value()&&!find_label(*window,"DSP workspace",true),
         "Matrix Console did not initially hide the DSP workspace choice");
+    const std::array<const char*,5> advanced_tabs{
+        "Matrix Modem","Matrix Simulation","Matrix Processing","Matrix Transmission","Test Suites"};
+    for(const auto* title:advanced_tabs) {
+        auto* tab=find_button(*window,title);
+        require(tab&&!tab->visible_r(),"Matrix exposed an advanced tab outside Developer mode");
+    }
+    auto* fhss_tab=find_button(*window,"Matrix FHSS");
+    require(fhss_tab&&!fhss_tab->visible_r(),"Matrix FHSS appeared with hopping off");
+    auto* attach=find_button(*window,"Attach file…",true);
+    require(attach&&!attach->active_r()&&attach->tooltip()&&
+            std::string_view(attach->tooltip()).find("private")!=std::string_view::npos&&
+            find_button(*window,"Use text  +",true)&&find_button(*window,"Use bits",true),
+        "Matrix draft selectors or private-key attachment guidance were missing");
+    app.application.edit(ui::Field::matrix_message_bits,"0010101101");refresh();
+    require(find_button(*window,"Use text",true)&&find_button(*window,"Use bits  +",true),
+        "Matrix did not mark the active bits draft");
+    app.application.select(ui::Field::matrix_fhss,"fake-list");refresh();
+    require(fhss_tab->visible_r(),"Matrix FHSS did not expose the list editor");
+    app.application.select_page(ui::Page::matrix_fhss);refresh();
+    require(app.application.page()==ui::Page::matrix_fhss,"Matrix FHSS list page was unreachable");
+    app.application.select(ui::Field::matrix_fhss,"off");refresh();
+    require(!fhss_tab->visible_r()&&app.application.page()==ui::Page::console,
+        "Leaving Matrix FHSS list mode did not return to Console");
 
     developer->value(1);developer->do_callback();refresh();
+    for(const auto* title:advanced_tabs)require(find_button(*window,title)->visible_r(),
+        "Developer mode did not reveal a Matrix advanced tab");
     auto* workspace_label=find_label(*window,"DSP workspace",true);
     NativeChoice* workspace=nullptr;
     if(workspace_label)for(int i=0;i<workspace_label->parent()->children();++i)
@@ -1447,6 +1473,7 @@ void matrix_suite_scrolling() {
         const auto until=Clock::now()+std::chrono::milliseconds(140);
         while(Clock::now()<until)Fl::wait(.005);
     };
+    app.application.toggle(ui::Field::developer_mode,true);
     app.application.select_page(ui::Page::matrix_test_suite);refresh();
     auto* window=application_window();require(window,"Suite scrolling fixture has no native window");
     auto* toggle=dynamic_cast<NativeCheckbox*>(find_button(*window,"Test to Fail"));

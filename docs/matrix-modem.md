@@ -59,7 +59,12 @@ any attached file. Use the dropdown to the left of **Select preset** to set
 **Normal**, **Dim**, **Dark**, or **Off**. Click the preview to enlarge it
 for scanning. [Optical QR transfers](qr.md)
 
-Turn on **Developer mode** to show **Link command** and **Load** in the QR
+Turn on **Developer mode** to see the **Matrix Modem**, **Matrix Simulation**,
+**Matrix Processing**, **Matrix Transmission** and **Test Suites** tabs.
+Simulation-only sessions omit **Matrix Transmission**. The **Matrix FHSS**
+tab appears whenever the Console FHSS selection is **Fake: List**.
+
+Developer mode also shows **Link command** and **Load** in the QR
 area. Copy the accepted declarations for diagnostics, or paste a Matrix
 link command and choose **Load** to apply its link budget, oscillator and
 spread settings. The preset selector is available in both views.
@@ -85,8 +90,10 @@ unavailable.
 The editor label ending in `→` marks the draft selected for
 transmission. **Transmit bits** previews encoded text when it fits and shows
 the bit count for larger drafts and attachments. Editing the bits selects Raw.
-**Use text**, **Use file** and **Use bits** select the corresponding draft
-when available.
+**Use text** and **Use bits** stay beside their editors. A `+` marks the
+selected text or bits. **Attach file…** stays visible and requires a loaded
+private encryption key. With a file attached, **Use file** returns to it
+from either editor and **Remove file** discards the selected file.
 
 Text of up to 64 bytes without a file uses the same compact format with
 either key. It adds no marker or authentication tag. Matrix uses the fixed
@@ -441,8 +448,9 @@ hops. These examples do not establish regulatory compliance.
   in up to 16 KiB of text.
   Bare values are Hz. Units, newlines, commas, semicolons and end-of-line
   `#` comments are accepted. **Apply list** validates the draft and selects
-  the list. Before the first valid Apply, selecting **Fake: List** keeps
-  the previous mode selected and prompts you to apply a list. Editing or
+  the list. Selecting **Fake: List** reveals the editor. Until the first
+  valid Apply, the receiver keeps its previous schedule and transmission
+  is blocked. Editing or
   clearing the draft leaves the last applied list intact. Select **Off**
   to stop hopping. The displayed nominal RF tone limits include the fixed
   audio center and the first and last available tone positions. Allow
@@ -673,7 +681,8 @@ hardware tuning performance or interception probability.
 
 ### LowFER with an RF shift list
 
-For a US 1750 m link, load the following Console command, then paste
+For a US 1750 m link, load the following Console command, select
+**Fake: List** under **FHSS**, then paste
 [the 448-shift list](lowfer-62.5hz.txt) into **Matrix FHSS** and select
 **Apply list**. Both stations need the same ordered entries. With a local
 development build, the executable is in `build/dev/`.
@@ -3902,7 +3911,7 @@ uses the existing Auto catalogue and schedules one replay per enabled run for ea
 
 ### Test Suites
 
-The last Matrix tab, **Test Suites**, has separate HF, Sub-9kHz,
+In Developer mode the last Matrix tab, **Test Suites**, has separate HF, Sub-9kHz,
 Earth–Moon–Earth, Acoustic, and VHF/UHF groups. Each HF, VHF, and UHF
 oscillator suite covers every Console Doppler / delay declaration, including None.
 The suite names **Mediocre** and **IC-7100** replace the earlier

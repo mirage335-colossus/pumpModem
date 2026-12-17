@@ -236,12 +236,12 @@ const std::vector<PageDefinition>& pages() {
         {Page::transmission,"transmission","Transmission layout",true,204,true},
         {Page::fast_modem,"fast-modem","Modem details",false,142,true},
         {Page::fast_simulation,"fast-simulation","Sim / live",false,108,true},
-        {Page::matrix_setup,"matrix-setup","Matrix Modem",false,138},
-        {Page::matrix_simulation,"matrix-simulation","Matrix Simulation",false,156},
-        {Page::matrix_processing,"matrix-processing","Matrix Processing",false,164},
-        {Page::matrix_transmission,"matrix-transmission","Matrix Transmission",false,178},
+        {Page::matrix_setup,"matrix-setup","Matrix Modem",false,138,true},
+        {Page::matrix_simulation,"matrix-simulation","Matrix Simulation",false,156,true},
+        {Page::matrix_processing,"matrix-processing","Matrix Processing",false,164,true},
+        {Page::matrix_transmission,"matrix-transmission","Matrix Transmission",false,178,true},
         {Page::matrix_fhss,"matrix-fhss","Matrix FHSS",false,118},
-        {Page::matrix_test_suite,"matrix-test-suite","Test Suites",false,112,false,true}
+        {Page::matrix_test_suite,"matrix-test-suite","Test Suites",false,112,true,true}
     };
     return definitions;
 }

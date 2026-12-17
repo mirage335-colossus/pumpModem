@@ -1,6 +1,7 @@
 // Included inside RevApp only by the native conformance executable.
     void verify_matrix_suite_scrolling() {
         const auto settle=[&] {for(unsigned frame=0;frame<4;++frame){apply();native_frame();}};
+        application.toggle(ui::Field::developer_mode,true);
         select_page(ui::Page::matrix_test_suite);settle();
         const auto by_field=[&](ui::Field field) -> Binding& {
             const auto found=std::find_if(bindings.begin(),bindings.end(),[&](const auto& b) {

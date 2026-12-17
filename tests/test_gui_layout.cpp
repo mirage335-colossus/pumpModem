@@ -775,12 +775,14 @@ void matrix_console_geometry() {
         const auto operation_status=layout[Slot::matrix_operation_status];
         const auto signal_list=layout[Slot::matrix_signals],scope=layout[Slot::matrix_scope];
         const auto attach=layout[Slot::matrix_attach_file],use_text=layout[Slot::matrix_use_text_draft];
+        const auto file_draft=layout[Slot::matrix_file_draft];
         const auto save=layout[Slot::matrix_save_file],remove=layout[Slot::matrix_delete_signal];
         const auto bits=layout[Slot::matrix_message_bits],use_bits=layout[Slot::matrix_use_bits_draft];
         const auto detail=layout[Slot::matrix_signal_detail];
         const auto previous_page=layout[Slot::matrix_previous_text_page],next_page=layout[Slot::matrix_next_text_page];
         check(attach.w>=96&&attach.h==compact_action_height&&attach.y==use_text.y&&
-              attach.x>=message.x+100&&attach.x+attach.w<use_text.x&&
+              file_draft.x>=message.x+100&&file_draft.y==attach.y&&file_draft.x+file_draft.w<attach.x&&
+              attach.x+attach.w<use_text.x&&use_text.w>=90&&use_bits.w>=90&&
               use_text.x+use_text.w==message.x+message.w&&use_text.y+use_text.h==message.y&&
               bits.x+bits.w==use_bits.x+use_bits.w&&use_bits.y+use_bits.h==bits.y&&
               save.w>=96&&save.h==compact_action_height&&save.y==remove.y&&

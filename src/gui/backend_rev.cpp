@@ -1534,7 +1534,8 @@ public:
             if(b.toggle)b.toggle->label->content=view.control.label;
             b.element->style->visibility=view.visible?Visibility::Visible:Visibility::Hidden;b.element->setDisabled(!view.enabled);
             if(help_owner==b.element) {
-                if(!b.control.help[0]||!view.visible||!view.enabled)hide_help(true);
+                // A disabled control can explain how to make it available.
+                if(!b.control.help[0]||!view.visible)hide_help(true);
                 else help_text->content=b.control.help;
             }
             if(b.editor){b.editor->limit=b.control.byte_limit;b.editor->read_only=b.control.read_only;

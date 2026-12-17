@@ -173,7 +173,7 @@ bool owns(Field field) {
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
-           command==Command::matrix_attach_file||command==Command::matrix_save_file||
+           command==Command::matrix_attach_file||command==Command::matrix_save_file||command==Command::matrix_file_draft||
            command==Command::matrix_toggle_signal_text||command==Command::matrix_previous_text_page||command==Command::matrix_next_text_page||
            command==Command::matrix_load_link_command||
            command==Command::matrix_run_operation||
@@ -350,15 +350,17 @@ const std::vector<Control>& screen() {
                     "Clear received","Discard received messages, plots, and queued receiver work.");
             value.slot=Slot::clear;value.persistent=true;return value;}(),
         console_message_editor(Field::matrix_message_text,"Message text"),
+        console_header_action(Command::matrix_file_draft,Slot::matrix_file_draft,"Use file",
+                              "Select the attached file for transmission, or remove it when selected."),
         console_header_action(Command::matrix_attach_file,Slot::matrix_attach_file,"Attach file…",
-                              "Select a private file to send by itself with XZ compression, or remove the selected file."),
+                              "Attaching a file requires a loaded private encryption key. Remove the current file before attaching another."),
         console_header_action(Command::matrix_use_text_draft,Slot::matrix_use_text_draft,"Use text",
-                              "Switch between the saved text and file drafts. Only the draft marked with an arrow will be sent."),
+                              "Select the saved text for transmission. A + marks the selected draft."),
         [] {auto value=console_message_editor(Field::matrix_message_bits,"Transmit bits");
             value.help="Edit these bits to send them directly in 10-bit words. An incomplete last word is padded with zeros. Spaces and line breaks can group bits.";
             return value;}(),
         console_header_action(Command::matrix_use_bits_draft,Slot::matrix_use_bits_draft,"Use bits",
-                              "Send the saved raw bits draft."),
+                              "Select the saved raw bits for transmission. A + marks the selected draft."),
         console_signals(),
         console_header_action(Command::matrix_save_file,Slot::matrix_save_file,"Save file…",
                               "Restore the original file after its XZ check passes. Choose a new local destination."),

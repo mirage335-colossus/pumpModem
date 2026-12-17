@@ -29,6 +29,7 @@ public:
     bool private_ready() const;
     void set_shellcode_mode(bool);
     void key_changed(bool was_private);
+    bool has_attachment() const;
     std::string attachment_label() const;
     std::vector<ui::ServiceRequest> take_services();
     void complete_service(ui::ServiceResult);

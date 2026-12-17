@@ -122,9 +122,11 @@ and generation actions.
 
 **Public Amateur** allows up to 64 bytes of text and disables file transfer.
 With **Private keyfile**, the normal 4 MiB text editor limit applies.
-**Attach file…** selects one file of up to 4 MiB and switches to the file
-draft. **Use text**, **Use file** and **Use bits** switch between separate
-drafts. **Remove file** also cancels pending compression. Larger files show
+**Attach file…**, **Use text** and **Use bits** stay visible. A `+` marks
+the selected text or bit draft. **Attach file…** requires a loaded private
+encryption key and selects one file of up to 4 MiB. While the file is
+selected, **Remove file** discards it and cancels pending compression.
+After switching to text or bits, **Use file** restores it. Larger files show
 **Compressing…** while the GUI prepares a single XZ stream. After scored
 completion, the details show **Checking XZ** and then the filtered filename
 and original byte count on success. **Save file…** stays disabled until the
@@ -166,9 +168,10 @@ at the per-channel IQ resolution limit.
 [Observer/RX assumptions](matrix-modem.md#observerrx-time)
 
 **FHSS** and **FHSS dwell** follow Carrier frequency on the first Console
-row. **Matrix FHSS** holds the multiline RF Shift list and **Apply list**.
-Until the first successful Apply, selecting **Fake: List** leaves the
-previous mode selected. An empty or invalid draft preserves the last
+row. Selecting **Fake: List** reveals **Matrix FHSS** in either view.
+The tab holds the multiline RF Shift list and **Apply list**. Until the first
+successful Apply, reception keeps the previous schedule and transmission
+is blocked. An empty or invalid draft preserves the last
 applied list. The Console reports the active RF channel count. The link
 plan and FHSS page show how many DATA words fit in the indicated number
 of dwells. The FHSS page gives mean active audio time per dwell with DATA
@@ -196,7 +199,11 @@ normal mode. Choosing **Default** in any one clears the group. A synchronized
 PC clock does not select a GPSDO or change the audio or RF oscillator model.
 [Matrix timing guidance](matrix-modem.md#utc-addressing-and-acquisition)
 
-Matrix Setup holds calendar, audio, compute,
+**Developer mode** reveals **Matrix Modem**, **Matrix Simulation**,
+**Matrix Processing**, **Matrix Transmission** and **Test Suites**.
+Simulation-only builds keep **Matrix Transmission** hidden. Leaving a
+developer tab by turning Developer mode off returns to Console.
+**Matrix Modem** holds calendar, audio, compute,
 wide EME capture, independent IF-radio and external receive-tuning declarations.
 **Lead-in repeats** sits beside **DSP workspace** in Developer mode. Its
 default Auto adds airtime when the selected Wide EME link needs coarse receiver

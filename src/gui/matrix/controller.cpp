@@ -749,8 +749,11 @@ struct Controller::Impl {
     bool channel_ready() const {
         return datapump::matrix::FecChannel::valid(fields[index(Field::matrix_fec_channel)].text);
     }
+    bool needs_fhss_list() const {
+        return fields[index(Field::matrix_fhss)].selected=="fake-list"&&applied_fhss_list.empty();
+    }
     bool transmit_blocked() const {
-        return !channel_ready()||transmit_block!=TransmitBlock::none||
+        return !channel_ready()||needs_fhss_list()||transmit_block!=TransmitBlock::none||
             (link_draft_changed&&(!draft_link||!draft_link->fits));
     }
     bool simulation_search_edited=false;
@@ -924,7 +927,6 @@ struct Controller::Impl {
     }
 
     std::string_view editor_mode() const { return fields[index(Field::matrix_editor_mode)].selected; }
-    bool use_file_action() const { return !attached.filename.empty() && editor_mode()!="file"; }
     bool private_ready() const {
         const auto key=selected_key?selected_key():std::nullopt;
         return key&&key->has_private_confidentiality();
@@ -1522,7 +1524,10 @@ struct Controller::Impl {
         // An incomplete name must not rekey a pending change to another setting.
         if(!channel_ready())settings.fec_channel=accepted_link_settings.fec_channel;
         else if(channel!="0")settings.fec_channel=channel;
-        const auto& mode=fields[index(Field::matrix_fhss)].selected;
+        // Selecting List opens its editor. Until Apply succeeds, other link
+        // edits must continue to use the accepted receive schedule.
+        const auto mode=needs_fhss_list()?accepted_link_settings.fhss.value_or("off"):
+            fields[index(Field::matrix_fhss)].selected;
         const auto& dwell=fields[index(Field::matrix_fhss_dwell)].selected;
         if(mode!="off")settings.fhss=mode;
         if(dwell!="auto")settings.fhss_dwell=dwell;
@@ -1692,7 +1697,7 @@ struct Controller::Impl {
     }
     void finish_link_feedback(std::string result) {
         // A valid edit to another field cannot resolve a missing hop list.
-        if(transmit_block==TransmitBlock::list)result="Apply a list";
+        if(transmit_block==TransmitBlock::list||needs_fhss_list())result="Apply a list";
         if(link_feedback_until)link_feedback_result=std::move(result);
         else fields[index(Field::matrix_link_status)].text=std::move(result);
     }
@@ -3469,6 +3474,7 @@ void Controller::key_changed(bool was_private) {
     impl_->messages=MessageHistory{};
     restart_live();
 }
+bool Controller::has_attachment() const {return !impl_->attached.filename.empty();}
 std::string Controller::attachment_label() const {
     if(impl_->attached.filename.empty())return {};
     const auto safe=received_text(impl_->attached.filename);
@@ -3611,8 +3617,9 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
         if(patch.*member)settings.*member=patch.*member;
     };
     using Patch=launch_command::MatrixLinkPatch;
-    if(patch.transmit_power&&patch.path_loss_db&&patch.noise_dbm_hz&&patch.reserve_db&&patch.shift_hz&&
-       patch.baseband_oscillator&&patch.shift_oscillator&&patch.spread&&patch.waveform) {
+    const bool complete=patch.transmit_power&&patch.path_loss_db&&patch.noise_dbm_hz&&patch.reserve_db&&patch.shift_hz&&
+        patch.baseband_oscillator&&patch.shift_oscillator&&patch.spread&&patch.waveform;
+    if(complete) {
         // A complete link command starts with the default receive chain.
         // Partial edits below preserve the other settings.
         settings.carrier.reset();
@@ -3698,7 +3705,8 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     impl_->fields[index(Field::matrix_link_rf_shift)].text=launch_command::format_matrix_rf_shift(*settings.shift_hz);
     impl_->fields[index(Field::matrix_link_doppler)].text=fixed_doppler_text(settings);
     impl_->fields[index(Field::matrix_fec_channel)].text=settings.fec_channel.value_or("0");
-    impl_->fields[index(Field::matrix_fhss)].selected=settings.fhss.value_or("off");
+    if(complete||patch.fhss||!impl_->needs_fhss_list())
+        impl_->fields[index(Field::matrix_fhss)].selected=settings.fhss.value_or("off");
     impl_->fields[index(Field::matrix_fhss_dwell)].selected=settings.fhss_dwell.value_or("auto");
     if(settings.fhss_list) {
         impl_->applied_fhss_list=fhss::list_text(shifts);
@@ -3736,7 +3744,7 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     impl_->link_command_edited=false;
     // An explicit validated FHSS choice (including a successful Apply list)
     // resolves a previously rejected list selection when the plan is applied.
-    impl_->resolve_list_on_apply=patch.fhss.has_value();
+    impl_->resolve_list_on_apply=complete||patch.fhss.has_value();
     impl_->refresh_link_draft(Field::matrix_link_loss,false);
     apply_pending_link();
     ++impl_->revision;
@@ -4268,8 +4276,7 @@ void Controller::select(Field field,std::string value) {
     const auto found=std::find_if(state.options.begin(),state.options.end(),[&](const auto& option){return option.id==value&&option.enabled;});
     if(found==state.options.end())return;
     if(field==Field::matrix_fhss&&value=="fake-list"&&impl_->applied_fhss_list.empty()) {
-        // Keep the selected mode in sync with the accepted schedule. Editing
-        // the list alone must not switch the link or apply an unvalidated draft.
+        state.selected=std::move(value);
         impl_->block_transmit(Impl::TransmitBlock::list,"Apply a list");
         impl_->show_list_feedback("Fake: List needs 2–512 distinct RF shifts. Enter them here and choose Apply list.");
         ++impl_->revision;
@@ -4492,19 +4499,21 @@ void Controller::activate(Command command) {
         ++impl_->revision;
         return;
     }
+    if(command==Command::matrix_file_draft) {
+        if(!enabled(command))return;
+        if(impl_->editor_mode()=="file")impl_->remove_file();
+        else select(Field::matrix_editor_mode,"file");
+        return;
+    }
     if(command==Command::matrix_attach_file||command==Command::matrix_save_file) {
         if(!enabled(command))return;
         const bool save=command==Command::matrix_save_file;
-        if(!save&&!impl_->attached.filename.empty()) {
-            impl_->remove_file();
-        } else {
-            impl_->save_row=save?impl_->signals().selected:std::string{};
-            impl_->pending_file=ui::ServiceRequest{++impl_->next_service,
-                save?ui::ServiceKind::save_file:ui::ServiceKind::open_file,
-                save?"Save Matrix attachment":"Attach Matrix file (up to 4 MiB)",
-                save?impl_->messages.suggested_filename():""};
-            impl_->file_requests.push_back(*impl_->pending_file);
-        }
+        impl_->save_row=save?impl_->signals().selected:std::string{};
+        impl_->pending_file=ui::ServiceRequest{++impl_->next_service,
+            save?ui::ServiceKind::save_file:ui::ServiceKind::open_file,
+            save?"Save Matrix attachment":"Attach Matrix file (up to 4 MiB)",
+            save?impl_->messages.suggested_filename():""};
+        impl_->file_requests.push_back(*impl_->pending_file);
         ++impl_->revision;
         return;
     }
@@ -4570,8 +4579,7 @@ void Controller::activate(Command command) {
         if(!enabled(command))return;
     }
     if(command==Command::matrix_use_text_draft||command==Command::matrix_use_bits_draft) {
-        if(enabled(command))select(Field::matrix_editor_mode,command==Command::matrix_use_bits_draft?"bits":
-            impl_->use_file_action()?"file":"text");
+        if(enabled(command))select(Field::matrix_editor_mode,command==Command::matrix_use_bits_draft?"bits":"text");
         return;
     }
     if(command==Command::matrix_clear_received) {
@@ -5303,10 +5311,10 @@ bool Controller::enabled(Command command) const {
     if(command==Command::matrix_toggle_signal_text)return impl_->messages.has_text();
     if(command==Command::matrix_previous_text_page||command==Command::matrix_next_text_page)
         return impl_->messages.can_page(command==Command::matrix_next_text_page);
-    if(command==Command::matrix_attach_file||command==Command::matrix_save_file) {
+    if(command==Command::matrix_attach_file||command==Command::matrix_file_draft||command==Command::matrix_save_file) {
         if(!impl_->selected||impl_->closing||!private_ready()||impl_->pending_file)return false;
         if(command==Command::matrix_save_file)return impl_->messages.selected_file()!=nullptr;
-        return impl_->preset_available();
+        return impl_->preset_available()&&(command==Command::matrix_file_draft?has_attachment():!has_attachment());
     }
     if(command==Command::matrix_run_operation)return enabled(impl_->console_operation());
     if(impl_->preparing_file&&impl_->editor_mode()=="file"&&
@@ -5322,8 +5330,8 @@ bool Controller::enabled(Command command) const {
         !impl_->fields[index(Field::matrix_signals)].records.empty()||
         impl_->waterfall.history_size()||impl_->simulation_ready||
         (impl_->running&&!impl_->suite_running&&(impl_->live_listener||impl_->simulation_run)&&!impl_->discard_receive_output);
-    if(command==Command::matrix_use_text_draft)return impl_->use_file_action()||
-        (impl_->editor_mode()!="text"&&!impl_->fields[index(Field::matrix_message_text)].text.empty());
+    if(command==Command::matrix_use_text_draft)return impl_->editor_mode()!="text"&&
+        !impl_->fields[index(Field::matrix_message_text)].text.empty();
     if(command==Command::matrix_use_bits_draft)return impl_->editor_mode()!="bits"&&
         impl_->raw_draft&&!impl_->raw_draft->empty();
     if(command==Command::matrix_cancel) {
@@ -5350,8 +5358,9 @@ bool Controller::enabled(Command command) const {
 bool Controller::qr_available() const { return impl_->qr_drawable; }
 std::string Controller::command_label(Command command) const {
     if(command==Command::matrix_toggle_signal_text)return impl_->messages.showing_text()?"Info":"Text";
-    if(command==Command::matrix_use_text_draft&&impl_->use_file_action())return "Use file";
-    if(command==Command::matrix_attach_file)return impl_->attached.filename.empty()?"Attach file…":"Remove file";
+    if(command==Command::matrix_use_text_draft&&impl_->editor_mode()=="text")return "Use text  +";
+    if(command==Command::matrix_use_bits_draft&&impl_->editor_mode()=="bits")return "Use bits  +";
+    if(command==Command::matrix_file_draft)return impl_->editor_mode()=="file"?"Remove file":"Use file";
     if(command==Command::matrix_transmit_noise)return impl_->noise_active()?"Stop noise":"Transmit noise";
     if(command==Command::matrix_run_operation)
         return impl_->console_operation()==Command::matrix_transmit?"Transmit":"Run simulation";

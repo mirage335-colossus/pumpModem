@@ -96,7 +96,7 @@ enum class Slot {
     matrix_suite_carrier_1, matrix_suite_carrier_2, matrix_suite_carrier_3,
     matrix_suite_carrier_4, matrix_suite_carrier_5, matrix_suite_carrier_6, matrix_suite_carrier_7,
     matrix_suite_fhss_7, matrix_suite_dwell_7, matrix_suite_loss_7, matrix_suite_ssb_filter,
-    matrix_attach_file, matrix_save_file, matrix_previous_text_page, matrix_next_text_page, matrix_toggle_signal_text,
+    matrix_attach_file, matrix_save_file, matrix_previous_text_page, matrix_next_text_page, matrix_toggle_signal_text, matrix_file_draft,
     count
 };
 inline constexpr bool persistent_slot(Slot slot) {
@@ -522,13 +522,15 @@ struct DesktopLayout {
         const int matrix_text_width=matrix_columns/2;
         const int matrix_bits_width=matrix_columns-matrix_text_width;
         const int matrix_bits_x=matrix_inset+matrix_text_width+matrix_gap;
-        const int matrix_draft_action_width=std::min(72,matrix_text_width/3);
+        const int matrix_draft_action_width=std::min(94,matrix_text_width/3);
         out[Slot::matrix_message_editor]={matrix_inset,matrix_message_y,matrix_text_width,matrix_message_height};
         out[Slot::matrix_message_bits]={matrix_bits_x,matrix_message_y,matrix_bits_width,matrix_message_height};
         out[Slot::matrix_use_text_draft]={matrix_inset+matrix_text_width-matrix_draft_action_width,
             matrix_draft_action_y,matrix_draft_action_width,compact_action_height};
         const int matrix_attach_width=std::min(104,matrix_text_width/3);
         out[Slot::matrix_attach_file]={matrix_inset+matrix_text_width-matrix_draft_action_width-4-matrix_attach_width,
+            matrix_draft_action_y,matrix_attach_width,compact_action_height};
+        out[Slot::matrix_file_draft]={out[Slot::matrix_attach_file].x-4-matrix_attach_width,
             matrix_draft_action_y,matrix_attach_width,compact_action_height};
         out[Slot::matrix_use_bits_draft]={matrix_bits_x+matrix_bits_width-matrix_draft_action_width,
             matrix_draft_action_y,matrix_draft_action_width,compact_action_height};
