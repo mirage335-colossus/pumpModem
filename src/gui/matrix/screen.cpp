@@ -155,6 +155,7 @@ bool owns(Field field) {
     return (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
+           field==Field::matrix_suite_ssb_filter||
            (field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3)||
            (field>=Field::matrix_suite_fhss_4&&field<=Field::matrix_suite_loss_6)||
            (field>=Field::matrix_suite_carrier_1&&field<=Field::matrix_suite_loss_7)||
@@ -634,8 +635,12 @@ const std::vector<Control>& screen() {
         suite_overlap(Slot::matrix_suite_overlap_1,Field::matrix_suite_overlap_1,"Run 1 wrong-key overlap"),
         suite_overlap(Slot::matrix_suite_overlap_2,Field::matrix_suite_overlap_2,"Run 2 wrong-key overlap"),
         suite_overlap(Slot::matrix_suite_overlap_3,Field::matrix_suite_overlap_3,"Run 3 wrong-key overlap"),
+        suite_choice(Slot::matrix_suite_ssb_filter,Field::matrix_suite_ssb_filter,"SSB filter",
+            "Approximate RX selectivity around the tuned IF without replanning. Sharp and Soft use 2.4 kHz measurements "
+            "extended to model 3.0 kHz. "
+            "Includes Wide IF and False Admissions. Acoustic and Sub9 bypass it."),
         suite_panel_control(Slot::none,Kind::label,Slot::matrix_suite_overlap_note,Command::none,
-                            "Overlap and carrier levels in dB are relative to DATA · False Admissions ignores these settings"),
+                            "Overlap and carrier levels are relative to DATA · Only the SSB filter also applies to False Admissions"),
         suite_carrier(Slot::matrix_suite_carrier_1,Field::matrix_suite_carrier_1,"Run 1 carrier"),
         suite_carrier(Slot::matrix_suite_carrier_2,Field::matrix_suite_carrier_2,"Run 2 carrier"),
         suite_carrier(Slot::matrix_suite_carrier_3,Field::matrix_suite_carrier_3,"Run 3 carrier"),

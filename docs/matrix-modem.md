@@ -3843,6 +3843,50 @@ sweeps include the command count, final correction relative to the configured
 receive dial, and confirmation state. Unfinished replays label the RF setup
 as planned.
 
+**SSB filter** simulates receiver selectivity in HF, VHF, UHF and EME
+suites, including Wide IF, Clock sync stress and False Admissions. The
+default is **IC-7100 Soft · 2.4 kHz** to exercise a rounded passband.
+The selection stays fixed through a batch and its **Test to Fail** rounds.
+**Off** preserves the baseline, including the existing Helper tuner IF.
+Acoustic and Sub9 cases show **n/a**. An HF case using a Sub9 *spread*
+still uses the selected radio filter. The suite keeps the same transmit
+waveform, oscillator errors, search and pre-filter link margin. A wide
+search cannot recover energy lost outside the passband.
+
+The [IC-7100 manual](https://www.icomjapan.com/support/manual/2288/)
+lists SSB presets FIL1 (3.0 kHz) and FIL2 (2.4 kHz) in section 5. Both
+offer **Sharp** and **Soft**. The simulation uses the USB tone sweep in
+[Farson's IC-7100 evaluation, issue 3, Tables 6–7](https://www.qsl.net/ab4oj/icom/ic7100/7100notes.pdf#page=12).
+Table 7 measured a single receiver at 14.1 MHz with AGC off, relative
+to the response at 1 kHz. Soft attenuates tones well inside the passband,
+and the low and high edges differ. The 2.4 kHz models interpolate the
+measured levels in dB from 250 through 2800 Hz and align 1500 Hz audio
+with the selected IF center. They assume the operator centers the filter
+on the channel. The **3.0 kHz Wide** models expand the inner ±1200 Hz
+to ±1500 Hz and retain the same transition widths. This extrapolation
+has no independent 3.0 kHz calibration.
+
+The unmeasured skirts use the approximate 3.5 kHz width at −60 dB
+inferred from Table 6. Its S-meter test at 10.1 MHz gave −6 dB widths
+of 2.57 kHz Sharp and 2.47 kHz Soft. The model prioritizes the more
+detailed audio sweep where those methods differ. The resulting −6 dB
+widths are about 2.50 and 2.31 kHz respectively. The modeled Sharp
+width at −40 dB is about 2.95 kHz, consistent with
+[Icom's 2.4 kHz Sharp selectivity limits](https://www.icomjapan.com/lineup/products/131/?open=4).
+At 3.2 ksample/s the ±1600 Hz Nyquist limit truncates the outer skirts,
+especially for Wide.
+
+A complex linear-phase FIR with about 16 ms delay filters the entire
+noisy IQ mixture, including interference, Helper and Auxiliary. Phase
+and delay are modeling assumptions. Overlap-add carries history across
+render blocks and dial changes, including the final decay. Tuning and
+DATA scoring see the filtered samples without gain compensation.
+Wrong-key exposure requires a whole word's residual carrier to stay
+inside both the realized −6 dB edges and the active keyed search.
+Individual tones can still be attenuated. The native
+`test_matrix_simulation --ssb-filter` check covers response, continuous
+filtering, pilot processing, noise, DATA and wrong-key exposure.
+
 The separate **Clock sync stress** box runs **HF Mediocre - All Spreads
 (clock sync)** with 10 ms clock error per station, a 10 ms region, 0 ms offset
 and 70 ms audio error per station. This gives an ingress window from −25 to

@@ -10,6 +10,7 @@
 #include "channel_spread.hpp"
 #include "matrix/automatic_tuner.hpp"
 #include "matrix/pilot_front_end.hpp"
+#include "matrix/receive_if.hpp"
 #include "matrix/cover.hpp"
 #include "matrix/carrier_trajectory.hpp"
 #include "matrix/fractional.hpp"
@@ -2022,7 +2023,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
         }
     };
     auto source_bytes = simulation_source_workspace_bytes(profile, payloads.size(), settings.helper,
-        settings.wrong_key_overlap_db.has_value(), settings.fhss_loss_percent != 0);
+        settings.wrong_key_overlap_db.has_value(), settings.fhss_loss_percent != 0, settings.ssb_filter);
     if (settings.carrier) {
         const auto quiet = std::uint64_t(std::ranges::count(payloads, quiet_transmit_slot));
         source_bytes = simulation_carrier_workspace_bytes(source_bytes, quiet, bool(settings.oscillators),
@@ -2105,9 +2106,16 @@ std::chrono::nanoseconds ClockSync::simulated_offset(std::uint64_t seed) const {
     return std::chrono::round<std::chrono::nanoseconds>(std::chrono::duration<double>(clock + propagation + lag));
 }
 
+static std::uint64_t ssb_workspace_bytes(const Profile& profile, SsbFilter filter) {
+    if (!detail::ssb_width_hz(filter)) return 0;
+    if (profile.sub9()) throw std::invalid_argument("Matrix Sub9 IQ cannot represent an SSB passband");
+    return detail::ReceiveIf::workspace_bytes(profile.iq_rate());
+}
+
 std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::size_t payload_count,
-                                                const std::optional<HelperTransmit>& helper, bool overlap, bool fhss_loss) {
-    auto extra = coded_channel_bytes(profile);
+                                                const std::optional<HelperTransmit>& helper, bool overlap,
+                                                bool fhss_loss, SsbFilter filter) {
+    auto extra = coded_channel_bytes(profile) + ssb_workspace_bytes(profile, filter);
     if (overlap) {
         const auto lanes = uses_batched_channel(profile) ? batch_blocks : 1u;
         const auto bytes = profile.tone_count() * sizeof(std::uint32_t) + sizeof(std::uint16_t) +
@@ -2186,13 +2194,14 @@ std::uint64_t simulation_carrier_workspace_bytes(std::uint64_t source_bytes, std
     return source_bytes + fixed + quiet_count * per_quiet;
 }
 
-std::uint64_t simulation_false_admission_source_workspace_bytes(const Profile& profile) {
+std::uint64_t simulation_false_admission_source_workspace_bytes(const Profile& profile, SsbFilter filter) {
     // Complete bursts at both slab edges plus an interpolation halo.
     const auto batch = detail::simulation_vulkan_maximum_samples;
     const auto visits = profile.tone_count();
     const auto burst_words = std::max<std::size_t>(3, acquisition_words().size());
     const auto slab_words = batch / profile.block_samples() + 4;
-    return coded_channel_bytes(profile) + std::uint64_t(slab_words + 2 * burst_words) * visits * sizeof(std::uint32_t) +
+    return coded_channel_bytes(profile) + ssb_workspace_bytes(profile, filter) +
+        std::uint64_t(slab_words + 2 * burst_words) * visits * sizeof(std::uint32_t) +
         simulation_interval_limit * (sizeof(SimulationImpulse) + sizeof(CaptureLevel)) + 64 * 1024;
 }
 
@@ -2501,7 +2510,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         if (wrong) wrong_source.emplace(profile, *schedule.first_data_utc, settings.seed, endurance->lead_in,
                                         search.quiet_slots);
         endurance_impulses = false_admission_impulses(endurance->seconds, iq_rate, settings.seed, *endurance_report);
-        check_operation_workspace(profile, search, simulation_false_admission_source_workspace_bytes(profile));
+        check_operation_workspace(profile, search, simulation_false_admission_source_workspace_bytes(profile, settings.ssb_filter));
     }
     std::optional<RadioRestart> restart;
     if (settings.radio_restart) {
@@ -2552,6 +2561,14 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             else output_count = middle;
         }
     }
+    // FIR history is in receiver samples, after the clock mapping. Listen
+    // through its decay without shifting the transmitted calendar.
+    if (settings.ssb_filter != SsbFilter::off) {
+        const auto tail = detail::ReceiveIf::tail_samples(profile.iq_rate());
+        if (output_count >= sample_limit - tail)
+            throw std::length_error("Matrix SSB filter tail exceeds sample index range");
+        output_count += tail;
+    }
     const auto path_levels = capture_levels(settings.path_gains, iq_rate, output_count, [](const auto& event) {
         return event.gain_db ? amplitude_scale(*event.gain_db) : 0.;
     });
@@ -2596,8 +2613,15 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
         work.receiver_setup_seconds += elapsed(setup_started);
     }
     std::optional<detail::PilotFrontEnd> pilot_if;
-    if (tune_pilots)
-        pilot_if.emplace(profile, requested.carrier_radius_hz);
+    std::optional<detail::ReceiveIf> ssb_if;
+    if (tune_pilots || settings.ssb_filter != SsbFilter::off) {
+        const auto started = Clock::now();
+        if (tune_pilots)
+            pilot_if.emplace(profile, requested.carrier_radius_hz, settings.ssb_filter);
+        else
+            ssb_if.emplace(profile.iq_rate(), settings.ssb_filter);
+        work.receiver_setup_seconds += elapsed(started);
+    }
     const auto tuning_report = [&]() -> std::optional<SimulationTuningReport> {
         if (tuner) return tuner->report();
         return {};
@@ -2886,12 +2910,17 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     bool endurance_done = false;
     const auto fill_samples = receiver.processing().acquisition_fill_samples;
     std::optional<double> in_band_since;
+    // A wide search can extend well beyond a selected radio filter. Require
+    // the residual carrier to stay inside both for a whole wrong-key word.
+    // Individual edge tones can still suffer attenuation in this experiment.
+    const double radius = requested.carrier_radius_hz;
+    const auto exposure_low = (ssb_if ? std::max(-radius, ssb_if->low_hz()) : -radius) * tau / iq_rate;
+    const auto exposure_high = (ssb_if ? std::min(radius, ssb_if->high_hz()) : radius) * tau / iq_rate;
     const auto advance_wrong_source = [&](SampleIndex slab_offset, std::size_t first, std::size_t count,
                                           std::span<const SimulationBlock> prepared, bool dispatching) {
         const auto tx_sample = [&](SampleIndex receive_sample) {
             return double(elapsed_capture(receive_sample) * iq_rate) - arrival;
         };
-        const auto limit = requested.carrier_radius_hz * tau / iq_rate;
         // A word qualifies only when its full RF duration passed the sampled
         // IF and lay within the active keyed receive search. Scanning or
         // settling does not qualify, even if a word was transmitted then.
@@ -2904,12 +2933,15 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             const auto frequency = [&](double n) {
                 return block.carrier.step + n * (2. * block.carrier.quadratic + 3. * n * block.carrier.cubic);
             };
-            auto highest = std::max(std::abs(frequency(begin)), std::abs(frequency(end)));
+            const auto inside = [&](double radians_per_sample) {
+                return radians_per_sample >= exposure_low && radians_per_sample <= exposure_high;
+            };
+            bool in_band = inside(frequency(begin)) && inside(frequency(end));
             if (block.carrier.cubic != 0.) {
                 const auto turn = -block.carrier.quadratic / (3. * block.carrier.cubic);
-                if (turn > begin && turn < end) highest = std::max(highest, std::abs(frequency(turn)));
+                if (turn > begin && turn < end) in_band &= inside(frequency(turn));
             }
-            if (!dispatching || block.source_finished || highest > limit) in_band_since.reset();
+            if (!dispatching || block.source_finished || !in_band) in_band_since.reset();
             else if (!in_band_since) in_band_since = tx_sample(slab_offset + local);
             wrong_source->advance(tx_sample(slab_offset + next), in_band_since);
             local = next;
@@ -3099,7 +3131,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     bool phase_ready = false;
     const auto base_buffer_bytes = input.capacity() * sizeof(Sample) + phase_buffer.diffusion.capacity() * sizeof(double) +
         (tuner ? tuner->working_bytes() : 0) + (auxiliary ? AuxiliaryMonitor::working_bytes(auxiliary_radius) : 0) +
-        (pilot_if ? pilot_if->working_bytes() : 0);
+        (pilot_if ? pilot_if->working_bytes() : 0) +
+        (ssb_if ? detail::ReceiveIf::workspace_bytes(profile.iq_rate()) : 0);
     work.peak_buffer_bytes = base_buffer_bytes;
     const auto prepare_slab = [&](SimulationPhaseSlab& slab, SampleIndex first, std::size_t count) {
         for (std::size_t position = 0; position < count && !stop.stop_requested(); position += render_block_samples) {
@@ -3467,7 +3500,14 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
                 }
                 pilot_if->process(packet.subspan(cursor), stop);
                 work.receiver_seconds += elapsed(started);
+            } else if (ssb_if) {
+                // Apply selectivity to the complete noisy mixture after
+                // CPU/GPU rendering and overlap, before any receiver sees it.
+                const auto started = Clock::now();
+                ssb_if->process(packet, stop);
+                work.receiver_seconds += elapsed(started);
             }
+            if (stop.stop_requested()) break;
             consume(absolute, packet, first, prepared);
             first += size;
         }

@@ -5499,7 +5499,9 @@ void matrix_eme_suite_acquires_after_a_missed_sweep() {
     const auto cases=plan_spread_test_suite(SpreadTestSuite::eme_cb_lead_in);
     check(cases.size()==1&&cases.front().plan.fits,
           "Matrix did not plan the logged EME Mediocre replay");
-    const auto& test=cases.front();
+    // These recorded missed sweeps predate the optional SSB receive filter.
+    auto test=cases.front();
+    test.ssb_filter=matrix::SsbFilter::off;
     const auto& profile=test.plan.profile;
     const auto suffix_words=eme_suite_late_entry_word_count(test);
     struct Replay {
@@ -5907,6 +5909,21 @@ void matrix_false_admission_suites() {
     constexpr auto page=ui::Page::matrix_test_suite;
     const auto cases=plan_false_admission_suite(SpreadTestSuite::all);
     check(cases.size()==34,"Matrix did not plan two false admission cases for all 17 presets");
+    check(suite_ssb_filter_from_id("off")==matrix::SsbFilter::off&&
+          suite_ssb_filter_from_id("wide-sharp-3000")==matrix::SsbFilter::wide_sharp_3000&&
+          suite_ssb_filter_from_id("sharp-2400")==matrix::SsbFilter::sharp_2400&&
+          suite_ssb_filter_from_id("wide-soft-3000")==matrix::SsbFilter::wide_soft_3000&&
+          suite_ssb_filter_from_id("soft-2400")==matrix::SsbFilter::soft_2400,
+          "Matrix suite SSB filter choices did not map to their radio shapes");
+    for(const auto& test:cases) {
+        const bool bypass=test.suite==SpreadTestSuite::acoustic||is_sub9_spread_test_suite(test.suite);
+        check(test.ssb_filter==matrix::SsbFilter::soft_2400,
+              "Matrix False Admissions did not inherit the IC-7100 Soft 2.4 kHz suite default");
+        check(suite_uses_ssb_filter(test)==!bypass,
+              "Matrix False Admissions applied the SSB filter to a non-radio path or bypassed a radio path");
+    }
+    check(suite_uses_ssb_filter(cases.front())&&is_hf_spread_test_suite(cases.front().suite),
+          "Matrix False Admissions did not apply the SSB filter to HF");
     for(std::size_t i=0;i<spread_test_suites.size();++i) {
         const auto& background=cases[2*i];
         const auto& wrong_key=cases[2*i+1];
@@ -5952,6 +5969,7 @@ void matrix_false_admission_suites() {
     const auto& run_all=matrix_page_action(C::matrix_run_false_all_suites,page);
     const auto& run_acoustic=matrix_page_action(C::matrix_run_false_acoustic,page);
     const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
+    const auto& ssb_filter=matrix_page_control(F::matrix_suite_ssb_filter,page);
     const std::array<const ui::Control*,3> overlap_controls{
         &matrix_page_control(F::matrix_suite_overlap_1,page),
         &matrix_page_control(F::matrix_suite_overlap_2,page),
@@ -5973,6 +5991,9 @@ void matrix_false_admission_suites() {
     app.select(F::matrix_suite_overlap_3,"-20dB");
     app.select(F::matrix_suite_carrier_1,"Aux only -10dB");
     app.select(F::matrix_suite_carrier_7,"Helper Carrier +42dB");
+    check(app.control(ssb_filter).visible&&app.control(ssb_filter).enabled&&
+          app.field(F::matrix_suite_ssb_filter).selected=="soft-2400",
+          "Matrix Test Suites did not default to IC-7100 Soft 2.4 kHz");
     // Even with nondefault regular-run settings, False Admissions still
     // schedules exactly its background and wrong-key captures.
     for(std::size_t i=0;i<matrix_suite_fhss_fields.size();++i) {
@@ -6022,6 +6043,11 @@ void matrix_false_admission_suites() {
           "False Admissions applied the regular-suite FHSS or carrier settings");
     check(!app.control(run_all).enabled&&app.control(cancel).enabled,
         "Matrix False Admissions did not interlock suite actions");
+    check(app.field(F::matrix_suite_results).text.find("SSB filter n/a")!=std::string::npos&&
+          !app.control(ssb_filter).enabled,"Acoustic False Admissions applied or unlocked the SSB filter");
+    app.select(F::matrix_suite_ssb_filter,"wide-sharp-3000");
+    check(app.field(F::matrix_suite_ssb_filter).selected=="soft-2400",
+          "Matrix False Admissions allowed changing the SSB filter");
     for(const auto field:matrix_suite_carrier_fields)
         check(!app.control(matrix_page_control(field,page)).enabled,"Active suite allowed carrier changes");
     for(std::size_t i=0;i<matrix_suite_fhss_fields.size();++i)
@@ -6032,6 +6058,8 @@ void matrix_false_admission_suites() {
     app.activate(cancel);
     check(poll([&] {return app.control(run_all).enabled&&!app.control(cancel).enabled;}),
         "Matrix False Admissions did not cancel and restore its actions");
+    check(app.control(ssb_filter).enabled&&app.field(F::matrix_suite_ssb_filter).selected=="soft-2400",
+          "Matrix False Admissions cancellation lost the SSB selection");
     check(app.field(F::matrix_suite_results).text.find(" · Queued")==std::string::npos,
         "Matrix False Admissions cancellation left work queued");
 }
@@ -7027,6 +7055,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
                 (!expect_overlap||log.find(running,first+running.size())!=std::string::npos);
         }),expect_overlap?"Matrix Test Suites did not overlap native simulations with spare resources":
             "Matrix Test Suites did not resolve the plans and start a native simulation");
+        check(app.field(F::matrix_suite_results).text.find("SSB filter 2.4 kHz Soft")!=std::string::npos,
+              "Matrix radio suites did not apply the default IC-7100 Soft filter");
         check_report(expected);
         if(run.command==C::matrix_run_hf_suite&&require_overlap) {
             check(poll_until([&] {
@@ -7108,6 +7138,7 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     run_family(run_acoustic_all,acoustic_overlap_cases);
     app.select(overlap_fields[0],"skip");
     app.select(overlap_fields[1],"skip");
+    app.select(F::matrix_suite_ssb_filter,"wide-soft-3000");
     app.activate(run_eme_all);
     check(runs_enabled(false)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),
           "EME aggregate did not interlock other operations");
@@ -7116,10 +7147,15 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         return log.find(heading(eme_variants.back()))!=std::string::npos&&
             (log.find(" · Running")!=std::string::npos||app.field(F::matrix_suite_status).text.starts_with("Finished"));
     }),"EME aggregate did not queue all focused variants and start the run");
+    check(app.field(F::matrix_suite_results).text.find("SSB filter 3.0 kHz Wide Soft")!=std::string::npos,
+          "EME Wide IF did not report the selected SSB filter");
     check_report(eme_all_cases);
     if(app.control(cancel).enabled)app.activate(cancel);
     check(poll_until([&] {return runs_enabled(true)&&!app.control(cancel).enabled;}),
           "EME aggregate did not stop and re-enable the suite controls");
+    check(app.field(F::matrix_suite_ssb_filter).selected=="wide-soft-3000",
+          "EME aggregate lost the selected SSB filter");
+    app.select(F::matrix_suite_ssb_filter,"off");
     app.activate(run_eme);
     check(poll_until([&] {
         const auto& log=app.field(F::matrix_suite_results).text;
@@ -7294,6 +7330,7 @@ void matrix_sub9_test_suites() {
     const auto& run=matrix_page_action(C::matrix_run_sub9_all_suites,page);
     const auto& run_all=matrix_page_action(C::matrix_run_all_suites,page);
     const auto& cancel=matrix_page_action(C::matrix_cancel_suite,page);
+    const auto& ssb_filter=matrix_page_control(F::matrix_suite_ssb_filter,page);
     const auto& controls=ui::console_screen();
     const auto find_label=[&](std::string_view label) {
         return std::ranges::find_if(controls,[&](const auto& control) {
@@ -7332,9 +7369,14 @@ void matrix_sub9_test_suites() {
     app.select(F::matrix_suite_overlap_1,"skip");
     app.select(F::matrix_suite_overlap_2,"skip");
     app.select(F::matrix_suite_overlap_3,"no overlap");
+    app.select(F::matrix_suite_ssb_filter,"sharp-2400");
     app.activate(run);
     check(!app.control(run).enabled&&!app.control(run_all).enabled&&app.control(cancel).enabled,
           "Matrix Sub-9kHz runs did not use the existing suite interlock and cancellation control");
+    check(!app.control(ssb_filter).enabled,"Matrix Sub-9kHz run left the SSB selector unlocked");
+    app.select(F::matrix_suite_ssb_filter,"off");
+    check(app.field(F::matrix_suite_ssb_filter).selected=="sharp-2400",
+          "Matrix Sub-9kHz run allowed changing the SSB filter");
     const auto deadline=std::chrono::steady_clock::now()+15s;
     while(!app.control(run).enabled&&std::chrono::steady_clock::now()<deadline) {
         app.tick();
@@ -7360,6 +7402,8 @@ void matrix_sub9_test_suites() {
           count(" · Skipped · Matrix RF hopping is incompatible with Sub9")==unsupported&&
           passed+failed==cases.size()&&planned==cases.size()&&interruptions==cases.size()&&
           count(" · energy-loss limit ")==cases.size(),outcome.c_str());
+    check(app.control(ssb_filter).enabled&&app.field(F::matrix_suite_ssb_filter).selected=="sharp-2400"&&
+          count("SSB filter n/a")>=cases.size(),"Matrix Sub-9kHz applied or lost the SSB filter setting");
     check(log.find("Sub-9kHz · 50 mW TX · 109 dB loss · −89 dBm/Hz noise · 8125.00 Hz carrier · 0 Hz shift")!=std::string::npos&&
           log.find("Oscillator environment · Auto (verified GPSDO lock, indoor operation otherwise)")!=std::string::npos&&
           count("\nSub9kHz GPSDO TCXO\n")==1&&count("\nSub9kHz GPSDO OCXO\n")==1&&

@@ -204,6 +204,7 @@ inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::
     const auto rate = profile.iq_rate_hz();
     Simulation channel;
     apply_declared_simulation(channel, test.plan);
+    if (suite_uses_ssb_filter(test)) channel.ssb_filter = test.ssb_filter;
     channel.channel = Channel::flat;
     channel.block_en0_db = test.replay_block_en0_db();
     channel.seed = seed;
@@ -258,8 +259,10 @@ inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::
         detail << " · incomplete exposure at " << false_admission_compute_limit.count() << " min compute limit";
     else if (!covered) detail << " · insufficient searched exposure";
     if (!sent) detail << " · no wrong-key DATA transmitted";
-    else if (!admission && stimulus == FalseAdmissionStimulus::wrong_key && !coverage->in_band_words)
+    else if (!admission && stimulus == FalseAdmissionStimulus::wrong_key && !coverage->in_band_words) {
         detail << " · no full wrong-key word reached the active receiver search";
+        if (channel.ssb_filter != SsbFilter::off) detail << " inside the SSB passband";
+    }
     if (!continuous) detail << " · receiver lost input or exhausted acquisition";
     if (processing.coherent_placement_checks)
         detail << " · coherent placement rejected " << processing.coherent_placement_rejections
@@ -273,7 +276,8 @@ inline SuiteResult simulate_false_admission_case(const SuiteCase& test, matrix::
             << double(coverage->settling_samples) / rate << " s settling";
         if (stimulus == FalseAdmissionStimulus::wrong_key)
             detail << " · " << coverage->transmitted_words << " wrong-key DATA words · "
-                << coverage->in_band_words << " within keyed search · "
+                << coverage->in_band_words << " within keyed search"
+                << (channel.ssb_filter == SsbFilter::off ? " · " : " and SSB passband · ")
                 << std::setprecision(2) << test.replay_cn0_db_hz() << " dB-Hz C/N₀";
     }
     SuiteResult result{.passed = passed, .detail = detail.str(), .data = std::nullopt,
@@ -333,6 +337,7 @@ inline SuiteResult simulate_suite_case(const SuiteCase& test, matrix::Compute co
 
     Simulation channel;
     apply_declared_simulation(channel, plan);
+    if (suite_uses_ssb_filter(test)) channel.ssb_filter = test.ssb_filter;
     // Keep the planned link quote intact for reports; attenuation models the
     // test's stated sensitivity endpoint on the generated receive signal.
     channel.block_en0_db = test.replay_block_en0_db();

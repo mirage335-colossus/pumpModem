@@ -556,6 +556,10 @@ assert.equal(control('UHF Mediocre All-Spreads'),undefined,'Matrix still display
 assert.equal(control('Cancel')?.enabled,false);
 assert.equal(control('Test to Fail')?.kind,'toggle','Matrix Test Suites omitted the browser toggle');
 assert.equal(control('Test to Fail')?.checked,false,'Matrix Test Suites defaulted to continuous mode');
+const ssbFilter=()=>control('SSB filter');
+assert.equal(ssbFilter()?.selected,'soft-2400','Matrix Test Suites did not default to IC-7100 Soft 2.4 kHz');
+assert.deepEqual(ssbFilter().options.map(o=>o.id),
+    ['off','wide-sharp-3000','sharp-2400','wide-soft-3000','soft-2400']);
 const overlapLabels=[1,2,3].map(n=>`Run ${n} wrong-key overlap`);
 const carrierLabels=[1,2,3,4,5,6,7].map(n=>`Run ${n} carrier`);
 const carrierOptions=['None','Helper Carrier 2mW','Helper Carrier 100mW','Helper Carrier 4W',
@@ -655,6 +659,7 @@ await wait(()=>snapshot.layout.width===suiteWidth&&snapshot.layout.height===suit
 await act(2,control('Run 4 FHSS').id,'skip');
 await act(2,control('Run 5 FHSS').id,'fake-eu');
 await act(2,control('Run 6 FHSS loss').id,'99');
+assert.equal(ssbFilter().selected,'soft-2400');
 const falseAcoustic=falseActions.find(item=>item.label==='Acoustic');
 await act(4,falseAcoustic.id);
 await wait(()=>suiteResults()?.startsWith('False Admissions')&&
@@ -662,8 +667,12 @@ await wait(()=>suiteResults()?.startsWith('False Admissions')&&
     /Rendered IQ samples CPU [1-9]/.test(suiteResults()));
 assert.doesNotMatch(suiteResults(),/Run [123] · /);
 assert.doesNotMatch(suiteResults(),/Run [4567] · |FHSS loss|Helper Carrier|Aux only/);
+assert.match(suiteResults(),/SSB filter n\/a/,'Acoustic False Admissions applied a radio filter');
+assert.equal(ssbFilter().enabled,false,'False Admissions allowed changing the SSB filter');
 await act(4,control('Cancel').id);
 await wait(()=>suiteResults()?.includes('Cancelled')&&control('False Admissions All Test Suites')?.enabled);
+assert(ssbFilter().enabled&&ssbFilter().selected==='soft-2400','Cancellation lost the SSB selection');
+await act(2,ssbFilter().id,'wide-soft-3000');
 assert(!suiteResults().includes(' · Failed'),'The browser could not start the Acoustic plan');
 for(let i=0;i<fhssLabels.length;i++)await act(2,control(fhssLabels[i]).id,fhssDefaults[i]);
 // Check the four FHSS runs on one short case, then cancel the batch.
@@ -675,10 +684,15 @@ await wait(()=>suiteResults()?.includes('Run 4 · Fake: FCC · 0.4 s dwell · 30
     suiteResults().includes('Run 7 · Fake: FCC · 0.4 s dwell · 30% FHSS loss · Helper Carrier +13dB · '));
 assert(fhssLabels.every(label=>!control(label).enabled),'An active suite allowed editing its FHSS settings');
 assert(carrierLabels.every(label=>!control(label).enabled),'An active suite allowed editing its carrier settings');
+assert.equal(ssbFilter().enabled,false,'An active suite allowed editing its SSB filter');
 await act(4,control('Cancel').id);
 await wait(()=>suiteResults()?.includes('Cancelled')&&control('Acoustic - All Spreads')?.enabled);
 assert(fhssLabels.every(label=>control(label).enabled),'Cancelling a suite left FHSS controls locked');
 assert(carrierLabels.every(label=>control(label).enabled),'Cancelling a suite left carrier controls locked');
+assert(ssbFilter().enabled,'Cancelling a suite left the SSB filter locked');
+assert.equal(ssbFilter().selected,'wide-soft-3000','Cancelling a suite lost the Wide Soft selection');
+await act(2,ssbFilter().id,'off');
+assert.equal(ssbFilter().selected,'off','Matrix Test Suites lost the unfiltered baseline option');
 for(const n of [4,5,6,7])await act(2,control(`Run ${n} FHSS`).id,'skip');
 await act(2,control(carrierLabels[3]).id,carrierDefaults[3]);
 // Keep the full spread/plan checks below on the standalone baseline.

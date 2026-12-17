@@ -203,6 +203,15 @@ no overlap. Runs 4–7 have no wrong-key overlap. Each has **FHSS**,
 dwells of **0.4 s**, **20 s**, **40 s** and **0.4 s** respectively, and
 **30%** loss per transmitted dwell. **Skip** omits a run.
 
+The **SSB filter** dropdown beside runs 1–3 applies to the whole batch,
+including **False Admissions** and **Test to Fail**. It defaults to
+**IC-7100 Soft · 2.4 kHz**. Select **Off** for the unfiltered baseline.
+Both **Sharp** and **Soft** are available at 2.4 kHz and 3.0 kHz (Wide).
+The 2.4 kHz settings use IC-7100 measurements. The Wide settings extend
+those measured shapes. HF, VHF, UHF and EME apply the selection, including Wide IF.
+Acoustic and Sub9 bypass it. The log identifies the setting on each case.
+The selector locks during a batch and retains its value after cancellation.
+
 All seven runs have independent carrier selectors. Runs 1–6 default to
 **None** and Run 7 defaults to **Helper Carrier +13dB**. **None** keeps the
 DATA test active. Each batch uses a snapshot of the selections, including

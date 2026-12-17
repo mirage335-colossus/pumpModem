@@ -5,6 +5,7 @@
 #include "datapump/matrix/helper.hpp"
 #include "datapump/matrix/carrier.hpp"
 #include "datapump/matrix/observation.hpp"
+#include "datapump/matrix/ssb_filter.hpp"
 #include "datapump/types.hpp"
 
 #include <array>
@@ -219,6 +220,7 @@ struct Simulation {
     // Deterministic test fixture only. Normal simulations use fresh OS entropy.
     std::optional<std::uint64_t> fhss_loss_fixture_seed{};
     std::optional<CarrierSettings> carrier{};
+    SsbFilter ssb_filter = SsbFilter::off;
 };
 
 struct SessionUpdate {
@@ -271,13 +273,13 @@ double playback_fhss_shift(const Profile&, const Crypto&, const PlaybackFhssSche
 // rolling holds stream the samples from a bounded tone representation.
 std::uint64_t simulation_source_workspace_bytes(const Profile&, std::size_t payload_count,
                                                 const std::optional<HelperTransmit>& = {}, bool overlap = false,
-                                                bool fhss_loss = false);
+                                                bool fhss_loss = false, SsbFilter = SsbFilter::off);
 // Add the carrier generator, quiet intervals, optional device staging and
 // optional receive monitor to a source workspace estimate.
 std::uint64_t simulation_carrier_workspace_bytes(std::uint64_t source_bytes, std::uint64_t quiet_count,
                                                  bool declared_oscillators, bool hopping,
                                                  bool monitor_auxiliary, double carrier_radius_hz);
-std::uint64_t simulation_false_admission_source_workspace_bytes(const Profile&);
+std::uint64_t simulation_false_admission_source_workspace_bytes(const Profile&, SsbFilter = SsbFilter::off);
 
 // Transmit observers see the bounded pre-channel display. The final observer
 // receives measured post-channel IQ and FFT rows for paced replay, sampled

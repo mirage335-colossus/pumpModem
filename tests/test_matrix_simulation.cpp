@@ -18,6 +18,8 @@
 #include "../src/matrix/fractional.hpp"
 #include "../src/matrix/fhss_loss.hpp"
 #include "matrix/long_power.hpp"
+#include "matrix/pilot_front_end.hpp"
+#include "matrix/receive_if.hpp"
 #include "matrix/restart_scoring.hpp"
 #include "matrix/sub9_tail.hpp"
 #include "../src/matrix/strategy_costs.hpp"
@@ -44,6 +46,152 @@ namespace {
 
 void require(bool condition, std::string_view message) {
     if (!condition) throw std::runtime_error(std::string(message));
+}
+
+void ssb_filter_simulation() {
+    using namespace datapump::matrix;
+    using detail::ReceiveIf;
+    for (const auto setting : {SsbFilter::sharp_2400, SsbFilter::wide_sharp_3000,
+                               SsbFilter::soft_2400, SsbFilter::wide_soft_3000}) {
+        const bool soft = setting == SsbFilter::soft_2400 || setting == SsbFilter::wide_soft_3000;
+        const bool wide = setting == SsbFilter::wide_sharp_3000 || setting == SsbFilter::wide_soft_3000;
+        for (const int rate : {3200, 8000, 16000, 32000}) {
+            ReceiveIf filter(rate, setting);
+            std::vector<Sample> impulse(ReceiveIf::tail_samples(rate) + 1);
+            impulse.front() = 1.f;
+            filter.process(impulse, {});
+            const auto gain = [&](double hz) {
+                std::complex<double> sum{};
+                for (std::size_t i = 0; i < impulse.size(); ++i)
+                    sum += std::complex<double>(impulse[i]) *
+                        std::polar(1., -2 * std::numbers::pi * hz * i / rate);
+                return std::abs(sum);
+            };
+            // Farson Table 7, audio offsets relative to 1500 Hz. Soft is
+            // rounded inside the IF. Upper and lower edges are distinct.
+            const auto check_db = [&](double hz, double sharp_db, double soft_db) {
+                const auto offset = !wide ? hz : std::clamp(hz / 1200., -1., 1.) * 300. + hz;
+                require(std::abs(20 * std::log10(gain(offset)) - (soft ? soft_db : sharp_db)) < 1.,
+                        "Matrix SSB response departed from the measured USB flanks");
+            };
+            check_db(-1250, -3., -7.7);
+            check_db(-1000, 0., -3.1);
+            check_db(-750, -.1, -1.2);
+            check_db(-500, 0., 0.);
+            check_db(500, -.8, -.6);
+            check_db(1000, -1.4, -4.7);
+            check_db(1200, -2., -7.5);
+            check_db(1250, -7., -11.);
+            if (!wide || rate > 3200) check_db(1300, -22., -23.);
+            const auto bandwidth = filter.high_hz() - filter.low_hz();
+            require(bandwidth > (wide ? 2800 : 2200) && bandwidth < (wide ? 3200 : 2600) &&
+                    std::abs(gain(filter.low_hz()) - .501) < .03 && std::abs(gain(filter.high_hz()) - .501) < .03,
+                    "Matrix filter exposure bounds missed the realized -6 dB bandwidth");
+            for (int sign : {-1, 1}) {
+                const int shift = wide ? 300 : 0;
+                if (rate > 3200)
+                    require(std::abs(20 * std::log10(gain(sign * (1750 + shift))) + 60) < 4.,
+                            "Matrix SSB outer skirt lost its approximate -60 dB width");
+                for (int hz = 1525 + shift; hz <= rate / 2; hz += 25)
+                    require(gain(sign * hz) < .01, "Matrix SSB stopband leakage exceeds -40 dB");
+            }
+            if (rate >= 8000) {
+                const auto waveform = rate == 8000 ? Waveform::mid_15 :
+                    (rate == 16000 ? Waveform::fast_31 : Waveform::fast_62);
+                detail::PilotFrontEnd pilot(Profile{.waveform = waveform}, 2600., setting);
+                std::vector<Sample> actual(impulse.size());
+                actual.front() = 1.f;
+                pilot.process(actual, {});
+                require(pilot.working_bytes() <= 64 * 1024 + ReceiveIf::workspace_bytes(rate) &&
+                        std::equal(actual.begin(), actual.end(), impulse.begin(),
+                                   [](Sample a, Sample b) { return std::abs(a-b) < 1.e-5f; }),
+                        "Matrix pilot frontend bypassed or cascaded the selected SSB response");
+            }
+            std::vector<Sample> whole(1025);
+            for (std::size_t i = 0; i < whole.size(); ++i)
+                whole[i] = {float(std::cos(.13 * i)), float(std::sin(.31 * i))};
+            auto fragmented = whole;
+            ReceiveIf(rate, setting).process(whole, {});
+            ReceiveIf split(rate, setting);
+            for (std::size_t pos = 0; pos < fragmented.size();) {
+                const auto n = std::min(1 + pos % 113, fragmented.size() - pos);
+                split.process(std::span{fragmented}.subspan(pos, n), {});
+                pos += n;
+            }
+            for (std::size_t i = 0; i < whole.size(); ++i)
+                require(std::abs(whole[i] - fragmented[i]) < 5e-6f, "Matrix SSB history changed at a packet boundary");
+        }
+    }
+
+    const Profile profile{.copies = 1, .waveform = Waveform::mid_15};
+    const auto setting = SsbFilter::soft_2400;
+    const auto bytes = ReceiveIf::workspace_bytes(profile.iq_rate());
+    require(simulation_source_workspace_bytes(profile, 1, {}, false, false, setting) ==
+                simulation_source_workspace_bytes(profile, 1) + bytes &&
+            simulation_false_admission_source_workspace_bytes(profile, setting) ==
+                simulation_false_admission_source_workspace_bytes(profile) + bytes,
+            "Matrix SSB workspace missing from a simulation path");
+    bool refused = false;
+    try {
+        (void)simulation_false_admission_source_workspace_bytes(Profile{.waveform = Waveform::sub9}, setting);
+    } catch (const std::invalid_argument&) { refused = true; }
+    require(refused, "Matrix applied an audio SSB filter to the Sub9 IQ lattice");
+
+    // Compare received IQ to a noise-free reference spanning the FIR tail.
+    // The residual must contain only the admitted fraction of the thermal noise.
+    const auto key = datapump::Crypto::amateur();
+    const Search search{.ordinal_count = 1, .carrier_radius_hz = 0.f, .workers = 1, .compute = Compute::cpu,
+        .keep_detector = false, .configured_start = true};
+    const Simulation settings{.channel = Channel::flat, .block_en0_db = 100., .carrier_hz = 0.,
+        .drift_hz_per_second = 0., .clock_ppm = 0., .arrival_seconds = 0., .delay_ms = 0.,
+        .spread_hz = 0., .ssb_filter = setting};
+    constexpr std::array<std::uint16_t, 1> payloads{173};
+    auto expected = modulate(profile, make_schedule(profile, key, search.first_ordinal), payloads[0]);
+    expected.resize(expected.size() + ReceiveIf::tail_samples(profile.iq_rate()));
+    ReceiveIf(profile.iq_rate(), setting).process(expected, {});
+    std::size_t samples = 0, decoded = 0;
+    double error = 0.;
+    simulate(profile, key, search, payloads, settings, [&](SessionUpdate update) {
+        for (const auto& receipt : update.receipts)
+            if (receipt.decision == Decision::data && receipt.payload == payloads[0]) ++decoded;
+    }, {}, {}, {}, [&](CaptureRow row) {
+        for (std::size_t i = 0; i < row.sample_count && row.first_sample + i < expected.size(); ++i) {
+            error += std::norm(row.iq[i] - expected[row.first_sample + i]);
+            ++samples;
+        }
+    });
+    const double fraction = error / (expected.size() * profile.block_samples() * 1e-10);
+    require(samples == expected.size() && fraction > .17 && fraction < .26 && decoded == 1,
+            "Matrix SSB simulation failed to filter both DATA and background noise before reception");
+
+    // A receiver searching a wide IF must not claim that a wrong-key
+    // transmission removed by the narrower radio reached its decoder.
+    auto wide = plan_link({.transmit_dbm = 30. + 10. * std::log10(1500.), .path_loss_db = 186.,
+        .noise_dbm_hz = -178., .shift_hz = 5.8e9, .baseband_oscillator = "crystal",
+        .shift_oscillator = "ic-7100", .spread = "none", .wide_eme_capture = true});
+    require(wide.fits && wide.profile.wide_eme_capture, "Matrix SSB check needs a wide EME search");
+    auto& rx = wide.search;
+    rx.compute = Compute::cpu;
+    rx.workers = 2;
+    rx.acquisition_window_samples.reset();
+    rx.acquisition_energy_cutoff = rx.coherent_cutoff = 1.e9f;
+    Simulation wrong{.channel = Channel::flat, .seed = 1, .arrival_seconds = 0., .delay_ms = 0., .spread_hz = 0.,
+        .scheduled_data_utc = UtcTime{std::chrono::seconds{1'800'000'000}},
+        .oscillators = SimulationOscillators{.rf_bound_ppm = 1., .shift_hz = 5.8e9, .wander = false},
+        .false_admission = FalseAdmissionSimulation{FalseAdmissionStimulus::wrong_key, wide.word_seconds}};
+    for (const auto filter : {SsbFilter::off, SsbFilter::wide_sharp_3000}) {
+        wrong.ssb_filter = filter;
+        FalseAdmissionReport coverage;
+        SimulationOscillatorReport clocks;
+        simulate(wide.profile, key, rx, {}, wrong, [&](SessionUpdate update) {
+            if (update.false_admission) coverage = *update.false_admission;
+            if (update.oscillators) clocks = *update.oscillators;
+        });
+        require(clocks.minimum_rf_hz > 4000. && clocks.maximum_rf_hz < rx.carrier_radius_hz &&
+                coverage.transmitted_words && (coverage.in_band_words > 0) == (filter == SsbFilter::off) &&
+                coverage.completed == (filter == SsbFilter::off),
+                "Matrix miscounted wrong-key exposure outside the selected SSB filter");
+    }
 }
 
 void simulation_admits_workspace_before_rendering() {
@@ -8931,6 +9079,11 @@ int main(int argc, const char* const* argv) {
             std::cout << "Matrix VHF simulation validation passed\n";
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--ssb-filter") {
+            ssb_filter_simulation();
+            std::cout << "Matrix SSB filter validation passed\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--vhf-aurora") {
             vhf_cb_wide_if_and_rf_restart(true, true);
             std::cout << "Matrix VHF CB-class Aurora Worst simulation validation passed\n";
@@ -8972,6 +9125,7 @@ int main(int argc, const char* const* argv) {
         sub9_best_interrupted_acquisition();
         sub9_moderate_interrupted_acquisition();
         sub9_blind_utc_capture();
+        ssb_filter_simulation();
         simulation_admits_workspace_before_rendering();
         rate_only_carrier_geometry();
         rate_only_carrier_reception();

@@ -691,6 +691,16 @@ void matrix_console_geometry() {
         const auto suite_results=layout[Slot::matrix_suite_results];
         const auto suite_toolbar=layout[Slot::matrix_suite_run_all];
         const auto suite_overlap=layout[Slot::matrix_suite_overlap_3];
+        constexpr std::array suite_filters{Slot::matrix_suite_overlap_1,Slot::matrix_suite_overlap_2,
+            Slot::matrix_suite_overlap_3,Slot::matrix_suite_ssb_filter};
+        int filter_right=0;
+        for(const auto slot:suite_filters) {
+            const auto rect=layout[slot];
+            check(rect.w>=(size.w>=min_width?250:200)&&rect.h>0&&rect.y==suite_overlap.y&&
+                  rect.x>=filter_right&&rect.x+rect.w<=suite_viewport.x+suite_viewport.w-page_scrollbar_width,
+                  "Matrix suite overlap and SSB filter controls must fit the scrollable viewport");
+            filter_right=rect.x+rect.w;
+        }
         constexpr std::array fhss_rows{
             std::array{Slot::matrix_suite_fhss_4,Slot::matrix_suite_dwell_4,Slot::matrix_suite_loss_4,Slot::matrix_suite_carrier_4},
             std::array{Slot::matrix_suite_fhss_5,Slot::matrix_suite_dwell_5,Slot::matrix_suite_loss_5,Slot::matrix_suite_carrier_5},

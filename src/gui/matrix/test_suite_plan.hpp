@@ -3,6 +3,7 @@
 #include "datapump/execution.hpp"
 #include "datapump/matrix/carrier.hpp"
 #include "datapump/matrix/link_plan.hpp"
+#include "datapump/matrix/ssb_filter.hpp"
 #include "datapump/tuning.hpp"
 
 #include <algorithm>
@@ -239,6 +240,8 @@ inline SuiteFhssRuns default_suite_fhss_runs() {
     return result;
 }
 
+inline constexpr auto default_suite_ssb_filter = matrix::SsbFilter::soft_2400;
+
 struct SuiteCase {
     std::string_view spread_id, label;
     double path_loss_db;
@@ -252,12 +255,34 @@ struct SuiteCase {
     SuiteFhssRun fhss{};
     std::string_view carrier_label{};
     std::optional<matrix::CarrierSettings> carrier{};
+    matrix::SsbFilter ssb_filter = default_suite_ssb_filter;
 
     double replay_block_en0_db() const { return std::min(100., plan.block_en0_db - attenuation_db); }
     double replay_cn0_db_hz() const {
         return plan.cn0_db_hz + (replay_block_en0_db() - plan.block_en0_db);
     }
 };
+
+struct SuiteSsbFilterChoice {
+    std::string_view id, label;
+    matrix::SsbFilter filter;
+};
+inline constexpr std::array suite_ssb_filter_choices{
+    SuiteSsbFilterChoice{"off", "Off", matrix::SsbFilter::off},
+    SuiteSsbFilterChoice{"wide-sharp-3000", "IC-7100 Wide Sharp · 3.0 kHz", matrix::SsbFilter::wide_sharp_3000},
+    SuiteSsbFilterChoice{"sharp-2400", "IC-7100 Sharp · 2.4 kHz", matrix::SsbFilter::sharp_2400},
+    SuiteSsbFilterChoice{"wide-soft-3000", "IC-7100 Wide Soft · 3.0 kHz", matrix::SsbFilter::wide_soft_3000},
+    SuiteSsbFilterChoice{"soft-2400", "IC-7100 Soft · 2.4 kHz", matrix::SsbFilter::soft_2400}};
+
+inline matrix::SsbFilter suite_ssb_filter_from_id(std::string_view id) {
+    const auto choice=std::ranges::find(suite_ssb_filter_choices,id,&SuiteSsbFilterChoice::id);
+    if(choice==suite_ssb_filter_choices.end())throw std::invalid_argument("Unknown Matrix suite SSB filter");
+    return choice->filter;
+}
+
+inline constexpr bool suite_uses_ssb_filter(const SuiteCase& test) {
+    return test.suite!=SpreadTestSuite::acoustic&&!is_sub9_spread_test_suite(test.suite);
+}
 
 inline void apply_suite_carrier(SuiteCase& test, std::string_view name) {
     const auto choice=std::ranges::find(suite_carrier_choices,name,&SuiteCarrierChoice::name);

@@ -171,6 +171,7 @@ constexpr std::array suite_hop_fields{
 static_assert(suite_hop_fields.size()==std::tuple_size_v<SuiteFhssRuns>);
 bool suite_run_control(Field field) {
     return (field>=Field::matrix_suite_overlap_1&&field<=Field::matrix_suite_overlap_3)||
+           field==Field::matrix_suite_ssb_filter||
            (field>=Field::matrix_suite_fhss_4&&field<=Field::matrix_suite_loss_6)||
            (field>=Field::matrix_suite_carrier_1&&field<=Field::matrix_suite_loss_7);
 }
@@ -672,6 +673,13 @@ struct Controller::Impl {
             for(const auto& option:wrong_key_overlap_choices)
                 field.options.push_back({std::string(option.name),std::string(option.name),true});
         }
+        {
+            auto& field=fields[index(Field::matrix_suite_ssb_filter)];
+            for(const auto& option:suite_ssb_filter_choices) {
+                if(option.filter==default_suite_ssb_filter)field.selected=option.id;
+                field.options.push_back({std::string(option.id),std::string(option.label)});
+            }
+        }
         for(std::size_t i=0;i<default_suite_carriers.size();++i) {
             auto& field=fields[index(Field::matrix_suite_carrier_1)+i];
             field.selected=default_suite_carriers[i];
@@ -772,6 +780,7 @@ struct Controller::Impl {
         std::array<std::string,3> overlap_choices;
         SuiteFhssRuns fhss_runs;
         SuiteCarrierRuns carriers;
+        matrix::SsbFilter ssb_filter;
     };
     std::optional<SuiteRequest> requested_suite;
     bool suite_running=false, suite_cancelling=false;
@@ -2375,6 +2384,8 @@ struct Controller::Impl {
             const auto settings=suite_case_link_inputs(test);
             out<<" · modeled margin "<<std::setprecision(2)<<test.plan.margin_db<<" dB · requested reserve "
                 <<launch_command::format_number(settings.reserve_db)<<" dB";
+            if(suite_uses_ssb_filter(test)&&test.ssb_filter!=matrix::SsbFilter::off)
+                out<<" · margin before SSB filtering";
             if(settings.if_radio)
                 out<<" · IF "<<launch_command::format_number(settings.if_radio->frequency_hz/1.e6)<<" MHz";
             if(is_eme_extended_spread_test_suite(test.suite))
@@ -2406,6 +2417,15 @@ struct Controller::Impl {
         } else if(test.plan.fits)out<<" · Observer/RX unavailable";
         if(const auto slew=test.plan.declared_oscillators.carrier_slew_hz_per_second)
             out<<" · slew ≤"<<launch_command::format_number(*slew)<<" Hz/s";
+        out<<" · ";
+        if(!suite_uses_ssb_filter(test))out<<"SSB filter n/a";
+        else switch(test.ssb_filter) {
+        case matrix::SsbFilter::off: out<<"SSB filter off"; break;
+        case matrix::SsbFilter::wide_sharp_3000: out<<"SSB filter 3.0 kHz Wide Sharp"; break;
+        case matrix::SsbFilter::sharp_2400: out<<"SSB filter 2.4 kHz Sharp"; break;
+        case matrix::SsbFilter::wide_soft_3000: out<<"SSB filter 3.0 kHz Wide Soft"; break;
+        case matrix::SsbFilter::soft_2400: out<<"SSB filter 2.4 kHz Soft"; break;
+        }
         if(row.phase==SuitePhase::running) {
             if(!test.admission_test)out<<" · Running · "<<unsigned(row.percent)<<'%';
         } else if(row.phase==SuitePhase::queued)out<<" · Queued";
@@ -2727,8 +2747,9 @@ struct Controller::Impl {
                 return;
             }
             if(request.clock_sync_stress)apply_suite_clock_sync(expanded_cases);
-            cases=expanded_cases;
-        }
+        } else expanded_cases.assign(cases.begin(),cases.end());
+        for(auto& test:expanded_cases)test.ssb_filter=request.ssb_filter;
+        cases=expanded_cases;
         const bool includes_hf=std::ranges::any_of(cases,[](const auto& test) {
             return is_hf_spread_test_suite(test.suite);
         });
@@ -4204,7 +4225,8 @@ void Controller::activate(Command command) {
             command==Command::matrix_run_clock_suite,
             {impl_->fields[index(Field::matrix_suite_overlap_1)].selected,
              impl_->fields[index(Field::matrix_suite_overlap_2)].selected,
-             impl_->fields[index(Field::matrix_suite_overlap_3)].selected},hops,std::move(carriers)};
+             impl_->fields[index(Field::matrix_suite_overlap_3)].selected},hops,std::move(carriers),
+             suite_ssb_filter_from_id(impl_->fields[index(Field::matrix_suite_ssb_filter)].selected)};
         impl_->suite_assignment_activity.reset();
         impl_->suite_work_total={};
         impl_->fields[index(Field::matrix_suite_status)].text=false_admissions?

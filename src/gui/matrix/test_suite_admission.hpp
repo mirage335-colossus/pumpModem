@@ -34,9 +34,10 @@ inline std::uint64_t suite_case_memory(const SuiteCase& test, unsigned workers, 
                                            test.plan.estimated_carrier_projection_rows};
     }
     const auto payloads = test.admission_test ? std::span<const std::uint16_t>{} : suite_case_payloads(test);
-    auto source_bytes = test.admission_test ? matrix::simulation_false_admission_source_workspace_bytes(profile) :
+    const auto filter = suite_uses_ssb_filter(test) ? test.ssb_filter : matrix::SsbFilter::off;
+    auto source_bytes = test.admission_test ? matrix::simulation_false_admission_source_workspace_bytes(profile, filter) :
         matrix::simulation_source_workspace_bytes(profile, payloads.size(), {},
-            test.overlap_db.has_value(), test.fhss.channels.enabled() && test.fhss.loss_percent != 0);
+            test.overlap_db.has_value(), test.fhss.channels.enabled() && test.fhss.loss_percent != 0, filter);
     if (!test.admission_test && test.carrier) {
         // Suite simulations use declared oscillators and do not request
         // captured-IQ Auxiliary monitoring.
