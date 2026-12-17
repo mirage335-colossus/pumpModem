@@ -71,7 +71,6 @@ void validate_input(const LinkInputs& inputs) {
         !finite(inputs.shift_hz) || std::abs(inputs.shift_hz) > max_rf_shift_hz ||
         (inputs.nominal_rf_shift_hz && (!finite(*inputs.nominal_rf_shift_hz) ||
                                         std::abs(*inputs.nominal_rf_shift_hz) > max_rf_shift_hz)) ||
-        inputs.cdma_channel.value_or(0) > max_cdma_channel ||
         !finite(inputs.drift_hz_per_second) || inputs.drift_hz_per_second < 0 ||
         inputs.drift_hz_per_second > 1 ||
         (inputs.carrier_hz && (!finite(*inputs.carrier_hz) || *inputs.carrier_hz <= 0. || *inputs.carrier_hz > 300.e9)))

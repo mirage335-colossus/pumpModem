@@ -103,12 +103,12 @@ for shift, carrier, nominal in (("27432189", "auto", 27432189 + 1550),
     assert point["plan_fits"] == "1" and float(point["rf_shift_hz"]) == float(shift), point
     assert float(point["nominal_carrier_hz"]) == nominal, point
     assert float(point["planned_receive_audio_center_hz"]) == nominal - float(shift), point
-for channel in (0, 1, 10):
+for channel in (0, 1, 10, "01", "11", "10000", "99999", "a", "abcd", "abcde", "00001"):
     selected = plan("--cdma-channel", str(channel), "--shift", "1.44e8",
                     "--rf-oscillator", "gpsdo-xo", "--oscillator-environment", "verified-lock")
     assert selected["cdma_channel"] == str(channel), selected
     assert float(selected["rf_shift_hz"]) == 144000000, selected
-for channel in ("-1", "11", "1.5", "abc"):
+for channel in ("-1", "1.5", "100000", "abc_def", "abcdef", "ab09cdef12", "dog25", "25dog", "1e0", "suggest", "A", "é"):
     assert_rejected("--cdma-channel", "--cdma-channel", channel)
 assert_rejected("Repeated option --cdma-channel", "--cdma-channel", "0", "--cdma-channel", "1")
 assert_rejected("Repeated option --shift", "--shift", "0", "--shift", "1")

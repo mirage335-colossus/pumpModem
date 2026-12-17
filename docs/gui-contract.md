@@ -115,7 +115,13 @@ to Simulation or clears the plots. The receiver retains exact bits and
 shows possible text interpretations. Both peers use the same quiet-slot
 count, defaulting to one.
 Console holds Security, the named key entry selector, and the keyfile open
-and generation actions. **Observer/RX** sits above the Amateur warning in
+and generation actions. The editable **CDMA Channels** dropdown keeps presets
+0 (default) through 10 and accepts 1–5 lowercase ASCII letters or 1–5
+digits. Mixed labels are rejected.
+Selecting **Suggest** fills the field with a random five-digit number from
+10000 through 99999, excluding the current entry.
+Both stations use the [exact channel label](matrix-modem.md#frequency-and-cdma-channels).
+**Observer/RX** sits above the Amateur warning in
 the same row. It compares a same-site
 observer's modeled detection time with one DATA word in the
 accepted link plan. Both security modes show the same estimate for a given link.

@@ -36,6 +36,7 @@ public:
     bool active() const;
     void edit(ui::Field, std::string);
     void preset_transmit_power(std::string);
+    void suggest_cdma_channel();
     void select(ui::Field, std::string);
     void load_link_settings(const launch_command::MatrixLinkPatch&);
     void toggle(ui::Field, bool);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "datapump/matrix/cdma_channel.hpp"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -200,14 +202,13 @@ UtcAddressRange utc_candidate_word_points(UtcTime first_capture_start, UtcTime l
 UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last_capture_start, UtcArrivalWindow = {});
 
 // Waveform and address parameters are provisioned identically at both peers.
-inline constexpr unsigned max_cdma_channel = 10;
 inline constexpr double max_rf_shift_hz = 300.e9;
 
 // The same identity is used for stream derivation and UTC reuse protection.
 struct ChannelAddress {
     std::int64_t center_millihz;
     std::uint32_t interval_millihz;
-    unsigned cdma_channel;
+    CdmaChannel cdma_channel;
     bool operator==(const ChannelAddress&) const = default;
 };
 
@@ -255,7 +256,7 @@ struct Profile {
     // Keep an explicit absolute carrier intact across IF conversions.
     double rf_shift_hz = 0.;
     std::optional<double> absolute_carrier_hz{};
-    unsigned cdma_channel = 0;
+    CdmaChannel cdma_channel{};
     Fhss fhss{};
     static constexpr unsigned mfsk_look_samples = 128;
     static constexpr std::array mfsk_lengths{1u, 2u, 4u, 10u, 20u, 40u, 80u, 160u};

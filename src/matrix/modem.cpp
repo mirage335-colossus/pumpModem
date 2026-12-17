@@ -113,7 +113,10 @@ std::vector<std::uint8_t> address_context(const ScheduleContext& source, std::st
     const auto pool_domain = profile.position_pool == PositionPool::hf_guarded_128
         ? narrow_profile_suffix : std::string_view{};
     std::vector<std::uint8_t> context;
+    const auto preset = channel.cdma_channel.preset();
+    const auto name = channel.cdma_channel.text();
     context.reserve(version.size() + channel_version.size() + domain.size() + pool_domain.size() + 35 +
+                    (preset ? 0 : name.size()) +
                     (utc || compact ? 11 : 0) + (schedule.utc_opening ? 8 : 0));
     context.insert(context.end(), version.begin(), version.end());
     context.insert(context.end(), channel_version.begin(), channel_version.end());
@@ -125,7 +128,14 @@ std::vector<std::uint8_t> address_context(const ScheduleContext& source, std::st
     append_u64(context, schedule.ordinal);
     append_u32(context, channel.interval_millihz);
     append_u64(context, static_cast<std::uint64_t>(channel.center_millihz));
-    context.push_back(static_cast<std::uint8_t>(channel.cdma_channel));
+    // Preserve the original preset byte. The high bit separates names from
+    // presets and the length keeps the following item index unambiguous.
+    if (preset) {
+        context.push_back(*preset);
+    } else {
+        context.push_back(static_cast<std::uint8_t>(0x80u | name.size()));
+        context.insert(context.end(), name.begin(), name.end());
+    }
     append_u32(context, item);
     if (utc || compact) {
         append_u32(context, profile.copies);
@@ -564,8 +574,8 @@ UtcAddressRange utc_candidate_openings(UtcTime first_capture_start, UtcTime last
 ChannelAddress Profile::channel_address() const {
     const double carrier = nominal_carrier_hz();
     if (!std::isfinite(carrier) || std::abs(carrier) > max_rf_shift_hz + audio_rate ||
-        !std::isfinite(rf_shift_hz) || std::abs(rf_shift_hz) > max_rf_shift_hz || cdma_channel > max_cdma_channel)
-        throw std::invalid_argument("Invalid Matrix nominal frequency or CDMA channel");
+        !std::isfinite(rf_shift_hz) || std::abs(rf_shift_hz) > max_rf_shift_hz)
+        throw std::invalid_argument("Invalid Matrix nominal frequency");
 
     // Count the full nominal tone slots, not just the distance between
     // outer centers. Neither capture guards nor individual hops enter here.
@@ -654,9 +664,9 @@ void Profile::validate() const {
         throw std::invalid_argument("The guarded 128-position Matrix profile requires at least two copies per symbol");
     }
     if (nominal_shift_hz % 10 != 0) throw std::invalid_argument("Matrix nominal shift must be a multiple of 10 Hz");
-    if (!std::isfinite(rf_shift_hz) || std::abs(rf_shift_hz) > max_rf_shift_hz || cdma_channel > max_cdma_channel ||
+    if (!std::isfinite(rf_shift_hz) || std::abs(rf_shift_hz) > max_rf_shift_hz ||
         (absolute_carrier_hz && !(*absolute_carrier_hz > 0. && *absolute_carrier_hz <= max_rf_shift_hz)))
-        throw std::invalid_argument("Invalid Matrix RF shift, carrier or CDMA channel");
+        throw std::invalid_argument("Invalid Matrix RF shift or carrier");
     const double shifted_center = transmit_audio_center_hz();
     const double low = shifted_center + position_hz(position_begin());
     const double high = shifted_center + position_hz(position_begin() + position_extent() - 1);

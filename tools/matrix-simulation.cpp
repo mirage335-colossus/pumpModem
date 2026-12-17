@@ -59,7 +59,7 @@ struct Options {
     unsigned jobs = 1;
     unsigned trials = 1;
     unsigned copies = 2;
-    std::optional<unsigned> cdma_channel;
+    std::optional<CdmaChannel> cdma_channel;
     std::optional<double> rf_shift_hz;
     unsigned hold = 1;
     unsigned spread_bins = 1;
@@ -167,7 +167,7 @@ Options parse(int argc, char** argv) {
         const std::string_view flag(argv[i]);
         if (flag == "--help") {
             std::cout << "matrix_simulation [--compute automatic|cpu|gpu] [--workers N] "
-                         "[--channel flat|two-ray|diffuse|bounded-rays] [--cdma-channel 0..10] [--seed N] [--trials N] [--jobs N] [--payload 0..1023] "
+                         "[--channel flat|two-ray|diffuse|bounded-rays] [--cdma-channel LABEL] [--seed N] [--trials N] [--jobs N] [--payload 0..1023] "
                          "[--link-auto [--carrier auto|FREQUENCY] [--tx-dbm DBM --path-loss-db DB --noise-dbm-hz DBM_HZ --extra-margin-db DB] [--at-reserve]] "
                          "[--oscillator ID --rf-oscillator ID --shift HZ --spread-preset ID] "
                          "[--if-frequency HZ --if-oscillator ID] [--rx-tuning-error-hz auto|HZ] "
@@ -201,6 +201,7 @@ Options parse(int argc, char** argv) {
                          "[--covariance-width HZ] [--covariance-delay MS] "
                          "[--quiet-slots 1|2] [--quiet] [--quiet-advance SECONDS] [--quiet-window-seconds SECONDS] [--no-detector]\n"
                          "[--quiet-listen-seconds SECONDS]\n"
+                         "--cdma-channel accepts 1 to 5 lowercase ASCII letters or 1 to 5 digits.\n"
                          "--link-auto applies the declared link's waveform and receiver search on the UTC calendar.\n"
                          "With --link-auto, --carrier is the absolute RF frequency, including --shift. Otherwise it is the manual offset in Hz.\n"
                          "With --link-auto, --if-frequency and --if-oscillator declare an independent IF radio in the positive RF shift.\n"
@@ -321,9 +322,11 @@ Options parse(int argc, char** argv) {
         else if (flag == "--copies") options.copies = number<unsigned>(value, flag);
         else if (flag == "--cdma-channel") {
             if (options.cdma_channel) throw std::invalid_argument("Repeated option --cdma-channel");
-            options.cdma_channel = number<unsigned>(value, flag);
-            if (*options.cdma_channel > max_cdma_channel)
-                throw std::invalid_argument("--cdma-channel requires an integer from 0 through 10");
+            try {
+                options.cdma_channel = CdmaChannel::parse(value);
+            } catch (const std::invalid_argument& error) {
+                throw std::invalid_argument(std::string(flag) + ": " + error.what());
+            }
         }
         else if (flag == "--seed") options.seed = number<std::uint64_t>(value, flag);
         else if (flag == "--data-address") options.data_address = number<std::uint64_t>(value, flag);
@@ -1189,7 +1192,7 @@ int main(int argc, char** argv) {
                 inputs.carrier_slew_hz_per_second ? std::string_view{"custom"} :
                 oscillator_environment_id(inputs.oscillator_environment);
             std::cout << "link_auto=1 plan_fits=" << planned->fits << " waveform=" << waveform_id(profile.waveform)
-                      << " cdma_channel=" << profile.cdma_channel << " rf_shift_hz=" << frequency_hz(profile.rf_shift_hz)
+                      << " cdma_channel=" << profile.cdma_channel.text() << " rf_shift_hz=" << frequency_hz(profile.rf_shift_hz)
                       << " nominal_carrier_hz=" << frequency_hz(profile.nominal_carrier_hz())
                       << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
                       << " fsk_rate_hz=" << profile.fsk_rate_hz() << " coded_mfsk=" << profile.coded_mfsk
@@ -1606,7 +1609,7 @@ int main(int argc, char** argv) {
         }
         std::cout << "trials=" << options.trials << " jobs=" << options.jobs
                   << " waveform=" << waveform_id(profile.waveform) << " iq_rate=" << profile.iq_rate_hz()
-                  << " cdma_channel=" << profile.cdma_channel << " rf_shift_hz=" << frequency_hz(profile.rf_shift_hz)
+                  << " cdma_channel=" << profile.cdma_channel.text() << " rf_shift_hz=" << frequency_hz(profile.rf_shift_hz)
                   << " nominal_carrier_hz=" << frequency_hz(profile.nominal_carrier_hz())
                   << " copies=" << profile.copies << " hold=" << profile.cells_per_tone
                   << " fsk_rate_hz=" << profile.fsk_rate_hz() << " coded_mfsk=" << profile.coded_mfsk

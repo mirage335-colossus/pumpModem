@@ -62,7 +62,7 @@ struct LinkInputs {
     // The dial before a fixed Doppler adjustment. Without an adjustment the
     // physical shift and the nominal dial are identical.
     std::optional<double> nominal_rf_shift_hz{};
-    std::optional<unsigned> cdma_channel{};
+    std::optional<CdmaChannel> cdma_channel{};
     Fhss fhss{};
 
     // Resolve the same nominal channel for manual and planned waveforms.

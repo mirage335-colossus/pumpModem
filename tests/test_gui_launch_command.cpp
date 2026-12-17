@@ -530,11 +530,19 @@ void matrix_link_commands() {
             "Invalid programmatic Matrix audio allowance exported");
     for(unsigned channel=0;channel<=10;++channel) {
         const auto patch=parse_matrix_link("--cdma-channel="+std::to_string(channel));
-        check(patch.cdma_channel==channel&&parse_matrix_link(format_matrix_link(patch))==patch,
+        check(patch.cdma_channel==std::to_string(channel)&&parse_matrix_link(format_matrix_link(patch))==patch,
               "Matrix CDMA channel did not round trip, including explicit default");
     }
-    rejects([]{(void)format_matrix_link({.cdma_channel=11});},
-            "Out-of-range programmatic Matrix CDMA channel accepted");
+    for(const auto* channel:{"01","11","a","abcd","abcde","10000","99999","00001"}) {
+        const auto patch=parse_matrix_link(std::string("--cdma-channel=")+channel);
+        check(patch.cdma_channel&&*patch.cdma_channel==channel&&
+              parse_matrix_link(format_matrix_link(patch))==patch,
+              "Named Matrix CDMA channel did not round trip");
+    }
+    for(const auto* channel:{"A","dog25","25dog","abcdef","123456"}) {
+        rejects([&]{(void)format_matrix_link({.cdma_channel=channel});},
+                "Invalid programmatic Matrix CDMA channel was exported");
+    }
     for(const auto* profile:{"off","fake-fcc","fake-eu","fake-list"}) {
         const auto patch=parse_matrix_link(std::string("--fhss=")+profile);
         check(patch.fhss==profile&&!patch.fhss_dwell&&!patch.fhss_list&&
@@ -550,7 +558,7 @@ void matrix_link_commands() {
     const auto hopping=parse_matrix_link("--modem matrix --fhss fake-list --fhss-dwell 0.4 "
                                          "--fhss-list '30.0015MHz,30.0075MHz' --cdma-channel 2");
     check(hopping.fhss=="fake-list"&&hopping.fhss_dwell=="0.4"&&
-          hopping.fhss_list=="30001500,30007500"&&hopping.cdma_channel==2&&
+          hopping.fhss_list=="30001500,30007500"&&hopping.cdma_channel=="2"&&
           parse_matrix_link(format_matrix_link(hopping))==hopping,
           "Matrix FHSS settings failed to round trip with other link settings");
     for(const auto* bad:{"--fhss unknown","--fhss-dwell 0.5","--fhss-dwell 0.40",
@@ -587,7 +595,7 @@ void matrix_link_commands() {
             MatrixLinkPatch patch;
             patch.carrier=MatrixCarrier{hz};
             patch.shift_hz=hz;
-            patch.cdma_channel=10;
+            patch.cdma_channel="10";
             check(parse_matrix_link(format_matrix_link(patch))==patch,
                   "Matrix frequency near a channel boundary lost precision on export");
         }
@@ -683,8 +691,10 @@ void matrix_link_commands() {
                         "--modem robust --tx-power 1W","--shift --path-loss-db 5","--oscillator baseband-clock",
                         "--shift '45,00 kHz'","--shift '1,,000 kHz'","--shift '4.5e,8 Hz'","--doppler 1c",
                         "--carrier -1Hz","--carrier nAn","--carrier 1e10000Hz","--carrier ' '",
-                        "--cdma-channel -1","--cdma-channel 11","--cdma-channel 1.5","--cdma-channel 1e0",
-                        "--cdma-channel 99999999999999999999999","--cdma-channel",
+                        "--cdma-channel -1","--cdma-channel 1.5","--cdma-channel abc_def",
+                        "--cdma-channel abcdef","--cdma-channel ab09cdef12","--cdma-channel suggest",
+                        "--cdma-channel dog25","--cdma-channel 1e0",
+                        "--cdma-channel A","--cdma-channel é","--cdma-channel",
                         "--cdma-channel 0 --cdma-channel 1",
                         "--spread-preset 'unknown'","--waveform 15.625-22","--path-loss-db 150;echo","--rate 3600",
                         "--carrier-slew-hz-per-second -0.01","--oscillator-environment snow",

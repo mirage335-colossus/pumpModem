@@ -726,6 +726,56 @@ bool same_schedule(const Schedule& a, const Schedule& b) {
            });
 }
 
+void check_named_channels(const datapump::Crypto& private_key) {
+    const std::array labels{"0", "01", "11", "10000", "12525", "99999", "a", "b", "dog", "field"};
+    const std::array keys{datapump::Crypto::amateur(), private_key};
+    constexpr std::uint64_t ordinal = 731;
+    const Fhss hops{.mode = FhssMode::list, .dwell_ms = 400,
+                    .shifts_hz = {0., 10'000., 20'000., 30'000., 40'000.}};
+    for (const auto& key : keys) {
+        std::vector<Schedule> schedules;
+        std::vector<std::vector<double>> shifts;
+        for (const auto label : labels) {
+            const auto channel = CdmaChannel::parse(label);
+            require(channel.text() == label, "Matrix changed a named CDMA spelling");
+            Profile profile{.epoch = 0x1020304050607080ULL, .cdma_channel = channel, .fhss = hops};
+            profile.validate();
+            require(profile.channel_address().cdma_channel == channel, "Matrix lost the named channel address");
+            const auto count = 1 + (profile.block_samples() - 1) / profile.dwell_samples();
+            const auto order = fhss_shifts(profile, key, ordinal, {}, 0, count);
+            require(fhss_shifts(profile, key, ordinal, {}, 2, 3) ==
+                        std::vector<double>(order.begin() + 2, order.begin() + 5),
+                    "Matrix named channel changed FHSS random access");
+            const auto schedule = make_schedule(profile, key, ordinal);
+            require(same_schedule(schedule, make_schedule(profile, key, ordinal)),
+                    "Matrix named channel schedule was not repeatable");
+            for (std::size_t i = 0; i < schedules.size(); ++i) {
+                const auto& other = schedules[i];
+                require(schedule.word_mask != other.word_mask ||
+                        schedule.tones.front().position != other.tones.front().position,
+                        "Matrix named channels shared DATA whitening and keyed positions");
+                require(order != shifts[i], "Matrix named channels shared FHSS hop order");
+            }
+            schedules.push_back(schedule);
+            shifts.push_back(order);
+        }
+    }
+
+    LinkInputs link{.transmit_dbm = 30., .path_loss_db = 120., .noise_dbm_hz = -146.,
+                    .shift_hz = 144000100., .shift_oscillator = "ic-7100", .spread = "hf-best",
+                    .if_radio = IfRadio{10000000., "gpsdo-tcxo"}, .nominal_rf_shift_hz = 144e6,
+                    .cdma_channel = CdmaChannel::parse("01"), .fhss = {.mode = FhssMode::fcc, .dwell_ms = 1000}};
+    Profile manual{.cdma_channel = CdmaChannel::parse("a")};
+    link.apply_channel(manual);
+    require(manual.cdma_channel.text() == "01", "Matrix link did not route the named CDMA channel");
+    const auto plan = plan_link(link, Profile{.address_mode = AddressMode::utc});
+    require(plan.fits && plan.profile.cdma_channel == manual.cdma_channel,
+            "Matrix link planning lost the named CDMA channel");
+    link.cdma_channel.reset();
+    link.apply_channel(manual);
+    require(manual.cdma_channel.text() == "01", "Matrix absent link override replaced the profile channel");
+}
+
 void check_channel_address(const datapump::Crypto& key) {
     constexpr Profile microwave{.hopping = true, .rf_shift_hz = 5'800'000'000.};
     constexpr ChannelAddress center{5'800'001'550'000, 25'000, 0};
@@ -773,8 +823,22 @@ void check_channel_address(const datapump::Crypto& key) {
         try { profile.validate(); } catch (const std::invalid_argument&) { return; }
         throw std::runtime_error("Matrix accepted an invalid channel profile");
     };
-    reject(Profile{.cdma_channel = 11});
-    reject(Profile{.cdma_channel = std::numeric_limits<unsigned>::max()});
+    const auto invalid_channel = [](auto&& operation) {
+        try { operation(); } catch (const std::invalid_argument&) { return; }
+        throw std::runtime_error("Matrix accepted an invalid CDMA channel");
+    };
+    invalid_channel([] { (void)CdmaChannel{11}; });
+    invalid_channel([] { (void)CdmaChannel{std::numeric_limits<unsigned>::max()}; });
+    for (const auto label : {"", "123456", "abcdef", "suggest", "dog25", "25dog", "1e0", "a0", "0a",
+                             "a b", "a-b", "a_b", "A", "aB", "\xC3\xA9"}) {
+        invalid_channel([&] { (void)CdmaChannel::parse(label); });
+    }
+    for (unsigned preset = 0; preset <= 10; ++preset) {
+        const auto label = std::to_string(preset);
+        const auto parsed = CdmaChannel::parse(label);
+        require(parsed == CdmaChannel{preset} && parsed.text() == label,
+                "Matrix CDMA preset did not retain its canonical spelling");
+    }
     reject(Profile{.rf_shift_hz = std::numeric_limits<double>::quiet_NaN()});
     reject(Profile{.rf_shift_hz = std::numeric_limits<double>::infinity()});
     reject(Profile{.rf_shift_hz = max_rf_shift_hz + 1.});
@@ -1605,6 +1669,12 @@ void check_fhss(const datapump::Crypto& key) {
     auto ordered = dense;
     std::ranges::sort(ordered);
     require(ordered == changed.fhss.shifts_hz, "Dense Matrix FHSS cycle wrapped or omitted high channels");
+    auto named_list = changed;
+    named_list.cdma_channel = CdmaChannel::parse("field");
+    require(preview(named_list, key, 0) != dense, "Long FHSS list ignored a full-length CDMA name");
+    named_list.fhss.shifts_hz.resize(200);
+    require(fhss_shifts(named_list, key, 0, {}, 0, 200).size() == 200,
+            "Full-length CDMA name prevented a 200-hop permutation");
     const auto actual = make_schedule(changed, key, 0);
     for (std::size_t i = 0; i < actual.tones.size(); ++i)
         require(changed.fhss.shifts_hz.at(actual.tones[i].fhss_channel) == dense.at(i / 2),
@@ -2229,8 +2299,12 @@ int main() {
     auto microwave = hopping_negative;
     microwave.rf_shift_hz = 5'800'000'000.;
     microwave.cdma_channel = 10;
+    auto named = microwave;
+    named.cdma_channel = CdmaChannel::parse("field");
 
-    const std::array<VectorCase, 7> vectors{{
+    const std::array<VectorCase, 8> vectors{{
+        {"microwave CDMA field", named, 0x123456789abcdef0ULL, 0x025, 0x933e75deU, 0x87878905c3ac809eULL, 0x019e,
+         {0, 1, 7, 16, 31, 127}, {244, 71, 80, 103, 319, 62}, {26, 30, 13, 15, 22, 25}, {2, 2, 3, 0, 1, 0}},
         {"microwave CDMA 10", microwave, 0x123456789abcdef0ULL, 0x025, 0x63c63fd2U, 0x2977f3cb85bbd352ULL, 0x013b,
          {0, 1, 7, 16, 31, 127}, {157, 41, 236, 44, 251, 195}, {14, 18, 9, 27, 1, 13}, {0, 1, 3, 0, 0, 2}},
         {"wide-positive", wide_positive, 7, 0x16d, 0xd36e33baU, 0x576273f46f4d669aULL, 0x00a7, {0, 1, 7, 16, 31, 63}, {77, 342, 137, 200, 54, 170}, {30, 8, 11, 28, 29, 2}, {2, 1, 2, 1, 2, 2}},
@@ -2253,6 +2327,7 @@ int main() {
     check_long_tone_visits(key);
     check_waveform_profiles(key);
     check_channel_address(key);
+    check_named_channels(key);
     check_wide_capture_waveform(key);
     check_sub9_waveform(key);
     check_fhss_planning();

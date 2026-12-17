@@ -54,8 +54,8 @@ message browser until a new simulation runs or you clear the history.
 The Console **Security** and **Encryption key entry** controls select the
 public Amateur key or a named entry from a keyfile. Use **Open keyfile…**
 or **Generate keyfile…** to manage the file through the shared key service.
-Set [**CDMA Channels**](#frequency-and-cdma-channels) to the same number at
-both stations. The default is zero.
+Set [**CDMA Channels**](#frequency-and-cdma-channels) to the same name or number
+at both stations. The default is zero.
 
 The transmit editors sit above the received-message browser,
 followed by the I/Q scope and detector waterfall. The waterfall sits beside
@@ -307,9 +307,18 @@ The one-use keys do not occupy the UTC reuse history for ordinary messages.
 
 ### Frequency and CDMA channels
 
-Use **CDMA Channels** beside the key controls on Console to select **0
-(default)** through **10**. Both stations must select the same number.
-The GUI and native simulator accept `--cdma-channel 7`, for example.
+In **CDMA Channels** beside the Console key controls, select **0 (default)**
+through **10** or type a name such as `field`. Choose **Suggest** in the editable
+dropdown to fill in a random five-digit channel number from 10000 through 99999.
+Selecting it again changes the number. Other stations can independently pick
+the same number. Both ends of a link must use exactly the same label of
+1–5 lowercase ASCII letters (`a–z`) or 1–5 digits (`0–9`). Mixed labels,
+uppercase, spaces and punctuation are rejected. Leading zeros matter, so `01` and `1`
+select different channels. The GUI and native simulator accept
+`--cdma-channel field` or `--cdma-channel 7`. While a name is empty or invalid,
+the Console keeps the last accepted receive setting and blocks new transmissions
+and simulations until corrected.
+
 Console presets keep the selected channel. A partial link command leaves it
 unchanged unless supplied. A complete link command without the option selects
 zero. The link plan shows the active rounded frequency, grid and code.
@@ -329,12 +338,14 @@ translation, drift trials, oscillator error and individual scheduled hops
 leave the channel unchanged. The receiver searches physical offsets using
 only its own channel's schedule.
 
-**Update both endpoints together**, including stations using channel zero.
-The channel-aware schedule changes both payload whitening and tone generation.
+A custom name requires channel-name support at both stations. The numbered
+presets retain their existing schedules. Stations running versions from before
+frequency and CDMA addressing still need to update, even on channel zero.
+The channel affects payload whitening, tone generation and keyed FHSS order.
 Keyfiles, word size, timing and on-air overhead are unchanged. Separate
 channels reduce accidental decoding, including on the public Amateur key.
 Overlapping signals can still interfere and occasional false admissions are
-possible. A channel number provides no sender authentication or secrecy.
+possible. A channel name or number provides no sender authentication or secrecy.
 
 ### Matrix RF hopping
 
@@ -2560,6 +2571,10 @@ During the FHSS obstruction checks this same non-hopping control
 missed at 8.439 against 8.50. The unchanged replay passed. Eight fresh
 backgrounds at each level gave 8/8 both at nominal strength and at
 reserve without wrong DATA or gaps.
+During CDMA label validation the same channel 0 control (seed 15891,
+168 ms arrival, −5.75 s UTC offset, one CPU worker) missed at 8.451
+and 8.382 against 8.50. The unchanged replay also passed with fresh
+noise. These runs cannot isolate a change in sensitivity.
 Allow for misses near the provisional cutoff.
 
 #### Shorter rolling visits
@@ -6176,7 +6191,7 @@ string and a second zero separator. The guarded profile
 appends `/hf128-experimental-v1` to the purpose before the second separator.
 The fields are the namespace and UTC address as separate unsigned 64-bit
 values, an unsigned 32-bit grid interval in millihertz, the rounded signed
-carrier in millihertz encoded modulo 2⁶⁴, one CDMA channel byte, an unsigned
+carrier in millihertz encoded modulo 2⁶⁴, the CDMA channel field, an unsigned
 32-bit item index, copies and cells per tone as separate unsigned 32-bit values,
 then one byte each for hopping, position pool and waveform. The opening
 context appends the unsigned 64-bit even-second index. The multibyte fields
@@ -6185,6 +6200,13 @@ an ordinal in place of the UTC address, and ends after the item index.
 The compact profiles use `datapump/matrix-fsk/address/profile/v2` for explicit
 ordinals and retain all the geometry fields. These UTC contexts use different
 key domains from previous UTC formats.
+
+The CDMA field for the canonical strings `0` through `10` is one byte equal
+to the preset number. Every other valid name uses a length byte (`0x80` OR
+the ASCII byte count, giving `0x81` through `0x85`) followed by the exact
+ASCII bytes. This field belongs to the local keystream derivation and adds
+no transmitted bits.
+
 Enabled [RF hopping](#matrix-rf-hopping) appends a mode byte (FCC 1, EU 2,
 List 3) and a big-endian 32-bit dwell in milliseconds. The
 `datapump/matrix-fsk/rf-hop/v1` domain also binds the ordered Shift values
@@ -6228,7 +6250,7 @@ for guarded HF. The byte label selects a position modulo the pool size.
 The low two bits of the first per-tone phase byte give the keyed quarter-turn.
 The [native and Wasm vectors](../tests/test_matrix_wire_vectors.cpp)
 cover positive and negative nominal shifts, GHz and Sub9 rounding, all
-eleven CDMA choices, equivalent tuning and hopping, with fixed keys,
+eleven CDMA presets, custom names, equivalent tuning and hopping, with fixed keys,
 epochs, ordinals and words. They check the word mask, selected tone positions,
 symbols and phases, and fingerprint the complete keyed schedule and geometry.
 The appraisal waveform uses research schedules with a different address.

@@ -4,6 +4,7 @@
 #include "datapump/tuning.hpp"
 #include "datapump/clock_sync.hpp"
 #include "datapump/matrix/link_plan.hpp"
+#include "datapump/matrix/cdma_channel.hpp"
 #include "datapump/wrong_key_admission.hpp"
 #include <algorithm>
 #include <array>
@@ -678,9 +679,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
         else if(flag=="--fhss-list")result.fhss_list=fhss::list_text(fhss::parse_matrix_list(value));
         else if(flag=="--cdma-channel") {
             if(result.cdma_channel)invalid("Repeated Matrix link option: --cdma-channel.");
-            const auto channel=unsigned_integer(value,flag);
-            if(channel>matrix::max_cdma_channel)invalid("--cdma-channel must be an integer from 0 through 10.");
-            result.cdma_channel=static_cast<unsigned>(channel);
+            result.cdma_channel=std::string(matrix::CdmaChannel::parse(value).text());
         }
         else if(flag=="--rx-tuning-error-hz")
             result.receive_tuned_rf_error_hz=value=="auto"?0.:number(value,flag,0,3500.);
@@ -757,7 +756,7 @@ std::string format_matrix_link(const MatrixLinkPatch& settings) {
     if(settings.shift_hz)add("--shift",numeric(*settings.shift_hz));
     if(settings.doppler)add("--doppler",tuning::parse_doppler(*settings.doppler).canonical);
     if(settings.carrier)add("--carrier",settings.carrier->hz?numeric(*settings.carrier->hz):"auto");
-    if(settings.cdma_channel)add("--cdma-channel",std::to_string(*settings.cdma_channel));
+    if(settings.cdma_channel)add("--cdma-channel",std::string(matrix::CdmaChannel::parse(*settings.cdma_channel).text()));
     if(settings.fhss)add("--fhss",std::string(fhss::id(fhss::parse(*settings.fhss))));
     if(settings.fhss_dwell)add("--fhss-dwell",matrix_fhss_dwell(*settings.fhss_dwell));
     if(settings.fhss_list)add("--fhss-list",fhss::list_text(fhss::parse_matrix_list(*settings.fhss_list)));

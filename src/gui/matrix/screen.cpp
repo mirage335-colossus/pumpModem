@@ -1,5 +1,6 @@
 #include "screen.hpp"
 #include "../fhss_profile.hpp"
+#include "datapump/matrix/cdma_channel.hpp"
 #include "datapump/matrix/message.hpp"
 
 namespace datapump::gui::matrix_ui {
@@ -281,9 +282,11 @@ const std::vector<Control>& screen() {
                               "Open and validate a Data Pump keyfile.",1),
         console_header_action(Command::generate_keyfile,Slot::matrix_generate_keyfile,"Generate keyfile…",
                               "Generate a Data Pump keyfile at a new path and load its entries.",1),
-        [] {auto c=matrix_page(Kind::choice,Field::matrix_cdma_channel,Command::none,Page::console,2,"CDMA Channels",
-                    "Select the shared Matrix channel number. Both stations must use the same channel and nominal frequency.");
-            c.slot=Slot::matrix_cdma_channel;return c;}(),
+        [] {auto c=matrix_page(Kind::text,Field::matrix_cdma_channel,Command::none,Page::console,2,"CDMA Channels",
+                    "Select 0–10 or choose Suggest for a random number from 10000 to 99999. "
+                    "Enter 1–5 lowercase letters (a–z) or 1–5 digits (0–9). Keep letters and digits separate. "
+                    "Both stations must use the same channel and nominal frequency.");
+            c.slot=Slot::matrix_cdma_channel;c.byte_limit=datapump::matrix::CdmaChannel::max_length;return c;}(),
         [] {auto c=matrix_page(Kind::label,Field::matrix_key_status,Command::none,Page::console,2,"",
                     "Current keyfile, key generation status or keyfile error. The observer estimate appears above this line.");
             c.slot=Slot::matrix_key_status;c.font_size=12;c.purpose=ControlPurpose::presentation;return c;}(),

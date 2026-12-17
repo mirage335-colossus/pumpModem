@@ -38,6 +38,7 @@
 #include <limits>
 #include <mutex>
 #include <numbers>
+#include <random>
 #include <sstream>
 #include <utility>
 
@@ -601,11 +602,12 @@ struct Controller::Impl {
             const auto seconds=launch_command::format_number(ms/1000.);
             dwell.options.push_back({seconds,seconds+" s"});
         }
-        cdma.selected="0";
+        cdma.text="0";
         for(unsigned i=0;i<=datapump::matrix::max_cdma_channel;++i) {
             const auto id=std::to_string(i);
             cdma.options.push_back({id,i?id:"0 (default)"});
         }
+        cdma.options.push_back({"suggest","Suggest"});
         auto& doppler=fields[index(Field::matrix_link_doppler)];
         doppler.text=zero_doppler;
         doppler.enabled=false;
@@ -726,6 +728,7 @@ struct Controller::Impl {
     std::optional<ConsoleLink> operation_console_link, replay_console_link;
     Waveform effective_waveform=Waveform::standard;
     launch_command::MatrixLinkPatch accepted_link_settings;
+    std::optional<ReplayClock::time_point> channel_restart_at;
     std::optional<ReplayClock::time_point> link_apply_at;
     std::optional<ReplayClock::time_point> link_feedback_until;
     std::string link_feedback_result;
@@ -744,8 +747,11 @@ struct Controller::Impl {
         link_feedback_result.clear();
         fields[index(Field::matrix_link_status)].text=std::move(feedback);
     }
+    bool channel_ready() const {
+        return datapump::matrix::CdmaChannel::valid(fields[index(Field::matrix_cdma_channel)].text);
+    }
     bool transmit_blocked() const {
-        return transmit_block!=TransmitBlock::none||
+        return !channel_ready()||transmit_block!=TransmitBlock::none||
             (link_draft_changed&&(!draft_link||!draft_link->fits));
     }
     bool simulation_search_edited=false;
@@ -1419,8 +1425,10 @@ struct Controller::Impl {
             .wide_eme_coarse=capture=="wide-eme-coarse"?std::optional{true}:std::nullopt,
             .ordinary_eme_capture=capture=="ordinary"?std::optional{true}:std::nullopt,.doppler={},.cdma_channel={}};
         store_carrier(settings);
-        const auto& channel=fields[index(Field::matrix_cdma_channel)].selected;
-        if(channel!="0")settings.cdma_channel=static_cast<unsigned>(std::stoul(channel));
+        const auto& channel=fields[index(Field::matrix_cdma_channel)].text;
+        // An incomplete name must not rekey a pending change to another setting.
+        if(!channel_ready())settings.cdma_channel=accepted_link_settings.cdma_channel;
+        else if(channel!="0")settings.cdma_channel=channel;
         const auto& mode=fields[index(Field::matrix_fhss)].selected;
         const auto& dwell=fields[index(Field::matrix_fhss_dwell)].selected;
         if(mode!="off")settings.fhss=mode;
@@ -1481,7 +1489,7 @@ struct Controller::Impl {
             .baseband_oscillator=*settings.baseband_oscillator,.shift_oscillator=*settings.shift_oscillator,
             .spread=*settings.spread};
         inputs.nominal_rf_shift_hz=settings.shift_hz;
-        inputs.cdma_channel=settings.cdma_channel.value_or(0);
+        inputs.cdma_channel=datapump::matrix::CdmaChannel::parse(settings.cdma_channel.value_or("0"));
         inputs.fhss=hop_settings(settings.fhss.value_or("off"),settings.fhss_dwell.value_or("auto"),
                                  settings.fhss_list.value_or(""));
         if(inputs.fhss.mode==datapump::matrix::FhssMode::list&&inputs.fhss.shifts_hz.empty())
@@ -1704,7 +1712,7 @@ struct Controller::Impl {
             }
             const auto channel=active.channel_address();
             display<<std::setprecision(3)<<"Active channel "<<channel.center_millihz/1000.
-                <<" Hz · "<<channel.interval_millihz/1000.<<" Hz grid · CDMA "<<channel.cdma_channel<<'\n'
+                <<" Hz · "<<channel.interval_millihz/1000.<<" Hz grid · CDMA "<<channel.cdma_channel.text()<<'\n'
                 <<std::setprecision(2);
             display<<"Received "<<plan.received_dbm<<" dBm · C/N₀ "<<plan.cn0_db_hz<<" dB-Hz\n";
             if(const auto clock=arrival_guidance(settings)) {
@@ -2221,6 +2229,7 @@ struct Controller::Impl {
         simulation_outcome=result.str();
     }
     void stop() {
+        channel_restart_at.reset();
         if(worker.joinable()) {
             worker.request_stop();
             worker.join();
@@ -2229,6 +2238,9 @@ struct Controller::Impl {
         live_listener=false;
     }
     void request_stop(bool restart) {
+        // A channel edit only applies to the listener that was active while
+        // typing. Cancel, a replacement operation or a restart supersedes it.
+        channel_restart_at.reset();
         stop_for_restart=restart;
         transmit_fhss_active=false;
         auto& display=fields[index(Field::matrix_link_rf_shift)].transient_text;
@@ -3296,6 +3308,7 @@ void Controller::selected(bool value) {
     ++impl_->revision;
 }
 void Controller::restart_live() {
+    impl_->channel_restart_at.reset();
     if(!impl_->selected||!impl_->live_selected()||impl_->closing)return;
     impl_->preserve_history_next_start=true;
     impl_->live_start_pending=true;
@@ -3436,7 +3449,7 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
         clock_sync::duration_text(imported_audio_seconds);
     impl_->fields[index(Field::matrix_link_rf_shift)].text=launch_command::format_matrix_rf_shift(*settings.shift_hz);
     impl_->fields[index(Field::matrix_link_doppler)].text=fixed_doppler_text(settings);
-    impl_->fields[index(Field::matrix_cdma_channel)].selected=std::to_string(settings.cdma_channel.value_or(0));
+    impl_->fields[index(Field::matrix_cdma_channel)].text=settings.cdma_channel.value_or("0");
     impl_->fields[index(Field::matrix_fhss)].selected=settings.fhss.value_or("off");
     impl_->fields[index(Field::matrix_fhss_dwell)].selected=settings.fhss_dwell.value_or("auto");
     if(settings.fhss_list) {
@@ -3739,6 +3752,8 @@ void Controller::poll() {
     const bool worker_finished=!impl_->running.load();
     lock.unlock();
     apply_pending_link();
+    if(worker_finished)impl_->channel_restart_at.reset();
+    else if(impl_->channel_restart_at&&Impl::ReplayClock::now()>=*impl_->channel_restart_at)restart_live();
     impl_->refresh_link_feedback();
     if(worker_finished) {
         if(impl_->worker.joinable())impl_->worker.join();
@@ -3793,6 +3808,22 @@ ui::SimulationStartup Controller::simulation_startup() const {
     if(active())return {};
     return {true,{}};
 }
+void Controller::suggest_cdma_channel() {
+    if(!impl_->preset_available())return;
+    // Use five spoken digits without leading zeros, separate from the numbered presets.
+    std::string name;
+    try {
+        std::random_device random;
+        std::uniform_int_distribution<unsigned> pick(10'000,99'999);
+        do {
+            name=std::to_string(pick(random));
+        } while(name==impl_->fields[index(Field::matrix_cdma_channel)].text);
+    } catch(const std::exception&) {
+        report_error("Could not generate a random CDMA channel");
+        return;
+    }
+    edit(Field::matrix_cdma_channel,std::move(name));
+}
 void Controller::edit(Field field,std::string value) {
     if(!owns(field)||field==Field::matrix_suite_status||field==Field::matrix_suite_results)return;
     if((impl_->wide_offset_active()||impl_->sub9_active())&&manual_search_control(field))return;
@@ -3827,6 +3858,31 @@ void Controller::edit(Field field,std::string value) {
         return;
     }
     if(state.text==value)return;
+    if(field==Field::matrix_cdma_channel) {
+        // Rekey without replacing manual waveform or receiver search settings.
+        using datapump::matrix::CdmaChannel;
+        if(!impl_->preset_available()||value.size()>CdmaChannel::max_length)return;
+        state.text=std::move(value);
+        ++impl_->revision;
+        if(!impl_->channel_ready())return;
+        const auto channel=CdmaChannel::parse(state.text);
+        impl_->accepted_link_settings.cdma_channel=state.text=="0"?std::nullopt:std::optional{state.text};
+        if(impl_->applied_link)impl_->applied_link->profile.cdma_channel=channel;
+        if(!impl_->link_command_edited)
+            impl_->fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(impl_->accepted_link_settings);
+        impl_->refresh_link_plan();
+        if(!impl_->link_draft_changed) {
+            const auto feedback=impl_->link_feedback_until?impl_->link_feedback_result:
+                impl_->fields[index(Field::matrix_link_status)].text;
+            impl_->begin_link_feedback();
+            impl_->finish_link_feedback(feedback);
+        }
+        // Coalesce typing into one audio restart. Transmit and simulation
+        // already see the accepted channel, even before the next poll.
+        if(impl_->live_listener&&!impl_->worker.get_stop_token().stop_requested())
+            impl_->channel_restart_at=Impl::ReplayClock::now()+std::chrono::milliseconds(350);
+        return;
+    }
     if(field==Field::matrix_carrier_callsign) {
         if(value.size()>16||std::ranges::any_of(value,[](unsigned char c){return c<32||c>126;})) {
             impl_->fields[index(Field::matrix_carrier_status)].text="Use up to 16 printable ASCII characters";
@@ -3904,10 +3960,10 @@ void Controller::select(Field field,std::string value) {
         selection=std::move(value);
         impl_->preset_reset_at=Impl::ReplayClock::now()+std::chrono::seconds(1);
         apply_link_command(std::string(preset->command)+" --cdma-channel "+
-            impl_->fields[index(Field::matrix_cdma_channel)].selected);
+            impl_->accepted_link_settings.cdma_channel.value_or("0"));
         return;
     }
-    if((field==Field::matrix_cdma_channel||field==Field::matrix_fhss||field==Field::matrix_fhss_dwell)&&
+    if((field==Field::matrix_fhss||field==Field::matrix_fhss_dwell)&&
        !impl_->preset_available())return;
     auto& state=impl_->fields[index(field)];
     const bool carrier_control=field==Field::matrix_carrier_power||field==Field::matrix_carrier_ratio||field==Field::matrix_aux_only;
@@ -3959,24 +4015,6 @@ void Controller::select(Field field,std::string value) {
     if(carrier_control) {
         impl_->carrier_changed();
         if(had_pilots!=impl_->track_console_pilots())restart_live();
-        return;
-    }
-    if(field==Field::matrix_cdma_channel) {
-        // Rekey without replacing manual waveform or receiver search settings.
-        const auto channel=static_cast<unsigned>(std::stoul(state.selected));
-        impl_->accepted_link_settings.cdma_channel=channel?std::optional{channel}:std::nullopt;
-        if(impl_->applied_link)impl_->applied_link->profile.cdma_channel=channel;
-        if(!impl_->link_command_edited)
-            impl_->fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(impl_->accepted_link_settings);
-        impl_->refresh_link_plan();
-        if(!impl_->link_draft_changed) {
-            const auto feedback=impl_->link_feedback_until?impl_->link_feedback_result:
-                impl_->fields[index(Field::matrix_link_status)].text;
-            impl_->begin_link_feedback();
-            impl_->finish_link_feedback(feedback);
-        }
-        restart_live();
-        ++impl_->revision;
         return;
     }
     if(field==Field::matrix_preamble_repeats) {
@@ -4286,6 +4324,7 @@ void Controller::activate(Command command) {
         apply_pending_link(true);
     // Also guard direct dispatch and queued operations, independently of the
     // widget's enabled state. Stopping noise was converted to Cancel above.
+    if((command==Command::matrix_preview||!impl_->live_selected())&&!impl_->channel_ready())return;
     if(transmit&&impl_->transmit_blocked())return;
     if(transmit&&impl_->tx_quiet_wait(Impl::ReplayClock::now()))return;
     if(transmit&&impl_->running&&impl_->live_listener) {
@@ -4928,7 +4967,7 @@ bool Controller::enabled(Command command) const {
             (impl_->running&&!impl_->live_listener));
     }
     const bool idle=!impl_->running&&!impl_->worker.joinable()&&!impl_->suite_active();
-    if(command==Command::matrix_start)return idle;
+    if(command==Command::matrix_start)return idle&&(impl_->live_selected()||impl_->channel_ready());
     if(command==Command::matrix_transmit_noise&&impl_->noise_active())return enabled(Command::matrix_cancel);
     if(command==Command::matrix_transmit||command==Command::matrix_transmit_noise)
         return (idle||(impl_->running&&impl_->live_listener&&!impl_->suite_active()))&&!impl_->simulation_only&&!impl_->queued_transmit&&
@@ -4936,7 +4975,7 @@ bool Controller::enabled(Command command) const {
             (command==Command::matrix_transmit_noise||!impl_->draft_words.empty())&&
             !impl_->tx_quiet_wait(Impl::ReplayClock::now())&&
             impl_->fields[index(Field::matrix_source)].selected=="live";
-    if(command==Command::matrix_preview)return idle;
+    if(command==Command::matrix_preview)return idle&&impl_->channel_ready();
     if(command==Command::matrix_replay)return impl_->simulation_ready&&!impl_->running&&!impl_->suite_active();
     if(command==Command::matrix_zoom_in||command==Command::matrix_zoom_out)
         return impl_->plot_history().history_size()>0;
@@ -4968,6 +5007,10 @@ const FieldState& Controller::field(Field field) const {
     static const FieldState empty;
     if(!owns(field))return empty;
     if(field==Field::matrix_console_status)impl_->refresh_console_status();
+    if(field==Field::matrix_link_status&&!impl_->channel_ready()) {
+        static const FieldState invalid{.text="Use 1–5 letters (a–z) or 1–5 digits",.text_tone=TextTone::alert};
+        return invalid;
+    }
     if(field==Field::matrix_link_status)
         impl_->fields[index(field)].text_tone=impl_->transmit_blocked()?TextTone::alert:TextTone::normal;
     if(field==Field::matrix_fhss_status)

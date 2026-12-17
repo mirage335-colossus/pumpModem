@@ -6830,6 +6830,19 @@ void matrix_channel_identity_reception() {
     const auto selected = replay(receiver_profile, 0.);
     require(selected.size() == 2 && selected.front().payload == payload && selected.back().decision == Decision::complete,
             "Matrix failed to receive on a matching nonzero CDMA channel");
+
+    receiver_profile.cdma_channel = CdmaChannel::parse("01");
+    const auto named = replay(receiver_profile, 0.);
+    require(named.size() == 2 && named.front().decision == Decision::data && named.front().acquired &&
+            named.front().payload == payload && named.back().decision == Decision::complete &&
+            named.back().scored_through > named.front().scored_through,
+            "Matrix failed to receive and close on a matching named CDMA channel");
+    auto other = receiver_profile;
+    other.cdma_channel = 1;
+    require(replay(other, 0.).empty(), "Matrix admitted preset 1 on named channel 01");
+    receiver_profile.cdma_channel = CdmaChannel::parse("a");
+    other.cdma_channel = CdmaChannel::parse("b");
+    require(replay(other, 0.).empty(), "Matrix admitted a different lowercase CDMA channel");
 }
 
 void eme_fhss_blind_acquisition() {
