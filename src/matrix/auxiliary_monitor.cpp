@@ -804,8 +804,13 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::inspect_weak() {
         baseline/=ready;
         for(unsigned p=0;p<weak_phases;++p){const auto& point=weak[k][p];
             const auto variance=std::max(.5,point.square-point.mean*point.mean);
-            const auto effective=double(point.count);
-            const auto score=(point.mean-baseline)*std::sqrt(effective/variance);
+            const auto precision=std::sqrt(point.count/variance);
+            // A straight reference gives a negative baseline. Losing that
+            // correlation during modulation can look very distinctive.
+            // Require a positive reversal in its own right as well as the
+            // stronger contrast against the other record timings.
+            if(point.mean*precision<5.5)continue;
+            const auto score=(point.mean-baseline)*precision;
             // An offset alias can turn stationary narrowband noise into
             // an apparent reversal. The independently measured phase slope
             // inside the first aperture must agree with this frequency.
@@ -921,7 +926,9 @@ struct AuxiliaryMonitor::Wide {
     double nominal, pilot_low, pilot_high, lower, upper, offset=0.;
     modem::detail::search_fft::FloatPlan plan;
     std::vector<Sample> fft, history, shifted;
-    std::vector<float> window;
+    std::vector<float> window, survey;
+    unsigned survey_count=0;
+    std::optional<double> previous_peak;
     std::size_t filled=0;
     std::optional<std::uint64_t> expected, last_report;
     std::optional<double> previous;
@@ -933,24 +940,71 @@ struct AuxiliaryMonitor::Wide {
          pilot_high(carrier_frequencies(p).high_hz-p.transmit_audio_center_hz()),
          lower(std::max(-r,-double(rate)*.5-nominal+1.)),
          upper(std::min(r,rate*.5-nominal-1.)),plan(2*look),
-         fft(2*look),history(4*look),shifted(4*look),window(look) {
+         fft(2*look),history(4*look),shifted(4*look),window(look),survey(2*look) {
         for(unsigned i=0;i<look;++i)
             window[i]=float(.5-.5*std::cos(tau*i/look));
     }
+    void clear_survey() {
+        if(survey_count)std::ranges::fill(survey,0.f);
+        survey_count=0;
+        previous_peak.reset();
+    }
     void reset() {
+        clear_survey();
         filled=0;
         offset=0.;
         previous.reset();
         expected.reset();
         last_report.reset();
     }
-    std::optional<double> measure(std::span<const Sample> input) {
+    // A weak line can stand out in one frequency bin while representing
+    // little of the total IQ power. Reuse the individual 32 ms FFTs and
+    // add powers, so RF phase resets between looks need no correction.
+    std::optional<double> survey_peak(double energy) {
+        constexpr unsigned looks=64;
+        const auto n=int(fft.size());
+        const double bin=double(rate)/n;
+        const int first=int(std::ceil((nominal+lower)/bin));
+        const int last=int(std::floor((nominal+upper)/bin));
+        if(last<first)return {};
+        // Hann mean-square gain is 3/8. Bound each look independently so
+        // one impulse or a single keyed DATA tone cannot select the dial.
+        for(int k=first;k<=last;++k) {
+            const auto power=std::norm(fft[(k+n)%n])/(.375*energy);
+            survey[k-first]+=float(std::min(16.,power));
+        }
+        if(++survey_count<looks)return {};
+        auto bins=std::span(survey).first(last-first+1);
+        const auto peak=std::ranges::max_element(bins);
+        const auto height=*peak;
+        const auto hz=(first+(peak-bins.begin()))*bin-nominal;
+        const auto middle=bins.begin()+bins.size()/2;
+        std::nth_element(bins.begin(),middle,bins.end());
+        const auto floor=std::max(float(looks),*middle);
+        std::ranges::fill(bins,0.f);
+        survey_count=0;
+        // Require two independent blocks above twice the local background
+        // at the same line (within one unpadded Fourier interval). This
+        // proposes a center only. No samples here count as a reversal.
+        if(height<2*floor) {
+            previous_peak.reset();
+            return {};
+        }
+        const auto prior=previous_peak;
+        previous_peak=hz;
+        if(!prior || std::abs(hz-*prior)>2*bin)return {};
+        return .5*(hz+*prior);
+    }
+    std::optional<double> measure(std::span<const Sample> input,std::optional<double>& weak_center) {
         double energy=0.;
         for(unsigned i=0;i<look;++i) {
             energy+=std::norm(input[i]);
             fft[i]=input[i]*window[i];
         }
-        if(!(energy>0.) || !std::isfinite(energy))return {};
+        if(!(energy>0.) || !std::isfinite(energy)) {
+            clear_survey();
+            return {};
+        }
         std::fill(fft.begin()+look,fft.end(),Sample{});
         modem::detail::search_fft::fft(fft,false,plan);
         const int n=int(fft.size());
@@ -966,7 +1020,12 @@ struct AuxiliaryMonitor::Wide {
         }
         // A coherent line must account for a substantial part of the input.
         // This is only a proposal gate and cannot admit an Auxiliary record.
-        if(!std::isfinite(peak) || peak<.12*look*energy)return {};
+        if(!std::isfinite(peak))return {};
+        if(peak<.12*look*energy) {
+            weak_center=survey_peak(energy);
+            return {};
+        }
+        clear_survey();
         const auto a=std::log(std::max(power(best-1),1.e-30));
         const auto b=std::log(std::max(peak,1.e-30));
         const auto c=std::log(std::max(power(best+1),1.e-30));
@@ -1025,7 +1084,8 @@ struct AuxiliaryMonitor::Wide {
             if(filled%look)continue;
             const auto start=first+pos-filled;
             const auto current=std::span(history).subspan(filled-look,look);
-            const auto candidate=measure(current);
+            std::optional<double> weak_center;
+            const auto candidate=measure(current,weak_center);
             bool change=false;
             if(candidate && previous && std::abs(*candidate-*previous)<4.) {
                 const auto proposed=.5*(*candidate+*previous);
@@ -1037,7 +1097,14 @@ struct AuxiliaryMonitor::Wide {
                 }
             }
             previous=candidate;
-            if(change) {
+            if(weak_center && std::abs(*weak_center-offset)>max_offset*.6) {
+                // Start the evidence interval on fresh samples. Never
+                // splice together opposite phases across a digital retune.
+                offset=*weak_center;
+                decoder.reset();
+                decoder.expected.reset();
+                filled=0;
+            } else if(change) {
                 decoder.reset();
                 decoder.expected.reset();
                 deliver(std::span(history).first(filled),start);
@@ -1073,12 +1140,13 @@ AuxiliaryMonitor& AuxiliaryMonitor::operator=(AuxiliaryMonitor&&) noexcept=defau
 std::size_t AuxiliaryMonitor::working_bytes(double carrier_radius_hz) noexcept {
     // Include the fixed equalizer scratch used during a strong observation.
     // Maximum 32 ms look at 32 kHz. The FFT and its twiddle plan each
-    // need up to twice the look, plus two four-look histories.
+    // need up to twice the look, plus two four-look histories, one
+    // window and one float per FFT bin for the power survey.
     constexpr std::size_t max_look=1024;
     return sizeof(Impl)+sizeof(fading_aux::Rows)+4*sizeof(fading_aux::Samples)+
            sizeof(std::array<fading_aux::Points,fading_aux::pairs>)+
            (std::isfinite(carrier_radius_hz) && carrier_radius_hz>max_offset ?
-            sizeof(Wide)+max_look*(12*sizeof(Sample)+sizeof(float)) : 0);
+            sizeof(Wide)+max_look*(12*sizeof(Sample)+3*sizeof(float)) : 0);
 }
 void AuxiliaryMonitor::set_capture_clock(std::optional<std::uint64_t> first_sample_unix_q16, bool discontinuity) {
     impl_->utc_zero = first_sample_unix_q16;

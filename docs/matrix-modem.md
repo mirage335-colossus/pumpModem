@@ -5290,9 +5290,13 @@ among nearby candidates within eight record intervals. **Blank callsign**
 indicates a decoded time-only record. **Callsign unresolved** leaves the
 contents unknown. A separate weak-signal measurement removes
 the two pilot components and compares phase on opposite sides of the
-reversal over many 400 ms records. It checks the phase slope within the
-reference plateau and compares other record timings to reject stationary
-narrowband noise. The history resets on gaps and after 102.4 s. The browser
+reversal over 64 to 256 successive 400 ms records. It checks the phase
+slope within the reference plateau and compares other record timings to
+reject stationary narrowband noise. A straight reference followed by
+modulation can produce a large timing contrast even without a reversal.
+The signed reversal score must reach 5.5 standard errors above zero and
+8 above the timing average. These empirical gates do not imply a calibrated
+false-alarm probability. The history resets on gaps and after 102.4 s. The browser
 shows the start and length of this measurement, which cannot decode a
 callsign. It requires neither repeated ciphertext nor a known payload.
 A previous callsign in the same receive
@@ -5305,10 +5309,22 @@ keyed DATA still confirms tuning. No joint decoding is performed.
 
 **Wide Aux-only acquisition.** Without pilot tuning, a declared radius
 above 150 Hz enables a coarse search on the captured 8, 16 or 32 kHz IQ.
-Two consecutive 32 ms spectra must agree on a dominant line. A measured
-pilot companion distinguishes the high pilot from the beacon. The monitor
-can remix up to 128 ms of recent IQ into its narrow decoder. It retains
+For a strong signal, two consecutive 32 ms spectra must agree on a
+dominant line. A measured pilot companion distinguishes the high pilot
+from the beacon. The monitor can remix up to 128 ms of recent IQ into
+its narrow decoder. It retains
 the original capture dates and restores the measured frequency for display.
+
+For weaker signals, the monitor reuses those spectra over two successive
+blocks of 64 looks (4.096 s total). It sums clipped, normalized powers
+inside the declared frequency range. Each peak must reach twice the
+larger of the white-noise reference and the local median. The peaks
+must agree within 31.25 Hz. A peak more than 90 Hz from the current
+center can recenter the ±150 Hz decoder. Only fresh samples after that
+change count toward a reversal. A waterfall stripe alone cannot create a
+browser entry. Competing lines and rapid frequency changes can delay
+acquisition.
+
 This processing has no effect on DATA. Gaps reset the acquisition history.
 Hopping can change the frequency error by up to the declared error times
 the dial span divided by the highest dial. Three matching decoded records
@@ -5489,6 +5505,32 @@ callsign. White noise, narrowband noise, and fading DATA with two pilots
 but no Auxiliary produced no reports in 180 s controls. A separate 600 s
 correlated noise run (coefficient 0.999, seed 67210) also had no reports.
 A prototype without the phase-slope check had admitted colored noise.
+
+**Weak beacon with CB-SSB error.** At 14 MHz, 2 mW DATA, 120 dB loss,
+−137 dBm/Hz, 3 dB reserve, crystal baseband and FT8 disturbed spread,
+Auto selected 40 s Fake FCC dwells. The 100 mW composite has 7.58 mW
+of Auxiliary power and two tuning pilots. Aux only +3 dB has 3.99 mW
+and no pilots. At UTC second 1,800,000,000 with oscillator seed 1, the
+error ranged from +475 to +509 Hz. The original wide search required
+a dominant fraction of the full 8 kHz IQ power and missed the weaker
+beacon. The first successful measurement now ends at 26.3 s with pilots
+and 30.4 s without. Additional Aux-only checks passed with seeds 213 and
+54 at 40 s, seed 1 at 400 ms and seed 213 without hopping. The wrong-key
+control retained the unresolved beacon without DATA or closure.
+
+Both Console commands showed an unresolved Auxiliary row after replay
+alongside the recovered one-word message on CPU and Automatic. The
+latter used CPU rendering and scoring, with four and three Vulkan
+projection batches respectively on RADV RENOIR. These simulations use
+fresh noise and do not qualify physical radio reception.
+
+In a 112 s control, leaving the amplitude taper, metadata, fading, DATA
+and noise intact while undoing only the phase reversal exposed a false
+report from timing contrast alone. Requiring the full contrast threshold
+against zero instead lost an earlier weak 10 Hz spread case. The two
+gates together retained those weak detections and rejected the modified
+waveform. Tests also covered offsets of ±484 Hz, interrupted captures,
+white and narrowband noise and fading DATA with pilots but no beacon.
 
 The native Release build on a Ryzen 5 PRO 5650U (15 GiB visible RAM,
 integrated Radeon 1002:1638, Mesa RADV RENOIR 25.0.7, Vulkan 1.4.305)

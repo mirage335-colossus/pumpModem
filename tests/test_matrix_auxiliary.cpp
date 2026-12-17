@@ -380,6 +380,71 @@ void check_weak_disturbed(unsigned seed,bool aux_only=false) {
     require(observations>0,"weak disturbed Auxiliary did not accumulate a visible beacon");
 }
 
+void check_weak_wide_reversal(bool hopping,double offset,unsigned seed,bool reverse=true) {
+    Profile p{.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=1};
+    p.rf_shift_hz=14.e6;
+    if(hopping)configure_fhss(p,Fhss{.mode=FhssMode::fcc,.dwell_ms=40000});
+    const auto rate=p.iq_rate();
+    const auto key=datapump::Crypto::amateur();
+    const CarrierSettings settings{.data_watts=.002,.helper_watts=.1,.callsign="blah",.aux_only="+3dB"};
+    constexpr unsigned seconds=112;
+    const CarrierWaveform tx(p,settings,0,std::uint64_t(seconds)*rate);
+    AuxiliaryMonitor monitor(p,&key,0,580.2);
+    AuxiliaryMonitor interrupted(p,&key,0,580.2);
+    datapump::channel_model::detail::FixedGaussianRay direct(1,seed),echo(1,seed+37);
+    std::vector<std::complex<double>> delay(rate/500);
+    std::mt19937_64 random(seed);
+    std::normal_distribution<float> normal;
+    // 2 mW DATA, 120 dB loss and -137 dBm/Hz give C/N0=20.0103 dB-Hz.
+    const auto sigma=std::sqrt(rate/(2*std::pow(10.,20.0102999566/10)));
+    const auto nominal=carrier_frequencies(p).auxiliary_hz-p.transmit_audio_center_hz();
+    std::vector<Sample> chunk(137),data;
+    std::uint64_t word=0,word_start=0;
+    unsigned observations=0;
+    for(std::uint64_t first=0;first<std::uint64_t(seconds)*rate;first+=chunk.size()) {
+        const auto count=std::min<std::uint64_t>(chunk.size(),std::uint64_t(seconds)*rate-first);
+        for(unsigned i=0;i<count;++i) {
+            const auto n=first+i;
+            const auto t=double(n)/rate;
+            if(n-word_start==data.size()) {
+                if(n)word+=p.address_step();
+                word_start=n;
+                data=modulate(p,make_schedule(p,key,word),unsigned(word*163+71)%1024);
+            }
+            auto beacon=tx.sample(double(n));
+            // Fixed-dial control with the very same envelope, keyed
+            // metadata, noise and fading, but no reversal at 160 ms.
+            if(!reverse && n%(rate*2/5)>=rate*4/25)beacon=-beacon;
+            const auto source=std::complex<double>(data[n-word_start])+beacon;
+            const auto delayed=std::exchange(delay[n%delay.size()],source);
+            const auto wanted=(source*direct.value(t)+delayed*echo.value(t))/std::sqrt(2.);
+            // Retunes may reset phase. Preserve a slowly changing frequency
+            // error within each dwell and let the two rays fade independently.
+            const auto hop=hopping ? std::floor(t/40.) : 0.;
+            const auto rotation=std::polar(1.,tau*(offset*t+.001*t*t)+.83*hop);
+            chunk[i]=Sample(wanted*rotation)+Sample(normal(random)*sigma,normal(random)*sigma);
+        }
+        const auto input=std::span(chunk).first(count);
+        // Break the capture every 20 s, before the first 64-record test.
+        if(hopping && first<60ULL*rate && first%(20ULL*rate)>=chunk.size())
+            require(!interrupted.append(input,first),"weak wide detection bridged a capture gap");
+        if(const auto observed=monitor.append(input,first)) {
+            require(reverse,"weak wide detector admitted a reference with the reversal removed");
+            require(!observed->callsign_decoded && observed->callsign.empty(),
+                    "weak wide beacon invented a callsign");
+            require(observed->integration_samples>=25ULL*rate &&
+                    observed->integration_samples<=103ULL*rate &&
+                    observed->first_sample+observed->integration_samples<=first+count,
+                    "weak wide beacon used an invalid observation interval");
+            const auto middle=(observed->first_sample+.5*observed->integration_samples)/rate;
+            require(std::abs(observed->frequency_hz-(p.receive_audio_center_hz()+nominal+offset+.002*middle))<8.,
+                    "weak wide beacon followed an offset alias");
+            ++observations;
+        }
+    }
+    require(!reverse || observations>0,"weak wide Auxiliary missed the phase reversal");
+}
+
 void check_long_background_and_quiet() {
     const Profile p{.copies=1,.waveform=Waveform::mid_15_62,.coded_mfsk=true,.mfsk_looks=1};
     const auto rate=p.iq_rate();
@@ -388,6 +453,7 @@ void check_long_background_and_quiet() {
     constexpr unsigned seconds=180;
     for(unsigned mode:{0u,1u,2u,3u}) {
         AuxiliaryMonitor monitor(p,nullptr,0);
+        AuxiliaryMonitor wide(p,nullptr,0,580.2);
         std::mt19937_64 random(41071+139*mode);
         std::normal_distribution<float> normal;
         std::complex<double> colored{};
@@ -427,6 +493,12 @@ void check_long_background_and_quiet() {
                 require(observed->first_sample<3ULL*rate,
                         "an ended beacon refreshed its timestamp from later quiet noise");
                 require(first<107ULL*rate,"weak accumulation retained a beacon beyond its measured support");
+            }
+            if(mode!=3 && first<112ULL*rate) {
+                for(unsigned i=0;i<count;++i)
+                    chunk[i]*=Sample(std::polar(1.,tau*484*(first+i)/rate));
+                require(!wide.append(std::span(chunk).first(count),first),
+                        "wide acquisition admitted noise, DATA or pilots alone as Auxiliary");
             }
         }
     }
@@ -535,6 +607,9 @@ int main() {
         check_weak_disturbed(197);
         check_weak_disturbed(281);
         check_weak_disturbed(977,true);
+        check_weak_wide_reversal(false,484.,1277);
+        check_weak_wide_reversal(false,484.,1277,false);
+        check_weak_wide_reversal(true,-484.,1871);
         check_long_background_and_quiet();
         p.waveform=Waveform::mid_15;
         exercise(p,17);
