@@ -61,12 +61,19 @@ int main() { try {
     Bytes every_byte;for(unsigned value=0;value<256;++value)every_byte.push_back(static_cast<std::uint8_t>(value));
     const auto restricted=received_text(every_byte);
     const auto shellcode=received_text(every_byte,true);
+    const auto row=received_row_text(every_byte);
+    const auto expanded_row=received_row_text(every_byte,true);
     check(restricted.size()==every_byte.size() && shellcode.size()==every_byte.size());
+    check(row.size()==every_byte.size() && expanded_row.size()==every_byte.size());
     for(unsigned value=0;value<256;++value) {
         const auto byte=static_cast<char>(value);
         check(restricted[value]==(allowed.find(byte)!=std::string_view::npos?byte:'_'));
         check(shellcode[value]==(value==10 || (value>=32 && value<=126)?byte:'_'));
+        check(row[value]==(value==10?' ':restricted[value]));
+        check(expanded_row[value]==(value==10?' ':shellcode[value]));
     }
+    check(received_row_text(std::string_view("A\0;\\&\n\xc3\xa9",8))=="A____ __");
+    check(received_row_text("\n@\r\n$\n",true)==" @_ $ ");
     check(received_text(allowed)==allowed);
     check(received_text(std::string_view("A\0;\\&\n\xc3\xa9",8))=="A____\n__");
     check(received_text(std::string_view("A\0;\\&\n\xc3\xa9",8),true)=="A_;\\&\n__");

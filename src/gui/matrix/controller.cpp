@@ -4419,6 +4419,11 @@ void Controller::end_history_drag() {
     if(impl_->history_dragging)impl_->move_history(impl_->plot_history().selected_row());
 }
 void Controller::activate(Command command) {
+    if(command==Command::matrix_toggle_signal_text) {
+        impl_->messages.toggle_text(impl_->signals(),impl_->signal_detail());
+        ++impl_->revision;
+        return;
+    }
     if(command==Command::matrix_previous_text_page||command==Command::matrix_next_text_page) {
         impl_->messages.text_page(command==Command::matrix_next_text_page,impl_->signals(),impl_->signal_detail());
         ++impl_->revision;
@@ -5212,6 +5217,7 @@ void Controller::activate(Command command) {
     ++impl_->revision;
 }
 bool Controller::enabled(Command command) const {
+    if(command==Command::matrix_toggle_signal_text)return impl_->messages.has_text();
     if(command==Command::matrix_previous_text_page||command==Command::matrix_next_text_page)
         return impl_->messages.can_page(command==Command::matrix_next_text_page);
     if(command==Command::matrix_attach_file||command==Command::matrix_save_file) {
@@ -5259,6 +5265,7 @@ bool Controller::enabled(Command command) const {
 }
 bool Controller::qr_available() const { return impl_->qr_drawable; }
 std::string Controller::command_label(Command command) const {
+    if(command==Command::matrix_toggle_signal_text)return impl_->messages.showing_text()?"Info":"Text";
     if(command==Command::matrix_use_text_draft&&impl_->use_file_action())return "Use file";
     if(command==Command::matrix_attach_file)return impl_->attached.filename.empty()?"Attach file…":"Remove file";
     if(command==Command::matrix_transmit_noise)return impl_->noise_active()?"Stop noise":"Transmit noise";

@@ -64,6 +64,11 @@ void revoked_output() {
     check(complete(queue,2)&&!queue.next(),"Revoked output disturbed later requests");
     *valid=true;queue.enqueue({request});queue.next();*valid=false;
     check(!queue.next(),"Revoked current output was still dispatchable");
+    queue.enqueue({request,{3,ServiceKind::clipboard,"Copy","later safe output"}});
+    check(queue.next()&&queue.current()->id==3&&queue.current()->value=="later safe output",
+          "Revoked request blocked the next authorized output");
+    check(!complete(queue,1)&&queue.current()->id==3,"A revoked clipboard reply completed a newer request");
+    check(complete(queue,3)&&!queue.next(),"Authorized output did not complete after revocation");
 }
 void shutdown() {
     for(bool open_dialog:{false,true}) {

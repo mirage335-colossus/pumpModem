@@ -174,7 +174,7 @@ bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
            command==Command::matrix_attach_file||command==Command::matrix_save_file||
-           command==Command::matrix_previous_text_page||command==Command::matrix_next_text_page||
+           command==Command::matrix_toggle_signal_text||command==Command::matrix_previous_text_page||command==Command::matrix_next_text_page||
            command==Command::matrix_load_link_command||
            command==Command::matrix_run_operation||
            command==Command::matrix_transmit_noise||
@@ -364,9 +364,11 @@ const std::vector<Control>& screen() {
                               "Restore the original file after its XZ check passes. Choose a new local destination."),
         console_header_action(Command::matrix_delete_signal,Slot::matrix_delete_signal,"Delete message",
                               "Delete the selected received message, including a provisional message."),
-        [] {auto value=console_readout(Field::matrix_signal_detail,Slot::matrix_signal_detail,"Selected signal · details");
-            value.help="Details of the selected received message, including private text and attachment information when available.";
+        [] {auto value=console_readout(Field::matrix_signal_detail,Slot::matrix_signal_detail,"Signal details");
+            value.help="Text shows the possible message on its own. Info returns to receiver details and available exact bits.";
             return value;}(),
+        console_header_action(Command::matrix_toggle_signal_text,Slot::matrix_toggle_signal_text,"Text",
+                              "Switch between the received text and receiver details."),
         console_header_action(Command::matrix_previous_text_page,Slot::matrix_previous_text_page,"<",
                               "Show the previous page of the selected message text."),
         console_header_action(Command::matrix_next_text_page,Slot::matrix_next_text_page,">",

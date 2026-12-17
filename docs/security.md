@@ -18,11 +18,19 @@ hyphen, underscore, slash, equals, and line-feed (`LF`, `0x0a`). Every other
 byte is displayed as one underscore. UTF-8 is not decoded; CR and tab become
 placeholders. JSON output escapes the filtered LF as `\n`.
 
+In browser rows and diagnostic lines, each LF **in received content** becomes
+one space. Only the application supplies row structure and status. Message
+views, explicit text copies and pasted drafts preserve allowed line breaks.
+These rules apply in both presentation modes. A message can still contain
+words such as “complete” or “failed”. Use the receiver's own status to judge
+the result.
+
 **Shellcode mode** is an opt-in GUI exception for copying bootstrap commands.
 It is hidden unless Developer mode is enabled and permits printable ASCII
 `0x20`–`0x7e` plus LF. Turning Developer mode off disables Shellcode mode and
 reapplies the default policy to received views and derived drafts/history. It
-cannot revoke bytes already copied outside the application.
+withdraws clipboard requests still awaiting dispatch. It cannot revoke bytes
+already copied outside the application.
 
 Paste and export use the filtered presentation for text. Raw-bit presentation
 contains only `0` and `1`; original completed file bytes remain available only

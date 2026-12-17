@@ -35,7 +35,7 @@ inline std::string noise_bit_count_label(std::uint64_t bits,bool first_block_com
 inline std::string received_signal_preview(std::span<const std::uint8_t> bytes,
                                            bool authenticated,bool shellcode_mode) {
     const std::size_t preview_limit=authenticated?160:unauthenticated_export_limit;
-    auto preview=received_text(bytes.first(std::min(bytes.size(),preview_limit)),shellcode_mode);
+    auto preview=received_row_text(bytes.first(std::min(bytes.size(),preview_limit)),shellcode_mode);
     if(bytes.size()>preview_limit)preview+="…";
     return preview;
 }

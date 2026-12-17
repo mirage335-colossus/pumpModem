@@ -33,7 +33,12 @@ independently to the restricted ASCII set (including LF newlines) or an undersco
 without Unicode, locale or escape decoding. GUI Shellcode mode permits additional
 printable ASCII only when Developer mode also permits it. Native widgets,
 clipboard requests, CLI text and received-derived transmit drafts get the
-permitted view. Matrix and Fast apply the stricter [filename check](security.md#received-attachment-names)
+permitted view. For record and report fragments, `received_row_text` replaces
+LF with space so a sender cannot add status lines. This follows the
+[OWASP logging guidance](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html#event-collection).
+The browser renders received values as literal text or form values, in line
+with [OWASP's guidance on text sinks](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html#safe-sinks).
+Matrix and Fast apply the stricter [filename check](security.md#received-attachment-names)
 at the attachment boundary before publishing any received name.
 Original bytes remain separate for explicit saving. See the complete
 [received-text policy](security.md#received-content-presentation), including revocation

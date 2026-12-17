@@ -266,6 +266,10 @@ std::string signal_display_text(const SignalLine& line, bool shellcode) {
     if(const auto bytes=signal_byte_prefix(line)) return received_text(*bytes,shellcode);
     return received_text(line.text,shellcode && line.text_message && !line.binary);
 }
+std::string signal_display_row_text(const SignalLine& line, bool shellcode) {
+    if(const auto bytes=signal_byte_prefix(line)) return received_row_text(*bytes,shellcode);
+    return received_row_text(line.text,shellcode && line.text_message && !line.binary);
+}
 std::string signal_status_label(const SignalLine& line) {
     if(line.helper_carrier)return line.complete?"helper received":"helper pending";
     if(line.simulation_input_result==live::SimulationInputResult::incomplete)return "sim incomplete";

@@ -2924,7 +2924,8 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
                     !row.activatable&&!application.enabled(C::fast_copy_signal),
                     "Oversize unkeyed noise was not kept as an incomplete, non-copyable receive");
             const auto files=application.field(F::fast_files).records;
-            require(files.size()==1&&files.front().cells.front().text.starts_with("Sent · message.bin"),
+            require(files.size()==1&&files.front().cells.front().text.starts_with("Sent · ")&&
+                    files.front().cells.front().text.ends_with("Filename: message.bin"),
                     "Unkeyed noise did not retain only its local sent file after the bounded receiver rejected it");
             const auto sent_bytes=save_entry(files.front().id,temporary/"unkeyed-sent.bin");
             require(sent_bytes.size()>fast::text_byte_limit,
@@ -2942,20 +2943,22 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         const auto expected_label=authenticate?"LOOPBACK TEST · authenticated":
             "LOOPBACK TEST · checksum verified, unauthenticated";
         const auto& label=row.cells.front().text;
-        if(!label.starts_with(expected_label)||label.find("message.bin")==std::string::npos||
+        if(!label.starts_with(expected_label)||row.cells.size()!=2||row.cells[1].text!="Received file: message.bin"||
            label.find(" · 0 bytes")!=std::string::npos)
             throw std::runtime_error("Fast random source did not receive as an ordinary attachment: "+label);
         const auto files=application.field(F::fast_files).records;
         require(files.size()==2&&!row.activatable&&!application.enabled(C::fast_copy_signal),
                 "Fast random attachment did not follow the ordinary receive/export path");
         const auto received=std::ranges::find_if(files,[](const auto& file){
-            return file.cells.front().text.starts_with("message.bin");
+            return file.cells.front().text.starts_with("Received · ")&&
+                file.cells.front().text.ends_with("Filename: message.bin");
         });
         require(received!=files.end(),"Fast random attachment did not appear in Files");
         const auto received_bytes=save_entry(received->id,temporary/"received.bin");
         require(!received_bytes.empty(),"Fast random attachment was empty");
         const auto sent=std::ranges::find_if(files,[](const auto& file) {
-            return file.cells.front().text.starts_with("Sent · message.bin");
+            return file.cells.front().text.starts_with("Sent · ")&&
+                file.cells.front().text.ends_with("Filename: message.bin");
         });
         require(sent!=files.end(),"Fast random attachment did not retain a sent file");
         const auto sent_bytes=save_entry(sent->id,temporary/"sent.bin");
@@ -3071,7 +3074,8 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         require(application.field(F::fast_text).text=="fox","Loopback changed the Console text draft");
         require(changes>20,"Native waterfall failed to progress during loopback");
         if(!attachment) {
-            require(row.activatable&&row.cells.front().text.find("fox")!=std::string::npos,"Signals lacks exact received text");
+            require(row.activatable&&row.cells.size()==2&&row.cells[1].text=="Received text: fox",
+                "Signals lacks exact received text");
             application.activate_record(signals,row.id);
             const auto requests=application.take_services();
             require(requests.size()==1&&requests.front().kind==ui::ServiceKind::clipboard&&requests.front().value=="fox",
@@ -3108,7 +3112,9 @@ void fast_live_loopback(std::string_view scenario="acoustic-short",std::string_v
         require(application.field(F::fast_sim_status).text.find("Loopback test passed")!=std::string::npos,"Monitoring erased the last test result");
         require(application.field(F::fast_history).records.size()==expected_records,"Monitoring duplicated received history");
         application.select_page(ui::Page::console);
-        wait([&]{auto* label=find_label(*window,row.cells.front().text);return label&&label->visible_r();},
+        wait([&]{auto* label=find_label(*window,row.cells.front().text);
+            auto* payload=row.cells.size()>1?find_label(*window,row.cells[1].text):nullptr;
+            return label&&label->visible_r()&&(row.cells.size()==1||(payload&&payload->visible_r()));},
             std::chrono::seconds(3),"Verified Signals row was not rendered in the native browser");
     };
     if(wire_scenario&&!wire_expected) {
@@ -3292,7 +3298,7 @@ void fast_live_acoustic_peer() {
         }
         const auto& rows=application.field(F::fast_history).records;
         if(!rows.empty()&&rows.back().cells.front().text.find("RECEIVED · checksum verified, unauthenticated")!=std::string::npos&&
-            rows.back().cells.front().text.find(" · fox")!=std::string::npos) {
+            rows.back().cells.size()==2&&rows.back().cells[1].text=="Received text: fox") {
             received=true;break;
         }
     }
@@ -3317,7 +3323,7 @@ void fast_live_acoustic_peer() {
         throw std::runtime_error("Independent native acoustic peer did not finish before the 52-second deadline");
     }
     const auto row=application.field(F::fast_history).records.back();
-    require(row.activatable&&row.cells.front().text.find(" · fox")!=std::string::npos,
+    require(row.activatable&&row.cells.size()==2&&row.cells[1].text=="Received text: fox",
         "Ordinary Live Signals row did not expose the exact public fox text");
     application.select_page(ui::Page::console);page=ui::Page::console;
     wait([&]{const auto* native_row=find_label(*window,row.cells.front().text);

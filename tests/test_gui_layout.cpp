@@ -788,7 +788,10 @@ void matrix_console_geometry() {
               remove.x+remove.w==signal_list.x+signal_list.w&&remove.y+remove.h==signal_list.y&&
               detail.y==signal_list.y&&detail.x>=signal_list.x+signal_list.w,
               "Matrix attachment actions must fit the existing editor and received-message headers");
-        check(previous_page.x-detail.x>=96&&previous_page.w>=24&&next_page.w>=24&&
+        const auto toggle_text=layout[Slot::matrix_toggle_signal_text];
+        check(toggle_text.x-detail.x>=140&&toggle_text.w>=48&&toggle_text.x+toggle_text.w<previous_page.x&&
+              toggle_text.y==previous_page.y&&toggle_text.y+toggle_text.h==detail.y&&
+              previous_page.w>=24&&next_page.w>=24&&
               previous_page.x+previous_page.w<next_page.x&&next_page.x+next_page.w==detail.x+detail.w&&
               previous_page.y==next_page.y&&previous_page.y+previous_page.h==detail.y&&
               next_page.y+next_page.h==detail.y,

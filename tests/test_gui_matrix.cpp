@@ -64,12 +64,12 @@ void provisional_message_history() {
     receive(Decision::quiet);
     check(signals.records.size()==1&&signals.records.front().id==incoming_id&&
           signals.records.front().cells.back().text=="Awaiting second quiet · possible text · t"&&
-          detail.text=="Possible text · t\nAwaiting second quiet\nReceived bits: 0101111111",
+          !history.has_text()&&detail.text=="Awaiting second quiet\nReceived bits: 0101111111",
           "Matrix history did not preview a possible text interpretation after the first quiet slot");
     receive(Decision::complete);
     check(signals.records.size()==1&&signals.records.front().id==incoming_id&&
           signals.records.front().cells.back().text=="Possible text · t"&&
-          detail.text.starts_with("Possible text · t\nBits: 0101111111\n"),
+          history.has_text()&&detail.text.starts_with("Possible text\nBits: 0101111111\n"),
           "Confirming Matrix quiet did not close the provisional row with its exact bits");
 
     receive(Decision::data,0x2a5);
@@ -89,7 +89,8 @@ void provisional_message_history() {
     const auto filtered=encode_message(MessageKind::text,Bytes{'<','A','>',' '});
     for (const auto word:filtered) receive(Decision::data,word);
     receive(Decision::complete);
-    check(signals.records.size()==3&&detail.text.starts_with("Possible text · _A_ \nBits: "),
+    check(signals.records.size()==3&&signals.records.back().cells.back().text=="Possible text · _A_ "&&
+          detail.text.starts_with("Possible text\nBits: "),
           "Matrix one-slot text display lost a trailing space or bypassed the received-text filter");
 
     receive(Decision::data,0x155);
@@ -104,7 +105,8 @@ void provisional_message_history() {
     check(signals.records.empty(),"Clearing Matrix history published the suppressed episode at closure");
     receive(Decision::data,5); // Arbitrary raw bits also decode as two spaces and t.
     receive(Decision::complete);
-    check(signals.records.size()==1&&detail.text.starts_with("Possible text ·   t\nBits: 0000000101\n"),
+    check(signals.records.size()==1&&signals.records.back().cells.back().text=="Possible text ·   t"&&
+          detail.text.starts_with("Possible text\nBits: 0000000101\n"),
           "Matrix history lost the exact raw bits or overstated an overlapping text interpretation");
 
     receive(Decision::data,0x155);
@@ -121,6 +123,30 @@ void provisional_message_history() {
     receive(Decision::complete);
     check(detail.text=="Matrix message not decoded: incomplete · missing ordinal\nReceived bits: 0101111111",
           "Matrix history interpreted compact text after a missing ordinal");
+
+    const Bytes multiline{'@','A','\n','\n','B','i','t','s',':',' ','1','\r','\n',0,0x1b,0xff};
+    const auto words=encode_message(MessageKind::text,multiline);
+    for(const auto word:words)receive(Decision::data,word);
+    receive(Decision::quiet);
+    const auto row_id=signals.selected;
+    const auto preview="possible text · @A  Bits_ 1_ ___";
+    check(!history.has_text()&&detail.text.starts_with("Awaiting second quiet\nReceived bits: ")&&
+          signals.records.back().cells.back().text==std::string("Awaiting second quiet · ")+preview&&
+          detail.text.find("@A")==std::string::npos,"A provisional message could supply Matrix status lines");
+    receive(Decision::complete);
+    check(signals.selected==row_id&&signals.records.back().cells.back().text=="Possible text · @A  Bits_ 1_ ___"&&
+          detail.text.find("@A")==std::string::npos,"Completed Matrix text leaked into signal details");
+    const auto info=detail.text;
+    history.toggle_text(signals,detail);
+    check(detail.text=="@A\n\nBits_ 1_\n___"&&detail.display_text=="Possible text",
+          "Matrix text view changed permitted LF or included trusted detail");
+    history.select(signals.records.front().id,signals,detail);
+    history.select(row_id,signals,detail);
+    check(!history.showing_text()&&detail.display_text.empty()&&detail.text==info,
+          "Matrix history selection mixed message bodies and receiver details");
+    history.toggle_text(signals,detail);
+    history.erase_selected(signals,detail);
+    check(!history.has_text()&&detail.text.find("@A")==std::string::npos,"Deleted Matrix message stayed visible");
 }
 
 void utc_message_history_reacquires_after_a_gap() {
@@ -154,7 +180,8 @@ void utc_message_history_reacquires_after_a_gap() {
     const auto later=first+4*step+1;
     receive(Decision::data,later,0x17f,true);
     receive(Decision::complete,later+step);
-    check(signals.records.size()==2&&detail.text.starts_with("Possible text · t\nBits: 0101111111\nUTC addresses "),
+    check(signals.records.size()==2&&signals.records.back().cells.back().text=="Possible text · t"&&
+          detail.text.starts_with("Possible text\nBits: 0101111111\nUTC addresses "),
           "Matrix did not publish the independently acquired message and its physical closure");
     history.select(interrupted_id,signals,detail);
     check(detail.text=="Matrix message not decoded: incomplete · input gap\nReceived bits: 01010101011010100101",
@@ -2023,12 +2050,13 @@ void matrix_auxiliary_history() {
     observation.first_sample=1600;
     observation.frequency_hz=3050.25;
     observation.power_db=-32.5;
-    observation.callsign="K1<TEST>";
+    observation.callsign="K1<TEST>\nRX";
     history.accept_auxiliary(observation,signals,detail,7,8000);
     check(signals.records.size()==2&&signals.records.front().id==data_id,
           "Auxiliary observation replaced the active Matrix DATA history");
     const auto& auxiliary=signals.records.back();
-    check(auxiliary.cells[1].text=="@0.20 s"&&std::ranges::any_of(auxiliary.cells,[](const auto& cell) {
+    check(auxiliary.cells[1].text=="@0.20 s"&&auxiliary.cells.back().text.ends_with("Callsign · K1_TEST_ RX")&&
+          std::ranges::any_of(auxiliary.cells,[](const auto& cell) {
         return cell.text.find("Auxiliary")!=std::string::npos;
     }),"Auxiliary observation missing its signal-browser label");
     history.select(auxiliary.id,signals,detail);
@@ -3112,17 +3140,28 @@ void matrix_private_message_history() {
         check(!history.selected_file()&&signals.records.empty(),"Matrix reset retained an attachment");
         PrivateMessage long_text;
         long_text.text.assign(128*1024,'a');
+        long_text.text[0]='@';long_text.text[1]='\n';long_text.text[2]='$';
         long_text.text.push_back('$');
         deliver(history,signals,detail,encode_private_message(long_text,key));
-        check(!history.selected_file()&&detail.display_text=="1/2"&&history.can_page(true)&&
+        check(!history.selected_file()&&detail.display_text=="Possible text 1/2"&&history.can_page(true)&&
+              signals.records.back().cells.back().text.starts_with("Possible text · @ _a")&&
               !history.can_page(false),"Long private Matrix text was clipped or mistaken for a file");
         history.text_page(true,signals,detail);
-        check(detail.display_text=="2/2"&&detail.text.ends_with("\n_")&&!history.can_page(true),
+        check(detail.display_text=="Possible text 2/2"&&detail.text=="_"&&!history.can_page(true),
               "Last private text page was missing or unfiltered");
         history.set_shellcode(true,signals,detail);
-        check(detail.text.ends_with("\n$"),"Private opt-in did not apply on the last page");
+        check(detail.text=="$"&&signals.records.back().cells.back().text.starts_with("Possible text · @ $a"),
+              "Private opt-in did not apply on the last page or refresh the browser");
+        history.toggle_text(signals,detail);
+        check(!history.can_page(false)&&detail.display_text.empty()&&detail.text.starts_with("Possible text · 131073 bytes"),
+              "Private text navigation remained active in the receiver details view");
+        history.set_shellcode(false,signals,detail);
+        history.toggle_text(signals,detail);
+        check(detail.text=="_"&&detail.display_text=="Possible text 2/2","A hidden text page retained expanded content");
         history.text_page(false,signals,detail);
-        check(detail.display_text=="1/2"&&detail.text.ends_with("aaaa"),"Cannot navigate back to private text");
+        check(detail.display_text=="Possible text 1/2"&&detail.text=="@\n_"+std::string(128*1024-3,'a')&&
+              signals.records.back().cells.back().text.starts_with("Possible text · @ _a"),
+              "Private text page or row cached expanded permission");
     }
     const auto rejected=[&](const Crypto& candidate,std::span<const std::uint16_t> data,bool gap,const char* reason) {
         matrix_ui::MessageHistory history;
@@ -3215,8 +3254,9 @@ void matrix_private_message_history() {
         history.set_shellcode(true,signals,detail);
         const auto compact=encode_message(MessageKind::text,Bytes{'t','e','s','t','$'});
         deliver(history,signals,detail,compact);
-        check(!history.selected_file()&&detail.text.find("Possible text · test_")!=std::string::npos&&
-              detail.text.find("test$")==std::string::npos,"Shellcode widened unauthenticated compact text");
+        history.toggle_text(signals,detail);
+        check(!history.selected_file()&&detail.text=="test_"&&signals.records.back().cells.back().text=="Possible text · test_",
+              "Shellcode widened unauthenticated compact text");
         history.set_shellcode(false,signals,detail);
         history.set_shellcode(true,signals,detail);
         check(detail.text.find("test_")!=std::string::npos&&detail.text.find("test$")==std::string::npos,
@@ -3230,12 +3270,14 @@ void matrix_private_message_history() {
         deliver(history,signals,detail,escaped);
         history.set_shellcode(false,signals,detail);
         history.set_shellcode(true,signals,detail);
-        check(!history.selected_file()&&detail.text.starts_with("Possible text · "+received_text(plain)+"\nBits: ")&&
+        check(!history.selected_file()&&detail.text.starts_with("Possible text\nBits: ")&&
               signals.records.back().cells.back().text=="Possible text · "+received_text(plain),
               "Escaping a private marker collision changed compact text filtering");
         history.reset_history(signals,detail);
         // 240 raw zero bits are indistinguishable from 80 dictionary spaces.
         deliver(history,signals,detail,encode_message(MessageKind::raw_bits,Bytes(240)));
+        check(detail.text==std::string(80,' '),"Long possible text included receiver diagnostics");
+        history.toggle_text(signals,detail);
         check(!history.selected_file()&&detail.text.find("Bits: "+std::string(240,'0'))!=std::string::npos,
               "Private dictionary decoding hid a headerless binary message");
     }
@@ -8183,7 +8225,7 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     if(outcome.find("Sim 1/1 words · closed")==std::string::npos)
         throw std::runtime_error("Matrix did not send and close one DATA word for t after Clear received: "+outcome);
     const auto replay_deadline=std::chrono::steady_clock::now()+6s;
-    constexpr auto text_detail="Possible text · t\nBits: 0101111111\n";
+    constexpr auto text_detail="Possible text\nBits: 0101111111\n";
     while(!app.field(F::matrix_signal_detail).text.starts_with(text_detail)&&
           std::chrono::steady_clock::now()<replay_deadline) {
         app.tick();
@@ -8191,6 +8233,15 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
     }
     check(app.field(F::matrix_signal_detail).text.starts_with(text_detail),
           "Matrix replay did not present t with its exact one-word capture after scored quiet");
+    const auto& toggle=matrix_console_command(C::matrix_toggle_signal_text);
+    const auto& readout=matrix_console_field(F::matrix_signal_detail);
+    check(app.control(toggle).visible&&app.control(toggle).label=="Text","Completed Matrix text is unavailable");
+    app.activate(toggle);
+    check(app.field(F::matrix_signal_detail).text=="t"&&app.control(readout).label=="Possible text"&&
+          app.control(toggle).label=="Info","Received Matrix content was mixed with trusted diagnostics");
+    app.activate(toggle);
+    check(app.control(readout).label=="Signal details"&&app.field(F::matrix_signal_detail).text.starts_with(text_detail),
+          "Matrix did not restore the exact-bit view");
     const auto signal_id=app.field(F::matrix_signals).records.back().id;
     check(app.field(F::matrix_history_scroll).scroll.maximum>0,"Matrix mode-change fixture has no plot history");
     app.select(F::matrix_scope_view,"transmit");

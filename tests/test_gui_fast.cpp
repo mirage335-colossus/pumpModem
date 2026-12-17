@@ -30,6 +30,12 @@ using namespace datapump;
 using namespace datapump::gui;
 namespace {
 void check(bool value,const char* message) {if(!value)throw Error(message);}
+std::string fast_signal_log_label(const ui::Record& row) {
+    if(row.cells.empty())return {};
+    auto label=row.cells.front().text;
+    if(row.cells.size()>1)label+=" · "+row.cells[1].text;
+    return label;
+}
 void load_fast_amateur_signer(fast_ui::Controller& controller,const std::filesystem::path& path) {
     auto signer=fast::AmateurKey::generate();signer.save_signing(path);
     controller.select(ui::Field::fast_encryption,"amateur_auth");
@@ -883,8 +889,8 @@ void fast_suite_controls() {
           log().find("None 0Hz 0ms")!=std::string::npos,
           "The Audio Cable suite did not run only the None spread");
     const auto& rows=simulation.field(F::fast_history).records;
-    check(rows.size()==1&&!rows.front().cells.empty()&&rows.front().cells.front().text.find("SIMULATED")!=std::string::npos&&
-          rows.front().cells.front().text.ends_with("fox")&&log().find(rows.front().cells.front().text)!=std::string::npos,
+    check(rows.size()==1&&rows.front().cells.size()==2&&rows.front().cells.front().text.find("SIMULATED")!=std::string::npos&&
+          rows.front().cells[1].text=="Received text: fox"&&log().find(fast_signal_log_label(rows.front()))!=std::string::npos,
           "The suite did not log the ordinary simulated Signals result");
     check(log().find("Waveform epoch: ")!=std::string::npos&&log().find("Channel seed: ")!=std::string::npos&&
           log().find("Receiver: acquired · Physical completion: yes · LDPC failed: ")!=std::string::npos,
@@ -1144,8 +1150,8 @@ void fast_parallel_simulation_suite() {
               "The completed Fast suite did not preserve spread menu order and labels");
     const auto& received=simulation.field(F::fast_history).records;
     check(received.size()==2&&std::ranges::all_of(received,[&](const auto& record) {
-        return !record.cells.empty()&&record.cells.front().text.ends_with("fox")&&
-            log().find("Signals: "+record.cells.front().text)!=std::string::npos;
+        return record.cells.size()==2&&record.cells[1].text=="Received text: fox"&&
+            log().find("Signals: "+fast_signal_log_label(record))!=std::string::npos;
     }),"Parallel simulation lost a Signal Browser result");
     check(simulation.field(F::fast_sim_spread).selected==spread&&
           simulation.field(F::fast_expected_snr).selected=="generous:30"&&
@@ -3365,6 +3371,10 @@ void received_history_preview_boundary() {
           authenticated_preview==std::string(160,'x')+"…"&&
           fast_ui::received_signal_preview(exact_boundary,false,false)==std::string(128,'y'),
           "Fast Signals preview exposed more than 128 unauthenticated source bytes");
+    const Bytes multiline{'h','i','\n','R','X',':',' ','@','1','\r','\t',0x1b};
+    check(fast_ui::received_signal_preview(multiline,true,false)=="hi RX_ @1___"&&
+          fast_ui::received_signal_preview(multiline,true,true)=="hi RX: @1___",
+          "Fast Signals preview allowed control characters or lost its current ASCII policy");
 }
 void robust_keyfile_menu_label() {
     using F=ui::Field;using C=ui::Command;

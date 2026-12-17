@@ -218,7 +218,9 @@ export class Renderer {
             const shownText=overridden?c.disabledText:transient?c.transientText:c.text;
             // A disabled presentation is authoritative even while an earlier
             // edit is awaiting acknowledgment. Restore the base on withdrawal.
-            if(overridden||view.presentationOverride||(!view.composing&&!pending)) {
+            // A readout has no local draft. A late editor/IME event must never
+            // keep an old message underneath a new status or permission label.
+            if(c.readOnly||overridden||view.presentationOverride||(!view.composing&&!pending)) {
                 if(view.input.value!==shownText) {
                     const start=view.input.selectionStart,end=view.input.selectionEnd,scroll=view.input.scrollTop;
                     view.input.value=shownText;
@@ -340,7 +342,7 @@ export class Renderer {
             const edit=input(c.multiline?'textarea':'input',c.multiline?null:'text');edit.spellcheck=false;edit.autocomplete='off';
             const commit=()=>{
                 const d=view.data;
-                if(view.composing||!view.enabled||this.views.get(d.id)!==view||!view.node.isConnected)return;
+                if(d.readOnly||view.composing||!view.enabled||this.views.get(d.id)!==view||!view.node.isConnected)return;
                 if(!validText(edit.value,d.byteLimit,d.multiline)) {
                     this.error('Text exceeds this field’s input policy');edit.value=view.editBase??d.text;return;
                 }
@@ -351,7 +353,7 @@ export class Renderer {
                 }
                 view.pending=this.event('edit',d.id,value);
             };
-            edit.addEventListener('compositionstart',()=>{view.composing=true;});
+            edit.addEventListener('compositionstart',()=>{if(!view.data.readOnly)view.composing=true;});
             edit.addEventListener('compositionend',()=>{view.composing=false;commit();});
             edit.addEventListener('input',event=>{if(!event.isComposing)commit();});
             edit.addEventListener('keydown',event=>{
@@ -577,7 +579,8 @@ export class Renderer {
         if(this.serviceState?.id===request.id)return;
         this.cancelService();const state={id:request.id,generation:this.generation,abort:new AbortController()};this.serviceState=state;
         this.services.hidden=false;this.services.append(element(this.doc,'h2',request.title));
-        const finish=result=>{if(this.serviceState!==state||state.abort.signal.aborted||this.generation!==state.generation)return;
+        const current=()=>this.serviceState===state&&!state.abort.signal.aborted&&this.generation===state.generation;
+        const finish=result=>{if(!current())return;
             if(!result?.handled)this.event('service',request.id,result);this.cancelService();};
         const cancel=element(this.doc,'button','Cancel');cancel.type='button';cancel.addEventListener('click',()=>finish({cancelled:true}));
         if(request.kind==='prompt') {
@@ -588,6 +591,9 @@ export class Renderer {
             if(request.kind==='clipboard'){const text=element(this.doc,'textarea');text.value=request.value;text.readOnly=true;text.setAttribute('aria-label',request.title);this.services.append(text);}
             const action=element(this.doc,'button',request.kind==='clipboard'?'Copy':request.kind==='save_file'?'Choose destination':'Choose file');action.type='button';
             action.addEventListener('click',async()=>{
+                // A queued click may outlive its dialog. Check permission
+                // before handing any bytes to the platform, as well as on reply.
+                if(!current()||action.disabled)return;
                 action.disabled=true;
                 try {
                     if(this.platformService)finish(await this.platformService(request,state.abort.signal,value=>this.envelope('service',request.id,{value})));

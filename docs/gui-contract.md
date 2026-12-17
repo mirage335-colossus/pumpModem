@@ -893,6 +893,17 @@ bits without turning rejected source bytes into text. See the
 [received-text policy](security.md#received-content-presentation) and
 [receive processing boundaries](receive-processing-hardening.md).
 
+Use `received_row_text` on received fragments in signal previews, filenames and
+single-line reports. It maps each LF to a space in addition to the ordinary
+byte filter. Keep status and message content distinct even without color.
+Robust and Fast use separate record cells. Matrix previews are labelled,
+including while awaiting a second quiet slot. For a completed text candidate,
+**Text** and **Info** switch the selected readout between a message body and
+receiver diagnostics. Its heading stays outside the scrollable content.
+Dedicated text views, including the Legacy transcript, and explicit clipboard
+copies retain permitted line breaks. Copy from the filtered source, never
+from the preview label. Recheck pending platform actions before dispatch.
+
 Keep draft edits separate from received records. A receive result must retain its
 identity and status while an adapter redraws or changes pages; stale asynchronous
 updates must not overwrite a newer selection. Pending content, when supplied by

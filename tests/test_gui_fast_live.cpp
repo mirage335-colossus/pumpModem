@@ -33,6 +33,14 @@
 using namespace datapump;
 using namespace datapump::gui;
 using namespace std::chrono_literals;
+namespace {
+std::string fast_signal_log_label(const ui::Record& row) {
+    if(row.cells.empty())return {};
+    auto label=row.cells.front().text;
+    if(row.cells.size()>1)label+=" · "+row.cells[1].text;
+    return label;
+}
+}
 namespace fixture {
 std::mutex mutex;
 std::condition_variable_any input_ready;
@@ -713,11 +721,15 @@ void continuous_console() {
         "Automatic relistening lost access to completed received content");
     controller.activate(C::fast_copy_signal);const auto copied=controller.take_services();
     check(copied.size()==1&&copied.front().kind==ui::ServiceKind::clipboard&&copied.front().value==restricted_message&&
-        controller.field(F::fast_history).records.front().cells.front().text.ends_with(restricted_message),
+        controller.field(F::fast_history).records.front().cells.size()==2&&
+        controller.field(F::fast_history).records.front().cells[1].text==
+            "Received text: "+restricted_message.substr(0,restricted_message.size()-1)+" ",
         "Fast received punctuation or UTF-8 escaped into a native row or clipboard");
     controller.set_shellcode_mode(true);
-    check(controller.field(F::fast_history).records.front().cells.front().text.ends_with(shellcode_message),
-        "Shellcode history did not preserve printable ASCII and LF only");
+    check(controller.field(F::fast_history).records.front().cells.size()==2&&
+          controller.field(F::fast_history).records.front().cells[1].text==
+            "Received text: "+shellcode_message.substr(0,shellcode_message.size()-1)+" ",
+        "Shellcode history did not preserve printable ASCII in a single row");
     controller.activate(C::fast_copy_signal);controller.set_shellcode_mode(false);
     const auto withdrawn=controller.take_services();
     check(withdrawn.size()==1&&withdrawn.front().value==restricted_message,
@@ -938,14 +950,15 @@ void application_suite_loopback(SuiteInputGain control) {
     check(rows.size()==1&&!rows.front().cells.empty()&&
           fixture::capture_opens>previous_opens&&!fixture::capture_overlap&&fixture::playback_gain==.3,
           "The suite changed the normal Signals record, audio ownership or gain");
-    const auto& signal=rows.front().cells.front().text;
+    check(rows.front().cells.size()==2,"Completed Fast signal did not separate status and text");
+    const auto signal=fast_signal_log_label(rows.front());
     const auto case_start=log.find("Case 1 · ");
     check(case_start!=std::string::npos,"The successful loopback has no suite case title");
     const auto case_title=log.substr(case_start,log.find('\n',case_start)-case_start);
     check(log.find("Signals: "+signal)!=std::string::npos,
           "The loopback suite did not retain the signal browser result");
     if(exclusive) {
-        check(signal.find(" · fox · ")!=std::string::npos&&signal.find(gain_diagnostic)!=std::string::npos&&
+        check(signal.ends_with("Received text: fox")&&signal.find(gain_diagnostic)!=std::string::npos&&
               log.find("Input gain")!=std::string::npos&&log.find(gain_diagnostic)!=std::string::npos,
               "The Exclusive suite did not preserve the gain diagnostic for the exact received text");
         if(control==SuiteInputGain::relinquished)
@@ -1107,13 +1120,27 @@ void application_loopback() {
     const auto& rows=app.field(F::fast_history).records;
     check(rows.size()==1&&rows.front().activatable&&
           rows.front().cells.front().text.find("LOOPBACK TEST")!=std::string::npos&&
-          rows.front().cells.front().text.find("fox")!=std::string::npos,
+          rows.front().cells.size()==2&&rows.front().cells[1].text=="Received text: fox",
           "Verified loopback text did not appear once in Application Signals with its provenance");
     const auto first_id=rows.front().id;
     check(app.field(F::fast_text).text=="fox","Loopback reception changed the Console draft");
     app.select(F::fast_history,first_id);
     check(app.enabled(C::fast_copy_signal)&&app.enabled(C::fast_paste_signal)&&!app.enabled(C::fast_save),
           "Application Signals did not expose safe text actions for verified loopback text");
+    app.toggle(F::shellcode_mode,true);
+    app.activate(C::fast_copy_signal);
+    const auto deferred=app.take_services();
+    check(deferred.size()==1&&deferred.front().kind==ui::ServiceKind::clipboard&&
+          deferred.front().valid&&*deferred.front().valid,
+          "Application did not issue a revocable clipboard request");
+    app.toggle(F::developer_mode,false);
+    check(!*deferred.front().valid&&!app.field(F::shellcode_mode).checked,
+          "Disabling Developer mode did not revoke the pending clipboard request");
+    const auto status_after_revocation=app.field(F::fast_status).text;
+    app.complete_service({deferred.front().id,false,{},{}});
+    check(app.field(F::fast_status).text==status_after_revocation,
+          "A late clipboard completion changed status after revocation");
+    app.toggle(F::developer_mode,true);
     app.activate(C::fast_copy_signal);
     auto copied=app.take_services();
     check(copied.size()==1&&copied.front().kind==ui::ServiceKind::clipboard&&copied.front().value=="fox",
@@ -1486,8 +1513,9 @@ void application_noise_loopback() {
               "Authenticated Fast random source did not produce ordinary received and sent attachment rows");
         const auto& sent=files.back();
         const auto received=std::ranges::find(files,row.id,[](const auto& item){return item.id;});
-        check(sent.cells.front().text.starts_with("Sent · message.bin")&&received!=files.end()&&
-              received->cells.front().text.starts_with("message.bin"),
+        check(sent.cells.front().text.starts_with("Sent · ")&&sent.cells.front().text.ends_with("Filename: message.bin")&&
+              received!=files.end()&&received->cells.front().text.starts_with("Received · ")&&
+              received->cells.front().text.ends_with("Filename: message.bin"),
               "Fast Files did not distinguish the latest local and received attachments");
         const auto round=std::to_string(expected_rows);
         const auto sent_bytes=save_entry(sent.id,temporary/("sent-"+round+".bin"));
@@ -2055,7 +2083,8 @@ void receiver_shellcode_live_noise() {
 
     const auto sent=sender.poll();
     const auto row=receiver.field(F::fast_files).records.front();
-    check(row.cells.front().text.starts_with("message.bin")&&receiver.enabled(C::fast_save)&&
+    check(row.cells.front().text.starts_with("Received · ")&&row.cells.front().text.ends_with("Filename: message.bin")&&
+          receiver.enabled(C::fast_save)&&
           receiver.field(F::fast_history).records.size()==1,
           "Shellcode-enabled Fast receiver did not publish ordinary Signals and Files rows");
     receiver.select(F::fast_files,row.id);

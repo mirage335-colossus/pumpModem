@@ -242,14 +242,6 @@ std::string suite_duration(double seconds) {
     }
     return number(std::ceil(seconds),0)+"s";
 }
-std::string suite_continuation(std::string text) {
-    std::size_t pos=0;
-    while((pos=text.find('\n',pos))!=std::string::npos) {
-        text.insert(pos+1,"  ");
-        pos+=3;
-    }
-    return text;
-}
 }
 struct Controller::Impl {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
@@ -1027,23 +1019,32 @@ struct Controller::Impl {
             brightness=="off"?plots::QrBrightness::off:plots::QrBrightness::dark;
         qr=plots::PlotSnapshot::qr(std::move(code),mode);++qr_revision;
     }
-    std::string signal_label(const fast::Snapshot& capture,bool for_suite=false) const {
+    std::string signal_status_label(const fast::Snapshot& capture) const {
         auto label=(capture.simulated?std::string("SIMULATED · "):std::string())+transfer_stage(capture);
         if(!capture.loopback_test||capture.complete)
             label+=" · "+std::to_string(capture.source_bytes)+" bytes";
         if(capture.active&&!capture.transmitting)label+=" · "+std::to_string(capture.intervals)+" intervals";
         if(!capture.active&&!capture.complete&&!capture.cancelled&&!capture.error.empty()) {
             constexpr std::size_t error_limit=512;
-            label+=" · "+received_text(std::string_view(capture.error).substr(0,error_limit));
+            label+=" · "+received_row_text(std::string_view(capture.error).substr(0,error_limit));
             if(capture.error.size()>error_limit)label+="…";
         }
+        if(const auto gain=loopback_gain_label(capture);!gain.empty())label+=" · "+gain;
+        return label;
+    }
+    std::string signal_payload_label(const fast::Snapshot& capture,bool for_suite=false) const {
         if(capture.file) {
             const auto& file=*capture.file;
-            if(file.is_attachment())label+=" · "+received_text(file.filename());
+            if(file.is_attachment())return "Received file: "+received_row_text(file.filename());
             else if(file.size()<=fast::text_byte_limit&&(!for_suite||file.clipboard_allowed(false)))
-                label+=" · "+received_signal_preview(file.bytes(),file.authenticated(),!for_suite&&shellcode_mode);
+                return "Received text: "+received_signal_preview(file.bytes(),file.authenticated(),!for_suite&&shellcode_mode);
         }
-        if(const auto gain=loopback_gain_label(capture);!gain.empty())label+=" · "+gain;
+        return {};
+    }
+    std::string signal_label(const fast::Snapshot& capture,bool for_suite=false) const {
+        auto label=signal_status_label(capture);
+        const auto payload=signal_payload_label(capture,for_suite);
+        if(!payload.empty())label+=" · "+payload;
         return label;
     }
     void refresh_history() {
@@ -1051,15 +1052,20 @@ struct Controller::Impl {
         signals.records.clear();files.records.clear();
         for(const auto& entry:history) {
             if(const auto& file=entry.file();file&&file->is_attachment()) {
-                auto label=received_text(file->filename())+" · "+std::to_string(file->size())+" bytes";
-                if(entry.sent_file)label="Sent · "+label;
+                auto label=(entry.sent_file?"Sent":"Received")+std::string(" · ")+std::to_string(file->size())+
+                    " bytes · Filename: "+received_row_text(file->filename());
                 files.records.push_back({entry.id,{{std::move(label),5,1,-8,26,12}},true,true});
             }
             if(entry.sent_file)continue;
             const auto& capture=entry.snapshot;
-            auto label=signal_label(capture);
-            signals.records.push_back({entry.id,{{std::move(label),5,1,-8,ui::fast_signal_row_height-2,12,
-                ui::TextTone::normal,false,true}},true,
+            auto status=signal_status_label(capture);
+            auto payload=signal_payload_label(capture);
+            std::vector<ui::RecordCell> cells;
+            const bool has_payload=!payload.empty();
+            cells.push_back({std::move(status),5,1,-8,has_payload?38:ui::fast_signal_row_height-2,12,
+                ui::TextTone::normal,false,true});
+            if(has_payload)cells.push_back({std::move(payload),5,40,-8,30,12,ui::TextTone::normal,false,true});
+            signals.records.push_back({entry.id,std::move(cells),true,
                 capture.file&&!capture.file->is_attachment()&&capture.file->size()<=fast::text_byte_limit});
         }
     }
@@ -1859,7 +1865,7 @@ struct Controller::Impl {
             bool receive_test,fast::ModulationFamily modulation,std::string_view message,std::string_view signal) {
         const bool success=suite_success(snapshot,started,cancelled,receive_test);
         auto result=std::string(cancelled?"CANCELLED":success?(receive_test?"COMPLETE":"TRANSMITTED"):"FAILED")+
-            " · "+suite_continuation(received_text(std::string_view(message).substr(0,2048)));
+            " · "+received_row_text(message.substr(0,2048));
         if(started) {
             result+="\nElapsed: "+number(snapshot.elapsed_seconds,2)+" s · Intervals: "+std::to_string(snapshot.intervals);
             if(snapshot.waveform_epoch)result+=" · Waveform epoch: "+std::to_string(*snapshot.waveform_epoch);
@@ -1892,7 +1898,7 @@ struct Controller::Impl {
                             std::to_string(snapshot.capture_queue_capacity_samples)+" samples";
                 }
             }
-            if(!signal.empty())result+="\nSignals: "+suite_continuation(std::string(signal));
+            if(!signal.empty())result+="\nSignals: "+std::string(signal);
             else if(const auto gain=loopback_gain_label(snapshot);!gain.empty())result+="\n"+gain;
         }
         return result;
@@ -2519,7 +2525,7 @@ void Controller::advance_suite() {
     const auto unavailable=p.configure_suite_case(run.scope,*test,choose);
     if(!unavailable.empty()) {
         ++run.skipped;
-        p.append_suite_log("SKIPPED · "+suite_continuation(received_text(unavailable)));
+        p.append_suite_log("SKIPPED · "+received_row_text(unavailable));
     } else if(p.append_suite_log(p.suite_configuration())&&
               p.f(F::fast_suite_log).text.size()<=ui::fast_suite_log_byte_limit-run.finish_room()-run.result_room()) {
         ++run.attempts;
@@ -2588,7 +2594,7 @@ void Controller::advance_simulation_suite() {
                 " · "+candidate.option_label(F::fast_expected_snr,test->expected);
             if(const auto unavailable=candidate.configure_suite_case(run.scope,*test,choose);!unavailable.empty()) {
                 ++run.skipped;
-                item.log+="\nSKIPPED · "+suite_continuation(received_text(std::string_view(unavailable).substr(0,2048)));
+                item.log+="\nSKIPPED · "+received_row_text(std::string_view(unavailable).substr(0,2048));
             } else {
                 ++run.attempts;
                 candidate.describe_next_waveform();

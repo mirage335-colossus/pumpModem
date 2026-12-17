@@ -76,7 +76,7 @@ public:
                 row.original_size = row.check->decoded_size();
                 present_decoded(row);
             } else {
-                const auto name = received_text(row.decoded->filename);
+                const auto name = received_row_text(row.decoded->filename);
                 row.decoded.reset();
                 const std::string reason = result == XzStatus::limited ? "XZ limit exceeded" :
                     result == XzStatus::unsupported ? "Unsupported XZ options" : "Corrupted";
@@ -90,8 +90,17 @@ public:
         return false;
     }
 
+    bool has_text() const { return has_text_; }
+    bool showing_text() const { return show_text_; }
+
+    void toggle_text(ui::FieldState& signals, ui::FieldState& detail) {
+        if (!has_text_) return;
+        show_text_ = !show_text_;
+        project_selection(signals, detail);
+    }
+
     bool can_page(bool next) const {
-        return next ? page_ + 1 < pages_ : page_ > 0;
+        return show_text_ && (next ? page_ + 1 < pages_ : page_ > 0);
     }
 
     void text_page(bool next, ui::FieldState& signals, ui::FieldState& detail) {
@@ -213,8 +222,7 @@ public:
     void accept_auxiliary(const datapump::matrix::AuxiliaryObservation& observation,
                           ui::FieldState& signals, ui::FieldState& detail,
                           std::uint64_t generation, double iq_rate) {
-        auto call=received_text(std::string_view(observation.callsign).substr(0,16));
-        std::ranges::replace(call,'\n','_');
+        const auto call=received_row_text(std::string_view(observation.callsign).substr(0,16));
         auto reverse=std::find_if(records_.rbegin(),records_.rend(),[&](const Published& row) {
             return row.auxiliary && row.generation==generation;
         });
@@ -245,8 +253,8 @@ public:
         if(!call.empty())row.last_callsign=call;
         const bool previous=call.empty()&&!row.last_callsign.empty();
         const std::string status=observation.callsign_decoded?"Blank callsign":"Callsign unresolved";
-        row.label="Auxiliary · "+(previous?"Last "+row.last_callsign+" · ":
-            call.empty()?status+" · ":call+" · ")+measurement.str();
+        row.label="Auxiliary · "+measurement.str()+" · "+
+            (previous?"Last callsign · "+row.last_callsign:call.empty()?status:"Callsign · "+call);
         row.detail="Received Auxiliary · unauthenticated\n"+measurement.str()+" relative to unit IQ\n"+
             (call.empty()?status:"Callsign "+call);
         if(previous)row.detail+="\nLast decoded callsign "+row.last_callsign;
@@ -349,7 +357,7 @@ private:
         bool utc_addressed = false, auxiliary = false;
         std::optional<Anchor> latest_data;
         std::deque<Event> events;
-        std::string label, detail, last_callsign, compact_bits;
+        std::string label, detail, last_callsign, compact_text;
         std::optional<datapump::matrix::PrivateMessage> decoded;
         std::unique_ptr<compression::XzCheck> check;
         std::optional<std::size_t> original_size;
@@ -364,6 +372,7 @@ private:
     bool active_ = false, suppressed_ = false, invalid_ = false, quiet_seen_ = false;
     bool timeline_selection_ = false;
     bool shellcode_ = false;
+    bool has_text_ = false, show_text_ = false;
     std::optional<Crypto> private_key_;
     // Only the visible portion goes into a widget or a browser snapshot.
     // Even six-byte JSON escapes leave room for the outgoing editor.
@@ -392,7 +401,7 @@ private:
         // Leave headroom for in-flight words, drafts, decoding buffers
         // and the selected text view.
         const auto retained = [](const Published& row) {
-            return row.detail.capacity() + row.label.capacity() + row.compact_bits.capacity() + (row.decoded ?
+            return row.detail.capacity() + row.label.capacity() + row.compact_text.capacity() + (row.decoded ?
                 row.decoded->text.capacity() + row.decoded->xz_file.capacity() : 0);
         };
         std::size_t bytes = 0;
@@ -512,9 +521,8 @@ private:
     void show_quiet_candidate() {
         if (const auto safe = possible_text()) {
             if (auto row = find(active_id_); row != records_.end()) {
-                row->label = "Awaiting second quiet · possible text · " + *safe;
-                row->detail = "Possible text · " + *safe + "\nAwaiting second quiet\nReceived bits: " +
-                    accumulated_bits();
+                row->label = "Awaiting second quiet · possible text · " + received_row_text(*safe);
+                row->detail = "Awaiting second quiet\nReceived bits: " + accumulated_bits();
             }
         } else {
             update_incoming("Awaiting second quiet");
@@ -530,11 +538,9 @@ private:
         const auto& message = *row.decoded;
         if (message.filename.empty()) {
             row.label = "Possible text · ";
-            row.label += received_text(std::span(message.text).first(std::min<std::size_t>(64, message.text.size())), shellcode_);
-            std::ranges::replace(row.label, '\n', ' ');
-            row.detail = "Possible text";
+            row.label += received_row_text(std::span(message.text).first(std::min<std::size_t>(64, message.text.size())), shellcode_);
         } else {
-            const auto name = received_text(message.filename);
+            const auto name = received_row_text(message.filename);
             const std::string status = row.original_size ? "Attachment · " : "Checking XZ · ";
             row.label = status + name.substr(0, 64);
             row.detail = status + name;
@@ -578,16 +584,25 @@ private:
                     if (row->decoded) {
                         // Even more than 64 text bytes may fit in the raw
                         // editor. Preserve that alternative interpretation.
-                        if (row->decoded->filename.empty() && words_.size() <= datapump::matrix::message_word_limit())
-                            row->compact_bits = accumulated_bits();
+                        if (row->decoded->filename.empty()) {
+                            row->detail = "Possible text · " + std::to_string(row->decoded->text.size()) + " bytes";
+                            if (words_.size() <= datapump::matrix::message_word_limit())
+                                row->detail += "\nBits: " + accumulated_bits();
+                        }
                         present_decoded(*row);
                     } else if (!compact && private_key_ && datapump::matrix::private_message_prefix(words_)) {
                         row->label = "Corrupted · attachment";
                         row->detail = "Corrupted · invalid attachment marker or padding. Attachment discarded.";
                     } else {
-                        row->label = compact ? "Possible text · " + *compact :
-                            "Raw bits · " + std::to_string(words_.size() * 10);
-                        row->detail = row->label + "\nBits: " + accumulated_bits() +
+                        if (compact) {
+                            row->compact_text = std::move(*compact);
+                            row->label = "Possible text · " + received_row_text(row->compact_text);
+                            row->detail = "Possible text";
+                        } else {
+                            row->label = "Raw bits · " + std::to_string(words_.size() * 10);
+                            row->detail = row->label;
+                        }
+                        row->detail += "\nBits: " + accumulated_bits() +
                             (row->utc_addressed ? "\nUTC addresses " : "\nOrdinals ") +
                             std::to_string(first_ordinal_) + "–" +
                             std::to_string(closing_ordinal) + ".";
@@ -628,11 +643,6 @@ private:
     std::string describe(const Published& row) const {
         std::ostringstream text;
         text << row.detail;
-        if (row.decoded && !row.decoded->text.empty()) {
-            const auto bytes = std::span(row.decoded->text).subspan(page_ * page_bytes);
-            text << '\n' << received_text(bytes.first(std::min(page_bytes, bytes.size())), shellcode_);
-            if (!row.compact_bits.empty()) text << "\nBits: " << row.compact_bits;
-        }
         if (!row.auxiliary && row.data_end_sample <= row.first_sample) return text.str();
         text << std::fixed << std::setprecision(3);
         if (row.auxiliary) text << "\nObservation at ";
@@ -665,12 +675,31 @@ private:
         if (found == records_.end() && !timeline_selection_ && !records_.empty())
             found = std::prev(records_.end());
         selected_id_ = found == records_.end() ? std::string{} : found->id;
+        // Only closed rows offer a text view. Its title lives outside the
+        // scrollable body so no received line can pose as a receiver status.
+        const bool compact = found != records_.end() && !found->compact_text.empty();
         const auto size = found == records_.end() || !found->decoded ? 0 : found->decoded->text.size();
         pages_ = size ? (size - 1) / page_bytes + 1 : 1;
-        if (signals.selected != selected_id_ || page_ >= pages_) page_ = 0;
+        if (signals.selected != selected_id_ || !has_text_ || page_ >= pages_) {
+            page_ = 0;
+            show_text_ = size != 0;
+        }
+        has_text_ = compact || size != 0;
+        if (!has_text_) show_text_ = false;
         signals.selected = selected_id_;
-        detail.display_text = pages_ > 1 ? std::to_string(page_ + 1) + "/" + std::to_string(pages_) : "";
-        detail.text = found == records_.end() ? std::string{} : describe(*found);
+        detail.display_text.clear();
+        if (!show_text_) {
+            detail.text = found == records_.end() ? std::string{} : describe(*found);
+        } else {
+            detail.display_text = "Possible text";
+            if (pages_ > 1) detail.display_text += " " + std::to_string(page_ + 1) + "/" + std::to_string(pages_);
+            if (compact) {
+                detail.text = found->compact_text; // Always the restricted view, even in Shellcode mode.
+            } else {
+                const auto bytes = std::span(found->decoded->text).subspan(page_ * page_bytes);
+                detail.text = received_text(bytes.first(std::min(page_bytes, bytes.size())), shellcode_);
+            }
+        }
     }
 };
 

@@ -928,7 +928,7 @@ await act(4,control('Run simulation').id);
 await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 173'),15000);
 await wait(matrixReplayComplete,15000);
 assert.equal(control('Scope view').selected,'auto','Matrix did not restore the saved receive scope when TX finished');
-assert.match(control('Selected signal · details').text,/0010101101/,'Matrix raw message detail lost exact bits');
+assert.match(control('Signal details').text,/0010101101/,'Matrix raw message detail lost exact bits');
 assert(matrixScroll().scroll.maximum>0);
 assert.equal(matrixScroll().scroll.position,matrixScroll().scroll.maximum);
 const tailDecision=matrixDecision().text;
@@ -1027,7 +1027,7 @@ assert.equal(control('Clear received').enabled,true,'Matrix Processing lost the 
 await act(4,control('Clear received').id);
 await act(11,matrixConsoleTab.id);
 assert.equal(control('Received signals').records.length,0);
-assert.equal(control('Selected signal · details').text,'');
+assert.equal(control('Signal details').text,'');
 assert.equal(matrixScroll().scroll.maximum,0,'Matrix Clear left replay plot history');
 assert.equal(control('Replay').enabled,false,'Matrix Clear left the discarded replay available');
 await act(11,snapshot.tabs.find(tab=>tab.label==='Matrix Simulation').id);
@@ -1285,13 +1285,27 @@ await act(2,control('Received signals').id,fastMessage);
 assert.match(matrixDecision().text,/^DATA accepted · word 173\nUTC address /);
 const fastReceivedAddress=Number(matrixDecision().text.match(/UTC address (\d+)/)?.[1]);
 assert(fastReceivedAddress>0,'Matrix compact DATA omitted its UTC key address');
-const fastAddressRange=control('Selected signal · details').text.match(/UTC addresses (\d+)–(\d+)/);
+const fastAddressRange=control('Signal details').text.match(/UTC addresses (\d+)–(\d+)/);
 assert.equal(Number(fastAddressRange?.[1]),fastReceivedAddress);
 const fastClosingAddress=Number(fastAddressRange?.[2]);
 assert.equal(fastClosingAddress,fastReceivedAddress+1,
     'Matrix compact acquisition did not physically score the next quiet slot');
 assert.match(matrixStatus()?.text??'',/^FSK 62\.5 Hz rate \/ 62\.5 Hz spacing · Sim 1\/1 words · closed/,
     'Matrix browser footer did not show the replay waveform and physical result');
+// Use one compact text word, then restore the original raw draft for live TX.
+await act(1,matrixMessageText().id,'t');
+await act(4,control('Run simulation').id);
+await wait(()=>matrixDecision()?.text.includes('DATA accepted · word 383'),15000);
+await wait(matrixReplayComplete,15000);
+const info=control('Signal details').text;
+assert.match(info,/Bits: 0101111111/);
+await act(4,control('Text').id);
+assert.equal(control('Possible text').text,'t');
+assert.equal(control('Possible text').readOnly,true);
+await act(4,control('Info').id);
+assert.equal(control('Signal details').text,info);
+await act(1,matrixMessageText().id,'A');
+await act(4,control('Use bits').id);
 await act(2,control('Operation').id,'live');
 assert.equal(control('TX Volume').selected,'50','Matrix TX Volume changed when returning to Live audio');
 const transmitToHost=async (expectedFrames,openingPeriodMs)=>{

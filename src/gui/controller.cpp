@@ -1432,7 +1432,7 @@ struct Controller::Impl {
                 const auto decoded=compression::decode_short_bits(bits,transfer::short_message_bits/3);
                 if(decoded.size()>transfer::short_message_bytes)
                     detail+="Complete codes exceed the "+std::to_string(transfer::short_message_bytes)+"-byte short-text limit; received as raw bits.";
-                else detail+="Expected text: "+(decoded==Bytes{' '}?std::string("space"):"'"+(composer_received?received_text(decoded,shellcode_mode):BinaryEditor(decoded).text())+"'");
+                else detail+="Expected text: "+(decoded==Bytes{' '}?std::string("space"):"'"+(composer_received?received_row_text(decoded,shellcode_mode):BinaryEditor(decoded).text())+"'");
             } catch(const Error&) { detail+="Incomplete dictionary code; received as raw bits."; }
         }
         auto& received=f(UiField::received_raw_bits).text;

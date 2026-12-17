@@ -89,9 +89,13 @@ remaining quiet wait. If quiet time remains, **Cancel quiet wait** releases
 the transmit wait while the receiver continues listening. Skipping the
 remaining wait can leave the far-end receiver without a scored quiet slot.
 Raw mode accepts 1 to 890 bits and pads an incomplete last word with zeros.
-The receive browser shows the exact bits for compact text and raw messages.
-It labels a valid interpretation **Possible text** because raw words can
-also form valid text. Both text peers need the same framing version.
+The receive browser shows each preview on one line. It labels a valid
+interpretation **Possible text** because raw words can also form valid text.
+A first quiet slot can produce a provisional preview when a second quiet
+slot is required. Once the message closes, **Text** shows the filtered message
+with its line breaks. **Info** returns to receiver details, including exact
+bits when available. Compact messages open on their bits and long private
+messages open on their text. Both text peers need the same framing version.
 
 **Public Amateur** allows compact text and raw bits. For longer text or a file,
 select **Private keyfile** and the same named key at both stations. Choose
@@ -129,7 +133,7 @@ passes the [received filename check](security.md#received-attachment-names),
 otherwise `received.bin`.
 Choose a new local destination. The application never opens the saved file.
 File transfer works with Shellcode mode off. For long messages, the arrows in
-the details header step through the complete text in 128 KiB pages.
+the text header step through the complete text in 128 KiB pages.
 [Matrix integrity and replay limits](security.md#matrix-messages)
 
 Choose one or two scored quiet slots on Console. One is the default, and both

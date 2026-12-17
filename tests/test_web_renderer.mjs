@@ -96,6 +96,41 @@ const after=sent.length;input.value='stale unsafe';input.dispatch('compositionen
 assert.equal(validText('\0',10),false);assert.equal(validText('é',1),false);assert.equal(validText('a\nb',10,false),false);
 assert.throws(()=>renderer.apply({...snapshot,version:2}));renderer.destroy();
 {
+    const events=[],r=new Renderer(doc.root,e=>events.push(e));
+    const show=(label,text)=>r.apply({...snapshot,controls:[{...control,label,text,readOnly:true}]});
+    show('Possible text','@A\nBits: 1;');
+    const readout=r.views.get('1');
+    assert.equal(readout.input.value,'@A\nBits: 1;');
+    readout.input.dispatch('compositionstart');
+    show('Signal details','Bits: 0101111111');
+    assert.equal(readout.label.textContent,'Signal details');
+    assert.equal(readout.input.value,'Bits: 0101111111');
+    readout.input.dispatch('compositionend');readout.input.dispatch('input');
+    assert.equal(events.length,0,'A read-only received field submitted an edit');
+    r.destroy();
+}
+{
+    const writes=[],events=[];
+    const local={createElement(tag){return new Node(this,tag);},defaultView:{navigator:{clipboard:{
+        async writeText(text){writes.push(text);}
+    }}}};
+    local.root=new Node(local,'root');
+    const r=new Renderer(local.root,e=>events.push(e));
+    const request={id:'32',kind:'clipboard',title:'Copy received text',value:'first\nsecond;'};
+    r.apply({...snapshot,service:request});
+    const oldCopy=r.services.children.find(node=>node.textContent==='Copy');
+    r.apply(snapshot);
+    r.apply({...snapshot,service:{...request,id:'33',value:'first\nsecond_'}});
+    oldCopy.dispatch('click');
+    assert.deepEqual(writes,[],'A withdrawn clipboard dialog still called the platform');
+    const copy=r.services.children.find(node=>node.textContent==='Copy');
+    copy.dispatch('click');copy.dispatch('click');
+    await Promise.resolve();
+    assert.deepEqual(writes,['first\nsecond_']);
+    assert.equal(events.length,1);assert.equal(events[0].target,'33');
+    r.destroy();
+}
+{
     const local={createElement(tag){return new Node(this,tag);},defaultView:{navigator:{}}};
     local.root=new Node(local,'root');
     const events=[],r=new Renderer(local.root,e=>events.push(e));
@@ -430,6 +465,20 @@ const recordEvents=[],rowsRenderer=new Renderer(rowsDoc.root,event=>recordEvents
 const list={...control,id:'2',kind:'list',records:[{id:'pending-1',enabled:true,activatable:false,cells:[{text:'0',tone:0,bold:false}]}],selected:'pending-1'};
 rowsRenderer.apply({...snapshot,controls:[list]});const retainedRow=rowsRenderer.views.get('2').rows.get('pending-1');
 for(const prefix of ['00','001']){rowsRenderer.apply({...snapshot,controls:[{...list,records:[{...list.records[0],cells:[{text:prefix}]}]}]});assert.equal(rowsRenderer.views.get('2').rows.get('pending-1'),retainedRow);assert.equal(retainedRow.children[0].textContent,prefix);}
+// The native projection supplies separate status and single-line content
+// cells. Preserve literal punctuation and replace the old content on a
+// permission change, even when the record identity remains the same.
+const contentRecord=(content)=>({...list.records[0],cells:[
+    {text:'Pending',tone:0},{text:content,tone:0},{text:'Status · waiting',tone:0}
+]});
+rowsRenderer.apply({...snapshot,controls:[{...list,records:[contentRecord('@command $x <tag>')]}]});
+assert.equal(retainedRow.children[0].textContent,'Pending');
+assert.equal(retainedRow.children[1].textContent,'@command $x <tag>');
+assert.equal(retainedRow.children[2].textContent,'Status · waiting');
+rowsRenderer.apply({...snapshot,controls:[{...list,records:[contentRecord('@command _x _tag_')]}]});
+assert.equal(rowsRenderer.views.get('2').rows.get('pending-1'),retainedRow);
+assert.equal(retainedRow.children[1].textContent,'@command _x _tag_');
+assert.equal(retainedRow.children[2].textContent,'Status · waiting');
 const wideList={...list,records:[{...list.records[0],cells:[{text:'001'.repeat(200),x:194,y:14,w:-10,h:27,fontSize:15}]},{id:'other',enabled:true,cells:[{text:'other',x:11,y:4,w:76,h:18}]}]};
 const listView=rowsRenderer.views.get('2');listView.input.scrollWidth=1200;
 rowsRenderer.apply({...snapshot,controls:[wideList]});

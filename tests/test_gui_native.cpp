@@ -846,16 +846,20 @@ void received_text_boundary() {
     const std::string original=allowed+punctuation+forbidden;
     const std::string restricted=allowed+std::string(11,'_');
     const std::string shellcode=allowed+punctuation+std::string(6,'_');
+    auto row_text=[](std::string text) {
+        std::replace(text.begin(),text.end(),'\n',' ');
+        return "Content · "+text;
+    };
     gui::SignalLine line;
     line.text=original;line.complete=true;line.pattern_score=25.;
     gui::Signals signals;
     signals.update(line);
     check(gui::signal_display_text(signals.lines()[0])==restricted);
     check(signals.copy_text(0)==restricted);
-    check(gui::signal_records(signals)[0].cells.back().text==restricted);
+    check(gui::signal_records(signals)[0].cells.back().text==row_text(restricted));
     check(gui::signal_display_text(signals.lines()[0],true)==shellcode);
     check(signals.copy_text(0,true)==shellcode);
-    check(gui::signal_records(signals,true)[0].cells.back().text==shellcode);
+    check(gui::signal_records(signals,true)[0].cells.back().text==row_text(shellcode));
     // Changing the presentation never transforms the saveable original bytes.
     check(signals.copy_bytes(0)==Bytes(original.begin(),original.end()));
     check(gui::signal_display_text(signals.lines()[0],false)==restricted);
@@ -869,6 +873,8 @@ void received_text_boundary() {
     signals.clear();signals.update(line);
     check(gui::signal_display_text(signals.lines()[0])==restricted);
     check(signals.copy_text(0)==restricted && signals.copy_text(0,true)==shellcode);
+    check(gui::signal_records(signals)[0].cells[4].text==row_text(restricted));
+    check(gui::signal_records(signals,true)[0].cells[4].text==row_text(shellcode));
     check(signals.copy_raw_bits(0)==bits);
     check(signals.copy_bytes(0)==Bytes(original.begin(),original.end()));
 
@@ -877,7 +883,7 @@ void received_text_boundary() {
     signals.clear();signals.update(line);
     check(gui::signal_display_text(signals.lines()[0])==restricted);
     check(gui::signal_display_text(signals.lines()[0],true)==shellcode);
-    check(gui::signal_records(signals)[0].cells.back().text==restricted);
+    check(gui::signal_records(signals)[0].cells.back().text==row_text(restricted));
 
     // A transport diagnostic may already contain a restricted preview. The
     // shared receiver cache must preserve the original printable ASCII for
@@ -898,11 +904,38 @@ void received_text_boundary() {
     check(gui::signal_display_text(signals.lines()[0],true)==shellcode);
     check(text_inbox.items()[0].message.data==decoded.message.data);
 
+    // Pending and completed rows keep received lines inside a single content
+    // cell. Copy uses the original permitted line breaks and raw bytes survive.
+    gui::SignalLine pending;
+    pending.id=71;pending.text="hello\nstatus received;";pending.complete=false;
+    signals.clear();signals.update(pending);
+    auto rows=gui::signal_records(signals,true);
+    check(rows.size()==1 && rows[0].cells[1].text=="pending");
+    check(rows[0].cells[4].text=="Content · hello status received;");
+    check(!signals.copy_text(0));
+    pending.complete=true;pending.pattern_score=25.;signals.update(pending);
+    rows=gui::signal_records(signals);
+    check(rows[0].cells[4].text=="Content · hello status received_");
+    check(signals.copy_text(0)=="hello\nstatus received_");
+    rows=gui::signal_records(signals,true);
+    check(rows[0].cells[4].text=="Content · hello status received;");
+    check(signals.copy_text(0,true)=="hello\nstatus received;");
+    rows=gui::signal_records(signals,false);
+    check(rows[0].cells[4].text=="Content · hello status received_" &&
+          signals.copy_bytes(0)==Bytes(pending.text.begin(),pending.text.end()));
+
+    gui::SignalLine helper;
+    helper.id=72;helper.text="K1TEST\nstatus: @A";helper.helper_carrier=true;
+    signals.clear();signals.update(helper);
+    rows=gui::signal_records(signals,true);
+    check(rows[0].cells[1].text=="helper pending"&&rows[0].cells[4].text=="Content · K1TEST status_ @A");
+    check(signals.copy_text(0,true)=="K1TEST\nstatus_ @A"&&!signals.copy_raw_bits(0));
+
     gui::Inbox inbox;
     auto file=content(1,3);
-    file.message.kind=MessageKind::file;file.message.filename="name();&\xc3\xa9.bin";
+    file.message.kind=MessageKind::file;file.message.filename="name();&\xc3\xa9\nfile.bin";
     inbox.put(file);
-    check(gui::file_records(inbox)[0].cells[0].text=="name______.bin (3 B)");
+    check(gui::file_records(inbox)[0].cells[0].text=="3 B · Filename: name______ file.bin");
     check(inbox.items()[0].message.filename==file.message.filename);
     check(inbox.items()[0].message.data==file.message.data);
 }
@@ -1293,6 +1326,40 @@ void simulation_launch_defaults() {
           std::any_of(simulation.field(F::carrier).options.begin(),simulation.field(F::carrier).options.end(),
                       [](const auto& option){return option.enabled;}));
 }
+void received_clipboard_transition() {
+    using F=gui::ui::Field;using C=gui::ui::Command;
+    gui::Controller controller({.simulation=true});
+    auto& signals=const_cast<gui::Signals&>(controller.signals());
+    auto& inbox=const_cast<gui::Inbox&>(controller.inbox());
+    const std::string source="hello\nworld;";
+    auto message=content(77,source.size());message.authenticated=true;
+    message.message.data.assign(source.begin(),source.end());
+    inbox.put(message);
+    gui::SignalLine line;line.id=77;line.text=source;line.validated=true;
+    line.complete=true;line.reception_id=gui::id_label(message.message);
+    signals.update(line);
+    controller.select(F::wrong_key_admission,"strict");
+    controller.select(F::wrong_key_admission,"current");
+    controller.select(F::signals,"77");
+    controller.set_shellcode_mode(true);
+    check(controller.enabled(C::copy_signal)&&controller.enabled(C::paste_signal));
+    controller.activate(C::copy_signal);
+    auto services=controller.take_services();
+    check(services.size()==1&&services[0].kind==gui::ui::ServiceKind::clipboard&&services[0].value==source);
+    controller.activate(C::paste_signal);
+    check(controller.message_bytes()==message.message.data);
+    // A queued clipboard value and the pasted draft both lose the expanded
+    // character when Shellcode mode is withdrawn. LF and raw history survive.
+    controller.activate(C::copy_signal);
+    controller.set_shellcode_mode(false);
+    services=controller.take_services();
+    check(services.size()==1&&services[0].value=="hello\nworld_");
+    const std::string restricted="hello\nworld_";
+    check(controller.message_bytes()==Bytes(restricted.begin(),restricted.end()));
+    check(controller.field(F::short_bits_detail).text.ends_with("Expected text: 'hello world_'"));
+    check(controller.field(F::message).text==restricted);
+    check(inbox.items()[0].message.data==message.message.data);
+}
 void admission_browser_controller() {
     using F=gui::ui::Field;using C=gui::ui::Command;
     gui::Controller controller({.simulation=true});
@@ -1428,6 +1495,7 @@ int main() {
         retained_raw_bits();
         received_text_boundary();
         reversible_admission_history();
+        received_clipboard_transition();
         admission_browser_controller();
         required_gpu_policy();
         finite_duplex_policy();

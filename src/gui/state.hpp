@@ -135,6 +135,8 @@ bool signal_visible(const SignalLine&, WrongKeyAdmission);
 bool file_visible(const Inbox&, const Message&, WrongKeyAdmission);
 bool signal_byte_aligned(const SignalLine& line);
 std::string signal_display_text(const SignalLine& line, bool shellcode = false);
+// Single-line browser preview. Full text and clipboard retain permitted LF.
+std::string signal_display_row_text(const SignalLine& line, bool shellcode = false);
 std::string signal_status_label(const SignalLine& line);
 std::string signal_gap_label(const SignalLine& line);
 std::string signal_repair_label(const SignalLine& line);

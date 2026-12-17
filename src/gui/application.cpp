@@ -87,11 +87,10 @@ struct Application::Impl {
     std::uint64_t overlay_generation=0;
     bool service_active=false;
     ui::FieldState developer_mode,shellcode_mode,fast_mode;
-    void set_shellcode(bool value) {
-        if(value&&(!developer_mode.checked||(matrix_selected()&&!matrix_controller.private_ready())))return;
-        if(shellcode_mode.checked==value)return;
-        shellcode_mode.checked=value;
-        if(!value)for(auto it=service_routes.begin();it!=service_routes.end();) {
+    // Invalidate copies already handed to an adapter before it dispatches
+    // them. Cancelling only the eventual reply would be too late.
+    void revoke_clipboard() {
+        for(auto it=service_routes.begin();it!=service_routes.end();) {
             const auto& route=it->second;
             if(!route.valid) {++it;continue;}
             *route.valid=false;
@@ -101,6 +100,12 @@ struct Application::Impl {
             else controller.complete_service(std::move(cancelled));
             it=service_routes.erase(it);
         }
+    }
+    void set_shellcode(bool value) {
+        if(value&&(!developer_mode.checked||(matrix_selected()&&!matrix_controller.private_ready())))return;
+        if(shellcode_mode.checked==value)return;
+        shellcode_mode.checked=value;
+        if(!value)revoke_clipboard();
         controller.set_shellcode_mode(value&&!matrix_selected());
         fast_controller.set_shellcode_mode(value&&!matrix_selected());
         legacy_controller.set_shellcode_mode(value&&!matrix_selected());
@@ -280,7 +285,13 @@ bool Application::tick() {
 }
 bool Application::finished() const { return impl_->controller.ready_to_close()&&impl_->fast_controller.ready_to_close()&&impl_->legacy_controller.ready_to_close()&&impl_->matrix_controller.ready_to_close(); }
 int Application::result() const { return launch.smoke&&!impl_->passed?1:0; }
-void Application::close() { dismiss_overlay();impl_->resources.stop();impl_->controller.close();impl_->fast_controller.close();impl_->legacy_controller.close();impl_->matrix_controller.close();impl_->service_routes.clear();impl_->service_completion_routes.clear(); }
+void Application::close() {
+    dismiss_overlay();
+    impl_->revoke_clipboard();
+    impl_->resources.stop();
+    impl_->controller.close();impl_->fast_controller.close();impl_->legacy_controller.close();impl_->matrix_controller.close();
+    impl_->service_routes.clear();impl_->service_completion_routes.clear();
+}
 bool Application::closing() const { return impl_->controller.closing(); }
 void Application::edit(ui::Field field,std::string text) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
@@ -322,6 +333,7 @@ void Application::select(ui::Field field,std::string id) {
         const auto option=std::ranges::find(mode.options,id,&ui::Option::id);
         if(!mode.enabled||option==mode.options.end()||!option->enabled||mode.selected==id)return;
         dismiss_overlay();++impl_->mode_generation;
+        impl_->revoke_clipboard();
         // A received-content exception must be explicitly enabled in Matrix.
         if(impl_->matrix_selected()||id=="matrix")impl_->set_shellcode(false);
         if(impl_->regular_selected()) {
@@ -559,7 +571,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
     if(declaration.developer_only&&!impl_->developer_mode.checked)view.visible=false;
     if(declaration.command==ui::Command::matrix_previous_text_page||declaration.command==ui::Command::matrix_next_text_page)
-        view.visible=view.visible&&!field(ui::Field::matrix_signal_detail).display_text.empty();
+        view.visible=view.visible&&(impl_->matrix_controller.enabled(ui::Command::matrix_previous_text_page)||
+                                    impl_->matrix_controller.enabled(ui::Command::matrix_next_text_page));
     if(impl_->developer_mode.checked&&
        (declaration.field==ui::Field::matrix_qr_brightness||declaration.bitmap==ui::Bitmap::matrix_qr))
         view.visible=false;
@@ -598,7 +611,7 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         }
     }
     if(declaration.kind==ui::Kind::text&&!state.display_text.empty()) {
-        if(declaration.field==ui::Field::matrix_signal_detail)view.label="Details · "+state.display_text;
+        if(declaration.field==ui::Field::matrix_signal_detail)view.label=state.display_text;
         else if(declaration.field==ui::Field::doppler)view.label="Doppler · "+state.display_text;
         else if(declaration.field==ui::Field::helper_power)view.label="Helper Carrier Power · "+state.display_text;
         else if(declaration.field==ui::Field::snr||declaration.field==ui::Field::planner_target)
@@ -625,7 +638,7 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         if(!current.empty())view.label=current;
         const bool available=enabled(declaration.command);
         view.enabled=view.enabled&&available;
-        if(declaration.command==ui::Command::acknowledge_key_failure||
+        if(declaration.command==ui::Command::acknowledge_key_failure||declaration.command==ui::Command::matrix_toggle_signal_text||
            declaration.command==ui::Command::matrix_use_text_draft||declaration.command==ui::Command::matrix_use_bits_draft)
             view.visible=view.visible&&available;
     }

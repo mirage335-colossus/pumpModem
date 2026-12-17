@@ -441,8 +441,11 @@ excluded from saved file bytes. XZ metadata, including decoded block
 sizes, is interpreted only after physical completion; it never chooses modem
 framing, allocation or completion. UTF-8, newlines and file bytes keep their exact
 values after compression and bounded post-completion decompression.
-The GUI Signals browser shows received signals only. A single click copies a
-completed text message; Paste as message restores it to the composer. Files in
+The GUI Signals browser shows received signals only. Receiver status and
+the labelled preview occupy separate cells. Received line breaks become
+spaces in the preview and suite log. A single click copies a completed text
+message with its permitted line breaks. **Paste as message** restores the
+filtered text to the composer. Files in
 memory lists completed attachments and locally retained generated files, with
 their direction and filenames. Text messages appear in Signals.
 Pending rows remain unavailable for copy/save. QR brightness offers Normal, Dim,
