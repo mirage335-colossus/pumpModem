@@ -69,7 +69,10 @@ struct ManualGuardProjection {
 
     static bool supports(const Profile& p) {
         return !p.coded_mfsk && p.iq_rate() == 32000 && !p.long_tone_energy() &&
-               !p.fhss.enabled() && !p.hopping && p.position_pool == PositionPool::hf_wide_352;
+               !p.hopping && p.position_pool == PositionPool::hf_wide_352 &&
+               // DATA and its timing margin fit clear of the retune. Each
+               // 16 ms look estimates a fresh envelope, even within a word.
+               (!p.fhss.enabled() || p.flat_offset() >= 2 * n);
     }
 
     static float strength(std::span<const Sample, n> samples) {

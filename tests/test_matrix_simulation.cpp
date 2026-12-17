@@ -2197,20 +2197,28 @@ void console_carrier_observed_after_channel() {
     }
 }
 
-void console_beacon_simulation(bool pilots, std::int64_t unix_seconds, std::string_view text) {
+void console_beacon_simulation(bool pilots, std::int64_t unix_seconds, std::string_view text,
+                               std::string_view hopping_oscillator={}) {
     using namespace datapump;
     using namespace datapump::matrix;
+    const bool hopping_pilots=!hopping_oscillator.empty();
+    const bool wide_search=hopping_oscillator=="cb-ssb";
     const CarrierSettings carrier=pilots ?
-        CarrierSettings{.data_watts=.002, .helper_watts=1500., .callsign="blah"} :
+        CarrierSettings{.data_watts=.002, .helper_watts=hopping_pilots?40.:1500., .callsign="blah"} :
         CarrierSettings{.data_watts=4., .helper_watts=4., .callsign="blah", .aux_only="+3dB"};
-    LinkInputs link{.transmit_dbm=10*std::log10(1000*carrier.data_watts), .path_loss_db=20,
+    LinkInputs link{.transmit_dbm=10*std::log10(1000*carrier.data_watts), .path_loss_db=hopping_pilots?100.:20.,
         .noise_dbm_hz=-165, .reserve_db=3, .shift_hz=14e6,
         .baseband_oscillator="crystal", .shift_oscillator="ic-7100", .spread=pilots ? "none" : "ft8-disturbed"};
     if(!pilots)link.fhss.mode=FhssMode::fcc;
+    if(hopping_pilots) {
+        link.shift_oscillator=hopping_oscillator;
+        link.fhss={.mode=FhssMode::fcc,.dwell_ms=400};
+    }
     const auto plan=plan_link(link,Profile{.address_mode=AddressMode::utc});
     const auto& profile=plan.profile;
     auto search=plan.search;
-    require(plan.fits && profile.fhss.enabled()!=pilots && !search.configured_start &&
+    search.track_helper=pilots;
+    require(plan.fits && profile.fhss.enabled()==(!pilots||hopping_pilots) && !search.configured_start &&
             !search.acquisition_window_samples,
             "Matrix beacon Console case bypassed automatic blind acquisition");
     search.compute=Compute::cpu;
@@ -2222,7 +2230,7 @@ void console_beacon_simulation(bool pilots, std::int64_t unix_seconds, std::stri
     apply_declared_simulation(simulation,plan);
     simulation.scheduled_data_utc=UtcTime{std::chrono::seconds{unix_seconds}};
     simulation.carrier=carrier;
-    if(pilots)require(profile.iq_rate()==32000 && !profile.coded_mfsk && simulation.channel==Channel::flat &&
+    if(pilots)require(profile.iq_rate()==(wide_search?8000:32000) && !profile.coded_mfsk && simulation.channel==Channel::flat &&
             simulation.oscillators && simulation.oscillators->clock_bound_ppm>0 &&
             simulation.oscillators->phase_rad_sqrt_s>0 && simulation.oscillators->wander,
             "Matrix flat Helper fixture lost the short FSK grid or declared oscillators");
@@ -2258,6 +2266,31 @@ void console_beacon_simulation(bool pilots, std::int64_t unix_seconds, std::stri
     require(!processing.input_gaps && std::ranges::equal(decoded,payloads) &&
             completions==1 && callsigns>0 && processing.received>=completed_through,
             "Matrix beacon declared simulation lost DATA, measured callsign or physical closure");
+    const auto& tune=processing.helper_tuning;
+    if(wide_search)
+        require(tune && tune->locks && tune->scans && tune->predictions>1 &&
+                std::abs(tune->offset_hz)>350 && std::abs(tune->last_residual_hz)<5.,
+                "Matrix did not acquire and follow the off-frequency FHSS Helper");
+    else require(!tune,"Matrix ran a wide pilot scan on a narrow or Aux-only link");
+    if(wide_search) {
+        // A shifted 1.5 kHz Auxiliary line would fold through Nyquist
+        // before reaching the selected IF on this 8 kHz capture.
+        simulation.oscillators->rf_bound_ppm=200.;
+        bool rejected=false;
+        try {
+            simulate(profile,Crypto::amateur(),search,payloads,simulation,[](SessionUpdate){});
+        } catch(const std::invalid_argument& e) {
+            rejected=std::string_view(e.what()).find("exceeds the sampled RF band")!=std::string_view::npos;
+        }
+        require(rejected,"Matrix allowed an aliased Helper scene to steer a simulated receiver");
+    } else if(hopping_pilots) {
+        simulation.wrong_key_control=true;
+        simulate(profile,Crypto::amateur(),search,payloads,simulation,[](SessionUpdate update) {
+            for(const auto& receipt:update.receipts)
+                require(receipt.decision!=Decision::data && receipt.decision!=Decision::complete,
+                        "Matrix admitted wrong-key DATA while suppressing FHSS pilots");
+        });
+    }
 }
 
 void console_beacon_simulations() {
@@ -2268,6 +2301,8 @@ void console_beacon_simulations() {
     // APSK symbols. A raw arrival fit used to split this message in three.
     console_beacon_simulation(true,1'797'460'502,text);
     console_beacon_simulation(true,1'800'000'000,"fox");
+    console_beacon_simulation(true,1'800'000'000,"fox","ic-7100");
+    console_beacon_simulation(true,1'800'000'000,"a","cb-ssb");
 }
 
 void mfsk_strong_carrier_keeps_data_sensitivity() {

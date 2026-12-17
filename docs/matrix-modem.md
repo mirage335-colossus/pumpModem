@@ -5265,6 +5265,55 @@ message closure. The wide EME simulation tuner can use the midpoint of
 a strong measured pilot pair to center its next frequency trial. Ordinary
 keyed DATA still confirms tuning. No joint decoding is performed.
 
+**Helper tuning with a wide oscillator search.** With Console pilots on
+and a carrier search wider than ±120 Hz, the 8, 16 and 32 kHz receivers
+look for the two pilots at ±1,250 Hz before the Auxiliary monitor and
+DATA scorer. Matrix Processing reports the tuning offset, scan steps,
+locks, simulated hop predictions and residual error. Aux only and narrow
+searches keep the ordinary receiver. The separate wide EME coarse scan
+above retains its own settling and keyed confirmation.
+
+The simulated receiver tunes the noisy mixture and applies an 8 ms
+low-pass filter with a 1,750 Hz cutoff and 4 ms delay. This selected
+band passes the pilots and the beacon when centered. It does not model
+a particular radio's filter or tuning latency. A scene whose shifted
+Helper sidebands would alias at the input sample rate is rejected.
+The receiver tests overlapping dial positions in 600 Hz steps. Two
+32 ms observations must agree on pilot spacing, relative level and
+center. A measured correction affects subsequent samples only. The
+public DATA search, clock and quiet requirements stay in force.
+
+For simulated FHSS the matched receiver uses its nominal dial changes.
+At first it scales the measured offset by the dial ratio. With enough
+frequency diversity it estimates the slope separately from a common
+offset. Each hop discards partial phase observations. Short outages
+retain the estimate. Two seconds without a pair releases lock and
+resumes acquisition, with periodic returns to the last working setting.
+No actual oscillator error, payload or callsign is supplied to this fit.
+Live audio adjusts the digital mixer before resampling and resets on
+capture gaps. It has no nominal hardware dial events or physical radio
+control. Both pilots must reach the audio input. A 2.2 kHz filter
+cannot pass the 2.5 kHz pilot pair together.
+
+In a native 14 MHz flat simulation with Fake FCC at 400 ms, 2 mW DATA,
+40 W total, 100 dB loss, −165 dBm/Hz noise and 3 dB reserve, CB-SSB
+put the beacon about 484 Hz off center in one realization. Before tuning
+the ±150 Hz monitor reported no Auxiliary observations. With seed 1 and
+UTC second 1,800,000,000 the receiver acquired the pilots in 0.626 s,
+predicted 491 changes during a single long DATA word, resolved `blah`
+and scored closure. One repeat with a 30% obstruction probability per
+dwell (loss fixture 75) retained all 491 predictions, decoded the callsign
+and closed DATA. With `fox` and no obstructions, all three words and
+the callsign were received over 1,475 predicted changes. A 144 MHz
+comparison acquired about 5 kHz of offset
+on the 32 kHz clock. At 14 MHz the native Console also showed the decoded
+callsign and closed DATA with the IC-7100 model, both at 40 W total
+and with 40 mW DATA and +3 dB Aux only. The three Automatic runs used
+CPU channel rendering and Vulkan energy scoring on RADV RENOIR.
+These are simulated examples, with fresh noise on each run. Acquisition
+can consume the first records of a short signal. A live-path PCM fixture
+tracked a +460 Hz pair and released lock after the pilots stopped.
+
 At 8, 16 and 32 kHz the Auxiliary monitor filters before reducing to
 800 samples/s. It first mixes to the Auxiliary center and averages pairs
 or groups of four at the two higher rates. This puts both pilot beats
@@ -5393,12 +5442,18 @@ look power. The full DATA search must end at least three 31.25 Hz bins
 inside the pilot frequency. Wider searches lack this protection. The fit
 needs no decoded beacon, transmitter settings or change to the DATA calendar.
 
-The short non-hopping 32 kHz FSK grid uses the same cubic fit on 512
+The short 32 kHz FSK grid uses the same cubic fit on 512
 samples per look. It probes every fourth sample, then checks the full
 look before subtracting anything. The fit requires the wide HF pool
 with more than three bins between the pilots and the full search,
-including carrier and spread bins. Long holds and the experimental
-sample-grid phase search are excluded. Normalization uses the residual
+including carrier and spread bins. For external FHSS, the DATA guard
+must span at least two 16 ms looks. Each fit starts fresh, so no pilot
+phase estimate is carried across a retune. At 14 MHz with the IC-7100
+and the same 40 W settings, the 400 ms hopping `fox` control improved
+from zero to three decoded words and scored closure. Neither a wrong-key
+control nor a carrier-only check at +12.3 Hz with per-hop phase changes
+produced DATA or closure. Long holds and the experimental sample-grid
+phase search are excluded. Normalization uses the residual
 DATA-band median. All frequency trials in the subsequent arrival fit
 share one conditioned copy of the observed word and its timing margins.
 The input to the Auxiliary monitor and spectrum display is unchanged.

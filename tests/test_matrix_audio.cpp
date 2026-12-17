@@ -1736,6 +1736,55 @@ constexpr datapump::matrix::Profile crystal_audio_profile() {
         .waveform = Waveform::mid_15, .wide_if_capture = true};
 }
 
+void require_live_pilot_tuning() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const auto profile = crystal_audio_profile();
+    const auto key = Crypto::amateur();
+    auto search = plan_search_for_profile({.path_loss_db = 130., .shift_hz = 30.e6,
+        .baseband_oscillator = "crystal", .shift_oscillator = "crystal", .experimental_daily_carrier = true}, profile);
+    search.compute = Compute::cpu;
+    search.keep_detector = false;
+    search.workers = 2;
+    // The public guarded capture supports this deliberately off-center pair.
+    search.carrier_radius_hz = 565;
+    search.long_carrier_wander_hz = std::min(search.long_carrier_wander_hz, 565.f);
+    constexpr double error_hz = 460.;
+    const double center = profile.receive_audio_center_hz();
+    captured.assign(7 * rate / 2, 0.f);
+    // Two steady pilots with the specified -3 dB relative power, followed
+    // by a dropout longer than the tracking hold time.
+    for (std::size_t n = 0; n < rate; ++n) {
+        const double t = double(n) / rate;
+        captured[n] = float(.2 * std::cos(2 * std::numbers::pi * (center + 1250 + error_hz) * t) +
+                            .2 * std::sqrt(.5) * std::cos(2 * std::numbers::pi * (center - 1250 + error_hz) * t));
+    }
+    fixture_iq_rate = profile.iq_rate();
+    capture_segments = {{0, UtcTime{seconds{1'800'000'000}}}};
+    const auto old_passband = capture_passband;
+    capture_passband = profile.capture_audio_high_hz();
+    std::optional<HelperTuningReport> locked, final;
+    for (bool enabled : {true, false}) {
+        search.track_helper = enabled;
+        processed_iq_samples.store(0);
+        listen(profile, key, search, "fixture", [&](SessionUpdate update) {
+            processed_iq_samples.store(update.processing.received);
+            const auto& report = update.processing.helper_tuning;
+            if (report && report->tracking && std::abs(report->offset_hz - error_hz) < 3.) locked = report;
+            final = report;
+        });
+        if (enabled && (!locked || !locked->scans || !locked->recenters || !final || final->tracking))
+            throw std::runtime_error("Matrix live pilot pair did not acquire the positive dial error and release on dropout");
+        if (!enabled && final)
+            throw std::runtime_error("Matrix live receive reported pilot tuning with tracking disabled");
+    }
+    capture_passband = old_passband;
+    capture_segments.clear();
+    captured.clear();
+    fixture_iq_rate = sample_rate;
+}
+
 void require_wide_if_conversion() {
     using namespace std::chrono;
     using namespace datapump;
@@ -2164,6 +2213,11 @@ int main(int argc, char* argv[]) {
             std::cout << "Matrix Helper carrier PCM passed.\n";
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--live-pilot") {
+            require_live_pilot_tuning();
+            std::cout << "Matrix live pilot tuning passed.\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--coded-audio") {
             require_extended_calibrated_transmit();
             std::cout << "Matrix coded MFSK calibrated PCM passed.\n";
@@ -2298,6 +2352,7 @@ int main(int argc, char* argv[]) {
         if (closures != 2)
             throw std::runtime_error("receiver did not close both episodes after scored quiet blocks");
         require_utc_capture();
+        require_live_pilot_tuning();
 
         const std::array message_words{first_word, second_word};
         const auto before_message_tx = playback_calls.load();

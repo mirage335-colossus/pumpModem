@@ -12,6 +12,7 @@
 #include "datapump/types.hpp"
 #include "message_train.hpp"
 #include "observation.hpp"
+#include "pilot_tuner.hpp"
 #include "search_fft.hpp"
 #include "tone_observation.hpp"
 #include "tone_transition.hpp"
@@ -606,6 +607,7 @@ public:
         std::optional<UtcTime> utc;
         CaptureUtcSource utc_source = CaptureUtcSource::unavailable;
         std::optional<double> uncertainty_seconds{};
+        std::optional<HelperTuningReport> helper_tuning{};
     };
     explicit IqQueue(double iq_rate) : sample_limit_(std::ceil(iq_rate * iq_queue_seconds)) {}
     bool put(Item item, bool may_block, std::stop_token stop) {
@@ -654,6 +656,8 @@ public:
                 const auto next_size = items_.front().iq.size();
                 if (next_size > push_chunk_samples - item.iq.size()) break;
                 item.iq.insert(item.iq.end(), items_.front().iq.begin(), items_.front().iq.end());
+                if (items_.front().helper_tuning)
+                    item.helper_tuning = items_.front().helper_tuning;
                 queued_samples_ -= next_size;
                 items_.pop_front();
                 ++taken_packets;
@@ -771,6 +775,7 @@ class CaptureConverter {
     IqResamplers input_;
     std::optional<IqResamplers> interpolation_;
     std::uint32_t interpolation_clock_scale_;
+    std::optional<double> mix_phase_;
 
 public:
     explicit CaptureConverter(const Profile& profile)
@@ -796,16 +801,19 @@ public:
 
     template<class Consume>
     void process(std::span<const float> input, std::uint64_t& input_frame, double center_hz,
-                 const Consume& consume, std::stop_token stop, bool end = false) {
+                 const Consume& consume, std::stop_token stop, bool end = false, bool continuous_phase = false) {
         std::vector<float> real(input.size()), imag(input.size());
-        double phase = detail::audio_carrier_phase(center_hz, input_frame);
+        double phase = continuous_phase && mix_phase_ ? *mix_phase_ :
+            detail::audio_carrier_phase(center_hz, input_frame);
         const double phase_step = 2 * std::numbers::pi * center_hz / audio_sample_rate;
         for (std::size_t i = 0; i < input.size(); ++i) {
             real[i] = 2 * input[i] * static_cast<float>(std::cos(phase));
             imag[i] = -2 * input[i] * static_cast<float>(std::sin(phase));
             phase += phase_step;
             if (phase > std::numbers::pi) phase -= 2 * std::numbers::pi;
+            if (continuous_phase && phase < -std::numbers::pi) phase += 2 * std::numbers::pi;
         }
+        if (continuous_phase) mix_phase_ = phase;
         input_frame += input.size();
 
         const auto assemble = [&](std::span<const float> r, std::span<const float> i) {
@@ -995,13 +1003,18 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     std::atomic<bool> capture_may_block{false};
     const double center_frequency = profile.receive_audio_center_hz();
     CaptureConverter converter(profile);
+    std::optional<detail::PilotTuner> pilot_tuner;
+    if (detail::PilotTuner::eligible(profile, search))
+        pilot_tuner.emplace(profile, search.carrier_radius_hz, true);
     const auto iq_passband_hz = converter.passband_hz();
     std::uint64_t input_frame = 0;
     std::uint64_t samples_since_update = 0;
     CaptureUtcSource capture_utc_source = CaptureUtcSource::unavailable;
+    std::optional<HelperTuningReport> helper_tuning;
     const auto processing = [&] {
         auto state = receiver.processing();
         state.capture_utc_source = capture_utc_source;
+        state.helper_tuning = helper_tuning;
         return state;
     };
     const auto publish = [&](std::vector<Receipt> receipts = {}) {
@@ -1040,6 +1053,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                 if (item->discontinuity) {
                     receiver.discontinuity();
                     capture_utc_source = CaptureUtcSource::unavailable;
+                    helper_tuning.reset();
                     samples_since_update = 0;
                     publish();
                     continue;
@@ -1048,6 +1062,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     receiver.set_capture_utc(*item->utc, item->uncertainty_seconds);
                     capture_utc_source = item->utc_source;
                 }
+                if (item->helper_tuning) helper_tuning = item->helper_tuning;
                 auto receipts = receiver.push(item->iq, stop, iq_queue.pending_samples());
                 samples_since_update += item->iq.size();
                 if (update && (!receipts.empty() || samples_since_update >= iq_rate / 4)) {
@@ -1070,6 +1085,10 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::optional<CaptureDate> date;
             const auto deliver_iq = [&](std::vector<Sample> iq) {
                 IqQueue::Item packet;
+                if (pilot_tuner) {
+                    pilot_tuner->observe(iq, stop);
+                    packet.helper_tuning = pilot_tuner->report();
+                }
                 if (date) {
                     // An output may need future PCM for filter support. Its
                     // timestamp is the source coordinate, not that future PCM.
@@ -1104,6 +1123,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     if (!iq_queue.put(std::move(gap), capture_may_block.load(), stop) && !stop.stop_requested())
                         throw CaptureOverflow("Matrix converted-IQ queue overflowed at capture discontinuity");
                     converter = CaptureConverter(profile);
+                    if (pilot_tuner) pilot_tuner.emplace(profile, search.carrier_radius_hz, true);
                     input_frame = 0;
                     next_iq = 0;
                     date.reset();
@@ -1113,7 +1133,19 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     date = item->date;
                     dated_pcm = input_frame;
                 }
-                converter.process(item->samples, input_frame, center_frequency, deliver_iq, stop);
+                if (!pilot_tuner) {
+                    converter.process(item->samples, input_frame, center_frequency, deliver_iq, stop);
+                } else {
+                    // Apply a measured correction only to subsequent PCM. Small
+                    // chunks bound feedback latency even with a large host packet.
+                    constexpr std::size_t tuning_chunk = audio_sample_rate / 100;
+                    for (std::size_t first = 0; first < item->samples.size() && !stop.stop_requested();) {
+                        const auto count = std::min(tuning_chunk, item->samples.size() - first);
+                        converter.process(std::span(item->samples).subspan(first, count), input_frame,
+                            center_frequency + pilot_tuner->offset_hz(), deliver_iq, stop, false, true);
+                        first += count;
+                    }
+                }
             }
         } catch (...) {
             converter_failure = std::current_exception();

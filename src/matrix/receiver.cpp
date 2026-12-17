@@ -1152,7 +1152,7 @@ struct Receiver::Impl {
     bool manual_guard_enabled() const {
         // The normalized 32 kHz profiles place the pilots at ±125 Hz and
         // Auxiliary at 150 Hz. Never fit a guard overlapping the full public
-        // DATA search, or across a physical RF retune.
+        // DATA search. Each fit is local to a single FFT cell.
         if (search.fine_phase_search || !detail::ManualGuardProjection::supports(profile)) return false;
         const auto first = profile.position_begin();
         const auto last = first + profile.position_extent() - 1;

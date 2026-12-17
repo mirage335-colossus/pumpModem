@@ -3,6 +3,7 @@
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/receiver.hpp"
 #include "../src/channel_random_process.hpp"
+#include "../src/matrix/pilot_front_end.hpp"
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -17,6 +18,59 @@ namespace {
 using namespace datapump::matrix;
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+void check_pilot_tuning(Waveform waveform) {
+    Profile profile{.waveform=waveform};
+    profile.rf_shift_hz=60.e6;
+    Search search;
+    search.carrier_radius_hz=2600;
+    require(!detail::PilotTuner::eligible(profile,search),"Matrix tuned without a pilot request");
+    search.track_helper=true;
+    require(detail::PilotTuner::eligible(profile,search),"Matrix skipped wide Helper acquisition");
+    search.carrier_radius_hz=20;
+    require(!detail::PilotTuner::eligible(profile,search),"Matrix scanned an already narrow oscillator envelope");
+    const auto rate=profile.iq_rate();
+    detail::PilotFrontEnd radio(profile,2600.);
+    require(radio.working_bytes()<=64*1024,"Matrix pilot tuning exceeded workspace allowance");
+    std::mt19937 random(8);
+    std::normal_distribution<float> noise(0,.02f);
+    const auto send=[&](int ms, double hz, unsigned pilots, double phase) {
+        std::vector<Sample> samples(rate*ms/1000);
+        for(std::size_t i=0;i<samples.size();++i) {
+            const double t=2*std::numbers::pi*i/rate;
+            samples[i]={noise(random),noise(random)};
+            if(pilots)samples[i]+=Sample(std::polar(1.,phase+(hz+1250)*t));
+            if(pilots==2)samples[i]+=Sample(std::polar(.708,phase+(hz-1250)*t));
+        }
+        for(std::size_t i=0;i<samples.size();i+=137)
+            radio.process(std::span(samples).subspan(i,std::min<std::size_t>(137,samples.size()-i)),{});
+    };
+    send(480,0,0,0);
+    send(480,510,1,0);
+    require(!radio.report().locks,"Matrix noise or a single tone steered the receiver");
+    send(1600,2340,2,1.7);
+    const auto& state=radio.report();
+    require(state.tracking && state.locks==1 && state.scans && std::abs(state.offset_hz-2340)<1.,
+            "Matrix failed to acquire both pilots beyond the initial IF");
+    // At the next retune no samples have yet arrived. A hidden dwell
+    // supplies no phase, frequency or callsign evidence to the predictor.
+    radio.select_dial(40.e6);
+    require(state.predictions==1 && std::abs(state.offset_hz-1560)<1.,
+            "Matrix did not predict the next dial from the observed fractional error");
+    send(400,0,0,0);
+    radio.select_dial(40.e6);
+    radio.select_dial(55.e6);
+    require(state.predictions==2 && state.tracking && std::abs(state.offset_hz-2145)<1.,
+            "Matrix lost the last good measurement across an obstructed dwell");
+    send(400,2145,2,-2.6);
+    require(state.locks==1 && std::abs(state.last_residual_hz)<1.,
+            "Matrix did not resume tracking after a hop phase reset");
+    send(2100,0,0,0);
+    require(!state.tracking,"Matrix retained a stale pilot lock");
+    send(1600,-2280,2,.5);
+    require(state.locks==2 && state.tracking && std::abs(state.offset_hz+2280)<1.,
+            "Matrix failed to reacquire on the opposite side of the nominal dial");
 }
 std::optional<AuxiliaryObservation> feed(AuxiliaryMonitor& monitor, const std::vector<Sample>& iq,
                                         std::uint64_t first = 0) {
@@ -397,6 +451,7 @@ void check_keyed(const datapump::Crypto& key) {
 }
 int main() {
     try {
+        for(auto rate:{Waveform::mid_15,Waveform::fast_31,Waveform::fast_62})check_pilot_tuning(rate);
         Profile p;
         p.waveform=Waveform::standard;
         exercise(p,0);

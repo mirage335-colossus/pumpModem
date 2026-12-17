@@ -1594,10 +1594,16 @@ struct Controller::Impl {
         if(!policy)return {};
         return datapump::matrix::ClockSync{*policy,clock_sync::parse_audio_error(settings.audio_error.value_or("default"))};
     }
+    bool track_console_pilots() const {
+        const auto& power=fields[index(Field::matrix_carrier_power)].selected;
+        return fields[index(Field::matrix_aux_only)].selected=="Off"&&power!="0"&&
+            std::stod(power)>declared_fsk_watts().value_or(0.);
+    }
     datapump::matrix::Search link_search(const datapump::matrix::Profile& waveform) const {
         auto search=applied_link?applied_link->search:
             datapump::matrix::plan_search_for_profile(link_inputs(accepted_link_settings),waveform);
         search.clock_sync=arrival_guidance(accepted_link_settings);
+        search.track_helper=track_console_pilots();
         return search;
     }
     void show_list_feedback(std::string message) {
@@ -2916,6 +2922,13 @@ struct Controller::Impl {
             <<std::fixed<<std::setprecision(3)<<processing.elapsed_seconds<<" s";
         if(processing.process_cpu_percent)
             text<<" · process CPU avg "<<std::setprecision(1)<<*processing.process_cpu_percent<<'%'<<std::setprecision(3);
+        if(const auto& tune=processing.helper_tuning) {
+            text<<"\nHelper "<<(processing.simulation_work?"RX tuning":"audio tuning")<<" · "
+                <<(tune->tracking?"tracking":tune->locks?"last lock":"searching")<<" · "
+                <<tune->offset_hz<<" Hz · "<<tune->scans<<" scan steps · "<<tune->locks<<" locks · "
+                <<tune->predictions<<" hop predictions · "<<tune->recenters<<" corrections";
+            if(tune->locks)text<<" · last residual "<<tune->last_residual_hz<<" Hz";
+        }
         if(processing.rolling_projection) {
             const auto [cpu,gpu]=rolling_cell_counts(processing);
             text<<"\nRolling cells · CPU "<<cpu<<" / GPU "<<gpu;
@@ -3917,8 +3930,13 @@ void Controller::select(Field field,std::string value) {
     }
     if(state.selected==value)return;
     const auto previous=state.selected;
+    const bool had_pilots=carrier_control&&impl_->track_console_pilots();
     state.selected=std::move(value);
-    if(carrier_control) {impl_->carrier_changed();return;}
+    if(carrier_control) {
+        impl_->carrier_changed();
+        if(had_pilots!=impl_->track_console_pilots())restart_live();
+        return;
+    }
     if(field==Field::matrix_cdma_channel) {
         // Rekey without replacing manual waveform or receiver search settings.
         const auto channel=static_cast<unsigned>(std::stoul(state.selected));

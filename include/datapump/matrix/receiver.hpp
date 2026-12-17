@@ -85,6 +85,9 @@ struct Search {
     float energy_cutoff = 6.7f;
     float coherent_cutoff = 20.f;
     bool helper_assistance = false; // Additional measured carrier hypothesis only.
+    // Receiver requests acquisition of the Console pilot pair. No transmit
+    // powers, beacon contents or realized oscillator errors accompany it.
+    bool track_helper = false;
     bool configured_start = false;
     // A configured UTC comparison beginning at first DATA can supply the
     // opening index as well as the key address.
@@ -373,7 +376,15 @@ struct SimulationWork {
     std::string render_status;
 };
 
+struct HelperTuningReport {
+    std::uint64_t scans = 0, locks = 0, predictions = 0, recenters = 0;
+    std::uint64_t first_lock_sample = 0;
+    double offset_hz = 0, last_residual_hz = 0;
+    bool tracking = false;
+};
+
 struct Processing {
+    std::optional<HelperTuningReport> helper_tuning{};
     Work schedule, projection, cpu, gpu, coherent, statistical, timing, helper;
     Work opening_verification, coherent_opening_verification;
     std::uint64_t opening_rejections = 0, coherent_opening_rejections = 0;

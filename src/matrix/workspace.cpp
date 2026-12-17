@@ -8,6 +8,7 @@
 #include "carrier_correction.hpp"
 #include "coded_mfsk.hpp"
 #include "guard_projection.hpp"
+#include "pilot_tuner.hpp"
 #include "carrier_trajectory.hpp"
 #include "restart_scoring.hpp"
 
@@ -110,6 +111,10 @@ std::size_t workspace_budget_bytes(unsigned percent) {
 
 std::uint64_t estimate_workspace_bytes(const Profile& profile, const Search& search,
                                       WorkspaceUse use, std::optional<WorkspaceCarrier> carrier) {
+    // One 32 ms look, window, double-length FFT and plan, power bins
+    // and the simulated IF history. The largest supported clock is 32 kHz.
+    if (detail::PilotTuner::eligible(profile, search))
+        use.simulation_source_bytes = add(use.simulation_source_bytes, 64 * 1024);
     const auto tones = std::uint64_t{profile.tone_count()};
     const auto samples = std::uint64_t{profile.max_word_samples()};
     const auto bins = std::uint64_t{2 * cell_samples};
