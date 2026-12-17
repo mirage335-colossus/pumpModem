@@ -1,0 +1,69 @@
+# Output of 30-rbn-occupancy.py (measured-data analysis; see the program docstring for limits)
+# Run 2026-12-17 on RBN archives 20231125.zip (CQ WW DX CW 2023, Saturday, contest from 00:00 UTC) and 20231122.zip (Wednesday, no major CW contest),
+# downloaded from https://data.reversebeacon.net/rbn_history/ (temporary copies, not stored). Command: python3 -I 30-rbn-occupancy.py 20231125.zip 20231122.zip
+==============================================================================
+file: 20231125.csv  CW spots: 5094788
+spots per second (24 h mean): 59.0
+distinct spotted CW stations: 38176
+distinct skimmers: 220
+
+reported SNR (dB, CW Skimmer 500 Hz reference) percentiles:
+  p0=-2  p1=4  p5=7  p10=9  p25=14  p50=22  p75=30  p90=37  p99=50  p100=207
+  counts at low SNR: -2 dB:16, -1 dB:248, 0 dB:1184, 1 dB:3954, 2 dB:11218, 3 dB:25864, 4 dB:45698, 5 dB:67293, 6 dB:87338, 7 dB:105015, 8 dB:118895, 9 dB:131268, 10 dB:140120
+  per-skimmer 1st-percentile SNR, skimmers with >=2000 spots (n=195): median 4.0, range 0..12 dB
+
+reported speed (WPM) percentiles:
+  p1=17  p5=25  p10=26  p25=29  p50=31  p75=34  p90=37  p95=38  p99=41
+
+--- 80m, 3500-3600 kHz: 810836 spots
+  global union, busiest 10-min window (UTC 04:00): 473 distinct calls in 100 kHz = 4.7 per kHz; busiest 1-kHz bins: [15, 13, 13, 13, 13]
+  single skimmer DE1LON (17602 spots on band): busiest window UTC 04:00, 176 distinct calls over 72.4 kHz = 2.4 per kHz; densest 5 kHz holds 20 (4.0 per kHz)
+    nearest-neighbour spacing of spotted calls (Hz): p10=100 p25=250 median=400 p75=400; share <=200 Hz: 20%; share <=500 Hz: 85%
+
+--- 40m, 7000-7060 kHz: 1123923 spots
+  global union, busiest 10-min window (UTC 22:10): 659 distinct calls in 60 kHz = 11.0 per kHz; busiest 1-kHz bins: [29, 25, 23, 23, 22]
+  single skimmer DE1LON (20999 spots on band): busiest window UTC 02:20, 150 distinct calls over 58.8 kHz = 2.6 per kHz; densest 5 kHz holds 18 (3.6 per kHz)
+    nearest-neighbour spacing of spotted calls (Hz): p10=100 p25=300 median=300 p75=400; share <=200 Hz: 22%; share <=500 Hz: 84%
+
+--- 20m, 14000-14070 kHz: 993738 spots
+  global union, busiest 10-min window (UTC 12:00): 620 distinct calls in 70 kHz = 8.9 per kHz; busiest 1-kHz bins: [22, 22, 22, 22, 22]
+  single skimmer DE1LON (14500 spots on band): busiest window UTC 11:40, 176 distinct calls over 69.1 kHz = 2.5 per kHz; densest 5 kHz holds 19 (3.8 per kHz)
+    nearest-neighbour spacing of spotted calls (Hz): p10=200 p25=300 median=400 p75=500; share <=200 Hz: 12%; share <=500 Hz: 83%
+
+--- 15m, 21000-21070 kHz: 924284 spots
+  global union, busiest 10-min window (UTC 13:00): 667 distinct calls in 70 kHz = 9.5 per kHz; busiest 1-kHz bins: [25, 23, 23, 22, 22]
+  single skimmer JN1ILK (13670 spots on band): busiest window UTC 08:00, 165 distinct calls over 69.0 kHz = 2.4 per kHz; densest 5 kHz holds 17 (3.4 per kHz)
+    nearest-neighbour spacing of spotted calls (Hz): p10=0 p25=300 median=400 p75=500; share <=200 Hz: 18%; share <=500 Hz: 76%
+==============================================================================
+file: 20231122.csv  CW spots: 419000
+spots per second (24 h mean): 4.8
+distinct spotted CW stations: 10202
+distinct skimmers: 212
+
+reported SNR (dB, CW Skimmer 500 Hz reference) percentiles:
+  p0=-2  p1=3  p5=6  p10=7  p25=12  p50=18  p75=26  p90=34  p99=46  p100=201
+  counts at low SNR: -2 dB:1, -1 dB:26, 0 dB:141, 1 dB:673, 2 dB:2008, 3 dB:3890, 4 dB:5786, 5 dB:8114, 6 dB:10012, 7 dB:11667, 8 dB:13180, 9 dB:14415, 10 dB:15233
+  per-skimmer 1st-percentile SNR, skimmers with >=2000 spots (n=90): median 4.0, range 0..6 dB
+
+reported speed (WPM) percentiles:
+  p1=11  p5=14  p10=16  p25=20  p50=25  p75=31  p90=36  p95=38  p99=41
+
+--- 80m, 3500-3600 kHz: 41876 spots
+  global union, busiest 10-min window (UTC 18:20): 93 distinct calls in 100 kHz = 0.9 per kHz; busiest 1-kHz bins: [10, 9, 7, 6, 5]
+  single skimmer JN1ILK (1055 spots on band): busiest window UTC 12:30, 30 distinct calls over 21.7 kHz = 1.4 per kHz; densest 5 kHz holds 10 (2.0 per kHz)
+    nearest-neighbour spacing of spotted calls (Hz): p10=200 p25=300 median=500 p75=700; share <=200 Hz: 17%; share <=500 Hz: 66%
+
+--- 40m, 7000-7060 kHz: 113218 spots
+  global union, busiest 10-min window (UTC 13:20): 172 distinct calls in 60 kHz = 2.9 per kHz; busiest 1-kHz bins: [14, 12, 11, 10, 9]
+  single skimmer JN1ILK (2669 spots on band): busiest window UTC 22:30, 36 distinct calls over 21.3 kHz = 1.7 per kHz; densest 5 kHz holds 13 (2.6 per kHz)
+    nearest-neighbour spacing of spotted calls (Hz): p10=100 p25=400 median=500 p75=900; share <=200 Hz: 14%; share <=500 Hz: 57%
+
+--- 20m, 14000-14070 kHz: 104615 spots
+  global union, busiest 10-min window (UTC 13:50): 195 distinct calls in 70 kHz = 2.8 per kHz; busiest 1-kHz bins: [14, 12, 11, 11, 11]
+  single skimmer W1NT-6 (1525 spots on band): busiest window UTC 19:20, 66 distinct calls over 55.5 kHz = 1.2 per kHz; densest 5 kHz holds 14 (2.8 per kHz)
+    nearest-neighbour spacing of spotted calls (Hz): p10=200 p25=300 median=500 p75=1000; share <=200 Hz: 8%; share <=500 Hz: 52%
+
+--- 15m, 21000-21070 kHz: 52259 spots
+  global union, busiest 10-min window (UTC 13:50): 108 distinct calls in 70 kHz = 1.5 per kHz; busiest 1-kHz bins: [13, 12, 11, 9, 8]
+  single skimmer K3LR (886 spots on band): busiest window UTC 19:10, 42 distinct calls over 45.8 kHz = 0.9 per kHz; densest 5 kHz holds 12 (2.4 per kHz)
+    nearest-neighbour spacing of spotted calls (Hz): p10=300 p25=300 median=500 p75=700; share <=200 Hz: 2%; share <=500 Hz: 63%

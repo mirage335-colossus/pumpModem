@@ -1,0 +1,46 @@
+Hagger (1979) Table 5.3 -- derived dimensionless ratios (ideal ITU values in brackets)
+dash/dot [3]  charsp/elemsp [3]  dot/elemsp [1]  dash/charsp [1]  weight=dot/(dot+elemsp) [0.5]
+
+== manual (n=8 tapes)
+  tape  403: dash/dot=4.00  c/e=4.20  dot/e=0.91  dash/c=0.86  weight=0.48
+  tape  406: dash/dot=3.38  c/e=3.00  dot/e=0.73  dash/c=0.82  weight=0.42
+  tape  409: dash/dot=1.75  c/e=3.00  dot/e=1.45  dash/c=0.85  weight=0.59
+  tape  415: dash/dot=4.67  c/e=2.86  dot/e=0.29  dash/c=0.47  weight=0.22
+  tape  416: dash/dot=1.74  c/e=2.37  dot/e=0.83  dash/c=0.61  weight=0.45
+  tape  410: dash/dot=3.70  c/e=3.00  dot/e=1.00  dash/c=1.23  weight=0.50
+  tape  411: dash/dot=2.50  c/e=2.16  dot/e=1.59  dash/c=1.84  weight=0.61
+  tape  413: dash/dot=3.30  c/e=3.04  dot/e=0.72  dash/c=0.79  weight=0.42
+  dash/dot: min=1.74 median=3.34 max=4.67
+       c/e: min=2.16 median=3.00 max=4.20
+     dot/e: min=0.29 median=0.87 max=1.59
+    dash/c: min=0.47 median=0.83 max=1.84
+    weight: min=0.22 median=0.47 max=0.61
+
+== bug (n=7 tapes)
+  tape  414: dash/dot=2.78  c/e=3.21  dot/e=1.15  dash/c=1.00  weight=0.54
+  tape  421: dash/dot=2.56  c/e=5.17  dot/e=1.55  dash/c=0.77  weight=0.61
+  tape  422: dash/dot=3.17  c/e=6.67  dot/e=1.00  dash/c=0.47  weight=0.50
+  tape  404: dash/dot=3.20  c/e=4.48  dot/e=0.86  dash/c=0.62  weight=0.46
+  tape  420: dash/dot=3.27  c/e=2.87  dot/e=0.73  dash/c=0.84  weight=0.42
+  tape   15: dash/dot=2.97  c/e=5.76  dot/e=1.20  dash/c=0.62  weight=0.55
+  tape  419: dash/dot=2.38  c/e=6.50  dot/e=1.00  dash/c=0.37  weight=0.50
+  dash/dot: min=2.38 median=2.97 max=3.27
+       c/e: min=2.87 median=5.17 max=6.67
+     dot/e: min=0.73 median=1.00 max=1.55
+    dash/c: min=0.37 median=0.62 max=1.00
+    weight: min=0.42 median=0.50 max=0.61
+
+== automatic (n=8 tapes)
+  tape  405: dash/dot=3.20  c/e=8.62  dot/e=0.86  dash/c=0.32  weight=0.46
+  tape  407: dash/dot=2.84  c/e=3.60  dot/e=1.27  dash/c=1.00  weight=0.56
+  tape  408: dash/dot=2.84  c/e=6.85  dot/e=1.30  dash/c=0.54  weight=0.56
+  tape  418: dash/dot=2.60  c/e=2.67  dot/e=1.09  dash/c=1.06  weight=0.52
+  tape  412: dash/dot=2.29  c/e=2.83  dot/e=1.08  dash/c=0.87  weight=0.52
+  tape  402: dash/dot=2.42  c/e=3.07  dot/e=2.25  dash/c=1.78  weight=0.69
+  tape    4: dash/dot=3.56  c/e=4.90  dot/e=0.90  dash/c=0.65  weight=0.47
+  tape   16: dash/dot=2.88  c/e=1.98  dot/e=0.40  dash/c=0.58  weight=0.29
+  dash/dot: min=2.29 median=2.84 max=3.56
+       c/e: min=1.98 median=3.33 max=8.62
+     dot/e: min=0.40 median=1.08 max=2.25
+    dash/c: min=0.32 median=0.76 max=1.78
+    weight: min=0.29 median=0.52 max=0.69

@@ -1,0 +1,97 @@
+Quantile tables: label, n, p01, p10, p50, p90, p99
+cw-morse1 annotations.sqlite b102738d9ecde72b76a086cdfb6de98cfa2b32ea2a9a5a8ddebe7e25ddef38ae
+accepted train clips, source masters, distinct PCM hashes 124515 36 124515
+guided clips 118317
+guided marks 1665945
+clips outside alphabet 5323
+clips with symbol mismatch 0
+aligned clips 112994
+aligned marks 1551968
+distinct parent windows in aligned set 41525
+all groups, distinct strings 197528 17252
+counts of selected literal groups {'CQ': 10707, 'DE': 2849, 'TEST': 3065, '599': 35, '5NN': 1841, 'TU': 5898, '73': 885, 'AGN': 144, 'QTH': 87, 'NAME': 59, 'WX': 69}
+ten most frequent strings, total occurrences only 41526
+dash mean/dot mean, except where marked max/min
+2+ each                           135405    2.4855    2.7396    2.9466    3.2901    4.1867
+  r>5 234 r>8 5
+4+ each                            53449    2.5511    2.7537    2.9341    3.2062    3.9423
+SNR <=5 dB                         25289    2.4117    2.7116    2.9616    3.2991    4.0631
+SNR >5 dB                         109988    2.5086    2.7450    2.9438    3.2869    4.2089
+all mixed groups                  180071    2.4248    2.7247    2.9500    3.3428    4.3073
+  r>5 424 r>8 8
+dash max/min                      135405    1.0010    1.0084    1.0375    1.1537    1.5307
+dash max/min, n=2                  32684    1.0003    1.0028    1.0209    1.1125    1.3263
+dot max/min                       135405    1.0031    1.0257    1.1035    1.3013    1.6821
+dot max/min, n=2                   23271    1.0007    1.0067    1.0494    1.1905    1.4521
+first clip/window                  46368    2.4547    2.7441    2.9577    3.3022    4.3128
+interior                           20372    2.5283    2.7491    2.9372    3.1972    3.9141
+contributing masters, largest count 34 50593
+master p10 (>=100 groups)             25    2.5942    2.6844    2.7457    2.7894    2.7975
+master p50 (>=100 groups)             25    2.9084    2.9215    2.9556    2.9856    3.0233
+master p90 (>=100 groups)             25    3.1050    3.1766    3.2754    3.6182    3.7557
+all adjacent                 n=36312 Pearson(log dot change, log dash change)=0.5389
+  Spearman (average ties) 0.1334
+larger ratio / smaller ratio       36312    1.0004    1.0037    1.0226    1.0853    1.2164
+absolute log dot change            36312    0.0003    0.0036    0.0210    0.0832    0.2452
+absolute log dash change           36312    0.0001    0.0013    0.0085    0.0527    0.2425
+different spelling           n=33216 Pearson(log dot change, log dash change)=0.5420
+  Spearman (average ties) 0.1363
+larger ratio / smaller ratio       33216    1.0004    1.0037    1.0230    1.0870    1.2195
+absolute log dot change            33216    0.0003    0.0036    0.0213    0.0851    0.2469
+absolute log dash change           33216    0.0001    0.0013    0.0088    0.0555    0.2440
+first pair/window            n=14964 Pearson(log dot change, log dash change)=0.4695
+  Spearman (average ties) 0.1221
+larger ratio / smaller ratio       14964    1.0004    1.0043    1.0266    1.0985    1.2506
+absolute log dot change            14964    0.0004    0.0041    0.0244    0.0948    0.2520
+absolute log dash change           14964    0.0001    0.0015    0.0105    0.0648    0.2443
+interior group halves        n=4566 Pearson(log dot change, log dash change)=0.0318
+  Spearman (average ties) 0.0163
+larger ratio / smaller ratio        4566    1.0004    1.0039    1.0236    1.0892    1.2439
+absolute log dot change             4566    0.0003    0.0037    0.0213    0.0734    0.1596
+absolute log dash change            4566    0.0002    0.0013    0.0077    0.0357    0.1620
+same spelling                n=3096 Pearson(log dot change, log dash change)=0.4946
+  Spearman (average ties) 0.1055
+larger ratio / smaller ratio        3096    1.0003    1.0032    1.0193    1.0703    1.1654
+absolute log dot change             3096    0.0003    0.0031    0.0182    0.0651    0.2179
+absolute log dash change            3096    0.0001    0.0010    0.0064    0.0279    0.1498
+within group halves          n=32318 Pearson(log dot change, log dash change)=0.0894
+  Spearman (average ties) 0.0126
+larger ratio / smaller ratio       32318    1.0004    1.0040    1.0256    1.0968    1.2550
+absolute log dot change            32318    0.0004    0.0037    0.0225    0.0809    0.1904
+absolute log dash change           32318    0.0001    0.0014    0.0088    0.0402    0.1694
+gap/u inside character           1048345    0.6239    0.8196    0.9818    1.1750    1.5469
+  assigned inside, between chars, between groups 1046850 1495 0
+gap/u between characters          306095    2.0522    2.6843    2.9952    3.8920    5.3271
+  assigned inside, between chars, between groups 2419 298505 5171
+gap/u between groups               84534    4.6437    5.6914    6.9531   14.0208   38.8674
+  assigned inside, between chars, between groups 0 1836 82698
+Single erased gap, other boundaries given. Leave one master out.
+category, sites, local errors, whole-group errors, corrected, spoiled
+all 1075668 76580 36554 45020 4994
+digits present 534957 15477 8539 7835 897
+letters only 540711 61103 28015 37185 4097
+merged 999153 3928 6360 2446 4878
+split 76515 72652 30194 42574 116
+true seen 812633 60328 19447 45020 4139
+true unseen 263035 16252 17107 0 855
+per-master gain (points)              34    0.0000    1.6632    3.5214    5.9631   12.0417
+masters positive, zero, negative 32 2 0
+With a known previous group in the same clip: sites whole_errors pair_repairs pair_damage repeat_repairs repeat_damage
+all 445115 13544 1732 775 216 70
+changed 418584 13328 1679 769 0 70
+repeated 26531 216 53 6 216 0
+seen 339169 7146 1732 775 89 70
+unseen 105946 6398 0 0 127 0
+pair masters positive, zero, negative 23 6 2
+repeat masters positive, zero, negative 19 9 3
+TEMPO experiment 4, unpaired, untrimmed
+exp4_r_main.npy 4f9bf8942a617b32435a9cd382c5b23c363e74a0b991d0dc56d8ec3500868a9d
+main r                             27323    2.3357    2.7292    3.0330    5.0113    9.6435
+  r>5 2754 r>8 430
+exp4_omega_main.npy 65458e01a23bf7494abd0c711981a8dfecf08d51fa3a30032da24938aa4b3dce
+main omega                         34443    0.6442    0.9086    1.0000    1.1761    3.3946
+exp4_r_qrqcw.npy 629cd3e87cd4315cbcd5c60238b0e3d11598676b2eba12eed6a292ca6109a9ed
+qrqcw r                            15385    2.3092    2.7323    3.0475    4.0792    7.4018
+  r>5 603 r>8 121
+exp4_omega_qrqcw.npy 0dc479d64eee27b33229ef3a52052871354447edb84ac26bd56de6929ce6025a
+qrqcw omega                        17868    0.6990    0.9119    1.0000    1.2959    3.3716

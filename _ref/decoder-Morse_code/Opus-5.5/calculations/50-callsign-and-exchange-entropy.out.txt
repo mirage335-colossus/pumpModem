@@ -1,0 +1,69 @@
+=== Input (MEASURED) ===
+file bytes=359841 sha256=5ef70dc962fea94213593077daa110a265255d5d80515bff072071b485daa90e
+release line: 'RELEASE 2026.12.11'
+call lines=50024 unique calls N=50024
+
+=== Length distribution (MEASURED, list-unweighted) ===
+  len  3:    269 ( 0.54 %)
+  len  4:  10998 (21.99 %)
+  len  5:  17975 (35.93 %)
+  len  6:  20507 (40.99 %)
+  len  7:    215 ( 0.43 %)
+  len  8:     57 ( 0.11 %)
+  len  9:      2 ( 0.00 %)
+  len 11:      1 ( 0.00 %)
+  mean length = 5.192 characters
+  calls containing "/": 10 (0.02 %)
+  calls with characters outside A-Z0-9/: 0
+
+=== Closed-vocabulary prior (MEASURED list, THEORETICAL uniform) ===
+  uniform over list: log2(N) = 15.61 bits/call = 3.01 bits/char (mean length)
+
+=== WPX-style prefix structure (MEASURED, list-unweighted) ===
+  parsed calls=50023, unparsed=1, distinct prefixes=3919
+  H(prefix) over list = 10.29 bits; log2(N) - H(prefix) = H(suffix|prefix) over list = 5.32 bits (list entries are distinct, so H(call)=log2 N)
+  suffix length distribution: 1:15.6%, 2:31.2%, 3:53.0%, 4:0.2%, 5:0.0%, 6:0.0%
+  12 most frequent prefixes in list: F4(0.9%), K4(0.7%), VE3(0.7%), W4(0.7%), PY2(0.6%), OK1(0.6%), HB9(0.6%), M0(0.6%), N4(0.6%), W1(0.5%), DL1(0.5%), K0(0.5%)
+
+=== Open-vocabulary char n-gram, held-out (MODELLED) ===
+  split train=25012 test=25012 (test calls never seen in training)
+    order 1: 4.905 bits/symbol (incl. end), 30.33 bits/call
+    order 2: 4.537 bits/symbol (incl. end), 28.06 bits/call
+    order 3: 4.127 bits/symbol (incl. end), 25.52 bits/call
+    order 4: 4.163 bits/symbol (incl. end), 25.74 bits/call
+    order 5: 4.329 bits/symbol (incl. end), 26.78 bits/call
+    order 6: 4.507 bits/symbol (incl. end), 27.87 bits/call
+  split train=45021 test=5003 (test calls never seen in training)
+    order 1: 4.902 bits/symbol (incl. end), 30.23 bits/call
+    order 2: 4.527 bits/symbol (incl. end), 27.92 bits/call
+    order 3: 4.071 bits/symbol (incl. end), 25.11 bits/call
+    order 4: 4.040 bits/symbol (incl. end), 24.92 bits/call
+    order 5: 4.209 bits/symbol (incl. end), 25.96 bits/call
+    order 6: 4.385 bits/symbol (incl. end), 27.04 bits/call
+
+=== Morse-confusable neighbours inside the list (MEASURED) ===
+  calls with >=1 other list call at one-character substitution: 32034 (64.0 %)
+  ... where the substituted characters differ by ONE Morse element (insert/delete/flip one dot or dash): 20199 (40.4 %)
+  calls X with "T"+X or "E"+X also in list (leading-element busts that SCP cannot reject): 77 (0.15 %)
+
+=== ITU RR Art. 19 amateur formation space (THEORETICAL, ITU table) ===
+  one prefix series (e.g. XX0A..XX9XXXZ): 4752540 combinations = 22.18 bits; suffix-length shares 0.01%, 0.14%, 3.70%, 96.15%
+  ratio of format space per series to SCP list size: 95x
+
+=== Contest exchange fields, uniform upper bounds (THEORETICAL) ===
+  CQ WW: RST sent as fixed "5NN"                                  0.00 bits
+  CQ WW: CQ zone 1..40, ignoring callsign                         5.32 bits
+  CQ WPX / SS / CQP: serial, uniform 1..100                       6.64 bits
+  CQ WPX / SS / CQP: serial, uniform 1..1000                      9.97 bits
+  CQ WPX / SS / CQP: serial, uniform 1..5000                     12.29 bits
+  ARRL SS: precedence (Q,A,B,U,M,S)                               2.58 bits
+  ARRL SS: check, two digits                                      6.64 bits
+  ARRL SS / FD: section, ASSUMED ~85 values (count not verified)  6.41 bits
+  CQP: California county (58)                                     5.86 bits
+  Field Day: transmitters 1..20 x class A..F (upper bound)        6.91 bits
+  (Conditioning on the decoded callsign, zone/state/section/name/member number are usually determined; a serial heard in successive QSOs of one running station is usually previous+1 -- see note 50 text.)
+
+=== English text references (CITED, Shannon 1951, BSTJ 30(1)) ===
+  27-letter alphabet: F0=4.76 F1=4.03 F2=3.32 F3=3.1 Fword=2.14 bits/letter
+  26-letter alphabet: F0=4.70 F1=4.14 F2=3.56 F3=3.3 Fword=2.62 bits/letter
+  long-range (up to 100 letters): of the order of 1 bit/letter

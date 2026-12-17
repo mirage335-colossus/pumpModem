@@ -1,0 +1,11 @@
+total spots: 16703487
+share of spots below 13 WPM:  1.93%
+share of spots below 15 WPM:  4.34%
+share of spots below 18 WPM: 11.29%
+share of spots below 20 WPM: 18.69%
+share of spots below 25 WPM: 47.73%
+share of spots below 30 WPM: 75.95%
+share of spots below 35 WPM: 93.50%
+share of spots below 40 WPM: 99.22%
+share of spots at even WPM values: 52.82%
+local peak WPM bins (>10% above both neighbours): [7, 20, 25, 28, 37, 55, 60, 64, 66, 68, 73, 75, 77]

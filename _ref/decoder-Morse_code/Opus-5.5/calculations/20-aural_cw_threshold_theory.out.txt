@@ -1,0 +1,50 @@
+THEORETICAL aural-vs-ideal CW element detection (see docstring assumptions)
+==============================================================================
+
+1. Auditory bandwidth figures at common CW pitches (model A1-A2)
+   pitch   ERB      CR-bandwidth  critical ratio  long-tone threshold SNR in
+   (Hz)    (Hz)     (Hz)          (dB re 1 Hz)    2500 Hz      500 Hz
+    250     51.7     20.7         13.2           -20.8 dB     -13.8 dB
+    400     67.9     27.2         14.3           -19.6 dB     -12.7 dB
+    500     78.7     31.5         15.0           -19.0 dB     -12.0 dB
+    600     89.5     35.8         15.5           -18.4 dB     -11.5 dB
+    700    100.3     40.1         16.0           -17.9 dB     -11.0 dB
+    800    111.1     44.4         16.5           -17.5 dB     -10.5 dB
+   1000    132.6     53.1         17.2           -16.7 dB      -9.7 dB
+   (A 'long-tone threshold' is mere audibility of a steady carrier, not copy.)
+
+2. Ideal single-element decisions (no context), key-down E/N0 required
+   element error 0.1    noncoherent E/N0 =   7.2 dB ; coherent =   5.2 dB
+   element error 0.01   noncoherent E/N0 =  11.4 dB ; coherent =  10.3 dB
+   element error 0.001  noncoherent E/N0 =  13.5 dB ; coherent =  12.8 dB
+   ideal noncoherent 2AFC detection at 70.7% correct: E/N0 =   0.3 dB
+   ideal noncoherent 2AFC detection at 79.4% correct: E/N0 =   2.5 dB
+
+3. Per-speed comparison at 600 Hz pitch (CR = 15.5 dB re 1 Hz)
+   Ear-model threshold P/N0 = CR + 10log10(max(1, tau/T)); ideal = E/N0(Pe)/T.
+   Values are key-down SNR in 2500 Hz (dB); C/N0 = SNR2500 + 34.0 dB-Hz.
+   WPM  dot(ms) | ear-model audibility of one dot   | ideal noncoherent dot decision
+                | tau=100ms  tau=200ms  tau=300ms     | Pe=1e-1  Pe=1e-2  Pe=1e-3
+     5     240  |   -18.4      -18.4      -17.5        |  -20.6    -16.4    -14.3
+    10     120  |   -18.4      -16.2      -14.5        |  -17.6    -13.4    -11.3
+    15      80  |   -17.5      -14.5      -12.7        |  -15.8    -11.6     -9.5
+    20      60  |   -16.2      -13.2      -11.5        |  -14.6    -10.4     -8.2
+    25      48  |   -15.3      -12.2      -10.5        |  -13.6     -9.4     -7.3
+    30      40  |   -14.5      -11.5       -9.7        |  -12.8     -8.6     -6.5
+    40      30  |   -13.2      -10.2       -8.4        |  -11.6     -7.4     -5.2
+    50      24  |   -12.2       -9.2       -7.5        |  -10.6     -6.4     -4.3
+
+4. Implied ear-model 'inefficiency' for a single dot at 600 Hz, tau = 200 ms
+   (ear-model audibility threshold minus ideal noncoherent 2AFC 79.4 %)
+   10 WPM: ear-model E/N0 at threshold   8.5 dB vs ideal  2.5 dB ->  6.1 dB
+   20 WPM: ear-model E/N0 at threshold   8.5 dB vs ideal  2.5 dB ->  6.1 dB
+   30 WPM: ear-model E/N0 at threshold   8.5 dB vs ideal  2.5 dB ->  6.1 dB
+   40 WPM: ear-model E/N0 at threshold   8.5 dB vs ideal  2.5 dB ->  6.1 dB
+
+5. Published operating figures re-expressed (conversions only; see note 20)
+   ITU-R F.339-8 A1A 8 Bd aural, stable, RF value       C/N0  31.0 dB-Hz =   -3.0 dB/2500 Hz =    4.0 dB/500 Hz
+   ITU-R F.339-8 A1A 8 Bd aural, fading (log-normal)    C/N0  38.0 dB-Hz =    4.0 dB/2500 Hz =   11.0 dB/500 Hz
+   Siwiak & Pontius 2013 model: 9.2 dB in 100 Hz        C/N0  29.2 dB-Hz =   -4.8 dB/2500 Hz =    2.2 dB/500 Hz
+   Pierpont claim: 0 dB in a 50 Hz 'ear focus'          C/N0  17.0 dB-Hz =  -17.0 dB/2500 Hz =  -10.0 dB/500 Hz
+   Note: ITU-R F.339 RF values are PEP-to-noise-density; audio SNR given there
+   is -4 dB in the 1500 Hz post-detection band (noise folding explains ~3 dB).

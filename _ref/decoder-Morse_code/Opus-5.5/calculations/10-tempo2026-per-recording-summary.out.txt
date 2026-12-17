@@ -1,0 +1,82 @@
+TEMPO Exp. 4 per-recording table: derived summaries
+
+[DERIVED] dash/dot r, main (36 rec.): words=27323, word-weighted mean=3.61, within-recording SD=1.66, between-recording SD of means=0.74, total SD=1.82, within share of variance=84%
+[DERIVED] word speed factor omega, main (36 rec.): mean=1.082, within SD=0.514, between SD=0.109, within share=96%
+[DERIVED] dash/dot r, QRQcw CFO net (8 rec.): words=15385, word-weighted mean=3.31, within-recording SD=1.04, between-recording SD of means=0.11, total SD=1.05, within share of variance=99%
+[DERIVED] word speed factor omega, QRQcw CFO net (8 rec.): mean=1.100, within SD=0.440, between SD=0.039, within share=99%
+[DERIVED] dash/dot r, all 44: words=42708, word-weighted mean=3.50, within-recording SD=1.47, between-recording SD of means=0.61, total SD=1.59, within share of variance=85%
+[DERIVED] word speed factor omega, all 44: mean=1.089, within SD=0.488, between SD=0.091, within share=97%
+  (paper reports pooled main-group r: mean 3.61, median 3.03, SD 1.82; omega SD 0.53)
+
+[DERIVED] per-group ranges
+  exp4      n= 6 wpm 15.10-19.40 | r_mean 3.20-4.59 | r_sd 0.52-2.87 | CV(r) 0.16-0.65 | s_elem 0.14-0.29 Tu | s_gap 0.15-0.29 Tu | w_sd 0.12-1.32
+  qrqcw     n= 8 wpm 28.20-36.50 | r_mean 3.17-3.45 | r_sd 0.50-1.31 | CV(r) 0.16-0.38 | s_elem 0.12-0.30 Tu | s_gap 0.16-0.38 Tu | w_sd 0.25-0.57
+  group_a   n= 8 wpm 25.70-55.90 | r_mean 2.82-3.53 | r_sd 0.16-0.89 | CV(r) 0.05-0.25 | s_elem 0.04-0.12 Tu | s_gap 0.05-0.31 Tu | w_sd 0.05-0.46
+  group_b   n= 3 wpm 35.20-41.20 | r_mean 3.03-3.66 | r_sd 0.39-1.17 | CV(r) 0.13-0.32 | s_elem 0.11-0.32 Tu | s_gap 0.12-0.35 Tu | w_sd 0.20-0.51
+  group_c   n= 2 wpm 27.70-57.50 | r_mean 3.85-4.10 | r_sd 0.79-1.54 | CV(r) 0.20-0.38 | s_elem 0.25-0.38 Tu | s_gap 0.24-0.42 Tu | w_sd 0.32-0.38
+  group_d   n= 2 wpm 26.60-29.40 | r_mean 3.61-4.83 | r_sd 0.70-1.15 | CV(r) 0.14-0.32 | s_elem 0.05-0.17 Tu | s_gap 0.23-0.26 Tu | w_sd 0.03-0.22
+  group_e   n= 3 wpm 12.20-15.10 | r_mean 2.97-3.20 | r_sd 0.09-2.27 | CV(r) 0.03-0.75 | s_elem 0.08-0.14 Tu | s_gap 0.12-0.15 Tu | w_sd 0.03-0.32
+  group_e2  n= 7 wpm 10.60-25.50 | r_mean 3.15-6.10 | r_sd 0.37-4.45 | CV(r) 0.11-0.73 | s_elem 0.19-0.48 Tu | s_gap 0.18-0.62 Tu | w_sd 0.11-1.61
+  group_e3  n= 5 wpm 13.40-19.30 | r_mean 2.78-6.63 | r_sd 0.39-5.26 | CV(r) 0.14-0.98 | s_elem 0.19-0.43 Tu | s_gap 0.26-0.51 Tu | w_sd 0.20-1.34
+
+[DERIVED] Spearman rank correlations across the 44 recordings
+  rho(wpm, r_sd) = -0.17
+  rho(wpm, s_elem) = -0.29
+  rho(wpm, s_gap) = -0.30
+  rho(wpm, w_sd) = -0.14
+  rho(wpm, r_mean) = -0.18
+  rho(s_elem, r_sd) = +0.73
+  rho(s_elem, s_gap) = +0.79
+  rho(r_mean, r_sd) = +0.83
+  rho(w_sd, r_sd) = +0.79
+
+[DERIVED] keyer floor: group A (paddle/keyer, element lengths machine-timed)
+  s_elem 0.038-0.118 Tu, r_sd 0.16-0.89: this is the measurement+channel+keyer-setting floor of the method, not human motor noise.
+
+[THEORETICAL] word-to-word r scatter expected from Gaussian element jitter alone
+  Assumptions: dot ~ N(1, s^2), dash ~ N(3, s^2) in Tu, independent; a word contributes
+  n_dot dots and n_dash dashes; r = mean(dash)/mean(dot); delta-method SD,
+  SD(r) ~= r*sqrt((s^2/n_dash)/9 + s^2/n_dot) with r=3.
+  s=0.05 Tu -> n_dot=1,n_dash=1: 0.16; n_dot=2,n_dash=2: 0.11; n_dot=4,n_dash=3: 0.08
+  s=0.10 Tu -> n_dot=1,n_dash=1: 0.32; n_dot=2,n_dash=2: 0.22; n_dot=4,n_dash=3: 0.16
+  s=0.20 Tu -> n_dot=1,n_dash=1: 0.63; n_dot=2,n_dash=2: 0.45; n_dot=4,n_dash=3: 0.32
+  s=0.30 Tu -> n_dot=1,n_dash=1: 0.95; n_dot=2,n_dash=2: 0.67; n_dot=4,n_dash=3: 0.48
+  s=0.43 Tu -> n_dot=1,n_dash=1: 1.36; n_dot=2,n_dash=2: 0.96; n_dot=4,n_dash=3: 0.69
+  s=0.48 Tu -> n_dot=1,n_dash=1: 1.52; n_dot=2,n_dash=2: 1.07; n_dot=4,n_dash=3: 0.77
+
+[THEORETICAL] dot/dash misclassification with a fixed 2 Tu threshold, Gaussian jitter
+  P(dot>2)=Q(1/s), P(dash<2)=Q((r-2)/s); no speed drift, no ratio drift.
+  s=0.050 Tu, r=3.0: P(dot read as dash)=0.00e+00, P(dash read as dot)=2.75e-89
+  s=0.050 Tu, r=2.5: P(dot read as dash)=0.00e+00, P(dash read as dot)=7.62e-24
+  s=0.100 Tu, r=3.0: P(dot read as dash)=0.00e+00, P(dash read as dot)=7.62e-24
+  s=0.100 Tu, r=2.5: P(dot read as dash)=0.00e+00, P(dash read as dot)=2.87e-07
+  s=0.200 Tu, r=3.0: P(dot read as dash)=2.87e-07, P(dash read as dot)=2.87e-07
+  s=0.200 Tu, r=2.5: P(dot read as dash)=2.87e-07, P(dash read as dot)=6.21e-03
+  s=0.300 Tu, r=3.0: P(dot read as dash)=4.29e-04, P(dash read as dot)=4.29e-04
+  s=0.300 Tu, r=2.5: P(dot read as dash)=4.29e-04, P(dash read as dot)=4.78e-02
+  s=0.390 Tu, r=3.0: P(dot read as dash)=5.17e-03, P(dash read as dot)=5.17e-03
+  s=0.390 Tu, r=2.5: P(dot read as dash)=5.17e-03, P(dash read as dot)=9.99e-02
+  s=0.430 Tu, r=3.0: P(dot read as dash)=1.00e-02, P(dash read as dot)=1.00e-02
+  s=0.430 Tu, r=2.5: P(dot read as dash)=1.00e-02, P(dash read as dot)=1.22e-01
+  s=0.450 Tu, r=3.0: P(dot read as dash)=1.31e-02, P(dash read as dot)=1.31e-02
+  s=0.450 Tu, r=2.5: P(dot read as dash)=1.31e-02, P(dash read as dot)=1.33e-01
+  s=0.480 Tu, r=3.0: P(dot read as dash)=1.86e-02, P(dash read as dot)=1.86e-02
+  s=0.480 Tu, r=2.5: P(dot read as dash)=1.86e-02, P(dash read as dot)=1.49e-01
+  s=0.575 Tu, r=3.0: P(dot read as dash)=4.10e-02, P(dash read as dot)=4.10e-02
+  s=0.575 Tu, r=2.5: P(dot read as dash)=4.10e-02, P(dash read as dot)=1.92e-01
+
+[THEORETICAL] Bell (1977) Laplacian duration model: a=3.61 per dot unit
+  Laplace scale b=1/a=0.277 Tu, SD=sqrt(2)*b=0.392 Tu; tail beyond 1 Tu = 0.5*exp(-a) = 0.0135 (Bell chose 1.35% from TSC).
+  Equal-variance Gaussian with the same 1.35% midpoint error needs SD = 1/z = 0.452 Tu.
+
+[THEORETICAL] TEMPO's fitted LogNormal for per-word r (mu=1.2269, sigma=0.2916)
+      p5: r=2.11
+     p25: r=2.80
+  median: r=3.41
+     p75: r=4.15
+     p95: r=5.51
+  P(r<2.0)=0.034  P(r>2.0)=0.966
+  P(r<2.5)=0.143  P(r>2.5)=0.857
+  P(r<4.0)=0.708  P(r>4.0)=0.292
+  P(r<5.0)=0.905  P(r>5.0)=0.095
+  P(r<6.0)=0.974  P(r>6.0)=0.026

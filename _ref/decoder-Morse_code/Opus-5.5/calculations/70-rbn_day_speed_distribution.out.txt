@@ -1,0 +1,43 @@
+# Inputs: RBN daily archives downloaded 2026-12-17 from https://data.reversebeacon.net/rbn_history/; sha256 below
+# 20261117.zip sha256 35015fa8cfa8a501da54bbc26dfb314fb71bac846f018554b4c407087084b512 (Tuesday; ordinary weekday, contest calendar not checked)
+# 20261129.zip sha256 fa40aee7834a05890a426cee6fdc4b78d910826c41878b6addc438ccd8a03c63 (Sunday; CQ WW DX CW is held on the last full weekend of November, 28-29 Nov 2026; the 17x spot volume is consistent)
+
+RBN day summary (measured): 2026-11-17 Tuesday (ordinary day)  [20261117.csv]
+Total spots: 468615; distinct skimmers: 273
+Spots by tx_mode: CW=467270 (99.7%), RTTY=1297 (0.3%), PSK31=41 (0.0%), FM=5 (0.0%), PSK63=1 (0.0%), ?=1 (0.0%)
+Spots by (tx_mode, type): CW/CQ=422107, CW/NCDXF B=23916, CW/BEACON=20942, RTTY/CQ=983, RTTY/BEACON=314, CW/DX=305, PSK31/CQ=41, FM/CQ=5, PSK63/CQ=1, ?/?=1
+CW speed values dropped (<5, >80 or blank): 18
+
+CW non-beacon spots: n=422394
+  per-spot WPM: mean 23.7; p10 17; p25 20; median 23; p75 27; p90 31
+  per-spot histogram (5-WPM bins, 45=45+): 5-9:0.1%, 10-14:3.3%, 15-19:17.7%, 20-24:38.7%, 25-29:25.9%, 30-34:10.5%, 35-39:3.3%, 40-44:0.3%, 45-:0.1%
+CW spotted callsigns (non-beacon): n=8554
+  per-callsign median WPM: p10 15.0; p25 19.0; median 22.0; p75 26.0; p90 30.0
+  share of callsigns with median <= 12 WPM: 2.8%
+  share of callsigns with median <= 15 WPM: 10.9%
+  share of callsigns with median <= 18 WPM: 24.0%
+  share of callsigns with median >= 30 WPM: 10.9%
+  share of callsigns with median >= 35 WPM: 3.2%
+  share of callsigns with median >= 40 WPM: 1.0%
+CW beacon spots (BEACON + NCDXF B): n=44858
+  beacon WPM: p10 11; median 18; p90 22
+
+RBN day summary (measured): 2026-11-29 Sunday (CQ WW DX CW, day 2)  [20261129.csv]
+Total spots: 7895125; distinct skimmers: 300
+Spots by tx_mode: CW=7894285 (100.0%), RTTY=834 (0.0%), FM=5 (0.0%), ?=1 (0.0%)
+Spots by (tx_mode, type): CW/CQ=7867213, CW/NCDXF B=16109, CW/BEACON=10620, RTTY/CQ=626, CW/DX=343, RTTY/BEACON=208, FM/CQ=5, ?/?=1
+CW speed values dropped (<5, >80 or blank): 34
+
+CW non-beacon spots: n=7867522
+  per-spot WPM: mean 30.8; p10 26; p25 28; median 30; p75 33; p90 36
+  per-spot histogram (5-WPM bins, 45=45+): 5-9:0.0%, 10-14:0.3%, 15-19:0.5%, 20-24:4.8%, 25-29:33.2%, 30-34:43.5%, 35-39:15.1%, 40-44:1.7%, 45-:0.9%
+CW spotted callsigns (non-beacon): n=41270
+  per-callsign median WPM: p10 24.0; p25 27.0; median 30.0; p75 32.0; p90 36.0
+  share of callsigns with median <= 12 WPM: 0.5%
+  share of callsigns with median <= 15 WPM: 1.5%
+  share of callsigns with median <= 18 WPM: 3.1%
+  share of callsigns with median >= 30 WPM: 50.1%
+  share of callsigns with median >= 35 WPM: 13.5%
+  share of callsigns with median >= 40 WPM: 4.8%
+CW beacon spots (BEACON + NCDXF B): n=26729
+  beacon WPM: p10 11; median 19; p90 22

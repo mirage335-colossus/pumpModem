@@ -1,0 +1,128 @@
+Rothkopf (1957) via smacof::morse2 -- P('same') analysis (derived)
+========================================================================
+Identical pairs: P(same) mean 0.894, min 0.83 (P), max 0.97 (E)
+Different pairs (630): mean symmetrised P(same) 0.176, median 0.125
+
+Top 30 most-confused different pairs (symmetrised P(same); i->j, j->i):
+  9 ----.  vs 0 -----   0.795  (0.78, 0.81)  same length, 1 dot/dash substitution(s)
+  D -..    vs K -.-     0.770  (0.81, 0.73)  same length, 1 dot/dash substitution(s)
+  B -...   vs 6 -....   0.770  (0.74, 0.80)  one element inserted/deleted (.)
+  B -...   vs X -..-    0.740  (0.84, 0.64)  same length, 1 dot/dash substitution(s)
+  C -.-.   vs Y -.--    0.720  (0.82, 0.62)  same length, 1 dot/dash substitution(s)
+  J .---   vs P .--.    0.705  (0.63, 0.78)  same length, 1 dot/dash substitution(s)
+  G --.    vs O ---     0.690  (0.62, 0.76)  same length, 1 dot/dash substitution(s)
+  H ....   vs 5 .....   0.685  (0.70, 0.67)  one element inserted/deleted (.)
+  Q --.-   vs Z --..    0.675  (0.63, 0.72)  same length, 1 dot/dash substitution(s)
+  V ...-   vs 4 ....-   0.670  (0.79, 0.55)  one element inserted/deleted (.)
+  7 --...  vs 8 ---..   0.650  (0.70, 0.60)  same length, 1 dot/dash substitution(s)
+  6 -....  vs 7 --...   0.650  (0.69, 0.61)  same length, 1 dot/dash substitution(s)
+  1 .----  vs 2 ..---   0.625  (0.63, 0.62)  same length, 1 dot/dash substitution(s)
+  R .-.    vs W .--     0.615  (0.62, 0.61)  same length, 1 dot/dash substitution(s)
+  M --     vs N -.      0.605  (0.62, 0.59)  same length, 1 dot/dash substitution(s)
+  2 ..---  vs 3 ...--   0.590  (0.54, 0.64)  same length, 1 dot/dash substitution(s)
+  8 ---..  vs 9 ----.   0.585  (0.61, 0.56)  same length, 1 dot/dash substitution(s)
+  Z --..   vs 7 --...   0.580  (0.66, 0.50)  one element inserted/deleted (.)
+  X -..-   vs 6 -....   0.575  (0.57, 0.58)  length differs by 1, other
+  1 .----  vs 9 ----.   0.570  (0.57, 0.57)  same length, mirror image
+  K -.-    vs X -..-    0.565  (0.63, 0.50)  one element inserted/deleted (.)
+  E .      vs T -       0.565  (0.67, 0.46)  same length, 1 dot/dash substitution(s)
+  4 ....-  vs 5 .....   0.555  (0.42, 0.69)  same length, 1 dot/dash substitution(s)
+  L .-..   vs Z --..    0.550  (0.59, 0.51)  same length, 1 dot/dash substitution(s)
+  A .-     vs I ..      0.550  (0.46, 0.64)  same length, 1 dot/dash substitution(s)
+  B -...   vs L .-..    0.545  (0.40, 0.69)  same length, same dot count, rearranged (2 pos)
+  S ...    vs U ..-     0.535  (0.56, 0.51)  same length, 1 dot/dash substitution(s)
+  1 .----  vs 0 -----   0.525  (0.55, 0.50)  same length, 1 dot/dash substitution(s)
+  Q --.-   vs 8 ---..   0.515  (0.58, 0.45)  length differs by 1, other
+  Q --.-   vs Y -.--    0.510  (0.50, 0.52)  same length, mirror image
+
+Per-signal mean P(same) with the 35 other signals (most to least):
+  X -..-   0.252
+  B -...   0.246
+  P .--.   0.240
+  Q --.-   0.234
+  L .-..   0.232
+  Z --..   0.229
+  C -.-.   0.226
+  Y -.--   0.225
+  6 -....  0.215
+  7 --...  0.214
+  J .---   0.211
+  F ..-.   0.205
+  V ...-   0.194
+  D -..    0.193
+  K -.-    0.193
+  8 ---..  0.193
+  2 ..---  0.186
+  4 ....-  0.179
+  H ....   0.173
+  G --.    0.171
+  3 ...--  0.170
+  W .--    0.169
+  5 .....  0.169
+  1 .----  0.168
+  U ..-    0.168
+  9 ----.  0.165
+  R .-.    0.164
+  O ---    0.151
+  0 -----  0.134
+  S ...    0.131
+  M --     0.110
+  A .-     0.108
+  N -.     0.103
+  I ..     0.094
+  T -      0.070
+  E .      0.065
+
+By difference in number of elements:
+  element-count difference 0                       n=146  mean 0.301  max 0.795
+  element-count difference 1                       n=256  mean 0.200  max 0.770
+  element-count difference 2                       n=144  mean 0.082  max 0.275
+  element-count difference 3                       n= 64  mean 0.051  max 0.150
+  element-count difference 4                       n= 20  mean 0.042  max 0.105
+
+By difference in total duration (dot=1, dash=3, gap=1 units):
+  duration difference  0 units                     n= 75  mean 0.262  max 0.575
+  duration difference  2 units                     n=170  mean 0.295  max 0.795
+  duration difference  4 units                     n=138  mean 0.165  max 0.485
+  duration difference  6 units                     n=102  mean 0.101  max 0.320
+  duration difference  8 units                     n= 70  mean 0.070  max 0.185
+  duration difference 10 units                     n= 41  mean 0.050  max 0.130
+  duration difference 12 units                     n= 20  mean 0.048  max 0.150
+  duration difference 14 units                     n=  9  mean 0.040  max 0.105
+  duration difference 16 units                     n=  4  mean 0.039  max 0.050
+  duration difference 18 units                     n=  1  mean 0.040  max 0.040
+
+By Levenshtein distance between dot/dash strings:
+  edit distance 1                                  n=108  mean 0.349  max 0.795
+  edit distance 2                                  n=236  mean 0.192  max 0.575
+  edit distance 3                                  n=191  mean 0.112  max 0.370
+  edit distance 4                                  n= 83  mean 0.071  max 0.260
+  edit distance 5                                  n= 12  mean 0.076  max 0.245
+
+By structural relation (same length or edit distance 1):
+  one element inserted/deleted (-)                 n= 32  mean 0.196  max 0.485
+  one element inserted/deleted (.)                 n= 32  mean 0.334  max 0.770
+  other                                            n=420  mean 0.120  max 0.575
+  same length, 1 dot/dash substitution(s)          n= 44  mean 0.471  max 0.795
+  same length, 2 dot/dash substitution(s)          n= 28  mean 0.188  max 0.390
+  same length, 3 dot/dash substitution(s)          n= 32  mean 0.214  max 0.470
+  same length, 4 dot/dash substitution(s)          n= 11  mean 0.132  max 0.205
+  same length, 5 dot/dash substitution(s)          n=  5  mean 0.130  max 0.245
+  same length, mirror image                        n= 10  mean 0.332  max 0.570
+  same length, same dot count, rearranged (2 pos)  n= 15  mean 0.363  max 0.545
+  same length, same dot count, rearranged (4 pos)  n=  1  mean 0.255  max 0.255
+
+Order asymmetry |P(same|i,j) - P(same|j,i)|: mean 0.064, max 0.400
+  J .---   then 2 ..--- : 0.66 ; reverse order: 0.26
+  V ...-   then X -..-  : 0.57 ; reverse order: 0.17
+  J .---   then 1 .---- : 0.67 ; reverse order: 0.29
+  B -...   then D -..   : 0.31 ; reverse order: 0.62
+  G --.    then P .--.  : 0.52 ; reverse order: 0.22
+  B -...   then L .-..  : 0.40 ; reverse order: 0.69
+  P .--.   then Z --..  : 0.30 ; reverse order: 0.59
+  X -..-   then 5 ..... : 0.16 ; reverse order: 0.45
+
+Pearson r (630 pairs) of symmetrised P(same) with:
+  |duration difference|        r = -0.565
+  |element-count difference|   r = -0.576
+  Levenshtein distance         r = -0.564

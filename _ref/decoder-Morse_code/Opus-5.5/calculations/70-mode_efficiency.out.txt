@@ -1,0 +1,59 @@
+# 70-mode_efficiency.out.txt -- generated 2026-12-17 by 70-mode_efficiency.py (stdlib Python 3); THEORETICAL/DERIVED values only
+70-mode_efficiency.py -- THEORETICAL/DERIVED; see header for assumptions
+
+Part A. PARIS timing (theoretical)
+  check: PARIS = 50 units incl. word space (convention 50)
+  WPM  unit_ms  units/s  chars/s  bit/s@4.1b/char  bit/s@1.3b/char  ITU_Bn(K=3)  ITU_Bn(K=5)
+    5    240.0     4.17     0.50             2.05             0.65          12Hz          21Hz
+    7    171.4     5.83     0.70             2.87             0.91          18Hz          29Hz
+   10    120.0     8.33     1.00             4.10             1.30          25Hz          42Hz
+   13     92.3    10.83     1.30             5.33             1.69          32Hz          54Hz
+   15     80.0    12.50     1.50             6.15             1.95          38Hz          62Hz
+   18     66.7    15.00     1.80             7.38             2.34          45Hz          75Hz
+   20     60.0    16.67     2.00             8.20             2.60          50Hz          83Hz
+   22     54.5    18.33     2.20             9.02             2.86          55Hz          92Hz
+   25     48.0    20.83     2.50            10.25             3.25          63Hz         104Hz
+   28     42.9    23.33     2.80            11.48             3.64          70Hz         117Hz
+   30     40.0    25.00     3.00            12.30             3.90          75Hz         125Hz
+   35     34.3    29.17     3.50            14.35             4.55          88Hz         146Hz
+   40     30.0    33.33     4.00            16.40             5.20         100Hz         167Hz
+  (ITU-R SM.1138 uses B = 20 Bd for 25 WPM, Bn = 5*20 = 100 Hz, designator 100HA1AAN)
+
+Part B. Simulated 99% occupied bandwidth (theoretical, AWGN-free keying spectra)
+  fs=2000 Hz, 140 s of random English-like text per case, Welch Hann 8192-pt (0.24 Hz bins)
+  Mode                     99%OBW_Hz (seed1 / seed2)   power within +-50 Hz (seed1 / seed2)
+  (same random text for every speed within a seed; two text seeds show text sensitivity)
+  CW 20 WPM hard keying        183.8 /   183.8     0.9817 /   0.9810
+  CW 20 WPM RC edge 2 ms       126.2 /   139.4     0.9858 /   0.9853
+  CW 20 WPM RC edge 5 ms        91.1 /    92.5     0.9908 /   0.9905
+  CW 20 WPM RC edge 8 ms        83.3 /    83.3     0.9945 /   0.9943
+  CW 25 WPM hard keying        229.2 /   229.7     0.9748 /   0.9738
+  CW 25 WPM RC edge 2 ms       146.2 /   149.7     0.9799 /   0.9792
+  CW 25 WPM RC edge 5 ms       104.7 /   104.7     0.9864 /   0.9858
+  CW 25 WPM RC edge 8 ms        91.1 /    93.5     0.9913 /   0.9909
+  CW 30 WPM hard keying        275.1 /   275.6     0.9733 /   0.9718
+  CW 30 WPM RC edge 2 ms       175.0 /   175.5     0.9793 /   0.9781
+  CW 30 WPM RC edge 5 ms       125.2 /   125.2     0.9866 /   0.9859
+  CW 30 WPM RC edge 8 ms        85.2 /    86.7     0.9920 /   0.9915
+  PSK31 (cosine reversals, Varicode-like random bits)    46.1     0.9999
+  note: hard-keying OBW is limited by fs/2 aliasing and is indicative only
+
+Part C. Spectral and energy efficiency implied by cited thresholds (derived)
+  Shannon bound: Eb/N0 >= (2^eta - 1)/eta; at eta->0, -1.59 dB
+  case                                                                              R_b/s     B_Hz   b/s/Hz    Eb/N0pk   Eb/N0avg
+  CW 25 WPM, 4.1 b/char, Bn 100 Hz; human -15 dB (KX4Z table)                       10.25    100.0    0.102       8.9dB       5.3dB
+  CW 25 WPM, 4.1 b/char, Bn 100 Hz; human -12 dB (K9LA own test)                    10.25    100.0    0.102      11.9dB       8.3dB
+  CW 25 WPM, 95% random groups theory 9.2 dB in 100 Hz (Siwiak&Pontius)             10.25    100.0    0.102      19.1dB      15.5dB
+  CW ZRO by ear -18 dB at 10 WPM x3 repeats, 0.54 b/s eff. (PA3FWM/W2RS), Bn 42 Hz     0.54     42.0    0.013      18.7dB      15.1dB
+  CW 12 WPM, 4.1 b/char, machine (RSCW) -12 dB (PA3FWM), Bn 50 Hz                    4.92     50.0    0.098      15.1dB      11.5dB
+  PSK31 -10 dB, info 4.1 b/char (4.81 char/s), 62.5 Hz                              19.71     62.5    0.315      11.0dB      11.0dB
+  PSK31 -10 dB, raw 31.25 channel bit/s, 62.5 Hz                                    31.25     62.5    0.500       9.0dB       9.0dB
+  RTTY 45.45 Bd -5 dB (PA3FWM), 4.1 b/char, 250 Hz                                  24.85    250.0    0.099      15.0dB      15.0dB
+  FT8 -20.8 dB AWGN no-AP (Franke et al. 2020), 77 b/12.64 s, 50 Hz                  6.09     50.0    0.122       5.3dB       5.3dB
+  FT8 per 15 s slot (77 b/15 s), 50 Hz, same threshold                               5.13     50.0    0.103       6.1dB       6.1dB
+  Eb/N0pk: energy per bit at key-down/peak power (what a PEP-limited transmitter
+  controls); Eb/N0avg adds CW's 44 % PARIS duty factor (-3.57 dB); constant-envelope
+  FT8/RTTY and PSK31 (avg ~75 % PEP, -1.2 dB; not applied) treated as avg = peak here.
+  Shannon minimum Eb/N0 at eta=0.1 b/s/Hz: -1.44 dB
+  Shannon minimum Eb/N0 at eta=0.3 b/s/Hz: -1.13 dB
+  Shannon minimum Eb/N0 at eta=0.5 b/s/Hz: -0.82 dB

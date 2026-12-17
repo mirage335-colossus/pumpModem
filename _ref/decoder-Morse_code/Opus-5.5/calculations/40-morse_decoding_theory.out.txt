@@ -1,0 +1,64 @@
+== 1. Shannon telegraph capacity (theoretical) ==
+Model (Shannon 1948, Part I sec. 1): dot = 1 unit on + 1 off (2 units);
+dash = 3 on + 1 off (4); letter space = 3 off (3); word space = 6 off (6);
+a space may not follow a space.  Capacity C = log2(W0), W0 the largest
+real root of W^-2 + W^-4 + W^-5 + W^-7 + W^-8 + W^-10 = 1.
+W0 = 1.452901;  C = 0.5389 bit per unit time
+
+== 2. Duration and information rate of random characters (theoretical) ==
+Assumptions: PARIS standard (1 unit = 1.2/WPM s); letter space 3 units
+charged once per character; word spaces ignored; characters equiprobable.
+A-Z     : mean elements/char = 3.154; mean duration incl. letter space = 11.231 units; H = 4.700 bit/char; rate = 0.4185 bit/unit = 77.7% of Shannon C
+A-Z,0-9 : mean elements/char = 3.667; mean duration incl. letter space = 12.833 units; H = 5.170 bit/char; rate = 0.4029 bit/unit = 74.7% of Shannon C
+   5 WPM: unit (dot) =  240.0 ms
+  12 WPM: unit (dot) =  100.0 ms
+  20 WPM: unit (dot) =   60.0 ms
+  25 WPM: unit (dot) =   48.0 ms
+  30 WPM: unit (dot) =   40.0 ms
+  40 WPM: unit (dot) =   30.0 ms
+
+== 3. Segmentation ambiguity without letter spaces (theoretical, Monte Carlo) ==
+Assumption: 5-character groups, characters i.i.d. uniform; element string
+concatenated with all letter spaces removed; count parses into valid codes.
+A-Z     : mean log2(#parses) = 13.97 bits per 5-char group (median 14.15; i.e. median ~18202 parses); =2.79 bit/char of boundary uncertainty vs log2|alphabet| = 4.70
+A-Z,0-9 : mean log2(#parses) = 16.51 bits per 5-char group (median 16.39; i.e. median ~86144 parses); =3.30 bit/char of boundary uncertainty vs log2|alphabet| = 5.17
+
+== 4. Local threshold errors under proportional Gaussian jitter (theoretical) ==
+Assumptions: known speed, no noise, no drift; each mark/gap duration i.i.d.
+Gaussian with sd = r * nominal (dot 1, dash 3, element gap 1, letter gap 3);
+word spaces ignored; characters uniform over A-Z; a character is wrong if
+any mark/gap inside it or its trailing letter gap crosses the threshold.
+Real fists show systematic, operator-specific biases (e.g. bug dash/dot
+ratios, compressed gaps) that this i.i.d. model does not represent.
+ r    | thr=2: P(dot>2)  P(dash<2) | char err (thr 2) | opt thr | char err (opt thr)
+ 0.05 |  0.00e+00  1.31e-11     |    0.00 %        | 1.415   |    0.00 %
+ 0.10 |  0.00e+00  4.29e-04     |    0.11 %        | 1.516   |    0.00 %
+ 0.15 |  1.31e-11  1.31e-02     |    3.19 %        | 1.536   |    0.21 %
+ 0.20 |  2.87e-07  4.78e-02     |   11.26 %        | 1.563   |    2.95 %
+ 0.25 |  3.17e-05  9.12e-02     |   20.67 %        | 1.597   |   10.32 %
+ 0.30 |  4.29e-04  1.33e-01     |   29.17 %        | 1.636   |   20.44 %
+ 0.35 |  2.14e-03  1.70e-01     |   36.45 %        | 1.680   |   30.70 %
+Bell (1977) keying classes (sending letter error rate E_s): GOOD 1%, FAIR 10%,
+POOR 25%.  Under this model those correspond roughly to the r values where the
+char-error columns cross 1%, 10% and 25%.
+
+== 5. SNR reference-bandwidth conversions (theoretical) ==
+SNR_B2 = SNR_B1 + 10*log10(B1/B2) for white noise.  Energy per dot over N0:
+Edot/N0 [dB] = SNR_B [dB] + 10*log10(B * Tdot), carrier-on power, PARIS timing.
+  2000 Hz -> 100 Hz: add +13.01 dB
+  2500 Hz -> 100 Hz: add +13.98 dB
+  3000 Hz -> 100 Hz: add +14.77 dB
+  2500 Hz -> 2000 Hz: add +0.97 dB
+  3000 Hz -> 2500 Hz: add +0.79 dB
+  500 Hz -> 100 Hz: add +6.99 dB
+  Edot/N0 for SNR = 0 dB in 2500 Hz:
+    12 WPM (Tdot 100.0 ms): +23.98 dB
+    20 WPM (Tdot  60.0 ms): +21.76 dB
+    25 WPM (Tdot  48.0 ms): +20.79 dB
+    30 WPM (Tdot  40.0 ms): +20.00 dB
+    40 WPM (Tdot  30.0 ms): +18.75 dB
+Note: published SNRs often do not state whether power is carrier-on (peak)
+or averaged over the keying duty cycle (a ~2.7-3.6 dB ambiguity).  Duty cycle
+is 22/50 = 44% for PARIS incl. word space, and ~54% for random A-Z letters
+with letter spaces but no word spaces (computed from section 2 tables).
+

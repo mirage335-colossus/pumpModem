@@ -1,0 +1,21 @@
+archive members: ['20260120.csv']
+header fields: ['callsign', 'de_pfx', 'de_cont', 'freq', 'band', 'dx', 'dx_pfx', 'dx_cont', 'mode', 'db', 'date', 'speed', 'tx_mode']
+rows: 176476
+tx_mode counts: {'CW': 175409, 'RTTY': 1067}
+spot-type ('mode' column) counts: {'CQ': 165761, 'BEACON': 6170, 'NCDXF B': 3635, 'DX': 910}
+distinct skimmers (all modes): 223
+distinct spotted CW calls: 6035
+freq values with a decimal point: 73179 of 176476; non-.0 decimals: 73179
+timestamps with non-zero seconds: 173520 of 176476
+CW spots with numeric speed/SNR: 175409
+CW speed WPM quantiles [0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99] : [11.0, 16.0, 20.0, 24.0, 29.0, 32.0, 38.0]
+CW SNR dB quantiles [0.01, 0.1, 0.25, 0.5, 0.75, 0.9, 0.99] : [2.0, 6.0, 10.0, 16.0, 24.0, 31.0, 43.0]
+CW speed min/max: 4 49
+CW SNR min/max: -2 80
+  speed <15    n=   9626  median SNR dB=14.0
+  speed 15-24  n=  78104  median SNR dB=15.0
+  speed 25-34  n=  78876  median SNR dB=18.0
+  speed >=35   n=   8803  median SNR dB=19.0
+CW speed histogram (5-WPM bins, spot counts): [(0, 2), (5, 476), (10, 9148), (15, 25503), (20, 52601), (25, 49550), (30, 29326), (35, 8051), (40, 705), (45, 47)]
+CW SNR histogram (5-dB bins, spot counts): [(-5, 46), (0, 8946), (5, 29455), (10, 36256), (15, 33309), (20, 27015), (25, 18891), (30, 11314), (35, 6120), (40, 2678), (45, 983), (50, 292), (55, 75), (60, 11), (65, 13), (70, 3), (75, 1), (80, 1)]
+CW spots per spotted call: median=3.0, top 1% of calls hold 35.9% of spots
