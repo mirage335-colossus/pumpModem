@@ -3,8 +3,10 @@
 #include "datapump/matrix/message.hpp"
 #include "datapump/matrix/carrier.hpp"
 #include "datapump/matrix/receiver.hpp"
+#include "datapump/crypto.hpp"
 #include "datapump/received_text.hpp"
 #include "../ui_contract.hpp"
+#include "waterfall.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -26,12 +28,75 @@ class MessageHistory {
 public:
     static constexpr std::size_t maximum_records = 64;
 
+    // Fixed at capture start, including for later replay. Key changes clear
+    // both history and pending observations in the controller.
+    void set_capture_key(const Crypto& key, const datapump::matrix::ChannelAddress& channel) {
+        private_key_.reset();
+        if (key.has_private_confidentiality()) private_key_.emplace(key);
+        channel_ = channel;
+    }
+
+    void set_shellcode(bool enabled, ui::FieldState& signals, ui::FieldState& detail) {
+        shellcode_ = enabled && private_key_.has_value();
+        for (auto& row : records_) if (row.verified) present_verified(row);
+        trim_records();
+        project(signals, detail);
+    }
+
+    const datapump::matrix::PrivateMessage* selected_file() const {
+        const auto row = find(selected_id_);
+        if (row == records_.end() || !row->verified || row->verified->filename.empty()) return nullptr;
+        return &*row->verified;
+    }
+
+    bool can_page(bool next) const {
+        return next ? page_ + 1 < pages_ : page_ > 0;
+    }
+
+    void text_page(bool next, ui::FieldState& signals, ui::FieldState& detail) {
+        if (!can_page(next)) return;
+        if (next) ++page_;
+        else --page_;
+        project_selection(signals, detail);
+    }
+
     struct Anchor {
         // Index of the final received DATA sample used by the scope.
         std::uint64_t generation, ordinal, sample;
     };
 
+    // The plots can roll off the replay timeline well before the end of
+    // a file. Keep message decisions independent of those heavy buffers.
+    struct Observation {
+        datapump::matrix::Decision decision;
+        std::optional<std::uint16_t> payload;
+        bool acquired, measured;
+        datapump::matrix::AddressMode address_mode;
+        std::uint64_t ordinal, address_step, first_sample, word_end_sample, scored_through;
+        std::uint64_t first, end, last_data_sample;
+
+        explicit Observation(const datapump::matrix::Receipt& receipt)
+            : decision(receipt.decision), payload(receipt.payload), acquired(receipt.acquired),
+              measured(!receipt.detector.empty()), address_mode(receipt.address_mode),
+              ordinal(receipt.ordinal), address_step(receipt.address_step), first_sample(receipt.first_sample),
+              word_end_sample(receipt.word_end_sample), scored_through(receipt.scored_through) {
+            first = measured ? std::min(first_sample, receipt.score_first_sample) : first_sample;
+            const auto capture_end = receipt.scope_sample_count ?
+                receipt.scope_first_sample + receipt.scope_sample_count : 0;
+            const auto tone_end = receipt.scope_tones.empty() ? 0 : receipt.scope_tones.back().end_sample;
+            end = std::max({word_end_sample ? word_end_sample : scored_through, capture_end, tone_end, first});
+            last_data_sample = tone_end ? tone_end - 1 :
+                capture_end ? capture_end - 1 : end > first ? end - 1 : first_sample;
+        }
+    };
+
     void accept(const datapump::matrix::Receipt& receipt,
+                ui::FieldState& signals, ui::FieldState& detail,
+                std::uint64_t generation = 0, double iq_rate = datapump::matrix::sample_rate) {
+        accept(Observation(receipt), signals, detail, generation, iq_rate);
+    }
+
+    void accept(const Observation& receipt,
                 ui::FieldState& signals, ui::FieldState& detail,
                 std::uint64_t generation = 0,
                 double iq_rate = datapump::matrix::sample_rate) {
@@ -44,7 +109,7 @@ public:
         // Leave the last observed address available to classify reacquired DATA.
         const bool utc_addressed = receipt.address_mode == datapump::matrix::AddressMode::utc;
         if (utc_addressed && receipt.decision == datapump::matrix::Decision::uncertain &&
-            receipt.detector.empty()) {
+            !receipt.measured) {
             gap(signals, detail);
             return;
         }
@@ -70,7 +135,7 @@ public:
                 invalidate("invalid · missing DATA word");
             } else if (*receipt.payload > 0x3ff) {
                 invalidate("invalid · DATA word out of range");
-            } else if (words_.size() < datapump::matrix::message_word_limit()) {
+            } else if (words_.size() < word_limit()) {
                 words_.push_back(*receipt.payload);
                 update_incoming();
             } else if (!invalid_) {
@@ -86,7 +151,7 @@ public:
             break;
         case datapump::matrix::Decision::uncertain:
             if (active_) {
-                if (!receipt.detector.empty()) observe(receipt);
+                if (receipt.measured) observe(receipt);
                 invalidate("incomplete · uncertain observation");
             }
             quiet_seen_ = false;
@@ -244,6 +309,7 @@ private:
         std::optional<Anchor> latest_data;
         std::deque<Event> events;
         std::string label, detail, last_callsign;
+        std::optional<datapump::matrix::PrivateMessage> verified;
     };
 
     std::deque<Published> records_;
@@ -254,6 +320,18 @@ private:
     std::uint64_t first_ordinal_ = 0;
     bool active_ = false, suppressed_ = false, invalid_ = false, quiet_seen_ = false;
     bool timeline_selection_ = false;
+    bool shellcode_ = false;
+    std::optional<Crypto> private_key_;
+    datapump::matrix::ChannelAddress channel_{};
+    // Only the visible portion goes into a widget or a browser snapshot.
+    // Even six-byte JSON escapes leave room for the outgoing editor.
+    static constexpr std::size_t page_bytes = 128 * 1024;
+    std::size_t page_ = 0, pages_ = 1;
+
+    std::size_t word_limit() const {
+        return private_key_ && datapump::matrix::private_message_prefix(words_) ?
+            datapump::matrix::private_word_limit : datapump::matrix::message_word_limit();
+    }
 
     std::deque<Published>::iterator find(std::string_view id) {
         return std::find_if(records_.begin(), records_.end(),
@@ -269,7 +347,15 @@ private:
     // rollover. A new decoded beacon replaces that protection, and explicit
     // deletion or clearing still removes the selected record.
     void trim_records() {
-        while(records_.size()>maximum_records) {
+        // Leave headroom for in-flight words, drafts, authentication
+        // scratch and the selected text view.
+        const auto retained = [](const Published& row) {
+            return row.detail.capacity() + row.label.capacity() + (row.verified ?
+                row.verified->text.capacity() + row.verified->file.capacity() : 0);
+        };
+        std::size_t bytes = 0;
+        for (const auto& row : records_) bytes += retained(row);
+        while (records_.size() > maximum_records || bytes > default_memory_limit / 2) {
             std::string beacon;
             for(auto it=records_.rbegin();it!=records_.rend();++it) {
                 if(it->auxiliary&&!it->last_callsign.empty()) {
@@ -281,6 +367,7 @@ private:
                 return row.id!=beacon&&(!active_||row.id!=active_id_);
             });
             if(oldest==records_.end())break;
+            bytes -= retained(*oldest);
             records_.erase(oldest);
         }
     }
@@ -298,6 +385,10 @@ private:
     }
 
     std::string accumulated_bits() const {
+        // A long transfer is projected after every word. Never rebuild the
+        // whole bit string or expose an attachment in the text document.
+        if (words_.size() > datapump::matrix::message_word_limit())
+            return std::to_string(words_.size() * 10) + " bits";
         std::string bits;
         bits.reserve(words_.size() * 10);
         for (const auto word : words_) bits += bits_of_word(word);
@@ -327,28 +418,19 @@ private:
         if (!timeline_selection_ && follow_newest) selected_id_ = active_id_;
     }
 
-    void observe(const datapump::matrix::Receipt& receipt) {
+    void observe(const Observation& receipt) {
         if (suppressed_) return;
         auto row = find(active_id_);
         if (row == records_.end()) return;
-        const auto first = receipt.detector.empty() ? receipt.first_sample :
-            std::min(receipt.first_sample, receipt.score_first_sample);
-        const auto capture_end = receipt.scope_sample_count ?
-            receipt.scope_first_sample + receipt.scope_sample_count : 0;
-        const auto tone_end = receipt.scope_tones.empty() ? 0 : receipt.scope_tones.back().end_sample;
-        const auto end = std::max({receipt.word_end_sample ? receipt.word_end_sample : receipt.scored_through,
-                                   capture_end, tone_end, first});
-        row->events.push_back({receipt.ordinal, first, end});
-        // Retain recent event coordinates even if an invalid episode continues
-        // transmitting beyond the bounded word buffer.
-        if (row->events.size() > datapump::matrix::message_word_limit() + 2)
+        row->events.push_back({receipt.ordinal, receipt.first, receipt.end});
+        // Every retained plot row should still select its message, even
+        // when the frame is longer than the entire plot history.
+        if (row->events.size() > Waterfall::history_capacity)
             row->events.pop_front();
         if (receipt.decision == datapump::matrix::Decision::data) {
             // The scope excerpt, search support and quiet slots can all end elsewhere.
             row->data_end_sample = receipt.word_end_sample;
-            const auto last_data_sample = tone_end ? tone_end - 1 :
-                capture_end ? capture_end - 1 : end > first ? end - 1 : receipt.first_sample;
-            row->latest_data = Anchor{generation_, receipt.ordinal, last_data_sample};
+            row->latest_data = Anchor{generation_, receipt.ordinal, receipt.last_data_sample};
         }
     }
 
@@ -365,11 +447,14 @@ private:
         if (row == records_.end()) return;
         row->last_ordinal = last_ordinal_.value_or(first_ordinal_);
         row->label = invalid_ ? invalid_reason_ : "Incoming · " + std::to_string(words_.size() * 10) + " bits";
-        row->detail = row->label + "\nReceived bits: " + accumulated_bits();
+        if (private_key_ && datapump::matrix::private_message_prefix(words_))
+            row->detail = row->label + (invalid_ ? "" : " · awaiting verification");
+        else row->detail = row->label + "\nReceived bits: " + accumulated_bits();
         if (!suffix.empty()) row->detail += "\n" + std::string(suffix);
     }
 
     std::optional<std::string> possible_text() const {
+        if (datapump::matrix::private_message_prefix(words_)) return std::nullopt;
         // Raw words have no type marker. A valid prefix decode only establishes
         // that these exact bits could represent the displayed text.
         try {
@@ -397,6 +482,20 @@ private:
         row.detail = "Matrix message not decoded: " + row.label + "\nReceived bits: " + accumulated_bits();
     }
 
+    void present_verified(Published& row) const {
+        const auto& message = *row.verified;
+        row.label = "Verified · ";
+        if (message.filename.empty()) {
+            row.label += received_text(std::span(message.text).first(std::min<std::size_t>(64, message.text.size())), shellcode_);
+            std::ranges::replace(row.label, '\n', ' ');
+            row.detail = "Verified private message";
+        } else {
+            const auto name = received_text(message.filename);
+            row.label += name.substr(0, 64);
+            row.detail = "Verified attachment · " + name + " · " + std::to_string(message.file.size()) + " bytes";
+        }
+    }
+
     void abandon_pending() {
         if (auto row = find(active_id_); row != records_.end()) {
             if (row->utc_addressed && invalid_) publish_incomplete(*row);
@@ -411,6 +510,20 @@ private:
                 row->last_ordinal = closing_ordinal;
                 if (invalid_) {
                     publish_incomplete(*row);
+                } else if (datapump::matrix::private_message_prefix(words_)) {
+                    if (private_key_) {
+                        try {
+                            row->verified = datapump::matrix::decode_private_message(words_, *private_key_, channel_);
+                        } catch (const Error&) {
+                            // A raw word sequence can also match the marker.
+                            // Neither a failed tag nor a public key grants access.
+                        }
+                    }
+                    if (row->verified) present_verified(*row);
+                    else {
+                        row->label = "Unverified · raw bits";
+                        row->detail = row->label + "\nBits: " + accumulated_bits();
+                    }
                 } else {
                     if (const auto safe = possible_text()) {
                         row->label = "Possible text · " + *safe;
@@ -426,6 +539,7 @@ private:
                 }
             }
         }
+        trim_records();
         reset_episode();
     }
 
@@ -455,10 +569,15 @@ private:
         return value.str();
     }
 
-    static std::string describe(const Published& row) {
-        if (!row.auxiliary && row.data_end_sample <= row.first_sample) return row.detail;
+    std::string describe(const Published& row) const {
         std::ostringstream text;
-        text << row.detail << std::fixed << std::setprecision(3);
+        text << row.detail;
+        if (row.verified && !row.verified->text.empty()) {
+            const auto bytes = std::span(row.verified->text).subspan(page_ * page_bytes);
+            text << '\n' << received_text(bytes.first(std::min(page_bytes, bytes.size())), shellcode_);
+        }
+        if (!row.auxiliary && row.data_end_sample <= row.first_sample) return text.str();
+        text << std::fixed << std::setprecision(3);
         if (row.auxiliary) text << "\nObservation at ";
         else text << "\nDATA duration ~"
                   << static_cast<double>(row.data_end_sample - row.first_sample) / row.iq_rate
@@ -485,18 +604,16 @@ private:
     }
 
     void project_selection(ui::FieldState& signals, ui::FieldState& detail) {
-        if (const auto found = find(selected_id_); found != records_.end()) {
-            signals.selected = selected_id_;
-            detail.text = describe(*found);
-        } else if (!timeline_selection_ && !records_.empty()) {
-            selected_id_ = records_.back().id;
-            signals.selected = selected_id_;
-            detail.text = describe(records_.back());
-        } else {
-            selected_id_.clear();
-            signals.selected.clear();
-            detail.text.clear();
-        }
+        auto found = find(selected_id_);
+        if (found == records_.end() && !timeline_selection_ && !records_.empty())
+            found = std::prev(records_.end());
+        selected_id_ = found == records_.end() ? std::string{} : found->id;
+        const auto size = found == records_.end() || !found->verified ? 0 : found->verified->text.size();
+        pages_ = size ? (size - 1) / page_bytes + 1 : 1;
+        if (signals.selected != selected_id_ || page_ >= pages_) page_ = 0;
+        signals.selected = selected_id_;
+        detail.display_text = pages_ > 1 ? std::to_string(page_ + 1) + "/" + std::to_string(pages_) : "";
+        detail.text = found == records_.end() ? std::string{} : describe(*found);
     }
 };
 

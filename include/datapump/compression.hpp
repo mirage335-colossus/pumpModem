@@ -9,6 +9,8 @@ namespace datapump::compression {
 // no original-length field, framing, codec identifier or padding is added.
 // The encoder limit is bit elements (and storage bytes); the decoder limit
 // is decoded bytes. These exact-bit APIs also accept empty input.
+std::size_t short_bit_count(std::span<const std::uint8_t> input,
+                            std::size_t output_limit=default_memory_limit);
 Bytes encode_short_bits(std::span<const std::uint8_t> input,
                         std::size_t output_limit=default_memory_limit);
 // Decode complete prefix-code tokens through the exact supplied endpoint.

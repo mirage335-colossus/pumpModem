@@ -59,8 +59,11 @@ Sparse observations cannot establish a continuous beacon duration.
 Live history keeps 512 rows, with the newest 128 shown during live follow.
 Simulation initially shows the emitted source, then incoming measurements
 as they arrive. Replay uses the same bounded FFT snapshots at their capture
-times. Scrolling back through a scored word restores measured tone excerpts
-and brackets even after later quiet observations.
+times. Scrolling back through a retained word restores measured tone
+excerpts and brackets even after later quiet observations. For longer
+runs, Matrix keeps older decisions without their plots in a separate
+64 MiB replay budget. If that fills, the Console reports **replay storage
+full** and skips replay.
 The default **Receive spectrum** averages captured power across long
 simulation intervals and labels the FFT aperture and look count.
 **Captured FFT** shows the original snapshots and labels their cadence.
@@ -111,11 +114,29 @@ Tone brackets show measured coherence. During transmission the scope
 uses that format and the waterfall shows generated output. At playback end,
 the plots return to receive follow and restore the prior receive scope view.
 Transmit output remains available for inspection until the operator switches
-to Simulation or clears the plots. The receiver retains exact bits and
-shows possible text interpretations. Both peers use the same quiet-slot
-count, defaulting to one.
+to Simulation or clears the plots. For compact messages the receiver shows
+exact bits and possible text interpretations. Both peers use the same
+quiet-slot count, defaulting to one.
 Console holds Security, the named key entry selector, and the keyfile open
-and generation actions. The editable **FEC Channels** dropdown keeps presets
+and generation actions.
+
+**Public Amateur** allows up to 64 bytes of text and disables file transfer.
+With **Private keyfile**, the normal 4 MiB text editor limit applies.
+**Attach file…** selects one file of up to 4 MiB, with or without text.
+**Use bits** leaves the file on the text draft. **Save file…** requires a
+selected, verified attachment and a new path chosen by the operator.
+For text over 128 KiB, use the arrows in the details header to read each
+page. The Console filters each page before displaying it. Changing the key
+clears Matrix history and private drafts and invalidates pending file dialogs.
+[Matrix drafts and operating limits](matrix-modem.md#operation)
+
+**Shellcode mode** appears only in Developer mode. In Matrix it stays
+unchecked and disabled unless a private key is available. Entering or
+leaving Matrix, changing the active key or turning off Developer mode
+clears the check. Only [verified private text](security.md#matrix-messages)
+can use the wider printable character set.
+
+The editable **FEC Channels** dropdown keeps presets
 0 (default) through 10 and accepts 1–5 lowercase ASCII letters or 1–5
 digits. Mixed labels are rejected.
 Selecting **Suggest** fills the field with a random five-digit number from
@@ -877,8 +898,12 @@ continue during recovery, and a later episode gets a fresh identity. Rejection
 does not grant completed-message actions or transfer a later episode's evidence
 to the old row.
 
-Reception history remains RAM-only. Signals retain at most 4,096 records
-(formerly 64), with the existing bounded text/raw-bit previews. The GUI applies
+Reception history remains RAM-only. The Matrix browser keeps up to 64
+records. It also evicts older entries to keep verified text, files, row
+labels and rendered details within a combined 128 MiB budget.
+
+The separate Signals browser retains at most 4,096 records
+(formerly 64), with the existing bounded text/raw-bit previews. It applies
 one combined 256 MiB retained-workspace budget to cached content and charged
 history/metadata, evicting old records/content as necessary. This is not raw
 audio/IQ retention or persistent storage across restarts. File filter evidence

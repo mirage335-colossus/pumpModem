@@ -3,10 +3,11 @@
 Data Pump does not execute received data or use it to choose a file path,
 network endpoint, or command. Saving original received bytes requires an
 explicit local path. Current format, authentication, and completion guarantees
-are specific to each maintained service; see [Fast](fast-mode.md),
-[Legacy](legacy-modem.md), and [cryptography](crypto.md). Robust transmission
-and configured-calendar reception use the native C++ GUI session and retain
-these shared presentation and input bounds. See [current scope](robust-current.md).
+are specific to each maintained service. See [Matrix](#matrix-messages),
+[Fast](fast-mode.md), [Legacy](legacy-modem.md) and [cryptography](crypto.md).
+Robust transmission and configured-calendar reception use the native C++
+GUI session and retain these shared presentation and input bounds.
+See [current scope](robust-current.md).
 
 ## Received-content presentation
 
@@ -28,6 +29,40 @@ contains only `0` and `1`; original completed file bytes remain available only
 through explicit saving. The policy changes presentation, not the underlying
 wire format or cryptographic guarantees. See the
 [GUI contract](gui-contract.md#received-content-and-drafts) for adapter behavior.
+
+## Matrix messages
+
+**Public Amateur** uses a publicly known key and provides no secrecy or
+sender authentication. With either key, compact text up to 64 bytes without
+a file and raw bits have no message tag. **Possible text** means a valid
+dictionary interpretation of those bits. A keyed waveform alone cannot
+establish who sent them.
+
+Longer text and every attachment require a private keyfile. The Matrix
+frame starts with `fb 2b 4d 58 01`. Its first 13 bits escape a byte that
+has a shorter mandatory spelling, so compact text cannot start that way.
+The next four bytes hold the encoded text length in big-endian order.
+The high bit selects dictionary coding when it saves at least one byte,
+with up to seven one bits of padding. Otherwise the text is stored verbatim.
+A file follows the text as the shared
+`#ATTACHMENT### <basename> ###ATTACHMENT# ` marker and the original bytes.
+The basename is limited to 255 UTF-8 bytes.
+A 32-byte tag covers this entire body and the frequency and FEC channel
+address under a Matrix-specific domain. The shared confidentiality MAC
+combines the two independently keyed HMAC-SHA256
+results by XOR. A single one bit and zero padding finish the last ten-bit
+word, adding a word if the tag ends on a word boundary.
+Any holder of the shared key can produce a valid tag.
+**There is no replay protection.**
+
+The receiver waits for the configured one or two scored quiet slots and
+checks the tag before interpreting the text length or attachment metadata.
+The sender's length cannot set receive geometry, allocate an unbounded
+buffer or end a transmission. An unverified frame never enables file saving
+or the wider text filter. In Matrix, **Shellcode mode** applies only to the
+text of verified private frames. Filenames keep the default filter. Saving
+requires an explicit new local path. The application never opens or runs
+the saved content automatically. [Matrix operation](matrix-modem.md#operation)
 
 ## Cryptography and format limits
 

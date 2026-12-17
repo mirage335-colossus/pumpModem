@@ -4,14 +4,18 @@
 #include "../fhss_profile.hpp"
 #include "../launch_command.hpp"
 #include "../plot_render.hpp"
+#include "../service_queue.hpp"
 #include "activity_window.hpp"
 #include "message_history.hpp"
+#include "pending_updates.hpp"
 #include "screen.hpp"
 #include "test_suite_batch.hpp"
 #include "test_suite_failures.hpp"
 #include "waterfall.hpp"
 #include "tone_scope.hpp"
 #include "datapump/crypto.hpp"
+#include "datapump/attachment.hpp"
+#include "datapump/runtime.hpp"
 #include "datapump/clock_sync.hpp"
 #include "datapump/qr.hpp"
 #include "datapump/execution.hpp"
@@ -33,6 +37,7 @@
 #include <cstddef>
 #include <cmath>
 #include <deque>
+#include <fstream>
 #include <iomanip>
 #include <locale>
 #include <limits>
@@ -343,23 +348,6 @@ void write_airtime(std::ostream& output,double seconds) {
     if(seconds>=86400.)output<<seconds/86400.<<" d";
     else if(seconds>=3600.)output<<seconds/3600.<<" h";
     else output<<seconds<<" s";
-}
-void enqueue_update(std::vector<datapump::matrix::SessionUpdate>& pending,
-                    datapump::matrix::SessionUpdate update) {
-    constexpr std::size_t max_updates=64,max_queued_receipts=512;
-    if(update.receipts.size()>max_queued_receipts)
-        update.receipts.erase(update.receipts.begin(),update.receipts.end()-max_queued_receipts);
-    std::size_t queued=0;
-    for(const auto& item:pending)queued+=item.receipts.size();
-    while(queued+update.receipts.size()>max_queued_receipts&&!pending.empty()) {
-        if(!pending.front().receipts.empty()) {
-            pending.front().receipts.erase(pending.front().receipts.begin());
-            --queued;
-        }
-        if(pending.front().receipts.empty())pending.erase(pending.begin());
-    }
-    while(pending.size()>=max_updates)pending.erase(pending.begin());
-    pending.push_back(std::move(update));
 }
 std::optional<double> unit_value_to_watts(std::string_view text,std::string_view unit,bool allow_zero) {
     try {
@@ -846,7 +834,10 @@ struct Controller::Impl {
     bool receive_backlog_warning=false, receive_overflow=false, pending_receive_overflow=false;
     std::shared_ptr<const datapump::matrix::TransmitPreview> pending_preview;
     std::shared_ptr<const datapump::matrix::Receipt> computed_search_observation;
-    std::vector<std::shared_ptr<const datapump::matrix::Receipt>> computed_receipts;
+    std::deque<std::shared_ptr<const datapump::matrix::Receipt>> computed_receipts;
+    std::deque<MessageHistory::Observation> replay_prefix;
+    std::size_t prefix_index=0;
+    bool replay_full=false;
     struct ExpectedSimulationWord {
         std::uint64_t address;
         std::uint16_t payload;
@@ -872,7 +863,7 @@ struct Controller::Impl {
     };
     std::optional<PendingRadioReport> pending_radio_report;
     datapump::matrix::Processing processing;
-    std::vector<datapump::matrix::SessionUpdate> pending;
+    PendingUpdates pending;
     std::string terminal_status;
     std::vector<std::shared_ptr<const datapump::matrix::CaptureRow>> replay_captures;
     std::size_t replay_index=0,replay_capture_index=0;
@@ -884,7 +875,16 @@ struct Controller::Impl {
     bool simulation_run=false,preview_run=false;
     std::string nonflat_delay="1",nonflat_spread="0.5";
     std::optional<std::string> raw_draft;
+    bool shellcode = false;
+    std::string attachment_name;
+    Bytes attachment_bytes;
+    std::uint64_t next_service = 0;
+    std::optional<ui::ServiceRequest> pending_file;
+    std::string save_row;
+    std::vector<ui::ServiceRequest> file_requests;
+    std::vector<ui::ServiceCompletion> file_completions;
     std::vector<std::uint16_t> draft_words;
+    std::size_t draft_count=0;
     std::string draft_error;
     bool history_dragging=false;
     std::optional<ReplayClock::time_point> follow_after;
@@ -908,10 +908,26 @@ struct Controller::Impl {
         return fields[index(Field::matrix_editor_mode)].selected=="bits"?
             datapump::matrix::MessageKind::raw_bits:datapump::matrix::MessageKind::text;
     }
+    bool private_ready() const {
+        const auto key=selected_key?selected_key():std::nullopt;
+        return key&&key->has_private_confidentiality();
+    }
+    bool private_draft() const {
+        return message_kind()==datapump::matrix::MessageKind::text&&
+            (!attachment_name.empty()||fields[index(Field::matrix_message_text)].text.size()>datapump::matrix::message_text_limit);
+    }
+    std::vector<std::uint16_t> private_words() const {
+        const auto key=selected_key?selected_key():std::nullopt;
+        if(!key||!key->has_private_confidentiality())throw Error("Private keyfile required above 64 bytes or for files");
+        const auto& text=fields[index(Field::matrix_message_text)].text;
+        return datapump::matrix::encode_private_message({Bytes(text.begin(),text.end()),attachment_name,attachment_bytes},
+                                                         *key,profile().channel_address());
+    }
     void refresh_draft() {
         refresh_qr();
         auto& editor=fields[index(Field::matrix_message_bits)];
         draft_words.clear();
+        draft_count=0;
         draft_error.clear();
         editor.display_text.clear();
         const auto kind=message_kind();
@@ -919,14 +935,26 @@ struct Controller::Impl {
             if(kind==datapump::matrix::MessageKind::text) {
                 editor.text.clear();
                 const auto& text=fields[index(Field::matrix_message_text)].text;
-                if(text.empty())return;
-                draft_words=datapump::matrix::encode_message(kind,std::span(
-                    reinterpret_cast<const std::uint8_t*>(text.data()),text.size()));
+                if(text.empty()&&attachment_name.empty())return;
+                if(private_draft()) {
+                    if(!private_ready())throw Error("Private keyfile required above 64 bytes or for files");
+                    draft_count=datapump::matrix::private_message_word_count(
+                        {reinterpret_cast<const std::uint8_t*>(text.data()),text.size()},attachment_name,attachment_bytes.size());
+                    editor.display_text=std::to_string(draft_count*10)+" bits";
+                    // Never project files or incomplete frames into the editor.
+                    // Avoid hashing an entire file on every caption keystroke.
+                    if(!attachment_name.empty()||draft_count*11>2048)return;
+                    draft_words=private_words();
+                } else {
+                    draft_words=datapump::matrix::encode_message(kind,std::span(
+                        reinterpret_cast<const std::uint8_t*>(text.data()),text.size()));
+                    draft_count=draft_words.size();
+                    editor.display_text=std::to_string(draft_count*10)+" bits";
+                }
                 for(const auto word:draft_words) {
                     if(!editor.text.empty())editor.text+=' ';
                     for(int bit=9;bit>=0;--bit)editor.text+=(word&(1U<<bit))?'1':'0';
                 }
-                editor.display_text=std::to_string(draft_words.size()*10)+" bits";
             } else {
                 datapump::Bytes bits;
                 for(const auto byte:editor.text) {
@@ -938,11 +966,13 @@ struct Controller::Impl {
                 }
                 if(bits.empty())return;
                 draft_words=datapump::matrix::encode_message(kind,bits);
+                draft_count=draft_words.size();
                 const auto wire_bits=draft_words.size()*10;
                 editor.display_text=std::to_string(wire_bits)+" bits";
                 if(wire_bits!=bits.size())editor.display_text+=" incl. "+std::to_string(wire_bits-bits.size())+" pad";
             }
-        } catch(const datapump::Error& error) {
+        } catch(const std::exception& error) {
+            draft_count=0;
             draft_error=error.what();
             editor.display_text=draft_error;
         }
@@ -966,6 +996,8 @@ struct Controller::Impl {
         ++qr_revision;
     }
     std::vector<std::uint16_t> compose_message() const {
+        // Rebind to the accepted RF/FEC channel after any link edits.
+        if(private_draft())return private_words();
         if(!draft_error.empty())throw datapump::Error(draft_error);
         if(draft_words.empty())throw datapump::Error("Enter message text or transmit bits on Console");
         return draft_words;
@@ -991,7 +1023,7 @@ struct Controller::Impl {
         const auto repeats=preamble_repeats();
         inter_message_quiet_slots=repeats?quiet_slots():0;
         if(!repeats)return message;
-        return datapump::matrix::acquisition_train(message,repeats,inter_message_quiet_slots);
+        return datapump::matrix::acquisition_train(message,repeats,inter_message_quiet_slots,private_draft());
     }
     ui::FieldState& signals() {return fields[index(Field::matrix_signals)];}
     ui::FieldState& signal_detail() {return fields[index(Field::matrix_signal_detail)];}
@@ -1946,6 +1978,7 @@ struct Controller::Impl {
             }
         }
         applied_link=plan;
+        if(private_draft())refresh_draft();
         applied_fsk_watts=declared_fsk_watts();
         observer_time_ratio=datapump::matrix::radiometer_data_time_ratio(plan);
         accepted_link_settings=link_settings();
@@ -2130,9 +2163,9 @@ struct Controller::Impl {
             if(last_simulation_seconds)label<<" · "<<*last_simulation_seconds<<" s compute";
         } else if(!live_selected()) {
             try {
-                if(!draft_words.empty()) {
+                if(draft_count) {
                     const auto geometry=profile();
-                    const auto signal=geometry.mean_word_seconds()*(draft_words.size()+lead_in_slots+quiet_slots);
+                    const auto signal=geometry.mean_word_seconds()*(draft_count+lead_in_slots+quiet_slots);
                     label<<"Sim ~";
                     write_airtime(label,signal);
                     label<<" signal";
@@ -2143,11 +2176,11 @@ struct Controller::Impl {
                 } else if(draft_error.empty())label<<"Enter message text or transmit bits";
                 if(last_simulation_seconds)label<<" · last "<<*last_simulation_seconds<<" s compute";
             } catch(const std::exception&) {} // The operation reports invalid input when invoked.
-        } else if(!draft_words.empty()) {
+        } else if(draft_count) {
             try {
                 const auto geometry=profile();
                 const auto word_seconds=geometry.mean_word_seconds();
-                const auto signal=word_seconds*(draft_words.size()+lead_in_slots);
+                const auto signal=word_seconds*(draft_count+lead_in_slots);
                 const bool helper=fields[index(Field::matrix_helper_live_tx)].selected=="on";
                 const auto lead=helper?std::stod(fields[index(Field::matrix_helper_lead)].text):0.;
                 const auto tail=helper?std::stod(fields[index(Field::matrix_helper_tail)].text):0.;
@@ -2186,18 +2219,17 @@ struct Controller::Impl {
         std::vector<bool> closed(simulation_closing_addresses.size());
         std::size_t unexpected=0, completions=0;
         bool has_unexpected_closure=false;
-        for(const auto& observed:computed_receipts) {
-            const auto& receipt=*observed;
+        const auto match=[&](const auto& receipt) {
             // A blind tuning run is expected to miss an initial portion of the
             // lead-in. Only the following payload and its scored quiet decide success.
             if(simulation_automatic_tuning&&!simulation_words.empty()&&
-               receipt.ordinal<simulation_words.front().address)continue;
+               receipt.ordinal<simulation_words.front().address)return;
             if(receipt.decision==Decision::data) {
                 const auto expected=std::ranges::lower_bound(simulation_words,receipt.ordinal,{},
                     &ExpectedSimulationWord::address);
                 if(expected==simulation_words.end()||expected->address!=receipt.ordinal) {
                     ++unexpected;
-                    continue;
+                    return;
                 }
                 const auto offset=static_cast<std::size_t>(expected-simulation_words.begin());
                 if(!matched[offset]&&receipt.payload==expected->payload)matched[offset]=true;
@@ -2208,7 +2240,7 @@ struct Controller::Impl {
                 const auto expected=std::ranges::lower_bound(simulation_closing_addresses,minimum_address);
                 if(expected==simulation_closing_addresses.end()) {
                     has_unexpected_closure=true;
-                    continue;
+                    return;
                 }
                 const auto address=*expected;
                 const auto distance=std::max(receipt.ordinal,address)-std::min(receipt.ordinal,address);
@@ -2218,7 +2250,9 @@ struct Controller::Impl {
                     ++completions;
                 } else has_unexpected_closure=true;
             }
-        }
+        };
+        for(const auto& decision:replay_prefix)match(decision);
+        for(const auto& observed:computed_receipts)match(*observed);
         const auto correct=static_cast<std::size_t>(std::ranges::count(matched,true));
         const bool expected_closure=completions==simulation_closing_addresses.size()&&!has_unexpected_closure;
         const bool tuned=simulation_tuning&&simulation_tuning->confirmed_sample!=0;
@@ -3149,11 +3183,37 @@ struct Controller::Impl {
         if(mode=="fit30")return replay_duration_seconds/30.;
         return 1.;
     }
+    void remember_older(const MessageHistory::Observation& decision) {
+        if(replay_full)return;
+        if(replay_prefix.size()==decision_limit) {
+            replay_full=true;
+            replay_prefix.clear();
+        } else replay_prefix.push_back(decision);
+    }
+    void retire_plot() {
+        remember_older(MessageHistory::Observation(*computed_receipts.front()));
+        computed_receipts.pop_front();
+    }
+    void accept_older(const MessageHistory::Observation& decision) {
+        messages.accept(decision,signals(),signal_detail(),receive_generation,waterfall.iq_rate());
+        if(decision.decision==datapump::matrix::Decision::data)open_message_ordinal=decision.ordinal;
+        if(decision.decision==datapump::matrix::Decision::complete) {
+            ++completed_messages;
+            open_message_ordinal.reset();
+        }
+    }
+    void release_expectations() {
+        std::vector<ExpectedSimulationWord>().swap(simulation_words);
+        std::vector<std::uint64_t>().swap(simulation_closing_addresses);
+    }
     void clear_replay() {
+        release_expectations();
         computed_receipts.clear();
+        replay_prefix.clear();
+        replay_full=false;
         computed_search_observation.reset();
         replay_captures.clear();
-        replay_index=replay_capture_index=0;
+        prefix_index=replay_index=replay_capture_index=0;
         replay_end_sample=0;
         replay_position_seconds=replay_duration_seconds=0;
         simulation_ready=replay_playing=false;
@@ -3223,7 +3283,7 @@ struct Controller::Impl {
     void start_playback() {
         if(!simulation_ready||running)return;
         replay_position_seconds=0;
-        replay_index=replay_capture_index=0;
+        prefix_index=replay_index=replay_capture_index=0;
         waterfall.begin_replay(replay_captures);
         waterfall.set_follow(true);
         auto& scope=fields[index(Field::matrix_scope_view)].selected;
@@ -3275,6 +3335,10 @@ struct Controller::Impl {
         const auto through=ended?replay_end_sample:static_cast<std::uint64_t>(
             replay_position_seconds*waterfall.iq_rate());
         bool updated=display_captures(through);
+        while(prefix_index<replay_prefix.size()&&replay_prefix[prefix_index].scored_through<=through) {
+            accept_older(replay_prefix[prefix_index++]);
+            updated=true;
+        }
         while(replay_index<computed_receipts.size()&&computed_receipts[replay_index]->scored_through<=through) {
             const auto& receipt=computed_receipts[replay_index++];
             waterfall.push(receipt);
@@ -3304,6 +3368,78 @@ Controller::Controller(std::function<bool()> acquire,
     impl_->selected_key=std::move(selected_key);
 }
 Controller::~Controller() { close(); }
+bool Controller::private_ready() const { return impl_->private_ready(); }
+void Controller::set_shellcode_mode(bool value) {
+    impl_->shellcode=value&&private_ready();
+    impl_->messages.set_shellcode(impl_->shellcode,impl_->signals(),impl_->signal_detail());
+    ++impl_->revision;
+}
+void Controller::key_changed(bool was_private) {
+    // Never let a pending dialog, late receipt, replay, or queued TX cross
+    // a credential boundary, even if the replacement key has the same name.
+    impl_->shellcode=false;
+    impl_->pending_file.reset();
+    impl_->file_requests.clear();
+    impl_->save_row.clear();
+    impl_->queued_words.clear();
+    impl_->queued_transmit.reset();
+    if(was_private||!impl_->attachment_name.empty()) {
+        impl_->fields[index(Field::matrix_message_text)].text.clear();
+        impl_->fields[index(Field::matrix_message_bits)].text.clear();
+        impl_->raw_draft.reset();
+        ++impl_->fields[index(Field::matrix_message_text)].text_history_revision;
+        ++impl_->fields[index(Field::matrix_message_bits)].text_history_revision;
+        impl_->attachment_name.clear();
+        impl_->attachment_bytes.clear();
+    }
+    impl_->refresh_draft();
+    impl_->reset_receive_display(false);
+    impl_->messages=MessageHistory{};
+    restart_live();
+}
+std::string Controller::attachment_label() const {
+    if(impl_->attachment_name.empty())return {};
+    const auto safe=received_text(impl_->attachment_name);
+    return (safe.size()>15?safe.substr(0,12)+"…":safe)+" · "+std::to_string(impl_->attachment_bytes.size())+" B";
+}
+std::vector<ui::ServiceRequest> Controller::take_services() {return std::exchange(impl_->file_requests,{});}
+std::vector<ui::ServiceCompletion> Controller::take_service_completions() {return std::exchange(impl_->file_completions,{});}
+void Controller::complete_service(ui::ServiceResult result) {
+    std::string failure;
+    try {
+        if(!impl_->pending_file||impl_->pending_file->id!=result.id)throw Error("Matrix file request expired");
+        const auto request=std::exchange(impl_->pending_file,std::nullopt);
+        ++impl_->revision;
+        if(result.cancelled)return;
+        if(!result.error.empty())throw Error(result.error);
+        if(!impl_->selected||impl_->closing||!private_ready())throw Error("Matrix private key is unavailable");
+        if(const auto error=ui::service_input_error(*request,result.value);!error.empty())throw Error(error);
+        if(request->kind==ui::ServiceKind::open_file) {
+            const auto path=std::filesystem::path(std::u8string(result.value.begin(),result.value.end()));
+            const auto basename=path.filename().u8string();
+            std::string name(basename.begin(),basename.end());
+            (void)attachment::marker(name);
+            if(!std::filesystem::is_regular_file(path)||std::filesystem::file_size(path)>datapump::matrix::private_file_limit)
+                throw Error("Select a regular file of at most 4 MiB");
+            std::ifstream input(path,std::ios::binary);
+            if(!input)throw Error("Cannot read Matrix attachment");
+            impl_->attachment_bytes=read_bounded(input,datapump::matrix::private_file_limit);
+            impl_->attachment_name=std::move(name);
+            impl_->fields[index(Field::matrix_editor_mode)].selected="text";
+            impl_->refresh_draft();
+            impl_->refresh_operation_status();
+        } else {
+            const auto* selected=impl_->messages.selected_file();
+            if(!selected||impl_->save_row!=impl_->signals().selected)throw Error("Selected Matrix attachment changed");
+            write_new_file(result.value,selected->file);
+            impl_->fields[index(Field::matrix_status)].text="Saved Matrix attachment";
+        }
+    } catch(const std::exception& error) {
+        failure=error.what();
+        if(!result.cancelled)report_error(failure);
+    }
+    if(result.track_completion)impl_->file_completions.push_back({result.id,std::move(failure)});
+}
 const datapump::matrix::Processing& Controller::processing() const { return impl_->processing; }
 const std::array<std::uint64_t, 2>& Controller::recent_processing_work() const { return impl_->assignment_activity.recent(); }
 std::uint64_t Controller::activity_revision() const { return impl_->assignment_activity.revision(); }
@@ -3313,6 +3449,9 @@ void Controller::selected(bool value) {
     if(impl_->selected==value)return;
     impl_->selected=value;
     if(!value) {
+        impl_->pending_file.reset();
+        impl_->file_requests.clear();
+        impl_->save_row.clear();
         impl_->move_history(0);
         impl_->live_start_pending=false;
         if(std::exchange(impl_->requested_suite,std::nullopt))
@@ -3615,7 +3754,21 @@ void Controller::poll() {
             ++impl_->revision;
         }
     }
-    for(auto& update:impl_->pending) {
+    if(!impl_->pending.older.empty()) {
+        // Pending projections follow the previously consumed full receipts.
+        // Keep both in receiver order even when a GUI poll arrives late.
+        if(impl_->simulation_run)while(!impl_->computed_receipts.empty())impl_->retire_plot();
+        for(const auto& [decision,gaps]:impl_->pending.older) {
+            if(impl_->simulation_run)impl_->remember_older(decision);
+            else if(gaps>impl_->processing.input_gaps) {
+                impl_->messages.gap(impl_->signals(),impl_->signal_detail());
+                impl_->processing.input_gaps=gaps;
+            }
+            impl_->accept_older(decision);
+        }
+        ++impl_->revision;
+    }
+    for(auto& update:impl_->pending.updates) {
         if(impl_->live_listener)impl_->live_capture_queue_load=update.live_capture_queue_load;
         if(update.tuning)impl_->simulation_tuning=std::move(update.tuning);
         if(update.input_frames_total) {
@@ -3661,16 +3814,14 @@ void Controller::poll() {
         }
         for(auto& receipt:update.receipts) {
             auto immutable=std::make_shared<const datapump::matrix::Receipt>(std::move(receipt));
-            if(impl_->simulation_run)impl_->computed_receipts.push_back(immutable);
-            if(!impl_->simulation_run||impl_->running) {
-                impl_->waterfall.push(immutable);
-                impl_->accept_receipt(immutable);
-                ++impl_->bitmap_revision;
+            if(impl_->simulation_run) {
+                if(impl_->computed_receipts.size()==plot_receipt_limit)impl_->retire_plot();
+                impl_->computed_receipts.push_back(immutable);
             }
+            impl_->waterfall.push(immutable);
+            impl_->accept_receipt(immutable);
+            ++impl_->bitmap_revision;
         }
-        if(impl_->computed_receipts.size()>512)
-            impl_->computed_receipts.erase(impl_->computed_receipts.begin(),impl_->computed_receipts.begin()+
-                static_cast<std::ptrdiff_t>(impl_->computed_receipts.size()-512));
     }
     impl_->pending.clear();
     const auto activity_revision=impl_->assignment_activity.revision();
@@ -3713,9 +3864,13 @@ void Controller::poll() {
             impl_->fields[index(Field::matrix_status)].text="TX preview failed: "+terminal;
             impl_->preview_run=false;
         } else if(impl_->simulation_run&&terminal=="Matrix operation completed") {
-            impl_->summarize_simulation();
-            impl_->fields[index(Field::matrix_status)].text="Simulation completed without scored receiver receipts";
-            impl_->prepare_playback();
+            if(impl_->replay_full) {
+                impl_->fields[index(Field::matrix_status)].text="Simulation completed · replay storage full";
+            } else {
+                impl_->summarize_simulation();
+                impl_->fields[index(Field::matrix_status)].text="Simulation completed without scored receiver receipts";
+                impl_->prepare_playback();
+            }
         } else if(impl_->simulation_run&&terminal=="Cancelled")
             impl_->fields[index(Field::matrix_status)].text="Simulation cancelled; message completion not inferred";
         else if(impl_->simulation_run)
@@ -3736,6 +3891,7 @@ void Controller::poll() {
         else
             impl_->fields[index(Field::matrix_status)].text="Capture ended without completion: "+terminal;
         impl_->terminal_status.clear();
+        impl_->release_expectations();
         impl_->operation_console_link.reset();
         impl_->transmit_fhss_key.reset();
         impl_->transmit_fhss_schedule.reset();
@@ -3847,6 +4003,9 @@ void Controller::suggest_fec_channel() {
 }
 void Controller::edit(Field field,std::string value) {
     if(!owns(field)||field==Field::matrix_suite_status||field==Field::matrix_suite_results)return;
+    if(field==Field::matrix_message_text&&value.size()>datapump::matrix::private_text_limit) {
+        report_error("Text exceeds the application editor limit");return;
+    }
     if((impl_->wide_offset_active()||impl_->sub9_active())&&manual_search_control(field))return;
     if(impl_->sub9_active()&&manual_link_geometry(field))return;
     auto& state=impl_->fields[index(field)];
@@ -3889,6 +4048,7 @@ void Controller::edit(Field field,std::string value) {
         const auto channel=FecChannel::parse(state.text);
         impl_->accepted_link_settings.fec_channel=state.text=="0"?std::nullopt:std::optional{state.text};
         if(impl_->applied_link)impl_->applied_link->profile.fec_channel=channel;
+        if(impl_->private_draft())impl_->refresh_draft();
         if(!impl_->link_command_edited)
             impl_->fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(impl_->accepted_link_settings);
         impl_->refresh_link_plan();
@@ -3941,6 +4101,7 @@ void Controller::edit(Field field,std::string value) {
     }
     impl_->refresh_link_draft(field,true);
     if(field==Field::matrix_shift)impl_->update_helper_fields();
+    if(field==Field::matrix_shift&&impl_->private_draft())impl_->refresh_draft();
     if(field==Field::matrix_shift||field==Field::matrix_epoch)restart_live();
 }
 void Controller::preset_transmit_power(std::string value) {
@@ -4163,6 +4324,7 @@ void Controller::select(Field field,std::string value) {
         ++impl_->bitmap_revision;
     if(field==Field::matrix_track||field==Field::matrix_phase||field==Field::matrix_scope_view)
         impl_->refresh_decision();
+    if(manual_link_geometry(field)&&impl_->private_draft())impl_->refresh_draft();
     const bool restarts_capture=field==Field::matrix_source||
         field==Field::matrix_position_pool||field==Field::matrix_compute||field==Field::matrix_device||
         field==Field::matrix_hopping||
@@ -4198,6 +4360,30 @@ void Controller::end_history_drag() {
     if(impl_->history_dragging)impl_->move_history(impl_->plot_history().selected_row());
 }
 void Controller::activate(Command command) {
+    if(command==Command::matrix_previous_text_page||command==Command::matrix_next_text_page) {
+        impl_->messages.text_page(command==Command::matrix_next_text_page,impl_->signals(),impl_->signal_detail());
+        ++impl_->revision;
+        return;
+    }
+    if(command==Command::matrix_attach_file||command==Command::matrix_save_file) {
+        if(!enabled(command))return;
+        const bool save=command==Command::matrix_save_file;
+        if(!save&&!impl_->attachment_name.empty()) {
+            impl_->attachment_name.clear();
+            impl_->attachment_bytes.clear();
+            impl_->refresh_draft();
+            impl_->refresh_operation_status();
+        } else {
+            impl_->save_row=save?impl_->signals().selected:std::string{};
+            impl_->pending_file=ui::ServiceRequest{++impl_->next_service,
+                save?ui::ServiceKind::save_file:ui::ServiceKind::open_file,
+                save?"Save verified Matrix attachment":"Attach Matrix file (up to 4 MiB)",
+                save?"matrix-received.bin":""};
+            impl_->file_requests.push_back(*impl_->pending_file);
+        }
+        ++impl_->revision;
+        return;
+    }
     if(command==Command::matrix_transmit_noise) {
         if(!enabled(command))return;
         if(impl_->noise_active())command=Command::matrix_cancel;
@@ -4811,6 +4997,8 @@ void Controller::activate(Command command) {
             if(source=="simulation") {
                 impl_->messages.reset_history(impl_->signals(),impl_->signal_detail());
             } else impl_->messages.reset_pending(impl_->signals(),impl_->signal_detail());
+            impl_->messages.set_capture_key(*key,profile.channel_address());
+            impl_->messages.set_shellcode(impl_->shellcode,impl_->signals(),impl_->signal_detail());
         }
         impl_->refresh_decision();
     }
@@ -4923,7 +5111,7 @@ void Controller::activate(Command command) {
             } else if(source=="simulation") {
                 datapump::matrix::simulate(profile,*key,search,words,simulation,[state](datapump::matrix::SessionUpdate update) {
                     std::lock_guard lock(state->mutex);
-                    if(!state->discard_receive_output)enqueue_update(state->pending,std::move(update));
+                    if(!state->discard_receive_output)state->pending.push(std::move(update));
                 },stop,observe_transmit,observe_tones,[state](datapump::matrix::CaptureRow row) {
                     std::lock_guard lock(state->mutex);
                     if(!state->discard_receive_output)
@@ -4932,7 +5120,7 @@ void Controller::activate(Command command) {
             } else {
                 datapump::matrix::listen(profile,*key,search,device,[state](datapump::matrix::SessionUpdate update) {
                     std::lock_guard lock(state->mutex);
-                    if(!state->discard_receive_output)enqueue_update(state->pending,std::move(update));
+                    if(!state->discard_receive_output)state->pending.push(std::move(update));
                 },[state] {
                     std::lock_guard lock(state->mutex);
                     if(!state->discard_receive_output)state->live_ready_event=true;
@@ -4967,6 +5155,13 @@ void Controller::activate(Command command) {
     ++impl_->revision;
 }
 bool Controller::enabled(Command command) const {
+    if(command==Command::matrix_previous_text_page||command==Command::matrix_next_text_page)
+        return impl_->messages.can_page(command==Command::matrix_next_text_page);
+    if(command==Command::matrix_attach_file||command==Command::matrix_save_file) {
+        if(!impl_->selected||impl_->closing||!private_ready()||impl_->pending_file)return false;
+        if(command==Command::matrix_save_file)return impl_->messages.selected_file()!=nullptr;
+        return impl_->preset_available();
+    }
     if(command==Command::matrix_run_operation)return enabled(impl_->console_operation());
     if(selected_suite(command))return impl_->preset_available();
     if(command==Command::matrix_cancel_suite)return impl_->requested_suite.has_value()||
@@ -4980,7 +5175,7 @@ bool Controller::enabled(Command command) const {
         impl_->waterfall.history_size()||impl_->simulation_ready||
         (impl_->running&&!impl_->suite_running&&(impl_->live_listener||impl_->simulation_run)&&!impl_->discard_receive_output);
     if(command==Command::matrix_use_text_draft)return impl_->message_kind()==datapump::matrix::MessageKind::raw_bits&&
-        !impl_->fields[index(Field::matrix_message_text)].text.empty();
+        (!impl_->fields[index(Field::matrix_message_text)].text.empty()||!impl_->attachment_name.empty());
     if(command==Command::matrix_use_bits_draft)return impl_->message_kind()==datapump::matrix::MessageKind::text&&
         impl_->raw_draft&&!impl_->raw_draft->empty();
     if(command==Command::matrix_cancel) {
@@ -4994,7 +5189,7 @@ bool Controller::enabled(Command command) const {
     if(command==Command::matrix_transmit||command==Command::matrix_transmit_noise)
         return (idle||(impl_->running&&impl_->live_listener&&!impl_->suite_active()))&&!impl_->simulation_only&&!impl_->queued_transmit&&
             !impl_->transmit_blocked()&&
-            (command==Command::matrix_transmit_noise||!impl_->draft_words.empty())&&
+            (command==Command::matrix_transmit_noise||impl_->draft_count)&&
             !impl_->tx_quiet_wait(Impl::ReplayClock::now())&&
             impl_->fields[index(Field::matrix_source)].selected=="live";
     if(command==Command::matrix_preview)return idle&&impl_->channel_ready();
@@ -5005,6 +5200,7 @@ bool Controller::enabled(Command command) const {
 }
 bool Controller::qr_available() const { return impl_->qr_drawable; }
 std::string Controller::command_label(Command command) const {
+    if(command==Command::matrix_attach_file)return impl_->attachment_name.empty()?"Attach file…":"Remove file";
     if(command==Command::matrix_transmit_noise)return impl_->noise_active()?"Stop noise":"Transmit noise";
     if(command==Command::matrix_run_operation)
         return impl_->console_operation()==Command::matrix_transmit?"Transmit":"Run simulation";

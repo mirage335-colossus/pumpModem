@@ -725,6 +725,83 @@ void require_noise_playback() {
         throw std::runtime_error("Matrix disposable keys interfered with ordinary UTC scheduling");
 }
 
+void require_private_streamed_playback() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1};
+    const auto key = Crypto::temporary();
+    constexpr std::uint64_t ordinal = 19;
+    constexpr float amplitude = .2f;
+    std::vector<std::uint16_t> words(513);
+    for (std::size_t i = 0; i < words.size(); ++i) words[i] = (173 + 97 * i) % 1024;
+    const auto before = transmitted.size();
+    bool public_rejected = false;
+    try { transmit(profile, Crypto::amateur(), ordinal, words, "fixture", amplitude); }
+    catch (const Error&) { public_rejected = true; }
+    if (!public_rejected || transmitted.size() != before)
+        throw std::runtime_error("Matrix public playback accepted a long private train");
+
+    // Stop the fixture after two complete words and a portion of the third.
+    // The declared train crosses the streaming threshold without playing it all.
+    const auto frames = profile.audio_samples(profile.block_samples());
+    noise_playback.emplace(2 * frames + 4096);
+    transmit(profile, key, ordinal, words, "fixture", amplitude, noise_playback->stop.get_token());
+    noise_playback.reset();
+    if (transmitted.size() != before + 1 || transmitted.back().size() < 2 * frames + 4096)
+        throw std::runtime_error("Matrix private playback did not stream successive words");
+    const auto pcm = std::span(transmitted.back());
+    const auto same = [](float a, float b) { return std::abs(a - b) < 1.e-6f; };
+    for (std::size_t word = 0; word < 3; ++word) {
+        const auto schedule = make_schedule(profile, key, ordinal + word * profile.address_step());
+        const auto expected = modulate_audio(profile, schedule, words[word], amplitude,
+            profile.audio_samples(profile.word_offset(ordinal, word)),
+            expected_train_neighbors(profile, key, words, word, ordinal));
+        const auto count = std::min(expected.size(), pcm.size() - word * frames);
+        if (!std::equal(expected.begin(), expected.begin() + count, pcm.begin() + word * frames, same))
+            throw std::runtime_error("Matrix streamed private playback changed keyed word samples");
+    }
+    transmitted.resize(before);
+}
+
+void require_private_streamed_utc_reservation() {
+    using namespace std::chrono;
+    using namespace datapump;
+    using namespace datapump::matrix;
+    // Every word boundary must also be a legal opening for this retry test.
+    constexpr Profile profile{.copies = 4, .address_mode = AddressMode::utc, .waveform = Waveform::fast_62};
+    static_assert(profile.utc_slot() == profile.utc_opening_period());
+    const auto key = Crypto::temporary();
+    const std::vector<std::uint16_t> words(513, 173);
+    const auto frames = profile.audio_samples(profile.max_word_samples());
+    const auto before = transmitted.size();
+    playback_schedule_lead = 60;
+    noise_playback.emplace(2 * frames + 4096);
+    transmit(profile, key, 0, words, "fixture", .2f, noise_playback->stop.get_token());
+    noise_playback.reset();
+    const auto start = scheduled_data_time(profile);
+    if (transmitted.size() != before + 1 || transmitted.back().size() <= 2 * frames ||
+        transmitted.back().size() >= 3 * frames)
+        throw std::runtime_error("Matrix UTC reservation fixture did not stop within the third word");
+    const auto third = start + 2 * profile.utc_slot();
+    const auto later = start + 4 * profile.utc_slot();
+    const auto lead = duration<double>(profile.utc_opening_period()).count() / 2;
+    request_playback_data_time(third, lead);
+    const auto openings = playback_epochs.size();
+    bool rejected = false;
+    try { transmit(profile, key, 0, words.front(), "fixture", .2f); }
+    catch (const Error& error) { rejected = std::string_view(error.what()).starts_with("Matrix UTC DATA time is already reserved"); }
+    if (!rejected || playback_epochs.size() != openings)
+        throw std::runtime_error("Matrix UTC reservation allowed reuse of a partially offered word");
+    request_playback_data_time(later, lead);
+    bool accepted = false;
+    try { transmit(profile, key, 0, words.front(), "interrupted-opening-fixture", .2f); }
+    catch (const Error& error) { accepted = std::string_view(error.what()) == "fixture interrupted UTC playback during the opening word"; }
+    playback_schedule_lead = .5;
+    if (!accepted || playback_epochs.size() != openings + 1)
+        throw std::runtime_error("Matrix UTC reservation unnecessarily blocked the unused tail");
+    transmitted.resize(before);
+}
+
 void require_fast_utc_audio() {
     using namespace std::chrono;
     using namespace datapump;
@@ -2208,6 +2285,12 @@ int main(int argc, char* argv[]) {
             require_noise_playback();
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--private-long") {
+            require_private_streamed_playback();
+            require_private_streamed_utc_reservation();
+            std::cout << "Matrix private streamed playback passed.\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--helper-audio") {
             require_carrier_audio();
             std::cout << "Matrix Helper carrier PCM passed.\n";
@@ -2698,6 +2781,8 @@ int main(int argc, char* argv[]) {
             throw std::runtime_error("Matrix UTC reservation conflated independent FDMA or FEC channels");
 
         require_fast_utc_audio();
+        require_private_streamed_playback();
+        require_private_streamed_utc_reservation();
         require_quiet_preset_audio();
         require_eme_train_playback(false);
         require_eme_train_playback(true);

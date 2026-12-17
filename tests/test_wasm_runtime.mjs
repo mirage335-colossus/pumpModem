@@ -254,6 +254,9 @@ const matrixReplayComplete=()=>matrixStatus()?.text.includes(' · Sim 1/1 words 
     control('Cancel')?.enabled===false&&control('Received signals')?.records.length===1;
 const matrixTransmitBits=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Transmit bits'));
 const matrixMessageText=()=>snapshot.controls.find(item=>item.kind==='text'&&item.label.startsWith('Message text'));
+assert.equal(matrixMessageText().byteLimit,4*1024*1024);
+assert.equal(control('Attach file…')?.enabled,false,'Public Matrix allowed an attachment');
+assert.equal(control('Save file…')?.enabled,false,'Public Matrix exposed a download');
 const matrixLayout=()=>{
     const ratio=matrixObserverRatio().geometry.frame,security=control('Security').geometry.frame;
     const warning=control('WARNING - Amateur (public)')?.geometry.frame;
@@ -369,6 +372,8 @@ assert(matrixTiming.every(label=>control(label)?.text==='Default'&&control(label
 assert.deepEqual(control('Offset').options.map(option=>option.id),
     ['Default','0ms','1ms','2ms','3ms','4ms','5ms','2564ms']);
 await act(3,control('Developer mode').id,'',1);
+assert.equal(control('Shellcode mode')?.checked,false,'Public Matrix inherited Shellcode mode');
+assert.equal(control('Shellcode mode')?.enabled,false,'Public Matrix can enable Shellcode mode');
 assert.equal(matrixQr(),undefined,'Developer mode kept showing the Matrix QR');
 assert.equal(control('QR brightness'),undefined,'Developer mode kept showing QR brightness');
 assert.equal(control('Lead-in repeats')?.kind,'choice','Developer mode did not reveal the EME lead-in selector');

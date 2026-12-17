@@ -28,6 +28,7 @@
 #include <exception>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <numbers>
 #include <optional>
@@ -123,11 +124,13 @@ void validate_transmit_address(const Profile& profile, std::uint64_t ordinal, st
 }
 
 void validate_transmit_words(const Profile& profile, std::span<const std::uint16_t> payloads,
-                             unsigned inter_message_quiet_slots) {
-    if (payloads.empty() || payloads.size() > max_transmit_words)
-        throw Error("Matrix transmission must contain between 1 and 512 words.");
+                             unsigned inter_message_quiet_slots, bool allow_private) {
+    const auto word_limit = allow_private ? (inter_message_quiet_slots ? private_train_limit : private_word_limit) : max_transmit_words;
+    if (payloads.empty() || payloads.size() > word_limit)
+        throw Error(allow_private ? "Matrix transmission exceeds the configured private word limit." :
+                                    "Matrix transmission must contain between 1 and 512 words.");
     if (inter_message_quiet_slots) {
-        detail::validate_message_train(profile, payloads, inter_message_quiet_slots);
+        detail::validate_message_train(profile, payloads, inter_message_quiet_slots, allow_private);
     } else {
         for (const auto payload : payloads)
             if (payload > 0x03ffU) throw Error("Matrix payload words must be 10-bit values.");
@@ -139,10 +142,18 @@ void validate_transmit_words(const Profile& profile, std::span<const std::uint16
         throw Error("Matrix audio transmission sample count overflows.");
 }
 
+struct StreamReservationOwner {};
+
+Bytes transmit_reservation_fingerprint(const Crypto& key) {
+    constexpr std::string_view label = "DataPump Matrix in-process UTC transmit domain";
+    return key.confidentiality_mac({reinterpret_cast<const std::uint8_t*>(label.data()), label.size()});
+}
+
 // A provider can throw after accepting a presentation commitment. Retain its
 // physical opening and any shared-calendar keys even when playback fails.
 void reserve_utc_transmit_address(const Profile& profile, const Bytes& fingerprint, std::size_t word_count,
-                                  UtcTime data_start, UtcTime data_end) {
+                                  UtcTime data_start, UtcTime data_end,
+                                  const std::shared_ptr<const StreamReservationOwner>& owner = {}, bool extend = false) {
     constexpr std::size_t context_limit = 64;
     auto domain = std::tuple{fingerprint, profile.epoch, profile.copies, profile.cells_per_tone,
         profile.channel_address(), profile.hopping, profile.position_pool, profile.waveform,
@@ -152,6 +163,7 @@ void reserve_utc_transmit_address(const Profile& profile, const Bytes& fingerpri
         UtcTime opened;
         std::optional<std::uint64_t> last_word_address;
         UtcTime data_end;
+        std::shared_ptr<const StreamReservationOwner> owner;
     };
     static execution::Mutex mutex;
     static std::vector<Reservation> reservations;
@@ -169,6 +181,15 @@ void reserve_utc_transmit_address(const Profile& profile, const Bytes& fingerpri
     }
     std::lock_guard lock(mutex);
     const auto found = std::ranges::find(reservations, domain, &Reservation::identity);
+    if (extend) {
+        // A newer operation may have claimed this domain or evicted its
+        // reservation. Never let an old stream extend a replacement's guard.
+        if (!owner || found == reservations.end() || found->owner != owner || found->opened != data_start)
+            throw Error("Matrix UTC DATA reservation was replaced during playback.");
+        found->last_word_address = std::max(found->last_word_address, last_address);
+        found->data_end = std::max(found->data_end, data_end);
+        return;
+    }
     const bool collides = found == reservations.end() ? data_start < forgotten_data_end :
         data_start <= found->opened ||
             (first_address && found->last_word_address && *first_address <= *found->last_word_address);
@@ -178,15 +199,16 @@ void reserve_utc_transmit_address(const Profile& profile, const Bytes& fingerpri
         found->opened = data_start;
         found->last_word_address = std::max(found->last_word_address, last_address);
         found->data_end = std::max(found->data_end, data_end);
+        found->owner = owner;
         return;
     }
     if (reservations.size() < context_limit) {
-        reservations.push_back({std::move(domain), data_start, last_address, data_end});
+        reservations.push_back({std::move(domain), data_start, last_address, data_end, owner});
         return;
     }
     const auto oldest = std::ranges::min_element(reservations, {}, &Reservation::data_end);
     forgotten_data_end = std::max(forgotten_data_end, oldest->data_end);
-    *oldest = {std::move(domain), data_start, last_address, data_end};
+    *oldest = {std::move(domain), data_start, last_address, data_end, owner};
 }
 
 // The provider's lead starts at the first PCM frame. DATA starts on its
@@ -194,15 +216,14 @@ void reserve_utc_transmit_address(const Profile& profile, const Bytes& fingerpri
 // supplies the key address for each contiguous word.
 template<class Prepare>
 void schedule_utc_transmission(const Profile& profile, const Crypto* reusable_key, std::size_t word_count,
-                               std::size_t helper_lead, std::stop_token stop, Prepare&& prepare) {
+                               std::size_t helper_lead, std::stop_token stop, Prepare&& prepare,
+                               const std::shared_ptr<const StreamReservationOwner>& owner = {}) {
     using namespace std::chrono;
     constexpr auto handoff_slack = milliseconds(50);
-    constexpr std::string_view identity_label = "DataPump Matrix in-process UTC transmit domain";
     // A fresh, private key per noise playback can never be scheduled again.
     // Retaining those domains would evict ordinary messages and could impose
     // a cancelled multi-day word's end time on an unrelated key.
-    const auto fingerprint = reusable_key ? reusable_key->confidentiality_mac({
-        reinterpret_cast<const std::uint8_t*>(identity_label.data()), identity_label.size()}) : Bytes{};
+    const auto fingerprint = reusable_key ? transmit_reservation_fingerprint(*reusable_key) : Bytes{};
     const auto lead = ceil<nanoseconds>(duration<double>(audio::minimum_lead_seconds())) + handoff_slack;
     const auto helper_duration = nanoseconds(helper_lead * profile.iq_sample_period_ns());
     const auto period = profile.utc_opening_period();
@@ -244,8 +265,15 @@ void schedule_utc_transmission(const Profile& profile, const Crypto* reusable_ke
         }
         if (first_pcm - now >= lead) {
             check_stop();
-            if (reusable_key)
-                reserve_utc_transmit_address(profile, fingerprint, word_count, data_start, data_end);
+            if (reusable_key) {
+                // Standard UTC openings use a separate key family. Reserve
+                // the first shared suffix too, so its address is checked
+                // against the preceding operation before ownership changes.
+                const auto reserved_words = owner ? (profile.utc_uniform_calendar() ? std::size_t{1} : std::size_t{2}) : word_count;
+                const auto reserved_end = owner ? data_start + nanoseconds(static_cast<nanoseconds::rep>(
+                    profile.word_offset(address, reserved_words)) * profile.iq_sample_period_ns()) : data_end;
+                reserve_utc_transmit_address(profile, fingerprint, reserved_words, data_start, reserved_end, owner);
+            }
             audio::schedule_output(duration<double>(first_pcm.time_since_epoch()).count(), stop);
             return;
         }
@@ -1264,7 +1292,7 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     profile.validate();
     const bool use_utc = profile.address_mode == AddressMode::utc;
     if (!noise) {
-        validate_transmit_words(profile, payloads, inter_message_quiet_slots);
+        validate_transmit_words(profile, payloads, inter_message_quiet_slots, key.has_private_confidentiality());
         if (!use_utc) validate_transmit_address(profile, ordinal, payloads.size());
     }
     audio::Options options;
@@ -1275,7 +1303,10 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     std::vector<std::optional<AudioWaveform>> waveforms;
     // Only the current word is retained for unbounded playback. Its single-use
     // key cannot be reused by a later session, even if the clock rolls back.
-    const auto prepared_words = noise ? std::size_t{1} : payloads.size();
+    const bool streamed = !noise && payloads.size() > max_transmit_words;
+    const auto reservation_owner = use_utc && streamed ? std::make_shared<const StreamReservationOwner>() : nullptr;
+    const auto reservation_fingerprint = reservation_owner ? transmit_reservation_fingerprint(key) : Bytes{};
+    const auto prepared_words = noise || streamed ? std::size_t{1} : payloads.size();
     waveforms.reserve(prepared_words);
     std::optional<std::uint64_t> opening;
     std::uint64_t prepared_address = ordinal;
@@ -1334,21 +1365,34 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
             if (stop.stop_requested()) return std::size_t{0};
             if (!monitor) throw Error("Matrix audio playback did not report its negotiated format");
             std::size_t produced = 0;
-            while (produced < output.size() && (noise || word_index < waveforms.size())) {
+            while (produced < output.size() && (noise || word_index < payloads.size())) {
                 if (word_index > (std::numeric_limits<std::uint64_t>::max() - prepared_address) / profile.address_step())
                     throw Error("Matrix transmission word address overflow.");
                 const auto word_address = prepared_address + word_index * profile.address_step();
                 const auto word_frames = profile.audio_samples(profile.word_samples(word_address));
-                if (noise && !word_cursor && word_index) {
+                if ((noise || streamed) && !word_cursor && word_index) {
                     if (stop.stop_requested()) break;
-                    const auto word = tone_context->prepare(word_index);
-                    const auto carrier_frame = profile.fhss.enabled() || profile.smooth_tones()
-                        ? detail::pcm_frame_at_iq(profile, profile.word_offset(prepared_address, word_index)) : 0;
-                    waveforms.front().emplace(profile, word.schedule, word.payload, static_cast<float>(data_gain),
-                                              carrier_frame, word.adjacent);
+                    if (reservation_owner) {
+                        if (!opening) throw Error("Matrix UTC DATA reservation has no opening.");
+                        const auto start = utc_opening_time(*opening, profile);
+                        const auto samples = profile.word_offset(prepared_address, word_index + 1);
+                        const auto end = start + std::chrono::nanoseconds(static_cast<std::chrono::nanoseconds::rep>(samples) *
+                                                                          profile.iq_sample_period_ns());
+                        reserve_utc_transmit_address(profile, reservation_fingerprint, word_index + 1,
+                                                     start, end, reservation_owner, true);
+                    }
+                    if (streamed && payloads[word_index] == quiet_transmit_slot) {
+                        waveforms.front().reset();
+                    } else {
+                        const auto word = tone_context->prepare(word_index);
+                        const auto carrier_frame = profile.fhss.enabled() || profile.smooth_tones()
+                            ? detail::pcm_frame_at_iq(profile, profile.word_offset(prepared_address, word_index)) : 0;
+                        waveforms.front().emplace(profile, word.schedule, word.payload, static_cast<float>(data_gain),
+                                                  carrier_frame, word.adjacent);
+                    }
                 }
                 const auto destination = output.subspan(produced);
-                const auto& waveform = waveforms[noise ? 0 : word_index];
+                const auto& waveform = waveforms[noise || streamed ? 0 : word_index];
                 const auto count = waveform ? waveform->render(destination, word_cursor) :
                     std::min(destination.size(), word_frames - word_cursor);
                 if (!waveform) std::ranges::fill(destination.first(count), 0.f);
@@ -1388,7 +1432,8 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                 low_edge < 175 || format.usable_passband_hz < high_edge)
                 throw Error("Selected audio device cannot pass the configured Matrix transmit band");
             if (use_utc)
-                schedule_utc_transmission(profile, noise ? nullptr : &key, prepared_words, 0, stop, prepare);
+                schedule_utc_transmission(profile, noise ? nullptr : &key, noise ? 1 : payloads.size(), 0, stop,
+                                          prepare, reservation_owner);
             if (playback_carrier && format.usable_passband_hz < playback_carrier->high_hz())
                 throw Error("Selected audio device cannot pass the configured Matrix carrier band");
             if (use_utc) publish_schedule();
@@ -1511,7 +1556,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     report = {};
     report.calibrated_pep_watts = power.calibrated_pep_watts;
     const bool use_utc = profile.address_mode == AddressMode::utc;
-    validate_transmit_words(profile, payloads, inter_message_quiet_slots);
+    validate_transmit_words(profile, payloads, inter_message_quiet_slots, key.has_private_confidentiality());
     if (!use_utc) validate_transmit_address(profile, ordinal, payloads.size());
     audio::Options options;
     options.transmit_gain = playback_gain;

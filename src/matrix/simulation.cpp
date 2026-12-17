@@ -632,6 +632,8 @@ public:
         // The bounded message needs one selected tone per transmitted
         // symbol. Share this small immutable table instead of re-deriving the
         // full keyed codebook independently on each render lane.
+        if (profile.tone_count() && payloads.size() > tones_.max_size() / profile.tone_count())
+            throw std::length_error("Matrix simulation tone table exceeds the platform range");
         tones_.reserve(profile.tone_count() * payloads.size());
         if (profile.guarded_hops()) fades_.reserve(payloads.size());
         for (std::size_t word = 0; word < payloads.size(); ++word) {
@@ -2029,6 +2031,8 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
         source_bytes = simulation_carrier_workspace_bytes(source_bytes, quiet, bool(settings.oscillators),
             profile.fhss.enabled(), monitor_auxiliary, search.carrier_radius_hz);
     }
+    if (!search.workspace_bytes && source_bytes > 512ULL * 1024 * 1024)
+        throw std::length_error("Matrix simulation source exceeds its 512 MiB bound");
     if (uses_streamed_source(profile)) {
         const bool device_render = !profile.sub9() && !profile.fhss.enabled() && settings.oscillators &&
             (settings.channel == Channel::diffuse || settings.channel == Channel::flat) &&
@@ -2042,8 +2046,6 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
     }
     if (physical_end > source.max_size() - sinc_padding)
         throw std::length_error("Matrix simulation source exceeds the platform sample range");
-    if (!search.workspace_bytes && source_bytes > 512ULL * 1024 * 1024)
-        throw std::length_error("Matrix simulation source samples exceed their 512 MiB bound");
     check_operation_workspace(profile, search, source_bytes);
     setup_carrier();
     source.reserve(physical_end + sinc_padding);
@@ -2142,21 +2144,26 @@ std::uint64_t simulation_source_workspace_bytes(const Profile& profile, std::siz
             throw std::length_error("Matrix FHSS radio workspace exceeds its address range");
         extra += bytes;
     }
-    if (profile.coded_mfsk) {
+    if (uses_streamed_source(profile)) {
         const auto tones = std::uint64_t{profile.tone_count()};
-        if (payload_count > std::numeric_limits<std::uint64_t>::max() / tones / sizeof(std::uint32_t))
-            throw std::length_error("Coded MFSK source workspace exceeds its address range");
+        if (!tones || payload_count > std::numeric_limits<std::uint64_t>::max() / tones / sizeof(std::uint32_t))
+            throw std::length_error("Matrix streamed source workspace exceeds its address range");
+        // A keyed schedule is materialized while each word's compact
+        // placements are copied. Include its transient storage at peak.
+        const auto schedule_bytes = tones * (sizeof(Tone) + sizeof(std::int8_t));
+        if (schedule_bytes > std::numeric_limits<std::uint64_t>::max() - extra)
+            throw std::length_error("Matrix streamed schedule workspace exceeds its address range");
+        extra += schedule_bytes;
         auto bytes = static_cast<std::uint64_t>(payload_count) * tones * sizeof(std::uint32_t);
         if (profile.guarded_hops()) {
             if (payload_count > (std::numeric_limits<std::uint64_t>::max() - bytes) / sizeof(DataNeighbors))
-                throw std::length_error("Coded MFSK edge workspace exceeds its address range");
+                throw std::length_error("Matrix streamed edge workspace exceeds its address range");
             bytes += static_cast<std::uint64_t>(payload_count) * sizeof(DataNeighbors);
         }
         if (bytes > std::numeric_limits<std::uint64_t>::max() - extra)
-            throw std::length_error("Coded MFSK source workspace exceeds its address range");
+            throw std::length_error("Matrix streamed source workspace exceeds its address range");
         return extra + bytes;
     }
-    if (uses_streamed_source(profile)) return extra;
     // The buffered renderer keeps one additional addressed schedule for
     // the next word's selected endpoint while rendering the current word.
     if (payload_count > 1 && profile.smooth_tones()) {
@@ -2437,9 +2444,10 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     if (settings.inter_message_quiet_slots != 0) {
         if (settings.inter_message_quiet_slots != requested.quiet_slots)
             throw std::invalid_argument("Matrix simulation train quiet slots must match the receiver");
-        detail::validate_message_train(profile, payloads, settings.inter_message_quiet_slots);
+        detail::validate_message_train(profile, payloads, settings.inter_message_quiet_slots,
+                                       key.has_private_confidentiality());
     } else {
-        if (payloads.size() > message_word_limit())
+        if (payloads.size() > (key.has_private_confidentiality() ? private_word_limit : message_word_limit()))
             throw std::invalid_argument("Matrix simulation exceeds the bounded DATA words per episode");
         if (std::ranges::any_of(payloads, [](auto payload) { return payload >= words; }))
             throw std::invalid_argument("Matrix payload must fit ten bits");

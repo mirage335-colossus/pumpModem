@@ -355,6 +355,7 @@ struct Controller::Impl {
     enum class KeyOrigin { none, amateur, file };
     KeyOrigin key_origin=KeyOrigin::none;
     std::string key_error;
+    std::uint64_t matrix_key_revision=0;
     std::shared_ptr<const Bytes> attachment;
     std::filesystem::path attachment_path,key_path;
     std::optional<std::string> attached_message_draft;
@@ -1023,6 +1024,7 @@ struct Controller::Impl {
             planner_target_edited=false;
         }
         invalidate_planner();dirty();sync_launch_command();refresh_files();refresh_signals();
+        if(loaded_keys)++matrix_key_revision;
         } catch(const std::exception& error) {
             fields=previous_fields;settings=previous_settings;keys=previous_keys;key_origin=previous_key_origin;
             key_path=previous_key_path;fhss_list=previous_fhss_list;planner_inputs=previous_planner;
@@ -2077,6 +2079,7 @@ struct Controller::Impl {
         if(!names.empty()&&(std::filesystem::exists(path)||std::filesystem::is_symlink(path))) throw Error("Choose a new filename; existing keyfiles are never overwritten");
         key_error.clear();
         pending_key=std::move(path); pending_names=std::move(names); key_loading=true; key_failed=false;
+        ++matrix_key_revision;
         pending_key_completion=completion_id;
         dirty(); notice(pending_names.empty()?"Loading key entries...":"Collecting microphone input and generating keyfile...",10);
     }
@@ -2561,7 +2564,7 @@ void Controller::select(UiField field,std::string id) {
                 state.checked?audio::ChannelMode::left_mono:audio::ChannelMode::stereo;
             if(p.session_started)p.session.set_channel_mode(p.settings.channel_mode);
         }
-        else if(field==UiField::key) p.configure();
+        else if(field==UiField::key) {p.configure();++p.matrix_key_revision;}
         else if(field==UiField::wrong_key_admission) {
             // A reversible browser preference never restarts capture, drops
             // pending events or changes the original decoded content.
@@ -2662,6 +2665,7 @@ std::optional<Crypto> Controller::selected_matrix_key() const {
     return key->key;
 }
 bool Controller::matrix_key_ready() const { return impl_->key_ready(); }
+std::uint64_t Controller::matrix_key_revision() const { return impl_->matrix_key_revision; }
 std::string_view Controller::matrix_key_security() const {
     switch(impl_->key_origin) {
     case Impl::KeyOrigin::amateur: return "amateur";

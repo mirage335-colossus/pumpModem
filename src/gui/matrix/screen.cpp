@@ -78,7 +78,9 @@ Control console_message_editor(Field field,const char* label) {
     value.scrollable=true;
     value.tab_navigation=true;
     value.purpose=ControlPurpose::content;
-    value.byte_limit=field==Field::matrix_message_text?datapump::matrix::message_text_limit:2048;
+    value.byte_limit=field==Field::matrix_message_text?datapump::matrix::private_text_limit:2048;
+    if(field==Field::matrix_message_text)
+        value.help="Enter text for transmission. Public mode allows up to 64 bytes. Private mode supports longer text and one optional file.";
     return value;
 }
 Control console_signals() {
@@ -171,6 +173,8 @@ bool owns(Field field) {
 bool owns(Command command) {
     return (command >= Command::matrix_start && command <= Command::matrix_next)||
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
+           command==Command::matrix_attach_file||command==Command::matrix_save_file||
+           command==Command::matrix_previous_text_page||command==Command::matrix_next_text_page||
            command==Command::matrix_load_link_command||
            command==Command::matrix_run_operation||
            command==Command::matrix_transmit_noise||
@@ -346,17 +350,27 @@ const std::vector<Control>& screen() {
                     "Clear received","Discard received messages, plots, and queued receiver work.");
             value.slot=Slot::clear;value.persistent=true;return value;}(),
         console_message_editor(Field::matrix_message_text,"Message text"),
+        console_header_action(Command::matrix_attach_file,Slot::matrix_attach_file,"Attach file…",
+                              "Attach one binary file to the private message, or remove the current attachment."),
         console_header_action(Command::matrix_use_text_draft,Slot::matrix_use_text_draft,"Use text",
-                              "Send the saved text draft."),
+                              "Send the text draft and any private file attachment."),
         [] {auto value=console_message_editor(Field::matrix_message_bits,"Transmit bits");
             value.help="Edit these bits to send them directly in 10-bit words. An incomplete last word is padded with zeros. Spaces and line breaks can group bits.";
             return value;}(),
         console_header_action(Command::matrix_use_bits_draft,Slot::matrix_use_bits_draft,"Use bits",
                               "Send the saved raw bits draft."),
         console_signals(),
+        console_header_action(Command::matrix_save_file,Slot::matrix_save_file,"Save file…",
+                              "Save the binary attachment from the selected received message."),
         console_header_action(Command::matrix_delete_signal,Slot::matrix_delete_signal,"Delete message",
                               "Delete the selected received message, including a provisional message."),
-        console_readout(Field::matrix_signal_detail,Slot::matrix_signal_detail,"Selected signal · details"),
+        [] {auto value=console_readout(Field::matrix_signal_detail,Slot::matrix_signal_detail,"Selected signal · details");
+            value.help="Details of the selected received message, including private text and attachment information when available.";
+            return value;}(),
+        console_header_action(Command::matrix_previous_text_page,Slot::matrix_previous_text_page,"<",
+                              "Show the previous page of the selected message text."),
+        console_header_action(Command::matrix_next_text_page,Slot::matrix_next_text_page,">",
+                              "Show the next page of the selected message text."),
         [] {auto value=console_plot(Bitmap::matrix_scope,Slot::matrix_scope,"Observed IQ trace",
                     "Captured I/Q or narrowband tone measurements. Long-hold excerpts are shown side by side when the elapsed-time scale is too wide. Ctrl+wheel zooms in or out. Live follow and normal zoom resume after three seconds.");
             value.hide_label=true;value.wide_bitmap=true;return value;}(),

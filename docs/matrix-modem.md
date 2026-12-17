@@ -37,8 +37,8 @@ spread. Waveform, carrier, and oscillator environments are set to Auto.
 Both presets use [coded MFSK](#preferred-fsk-rates-in-auto) with a
 1,850 Hz audio center. Auto selects 15.625 symbols/s for VHF and
 6.25 symbols/s for UHF. Use matching Auto plans at both ends.
-The QR preview shows the active outgoing text draft. Use the
-dropdown to the left of **Select preset** to set
+The QR preview shows the outgoing text draft if it fits a QR code. It excludes
+any attached file. Use the dropdown to the left of **Select preset** to set
 **Normal**, **Dim**, **Dark**, or **Off**. Click the preview to enlarge it
 for scanning. [Optical QR transfers](qr.md)
 
@@ -49,8 +49,9 @@ spread settings. The preset selector is available in both views.
 Advanced waveform overrides and message drafts are configured separately.
 The Console action follows **Operation**. It shows **Transmit** for
 Live audio and **Run simulation** for Simulation. Switching into Simulation
-clears the plots and their cursors. Completed entries stay in the received
-message browser until a new simulation runs or you clear the history.
+clears the plots and their cursors. The received-message browser keeps up to
+64 records. Starting a new simulation, changing keys or clearing history
+removes earlier messages.
 The Console **Security** and **Encryption key entry** controls select the
 public Amateur key or a named entry from a keyfile. Use **Open keyfile…**
 or **Generate keyfile…** to manage the file through the shared key service.
@@ -60,18 +61,21 @@ at both stations. The default is zero.
 The transmit editors sit above the received-message browser,
 followed by the I/Q scope and detector waterfall. The waterfall sits beside
 the selected receiver decision and per-tone phase plot. Select a received message
-to inspect its exact bits and seek to the latest observed DATA tone in the message.
+to inspect its details and seek to its latest observed DATA tone.
 The plots resume live follow after three seconds without inspection gestures.
 If the plot history has expired, the message details show that the samples are
 unavailable.
 The editor label ending in `→` marks the draft selected for
-transmission. Editing text shows its encoded words in Transmit bits. Editing
-the bits selects Raw. **Use text** or **Use bits** restores the other saved
-draft when available.
-Text uses the fixed prefix table with a default limit of 64 bytes. It packs
-the compressed bits directly into ten-bit DATA words and fills any unused
-bits of the last word with ones. The receiver consumes whole prefix codes
-before discarding that final padding, which preserves trailing spaces.
+transmission. **Transmit bits** previews encoded text when it fits and shows
+the bit count for larger drafts and attachments. Editing the bits selects Raw.
+**Use text** or **Use bits** restores the other saved draft when available.
+
+Text of up to 64 bytes without a file uses the same compact format with
+either key. It adds no marker or authentication tag. Matrix uses the fixed
+prefix table, packs the compressed bits directly into ten-bit DATA words
+and fills any unused bits of the last word with ones. The receiver consumes
+whole prefix codes before discarding that final padding, which preserves
+trailing spaces.
 For example, `t` compresses to `010` and sends the single word `0101111111`.
 The Console estimates DATA airtime separately from the following quiet time.
 After playback ends, **Cancel** counts down for up to five seconds of the
@@ -79,14 +83,34 @@ remaining quiet wait. If quiet time remains, **Cancel quiet wait** releases
 the transmit wait while the receiver continues listening. Skipping the
 remaining wait can leave the far-end receiver without a scored quiet slot.
 Raw mode accepts 1 to 890 bits and pads an incomplete last word with zeros.
-The receive browser retains the complete words in both modes and labels a
-valid text interpretation as **Possible text**. Arbitrary raw words can also
-have a valid interpretation. Compact framing removes the old CRC-16 and
-marker. Both text peers need the same framing version.
+The receive browser shows the exact bits for compact text and raw messages.
+It labels a valid interpretation **Possible text** because raw words can
+also form valid text. Both text peers need the same framing version.
+
+**Public Amateur** allows compact text and raw bits. For longer text or a file,
+select **Private keyfile** and the same named key at both stations. Choose
+**Attach file…** to send one binary file with or without text. **Remove file**
+keeps the text. The file travels with the text draft only. Private text uses
+the application's 4 MiB editor limit and the file has a separate 4 MiB limit.
+Use matching builds at both ends. Matrix compresses long text and captions
+with the fixed prefix table when that saves bytes. It sends file contents
+verbatim and adds no message-level Reed–Solomon coding.
+Check the airtime estimate before sending. The selected waveform, calibrated
+playback workspace and simulation memory limits can further restrict a run.
+For long direct playback, Matrix reserves UTC addresses as it prepares
+the audio. Cancelling protects addresses already reserved, including the
+current word, without locking out the entire unsent tail.
+
+Long text and files appear as **Verified** only after the configured quiet
+interval and a valid tag. Select a verified attachment and choose
+**Save file…** to write its original bytes to a new local file. File
+transfer works with Shellcode mode off. For long messages, the arrows in
+the details header step through the complete text in 128 KiB pages.
+[Matrix verification and replay limits](security.md#matrix-messages)
 
 Choose one or two scored quiet slots on Console. One is the default, and both
-peers must use the same count. A possible text interpretation is previewed after its
-first scored quiet slot when the selected count is two. **Delete message**
+peers must use the same count. With two slots, the receiver previews possible
+compact text after the first scored quiet slot. **Delete message**
 is in the browser header. Use the standard top-right **Clear received** to
 clear the list, plots and queued receive work. Both hide a removed incoming
 entry through its scored closure while reception continues. Use the
@@ -3673,9 +3697,9 @@ HF measurements show that those can vary with path, local time and solar
 conditions. [ITU-R F.1487](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf#page=12) ·
 [Grape HF Doppler observations](https://essd.copernicus.org/articles/15/1403/2023/essd-15-1403-2023.html#section4)
 
-A run uses the active message text or transmit bits on Console. The TX
-preview renders the first DATA word from the same draft. Both operations
-require a valid draft. Developer mode exposes diagnostic search and
+A run uses the active text draft with any attachment, or the raw bits on
+Console. The TX preview renders the first DATA word from the same draft.
+Both operations require a valid draft. Developer mode exposes diagnostic search and
 receiver overrides in Matrix Simulation. The applied-model readout identifies
 diagnostic settings used for the run, including overrides that remain active
 when Developer mode is hidden. The accepted link supplies the
@@ -4300,8 +4324,8 @@ route admitted it before any split-restart scoring. Compensated HF and UHF
 fade controls also admitted one false DATA each with an unrelated key. These
 replays expose active wrong-key false admission in supported configurations.
 The false-admission rate remains unmeasured. Keyed contrast provides
-statistical evidence of a word. Message authentication would require
-separate integrity evidence.
+statistical evidence of a word. Only a [verified private
+frame](security.md#matrix-messages) supplies separate message authentication.
 [Noise and wrong-key controls](../_ref/algorithms-matrixModem/fsk-presence-calibration.md#noise-reference-and-wrong-key-calibration)
 
 The earlier 62.5 Hz/16.384 s VHF CB-class plan admitted 12 of the 13 suite
@@ -7023,6 +7047,17 @@ corrections apply to the simulation and do not establish physical channel
 representativeness.
 
 ## Evidence and limits
+
+The private-message codec round-tripped 4 MiB of text with a separate
+4 MiB file in the native and WebAssembly wire tests. This checks the
+format at the storage limits. The native Acoustic simulation
+(`build/dev/test_gui_matrix --private-long-replay`) recovered 1,120 bytes
+of prefix-coded text including the trailing space, then a 609-byte caption
+with a five-byte binary attachment. Both transfers crossed the 512-row
+plot history. The saved bytes matched the input.
+`build/dev/test_gui_matrix --private-message` checks rejection of damaged,
+incomplete and mismatched frames, display filtering and revocation on
+key changes. These checks do not establish delivery on a physical link.
 
 On 15 December 2026, the shared-dwell calendar passed all seven native
 Matrix checks on a Ryzen 5 PRO 5650U. The subsequent longest-word drift

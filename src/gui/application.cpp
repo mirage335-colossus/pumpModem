@@ -62,6 +62,10 @@ struct Application::Impl {
         },[this] {return controller.selected_matrix_key();},launch.simulation_only,[this] {return resources.history();}) {
         if(launch.simulation)matrix_controller.select(ui::Field::matrix_source,"simulation");
         if(launch.matrix_link)matrix_controller.load_link_settings(*launch.matrix_link);
+        if(controller.matrix_key_ready())matrix_key_selection={controller.field(ui::Field::key).selected,
+            controller.field(ui::Field::key_path).text};
+        matrix_key_revision=controller.matrix_key_revision();
+        matrix_private=matrix_controller.private_ready();
     }
     // Outlives every controller/audio worker, so its footer follows their joins.
     std::unique_ptr<audio::trace::Scope> trace;
@@ -84,6 +88,7 @@ struct Application::Impl {
     bool service_active=false;
     ui::FieldState developer_mode,shellcode_mode,fast_mode;
     void set_shellcode(bool value) {
+        if(value&&(!developer_mode.checked||(matrix_selected()&&!matrix_controller.private_ready())))return;
         if(shellcode_mode.checked==value)return;
         shellcode_mode.checked=value;
         if(!value)for(auto it=service_routes.begin();it!=service_routes.end();) {
@@ -91,13 +96,15 @@ struct Application::Impl {
             if(!route.valid) {++it;continue;}
             *route.valid=false;
             ui::ServiceResult cancelled{route.original,true,{},{}};
-            if(route.fast)fast_controller.complete_service(std::move(cancelled));
+            if(route.source==ui::ScreenScope::fast)fast_controller.complete_service(std::move(cancelled));
+            else if(route.source==ui::ScreenScope::matrix)matrix_controller.complete_service(std::move(cancelled));
             else controller.complete_service(std::move(cancelled));
             it=service_routes.erase(it);
         }
-        controller.set_shellcode_mode(value);
-        fast_controller.set_shellcode_mode(value);
-        legacy_controller.set_shellcode_mode(value);
+        controller.set_shellcode_mode(value&&!matrix_selected());
+        fast_controller.set_shellcode_mode(value&&!matrix_selected());
+        legacy_controller.set_shellcode_mode(value&&!matrix_selected());
+        matrix_controller.set_shellcode_mode(value&&matrix_selected());
         bitmaps.update(controller);
         ++presentation_revision;
     }
@@ -105,6 +112,9 @@ struct Application::Impl {
     bool legacy_selected() const {return fast_mode.selected=="legacy";}
     bool regular_selected() const {return fast_mode.selected=="robust";}
     bool matrix_selected() const {return fast_mode.selected=="matrix";}
+    void update_shellcode_availability() {
+        shellcode_mode.enabled=developer_mode.checked&&(!matrix_selected()||matrix_controller.private_ready());
+    }
     struct Modem {
         const char* id;
         const char* label;
@@ -120,11 +130,27 @@ struct Application::Impl {
     ui::FieldState matrix_key_status;
     ui::FieldState matrix_observer_ratio;
     std::pair<std::string,std::string> matrix_key_selection;
+    std::uint64_t matrix_key_revision=0;
+    bool matrix_private=false;
+    void sync_matrix_key() {
+        const auto selection=controller.matrix_key_ready()?
+            std::pair{controller.field(ui::Field::key).selected,controller.field(ui::Field::key_path).text}:
+            std::pair<std::string,std::string>{};
+        const auto revision=controller.matrix_key_revision();
+        if(matrix_key_selection==selection&&matrix_key_revision==revision) {
+            update_shellcode_availability();return;
+        }
+        matrix_key_selection=selection;matrix_key_revision=revision;
+        if(matrix_selected())set_shellcode(false);
+        matrix_controller.key_changed(matrix_private);
+        matrix_private=matrix_controller.private_ready();
+        update_shellcode_availability();
+    }
     ui::Page regular_page=ui::Page::console;
     std::uint64_t mode_generation=0,next_service=0;
-    struct ServiceRoute {std::uint64_t original,generation;bool fast,matrix;std::shared_ptr<bool> valid;ui::ServiceKind kind;};
+    struct ServiceRoute {std::uint64_t original,generation;ui::ScreenScope source;bool matrix;std::shared_ptr<bool> valid;ui::ServiceKind kind;};
     bool service_completions_enabled=false;
-    std::map<std::pair<bool,std::uint64_t>,std::uint64_t> service_completion_routes;
+    std::map<std::pair<ui::ScreenScope,std::uint64_t>,std::uint64_t> service_completion_routes;
     std::map<std::uint64_t,ServiceRoute> service_routes;
     ui::Page page=ui::Page::console;
     struct Document {
@@ -171,6 +197,7 @@ Application::Application(Launch options):launch(std::move(options)),impl_(std::m
         impl_->fast_mode.selected=robust_required||launch.simulation_only||launch.simulation||launch.smoke||
             launch.settings||launch.page!=ui::Page::console?"robust":"fast";
     impl_->fast_mode.enabled=std::ranges::count_if(impl_->fast_mode.options,&ui::Option::enabled)>1;
+    impl_->update_shellcode_availability();
     select_page(launch.page);
 }
 Application::~Application()=default;
@@ -229,15 +256,7 @@ bool Application::tick() {
             impl_->matrix_controller.set_devices(devices);
             impl_->device_count=devices.size();
         }
-        if(impl_->matrix_selected()) {
-            const auto key_selection=impl_->controller.selected_matrix_key()?
-                std::pair{impl_->controller.field(ui::Field::key).selected,impl_->controller.field(ui::Field::key_path).text}:
-                std::pair<std::string,std::string>{};
-            if(impl_->matrix_key_selection!=key_selection) {
-                impl_->matrix_key_selection=key_selection;
-                impl_->matrix_controller.restart_live();
-            }
-        }
+        impl_->sync_matrix_key();
         impl_->fast_controller.poll();impl_->legacy_controller.poll();impl_->matrix_controller.poll();impl_->bitmaps.update(impl_->controller);
         if(impl_->audio_suspended&&!impl_->auxiliary_active()&&impl_->regular_selected()) {
             impl_->controller.resume_capture();impl_->audio_suspended=false;
@@ -303,6 +322,8 @@ void Application::select(ui::Field field,std::string id) {
         const auto option=std::ranges::find(mode.options,id,&ui::Option::id);
         if(!mode.enabled||option==mode.options.end()||!option->enabled||mode.selected==id)return;
         dismiss_overlay();++impl_->mode_generation;
+        // A received-content exception must be explicitly enabled in Matrix.
+        if(impl_->matrix_selected()||id=="matrix")impl_->set_shellcode(false);
         if(impl_->regular_selected()) {
             impl_->regular_page=impl_->page;
             impl_->audio_suspended=true;
@@ -313,6 +334,7 @@ void Application::select(ui::Field field,std::string id) {
         if(impl_->matrix_selected())impl_->matrix_controller.selected(false);
         impl_->page=ui::Page::console;
         impl_->fast_mode.selected=std::move(id);
+        impl_->sync_matrix_key();
         if(impl_->legacy_selected())impl_->legacy_controller.selected(true);
         if(impl_->fast_selected()&&impl_->started_session&&(launch.simulation_only||(!launch.simulation&&!launch.smoke)))
             impl_->fast_controller.set_selected(true);
@@ -326,7 +348,9 @@ void Application::select(ui::Field field,std::string id) {
         }
         ++impl_->presentation_revision;
     } else if(field==ui::Field::matrix_key) {
-        if(impl_->matrix_key_controls_available())impl_->controller.select(ui::Field::key,std::move(id));
+        if(impl_->matrix_key_controls_available()) {
+            impl_->controller.select(ui::Field::key,std::move(id));impl_->sync_matrix_key();
+        }
     } else if(field==ui::Field::matrix_security) {
         if(!impl_->matrix_key_controls_available()||id==impl_->controller.matrix_key_security())return;
         if(id=="amateur")activate(ui::Command::load_amateur);
@@ -334,7 +358,9 @@ void Application::select(ui::Field field,std::string id) {
     } else if(legacy_ui::owns(field)) {if(impl_->legacy_selected())impl_->legacy_controller.select(field,std::move(id));}
     else if(fast_ui::owns(field)) {if(impl_->fast_selected()&&!impl_->legacy_controller.active())impl_->fast_controller.select(field,std::move(id));}
     else if(matrix_ui::owns(field)) {if(impl_->matrix_selected())impl_->matrix_controller.select(field,std::move(id));}
-    else if(impl_->regular_selected()&&!impl_->auxiliary_active())impl_->controller.select(field,std::move(id));
+    else if(impl_->regular_selected()&&!impl_->auxiliary_active()) {
+        impl_->controller.select(field,std::move(id));impl_->sync_matrix_key();
+    }
 }
 void Application::select(const ui::Control& declaration,std::string id) {
     if((declaration.kind==ui::Kind::choice||declaration.kind==ui::Kind::list)&&accepts_input(declaration))
@@ -357,10 +383,12 @@ void Application::toggle(ui::Field field,bool value) {
         impl_->fast_controller.set_developer_mode(value);
         impl_->shellcode_mode.visible=value;
         if(!value)impl_->set_shellcode(false);
+        impl_->update_shellcode_availability();
         if(!page_visible(page()))select_page(ui::Page::console);
         ++impl_->presentation_revision;
     } else if(field==ui::Field::shellcode_mode) {
-        if(impl_->developer_mode.checked)impl_->set_shellcode(value);
+        if(impl_->developer_mode.checked&&(!value||!impl_->matrix_selected()||impl_->matrix_controller.private_ready()))
+            impl_->set_shellcode(value);
     } else if(impl_->regular_selected()&&!impl_->auxiliary_active())impl_->controller.toggle(field,value);
 }
 void Application::toggle(const ui::Control& declaration,bool value) {
@@ -392,7 +420,7 @@ void Application::activate(ui::Command command) {
        command==ui::Command::load_amateur||command==ui::Command::show_key_folder||
        command==ui::Command::acknowledge_key_failure)) {
         if(!enabled(command))return;
-        impl_->controller.activate(command);return;
+        impl_->controller.activate(command);impl_->sync_matrix_key();return;
     }
     if(fast_ui::owns(command)) {
         if(impl_->fast_selected()&&!impl_->legacy_controller.active())impl_->fast_controller.activate(command);
@@ -413,7 +441,7 @@ void Application::activate(ui::Command command) {
         if(impl_->overlay)dismiss_overlay();else show_overlay(ui::helper_waterfall_overlay_definition());
     } else if(command==ui::Command::dismiss_overlay) {
         dismiss_overlay();
-    } else impl_->controller.activate(command);
+    } else {impl_->controller.activate(command);impl_->sync_matrix_key();}
 }
 void Application::activate(const ui::Control& declaration) {
     if(accepts_input(declaration))activate(declaration.command);
@@ -530,6 +558,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     const auto& state=declaration.field==ui::Field::count?empty:field(declaration.field);
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
     if(declaration.developer_only&&!impl_->developer_mode.checked)view.visible=false;
+    if(declaration.command==ui::Command::matrix_previous_text_page||declaration.command==ui::Command::matrix_next_text_page)
+        view.visible=view.visible&&!field(ui::Field::matrix_signal_detail).display_text.empty();
     if(impl_->developer_mode.checked&&
        (declaration.field==ui::Field::matrix_qr_brightness||declaration.bitmap==ui::Bitmap::matrix_qr))
         view.visible=false;
@@ -568,7 +598,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         }
     }
     if(declaration.kind==ui::Kind::text&&!state.display_text.empty()) {
-        if(declaration.field==ui::Field::doppler)view.label="Doppler · "+state.display_text;
+        if(declaration.field==ui::Field::matrix_signal_detail)view.label="Details · "+state.display_text;
+        else if(declaration.field==ui::Field::doppler)view.label="Doppler · "+state.display_text;
         else if(declaration.field==ui::Field::helper_power)view.label="Helper Carrier Power · "+state.display_text;
         else if(declaration.field==ui::Field::snr||declaration.field==ui::Field::planner_target)
             view.label+=" · Budget target "+state.display_text;
@@ -577,6 +608,10 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     }
     if(declaration.kind==ui::Kind::text&&
        (declaration.field==ui::Field::matrix_message_text||declaration.field==ui::Field::matrix_message_bits)) {
+        if(declaration.field==ui::Field::matrix_message_text) {
+            const auto attachment=impl_->matrix_controller.attachment_label();
+            if(!attachment.empty())view.label+=" · "+attachment;
+        }
         const bool sending_bits=field(ui::Field::matrix_editor_mode).selected=="bits";
         if((declaration.field==ui::Field::matrix_message_bits)==sending_bits)view.label+=" →";
     }
@@ -692,13 +727,14 @@ void Application::complete_service(ui::ServiceResult result) {
     if(found==impl_->service_routes.end())return;
     const auto global=result.id;
     const auto route=found->second;impl_->service_routes.erase(found);result.id=route.original;
-    const bool active_mode=route.fast?impl_->fast_selected():route.matrix?impl_->matrix_selected():impl_->regular_selected();
+    const bool active_mode=route.source==ui::ScreenScope::fast?impl_->fast_selected():route.matrix?impl_->matrix_selected():impl_->regular_selected();
     if(route.generation!=impl_->mode_generation||!active_mode)result.cancelled=true;
     result.track_completion=result.track_completion&&impl_->service_completions_enabled&&
         route.kind==ui::ServiceKind::save_file&&!result.cancelled;
-    if(result.track_completion)impl_->service_completion_routes[{route.fast,route.original}]=global;
-    if(route.fast)impl_->fast_controller.complete_service(std::move(result));
-    else impl_->controller.complete_service(std::move(result));
+    if(result.track_completion)impl_->service_completion_routes[{route.source,route.original}]=global;
+    if(route.source==ui::ScreenScope::fast)impl_->fast_controller.complete_service(std::move(result));
+    else if(route.source==ui::ScreenScope::matrix)impl_->matrix_controller.complete_service(std::move(result));
+    else {impl_->controller.complete_service(std::move(result));impl_->sync_matrix_key();}
 }
 void Application::enable_service_completions(bool enabled) {
     impl_->service_completions_enabled=enabled;
@@ -706,38 +742,42 @@ void Application::enable_service_completions(bool enabled) {
 }
 std::vector<ui::ServiceCompletion> Application::take_service_completions() {
     std::vector<ui::ServiceCompletion> result;
-    const auto collect=[&](std::vector<ui::ServiceCompletion> incoming,bool fast) {
+    const auto collect=[&](std::vector<ui::ServiceCompletion> incoming,ui::ScreenScope source) {
         for(auto& completion:incoming) {
-            const auto found=impl_->service_completion_routes.find({fast,completion.id});
+            const auto found=impl_->service_completion_routes.find({source,completion.id});
             if(found==impl_->service_completion_routes.end())continue;
             completion.id=found->second;impl_->service_completion_routes.erase(found);
             if(impl_->service_completions_enabled)result.push_back(std::move(completion));
         }
     };
-    collect(impl_->controller.take_service_completions(),false);
-    collect(impl_->fast_controller.take_service_completions(),true);
+    collect(impl_->controller.take_service_completions(),ui::ScreenScope::regular);
+    collect(impl_->fast_controller.take_service_completions(),ui::ScreenScope::fast);
+    collect(impl_->matrix_controller.take_service_completions(),ui::ScreenScope::matrix);
     return result;
 }
 std::vector<ui::ServiceRequest> Application::take_services() {
     if(!impl_->service_completions_enabled)take_service_completions();
     std::vector<ui::ServiceRequest> result;
-    const auto collect=[&](std::vector<ui::ServiceRequest> incoming,bool fast) {
+    const auto collect=[&](std::vector<ui::ServiceRequest> incoming,ui::ScreenScope source) {
         for(auto& request:incoming) {
-            const bool matrix= !fast&&impl_->matrix_selected();
-            if(!(fast?impl_->fast_selected():impl_->regular_selected()||matrix)) {
+            const bool fast=source==ui::ScreenScope::fast,matrix_owned=source==ui::ScreenScope::matrix;
+            const bool matrix=!fast&&impl_->matrix_selected();
+            if(!(fast?impl_->fast_selected():matrix_owned?matrix:impl_->regular_selected()||matrix)) {
                 ui::ServiceResult cancelled{request.id,true,{},{}};
                 if(fast)impl_->fast_controller.complete_service(std::move(cancelled));
+                else if(matrix_owned)impl_->matrix_controller.complete_service(std::move(cancelled));
                 else impl_->controller.complete_service(std::move(cancelled));
                 continue;
             }
             const auto id=++impl_->next_service;
             auto valid=request.kind==ui::ServiceKind::clipboard?std::make_shared<bool>(true):nullptr;
             request.valid=valid;
-            impl_->service_routes.emplace(id,Impl::ServiceRoute{request.id,impl_->mode_generation,fast,matrix,std::move(valid),request.kind});
+            impl_->service_routes.emplace(id,Impl::ServiceRoute{request.id,impl_->mode_generation,source,matrix,std::move(valid),request.kind});
             request.id=id;result.push_back(std::move(request));
         }
     };
-    collect(impl_->controller.take_services(),false);collect(impl_->fast_controller.take_services(),true);
+    collect(impl_->controller.take_services(),ui::ScreenScope::regular);collect(impl_->fast_controller.take_services(),ui::ScreenScope::fast);
+    collect(impl_->matrix_controller.take_services(),ui::ScreenScope::matrix);
     return result;
 }
 void Application::report_error(std::string message) {

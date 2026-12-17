@@ -17,6 +17,7 @@
 #include "../src/matrix/cover.hpp"
 #include "../src/matrix/fractional.hpp"
 #include "../src/matrix/fhss_loss.hpp"
+#include "../src/matrix/message_train.hpp"
 #include "matrix/long_power.hpp"
 #include "matrix/pilot_front_end.hpp"
 #include "matrix/receive_if.hpp"
@@ -46,6 +47,61 @@ namespace {
 
 void require(bool condition, std::string_view message) {
     if (!condition) throw std::runtime_error(std::string(message));
+}
+
+void matrix_private_train_bounds() {
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .cells_per_tone = short_wide_offset_hold,
+        .position_pool = PositionPool::hf_wide_offset, .address_mode = AddressMode::utc,
+        .waveform = Waveform::fast_62, .wide_eme_capture = true};
+    const auto rejects = [&](std::span<const std::uint16_t> slots, bool allow_private) {
+        try { detail::validate_message_train(profile, slots, 2, allow_private); }
+        catch (const datapump::Error&) { return true; }
+        return false;
+    };
+    std::vector<std::uint16_t> data(message_word_limit(), 17);
+    require(!rejects(data, false), "Matrix rejected the public episode boundary");
+    data.push_back(17);
+    require(rejects(data, false) && !rejects(data, true),
+            "Matrix did not distinguish public and private episode bounds");
+    data.resize(private_word_limit, 17);
+    require(!rejects(data, true), "Matrix rejected the private episode boundary");
+    data.push_back(17);
+    require(rejects(data, true), "Matrix accepted an oversized private episode");
+    data.resize(private_word_limit);
+    data.insert(data.begin(), {17, quiet_transmit_slot, quiet_transmit_slot});
+    require(!rejects(data, true) && rejects(data, false),
+            "Matrix rejected a private train or accepted it in public mode");
+    data[2] = 17;
+    require(rejects(data, true), "Matrix accepted an incomplete quiet interval");
+    data[2] = quiet_transmit_slot;
+    data.back() = quiet_transmit_slot;
+    require(rejects(data, true), "Matrix accepted a train ending in quiet");
+    const auto one = simulation_source_workspace_bytes(profile, 1);
+    const auto two = simulation_source_workspace_bytes(profile, 2);
+    require(two - one == profile.tone_count() * sizeof(std::uint32_t),
+            "Matrix did not charge streamed tone storage per word");
+}
+
+void matrix_private_simulation_admission() {
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1};
+    const Search search{.ordinal_count = 1, .quiet_slots = 1, .carrier_radius_hz = 0,
+                        .workers = 1, .workspace_bytes = 1, .compute = Compute::cpu};
+    const std::vector<std::uint16_t> data(513, 17);
+    const auto fails_with = [&](const datapump::Crypto& key, std::string_view reason) {
+        try {
+            (void)simulate(profile, key, search, data, Simulation{.carrier_hz = 0}, [](SessionUpdate) {});
+        } catch (const std::exception& error) {
+            if (std::string_view(error.what()).find(reason) == std::string_view::npos) throw;
+            return true;
+        }
+        return false;
+    };
+    require(fails_with(datapump::Crypto::amateur(), "bounded DATA words"),
+            "Matrix simulation accepted a public long message");
+    require(fails_with(datapump::Crypto::temporary(), "DSP workspace"),
+            "Matrix private long simulation did not reach bounded workspace admission");
 }
 
 void ssb_filter_simulation() {
@@ -9044,6 +9100,8 @@ int main(int argc, const char* const* argv) {
             return 0;
         }
         if (argc == 2 && std::string_view(argv[1]) == "--channel-identity") {
+            matrix_private_train_bounds();
+            matrix_private_simulation_admission();
             matrix_channel_identity_reception();
             std::cout << "Matrix channel identity reception validation passed\n";
             return 0;
@@ -9125,6 +9183,8 @@ int main(int argc, const char* const* argv) {
         sub9_best_interrupted_acquisition();
         sub9_moderate_interrupted_acquisition();
         sub9_blind_utc_capture();
+        matrix_private_train_bounds();
+        matrix_private_simulation_admission();
         ssb_filter_simulation();
         simulation_admits_workspace_before_rendering();
         rate_only_carrier_geometry();

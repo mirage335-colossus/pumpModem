@@ -5,10 +5,15 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
+namespace datapump { class Crypto; }
+
 namespace datapump::matrix {
+
+struct ChannelAddress;
 
 inline constexpr std::size_t message_text_limit = 64;
 inline constexpr std::size_t message_text_limit_max = 256;
@@ -40,6 +45,31 @@ constexpr std::size_t message_word_limit(std::size_t max_text_bytes = message_te
     return text_words > raw_words ? text_words : raw_words;
 }
 
+// Local content bounds. Neither the DATA count nor the quiet-slot policy
+// depends on lengths declared by a sender. Use the general Data Pump editor
+// bound for private text and one 64th of the receive cache per attachment.
+inline constexpr std::size_t private_text_limit = 4 * 1024 * 1024;
+inline constexpr std::size_t private_file_limit = default_memory_limit / 64;
+inline constexpr std::size_t private_word_limit =
+    (9 + private_text_limit + 288 + private_file_limit + 32) * 8 / 10 + 1;
+inline constexpr std::size_t private_train_limit =
+    private_word_limit + max_acquisition_repeats * (message_word_limit() + 2);
+
+struct PrivateMessage {
+    Bytes text;
+    std::string filename; // Empty for text only. A file may itself be empty.
+    Bytes file;
+    bool operator==(const PrivateMessage&) const = default;
+};
+
+bool private_message_prefix(std::span<const std::uint16_t> words);
+std::size_t private_message_word_count(std::span<const std::uint8_t> text, std::string_view filename,
+                                       std::size_t file_bytes);
+std::vector<std::uint16_t> encode_private_message(const PrivateMessage&, const Crypto&, const ChannelAddress&);
+// Only call after scored physical completion. Invalid frames never confer
+// permission to present text or save bytes.
+PrivateMessage decode_private_message(std::span<const std::uint16_t>, const Crypto&, const ChannelAddress&);
+
 // Words carry ten serial bits each, most significant bit first. Raw mode sends
 // the submitted nonempty bitstream followed by zeros to complete the last word.
 // Text uses the fixed short dictionary followed by ones to complete the last
@@ -51,7 +81,7 @@ std::vector<std::uint16_t> encode_message(
 
 std::span<const std::uint16_t> acquisition_words();
 std::vector<std::uint16_t> acquisition_train(std::span<const std::uint16_t> payload,
-                                           unsigned repeats, unsigned quiet_slots);
+                                           unsigned repeats, unsigned quiet_slots, bool allow_private = false);
 
 // Decode through the supplied endpoint using the configured message format.
 // Only scored physical quiet establishes an endpoint. A first-quiet preview

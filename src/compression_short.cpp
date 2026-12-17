@@ -69,7 +69,7 @@ public:
 };
 }
 
-Bytes encode_short_bits(std::span<const std::uint8_t> input,std::size_t output_limit) {
+std::size_t short_bit_count(std::span<const std::uint8_t> input,std::size_t output_limit) {
     output_limit=std::min(output_limit,Bytes{}.max_size());
     std::size_t bit_count=0;
     for(const auto byte:input) {
@@ -77,7 +77,11 @@ Bytes encode_short_bits(std::span<const std::uint8_t> input,std::size_t output_l
             throw Error("short prefix bit output exceeds limit");
         bit_count+=codes[byte].length;
     }
-    Bytes result(bit_count);std::size_t position=0;
+    return bit_count;
+}
+
+Bytes encode_short_bits(std::span<const std::uint8_t> input,std::size_t output_limit) {
+    Bytes result(short_bit_count(input,output_limit));std::size_t position=0;
     for(const auto byte:input) {
         const auto code=codes[byte];
         for(unsigned bit=0;bit<code.length;++bit)

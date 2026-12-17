@@ -135,6 +135,97 @@ void check_message_codec() {
                   "caller limit above hard cap was accepted");
 }
 
+datapump::Crypto test_key();
+
+void check_private_message_codec() {
+    const auto key = [] {
+        std::array<std::uint8_t, 64> serpent{}, aes{};
+        for (std::size_t i = 0; i < serpent.size(); ++i) {
+            serpent[i] = static_cast<std::uint8_t>(i + 17);
+            aes[i] = static_cast<std::uint8_t>(231 - i);
+        }
+        return datapump::Crypto::from_independent_roots(serpent, aes);
+    }();
+    const auto other_key = test_key();
+    constexpr ChannelAddress channel{5'800'001'550'000, 25'000, 3};
+    const auto round_trip = [&](const PrivateMessage& message) {
+        const auto words = encode_private_message(message, key, channel);
+        require(words.size() == private_message_word_count(message.text, message.filename, message.file.size()),
+                "private editor airtime estimate does not match encoded word count");
+        require(!words.empty() && words.size() <= private_word_limit, "private message exceeded word bound");
+        require(private_message_prefix(words), "private message prefix not recognized");
+        require(decode_private_message(words, key, channel) == message, "private message round trip failed");
+        return words;
+    };
+
+    const PrivateMessage text{{'t', 'e', 'x', 't', 0, 0xff}, {}, {}};
+    const auto words = round_trip(text);
+    require(words == encode_private_message(text, key, channel), "private encoding was not deterministic");
+    require_error([&] { (void)decode_private_message(words, other_key, channel); }, "wrong private key accepted");
+    const auto public_key = datapump::Crypto::amateur();
+    require_error([&] { (void)decode_private_message(words, public_key, channel); }, "public key accepted private message");
+    require_error([&] { (void)encode_private_message(text, public_key, channel); }, "public key encoded private message");
+    for (const auto changed : {ChannelAddress{channel.center_millihz + 1, channel.interval_millihz, channel.fec_channel},
+                               ChannelAddress{channel.center_millihz, channel.interval_millihz + 1, channel.fec_channel},
+                               ChannelAddress{channel.center_millihz, channel.interval_millihz, 4}}) {
+        require_error([&] { (void)decode_private_message(words, key, changed); }, "changed channel accepted private message");
+    }
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        auto changed = words;
+        changed[i] ^= 1;
+        require_error([&] { (void)decode_private_message(changed, key, channel); }, "tampered private word accepted");
+    }
+    // The six-byte text gives a 47-byte envelope, leaving four delimiter bits.
+    require((words.back() & 15U) == 8, "private padding delimiter was not canonical");
+    auto bad_padding = words;
+    bad_padding.back() |= 1U;
+    require_error([&] { (void)decode_private_message(bad_padding, key, channel); }, "noncanonical private padding accepted");
+    for (std::size_t n = 0; n < words.size(); ++n) {
+        const auto prefix = std::span<const std::uint16_t>(words).first(n);
+        require_error([&] { (void)decode_private_message(prefix, key, channel); }, "truncated private message accepted");
+    }
+    auto invalid_word = words;
+    invalid_word.back() |= 0x400;
+    require_error([&] { (void)decode_private_message(invalid_word, key, channel); }, "non-10-bit private word accepted");
+    auto extra_word = words;
+    extra_word.push_back(0);
+    require_error([&] { (void)decode_private_message(extra_word, key, channel); }, "extra private word accepted");
+    require(!private_message_prefix({}) && !private_message_prefix(encode_message(MessageKind::text, datapump::Bytes{'t'})),
+            "ordinary short text recognized as private");
+
+    for (std::size_t n = 1; n <= 5; ++n) round_trip(PrivateMessage{datapump::Bytes(n, 0), {}, {}});
+    for (std::size_t n = 65; n <= 72; ++n) {
+        const auto packed = round_trip(PrivateMessage{datapump::Bytes(n, 't'), {}, {}});
+        require(packed.size() == (41 + (3 * n + 7) / 8) * 8 / 10 + 1, "Long text lost dictionary compression");
+    }
+    constexpr std::string_view literal = "#ATTACHMENT### note.txt ###ATTACHMENT# ordinary text";
+    round_trip(PrivateMessage{{literal.begin(), literal.end()}, {}, {}});
+    round_trip(PrivateMessage{{}, "empty.bin", {}});
+    round_trip(PrivateMessage{{'a', ' ', 'b'}, "sample.bin", {0, 1, 127, 128, 255}});
+    round_trip(PrivateMessage{{'a'}, "caf\xc3\xa9.bin", {1}});
+    round_trip(PrivateMessage{{}, std::string(255, 'a'), {}});
+    PrivateMessage maximum;
+    maximum.text.assign(private_text_limit, 0xff);
+    maximum.filename = "max.bin";
+    maximum.file.resize(private_file_limit);
+    for (std::size_t i = 0; i < maximum.file.size(); ++i) maximum.file[i] = static_cast<std::uint8_t>(i);
+    round_trip(maximum);
+    auto oversized = maximum;
+    oversized.text.push_back('a');
+    require_error([&] { (void)encode_private_message(oversized, key, channel); }, "oversized private text accepted");
+    oversized = maximum;
+    oversized.file.push_back(0);
+    require_error([&] { (void)encode_private_message(oversized, key, channel); }, "oversized private file accepted");
+    require_error([&] { (void)encode_private_message(PrivateMessage{{'a'}, {}, {1}}, key, channel); },
+                  "unnamed private file accepted");
+    for (const auto& name : {std::string("../file"), std::string("dir/file"), std::string("dir\\file"),
+                             std::string("."), std::string(".."), std::string("a\0b", 3),
+                             std::string("a\nb"), std::string("\xff"), std::string(256, 'a')}) {
+        require_error([&] { (void)encode_private_message(PrivateMessage{{}, name, {1}}, key, channel); },
+                      "invalid private filename accepted");
+    }
+}
+
 struct Fingerprints {
     std::uint32_t fnv32 = 2166136261U;
     std::uint64_t fnv64 = 14695981039346656037ULL;
@@ -2264,6 +2355,7 @@ void check_coded_mfsk_wire(const datapump::Crypto& key) {
 
 int main() {
     check_message_codec();
+    check_private_message_codec();
     using datapump::matrix::PositionPool;
     auto wide_positive = Profile{};
     wide_positive.nominal_shift_hz = 20;

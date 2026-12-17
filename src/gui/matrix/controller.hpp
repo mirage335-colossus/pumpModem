@@ -26,6 +26,13 @@ public:
                std::function<std::shared_ptr<const ResourceHistory>()> resource_history = {});
     ~Controller();
     void selected(bool);
+    bool private_ready() const;
+    void set_shellcode_mode(bool);
+    void key_changed(bool was_private);
+    std::string attachment_label() const;
+    std::vector<ui::ServiceRequest> take_services();
+    void complete_service(ui::ServiceResult);
+    std::vector<ui::ServiceCompletion> take_service_completions();
     void restart_live();
     bool listening() const;
     ui::SimulationStartup simulation_startup() const;

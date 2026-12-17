@@ -774,6 +774,25 @@ void matrix_console_geometry() {
         const auto preset=layout[Slot::matrix_link_preset];
         const auto operation_status=layout[Slot::matrix_operation_status];
         const auto signal_list=layout[Slot::matrix_signals],scope=layout[Slot::matrix_scope];
+        const auto attach=layout[Slot::matrix_attach_file],use_text=layout[Slot::matrix_use_text_draft];
+        const auto save=layout[Slot::matrix_save_file],remove=layout[Slot::matrix_delete_signal];
+        const auto bits=layout[Slot::matrix_message_bits],use_bits=layout[Slot::matrix_use_bits_draft];
+        const auto detail=layout[Slot::matrix_signal_detail];
+        const auto previous_page=layout[Slot::matrix_previous_text_page],next_page=layout[Slot::matrix_next_text_page];
+        check(attach.w>=96&&attach.h==compact_action_height&&attach.y==use_text.y&&
+              attach.x>=message.x+100&&attach.x+attach.w<use_text.x&&
+              use_text.x+use_text.w==message.x+message.w&&use_text.y+use_text.h==message.y&&
+              bits.x+bits.w==use_bits.x+use_bits.w&&use_bits.y+use_bits.h==bits.y&&
+              save.w>=96&&save.h==compact_action_height&&save.y==remove.y&&
+              save.x>=signal_list.x+140&&save.x+save.w<remove.x&&
+              remove.x+remove.w==signal_list.x+signal_list.w&&remove.y+remove.h==signal_list.y&&
+              detail.y==signal_list.y&&detail.x>=signal_list.x+signal_list.w,
+              "Matrix attachment actions must fit the existing editor and received-message headers");
+        check(previous_page.x-detail.x>=96&&previous_page.w>=24&&next_page.w>=24&&
+              previous_page.x+previous_page.w<next_page.x&&next_page.x+next_page.w==detail.x+detail.w&&
+              previous_page.y==next_page.y&&previous_page.y+previous_page.h==detail.y&&
+              next_page.y+next_page.h==detail.y,
+              "Matrix text paging buttons must fit beside the details title");
         const auto waterfall=layout[Slot::matrix_waterfall],status=layout[Slot::matrix_status];
         const auto cpu=layout[Slot::matrix_cpu_activity],gpu=layout[Slot::matrix_gpu_activity];
         const auto volume=layout[Slot::matrix_volume];
