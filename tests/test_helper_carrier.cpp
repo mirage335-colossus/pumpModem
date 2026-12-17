@@ -1,5 +1,6 @@
 #include "fixture_crypto.hpp"
 #include "datapump/helper_carrier.hpp"
+#include "modem_coordinate.hpp"
 #include <array>
 #include <bit>
 #include <cmath>
@@ -12,6 +13,48 @@ namespace h=datapump::helper;
 namespace {
 constexpr double tau=2*std::numbers::pi;
 void check(bool value,const char* message){if(!value)throw std::runtime_error(message);}
+void coordinate_conversions() {
+    namespace coordinate=datapump::channel_model::detail;
+    const auto same=[](long double a,long double b) {
+        return (a==b&&std::signbit(a)==std::signbit(b))||(std::isnan(a)&&std::isnan(b));
+    };
+    const auto verify=[&](long double x) {
+        const auto expected=std::floor(x);
+        check(same(coordinate::floor_coordinate(x),expected),"coordinate floor differs");
+        if(expected>=-0x1p63L&&expected<0x1p63L) {
+            const auto whole=coordinate::floor_whole(x);
+            check(same(whole.value,expected)&&whole.index==static_cast<std::int64_t>(expected),
+                  "coordinate floor and index disagree");
+        }
+        if(x>-1&&x<0x1p64L)
+            check(coordinate::unsigned_index(x)==static_cast<std::uint64_t>(x),"coordinate unsigned conversion differs");
+    };
+    verify(std::numeric_limits<long double>::quiet_NaN());
+    for(const long double sign:{1.L,-1.L}) {
+        verify(sign*std::numeric_limits<long double>::infinity());
+        verify(sign*std::numeric_limits<long double>::denorm_min());
+        for(const long double whole:{0.L,1.L,2.L,7.L,1024.L,123456789.L,0x1p40L,0x1p50L,
+                                     0x1p51L-1,0x1p51L,0x1p52L,0x1p62L,0x1p63L,0x1.8p63L}) {
+            const auto x=sign*whole;
+            verify(x);
+            verify(x+.5L);
+            verify(x-.5L);
+            for(const double towards:{1e300,-1e300}) {
+                verify(std::nextafter(x,static_cast<long double>(towards)));
+                verify(std::nextafter(static_cast<double>(x),towards));
+            }
+            verify(x+0x1p-60L);
+            verify(x-0x1p-60L);
+            verify(x+.4999999999999999999L);
+            verify(x+.5000000000000000001L);
+        }
+    }
+    std::uint64_t state=0x243f6a8885a308d3ULL;
+    for(int i=0;i<200000;++i) {
+        state=state*6364136223846793005ULL+1442695040888963407ULL;
+        verify(static_cast<long double>(static_cast<std::int64_t>(state))*0x1p-12L*((i%5)?0x1p-20L:1.L));
+    }
+}
 template<class F>void rejects(F action){try{action();}catch(const datapump::Error&){return;}throw std::runtime_error("invalid Helper configuration accepted");}
 std::complex<double> oscillator(double frequency,long double seconds){return std::polar(1.,tau*static_cast<double>(std::fmod(frequency*seconds,1.L)));}
 h::Options options(){h::Options o;o.power_w=40;o.data_power_w=4;o.timecode=false;return o;}
@@ -80,4 +123,4 @@ void punctuation_and_mapper(){
     rejects([]{h::apsk_point(1U<<14);});
 }
 }
-int main(){try{power_and_placement();exact_waveform_and_metadata();punctuation_and_mapper();std::cout<<"canonical Helper generator invariants passed\n";return 0;}catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}
+int main(){try{coordinate_conversions();power_and_placement();exact_waveform_and_metadata();punctuation_and_mapper();std::cout<<"canonical Helper generator invariants passed\n";return 0;}catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}}

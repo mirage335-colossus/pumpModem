@@ -68,15 +68,15 @@
         auto* security=by_field(ui::Field::fast_encryption).choice;
 
         require(selector&&security&&by_field(ui::Field::fast_text).editor,"Rev Fast native controls missing");
-        require(selector->params.options.size()==4&&selector->params.options[0].name=="Fast Modem"&&
-            selector->params.options[3].name=="Matrix Modem"&&selector->params.options[3].value=="matrix"&&
-            selector->params.options[0].value=="fast"&&selector->params.options[1].name=="Robust Modem"&&
-            selector->params.options[1].value=="robust"&&selector->params.value=="robust"&&
-            application.field(ui::Field::fast_mode).selected=="robust","Rev modem selector did not default to the declared Robust Modem choice");
+        require(selector->params.options.size()==3&&selector->params.options[0].name=="Fast Modem"&&
+            selector->params.options[2].name=="Matrix Modem"&&selector->params.options[2].value=="matrix"&&
+            selector->params.options[0].value=="fast"&&selector->params.options[1].name=="Legacy Modem"&&
+            selector->params.options[1].value=="legacy"&&selector->params.value=="matrix"&&
+            application.field(ui::Field::fast_mode).selected=="matrix","Rev modem selector did not default to the declared Matrix Modem choice");
         application.toggle(ui::Field::fast_mode,true);
         application.select(ui::Field::fast_mode,"invalid-mode");
-        require(application.field(ui::Field::fast_mode).selected=="robust","Rev obsolete toggle or invalid selection changed the modem");
-        application.edit(ui::Field::binary,"001");settle();
+        require(application.field(ui::Field::fast_mode).selected=="matrix","Rev obsolete toggle or invalid selection changed the modem");
+        application.edit(ui::Field::matrix_message_bits,"001");settle();
         const auto resize=[&](int width,int height) {
             const int physical_width=static_cast<int>(std::ceil(width*details.scale));
             const int physical_height=static_cast<int>(std::ceil(height*details.scale));
@@ -91,9 +91,9 @@
             settle();
         };
         require(window->size.minW==static_cast<int>(std::ceil(ui::min_width*details.scale))&&
-                window->size.minH==static_cast<int>(std::ceil(ui::min_height*details.scale))&&
-                details.size.min.height==ui::min_height,
-            "Rev Robust native minimum hint did not preserve the logical minimum with scaled physical rounding");
+                window->size.minH==static_cast<int>(std::ceil(ui::matrix_min_height*details.scale))&&
+                details.size.min.height==ui::matrix_min_height,
+            "Rev Matrix native minimum hint did not preserve the logical minimum with scaled physical rounding");
         application.select(ui::Field::fast_mode,"fast");settle();
         require(window->size.minW==static_cast<int>(std::ceil(ui::min_width*details.scale))&&
                 window->size.minH==static_cast<int>(std::ceil(ui::fast_min_height*details.scale))&&
@@ -108,10 +108,10 @@
                 fast_native.min_width==window->size.minW&&fast_native.min_height==window->size.minH,
             "Rev compact Fast geometry or minimum hint did not reach the X server");
 #endif
-        application.select(ui::Field::fast_mode,"robust");settle();
+        application.select(ui::Field::fast_mode,"matrix");settle();
         const auto restored_minimum=[&] {
             const int minimum_width=static_cast<int>(std::ceil(ui::min_width*details.scale));
-            const int minimum_height=static_cast<int>(std::ceil(ui::min_height*details.scale));
+            const int minimum_height=static_cast<int>(std::ceil(ui::matrix_min_height*details.scale));
             bool native=true;
 #ifdef __linux__
             const auto actual=rev_adapter_native::geometry(window->xDisplay,window->xWindow);
@@ -120,9 +120,9 @@
                 actual.min_width==minimum_width&&actual.min_height==minimum_height;
 #endif
             return native&&window->size.minW==minimum_width&&window->size.minH==minimum_height&&
-                details.size.min.width==ui::min_width&&details.size.min.height==ui::min_height&&
+                details.size.min.width==ui::min_width&&details.size.min.height==ui::matrix_min_height&&
                 window->size.w>=minimum_width&&window->size.h>=minimum_height&&
-                details.size.width>=ui::min_width&&details.size.height>=ui::min_height;
+                details.size.width>=ui::min_width&&details.size.height>=ui::matrix_min_height;
         };
         const auto restored_deadline=Clock::now()+std::chrono::seconds(2);
         while(!restored_minimum()&&Clock::now()<restored_deadline) {
@@ -133,26 +133,28 @@
             <<" physical_height="<<window->size.h<<" logical_min="<<details.size.min.height
             <<" logical_height="<<details.size.height<<" scale="<<details.scale<<'\n';
         require(restored_minimum(),
-            "Rev Robust mode did not restore its native minimum hint and enlarge the compact Fast window");
-        const auto robust_size=application.window_sizing();
-        resize(robust_size.min_width,robust_size.min_height-24);
+            "Rev Matrix mode did not restore its native minimum hint and enlarge the compact Fast window");
+        const auto matrix_size=application.window_sizing();
+        resize(matrix_size.min_width,matrix_size.min_height-24);
         for(int frame=0;frame<3;++frame) {
             settle();
-            require(details.size.height==robust_size.min_height-24,
-                "Rev Robust mode repeatedly overrode a short native window after applying its minimum hint");
+            require(details.size.height==matrix_size.min_height-24,
+                "Rev Matrix mode repeatedly overrode a short native window after applying its minimum hint");
         }
-        resize(robust_size.width,robust_size.height);
-        const auto verify_audio=[&](ui::Field volume_field,ui::Field exclusive_field,ui::Field device_field=ui::Field::count) {
+        resize(matrix_size.width,matrix_size.height);
+        const auto verify_audio=[&](ui::Field volume_field,ui::Field exclusive_field=ui::Field::count,ui::Field device_field=ui::Field::count) {
             auto* volume=by_field(volume_field).choice;
-            auto* exclusive=by_field(exclusive_field).toggle;
-            require(volume&&allows_input(volume)&&exclusive&&!by_field(exclusive_field).element->resolved.hidden&&
-                volume->params.options.size()==27&&volume->params.value=="100"&&!exclusive->value,
-                "Rev audio controls must start at unchanged 100% gain and shared audio");
+            require(volume&&allows_input(volume)&&volume->params.options.size()==27&&volume->params.value=="100",
+                "Rev audio controls must start at unchanged 100% gain");
             re::Event change;
             for(const auto* id:{"0.01","175","100"}) {
                 volume->params.value=id;volume->onChange(change);settle();
                 require(application.field(volume_field).selected==id,"Rev TX volume callback did not reach its modem");
             }
+            if(exclusive_field==ui::Field::count)return;
+            auto* exclusive=by_field(exclusive_field).toggle;
+            require(exclusive&&!by_field(exclusive_field).element->resolved.hidden&&!exclusive->value,
+                "Rev audio controls must start in shared audio mode");
             const bool supported=application.field(exclusive_field).enabled;
             require(allows_input(exclusive)==supported,"Rev Exclusive availability differs from the backend capability");
             exclusive->checkbox->click(change);settle();
@@ -188,13 +190,13 @@
         for(const auto size:{std::pair{ui::default_width,ui::default_height},std::pair{ui::min_width,ui::min_height}}) {
             resize(size.first,size.second);
             for(bool fast:{true,false}) {
-                re::Event click;selector->params.value=fast?"fast":"robust";selector->onChange(click);settle();
-                require(application.field(ui::Field::fast_mode).selected==(fast?"fast":"robust")&&allows_input(selector),
+                re::Event click;selector->params.value=fast?"fast":"matrix";selector->onChange(click);settle();
+                require(application.field(ui::Field::fast_mode).selected==(fast?"fast":"matrix")&&allows_input(selector),
                     "Rev modem selector callback failed or hid itself");
                 application.toggle(ui::Field::fast_mode,!fast);
-                require(application.field(ui::Field::fast_mode).selected==(fast?"fast":"robust"),"Rev obsolete toggle changed the selected modem");
+                require(application.field(ui::Field::fast_mode).selected==(fast?"fast":"matrix"),"Rev obsolete toggle changed the selected modem");
                 if(fast)verify_audio(ui::Field::fast_volume,ui::Field::fast_exclusive,ui::Field::fast_device);
-                else verify_audio(ui::Field::volume,ui::Field::exclusive);
+                else verify_audio(ui::Field::matrix_volume);
                 if(fast) {
                     require(security->params.value=="amateur_zeros"&&application.enabled(ui::Command::fast_listen)&&application.field(ui::Field::fast_source).selected=="text"&&
                         !by_field(ui::Field::fast_text).element->resolved.hidden&&by_field(ui::Field::fast_file).element->resolved.hidden,
@@ -219,7 +221,11 @@
                     for(const auto& binding:bindings)if(binding.control.scope==ui::ScreenScope::fast)
                         require(binding.control.command!=ui::Command::fast_listen,"Rev Fast retained a listening control");
                     application.toggle(ui::Field::developer_mode,true);application.select_page(ui::Page::fast_modem);settle();
-                    for(const auto* channel:{"wire","acoustic","ssb","fm","acoustic-short"}) {
+                    struct SnrDefault {const char* channel;const char* tested;const char* selected;std::size_t options;};
+                    for(const auto& [channel,tested,selected_snr,option_count]:{
+                        SnrDefault{"wire","70","generous:50",12},SnrDefault{"acoustic","25","generous:10",9},
+                        SnrDefault{"ssb","62","generous:30",13},SnrDefault{"fm","62","generous:30",11},
+                        SnrDefault{"acoustic-short","22","generous:10",9}}) {
                         application.select(ui::Field::fast_profile,channel);settle();
                         if(std::string_view(channel)=="wire") {
                             const bool supported=application.field(ui::Field::fast_exclusive).enabled;
@@ -252,19 +258,21 @@
                         verify_ofdm();
                         for(const auto field:{ui::Field::fast_profile,ui::Field::fast_expected_snr,ui::Field::fast_symbol_rate,ui::Field::fast_mono}) {
                             auto* choice=by_field(field).choice;
-                            require(choice&&allows_input(choice)&&choice->dropdownText,
-                                "Rev Fast profile/SNR/rate/channel dropdown is hidden, disabled or lacks its value");
+                            const bool editable=field!=ui::Field::fast_symbol_rate;
+                            require(choice&&!choice->resolved.hidden&&choice->dropdownText&&
+                                    allows_input(choice)==editable&&application.field(field).enabled==editable,
+                                "Rev Fast Generous profile did not preserve dropdown visibility and rate lock");
                             auto* text=choice->dropdownText;text->layoutText();
                             require(text->width<=text->rect.w&&text->height<=text->rect.h,
                                 "Rev Fast profile/SNR/rate/channel value clips at the minimum window size");
                         }
                         auto& snr_binding=by_field(ui::Field::fast_expected_snr);
                         auto* snr_choice=snr_binding.choice;
-                        const auto verify_snr=[&] {
+                        const auto verify_snr=[&](std::string_view expected) {
                             const auto& state=application.field(ui::Field::fast_expected_snr);
-                            require(application.control(snr_binding.control).label=="Expected"&&state.options.size()==9&&
+                            require(application.control(snr_binding.control).label=="Expected"&&state.options.size()==option_count&&
                                     state.options[0].id=="manual"&&state.options[0].enabled&&
-                                    state.options[1].label.starts_with("Auto: Tested ")&&state.options[1].enabled&&
+                                    state.options[1].id==tested&&state.options[1].label.starts_with("Auto: Tested ")&&state.options[1].enabled&&
                                     snr_choice->params.options.size()==state.options.size()&&
                                     snr_choice->params.value==state.selected,
                                 "Rev Expected did not show a complete channel menu");
@@ -274,9 +282,11 @@
                                 require(native.value==option.id&&native.name==option.label&&native.disabled==!option.enabled,
                                     "Rev Expected did not preserve the channel choice label, order or availability");
                             }
-                            require(state.options[1].id==state.selected&&
-                                    snr_choice->dropdownText->content.get()==state.options[1].label,
-                                "Rev Expected did not select the Tested default");
+                            const auto picked=std::find_if(state.options.begin(),state.options.end(),
+                                [&](const auto& option){return option.id==expected;});
+                            require(picked!=state.options.end()&&picked->enabled&&state.selected==expected&&
+                                    snr_choice->dropdownText->content.get()==picked->label,
+                                "Rev Expected did not display the selected channel SNR");
                         };
                         const auto verify_detail=[&] {
                             auto* text=by_field(ui::Field::fast_detail).label;
@@ -284,17 +294,20 @@
                             require(text->width<=text->rect.w&&text->height<=text->rect.h,
                                 "Rev Fast profile detail clips at the minimum window size");
                         };
-                        verify_snr();verify_detail();
+                        verify_snr(selected_snr);verify_detail();
                         if(std::string_view(channel)=="acoustic-short") {
+                            snr_choice->params.value=tested;snr_choice->onChange(click);settle();
+                            require(allows_input(by_field(ui::Field::fast_symbol_rate).choice),
+                                "Rev Tested SNR did not unlock manual symbol timing");
                             application.select(ui::Field::fast_symbol_rate,"ofdm:8192");settle();
                             require(application.field(ui::Field::fast_symbol_rate).selected=="ofdm:8192",
                                 "Rev Short acoustic fixture did not select manual timing");
-                            verify_snr();verify_detail();verify_ofdm();
-                            snr_choice->params.value="22";
+                            verify_snr(tested);verify_detail();verify_ofdm();
+                            snr_choice->params.value=tested;
                             snr_choice->onChange(click);settle();
                             require(application.field(ui::Field::fast_symbol_rate).selected=="auto",
                                 "Picking the Rev Tested choice did not restore Auto timing");
-                            verify_snr();
+                            verify_snr(tested);
                         }
                     }
                     application.select(ui::Field::fast_profile,"wire");application.toggle(ui::Field::developer_mode,false);settle();
@@ -353,6 +366,9 @@
                         tabs.at(ui::Page::fast_modem)->resolved.hidden&&
                         tabs.at(ui::Page::fast_simulation)->resolved.hidden,
                         "Rev Fast did not restore Console and hide both developer tabs after each viewport pass");
+                    // Exercise a real transition into Audio cable at both viewport sizes.
+                    // Re-selecting the current profile preserves an explicit gain/route override.
+                    application.select(ui::Field::fast_profile,"acoustic-short");
                     application.toggle(ui::Field::fast_exclusive,false);settle();
                 }
                 for(auto& b:bindings) {
@@ -375,13 +391,13 @@
                             b.element->rect.x+b.element->rect.w<=details.size.width&&b.element->rect.y+b.element->rect.h<=details.size.height,
                             "Rev Fast native control escaped its viewport");
                         else if(!fast&&b.button) {re::Event stale;b.button->click(stale);}
-                    } else if(fast&&b.control.scope==ui::ScreenScope::regular)
-                        require(b.element->resolved.hidden,"Rev Fast retained a regular native control");
+                    } else if(fast&&b.control.scope==ui::ScreenScope::matrix)
+                        require(b.element->resolved.hidden,"Rev Fast retained a Matrix native control");
                 }
                 if(fast)for(const auto& [id,button]:tabs)require(button->resolved.hidden==
                     (id!=ui::Page::console&&!(application.field(ui::Field::developer_mode).checked&&
                         (id==ui::Page::fast_modem||id==ui::Page::fast_simulation))),"Rev Fast tab visibility is inconsistent");
-                require(application.field(ui::Field::binary).text=="001"&&application.take_services().empty(),
+                require(application.field(ui::Field::matrix_message_bits).text=="001"&&application.take_services().empty(),
                     "Rev mode switching or stale callbacks changed the regular source or opened a service");
             }
         }
@@ -421,148 +437,94 @@
             "Rev Legacy draft did not reserve only Ctrl+Enter for transmission");
         transcript->apply("Received text\nSent text");
         require(!transcript->replace("unwanted")&&transcript->content.get()=="Received text\nSent text","Rev Legacy transcript accepted editing");
-        for(const auto& binding:bindings)if(binding.control.scope==ui::ScreenScope::regular||binding.control.scope==ui::ScreenScope::fast)
+        for(const auto& binding:bindings)if(binding.control.scope==ui::ScreenScope::matrix||binding.control.scope==ui::ScreenScope::fast)
             require(binding.element->resolved.hidden,"Rev Legacy exposed another modem's native controls");
-        selector->params.value="robust";selector->onChange(legacy_selection);settle();
+        selector->params.value="matrix";selector->onChange(legacy_selection);settle();
     }
     void verify_developer_mode_visibility() {
-        const auto require=[](bool condition,const char* message) {if(!condition)throw std::runtime_error(message);};
-        const auto settle=[&] {apply();for(unsigned frame=0;frame<3;++frame)native_frame();};
+        const auto require=[](bool value,const char* message){if(!value)throw std::runtime_error(message);};
+        const auto settle=[&]{apply();for(unsigned frame=0;frame<3;++frame)native_frame();};
+        const auto by_field=[&](ui::Field field) -> Binding& {
+            const auto found=std::find_if(bindings.begin(),bindings.end(),[&](const auto& b){return b.control.field==field;});
+            if(found==bindings.end())throw std::runtime_error("Rev developer fixture lacks a control");return *found;
+        };
+        auto* toggle=by_field(ui::Field::developer_mode).toggle;auto* shellcode=by_field(ui::Field::shellcode_mode).toggle;
+        auto* selector=by_field(ui::Field::fast_mode).choice;
+        require(toggle&&shellcode&&selector,"Rev developer fixture lacks native toggles or the modem selector");
         settle();
-        auto toggle_binding=std::find_if(bindings.begin(),bindings.end(),[](const auto& binding) {
-            return binding.control.field==ui::Field::developer_mode;
-        });
-        auto shellcode_binding=std::find_if(bindings.begin(),bindings.end(),[](const auto& binding) {
-            return binding.control.field==ui::Field::shellcode_mode;
-        });
-        auto clear_binding=std::find_if(bindings.begin(),bindings.end(),[](const auto& binding) {
-            return binding.control.command==ui::Command::clear_received;
-        });
-        require(toggle_binding!=bindings.end()&&toggle_binding->toggle&&shellcode_binding!=bindings.end()&&
-            shellcode_binding->toggle&&clear_binding!=bindings.end(),
-            "Rev developer mode fixture lacks its toggles or Clear received button");
-        auto* toggle=toggle_binding->toggle;
-        auto* shellcode=shellcode_binding->toggle;
-        require(!toggle->value&&allows_input(toggle),"Rev developer mode did not start unchecked and available");
-        require(!shellcode->value&&shellcode_binding->element->resolved.hidden&&!allows_input(shellcode)&&
-            !application.field(ui::Field::shellcode_mode).checked,
-            "Rev Shellcode mode did not start hidden and unchecked");
-        const auto frame=[](const re::Element* element) {
-            return std::array<float,4>{element->rect.x,element->rect.y,element->rect.w,element->rect.h};
+        require(!toggle->value&&allows_input(toggle)&&!shellcode->value&&!allows_input(shellcode)&&
+                by_field(ui::Field::shellcode_mode).element->resolved.hidden,
+            "Rev Developer and Shellcode did not start unchecked with Shellcode hidden");
+        const auto geometry=[](re::Element* element){return std::array<float,4>{element->rect.x,element->rect.y,element->rect.w,element->rect.h};};
+        const auto placed_at=[](re::Element* element,ui::Rect expected) {
+            return element->style->position.left.val==expected.x&&element->style->position.top.val==expected.y&&
+                element->style->size.width.val==expected.w&&element->style->size.height.val==expected.h;
         };
-        const auto geometry=[](re::Element* element) {
-            return std::array<float,4>{element->style->position.left.val,element->style->position.top.val,
-                element->style->size.width.val,element->style->size.height.val};
-        };
-        const auto shared_geometry=[&] {
-            const auto expected=[](ui::Rect rect) {
-                return std::array<float,4>{static_cast<float>(rect.x),static_cast<float>(rect.y),
-                    static_cast<float>(rect.w),static_cast<float>(rect.h)};
-            };
-            const auto viewport=application.page_bounds(details.size.width,details.size.height);
-            const auto tab_bounds=application.tabs_bounds(details.size.width,details.size.height);
-            require(geometry(navigation)==expected(tab_bounds),"Rev modem switch retained stale tab container geometry");
-            for(const auto& [id,page]:pages)require(geometry(page)==expected(viewport),
-                "Rev modem switch retained a stale page viewport");
-            for(const auto& tab:application.tab_layout(details.size.width,details.size.height)) {
-                auto local=tab.frame;local.x-=tab_bounds.x;local.y-=tab_bounds.y;
-                auto* button=tabs.at(tab.page);
-                require(geometry(button)==expected(local)&&button->resolved.hidden==!tab.visible,
-                    "Rev modem switch retained stale tab placement or visibility");
-                if(tab.visible)require(frame(button)==expected(tab.frame),
-                    "Rev visible tabs overlap after a modem or developer mode change");
-            }
-            verify_layout();
-        };
-        std::vector<std::pair<re::Element*,std::array<float,4>>> preserved;
-        for(auto& binding:bindings)if(binding.control.persistent)preserved.push_back({binding.element,geometry(binding.element)});
-        for(const auto& [id,button]:tabs)preserved.push_back({button,geometry(button)});
-        const auto set_mode=[&](bool checked) {
-            if(toggle->value!=checked) {re::Event click;toggle->checkbox->click(click);}
-            settle();
-        };
-        const auto selector_binding=std::find_if(bindings.begin(),bindings.end(),[](const auto& binding) {
-            return binding.control.field==ui::Field::fast_mode;
-        });
-        require(selector_binding!=bindings.end()&&selector_binding->choice,"Rev modem transition fixture lacks its selector");
-        auto* selector=selector_binding->choice;
-        // Exercise mode-only geometry changes at a fixed window size. No
-        // unrelated edit or resize may repair the retained desktop first.
-        for(bool checked:{false,true}) {
-            set_mode(checked);
-            for(const auto* mode:{"fast","robust"}) {
-                re::Event change;selector->params.value=mode;selector->onChange(change);settle();shared_geometry();
-            }
-        }
-        set_mode(false);
-        set_mode(true);
-        std::vector<std::pair<re::Element*,std::array<float,4>>> visible_bounds;
-        for(const auto& [element,bounds]:preserved)if(!element->resolved.hidden)visible_bounds.push_back({element,frame(element)});
-        set_mode(false);
-        for(bool checked:{false,true,false,true,false}) {
-            set_mode(checked);shared_geometry();
-            require(application.field(ui::Field::developer_mode).checked==checked&&allows_input(toggle),
-                "Rev developer mode callback failed or hid its own toggle");
-            require(shellcode_binding->element->resolved.hidden==!checked&&
-                (checked||(!shellcode->value&&!application.field(ui::Field::shellcode_mode).checked)),
-                "Rev Developer mode did not show Shellcode or reset and hide its exception");
-            if(checked) {
-                require(allows_input(shellcode)&&toggle->rect.x+toggle->rect.w<=shellcode->rect.x&&
-                    shellcode->rect.x+shellcode->rect.w<clear_binding->element->rect.x&&
-                    toggle->rect.y==shellcode->rect.y&&shellcode->rect.y==clear_binding->element->rect.y,
-                    "Rev Developer and Shellcode toggles are not available next to each other");
-                if(!shellcode->value) {re::Event click;shellcode->checkbox->click(click);settle();}
-                require(shellcode->value&&application.field(ui::Field::shellcode_mode).checked,
-                    "Rev native Shellcode callback did not enable printable ASCII mode");
-            }
-            for(const auto& binding:bindings)if(binding.control.developer_only&&binding.control.persistent)
-                require(binding.element->resolved.hidden==!checked,
-                    "Rev developer mode did not hide/show an entire advanced control in place");
-            for(const auto& definition:ui::pages()) {
-                auto* button=tabs.at(definition.id);
-                require(button->resolved.hidden==(definition.id==ui::Page::fast_modem||definition.id==ui::Page::fast_simulation||
-                    std::string_view(definition.name).starts_with("matrix-")||(!checked&&definition.developer_only)),
-                    "Rev developer mode did not refresh native tab visibility without resizing");
-                if(button->resolved.hidden) {
-                    require(!allows_input(button),"Rev hidden advanced tab retained keyboard input eligibility");
-                    re::Event click;button->click(click);
-                    require(application.page()==ui::Page::console&&displayed_page==ui::Page::console,
-                        "Rev stale native callback selected a hidden advanced tab");
+        const auto set_mode=[&](bool checked){if(toggle->value!=checked){re::Event click;toggle->checkbox->click(click);}settle();};
+        for(const auto* mode:{"fast","matrix","legacy"}) {
+            re::Event change;selector->params.value=mode;selector->onChange(change);set_mode(false);
+            require(application.field(ui::Field::fast_mode).selected==mode,"Rev developer fixture could not switch modems");
+            const auto header=geometry(by_field(ui::Field::developer_mode).element);
+            for(bool checked:{false,true,false,true,false}) {
+                set_mode(checked);
+                require(application.field(ui::Field::developer_mode).checked==checked&&allows_input(toggle),
+                    "Rev developer callback failed or hid itself");
+                require(by_field(ui::Field::shellcode_mode).element->resolved.hidden==!checked&&
+                    (checked||(!shellcode->value&&!application.field(ui::Field::shellcode_mode).checked)),
+                    "Rev Developer mode did not show Shellcode or reset and hide its exception");
+                if(checked) {
+                    require(toggle->rect.x+toggle->rect.w<=shellcode->rect.x&&toggle->rect.y==shellcode->rect.y,
+                        "Rev Developer and Shellcode toggles overlap or use different rows");
+                    if(std::string_view(mode)!="legacy") {
+                        const auto clear=std::find_if(bindings.begin(),bindings.end(),[](const auto& b) {
+                            return b.control.slot==ui::Slot::clear&&!b.element->resolved.hidden;
+                        });
+                        require(clear!=bindings.end()&&shellcode->rect.x+shellcode->rect.w<clear->element->rect.x&&
+                            shellcode->rect.y==clear->element->rect.y,"Rev Shellcode toggle overlaps Clear received");
+                    }
+                    re::Event click;shellcode->checkbox->click(click);settle();
+                    const bool allowed=std::string_view(mode)!="matrix";
+                    require(allows_input(shellcode)==allowed&&shellcode->value.get()==allowed&&
+                        application.field(ui::Field::shellcode_mode).checked==allowed,
+                        "Rev Shellcode callback did not obey the active modem's key policy");
                 }
+                require(geometry(by_field(ui::Field::developer_mode).element)==header,"Rev Developer changed persistent header placement");
+                const auto expected_bounds=application.tabs_bounds(details.size.width,details.size.height);
+                const auto viewport=application.page_bounds(details.size.width,details.size.height);
+                for(const auto& [id,page]:pages)require(placed_at(page,viewport),"Rev modem switch retained a stale page viewport");
+                for(const auto& tab:application.tab_layout(details.size.width,details.size.height)) {
+                    auto* button=tabs.at(tab.page);
+                    auto local=tab.frame;local.x-=expected_bounds.x;local.y-=expected_bounds.y;
+                    require(placed_at(button,local)&&button->resolved.hidden==!tab.visible,
+                        "Rev modem/Developer switch retained stale tab placement or visibility");
+                    if(tab.visible)require(button->rect.x==tab.frame.x&&button->rect.y==tab.frame.y&&
+                        button->rect.w==tab.frame.w&&button->rect.h==tab.frame.h,"Rev modem/Developer switch retained stale tab geometry");
+                    else {require(!allows_input(button),"Rev hidden tab retained input");re::Event click;button->click(click);
+                        require(application.page()==ui::Page::console,"Rev stale callback selected a hidden tab");}
+                }
+                require(navigation->rect.x==expected_bounds.x&&navigation->rect.y==expected_bounds.y&&
+                    navigation->rect.w==expected_bounds.w&&navigation->rect.h==expected_bounds.h,
+                    "Rev modem switch retained stale navigation bounds");
+                verify_layout();
             }
-            for(const auto& [element,bounds]:preserved)require(geometry(element)==bounds,
-                "Rev toggling developer mode moved an existing native control or tab");
-            for(const auto& [element,bounds]:visible_bounds)if(!element->resolved.hidden)require(frame(element)==bounds,
-                "Rev developer mode changed the rendered position of a visible control or tab");
+            set_mode(true);
+            for(const auto& tab:application.tab_layout(details.size.width,details.size.height))if(tab.visible&&tab.page!=ui::Page::console) {
+                re::Event click;tabs.at(tab.page)->click(click);settle();
+                require(application.page()==tab.page&&displayed_page==tab.page,"Rev enabled tab could not be selected");
+                focus_control(tabs.at(tab.page));set_mode(false);
+                require(application.page()==ui::Page::console&&displayed_page==ui::Page::console&&
+                    !pages.at(ui::Page::console)->resolved.hidden&&pages.at(tab.page)->resolved.hidden&&
+                    tabs.at(tab.page)->resolved.hidden&&!tabs.at(tab.page)->targetFlags.focus,
+                    "Rev hiding an active developer tab did not return to Console and clear focus");set_mode(true);
+            }
+            set_mode(false);
         }
-        for(const auto& definition:ui::pages())if(definition.developer_only&&
-            definition.id!=ui::Page::fast_modem&&definition.id!=ui::Page::fast_simulation) {
-            set_mode(true);re::Event click;tabs.at(definition.id)->click(click);settle();
-            require(application.page()==definition.id&&displayed_page==definition.id,
-                "Rev enabled advanced tab could not be selected");
-            focus_control(tabs.at(definition.id));set_mode(false);
-            require(application.page()==ui::Page::console&&displayed_page==ui::Page::console&&
-                !pages.at(ui::Page::console)->resolved.hidden&&pages.at(definition.id)->resolved.hidden&&
-                !tabs.at(definition.id)->targetFlags.focus,
-                "Rev hiding the selected advanced tab did not display Console and clear hidden focus");
-        }
-        re::Event mode_change;selector->params.value="legacy";selector->onChange(mode_change);settle();
-        require(allows_input(toggle)&&!toggle->value&&shellcode_binding->element->resolved.hidden&&!shellcode->value,
-            "Rev Legacy did not expose Developer with Shellcode hidden and unchecked");
-        set_mode(true);
-        require(allows_input(toggle)&&allows_input(shellcode),"Rev Legacy hid an enabled Developer or Shellcode toggle");
-        re::Event shellcode_click;shellcode->checkbox->click(shellcode_click);settle();
-        require(shellcode->value&&application.field(ui::Field::shellcode_mode).checked,
-            "Rev Legacy Shellcode callback did not enable the exception");
-        set_mode(false);
-        require(allows_input(toggle)&&shellcode_binding->element->resolved.hidden&&!shellcode->value&&
-            !application.field(ui::Field::shellcode_mode).checked,
-            "Rev Legacy Developer callback failed to hide and reset Shellcode");
-        selector->params.value="robust";selector->onChange(mode_change);settle();
+        application.select(ui::Field::fast_mode,"matrix");settle();
         select_page(ui::Page::compression);settle();
         require(application.page()==ui::Page::console&&displayed_page==ui::Page::console,
-            "Rev displayed a requested page rejected by the shared application");
+            "Rev displayed a retired page rejected by the application");
     }
+
     void verify_document_editor_scrolling() {
         auto editor=std::make_unique<Editor>(this,true,8192,platform,true);
         place(editor.get(),{40,280,210,56});editor->style->text.size=11_px;
@@ -625,210 +587,103 @@
         focus_control(nullptr);editor.reset();native_frame();
     }
     void verify_launch_command_editor() {
-        select_page(ui::Page::planner);
-        const auto settle=[&] {for(unsigned frame=0;frame<4;++frame){apply();native_frame();}};
-        settle();
-        const auto find_host=[&]() -> DocumentControlHost* {
-            for(auto* host:document_control_bindings)if(host->control.field==ui::Field::planner_command)return host;
-            throw std::runtime_error("Rev launch command has no retained native editor");
+        application.select(ui::Field::fast_mode,"matrix");application.toggle(ui::Field::developer_mode,true);select_page(ui::Page::console);
+        const auto settle=[&]{for(unsigned frame=0;frame<4;++frame){apply();native_frame();}};settle();
+        const auto find_binding=[&]() -> Binding& {
+            const auto found=std::find_if(bindings.begin(),bindings.end(),[](const auto& b){return b.control.field==ui::Field::matrix_link_command;});
+            if(found==bindings.end())throw std::runtime_error("Rev Matrix command has no native binding");return *found;
         };
-        auto* host=find_host();auto* editor=host->bindings.front().editor;
-        if(!editor)throw std::runtime_error("Rev launch command has no editor");
-        auto* page=pages.at(ui::Page::planner);
-        page->resolved.scroll.y=std::max(0.f,page->resolved.scroll.y+editor->rect.y-page->rect.y-20.f);
-        shared->layoutDirty=true;settle();
-        if(!editor->multiline||!editor->scroll_content||editor->limit!=8192||
-           !host->control.tab_navigation||!allows_input(editor))
-            throw std::runtime_error("Rev launch command lacks native multiline scrolling or focus navigation");
-        application.edit(ui::Field::message,"e");settle();
-        const auto old_rate=application.field(ui::Field::bandwidth).text;
-        const auto old_target=application.field(ui::Field::snr).text;
-        std::string pasted="--unsupported-setting 1";
+        auto& binding=find_binding();auto* editor=binding.editor;
+        if(!editor||!editor->multiline||!editor->scroll_content||!allows_input(editor))
+            throw std::runtime_error("Rev Matrix command lacks native multiline scrolling");
+        application.edit(ui::Field::matrix_message_text,"e");settle();
+        const auto old_loss=application.field(ui::Field::matrix_link_loss).text;
+        const auto old_reserve=application.field(ui::Field::matrix_link_reserve).text;
+        std::string pasted="--modem matrix --unsupported-setting 1";
         for(unsigned line=0;line<12;++line)pasted+="\n--line "+std::to_string(line);
-        focus_control(editor);editor->selectAll();
-        if(!editor->replace(pasted))throw std::runtime_error("Rev launch command paste was rejected");
-        settle();
-        if(find_host()!=host||editor->content.get()!=pasted||
-           application.field(ui::Field::planner_command).text!=pasted||editor->resolved.scroll.y<=0)
-            throw std::runtime_error("Rev launch command lost its pasted text, host or ending caret scroll");
+        focus_control(editor);editor->selectAll();if(!editor->replace(pasted))throw std::runtime_error("Rev Matrix command paste was rejected");settle();
+        if(find_binding().editor!=editor||editor->content.get()!=pasted||
+            application.field(ui::Field::matrix_link_command).text!=pasted||editor->resolved.scroll.y<=0)
+            throw std::runtime_error("Rev Matrix command lost pasted text, host or caret scroll");
         editor->cursor=7;editor->selectAnchor=3;editor->selectEnd=7;settle();
-        application.dispatch(ui::Command::planner_toggle_details);settle();
-        if(find_host()!=host||!editor->targetFlags.focus||editor->cursor!=7||editor->selectAnchor!=3||editor->selectEnd!=7)
-            throw std::runtime_error("Rev launch command document refresh lost native selection or focus");
+        application.edit(ui::Field::matrix_message_text,"e!");settle();
+        if(find_binding().editor!=editor||!editor->targetFlags.focus||editor->cursor!=7||editor->selectAnchor!=3||editor->selectEnd!=7)
+            throw std::runtime_error("Rev Matrix refresh lost command selection or focus");
         editor->cursor=editor->selectAnchor=editor->selectEnd=static_cast<int>(pasted.size());
         re::Event enter;enter.keyboard.enter.id=1;editor->keyDown(enter);settle();
-        if(editor->content.get()!=pasted+"\n"||application.field(ui::Field::bandwidth).text!=old_rate||
-           application.field(ui::Field::snr).text!=old_target||application.field(ui::Field::message).text!="e"||
-           application.enabled(ui::Command::cancel))
-            throw std::runtime_error("Rev command Enter applied settings, transmitted or failed to insert a newline");
-        auto* document=documents.at(ui::Page::planner);const auto& order=document->tab_elements();
-        const auto position=std::find(order.begin(),order.end(),host->element());
-        if(position==order.end()||std::next(position)==order.end())
-            throw std::runtime_error("Rev command editor has no following Load action in native Tab order");
-        re::Event tab;tab.keyboard.tab.id=1;keyDown(tab);
-        if(!(*std::next(position))->targetFlags.focus)
-            throw std::runtime_error("Rev command Tab did not reach its following Load action");
-        application.dispatch(ui::Command::planner_load_command);settle();
-        if(application.field(ui::Field::planner_command).text!=pasted+"\n"||
-           application.field(ui::Field::status).text.find("unsupported-setting")==std::string::npos||
-           application.field(ui::Field::bandwidth).text!=old_rate||application.enabled(ui::Command::cancel))
-            throw std::runtime_error("Rev command Load did not preserve malformed input and existing settings");
+        if(editor->content.get()!=pasted+"\n"||application.field(ui::Field::matrix_link_loss).text!=old_loss||
+            application.field(ui::Field::matrix_link_reserve).text!=old_reserve||application.field(ui::Field::matrix_message_text).text!="e!"||
+            application.enabled(ui::Command::matrix_cancel))throw std::runtime_error("Rev command Enter applied settings or transmitted");
+        application.dispatch(ui::Command::matrix_load_link_command);settle();
+        if(application.field(ui::Field::matrix_link_command).text!=pasted+"\n"||
+            application.field(ui::Field::matrix_status).text.find("unsupported-setting")==std::string::npos||
+            application.field(ui::Field::matrix_link_loss).text!=old_loss||application.enabled(ui::Command::matrix_cancel))
+            throw std::runtime_error("Rev Matrix Load failed to retain malformed input and existing settings");
     }
+
     void verify_inline_document_editor() {
-        application.activate(ui::Command::load_amateur);
-        select_page(ui::Page::planner);
-        const auto settle=[&] {
-            for(unsigned frame=0;frame<4;++frame){apply();native_frame();}
-        };
-        settle();
+        // Retain the reusable document host checks independently of the retired planner.
+        application.select(ui::Field::fast_mode,"matrix");select_page(ui::Page::console);apply();native_frame();
+        auto* viewport=new theme::RevBox(this);place(viewport,{40,200,440,220});
+        viewport->style->overflow=Overflow::Hide;viewport->style->zIndex=20;
+        auto* document=new RevDocumentView(viewport,launch.color,
+            [this](re::Element* parent,const BitmapSource& source)->re::Element* {
+                auto* view=new BitmapView(parent,launch.color,[this]{return details.scale;});view->set(source);return view;
+            },[this](ui::Command command){dispatch(command);},
+            [this](re::Element* parent,const ui::Control& control){return std::make_unique<DocumentControlHost>(*this,parent,control);});
+        place(document,{0,0,440,220});
+        ui::Control declaration{ui::Kind::text,ui::Field::matrix_link_loss};declaration.scope=ui::ScreenScope::matrix;
+        declaration.label="Retained loss";declaration.help="Editable preset inside a document";
+        declaration.document_only=true;declaration.submit=ui::Command::matrix_follow;
+        ui::DocumentNode input;input.kind=ui::DocumentKind::control;input.width=400;input.height=45;input.control=declaration;
+        ui::DocumentNode action;action.kind=ui::DocumentKind::action;action.width=240;action.height=30;
+        action.command=ui::Command::matrix_follow;action.text="Follow";
+        ui::DocumentNode content;content.width=440;content.children={input,action};
+        const auto settle=[&]{for(unsigned frame=0;frame<4;++frame){document->update();native_frame();}};
+        const auto present=[&]{document->apply(std::make_shared<const ui::DocumentNode>(content));settle();};present();
         const auto find_host=[&]() -> DocumentControlHost* {
-            for(auto* host:document_control_bindings)if(host->control.field==ui::Field::planner_target)return host;
-            throw std::runtime_error("Rev inline document fixture has no retained planner control");
+            for(auto* host:document_control_bindings)if(host->element()->parent==document)return host;
+            throw std::runtime_error("Rev synthetic document has no retained control host");
         };
-        auto* host=find_host();auto* editor=host->bindings.front().editor;
-        auto* presets=host->bindings.front().suggestions;auto* document=documents.at(ui::Page::planner);
-        if(!editor)throw std::runtime_error("Rev inline document has no editor");
-        const auto action=[&](std::string_view label) -> re::Element* {
-            const auto& order=document->tab_elements();
-            const auto found=std::find_if(order.begin(),order.end(),[&](auto* element) {
-                const auto* button=dynamic_cast<theme::RevButton*>(element);
-                return button&&button->labelText->content.get()==label;
-            });
-            return found==order.end()?nullptr:*found;
-        };
-        auto* page=pages.at(ui::Page::planner);
-        page->resolved.scroll.y=std::max(0.f,page->resolved.scroll.y+editor->rect.y-page->rect.y-20.f);
-        shared->layoutDirty=true;settle();
-        const auto tab_contains_target=[&] {
-            const auto& order=document->tab_elements();return std::find(order.begin(),order.end(),host->element())!=order.end();
-        };
-        if(!presets||presets->params.options.size()<3||!allows_input(editor)||
-           editor->rect.y<application.page_bounds(details.size.width,details.size.height).y||
-           !tab_contains_target())
-            throw std::runtime_error("Rev inline editor/presets did not retain a document control position: editor="+
-                std::to_string(editor!=nullptr)+" presets="+std::to_string(presets?presets->params.options.size():0)+
-                " input="+std::to_string(editor&&allows_input(editor))+" y="+std::to_string(editor?editor->rect.y:0)+
-                " page_y="+std::to_string(application.page_bounds(details.size.width,details.size.height).y)+
-                " tab_present="+std::to_string(tab_contains_target()));
-        if(std::any_of(bindings.begin(),bindings.end(),[](const auto& binding){return binding.control.field==ui::Field::planner_target;}))
-            throw std::runtime_error("Rev document-only editor was duplicated in the persistent desktop");
-        if(!action("Run simulation")||action("Cancel simulation")||action("Measure RX pair"))
-            throw std::runtime_error("Rev planner must show only Run simulation while idle");
+        auto* host=find_host();auto* editor=host->bindings.front().editor;auto* presets=host->bindings.front().suggestions;
+        if(!editor||!presets||presets->params.options.size()<3||!allows_input(editor))throw std::runtime_error("Rev document lost editor/presets");
+        focus_control(editor);editor->apply("-");editor->changed("-");
+        ui::DocumentNode heading;heading.kind=ui::DocumentKind::text;heading.text="Inserted heading";heading.height=24;
+        content.children.insert(content.children.begin(),heading);present();
+        if(find_host()!=host||host->bindings.front().editor!=editor||!editor->targetFlags.focus||editor->content.get()!="-"||
+            application.field(ui::Field::matrix_link_loss).text!="-")throw std::runtime_error("Rev document replacement lost native identity, text or focus");
+        editor->apply("130");editor->cursor=3;editor->selectAnchor=1;editor->selectEnd=3;editor->changed("130");present();
+        if(editor->cursor!=3||editor->selectAnchor!=1||editor->selectEnd!=3)throw std::runtime_error("Rev document replacement lost native selection");
         show_help(host->control.help,host->bindings.front().element);help_timing.enter(help_now()-2);update_help();native_frame();
-        if(help_text->resolved.hidden)throw std::runtime_error("Rev inline popup tooltip fixture did not become visible");
+        if(help_text->resolved.hidden)throw std::runtime_error("Rev inline tooltip fixture did not appear");
         presets->openMenu();update_help();native_frame();
-        if(!presets->open||!help_text->resolved.hidden||help_owner)
-            throw std::runtime_error("Rev native preset menu remained obscured by its previous hover tooltip");
+        if(!presets->open||!help_text->resolved.hidden||help_owner)throw std::runtime_error("Rev inline preset tooltip obscured popup");
         presets->closeMenu();native_frame();
-        focus_control(editor);editor->apply("-");editor->changed("-");settle();
-        if(find_host()!=host||host->bindings.front().editor!=editor||!editor->targetFlags.focus||
-           editor->content.get()!="-"||application.field(ui::Field::planner_target).text!="-")
-            throw std::runtime_error("Rev invalid inline prefix replaced the native editor or lost focus/text");
-        editor->apply("-18");editor->cursor=2;editor->selectAnchor=1;editor->selectEnd=2;editor->changed("-18");settle();
-        if(!editor->targetFlags.focus||editor->cursor!=2||editor->selectAnchor!=1||editor->selectEnd!=2)
-            throw std::runtime_error("Rev document replacement changed the inline editor caret or selection");
-        const auto budget_target=application.field(ui::Field::planner_target).display_text;
-        re::Event enter;enter.keyboard.enter.id=1;
-        if(!editor->submit_event(enter))throw std::runtime_error("Rev inline editor did not retain Enter submission");
-        settle();
-        if(editor->content.get()!=application.field(ui::Field::planner_target).text||
-           editor->content.get()!=application.field(ui::Field::snr).text||
-           application.field(ui::Field::planner_target).display_text!=budget_target)
-            throw std::runtime_error("Rev inline Enter failed to display the accepted target");
-        const auto before=editor->content.get();
-        const auto option=std::find_if(presets->params.options.begin(),presets->params.options.end(),
-            [&](const auto& item){return item.value!=before;});
-        if(option==presets->params.options.end())throw std::runtime_error("Rev inline preset fixture has no alternate value");
-        presets->params.value=option->value;re::Event picked;presets->onChange(picked);settle();
-        if(editor->content.get()==before||editor->content.get()!=application.field(ui::Field::snr).text||
-           application.field(ui::Field::planner_target).display_text!=budget_target)
-            throw std::runtime_error("Rev inline preset did not edit and commit through its normal binding");
-        focus_control(editor);re::Event tab;tab.keyboard.tab.id=1;keyDown(tab);
-        if(!presets->dropdown->targetFlags.focus)throw std::runtime_error("Rev inline editor Tab order skipped its preset control");
-        const auto& order=document->tab_elements();
-        const auto position=std::find(order.begin(),order.end(),host->element());
-        if(position==order.end()||std::distance(position,order.end())<3)
-            throw std::runtime_error("Rev inline document lacks the adjacent target actions");
-        auto* stronger=action("Stronger");auto* weaker=action("Weaker");
-        if(!stronger||!weaker)
-            throw std::runtime_error("Rev planner lost a target adjustment action");
-        const bool sampling=application.enabled(ui::Command::cancel);
-        auto* simulation_action=action(sampling?"Cancel simulation":"Run simulation");
-        if(!simulation_action||action(sampling?"Run simulation":"Cancel simulation")||action("Measure RX pair"))
-            throw std::runtime_error("Rev planner must show the simulation action for its current state");
-        for(const auto* label:{"Spread-Spectrum DSSS FHSS Example","Weak-Signal Example",
-                               "Sub-9kHz Example","Earth-Moon-Earth Example"})
-            if(action(label))throw std::runtime_error("Rev planner retained a retired example action");
-        std::vector<re::Element*> following;
-        if(allows_input(stronger))following.push_back(stronger);
-        if(allows_input(weaker))following.push_back(weaker);
-        if(allows_input(simulation_action))following.push_back(simulation_action);
-        for(auto* expected:following) {
-            tab.propagate=true;keyDown(tab);
-            if(!expected->targetFlags.focus)
-                throw std::runtime_error("Rev inline Tab order skipped an enabled document action");
-        }
-        tab.keyboard.shift.id=1;
-        for(std::size_t index=0;index<following.size();++index) {tab.propagate=true;keyDown(tab);}
-        if(!presets->dropdown->targetFlags.focus)throw std::runtime_error("Rev reverse Tab order skipped the inline preset control");
-        focus_control(editor);application.dispatch(ui::Command::planner_toggle_details);settle();
-        if(find_host()!=host||!editor->targetFlags.focus)
-            throw std::runtime_error("Rev document details replaced the inline editor or stole focus");
-        const auto old_y=editor->rect.y,old_document_y=document->rect.y,target_scroll=page->resolved.scroll.y;
-        page->resolved.scroll.y+=editor->rect.y+editor->rect.h-page->rect.y+1;
-        shared->layoutDirty=true;settle();
-        // Rev skips layout of hidden children, so a correctly cropped editor
-        // can retain its old rectangle. Verify movement on its visible parent.
-        if(document->rect.y>=old_document_y||page->resolved.scroll.y<=target_scroll||allows_input(editor)||editor->targetFlags.focus)
-            throw std::runtime_error("Rev scrolled-out inline editor remained interactive or focused: old_y="+
-                std::to_string(old_y)+" y="+std::to_string(editor->rect.y)+" h="+std::to_string(editor->rect.h)+
-                " previous_scroll="+std::to_string(target_scroll)+" scroll="+std::to_string(page->resolved.scroll.y)+
-                " page_y="+std::to_string(page->rect.y)+" page_h="+std::to_string(page->rect.h)+
-                " document_h="+std::to_string(document->rect.h)+" input="+std::to_string(allows_input(editor))+
-                " focus="+std::to_string(editor->targetFlags.focus));
-        page->resolved.scroll.y=target_scroll;shared->layoutDirty=true;settle();focus_control(editor);
-        if(!allows_input(editor)||!editor->targetFlags.focus)
-            throw std::runtime_error("Rev scrolling back did not restore the retained inline editor");
-        page->resolved.scroll.y=0;shared->layoutDirty=true;settle();focus_control(editor);
-        if(!allows_input(editor)||!editor->targetFlags.focus)
-            throw std::runtime_error("Rev scroll-boundary fixture has no visible focused editor");
-        page->resolved.scroll.y=-10000;shared->layoutDirty=true;settle();
-        if(page->resolved.scroll.y!=0||!allows_input(editor)||!editor->targetFlags.focus)
-            throw std::runtime_error("Rev overscroll blurred an editor visible at the clamped boundary");
-        // A visible label must not leave its completely clipped editor active.
-        page->resolved.scroll.y=0;shared->layoutDirty=true;
-        ui::DocumentNode clipped;clipped.height=ui::label_height;
-        ui::DocumentNode input;input.kind=ui::DocumentKind::control;input.height=45;input.control=host->control;
-        clipped.children.push_back(input);document->apply(std::make_shared<const ui::DocumentNode>(clipped));
-        for(unsigned frame=0;frame<3;++frame){document->update();native_frame();}
-        if(allows_input(editor)||editor->targetFlags.focus)
-            throw std::runtime_error("Rev label-only document clip retained editable input or focus: input="+
-                std::to_string(allows_input(editor))+" focus="+std::to_string(editor->targetFlags.focus)+
-                " disabled="+std::to_string(editor->targetFlags.disabled)+" hidden="+std::to_string(editor->resolved.hidden)+
-                " editor_y="+std::to_string(editor->rect.y)+" root_y="+std::to_string(host->element()->rect.y)+
-                " root_height="+std::to_string(host->element()->rect.h)+" document_height="+std::to_string(document->rect.h));
-        settle();host=find_host();editor=host->bindings.front().editor;focus_control(editor);
-        const auto stale_edit=editor->changed;const auto saved=application.field(ui::Field::planner_target).text;
-        const auto previous_count=document_control_bindings.size();
-        const auto owned_count=static_cast<std::size_t>(std::count_if(document_control_bindings.begin(),document_control_bindings.end(),
-            [&](const auto* retained){return retained->element()->parent==document;}));
-        auto empty=std::make_shared<const ui::DocumentNode>();
+        const auto current=editor->content.get();const auto option=std::find_if(presets->params.options.begin(),presets->params.options.end(),
+            [&](const auto& item){return item.value!=current;});
+        if(option==presets->params.options.end())throw std::runtime_error("Rev document has no alternate preset");
+        const auto chosen=option->value;presets->params.value=chosen;re::Event picked;presets->onChange(picked);present();
+        if(application.field(ui::Field::matrix_link_loss).text!=chosen||editor->content.get()!=chosen)
+            throw std::runtime_error("Rev document preset did not reach its surviving Matrix field");
+        focus_control(editor);re::Event enter;enter.keyboard.enter.id=1;
+        if(!editor->submit_event||!editor->submit_event(enter))throw std::runtime_error("Rev document lost native Enter submission");
+        const auto original=content;content.height=ui::label_height;content.children={input};present();
+        if(allows_input(editor)||editor->targetFlags.focus)throw std::runtime_error("Rev label-only document clip retained input or focus");
+        content=original;present();editor=find_host()->bindings.front().editor;focus_control(editor);
+        const auto stale_edit=editor->changed;const auto saved=application.field(ui::Field::matrix_link_loss).text;
+        const auto previous_count=document_control_bindings.size();auto empty=std::make_shared<const ui::DocumentNode>();
         {
             NativeCallback callback(native_callback_depth);document->apply(empty);
             if(document_control_bindings.size()!=previous_count||allows_input(editor)||editor->targetFlags.focus)
                 throw std::runtime_error("Rev document retirement destroyed an active callback or retained input");
         }
         document->apply(empty);
-        if(!owned_count||document_control_bindings.size()+owned_count!=previous_count)
-            throw std::runtime_error("Rev absent document control was not reclaimed and unregistered");
-        stale_edit("-99");
-        if(application.field(ui::Field::planner_target).text!=saved)
-            throw std::runtime_error("Rev retired document control accepted a queued edit");
-        settle();editor=find_host()->bindings.front().editor;focus_control(editor);
-        select_page(ui::Page::console);settle();
-        if(allows_input(editor)||editor->targetFlags.focus)
-            throw std::runtime_error("Rev hidden document page retained inline editor input or focus");
+        if(document_control_bindings.size()+1!=previous_count)throw std::runtime_error("Rev absent document host was not reclaimed");
+        stale_edit("99");if(application.field(ui::Field::matrix_link_loss).text!=saved)
+            throw std::runtime_error("Rev retired document host accepted a queued edit");
+        delete viewport;native_frame();
     }
+
     void native_frame() {
         ::rev_adapter_timing::FrameTiming timing;
         // refresh queues an OS paint; an immediate pump can observe no event
@@ -860,7 +715,7 @@
            !matches(t::CheckboxChecked.background.color,theme::WidgetRole::checked)||
            !matches(t::CheckboxMark.text.color,theme::WidgetRole::checked_text))
             throw std::runtime_error("Rev native controls bypassed a shared palette role");
-        for(auto& binding:bindings)if(binding.toggle) {
+        for(auto& binding:bindings)if(binding.toggle&&allows_input(binding.toggle)) {
             auto& toggle=*binding.toggle;const bool checked=toggle.value.get(),disabled=toggle.targetFlags.disabled;
             const bool parent_disabled=binding.element->targetFlags.disabled;
             binding.element->setDisabled(false);toggle.setDisabled(false);
@@ -918,7 +773,7 @@
                     throw std::runtime_error("Rev re-enabling an ancestor retained transient disabled colors");
             if(samples.empty())throw std::runtime_error("Rev parent-disabled palette fixture lacked native primitives");
         }
-        for(auto& binding:bindings)if(binding.editor&&binding.editor->editable) {
+        for(auto& binding:bindings)if(binding.editor&&binding.editor->editable&&allows_input(binding.editor)) {
             auto& editor=*binding.editor;const auto saved=editor.content.get();
             const auto cursor=editor.cursor,anchor=editor.selectAnchor,end=editor.selectEnd;
             editor.apply("palette");editor.cursor=3;editor.selectAnchor=0;editor.selectEnd=3;
@@ -1034,10 +889,10 @@
     }
     void verify_editor_contract() {
         const auto previous_mode=application.field(ui::Field::fast_mode).selected;
-        application.select(ui::Field::fast_mode,"robust");
+        application.select(ui::Field::fast_mode,"matrix");
         bool carrier_checked=false;
-        for(auto& binding:bindings)if(binding.control.field==ui::Field::carrier&&binding.editor) {
-            auto& state=const_cast<ui::FieldState&>(application.field(ui::Field::carrier));const auto saved=state;
+        for(auto& binding:bindings)if(binding.control.field==ui::Field::matrix_link_carrier&&binding.editor) {
+            auto& state=const_cast<ui::FieldState&>(application.field(ui::Field::matrix_link_carrier));const auto saved=state;
             const auto revision=application.revision();auto& editor=*binding.editor;
             state.text="1500 Hz";state.display_text="choice label";state.disabled_text="201.5 kHz";state.enabled=false;apply();
             if(editor.content.get()!="201.5 kHz"||editor.editable||state.text!="1500 Hz"||state.display_text!="choice label"||application.revision()!=revision)
@@ -1053,7 +908,7 @@
         }
         if(!carrier_checked)throw std::runtime_error("Rev smoke: carrier editor missing");
         application.select(ui::Field::fast_mode,previous_mode);apply();
-        for(auto& binding:bindings)if(binding.control.kind==ui::Kind::text&&binding.control.multiline&&binding.editor) {
+        for(auto& binding:bindings)if(binding.control.field==ui::Field::matrix_message_text&&binding.editor) {
             const auto field=binding.control.field;auto& editor=*binding.editor;
             const auto saved=application.field(field).text;
             application.edit(field,"A\xc3\xa9\xf0\x9f\x8c\x8d\nsecond line");apply();
@@ -1353,15 +1208,15 @@
         if(application.field(fixture[2].field).text!=preset)throw std::runtime_error("Rev smoke: multiline preset did not dispatch an ordinary shared edit");
         const auto original=application.field(fixture[2].field).text;
         auto* limited=bindings[4].suggestions;limited->params.value=preset;limited->onChange(click);
-        if(application.field(fixture[2].field).text!=original||application.field(ui::Field::status).text.find("byte")==std::string::npos)
+        if(application.field(fixture[2].field).text!=original||application.field(ui::Field::matrix_status).text.find("byte")==std::string::npos)
             throw std::runtime_error("Rev smoke: native preset bypassed shared control validation");
         auto& menu=bindings[5];
         if(!menu.menu||menu.element->style->visibility==Visibility::Hidden||menu.element->targetFlags.disabled||
            menu.menu->params.options.size()!=1||menu.menu->params.options[0].name!="Clear from shared menu")
             throw std::runtime_error("Rev smoke: hidden leading menu item changed the visible shared menu");
         if(!bindings[6].menu||!bindings[7].menu)throw std::runtime_error("Rev smoke: menus from distinct shared scopes were merged");
-        menu.menu->params.value=menu.menu->params.options[0].value;menu.menu->onChange(click);
-        if(application.field(ui::Field::status).text.find("cleared")==std::string::npos)
+        const auto menu_revision=application.revision();menu.menu->params.value=menu.menu->params.options[0].value;menu.menu->onChange(click);
+        if(application.revision()<=menu_revision)
             throw std::runtime_error("Rev smoke: filtered native menu dispatched the wrong shared entry");
         for(auto& binding:bindings)if(binding.control.instance>=31&&binding.control.instance<=34) {
             if(binding.control.instance==31 && (!binding.button||binding.element->rect.w!=0||allows_input(binding.button)))
@@ -1665,14 +1520,14 @@
         });
         if(target==ui::pages().rend())throw std::runtime_error("Rev overlay fixture lacks another visible navigation tab");
         const auto background_page=target->id;
-        const auto callsign=application.field(ui::Field::callsign).text;
-        const auto brightness=application.field(ui::Field::qr_brightness).selected;
-        const bool repeatable=application.field(ui::Field::repeatable).checked;
+        const auto command_text=application.field(ui::Field::matrix_link_command).text;
+        const auto quiet_slots=application.field(ui::Field::matrix_quiet_slots).selected;
+        const bool repeatable=application.field(ui::Field::matrix_suite_test_to_fail).checked;
         const auto fixture=[](unsigned stage=0) {
             auto definition=test::overlay_fixture(stage);
-            ui::Control toggle{ui::Kind::toggle,ui::Field::repeatable};toggle.instance=706;toggle.label="Overlay repeatable";
+            ui::Control toggle{ui::Kind::toggle,ui::Field::matrix_suite_test_to_fail};toggle.instance=706;toggle.label="Overlay test to fail";
             toggle.placement={.left=268,.bottom=16,.width=200,.height=28,.anchor_bottom=true};
-            definition.controls.push_back(toggle);return definition;
+            toggle.scope=ui::ScreenScope::matrix;definition.controls.push_back(toggle);return definition;
         };
         const auto geometry=[&] {
             for(auto& binding:overlay_view->bindings) {
@@ -1690,15 +1545,16 @@
            !overlay_binding(704).button||!overlay_binding(705).menu||!overlay_binding(706).toggle||overlay_view->bindings.size()!=6)
             throw std::runtime_error("Rev shared overlay did not use the ordinary control factory and menu grouping");
         auto* choice=overlay_binding(702).choice;
-        choice->params.value="normal";re::Event changed;choice->onChange(changed);
-        if(application.field(ui::Field::qr_brightness).selected!="normal")throw std::runtime_error("Rev overlay choice did not dispatch its declared field");
+        const auto alternate=quiet_slots=="1"?"2":"1";
+        choice->params.value=alternate;re::Event changed;choice->onChange(changed);
+        if(application.field(ui::Field::matrix_quiet_slots).selected!=alternate)throw std::runtime_error("Rev overlay choice did not dispatch its declared field");
         auto* editor=overlay_binding(703).editor;focus_control(editor);
         editor->apply("");editor->cursor=editor->selectAnchor=editor->selectEnd=0;
         re::Event typed;typed.keyboard.input="OVR42";textInput(typed);
-        if(application.field(ui::Field::callsign).text!="OVR42")throw std::runtime_error("Rev overlay editor did not receive native text input");
+        if(application.field(ui::Field::matrix_link_command).text!="OVR42")throw std::runtime_error("Rev overlay editor did not receive native text input");
         auto* toggle=overlay_binding(706).toggle;focus_control(toggle->checkbox);
         re::Event space;space.keyboard.space.id=1;keyDown(space);
-        if(application.field(ui::Field::repeatable).checked==repeatable)throw std::runtime_error("Rev overlay toggle did not receive keyboard activation");
+        if(application.field(ui::Field::matrix_suite_test_to_fail).checked==repeatable)throw std::runtime_error("Rev overlay toggle did not receive keyboard activation");
         focus_control(choice->dropdown);choice->openMenu();native_overlay_frame();
         re::Event escape;escape.keyboard.escape.id=1;keyDown(escape);
         if(choice->open||!application.overlay())throw std::runtime_error("Rev overlay policy bypassed an open native popup's Escape handling");
@@ -1707,26 +1563,26 @@
         auto stale_choice=choice->onChange;
         auto stale_menu=overlay_binding(705).menu->onChange;
         auto stale_editor=editor->changed;
-        choice->params.value="off";
+        choice->params.value=quiet_slots;
         // Replacing from within a native callback must not destroy its sender.
         command_observer=[&](ui::Command){application.show_overlay(fixture(1));apply();};
         re::Event close;overlay_binding(704).button->click(close);command_observer={};
         native_overlay_frame();geometry();
-        if(application.overlay()->generation==generation||overlay_binding(703).label->content.get()!="Updated callsign"||
+        if(application.overlay()->generation==generation||overlay_binding(703).label->content.get()!="Updated message"||
            overlay_binding(702).label->content.get()!="Preview brightness"||surface->resolved.hidden||
            overlay_view->element->resolved.style.background.color.a!=0)
             throw std::runtime_error("Rev overlay replacement retained old labels, order, geometry or background policy");
-        const auto field_before=application.field(ui::Field::callsign).text;
-        const auto choice_before=application.field(ui::Field::qr_brightness).selected;
+        const auto field_before=application.field(ui::Field::matrix_link_command).text;
+        const auto choice_before=application.field(ui::Field::matrix_quiet_slots).selected;
         re::Event stale;stale_choice(stale);stale_menu(stale);stale_editor("STALE");
-        if(old_definition.expired()||application.field(ui::Field::callsign).text!=field_before||
-           application.field(ui::Field::qr_brightness).selected!=choice_before)
+        if(old_definition.expired()||application.field(ui::Field::matrix_link_command).text!=field_before||
+           application.field(ui::Field::matrix_quiet_slots).selected!=choice_before)
             throw std::runtime_error("Rev overlay replacement invalidated callback declarations or accepted a retired callback");
         stale_choice={};stale_menu={};stale_editor={};
         if(!old_definition.expired())throw std::runtime_error("Rev retained an obsolete overlay after native callbacks completed");
         focus_control(overlay_binding(703).editor);
         re::Event blocked;blocked.keyboard.input="BLOCKED";textInput(blocked);
-        if(application.field(ui::Field::callsign).text!=field_before)throw std::runtime_error("Rev overlay consume policy leaked native text input");
+        if(application.field(ui::Field::matrix_link_command).text!=field_before)throw std::runtime_error("Rev overlay consume policy leaked native text input");
         re::Event remapped;remapped.keyboard.escape.id=1;keyDown(remapped);
         if(!application.overlay())throw std::runtime_error("Rev hard-coded Escape instead of using the shared overlay key map");
         dispatch(ui::Command::dismiss_overlay);
@@ -1759,19 +1615,21 @@
             throw std::runtime_error("Rev overlay ignored shared background eligibility or page persistence");
         focus_control(overlay_binding(703).editor);dispatch(ui::Command::dismiss_overlay);apply();native_frame();
         if(application.overlay()||focused_control())throw std::runtime_error("Rev overlay ignored disabled focus restoration");
-        application.edit(ui::Field::callsign,callsign);application.select(ui::Field::qr_brightness,brightness);
-        application.toggle(ui::Field::repeatable,repeatable);select_page(page);apply();native_frame();
+        application.edit(ui::Field::matrix_link_command,command_text);application.select(ui::Field::matrix_quiet_slots,quiet_slots);
+        application.toggle(ui::Field::matrix_suite_test_to_fail,repeatable);select_page(page);apply();native_frame();
     }
     void verify_expanded_bitmap() {
         const auto found=std::find_if(bindings.begin(),bindings.end(),[](const auto& binding){
             return binding.bitmap&&binding.control.click==ui::Command::toggle_qr_expanded;
         });
         if(found==bindings.end())throw std::runtime_error("Rev expansion probe has no declared toggle bitmap");
+        const bool previous_developer=application.field(ui::Field::developer_mode).checked;
+        application.select(ui::Field::fast_mode,"matrix");application.toggle(ui::Field::developer_mode,false);apply();native_frame();
         const auto initial_page=application.page();
-        const auto original_message=application.field(ui::Field::message).text;
-        const auto original_brightness=application.field(ui::Field::qr_brightness).selected;
-        application.edit(ui::Field::message,"Native QR tooltip hover regression");
-        application.select(ui::Field::qr_brightness,"normal");
+        const auto original_message=application.field(ui::Field::matrix_message_text).text;
+        const auto original_brightness=application.field(ui::Field::matrix_qr_brightness).selected;
+        application.edit(ui::Field::matrix_message_text,"Native QR tooltip hover regression");
+        application.select(ui::Field::matrix_qr_brightness,"normal");
         std::this_thread::sleep_for(std::chrono::milliseconds(45));application.tick();
         select_page(found->control.page);apply();native_frame();
         auto* original=found->bitmap;const auto original_rect=original->rect;
@@ -1905,15 +1763,15 @@
                 [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);},launch.color);
             return image.pixels();
         };
-        const auto brightness=application.field(ui::Field::qr_brightness).selected;
-        application.select(ui::Field::qr_brightness,"normal");
+        const auto brightness=application.field(ui::Field::matrix_qr_brightness).selected;
+        application.select(ui::Field::matrix_qr_brightness,"normal");
         std::this_thread::sleep_for(std::chrono::milliseconds(45));application.tick();apply();render_expanded();
         const auto normal=pixels();
-        application.select(ui::Field::qr_brightness,"dark");
+        application.select(ui::Field::matrix_qr_brightness,"dark");
         std::this_thread::sleep_for(std::chrono::milliseconds(45));application.tick();apply();render_expanded();
         if(normal==pixels()||overlay_bitmap().caption->content.get()!=application.bitmap(found->control,100).caption)
             throw std::runtime_error("Rev expanded bitmap did not retain live brightness and caption presentation");
-        application.select(ui::Field::qr_brightness,brightness);
+        application.select(ui::Field::matrix_qr_brightness,brightness);
         click(details.size.width/2,details.size.height/2);verify_restore(original_width,original_height);
         if(focused_control()!=input->editor)throw std::runtime_error("Rev collapse did not restore editor focus after displaying the overlay");
         {
@@ -1926,7 +1784,7 @@
         }
         click(original_rect.x+original_rect.w/2,original_rect.y+original_rect.h/2);apply();render_expanded();
         const int resized_width=static_cast<int>(std::ceil(ui::min_width*details.scale));
-        const int resized_height=static_cast<int>(std::ceil(ui::min_height*details.scale));
+        const int resized_height=static_cast<int>(std::ceil(ui::matrix_min_height*details.scale));
         window->setSize(resized_width,resized_height);onResize(resized_width,resized_height);
         verify_coverage(resized_width,resized_height);
         verify_hover();
@@ -1936,9 +1794,9 @@
         onKeyboard(static_cast<int>(Rev::NativeWindow::Key::Escape),Rev::NativeWindow::Press);
         onKeyboard(static_cast<int>(Rev::NativeWindow::Key::Escape),Rev::NativeWindow::Release);
         verify_restore(original_width,original_height);
-        application.edit(ui::Field::message,original_message);application.select(ui::Field::qr_brightness,original_brightness);
+        application.edit(ui::Field::matrix_message_text,original_message);application.select(ui::Field::matrix_qr_brightness,original_brightness);
         std::this_thread::sleep_for(std::chrono::milliseconds(45));application.tick();
-        select_page(initial_page);apply();native_frame();
+        application.toggle(ui::Field::developer_mode,previous_developer);select_page(initial_page);apply();native_frame();
     }
     void verify_native_resize() {
         const auto initial_page=application.page();
@@ -1961,7 +1819,7 @@
                 " actual logical="+std::to_string(details.size.width)+","+std::to_string(details.size.height)+" native="+std::to_string(window->size.w)+","+std::to_string(window->size.h)+
                 " scale="+std::to_string(details.scale)+" nativeScale="+std::to_string(window->scale));
             apply();scroll_page(1);native_frame();verify_layout();
-            for(const auto& binding:bindings)if(binding.control.field==ui::Field::mono&&!binding.element->resolved.hidden) {
+            for(const auto& binding:bindings)if((binding.control.field==ui::Field::fast_mono||binding.control.field==ui::Field::legacy_mono)&&!binding.element->resolved.hidden) {
                 if(!binding.choice||!binding.choice->dropdownText)throw std::runtime_error("Rev audio channels did not materialize as a native choice");
                 auto* text=binding.choice->dropdownText;text->layoutText();
                 if(text->width>text->rect.w||text->height>text->rect.h)
@@ -1974,7 +1832,7 @@
         select_page(initial_page);apply();native_frame();verify_layout();verify_expanded_bitmap();
     }
     void verify_prompt_focus() {
-        auto found=std::find_if(bindings.begin(),bindings.end(),[](const auto& binding){return binding.button&&!binding.button->disabled;});
+        auto found=std::find_if(bindings.begin(),bindings.end(),[&](const auto& binding){return binding.button&&allows_input(binding.button);});
         if(found==bindings.end())throw std::runtime_error("Rev smoke: missing action control");
         auto* button=found->button;focus_control(button);service_probe=true;
         show_help("Shared tooltip geometry must fit measured text within the native viewport.",button);

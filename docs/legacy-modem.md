@@ -23,7 +23,7 @@ Reception resumes after playback closes. The waterfall uses actual audio.
 Legacy uses the default audio device and the existing right-channel/mono audio
 routing. Leaving Legacy closes its audio operation before another modem can
 acquire the device. Its draft, selected modulation, frequency and transcript
-are independent of Robust and Fast settings. The console accepts text only;
+are independent of Matrix and Fast settings. The console accepts text only;
 it has no file, packet, regular-interval, encryption, link-planner or simulation
 controls. The 32,768-byte draft and bounded transcript are local storage limits,
 not wire lengths. Olivia's intrinsic Walsh coding and PSK's standard varicode
@@ -65,7 +65,7 @@ is fixed SNR; a seed makes noise repeatable. It uses the
 400–3400 Hz band-limited Gaussian noise, with S/N in dB relative to the input
 audio signal power. A fixed FIR supplies that noise band. This is distinct from
 FLDigi's live PSK S/N meter, which estimates a mode-dependent ratio of spectral
-bins, and from Data Pump's Robust dB-Hz link model.
+bins, and from the retired Robust dB-Hz link model.
 
 The fixed PSK125 regression design reference is 0 dB, chosen from the sampled
 receiver's complete-text transition between −5 and +5 dB. This is a regression

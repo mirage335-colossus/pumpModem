@@ -4,7 +4,7 @@
 #include "scoring.hpp"
 #include "simulation_vulkan_shader.hpp"
 #include "tone_transition.hpp"
-#include "triad_vulkan_core.hpp"
+#include "vulkan_core.hpp"
 #include "vulkan_shader.hpp"
 
 #include <algorithm>
@@ -17,8 +17,7 @@
 
 namespace datapump::matrix::detail {
 namespace {
-namespace triad = datapump::triad::v3;
-namespace vk = triad::receiver_detail::vulkan;
+namespace vk = datapump::gpu::vulkan;
 using Clock = std::chrono::steady_clock;
 
 double elapsed(Clock::time_point start) {
@@ -43,13 +42,12 @@ std::shared_ptr<vk::Shared> renderer_device(const MatrixVulkanAdapter& adapter) 
     // Render buffers coexist with receive search and can use either mapped
     // heap. Keep most device-local memory available to the receiver.
     const auto budget = std::clamp<std::uint64_t>(adapter.local_bytes / 8, workspace, SIZE_MAX);
-    auto device = std::make_shared<vk::Shared>(triad::VulkanReceiverOptions{
-        .device_index = adapter.index, .workspace_bytes = static_cast<std::size_t>(budget),
-        .coarse_precision = triad::VulkanCoarsePrecision::fp32}, false);
+    auto device = std::make_shared<vk::Shared>(vk::DeviceOptions{
+        .device_index = adapter.index, .workspace_bytes = static_cast<std::size_t>(budget)}, false);
     if (device->total.device_uuid != adapter.uuid)
-        throw triad::VulkanBackendUnavailable("Vulkan simulation adapter identity changed during setup");
+        throw vk::VulkanBackendUnavailable("Vulkan simulation adapter identity changed during setup");
     if (device->host_scoring)
-        throw triad::VulkanBackendUnavailable("Matrix Vulkan simulation requires FP64 coordinates");
+        throw vk::VulkanBackendUnavailable("Matrix Vulkan simulation requires FP64 coordinates");
     devices.insert_or_assign(adapter.uuid, device);
     return device;
 }
@@ -373,7 +371,7 @@ struct SimulationVulkanDevice::Impl {
         const auto timed_before = local.vulkan_timed_submissions;
         const auto fence_before = local.wall_seconds;
         const auto command_before = local.vulkan_device_command_seconds;
-        context.run(stop, [&](triad::receiver_detail::BulkReceipt& receipt) {
+        context.run(stop, [&](vk::Receipt& receipt) {
             const auto groups = vk::ceil_div(count, sample_group);
             if (quiet) context.dispatch(*quiet_pipeline, push, groups, receipt);
             else if (wide_source) {

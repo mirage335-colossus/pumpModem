@@ -44,7 +44,7 @@ void show_overlay(Application& app,ui::OverlayDefinition overlay) {
     app.show_overlay(std::move(overlay));
 }
 void disabled_editor_presentation() {
-    Application app({});auto control=declaration(ui::Field::carrier);
+    Application app({});auto control=declaration(ui::Field::matrix_link_carrier);
     // This stable shared fixture is not overwritten by receiver polling.
     control.field=ui::Field::developer_mode;control.scope=ui::ScreenScope::shared;control.label="Effective value";
     auto& state=const_cast<ui::FieldState&>(app.field(control.field));const auto saved=state;
@@ -158,8 +158,8 @@ void editing_and_security() {
     app.close();
 }
 void editable_presets() {
-    Application app({});app.select(ui::Field::fast_mode,"robust");
-    auto c=declaration(ui::Field::bandwidth);c.label="Editable preset";c.row=0;
+    Application app({});app.select(ui::Field::fast_mode,"matrix");
+    auto c=declaration(ui::Field::matrix_link_loss);c.label="Editable preset";c.row=0;
     check(!app.field(c.field).options.empty(),"preset fixture has no options");
     ui::OverlayDefinition overlay;overlay.controls={c};show_overlay(app,std::move(overlay));
     terminal::Session session(app);session.resize({80,24,{1,1}});editor_focus(session,"Editable preset");
@@ -249,24 +249,32 @@ void incremental_page_scroll() {
     check(find(session,"Scroll row 59").bounds.y==bottom,"PageDown scrolled beyond the final content");app.close();
 }
 void document_resize_scroll() {
-    Launch launch;launch.page=ui::Page::planner;Application app(launch);
-    check(app.page()==ui::Page::planner,"resize fixture did not enter its document page");
-    terminal::Session session(app);session.resize({80,160,{1,1}});find(session,"Link planner");
+    Application app({});ui::OverlayDefinition overlay;
+    const auto edit=declaration(ui::Field::fast_text);
+    overlay.controls.reserve(50);
+    for(unsigned n=0;n<50;++n) {
+        auto control=edit;control.label="Resize editor";control.instance=100+n;
+        control.placement={0,static_cast<int>(n)*100,0,0,600,72};
+        overlay.controls.push_back(control);
+    }
+    app.show_overlay(std::move(overlay));
+    terminal::Session session(app);session.resize({80,160,{1,1}});find(session,"Resize editor");
     session.resize({24,8,{1,1}});
     for(int n=0;n<200;++n)session.input(key(terminal::Key::page_down));
     session.resize({160,1000,{1,1}});
     terminal::Session fresh(app);fresh.resize({160,1000,{1,1}});
     const auto& actual=session.scene().primitives;const auto& expected=fresh.scene().primitives;
-    check(actual.size()==expected.size(),"resize left scrolled document primitives missing");
+    check(actual.size()==expected.size(),"resize left scrolled primitives missing");
     for(std::size_t i=0;i<actual.size();++i) {
         check(actual[i].kind==expected[i].kind&&actual[i].text==expected[i].text,
-            "resize changed document primitive order or text");
+            "resize changed primitive order or text");
         const auto a=actual[i].bounds,b=expected[i].bounds;
         check(a.x==b.x&&a.y==b.y&&a.w==b.w&&a.h==b.h,
-            "resize painted document primitives with a stale scroll offset");
+            "resize painted controls with a stale scroll offset");
     }
     app.close();
 }
+
 void draft_submit_shortcuts() {
     for(bool legacy:{false,true}) {
         Launch launch;launch.simulation=true;launch.smoke=true; // Suppress asynchronous device discovery; never start smoke.
@@ -274,7 +282,12 @@ void draft_submit_shortcuts() {
         const auto device=legacy?ui::Field::legacy_device:ui::Field::fast_device;
         app.edit(device,""); // Both controllers reject this before opening an audio device.
         const auto field=legacy?ui::Field::legacy_text:ui::Field::fast_text;
-        terminal::Session session(app);session.resize({80,160,{1,1}});editor_focus(session,legacy?"Text to transmit":"Message");
+        terminal::Session session(app);session.resize({80,160,{1,1}});
+        const auto matrix_draft=app.field(ui::Field::matrix_message_text).text;
+        session.tick();
+        check(!app.closing()&&app.field(ui::Field::matrix_message_text).text==matrix_draft,
+              "polling an unstarted application ran the smoke workflow");
+        editor_focus(session,legacy?"Text to transmit":"Message");
         session.input(input("queued\ntext",true));session.input(key(terminal::Key::enter));session.input(key(terminal::Key::enter,false,true));
         check(app.field(field).text=="queued\ntext\n\n","plain or Shift+Enter did not stay editable draft text");
         if(legacy)check(app.command_label(ui::Command::legacy_transmit)=="Transmit","draft input accidentally queued Legacy transmission");
@@ -320,14 +333,14 @@ void overlay_focus_policy() {
     }
 }
 void popup_binding_identity() {
-    Application app({});app.select(ui::Field::fast_mode,"robust");terminal::Session session(app);session.resize({80,500,{1,1}});
-    editor_focus(session,"Rate");select_all(session);session.input(input("1234"));
-    check(!app.field(ui::Field::bandwidth).options.empty(),"popup fixture has no options");
-    const auto expected=app.field(ui::Field::bandwidth).options.front().id;
+    Application app({});app.select(ui::Field::fast_mode,"matrix");terminal::Session session(app);session.resize({80,500,{1,1}});
+    editor_focus(session,"Loss (dB)");select_all(session);session.input(input("1234"));
+    check(!app.field(ui::Field::matrix_link_loss).options.empty(),"popup fixture has no options");
+    const auto expected=app.field(ui::Field::matrix_link_loss).options.front().id;
     session.input(key(terminal::Key::down,false,false,true));
     app.toggle(ui::Field::developer_mode,true); // Inserts controls before the open popup's owner.
     session.input(key(terminal::Key::enter));
-    check(app.field(ui::Field::bandwidth).text==expected,"visibility changes retargeted an open editable dropdown");app.close();
+    check(app.field(ui::Field::matrix_link_loss).text==expected,"visibility changes retargeted an open editable dropdown");app.close();
 }
 void empty_record_placeholder() {
     Application app({});auto list=declaration(ui::Field::fast_files);list.row=0;
@@ -356,8 +369,8 @@ void shared_record_layout() {
     // Five glyphs on the longest line plus one column at each edge.
     check(terminal::record_columns({utf8},1)==7,"record extent counted bytes or added separate lines");
 
-    Application app({});app.select(ui::Field::fast_mode,"robust");
-    auto list=declaration(ui::Field::signals);list.label="Shared records";
+    Application app({});app.select(ui::Field::fast_mode,"fast");
+    auto list=declaration(ui::Field::fast_history);list.label="Shared records";
     list.list_row_height=54;list.follow_tail=false;list.activate_on_select=false;list.activate_record=ui::Command::none;
     list.placement={0,0,0,0,600,198};ui::OverlayDefinition overlay;overlay.controls={list};app.show_overlay(overlay);
     auto& state=const_cast<ui::FieldState&>(app.field(list.field));
@@ -399,8 +412,8 @@ void shared_record_layout() {
     app.close();
 }
 void record_scrolling() {
-    Application app({});app.select(ui::Field::fast_mode,"robust");
-    auto list=declaration(ui::Field::signals);list.label="History";list.list_row_height=108;
+    Application app({});app.select(ui::Field::fast_mode,"fast");
+    auto list=declaration(ui::Field::fast_history);list.label="History";list.list_row_height=108;
     list.follow_tail=true;list.activate_on_select=false;list.activate_record=ui::Command::none;
     list.placement={0,0,0,0,600,90};
     auto toggle=declaration(ui::Field::developer_mode);toggle.placement={0,108,0,0,600,27};

@@ -7,7 +7,7 @@
 #include "long_power_shader.hpp"
 #include "long_power_tensor_shader.hpp"
 #include "scoring.hpp"
-#include "triad_vulkan_core.hpp"
+#include "vulkan_core.hpp"
 #include "vulkan_placement.hpp"
 #include "vulkan_shader.hpp"
 
@@ -24,8 +24,7 @@
 
 namespace datapump::matrix::detail {
 namespace {
-namespace vk = datapump::triad::v3::receiver_detail::vulkan;
-namespace triad = datapump::triad::v3;
+namespace vk = datapump::gpu::vulkan;
 
 // Keep the Vulkan footprint independent of input length. At most this many
 // 1024-point transforms are resident at once; a larger call is streamed in
@@ -201,8 +200,8 @@ struct LongDiffuseSession {
             std::memset(input + samples.size_bytes(), 0, (padded_checkpoints - checkpoints) * checkpoint * sizeof(Sample));
         auto& reference = *static_cast<std::uint32_t*>(guard.mapped);
         reference = 0;
-        triad::receiver_detail::StageDeviceWork work;
-        context.run({}, [&](triad::receiver_detail::BulkReceipt& receipt) {
+        vk::FftWork work;
+        context.run({}, [&](vk::Receipt& receipt) {
             if (pad_looks) context.dispatch(pad, Pad{look_samples, fft_samples, looks}, padded_looks, receipt);
             context.append(*plan, fft_samples, padded_looks, false, work);
             context.dispatch(normalize, Normalize{fft_samples, look_samples, diffuse.reference_begin,
@@ -241,14 +240,13 @@ struct ProjectionSession {
     std::size_t maximum_charged_bytes = 0;
 
     explicit ProjectionSession(std::optional<unsigned> physical_index)
-        : shared(std::make_shared<vk::Shared>(triad::VulkanReceiverOptions{
+        : shared(std::make_shared<vk::Shared>(vk::DeviceOptions{
               .device_index = physical_index.value_or(0),
-              .workspace_bytes = workspace_bytes,
-              .coarse_precision = triad::VulkanCoarsePrecision::fp32}, !physical_index, true)),
-          context(shared, {}, triad::receiver_detail::StageFamily::varying),
+              .workspace_bytes = workspace_bytes}, !physical_index, true)),
+          context(shared),
           input(), temporary() {
         if (!context.try_admit(workspace_bytes))
-            throw triad::ReceiverWorkspaceError("Matrix Vulkan projection workspace is busy");
+            throw vk::ReceiverWorkspaceError("Matrix Vulkan projection workspace is busy");
         try {
             input = std::make_unique<vk::Buffer>(context, rows * batch_capacity * sizeof(vk::FloatComplex));
             temporary = std::make_unique<vk::Buffer>(context, rows * batch_capacity * sizeof(vk::FloatComplex));
@@ -278,8 +276,8 @@ struct ProjectionSession {
             // Padding batches are defined zero transforms, so they cannot
             // affect the active outputs and do not require a second plan.
             std::fill(mapped + active * fft_bins, mapped + padded * fft_bins, Sample{});
-            triad::receiver_detail::StageDeviceWork work;
-            context.run({}, [&](triad::receiver_detail::BulkReceipt&) {
+            vk::FftWork work;
+            context.run({}, [&](vk::Receipt&) {
                 context.append(*fft, fft_bins, padded, false, work);
             });
             std::copy_n(mapped, active * fft_bins, apertures.data() + first * fft_bins);
@@ -289,9 +287,9 @@ struct ProjectionSession {
 
     bool project_long(std::span<const Sample> samples, std::span<std::uint32_t> deltas, bool tensor) {
         if (tensor && !shared->tensor_matrix)
-            throw triad::VulkanBackendUnavailable("Matrix Vulkan long Tensor Core FFT needs a compatible cooperative matrix");
+            throw vk::VulkanBackendUnavailable("Matrix Vulkan long Tensor Core FFT needs a compatible cooperative matrix");
         if (shared->host_scoring)
-            throw triad::VulkanBackendUnavailable("Matrix Vulkan long power needs FP64 parity accumulation");
+            throw vk::VulkanBackendUnavailable("Matrix Vulkan long power needs FP64 parity accumulation");
         if (!long_power) long_power = std::make_unique<LongPowerSession>(context, *input);
         auto& backend = *long_power;
         const auto cells = vk::narrow(samples.size() / cell_samples);
@@ -307,8 +305,8 @@ struct ProjectionSession {
         std::memcpy(backend.raw.mapped, samples.data(), samples.size_bytes());
         auto& guard = *static_cast<std::uint32_t*>(backend.guard.mapped);
         guard = 0;
-        triad::receiver_detail::StageDeviceWork work;
-        context.run({}, [&](triad::receiver_detail::BulkReceipt& delta) {
+        vk::FftWork work;
+        context.run({}, [&](vk::Receipt& delta) {
             if (tensor) {
                 context.dispatch(backend.tensor_plan->fft, cells, cells, delta);
             } else {
@@ -327,7 +325,7 @@ struct ProjectionSession {
     bool project_diffuse(std::span<const Sample> samples, std::span<std::uint32_t> deltas,
                          const LongDiffuseDevicePlan& diffuse) {
         if (shared->host_scoring)
-            throw triad::VulkanBackendUnavailable("Matrix Vulkan long diffuse power needs FP64 weighted accumulation");
+            throw vk::VulkanBackendUnavailable("Matrix Vulkan long diffuse power needs FP64 weighted accumulation");
         if (!long_diffuse) long_diffuse = std::make_unique<LongDiffuseSession>(context, *input);
         const auto accepted = long_diffuse->project(context, *input, *temporary, samples, deltas, diffuse);
         maximum_charged_bytes = context.peak_allocated;

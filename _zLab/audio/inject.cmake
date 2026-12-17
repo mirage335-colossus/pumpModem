@@ -25,5 +25,13 @@ function(datapump_add_lab_audio_targets)
     target_include_directories(datapump-lab-local-test PRIVATE "${CMAKE_SOURCE_DIR}/include" "${lab}")
     target_link_libraries(datapump-lab-local-test PRIVATE Threads::Threads)
   endif()
+  if(EXISTS "${lab}/local_fixture.cpp")
+    # Local integration only. The worker source bundle omits this synthetic
+    # device and its fixed resource fixture.
+    add_executable(datapump-lab-audio-fixture "${lab}/local.cpp" "${lab}/local_fixture.cpp"
+      "${lab}/local_fixture_resources.cpp" "${lab}/local_main.cpp" "${CMAKE_SOURCE_DIR}/src/host/protocol.cpp")
+    target_include_directories(datapump-lab-audio-fixture PRIVATE "${CMAKE_SOURCE_DIR}/include" "${lab}")
+    target_link_libraries(datapump-lab-audio-fixture PRIVATE Threads::Threads)
+  endif()
 endfunction()
 cmake_language(DEFER CALL datapump_add_lab_audio_targets)

@@ -1136,10 +1136,9 @@ def deployment_root(worker_path, live, *, portable=False):
     return match.group(1)
 
 
-def ssh_command(pod, known_hosts, identity=None, require_gpu=False, file_channel=False, live=False,
+def ssh_command(pod, known_hosts, identity=None, file_channel=False, live=False,
                 prefer_gpu=False, *, worker_path=None, portable=False):
-    flag = ((' --require-gpu' if require_gpu else '') +
-            (' --prefer-gpu' if prefer_gpu and not require_gpu else '') +
+    flag = ((' --prefer-gpu' if prefer_gpu else '') +
             (' --file-channel' if file_channel or live else '') +
             (' --live' if live else ''))
     if worker_path is None:

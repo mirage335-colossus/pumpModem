@@ -21,5 +21,5 @@ and the [evidence index](evidence.md).
 | [QR](../qr.md) | QR transport and application behavior. |
 
 For operating commands see the [six interface manuals](../README.md#command-and-interface-manuals).
-Modem-specific controls and behavior remain under [Robust](robust.md),
+Modem-specific controls and behavior remain under [Matrix](../matrix-modem.md),
 [Fast](fast.md) and [Legacy](../legacy-modem.md).

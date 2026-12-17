@@ -1,5 +1,10 @@
 # Robust GPU performance and retained lessons
 
+> Robust-specific commands, targets and results here refer to the
+> [pre-retirement implementation](robust-retirement.md).
+> Use the [current build guide](building.md#matrix-modem-accelerators)
+> for Matrix accelerator checks.
+
 To choose, derive or test a GPU or Tensor Core strategy, start with the
 [strategy playbook](gpu-strategy-playbook.md): it holds the eligibility
 rules, formulas, hardware peaks, the status of every strategy and a test
@@ -67,8 +72,8 @@ runs depends on the build and the device:
 | --- | --- | --- |
 | Vulkan build with the OpenCL NVFP4 module (`-DDATAPUMP_TRIAD_TENSOR=OFF -DDATAPUMP_TRIAD_VULKAN=ON`, `DATAPUMP_TRIAD_OPENCL_NVFP4` compiled; the lab's `--mode gpu` deployment when it reports `PUMP_LAB_MODE=vulkan`) on the **SM 12.0 class**: an NVIDIA GPU that OpenCL reports as compute capability 12.0, with the Vulkan device's UUID. The RTX PRO 6000 Blackwell is qualified. An RTX 5090 is in the same class and would receive these routes unmeasured. | The [dense FP4 search](#dense-fp4-coarse-search-and-device-template-bank) for eligible frequency-tile sessions, two-ray and one-ray within the `dense-cost` bound, with the device template bank and FP32 partial rescoring; the Vulkan FFT search for sessions it declines. Vulkan segmented timing inside the [CUDA-qualified envelope](gpu-precision-controls.md#current-implementation). The [signed-lag gain direct rank](#signed-lag-ranks), which publishes only certified nominations equal to native. Resident FP4 fine statistics for the isolated 1,500-row, 47-mode, two-path DATA geometry, with [device tiles, windows of 16 and FP32 mapping and rendering](#device-rendered-fine-tiles-and-resident-windows). | Helper; lag-group and compact tight-clock coarse sessions (`native_coarse_lag_sessions`, `native_coarse_precision_sessions`); segmented shapes outside the envelope (`vulkan-segmented-unqualified-shape`, for example every call of the 72 Hz/1× slot); drift proposals and varying statistics (`vulkan-drift-unqualified-device`, `vulkan-varying-unqualified-device`); fine shapes outside the resident geometry; Gaussian states, recursions, decisions and codec. Check that `vulkan_segmented_qualified_device` and `vulkan_gain_rank_qualified_device` are true, and read `opencl_coarse_score_rows`, `opencl_resident_nvfp4_modes`, `vulkan_segmented_sessions`, `vulkan_gain_rank_sessions` and `signed_lag_gain.proposal_route` (`fp32_fft_direct_rank_fp64_accumulation_fp64_rescored_frontier`). This route holds the larger plan and shader caches, 59,088,896 B more per owner, and the device rank adds 6.8–72 MB of host quote per owner (6.8 MB on the 72 Hz/1× slot, 68.7 MB on the 72 Hz/5× control, 71.6 MB on the holdout). |
 | The same build and device with FP32 minimum (the GUI's FP32 minimum, `--gpu-fp32-minimum on`) | The Vulkan FP32 FFT search. The factory sets FP32 coarse precision and drops the chirp-Z preference. The backend opens OpenCL automatically only with automatic coarse precision, so the SM 12.0 class is not identified (from the code; unmeasured). | No dense FP4 search, resident fine route, automatic segmented timing or gain rank. |
-| The same build on any other Vulkan GPU: other NVIDIA generations, Radeon, Intel | Vulkan FFT frequency search; on the Radeon its qualified packed-FP16 direct route within its envelope; the [host-scoring compatibility route](gpu-precision-controls.md#gui-automatic-gpu-selection) where shader FP64 or INT64 is missing. The OpenCL module is fixed `sm_120a` PTX ([device module](../src/triad_opencl_nvfp4_device.hpp)), so no other GPU gets the dense search, the FP32 per-row kernels or the resident fine route. | Segmented timing and every fine-stage family decline as `unqualified-device` (`vulkan-segmented-shader-fp64-unavailable` and `vulkan-<family>-shader-fp64-unavailable` on the host-scoring route). The explicit `--vulkan-gain-rank`, `--vulkan-drift` and `--vulkan-varying-fine` `device` routes run on RADV and are exact within their classes. Single loaded Radeon runs of drift and varying looked slower than native; the gain rank has no gated Radeon timing ([rejected approaches](#rejected-and-conditional-approaches)). |
-| CUDA build (`-DDATAPUMP_TRIAD_TENSOR=ON`; the [RunPod simulation build](triad-performance.md#run-a-native-simulation-on-runpod) also sets `-DDATAPUMP_TRIAD_VULKAN=OFF`). A build with both backends tries CUDA first. | FP32 cuFFT segmented timing on SM120 only: its automatic gate requires compute capability 12.0, so SM89 keeps the native scorer unless `--cuda-segmented-timing on` requests it (unqualified there). Guarded half cuFFT for SM89 and SM120 broad searches; the bounded FP16/INT8 lag matrix; CUDA fine processing (`TensorFine`: on SM120 an owned cuFFT plan with a fused retained-bin gather, NVFP4 where it cannot plan; on SM89 the ATen FFT and an index gather). | Never the dense FP4 search, the OpenCL resident fine route, the FP32 OpenCL kernels, Vulkan segmented timing or any fine-stage family: the CUDA backend keeps the null stage factories of [the bulk interface](../src/triad_receiver_bulk.hpp). With automatic precision other than FP64, single-tap fine shapes of at most 1024 rows and 40 projection modes run on the CPU with at least 26 workers on an AVX2 host. The stored HF receipts and the 36 Hz/10× −18 and −21 receipts ran this automatic route; the other stored 36 Hz receipts, including the holdout input's −12.9897, and the 60 Hz receipts ran explicit `--backend cuda`, most with CUDA segmented timing requested. Check the [CUDA counters](#which-arithmetic-ran-in-a-remote-simulation). |
+| The same build on any other Vulkan GPU: other NVIDIA generations, Radeon, Intel | Vulkan FFT frequency search; on the Radeon its qualified packed-FP16 direct route within its envelope; the [host-scoring compatibility route](gpu-precision-controls.md#gui-automatic-gpu-selection) where shader FP64 or INT64 is missing. The OpenCL module is fixed `sm_120a` PTX ([device module](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_device.hpp)), so no other GPU gets the dense search, the FP32 per-row kernels or the resident fine route. | Segmented timing and every fine-stage family decline as `unqualified-device` (`vulkan-segmented-shader-fp64-unavailable` and `vulkan-<family>-shader-fp64-unavailable` on the host-scoring route). The explicit `--vulkan-gain-rank`, `--vulkan-drift` and `--vulkan-varying-fine` `device` routes run on RADV and are exact within their classes. Single loaded Radeon runs of drift and varying looked slower than native; the gain rank has no gated Radeon timing ([rejected approaches](#rejected-and-conditional-approaches)). |
+| CUDA build (`-DDATAPUMP_TRIAD_TENSOR=ON`; the [RunPod simulation build](triad-performance.md#run-a-native-simulation-on-runpod) also sets `-DDATAPUMP_TRIAD_VULKAN=OFF`). A build with both backends tries CUDA first. | FP32 cuFFT segmented timing on SM120 only: its automatic gate requires compute capability 12.0, so SM89 keeps the native scorer unless `--cuda-segmented-timing on` requests it (unqualified there). Guarded half cuFFT for SM89 and SM120 broad searches; the bounded FP16/INT8 lag matrix; CUDA fine processing (`TensorFine`: on SM120 an owned cuFFT plan with a fused retained-bin gather, NVFP4 where it cannot plan; on SM89 the ATen FFT and an index gather). | Never the dense FP4 search, the OpenCL resident fine route, the FP32 OpenCL kernels, Vulkan segmented timing or any fine-stage family: the CUDA backend keeps the null stage factories of [the bulk interface](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_bulk.hpp). With automatic precision other than FP64, single-tap fine shapes of at most 1024 rows and 40 projection modes run on the CPU with at least 26 workers on an AVX2 host. The stored HF receipts and the 36 Hz/10× −18 and −21 receipts ran this automatic route; the other stored 36 Hz receipts, including the holdout input's −12.9897, and the 60 Hz receipts ran explicit `--backend cuda`, most with CUDA segmented timing requested. Check the [CUDA counters](#which-arithmetic-ran-in-a-remote-simulation). |
 | Developer `--backend vulkan` (not automatic) | Without an OpenCL request the class is not identified, so automatic segmented timing and the gain rank decline as `unqualified-device`. `--vulkan-precision nvfp4`, or `--vulkan-fine-projection` `nvfp4`, `resident-nvfp4` or `resident-fft`, identifies it. With `--vulkan-precision nvfp4` the dense search is required for every session and always scores one-ray sessions. With only a `--vulkan-fine-projection` request the coarse search stays on the Vulkan FFT route. Either way the route differs from automatic selection: each coarse session has its own workspace (256 MiB by default) and the chirp-Z preference is off. | Use it to attribute time and to compare a stage against native; decide defaults on unprofiled automatic runs of the flipped and unflipped builds ([Compare routes](#compare-routes)). |
 | CPU (`--backend cpu`) | None. | Every stage. |
 
@@ -137,7 +142,7 @@ Reading the table:
   rather than an affinity-restricted allocation inside it. For varying
   fine also, every `MappedBasis` pin takes the basis's one
   `std::shared_mutex` in shared mode, and a tile miss serializes on its
-  epoch's source mutex ([basis](../src/triad_receiver_basis.cpp); code,
+  epoch's source mutex ([basis](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_basis.cpp); code,
   contention unmeasured). Investigate it as serialization; do not lower
   `W = 2*H`.
 
@@ -239,7 +244,7 @@ it is measured, modeled from stored receipts or inferred from the code.
    explicit-workspace rules also differ: gain-rank and drift sessions are
    each bounded by the ceiling, varying sessions share it
    ([Fine-stage device ports](#fine-stage-device-ports)).
-8. **One device, one queue (inferred).** The [Vulkan core](../src/triad_vulkan_core.hpp)
+8. **One device, one queue (inferred).** The [Vulkan core](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_core.hpp)
    opens one compute queue, submits under one queue mutex and orders
    dispatches with global compute barriers, so concurrent owners' device work
    runs in submission order. Building a twiddle-table plan holds the queue
@@ -296,7 +301,7 @@ GPU utilization or CPU capacity without them
    share assumed at 85–95%, not timed; the former loop ran 5–12 ns on the
    Xeon. The HF host was an EPYC 9555; time the [ridge benchmark](#drift-proposals)
    on that CPU class to test it:
-   [`tools/triad_drift_ridge_bench.cpp`](../tools/triad_drift_ridge_bench.cpp),
+   [`tools/triad_drift_ridge_bench.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad_drift_ridge_bench.cpp),
    built with `g++ -std=c++20 -O3 -DNDEBUG -ffp-contract=off -fno-fast-math -pthread`
    and run as `triad_drift_ridge_bench 1762 16384 1967 4 <threads> 4 64 16`, the HF
    segments, bins, radius and stride, then the thread count, the slopes of
@@ -398,7 +403,7 @@ GPU utilization or CPU capacity without them
    249 GB, about 94 GB of it segmented per-block copies (*derived*,
    [shapes](gpu-strategy-playbook.md#worked-examples)). The
    automatic gate rejects transforms outside 4,096–2^20 rows or below its
-   work volume ([backend](../src/triad_tensor_backend.cpp), `HalfFftFallback`):
+   work volume ([backend](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_tensor_backend.cpp), `HalfFftFallback`):
    at 2^20 rows FP16 subnormal rounding is bounded by about 0.14% of a row's
    L2 norm. The HF `plan` receipt records the transform length:
    `coarse_full_prior.correlation_fft_rows` is 16,777,216 (2^24), and the
@@ -420,7 +425,7 @@ GPU utilization or CPU capacity without them
    the 96 GB card, *inferred*), then halves while `Shared::try_acquire`
    refuses, which it does whenever any owner is queued or the workspace is
    full; an explicit-workspace session admits without a shared lease
-   ([gain rank](../src/triad_vulkan_gain.cpp)). Contention halving or queue
+   ([gain rank](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_gain.cpp)). Contention halving or queue
    contention is therefore likelier than the quarter bound; build the fix
    with lever 1's batch-width field.
 10. **Gain rank.** On the Vulkan route the stage is 1% of the holdout and
@@ -468,7 +473,7 @@ GPU utilization or CPU capacity without them
     [opportunity map](gpu-strategy-playbook.md#tensor-core-opportunity-map-for-the-challenging-slots)
     says. The dense geometry admits the holdout plan, but HF's 12,904,486-row
     bank exceeds its 32-bit kernel extents (*inferred* from `Geometry` in the
-    [dense session](../src/triad_opencl_nvfp4_coarse.cpp)), and HF reaches
+    [dense session](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_coarse.cpp)), and HF reaches
     the route only after lever 7. An explicit `--vulkan-precision nvfp4
     --opencl-profile on` holdout run, which scores host-prepared columns of
     the same sessions, could estimate the product time without code: a
@@ -685,15 +690,15 @@ lost to cuFFT by 1.87–4.01×. [VkFFT paper](https://ieeexplore.ieee.org/abstra
 
 | Work | Where it runs and where to inspect |
 | --- | --- |
-| Source, channel and receiver service | The [native probe](../tools/triad-receiver-probe.cpp) generates the input and replays it through the [stream receiver](../src/triad_stream_receiver.cpp). Application scheduling, ordered commitments, codec and physical completion remain native. Inspect `score_stages` in [the receiver](../src/triad_receiver.cpp), which sets `coarse_seconds`, `varying_coarse_seconds` and `fine_seconds`, and `stream_run` in the probe for timing boundaries. |
-| Coarse search | On Blackwell, an eligible session uploads keyed coefficients and the channelized observation, and the [dense FP4 search](../src/triad_opencl_nvfp4_coarse.cpp) renders the bank, scores every row and returns rescored arrival frontiers through [its adapter](../src/triad_opencl_coarse_bulk.cpp). Other sessions use the following route. [Coarse preparation](../src/triad_receiver_coarse.cpp) has native observation channelization, keyed template bank, exact cubic warp and reused Doppler phase. `Projection::apply` performs native overlap-add FFT convolution on the filtered Vulkan route. [Vulkan](../src/triad_vulkan_backend.cpp) transforms the bank and rotated observations, forms correlation products, does inverse FFT and quadratic scoring, then compacts the exact peak frontier before readback. The matched broad geometry has 78 workspaces, 15 frequencies and 3,377 arrivals, with two rays per template. |
-| Segmented timing | `TensorCoarse::plan_segmented` and the [CUDA scoring kernels](../src/triad_tensor_peaks.cu) on CUDA; the segmented session in [the Vulkan backend](../src/triad_vulkan_backend.cpp) on Vulkan. |
-| Signed-lag ranks | `rank_gain_timing` in [coarse preparation](../src/triad_receiver_coarse.cpp); the device session in [`triad_vulkan_gain.cpp`](../src/triad_vulkan_gain.cpp). |
-| Drift and varying fine | `score_drift_fine` and `score_varying_fine` in [fine processing](../src/triad_receiver_fine.cpp); the device sessions in [`triad_vulkan_drift.cpp`](../src/triad_vulkan_drift.cpp) and [`triad_vulkan_varying.cpp`](../src/triad_vulkan_varying.cpp). |
-| Fine source and ownership | `FineSession` in [fine processing](../src/triad_receiver_fine.cpp) prepares receiver observations and advances tracking and likelihood state. [MappedBasis](../src/triad_receiver_basis.cpp) exports the native mappings. For a backend that renders tiles it supplies each column's public tile address and the keyed coefficients of a lane; for every other consumer it produces and pins immutable keyed source tiles. The session submits a window of ready fixed-affine dispatches and advances each state through them in public order. Candidate sets larger than one GPU submission retain every candidate. |
-| OpenCL resident work | The [fine adapter](../src/triad_opencl_fine_bulk.cpp) leases the session and credits its receipt. [Host projection and staging](../src/triad_opencl_nvfp4_projection.cpp) owns the queue, tile cache, tile requests, descriptor flush, uploads and readback. [Device kernels](../src/triad_opencl_nvfp4_kernels.cu) render dense tiles and map them in FP32 arithmetic with an FP64 time base and fixed-point coordinates by default; tiles stay FP64 in the cache, and `--opencl-fine-map fp64` runs the FP64 control. The FP4 path packs templates and coefficients and runs block-scaled E2M1 Tensor Core projection with FP32 accumulation. The [resident FFT](../src/triad_opencl_fine_fft.cuh) uses FP32 arithmetic and gathers the same bins. Both compute FP64 sufficient statistics on the device. The receiver reads those statistics and applies native state updates. |
-| Device core | [The Vulkan core](../src/triad_vulkan_core.hpp) and [its implementation](../src/triad_vulkan_core.cpp) hold the shared device leases and receipt, the plan and shader caches and the one compute queue. Coarse and fine-family timing have separate receipt scopes. |
-| Fallback and receipts | [Vulkan routing](../src/triad_vulkan_backend.cpp) defines public geometry and native terminal, Helper-taper or workspace fallback. [Bulk work](../src/triad_receiver_bulk.hpp) defines what the counters cover. The distinct native CUDA path lives in [the CUDA backend](../src/triad_tensor_backend.cpp) and supports direct cuFFT and NVFP4 controls. Its results qualify that backend and runtime. |
+| Source, channel and receiver service | The [native probe](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad-receiver-probe.cpp) generates the input and replays it through the [stream receiver](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_stream_receiver.cpp). Application scheduling, ordered commitments, codec and physical completion remain native. Inspect `score_stages` in [the receiver](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver.cpp), which sets `coarse_seconds`, `varying_coarse_seconds` and `fine_seconds`, and `stream_run` in the probe for timing boundaries. |
+| Coarse search | On Blackwell, an eligible session uploads keyed coefficients and the channelized observation, and the [dense FP4 search](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_coarse.cpp) renders the bank, scores every row and returns rescored arrival frontiers through [its adapter](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_coarse_bulk.cpp). Other sessions use the following route. [Coarse preparation](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_coarse.cpp) has native observation channelization, keyed template bank, exact cubic warp and reused Doppler phase. `Projection::apply` performs native overlap-add FFT convolution on the filtered Vulkan route. [Vulkan](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_backend.cpp) transforms the bank and rotated observations, forms correlation products, does inverse FFT and quadratic scoring, then compacts the exact peak frontier before readback. The matched broad geometry has 78 workspaces, 15 frequencies and 3,377 arrivals, with two rays per template. |
+| Segmented timing | `TensorCoarse::plan_segmented` and the [CUDA scoring kernels](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_tensor_peaks.cu) on CUDA; the segmented session in [the Vulkan backend](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_backend.cpp) on Vulkan. |
+| Signed-lag ranks | `rank_gain_timing` in [coarse preparation](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_coarse.cpp); the device session in [`triad_vulkan_gain.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_gain.cpp). |
+| Drift and varying fine | `score_drift_fine` and `score_varying_fine` in [fine processing](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_fine.cpp); the device sessions in [`triad_vulkan_drift.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_drift.cpp) and [`triad_vulkan_varying.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_varying.cpp). |
+| Fine source and ownership | `FineSession` in [fine processing](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_fine.cpp) prepares receiver observations and advances tracking and likelihood state. [MappedBasis](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_basis.cpp) exports the native mappings. For a backend that renders tiles it supplies each column's public tile address and the keyed coefficients of a lane; for every other consumer it produces and pins immutable keyed source tiles. The session submits a window of ready fixed-affine dispatches and advances each state through them in public order. Candidate sets larger than one GPU submission retain every candidate. |
+| OpenCL resident work | The [fine adapter](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_fine_bulk.cpp) leases the session and credits its receipt. [Host projection and staging](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_projection.cpp) owns the queue, tile cache, tile requests, descriptor flush, uploads and readback. [Device kernels](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_kernels.cu) render dense tiles and map them in FP32 arithmetic with an FP64 time base and fixed-point coordinates by default; tiles stay FP64 in the cache, and `--opencl-fine-map fp64` runs the FP64 control. The FP4 path packs templates and coefficients and runs block-scaled E2M1 Tensor Core projection with FP32 accumulation. The [resident FFT](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_fine_fft.cuh) uses FP32 arithmetic and gathers the same bins. Both compute FP64 sufficient statistics on the device. The receiver reads those statistics and applies native state updates. |
+| Device core | [The Vulkan core](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_core.hpp) and [its implementation](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_core.cpp) hold the shared device leases and receipt, the plan and shader caches and the one compute queue. Coarse and fine-family timing have separate receipt scopes. |
+| Fallback and receipts | [Vulkan routing](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_backend.cpp) defines public geometry and native terminal, Helper-taper or workspace fallback. [Bulk work](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_bulk.hpp) defines what the counters cover. The distinct native CUDA path lives in [the CUDA backend](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_tensor_backend.cpp) and supports direct cuFFT and NVFP4 controls. Its results qualify that backend and runtime. |
 
 **Writing a Vulkan kernel.** GLSL FP64 has no `sin`, `cos`, `exp` or
 `log`: reduce the argument in FP64 or fixed point and evaluate in FP32, as
@@ -744,7 +749,7 @@ copy its [pass-rule template](gpu-strategy-playbook.md#test-recipe).
 | Vulkan device intervals | A timestamp pair per coarse command buffer when supported (`vulkan_timed_submissions`, `vulkan_device_command_seconds`); host `wall_seconds` from the submit lock to the fence, summed over owners; `vulkan_fft_plan_seconds`, `vulkan_shader_compile_seconds`, `vulkan_fft_cache_{hits,misses}`, `vulkan_shader_spirv_{compiles,cache_hits}` | Fine-stage command times are credited only to their [family attribution](#fine-family-device-attribution). The gain-rank certificate keeps its separate host rescore timing. |
 | CUDA | Host `wall_seconds`, the HMMA and IMMA witnesses and the half-FFT counters | No device intervals. |
 | Component rates | `test_triad_vulkan --segmented-benchmark` (`datapump.triad.vulkan-segmented-throughput.v1`, three fixed shapes with 257, 515 and 261 frequencies, one session, per-workspace seconds only, indicative), `--gain-rank` (per fixture `device_call_seconds`, band and frontier statistics), `--benchmark` and `--benchmark-cpu-precision`; `test_triad_opencl_nvfp4` | Fixed shapes, not complete service ([GPU builds](building.md#vulkan-and-opencl-gpu-builds)). The [segmented benchmark](#segmented-command-profiling) covers Radeon and Blackwell. It cannot measure multi-owner L2 or queue contention, and a tile sweep needs source edits in both backends. |
-| Kernel resources | The build writes `<build>/generated/triad_opencl_nvfp4/triad_opencl_nvfp4.ptx` for `sm_120a`. `ptxas -v -arch=sm_120a` on it gives registers and spills; record them per qualification (`coarse_warp_fir` 235 and `coarse_fp4_scores` 106 registers, no spills). For FP64-pipe questions, assemble a cubin with `ptxas -arch=sm_120a -o kernels.cubin triad_opencl_nvfp4.ptx` and count `DFMA`, `DADD`, `DMUL`, `F2F.F32.F64` and `I2F` in `cuobjdump -sass kernels.cubin`. | Static counts, not dynamic issue. A new kernel entry needs its row in the [PTX embedding table](../tools/triad_opencl_embed_ptx.py). The build has no query for GLSL kernel resources. |
+| Kernel resources | The build writes `<build>/generated/triad_opencl_nvfp4/triad_opencl_nvfp4.ptx` for `sm_120a`. `ptxas -v -arch=sm_120a` on it gives registers and spills; record them per qualification (`coarse_warp_fir` 235 and `coarse_fp4_scores` 106 registers, no spills). For FP64-pipe questions, assemble a cubin with `ptxas -arch=sm_120a -o kernels.cubin triad_opencl_nvfp4.ptx` and count `DFMA`, `DADD`, `DMUL`, `F2F.F32.F64` and `I2F` in `cuobjdump -sass kernels.cubin`. | Static counts, not dynamic issue. A new kernel entry needs its row in the [PTX embedding table](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad_opencl_embed_ptx.py). The build has no query for GLSL kernel resources. |
 | Memory | `workspace_peak_bytes`; `configuration.receiver_slot_workspace_bytes` from `plan`; `peak_reserved_bytes`, `allocator_peak_{reserved,live}_bytes`, `vulkan_peak_leased_bytes`; the host cgroup | `workspace_peak_bytes` is the admitted lease quote, not a measured peak. `peak_reserved_bytes` is a lease counter on CUDA and the charged Vulkan allocation peak on Vulkan ([per-backend fields](gpu-strategy-playbook.md#size-memory-on-a-pod)). The `plan` quote is the CPU route's and omits device-route host quotes: gain-rank certification, the larger caches and OpenCL leases. The probe reports no RSS. |
 | Shapes no local slot reaches | A microbenchmark at production geometry ([method](triad-performance.md#paired-timing-and-load-gating)) | Like the HF ridge benchmark of the [21 November record](validation.md#fine-stage-device-routes-and-exact-cpu-stages--21-november-2026). |
 
@@ -838,7 +843,7 @@ for the pod's `W`.
    [spending authorization](triad-performance.md#gpu-selection-for-accelerated-development).
 2. **Locally:** build, run the emulated OpenCL tests and
    `./build.sh test triad`, add any new device test and its headers to
-   [`triad_gpu_bundle.py`](../tools/triad_gpu_bundle.py), check that the
+   [`triad_gpu_bundle.py`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad_gpu_bundle.py), check that the
    bundle builds, and run `plan` at the target `W` to size memory.
 3. **Identify the device and host:** run
    `nvidia-smi --query-gpu=name,memory.total,compute_cap,driver_version,mig.mode.current --format=csv`,
@@ -894,12 +899,12 @@ Pitfalls:
 ### Decide, flip and record
 
 - The flip constants are `automatic_segmented_qualified` in
-  [the Vulkan backend](../src/triad_vulkan_backend.cpp),
+  [the Vulkan backend](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_backend.cpp),
   `automatic_gain_rank_qualified`, `automatic_drift_qualified` and
   `automatic_varying_qualified` in `src/triad_vulkan_{gain,drift,varying}.cpp`,
   and the `VulkanReceiverOptions` defaults `opencl_fine_fp32`,
   `opencl_coarse_fp32_rescore` and `opencl_coarse_one_ray` in
-  [`triad_acceleration.hpp`](../include/datapump/triad_acceleration.hpp).
+  [`triad_acceleration.hpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/include/datapump/triad_acceleration.hpp).
   Each applies only to the OpenCL-identified SM 12.0 class; a new class needs
   its own identification and qualification.
 - Record in [validation](validation.md): the device, host CPU, quota, memory,
@@ -1088,7 +1093,7 @@ the 9,024 available resident warp slots at once. Offline SM120a assembly
 reported 40 registers per thread, 2 KiB of shared memory per block and zero
 spills. These bounds describe launch geometry and resources. Measuring Tensor
 pipe activity, instruction issue and cache traffic requires counters.
-[Kernel](../src/triad_opencl_nvfp4_kernels.cu) ·
+[Kernel](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_kernels.cu) ·
 [Blackwell tuning guide](https://docs.nvidia.com/cuda/blackwell-tuning-guide/#occupancy).
 
 For a percentage of peak on the measured Server Edition, divide by
@@ -1210,8 +1215,8 @@ source-tile misses. That bounded mapping contract became the basis for the
 socket-filtered resident backend. On the native CUDA route, direct cuFFT
 with retained-bin gather beat the pack-inclusive cuBLASLt FP4 path at the
 matched small widths.
-[Mapping interface](../src/triad_receiver_bulk.hpp) ·
-[Fused device mapping](../src/triad_tensor_backend.cpp) ·
+[Mapping interface](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_bulk.hpp) ·
+[Fused device mapping](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_tensor_backend.cpp) ·
 [Matched FFT comparison](validation.md#blackwell-nvfp4-fine-projection--19-november-2026).
 
 Two equal-geometry blocks already available in a fine `Pair` can share a
@@ -1341,7 +1346,7 @@ respectively. Both used build-options SHA-256
 The build digest can change with the toolchain. Record it, the source manifest
 and the probe binary hash for each new build. The source manifest binds the
 native inputs even when the exported tree has no Git metadata.
-[Probe identity generation](../cmake/TriadBench.cmake).
+[Probe identity generation](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/cmake/TriadBench.cmake).
 
 Use one budgeted full RTX PRO 6000 Blackwell Server Edition with a verified SSH
 host key. The measured device reported 97,887 MiB, compute capability 12.0,
@@ -1579,7 +1584,7 @@ pairs. The native controls retain the admitted coarse rows and decisions
 with zero resident modes and a native fine session, while the resident FFT
 control must credit FFT modes. The two different arithmetic routes can
 produce different numerical evidence. Use the [native receipt
-validator](../tools/triad_native.py) and the [recorded timing
+validator](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad_native.py) and the [recorded timing
 scopes](validation.md#five-slot-timing-and-measurement-scopes).
 
 Preserve the bounded workload and receipt gates in future comparisons.
@@ -1595,9 +1600,9 @@ arrivals and two rays over 44,971 projected rows: 3,951,090 score rows and
 columns on the host, uploaded 82 MB, and transformed them on the device.
 Host preparation was 59–90% of a slot. The dense search moves the whole
 stage to the device and makes the products a Tensor Core contraction.
-[Session](../src/triad_opencl_nvfp4_coarse.cpp) ·
-[kernels](../src/triad_opencl_nvfp4_kernels.cu) ·
-[receiver adapter](../src/triad_opencl_coarse_bulk.cpp) ·
+[Session](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_coarse.cpp) ·
+[kernels](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_kernels.cu) ·
+[receiver adapter](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_coarse_bulk.cpp) ·
 [measured service](validation.md#blackwell-dense-fp4-coarse-search--20-november-2026).
 
 **Formulation.** For one trial frequency the observation is rotated once and
@@ -1691,7 +1696,7 @@ session; `native_coarse_precision_sessions`, `native_coarse_lag_sessions` and
 by two bits. Workspaces are lanes × clock hypotheses (78 = 26 × 3 in the
 matched search), and columns are workspaces × rays. Every lane's keyed
 coefficients bind the pattern epoch and the slot's symbol ordinal
-(`child_id` in [the modem](../src/triad_modem_v3.cpp)), so no two calendar
+(`child_id` in [the modem](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_modem_v3.cpp)), so no two calendar
 slots share a bank. A session synthesizes its bank once and reuses it for
 every frequency tile. Cross-slot bank or template caching therefore cannot
 hit in reception; only slot-invariant descriptors (pulse table, FIR taps,
@@ -1779,7 +1784,7 @@ Dense products grow with arrivals × template rows for each workspace and
 frequency, while the FFT route grows with (rows + arrivals) log(rows +
 arrivals) plus host bank preparation; both scale with workspaces and
 frequencies. A session issues 4 × rays × arrivals × rows real products per
-workspace and frequency ([adapter](../src/triad_opencl_coarse_bulk.cpp)).
+workspace and frequency ([adapter](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_coarse_bulk.cpp)).
 With one-ray admission on, an automatic session also declines as
 `dense-cost` when its 4 × arrivals × rows exceeds the dense products per
 workspace and frequency of the device-measured two-ray matched search,
@@ -2273,7 +2278,7 @@ same fixture, launcher and stock worker environment.
   catches a host buffer changed under a pending write. They cannot reach the Vulkan backend's device host:
   the pinned backend's missing lease budget appeared only on the device.
   They also do not compile the kernels with NVCC. A new kernel entry needs
-  its row in the [PTX embedding table](../tools/triad_opencl_embed_ptx.py).
+  its row in the [PTX embedding table](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad_opencl_embed_ptx.py).
 
 ### Whole-waveform banks and weak-signal coverage
 
@@ -2416,10 +2421,10 @@ of the matched slot from 0.55–0.60 s on the route they replace to
 0.08–0.11 s at 4 and 24 software workers, with identical evidence, and the
 automatic slot from 0.89–1.04 s on the reference build to 0.16–0.20 s;
 streamed mappings, below, then brought it to 0.14–0.18 s.
-[Fine adapter](../src/triad_opencl_fine_bulk.cpp) ·
-[session](../src/triad_opencl_nvfp4_projection.cpp) ·
-[kernels](../src/triad_opencl_nvfp4_kernels.cu) ·
-[window scheduling](../src/triad_receiver_fine.cpp) ·
+[Fine adapter](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_fine_bulk.cpp) ·
+[session](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_projection.cpp) ·
+[kernels](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_kernels.cu) ·
+[window scheduling](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_fine.cpp) ·
 [validation record](validation.md#resident-fine-tiles-and-windows--20-november-2026).
 
 **Tiles.** A dense fine tile is the keyed waveform of one epoch and bit on
@@ -2611,7 +2616,7 @@ candidate and tap. With the compiler's inline forms, which switch the
 rounding mode, it took 0.023–0.024 s in one of those two builds and
 0.036–0.044 s in the other, and the windowed slot took 0.068–0.078 s at
 12 workers. It now uses the forms of
-[`triad_coordinate.hpp`](../src/triad_coordinate.hpp), which keep the
+[`triad_coordinate.hpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_coordinate.hpp), which keep the
 control word. Every byte uploaded by every route above stayed identical.
 Only the build of the table has timed the new forms on a quiet host. A
 different host scales all of these values. On the pod's EPYC 9355 the
@@ -2686,7 +2691,7 @@ Use the [matched procedure](#reproduce-the-matched-blackwell-runs). Build the
 reference from the source before the change under test and the candidate
 from it, and run both device tests first. The lab bundle ships only the
 test sources it lists in
-[`triad_gpu_bundle.py`](../tools/triad_gpu_bundle.py), so a new device test
+[`triad_gpu_bundle.py`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad_gpu_bundle.py), so a new device test
 and its headers need a line there, or the pod's configure fails:
 
 ```bash
@@ -2807,7 +2812,7 @@ the 72 Hz/5× control, against single reference runs, and the drift stage
 widened from 8 to 58 planned lanes, 43–48 of them running.
 
 The backend-neutral interface is in
-[`triad_receiver_bulk.hpp`](../src/triad_receiver_bulk.hpp). Its stage block
+[`triad_receiver_bulk.hpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_bulk.hpp). Its stage block
 defines `GainRankBulk`, `DriftBulk` and `VaryingBulk` with their shapes,
 and `ReceiverBulkBackend` adds `make_gain_rank`, `make_drift` and
 `make_varying`.
@@ -2854,7 +2859,7 @@ and `ReceiverBulkBackend` adds `make_gain_rank`, `make_drift` and
 
 The Vulkan implementation has three layers:
 
-- **Device core.** [`triad_vulkan_core.hpp`](../src/triad_vulkan_core.hpp)
+- **Device core.** [`triad_vulkan_core.hpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_core.hpp)
   and its `.cpp` hold `Shared`, `Context`, buffers, pipelines and VkFFT
   plans, moved from the backend without numerical edits. They add:
   - FP64 VkFFT plans with quoted FP64 twiddle tables;
@@ -2868,7 +2873,7 @@ The Vulkan implementation has three layers:
     `executed`, wall or device command time, which receipts use as proof
     of coarse work and as coarse throughput.
 - **Policy and entry points.**
-  [`triad_vulkan_stages.hpp`](../src/triad_vulkan_stages.hpp) holds the
+  [`triad_vulkan_stages.hpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_stages.hpp) holds the
   policy, the reason names and the family entry points.
 - **Family files.** `src/triad_vulkan_{gain,drift,varying}.cpp` hold each
   family's policy, factory and session, with its kernels in the matching
@@ -3340,7 +3345,7 @@ Selection differences against the FP64 control are reported on predeclared
 strata.
 
 Status: implemented on Vulkan
-([`triad_vulkan_drift.cpp`](../src/triad_vulkan_drift.cpp)), explicit
+([`triad_vulkan_drift.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_drift.cpp)), explicit
 `--vulkan-drift device` only. Automatic selection declines
 `vulkan-drift-unqualified-device` (`automatic_drift_qualified = false`); on
 the RTX PRO 6000 Blackwell the device stage was slower than native (0.81–1.65
@@ -3397,7 +3402,7 @@ the drift plan and counters; public geometry):
   products and, because the stride exceeds one, for their exact pass.
 - The native render evaluates one FP64 `std::cos` and `std::sin` per raw
   row and tap, shared by the two bits, after the cubic interpolation
-  ([kernel](../src/triad_mapped_kernel.cpp)): about 26 G pairs per HF slot
+  ([kernel](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_mapped_kernel.cpp)): about 26 G pairs per HF slot
   (13.2 G paired rows × 2 taps, *derived*).
 - A `FloatPlan` 2^25-point transform finishes its stages up to 8,192
   points in 64 KiB blocks. Its other 12 stages are whole-array passes over
@@ -3689,7 +3694,7 @@ at the 84% end is Markov updates 9%, rendering 4%, Gaussian updates 3%.
 The 2.5 ns per basis row is probably low: the render kernel evaluates one
 FP64 `std::cos` and `std::sin` per row and tap for each pair of bits, so
 rendering may be several times its modeled share and the FFT share lower
-(*inferred* from the [kernel](../src/triad_mapped_kernel.cpp), not timed). The fixed-affine projection that a
+(*inferred* from the [kernel](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_mapped_kernel.cpp), not timed). The fixed-affine projection that a
 DFT-to-modes contraction would replace is about 5.9e12 flops per HF slot,
 about 0.05 s at the FP32 SIMT peak, so the levers are device calls that
 batch hundreds of blocks, device rendering and the host recursions, not
@@ -3720,8 +3725,8 @@ block, the 200-row stages kept at most about 6 of 13 CPUs busy
 phases now in the tree target that idle time; their HF effect is
 unmeasured.
 
-How it runs ([`triad_vulkan_varying.cpp`](../src/triad_vulkan_varying.cpp),
-kernels in [`triad_vulkan_varying_shaders.hpp`](../src/triad_vulkan_varying_shaders.hpp)):
+How it runs ([`triad_vulkan_varying.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_varying.cpp),
+kernels in [`triad_vulkan_varying_shaders.hpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_varying_shaders.hpp)):
 
 - **One session per stage**, admitted by the factory. The widest batch of
   blocks comes first, halving until a lease that never waits holds. The
@@ -3895,7 +3900,7 @@ The native route reports `native` and `native_fp64`.
 ## Which arithmetic ran in a remote simulation?
 
 The RunPod build uses the same compiled receiver as the desktop GUI.
-`--backend gpu` asks the [shared GPU selector](../src/triad_gpu_backend.cpp)
+`--backend gpu` asks the [shared GPU selector](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_gpu_backend.cpp)
 for automatic dispatch. Its choice of CUDA or Vulkan identifies the device.
 The following fields in a completed native probe's
 `identity.backend_receipt` identify the instrumented work that device performed.
@@ -3919,15 +3924,15 @@ leave that internal use unmeasured.
 
 | Receiver stage | Implementation and evidence to retain |
 | --- | --- |
-| Filtered DATA lag/frequency matrix correlation | [TensorCoarse](../src/triad_tensor_backend.cpp) groups the observations and templates. The [CUDA matrix kernel](../src/triad_tensor_matrix.cu) packs them and checks the cuBLASLt algorithm's numerical implementation flags. FP16 products accumulate into FP32 (HMMA), or INT8 into INT32 (IMMA), before FP64 reconstruction. Inspect `cuda_matrix_lt_hmma_calls`, `cuda_matrix_lt_imma_calls`, `cuda_matrix_unwitnessed_calls` and `matrix_fft_fallback_counts`. Only the first two count calls through a matching Tensor Core algorithm. |
-| Affine frequency search | The guarded CUDA route uses [half cuFFT](../src/triad_tensor_fft.cu) for eligible transforms or the applicable ordinary FFT route. Read `cuda_half_fft_inverse_ffts` and `half_fft_fallback_counts`. A half-FFT count measures half transforms. |
-| Broad changing-channel timing search | `TensorCoarse::plan_segmented` chooses shapes for FP32 cuFFT. The [CUDA scoring kernels](../src/triad_tensor_peaks.cu) track candidate motion and rank lags on device. Check `cuda_segmented_sessions`, `cuda_segmented_inverse_ffts`, `cuda_segmented_score_rows` and `cuda_segmented_native_fallbacks`. The [Vulkan session](../src/triad_vulkan_backend.cpp) runs the same kernel arithmetic with VkFFT FP32 transforms and GLSL kernels, also for the Blackwell Vulkan/OpenCL route. Automatic selection admits it on the OpenCL-identified SM 12.0 GPU since its [Blackwell qualification](validation.md#blackwell-qualification-of-the-offload-routes--20-november-2026). Check `vulkan_segmented_sessions`, `vulkan_segmented_declined_calls` with its reason, and `vulkan_segmented_native_fallbacks` with its reason. [Admission, proposal changes and Radeon results](gpu-precision-controls.md#current-implementation). |
+| Filtered DATA lag/frequency matrix correlation | [TensorCoarse](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_tensor_backend.cpp) groups the observations and templates. The [CUDA matrix kernel](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_tensor_matrix.cu) packs them and checks the cuBLASLt algorithm's numerical implementation flags. FP16 products accumulate into FP32 (HMMA), or INT8 into INT32 (IMMA), before FP64 reconstruction. Inspect `cuda_matrix_lt_hmma_calls`, `cuda_matrix_lt_imma_calls`, `cuda_matrix_unwitnessed_calls` and `matrix_fft_fallback_counts`. Only the first two count calls through a matching Tensor Core algorithm. |
+| Affine frequency search | The guarded CUDA route uses [half cuFFT](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_tensor_fft.cu) for eligible transforms or the applicable ordinary FFT route. Read `cuda_half_fft_inverse_ffts` and `half_fft_fallback_counts`. A half-FFT count measures half transforms. |
+| Broad changing-channel timing search | `TensorCoarse::plan_segmented` chooses shapes for FP32 cuFFT. The [CUDA scoring kernels](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_tensor_peaks.cu) track candidate motion and rank lags on device. Check `cuda_segmented_sessions`, `cuda_segmented_inverse_ffts`, `cuda_segmented_score_rows` and `cuda_segmented_native_fallbacks`. The [Vulkan session](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_backend.cpp) runs the same kernel arithmetic with VkFFT FP32 transforms and GLSL kernels, also for the Blackwell Vulkan/OpenCL route. Automatic selection admits it on the OpenCL-identified SM 12.0 GPU since its [Blackwell qualification](validation.md#blackwell-qualification-of-the-offload-routes--20-november-2026). Check `vulkan_segmented_sessions`, `vulkan_segmented_declined_calls` with its reason, and `vulkan_segmented_native_fallbacks` with its reason. [Admission, proposal changes and Radeon results](gpu-precision-controls.md#current-implementation). |
 | Fine tracking and decisions | The CUDA `TensorFine` class accelerates eligible bulk basis mapping, Gram products and statistics. Check `mapped_values`, `statistics_blocks`, `cuda_direct_gram_values`, `cuda_bmm_gram_values` and `native_fine_sessions`. The native receiver owns chronological state, bit and quiet decisions, codec and completion. For simulator generation time, read the separate `simulator` phase. [Receiver interfaces](robust-current.md#native-interfaces-and-ownership). |
-| Filtered Blackwell fine projection | The [OpenCL route](../src/triad_opencl_nvfp4_projection.cpp) renders mapped tiles, projects DATA templates and returns sufficient statistics. `opencl_resident_nvfp4_modes` witnesses the Tensor Core projection and `opencl_resident_fft_modes` witnesses the alternate FFT. `opencl_resident_fp32_mapped_columns`, `opencl_resident_fp64_mapped_columns`, `opencl_resident_fp32_rendered_tiles` and `opencl_resident_fp64_rendered_tiles` name the tile and mapping arithmetic. `opencl_resident_fine_pairs`, `opencl_resident_upload_bytes` and `opencl_resident_download_bytes` describe paired submissions and resident transfers. [Receiver timings and limits](validation.md#blackwell-resident-fine-processing--19-november-2026). |
-| Blackwell dense coarse search | The [OpenCL session](../src/triad_opencl_nvfp4_coarse.cpp) renders the template bank, scores every row with E2M1 Tensor Core products and rescores retained arrivals. `opencl_coarse_score_rows` witnesses the rows it scored, `opencl_coarse_rescored_peaks` the FP32 pass, with `opencl_coarse_rescore_fp32_partial_peaks` and `opencl_coarse_rescore_fp64_peaks` naming its accumulation, `opencl_coarse_synthesized_columns` and `opencl_coarse_uploaded_columns` the template source, and `opencl_coarse_frequency_fallbacks` the sessions that kept the FFT route, with `opencl_coarse_fallback_counts` naming each one's reason. `opencl_coarse_issued_products` and `opencl_coarse_useful_products` count real multiply-adds. Device intervals appear only on the explicit profiled route, with synthesis divided into render, filter and Gram parts and selection's rescoring part reported separately. [Receiver timings and limits](validation.md#blackwell-dense-fp4-coarse-search--20-november-2026). |
-| Signed-lag ranks | On the OpenCL-identified SM 12.0 class, or with explicit `--vulkan-gain-rank device`, the [device session](../src/triad_vulkan_gain.cpp) ranks unsampled blocks in FP32 and the host certifies the frontier in FP64. Check `vulkan_gain_rank_sessions`, `vulkan_gain_rank_score_rows`, `vulkan_gain_rank_fft_row_stages`, `vulkan_gain_rank_qualified_device`, `vulkan_gain_rank_band_ratio`, `signed_lag_gain.proposal_route` and `signed_lag_gain.device_fft_row_stages`. [Port and limits](#signed-lag-ranks). |
-| Drift and varying fine, explicit only | `--vulkan-drift device` and `--vulkan-varying-fine device` run the [drift](../src/triad_vulkan_drift.cpp) and [varying](../src/triad_vulkan_varying.cpp) sessions; automatic selection keeps both native. Check `vulkan_drift_*`, `drift_proposal_route`, `vulkan_varying_*` and `varying_fine_route`. [Ports](#fine-stage-device-ports). |
-| Vulkan on integrated Radeon | The [Vulkan backend](../src/triad_vulkan_backend.cpp) runs supported frequency search via VkFFT or direct products. `vulkan_dispatches` and the per-route score-row counters identify actual work. The qualified Vega FP16 direct route uses packed vector arithmetic. VkFFT half storage still computes in FP32. Native CPU retains Helper, lag groups and fine processing. [Vulkan stage scope](gpu-precision-controls.md#vulkan-on-vega-integrated-graphics). |
+| Filtered Blackwell fine projection | The [OpenCL route](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_projection.cpp) renders mapped tiles, projects DATA templates and returns sufficient statistics. `opencl_resident_nvfp4_modes` witnesses the Tensor Core projection and `opencl_resident_fft_modes` witnesses the alternate FFT. `opencl_resident_fp32_mapped_columns`, `opencl_resident_fp64_mapped_columns`, `opencl_resident_fp32_rendered_tiles` and `opencl_resident_fp64_rendered_tiles` name the tile and mapping arithmetic. `opencl_resident_fine_pairs`, `opencl_resident_upload_bytes` and `opencl_resident_download_bytes` describe paired submissions and resident transfers. [Receiver timings and limits](validation.md#blackwell-resident-fine-processing--19-november-2026). |
+| Blackwell dense coarse search | The [OpenCL session](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_coarse.cpp) renders the template bank, scores every row with E2M1 Tensor Core products and rescores retained arrivals. `opencl_coarse_score_rows` witnesses the rows it scored, `opencl_coarse_rescored_peaks` the FP32 pass, with `opencl_coarse_rescore_fp32_partial_peaks` and `opencl_coarse_rescore_fp64_peaks` naming its accumulation, `opencl_coarse_synthesized_columns` and `opencl_coarse_uploaded_columns` the template source, and `opencl_coarse_frequency_fallbacks` the sessions that kept the FFT route, with `opencl_coarse_fallback_counts` naming each one's reason. `opencl_coarse_issued_products` and `opencl_coarse_useful_products` count real multiply-adds. Device intervals appear only on the explicit profiled route, with synthesis divided into render, filter and Gram parts and selection's rescoring part reported separately. [Receiver timings and limits](validation.md#blackwell-dense-fp4-coarse-search--20-november-2026). |
+| Signed-lag ranks | On the OpenCL-identified SM 12.0 class, or with explicit `--vulkan-gain-rank device`, the [device session](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_gain.cpp) ranks unsampled blocks in FP32 and the host certifies the frontier in FP64. Check `vulkan_gain_rank_sessions`, `vulkan_gain_rank_score_rows`, `vulkan_gain_rank_fft_row_stages`, `vulkan_gain_rank_qualified_device`, `vulkan_gain_rank_band_ratio`, `signed_lag_gain.proposal_route` and `signed_lag_gain.device_fft_row_stages`. [Port and limits](#signed-lag-ranks). |
+| Drift and varying fine, explicit only | `--vulkan-drift device` and `--vulkan-varying-fine device` run the [drift](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_drift.cpp) and [varying](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_varying.cpp) sessions; automatic selection keeps both native. Check `vulkan_drift_*`, `drift_proposal_route`, `vulkan_varying_*` and `varying_fine_route`. [Ports](#fine-stage-device-ports). |
+| Vulkan on integrated Radeon | The [Vulkan backend](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_backend.cpp) runs supported frequency search via VkFFT or direct products. `vulkan_dispatches` and the per-route score-row counters identify actual work. The qualified Vega FP16 direct route uses packed vector arithmetic. VkFFT half storage still computes in FP32. Native CPU retains Helper, lag groups and fine processing. [Vulkan stage scope](gpu-precision-controls.md#vulkan-on-vega-integrated-graphics). |
 
 CUDA-selected builds, including the RunPod simulation build, run no
 fine-stage family, dense FP4 search or resident fine route

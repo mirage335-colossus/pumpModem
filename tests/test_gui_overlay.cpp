@@ -19,8 +19,8 @@ const ui::Control& desktop(ui::Field field) {
     if(found==controls.end())throw std::runtime_error("Missing desktop fixture control");
     return *found;
 }
-void expect_clear(Application& app) {
-    check(app.field(ui::Field::status).text.find("cleared")!=std::string::npos,"Overlay action did not reach shared command handling");
+void expect_follow(Application& app, std::uint64_t before) {
+    check(app.revision()>before,"Overlay action did not update the shared history view");
 }
 void composition_and_layout() {
     Application app({.simulation=true});
@@ -29,7 +29,7 @@ void composition_and_layout() {
     check(view&&view->generation!=0,"Overlay did not receive an identity");
     for(const auto& c:view->controls)check(c.surface==view->generation,"Overlay declaration lost its input scope");
     definition.controls[0].label="Changed caller storage";
-    check(std::string(instance(*view,701).label)=="Shared QR preview","Overlay retained mutable caller declarations");
+    check(std::string(instance(*view,701).label)=="Shared CPU preview","Overlay retained mutable caller declarations");
     for(const auto bounds:{ui::Rect{0,0,1180,866},ui::Rect{0,0,1560,1040}}) {
         const auto layout=[&](unsigned id){return app.control_layout(instance(*view,id),bounds.w,bounds.h,view->controls);};
         check(layout(701).frame==ui::Rect{16,92,bounds.w-32,bounds.h-160},"Overlay bitmap did not follow viewport insets");
@@ -54,36 +54,40 @@ void composition_and_layout() {
 void shared_handlers_and_background() {
     Application app({.simulation=true});
     auto definition=test::overlay_fixture();
-    definition.controls[2].submit=ui::Command::clear_received;
-    ui::Control toggle{ui::Kind::toggle,ui::Field::repeatable};toggle.instance=706;
-    ui::Control presets{ui::Kind::text,ui::Field::device};presets.instance=707;
-    ui::Control gesture{ui::Kind::label};gesture.instance=708;gesture.click=ui::Command::clear_received;
+    definition.controls[2].submit=ui::Command::matrix_follow;
+    ui::Control toggle{ui::Kind::toggle,ui::Field::matrix_gpu};toggle.instance=706;toggle.scope=ui::ScreenScope::matrix;
+    ui::Control presets{ui::Kind::text,ui::Field::matrix_radio_fsk};presets.instance=707;presets.scope=ui::ScreenScope::matrix;
+    ui::Control gesture{ui::Kind::label};gesture.instance=708;gesture.scope=ui::ScreenScope::matrix;gesture.click=ui::Command::matrix_follow;
     definition.controls.insert(definition.controls.end(),{toggle,presets,gesture});
     app.show_overlay(definition);const auto view=app.overlay();
-    const auto before=app.field(ui::Field::callsign).text;
-    app.edit(desktop(ui::Field::callsign),"COVERED");
-    check(app.field(ui::Field::callsign).text==before,"Covered native editor changed the draft");
-    check(app.field(ui::Field::callsign).enabled&&app.control(instance(*view,703)).enabled,
+    const auto before=app.field(ui::Field::matrix_link_command).text;
+    app.edit(desktop(ui::Field::matrix_link_command),"COVERED");
+    check(app.field(ui::Field::matrix_link_command).text==before,"Covered native editor changed the draft");
+    check(app.field(ui::Field::matrix_link_command).enabled&&app.control(instance(*view,703)).enabled,
           "Background blocking disabled the field used by the overlay too");
     app.edit(instance(*view,703),"N0CALL");
-    check(app.field(ui::Field::callsign).text=="N0CALL","Overlay editor did not use shared editing");
-    app.select(instance(*view,702),"normal");
-    check(app.field(ui::Field::qr_brightness).selected=="normal","Overlay choice did not use shared selection");
+    check(app.field(ui::Field::matrix_link_command).text=="N0CALL","Overlay editor did not use shared editing");
+    app.select(instance(*view,702),"2");
+    check(app.field(ui::Field::matrix_quiet_slots).selected=="2","Overlay choice did not use shared selection");
     app.toggle(instance(*view,706),false);
-    check(!app.field(ui::Field::repeatable).checked,"Overlay toggle did not use shared state");
-    app.edit(ui::Field::device,"temporary fixture device");app.preset(instance(*view,707),"default");
-    check(app.field(ui::Field::device).text=="default","Overlay preset did not use declared options");
-    app.report_error("Covered command unchanged");app.dispatch(ui::Command::clear_received);
-    check(app.field(ui::Field::status).text=="Covered command unchanged","A background document command bypassed overlay policy");
-    app.navigate(ui::Page::flow);
+    check(!app.field(ui::Field::matrix_gpu).checked,"Overlay toggle did not use shared state");
+    app.edit(ui::Field::matrix_radio_fsk,"4");app.preset(instance(*view,707),"1mW");
+    check(app.field(ui::Field::matrix_radio_fsk).text=="1"&&app.field(ui::Field::matrix_radio_fsk_unit).selected=="mw","Overlay preset did not use declared options");
+    app.report_error("Covered command unchanged");const auto before_covered=app.revision();
+    app.dispatch(ui::Command::matrix_follow);
+    check(app.revision()==before_covered&&app.field(ui::Field::matrix_status).text=="Covered command unchanged",
+          "A background document command bypassed overlay policy");
+    app.navigate(ui::Page::matrix_setup);
     check(app.page()==ui::Page::console&&app.overlay()==view,"A covered native tab bypassed overlay policy");
-    app.gesture(instance(*view,708),ui::Command::clear_received);expect_clear(app);
-    app.report_error("Submit pending");
-    check(app.submit(instance(*view,703),false,false),"Overlay editor did not consume its declared submit gesture");expect_clear(app);
+    const auto before_gesture=app.revision();
+    app.gesture(instance(*view,708),ui::Command::matrix_follow);expect_follow(app,before_gesture);
+    app.report_error("Submit pending");const auto before_submit=app.revision();
+    check(app.submit(instance(*view,703),false,false),"Overlay editor did not consume its declared submit gesture");expect_follow(app,before_submit);
     const auto groups=ui::control_groups(view->controls);
     const auto menu=std::find_if(groups.begin(),groups.end(),[](const auto& group){return !group.menu_items.empty();});
     check(menu!=groups.end()&&app.menu(menu->menu_items).enabled,"Overlay menu did not inherit action availability");
-    app.report_error("Menu pending");app.select_menu(menu->menu_items,"0");expect_clear(app);
+    app.report_error("Menu pending");const auto before_menu=app.revision();
+    app.select_menu(menu->menu_items,"0");expect_follow(app,before_menu);
     app.activate(instance(*view,704));check(!app.overlay()&&!app.closing(),"Declared overlay close action closed the application");
     definition.controls[2].submit=ui::Command::dismiss_overlay;
     app.show_overlay(definition);const auto submit_view=app.overlay();
@@ -92,21 +96,21 @@ void shared_handlers_and_background() {
 }
 void stale_generations() {
     Application app({.simulation=true});
-    auto definition=test::overlay_fixture();definition.controls[2].submit=ui::Command::clear_received;
+    auto definition=test::overlay_fixture();definition.controls[2].submit=ui::Command::matrix_follow;
     app.show_overlay(definition);const auto old=app.overlay();
     app.show_overlay(definition);const auto replacement=app.overlay();
     check(old->generation!=replacement->generation,"Replacing an overlay reused its input generation");
     app.edit(instance(*replacement,703),"CURRENT");
-    app.select(instance(*replacement,702),"dark");
-    app.report_error("Stale input unchanged");
-    app.edit(instance(*old,703),"STALE");app.select(instance(*old,702),"normal");
+    app.select(instance(*replacement,702),"1");
+    app.report_error("Stale input unchanged");const auto before_stale=app.revision();
+    app.edit(instance(*old,703),"STALE");app.select(instance(*old,702),"2");
     app.submit(instance(*old,703),false,false);
-    app.dispatch(ui::Command::clear_received,old->generation);
+    app.dispatch(ui::Command::matrix_follow,old->generation);
     app.gesture(instance(*old,701),ui::Command::dismiss_overlay);
     app.activate(instance(*old,704));
     const auto old_groups=ui::control_groups(old->controls);app.select_menu(old_groups.back().menu_items,"1");
-    check(app.overlay()==replacement&&app.field(ui::Field::callsign).text=="CURRENT"&&
-          app.field(ui::Field::qr_brightness).selected=="dark"&&app.field(ui::Field::status).text=="Stale input unchanged",
+    check(app.revision()==before_stale&&app.overlay()==replacement&&app.field(ui::Field::matrix_link_command).text=="CURRENT"&&
+          app.field(ui::Field::matrix_quiet_slots).selected=="1"&&app.field(ui::Field::matrix_status).text=="Stale input unchanged",
           "A retained callback from the replaced overlay changed current state");
     app.dismiss_overlay();app.show_overlay(definition);const auto reopened=app.overlay();
     check(reopened->generation!=replacement->generation,"Reopening an overlay reused its old input generation");
@@ -133,9 +137,9 @@ void keyboard_and_layers() {
           "Invalid key binding replaced or invalidated the existing overlay");
     app.set_service_active(true);
     check(!app.overlay_layers().enable_overlay&&!app.overlay_layers().enable_background,"Active service did not suppress other surfaces");
-    const auto callsign=app.field(ui::Field::callsign).text;
+    const auto previous_command=app.field(ui::Field::matrix_link_command).text;
     app.edit(instance(*initial,703),"SERVICE BLOCKED");app.activate(instance(*initial,704));
-    check(app.field(ui::Field::callsign).text==callsign&&app.overlay()==initial,"Overlay controls bypassed an active service dialog");
+    check(app.field(ui::Field::matrix_link_command).text==previous_command&&app.overlay()==initial,"Overlay controls bypassed an active service dialog");
     app.set_service_active(false);
     check(app.overlay_key({ui::Key::escape})&&!app.overlay(),"Declared Escape binding did not dismiss the overlay");
 
@@ -145,7 +149,8 @@ void keyboard_and_layers() {
     check(active_service.present_services&&!active_service.enable_overlay&&!active_service.enable_background,
           "Deferred-service policy obstructed a service dialog that was already active");
     check(app.overlay_key({ui::Key::tab})&&app.overlay()==changed,"Consume policy leaked an unbound key to background controls");
-    app.report_error("Changed key pending");check(app.overlay_key({ui::Key::escape}),"Replacement Escape binding was not consumed");expect_clear(app);
+    app.report_error("Changed key pending");const auto before_key=app.revision();
+    check(app.overlay_key({ui::Key::escape}),"Replacement Escape binding was not consumed");expect_follow(app,before_key);
     check(app.overlay()==changed,"Adapter-style Escape dismissal bypassed the changed shared binding");
     check(app.overlay_key({ui::Key::enter,true})&&!app.overlay(),"Modified shared key binding did not close the overlay");
 
@@ -153,11 +158,11 @@ void keyboard_and_layers() {
     nonblocking.policy.restore_focus=false;nonblocking.policy.dismiss_on_page_change=false;
     app.show_overlay(nonblocking);layers=app.overlay_layers();
     check(layers.show_background&&layers.enable_background&&!layers.restore_focus,"Nonblocking shared overlay policy was ignored");
-    app.edit(desktop(ui::Field::callsign),"BACKGROUND");
-    check(app.field(ui::Field::callsign).text=="BACKGROUND","Nonblocking overlay still rejected the desktop editor");
-    app.navigate(ui::Page::flow);check(app.page()==ui::Page::flow&&app.overlay(),"Persistent overlay did not survive an allowed page change");
-    app.edit(instance(*app.overlay(),703),"OVERLAY ON FLOW");
-    check(app.field(ui::Field::callsign).text=="OVERLAY ON FLOW","Overlay input incorrectly inherited its declaration's desktop page scope");
+    app.edit(desktop(ui::Field::matrix_link_command),"BACKGROUND");
+    check(app.field(ui::Field::matrix_link_command).text=="BACKGROUND","Nonblocking overlay still rejected the desktop editor");
+    app.navigate(ui::Page::matrix_setup);check(app.page()==ui::Page::matrix_setup&&app.overlay(),"Persistent overlay did not survive an allowed page change");
+    app.edit(instance(*app.overlay(),703),"OVERLAY ON SETUP");
+    check(app.field(ui::Field::matrix_link_command).text=="OVERLAY ON SETUP","Overlay input incorrectly inherited its declaration's desktop page scope");
     app.close();check(!app.overlay(),"Closing the application retained an overlay");
 }
 }

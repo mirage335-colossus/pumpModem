@@ -37,14 +37,17 @@ class BundleTest(unittest.TestCase):
                              'local_native.cpp', 'local_main.cpp'):
                     self.assertIn('_zLab/audio/' + name, names)
                 self.assertNotIn('_zLab/audio/test_remote.cpp', names)
+                self.assertNotIn('_zLab/audio/local_fixture.cpp', names)
+                self.assertNotIn('_zLab/audio/local_fixture_resources.cpp', names)
                 self.assertIn('src/host/worker.cpp', names)
                 self.assertIn('tests/gui_adapter_boundary.cmake', names)
                 self.assertIn('tests/legacy_boundary.cmake', names)
                 self.assertIn('tests/fast_boundary.cmake', names)
                 self.assertIn('third_party/ldpc/tables.hpp', names)
                 self.assertNotIn('_zLab/runpod.py', names)
-                self.assertNotIn('_tests-RobustModem.md', names)
-                self.assertNotIn('tools/triad_manual_cases.py', names)
+                self.assertIn('tools/matrix-simulation.cpp', names)
+                self.assertIn('tools/native_source_bundle.py', names)
+                self.assertFalse(any(name.startswith('tools/triad') for name in names))
                 self.assertFalse(any(name.startswith('Cloud_API_Keys/') for name in names))
                 self.assertTrue(all(m.isfile() and not m.name.startswith('/')
                                     and '..' not in Path(m.name).parts for m in members))
@@ -63,20 +66,6 @@ class BundleTest(unittest.TestCase):
         with self.assertRaises(bundle.BundleError):
             bundle.create_bundle(root, root / '_zLab' / 'archive.tar.gz')
 
-    def test_cpu_calibration_tools_without_local_inputs(self):
-        root = Path(__file__).resolve().parent.parent
-        self.assert_cloud_key_directory_is_ignored(root)
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / 'cpu.tar.gz'
-            bundle.create_bundle(root, path, cpu_research=True)
-            with tarfile.open(path) as archive:
-                names = set(archive.getnames())
-                for driver in ('triad_abbreviated', 'triad_manual_cases', 'triad_case_suite', 'triad_cpu'):
-                    self.assertIn(f'tools/{driver}.py', names)
-                for private in ('_tests-RobustModem.md', 'runpod-api-key', 'linode-api-key',
-                                '_zLab/linode.py'):
-                    self.assertNotIn(private, names)
-                self.assertFalse(any(name.startswith('Cloud_API_Keys/') for name in names))
 
 
 if __name__ == '__main__':

@@ -13,7 +13,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-SCOPES = ('core', 'fast', 'legacy', 'frontends', 'web', 'gui', 'build', 'packaging', 'triad', 'native')
+SCOPES = ('core', 'fast', 'legacy', 'matrix', 'frontends', 'web', 'gui', 'build', 'packaging', 'native')
 REALTIME = {'fast_session', 'gui_fast_live'}
 
 
@@ -25,7 +25,7 @@ def scope_for(test):
     labels = properties(test).get('LABELS', [])
     if 'native_gui' in labels:
         return 'native'
-    for label in ('web', 'frontends', 'fast', 'legacy', 'triad', 'gui', 'packaging', 'build'):
+    for label in ('web', 'frontends', 'fast', 'legacy', 'matrix', 'gui', 'packaging', 'build'):
         if label in labels:
             return label
     return 'core'

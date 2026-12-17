@@ -154,7 +154,6 @@ TUNE contains the modem selector, the selected modem's rate/profile, carrier,
 signal assumptions or squelch where available, and actual TX audio volume.
 Fast uses **Expected** and also includes its baseband/shift oscillator
 assumptions, spread, selective perturbation, search margin and shift frequency.
-Robust Rate starts at 2.4 kHz.
 ACTIONS contains Transmit, Transmit noise where supported, Cancel TX and Clear
 received where available. Abbreviations include TX, RX,
 Chan profile and Mdm. The header identifies the selected function and
@@ -164,7 +163,7 @@ their declared order. Endpoints stop; the backend never invents a setting value.
 The bezel does not offer application-tab navigation or inspection views. It also
 omits previous-message paste, attachments, Use text, clipboard/file operations,
 waterfall clearing and zoom, simulation, link-budget power/loss/noise assumptions,
-Robust oscillator models, audio routing, QR brightness, Wrong Key Admission and
+audio routing, QR brightness and
 key-management setup. These remain available through the ordinary GUI or
 preconfiguration. Noise-floor
 planning is separate from the retained Transmit noise operation. Changing banks
@@ -203,9 +202,8 @@ touchscreen or keyboard/mouse: a watch-like news receiver, a configurable radio
 used to retune from a new location, or a device with only two or three switches.
 A physical two-button adaptation can use the same function-cycling pattern;
 this prototype implements three and five. Typical Arduino-class projects would
-implement only a high-SNR Fast Modem for wired links, a transmit-only Robust Modem
-for sensor reports, or a specialized Robust Modem with narrowly limited listening
-and transmitting, such as a slow mesh repeater. They generally lack the compute
+implement a subset of Fast for wired links or a transmit-only sensor
+application. They generally lack the compute
 for much of Data Pump's receive processing. A receiver/repeater may need no text
 entry at all; otherwise occasional keyboard/mouse setup is reasonable.
 Encryption and other deployment choices can be configured beforehand by command

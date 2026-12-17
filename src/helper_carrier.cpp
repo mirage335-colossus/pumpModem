@@ -1,6 +1,6 @@
 #include "datapump/helper_carrier.hpp"
 #include "datapump/types.hpp"
-#include "triad_coordinate.hpp"
+#include "modem_coordinate.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -10,8 +10,8 @@
 namespace datapump::helper {
 namespace {
 // Floors and conversions once per sample or reference node keep the x87
-// control word (triad_coordinate.hpp).
-namespace coordinate=triad::v3::detail;
+// control word (modem_coordinate.hpp).
+namespace coordinate=channel_model::detail;
 constexpr double tau=2*std::numbers::pi;
 constexpr double nominal_data_mean_power=.153125;
 constexpr long double dwell=.4L,ramp=.004L,metadata_end=.392L,symbol_time=.020L;
@@ -123,7 +123,7 @@ MeanPower mean_power(const Options& options,bool pilot_gating,const PowerReferen
        reference.end_seconds<=reference.begin_seconds||reference.end_seconds-reference.begin_seconds>2.000001L)
         throw Error("invalid Helper Carrier active power reference interval");
     if(reference.data_mean_power&&(!std::isfinite(*reference.data_mean_power)||*reference.data_mean_power<=0))
-        throw Error("invalid Helper Carrier actual Robust mean power");
+        throw Error("invalid Helper Carrier actual DATA mean power");
     for(const auto endpoint:{reference.helper_start_seconds,reference.helper_end_seconds})
         if(endpoint&&!std::isfinite(*endpoint))throw Error("invalid Helper Carrier power reference envelope");
     std::array<std::complex<double>,9> symbols{};
@@ -168,7 +168,7 @@ MeanPower mean_power(const Options& options,bool pilot_gating,const PowerReferen
         auxiliary+=ag*ag*std::norm(auxiliary_modulation(local,std::span(symbols).first(count),punctuation_fits));
         ++accepted;
     }
-    if(!accepted)throw Error("Helper Carrier active power reference contains no active Robust samples");
+    if(!accepted)throw Error("Helper Carrier active power reference contains no active DATA samples");
     MeanPower result{pilot_power_fraction*pilot/accepted,low_pilot_power_fraction*pilot/accepted,
         auxiliary_power_fraction*auxiliary/accepted};
     result.total=result.high_pilot+result.low_pilot+result.auxiliary;
@@ -246,7 +246,7 @@ PlacementGuard::PlacementGuard(const Options& options, bool pilot_dwell_gating, 
     // The periodic leakage certificate averages transitions over 400ms. A
     // finite helper aperture shorter than that contains proportionately more
     // start/end transition energy. Its actual duration is independent of the
-    // active Robust reference (which excludes helper-only lead/tail).
+    // active DATA reference (which excludes helper-only lead/tail).
     if(reference&&reference->helper_start_seconds&&reference->helper_end_seconds) {
         const auto duration=*reference->helper_end_seconds-*reference->helper_start_seconds;
         if(!std::isfinite(duration)||duration<=0)throw Error("invalid Helper Carrier finite power envelope");
@@ -270,7 +270,7 @@ double PlacementGuard::high_pilot_hz(const PlacementBand& band,std::uint32_t rat
     const auto low_distance=passband.lower_hz>auxiliary_frequency_hz?
         passband.lower_hz-auxiliary_frequency_hz:low_pilot_frequency_hz-passband.upper_hz;
     if(low_distance<450)
-        throw Error("Helper Carrier fixed 550/950 Hz tones overlap the data separation guard; raise the Robust carrier");
+        throw Error("Helper Carrier fixed 550/950 Hz tones overlap the data separation guard; raise the DATA carrier");
     const auto low_leakage=[&] {
         const auto distance_to=[&](double f) {return f<passband.lower_hz?passband.lower_hz-f:f-passband.upper_hz;};
         const auto low=std::sqrt(low_pilot_power_fraction*leakage_bound(distance_to(low_pilot_frequency_hz),leakage_width,0));
@@ -278,7 +278,7 @@ double PlacementGuard::high_pilot_hz(const PlacementBand& band,std::uint32_t rat
         return low+aux;
     }();
     if(low_leakage*low_leakage*power_ratio_/guard_mean_*finite_transition_factor_>1e-3)
-        throw Error("Helper Carrier fixed low tones require more data separation at this power ratio; raise the Robust carrier");
+        throw Error("Helper Carrier fixed low tones require more data separation at this power ratio; raise the DATA carrier");
     auto frequency=std::max({2400.,minimum_high_frequency_hz,passband.upper_hz+450});
     const auto maximum_frequency=rate/2.-250;
     const auto leakage=[&] {

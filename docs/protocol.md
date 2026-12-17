@@ -1,5 +1,16 @@
 # Protocol status
 
+Matrix, Fast and Legacy have independent maintained wire formats. See
+[Matrix](matrix-modem.md), [Fast](fast-mode.md), and [Legacy](legacy-modem.md)
+for their respective contracts. The Robust protocol was retired. Historical
+format details below describe the earlier native implementation and do not
+establish current compatibility or qualification. See
+[retirement and coverage](robust-retirement.md).
+
+## Historical Robust protocol
+
+The following statements describe the implementation at retirement.
+
 The former single-carrier Robust implementation is retired. The native profiles
 below explicitly define the maintained wire format; historical codec or marker
 conventions do not make an older receiver a supported fallback. Protocol changes
@@ -7,7 +18,7 @@ evolve the canonical source and use separately versioned binaries, not parallel
 in-tree receivers. In particular, the native long-message keyed tag has its own
 versioned domain and is not the former long-message keyed format.
 
-The current [Robust stack](robust-current.md) is native C++ and linked into the
+The then-current [Robust stack](robust-current.md) is native C++ and linked into the
 GUI. It uses the canonical `IndependentApskV2` waveform, shaping, continuous
 sampled channel, Helper generator and complete slot receiver. Peers explicitly
 share a public calendar, initial keyed ordinal, waveform profile, DATA cadence,

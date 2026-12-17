@@ -1,4 +1,4 @@
-.TH DATAPUMP-GUI 1 "November 2026" "Data Pump 001_00" "User Commands"
+.TH DATAPUMP-GUI 1 "December 2026" "Data Pump 001_00" "User Commands"
 .nh
 .ad l
 .nr HY 0
@@ -10,30 +10,37 @@ datapump-gui \- graphical audio modem for text and files
 .RI [ options ]
 .SH DESCRIPTION
 .B datapump-gui
-sends and receives text, exact bit strings and files through an audio interface.
+sends and receives text, raw bits and files through an audio interface.
 It provides a message editor, file attachments, clipboard actions, QR previews
 and live signal plots.
 .PP
 An ordinary launch opens Fast Modem and listens on the selected audio device.
-The Modem menu also offers Robust Modem and Legacy Modem.
-Robust links one native C++ three-carrier DATA/Helper/complete-receiver stack
-into the application; Python is not part of its operating path. Legacy supports
-BPSK31, BPSK125 and Olivia-4/2k text.
-The modes have separate settings.
-Peers must select matching waveform, source, coding and key settings.
-Live Robust defaults to a shared UTC calendar and measures each receiver's
-local noise at startup. The first message in an automatic session leaves two
-public slots for receivers to score quiet before DATA. A receiver must be
-listening for those slots to rearm. Native real-time capacity and physical-device
-qualification remain open. Robust audio CLI commands remain retired.
+The Modem menu also offers Matrix Modem and Legacy Modem.
+Each modem keeps its own settings.
+Use compatible waveform, coding and key settings at both stations.
+Legacy supports BPSK31, BPSK125 and Olivia-4/2k text over live audio.
+.SS Matrix Modem
+Matrix uses frequency-shift keying (FSK) and scheduled ten-bit DATA words.
+The Console applies valid link settings automatically. The status shows the
+selected FSK rate and spacing, receive progress and estimated link margin.
+The link budget models the radio path. Set physical transmitter power,
+frequency and receiver gain on the equipment.
 .PP
-Robust keeps Baseband Osc, Shift Osc and Margin beside its main Carrier and
-Shift frequency controls. Shift 0 disables Shift Osc as N/A and excludes all
-Shift-model frequency and phase error. For a positive Shift, the Baseband clock
-option shares the selected Baseband model between sampling and mixers, counted
-once. Numerical oscillator/search information is under the Link planner's
-hideable Model limits and references.
+The Operation menu offers Live audio, Live duplex audio and Simulation.
+Live audio starts receiving when a device is available, pauses reception to
+transmit, and resumes afterward. Live duplex audio keeps receiving during
+transmission. It requires simultaneous input and output and sufficient
+isolation to avoid receiving your own signal.
+Simulation sends the selected draft through the modeled channel and native
+receiver. Replay displays observations from the completed run.
 .PP
+Developer mode reveals the Matrix settings, simulation, processing,
+transmission and test suite tabs. On Console it also reveals a Link
+command field. Copy a command to reproduce the link settings or paste
+settings and choose Load. Loading a command neither executes a shell
+command nor starts a transmission. Selecting the manual hopping list
+reveals the Matrix FHSS tab independently of Developer mode.
+.SS Fast Modem
 Fast Modem's Simulation page offers Live audio (the default), Simulation,
 and Live loopback test. Ordinary Live uses the selected audio device and clean
 application PCM. A compact Console row holds Baseband and Shift oscillator
@@ -141,312 +148,184 @@ Use grayscale.
 The last color or monochrome option wins.
 .TP
 .B \-\-simulation
-Open Robust Modem with a continuous simulated noisy channel instead of live
-audio. Emitted samples pass through the selected continuous sampled channel
-and complete native receiver; plots show actual observations and score records.
-.IP
-Selected Doppler, delay spread and frequency-selective amplitude settings
-inform receiver search in both Simulation and live operation. Simulation applies
-the selected effects to its sampled channel. Live playback sends the clean
-emitted waveform in either duplex state.
+Open Matrix Modem in Simulation. This chooses the initial operation.
+Use Run simulation to start a test.
 .TP
-.BI \-\-hardware-channel-test " yes|no"
-Deprecated compatibility spelling; accepted but ignored and no longer exported.
+.B \-\-modem matrix
+Open Matrix Modem. Required when supplying Matrix link settings.
+Without
+.B \-\-simulation
+the initial operation is Live audio.
+.SS Matrix link settings
+Use separate option and value arguments or the form
+.BR \-\-name=value .
+Frequencies accept Hz, kHz, MHz, GHz or THz. Bare numbers are in Hz.
+The Console displays RF shift in kHz.
 .TP
-.B \-\-debug, \-\-debug-live-duplex
-Run a bounded real-audio Robust GUI duplex diagnostic. Sends one raw 1 bit
-through the ordinary transmit path, requires an explicit synthetic
-\fB\-\-keyfile\fP and \fB\-\-tx-key named\fP, and enables Live/Duplex.
-Requires a physical cable or acoustic path. Cannot combine with Simulation,
-smoke or self-check. Reports JSON lines to stderr and closes on error,
-physical reception or deadline. TX EOF alone or preexisting receive rows cannot pass.
-Exit 0 means successful requested coverage; exit 2 means completed duplex
-reception with unavailable requested UTC playback; exit 1 means failure.
-Controller status and preparation errors are included in the log.
+.BI \-\-tx-power " POWER"
+Transmit power with a W, mW, uW or dBm suffix. Default 2mW.
 .TP
-.BI \-\-debug-timeout " SECONDS"
-Hardware diagnostic deadline, 10 through 300 seconds; default 120.
-A stuck startup/shutdown watchdog exits 124 after a further 15 seconds, even
-when stderr is blocked (a final log line is not guaranteed).
-Timeout is incomplete coverage. Diagnostic closure during TX aborts immediately
-and forfeits echo protection. These flags are not saved modem settings.
-.SS Robust link settings
-Supplying any link setting opens Robust Modem.
-These options also accept
-.BR \-\-option=value .
-Unspecified settings retain their startup defaults.
-Link power, path loss and noise describe the planner and simulated channel;
-they do not set a radio's RF output power.
+.BI \-\-path-loss-db " DB"
+Nonnegative path loss. Default 130.
 .TP
-.BI \-\-keyset " amateur"
-Select the built-in public Amateur keyset. It cannot be combined with
-\-\-keyfile. The Robust GUI always requires a selected key for transmission and
-reception. The Amateur key is public and provides no confidentiality or sender
-authentication. Older commands using \-\-keyset none or \-\-tx-key none are
-rejected and must select Amateur or a named key instead. Omitting the option
-preserves the current key bank.
+.BI \-\-noise-dbm-hz " DENSITY"
+Receiver noise density in dBm/Hz. Default \-137.
 .TP
-.BI \-\-calendar\-epoch " auto|UTC"
-Auto (default) selects the same UTC recurrence at both live peers. A custom
-anchor accepts whole UTC seconds from 6 through 4294967289 or a date and time
-such as 2026-11-23T20:00:00Z. Set the same custom anchor at both peers if using
-one. Older settings with none select Auto in ordinary live operation.
-Simulation with Auto uses a local calendar. Finite duplex needs a custom anchor.
+.BI \-\-extra-margin-db " DB"
+Requested nonnegative link reserve. Default 10.
 .TP
-.BI \-\-calendar\-ordinal " N"
-Custom calendar's shared unsigned initial waveform ordinal (default 0). It
-advances through DATA and quiet slots across message boundaries.
+.BI \-\-waveform " PROFILE"
+Choose a Matrix waveform or use
+.B auto
+(the default) to plan from the link and channel declarations.
 .TP
-.BI \-\-data\-cadence " scheduled|scheduled-fill|scheduled-bridge|continuous"
-Select the Robust DATA cadence. Startup selects scheduled-bridge.
-Older commands using default load scheduled-bridge.
-Scheduled-fill keeps the calendar and fills eligible inter-DATA intervals
-in the DATA band with an independent transmitter key. Scheduled-bridge
-overlaps the DATA edge taper with fill and uses the full Scheduled
-receiver. It preserves Helper and the original FHSS envelope. Guarded
-scheduled-fill requires Helper and FHSS off.
-Continuous places successive DATA gates on adjacent samples
-and also requires both Symbol Burst waits off. Both peers select the same
-cadence.
-.TP
-.BI \-\-live\-noise\-dbfs\-hz " auto|DENSITY|unspecified"
-Auto measures a local noise baseline from idle startup audio and is the
-ordinary live GUI default. An explicit density uses normalized PCM squared per
-Hz from \-250 to 0 dBFS/Hz. Unspecified leaves live reception disabled.
-Simulation uses its modeled link noise. Finite duplex requires a numeric density.
-.TP
-.BI \-\-fec " off|rs20|rs60"
-Configured native short/long text error correction; default off. Peers must agree.
-Short RS modes retain their CRC profile. Long text uses fixed 128-byte codewords:
-Off, RS(128,106), or RS(128,80), each preceded by a 192-bit marker. Keyed long
-words include a 32-byte interval tag. Decoding still requires two fully scored
-quiet slots. CRC is not sender authentication; public AMATEUR keys do not supply
-sender authentication. Exact raw-bit transmission bypasses text coding and FEC.
-.TP
-.BI \-\-wrong\-key\-admission " current|guarded|strict"
-Robust receiver-only admission policy. Current (the default) preserves existing
-sensitivity. Guarded and Strict require stronger separation of competing bit
-evidence and may erase wanted weak or distorted bits. These are heuristics, not
-calibrated wrong-key daily rates or sender authentication. The transmitted
-waveform, duration and physical quiet completion rule are unchanged.
-.TP
-.BI \-\-helper\-power " POWER"
-Requested Helper transmit power, separate from DATA power. Zero disables Helper.
-Accepts power units such as W or mW; it does not set physical radio power.
-.TP
-.BI \-\-helper\-ratio\-limit " DB"
-Maximum Helper-to-DATA power ratio: 10, 20, 40, 60, 80 or 90 dB.
-The native allocation limits Helper power to the selected ratio.
-.TP
-.BI \-\-helper\-callsign " TEXT"
-Up to 16 printable ASCII characters in keyed Helper metadata.
-.TP
-.BI \-\-tx\-dbm " DBM"
-Transmit power for the link budget, from \-200 to 100 dBm.
-Default: 3.
-.TP
-.BI \-\-path\-loss\-db " DB"
-Path loss, from 0 to 500 dB.
-Default: 120.
-.TP
-.BI \-\-noise\-dbm\-hz " DENSITY"
-Receiver noise density, from \-250 to 0 dBm/Hz.
-Default: \-164.
-.TP
-.BI \-\-oscillator " ID"
-Baseband oscillator model for bounded receiver search and simulated impairments:
-.BR crystal " (default), " gpsdo-xo ,
-.BR gpsdo-tcxo " or " gpsdo-ocxo .
-.TP
-.BI \-\-rf\-oscillator " ID"
-Shift oscillator model; the same choices plus cb-ssb (combined CB/ATS example)
-and ic-7100, default crystal. Inactive at Shift 0. The RF-only examples do not
-specify an audio clock and cannot be used as a shared Baseband clock.
-The IC-7100 RF example does not specify the USB audio clock.
-For a legacy positive-Shift shared reference, this flag selects the shared model.
-.TP
-.BI \-\-reference " independent|shared-radio"
-Independent Baseband and Shift references (default), or one shared sampling/mixer
-reference for a positive Shift. Shift 0 always uses only the Baseband model.
-.B \-\-lf\-reference 0
-is a legacy shared-reference shorthand, unrelated to Shift 0. GUI load maps an
-active shared model into Baseband Osc and selects Shift Osc's Baseband clock
-option. Independent UTC accuracy, region and offset controls do not change that topology.
-.TP
-.BI \-\-clock\-sync " SPEC"
-Default retains the broad arrival-time search around the configured public
-calendar. An explicit example is
-GPS_1ms-400ms_region-2564ms_offset: per-station PC accuracy, total propagation
-region width centered on the fixed offset. Editable ns/us/ms/s values are accepted.
-These are assumptions, not measured audio-device accuracy. Unsupported timing
-paths retain the full search and report their limitation.
-.TP
-.BI \-\-audio\-error " TIME"
-Assumed residual audio timing error per station after reported queue compensation;
-default 70ms. Default in any timing dropdown resets all four timing controls.
-Audio error is total nonnegative lag, zero through the entered value (Default: +70 ms).
-It is not a plus/minus allowance; GPS accuracy keeps its existing plus/minus interpretation.
-Numeric Audio error edits are independent of GPS accuracy,
-propagation and oscillator models. Accepts nonnegative ns/us/ms/s durations up to 60s,
-within native profile limits. This does not measure hardware latency or alter
-the audio device clock. Live capture requires actual provider timestamps and
-uncertainty compatible with the declared calendar and arrival bounds.
-.TP
-.BI \-\-live\-duplex " yes|no"
-Keep hardware capture running during local transmission for physical loopback;
-default no. Clear received resets queued input and receiver backlog without
-cancelling transmission or clearing its private-key reuse lock.
-.TP
-.BI \-\-symbol\-burst " off|1|2|3|5|10"
-Minimum whole-bit waits between native public DATA slots; default off.
-Mandatory pulse support, Helper lead/tail and calendar alignment remain.
-Scheduled waits are not scored quiet slots and cannot finish a message.
-.TP
-.BI \-\-symbol\-burst\-random " 0|1|2|3"
-Additional shared-calendar whole-bit waits from zero through this limit;
-default 0. Both peers need matching calendar, key/profile and wait settings.
-The native keyed permutation has equal counts in each 252-slot cycle.
-.TP
-.BI \-\-dsss\-factor " 1|10|100|1000"
-Added-symbol factor for the native three-carrier waveform; 1 disables added
-symbols. The startup GUI profile uses factor 10 with Interleave selected.
-Changing the spreading factor in the GUI enables Interleave and sets Rate to
-3600 Hz divided by the factor. Explicit command values retain
-their supplied Rate and Carrier. The selected Robust key supplies the waveform
-key material. The built-in Amateur key makes that material publicly reproducible.
-.TP
-.BI \-\-dsss\-mode " off|interleave"
-Select one native symbol lane or interleaved added-symbol lanes. Peers must
-share the mode and factor. This does not qualify sensitivity or interference rejection.
-.TP
-.BI \-\-fhss " off|fake-fcc|fake-eu|fake-list"
-Select the canonical FHSS envelope and an illustrative Carrier/Shift schedule.
-It does not retune external radio hardware or enable simultaneous reception.
-Below 800 MHz the named illustrative profiles use spacing derived from the waveform;
-800 MHz is a product convention, not a regulatory boundary. Higher frequencies
-use band-specific profiles or report no applicable profile. The legacy
-fake-0.4s-200 identifier maps to fake-fcc. Both peers select the same FHSS
-envelope. Scheduled-bridge continues the same guards and ramps through the
-inter-DATA filler. The envelope affects transmitted audio while the audio IF
-and hardware tuning remain fixed. Profile details and unimplemented access assumptions
-appear under Model limits and references; the illustration is not certification.
-.TP
-.BI \-\-fhss-list " FREQUENCIES"
-For fake-list, give 2–200 distinct Shift frequencies, comma/semicolon separated
-or one per line, in Hz/kHz/MHz/GHz/THz (bare values are Hz). Maximum 8192 bytes.
-Developer mode exposes Fake: List and the FHSS multiline editor with Apply list.
-Zero Shift is allowed. Carrier follows by the same delta, preserving its
-difference from Shift. The list illustrates 0.4-second residence, with fixed
-audio IF and radio tuning. It has no regulatory profile.
-.TP
-.BI \-\-fhss-dwell " auto|0.4|1|2|4|10|20|40"
-Matrix only. Set the RF dwell in seconds. Matrix also accepts the above
-FHSS modes and inline Shift list. The Matrix FHSS tab is available without
-Developer mode. Auto chooses 0.4 s at and above 800 MHz. Below 800 MHz it
-uses 40 s unless a shorter dwell spans multiple hops per word and the
-modeled Observer/RX time ratio exceeds one. This heuristic uses the
-candidate waveform, channel spread and padded word duration. The
-observer monitors all RF channels with known timing and noise level.
-Both endpoints need the same ordered list and resolved
-dwell. The keyed schedule changes the audio envelope and tone mapping.
-External tuning stays fixed.
-.TP
-.BI \-\-fhss-list-file " PATH"
-Load a regular text file using the same frequency syntax; # starts an end-of-line
-comment. Cannot be combined with --fhss-list. Files are validated before settings
-change. Launch and parameter-list exports save the applied frequencies inline,
-independent of the source file. Hiding Developer mode retains the active list.
-.TP
-.BI \-\-search\-margin " N"
-Multiply declared frequency and clock accuracy bounds; default 3, minimum 1.
-.TP
-.BI \-\-target\-snr " DB-HZ"
-Set the single Robust target carrier-to-noise-density ratio, from \-200 to
-200 dB-Hz. Default: 32. Console and Link Planner edit the same value for all
-native per-bit duration planning. It drives a provisional model, not a
-sensitivity guarantee, measured in-band SNR or native CPU-capacity forecast.
-.TP
-.BI \-\-minimum\-carrier\-spacing " HZ"
-Set the minimum spacing between adjacent Robust DATA carrier centers.
-The GUI offers 0, 3.5, 6.25, 18.75, 31.25, 62.50, 125 and 265 Hz, with
-31.25 Hz as the GUI startup default. Both peers must use matching spacing.
-.TP
-.BI \-\-rate " FREQUENCY"
-Set the native inner rate, parsed from 0.001 Hz to 30 MHz.
-The selected waveform and fixed Helper placement must fit the actual audio rate.
-GUI startup default: 10 Hz. Explicit launch values are retained.
-This is not the payload bit rate.
-.B \-\-bw
-is an alias.
-.TP
-.BI \-\-audio\-sample\-rate " auto|FREQUENCY"
-Set the Robust logical audio sample rate for live and Simulation. Auto is the
-default and chooses the smallest standard rate at or above 6 kHz that fits
-the guarded waveform. Match the resolved rate at both peers. Live operation
-also depends on the device's negotiated usable passband and timing support.
-.TP
-.BI \-\-carrier " FREQUENCY"
-Set the absolute transmitted/received carrier; default 1725 Hz. Recommendations use the selected
-waveform bandwidth and Helper Carrier configuration; valid custom baseband
-frequencies are preserved across configuration edits. Carrier minus Shift must
-be positive and at most 30 MHz for the real USB stream.
-Case-insensitive Hz, kHz, MHz, GHz and THz suffixes, k/m/g/t shorthand, optional
-spaces and scientific notation are accepted; a plain number is in Hz.
-.B \-\-rf\-carrier
-is an alias; matching carrier aliases may be combined.
+.BI \-\-spread-preset " ID"
+Declare Doppler and delay spread. The default is
+.BR ft8-disturbed .
+Use
+.B none
+for zero declared spread.
 .TP
 .BI \-\-shift " FREQUENCY"
-Nonnegative RF translation or LO; default 0 Hz.
-Accepts the same frequency units as Carrier.
-For Carrier 1.0015 MHz and Shift 1 MHz, the real stream tone is 1500 Hz.
-At Shift 0 the same Carrier needs a direct MHz-capable real stream.
-.B \-\-rf\-shift
-is an alias; choose one shift spelling.
-USB is fixed; \-\-sideband upper is a compatibility no-op and lower is rejected.
-These settings do not retune hardware or add a complex I/Q interface.
+External RF shift. Default 14 MHz. Zero disables the shift oscillator.
 .TP
-.BI \-\-dsp\-workspace " auto|PERCENT"
-Automatic uses available RAM with bounded host headroom and is the default.
-Explicit 25%, 50% or 75% values set a receiver memory limit; the percent sign
-may be omitted. Software workers still default to twice effective logical CPU
-capacity, with shared in-process ownership and full resource admission.
-.PP
-Frequencies accept Hz, kHz, MHz, GHz or THz case-insensitively, with optional
-spaces, scientific notation or k/m/g/t shorthand; bare numbers mean Hz.
-Quote a value containing spaces.
-The complete combination must fit the local modem and workspace constraints.
+.BI \-\-carrier " auto|FREQUENCY"
+Choose the absolute carrier including RF shift. The default is
+.BR auto .
+.TP
+.BI \-\-doppler " VELOCITY"
+Request a fixed external RF oscillator adjustment, for example
+.BR "100 knots" .
+Positive velocity means receding. No tracking is performed.
+The adjustment is inactive at zero shift and for Sub9.
+.TP
+.BI \-\-oscillator " ID"
+Baseband clock model. Default
+.BR crystal .
+.TP
+.BI \-\-rf-oscillator " ID"
+Shift oscillator model. Default
+.BR ic-7100 .
+Use
+.B baseband-clock
+when both oscillators share a reference.
+.TP
+.BI \-\-oscillator-environment " ID"
+Common oscillator motion model. Choices are
+.BR auto " (default), " steady-room ", " indoor-hvac ", " rapid-thermal ,
+.B verified-lock
+and
+.BR offset-only .
+.TP
+.BI \-\-baseband-oscillator-environment " ID"
+.TQ
+.BI \-\-rf-oscillator-environment " ID"
+Override a common environmental preset for one reference.
+The offset-only setting applies to the whole link.
+.TP
+.BI \-\-carrier-slew-hz-per-second " RATE"
+Use a measured nonnegative slew bound in place of an environmental preset.
+.TP
+.B \-\-experimental-daily-carrier
+Opt into an experimental daily motion model in place of a slew declaration.
+.TP
+.BI \-\-rx-tuning-error-hz " auto|HZ"
+Declare residual receiver tuning error in Hz, up to 3500.
+.TP
+.BI \-\-if-frequency " off|FREQUENCY"
+.TQ
+.BI \-\-if-oscillator " ID"
+Declare a separate intermediate-frequency radio and its oscillator.
+.TP
+.BI \-\-receive-if " MODE"
+Select
+.BR auto ", " ordinary ", " wide-eme " or " wide-eme-coarse .
+Wide IF requires equipment that passes the entire receive band.
+Live coarse tuning requires an external tuner.
+.TP
+.BI \-\-clock-sync " SPEC"
+Guide the arrival search with
+.B default
+or a clock, propagation region and offset declaration such as
+.BR GPS_10ms-10ms_region-0ms_offset .
+Clock synchronization does not declare an oscillator model.
+.TP
+.BI \-\-audio-error " default|DURATION"
+Per-station audio timing allowance. The default allowance is 70ms.
+.TP
+.BI \-\-fec-channel " LABEL"
+Select a shared FEC channel. Use one to five lowercase ASCII letters or
+one to five digits. Default 0. Different labels change the keyed sequence.
+Concurrent transmissions on overlapping frequencies can still interfere.
+.TP
+.BI \-\-fhss " PROFILE"
+Choose
+.BR off ", " fake-fcc ", " fake-eu " or " fake-list .
+These schedules illustrate hopping without retuning radio hardware.
+.TP
+.BI \-\-fhss-dwell " SECONDS"
+Choose auto or a dwell of 0.4, 1, 2, 4, 10, 20 or 40 seconds.
+.TP
+.BI \-\-fhss-list " LIST"
+Supply 2 through 512 distinct nonnegative RF shift frequencies,
+separated by commas, up to 16 KiB.
+.TP
+.BI \-\-helper-power " POWER"
+Set the Helper Carrier power budget in watts. The FSK allocation is reserved
+before dividing the remainder among the pilots and auxiliary signal.
+.TP
+.BI \-\-helper-ratio-limit " DB"
+Select the Helper ratio limit of 10, 20, 40, 60, 80 or 90 dB.
+.TP
+.BI \-\-helper-callsign " TEXT"
+Set the auxiliary callsign to at most 16 printable ASCII characters.
+An empty callsign is allowed.
+.TP
+.BI \-\-aux-only " LEVEL"
+Suppress the pilots and add auxiliary power relative to DATA or at a fixed
+level. Choices are +3dB, \-3dB, \-20dB, 40W, 4W, 100mW and 2mW.
+.B Off
+disables this override.
 .SS Diagnostics
 .TP
 .B \-\-self\-check
-Run shared GUI and transfer checks, then exit.
+Check shared GUI controls, the Matrix draft editors and QR rendering.
 No display or audio hardware is required.
 .TP
 .B \-\-smoke\-test
-Run the native GUI workflow checks using simulated audio, then exit.
-A working graphical display is required.
-.TP
-.BI \-\-smoke\-dir " DIRECTORY"
-Store smoke-test fixtures in DIRECTORY.
-By default, use a temporary directory and remove it after success.
-.TP
-.BI \-\-smoke\-timeout " SECONDS"
-Set the smoke workload allowance, from 10 to 1200 seconds.
-Default: 100.
+Open the GUI, check the shared controls and exit.
+A working graphical display is required. Cannot be combined with
+.BR "\-\-modem matrix" .
 .TP
 .BI \-\-smoke\-hold " SECONDS"
-Keep the window open after successful smoke checks, from 0 to 60 seconds.
-Default: 0.
+Keep the window open after successful smoke checks for up to 60 seconds.
+The default is zero.
 .TP
 .BI \-\-smoke\-view " NAME"
-Select the initial page and the page shown after successful smoke checks:
-.BR console " (default), " planner ,
-.BR compression ,
-.BR flow ,
-.BR transmission " or " fast-modem .
+Choose a page for the smoke check. Examples include
+.BR console " (default), " fast-modem ", " fast-simulation ,
+.BR matrix-setup ", " matrix-simulation ", " matrix-processing ,
+.B matrix-transmission
+and
+.BR matrix-test-suite .
 .TP
 .BI \-\-smoke\-scroll " FRACTION"
-Set the page scroll position after successful smoke checks, from 0 (top) to
-1 (bottom). Default: 0.
+Set the page scroll position after successful checks, from 0 (top) to
+1 (bottom).
+.TP
+.B \-\-verbose
+.TQ
+.BI \-\-verbose-file " NEW-PATH"
+Enable a developer timing trace, optionally specifying a new file.
+.TP
+.BI \-\-audio-timing-test " SECONDS"
+Run a 5 to 300 second physical playback and capture test. The program
+emits chirps and reports matching input observations as JSON lines.
+This test requires an audio return path. Run it separately from modem
+settings, simulation, self-check and smoke checks.
+.TP
+.BI \-\-audio-test-device " DEVICE"
+Set the input and output device for the timing test.
 .SH OPERATION
 Choose an audio device and matching peer settings before transmitting.
 In Fast Modem, use the source button to choose a file or switch back to the
@@ -454,81 +333,40 @@ retained text draft. Live audio reception pauses during transmission and resumes
 .PP
 In Fast Modem, Ctrl+Enter starts the selected transmit, simulation or loopback
 action; Enter inserts a newline.
-In Robust Modem, Enter transmits by default; the send preference can require
-Ctrl+Enter instead.
 Cancel stops the current transmission, simulation or loopback test.
 .PP
-Robust text of 1\(en16 source bytes uses the native short dictionary. Off sends
-its exact short bits; RS20 and RS60 use the configured bounded text-FEC profile.
-Longer text uses fixed 1216-slot marker/codeword intervals and the selected FEC,
-with raw LZMA2 compression under the native profile. The GUI accepts up to 1 MiB
-of decoded text bytes; escaped editor representation has a separate 4 MiB bound.
-Long preparation runs in the background on Transmit, with one coded interval
-generated at a time. Attachments remain unsupported by Robust.
-Explicit raw-bit input accepts 1\(en208 bits and sends them exactly, preserving
-leading zeros and partial bytes without text coding or FEC.
+In Matrix, edit Message text or Transmit bits. A plus sign identifies
+the active draft. Select Use text or Use bits to switch between them.
+Raw bits are sent in ten-bit words. Leading zeros are preserved and a partial
+last word is padded with zeros.
+Transmit sends the selected source. Transmit noise uses fresh random
+DATA and a temporary key. If Helper or auxiliary signals are enabled,
+noise transmission uses the public Amateur key for the callsign.
 .PP
-The Robust controller starts with the built-in public keyset
-.BR WARNING\-Amateur .
-Its key material is included in the program and provides no confidentiality
-or sender authentication. It exercises the normal keyed cipher, waveform and
-timing paths. A successfully loaded keyfile replaces it. After a failed key
-operation with a key already selected, the Keyfile menu offers
-.B Resume with current key
-to resume using that key. A startup explicitly configured with a keyfile stays
-inactive until that key loads or Amateur is selected. The key selector lists
-only loaded keys. The Keyfile menu offers
-.B WARNING \- Load Amateur
-to replace the current bank with the public keyset. The normal live transmit
-guard remains in effect, but it cannot coordinate
-independent stations or sessions using the same key, epoch and stream positions.
+Matrix starts with the public Amateur key. It provides no confidentiality
+or sender authentication. Public mode accepts up to 64 bytes of text and
+disables attachments. Open or generate a private keyfile and select the
+same entry at both stations to send longer text or attach a file.
+The private text and file limits are each 4 MiB. A key change clears
+Matrix receive history and private drafts.
+After a failed key operation use Resume key to acknowledge the failure
+and continue with the previously loaded key, if available.
 .PP
-Pending Robust receptions expose bounded bit and native score diagnostics.
-Reception completes only after two fully scored quiet public DATA slots.
-Interior missing slots remain erasures if DATA resumes; transport EOF,
-cancellation, received length and a decodable prefix do not complete a message.
-Pending content cannot be copied or saved as a completed message.
-Long receptions retain bounded diagnostic prefixes; exact raw-bit copy requires
-the full sequence to have been retained. An early short prefix can also begin a
-long marker. Missing all later complete uncompressed intervals can leave a valid
-shorter stream, even after an underfilled source area. Private-key interval tags
-authenticate individual words, not the whole-message endpoint.
+Match the Matrix Quiet slots setting at both stations.
+One scored quiet slot closes a message by default. With two selected,
+the first quiet slot gives a preview while the receiver waits for the second.
+A received Matrix attachment must pass its XZ integrity check before
+Save file becomes available. Saving removes one compression layer.
+This check does not authenticate a sender.
 .PP
-Completed text can be copied or pasted into the message draft.
-Received text and suggested filenames use a restricted ASCII presentation;
-disallowed source bytes appear as underscores.
-Exact completed attachment bytes remain available for an explicit save.
+Select a received Matrix message to inspect its last recorded tones.
+Ctrl+wheel zooms the plots. The waterfall scrollbar's down arrow returns to
+live follow. Clear received clears Matrix messages, plots and queued
+receiver work.
+.PP
+Received text uses a restricted ASCII presentation.
+Save attachments explicitly to a new local path.
 Received files are never opened or executed automatically.
-.PP
-Developer mode reveals advanced controls and inspection pages.
-The Robust Link planner shares the single Target SNR with Console.
-Receive-probability and CPU forecasts remain unqualified. Detailed transmission
-inspection is deferred separately from the connected live Pattern evidence and
-Pattern steps views. Transmit noise uses fresh independent DATA keys; Helper-only
-transmission emits no DATA. Force next transmission is a one-shot address-reuse
-lock override that retains history and all draft/key/device/resource checks.
-Robust uses automatic waveform defaults and the fixed Helper arrangement of
-high/low pilot tones and a separate auxiliary tone; these are not selectable.
-Its Launch command includes a file-backed keyring's path and named transmit key
-via \-\-keyfile, \-\-tx-key named and \-\-key-name. It uses \-\-keyset amateur
-for the built-in public key. The keyset option cannot be combined with
-\-\-keyfile. It contains no key bytes. Reception uses the selected key. Other
-loaded ring entries remain available for selection.
-Missing files or key names leave the previous settings unchanged.
-Its Launch command can be copied for reuse; Load applies validated settings
-without executing a shell command or starting a transmission.
-.PP
-Older copied commands must omit \-\-auto-pattern, \-\-pattern,
-\-\-helper-frequency, \-\-short-target-snr and \-\-long-target-snr.
-Use \-\-target-snr for the single desired target; the retired options are rejected.
-.PP
-Click the Robust Console waterfall for a full-window view cropped to the
-configured receive search bands. Adjacent columns show amplitude on the left
-and wrapped line-to-line phase on the right, relative to nominal FFT-bin
-rotation. Black phase is unavailable; noise phase is arbitrary. This view
-reuses the environmental FFT and does not improve its native frequency
-resolution or certify receiver coverage. Click again or press Escape to return.
-Clear waterfall continues to clear history separately.
 .SH FILES
 Keyfiles and attachment paths are chosen through the interface.
 Received content is kept in bounded RAM, with no receive cache or temporary
@@ -556,35 +394,29 @@ This does not assert that every attempted reception succeeded.
 .B 1
 Invalid arguments, startup failure or failed check.
 .TP
-.B 75
-The smoke workload allowance expired with recent sampled-transmission progress.
-The diagnostic begins with
-.BR "INCOMPLETE GUI_SMOKE_BUDGET:" .
-Coverage is incomplete; this is not a successful smoke test.
+.B 2
+The audio timing test received too few usable returns.
+.TP
+.B 124
+The audio timing test exceeded the watchdog deadline.
 .SH EXAMPLES
-Open the desktop console:
+Start the ordinary Fast console.
 .PP
 .nf
     datapump-gui
 .fi
 .PP
-Simulate a Robust link with a common 40 dB-Hz target:
+Open Matrix Simulation with the default link and an explicit RF shift.
 .PP
 .nf
-    datapump-gui \-\-simulation \-\-target\-snr 40 \-\-rate 1.2kHz
+    datapump-gui \-\-modem matrix \-\-simulation \-\-shift 14MHz
 .fi
 .PP
-Check an installation without opening a window:
+Check an installation without opening a window.
 .PP
 .nf
     datapump-gui \-\-self\-check
 .fi
-.PP
-Audio error accepts default or a duration; default means total positive lag
-from zero through 70ms. GPS accuracy retains its symmetric per-station bound.
-Fake FHSS guards include both endpoint clocks and the propagation region.
-Offset delays the nominal receiving hop preview without delaying TX tuning.
-
 .SH SEE ALSO
 .BR pump (1),
 .BR pump-fast (1)

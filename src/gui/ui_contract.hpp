@@ -8,6 +8,8 @@
 #include <vector>
 
 namespace datapump::gui::ui {
+// Numeric identities are stable across frontends. Retired names reserve their
+// existing values and have no page or control declarations.
 enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
@@ -157,7 +159,7 @@ struct Record {
     bool operator==(const Record&) const = default;
 };
 // Slots share the desktop arrangement in logical layout units. Unslotted
-// content flows in declaration order within its page (inspection details).
+// content flows in declaration order within its page (including native extension fixtures).
 struct Control {
     Kind kind;
     Field field = Field::count;

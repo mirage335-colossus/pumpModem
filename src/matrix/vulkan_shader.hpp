@@ -1,6 +1,6 @@
 #pragma once
 
-#include "triad_vulkan_core.hpp"
+#include "vulkan_core.hpp"
 
 #include <glslang_c_interface.h>
 #include <glslang/build_info.h>
@@ -17,8 +17,8 @@ extern "C" const glslang_resource_t* glslang_default_resource();
 namespace datapump::matrix::detail {
 
 inline auto compile_vulkan_shader(std::string_view source_view) {
-    using datapump::triad::v3::VulkanBackendUnavailable;
-    using datapump::triad::v3::receiver_detail::vulkan::Spirv;
+    using datapump::gpu::vulkan::VulkanBackendUnavailable;
+    using datapump::gpu::vulkan::Spirv;
     static const bool initialized = glslang_initialize_process() != 0;
     if (!initialized) throw VulkanBackendUnavailable("Matrix Vulkan shader compiler initialization failed");
     const auto messages = static_cast<glslang_messages_t>(GLSLANG_MSG_SPV_RULES_BIT | GLSLANG_MSG_VULKAN_RULES_BIT);

@@ -3650,7 +3650,7 @@ void simulation_through_application() {
 
     app.select(F::fast_mode, "matrix");
     check(app.field(F::fast_mode).selected == "matrix" &&
-          app.field(F::fast_mode).options.size() >= 4,
+          app.field(F::fast_mode).options.size() == 3,
           "Matrix Modem is missing from the modem dropdown");
     check(app.page() == ui::Page::console,
           "Selecting Matrix Modem did not open its Console");
@@ -4067,8 +4067,8 @@ void simulation_through_application() {
           app.control(waterfall).label=="Receive spectrum waterfall",
           "Matrix cancellation left the transmitted plots active or lost the receive tone preference");
 
-    app.select(F::fast_mode, "robust");
-    check(app.field(F::fast_mode).selected == "robust" &&
+    app.select(F::fast_mode, "fast");
+    check(app.field(F::fast_mode).selected == "fast" &&
           !app.control(waterfall).visible &&
           app.field(F::matrix_message_bits).text == "00101011 0",
           "Switching away from Matrix did not hide its surface or retain its draft");

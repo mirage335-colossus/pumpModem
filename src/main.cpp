@@ -19,7 +19,7 @@
 #endif
 using namespace datapump;
 namespace {
-constexpr const char* unavailable="Robust audio commands are not exposed by this CLI. Use the native application for configured-calendar Robust operation.";
+constexpr const char* unavailable="Robust Modem has been retired. Run pump --help for supported commands.";
 constexpr const char* usage=R"HELP(Data Pump — audio text and file modem
 Usage: pump COMMAND [OPTIONS]
   keygen       Create an owner-only symmetric keyfile (--output PATH)
@@ -35,7 +35,6 @@ Usage: pump COMMAND [OPTIONS]
 Key options: --key-names A,B --device ID --pad PATH
 QR options: --format svg|pbm --output PATH (otherwise stdout)
 General: --help --version
-Configured-calendar Robust operation is available in the native application.
 )HELP";
 class Args {
     std::map<std::string,std::string> values_;

@@ -552,6 +552,7 @@ Result Bridge::accept(const Event& e) {
     if(s.service_id)return reject("A platform service is active");
     if(target.type==Impl::Target::Type::page) {
         if(e.kind!=EventKind::navigate)return reject("Input kind does not match navigation");
+        if(!s.app.page_visible(target.page))return reject("Web page is no longer available");
         if(!s.app.overlay_layers().enable_background)return reject("Background navigation is blocked");
         s.app.navigate(target.page);return {true,{}};
     }

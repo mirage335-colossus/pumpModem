@@ -63,17 +63,6 @@ class RelayTests(unittest.TestCase):
                 self.assertEqual(env["VK_DRIVER_FILES"], str(manifest))
                 self.assertIsNone(worker_relay.gpu_environment(binary, True))
                 self.assertIsNone(worker_relay.gpu_environment(root / "other-worker", False))
-                vendors = binary.parent / "nvidia-opencl-vendors"
-                vendors.mkdir(mode=0o700)
-                vendor = vendors / "nvidia.icd"
-                vendor.write_text("libnvidia-opencl.so.1\n")
-                vendor.chmod(0o600)
-                with mock.patch.dict(os.environ, {"OCL_ICD_FILENAMES": "extra.so", "OPENCL_LAYERS": "layer.so"}):
-                    env = worker_relay.gpu_environment(binary, False)
-                self.assertEqual(env["OCL_ICD_VENDORS"], str(vendors))
-                self.assertEqual(env["OPENCL_VENDOR_PATH"], str(vendors))
-                self.assertNotIn("OCL_ICD_FILENAMES", env)
-                self.assertNotIn("OPENCL_LAYERS", env)
                 # A CPU start still needs the validated driver environment so
                 # the GPU can be selected later within this worker process.
                 with mock.patch.object(worker_relay.subprocess, "Popen",
@@ -84,11 +73,6 @@ class RelayTests(unittest.TestCase):
                 launch_env = spawn.call_args.kwargs["env"]
                 self.assertIsNotNone(launch_env)
                 self.assertEqual(launch_env["VK_DRIVER_FILES"], str(manifest))
-                self.assertEqual(launch_env["OCL_ICD_VENDORS"], str(vendors))
-                vendor.write_text("wrong-driver.so\n")
-                with self.assertRaisesRegex(worker_relay.RelayError, "Invalid deployment OpenCL vendor manifest"):
-                    worker_relay.gpu_environment(binary, False)
-                vendor.write_text("libnvidia-opencl.so.1\n")
                 manifest.write_text(good.replace("libEGL_nvidia.so.0", "/tmp/extra.so"))
                 with self.assertRaisesRegex(worker_relay.RelayError, "Invalid deployment Vulkan manifest"):
                     worker_relay.gpu_environment(binary, False)
@@ -146,9 +130,7 @@ class RelayTests(unittest.TestCase):
         self.worker.write_text('''#!/usr/bin/env python3
 import os, stat, struct, sys
 expected = ([] if os.environ.get("EXPECT_LIVE") else ["--simulation-only"])
-if os.environ.get("EXPECT_GPU"):
-    expected += ["--require-gpu"]
-elif os.environ.get("EXPECT_PREFER_GPU"):
+if os.environ.get("EXPECT_PREFER_GPU"):
     expected += ["--prefer-gpu"]
 if os.environ.get("EXPECT_FILES"):
     expected += ["--file-events-fd", sys.argv[-1]]
@@ -195,16 +177,25 @@ while True:
         self.assertEqual(p.wait(timeout=10), 0, p.stderr.read().decode())
         p.stdout.close(); p.stderr.close()
 
-    def test_gpu_flag_is_literal_and_worker_path_is_not_shell_code(self):
+    def test_worker_path_is_not_shell_code(self):
         # A metacharacter-containing executable name must remain one argument.
         marker = Path(self.tmp.name) / "injected"
         unusual = Path(self.tmp.name) / "worker;touch injected"
         self.worker.rename(unusual)
-        p = self.launch(worker=unusual, env=dict(os.environ, EXPECT_GPU="1"),
-                        relay_options=("--require-gpu",))
+        p = self.launch(worker=unusual, env=dict(os.environ))
         out, err = p.communicate(frame(2, b"test"), timeout=15)
         self.assertEqual(p.returncode, 0, err.decode())
         self.assertEqual(out, frame(2, b"test"))
+        self.assertFalse(marker.exists())
+
+    def test_removed_robust_gpu_policy_is_rejected_before_start(self):
+        marker = Path(self.tmp.name) / "worker-pid"
+        process = self.launch(env=dict(os.environ, WORKER_PID=str(marker)),
+                              relay_options=("--require-gpu",))
+        output, error = process.communicate(timeout=5)
+        self.assertNotEqual(process.returncode, 0)
+        self.assertFalse(output)
+        self.assertIn(b"unrecognized arguments", error)
         self.assertFalse(marker.exists())
 
     def test_gpu_preference_is_runtime_choice_and_worker_path_is_not_shell_code(self):
@@ -215,15 +206,15 @@ while True:
         self.assertEqual(out, frame(2, b"test"))
 
     def test_live_mode_permits_only_dated_audio_protocol(self):
-        env = dict(os.environ, EXPECT_LIVE='1', EXPECT_GPU='1')
-        p = self.launch(env=env, relay_options=("--live", "--require-gpu"))
+        env = dict(os.environ, EXPECT_LIVE='1')
+        p = self.launch(env=env, relay_options=("--live",))
         packet = b''.join(frame(kind, b'payload') for kind in (1, 2, 15, *range(220, 230)))
         out, err = p.communicate(packet, timeout=15)
         self.assertEqual(p.returncode, 0, err.decode())
         self.assertEqual(out, packet)
         for kind in (3, 4, 5, 6, 7, 8, 16, 219, 230):
             with self.subTest(kind=kind):
-                p = self.launch(env=env, relay_options=("--live", "--require-gpu"))
+                p = self.launch(env=env, relay_options=("--live",))
                 _, err = p.communicate(frame(kind), timeout=15)
                 self.assertNotEqual(p.returncode, 0)
                 self.assertIn(b'unsupported frame type', err)

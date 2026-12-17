@@ -16,15 +16,17 @@ const ui::Control& control(ui::Field field) {
 void presentation_and_isolation() {
     using F=ui::Field;using C=ui::Command;
     Application app({.simulation=true});
-    app.toggle(F::developer_mode,true);app.select_page(ui::Page::compression);
-    app.edit(F::binary,"001");app.select(F::fec,"off");
-    const auto encryption=app.field(F::key).selected,carrier=app.field(F::carrier).text,fec=app.field(F::fec).selected;
+    app.toggle(F::developer_mode,true);
+    app.select(F::fast_mode,"matrix");
+    app.edit(F::matrix_message_bits,"00101011 0");
+    app.select_page(ui::Page::matrix_simulation);
+    const auto encryption=app.field(F::matrix_security).selected,carrier=app.field(F::matrix_link_carrier).text;
     app.select(F::fast_mode,"fast");app.edit(F::fast_text,"retained fast text");
     app.select(F::fast_profile,"wire"); // The short acoustic default only offers QPSK.
     app.select(F::fast_expected_snr,"70");
     app.select(F::fast_constellation,"256");app.select(F::fast_encryption,"private");
     app.select(F::fast_mode,"legacy");
-    check(app.field(F::fast_mode).options.size()==4&&app.field(F::fast_mode).options[2].label=="Legacy Modem","Legacy dropdown choice missing");
+    check(app.field(F::fast_mode).options.size()==3&&app.field(F::fast_mode).options[1].label=="Legacy Modem","Legacy dropdown choice missing");
     const auto legacy_sizing=app.window_sizing();
     check(legacy_sizing.width==ui::legacy_default_width&&legacy_sizing.height==ui::legacy_default_height&&
           legacy_sizing.min_width==ui::legacy_min_width&&legacy_sizing.min_height==ui::legacy_min_height,
@@ -32,7 +34,7 @@ void presentation_and_isolation() {
     std::size_t actions=0,editors=0,plots=0;
     for(const auto& c:ui::console_screen()) {
         const auto view=app.control(c);
-        if(c.scope==ui::ScreenScope::regular||c.scope==ui::ScreenScope::fast)check(!view.visible,"Another modem's controls leaked into Legacy");
+        if(c.scope==ui::ScreenScope::matrix||c.scope==ui::ScreenScope::fast)check(!view.visible,"Another modem's controls leaked into Legacy");
         if(c.scope==ui::ScreenScope::legacy) {
             check(view.visible,"Legacy control is hidden");
             if(c.kind==ui::Kind::action) {++actions;check(c.command==C::legacy_transmit,"Legacy exposes an extra action");}
@@ -65,14 +67,12 @@ void presentation_and_isolation() {
     app.select(F::legacy_squelch,"normal");
     app.edit(F::legacy_text,"CQ TEST\n");app.edit(F::legacy_carrier,"1700");app.select(F::legacy_profile,"bpsk125");
     check(app.enabled(C::legacy_transmit),"Legacy text draft did not enable TX");
-    app.edit(F::binary,"111");app.select(F::fec,"rs60");app.select(F::fast_encryption,"amateur_zeros");app.edit(F::fast_text,"stale fast");
-    app.select(F::fast_mode,"robust");
-    const auto robust_sizing=app.window_sizing();
-    check(robust_sizing.width==ui::default_width&&robust_sizing.height==ui::default_height&&
-          robust_sizing.min_width==ui::min_width&&robust_sizing.min_height==ui::min_height,
-          "Robust selection must apply the compact shared window size");
-    check(app.page()==ui::Page::compression&&app.field(F::binary).text=="001"&&app.field(F::fec).selected==fec&&
-        app.field(F::key).selected==encryption&&app.field(F::carrier).text==carrier,"Legacy changed Robust settings or page");
+    app.edit(F::matrix_message_bits,"111");app.select(F::fast_encryption,"amateur_zeros");app.edit(F::fast_text,"stale fast");
+    app.select(F::fast_mode,"matrix");
+    check(app.field(F::matrix_message_bits).text=="00101011 0"&&
+          app.field(F::matrix_security).selected==encryption&&app.field(F::matrix_link_carrier).text==carrier,
+          "Legacy changed Matrix settings or draft");
+    app.edit(F::legacy_text,"stale hidden Legacy draft");
     app.edit(F::legacy_text,"stale hidden Legacy draft");
     app.select(F::fast_mode,"fast");
     const auto fast_sizing=app.window_sizing();

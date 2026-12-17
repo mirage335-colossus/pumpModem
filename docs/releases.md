@@ -24,8 +24,8 @@ be copied into the system `/lib` directory. Linux uses `.tar.gz`; Windows uses
 `datapump-worker` and its inherited-pipe browser adapters; Windows uses the
 standalone browser page for HTML operation.
 
-The native release workflow requires the Robust Vulkan receiver in all six bundles. The **GPU**
-checkbox selects it at runtime on a compatible physical device. The host
+The native release workflow includes the Matrix Vulkan backend. The **GPU**
+checkbox permits automatic assignment on compatible physical devices. The host
 supplies the Vulkan loader and device driver. CPU operation uses the same
 bundle and does not require them. Shader compiler build dependencies are
 part of the native Linux and Windows build recipes.
@@ -733,15 +733,12 @@ repository. Use the schema-5 channels above for automatic repository updates.
 
 ## GUI support limits
 
-Robust GUI operation uses the canonical native C++ stack with configured-calendar
-reception. Its [functional checks](validation.md#native-gui-integration), native
-CPU-capacity qualification, physical-device testing and exact-binary release
-certification are separate claims. Package or frontend checks alone do not
-establish the latter three. Detailed transmission inspection and Link Planner
-receive/CPU forecasts retain their stated limits; live pattern plots consume
-native receiver evidence. Fast and Legacy behavior, Rev's OpenGL requirement,
-and host audio-device limits remain separate release boundaries. See
-[current Robust status](robust-current.md).
+The shared application hosts Matrix, Fast and Legacy. The
+[retirement record](robust-retirement.md) maps coverage to the current
+modems. Package checks, simulated operation, receiver throughput, physical
+audio and GPU qualification, and exact-binary release certification are
+separate claims. Rev's OpenGL requirement and the host audio-device limits
+also apply independently.
 
 ## Diagnose a branch before full validation
 
@@ -752,8 +749,7 @@ scope; they do not certify a release.
 
 For routine local feedback, build the affected application and test group with
 `./build.sh` and `./build.sh test GROUP`. Use
-[the current test policy](building.md#robust-computational-checks) for Robust
-kernel estimates. A computational estimate is not end-to-end reception
+[the current test policy](building.md#testing-stages) for group selection. A computational estimate is not end-to-end reception
 qualification.
 
 Once a source candidate is complete, run the applicable current source workflows

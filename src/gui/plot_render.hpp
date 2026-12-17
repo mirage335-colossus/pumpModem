@@ -33,11 +33,6 @@ public:
         std::optional<std::pair<double,double>> searched_band_hz = {}, std::string band_label = "Search",
         std::optional<double> fixed_modeled_seconds = {});
     static PlotSnapshot qr(std::optional<QrCode> code, QrBrightness brightness = QrBrightness::dark);
-    static PlotSnapshot codeword(std::size_t data, std::size_t parity);
-    // Top: the operational bit alternatives and aggregate/threshold on a
-    // common symmetric logarithmic display axis.
-    // Bottom: separately scored quiet energy relative to its noise threshold.
-    static PlotSnapshot pattern_evidence(std::vector<PatternEvidencePoint> points);
     static PlotSnapshot resource_history(ResourceMetric metric, std::shared_ptr<const ResourceHistory> history,
         std::optional<std::array<std::uint8_t,16>> active_gpu = {}, unsigned receiver_workers = 0);
     static PlotSnapshot resource_activity(ResourceMetric metric, std::shared_ptr<const ResourceHistory> history,

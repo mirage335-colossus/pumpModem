@@ -21,10 +21,9 @@ development files are required. The normal FLTK GUI also needs X11/Xft and font
 development packages on Linux. FLTK, XZ/liblzma, QR and LDPC sources are vendored.
 Python is optional for CLI/build-tool tests, and required only by the opt-in Rev
 resource builder or optional dependency preparation helper. Python is not part
-of the installed application. The Robust Helper, DATA, receiver and session
-static libraries link into the GUI binary; no receiver subprocess or Python
-runtime is installed. The default receiver also has no Torch dependency; an
-explicit optional native ATen build uses LibTorch C++ libraries. The browser
+of the installed application. The Matrix and Fast modem implementations link into the GUI binary. The
+shared Helper Carrier and Vulkan infrastructure remain available to Matrix.
+The default build has no Torch dependency. The browser
 profile additionally uses Python to
 assemble its self-contained static page; it is not a browser runtime dependency.
 
@@ -441,12 +440,9 @@ prerequisites before invoking CTest; CTest by itself does not rebuild. Use `./bu
 by the build. Shared GUI changes require affected frontend checks.
 Python-dependent tests are registered only when Python is available.
 
-`contract`, `regular`, `fast`, `legacy`, `gui`, `frontends`, `web`, `native`,
-`packaging`, `build`, `triad`, and `all` currently select their named build/test
-scopes. Group membership changes with maintained implementation. Old
-single-carrier Robust calibration suites are not current tests; standalone triad
-performance campaigns are replaced by the bounded method in
-[triad-performance.md](triad-performance.md).
+`contract`, `regular`, `fast`, `legacy`, `matrix`, `gui`, `frontends`, `web`,
+`native`, `packaging`, `build` and `all` select the corresponding groups.
+Group membership depends on the configured targets.
 
 Direct CMake remains supported, including on Windows:
 
@@ -465,38 +461,22 @@ tests but do not compile them. For individual work, build the corresponding
 
 ## Testing stages
 
-### Robust modem
+### Shared and Matrix checks
 
-The [current Robust architecture](robust-current.md) is one compiled C++
-waveform/Helper/receiver stack linked into the GUI session. Run affected cheap
-deterministic native checks first, then the shared GUI/audio groups. Python
-tools orchestrate native probes and statistics; receiver DSP and persistent
-state remain C++. Old Python/process-runtime costs are inadmissible as native
-calibration. See the
-[native integration results](validation.md#native-codec-and-measurement-migration).
+Robust Modem is retired. Run the shared contract checks and the affected
+modem group after changing shared code. Matrix uses the native Helper Carrier,
+FFT and Vulkan infrastructure, and has its own CUDA support. Its CPU and GPU
+checks remain separate from the retired Robust receiver tests.
 
 ```sh
-./build.sh test triad
-./build.sh test gui
+./build.sh test contract
+./build.sh test matrix
 ```
 
-`tools/triad_manual_cases.py --probe build/dev/triad_receiver_probe` and its
-`triad_abbreviated.py --cases` forwarder measure the compiled receiver. Their
-native report schemas require current source, binary, configuration and work
-receipts; old Python calibration is rejected.
-Ordinary `triad_abbreviated.py` runs measure relative computational regression
-against a matched baseline; they are not absolute capacity results. See the
-[manual capacity contract](robust-manual-capacity.md) for complete work,
-statistical gates and limits, and the [regression guide](triad-performance.md)
-for relative timing. Do not replace the bounded method with full, sustained,
-multi-day, exhaustive, or heavy-calibration campaigns. Managed Linode CPU and
-RunPod GPU instances can shorten applicable build and measurement work, while
-the same evidence and resource limits continue to apply.
-
-A shared security, codec, audio, or GUI change still needs its applicable
-component checks. Keep their contracts distinct from Robust performance
-estimation. Documentation edits need proportionate link and consistency checks,
-not modem benchmarks.
+For changes to GUI, audio or packaging, run the relevant frontend and
+component checks described below. The [retirement record](robust-retirement.md)
+maps surviving test coverage. Historical Robust results retain their original
+source and device scope.
 
 ### Fast modem
 
@@ -585,110 +565,31 @@ source, configuration, and relevant inputs match. Keep failed, skipped, and
 incomplete coverage visible; a focused pass does not qualify unrelated behavior
 or a release.
 
-### Robust computational checks
+### Retired Robust computational checks
 
-The `triad` group covers bounded native source, Helper, complete receiver,
-short/long message/FEC, stream and audio checks, plus Python orchestration and
-report-validation tests when Python is available. Run it before refreshing local
-CPU calibration. The measurement driver uses Python's standard library; all
-receiver DSP, source generation and persistent measurement state are compiled.
-
-```sh
-./build.sh test triad
-python3 tools/triad_manual_cases.py \
-  --probe build/dev/triad_receiver_probe \
-  --output local-evidence/robust-cases.json
-```
-
-The manual suite validates the whole current `_tests-RobustModem.md`, including
-all sixteen required fields and ordered duplicates. Repeatable `--case-index N`
-selects explicitly partial coverage. Default inference uses `2*H` workers after
-a serial/physical/logical allocation pilot; explicit limits remain exact. Use
-`--deadline-ms`, `--row-deadline-ms`, `--max-samples` and `--coarse-tiles` to declare
-bounded work. Hitting a bound leaves coverage unresolved. The
-[manual capacity contract](robust-manual-capacity.md) defines full work, memory,
-uncertainty and margin gates. `--skip-message-gate` is diagnostic and prevents
-an integrated pass. Separate `--sensitivity` trials measure native message
-reception and cannot supply CPU capacity.
-
-The ordinary [`triad_abbreviated.py`](../tools/triad_abbreviated.py) harness uses
-native slot/coarse/fine/audio receipts plus a complete five-slot mixed stream
-for relative regression, with matched native baselines and 1/2/4-unit,
-3/5/9-look limits. Its `native-regression.v2` schema rejects saved v1 reports;
-the current driver measures both source binaries. Every slot and mixed-stream
-unit uses a fresh native call; active/noise timing describes the first scored
-slot in a fresh process, not a fully cold GPU or steady state. Earlier v2
-same-process policy reports are also incompatible. The overall
-`--benchmark-deadline-ms` defaults to five minutes, including subprocess,
-generation and control work. Baseline establishment is not a relative-regression
-pass. See [computational checks](triad-performance.md) for
-commands, optional compiled ATen/CUDA builds and GPU-assisted phase forecasts.
-Old Python reports are inadmissible as native timing calibration. A forecast
-pass is separate from complete real-time capacity or communication sensitivity.
-No full, sustained, multi-day, exhaustive or heavy-calibration campaign is a
-routine fallback for unresolved abbreviated evidence.
+The former `triad` group, native receiver probe and abbreviated Robust
+workflows have been retired. Their recorded results and methods remain in
+[the historical regression guide](triad-performance.md) and
+[the historical capacity contract](robust-manual-capacity.md).
+The current build uses `contract`, `matrix`, `fast` and `legacy`
+for their respective scopes. Build the affected targets before running CTest.
 
 ### CI, sanitizers, and release validation
 
 Automatic CI is fast feedback for its selected source scope and does not by
 itself certify a release. The native Linux and Windows manual matrices
-include the `triad` group and its `datapump-tests-triad` build target. The CPU
-`triad-abbreviated` workflow builds both candidate and same-run native reference
-probes before comparison; it does not install numerical Python packages. The
-v2 driver uses the existing native `message` command on both binaries, so its
-mixed-stream addition needs no baseline-transition exception. Missing or broken
-references fail; explicit manual diagnostic establishment remains separate and
-does not report a relative-regression pass.
+include the `matrix` group and its `datapump-tests-matrix` build target.
 
-The opt-in `triad-gpu` workflow requires a preprovisioned self-hosted
-`linux/x64/datapump-cuda` runner and CUDA-enabled C++11-ABI LibTorch. It builds the
-same native stack with `DATAPUMP_TRIAD_TENSOR=ON` and
-`DATAPUMP_TRIAD_TENSOR_REQUIRE_CUDA=ON`. The CUDA implementation requires NVCC
-and the CUDA SDK. This optional ATen/CUDA backend also enables the GUI's native
-GPU selector; no Python modem or Python runtime is part of the operating path.
-The workflow's `cuda_architectures` input applies to both
-candidate and reference: `native` (default, requires CMake 3.24 or newer),
-`89` for the representative Ada targets, or `120` for Blackwell. Explicit
-choices set `TORCH_CUDA_ARCH_LIST` to `8.9` or `12.0`; `native` clears an inherited
-value so stale environment selection cannot override the actual runner. This
-selection is compilation coverage, not a measurement on the named GPU.
-
-For a local Ada build with preinstalled CUDA-enabled C++11-ABI LibTorch,
-set `LIBTORCH_PREFIX` to its absolute CMake prefix:
-
-```sh
-TORCH_CUDA_ARCH_LIST=8.9 ./build.sh configure --cli --build-dir build/triad-cuda --jobs 2 -- \
-  -DCMAKE_PREFIX_PATH="$LIBTORCH_PREFIX" -DCMAKE_CUDA_ARCHITECTURES=89 \
-  -DDATAPUMP_TRIAD_TENSOR=ON -DDATAPUMP_TRIAD_TENSOR_REQUIRE_CUDA=ON
-cmake --build build/triad-cuda --target triad_receiver_probe test_triad_tensor_cuda test_triad_tensor_cuda_automatic test_triad_tensor_fft --parallel 2
-ctest --test-dir build/triad-cuda --output-on-failure -R '^(triad_tensor_cuda|triad_tensor_cuda_automatic|triad_tensor_cuda_half_fft)$' --no-tests=error
-```
-
-Use the actual device's architecture for other GPUs. `triad_tensor_cuda` checks
-the explicit CUDA arithmetic path, `triad_tensor_cuda_automatic` checks the
-automatic CUDA policy, and `triad_tensor_cuda_half_fft` validates the native
-cuFFT FP16 transform route and its bounded numeric, cancellation, and workspace
-cases. The half FFT test is cuFFT evidence; it does not claim Tensor Core
-execution or complete-receiver sensitivity. The workflow also runs a probe
-that requires actual accelerator execution, then performs a bounded matched
-CUDA regression. Optional `components=fp16|int8|peaks|all` (default `off`) also
-runs the [bounded native component mode](triad-performance.md#bounded-native-component-comparisons)
-with one selected `matrix_case=0|1`, exact `device_workspace_mib` (default 2048)
-and a 300-second aggregate deadline. `peaks`/`all` require exactly 2048 MiB.
-Its separate receipt and CI summary cannot supply a relative-commit regression
-or capacity pass. CUDA device zero is the visible device; configure
-`CUDA_VISIBLE_DEVICES` on the runner when selection is necessary. This workflow
-does not provision a runner, launch or purchase cloud capacity, or implement a
-Vulkan backend. In a CUDA-enabled GUI build, the checkbox uses CUDA first and
-then falls back to a compatible physical Vulkan backend if available. CUDA
-builds require the native LibTorch package plus CUDA toolkit development
-dependencies at configure/build time. Package dependency handling includes CUDA
-toolkit runtime libraries such as `libcudart`; the machine running the app must
-provide a compatible NVIDIA driver (`libcuda` is not bundled). See the optional
-GUI recipe below. Use the separate Vulkan recipe for the local Radeon;
-retain CPU checks separately on the representative Ryzen systems.
-Configured workflow coverage is not evidence of an actual hosted/platform run;
-see [recorded outcomes](validation.md#native-codec-and-measurement-migration).
+The [Matrix Vulkan workflow](../.github/workflows/matrix-vulkan.yml) builds
+and checks the workspace plan on a hosted Linux runner. Dispatch with
+`run_gpu` to also run the physical device tests on a provisioned self-hosted
+Linux x64 runner labeled `matrix-vulkan`. This requires a working Vulkan GPU,
+driver and development tools. For the same local device checks, configure with
+`-DDATAPUMP_TRIAD_VULKAN=ON -DDATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE=ON`,
+build `test_matrix_vulkan_core`, `test_matrix_vulkan_coherent` and
+`test_matrix_simulation_vulkan`, then run CTest with
+`-L '^matrix_gpu$' --no-tests=error`. Device-free planning and CPU fallback
+checks do not qualify hardware execution.
 
 Use the current workflows in `.github/workflows/` for
 platform, SDK, package, and published-archive checks. Use
@@ -765,193 +666,36 @@ cmake --build build/dev --target test_matrix_vulkan_coherent test_matrix_simulat
 
 ### Vulkan and OpenCL GPU builds
 
-Native Linux and Windows builds include the Vulkan/VkFFT receiver backend
-by default. Portable builds on these platforms require this backend. VkFFT 1.3.4
-is pinned in [`third_party/vkfft`](../third_party/vkfft/README.datapump.md).
-They build against Vulkan
-headers and link the glslang/SPIR-V shader compiler. The application opens
-the host Vulkan loader only when a GPU receiver is requested. A CPU session
-can run without a Vulkan loader or graphics driver. On Debian, the build packages are
-`libvulkan-dev`, `glslang-dev`, `glslang-tools` and `spirv-tools`. Normal configure
-and build commands never install packages, replace drivers or download sources.
+Native Linux and Windows builds include the Matrix Vulkan/VkFFT receiver
+backend by default. Portable builds on these platforms require this backend.
+VkFFT is pinned in [third_party/vkfft](../third_party/vkfft/README.datapump.md).
+The build uses Vulkan headers and glslang/SPIR-V shader compiler libraries.
+A CPU session can run without a Vulkan loader or graphics driver. On Debian
+the build packages are `libvulkan-dev`, `glslang-dev`, `glslang-tools`
+and `spirv-tools`. Configure and build do not install packages or drivers.
 
-With those dependencies already available:
+The existing `DATAPUMP_TRIAD_VULKAN` option name remains for build
+compatibility and controls Matrix Vulkan support. For a CPU-only development
+build, set `DATAPUMP_PORTABLE=OFF`, `DATAPUMP_TRIAD_VULKAN=OFF` and
+`DATAPUMP_MATRIX_CUDA=OFF`.
+The GPU checkbox selects runtime processing. A compatible device alone does
+not establish that the receiver executed GPU work. Check the Matrix reports
+and the actual-device tests below.
 
 ```sh
 ./build.sh configure --cli --build-dir build/dev-vulkan --jobs 2 -- \
   -DDATAPUMP_TRIAD_VULKAN=ON -DDATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE=ON
-cmake --build build/dev-vulkan --target triad_receiver_probe test_triad_vulkan --parallel 2
+cmake --build build/dev-vulkan --target test_matrix_vulkan_core --parallel 2
 ctest --test-dir build/dev-vulkan --output-on-failure \
-  -R '^triad_vulkan(_plan)?$' --no-tests=error
-./build/dev-vulkan/triad_receiver_probe describe --backend vulkan
+  -R '^matrix_vulkan_core$' --no-tests=error
 ```
 
-`DATAPUMP_TRIAD_VULKAN` defaults to `ON` on supported native targets. Existing
-`AUTO` configurations follow the same platform default. Missing build dependencies
-stop configuration. For a deliberately CPU-only development build, set both
-`DATAPUMP_PORTABLE=OFF` and `DATAPUMP_TRIAD_VULKAN=OFF`. In standard builds,
-select CPU or GPU at runtime using the **GPU** control.
-`DATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE` defaults to `OFF`.
-`test_triad_vulkan --plan` is a CPU-only geometry
-preflight registered as `triad_vulkan_plan` when the backend is built. Setting
-`DATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE=ON` also registers `triad_vulkan`, which
-requires an actual GPU, runs serially and has a 120-second timeout. A software
-Vulkan device does not satisfy it; missing device access is not a skipped pass.
-`triad_vulkan_host_scoring` runs the forced host-scoring compatibility
-route: FP32 device transforms with host FP64 scoring, bounded frequency tiles
-and full slots that keep native scoring and fine work around the device
-FFTs. `triad_vulkan_workspace_admission` checks automatic shared-workspace
-admission under a deliberately small shared budget, where a second owner
-must wait without allocating.
-Its `triad_vulkan_segmented` sibling checks the device segmented timing search
-against a time-domain oracle, the native FP32 scorer and an FP64 reference of
-the same inputs. It also checks the workspace, transform-cache reuse and
-selection policy. `triad_vulkan_core` checks the device core's fine-stage
-additions: FP64 twiddle-table transforms against a host DFT, six-binding
-pipelines in a larger descriptor pool, the shader registry, and a fine-stage
-context that leaves the coarse counters unchanged. `triad_vulkan_gain_rank`,
-`triad_vulkan_drift` and `triad_vulkan_varying` check the fine-stage device
-sessions on the device: the signed-lag kernels and certification band at the
-HF and 60 Hz shapes and the receiver's rank with a real session; the drift
-kernels bit for bit against native C++, its transforms against FP64, and a
-batch of transforms and a sub-batched session bit for bit against single
-ones; the varying FP64 statistics oracle and the receiver's device route;
-and for each family its policy order, receipts, leases, fallbacks and
-cancellation. On a device without FP64/INT64 shaders the three family tests
-fail, and `triad_vulkan_core` skips its FP64 plans and reports the narrower
-scope; forced host scoring and `triad_vulkan_stage_policy` cover the
-declines there. The device-free `triad_vulkan_stage_policy` is in every
-build, with or without Vulkan. It checks the selection order, the reason
-names, the `SelectedGpu` forwarding and the host-RAM part of a session's
-host quote. `test_triad_vulkan --segmented-benchmark` prints an indicative
-per-workspace comparison with the native scorer on every thread: one session,
-three fixed shapes (16,384 points with 257 and 515 frequencies, 32,768 with
-261), per-workspace seconds only and no receipts, so it shows neither
-multi-owner contention nor production rates. It is Vulkan-only and has run
-only on the Radeon; on CUDA builds `test_triad_tensor --cuda --segmented-only`
-checks segmented correctness against a time-domain oracle and has no
-benchmark mode. Unregistered
-modes: `--automatic-workspace` also checks that the automatic workspace admits
-a broad full-prior geometry above the former 256 MiB device ceiling before the
-admission checks, and `--precision-fp32`, `--precision-fp16-storage`,
-`--precision-direct-fp32`, `--precision-direct-fp16` and
-`--precision-direct-fp16-storage` run the direct frequency-grid checks at
-16, 256 and 65,536 rows for one stated coarse precision. The
-[GPU performance method](triad-gpu-optimization.md#attribute-the-time) lists
-which of these give component rates.
-Only request that option on a runner with suitable render-device access.
-`--device-index` selects the enumerated physical device; probe receipts identify
-its actual vendor/device, driver and executed work.
-
-For the desktop application with CUDA acceleration, omit `--cli` and build the
-GUI in a compatible development profile, with the same optional native CUDA
-dependencies and compile coverage (CUDA 12.8 defaults to `89-real;120` unless
-the user explicitly selects architectures):
-
-```sh
-./build.sh configure --build-dir build/dev --jobs 2 -- \
-  -DCMAKE_PREFIX_PATH="$LIBTORCH_PREFIX" \
-  -DDATAPUMP_TRIAD_TENSOR=ON -DDATAPUMP_TRIAD_TENSOR_REQUIRE_CUDA=ON \
-  -DDATAPUMP_TRIAD_VULKAN=ON -DDATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE=OFF
-cmake --build build/dev --target datapump-gui --parallel 2
-./build/dev/datapump-gui
-```
-
-The GUI then probes CUDA on its native session-manager thread and selects it
-before Vulkan when a usable compiled device is present. CUDA performs coarse and
-fine bulk work. It shares bounded, cancellable GPU workspace across sessions
-and reports the selected backend and fallback reason. GPU enablement does not
-make a CPU fallback appear as GPU execution. The host system supplies the
-compatible NVIDIA driver; the packaged application carries toolkit runtime
-dependencies required by the build. CUDA is optional and the default build
-does not require Torch or Python.
-
-`DATAPUMP_TRIAD_NVFP4=AUTO` compiles the native NVFP4 projection alongside an
-enabled CUDA receiver when NVCC 12.8 and cuBLASLt 12.8.4 or newer are available.
-NVIDIA added block-scaled FP4 matrix multiplication for SM120 in CUDA 12.8
-Update 1. The projection target uses device code for the RTX 5090 and RTX PRO
-6000 Blackwell. Set `DATAPUMP_TRIAD_NVFP4=ON` to require this target, including
-in a native build without LibTorch, or `OFF` to omit it. Runtime projection
-selection uses the actual device, receiver workspace and arithmetic policy.
-An explicit `ON` build with testing enabled registers `triad_nvfp4_projection`.
-Run it on an SM120 device to check the block scales, partial tiles and complex
-mode outputs against a direct DFT.
-[NVIDIA cuBLAS release notes](https://docs.nvidia.com/cuda/archive/12.9.2/cuda-toolkit-release-notes/index.html#cublas-release-12-8-update-1).
-
-Linux Vulkan builds can compile the separate OpenCL NVFP4 projection with
-`DATAPUMP_TRIAD_OPENCL_NVFP4=AUTO`, the default. The build needs NVCC 12.8 or
-newer, the OpenCL C headers and Python 3. Its NVCC invocation produces only
-the built-in `sm_120a` module. The optional path discovers the public OpenCL
-loader and a matching NVIDIA device at runtime, and shares the Vulkan device
-budget. CUDA host libraries are unnecessary for this route. Set the option to `ON` to require
-the offline compilation prerequisites or to `OFF` to omit the path.
-With testing enabled, `ON` registers `triad_opencl_nvfp4` and
-`triad_opencl_fine_session` for execution on a supported Blackwell GPU under
-the worker's socket filter.
-
-A Linux GNU or Clang build with the Vulkan backend enabled, the option left
-at `AUTO`, no sanitizers and no such toolkit compiles the same kernel source
-as host code.
-`triad_opencl_nvfp4_emulated`, `triad_opencl_coarse_session_emulated` and
-`triad_opencl_fine_session_emulated` in the `triad` group then run the
-device-class checks, complete coarse sessions and one complete fine
-session through a model of the warp instruction, with a stand-in for the
-OpenCL loader and guarded buffers. They check indexing, packing, operand
-layouts, bounds, receipts and the conditioning fallback without a device.
-`triad_opencl_fine_session_emulated_deferred` and
-`triad_opencl_nvfp4_emulated_deferred` repeat the fine session and the
-resident checks with `DATAPUMP_TRIAD_EMULATION_DEFER=1`, which holds every
-command that does not block until the next synchronization point, as an
-asynchronous device may. They fail when the host changes a buffer that a
-queued write still reads. A
-host that has the toolkit builds the device test instead. They are not device
-arithmetic or timing evidence, and they do not show that NVCC compiles the
-kernels. [Kernel emulation](../tests/triad_kernel_emulation/) ·
-[dense coarse search](triad-gpu-optimization.md#dense-fp4-coarse-search-and-device-template-bank) ·
-[resident fine windows](triad-gpu-optimization.md#device-rendered-fine-tiles-and-resident-windows).
-
-Select Robust Modem and use the **GPU** checkbox immediately left of Developer.
-The checkbox starts off and disabled during device discovery. When no explicit
-`--gpu` preference is loaded, it starts checked if the receiver machine
-initializes a compatible physical GPU. Without a usable device it remains off
-and disabled, processing uses the CPU, and receiver diagnostics report the
-reason. This applies to desktop and zLab workers regardless of whether RunPod
-labels the allocation as CPU or GPU. Explicit launch settings and manual changes
-remain preferences, persisted as `--gpu yes|no`. The session retains its
-discovery result across settings changes. Start a new session after changing
-the device or driver environment. A strict worker started with `--require-gpu`
-reports an initialization failure.
-Clear an enabled GPU checkbox between runs to select CPU in the same application.
-The generic selector tries usable CUDA first, then compatible physical Vulkan.
-Search arithmetic Default selects qualified automatic CPU/GPU routing, including
-the scoped Vulkan GUI native chirp-Z crossover; FP32 minimum selects FP32 CUDA
-bulk work or the FP32 Vulkan search route, and GPU plus FP64 force is rejected. The compiled
-`test_triad_vulkan` also supports a [CPU-only precision comparison](triad-performance.md#native-cpu-arithmetic-comparison)
-that does not create a Vulkan device.
-
-Vulkan builds also register `gui_robust_gpu_unavailable`, which uses an invalid
-ICD path to check the missing-device failure and return to CPU. With
-`DATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE=ON`, `gui_robust_gpu` invokes
-`test_gui_robust_live --gpu`. Its one declared simulation covers five public
-windows, at most 600,000 samples and a 90-second receive deadline, checks decoded
-`e`/`001` plus actual GPU work, and switches GPU off/on. The strict device check
-runs serially under a 120-second CTest timeout. These registered checks are not
-evidence of a passed run or sustained receiver capacity.
-
-The local dependency preparation uses verified Debian archives extracted
-without system installation into
-`third_party/build-support/cache/vulkan-native/usr-prefix/usr`. Native x86_64
-development builds can find this prepared cache. An explicit
-`CMAKE_PREFIX_PATH` can select an alternate matching SDK. GPU runs use the host
-loader and driver. Keep the cache while a local Vulkan build uses it.
-
-Run numerical/device checks before the
-[bounded CPU/Vulkan comparison](triad-performance.md#local-radeon-vulkan-processing).
-Preserve the default native worker allocation and matched public search. Actual
-GPU access on the development host requires execution outside the restricted
-sandbox that hides `/dev/dri`; no driver or device-permission change was made.
-An unavailable access route must remain an unavailable result. This build does
-not by itself qualify a release or all physical audio configurations.
+Request actual-device checks only on a host with a compatible physical GPU.
+Software Vulkan does not establish device execution. Matrix also supports
+the independent `DATAPUMP_MATRIX_CUDA` setting described in
+[Matrix Modem accelerators](#matrix-modem-accelerators). The old Robust
+ATen, OpenCL and Tensor Core workflows are historical and no longer build.
+See [retirement and coverage](robust-retirement.md).
 
 ## Compile-time policy
 
@@ -1015,7 +759,7 @@ own assets, so deleting `base` does not block it. Older schemas retain the base
 fallback. The current `tools/release-dependencies.py fetch` helper retrieves a
 full verified archive pair by default; use `--binary-only` when sources are not
 needed. Package verification checks the selected binaries, notices, checksums and
-relocation. Native Robust integration, complete-receiver capacity and
+relocation. Modem integration, complete-receiver capacity and
 physical-device qualification remain separate scopes; package verification
 alone establishes none of those operating results.
 
@@ -1055,8 +799,8 @@ remain installed. See
 
 | Concern | Start here | First focused group |
 | --- | --- | --- |
-| Wire format, short bits, physical completion, pending rows | [development contract](development.md), `src/transfer.cpp`, `src/stream_codec.cpp`, `src/live.cpp` | `contract` |
-| Robust modem | [Current architecture and test policy](robust-current.md) | `triad`, then affected shared component groups |
+| Wire format, short bits, physical completion, pending rows | [development contract](development.md), `src/matrix/message.cpp`, `src/fast/codec.cpp`, `src/stream_codec.cpp` | `contract`, `matrix`, `fast` |
+| Robust modem (retired) | [Retirement and coverage](robust-retirement.md) | `contract`, then affected surviving modem groups |
 | Independent Fast/Legacy modem | [Fast topics](indexes/fast.md), [Legacy reference](legacy-modem.md), `src/fast/`, `src/legacy/` and matching public headers | `fast` / `legacy` |
 | Shared GUI behavior | [GUI architecture](gui-architecture.md), `src/gui/application.cpp`, `src/gui/controller.cpp` | `gui`, then affected native backends |
 | Native widgets/platform services | `src/gui/backend_fltk*`, `src/gui/backend_rev*` | `gui`, `native` |

@@ -1,7 +1,7 @@
 #include "scoring.hpp"
 
 #if defined(DATAPUMP_MATRIX_VULKAN)
-#include "triad_vulkan_core.hpp"
+#include "vulkan_core.hpp"
 #include "score_words_shader.hpp"
 #include "score_coherent_shader.hpp"
 
@@ -21,8 +21,7 @@
 
 namespace datapump::matrix::detail {
 namespace {
-namespace vk = datapump::triad::v3::receiver_detail::vulkan;
-namespace triad = datapump::triad::v3;
+namespace vk = datapump::gpu::vulkan;
 
 constexpr std::size_t workspace_limit = 64 * vk::mib;
 constexpr std::size_t workspace_headroom = vk::mib;
@@ -157,7 +156,7 @@ std::vector<MatrixVulkanAdapter> enumerate_matrix_adapters(std::string& error) {
     VkInstance instance = VK_NULL_HANDLE;
     const auto status = vkCreateInstance(&create, nullptr, &instance);
     if (status != VK_SUCCESS)
-        throw triad::VulkanBackendUnavailable("Matrix Vulkan enumeration instance failed (" + std::to_string(status) + ")");
+        throw vk::VulkanBackendUnavailable("Matrix Vulkan enumeration instance failed (" + std::to_string(status) + ")");
     struct InstanceGuard {
         VkInstance value;
         ~InstanceGuard() { if (value) vkDestroyInstance(value, nullptr); }
@@ -165,12 +164,12 @@ std::vector<MatrixVulkanAdapter> enumerate_matrix_adapters(std::string& error) {
     std::uint32_t count = 0;
     auto result = vkEnumeratePhysicalDevices(instance, &count, nullptr);
     if (result != VK_SUCCESS)
-        throw triad::VulkanBackendUnavailable("Matrix Vulkan physical-device enumeration failed (" + std::to_string(result) + ")");
+        throw vk::VulkanBackendUnavailable("Matrix Vulkan physical-device enumeration failed (" + std::to_string(result) + ")");
     std::vector<VkPhysicalDevice> physical(count);
     if (count) {
         result = vkEnumeratePhysicalDevices(instance, &count, physical.data());
         if (result != VK_SUCCESS)
-            throw triad::VulkanBackendUnavailable("Matrix Vulkan physical-device enumeration failed (" + std::to_string(result) + ")");
+            throw vk::VulkanBackendUnavailable("Matrix Vulkan physical-device enumeration failed (" + std::to_string(result) + ")");
         physical.resize(count);
     }
     std::vector<MatrixVulkanAdapter> adapters;
@@ -349,9 +348,8 @@ struct VulkanScorer final : DeviceScorer {
 
     explicit VulkanScorer(std::optional<unsigned> physical_index)
         : shared(std::make_shared<vk::Shared>(
-              triad::VulkanReceiverOptions{.device_index = physical_index.value_or(0),
-                                           .workspace_bytes = workspace_limit,
-                                           .coarse_precision = triad::VulkanCoarsePrecision::fp32}, !physical_index)),
+              vk::DeviceOptions{.device_index = physical_index.value_or(0),
+                                           .workspace_bytes = workspace_limit}, !physical_index)),
           physical_address(physical_pci_address(shared->physical)),
           context(shared, vk::DescriptorPoolShape{4, 16}),
           pipeline(context, energy_shader_binary(), 4, sizeof(PushConstants)),
@@ -375,7 +373,7 @@ struct VulkanScorer final : DeviceScorer {
                 continue;
             }
             const auto quote = shared->quote_buffer(capacities[i], i == 3);
-            if (!quote) throw triad::ReceiverWorkspaceError("Matrix Vulkan buffer exceeds device limits");
+            if (!quote) throw vk::ReceiverWorkspaceError("Matrix Vulkan buffer exceeds device limits");
             total = vk::add(total, *quote);
         }
         return total;
@@ -388,12 +386,12 @@ struct VulkanScorer final : DeviceScorer {
             fits = fits && buffers[i] && buffers[i]->bytes >= required[i];
         if (fits) {
             if (!context.try_admit(context.allocated))
-                throw triad::ReceiverWorkspaceError("Matrix Vulkan device workspace is busy");
+                throw vk::ReceiverWorkspaceError("Matrix Vulkan device workspace is busy");
         } else {
             reset_buffers(inputs, required[0]);
             const auto reserved = quoted_total(required);
             if (!context.try_admit(reserved))
-                throw triad::ReceiverWorkspaceError("Matrix Vulkan device workspace is busy");
+                throw vk::ReceiverWorkspaceError("Matrix Vulkan device workspace is busy");
             try {
                 for (std::size_t i = 0; i < buffers.size(); ++i)
                     if (!buffers[i]) buffers[i] = std::make_unique<vk::Buffer>(context, required[i], i == 3);
@@ -550,7 +548,7 @@ struct VulkanScorer final : DeviceScorer {
                 sizeof(HypothesisDescriptor) + sizeof(CandidateSummary));
             const auto tile_budget = workspace_limit - workspace_headroom;
             if (packed_per_hypothesis > tile_budget)
-                throw triad::ReceiverWorkspaceError("A Matrix score hypothesis exceeds the Vulkan workspace bound");
+                throw vk::ReceiverWorkspaceError("A Matrix score hypothesis exceeds the Vulkan workspace bound");
 
             if (batch.positions.size() % words_per_hypothesis ||
                 (!batch.phases.empty() && batch.phases.size() !=
@@ -593,7 +591,7 @@ struct VulkanScorer final : DeviceScorer {
                     }))
                 return true;
             if (shifted_rows && !share_full_inputs)
-                throw triad::ReceiverWorkspaceError("Matrix shared rolling-power table exceeds the Vulkan workspace bound");
+                throw vk::ReceiverWorkspaceError("Matrix shared rolling-power table exceeds the Vulkan workspace bound");
             if (shifted_rows && !shifted_pipeline)
                 shifted_pipeline.emplace(context, shifted_energy_shader_binary(), 4, sizeof(PushConstants));
             auto& score_pipeline = shifted_rows ? *shifted_pipeline : pipeline;
@@ -609,7 +607,7 @@ struct VulkanScorer final : DeviceScorer {
                 remaining_budget / per_hypothesis,
                 static_cast<std::size_t>(shared->properties.limits.maxComputeWorkGroupCount[1])});
             if (tile_capacity == 0)
-                throw triad::ReceiverWorkspaceError("Matrix Vulkan has no admissible hypothesis tile");
+                throw vk::ReceiverWorkspaceError("Matrix Vulkan has no admissible hypothesis tile");
             const auto rows_bytes = share_full_inputs ? full_row_bytes :
                 vk::mul(vk::mul(tile_capacity, batch.tone_count), one_row_bytes);
             const auto maps_bytes = share_full_inputs ? full_map_bytes :
@@ -934,14 +932,14 @@ struct VulkanScorer final : DeviceScorer {
                 std::size_t packed_per = 0;
                 for (auto bytes : each) packed_per = vk::add(packed_per, bytes);
                 if (packed_per > tile_budget)
-                    throw triad::ReceiverWorkspaceError("Matrix coherent hypothesis exceeds Vulkan workspace");
+                    throw vk::ReceiverWorkspaceError("Matrix coherent hypothesis exceeds Vulkan workspace");
                 tile = std::min<std::size_t>({32, tile_budget / packed_per, group_limit});
                 for (;;) {
                     for (std::size_t i = 0; i < required.size(); ++i)
                         required[i] = vk::mul(each[i], tile);
                     if (quote_capacities(required, capacities, reserved)) break;
                     if (tile == 1)
-                        throw triad::ReceiverWorkspaceError("Matrix coherent Vulkan buffers exceed the shared workspace bound");
+                        throw vk::ReceiverWorkspaceError("Matrix coherent Vulkan buffers exceed the shared workspace bound");
                     tile = std::max<std::size_t>(1, tile / 2);
                 }
             }
@@ -950,7 +948,7 @@ struct VulkanScorer final : DeviceScorer {
             if (!range.count) return true;
             validate_inputs();
             if (!context.try_admit(reserved))
-                throw triad::ReceiverWorkspaceError("Matrix coherent Vulkan workspace is busy");
+                throw vk::ReceiverWorkspaceError("Matrix coherent Vulkan workspace is busy");
             try {
                 for (std::size_t i = 0; i < buffers.size(); ++i) {
                     if (!buffers[i] || buffers[i]->bytes < required[i]) {

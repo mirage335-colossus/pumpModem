@@ -53,12 +53,10 @@ struct Runtime::Impl {
     std::string last_snapshot;
     int width=1000,height=760;
     bool force_snapshot=true,closed_sent=false;
-    explicit Impl(std::filesystem::path path,bool simulation,bool require_gpu,bool finite_duplex,bool simulation_only)
+    explicit Impl(std::filesystem::path path,bool simulation,bool simulation_only)
         :application([&] {
             gui::Launch launch;
             launch.simulation=simulation||simulation_only;
-            launch.require_gpu=require_gpu;
-            launch.finite_duplex=finite_duplex;
             launch.simulation_only=simulation_only;
             return launch;
         }()),bridge(application),workspace(std::move(path)) {application.start();}
@@ -157,8 +155,8 @@ struct Runtime::Impl {
         }
     }
 };
-Runtime::Runtime(std::filesystem::path workspace,bool simulation,bool require_gpu,bool finite_duplex,bool simulation_only)
-    :impl_(std::make_unique<Impl>(std::move(workspace),simulation,require_gpu,finite_duplex,simulation_only)){}
+Runtime::Runtime(std::filesystem::path workspace,bool simulation,bool simulation_only)
+    :impl_(std::make_unique<Impl>(std::move(workspace),simulation,simulation_only)){}
 Runtime::~Runtime(){audio_endpoint().close();impl_->application.close();}
 void Runtime::accept(const Frame& frame,bool file_authority) {
     auto& p=*impl_;Reader in(frame.payload);

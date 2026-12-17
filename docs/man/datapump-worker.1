@@ -1,8 +1,9 @@
-.TH DATAPUMP-WORKER 1 "2026-09-28" "DataPump 001_00" "User Commands"
+.TH DATAPUMP-WORKER 1 "2026-12-17" "DataPump 001_00" "User Commands"
 .SH NAME
 datapump-worker \- socket-free Data Pump application worker
 .SH SYNOPSIS
 .B datapump-worker
+.RI [ options ]
 .br
 .B datapump-worker \-\-version
 .br
@@ -19,22 +20,27 @@ platforms are rejected. Do not invoke the protocol interactively in a terminal.
 .SH OPTIONS
 .TP
 .B \-\-simulation
-Start in the application's simulation view. The embedding host can still use
+Open Matrix Modem in Simulation. The embedding host can still use
 the ordinary modem and audio controls.
 .TP
 .B \-\-simulation\-only
 Offer modems that implement simulation and keep physical audio disabled.
-The worker starts in Robust. Fast uses its simulated channel when selected.
+The worker starts in Matrix. Fast uses its simulated channel when selected.
 Legacy requires live audio and is unavailable in this profile.
 .TP
 .B \-\-prefer\-gpu
-Start Robust on a usable GPU. If a compiled GPU backend cannot initialize,
-the worker starts on the CPU and reports the reason in receiver diagnostics.
-The shared GPU checkbox can still select the processing backend in this worker.
+Accepted for compatibility. The selected modem handles automatic processor
+routing. This option does not require a GPU.
 .TP
-.B \-\-require\-gpu
-Require GPU processing for Robust settings. Use this for GPU qualification,
-where a missing device is a failure.
+.BI \-\-file-events-fd " N"
+Use a trusted, inherited anonymous pipe for host-selected file services.
+The descriptor must be at least 3.
+.TP
+.B \-\-self-check
+Check the worker's no-socket boundary and exit.
+.TP
+.B \-\-help, \-\-version
+Print the usage summary or version and exit.
 .SH SECURITY
 The embedding application must supply only the documented pipe endpoints and
 approved file streams. Received data is never an executable command or a host

@@ -16,6 +16,8 @@ using namespace datapump::lab;
 using namespace std::chrono_literals;
 
 struct Fake : local_audio::Driver {
+    bool expect_clock=true,expect_follow=true;
+    bool unknown_playback_timing=false;
     bool overflow=false,early_eof=false;std::atomic<bool> overflow_done=false,allow_capture=false,captured=false;
     std::atomic<double> clock=1000;
     std::vector<float> played;bool scheduled=false,drained=false;
@@ -26,7 +28,7 @@ struct Fake : local_audio::Driver {
     }
     void capture(std::uint32_t r,const std::string&,const audio::CaptureCallback& cb,std::stop_token stop,
                  audio::StreamFormatCallback format,audio::Options o) override {
-        assert(o.request_capture_timing);format(fmt(r));
+        assert(o.request_capture_timing&&o.clock_timing.has_value()==expect_clock);format(fmt(r));
         while(!allow_capture && !stop.stop_requested())std::this_thread::sleep_for(1ms);
         if(stop.stop_requested())return;
         audio::TimePrediction s;s.utc_seconds=1000.25L;s.seconds_per_frame=1./r;s.uncertainty_seconds=.01;
@@ -40,12 +42,19 @@ struct Fake : local_audio::Driver {
     }
     void playback(std::uint32_t r,const std::string&,const audio::PlaybackCallback& cb,std::stop_token,
                   audio::StreamFormatCallback format,audio::ChannelMode ch,audio::Options o) override {
-        assert(ch==audio::ChannelMode::right_mono && o.follow_system_clock && o.timing_status && o.exclusive);
-        assert(o.transmit_gain==.5);format(fmt(r));assert(scheduled);
+        assert(ch==audio::ChannelMode::right_mono && o.follow_system_clock==expect_follow && o.timing_status && o.exclusive);
+        assert(o.clock_timing.has_value()==expect_clock);
+        assert(o.transmit_gain==.5);
+        auto negotiated=fmt(r);
+        if(!expect_follow || unknown_playback_timing){negotiated.timing_quality=audio::TimingQuality::unavailable;negotiated.timing_uncertainty_seconds=0;}
+        format(negotiated);assert(scheduled);
         std::array<float,4> b{};
         for(;;){auto n=cb(b);if(!n)break;played.insert(played.end(),b.begin(),b.begin()+n);}drained=true;
     }
-    void schedule(double epoch,std::stop_token) override {assert(epoch==2000);scheduled=true;}
+    void schedule(double epoch,std::stop_token) override {
+        assert(epoch==2000);scheduled=true;
+        if(!expect_follow)clock=epoch; // A blocking ordinary schedule returns at its date.
+    }
     double now_utc() override {return clock;}
     double minimum_lead() override {return 2;}
 };
@@ -75,9 +84,14 @@ int main(){
         bool rejected=false;try {local_audio::local_workspace_requirement(16896,16896,1,UINT64_MAX);}
         catch(const Error&){rejected=true;}assert(rejected);
     }
-    {
-        Fake f;Collector c;local_audio::Companion session(f,"test",65536,65536,100000,4,UINT64_MAX,[&](auto& m){c.put(m);});
-        auto cap=open(Kind::capture_open,1);session.accept(cap);c.wait(Kind::capture_format);
+    for(const bool declared:{true,false}) {
+        const auto open_stream=[&](Kind kind,std::uint64_t id){
+            auto result=open(kind,id);result.has_clock_policy=declared;
+            result.follow_system_clock=declared;if(!declared)result.clock_slew=0;
+            return result;
+        };
+        Fake f;f.expect_clock=f.expect_follow=declared;Collector c;local_audio::Companion session(f,"test",65536,65536,100000,4,UINT64_MAX,[&](auto& m){c.put(m);});
+        auto cap=open_stream(Kind::capture_open,1);session.accept(cap);c.wait(Kind::capture_format);
         Message cutoff;cutoff.kind=Kind::capture_cutoff;cutoff.stream=1;cutoff.first_frame=3;session.accept(cutoff);
         assert(c.wait(Kind::capture_cutoff_ack).status==1);f.allow_capture=true;
         std::this_thread::sleep_for(30ms);assert(c.count(Kind::capture_pcm)==0);
@@ -89,7 +103,7 @@ int main(){
         auto end=c.wait(Kind::capture_end);assert(end.status==0);
         // Late credit and stop for this just-completed stream are idempotent.
         session.accept(credit);Message stop;stop.kind=Kind::capture_stop;stop.stream=1;session.accept(stop);
-        auto play=open(Kind::playback_open,2);play.channel=1;play.exclusive=1;play.gain=.5;play.max_utc_error=.03;
+        auto play=open_stream(Kind::playback_open,2);play.channel=1;play.exclusive=1;play.gain=.5;play.max_utc_error=.03;
         session.accept(play);auto format=c.wait(Kind::playback_format);assert(format.prebuffer_frames==4 && format.window_frames>=4096);
         Message sched;sched.kind=Kind::playback_schedule;sched.stream=2;sched.epoch=2000;
         session.accept(sched);assert(c.wait(Kind::playback_scheduled).status==1);auto pc=c.wait(Kind::playback_credit);assert(pc.count==4096);
@@ -97,14 +111,15 @@ int main(){
         Message finish;finish.kind=Kind::playback_end;finish.stream=2;finish.first_frame=4;session.accept(finish);
         auto drain=c.wait(Kind::playback_drain);assert(drain.first_frame==4 && f.drained && f.played==pcm.pcm);
         // Rearm capture and playback after prior terminal events; stale IDs rejected.
-        f.allow_capture=false;session.accept(open(Kind::capture_open,3));c.wait(Kind::capture_format,1);
+        f.allow_capture=false;session.accept(open_stream(Kind::capture_open,3));c.wait(Kind::capture_format,1);
         cutoff.stream=3;cutoff.first_frame=4;session.accept(cutoff);assert(c.wait(Kind::capture_cutoff_ack,1).status==1);f.allow_capture=true;
         credit.stream=3;credit.count=4;session.accept(credit);c.wait(Kind::capture_pcm,2);assert(c.wait(Kind::capture_end,1).status==0);
-        f.scheduled=false;f.drained=false;f.played.clear();play.stream=4;session.accept(play);c.wait(Kind::playback_format,1);
+        f.clock=1000;f.scheduled=false;f.drained=false;f.played.clear();play.stream=4;session.accept(play);
+        assert(c.wait(Kind::playback_format,1).quality==(declared?1U:0U));
         const auto previous_credits=c.count(Kind::playback_credit);
         sched.stream=4;session.accept(sched);c.wait(Kind::playback_scheduled,1);c.wait(Kind::playback_credit,previous_credits);
         pcm.stream=4;session.accept(pcm);finish.stream=4;session.accept(finish);c.wait(Kind::playback_drain,1);
-        bool rejected=false;try {session.accept(open(Kind::capture_open,1));}catch(const Error&){rejected=true;}assert(rejected);
+        bool rejected=false;try {session.accept(open_stream(Kind::capture_open,1));}catch(const Error&){rejected=true;}assert(rejected);
         session.close();
     }
     {
@@ -115,11 +130,22 @@ int main(){
         Message credit;credit.kind=Kind::capture_credit;credit.stream=3;credit.count=4096;session.accept(credit);
         c.wait(Kind::capture_pcm);auto end=c.wait(Kind::capture_end);assert(end.status==1 && end.reason.find("full")!=std::string::npos);session.close();
     }
-    {
-        Fake f;f.allow_capture=true;Collector c;local_audio::Companion session(f,"test",65536,65536,100000,4,UINT64_MAX,[&](auto& m){c.put(m);});
+    for(const bool already_done:{false,true}) {
+        Fake f;f.early_eof=already_done;f.allow_capture=true;Collector c;local_audio::Companion session(f,"test",65536,65536,100000,4,UINT64_MAX,[&](auto& m){c.put(m);});
         auto cap=open(Kind::capture_open,4);session.accept(cap);c.wait(Kind::capture_format);std::this_thread::sleep_for(30ms);
         Message stop;stop.kind=Kind::capture_stop;stop.stream=4;session.accept(stop);
-        assert(c.wait(Kind::capture_end).status==1);assert(c.count(Kind::capture_pcm)==0);session.close();
+        // Reopening can race the old device's cancellation and end delivery.
+        session.accept(open(Kind::capture_open,5));
+        assert(c.wait(Kind::capture_end).status==1);c.wait(Kind::capture_format,1);
+        assert(c.count(Kind::capture_pcm)==0);
+        stop.stream=5;session.accept(stop);assert(c.wait(Kind::capture_end,1).status==1);session.close();
+    }
+    {
+        Fake f;f.unknown_playback_timing=true;Collector c;
+        local_audio::Companion session(f,"test",65536,65536,100000,4,UINT64_MAX,[&](auto& m){c.put(m);});
+        auto play=open(Kind::playback_open,1);play.channel=1;play.exclusive=1;play.gain=.5;play.max_utc_error=.03;
+        session.accept(play);
+        assert(c.wait(Kind::error).reason=="physical playback timing is unavailable");session.close();
     }
     {
         Fake f;f.allow_capture=true;Collector c;local_audio::Companion session(f,"test",65536,65536,4,4,UINT64_MAX,[&](auto& m){c.put(m);});

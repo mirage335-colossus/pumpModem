@@ -234,30 +234,17 @@ class NativeTests(unittest.TestCase):
         self.assertIsNone(self.server.worker)
 
     def test_native_file_import_and_cancel(self):
-        self.wait(lambda:any(item.get('text')=='Robust simulation ready' for item in self.snapshot['controls']))
-        self.assertFalse(self.control('Attach file')['enabled'])
-        self.assertFalse(self.control('Transmit')['enabled'])
-        self.assertTrue(any(tab['label']=='Robust setup' for tab in self.snapshot['tabs']))
-        message=next(item for item in self.snapshot['controls']
-                     if item['kind']=='text' and item.get('byteLimit')==4*1024*1024)
-        binary=next(item for item in self.snapshot['controls']
-                    if item['kind']=='text' and item.get('help','').startswith('Edit the first 16 message bytes'))
-        self.event(1,binary['id'],'00000000')
-        escaped='\\x00'*(256*1024+1)
-        self.event(1,message['id'],escaped)
-        current=next(item for item in self.snapshot['controls'] if item['id']==message['id'])
-        self.assertEqual(current['text'],escaped)
-        self.assertTrue(any(item.get('text','').startswith('Long text · 262145 bytes · FEC Off')
-                            for item in self.snapshot['controls']))
-        self.assertFalse(self.control('Cancel TX')['enabled'])
-        self.event(1,message['id'],'')
         self.select_fast()
+        message=self.control('Message')
+        draft='first line\nsecond line'
+        self.event(1,message['id'],draft)
+        self.assertEqual(self.control('Message')['text'],draft)
         fixture=bytes([0,1,2,3,255,192,128,68,97,116,97,80,117,109,112,10])
         (self.root/'input.bin').write_bytes(fixture)
-        self.event(4,self.control('Attach file')['id']);self.wait(lambda:bool(self.snapshot.get('service')))
+        self.event(4,self.control('Attach file…')['id']);self.wait(lambda:bool(self.snapshot.get('service')))
         self.event(13,self.snapshot['service']['id'],flags=2)
         self.assertFalse(self.snapshot.get('service'))
-        self.event(4,self.control('Attach file')['id']);self.wait(lambda:bool(self.snapshot.get('service')))
+        self.event(4,self.control('Attach file…')['id']);self.wait(lambda:bool(self.snapshot.get('service')))
         self.service('input.bin')
         self.wait(lambda:any(item['label']=='Source file' and item.get('text','').endswith('input.bin')
                              for item in self.snapshot['controls']))
@@ -277,7 +264,7 @@ class NativeTests(unittest.TestCase):
     def test_failed_import_can_be_retried(self):
         self.select_fast()
         (self.root/'input.bin').write_bytes(b'abc')
-        self.event(4,self.control('Attach file')['id']);self.wait(lambda:bool(self.snapshot.get('service')))
+        self.event(4,self.control('Attach file…')['id']);self.wait(lambda:bool(self.snapshot.get('service')))
         service=self.snapshot['service'];sequence=int(self.snapshot['ack'])+1
         event={'version':1,'kind':13,'generation':self.snapshot['generation'],'sequence':str(sequence),'target':service['id']}
         scope=self.server.worker.file_scope;original=scope.read
@@ -289,7 +276,7 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(code,400);self.assertIn(b'truncated',data)
         self.wait(lambda:int(self.snapshot['ack'])>=sequence)
         self.assertFalse(self.snapshot.get('service'))
-        self.event(4,self.control('Attach file')['id']);self.wait(lambda:bool(self.snapshot.get('service')))
+        self.event(4,self.control('Attach file…')['id']);self.wait(lambda:bool(self.snapshot.get('service')))
         self.service('input.bin')
         self.wait(lambda:any(item['label']=='Source file' and item.get('text','').endswith('input.bin')
                              for item in self.snapshot['controls']))

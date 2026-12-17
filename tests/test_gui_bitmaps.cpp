@@ -1,8 +1,6 @@
 #include "../src/gui/plot_render.hpp"
 #include "../src/gui/matrix/activity_window.hpp"
 #include "../src/gui/theme.hpp"
-#include "../src/gui/bitmap_sources.hpp"
-#include "../src/gui/control_layout.hpp"
 #include "../src/gui/terminal_bitmap.hpp"
 #include <array>
 #include <iostream>
@@ -309,7 +307,6 @@ void tiled_replay() {
         PlotSnapshot::constellation({{.25, .2}, {.75, 0}, {-.1, -.8}}, true),
         PlotSnapshot::waterfall(history), PlotSnapshot::waterfall(history, true),
         PlotSnapshot::qr(encode_qr("tile transfer")), PlotSnapshot::qr(encode_qr("tile transfer"), plots::QrBrightness::normal),
-        PlotSnapshot::codeword(16, 8)
     };
     for (const auto& source : sources) for (unsigned mode = 0; mode < 3; ++mode) {
         auto request = full_bitmap_request(77, 43, mode == 2, mode == 1);
@@ -393,128 +390,6 @@ void environmental_oscilloscope() {
           std::abs(std::stod(simulated.caption())-170.5)<.55 &&
           simulated.caption().find("/ 1024 samples")!=std::string::npos,
           "the simulated receiver waveform still reserves an unmeasured left half");
-}
-void pattern_evidence() {
-    const auto& controls=ui::console_screen();
-    const auto pattern=std::find_if(controls.begin(),controls.end(),[](const auto& c) {
-        return c.bitmap==ui::Bitmap::pattern_scores;
-    });
-    check(pattern!=controls.end(),"Pattern evidence declaration is missing");
-    for(const auto [width,height]:{std::pair{ui::min_width,ui::min_height},
-                                  std::pair{ui::default_width,ui::default_height},std::pair{1920,1200}})
-        for(const bool scope_visible:{false,true}) {
-            const auto layout=ui::control_layout(*pattern,{},width,height,controls,scope_visible);
-            check(layout.widget.h==layout.frame.h-30 && layout.widget.h>0 &&
-                  layout.widget.y+layout.widget.h<=layout.caption.y &&
-                  layout.caption.y+layout.caption.h==layout.frame.y+layout.frame.h,
-                  "Pattern evidence did not fill the plot slot alongside its single caption");
-        }
-    live::PatternStep step;
-    step.index=10;step.evidence_complete=true;
-    // An evolving-channel branch reverses the affine diagnostic preference.
-    // The plot must use the operational alternatives without reconstructing
-    // their ratio from the now nonoperational affine scores.
-    step.bit_evidence={std::log(6.),std::log(2.)};
-    step.operational_bit_evidence={0.,std::log(3.)};
-    step.operational_log_e=std::log(2.);step.operational_threshold=3.;
-    step.quiet_modes=5;step.quiet_energy=4.;step.quiet_threshold=8.;
-    const auto points=pattern_evidence_points(std::span(&step,1));
-    check(points.size()==1 && points[0].bit_log_e &&
-          std::abs((*points[0].bit_log_e)[0])<1e-12 &&
-          std::abs((*points[0].bit_log_e)[1]-std::log(3.))<1e-12,
-          "pattern alternatives lost the original-grid correction or counted bit mixture twice");
-    const auto complete=PlotSnapshot::pattern_evidence(points);
-    check(complete.caption()=="log E 0.693 / 3",
-          "pattern caption must fit the shared single-line bitmap caption");
-    auto admitted_points=points,rejected_points=points;
-    admitted_points[0].browser_admitted=true;rejected_points[0].browser_admitted=false;
-    const auto admitted_plot=PlotSnapshot::pattern_evidence(admitted_points);
-    const auto rejected_plot=PlotSnapshot::pattern_evidence(rejected_points);
-    const auto admitted_pixels=render(admitted_plot,full_bitmap_request(71,53,false,true));
-    const auto rejected_pixels=render(rejected_plot,full_bitmap_request(71,53,false,true));
-    check(admitted_points[0].bit_log_e==points[0].bit_log_e && rejected_points[0].bit_log_e==points[0].bit_log_e &&
-          admitted_pixels.pixels()!=rejected_pixels.pixels(),
-          "browser admission changed likelihoods or failed to draw a separate result marker");
-    check(admitted_pixels.pixels()[(38*71+70)*3]==theme::positive_tint.red &&
-          rejected_pixels.pixels()[(39*71+70)*3]==theme::negative_tint.red &&
-          admitted_plot.caption()=="Browser filter markers · 1/1" &&
-          rejected_plot.caption()=="Browser filter markers · 0/1",
-          "pattern browser result marker lacks a distinct visible legend and count");
-    auto rated=admitted_points;auto rejected_again=rejected_points;
-    rated.push_back(rejected_again.front());rated.back().slot=11;
-    const auto mixed=PlotSnapshot::pattern_evidence(rated);
-    check(mixed.caption(185)=="Browser filter markers · 1/2",
-          "pattern caption did not count both browser filter outcomes");
-    step.evidence_complete=false;
-    const auto incomplete=pattern_evidence_points(std::span(&step,1));
-    check(!incomplete[0].bit_log_e && !incomplete[0].quiet_energy,
-          "unscored slot fabricated zero evidence or quiet energy");
-    const auto blank=render(PlotSnapshot::pattern_evidence(incomplete),full_bitmap_request(71,53));
-    check(std::all_of(blank.pixels().begin(),blank.pixels().end(),[](auto value){return value==0;}),
-          "incomplete pattern slot painted scored evidence");
-    check(PlotSnapshot::pattern_evidence({}).caption()=="No scored public slots yet" &&
-          PlotSnapshot::pattern_evidence(incomplete).caption().find("incomplete")!=std::string::npos,
-          "empty/incomplete evidence has no honest status");
-    auto unrated=points;unrated[0].browser_admitted=true;
-    unrated[0].bit_log_e.reset();unrated[0].operational_log_e.reset();unrated[0].operational_threshold.reset();
-    const auto no_unrated_marker=PlotSnapshot::pattern_evidence(unrated);
-    check(no_unrated_marker.caption().find("Browser filter markers")==std::string::npos,
-          "an incomplete slot retained a browser admission result");
-
-    step.evidence_complete=true;
-    step.operational_bit_evidence[0]=std::numeric_limits<double>::quiet_NaN();
-    step.quiet_energy=std::numeric_limits<double>::infinity();
-    const auto invalid=pattern_evidence_points(std::span(&step,1));
-    check(invalid==pattern_evidence_points(std::span(&step,1)) &&
-          !invalid[0].bit_log_e && !invalid[0].quiet_energy,
-          "nonfinite receiver diagnostics leaked into the plot or churn its snapshot identity");
-    auto unsafe=points;
-    unsafe[0].bit_log_e=std::array{std::numeric_limits<double>::infinity(),0.};
-    unsafe[0].quiet_threshold=-1.;
-    check(render(PlotSnapshot::pattern_evidence(unsafe),full_bitmap_request(71,53)).pixels()==blank.pixels(),
-          "plot factory accepted invalid independent caller evidence");
-
-    auto gap=admitted_points;gap.push_back(rejected_points.front());gap.back().slot=12;
-    const auto gap_source=PlotSnapshot::pattern_evidence(gap);
-    const auto gap_image=render(gap_source,full_bitmap_request(71,53),false);
-    for(unsigned y=0;y<53;++y)
-        check(red(gap_image,35,y)<=theme::grid,"pattern plot connected evidence across a missing public slot");
-    gap.clear();
-    check(render(gap_source,full_bitmap_request(71,53),false).pixels()==gap_image.pixels(),
-          "pattern producer retained mutable input storage");
-    for(unsigned width:{1U,7U,71U})for(unsigned height:{1U,3U,53U})for(bool color:{false,true}) {
-        auto request=full_bitmap_request(width,height,false,color);
-        const auto full=render(gap_source,request,color);
-        BitmapImage tiled(width,height);
-        for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;) {
-            const auto count=std::min(3U,width-x);request.damage={x,y,count,1};
-            gap_source.paint(request,[&](unsigned px,unsigned py,PixelBlock block){tiled.blit(px,py,block);},color);
-            x+=count;
-        }
-        check(full.pixels()==tiled.pixels(),"pattern evidence changed with disjoint repaint or small viewport");
-    }
-    auto huge=points;huge[0].bit_log_e=std::array{-std::numeric_limits<double>::max(),std::numeric_limits<double>::max()};
-    huge[0].quiet_energy=std::numeric_limits<double>::max();huge[0].quiet_threshold=std::numeric_limits<double>::denorm_min();
-    (void)render(PlotSnapshot::pattern_evidence(huge),full_bitmap_request(71,53));
-    auto dynamic=points;
-    dynamic[0].bit_log_e=std::array{1e9,2e9};
-    dynamic[0].operational_log_e=2e9;
-    dynamic.push_back(points.front());
-    dynamic.back().slot++;
-    dynamic.back().bit_log_e=std::array{-55.,-50.};
-    dynamic.back().operational_log_e=-50.1;
-    const auto visible=render(PlotSnapshot::pattern_evidence(dynamic),full_bitmap_request(96,88,false,true));
-    bool visible_threshold=false;
-    for(unsigned y=2;y<58;++y)
-        visible_threshold|=red(visible,48,y)==theme::caution_tint.red;
-    check(visible_threshold,"strong evidence collapsed the admission threshold against the plot edge");
-    std::vector<live::PatternStep> history(80);
-    for(std::size_t i=0;i<history.size();++i)history[i].index=i;
-    const auto bounded=pattern_evidence_points(history);
-    check(bounded.size()==plots::pattern_evidence_capacity && bounded.front().slot==16 && bounded.back().slot==79,
-          "pattern evidence lost bounded retention or original public slot indices");
-    rejected([&]{auto reversed=points;reversed.push_back(points.front());
-        (void)PlotSnapshot::pattern_evidence(reversed);},"duplicate pattern indices were presented as chronological evidence");
 }
 void fitted_history() {
     plots::SpectrumHistory history;
@@ -852,7 +727,7 @@ int main(int argc,char** argv) {
             waterfall_resize();modeled_waterfall_timebase();simulated_waterfall_reference();detailed_waterfall_phase();
             std::cout<<"Focused waterfall display contracts passed\n";return 0;
         }
-        transfer_contract(); producer_lifetime(); tiled_replay(); measured_plots(); environmental_oscilloscope(); pattern_evidence(); resource_charts(); resource_activity_timeline(); gpu_activity_uses_selected_device(); waterfall_resize(); modeled_waterfall_timebase(); simulated_waterfall_reference(); detailed_waterfall_phase(); fitted_history(); qr_rendering();
+        transfer_contract(); producer_lifetime(); tiled_replay(); measured_plots(); environmental_oscilloscope(); resource_charts(); resource_activity_timeline(); gpu_activity_uses_selected_device(); waterfall_resize(); modeled_waterfall_timebase(); simulated_waterfall_reference(); detailed_waterfall_phase(); fitted_history(); qr_rendering();
         std::cout << "GUI bitmap contract and shared producer tests passed\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

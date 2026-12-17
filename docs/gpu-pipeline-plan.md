@@ -1,5 +1,10 @@
 # GPU-resident pipeline: implementation plan
 
+> Robust-specific commands, targets and results here refer to the
+> [pre-retirement implementation](robust-retirement.md).
+> Use the [current build guide](building.md#matrix-modem-accelerators)
+> for Matrix accelerator checks.
+
 This plan turns the [concepts to try later](gpu-strategy-playbook.md#concepts-to-try-later-move-the-pipeline-onto-the-gpu)
 into ordered, bounded work. It is written for an agent that starts without
 earlier context. Each phase lands independently and leaves the tree
@@ -125,17 +130,17 @@ with the kernels, and measure the effect at the smaller host allocation.
 
 | Piece | Location |
 | --- | --- |
-| Stage interface: `GainRankBulk::direct_ranks`, `DriftBulk::{staging, ridge, slopes}`, `VaryingBulk::{template_staging, statistics, batch_blocks}`, the factories `make_gain_rank`, `make_drift`, `make_varying`, `stage_decline`, `stage_host_bytes`, `record_stage_native`, and the receipt structs | [`src/triad_receiver_bulk.hpp`](../src/triad_receiver_bulk.hpp) |
-| Vulkan device, leases, plan and shader caches, the single compute queue, receipt accumulation (`add_stage_work`) | [`src/triad_vulkan_core.hpp`](../src/triad_vulkan_core.hpp), [`src/triad_vulkan_core.cpp`](../src/triad_vulkan_core.cpp) |
-| Family device sessions and their `automatic_<family>_qualified` constants | [`src/triad_vulkan_gain.cpp`](../src/triad_vulkan_gain.cpp), [`src/triad_vulkan_drift.cpp`](../src/triad_vulkan_drift.cpp), [`src/triad_vulkan_varying.cpp`](../src/triad_vulkan_varying.cpp); shaders in the `*_shaders.hpp` beside them |
-| Selection policy shared by the families | [`src/triad_vulkan_stages.hpp`](../src/triad_vulkan_stages.hpp) |
-| Native stages and where they call a device session | `rank_gain_timing` in [`src/triad_receiver_coarse.cpp`](../src/triad_receiver_coarse.cpp); `open_drift_device`, the drift stage and `score_varying_fine` in [`src/triad_receiver_fine.cpp`](../src/triad_receiver_fine.cpp); stage order and leases in `score_stages` in [`src/triad_receiver.cpp`](../src/triad_receiver.cpp) |
-| OpenCL NVFP4 route (dense FP4 coarse search, resident fine) | `src/triad_opencl_*`; kernels in [`src/triad_opencl_nvfp4_kernels.cu`](../src/triad_opencl_nvfp4_kernels.cu). Needs NVCC and an SM 12.0 device to run |
+| Stage interface: `GainRankBulk::direct_ranks`, `DriftBulk::{staging, ridge, slopes}`, `VaryingBulk::{template_staging, statistics, batch_blocks}`, the factories `make_gain_rank`, `make_drift`, `make_varying`, `stage_decline`, `stage_host_bytes`, `record_stage_native`, and the receipt structs | [`src/triad_receiver_bulk.hpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_bulk.hpp) |
+| Vulkan device, leases, plan and shader caches, the single compute queue, receipt accumulation (`add_stage_work`) | [`src/triad_vulkan_core.hpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_core.hpp), [`src/triad_vulkan_core.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_core.cpp) |
+| Family device sessions and their `automatic_<family>_qualified` constants | [`src/triad_vulkan_gain.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_gain.cpp), [`src/triad_vulkan_drift.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_drift.cpp), [`src/triad_vulkan_varying.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_varying.cpp); shaders in the `*_shaders.hpp` beside them |
+| Selection policy shared by the families | [`src/triad_vulkan_stages.hpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_stages.hpp) |
+| Native stages and where they call a device session | `rank_gain_timing` in [`src/triad_receiver_coarse.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_coarse.cpp); `open_drift_device`, the drift stage and `score_varying_fine` in [`src/triad_receiver_fine.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_fine.cpp); stage order and leases in `score_stages` in [`src/triad_receiver.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver.cpp) |
+| OpenCL NVFP4 route (dense FP4 coarse search, resident fine) | `src/triad_opencl_*`; kernels in [`src/triad_opencl_nvfp4_kernels.cu`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_kernels.cu). Needs NVCC and an SM 12.0 device to run |
 | CUDA route | `src/triad_tensor_*` |
-| Probe: flags, receipts, JSON keys | [`tools/triad-receiver-probe.cpp`](../tools/triad-receiver-probe.cpp); receipt validation in [`tools/triad_native.py`](../tools/triad_native.py) |
+| Probe: flags, receipts, JSON keys | [`tools/triad-receiver-probe.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad-receiver-probe.cpp); receipt validation in [`tools/triad_native.py`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad_native.py) |
 | Device tests | `test_triad_vulkan` modes `--core`, `--gain-rank`, `--drift`, `--varying`, `--segmented`, `--segmented-benchmark`; sources `tests/triad_vulkan_*_checks.cpp` |
-| Receipt comparison | [`tools/triad_receipt_compare.py`](../tools/triad_receipt_compare.py) |
-| Ridge benchmark | [`tools/triad_drift_ridge_bench.cpp`](../tools/triad_drift_ridge_bench.cpp) |
+| Receipt comparison | [`tools/triad_receipt_compare.py`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad_receipt_compare.py) |
+| Ridge benchmark | [`tools/triad_drift_ridge_bench.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad_drift_ridge_bench.cpp) |
 
 **Adding a receipt field** touches five places: the struct in
 `triad_receiver_bulk.hpp`; `add_stage_work` in `triad_vulkan_core.hpp` and

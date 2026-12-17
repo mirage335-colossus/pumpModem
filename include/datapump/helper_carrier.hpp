@@ -68,7 +68,7 @@ struct PowerReference {
     std::optional<double> data_mean_power;
     bool punctuate=true;
     std::optional<long double> helper_start_seconds,helper_end_seconds;
-    // Coordinates match Generator::mix. False excludes inactive Robust gaps.
+    // Coordinates match Generator::mix. False excludes inactive DATA gaps.
     std::function<bool(long double)> active;
 };
 // The reusable geometry check for a fixed Helper power and gate reference.
@@ -99,7 +99,7 @@ inline long double power_reference_node(const PowerReference& reference,unsigned
 // The configured power is the active composite average. Lead/tail and gaps
 // are excluded. The existing ratio ceiling applies to the helper remainder.
 double effective_helper_power(const Options&);
-// Average the actual shaped auxiliary envelope independently from the Robust
+// Average the actual shaped auxiliary envelope independently from the DATA
 // amplitude calculation. Straight-tone levels remain the constants above.
 MeanPower mean_power(const Options&,bool pilot_dwell_gating=false,const PowerReference* reference=nullptr);
 struct ReferenceLevel {
@@ -123,7 +123,7 @@ void validate(const Options&);
 // helper power returns unity. An actual active-waveform reference freezes
 // metadata/gate calibration before PCM is emitted.
 double calibrated_data_gain(const Options&,bool pilot_dwell_gating=false,const PowerReference* reference=nullptr);
-// Throws when the helper cannot fit; callers may retain their unchanged Robust
+// Throws when the helper cannot fit; callers may retain their unchanged DATA
 // path and report that helper configuration unavailable. Never retunes data.
 // A nonzero minimum_high_frequency_hz adds a High-only caller-supplied
 // placement floor (e.g. a separately qualified capture-converter stopband).
@@ -169,7 +169,7 @@ public:
     Generator(Options,Plan,std::uint64_t epoch=0,bool punctuate=true,
               std::optional<Crypto> time_key={});
     // seconds is the caller's waveform calendar since epoch. Live playback
-    // and sampled simulation use the SAME Robust source coordinate as DATA/
+    // and sampled simulation use the same source coordinate as DATA/
     // FHSS; an adjustable playback resampler includes its continuous UTC rate
     // correction here; receiver DATA clock inference remains a separate stage.
     // Payload PCM is assumed bounded by [-1,1]. Disabled mixing is bit exact.

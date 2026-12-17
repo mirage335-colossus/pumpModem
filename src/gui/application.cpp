@@ -8,7 +8,7 @@
 #include "matrix/controller.hpp"
 #include "matrix/activity_window.hpp"
 #include "matrix/screen.hpp"
-#include "bitmap_sources.hpp"
+#include "plot_render.hpp"
 #include "gui_smoke.hpp"
 #include "../audio_trace.hpp"
 #include "audio_diagnostic.hpp"
@@ -16,8 +16,6 @@
 #include <thread>
 #include <cstdio>
 #include <cstdlib>
-#include "inspection_page.hpp"
-#include "link_planner_page.hpp"
 #include "text_policy.hpp"
 #include "screen_overlay.hpp"
 #include "datapump/tuning.hpp"
@@ -39,28 +37,23 @@ bool is_matrix_page(ui::Page page) {
            page==ui::Page::matrix_fhss||page==ui::Page::matrix_test_suite;
 }
 bool starts_in_matrix(const Launch& launch) {
-    return !launch.require_gpu&&!launch.finite_duplex&&!launch.smoke&&
-        (launch.matrix_link||is_matrix_page(launch.page));
+    if(launch.page==ui::Page::fast_modem||launch.page==ui::Page::fast_simulation)return false;
+    return launch.matrix_link||is_matrix_page(launch.page)||launch.simulation||launch.simulation_only||launch.smoke;
 }
 constexpr WindowSizing matrix_window_sizing{
     .width=ui::default_width,.height=ui::matrix_default_height,
     .min_width=ui::min_width,.min_height=ui::matrix_min_height,.fit_display_height=true};
 }
 struct Application::Impl {
-    explicit Impl(const Launch& launch):controller({launch.simulation||launch.smoke,launch.smoke,launch.settings,launch.require_gpu,launch.finite_duplex,launch.simulation_only}),
+    explicit Impl(const Launch& launch):controller(!launch.smoke),
         fast_controller([this] {
-            if(legacy_controller.active())return false;
-            // The first attempt can initiate asynchronous device closure.
-            // Remember that attempt even before its acknowledgement arrives.
-            audio_suspended=true;return controller.try_suspend_capture();
+            return !legacy_controller.active()&&!matrix_controller.active()&&controller.can_start_audio();
         },launch.simulation_only),legacy_controller([this] {
-            if(fast_controller.active())return false;
-            audio_suspended=true;return controller.try_suspend_capture();
+            return !fast_controller.active()&&!matrix_controller.active()&&controller.can_start_audio();
         }),matrix_controller([this] {
-            if(fast_controller.active()||legacy_controller.active())return false;
-            audio_suspended=true;return controller.try_suspend_capture();
+            return !fast_controller.active()&&!legacy_controller.active()&&controller.can_start_audio();
         },[this] {return controller.selected_matrix_key();},launch.simulation_only,[this] {return resources.history();}) {
-        if(launch.simulation)matrix_controller.select(ui::Field::matrix_source,"simulation");
+        if(launch.simulation||launch.smoke)matrix_controller.select(ui::Field::matrix_source,"simulation");
         if(launch.matrix_link)matrix_controller.load_link_settings(*launch.matrix_link);
         if(controller.matrix_key_ready())matrix_key_selection={controller.field(ui::Field::key).selected,
             controller.field(ui::Field::key_path).text};
@@ -74,11 +67,8 @@ struct Application::Impl {
     legacy_ui::Controller legacy_controller;
     ResourceMonitor resources;
     matrix_ui::Controller matrix_controller;
-    bool audio_suspended=false;
     std::size_t device_count=0;
-    BitmapSources bitmaps;
     Clock::time_point next=Clock::now(),next_presentation=next,started=next,completed=next;
-    std::unique_ptr<Smoke> smoke;
     bool started_session=false,passed=false;
     std::string traced_error;
     Clock::time_point next_trace=Clock::now();
@@ -106,16 +96,13 @@ struct Application::Impl {
         if(shellcode_mode.checked==value)return;
         shellcode_mode.checked=value;
         if(!value)revoke_clipboard();
-        controller.set_shellcode_mode(value&&!matrix_selected());
         fast_controller.set_shellcode_mode(value&&!matrix_selected());
         legacy_controller.set_shellcode_mode(value&&!matrix_selected());
         matrix_controller.set_shellcode_mode(value&&matrix_selected());
-        bitmaps.update(controller);
         ++presentation_revision;
     }
     bool fast_selected() const {return fast_mode.selected=="fast";}
     bool legacy_selected() const {return fast_mode.selected=="legacy";}
-    bool regular_selected() const {return fast_mode.selected=="robust";}
     bool matrix_selected() const {return fast_mode.selected=="matrix";}
     void update_shellcode_availability() {
         shellcode_mode.enabled=developer_mode.checked&&(!matrix_selected()||matrix_controller.private_ready());
@@ -151,56 +138,30 @@ struct Application::Impl {
         matrix_private=matrix_controller.private_ready();
         update_shellcode_availability();
     }
-    ui::Page regular_page=ui::Page::console;
     std::uint64_t mode_generation=0,next_service=0;
-    struct ServiceRoute {std::uint64_t original,generation;ui::ScreenScope source;bool matrix;std::shared_ptr<bool> valid;ui::ServiceKind kind;};
+    struct ServiceRoute {std::uint64_t original,generation;ui::ScreenScope source;std::shared_ptr<bool> valid;ui::ServiceKind kind;};
     bool service_completions_enabled=false;
     std::map<std::pair<ui::ScreenScope,std::uint64_t>,std::uint64_t> service_completion_routes;
     std::map<std::uint64_t,ServiceRoute> service_routes;
     ui::Page page=ui::Page::console;
-    struct Document {
-        std::shared_ptr<const Inspection> model;
-        std::shared_ptr<const ui::DocumentNode> root;
-        std::size_t first=0;
-        int width=0;
-        bool closing=false;
-        std::string pending;
-    };
-    std::map<ui::Page,Document> documents;
-    struct PlannerDocument {
-        std::shared_ptr<const planner::Model> model;
-        std::shared_ptr<const planner::Model> previous;
-        std::shared_ptr<const ui::DocumentNode> root;
-        int width=0;
-        bool details=false,draft=false,closing=false,can_load=false,can_sample=false;
-    } planner_document;
 };
 const Application::Impl::Modem Application::Impl::modems[]={
     {"fast","Fast Modem",[](const Impl& app){return app.fast_controller.simulation_startup();}},
-    {"robust","Robust Modem",[](const Impl& app){return app.controller.simulation_startup();}},
     {"legacy","Legacy Modem",nullptr},
     {"matrix","Matrix Modem",[](const Impl& app){return app.matrix_controller.simulation_startup();}}
 };
 Application::Application(Launch options):launch(std::move(options)),impl_(std::make_unique<Impl>(launch)) {
     // Smoke runs exercise every page; ordinary launches start with the simpler view.
     impl_->developer_mode.checked=launch.smoke;
-    impl_->controller.set_developer_mode(launch.smoke);
     impl_->fast_controller.set_developer_mode(launch.smoke);
     impl_->shellcode_mode.visible=launch.smoke;
-    const bool robust_required=launch.require_gpu||launch.finite_duplex;
     for(const auto& modem:Impl::modems) {
         std::string label=modem.label;
         const bool supports_mode=!launch.simulation_only||modem.simulation_startup;
         if(!supports_mode)label+=" · live audio only";
-        impl_->fast_mode.options.push_back({modem.id,std::move(label),
-            supports_mode&&(!robust_required||std::string_view(modem.id)=="robust")});
+        impl_->fast_mode.options.push_back({modem.id,std::move(label),supports_mode});
     }
-    // Explicit Robust simulation/settings/page launches keep their requested work.
-    if(starts_in_matrix(launch))
-        impl_->fast_mode.selected="matrix";
-    else
-        impl_->fast_mode.selected=robust_required||launch.simulation_only||launch.simulation||launch.smoke||
-            launch.settings||launch.page!=ui::Page::console?"robust":"fast";
+    impl_->fast_mode.selected=starts_in_matrix(launch)?"matrix":"fast";
     impl_->fast_mode.enabled=std::ranges::count_if(impl_->fast_mode.options,&ui::Option::enabled)>1;
     impl_->update_shellcode_availability();
     select_page(launch.page);
@@ -215,9 +176,7 @@ ui::SimulationStartup Application::simulation_startup() const {
 }
 WindowSizing initial_window_sizing(const Launch& options) {
     if(starts_in_matrix(options))return matrix_window_sizing;
-    const bool fast=!(options.require_gpu||options.finite_duplex||options.simulation_only||options.simulation||
-        options.smoke||options.settings||options.matrix_link||options.page!=ui::Page::console);
-    return fast?WindowSizing{ui::default_width,ui::fast_default_height,ui::min_width,ui::fast_min_height}:WindowSizing{};
+    return {ui::default_width,ui::fast_default_height,ui::min_width,ui::fast_min_height};
 }
 WindowSizing Application::window_sizing() const {
     if(impl_->fast_selected())return {ui::default_width,ui::fast_default_height,ui::min_width,ui::fast_min_height};
@@ -235,11 +194,8 @@ void Application::start() {
     }
     impl_->started_session=true;
     impl_->next=impl_->next_presentation=impl_->started=Clock::now();
-    if(launch.smoke)impl_->smoke=std::make_unique<Smoke>();
-    impl_->controller.start(impl_->regular_selected());
-    if(impl_->regular_selected()||impl_->matrix_selected())impl_->resources.start();
-    impl_->audio_suspended=!impl_->regular_selected();
-    impl_->bitmaps.update(impl_->controller);
+    impl_->controller.start();
+    if(impl_->matrix_selected())impl_->resources.start();
     if(impl_->fast_selected()&&!launch.simulation&&!launch.smoke)impl_->fast_controller.set_selected(true);
     if(impl_->matrix_selected()&&!launch.smoke)impl_->matrix_controller.selected(true);
 }
@@ -247,14 +203,9 @@ bool Application::tick() {
     const auto now=Clock::now();
     if(now>=impl_->next) {
         impl_->next=now+std::chrono::milliseconds(40);
-        if(impl_->started_session&&(impl_->regular_selected()||impl_->matrix_selected())&&!closing())impl_->resources.start();
-        const bool expanded_spectrum = impl_->overlay && std::ranges::any_of(impl_->overlay->controls, [](const auto& control) {
-            return control.bitmap==ui::Bitmap::waterfall_detail || control.bitmap==ui::Bitmap::waterfall_helper_detail;
-        });
-        // A pending keyfile operation invalidates Matrix's key this poll.
-        // Wait for auxiliary workers to release audio before using the input.
-        impl_->controller.poll(expanded_spectrum,impl_->regular_selected()&&impl_->page==ui::Page::planner,
-            !impl_->auxiliary_active());
+        if(impl_->started_session&&impl_->matrix_selected()&&!closing())impl_->resources.start();
+        // Key generation may use the microphone only after all modem workers release it.
+        impl_->controller.poll(!impl_->auxiliary_active());
         const auto& devices=impl_->controller.audio_devices();
         if(impl_->device_count!=devices.size()) {
             impl_->fast_controller.set_devices(devices);impl_->legacy_controller.set_devices(devices);
@@ -262,21 +213,15 @@ bool Application::tick() {
             impl_->device_count=devices.size();
         }
         impl_->sync_matrix_key();
-        impl_->fast_controller.poll();impl_->legacy_controller.poll();impl_->matrix_controller.poll();impl_->bitmaps.update(impl_->controller);
-        if(impl_->audio_suspended&&!impl_->auxiliary_active()&&impl_->regular_selected()) {
-            impl_->controller.resume_capture();impl_->audio_suspended=false;
-        }
+        impl_->fast_controller.poll();impl_->legacy_controller.poll();impl_->matrix_controller.poll();
         ++impl_->poll_count;
-        if(impl_->smoke&&!closing()) {
-            impl_->smoke->step(impl_->controller, &impl_->bitmaps);
-            if(!impl_->passed&&impl_->smoke->done()) {
-                impl_->passed=true;impl_->completed=now;select_page(launch.page);
-                std::cout<<"Shared GUI smoke passed: editor controls, dropdowns, declarations and native Robust session.\n";
-            }
+        if(launch.smoke&&impl_->started_session&&!closing()) {
             if(!impl_->passed) {
-                const auto& definitions=ui::pages();
-                select_page(definitions[static_cast<std::size_t>(std::chrono::duration<double>(now-impl_->started).count())%definitions.size()].id);
-            } else if(std::chrono::duration<double>(now-impl_->completed).count()>=launch.hold)close();
+                check_smoke_controls(*this);
+                impl_->passed=true;impl_->completed=now;select_page(launch.page);
+                std::cout<<"Shared GUI smoke passed: editor controls, dropdowns and modem selection.\n";
+            }
+            if(std::chrono::duration<double>(now-impl_->completed).count()>=launch.hold)close();
         }
     }
     if(now<impl_->next_presentation)return false;
@@ -298,7 +243,6 @@ void Application::edit(ui::Field field,std::string text) {
     if(legacy_ui::owns(field)) {if(impl_->legacy_selected())impl_->legacy_controller.edit(field,std::move(text));}
     else if(fast_ui::owns(field)) {if(impl_->fast_selected()&&!impl_->legacy_controller.active())impl_->fast_controller.edit(field,std::move(text));}
     else if(matrix_ui::owns(field)) {if(impl_->matrix_selected())impl_->matrix_controller.edit(field,std::move(text));}
-    else if(impl_->regular_selected()&&!impl_->auxiliary_active())impl_->controller.edit(field,std::move(text));
 }
 void Application::edit(const ui::Control& declaration,std::string text) {
     if(declaration.field==ui::Field::count||declaration.read_only||!accepts_input(declaration))return;
@@ -324,7 +268,6 @@ void Application::preset(const ui::Control& declaration,const std::string& id) {
         return;
     }
     edit(declaration,found->id);
-    if(!fast_ui::owns(declaration.field)&&!legacy_ui::owns(declaration.field))impl_->controller.commit_target(declaration.field);
 }
 void Application::select(ui::Field field,std::string id) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
@@ -336,11 +279,6 @@ void Application::select(ui::Field field,std::string id) {
         impl_->revoke_clipboard();
         // A received-content exception must be explicitly enabled in Matrix.
         if(impl_->matrix_selected()||id=="matrix")impl_->set_shellcode(false);
-        if(impl_->regular_selected()) {
-            impl_->regular_page=impl_->page;
-            impl_->audio_suspended=true;
-            (void)impl_->controller.try_suspend_capture();
-        }
         if(impl_->legacy_selected())impl_->legacy_controller.selected(false);
         if(impl_->fast_selected())impl_->fast_controller.set_selected(false);
         if(impl_->matrix_selected())impl_->matrix_controller.selected(false);
@@ -352,12 +290,6 @@ void Application::select(ui::Field field,std::string id) {
             impl_->fast_controller.set_selected(true);
         if(impl_->matrix_selected()&&impl_->started_session&&!launch.smoke)
             impl_->matrix_controller.selected(true);
-        if(impl_->regular_selected()) {
-            select_page(impl_->regular_page);
-            if(impl_->audio_suspended&&!impl_->auxiliary_active()) {
-                impl_->controller.resume_capture();impl_->audio_suspended=false;
-            }
-        }
         ++impl_->presentation_revision;
     } else if(field==ui::Field::matrix_key) {
         if(impl_->matrix_key_controls_available()) {
@@ -374,9 +306,7 @@ void Application::select(ui::Field field,std::string id) {
         impl_->matrix_controller.select(field,std::move(id));
         if(!page_visible(page()))select_page(ui::Page::console);
     }
-    else if(impl_->regular_selected()&&!impl_->auxiliary_active()) {
-        impl_->controller.select(field,std::move(id));impl_->sync_matrix_key();
-    }
+
 }
 void Application::select(const ui::Control& declaration,std::string id) {
     if((declaration.kind==ui::Kind::choice||declaration.kind==ui::Kind::list)&&accepts_input(declaration))
@@ -395,7 +325,6 @@ void Application::toggle(ui::Field field,bool value) {
     } else if(field==ui::Field::developer_mode) {
         if(impl_->developer_mode.checked==value)return;
         impl_->developer_mode.checked=value;
-        impl_->controller.set_developer_mode(value);
         impl_->fast_controller.set_developer_mode(value);
         impl_->shellcode_mode.visible=value;
         if(!value)impl_->set_shellcode(false);
@@ -405,7 +334,7 @@ void Application::toggle(ui::Field field,bool value) {
     } else if(field==ui::Field::shellcode_mode) {
         if(impl_->developer_mode.checked&&(!value||!impl_->matrix_selected()||impl_->matrix_controller.private_ready()))
             impl_->set_shellcode(value);
-    } else if(impl_->regular_selected()&&!impl_->auxiliary_active())impl_->controller.toggle(field,value);
+    }
 }
 void Application::toggle(const ui::Control& declaration,bool value) {
     if(declaration.kind==ui::Kind::toggle&&accepts_input(declaration))toggle(declaration.field,value);
@@ -428,7 +357,6 @@ void Application::activate(ui::Command command) {
                 show_overlay(ui::qr_overlay_definition(ui::Bitmap::fast_qr,ui::ScreenScope::fast));
             else if(impl_->matrix_selected())
                 show_overlay(ui::qr_overlay_definition(ui::Bitmap::matrix_qr,ui::ScreenScope::matrix));
-            else show_overlay(ui::qr_overlay_definition());
         }
         return;
     }
@@ -449,16 +377,6 @@ void Application::activate(ui::Command command) {
         if(!page_visible(page()))select_page(ui::Page::console);
         return;
     }
-    if(!impl_->regular_selected()||impl_->auxiliary_active())return;
-    if(command==ui::Command::toggle_waterfall_expanded) {
-        if(!enabled(command))return;
-        if(impl_->overlay)dismiss_overlay();else show_overlay(ui::waterfall_overlay_definition());
-    } else if(command==ui::Command::toggle_helper_waterfall_expanded) {
-        if(!enabled(command))return;
-        if(impl_->overlay)dismiss_overlay();else show_overlay(ui::helper_waterfall_overlay_definition());
-    } else if(command==ui::Command::dismiss_overlay) {
-        dismiss_overlay();
-    } else {impl_->controller.activate(command);impl_->sync_matrix_key();}
 }
 void Application::activate(const ui::Control& declaration) {
     if(accepts_input(declaration))activate(declaration.command);
@@ -506,7 +424,7 @@ void Application::navigate(ui::Page page) {if(accepts_surface(0))select_page(pag
 ui::ControlLayout Application::control_layout(const ui::Control& declaration,int width,int height,
         std::span<const ui::Control> declarations) const {
     return ui::control_layout(declaration,control(declaration).state,width,height,declarations,
-                              field(ui::Field::transmit_scope).visible,field(ui::Field::force_transmit).visible,
+                              false,false,
                               page_bounds(width,height),impl_->matrix_selected()&&impl_->developer_mode.checked);
 }
 ui::Rect Application::page_bounds(int width,int height) const {
@@ -561,7 +479,7 @@ bool Application::page_visible(ui::Page page) const {
         if(page!=ui::Page::console&&!matrix_page)return false;
         if(launch.simulation_only&&page==ui::Page::matrix_transmission)return false;
         if(page==ui::Page::matrix_fhss)return field(ui::Field::matrix_fhss).selected=="fake-list";
-    } else if(!impl_->regular_selected()||fast_page||matrix_page)return false;
+    } else return false; // Legacy has no tab pages.
     const auto& definitions=ui::pages();
     const auto found=std::find_if(definitions.begin(),definitions.end(),[&](const auto& item){return item.id==page;});
     return found!=definitions.end()&&(!found->developer_only||impl_->developer_mode.checked);
@@ -588,28 +506,18 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
        page()!=ui::Page::console)
         view.visible=false;
     if(!declaration.surface&&!declaration.persistent&&!page_visible(declaration.page))view.visible=false;
-    if(!declaration.surface&&(declaration.field==ui::Field::planner_target||declaration.field==ui::Field::planner_command||
-                             declaration.field==ui::Field::search_arithmetic||declaration.field==ui::Field::receiver_strategy||
-                             declaration.field==ui::Field::receiver_cpu_budget))
-        view.visible=view.visible&&page()==ui::Page::planner;
     if(declaration.surface) {
         view.visible=view.visible&&impl_->overlay&&impl_->overlay->generation==declaration.surface;
     }
     view.enabled=view.enabled&&accepts_surface(declaration.surface);
-    if(declaration.field==ui::Field::wrong_key_admission) {
-        view.visible=view.visible&&impl_->regular_selected();
-        view.enabled=view.enabled&&impl_->regular_selected();
-    }
     if(declaration.field==ui::Field::gpu) {
         if(impl_->auxiliary_active())view.enabled=false;
         if(impl_->matrix_selected())view.visible=false;
     }
-    if(declaration.field==ui::Field::live_noise_dbfs_hz&&field(ui::Field::simulation).selected=="yes")
-        view.enabled=false;
     if(declaration.kind==ui::Kind::label&&declaration.field!=ui::Field::count) {
         view.label=state.text;
-        if(declaration.field==ui::Field::fast_status || declaration.field==ui::Field::status) {
-            const auto& key_notice=field(declaration.field==ui::Field::fast_status?ui::Field::fast_key_path:ui::Field::key_path).text;
+        if(declaration.field==ui::Field::fast_status) {
+            const auto& key_notice=field(ui::Field::fast_key_path).text;
             if(key_notice.starts_with("WARNING: OS-only entropy") && !view.label.starts_with("WARNING: OS-only entropy"))
                 view.label="WARNING: OS-only entropy · "+view.label;
             else if(key_notice.starts_with("WARNING - Amateur") && view.label.find("Public amateur key")==std::string::npos)
@@ -618,11 +526,7 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     }
     if(declaration.kind==ui::Kind::text&&!state.display_text.empty()) {
         if(declaration.field==ui::Field::matrix_signal_detail)view.label=state.display_text;
-        else if(declaration.field==ui::Field::doppler)view.label="Doppler · "+state.display_text;
-        else if(declaration.field==ui::Field::helper_power)view.label="Helper Carrier Power · "+state.display_text;
-        else if(declaration.field==ui::Field::snr||declaration.field==ui::Field::planner_target)
-            view.label+=" · Budget target "+state.display_text;
-        else if(declaration.field==ui::Field::audio_sample_rate||declaration.field==ui::Field::matrix_message_bits)
+        else if(declaration.field==ui::Field::matrix_message_bits)
             view.label+=" · "+state.display_text;
     }
     if(declaration.kind==ui::Kind::text&&
@@ -650,8 +554,7 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
             view.visible=view.visible&&impl_->matrix_controller.has_attachment();
     }
     if(declaration.scope==ui::ScreenScope::regular) {
-        view.visible=view.visible&&impl_->regular_selected();
-        view.enabled=view.enabled&&!impl_->auxiliary_active();
+        view.visible=view.enabled=false;
     } else if(declaration.scope==ui::ScreenScope::fast) {
         view.visible=view.visible&&impl_->fast_selected();
         view.enabled=view.enabled&&!impl_->legacy_controller.active();
@@ -706,13 +609,15 @@ const ui::FieldState& Application::field(ui::Field field) const {
         return state;
     }
     if(matrix_ui::owns(field))return impl_->matrix_controller.field(field);
-    if(field==ui::Field::gpu&&!impl_->regular_selected()) {
+    if(field==ui::Field::gpu) {
         static const ui::FieldState unavailable{.enabled=false};
         return unavailable;
     }
     if(legacy_ui::owns(field))return impl_->legacy_controller.field(field);
     if(fast_ui::owns(field))return impl_->fast_controller.field(field);
-    return field==ui::Field::developer_mode?impl_->developer_mode:impl_->controller.field(field);
+    if(field==ui::Field::developer_mode)return impl_->developer_mode;
+    static const ui::FieldState unbound{.enabled=false,.visible=false};
+    return unbound;
 }
 bool Application::enabled(ui::Command command) const {
     if(command==ui::Command::dismiss_overlay)return !closing()&&bool(impl_->overlay);
@@ -728,12 +633,7 @@ bool Application::enabled(ui::Command command) const {
     if(legacy_ui::owns(command))return impl_->legacy_selected()&&impl_->legacy_controller.enabled(command);
     if(fast_ui::owns(command))return impl_->fast_selected()&&!impl_->legacy_controller.active()&&impl_->fast_controller.enabled(command);
     if(matrix_ui::owns(command))return impl_->matrix_selected()&&impl_->matrix_controller.enabled(command);
-    if(!impl_->regular_selected()||impl_->auxiliary_active())return false;
-    if(command==ui::Command::toggle_qr_expanded)return !closing()&&page()==ui::Page::console;
-    if(command==ui::Command::toggle_waterfall_expanded)return !closing()&&page()==ui::Page::console;
-    if(command==ui::Command::toggle_helper_waterfall_expanded)return !closing()&&page()==ui::Page::console&&impl_->controller.spectrum_helper_band().has_value();
-    if(command==ui::Command::dismiss_overlay)return !closing()&&bool(impl_->overlay);
-    return impl_->controller.enabled(command);
+    return false;
 }
 std::string Application::command_label(ui::Command command) const {
     if(legacy_ui::owns(command))return impl_->legacy_controller.command_label();
@@ -745,7 +645,7 @@ void Application::complete_service(ui::ServiceResult result) {
     if(found==impl_->service_routes.end())return;
     const auto global=result.id;
     const auto route=found->second;impl_->service_routes.erase(found);result.id=route.original;
-    const bool active_mode=route.source==ui::ScreenScope::fast?impl_->fast_selected():route.matrix?impl_->matrix_selected():impl_->regular_selected();
+    const bool active_mode=route.source==ui::ScreenScope::fast?impl_->fast_selected():impl_->matrix_selected();
     if(route.generation!=impl_->mode_generation||!active_mode)result.cancelled=true;
     result.track_completion=result.track_completion&&impl_->service_completions_enabled&&
         route.kind==ui::ServiceKind::save_file&&!result.cancelled;
@@ -779,8 +679,7 @@ std::vector<ui::ServiceRequest> Application::take_services() {
     const auto collect=[&](std::vector<ui::ServiceRequest> incoming,ui::ScreenScope source) {
         for(auto& request:incoming) {
             const bool fast=source==ui::ScreenScope::fast,matrix_owned=source==ui::ScreenScope::matrix;
-            const bool matrix=!fast&&impl_->matrix_selected();
-            if(!(fast?impl_->fast_selected():matrix_owned?matrix:impl_->regular_selected()||matrix)) {
+            if(!(fast?impl_->fast_selected():impl_->matrix_selected())) {
                 ui::ServiceResult cancelled{request.id,true,{},{}};
                 if(fast)impl_->fast_controller.complete_service(std::move(cancelled));
                 else if(matrix_owned)impl_->matrix_controller.complete_service(std::move(cancelled));
@@ -790,7 +689,7 @@ std::vector<ui::ServiceRequest> Application::take_services() {
             const auto id=++impl_->next_service;
             auto valid=request.kind==ui::ServiceKind::clipboard?std::make_shared<bool>(true):nullptr;
             request.valid=valid;
-            impl_->service_routes.emplace(id,Impl::ServiceRoute{request.id,impl_->mode_generation,source,matrix,std::move(valid),request.kind});
+            impl_->service_routes.emplace(id,Impl::ServiceRoute{request.id,impl_->mode_generation,source,std::move(valid),request.kind});
             request.id=id;result.push_back(std::move(request));
         }
     };
@@ -802,7 +701,6 @@ void Application::report_error(std::string message) {
     if(impl_->legacy_selected())impl_->legacy_controller.report_error(std::move(message));
     else if(impl_->fast_selected())impl_->fast_controller.report_error(std::move(message));
     else if(impl_->matrix_selected())impl_->matrix_controller.report_error(std::move(message));
-    else impl_->controller.report_error(std::move(message));
 }
 std::uint64_t Application::revision() const { return impl_->controller.revision()+impl_->fast_controller.revision()+impl_->legacy_controller.revision()+impl_->matrix_controller.revision()+impl_->presentation_revision; }
 std::uint64_t Application::poll_count() const { return impl_->poll_count; }
@@ -811,26 +709,20 @@ void Application::select_page(ui::Page page) {
         if(impl_->matrix_selected()&&page!=impl_->page)impl_->matrix_controller.end_history_drag();
         if(impl_->page!=page&&impl_->overlay&&impl_->overlay->policy.dismiss_on_page_change)dismiss_overlay();
         impl_->page=page;
-        if(page==ui::Page::planner&&!closing())impl_->controller.request_link_plan();
     }
 }
 ui::Page Application::page() const { return impl_->page; }
 bool Application::smoke_passed() const { return impl_->passed; }
 bool Application::submit_gesture(const ui::Control& control,bool ctrl,bool shift) const {
     if(control.read_only)return false;
-    if(control.kind==ui::Kind::text&&(control.field==ui::Field::snr||control.field==ui::Field::planner_target)&&!ctrl&&!shift)return true;
     if(control.submit==ui::Command::none||shift)return false;
     if(control.field==ui::Field::legacy_text&&control.submit==ui::Command::legacy_transmit)return ctrl;
     const bool wants_ctrl=(control.field==ui::Field::fast_text&&control.submit==ui::Command::fast_transmit)||
-        (control.submit_mode!=ui::Field::count&&impl_->controller.field(control.submit_mode).selected=="ctrl-enter");
+        (control.submit_mode!=ui::Field::count&&field(control.submit_mode).selected=="ctrl-enter");
     return ctrl==wants_ctrl;
 }
 bool Application::submit(const ui::Control& control,bool ctrl,bool shift) {
     if(!submit_gesture(control,ctrl,shift))return false;
-    if(control.kind==ui::Kind::text&&(control.field==ui::Field::snr||control.field==ui::Field::planner_target)&&!ctrl&&!shift) {
-        if(accepts_input(control))impl_->controller.commit_target(control.field);
-        return true;
-    }
     if(control.field==ui::Field::legacy_text&&control.submit==ui::Command::legacy_transmit) {
         if(accepts_input(control)&&impl_->legacy_selected())impl_->legacy_controller.transmit();
         return true;
@@ -875,12 +767,8 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
     }();
     if(metric) {
         const auto history=impl_->resources.history();
-        const auto& snapshot=impl_->controller.snapshot();
         const auto& matrix=impl_->matrix_controller.processing();
-        const bool matrix_plot=control.scope==ui::ScreenScope::matrix;
-        const auto plot=plots::PlotSnapshot::resource_history(*metric,history,
-            matrix_plot?matrix.device_uuid:snapshot.gpu_device_uuid,
-            matrix_plot?matrix.workers:snapshot.receiver_workers);
+        const auto plot=plots::PlotSnapshot::resource_history(*metric,history,matrix.device_uuid,matrix.workers);
         BitmapPresentation view;
         view.source=plot;
         view.title=control.label;
@@ -919,68 +807,15 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
             view.caption_tone=impl_->fast_controller.field(ui::Field::fast_qr_brightness).selected=="normal"?ui::TextTone::inverse:ui::TextTone::muted;
         return view;
     }
-    BitmapPresentation view;view.source=impl_->bitmaps.get(control.bitmap);view.revision=impl_->bitmaps.version(control.bitmap);
-    view.title=impl_->bitmaps.title(control.bitmap);
-    if(view.title.empty())view.title=control.field==ui::Field::count?control.label:impl_->controller.field(control.field).text;
-    if(control.bitmap_caption==ui::BitmapCaption::overlay_error) {
-        view.caption=impl_->bitmaps.error(control.bitmap);
-        view.caption_tone=impl_->controller.field(ui::Field::qr_brightness).selected=="normal"?ui::TextTone::inverse:ui::TextTone::muted;
-    } else view.caption=impl_->bitmaps.caption(control.bitmap,width);
-    return view;
+    return {};
 }
-std::shared_ptr<const ui::DocumentNode> Application::document(ui::Page page,int width) {
-    const auto definition=std::find_if(ui::pages().begin(),ui::pages().end(),[&](const auto& p){return p.id==page;});
-    if(definition==ui::pages().end()||!definition->document)return {};
-    width=std::max(ui::document_min_content_width,width);
-    if(page==ui::Page::planner) {
-        auto& cached=impl_->planner_document;
-        const auto model=impl_->controller.link_plan();
-        if(model->available)cached.previous=model;
-        const bool updating=model->calculating&&cached.previous;
-        auto displayed=updating?cached.previous:model;
-        const bool details=impl_->controller.planner_details(),draft=impl_->controller.planner_uses_draft();
-        const bool closing=impl_->controller.closing();
-        const bool can_load=impl_->controller.enabled(ui::Command::planner_load_command);
-        const bool can_sample=impl_->controller.enabled(ui::Command::planner_sample);
-        if(!cached.root||cached.model!=model||cached.width!=width||cached.details!=details||
-            cached.draft!=draft||cached.closing!=closing||cached.can_load!=can_load||cached.can_sample!=can_sample) {
-            if(updating) {
-                // Numerical results and plots remain explicitly previous,
-                // while navigation always belongs to the current inputs.
-                auto current_actions=std::make_shared<planner::Model>(*cached.previous);
-                current_actions->calculating=true;
-                current_actions->stronger_fit_target=model->stronger_fit_target;
-                current_actions->weaker_fit_target=model->weaker_fit_target;
-                displayed=std::move(current_actions);
-            }
-            auto root=planner_page::build(*displayed,static_cast<float>(width),details,draft,
-                updating?"Updating · previous plan":std::string{});
-            std::function<void(ui::DocumentNode&)> enable=[&](auto& node) {
-                if(node.kind==ui::DocumentKind::action)node.enabled=node.enabled&&impl_->controller.enabled(node.command);
-                for(auto& child:node.children)enable(child);
-            };
-            enable(root);
-            cached={model,cached.previous,std::make_shared<const ui::DocumentNode>(std::move(root)),width,details,draft,closing,can_load,can_sample};
-        }
-        return cached.root;
-    }
-    auto& cached=impl_->documents[page];
-    const auto model=impl_->controller.inspection();
-    const auto first=impl_->controller.pattern_first();
-    const auto pending=impl_->controller.field(ui::Field::inspection).text;
-    if(!cached.root||cached.model!=model||cached.first!=first||cached.width!=width||cached.closing!=impl_->controller.closing()||(!model&&cached.pending!=pending)) {
-        auto document=inspection_page::build(model.get(),page==ui::Page::flow,static_cast<float>(width),first,pending);
-        std::function<void(ui::DocumentNode&)> enable=[&](auto& node) {
-            if(node.kind==ui::DocumentKind::action)node.enabled=impl_->controller.enabled(node.command);
-            for(auto& child:node.children)enable(child);
-        };
-        enable(document.root);
-        cached={model,std::make_shared<const ui::DocumentNode>(std::move(document.root)),impl_->controller.pattern_first(),width,impl_->controller.closing(),pending};
-    }
-    return cached.root;
+std::shared_ptr<const ui::DocumentNode> Application::document(ui::Page,int) {
+    // The supported modem pages consist of directly bound controls.
+    return {};
 }
 void gui_self_check() {
-    controller_self_check();
+    Application app({.simulation=true,.smoke=true});
+    check_smoke_controls(app);
     const std::string text="Data Pump shared GUI self-check";
     BitmapImage bitmap(137,101);const auto plot=plots::PlotSnapshot::qr(encode_qr(text),plots::QrBrightness::normal);
     plot.paint(full_bitmap_request(137,101,false,true),[&](unsigned x,unsigned y,PixelBlock block){bitmap.blit(x,y,block);});
@@ -1000,18 +835,8 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
             if(arg=="--help") {
                 std::cout<<"Data Pump console\n"<<frontend_label<<backend<<" (selected at build time)\nUsage: "<<program_name
                     <<" [--color|--monochrome] [--self-check] [--smoke-test]\n"
-                    <<"Robust uses the native three-carrier modem. Live peers use a shared UTC calendar by default.\n"
-                    <<"Match the waveform profile and key at both peers.\n"
-                    <<"Saved settings: --keyfile PATH | --keyset amateur, --key-name NAME,\n"
-                    <<"--rate HZ --carrier HZ --shift HZ --target-snr DB-Hz --helper-power WATTS.\n"
-                    <<"--audio-sample-rate auto|HZ sets the shared logical Robust audio sample rate (default auto).\n"
-                    <<"--calendar-epoch auto|UTC selects the shared or a custom calendar. --calendar-ordinal N applies to a custom calendar.\n"
-                    <<"--live-noise-dbfs-hz auto|DBFS/Hz|unspecified selects automatic, fixed, or transmit-only live noise handling. --gpu yes|no overrides automatic GPU selection.\n"
-                    <<"--minimum-carrier-spacing 0|3.5|6.25|18.75|31.25|62.50|125|265 sets the adjacent Robust carrier spacing floor in Hz (default 31.25).\n"
-                    <<"--data-cadence scheduled|scheduled-fill|scheduled-bridge|continuous selects the shared Robust cadence.\n"
-                    <<"  The startup selection is scheduled-bridge. The legacy default value is an alias for scheduled-bridge.\n"
-                    <<"--wrong-key-admission current|guarded|strict|very-strict|extreme|maximum\n"
-                    <<"selects a browser filter (default Unfiltered).\n"
+                    <<"Fast Modem starts by default. Select Legacy Modem or Matrix Modem in the console.\n"
+                    <<"--simulation starts Matrix Modem in simulation mode.\n"
                     <<"Matrix Console: --modem matrix [--simulation]\n"
                     <<"  Default link: --tx-power 2mW --path-loss-db 130 --noise-dbm-hz -137 --extra-margin-db 10\n"
                     <<"  --oscillator crystal --rf-oscillator ic-7100 --spread-preset ft8-disturbed\n"
@@ -1078,10 +903,10 @@ int gui_main(int argc,char** argv,const char* backend,const std::function<int(La
         if(launch.matrix_link) {
             if(launch.smoke)throw Error("--modem matrix cannot combine with --smoke-test");
             if(!settings_arguments.empty())launch.matrix_link=launch_command::parse_matrix_link_arguments(settings_arguments);
-        } else if(!settings_arguments.empty())launch.settings=launch_command::parse_arguments(settings_arguments);
+        } else if(!settings_arguments.empty())throw Error("Unknown GUI option or missing --modem matrix: "+settings_arguments.front());
         if(audio_device_option&&!launch.audio_test_seconds)throw Error("--audio-test-device requires --audio-timing-test");
         if(launch.audio_test_seconds) {
-            if(launch.smoke||launch.simulation||self_check_requested||launch.settings||launch.matrix_link)
+            if(launch.smoke||launch.simulation||self_check_requested||launch.matrix_link)
                 throw Error("Audio timing test cannot combine with modem settings, Simulation, smoke or self-check");
             std::unique_ptr<audio::trace::Scope> trace;
             if(launch.verbose) {trace=std::make_unique<audio::trace::Scope>(launch.verbose_file);std::cerr<<"Verbose timing trace: "<<trace->path()<<'\n';}

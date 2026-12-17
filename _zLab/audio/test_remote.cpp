@@ -28,16 +28,19 @@ aw::Message format(aw::Kind kind,std::uint64_t id,std::uint32_t rate){
     if(kind==aw::Kind::playback_format){m.window_frames=4096;m.prebuffer_frames=100;}
     return m;
 }
-void test_capture(){
+void test_capture(bool declared_clock=true){
     RemoteAudio endpoint;std::atomic<int> captured=0;std::string error,planner_error;
     std::function<void(std::uint64_t,std::stop_token)> cutoff;
     std::thread worker([&]{try{
-        audio::Options opts;opts.request_capture_timing=true;opts.clock_timing=audio::ClockTimingPolicy{.001,.001,0};
+        audio::Options opts;opts.request_capture_timing=true;
+        if(declared_clock)opts.clock_timing=audio::ClockTimingPolicy{.001,.001,0};
         opts.capture_timing=[&](const audio::TimePrediction& p){require(p.quality==audio::TimingQuality::estimated,"capture date quality");};
         endpoint.capture(1500,[&](std::span<const float> pcm){captured=static_cast<int>(pcm.size());return false;},{},
             [&](const audio::StreamFormat& f){require(f.capture_callback_may_block,"backpressure permission");cutoff=f.capture_stop_at;},opts);
     }catch(const std::exception& e){error=e.what();std::cerr<<"capture worker: "<<error<<'\n';}});
-    auto open=receive(endpoint,aw::Kind::capture_open);endpoint.accept(aw::encode(format(aw::Kind::capture_format,open.stream,1500)));
+    auto open=receive(endpoint,aw::Kind::capture_open);
+    require(open.has_clock_policy==declared_clock,"capture clock declaration changed");
+    endpoint.accept(aw::encode(format(aw::Kind::capture_format,open.stream,1500)));
     auto credit=receive(endpoint,aw::Kind::capture_credit);require(credit.count==75,"capture credit must respect 50ms bound");
     std::thread planner([&]{try{cutoff(75,{});}catch(const std::exception& e){planner_error=e.what();}});
     auto plan=receive(endpoint,aw::Kind::capture_cutoff);require(plan.first_frame==75,"capture cutoff coordinate");
@@ -51,16 +54,28 @@ void test_capture(){
     require(error.empty(),error.c_str());require(captured==75,"capture data delivery");
     // An already credited packet in flight after stop is retired, not delivered to a later stream.
     endpoint.accept(aw::encode(m));
+    // A cancelled subscription can still have a negotiated format in flight.
+    endpoint.accept(aw::encode(format(aw::Kind::capture_format,open.stream,1500)));
 }
-void test_playback(){
+void test_playback(bool declared_clock=true){
     RemoteAudio endpoint;std::string error;
     std::thread worker([&]{try{
-        audio::Options opts;opts.follow_system_clock=true;opts.clock_timing=audio::ClockTimingPolicy{.001,.001,0};
+        audio::Options opts;opts.follow_system_clock=declared_clock;
+        if(declared_clock)opts.clock_timing=audio::ClockTimingPolicy{.001,.001,0};
         unsigned calls=0;endpoint.playback(1500,[&](std::span<float> output){if(calls++)return std::size_t{0};
             output[0]=.5f;output[1]=-.5f;return std::size_t{2};},{},
-            [&](const audio::StreamFormat&){endpoint.schedule(1700000010.0,{});},audio::ChannelMode::stereo,opts);
+            [&](const audio::StreamFormat& f){
+                require(f.timing_quality==(declared_clock?audio::TimingQuality::estimated:audio::TimingQuality::unavailable),
+                        "ordinary playback timing quality was upgraded");
+                endpoint.schedule(1700000010.0,{});
+            },audio::ChannelMode::stereo,opts);
     }catch(const std::exception& e){error=e.what();std::cerr<<"playback worker: "<<error<<'\n';}});
-    auto open=receive(endpoint,aw::Kind::playback_open);endpoint.accept(aw::encode(format(aw::Kind::playback_format,open.stream,1500)));
+    auto open=receive(endpoint,aw::Kind::playback_open);
+    require(open.has_clock_policy==declared_clock&&open.follow_system_clock==declared_clock,
+            "playback clock declaration or discipline changed");
+    auto negotiated=format(aw::Kind::playback_format,open.stream,1500);
+    if(!declared_clock){negotiated.quality=0;negotiated.uncertainty=0;}
+    endpoint.accept(aw::encode(negotiated));
     auto scheduled=receive(endpoint,aw::Kind::playback_schedule);aw::Message reply;reply.kind=aw::Kind::playback_scheduled;
     reply.stream=scheduled.stream;reply.status=1;endpoint.accept(aw::encode(reply));
     aw::Message credit;credit.kind=aw::Kind::playback_credit;credit.stream=open.stream;credit.count=10;endpoint.accept(aw::encode(credit));
@@ -68,6 +83,20 @@ void test_playback(){
     auto end=receive(endpoint,aw::Kind::playback_end);require(end.first_frame==2,"playback final coordinate");
     aw::Message drain;drain.kind=aw::Kind::playback_drain;drain.stream=open.stream;drain.first_frame=2;endpoint.accept(aw::encode(drain));
     worker.join();require(error.empty(),error.c_str());
+}
+void test_strict_playback_requires_dates(){
+    RemoteAudio endpoint;std::string error;
+    std::thread worker([&]{try{
+        audio::Options options;options.follow_system_clock=true;
+        endpoint.playback(1500,[](auto){return std::size_t{0};},{},{},audio::ChannelMode::left_mono,options);
+    }catch(const std::exception& e){error=e.what();}});
+    auto open=receive(endpoint,aw::Kind::playback_open);
+    auto unknown=format(aw::Kind::playback_format,open.stream,1500);unknown.quality=0;unknown.uncertainty=0;
+    endpoint.accept(aw::encode(unknown));
+    auto cancel=receive(endpoint,aw::Kind::playback_cancel);
+    aw::Message ack;ack.kind=aw::Kind::playback_flushed;ack.stream=cancel.stream;endpoint.accept(aw::encode(ack));
+    worker.join();require(error=="physical playback did not supply the requested dated format",
+                          "strict playback accepted unknown timing");
 }
 void test_backpressure(){
     RemoteAudio endpoint;std::atomic<bool> capture_failed=false,playback_failed=false;
@@ -138,6 +167,28 @@ void test_fragmented_capture_backpressure(){
     require(cancelled,"cancellation cleanup exceeded its bounded output wait");
 }
 void test_wire(){
+    for(const auto kind:{aw::Kind::capture_open,aw::Kind::playback_open}){
+        aw::Message open;open.kind=kind;open.stream=7;open.logical_rate=48000;open.gain=1;
+        const auto old=aw::encode(open);
+        const auto legacy=aw::decode(old);
+        require(legacy.has_clock_policy&&legacy.follow_system_clock,"legacy lab clock flags changed");
+        for(const bool clock:{true,false})for(const bool follow:{true,false}){
+            auto trial=open;trial.has_clock_policy=clock;trial.follow_system_clock=follow;
+            const auto round=aw::decode(aw::encode(trial));
+            require(round.has_clock_policy==clock &&
+                (kind==aw::Kind::capture_open || round.follow_system_clock==follow),
+                "lab policy flags coupled independent clock and playback choices");
+        }
+        open.has_clock_policy=false;open.follow_system_clock=false;
+        auto extended=aw::encode(open);
+        require(extended.payload.size()==old.payload.size()+4,"optional lab policy changed fixed fields");
+        const auto plain=aw::decode(extended);
+        require(!plain.has_clock_policy&&(kind==aw::Kind::capture_open||!plain.follow_system_clock),
+                "absent lab clock declaration was manufactured");
+        extended.payload.back()=std::byte{128};bool bad=false;
+        try{(void)aw::decode(extended);}catch(const Error&){bad=true;}
+        require(bad,"unknown lab audio policy flags accepted");
+    }
     require(playback_wait_budget(1120,1000,30).count()==150,"future scheduled playback lead not covered");
     require(playback_wait_budget(1000,1120,30).count()==30,"post-start playback stall is not bounded");
     aw::Message m;m.kind=aw::Kind::capture_pcm;m.stream=1;m.count=1;m.pcm={.2f};
@@ -171,6 +222,6 @@ void test_output_scheduling(){
     require(clocks==800 && samples==200,"saturated output made unequal progress");
 }
 }
-int main(){try{test_wire();test_output_scheduling();test_capture();test_playback();test_backpressure();test_fragmented_capture_backpressure();test_scheduled_credit_stall();
+int main(){try{test_wire();test_output_scheduling();test_capture();test_playback();test_capture(false);test_playback(false);test_strict_playback_requires_dates();test_backpressure();test_fragmented_capture_backpressure();test_scheduled_credit_stall();
 std::cout<<"Lab remote audio wire, capture, playback and duplex backpressure passed\n";return 0;}
 catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

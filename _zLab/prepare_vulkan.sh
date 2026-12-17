@@ -8,11 +8,6 @@ if [ "${ID-}:${VERSION_CODENAME-}" = ubuntu:noble ] && [ "$(dpkg --print-archite
     if ! command -v ninja >/dev/null 2>&1; then
         packages="$packages ninja-build"
     fi
-    if command -v nvcc >/dev/null 2>&1; then
-        # The toolkit may provide a conflicting loader at this soname. Use
-        # the signed Ubuntu ICD loader for managed deployments.
-        packages="$packages opencl-c-headers ocl-icd-libopencl1:amd64"
-    fi
     missing=
     for package in $packages; do
         if [ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null || true)" != installed ]; then
@@ -131,10 +126,5 @@ def private_manifest(target, data, driver_name):
 
 build = Path('build/lab')
 private_manifest(build / 'nvidia-headless-icd.json', json.dumps(manifest).encode('utf-8'), 'Vulkan')
-vendors = build / 'nvidia-opencl-vendors'
-vendors.mkdir(mode=0o700, exist_ok=True)
-info = vendors.lstat()
-if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-    raise SystemExit('Unsafe deployment OpenCL vendor directory')
-private_manifest(vendors / 'nvidia.icd', b'libnvidia-opencl.so.1\n', 'OpenCL')
+
 PY

@@ -73,9 +73,9 @@ void retained_layout_and_bitmap() {
     retained.applied_layout(geometry,13);geometry.popup_upward=true;
     check(retained.needs_layout(geometry,13),"A changed popup direction retained stale native layout");
     const auto maximum=std::numeric_limits<std::uint64_t>::max();
-    check(retained.update_bitmap(ui::Bitmap::waveform,maximum)&&!retained.update_bitmap(ui::Bitmap::waveform,maximum)&&
-          retained.update_bitmap(ui::Bitmap::waveform,0)&&retained.update_bitmap(ui::Bitmap::constellation,0)&&
-          retained.update_bitmap(ui::Bitmap::pattern_scores,0),
+    check(retained.update_bitmap(ui::Bitmap::matrix_scope,maximum)&&!retained.update_bitmap(ui::Bitmap::matrix_scope,maximum)&&
+          retained.update_bitmap(ui::Bitmap::matrix_scope,0)&&retained.update_bitmap(ui::Bitmap::fast_constellation,0)&&
+          retained.update_bitmap(ui::Bitmap::matrix_detector_phase,0),
         "Initial or wrapped bitmap revisions were confused with an uninitialized native cache");
 }
 void retained_desktop_layout() {
@@ -94,7 +94,7 @@ void retained_desktop_layout() {
     check(retained.needs_layout(page,navigation,changed),"A moved tab retained stale native geometry");
     changed=tabs;changed[1].visible=true;
     check(retained.needs_layout(page,navigation,changed),"A newly visible tab did not refresh native geometry");
-    changed=tabs;changed[1].page=ui::Page::compression;
+    changed=tabs;changed[1].page=ui::Page::matrix_processing;
     check(retained.needs_layout(page,navigation,changed),"A replacement tab retained stale native identity");
     changed=tabs;std::reverse(changed.begin(),changed.end());
     check(retained.needs_layout(page,navigation,changed),"Reordered tabs retained stale native placement");

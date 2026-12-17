@@ -120,8 +120,8 @@ int main() {
         record_interactions();
         record_scroll();
         ui::Control control{ui::Kind::label};
-        control.click=ui::Command::clear_received;control.double_click=ui::Command::reset_zoom;
-        control.wheel_up=ui::Command::zoom_in;control.wheel_down=ui::Command::zoom_out;
+        control.click=ui::Command::matrix_clear_received;control.double_click=ui::Command::matrix_follow;
+        control.wheel_up=ui::Command::matrix_zoom_in;control.wheel_down=ui::Command::matrix_zoom_out;
         ui::ControlInteractions events;
         const auto now=ui::ControlInteractions::Clock::time_point{};
         using namespace std::chrono_literals;
@@ -131,7 +131,7 @@ int main() {
         require(events.pointer(control,50,21,now+250ms).command==control.click,"Different pointer location became a double-click");
         require(events.pointer(control,50,21,now+900ms).command==control.click,"Expired click became a double-click");
         require(!events.right_pointer(control),"Undeclared right-click action was consumed");
-        control.right_click=ui::Command::toggle_helper_waterfall_expanded;
+        control.right_click=ui::Command::fast_toggle_qr_expanded;
         require(events.right_pointer(control).command==control.right_click,"Right click did not use its declared action");
         require(events.pointer(control,50,21,now+950ms).command==control.click,"Right click retained left double-click history");
         unsigned commands=0;
@@ -146,11 +146,11 @@ int main() {
             "Invalid or empty wheel input emitted commands");
         require(ui::ControlInteractions::wheel(control,1,true).command==control.wheel_up,
             "Ctrl wheel changed an ordinary wheel binding");
-        control.ctrl_wheel_up=ui::Command::toggle_waterfall_expanded;
+        control.ctrl_wheel_up=ui::Command::matrix_previous;
         require(ui::ControlInteractions::wheel(control,.5,true).command==control.ctrl_wheel_up&&
             !ui::ControlInteractions::wheel(control,-1,true),
             "Ctrl wheel ignored the direction of a declared modifier binding");
-        control.ctrl_wheel_down=ui::Command::reset_zoom;
+        control.ctrl_wheel_down=ui::Command::matrix_follow;
         require(ui::ControlInteractions::wheel(control,-4,true).command==control.ctrl_wheel_down&&
             ui::ControlInteractions::wheel(control,-4).command==control.wheel_down,
             "Ctrl wheel and ordinary wheel commands crossed");

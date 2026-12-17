@@ -78,7 +78,13 @@ with tempfile.TemporaryDirectory(prefix='datapump-web-live-',dir=temp_root or No
             *map(str,sender_fds),'--rate',rate,'--idle-seconds',idle_seconds],
             pass_fds=fds+sender_fds,env=fixture_environment)
         for fd in fds+sender_fds: os.close(fd)
-        result=fixture.wait()
+        try:
+            result=fixture.wait(timeout=int(idle_seconds)+180)
+        except subprocess.TimeoutExpired:
+            # A blocked pipe reader must not leave the launcher waiting for
+            # the fixture and its native workers indefinitely.
+            print("Native live fixture exceeded its shutdown deadline",file=sys.stderr,flush=True)
+            fixture.kill();fixture.wait();result=1
     finally:
         if fixture is not None and fixture.poll() is None: fixture.kill();fixture.wait()
         for worker in (app,sender):
@@ -187,7 +193,13 @@ function physicalLink(rate,expectedSnrDb,metrics) {
             }
         },
         finish() {
-            assert(noisePeak>0&&lastSignal>=0&&count-lastSignal>=6*rate,'sender lacks a scored-absence tail');
+            // The fast acoustic opening appends three 8192-sample tiles at
+            // the 48 kHz source rate. Allow two device quanta for resampling
+            // and block boundaries at either physical sample rate.
+            const tailFrames=count-lastSignal-1,minimumTail=Math.floor(rate*3*8192/48000)-256;
+            assert(noisePeak>0&&lastSignal>=0&&tailFrames>=minimumTail,
+                `sender drain tail ${tailFrames} frames is shorter than ${minimumTail}`);
+            metrics.incomingDrainSeconds=tailFrames/rate;
             const power=energy/(lastSignal+1),noisePower=noisePeak**2/3*referenceHz/(rate/2);
             metrics.incomingSnrDb=10*Math.log10(power/noisePower);
             metrics.incomingSignalRms=Math.sqrt(power);
@@ -206,7 +218,7 @@ function physicalLink(rate,expectedSnrDb,metrics) {
         },
         noisePeak:()=>noisePeak,
         startAt:receiverOrigin=>origin===null?Infinity:origin+delay-receiverOrigin,
-        absenceEndAt:receiverOrigin=>lastSignal<0?Infinity:origin+delay+lastSignal+6*rate-receiverOrigin
+        signalEndAt:receiverOrigin=>lastSignal<0?Infinity:origin+delay+lastSignal-receiverOrigin
     };
 }
 
@@ -351,8 +363,8 @@ async function scenario(options,rate) {
             assert(audio,'audio event before configuration');const e=message.event;
             if(e.kind===0){
                 metrics.captureStarts++;
-                if(incoming)assert(physical.frame()>=link.absenceEndAt(physical.origin()),
-                    'receiver restarted before incoming physical absence');
+                if(incoming)assert(physical.frame()>=link.signalEndAt(physical.origin()),
+                    'receiver restarted before the incoming signal ended');
             }
             if(e.kind===1)metrics.captureStops++;
             if(e.kind===3){metrics.pcmFrames+=e.samples.length;assert(metrics.pcmFrames<=rate*120,'unbounded fixture transmission');}
@@ -413,8 +425,13 @@ async function scenario(options,rate) {
         const control=label=>snapshot.controls.find(c=>c.label===label);
         const modem=snapshot.controls.find(c=>c.options?.some(o=>o.label==='Fast Modem'));
         assert(modem&&modem.options.find(o=>o.id===modem.selected)?.label==='Fast Modem','fixture must start in default Fast live mode');
-        const expectedSnr=control('Expected SNR')?.selected;
-        assert.equal(Number(expectedSnr),expectedRoomSnr,'fixture must use the default short acoustic room preset');
+        assert.equal(control('Channel profile')?.selected,'acoustic-short','fixture must start in the short acoustic room');
+        // Keep the default receiver profile. The physical link independently
+        // supplies and verifies 22 dB SNR at the microphone.
+        const expectedSnr=control('Expected')?.selected;
+        assert.equal(expectedSnr,'generous:10','fixture must use the default short acoustic room preset');
+        assert(control('Expected')?.options.some(o=>o.id===String(expectedRoomSnr)&&o.enabled),
+            'tested room SNR unavailable');
         assert(!snapshot.controls.some(c=>c.label==='Simulation'&&c.options?.find(o=>o.id===c.selected)?.label==='Yes'),'simulation must remain disabled');
         await audio.enable(readAsset('audio_worklet.js'),{microphone:true});
         await wait(()=>metrics.captureStarts===1&&metrics.captureFrames>=rate/5&&audio.clockOffset!==null,'live microphone subscription and clock');
@@ -485,11 +502,12 @@ async function scenario(options,rate) {
         // An earlier recording would use a stale waveform epoch.
         if(!options.fds)connectSender();
         await wait(()=>peerReady&&senderSnapshot!==null,'sender runtime initialization',30000);
-        assert.equal(senderControl('Expected SNR')?.selected,expectedSnr,'sender must use the same acoustic preset');
-        await senderAudio.enable(readAsset('audio_worklet.js'),{microphone:true});
-        await wait(()=>senderAudio.clockOffset!==null&&senderControl('Message')?.enabled,'sender audio ready');
+        assert.equal(senderControl('Channel profile')?.selected,'acoustic-short','sender must start in the short acoustic room');
         const senderEvent=(target,kind,value)=>senderTransport.send(encodeEvent({version:1,
             generation:senderSnapshot.generation,sequence:String(++senderSequence),target,kind,value}));
+        assert.equal(senderControl('Expected')?.selected,expectedSnr,'sender must use the same acoustic preset');
+        await senderAudio.enable(readAsset('audio_worklet.js'),{microphone:true});
+        await wait(()=>senderAudio.clockOffset!==null&&senderControl('Message')?.enabled,'sender audio ready');
         await senderEvent(senderControl('Message').id,1,'hi');
         await wait(()=>senderControl('Transmit text')?.enabled&&senderControl('Message')?.text==='hi','sender text admitted');
         assert.equal(metrics.captureStarts,streams,'listener restarted during sender setup');
@@ -509,7 +527,8 @@ async function scenario(options,rate) {
                     if(pendingId===null)pendingId=row.id;
                     assert.equal(row.id,pendingId,'reception row identity changed while pending');
                 }
-                if(text.startsWith('RECEIVED')&&text.endsWith(' · 2 bytes · hi')){
+                if(row.cells[0]?.text.startsWith('RECEIVED · checksum verified')&&row.cells[0].text.endsWith(' · 2 bytes')&&
+                   row.cells.some(cell=>cell.text==='Received text: hi')){
                     received=row;receivedAt=physical.frame();
                 }
             }
@@ -522,7 +541,7 @@ async function scenario(options,rate) {
         assert.equal(senderMetrics.playbackGain,1,'sender lost its default playback gain');
         assert.equal(senderMetrics.playbackChannels,0,'sender lost its Left mono output');
         assert.equal(metrics.incomingFrames,senderMetrics.pcmFrames,'device did not consume every sender sample');
-        assert(receivedAt>=link.absenceEndAt(physical.origin()),'received content escaped the six-second physical absence boundary');
+        assert(receivedAt>=link.signalEndAt(physical.origin()),'received content escaped before the incoming signal ended');
         assert(metrics.captureStarts<=streams+1,'receiver restarted more than once while completing incoming reception');
         assert(metrics.captureBursts===2&&metrics.captureBurstPackets>=260,'incoming reception did not exercise repeated delayed capture delivery');
         metrics.receivedMessages=1;

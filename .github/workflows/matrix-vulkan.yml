@@ -1,0 +1,75 @@
+name: Matrix Vulkan validation
+'on':
+  workflow_dispatch:
+    inputs:
+      run_gpu:
+        description: Run Matrix Vulkan checks on a provisioned physical GPU
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build-and-plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Install Vulkan build prerequisites
+      run: |
+        sudo apt-get update
+        sudo apt-get install --no-install-recommends -y cmake ninja-build g++ libssl-dev libvulkan-dev glslang-dev glslang-tools spirv-tools python3
+    - name: Configure Vulkan without requiring a physical GPU
+      run: |
+        ./build.sh configure --cli --build-dir build/matrix-vulkan --jobs 2 -- -DDATAPUMP_TRIAD_VULKAN=ON -DDATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE=OFF
+    - name: Build and check workspace and index planning
+      run: |
+        cmake --build build/matrix-vulkan --target test_matrix_vulkan_core --parallel 2
+        ctest --test-dir build/matrix-vulkan --output-on-failure -R '^matrix_vulkan_core_plan$' --no-tests=error
+    - name: Retain build and plan receipts
+      if: always()
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: matrix-vulkan-plan-${{ github.run_attempt }}
+        path: |
+          build/matrix-vulkan/CMakeCache.txt
+          build/matrix-vulkan/Testing/Temporary/
+        if-no-files-found: warn
+        retention-days: 7
+
+  actual-gpu:
+    if: inputs.run_gpu
+    needs: build-and-plan
+    # The runner owner supplies a physical Vulkan GPU and its driver and SDK.
+    runs-on: [self-hosted, linux, x64, matrix-vulkan]
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - name: Confirm preinstalled Vulkan toolchain
+      run: |
+        cmake --version
+        glslangValidator --version
+    - name: Require physical Vulkan device execution
+      run: |
+        ./build.sh configure --cli --build-dir build/matrix-vulkan --jobs 2 -- -DDATAPUMP_TRIAD_VULKAN=ON -DDATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE=ON
+        cmake --build build/matrix-vulkan --target test_matrix_vulkan_core test_matrix_vulkan_coherent test_matrix_simulation_vulkan --parallel 2
+        ctest --test-dir build/matrix-vulkan --output-on-failure -L '^matrix_gpu$' --no-tests=error
+    - name: Retain physical GPU check results
+      if: always()
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: matrix-vulkan-gpu-${{ github.run_attempt }}
+        path: |
+          build/matrix-vulkan/CMakeCache.txt
+          build/matrix-vulkan/Testing/Temporary/
+        if-no-files-found: warn
+        retention-days: 7

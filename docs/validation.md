@@ -1,5 +1,12 @@
 # Validation status
 
+**Robust retirement.** Historical Robust results below describe the source and
+hardware tested at the time. The retired runtime, test groups and workflows
+are no longer available. See [retirement and surviving coverage](robust-retirement.md)
+and the [build guide](building.md#testing-stages) for current checks. Matrix,
+Fast and Legacy results retain their original scope.
+
+
 The native CPU automatic policy uses qualified Q15 spectral products with FP32
 FFTs on its supported AVX2 one-ray geometry, and FP32 or FP64 on other paths.
 An earlier bounded FP32-versus-FP64 comparison improved a challenging five-slot
@@ -17472,7 +17479,7 @@ read back 64,254,960 bytes of resident statistics.
 
 The values are elapsed seconds on the same device. The probe emits
 `phases[].name`, `wall_seconds` and `scope`. See
-[`simulate`, `frontend`, `replay` and `stream_run`](../tools/triad-receiver-probe.cpp).
+[`simulate`, `frontend`, `replay` and `stream_run`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad-receiver-probe.cpp).
 
 | Probe phase | Reference | Candidate | Clock and coverage |
 | --- | ---: | ---: | --- |
@@ -18862,7 +18869,7 @@ cells) gave the same picture:
   drift seconds and a modeled load count (ridge share assumed 85–95%), not
   timed. That latency is not reproduced here, so the HF gain is still
   unmeasured. Time the same shape on the host that runs the HF slots: the
-  source is [`tools/triad_drift_ridge_bench.cpp`](../tools/triad_drift_ridge_bench.cpp),
+  source is [`tools/triad_drift_ridge_bench.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad_drift_ridge_bench.cpp),
   built with `g++ -std=c++20 -O3 -DNDEBUG -ffp-contract=off -fno-fast-math -pthread`
   and run with the arguments `1762 16384 1967 4 <threads> 4 64 16`
   (segments, bins, radius, stride, threads, former-loop slopes,
@@ -19953,11 +19960,11 @@ lines. Downloading the unchanged list reproduced its original bytes
 A custom Target edit changed exactly one field and survived a second
 open/download cycle. The visual editor preserves historical commentary
 when configuration fields change. The separate manual-capacity runner reads
-the original 16-field workload format. [Visual editor](../tools-endUser/robust-test-list-editor.html)
+the original 16-field workload format. [Visual editor](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools-endUser/robust-test-list-editor.html)
 and [manual capacity workflow](robust-manual-capacity.md).
 
 The first stable 2 mW complete-message replay used the command below from
-the repository root. Its executable is the [native receiver probe](../tools/triad-receiver-probe.cpp).
+the repository root. Its executable is the [native receiver probe](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad-receiver-probe.cpp).
 The compiled defaults for these captures were 6,000 samples/s, a 1,725 Hz
 DATA IF, −164 dBm/Hz assumed input noise, calendar epoch 1793850000 and
 initial waveform ordinal 7000037. CPU worker allocation was automatic

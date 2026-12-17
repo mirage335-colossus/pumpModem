@@ -35,15 +35,15 @@ static_assert(!HasDomainFactory<BitmapSource>);
 static_assert(std::same_as<decltype(ui::DocumentNode{}.plot), BitmapSource>);
 static_assert(std::same_as<decltype(BitmapPresentation{}.source), BitmapSource>);
 static_assert(std::is_copy_constructible_v<BitmapSource>);
-// Both native backends bind the shared link inputs and model controls.
-static_assert(ui::persistent_slot(ui::Slot::link_power));
-static_assert(ui::persistent_slot(ui::Slot::link_loss));
-static_assert(ui::persistent_slot(ui::Slot::link_noise));
-static_assert(ui::persistent_slot(ui::Slot::simulation_oscillator));
-static_assert(ui::persistent_slot(ui::Slot::rf_oscillator));
-static_assert(ui::persistent_slot(ui::Slot::search_margin));
-static_assert(ui::persistent_slot(ui::Slot::rf_shift));
+// Shared chrome survives modem changes. Retired slot identities remain
+// reserved without claiming an active persistent control.
+static_assert(ui::persistent_slot(ui::Slot::header));
+static_assert(ui::persistent_slot(ui::Slot::fast_mode));
+static_assert(ui::persistent_slot(ui::Slot::developer_mode));
 static_assert(ui::persistent_slot(ui::Slot::gpu));
+static_assert(ui::persistent_slot(ui::Slot::matrix_header_status));
+static_assert(!ui::persistent_slot(ui::Slot::link_power));
+static_assert(!ui::persistent_slot(ui::Slot::wrong_key_admission));
 
 // Semantic tones must keep identical meaning for document labels, list cells
 // and bitmap captions, including the full-white monochrome data accent.

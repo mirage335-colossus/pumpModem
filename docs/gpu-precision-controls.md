@@ -1,5 +1,10 @@
 # Native receiver precision and CPU forecasting
 
+> Robust-specific commands, targets and results here refer to the
+> [pre-retirement implementation](robust-retirement.md).
+> Use the [current build guide](building.md#matrix-modem-accelerators)
+> for Matrix accelerator checks.
+
 ## Automatic mode prioritizes computational ceiling
 
 **Automatic algorithm and arithmetic selection must prioritize the highest
@@ -395,7 +400,7 @@ offers segmented shapes to every compiled session. The Blackwell Vulkan and
 OpenCL route hands them to its FFT session whichever session scores the
 frequencies.
 
-Shape terms (`make_segmented` in the [coarse receiver](../src/triad_receiver_coarse.cpp)):
+Shape terms (`make_segmented` in the [coarse receiver](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_coarse.cpp)):
 a family splits the projected template rows into `blocks` of `r` rows; the
 transform length is `n = bit_ceil(r + A − 1)` for `A` arrivals, and
 `phases = max(1, ceil(2r/n))`, which is at most two. Phase `p` evaluates the
@@ -667,7 +672,7 @@ it records `vulkan-varying-coherent-gain` on a device route and
 `vulkan-varying-unsupported-shape` under automatic selection.
 
 `tools/triad_native.py` validates these names against
-[the header lists](../src/triad_receiver_bulk.hpp). Forced host scoring and
+[the header lists](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_bulk.hpp). Forced host scoring and
 devices without FP64/INT64 shaders decline every family. So does a receiver
 configuration that requests FP64 coarse search with a Vulkan bulk backend.
 The probe cannot state that request, because `--native-coarse-precision`

@@ -77,7 +77,7 @@ void RemoteAudio::accept(const Frame& frame){
     // Capture can be cancelled while correctly framed, credited samples are
     // already in flight. They belong to the old subscription, not the next.
     if(m.stream==retired_capture_id_ &&
-       (m.kind==aw::Kind::capture_pcm || m.kind==aw::Kind::capture_end))return;
+       (m.kind==aw::Kind::capture_format || m.kind==aw::Kind::capture_pcm || m.kind==aw::Kind::capture_end))return;
     switch(m.kind){
     case aw::Kind::capture_format:
         if(m.stream!=capture_id_ || capture_format_)throw Error("unexpected lab capture format");
@@ -135,8 +135,7 @@ void RemoteAudio::capture_cutoff(std::uint64_t stream,std::uint64_t exclusive_fr
 void RemoteAudio::capture(std::uint32_t rate,const audio::CaptureCallback& callback,std::stop_token stop,
                           audio::StreamFormatCallback format,audio::Options options){
     audio::validate_options(options);
-    if(!options.request_capture_timing || !options.capture_timing || !options.clock_timing ||
-       options.continuous_clock || options.capture_monitor || options.capture_sample_map || options.entropy_capture_owner)
+    if(options.continuous_clock || options.capture_monitor || options.capture_sample_map || options.entropy_capture_owner)
         throw Error("unsupported lab capture options");
     std::uint64_t stream=0;
     try{
@@ -144,8 +143,12 @@ void RemoteAudio::capture(std::uint32_t rate,const audio::CaptureCallback& callb
         stream=capture_id_=next_stream();capture_next_=capture_credit_=0;capture_format_=capture_end_=false;
         cutoff_pending_=cutoff_ack_=false;input_.clear();
         aw::Message open;open.kind=aw::Kind::capture_open;open.stream=stream;open.logical_rate=rate;open.exclusive=options.exclusive;
-        open.clock_halfwidth=options.clock_timing->sample_rate_half_width_fraction;
-        open.clock_slew=options.clock_timing->system_clock_slew_fraction;open.clock_phase=options.clock_timing->system_clock_phase_uncertainty_seconds;
+        open.has_clock_policy=options.clock_timing.has_value();
+        if(options.clock_timing){
+            open.clock_halfwidth=options.clock_timing->sample_rate_half_width_fraction;
+            open.clock_slew=options.clock_timing->system_clock_slew_fraction;
+            open.clock_phase=options.clock_timing->system_clock_phase_uncertainty_seconds;
+        }
         send(lock,open,stop);
         const bool ready=changed_.wait_for(lock,stop,setup_timeout,[&]{return closed_ || !failure_.empty() || capture_format_;});
         check(stop);if(!ready)throw Error("lab capture format timed out");auto actual=capture_format_message_;
@@ -163,7 +166,8 @@ void RemoteAudio::capture(std::uint32_t rate,const audio::CaptureCallback& callb
             changed_.wait(lock,stop,[&]{return closed_ || !failure_.empty() || !input_.empty() || capture_end_;});check(stop);
             if(input_.empty()){if(capture_end_)break;continue;}
             auto block=std::move(input_.front());input_.pop_front();lock.unlock();
-            const auto date=aw::timestamp(block);options.capture_timing(date);const bool more=callback(block.pcm);
+            const auto date=aw::timestamp(block);if(options.capture_timing)options.capture_timing(date);
+            const bool more=callback(block.pcm);
             lock.lock();check(stop);if(!more)break;
             if(!capture_end_){
                 if(block.count>aw::max_packet_frames-capture_credit_)throw Error("lab capture credit overflow");
@@ -189,7 +193,7 @@ void RemoteAudio::schedule(double epoch,std::stop_token stop){
 void RemoteAudio::playback(std::uint32_t rate,const audio::PlaybackCallback& callback,std::stop_token stop,
                            audio::StreamFormatCallback format,audio::ChannelMode channels,audio::Options options){
     audio::validate_options(options);
-    if(!options.follow_system_clock || !options.clock_timing || options.continuous_clock || options.playback_output_gain ||
+    if(options.continuous_clock || options.playback_output_gain ||
        options.playback_output_transform || options.timing_source_end || options.minimum_hardware_rate ||
        options.background_noise.mode!=background_noise::Mode::Off)
         throw Error("unsupported lab playback options");
@@ -201,18 +205,25 @@ void RemoteAudio::playback(std::uint32_t rate,const audio::PlaybackCallback& cal
         aw::Message open;open.kind=aw::Kind::playback_open;open.stream=stream;open.logical_rate=rate;
         open.channel=static_cast<std::uint32_t>(channels);open.exclusive=options.exclusive;open.gain=options.transmit_gain;
         open.max_utc_error=options.maximum_utc_error_seconds;open.lag=options.presentation_lag_seconds;
-        open.clock_halfwidth=options.clock_timing->sample_rate_half_width_fraction;
-        open.clock_slew=options.clock_timing->system_clock_slew_fraction;open.clock_phase=options.clock_timing->system_clock_phase_uncertainty_seconds;
+        open.has_clock_policy=options.clock_timing.has_value();open.follow_system_clock=options.follow_system_clock;
+        if(options.clock_timing){
+            open.clock_halfwidth=options.clock_timing->sample_rate_half_width_fraction;
+            open.clock_slew=options.clock_timing->system_clock_slew_fraction;
+            open.clock_phase=options.clock_timing->system_clock_phase_uncertainty_seconds;
+        }
         send(lock,open,stop);
         const bool ready=changed_.wait_for(lock,stop,setup_timeout,[&]{return closed_ || !failure_.empty() || playback_format_;});
         check(stop);if(!ready)throw Error("lab playback format timed out");auto actual=playback_format_message_;
-        if(actual.logical_rate!=rate || actual.quality==0)throw Error("physical playback did not supply the requested dated format");
+        if(actual.logical_rate!=rate || (options.follow_system_clock&&actual.quality==0))
+            throw Error("physical playback did not supply the requested dated format");
         audio::StreamFormat local;local.logical_rate=actual.logical_rate;local.hardware_rate=actual.hardware_rate;
         local.usable_passband_hz=actual.passband;local.workspace_bytes=remote_provider_workspace;
         local.timing_quality=static_cast<audio::TimingQuality>(actual.quality);local.timing_uncertainty_seconds=actual.uncertainty;
         lock.unlock();
-        if(options.timing_status)options.timing_status({true,options.maximum_utc_error_seconds,actual.uncertainty,
-            actual.quality==static_cast<std::uint32_t>(audio::TimingQuality::bounded)
+        if(options.timing_status)options.timing_status({options.follow_system_clock,options.maximum_utc_error_seconds,actual.uncertainty,
+            actual.quality==static_cast<std::uint32_t>(audio::TimingQuality::unavailable)
+                ? "Ordinary local playback; presentation timing unavailable"
+                : actual.quality==static_cast<std::uint32_t>(audio::TimingQuality::bounded)
                 ? "Local physical audio preflight accepted with bounded timing"
                 : "Local physical audio preflight accepted with estimated timing"});
         if(format)format(local);

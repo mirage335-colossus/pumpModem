@@ -11,28 +11,29 @@ inline const std::vector<ui::Control>& extension_controls() {
     static const auto values=[] {
         std::vector<ui::Control> controls{
             {ui::Kind::label,ui::Field::count,ui::Command::none,ui::Bitmap::none,ui::Page::console,0,"Extension / literal & label"},
-            {ui::Kind::action,ui::Field::count,ui::Command::clear_received,ui::Bitmap::none,ui::Page::console,0,"@circle & literal action"},
-            {ui::Kind::text,ui::Field::bandwidth,ui::Command::none,ui::Bitmap::none,ui::Page::console,1,"Multiline presets",1,true},
-            {ui::Kind::toggle,ui::Field::repeatable,ui::Command::none,ui::Bitmap::none,ui::Page::console,2,"@square & literal toggle"}
+            {ui::Kind::action,ui::Field::count,ui::Command::matrix_follow,ui::Bitmap::none,ui::Page::console,0,"@circle & literal action"},
+            {ui::Kind::text,ui::Field::matrix_link_loss,ui::Command::none,ui::Bitmap::none,ui::Page::console,1,"Multiline presets",1,true},
+            {ui::Kind::toggle,ui::Field::developer_mode,ui::Command::none,ui::Bitmap::none,ui::Page::console,2,"@square & literal toggle"}
         };
         controls[0].instance=17;controls[1].instance=18;
-        controls[0].click=ui::Command::clear_received;controls[0].double_click=ui::Command::reset_zoom;
+        controls[0].click=ui::Command::matrix_follow;controls[0].double_click=ui::Command::reset_zoom;
         controls[0].wheel_up=ui::Command::zoom_in;controls[0].wheel_down=ui::Command::zoom_out;
         controls[2].instance=19;controls[2].font_size=17;
         auto limited=controls[2];limited.instance=20;limited.row=3;limited.label="Limited presets";limited.byte_limit=1;
         controls.push_back(limited);
-        ui::Control menu{ui::Kind::action,ui::Field::payload_alphabet,ui::Command::clear_received};
+        ui::Control menu{ui::Kind::action,ui::Field::shellcode_mode,ui::Command::matrix_follow};
         menu.row=4;menu.menu=ui::Menu::keyfile;menu.menu_label="Scoped menu";menu.label="Hidden menu entry";
         controls.push_back(menu);
         menu.field=ui::Field::count;menu.label="Clear from shared menu";controls.push_back(menu);
-        menu.page=ui::Page::flow;menu.menu_label="Other page menu";controls.push_back(menu);
+        menu.page=ui::Page::matrix_processing;menu.menu_label="Other page menu";controls.push_back(menu);
         menu.page=ui::Page::console;menu.instance=21;menu.menu_label="Other instance menu";controls.push_back(menu);
         auto empty_action=controls[1];empty_action.instance=31;empty_action.row=5;empty_action.stretch=0;empty_action.label="Empty action";
         controls.push_back(empty_action);
         auto narrow=controls[2];narrow.instance=32;narrow.row=6;narrow.multiline=false;narrow.label="Narrow presets";controls.push_back(narrow);
         ui::Control spacer{ui::Kind::label};spacer.instance=33;spacer.row=6;spacer.stretch=40;spacer.label="Narrow preset spacer";controls.push_back(spacer);
-        ui::Control empty_bitmap{ui::Kind::bitmap};empty_bitmap.bitmap=ui::Bitmap::waveform;empty_bitmap.instance=34;
+        ui::Control empty_bitmap{ui::Kind::bitmap};empty_bitmap.bitmap=ui::Bitmap::cpu_utilization;empty_bitmap.instance=34;
         empty_bitmap.row=7;empty_bitmap.stretch=0;controls.push_back(empty_bitmap);
+        for(auto& control:controls)control.scope=ui::ScreenScope::matrix;
         return controls;
     }();
     return values;
@@ -53,12 +54,13 @@ inline void relabel_extension_controls(std::span<ui::Control> controls) {
 // roles. In particular, starting without a heading cannot prevent a later
 // shared heading or a new shared geometry rule from taking effect.
 inline std::vector<ui::Control> layout_lifecycle_controls() {
-    ui::Control text{ui::Kind::text,ui::Field::callsign};text.instance=51;
-    ui::Control bitmap{ui::Kind::bitmap};bitmap.bitmap=ui::Bitmap::waveform;
-    // This exercises retained bitmap chrome, not the full console's bottom
-    // plot allocation. Its compact slot stays drawable on hosted 1024x768
-    // desktops, which are shorter than the application's normal minimum.
-    bitmap.slot=ui::Slot::qr;bitmap.instance=52;
+    ui::Control text{ui::Kind::text,ui::Field::matrix_carrier_callsign};text.instance=51;
+    ui::Control bitmap{ui::Kind::bitmap};bitmap.bitmap=ui::Bitmap::cpu_utilization;
+    // Keep this independent of modem-specific desktop slots. The allocated
+    // height includes the ordinary caption footer and remains drawable on
+    // the constrained 1028x749 native fixture.
+    bitmap.row=4;bitmap.unslotted_height=120;bitmap.instance=52;
+    text.scope=bitmap.scope=ui::ScreenScope::matrix;
     return {text,bitmap};
 }
 inline void layout_lifecycle_stage(std::span<ui::Control> controls,unsigned stage) {
@@ -71,25 +73,26 @@ inline void layout_lifecycle_stage(std::span<ui::Control> controls,unsigned stag
 // Change optional behavior after construction, then remove it again. Native
 // factories must not make the initial absence of a capability permanent.
 inline std::vector<ui::Control> policy_lifecycle_controls() {
-    ui::Control text{ui::Kind::text,ui::Field::callsign};text.label="Policy editor";text.instance=61;text.byte_limit=1;
+    ui::Control text{ui::Kind::text,ui::Field::matrix_carrier_callsign};text.label="Policy editor";text.instance=61;text.byte_limit=1;
     auto multi=text;multi.multiline=true;multi.row=1;multi.instance=62;multi.label="Policy multiline";
     ui::Control records{ui::Kind::list};records.row=2;records.label="Policy records";records.instance=63;
     ui::Control gestures{ui::Kind::label};gestures.row=3;gestures.label="Policy gestures";gestures.instance=64;
     ui::Control toggle{ui::Kind::toggle};toggle.row=4;toggle.label="Unbound toggle";toggle.instance=65;
+    for(auto* control:{&text,&multi,&records,&gestures,&toggle})control->scope=ui::ScreenScope::matrix;
     return {text,multi,records,gestures,toggle};
 }
 inline void policy_lifecycle_stage(std::span<ui::Control> controls,unsigned stage) {
     const bool active=stage==1;
     for(std::size_t index=0;index<2;++index) {
         controls[index].byte_limit=active?5:1;
-        controls[index].submit=active?ui::Command::clear_received:ui::Command::none;
+        controls[index].submit=active?ui::Command::matrix_follow:ui::Command::none;
         controls[index].help=active?"Updated editor help":"";
     }
     auto& records=controls[2];records.list_row_height=active?42:28;records.font_size=active?19:13;
     records.empty_text=active?"Updated empty list":"";
     records.activate_on_select=records.follow_tail=active;
-    records.activate_record=active?ui::Command::clear_received:ui::Command::none;
-    auto& gestures=controls[3];gestures.click=active?ui::Command::clear_received:ui::Command::none;
+    records.activate_record=active?ui::Command::matrix_follow:ui::Command::none;
+    auto& gestures=controls[3];gestures.click=active?ui::Command::matrix_follow:ui::Command::none;
     gestures.double_click=active?ui::Command::reset_zoom:ui::Command::none;
     gestures.wheel_up=active?ui::Command::zoom_in:ui::Command::none;
     gestures.wheel_down=active?ui::Command::zoom_out:ui::Command::none;

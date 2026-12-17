@@ -1,6 +1,12 @@
-# Robust modem: current architecture and status
+# Robust modem: historical architecture and status
 
-For practical setup and situation-dependent choices, start with the
+**Historical record.** Robust Modem has been retired. The implementation,
+its test groups and its setup controls are no longer available. This page
+records the architecture at its original revision and preserves the limits of
+the historical evidence. See [retirement and coverage](robust-retirement.md)
+for the surviving Matrix, Fast and Legacy checks.
+
+At the historical revision, for practical setup and situation-dependent choices, start with the
 [operating guide and experimental lessons](indexes/robust.md). This page defines
 the current implementation; linked historical findings retain their original scope.
 

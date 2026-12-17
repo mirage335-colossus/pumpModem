@@ -117,7 +117,7 @@ jobs:
           {
             printf 'Release: [%s](https://github.com/%s/releases/tag/%s)\n\n' "$RELEASE_TAG" "$GITHUB_REPOSITORY" "$RELEASE_TAG"
             echo 'The verified application archives are reused byte-for-byte; this run does not rebuild the application or SDK.'
-            echo 'Triad receiver performance was not evaluated in this repackage run, so this report makes no performance qualification claim.'
+            echo 'Receiver performance was not evaluated in this repackage run, so this report makes no performance qualification claim.'
             if [[ "$SOURCE_SHA" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
               printf 'Application source commit recorded in the verified source release: `%s`.\n' "$SOURCE_SHA"
             else

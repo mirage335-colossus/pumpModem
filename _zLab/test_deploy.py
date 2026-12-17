@@ -340,7 +340,7 @@ echo PUMP_LAB_MODE=vulkan
         self.assertEqual(len(self.calls), 0)
 
     def test_remote_build_modes_execute_correct_flags(self):
-        # Exercise the actual POSIX script with fake CMake and fake Torch. This
+        # Exercise the actual POSIX script with fake CMake and CUDA discovery. This
         # checks branching/arguments, not CUDA availability or a real build.
         cases = itertools.product(('cuda', 'vulkan', 'gpu'), ('simulation', 'live'),
                                   ('ninja', 'make', 'existing-make'))
@@ -396,7 +396,7 @@ if [ "$1" = -S ]; then
 fi
 if [ "$1" = --build ]; then
   mkdir -p build/lab
-  for target in datapump-worker datapump-lab-worker triad_receiver_probe; do
+  for target in datapump-worker datapump-lab-worker; do
     printf '#!/bin/sh\\necho no-socket-boundary\\n' > "build/lab/$target"
     chmod +x "build/lab/$target"
   done
@@ -476,7 +476,7 @@ fi
                     # decides the branch; building the worker is still simulated.
                     compiler = bin_dir / 'c++'
                     compiler.write_text("#!/bin/sh\nfor arg do output=$arg; done\n"
-                                        "printf '#!/bin/sh\\nexit %d\\n' \"$PROBE_STATUS\" > \"$output\"\n"
+                                        "printf '%s\\n' '#!/bin/sh' \"printf '%s\\\\n' 120 'fake GPU' fake\" \"exit $PROBE_STATUS\" > \"$output\"\n"
                                         'chmod +x "$output"\n')
                     compiler.chmod(0o755)
                     env['PROBE_STATUS'] = '2' if cuda_probe_unavailable or cuda_unavailable else '0'
@@ -492,20 +492,9 @@ fi
                         "sources = (Path('/etc/vulkan/icd.d/nvidia_icd.json'), Path('/usr/share/vulkan/icd.d/nvidia_icd.json'))",
                         f'sources = (Path({str(source)!r}), Path({str(alternate_source)!r}))')
                     files['_zLab/prepare_vulkan.sh'] = prepare.encode()
-                    loader = home / 'libOpenCL.so.1'
-                    if has_toolkit and generator_case != 'existing-make':
-                        loader.touch()
-                    dpkg_query = bin_dir / 'dpkg-query'
-                    dpkg_query.write_text('''#!/bin/sh
-for arg do package=$arg; done
-[ "$package" = ocl-icd-libopencl1:amd64 ] && [ "$FAKE_GENERATOR" != make ] && printf installed
-''')
-                    dpkg_query.chmod(0o755)
                 script = deploy.REMOTE_BUILD
                 # Model the image layout in the test's private directory.
                 script = script.replace('/usr/local/cuda/bin/nvcc', shlex.quote(str(nvcc)))
-                if prepare_vulkan:
-                    script = script.replace('/usr/lib/x86_64-linux-gnu/libOpenCL.so.1', shlex.quote(str(loader)))
                 destination = home / 'managed'
                 data = fixture_archive(files)
                 digest = hashlib.sha256(data).hexdigest()
@@ -535,20 +524,19 @@ for arg do package=$arg; done
                 self.assertIn(f'-G {selected_generator}', flags)
                 self.assertIn(f'--build build/lab --parallel {jobs} --target ', flags)
                 self.assertIn('-DDATAPUMP_COMPILER_CACHE=ON', flags)
+                self.assertNotIn('DATAPUMP_TRIAD_TENSOR', flags)
+                self.assertNotIn('triad_receiver_probe', flags)
                 if mode == 'native-cpu':
-                    self.assertIn('-DDATAPUMP_TRIAD_TENSOR=OFF', flags)
+                    self.assertIn('-DDATAPUMP_MATRIX_CUDA=OFF', flags)
                     self.assertIn('-DDATAPUMP_TRIAD_VULKAN=OFF', flags)
-                    self.assertIn('--target datapump-worker triad_receiver_probe', flags)
+                    self.assertIn('--target datapump-worker', flags)
                     if native_prepared:
                         self.assertFalse((home / 'apt.log').exists())
                     else:
                         self.assertIn('build-essential', (home / 'apt.log').read_text())
                         self.assertIn('PUMP_LAB_MEASURE=apt-update ', output)
                         self.assertIn('PUMP_LAB_MEASURE=apt-install ', output)
-                    self.assertTrue((revision / 'build/lab/triad_receiver_probe').is_file())
                     self.assertIn('PUMP_LAB_DEVICE=CPU-only worker', output)
-                else:
-                    self.assertNotIn('triad_receiver_probe', flags)
                 self.assertIn(f'PUMP_LAB_BUILD_JOBS={jobs}\n', output)
                 self.assertIn(f'PUMP_LAB_BUILD_GENERATOR={selected_generator}', output)
                 self.assertIn('PUMP_LAB_CXX_COMPILER=/usr/bin/c++', output)
@@ -571,9 +559,6 @@ for arg do package=$arg; done
                 receipt = json.loads((revision / '.worker-receipt.json').read_text())
                 self.assertEqual(receipt['request']['mode'], mode)
                 self.assertEqual(receipt['backend'], backend)
-                if mode == 'native-cpu':
-                    self.assertEqual(receipt['probe_sha256'], hashlib.sha256(
-                        (revision / 'build/lab/triad_receiver_probe').read_bytes()).hexdigest())
                 if mode == 'vulkan' or not has_toolkit:
                     self.assertFalse((revision / 'build/lab/probe-cuda-worker').exists())
                 self.assertIn(f'PUMP_LAB_BUILD_JOBS={jobs}', receipt['text'].splitlines())
@@ -603,13 +588,10 @@ for arg do package=$arg; done
                     self.assertIn('PUMP_LAB_GPU_VISIBLE_UUID=MIG-fake-uuid', output)
                     self.assertIn('PUMP_LAB_GPU_PARTITION_STATUS=MIG indicated by UUID', output)
                     self.assertIn('PUMP_LAB_GPU_INVENTORY=', output)
-                    self.assertIn('PUMP_LAB_TORCH=fake', output)
                     self.assertIn('PUMP_LAB_CUDA=fake', output)
-                    self.assertIn('-DDATAPUMP_TRIAD_TENSOR=ON', flags)
-                    self.assertIn('-DDATAPUMP_TRIAD_TENSOR_REQUIRE_CUDA=ON', flags)
+                    self.assertIn('-DDATAPUMP_MATRIX_CUDA=ON', flags)
                     self.assertIn('-DCMAKE_CUDA_ARCHITECTURES=120', flags)
                     self.assertIn('-DCMAKE_CUDA_COMPILER=' + str(nvcc), flags)
-                    self.assertIn('-DCUDA_TOOLKIT_ROOT_DIR=' + str(toolkit), flags)
                     self.assertIn('-DCUDAToolkit_ROOT=' + str(toolkit), flags)
                     configure_commands = [line for line in flags.splitlines() if line.startswith('-S ')]
                     self.assertEqual(len(configure_commands), 2 if configure_fails else 1)
@@ -630,7 +612,7 @@ for arg do package=$arg; done
                         self.assertEqual(manifest.stat().st_mode & 0o777, 0o600)
                         self.assertEqual(json.loads(manifest.read_text())['ICD']['library_path'], 'libEGL_nvidia.so.0')
                 else:
-                    self.assertIn('-DDATAPUMP_TRIAD_TENSOR=OFF', flags)
+                    self.assertIn('-DDATAPUMP_MATRIX_CUDA=OFF', flags)
                     if backend == 'cpu':
                         self.assertIn('-DDATAPUMP_TRIAD_VULKAN=OFF', flags)
                         self.assertNotIn('-DDATAPUMP_TRIAD_VULKAN=ON', flags)
@@ -639,8 +621,7 @@ for arg do package=$arg; done
                         self.assertIn('-DDATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE=ON', flags)
                         self.assertNotIn('-DDATAPUMP_TRIAD_VULKAN=OFF', flags)
                         self.assertIn('PUMP_LAB_DEVICE=Vulkan support compiled (runtime device selection pending)', output)
-                        expected_loader = str(loader) if has_toolkit and generator_case == 'ninja' else ''
-                        self.assertIn('-DDATAPUMP_TRIAD_OPENCL_LOADER_PATH=' + expected_loader, flags.split())
+                        self.assertNotIn('DATAPUMP_TRIAD_OPENCL', flags)
                         manifest = revision / 'build/lab/nvidia-headless-icd.json'
                         vendors = manifest.parent / 'nvidia-opencl-vendors'
                         if no_nvidia_icd:
@@ -658,9 +639,7 @@ for arg do package=$arg; done
                             self.assertEqual(manifest.stat().st_mode & 0o777, 0o600)
                             self.assertEqual(json.loads(manifest.read_text())['ICD'],
                                              {'library_path': 'libEGL_nvidia.so.0', 'api_version': '1.4.312'})
-                            self.assertEqual(vendors.stat().st_mode & 0o777, 0o700)
-                            self.assertEqual((vendors / 'nvidia.icd').read_text(), 'libnvidia-opencl.so.1\n')
-                            self.assertEqual((vendors / 'nvidia.icd').stat().st_mode & 0o777, 0o600)
+                            self.assertFalse(vendors.exists())
                             original = manifest.read_bytes()
                             resumed = subprocess.run(['sh', '_zLab/prepare_vulkan.sh'], cwd=revision, env=env,
                                                      capture_output=True, timeout=5)
@@ -748,9 +727,7 @@ for arg do package=$arg; done
         bin_dir.mkdir()
         for command, body in (
             ('dpkg', 'printf \'%s\\n\' "${LAB_TEST_ARCH:-amd64}"\n'),
-            ('dpkg-query', '''for arg do package=$arg; done
-[ "$package" = ocl-icd-libopencl1:amd64 ] && [ "$LAB_TEST_APT_SCENARIO" = opencl-present ] && printf installed
-'''),
+            ('dpkg-query', 'exit 1\n'),
             ('apt-get', r'''
 set -eu
 while [ "$1" = -o ]; do
@@ -797,7 +774,6 @@ fi
         mirror_retry = 'PUMP_LAB_STAGE=dependency-mirror'
         packages = 'libvulkan-dev glslang-dev glslang-tools spirv-tools'
         packages_with_ninja = packages + ' ninja-build'
-        packages_with_opencl = packages + ' opencl-c-headers'
         update = 'update --error-on=any'
         simulate = f'--simulate install --no-install-recommends --no-remove {packages}'
         install = f'install --no-install-recommends --no-remove -y {packages}'
@@ -815,15 +791,6 @@ fi
                                    *fast_sources, update, *full_sources, 'Reusing downloaded lists',
                                    f'install --no-install-recommends --no-remove -y {packages_with_ninja}',
                                    *full_sources]),
-            ('opencl-present', 0, [update, *fast_sources,
-                                   f'--simulate install --no-install-recommends --no-remove {packages_with_opencl}',
-                                   *fast_sources, f'install --no-install-recommends --no-remove -y {packages_with_opencl}',
-                                   *fast_sources]),
-            ('opencl-missing', 0, [update, *fast_sources,
-                                   f'--simulate install --no-install-recommends --no-remove {packages_with_opencl} ocl-icd-libopencl1:amd64',
-                                   *fast_sources,
-                                   f'install --no-install-recommends --no-remove -y {packages_with_opencl} ocl-icd-libopencl1:amd64',
-                                   *fast_sources]),
         ):
             with self.subTest(scenario=scenario):
                 ninja = bin_dir / 'ninja'
@@ -832,12 +799,6 @@ fi
                 else:
                     ninja.write_text('#!/bin/sh\nexit 0\n')
                     ninja.chmod(0o755)
-                nvcc = bin_dir / 'nvcc'
-                if scenario.startswith('opencl-'):
-                    nvcc.write_text('#!/bin/sh\nexit 0\n')
-                    nvcc.chmod(0o755)
-                else:
-                    nvcc.unlink(missing_ok=True)
                 run = subprocess.run(['sh', '-s'], input=script, text=True, cwd=self.root,
                                      env={**os.environ, 'PATH': str(bin_dir),
                                           'LAB_TEST_APT_SCENARIO': scenario},

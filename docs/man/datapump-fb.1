@@ -1,4 +1,4 @@
-.TH DATAPUMP-FB 1 "September 2026" "Data Pump 001_00" "User Commands"
+.TH DATAPUMP-FB 1 "December 2026" "Data Pump 001_00" "User Commands"
 .nh
 .ad l
 .SH NAME
@@ -63,15 +63,9 @@ Available options come from the active declarations.
 .PP
 This is a prototype for constrained embedded display ports and simulated VR,
 and an example of consistent application functionality through few physical
-buttons. Arduino-class derivatives would generally implement only a high-SNR
-wired Fast Modem, transmit-only Robust sensor reporting, or specialized limited
-Robust listening/transmitting such as a slow mesh repeater. Most receive
-processing exceeds typical microcontroller compute. A watch-like news receiver
-or repeater may need no text input; otherwise occasional keyboard/mouse setup
-remains useful. Encryption and other deployment defaults may live in firmware,
-EEPROM, command-line settings or ordinary widgets. The avionics convention does
-not imply use on fast-moving vehicles: the modems intentionally lack Doppler
-tracking. All bezel behavior is inside the framebuffer backend, below the
+buttons. The framebuffer library provides a display interface.
+The modem still runs on the host processor.
+All bezel behavior is inside the framebuffer backend, below the
 application abstraction.
 .SH OPTIONS
 .TP
@@ -83,7 +77,7 @@ Select three or five physical-style keys total; default 5.
 .TP
 .B \-\-headless
 Run without initializing SDL video. By default, produce one rendering iteration
-and close. With \-\-smoke-test, run the complete shared application smoke workload.
+and close. With \-\-smoke-test, run the shared control checks.
 .TP
 .BI \-\-capture " FILE.ppm"
 Write the final framebuffer as a binary RGB PPM image. An existing file is replaced.
@@ -101,13 +95,13 @@ Font size preset from 1 through 4, default 2 (13 pixels).
 Each preset uses separately rasterized glyphs.
 .TP
 .B \-\-simulation
-Use the shared simulated Robust Modem session instead of ordinary live audio.
+Open Matrix Modem in Simulation. An ordinary launch starts Fast Modem.
 .TP
 .B \-\-color, \-\-monochrome
 Select shared color (default AMPCD) or grayscale presentation.
 .TP
 .B \-\-self-check, \-\-smoke-test
-Run the shared display-free check or full application workflow smoke.
+Run the shared display-free check or windowed control checks.
 The shared link-setting and smoke options described in datapump-gui(1) also apply.
 .SH EMBEDDING
 The datapump_framebuffer library and framebuffer.hpp expose a host-owned Runtime.

@@ -124,8 +124,7 @@ finally:
         process.wait()
 
 # Host file paths cross only the separate inherited capability pipe. Import
-# opaque source data through Fast; the native Robust text profile
-# deliberately does not accept attachments.
+# opaque source data through Fast.
 def string(value):
     data = value.encode("utf-8")
     return struct.pack("<I", len(data)) + data
@@ -133,8 +132,17 @@ def string(value):
 
 def wait_for_simulation_state(process, predicate):
     end = time.monotonic() + 15
+    state = None
     while time.monotonic() < end:
-        kind, payload = read_frame(process, end - time.monotonic())
+        try:
+            kind, payload = read_frame(process, end - time.monotonic())
+        except AssertionError as error:
+            if state is None:
+                raise
+            details = [(item["label"], item.get("text", ""), item.get("records", []))
+                       for item in state["controls"]
+                       if item.get("records") or item["label"] in ("Signals", "Status", "Operation")]
+            raise AssertionError(f"{error}; last simulation state: {details!r}") from error
         assert kind == 101, f"Simulation-only worker emitted frame {kind}: {payload[:80]!r}"
         state = json.loads(payload)
         if predicate(state):
@@ -142,22 +150,8 @@ def wait_for_simulation_state(process, predicate):
     raise AssertionError("simulation worker deadline")
 
 
-def label_text(state):
-    return [item.get("text", "") for item in state["controls"] if item.get("kind") == "label"]
-
-
 def simulation_ready(state):
     return state["simulationStartup"]["state"] == "ready"
-
-
-def gpu_unavailable(state):
-    return next((text for text in label_text(state) if "GPU reception unavailable" in text), "")
-
-
-def gpu_toggle(state):
-    toggle = next(item for item in state["controls"] if item["label"] == "GPU")
-    assert toggle["kind"] == "toggle"
-    return toggle
 
 
 def send_simulation_event(process, state, kind, target, value="", checked=False):
@@ -188,7 +182,7 @@ def rejected_simulation_event(process, state, kind, target, reason, value="", ch
 
 def check_fast_simulation(process, state):
     def catalog():
-        return next(item for item in state["controls"] if item["selected"] in ("fast", "robust")
+        return next(item for item in state["controls"] if item["selected"] in ("fast", "matrix")
                     and any(option["id"] == "fast" for option in item["options"]))
 
     def control(label):
@@ -203,10 +197,10 @@ def check_fast_simulation(process, state):
         event(11, next(tab["id"] for tab in state["tabs"] if tab["label"] == label))
 
     modes = {option["id"]: option["enabled"] for option in catalog()["options"]}
-    assert catalog()["selected"] == "robust" and catalog()["enabled"]
-    assert modes["fast"] and modes["robust"] and not modes["legacy"], modes
+    assert catalog()["selected"] == "matrix" and catalog()["enabled"]
+    assert modes["fast"] and modes["matrix"] and not modes["legacy"], modes
     state = rejected_simulation_event(process, state, 2, catalog()["id"], "Unknown or disabled option", "legacy")
-    assert catalog()["selected"] == "robust"
+    assert catalog()["selected"] == "matrix"
     event(2, catalog()["id"], "fast")
     assert catalog()["selected"] == "fast" and simulation_ready(state)
     assert control("Channel profile")["selected"] == "acoustic-short"
@@ -283,117 +277,59 @@ def check_fast_simulation(process, state):
 
     def complete(snapshot):
         signals = next(item for item in snapshot["controls"] if item["label"] == "Signals")
-        return any("SIMULATED" in cell["text"] and "checksum verified" in cell["text"]
-                   and cell["text"].endswith("3 bytes · Lab")
-                   for record in signals["records"] for cell in record["cells"])
+        return any(any("SIMULATED" in cell["text"] and "checksum verified" in cell["text"]
+                       and cell["text"].endswith("3 bytes") for cell in record["cells"])
+                   and any(cell["text"] == "Received text: Lab" for cell in record["cells"])
+                   for record in signals["records"])
 
     if not complete(state):
         state = wait_for_simulation_state(process, complete)
     signals = control("Signals")
-    preview = next(cell for record in signals["records"] for cell in record["cells"]
-                   if cell["text"].endswith("3 bytes · Lab"))
-    assert preview["wrap"] and preview["h"] >= 68, "Fast Signals dropped wrapping or row height during projection"
-    event(2, catalog()["id"], "robust")
-    assert catalog()["selected"] == "robust"
+    preview = next(record for record in signals["records"]
+                   if any(cell["text"] == "Received text: Lab" for cell in record["cells"]))
+    assert all(cell["wrap"] for cell in preview["cells"]) and sum(cell["h"] for cell in preview["cells"]) >= 68, \
+        "Fast Signals dropped wrapping or row height during projection"
+    event(2, catalog()["id"], "matrix")
+    assert catalog()["selected"] == "matrix"
     if not simulation_ready(state):
         state = wait_for_simulation_state(process, simulation_ready)
     return state
 
 
-def document_nodes(node):
-    yield node
-    for child in node["children"]:
-        yield from document_nodes(child)
+# The old GPU requirement was tied to a retired modem. The compatibility
+# preference remains accepted without selecting a modem or forcing a route.
+rejected = subprocess.run([worker, "--require-gpu"], stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=10)
+assert rejected.returncode != 0 and b"unknown worker argument" in rejected.stderr
+for flag in (None, "--prefer-gpu"):
+    arguments = [worker, "--simulation-only"]
+    if flag:
+        arguments.append(flag)
+    process = subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, bufsize=0)
+    try:
+        startup = wait_for_simulation_state(process, simulation_ready)
+        catalog = next(item for item in startup["controls"]
+                       if any(option["id"] == "matrix" for option in item["options"]))
+        assert catalog["selected"] == "matrix", catalog
+        source = next(item for item in startup["controls"] if item["label"] == "Operation")
+        assert source["selected"] == "simulation", source
+        startup = rejected_simulation_event(process, startup, 2, source["id"],
+                                            "Unknown or disabled option", "live")
+        if flag is None:
+            startup = check_fast_simulation(process, startup)
+        process.stdin.close()
+        while process.poll() is None:
+            try:
+                read_frame(process)
+            except AssertionError:
+                break
+        assert process.wait(timeout=10) == 0, process.stderr.read()
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
 
-
-# A broken loader at the search path's first entry exercises a loader
-# failure even on a host with a working Vulkan driver and GPU.
-with tempfile.TemporaryDirectory(prefix="datapump-vulkan-unavailable-") as directory:
-    (Path(directory) / "libvulkan.so.1").touch()
-    environment = os.environ.copy()
-    previous = environment.get("LD_LIBRARY_PATH")
-    environment["LD_LIBRARY_PATH"] = f"{directory}:{previous}" if previous else directory
-    environment["CUDA_VISIBLE_DEVICES"] = ""
-    no_compiled_gpu = "this build has no native CUDA or Vulkan receiver backend"
-    gpu_compiled = None
-    for flag in (None, "--prefer-gpu", "--require-gpu"):
-        arguments = [worker, "--simulation-only"]
-        if flag is not None:
-            arguments.append(flag)
-        process = subprocess.Popen(arguments,
-                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, bufsize=0, env=environment)
-        try:
-            if flag == "--require-gpu" and not gpu_compiled:
-                output, error = process.communicate(timeout=10)
-                assert process.returncode != 0 and not output, (output, error)
-                assert b"GPU reception is unavailable in this build" in error, error
-                continue
-
-            startup = wait_for_simulation_state(process, gpu_unavailable)
-            diagnostic = gpu_unavailable(startup)
-            if flag == "--require-gpu":
-                assert diagnostic.startswith("GPU reception unavailable:"), diagnostic
-                assert startup["simulationStartup"] == {"state": "failed", "reason": diagnostic}
-                assert not gpu_toggle(startup)["enabled"] and gpu_toggle(startup)["checked"]
-            else:
-                assert "using CPU" in diagnostic and not diagnostic.startswith("GPU reception unavailable"), diagnostic
-                gpu_compiled = no_compiled_gpu not in diagnostic
-                if not simulation_ready(startup):
-                    startup = wait_for_simulation_state(process, simulation_ready)
-                assert not gpu_toggle(startup)["enabled"] and not gpu_toggle(startup)["checked"]
-
-            if flag is None:
-                startup = check_fast_simulation(process, startup)
-                # The saved setting goes through the same planner load action
-                # as an ordinary browser session.
-                planner = next(tab for tab in startup["tabs"] if tab["label"] == "Link planner")
-                state = update_simulation_state(process, startup, 11, planner["id"])
-                nodes = list(document_nodes(state["document"]))
-                legend_inks = []
-                for name in ("Time/bit", "CPU", "RX DATA model", "Workspace", "RX sample"):
-                    label = next(node for node in nodes if node["text"].startswith(name + " · "))
-                    legend_inks.append(label["foreground"])
-                assert len(set(legend_inks)) == 5, "planner series lost their distinct legend colors"
-                command = next(node["control"] for node in nodes
-                               if (node.get("control") or {}).get("label") == "Launch command")
-                state = update_simulation_state(process, state, 1, command["id"], "--gpu yes")
-                load = next(node for node in document_nodes(state["document"])
-                            if node["kind"] == "action" and node["text"] == "Load")
-                state = update_simulation_state(process, state, 4, load["id"])
-                command = next(node["control"] for node in document_nodes(state["document"])
-                               if (node.get("control") or {}).get("label") == "Launch command")
-                assert "--gpu no" in command["text"], command["text"]
-                console = next(tab for tab in state["tabs"] if tab["label"] == "Console")
-                state = update_simulation_state(process, state, 11, console["id"])
-                assert not gpu_toggle(state)["enabled"] and not gpu_toggle(state)["checked"]
-                assert "using CPU" in gpu_unavailable(state), label_text(state)
-
-                # A disabled GPU target rejects the event at the protocol
-                # boundary. A draft can still be transmitted on the CPU route.
-                state = rejected_simulation_event(process, state, 3, gpu_toggle(state)["id"],
-                                                  "Web control is unavailable", checked=True)
-                message = next(item for item in state["controls"] if item["kind"] == "text"
-                               and item.get("byteLimit") == 4 * 1024 * 1024)
-                state = update_simulation_state(process, state, 1, message["id"], "CPU draft")
-                def can_transmit(updated):
-                    return any(item["label"] == "Transmit" and item["enabled"]
-                               for item in updated["controls"])
-                if not can_transmit(state):
-                    state = wait_for_simulation_state(process, can_transmit)
-                assert not gpu_toggle(state)["enabled"] and not gpu_toggle(state)["checked"]
-
-            process.stdin.close()
-            while process.poll() is None:
-                try:
-                    read_frame(process)
-                except AssertionError:
-                    break
-            assert process.wait(timeout=10) == 0, process.stderr.read()
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
 
 with tempfile.TemporaryDirectory(prefix="datapump-file-contract-") as directory:
     fixture = bytes([0, 1, 2, 3, 255, 192, 128, 68, 97, 116, 97, 80, 117, 109, 112, 10])
@@ -419,7 +355,9 @@ with tempfile.TemporaryDirectory(prefix="datapump-file-contract-") as directory:
                 assert time.monotonic() < deadline, "file import progress deadline"
                 update()
         def control(label):
-            return next((item for item in snapshot["controls"] if item["label"] == label), None)
+            return next((item for item in snapshot["controls"]
+                         if item["label"] == label or item["label"] == label + " →"
+                         or item["label"].startswith(label + " · ")), None)
         def event(kind, target, value="", trusted=False):
             sequence = int(snapshot["ack"]) + 1
             payload = (struct.pack("<IQQQIII", 1, int(snapshot["generation"]), sequence,
@@ -449,111 +387,28 @@ with tempfile.TemporaryDirectory(prefix="datapump-file-contract-") as directory:
                     if rejected:
                         return
         wait_for(lambda: snapshot is not None)
-        wait_for(lambda: any(item.get("text") == "Robust simulation ready"
+        wait_for(lambda: any(item.get("text") == "Matrix simulation ready"
                              for item in snapshot["controls"]))
-        assert not control("Attach file")["enabled"], "Robust text profile accepted attachments"
-        assert not control("Transmit")["enabled"], "empty Robust draft enabled transmission"
-        assert control("Rate")["text"] == "10 Hz"
-        assert control("Added Symbols")["selected"] == "interleave"
-        assert control("Spreading")["selected"] == "10"
-        setup = next(tab for tab in snapshot["tabs"] if tab["label"] == "Robust setup")
-        event(11, setup["id"])
-        assert control("Audio sample rate · 6 kHz")["text"] == "auto"
-        spacing = control("Minimum carrier spacing")
-        assert spacing["selected"] == "31.25"
-        assert [(option["id"], option["label"]) for option in spacing["options"]] == [
-            ("0", "0 Hz"), ("3.5", "3.5 Hz"), ("6.25", "6.25 Hz"), ("18.75", "18.75 Hz"),
-            ("31.25", "31.25 Hz"), ("62.5", "62.50 Hz"), ("125", "125 Hz"), ("265", "265 Hz"),
-        ]
-        console = next(tab for tab in snapshot["tabs"] if tab["label"] == "Console")
-        event(11, console["id"])
-        event(2, control("Added Symbols")["id"], "off")
-        event(1, control("Rate")["id"], "3.6 kHz")
-        event(11, setup["id"])
-        assert control("Audio sample rate · 8 kHz")["text"] == "auto"
-        event(1, control("Audio sample rate · 8 kHz")["id"], "6000")
-        # The carrier checks below exercise the rate-derived narrow span.
-        event(2, control("Minimum carrier spacing")["id"], "0")
-        event(11, console["id"])
-        message = next(item for item in snapshot["controls"]
-                       if item["kind"] == "text" and item.get("byteLimit") == 4 * 1024 * 1024)
-        event(1, message["id"], "Carrier check")
-        carrier = control("Carrier")
-        assert carrier["kind"] == "text" and carrier["geometry"]["hasSuggestions"]
-
-        def carrier_presets():
-            return [option["id"] for option in control("Carrier")["options"] if option["enabled"]]
-
-        assert carrier["text"] == "1.725 kHz"
-        assert carrier_presets() == ["1.8 kHz", "1.725 kHz"]
-        event(5, carrier["id"], "1.8 kHz")
-        assert control("Carrier")["text"] == "1.8 kHz"
-        wait_for(lambda: control("Transmit")["enabled"])
-        event(1, carrier["id"], "1840 Hz")
-        assert control("Carrier")["text"] == "1840 Hz"
-        wait_for(lambda: control("Transmit")["enabled"])
-        event(1, control("Shift")["id"], "100 kHz")
-        assert control("Carrier")["text"] == "101.84 kHz"
-        assert carrier_presets() == ["101.8 kHz", "101.725 kHz"]
-        wait_for(lambda: control("Transmit")["enabled"])
-        event(1, control("Shift")["id"], "0 Hz")
-        assert control("Carrier")["text"] == "1.84 kHz"
-        event(1, control("Rate")["id"], "1 Hz")
-        assert carrier_presets() == ["0.5 Hz", "1.725 kHz"]
-        assert control("Carrier")["text"] == "1.84 kHz"
-        event(5, carrier["id"], "0.5 Hz")
-        assert control("Carrier")["text"] == "0.5 Hz"
-        event(1, control("Doppler")["id"], "0.5c")
-        assert carrier_presets() == ["1.725 kHz"]
-        assert control("Carrier")["text"] == "1.725 kHz"
-        event(1, control("Doppler")["id"], "0c")
-        event(5, carrier["id"], "0.5 Hz")
-        event(1, control("Shift")["id"], "100 kHz")
-        assert carrier_presets() == ["101.725 kHz"], "oscillator guard admitted a sub-Hz carrier"
-        assert control("Carrier")["text"] == "101.725 kHz"
-        event(1, control("Shift")["id"], "0 Hz")
-        event(1, control("Rate")["id"], "100 Hz")
-        event(1, carrier["id"], "1100 Hz")
-        assert control("Carrier")["text"] == "1100 Hz"
-        event(1, control("Helper Carrier Power")["id"], "1 W")
-        assert carrier_presets() == ["50 Hz", "1.725 kHz", "1.525 kHz", "1.575 kHz", "1.775 kHz"]
-        assert control("Carrier")["text"] == "1.725 kHz", "preserved a carrier overlapping Helper tones"
-        event(1, control("Transmit power")["id"], "1 mW")
-        assert carrier_presets() == ["1.725 kHz", "1.525 kHz", "1.575 kHz", "1.775 kHz"], \
-            "ignored the increased Helper/DATA ratio at lower DATA power"
-        event(1, control("Transmit power")["id"], "100 mW")
-        event(1, control("Rate")["id"], "1.2 kHz")
-        assert carrier_presets() == ["1.78 kHz"], "did not round the guarded Helper edge upward"
-        assert control("Carrier")["text"] == "1.78 kHz"
-        event(1, control("Helper Carrier Power")["id"], "0")
-        assert carrier_presets() == ["600 Hz", "1.725 kHz"]
-        assert control("Carrier")["text"] == "1.78 kHz", "discarded a valid custom-equivalent carrier"
-        event(2, control("Added Symbols")["id"], "interleave")
-        assert carrier_presets() == ["1.725 kHz"], "suggested a half-rate carrier whose spread band crosses DC"
-        event(2, control("Added Symbols")["id"], "off")
-        assert carrier_presets() == ["180 Hz", "1.725 kHz"]
-        event(1, control("Rate")["id"], "3.6 kHz")
-        event(5, carrier["id"], "1.725 kHz")
-        wait_for(lambda: any(item.get("text") == "Robust simulation ready" for item in snapshot["controls"]))
-        binary = next(item for item in snapshot["controls"]
-                      if item["kind"] == "text" and item.get("help", "").startswith("Edit the first 16 message bytes"))
-        event(1, binary["id"], "00000000")
-        escaped = "\\x00" * (1024 * 1024)
+        assert control("Operation")["selected"] == "simulation"
+        message = control("Message text")
+        bits = control("Transmit bits")
+        assert message and bits and message["byteLimit"] == 4 * 1024 * 1024
+        event(1, bits["id"], "0101101011")
+        assert control("Transmit bits")["text"] == "0101101011"
+        escaped = "\\x00" * (512 * 1024)
         event(1, message["id"], escaped)
         current_message = next(item for item in snapshot["controls"] if item["id"] == message["id"])
-        assert current_message["text"] == escaped, "pipe transport truncated escaped Robust text"
-        assert any(item.get("text", "").startswith("Long text · 1048576 bytes · FEC Off")
-                   for item in snapshot["controls"]), "pipe transport bypassed native long-text preparation"
-        assert not control("Cancel TX")["enabled"], "editing long text started a transmission"
+        assert current_message["text"] == escaped, "pipe transport truncated escaped Matrix text"
+        assert not control("Cancel")["enabled"], "editing text started a transmission"
         reject_event(1, message["id"], "<" * (2 * 1024 * 1024), "JSON presentation limit")
         current_message = next(item for item in snapshot["controls"] if item["id"] == message["id"])
         assert current_message["text"] == escaped, "invalid expanded draft replaced accepted payload"
-        carrier = control("Carrier")
+        carrier = control("Carrier frequency")
         reject_event(1, carrier["id"], "x" * (1024 * 1024 + 1), "this control's input limit")
-        assert control("Carrier")["text"] == carrier["text"], "extended edit allowance changed another field"
-        reject_event(1, message["id"], escaped + "x", "host text exceeds its bound")
+        assert control("Carrier frequency")["text"] == carrier["text"], "extended allowance changed another field"
+        reject_event(1, message["id"], escaped + "x" * (3 * 1024 * 1024), "host text exceeds its bound")
         current_message = next(item for item in snapshot["controls"] if item["id"] == message["id"])
-        assert current_message["text"] == escaped, "over-limit edit replaced the accepted payload"
+        assert current_message["text"] == escaped, "over-limit edit replaced accepted payload"
         reject_event(2, message["id"], "x" * (1024 * 1024 + 1), "host text exceeds its bound")
         event(1, message["id"], "")
         modem = next(item for item in snapshot["controls"]

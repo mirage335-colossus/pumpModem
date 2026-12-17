@@ -15,44 +15,18 @@ native desktop console, optional terminal/framebuffer/browser frontends, audio
 channel simulation, and bounded in-memory receive handling. Communication uses
 PCM or analog audio interfaces. Saves are explicit.
 
-## Robust modem status
+## Modem availability
 
-Start with the [Robust operating guide and experimental lessons](docs/indexes/robust.md)
-for peer setup, transmission format, sensitivity assumptions, hardware choices
-and useful alternatives with their measured limits.
+Fast, Matrix and Legacy are available. Ordinary launches select Fast.
+Robust Modem has been retired. Its historical
+[operating guide](docs/indexes/robust.md) and [architecture record](docs/robust-current.md)
+remain available for interpreting earlier measurements. See the
+[retirement and coverage record](docs/robust-retirement.md) for the shared
+components and regression checks retained in the current application.
 
-Robust uses one compiled C++ three-adjacent-carrier `IndependentApskV2` stack
-linked into the GUI: DATA and Helper generation, continuous channel simulation,
-complete receiver processing and native audio. In-process worker owners share
-buffers and one aggregate CPU budget. Python is a testing/benchmarking tool,
-not an application runtime.
-
-Live operation requires peers to share a configured calendar, keyed ordinal,
-waveform/FEC settings and key, plus a declared local input-noise model. The GUI
-accepts text up to 1 MiB, preserving the short profile through 16 bytes and using
-fixed marker/codeword intervals for longer text. Exact raw bits and configured
-Off/RS20/RS60 text FEC use the same native session. Unknown-start acquisition,
-physical-device qualification and native real-time capacity remain unqualified. The former Robust audio CLI
-commands remain retired. See [current architecture](docs/robust-current.md),
-[GUI controls](docs/gui-contract.md) and [validation](docs/validation.md#native-codec-and-measurement-migration).
-
-To edit the informal [Robust test list](_tests-RobustModem.md), open the
-[standalone editor](tools-endUser/robust-test-list-editor.html) in a browser, select the
-list file, and download the edited result. Use the dropdowns for normal edits;
-choose “Custom value…” only to enter an override. Reorder blocks with their drag
-handles or Move up/Move down buttons before downloading. The editor runs locally
-and does not run or validate modem tests.
-
-The [18 November 2026 HF simulation list](_tests-RobustModem-HF-simulations-2026-11-18.md)
-opens in the same editor. Each block records a tested configuration or a labeled planning check.
-Expand “other lines preserved” on a block to see its bit duration, channel model and result.
-
-The retired single-carrier and standalone triad/Helper receivers are not
-maintained as parallel implementations. Protocol revisions use Git tags and
-separate binary releases. Computationally intensive Robust checks use the
-[abbreviated statistical policy](docs/triad-performance.md), with small
-predeclared stages, explicit uncertainty, matched provenance, and no full or
-sustained campaign fallback. RunPod accelerates that same method.
+**Matrix Modem** provides a weak-signal FSK interface and its own simulated and
+live receiver. See the [Matrix guide](docs/matrix-modem.md) for settings,
+test suites and the scope of its hardware qualification.
 
 ## Other modems
 
@@ -85,13 +59,13 @@ test groups, package profiles, and offline installation.
 The shared GUI supports Console, transmission drafts, audio selection, and
 modem-specific views. See the [GUI contract](docs/gui-contract.md),
 [architecture](docs/gui-architecture.md), and [frontend interfaces](docs/frontend-interfaces.md).
-Robust live pattern plots show native receiver evidence. Detailed transmission
-inspection and Link Planner receive/CPU forecasts retain their stated limits.
+Matrix and Fast simulations can be selected in the shared application and
+zLab worker. Legacy uses live audio.
 
 ## Documentation
 
 - [Topic index](docs/README.md)
-- [Matrix Modem research and experimental evidence](docs/README.md#matrix-modem-research) — proposed modem, findings and open questions
+- [Matrix Modem research and experimental evidence](docs/README.md#matrix-modem) — proposed modem, findings and open questions
 - [Development contract](docs/development.md)
 - [Security and received-content rules](docs/security.md)
 - [Protocol and codecs](docs/protocol.md)

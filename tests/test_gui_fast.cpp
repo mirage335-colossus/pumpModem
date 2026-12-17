@@ -1,5 +1,4 @@
 #include "application.hpp"
-#include "controller.hpp"
 #include "fast/controller.hpp"
 #include "fast/presentation.hpp"
 #include "fast/plots.hpp"
@@ -1341,7 +1340,7 @@ void fast_simulation_controls() {
           ", old_rate=["+old_rate+"], diagnostics=["+app.field(F::fast_diagnostics).text+
           "], status=["+app.field(F::fast_status).text+"]";
     check(live_switch_ok,live_switch_diagnostic.c_str());
-    app.select(F::fast_mode,"robust");app.select(F::fast_mode,"fast");
+    app.select(F::fast_mode,"matrix");app.select(F::fast_mode,"fast");
     check(app.field(F::fast_simulation).selected=="live"&&app.field(F::fast_sim_shift_hz).text=="14000000",
           "Switching modem modes did not preserve Fast simulation choices independently");
     app.close();
@@ -1951,7 +1950,7 @@ void message_submit_shortcut() {
     const auto& editor=control(F::fast_text);
     check(editor.submit==C::fast_transmit&&editor.submit_mode==F::count,
         "Fast message submit is not independent of the regular send-key preference");
-    app.select(F::send_key,"enter");app.select(F::fast_mode,"fast");
+    app.select(F::fast_mode,"fast");
     const auto idle=app.field(F::fast_status).text;
     check(!app.enabled(C::fast_transmit)&&app.submit(editor,true,false)&&
         app.field(F::fast_status).text==idle,"Empty Fast draft was transmitted by Ctrl+Enter");
@@ -1971,7 +1970,7 @@ void message_submit_shortcut() {
     const auto hidden=app.field(F::fast_status).text;
     check(app.submit(editor,true,false)&&app.field(F::fast_status).text==hidden,
         "Hidden message editor submitted a file transfer");
-    app.select(F::fast_mode,"robust");
+    app.select(F::fast_mode,"matrix");
     const auto inactive=app.field(F::fast_status).text;
     check(app.submit(editor,true,false)&&app.field(F::fast_status).text==inactive,
         "Inactive Fast editor submitted from another modem");
@@ -2604,43 +2603,17 @@ void presentation_and_retention() {
     using F=ui::Field;using C=ui::Command;
     Application app({.simulation=true});
     const auto& mode=control(F::fast_mode);
-    check(mode.kind==ui::Kind::choice&&mode.persistent&&mode.scope==ui::ScreenScope::shared&&app.field(F::fast_mode).selected=="robust",
-          "Simulation launch must retain the Robust Modem facilities");
-    check(app.field(F::fast_mode).options.size()==4&&app.field(F::fast_mode).options[0].label=="Fast Modem"&&
-        app.field(F::fast_mode).options[1].label=="Robust Modem"&&
-        app.field(F::fast_mode).options[2].label=="Legacy Modem"&&
-        app.field(F::fast_mode).options[3].label=="Matrix Modem","Modem selector labels changed");
-    const auto& wrong_key=control(F::wrong_key_admission);
-    check(wrong_key.kind==ui::Kind::choice&&wrong_key.label==std::string("Wrong Key Admission")&&wrong_key.persistent&&
-          wrong_key.font_size==11&&control(F::symbol_burst_random).font_size==11&&
-          wrong_key.purpose==ui::ControlPurpose::presentation&&!wrong_key.open_upward&&
-          std::string(wrong_key.help).find("1/10 means 90% filtered")!=std::string::npos&&
-          std::string(wrong_key.help).find("* Extrapolated model target")!=std::string::npos&&
-          std::string(wrong_key.help).find("visibility in coarse HF reference tests")!=std::string::npos&&
-          std::string(wrong_key.help).find("not exact power costs or statistical bounds")!=std::string::npos&&
-          std::string(wrong_key.help).find("No guaranteed rejection fraction, fixed dB cost, daily rate or authentication")!=std::string::npos&&
-          app.control(wrong_key).visible&&app.control(wrong_key).enabled&&
-          app.field(F::wrong_key_admission).selected=="current"&&app.field(F::wrong_key_admission).options.size()==6&&
-          app.field(F::wrong_key_admission).options[0].label=="Unfiltered"&&
-          app.field(F::wrong_key_admission).options[1].label=="2/3 reduction ~1dB"&&
-          app.field(F::wrong_key_admission).options[2].label=="1/3 reduction ~2dB"&&
-          app.field(F::wrong_key_admission).options[3].label=="1/10 reduction ~3dB"&&
-          app.field(F::wrong_key_admission).options[4].label=="1/100 reduction ~6dB*"&&
-          app.field(F::wrong_key_admission).options.back().label=="1/1000 reduction ~6dB*",
-          "Wrong Key Admission must expose reversible Robust browser filters and their limits");
-    app.select(wrong_key,"guarded");
-    check(app.field(F::wrong_key_admission).selected=="guarded","Wrong Key Admission choice was not accepted");
-    app.select(mode,"fast");
-    check(!app.control(wrong_key).visible&&!app.control(wrong_key).enabled&&
-          app.field(F::wrong_key_admission).selected=="guarded",
-          "Wrong Key Admission leaked into Fast mode or lost its retained Robust choice");
-    app.select(mode,"robust");
-    check(app.control(wrong_key).visible&&app.control(wrong_key).enabled&&
-          app.field(F::wrong_key_admission).selected=="guarded",
-          "Returning to Robust did not restore Wrong Key Admission selection");
-    app.toggle(F::developer_mode,true);app.select_page(ui::Page::compression);
-    app.edit(F::binary,"001");const auto bits=app.field(F::binary).text;
-    app.select(F::fec,"off");const auto fec=app.field(F::fec).selected;
+    check(mode.kind==ui::Kind::choice&&mode.persistent&&mode.scope==ui::ScreenScope::shared&&app.field(F::fast_mode).selected=="matrix",
+          "Simulation launch must select Matrix Modem");
+    const auto& options=app.field(F::fast_mode).options;
+    check(options.size()==3&&options[0].label=="Fast Modem"&&
+          options[1].label=="Legacy Modem"&&options[2].label=="Matrix Modem",
+          "Modem selector labels changed");
+    app.toggle(F::developer_mode,true);
+    app.edit(F::matrix_message_bits,"00101011 0");
+    const auto bits=app.field(F::matrix_message_bits).text;
+    const auto carrier=app.field(F::matrix_link_carrier).text;
+    app.select_page(ui::Page::matrix_setup);
     app.select(mode,"fast");
     check(app.field(F::fast_mode).selected=="fast","Fast Modem choice was not accepted");
     check(app.field(F::fast_profile).selected=="acoustic-short"&&
@@ -2685,7 +2658,7 @@ void presentation_and_retention() {
     check(app.field(F::fast_qr_brightness).selected=="dark"&&app.field(F::fast_qr_brightness).options.size()==4,
         "Fast QR brightness choices/default differ from the shared convention");
     for(const auto& c:ui::console_screen()) {
-        if(c.scope==ui::ScreenScope::regular||c.scope==ui::ScreenScope::legacy)check(!app.control(c).visible,"Other modem controls leaked into the fast interface");
+        if(c.scope==ui::ScreenScope::matrix||c.scope==ui::ScreenScope::legacy)check(!app.control(c).visible,"Other modem controls leaked into the fast interface");
         else if(c.scope==ui::ScreenScope::fast&&c.page==ui::Page::console)
             check(app.control(c).visible==(c.field!=F::fast_file),"Fast interface failed to show the selected source controls");
     }
@@ -2796,9 +2769,10 @@ void presentation_and_retention() {
     check(app.field(F::fast_auth).text=="Receive integrity · no received stream yet","Unused receiver was labeled with an encryption result before any transfer");
     app.activate(C::fast_listen);check(!app.enabled(C::fast_cancel),"Missing encryption key silently started plain reception");
     app.toggle(F::fast_encryption,false);
-    app.edit(control(F::binary),"111");app.select(control(F::fec),"rs60");
-    app.edit(F::message,"stale");app.dispatch(C::use_text);app.navigate(ui::Page::planner);
-    check(app.field(F::binary).text==bits&&app.field(F::fec).selected==fec,"Inactive regular callbacks mutated retained settings");
+    app.edit(control(F::matrix_message_bits),"111");app.edit(F::matrix_link_carrier,"12345");
+    app.dispatch(C::matrix_use_text_draft);app.navigate(ui::Page::matrix_setup);
+    check(app.field(F::matrix_message_bits).text==bits&&app.field(F::matrix_link_carrier).text==carrier,
+          "Inactive Matrix callbacks mutated retained settings");
     app.select(F::fast_line_code,"arbitrary");
     check(line_code.selected=="arbitrary","Fast could not select Arbitrary line coding explicitly");
     app.select(F::fast_line_code,"auto");
@@ -2906,9 +2880,9 @@ void presentation_and_retention() {
         const auto toggle=app.control_layout(mode,size.w,size.h).frame;
         check(toggle.x>=title.x+title.w&&toggle.x<title.x+title.w+24,"Modem selector is not adjacent to DATA PUMP");
     }
-    app.select(mode,"robust");
-    check(app.page()==ui::Page::compression&&app.field(F::binary).text==bits&&app.field(F::fec).selected==fec,
-          "Returning to regular mode changed its selected page or exact draft");
+    app.select(mode,"matrix");
+    check(app.field(F::matrix_message_bits).text==bits&&app.field(F::matrix_link_carrier).text==carrier,
+          "Returning to Matrix changed its exact draft or carrier");
     const auto retained_snr=app.field(F::fast_expected_snr).selected,retained_rate=app.field(F::fast_symbol_rate).selected;
     app.edit(control(F::fast_file),"/tmp/stale.bin");app.select(control(F::fast_profile),"wire");app.activate(source_action);
     app.select(F::fast_expected_snr,"62");app.select(F::fast_symbol_rate,"auto");
@@ -3004,7 +2978,7 @@ void presentation_and_retention() {
     check(std::none_of(app.field(F::fast_depth).options.begin(),app.field(F::fast_depth).options.end(),
         [](const auto& option){return option.id=="62"||option.id=="64";}),
         "Fast interleaver choices still expose the retired Classic format");
-    app.close();app.select(mode,"robust");check(app.field(F::fast_mode).selected=="fast","Closed application accepted mode callback");
+    app.close();app.select(mode,"matrix");check(app.field(F::fast_mode).selected=="fast","Closed application accepted mode callback");
 }
 void live_plot_presentation() {
     using P=fast_ui::FastPlots;using B=ui::Bitmap;
@@ -3190,18 +3164,18 @@ void live_plot_presentation() {
 void service_generations() {
     using F=ui::Field;using C=ui::Command;
     Application app({.simulation=true});
-    const auto regular_key=app.field(F::key).selected;
-    app.activate(C::open_keyfile);auto regular=app.take_services();
-    check(regular.size()==1,"Robust keyfile service unavailable");
+    const auto matrix_key=app.field(F::matrix_key).selected;
+    app.activate(C::open_keyfile);auto matrix=app.take_services();
+    check(matrix.size()==1,"Matrix keyfile service unavailable");
     app.select(F::fast_mode,"fast");app.select(F::fast_source,"file");app.activate(C::fast_choose_file);auto fast=app.take_services();
-    check(fast.size()==1&&fast.front().id!=regular.front().id,"Mode services reused a callback identity");
-    app.complete_service({regular.front().id,false,"/tmp/stale-regular.key",{}});
+    check(fast.size()==1&&fast.front().id!=matrix.front().id,"Mode services reused a callback identity");
+    app.complete_service({matrix.front().id,false,"/tmp/stale-matrix.key",{}});
     app.complete_service({fast.front().id,false,"/tmp/fast-current.bin",{}});
     check(app.field(F::fast_file).text=="/tmp/fast-current.bin","Fast file service routed to the wrong controller");
     app.activate(C::fast_choose_file);auto old=app.take_services();check(old.size()==1,"Second fast service unavailable");
-    app.select(F::fast_mode,"robust");
-    check(app.field(F::key).selected==regular_key&&app.control(action(C::open_keyfile)).enabled,
-          "Stale Robust service changed keys or started keyfile loading after a mode change");
+    app.select(F::fast_mode,"matrix");
+    check(app.field(F::matrix_key).selected==matrix_key&&app.control(action(C::open_keyfile)).enabled,
+          "Stale Matrix key service changed keys after a mode change");
     app.select(F::fast_mode,"fast");
     app.complete_service({old.front().id,false,"/tmp/stale-fast.bin",{}});
     check(app.field(F::fast_file).text=="/tmp/fast-current.bin","Stale service survived a mode generation change");
@@ -3398,23 +3372,24 @@ void received_history_preview_boundary() {
           fast_ui::received_signal_preview(multiline,true,true)=="hi RX: @1___",
           "Fast Signals preview allowed control characters or lost its current ASCII policy");
 }
-void robust_keyfile_menu_label() {
-    using F=ui::Field;using C=ui::Command;
+void matrix_keyfile_recovery_across_modes() {
+    using F=ui::Field;using C=ui::Command;using S=ui::ServiceKind;
     const auto path=std::filesystem::temp_directory_path()/(
-        "datapump-robust-gui-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".key");
-    const auto replacement=std::filesystem::temp_directory_path()/("datapump-robust-replacement-"+
+        "datapump-matrix-key-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".key");
+    const auto replacement=std::filesystem::temp_directory_path()/("datapump-matrix-replacement-"+
         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".key");
     struct Cleanup {std::vector<std::filesystem::path> paths;~Cleanup(){for(const auto& path:paths){std::error_code e;std::filesystem::remove(path,e);}}} cleanup{{path,replacement}};
     check(create_keyring(path,{"GUI key"},std::nullopt,fixture_keyfile::generation()).audio_used&&
           create_keyring(replacement,{"Replacement key"},std::nullopt,fixture_keyfile::generation()).audio_used,
-          "Robust GUI fixture did not use synthetic audio");
-    launch_command::Patch patch;patch.keyfile=path.string();
-    Application app({.simulation=true,.settings=patch});app.select(F::fast_mode,"robust");app.start();
-    const auto& item=action(C::acknowledge_key_failure);
-    std::vector<const ui::Control*> key_actions;
-    for(const auto& candidate:ui::console_screen())
-        if(candidate.menu==ui::Menu::keyfile)key_actions.push_back(&candidate);
-    const auto key_menu=[&] {return app.menu(key_actions);};
+          "Matrix GUI key fixture did not use synthetic audio");
+    Application app({.simulation=true});
+    app.start();
+    const auto matrix_action=[](C command)->const ui::Control& {
+        for(const auto& control:ui::console_screen())
+            if(control.scope==ui::ScreenScope::matrix&&control.command==command)return control;
+        throw Error("Missing Matrix key action");
+    };
+    const auto& item=matrix_action(C::acknowledge_key_failure);
     const auto wait_for=[&](const auto& predicate) {
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
         while(!predicate()&&std::chrono::steady_clock::now()<deadline) {
@@ -3422,151 +3397,60 @@ void robust_keyfile_menu_label() {
         }
         return predicate();
     };
-    check(wait_for([&]{return app.field(F::key).selected=="key:GUI key";}),
-          "Robust startup keyfile did not load its named key");
-    const auto& key=app.field(F::key);
-    check(key.options.size()==1&&key.options.front().id=="key:GUI key",
-          "Loaded Robust keyfile exposed a choice outside its named keys");
-    const auto initial_menu=key_menu();
-    check(!app.control(item).visible&&
-          std::none_of(initial_menu.options.begin(),initial_menu.options.end(),[](const auto& option) {
-              return option.label.starts_with("Resume with current key");
-          }),"Robust recovery action appeared before a keyfile failure");
-    app.activate(C::open_keyfile);auto request=app.take_services();
-    check(request.size()==1,"Robust replacement keyfile service unavailable");
-    const auto missing=path.string()+".missing";
-    app.complete_service({request.front().id,false,missing,{}});
+    const auto open=[&](const std::filesystem::path& file) {
+        app.activate(matrix_action(C::open_keyfile));const auto request=app.take_services();
+        check(request.size()==1&&request.front().kind==S::open_file,"Matrix keyfile service unavailable");
+        app.complete_service({request.front().id,false,file.string(),{}});
+    };
+    check(app.field(F::matrix_security).selected=="amateur"&&
+          app.field(F::matrix_key).selected=="key:WARNING-Amateur"&&
+          app.field(F::matrix_key_status).text.find("public")!=std::string::npos,
+          "Matrix did not display its public Amateur key");
+    open(path);
+    check(wait_for([&]{return app.field(F::matrix_key).selected=="key:GUI key";}),
+          "Matrix did not load its named private key");
+    check(app.field(F::matrix_key).options.size()==1&&!app.control(item).visible,
+          "Matrix exposed an unexpected key or premature recovery");
+    open(path.string()+".missing");
     check(wait_for([&]{return app.control(item).visible&&app.control(item).enabled;}),
-          "Failed Robust keyfile did not expose recovery for the retained key");
-    check(app.field(F::key).selected=="key:GUI key"&&app.field(F::mode).text=="Robust idle",
-          "Failed keyfile did not retain its key while pausing Robust capture");
-    check(app.control(item).label=="Resume with current key - "+path.filename().string(),
-          "Robust key recovery label did not identify the retained file");
-    const auto failed_menu=key_menu();
-    const auto retained=std::find_if(failed_menu.options.begin(),failed_menu.options.end(),[&](const auto& option) {
-        return option.label==app.control(item).label&&option.enabled;
-    });
-    check(retained!=failed_menu.options.end(),"Robust recovery action was absent from its visible Keyfile menu");
-    app.select_menu(key_actions,retained->id);
-    check(!app.control(item).visible,"Robust recovery action remained visible after resuming");
-    check(wait_for([&]{return app.field(F::mode).text=="Robust receiving";}),
-          "Resuming with the retained Robust key did not restart capture");
-    app.activate(C::open_keyfile);request=app.take_services();
-    check(request.size()==1,"Robust second replacement keyfile service unavailable");
-    const auto second_missing=path.string()+".second-missing";
-    app.complete_service({request.front().id,false,second_missing,{}});
-    check(wait_for([&]{return app.control(item).visible&&app.control(item).enabled;}),
-          "Second failed replacement did not re-expose the current-key recovery action");
-    app.activate(C::open_keyfile);request=app.take_services();
-    check(request.size()==1,"Robust successful replacement keyfile service unavailable");
-    app.complete_service({request.front().id,false,replacement.string(),{}});
-    check(wait_for([&]{return app.field(F::key).selected=="key:Replacement key";}),
-          "Successful Robust key replacement did not select its new named key");
-    check(!app.control(item).visible,"Successful Robust key replacement retained the recovery action");
-    app.activate(C::load_amateur);
-    check(app.field(F::key).selected=="key:WARNING-Amateur"&&app.field(F::key).enabled,
-          "Robust failed to replace a file-backed key with Amateur");
-    app.close();
-}
-void robust_amateur_keyfile_recovery() {
-    using F=ui::Field;using C=ui::Command;
-    Application app({.simulation=true});app.select(F::fast_mode,"robust");app.start();
-    const auto& item=action(C::acknowledge_key_failure);
-    app.activate(C::open_keyfile);const auto request=app.take_services();
-    check(request.size()==1,"Robust Amateur key replacement service unavailable");
-    const auto missing=std::filesystem::temp_directory_path()/("datapump-amateur-replacement-"+
-        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".missing");
-    app.complete_service({request.front().id,false,missing.string(),{}});
-    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
-    while(!app.control(item).visible&&std::chrono::steady_clock::now()<deadline) {
-        app.tick();std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    check(app.control(item).visible&&app.control(item).enabled&&
-          app.control(item).label=="Resume with current key - Amateur (public)",
-          "Failed keyfile did not identify the retained public Amateur key");
-    check(app.field(F::mode).text=="Robust idle","Failed Amateur replacement did not pause Robust capture");
+          "Failed Matrix keyfile did not expose recovery");
+    check(app.field(F::matrix_key).selected=="key:GUI key"&&
+          app.control(item).enabled&&app.control(item).label=="Resume key"&&
+          app.command_label(C::acknowledge_key_failure)=="Resume with current key - "+path.filename().string(),
+          "Matrix did not retain and identify the previous key");
+    check(!app.field(F::matrix_key_status).text.empty()&&
+          app.field(F::matrix_key_status).text!=path.filename().string(),
+          "Matrix key status did not report the failed load");
     app.select(F::fast_mode,"fast");app.tick();
-    check(!app.control(item).visible&&app.field(F::mode).text=="Robust idle",
-          "Switching to Fast exposed Robust recovery or restarted its capture");
-    app.select(F::fast_mode,"robust");
-    app.activate(C::acknowledge_key_failure);
-    check(!app.control(item).visible,"Amateur recovery action remained visible after resuming");
-    const auto resumed=std::chrono::steady_clock::now()+std::chrono::seconds(10);
-    while(app.field(F::mode).text!="Robust receiving"&&std::chrono::steady_clock::now()<resumed) {
-        app.tick();std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    check(app.field(F::mode).text=="Robust receiving","Amateur recovery did not resume Robust capture");
-    app.close();
-}
-void robust_public_key_warning() {
-    using F=ui::Field;using C=ui::Command;
-    Application app({.simulation=true});app.select(F::fast_mode,"robust");
-    const auto& status=control(F::status);
-    check(app.control(status).label.starts_with("WARNING: Amateur key is public"),
-          "Public Robust key warning was not visible in the shared status presentation");
-    Controller controller({.simulation=true});
-    check(app.field(F::key).selected=="key:WARNING-Amateur"&&controller.settings().transfer.key.has_value(),
-          "Robust GUI did not keep a keyed Amateur default");
+    check(!app.control(item).visible,"Matrix recovery leaked into Fast");
+    app.select(F::fast_mode,"matrix");
+    check(app.control(item).visible&&app.field(F::matrix_key).selected=="key:GUI key",
+          "Switching modems lost pending Matrix key recovery");
+    app.activate(item);
+    check(!app.control(item).visible,"Matrix recovery remained visible after resuming");
+    check(app.field(F::matrix_key).selected=="key:GUI key"&&
+          app.field(F::matrix_key_status).text==path.filename().string(),
+          "Matrix did not restore the retained key after resuming");
+    open(path.string()+".second-missing");
+    check(wait_for([&]{return app.control(item).visible&&app.control(item).enabled;}),
+          "Second failed Matrix replacement did not expose recovery");
+    open(replacement);
+    check(wait_for([&]{return app.field(F::matrix_key).selected=="key:Replacement key";}),
+          "Successful Matrix replacement did not select its key");
+    check(!app.control(item).visible,"Successful Matrix replacement retained the recovery action");
     app.activate(C::load_amateur);
-    check(app.control(status).label.find("Public amateur key")!=std::string::npos&&
-          !app.control(status).label.starts_with("WARNING: Amateur key is public"),
-          "Public key load notice was duplicated or suppressed");
+    check(app.field(F::matrix_key).selected=="key:WARNING-Amateur"&&
+          app.field(F::matrix_security).selected=="amateur","Matrix failed to restore the public key");
     app.close();
 }
-void robust_missing_startup_key() {
-    using F=ui::Field;using C=ui::Command;
-    const auto path=std::filesystem::temp_directory_path()/(
-        "datapump-robust-missing-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".key");
-    launch_command::Patch patch;patch.keyfile=path.string();
-    Controller controller({.simulation=true,.smoke=true,.launch_settings=patch});
-    controller.edit(F::message,"e");
-    controller.start();
-    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
-    while(!controller.enabled(C::load_amateur)&&std::chrono::steady_clock::now()<deadline) {
-        controller.poll();std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    check(controller.enabled(C::load_amateur)&&!controller.enabled(C::acknowledge_key_failure),
-          "A failed startup keyfile must allow choosing a key but has no current key to keep");
-    check(controller.try_suspend_capture(),"A failed startup keyfile owned Robust capture");
-    controller.resume_capture();
-    controller.poll();
-    check(controller.field(F::key).options.empty()&&!controller.field(F::key).enabled&&
-          !controller.settings().transfer.key&&!controller.snapshot().running&&
-          !controller.enabled(C::transmit)&&!controller.enabled(C::transmit_noise),
-          "A failed startup keyfile let Robust operate without a selected key");
-    controller.activate(C::load_amateur);
-    check(controller.field(F::key).selected=="key:WARNING-Amateur"&&controller.settings().transfer.key,
-          "Loading Amateur did not recover from the startup keyfile failure");
-    const auto start_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
-    while(!controller.snapshot().running&&std::chrono::steady_clock::now()<start_deadline) {
-        controller.poll();std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    check(controller.snapshot().running,"Selecting Amateur after startup failure did not start Robust");
-    controller.close();
-
-    Application app({.simulation=true,.settings=patch});app.select(F::fast_mode,"robust");app.start();
-    const auto& resume=action(C::acknowledge_key_failure);
-    const auto app_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
-    while(app.field(F::status).text.find("cannot open keyfile")==std::string::npos&&
-          std::chrono::steady_clock::now()<app_deadline) {
-        app.tick();std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    }
-    check(!app.control(resume).visible&&!app.control(resume).enabled&&
-          app.control(action(C::load_amateur)).enabled&&!app.field(F::key).enabled,
-          "Failed startup keyfile exposed recovery without an existing key");
-    app.close();
-}
-void robust_boundary_keeps_polling() {
-    using F=ui::Field;using C=ui::Command;
-    // Configuring a real Robust session must not fabricate reception or lose
-    // the independent draft when the shared host switches modems.
+void matrix_fast_drafts_and_polling() {
+    using F=ui::Field;
     Application app({.simulation=true});
-    app.edit(F::short_bits,"001");app.edit(F::bandwidth,"1.2 kHz");app.start();app.tick();
-    const auto bits=app.field(F::short_bits).text;
-    const auto rate=app.field(F::bandwidth).text;
-    const auto key=app.field(F::key).selected;
-    check(bits=="001"&&app.field(F::signals).records.empty(),
-          "Configuring Robust lost its raw draft or fabricated reception");
+    app.edit(F::matrix_message_bits,"00101011 0");app.start();app.tick();
+    const auto bits=app.field(F::matrix_message_bits).text;
+    const auto carrier=app.field(F::matrix_link_carrier).text;
+    check(bits=="00101011 0"&&app.field(F::matrix_signals).records.empty(),
+          "Configuring Matrix lost its raw draft or fabricated reception");
     app.select(F::fast_mode,"fast");app.edit(F::fast_text,"Keep this Fast draft");
     const auto before=app.poll_count();
     const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(1);
@@ -3574,106 +3458,13 @@ void robust_boundary_keeps_polling() {
         app.tick();std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     check(app.poll_count()>before,"Mode switch stopped shared event polling");
-    app.select(F::fast_mode,"robust");
-    check(app.field(F::short_bits).text==bits&&app.field(F::bandwidth).text==rate&&
-          app.field(F::key).selected==key&&app.field(F::message).enabled,
-          "Fast mode replaced the retained Robust draft or settings");
-    check(app.field(F::signals).records.empty(),"Mode switch fabricated Robust reception");
+    app.select(F::fast_mode,"matrix");
+    check(app.field(F::matrix_message_bits).text==bits&&app.field(F::matrix_link_carrier).text==carrier&&
+          app.field(F::matrix_signals).records.empty(),"Fast mode changed Matrix draft or fabricated reception");
     app.select(F::fast_mode,"fast");
     check(app.field(F::fast_text).text=="Keep this Fast draft"&&app.field(F::fast_text).enabled,
           "Returning to Fast lost its independent draft or editor");
     app.close();
-}
-void robust_native_settings() {
-    using F=ui::Field;
-    Controller controller({.simulation=true});
-    const auto& spacing_options=controller.field(F::minimum_carrier_spacing).options;
-    const std::vector<ui::Option> expected_spacing{{"0","0 Hz"},{"3.5","3.5 Hz"},
-        {"6.25","6.25 Hz"},{"18.75","18.75 Hz"},{"31.25","31.25 Hz"},
-        {"62.5","62.50 Hz"},{"125","125 Hz"},{"265","265 Hz"}};
-    check(controller.field(F::bandwidth).text=="10 Hz"&&
-          controller.field(F::dsss_version).selected=="interleave"&&
-          controller.field(F::dsss_factor).selected=="10"&&
-          controller.settings().added_interleave&&controller.settings().added_symbols==10&&
-          controller.field(F::minimum_carrier_spacing).selected=="31.25"&&
-          controller.settings().minimum_carrier_spacing_hz==31.25&&
-          std::equal(spacing_options.begin(),spacing_options.end(),expected_spacing.begin(),expected_spacing.end(),
-                     [](const auto& a,const auto& b){return a.id==b.id&&a.label==b.label&&a.enabled==b.enabled;})&&
-          control(F::minimum_carrier_spacing).page==ui::Page::robust_setup&&
-          std::string_view(control(F::minimum_carrier_spacing).label)=="Minimum carrier spacing",
-          "Robust setup must expose the startup waveform and all carrier spacing choices");
-    const auto partial_settings=launch_command::parse("--rate 20");
-    Controller partial_controller({.simulation=true,.launch_settings=partial_settings});
-    check(partial_controller.field(F::bandwidth).text=="20 Hz"&&
-          partial_controller.field(F::dsss_version).selected=="interleave"&&
-          partial_controller.field(F::dsss_factor).selected=="10"&&
-          partial_controller.field(F::minimum_carrier_spacing).selected=="31.25",
-          "Partial saved settings must retain newly selected Robust startup defaults");
-    check(controller.settings().transfer.fec==FecMode::off&&!controller.settings().receiver_memory_limit&&
-          controller.settings().transfer.content_limit==1024*1024,
-          "Robust must preserve FEC Off, automatic receiver headroom, and the local decoded-byte quota");
-    controller.edit(F::link_power,"1 W");controller.edit(F::link_loss,"90 dB");
-    controller.edit(F::link_noise,"-164 dBm/Hz");controller.edit(F::snr,"20");
-    controller.select(F::dsss_factor,"10");controller.edit(F::bandwidth,"36 Hz");
-    controller.select(F::symbol_burst,"2");controller.select(F::symbol_burst_random,"3");
-    controller.select(F::wrong_key_admission,"strict");
-    controller.select(F::fhss,"fake-fcc");controller.select(F::fec,"rs20");
-    controller.edit(F::helper_power,"100 mW");controller.select(F::helper_ratio_limit,"20");
-    controller.edit(F::helper_callsign,"K1ABC");
-    controller.edit(F::calendar_epoch,"1793850000");controller.edit(F::calendar_ordinal,"12");
-    controller.edit(F::live_noise_dbfs_hz,"-92.25");
-    controller.select(F::minimum_carrier_spacing,"125");
-    const auto& s=controller.settings();
-    check(s.tx_dbm==30&&s.path_loss_db==90&&s.noise_dbm_hz==-164&&s.target_cn0_db_hz==20,
-          "Robust link/target edits did not reach the session");
-    check(s.added_interleave&&s.added_symbols==10&&s.transfer.modem.bandwidth_hz==36&&
-          s.symbol_burst_wait==2&&s.symbol_burst_random==3&&s.fhss_profile=="fake-fcc",
-          "Robust waveform controls remained saved-only preferences");
-    check(s.minimum_carrier_spacing_hz==125,
-          "Selected minimum carrier spacing did not reach native settings");
-    check(s.helper.power_w==.1&&s.helper.ratio_limit_db==20&&s.helper.callsign=="K1ABC"&&
-          s.transfer.fec==FecMode::rs20&&s.calendar&&s.calendar->epoch==1793850000&&
-          s.calendar->initial_ordinal==12&&s.live_noise_dbfs_hz==-92.25&&s.wrong_key_admission=="strict",
-          "Robust Helper/codec/calendar settings did not reach the session");
-    const auto exported=launch_command::parse(controller.field(F::planner_command).text);
-    check(exported.calendar_epoch==1793850000ULL&&exported.calendar_ordinal==12&&
-          exported.live_noise_dbfs_hz==-92.25&&exported.fec=="rs20"&&exported.workspace_percent==0&&
-          exported.wrong_key_admission=="strict"&&exported.minimum_carrier_spacing_hz==125,
-          "Native receiver settings were lost from saved launch parameters");
-    controller.select(F::minimum_carrier_spacing,"3.5");
-    const auto three_point_five_command=controller.field(F::planner_command).text;
-    const auto three_point_five_patch=launch_command::parse(three_point_five_command);
-    Controller reloaded_spacing({.simulation=true,.launch_settings=three_point_five_patch});
-    check(controller.settings().minimum_carrier_spacing_hz==3.5&&
-          three_point_five_patch.minimum_carrier_spacing_hz==3.5&&
-          three_point_five_command.find("--minimum-carrier-spacing 3.5")!=std::string::npos&&
-          reloaded_spacing.field(F::minimum_carrier_spacing).selected=="3.5"&&
-          reloaded_spacing.settings().minimum_carrier_spacing_hz==3.5,
-          "3.5 Hz carrier spacing must reach native settings and survive canonical launch reload");
-    for(const auto* value:{"6.25","18.75","31.25","62.5"}) {
-        controller.select(F::minimum_carrier_spacing,value);
-        const auto command=controller.field(F::planner_command).text;
-        const auto patch=launch_command::parse(command);
-        Controller reloaded({.simulation=true,.launch_settings=patch});
-        const auto spacing=std::stod(value);
-        check(controller.settings().minimum_carrier_spacing_hz==spacing&&
-              patch.minimum_carrier_spacing_hz==spacing&&
-              reloaded.field(F::minimum_carrier_spacing).selected==value&&
-              reloaded.settings().minimum_carrier_spacing_hz==spacing,
-              "Fractional carrier spacing must reach native settings and survive canonical launch reload");
-    }
-    launch_command::Patch explicit_zero;explicit_zero.minimum_carrier_spacing_hz=0;
-    Controller zero({.simulation=true,.launch_settings=explicit_zero});
-    check(zero.field(F::minimum_carrier_spacing).selected=="0"&&
-          zero.settings().minimum_carrier_spacing_hz==0&&
-          launch_command::parse(zero.field(F::planner_command).text).minimum_carrier_spacing_hz==0,
-          "Explicit zero carrier spacing floor was not loaded and retained");
-    controller.edit(F::short_bits,"001");
-    check(controller.field(F::fec).selected=="rs20"&&controller.field(F::fec).display_text=="Off (exact raw bits)",
-          "Raw transmission must retain the FEC preference while reporting its effective bypass");
-    controller.edit(F::calendar_epoch,"none");controller.edit(F::live_noise_dbfs_hz,"unspecified");
-    check(!controller.settings().calendar&&!controller.settings().live_noise_dbfs_hz,
-          "Explicitly clearing live configuration retained a stale calendar/noise model");
 }
 }
 int main(int argc,char** argv) {
@@ -3690,7 +3481,7 @@ int main(int argc,char** argv) {
         }
         if(argc!=1)throw Error("Unknown Fast GUI test option");
         fast_parallel_simulation_suite();
-        policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_noise_control();fast_channel_defaults();fast_suite_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();expected_profile_controls();generous_fsk_controls();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();robust_keyfile_menu_label();robust_amateur_keyfile_recovery();robust_public_key_warning();robust_missing_startup_key();robust_boundary_keeps_polling();robust_native_settings();std::cout<<"Fast GUI isolation tests passed\n";
+        policy_spread_recovery();manual_qam_ofdm_policy();blocked_manual_qam_ofdm_policy();fsk_constellation_ofdm_policy();acoustic_hf_moderate();audio_settings();rate_and_spectrum_presentation();damaged_reception_presentation();fast_simulation_controls();fast_noise_control();fast_channel_defaults();fast_suite_controls();fast_fsk_catalog_ui();fast_fsk_loopback_preflight();simulation_profile_revalidation();expected_profile_controls();generous_fsk_controls();snr_and_symbol_rate_controls();message_submit_shortcut();presentation_and_retention();service_generations();retained_key_and_result_presentation();amateur_keyfile_gui_permissions();received_history_preview_boundary();live_plot_presentation();unsynchronized_plot_presentation();matrix_keyfile_recovery_across_modes();matrix_fast_drafts_and_polling();std::cout<<"Fast GUI isolation tests passed\n";
     }
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

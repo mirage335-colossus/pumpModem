@@ -6,9 +6,8 @@ For SSH use a non-PTY channel (for example ``ssh -T``) and connect the local
 client's binary input and output to this process. Standard error is diagnostic;
 standard output contains only DPW1 frames. The worker is always started in
 simulation mode unless ``--live`` is explicitly supplied; the host file-service
-pipe is opt-in. Pass ``--prefer-gpu`` to start on a usable GPU or fall back to
-CPU, or ``--require-gpu`` for strict qualification.
-Omit both to start on the CPU. This is a transport adapter, not
+pipe is opt-in. The accepted ``--prefer-gpu`` alias leaves processor selection
+to each modem. This is a transport adapter, not
 authentication or a provider launcher. A separate local adapter is required for
 physical audio and its dated sample transport.
 Frames are limited to 8 MiB. Simulation output can coalesce unsent
@@ -342,32 +341,14 @@ def _gpu_environment(deployed):
         except (KeyError, TypeError, ValueError, RecursionError):
             raise RelayError("Invalid deployment Vulkan manifest") from None
     environment = dict(os.environ, VK_DRIVER_FILES=str(manifest), VK_ICD_FILENAMES=str(manifest))
-    vendors = deployed.parent / "nvidia-opencl-vendors"
-    try:
-        info = vendors.lstat()
-    except FileNotFoundError:
-        return environment  # Existing Vulkan deployments can lack this optional manifest.
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        raise RelayError("Unsafe deployment OpenCL vendor directory")
-    if set(vendors.glob("*.icd")) != {vendors / "nvidia.icd"}:
-        raise RelayError("Unexpected deployment OpenCL vendor manifest")
-    fd = os.open(vendors / "nvidia.icd", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as source:
-        entry = os.fstat(fd)
-        expected = b"libnvidia-opencl.so.1\n"
-        if (not stat.S_ISREG(entry.st_mode) or entry.st_uid != os.geteuid() or entry.st_mode & 0o077
-                or source.read(len(expected) + 1) != expected):
-            raise RelayError("Invalid deployment OpenCL vendor manifest")
-    for variable in ("OCL_ICD_FILENAMES", "OPENCL_LAYERS", "OPENCL_LAYER_PATH"):
-        environment.pop(variable, None)
-    return dict(environment, OPENCL_VENDOR_PATH=str(vendors), OCL_ICD_VENDORS=str(vendors))
+    return environment
 
 
 def gpu_environment(worker, live):
     return _gpu_environment(_deployment_worker(worker, live))
 
 
-def relay(worker, stop_requested=lambda: False, require_gpu=False, file_channel=False, live=False,
+def relay(worker, stop_requested=lambda: False, file_channel=False, live=False,
           prefer_gpu=False):
     deployed = _deployment_worker(worker, live)
     with _worker_lease(deployed, live):
@@ -376,17 +357,15 @@ def relay(worker, stop_requested=lambda: False, require_gpu=False, file_channel=
             if not stat.S_ISREG(entry.st_mode) or entry.st_uid != os.geteuid() or entry.st_mode & 0o022:
                 raise RelayError("Unsafe deployment worker executable")
             worker = str(deployed)
-        _run_worker(worker, stop_requested, require_gpu, file_channel, live, prefer_gpu,
+        _run_worker(worker, stop_requested, file_channel, live, prefer_gpu,
                     _gpu_environment(deployed))
 
 
-def _run_worker(worker, stop_requested, require_gpu, file_channel, live, prefer_gpu, environment):
+def _run_worker(worker, stop_requested, file_channel, live, prefer_gpu, environment):
     # Explicit pipes ensure the worker's no-socket/anonymous-pipe checks remain
     # meaningful even when this relay's own stdio is an SSH channel.
     command = [worker] + ([] if live else ["--simulation-only"])
-    if require_gpu:
-        command.append("--require-gpu")
-    elif prefer_gpu:
+    if prefer_gpu:
         command.append("--prefer-gpu")
     file_read = file_write = None
     if file_channel:
@@ -481,10 +460,8 @@ def _run_worker(worker, stop_requested, require_gpu, file_channel, live, prefer_
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--require-gpu", action="store_true",
-                        help="require the native GPU receiver policy")
     parser.add_argument("--prefer-gpu", action="store_true",
-                        help="start on a usable GPU or fall back to CPU")
+                        help="compatibility alias; the selected modem chooses processor routing")
     parser.add_argument("--live", action="store_true",
                         help="start the worker for live audio, not simulation")
     parser.add_argument("--file-channel", action="store_true",
@@ -501,9 +478,7 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
     signal.signal(signal.SIGINT, terminate)
     try:
-        if args.require_gpu and args.prefer_gpu:
-            parser.error("--require-gpu and --prefer-gpu are mutually exclusive")
-        relay(args.worker, lambda: stopping, require_gpu=args.require_gpu,
+        relay(args.worker, lambda: stopping,
               file_channel=args.file_channel, live=args.live, prefer_gpu=args.prefer_gpu)
     except NativeWorkerError as exc:
         print(f"worker relay: {exc}", file=sys.stderr)

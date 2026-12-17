@@ -10,7 +10,7 @@ resume without affecting the last usable worker.
 Only an allowlisted native source bundle is uploaded. A timeout ends the local
 SSH client but does not prove that the remote build has stopped. Pod lifecycle
 and cleanup remain the caller's responsibility. CUDA builds require compatible
-CUDA tools, drivers and C++11 ABI LibTorch, and have not been qualified here.
+CUDA tools and drivers. Matrix owns the compiled CUDA and Vulkan receiver stages.
 The optional live profile builds a distinct lab worker; it remains experimental
 and building it alone does not qualify physical audio or remote reception.
 """
@@ -86,8 +86,7 @@ set -- -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DDATAPUMP_BUILD_GUI=OFF \
   -DDATAPUMP_BUILD_CLI=ON -DDATAPUMP_BUILD_WEB_WORKER=ON -DDATAPUMP_PORTABLE=OFF \
   -DDATAPUMP_COMPILER_CACHE=ON
 # A noninteractive SSH shell can omit the image's CUDA bin directory.
-# CUDA uses this toolkit for Torch and CMake. Vulkan can use nvcc to
-# embed the optional Blackwell OpenCL program without loading Torch.
+# CUDA discovery and the Matrix build use this installed toolkit.
 cuda_root=${CUDAToolkit_ROOT:-${CUDA_HOME:-${CUDA_PATH:-}}}
 if [ -n "${CUDACXX:-}" ]; then
   nvcc=$(command -v "$CUDACXX" || true)
@@ -125,11 +124,11 @@ fi
 if [ "$mode" = cuda ] || [ "$mode" = gpu ]; then
   requested_mode=$mode
   mode=vulkan
-  if [ -x "$nvcc" ] && python3 -c 'import torch; assert torch.cuda.is_available() and torch.compiled_with_cxx11_abi()'; then
+  if [ -x "$nvcc" ]; then
     mkdir -p build/lab
     c++ -std=c++20 -Iinclude "-I$cuda_root/include" _zLab/probe_cuda_worker.cpp src/host/sandbox.cpp \
       "-L$cuda_root/lib64" "-Wl,-rpath,$cuda_root/lib64" -lcudart -o build/lab/probe-cuda-worker
-    if timeout 30 build/lab/probe-cuda-worker; then
+    if cuda_metadata=$(timeout 30 build/lab/probe-cuda-worker); then
       mode=cuda
     elif [ "$?" -ne 2 ]; then
       echo "CUDA worker discovery failed unexpectedly." >&2
@@ -139,7 +138,7 @@ if [ "$mode" = cuda ] || [ "$mode" = gpu ]; then
       exit 78
     fi
   elif [ "$requested_mode" = cuda ]; then
-    echo "CUDA build requires C++11 ABI LibTorch and a visible CUDA device." >&2
+    echo "CUDA build requires an installed toolkit and a visible CUDA device." >&2
     exit 78
   fi
   if [ "$requested_mode" = gpu ]; then
@@ -172,41 +171,18 @@ elif [ "$mode" = cuda ] && [ "$requested_mode" = gpu ]; then
   fi
 fi
 if [ "$mode" = cuda ]; then
-  torch_metadata=$(python3 - <<'PUMP_LAB_TORCH_EOF'
-import torch
-from torch.utils import cmake_prefix_path
-
-major, minor = torch.cuda.get_device_capability()
-print(cmake_prefix_path)
-print(f'{major}.{minor}')
-print(torch.cuda.get_device_name())
-print(torch.__version__)
-print(torch.version.cuda)
-PUMP_LAB_TORCH_EOF
-  )
   {
-    IFS= read -r torch_prefix
-    IFS= read -r torch_arch
-    IFS= read -r torch_device
-    IFS= read -r torch_version
-    IFS= read -r torch_cuda
-  } <<PUMP_LAB_TORCH_EOF
-$torch_metadata
-PUMP_LAB_TORCH_EOF
-  native_sm=${torch_arch%.*}${torch_arch##*.}
-  export TORCH_CUDA_ARCH_LIST="$torch_arch"
-  set -- "$@" -DDATAPUMP_TRIAD_TENSOR=ON -DDATAPUMP_TRIAD_TENSOR_REQUIRE_CUDA=ON \
-    "-DCMAKE_CUDA_COMPILER=$nvcc" "-DCUDAToolkit_ROOT=$cuda_root" "-DCUDA_TOOLKIT_ROOT_DIR=$cuda_root" \
-    "-DCMAKE_PREFIX_PATH=$torch_prefix" "-DCMAKE_CUDA_ARCHITECTURES=$native_sm"
+    IFS= read -r native_sm
+    IFS= read -r cuda_device
+    IFS= read -r cuda_version
+  } <<PUMP_LAB_CUDA_EOF
+$cuda_metadata
+PUMP_LAB_CUDA_EOF
+  case "$native_sm" in ''|*[!0-9]*) echo "Invalid CUDA device architecture." >&2; exit 78 ;; esac
+  set -- "$@" -DDATAPUMP_MATRIX_CUDA=ON \
+    "-DCMAKE_CUDA_COMPILER=$nvcc" "-DCUDAToolkit_ROOT=$cuda_root" "-DCMAKE_CUDA_ARCHITECTURES=$native_sm"
 else
-  set -- "$@" -DDATAPUMP_TRIAD_TENSOR=OFF
-fi
-opencl_loader=
-if [ "$vulkan" = ON ]; then
-  opencl_loader=/usr/lib/x86_64-linux-gnu/libOpenCL.so.1
-  if [ ! -r "$opencl_loader" ] || [ "$(dpkg-query -W -f='${db:Status-Status}' ocl-icd-libopencl1:amd64 2>/dev/null || true)" != installed ]; then
-    opencl_loader=
-  fi
+  set -- "$@" -DDATAPUMP_MATRIX_CUDA=OFF
 fi
 worker=datapump-worker
 if [ "$profile" = live ]; then
@@ -228,14 +204,12 @@ set -- "$@" -G "$generator"
 printf 'PUMP_LAB_STAGE=configure\n'
 configure() {
   measure_stage configure cmake -S . -B build/lab "$@" \
-    "-DDATAPUMP_TRIAD_VULKAN=$vulkan" "-DDATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE=$require_vulkan" \
-    "-DDATAPUMP_TRIAD_OPENCL_LOADER_PATH=$opencl_loader"
+    "-DDATAPUMP_TRIAD_VULKAN=$vulkan" "-DDATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE=$require_vulkan"
 }
 configure "$@" || {
   status=$?
   if [ "$mode:$vulkan" != cuda:ON ]; then exit "$status"; fi
   vulkan=OFF
-  opencl_loader=
   vulkan_status='unavailable: combined CUDA and Vulkan configuration failed'
   printf 'PUMP_LAB_VULKAN=%s\n' "$vulkan_status"
   configure "$@"
@@ -268,31 +242,22 @@ case "$build_jobs" in ''|*[!0-9]*) echo "Invalid native build parallel job count
 printf 'PUMP_LAB_BUILD_GENERATOR=%s\n' "$generator"
 printf 'PUMP_LAB_BUILD_JOBS=%s\n' "$build_jobs"
 printf 'PUMP_LAB_STAGE=build-plan\n'
-if [ "${requested_mode:-}" = native-cpu ]; then
-  measure_stage compile cmake --build build/lab --parallel "$build_jobs" \
-    --target "$worker" triad_receiver_probe
-else
-  measure_stage compile cmake --build build/lab --parallel "$build_jobs" --target "$worker"
-fi
+measure_stage compile cmake --build build/lab --parallel "$build_jobs" --target "$worker"
 "build/lab/$worker" --self-check
 printf 'PUMP_LAB_PROFILE=%s\n' "$profile"
 printf 'PUMP_LAB_MODE=%s\n' "$mode"
 printf 'PUMP_LAB_VULKAN=%s\n' "$vulkan_status"
 if [ "$mode" = cuda ]; then
-  printf 'PUMP_LAB_DEVICE=%s\nPUMP_LAB_TORCH=%s\nPUMP_LAB_CUDA=%s\n' "$torch_device" "$torch_version" "$torch_cuda"
+  printf 'PUMP_LAB_DEVICE=%s\nPUMP_LAB_CUDA=%s\n' "$cuda_device" "$cuda_version"
 else
   if [ "$mode" = cpu ]; then
-    printf 'PUMP_LAB_DEVICE=CPU-only worker\nPUMP_LAB_TORCH=not requested\nPUMP_LAB_CUDA=not selected\n'
+    printf 'PUMP_LAB_DEVICE=CPU-only worker\nPUMP_LAB_CUDA=not selected\n'
   else
-    printf 'PUMP_LAB_DEVICE=Vulkan support compiled (runtime device selection pending)\nPUMP_LAB_TORCH=not requested\nPUMP_LAB_CUDA=not selected\n'
+    printf 'PUMP_LAB_DEVICE=Vulkan support compiled (runtime device selection pending)\nPUMP_LAB_CUDA=not selected\n'
   fi
 fi
 worker_hash=$(sha256sum "build/lab/$worker")
 printf 'PUMP_LAB_WORKER_SHA256=%s\n' "${worker_hash%% *}"
-if [ "${requested_mode:-}" = native-cpu ]; then
-  probe_hash=$(sha256sum build/lab/triad_receiver_probe)
-  printf 'PUMP_LAB_PROBE_SHA256=%s\n' "${probe_hash%% *}"
-fi
 '''
 
 
@@ -644,7 +609,6 @@ def publish():
     print('PUMP_LAB_REVISION=' + revision, flush=True)
 
 worker = Path('build/lab/datapump-lab-worker' if profile == 'live' else 'build/lab/datapump-worker')
-probe = Path('build/lab/triad_receiver_probe') if mode == 'native-cpu' else None
 try:
     receipt = read_json('.worker-receipt.json')
 except FileNotFoundError:
@@ -677,8 +641,7 @@ def file_hash(path, expected_size=None):
 if receipt is not None:
     if (receipt.get('request') != request or receipt.get('backend') not in allowed_backends
             or not receipt.get('worker_sha256') or file_hash(worker) != receipt['worker_sha256']
-            or not receipt.get('relay_sha256') or file_hash(relay) != receipt['relay_sha256']
-            or (probe and (not receipt.get('probe_sha256') or file_hash(probe) != receipt['probe_sha256']))):
+            or not receipt.get('relay_sha256') or file_hash(relay) != receipt['relay_sha256']):
         raise SystemExit('Published deployment failed its integrity check. Refusing to overwrite its files.')
     print('PUMP_LAB_STAGE=reuse', flush=True)
     subprocess.run([str(worker), '--self-check'], check=True)
@@ -741,9 +704,8 @@ prefixes = (b'PUMP_LAB_BUILD_JOBS=', b'PUMP_LAB_BUILD_GENERATOR=',
             b'PUMP_LAB_MEASURE=unpack ',
             b'PUMP_LAB_MEASURE=dependencies ', b'PUMP_LAB_MEASURE=apt-update ', b'PUMP_LAB_MEASURE=apt-install ',
             b'PUMP_LAB_MEASURE=configure ', b'PUMP_LAB_MEASURE=compile ',
-            b'PUMP_LAB_PROFILE=', b'PUMP_LAB_MODE=', b'PUMP_LAB_DEVICE=', b'PUMP_LAB_TORCH=',
+            b'PUMP_LAB_PROFILE=', b'PUMP_LAB_MODE=', b'PUMP_LAB_DEVICE=',
             b'PUMP_LAB_CUDA=', b'PUMP_LAB_VULKAN=', b'PUMP_LAB_WORKER_SHA256=', b'PUMP_LAB_CXX_COMPILER=',
-            b'PUMP_LAB_PROBE_SHA256=',
             b'PUMP_LAB_CXX_COMPILER_ID=', b'PUMP_LAB_CXX_COMPILER_VERSION=',
             b'PUMP_LAB_COMPILER_CACHE=')
 summary_lines = {}
@@ -791,14 +753,10 @@ for receipt_line in lines:
     print(receipt_line, flush=True)
 backend = next((line.partition('=')[2] for line in lines if line.startswith('PUMP_LAB_MODE=')), None)
 worker_hash, relay_hash = file_hash(worker), file_hash(relay)
-probe_hash = file_hash(probe) if probe else None
-if (backend not in allowed_backends or not worker_hash or not relay_hash
-        or (probe and (not probe_hash or summary_lines.get(b'PUMP_LAB_PROBE_SHA256=') is None))):
+if backend not in allowed_backends or not worker_hash or not relay_hash:
     raise SystemExit('Build did not return a complete deployment receipt')
 receipt = {'request':request, 'text':text, 'backend':backend,
            'worker_sha256':worker_hash, 'relay_sha256':relay_hash}
-if probe:
-    receipt['probe_sha256'] = probe_hash
 write_json('.worker-receipt.json', receipt)
 publish()
 '''
@@ -1199,10 +1157,7 @@ def deploy(host, user, port, known_hosts, *, mode=DEFAULT_MODE, profile='simulat
     started = time.monotonic() if on_output is not None else None
     with tempfile.TemporaryDirectory(prefix='datapump-lab-') as staging:
         archive = Path(staging) / 'source.tar.gz'
-        if mode == 'native-cpu':
-            bundle.create_bundle(ROOT, archive, cpu_research=True)
-        else:
-            bundle.create_bundle(ROOT, archive)
+        bundle.create_bundle(ROOT, archive)
         payload = archive.read_bytes()
         digest = hashlib.sha256(payload).hexdigest()
         if started is not None:
@@ -1246,7 +1201,7 @@ def main(argv=None):
         print(f'lab deploy: {exc}', file=sys.stderr)
         return 1
     if args.mode == 'native-cpu':
-        print(f'Built {path} and the native CPU receiver probe.')
+        print(f'Built {path}, a CPU-only native worker.')
     else:
         print(f'Built {path}. Confirm the actual device/backend before claiming GPU use.')
     return 0

@@ -51,6 +51,22 @@ class ClockTests(unittest.TestCase):
         with self.assertRaisesRegex(transport.TransportError, 'allowance'):
             gate.playback_open(transport.frame(202, struct.pack('<QIIIdd', 1, 1, 0, 0, 1., .1)))
 
+    def test_ordinary_scheduled_playback_preserves_optional_clock_policy(self):
+        gate = transport.ClockGate(.2, .001, 10)
+        for flags in (0, 1):
+            opening = transport.frame(202, struct.pack('<QIIIddddddI', 1, 48000, 0, 0,
+                                      1., .03, 0., 0., 0., 0., flags))
+            self.assertEqual(gate.playback_open(opening), opening)
+        for flags in (2, 3):
+            strict = transport.frame(202, struct.pack('<QIIIddddddI', 1, 48000, 0, 0,
+                                     1., .03, 0., 0., 0., 0., flags))
+            with self.assertRaisesRegex(transport.TransportError, 'allowance'):
+                gate.playback_open(strict)
+        bad = transport.frame(202, struct.pack('<QIIIddddddI', 1, 48000, 0, 0,
+                              1., .03, 0., 0., 0., 0., 4))
+        with self.assertRaisesRegex(transport.TransportError, 'policy flags'):
+            gate.playback_open(bad)
+
     def test_clock_step_between_probes_and_remote_drift_fail(self):
         gate = transport.ClockGate(.1, .01, 100)
         request = gate.request(wall=1000.0, mono=10.0)
@@ -412,13 +428,13 @@ class IntegrationTests(unittest.TestCase):
             proc.stdout.close()
             proc.stderr.close()
 
-    def test_waveform_before_accepted_cutoff_fails(self):
+    def test_waveform_before_accepted_playback_schedule_fails(self):
         remote = REMOTE.replace("out(203,struct.pack('<Qd',2,time.time()+10))",
                                 "out(204,struct.pack('<QQIf',2,0,1,0.0))")
         proc = self.start(remote=remote)
         try:
             self.assertNotEqual(proc.wait(timeout=6), 0)
-            self.assertIn(b'playback PCM before an accepted live capture cutoff', proc.stderr.read())
+            self.assertIn(b'playback PCM before an accepted playback schedule', proc.stderr.read())
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -442,6 +458,68 @@ class IntegrationTests(unittest.TestCase):
                 proc.stdin.close()
                 proc.stdout.close()
                 proc.stderr.close()
+
+    def test_scheduled_playback_without_finite_capture(self):
+        remote = r'''
+import os,struct,time
+
+def out(k,p=b''): os.write(1,struct.pack('<4sII',b'DPW1',k,len(p))+p)
+def readn(n):
+ data=b''
+ while len(data)<n:
+  part=os.read(0,n-len(data))
+  if not part:raise EOFError()
+  data+=part
+ return data
+out(202,struct.pack('<QIIIddddddI',1,48000,0,0,1.,1.,0.,0.,0.,0.,0))
+while True:
+ _,channel,n=struct.unpack('<4sII',readn(12));assert channel==0
+ packet=readn(n);_,kind,size=struct.unpack_from('<4sII',packet);p=packet[12:]
+ assert len(p)==size
+ if kind==15:
+  nonce,stamp=struct.unpack('<Qd',p);now=time.time();out(108,struct.pack('<Qddd',nonce,stamp,now,now))
+ elif kind==223:out(203,struct.pack('<Qd',1,time.time()+10))
+ elif kind==224:
+  out(204,struct.pack('<QQIf',1,0,1,.25));out(205,struct.pack('<QQ',1,1))
+ elif kind==226:
+  assert struct.unpack('<QQ',p)==(1,1);out(104,struct.pack('<I',0));break
+'''
+        local = r'''
+import os,struct
+
+def out(k,p=b''):os.write(1,struct.pack('<4sII',b'DPW1',k,len(p))+p)
+def readn(n):
+ data=b''
+ while len(data)<n:
+  part=os.read(0,n-len(data))
+  if not part:raise EOFError()
+  data+=part
+ return data
+played=False
+while True:
+ _,kind,n=struct.unpack('<4sII',readn(12));p=readn(n)
+ if kind==202:
+  assert len(p)==72 and struct.unpack_from('<I',p,68)[0]==0
+  out(223,struct.pack('<QIIdQIdII',1,48000,48000,20000.,100000,1,.001,4096,1))
+ elif kind==203:out(224,struct.pack('<QII',1,1,0));out(225,struct.pack('<QI',1,1))
+ elif kind==204:
+  stream,first,count,value=struct.unpack('<QQIf',p);assert (stream,first,count,value)==(1,0,1,.25);played=True
+ elif kind==205:
+  assert played;out(226,struct.pack('<QQ',1,1))
+ else:raise AssertionError(kind)
+'''
+        proc = self.start(remote=remote, local=local)
+        try:
+            kind, _ = self.readframe(proc)
+            self.assertEqual(kind, 104)
+            proc.stdin.close()
+            self.assertEqual(proc.wait(timeout=6), 0, proc.stderr.read().decode())
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            proc.stdout.close()
+            proc.stderr.close()
 
     def test_trusted_capture_cutoff_requires_ack(self):
         remote = r'''

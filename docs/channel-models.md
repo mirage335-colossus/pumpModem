@@ -1,12 +1,15 @@
 # Sampled channel models
 
-The current Robust channel is the native streaming channel used with the
+The retired Robust channel was the native streaming channel used with the
 canonical `IndependentApskV2` waveform. Its public configuration and report are
-in [`triad_modem_v3.hpp`](../include/datapump/triad_modem_v3.hpp); its streaming
-implementation is [`triad_simulation_stream.cpp`](../src/triad_simulation_stream.cpp).
-The GUI session uses this same native channel between emitted DATA/Helper and
-the complete native receiver. Python may test or compare the implementation but
-is not in that operating path. A channel connection or component parity result
+in [`triad_modem_v3.hpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/include/datapump/triad_modem_v3.hpp); its streaming
+implementation is [`triad_simulation_stream.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_simulation_stream.cpp).
+Its GUI session used this same channel between emitted DATA/Helper and
+the receiver. The Robust sections below describe that historical revision.
+Matrix still uses the [shared Gaussian process](../src/channel_random_process.hpp).
+Its [channel checks](../tests/test_matrix_channel_process.cpp) cover covariance,
+batched and scalar interpolation inputs, index limits and workspace bounds.
+See [Matrix simulation](matrix-modem.md) for the current signal chain. A channel connection or component parity result
 does not qualify physical hardware or all receiver configurations; see
 [current validation](validation.md#native-gui-integration).
 
@@ -552,8 +555,8 @@ to that source on its way to the receiver. The transmit calendar and DATA
 samples use only the agreed profile. The configured simulation gives the
 receiver the agreed calendar and the expected noise variance from the link
 budget. Exact simulated arrival and sample-clock values also position the
-display replay. [Profile preparation](../src/robust_profile.cpp)
-· [Simulation and replay](../src/live.cpp)
+display replay. [Profile preparation](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/robust_profile.cpp)
+· [Simulation and replay](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/live.cpp)
 
 A native regression uses the 6 kHz, 3.6 Hz Helper-off profile with HF Worst,
 Each 65%, 30 MHz shift and GPSDO XO. Two seeds vary both endpoint clocks, the
@@ -561,7 +564,7 @@ arrival and the realized echo delay. With the thermal noise seed held fixed,
 the receiver I/Q differs. Both simulations agree with live preparation on
 the first two transmit slot coordinates and all 192,000 checked pre-channel
 samples through the first DATA onset. The check covers waveform provenance
-and uses no receiver scoring. [Native regression](../tests/test_gui_robust_live.cpp)
+and uses no receiver scoring. [Native regression](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tests/test_gui_robust_live.cpp)
 · [Cause of the inter-bit gap](symbol-burst.md#baseline-timing-with-helper-off)
 
 ## Baseline and channel stages
@@ -649,7 +652,7 @@ the transmit oscillator are staged. Each draws its standard normals from one
 evaluates by the polar method in pairs. Only the acceptance loop over the
 engine's canonical uniforms depends on earlier draws. A pair's two values,
 `y*m` and `x*m` with `m = sqrt(-2 log r2 / r2)`, depend on that pair alone.
-[`GaussianStream`](../src/triad_gaussian_stream.hpp) runs the loop in order
+[`GaussianStream`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_gaussian_stream.hpp) runs the loop in order
 and forms accepted pairs anywhere, with the library's operations in its
 order. One job per chain accepts the draws, and one job per oscillator runs
 its recurrence: the FHSS dwell phase, the white, random-walk and flicker
@@ -820,7 +823,7 @@ one, so it belongs with a change that already invalidates them.
 A change to this code is checked against the build before it, not against a
 description. Run both on every path law, with and without workers and with
 small and large reads, and compare samples, masks and reports bit for bit.
-[`test_triad_v3_channel`](../tests/test_triad_v3_channel.cpp) keeps the parts
+[`test_triad_v3_channel`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tests/test_triad_v3_channel.cpp) keeps the parts
 that need no second build: workers against the lone reader, blocks against
 single rows, a source failure in the middle of a block, and the rounding
 forms against the standard ones. The validation record lists the configurations that the current

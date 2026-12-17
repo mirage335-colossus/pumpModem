@@ -16,17 +16,12 @@ inheritance and one process per controlling session/principal. The worker checks
 FIFO identity, anonymous-pipe identity and access mode; socket-backed stdio and
 named pipes fail. An incomplete frame at EOF is an error.
 
-The optional `--require-gpu` embedding policy keeps the application in Robust
-mode and requires GPU receiver acceleration for its configurations; saved
-settings and GUI controls cannot switch that policy off. It is an explicit
-accelerator requirement, not a CUDA-specific selector: the supported backend
-depends on the build and actual device. A build or device without a usable GPU
-receiver reports the failure rather than treating CPU processing as the
-requested accelerator. A ready backend alone does not prove that a particular
-simulation performed GPU work; inspect its executed-work diagnostics. The
-separate [zLab controller](../_zLab/README.md) can build the current checkout
-on the host or run a selected Linux portable package. The effective backend
-depends on the compiled worker and the available device.
+The simulation-only worker opens Matrix and also supports Fast simulation.
+It rejects live-only operations and retired modem selections. A ready
+accelerator alone cannot establish that a simulation did GPU work. Inspect
+the executed-work diagnostics. The [zLab controller](../_zLab/README.md)
+can build the current checkout or run a selected Linux portable package.
+The effective backend depends on the compiled worker and available device.
 
 The current worker installs a Linux seccomp filter with `no_new_privs` before
 application startup. It denies socket creation, connection, listening, all

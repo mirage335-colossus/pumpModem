@@ -157,7 +157,7 @@ const ui::Control& declaration(ui::Field field) {
     throw std::runtime_error("Missing framebuffer test declaration");
 }
 void disabled_editor_presentation() {
-    Application app({});auto control=declaration(ui::Field::carrier);
+    Application app({});auto control=declaration(ui::Field::matrix_link_carrier);
     // Keep receiver polling independent of the generic editor fixture.
     control.field=ui::Field::developer_mode;control.scope=ui::ScreenScope::shared;control.label="Effective value";
     control.placement={20,40,0,0,300,30};
@@ -219,7 +219,7 @@ void pixel_interaction() {
     app.close();
 }
 void pixel_presets() {
-    Application app({});app.select(ui::Field::fast_mode,"robust");auto edit=declaration(ui::Field::bandwidth);edit.label="Pixel preset";edit.placement={20,40,0,0,300,30};
+    Application app({});app.select(ui::Field::fast_mode,"matrix");auto edit=declaration(ui::Field::matrix_link_loss);edit.label="Pixel preset";edit.placement={20,40,0,0,300,30};
     require(!app.field(edit.field).options.empty(),"pixel preset fixture has no options");
     ui::OverlayDefinition overlay;overlay.controls={edit};app.show_overlay(std::move(overlay));
     framebuffer::Session session(app,false);session.resize({1200,1048,{6,18}});session.tick();click(session,24,44);select_all(session);input(session,"1234");
@@ -295,7 +295,7 @@ void popup_live_options() {
     app.close();
 }
 void overlay_keyboard_scope() {
-    Application app({});app.select(ui::Field::fast_mode,"robust");
+    Application app({});app.select(ui::Field::fast_mode,"matrix");
     framebuffer::Session session(app,false);session.resize({1200,1048,{6,18}});session.tick();
     key(session,surface::Key::tab);key(session,surface::Key::enter);
     require(app.page()==ui::Page::console,"initial Tab skipped the first page tab");
@@ -405,11 +405,10 @@ void mfd_choose(framebuffer::Session& session,std::string_view bank,std::string_
 }
 void mfd_tuning_and_pages() {
     require(framebuffer::Config{}.mfd&&framebuffer::Config{}.color&&framebuffer::Config{}.mfd_buttons==5,"MFD/color defaults");
-    Launch launch;launch.smoke=true;Application app(launch);
+    Launch launch;launch.smoke=true;Application app(launch);app.select(ui::Field::fast_mode,"fast");
     framebuffer::Session session(app);session.resize({1480,1220,{8,18}});session.tick();
     const auto page=app.page();
-    require(mfd_status(session).find("Robust Mdm")!=std::string::npos,"MFD initial modem selector");
-    bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="fast","MFD previous modem");
+    require(mfd_status(session).find("Fast Mdm")!=std::string::npos,"MFD selected modem");
     bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="fast","MFD modem endpoint wrapped");
     mfd_choose(session,"TUNE","Expected");
     const auto& snr=app.field(ui::Field::fast_expected_snr);
@@ -422,21 +421,18 @@ void mfd_tuning_and_pages() {
     bezel(session,4);require(snr.selected=="manual","MFD Fast Expected did not step down to Manual");
     bezel(session,4);require(snr.selected=="manual","MFD Fast Expected wrapped at the Manual endpoint");
     bezel(session,5);require(snr.selected=="22","MFD Fast Expected did not step up to Tested");
-    mfd_choose(session,"TUNE","Fast Mdm");bezel(session,5);bezel(session,5);
+    mfd_choose(session,"TUNE","Fast Mdm");bezel(session,5);
     require(app.field(ui::Field::fast_mode).selected=="legacy","MFD next modem");
     require(!scene_text(session,"Expected"),"stale Fast tuning in Legacy bank");
-    bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="robust","MFD return to Robust");
-    mfd_choose(session,"TUNE","Rate");require(app.field(ui::Field::bandwidth).text=="10 Hz","Robust initial rate");
-    app.edit(ui::Field::bandwidth,"2.4 kHz");session.tick();
-    bezel(session,4);require(app.field(ui::Field::bandwidth).text=="1.2 kHz","MFD lower rate");
-    bezel(session,5);require(app.field(ui::Field::bandwidth).text=="2.4 kHz","MFD higher rate");
-    mfd_choose(session,"TUNE","Target SNR");const auto before=std::stod(app.field(ui::Field::snr).text);
-    bezel(session,5);const auto higher=std::stod(app.field(ui::Field::snr).text);
-    require(higher>before,"MFD numeric presets followed descending declaration order");
-    bezel(session,4);require(std::stod(app.field(ui::Field::snr).text)<higher,"MFD normalized preset did not step back");
-    app.edit(ui::Field::snr,"17");session.tick();bezel(session,5);
-    require(std::stod(app.field(ui::Field::snr).text)>17,"MFD custom numeric value did not advance");
-    mfd_choose(session,"ACTIONS","TX");require(app.page()==page,"MFD bank navigation changed application tab");
+    bezel(session,5);require(app.field(ui::Field::fast_mode).selected=="matrix","MFD omitted Matrix from the modem choices");
+    bezel(session,5);require(app.field(ui::Field::fast_mode).selected=="matrix","MFD last modem endpoint wrapped");
+    bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="legacy","MFD return from Matrix");
+    bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="fast","MFD return to Fast");
+    mfd_choose(session,"TUNE","TX vol");app.select(ui::Field::fast_volume,"100");session.tick();
+    bezel(session,4);const auto lower=std::stod(app.field(ui::Field::fast_volume).selected);
+    require(lower<100,"MFD lower numeric preset");bezel(session,5);
+    require(std::stod(app.field(ui::Field::fast_volume).selected)>lower,"MFD higher numeric preset");
+    mfd_choose(session,"ACTIONS","TX text");require(app.page()==page,"MFD bank navigation changed application tab");
     mfd_choose(session,"ACTIONS","TX noise");mfd_choose(session,"ACTIONS","Clear RX");
     bezel(session,5);require(!app.closing(),"MFD clear dispatched wrong action");
     app.toggle(ui::Field::developer_mode,true);session.tick();
@@ -520,10 +516,10 @@ void mfd_input_and_modality() {
     app.close();
 }
 void mfd_three_buttons() {
-    Launch launch;launch.smoke=true;Application app(launch);
+    Launch launch;launch.smoke=true;Application app(launch);app.select(ui::Field::fast_mode,"legacy");
     framebuffer::Session session(app,true,3);session.resize({1480,1220,{8,18}});session.tick();
     bezel(session,2);require(app.field(ui::Field::fast_mode).selected=="fast","3-key decrement");
-    bezel(session,3);require(app.field(ui::Field::fast_mode).selected=="robust","3-key increment");
+    bezel(session,3);require(app.field(ui::Field::fast_mode).selected=="legacy","3-key increment");
     const auto first=mfd_status(session);bezel(session,4);require(mfd_status(session)==first,"3-key mode accepted nonexistent key");
     bezel(session,1);require(mfd_status(session)!=first&&mfd_status(session).starts_with("TUNE"),"3-key function cycling");
     for(int n=0;n<200&&!mfd_status(session).starts_with("ACTIONS");++n)bezel(session,1);
@@ -536,16 +532,11 @@ void mfd_three_buttons() {
 
 void mfd_operating_subset() {
     Launch launch;launch.smoke=true;Application app(launch);framebuffer::Session session(app);
-    // Exercise the bezel's Carrier step on a link with two valid presets.
-    app.select(ui::Field::dsss_version,"off");
-    app.edit(ui::Field::bandwidth,"2.4 kHz");
     session.resize({1480,1220,{8,18}});
     struct Inventory {const char* modem;std::vector<std::string_view> tune,actions;};
     const Inventory inventories[]{
         {"fast",{"Fast Mdm","Chan profile","Expected","TX vol","Baseband oscillator","Shift oscillator",
             "Doppler / delay"},{"Clear RX","TX text","Cancel","TX noise"}},
-        {"robust",{"Robust Mdm","Rate","Carrier","Shift","Doppler","Target SNR","TX vol"},
-            {"Clear RX","Helper","TX","TX noise","Cancel TX"}},
         {"legacy",{"Legacy Mdm","Modulation","Squelch","TX vol"},{"TX"}}
     };
     for(bool developer:{false,true})for(const auto& inventory:inventories) {
@@ -576,12 +567,12 @@ void mfd_operating_subset() {
         }
     }
     // External changes between presentation and key input cannot retarget it.
-    app.select(ui::Field::fast_mode,"robust");session.tick();mfd_choose(session,"TUNE","Rate");
-    app.select(ui::Field::fast_mode,"fast");bezel(session,5);
-    require(app.field(ui::Field::fast_mode).selected=="fast","stale adjustment activated replacement modem control");
-    app.select(ui::Field::fast_mode,"robust");session.tick();mfd_choose(session,"TUNE","Target SNR");
-    app.edit(ui::Field::snr,"-17");bezel(session,5);
-    require(std::stod(app.field(ui::Field::snr).text)==-17,"stale adjustment applied a changed target");
+    app.select(ui::Field::fast_mode,"fast");session.tick();mfd_choose(session,"TUNE","Expected");
+    app.select(ui::Field::fast_mode,"legacy");bezel(session,5);
+    require(app.field(ui::Field::fast_mode).selected=="legacy","stale adjustment activated replacement modem control");
+    app.select(ui::Field::fast_mode,"fast");session.tick();mfd_choose(session,"TUNE","TX vol");
+    app.select(ui::Field::fast_volume,"50");bezel(session,5);
+    require(app.field(ui::Field::fast_volume).selected=="50","stale adjustment applied a changed value");
     app.select(ui::Field::fast_mode,"fast");app.select(ui::Field::fast_profile,"acoustic");
     app.select(ui::Field::fast_device,"");
     app.toggle(ui::Field::developer_mode,true);app.toggle(ui::Field::shellcode_mode,true);

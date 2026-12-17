@@ -91,7 +91,13 @@ FSK specification when a finding changes a waveform setting, receiver requiremen
 or selected algorithm. Keep implementation status and qualification procedures in
 the experiment documentation. [Research and evidence placement guide](../_ref/algorithms-matrixModem/fsk-reconciliation.md#keeping-findings-outside-the-specification)
 
-## Current Robust modem
+## Retired Robust modem
+
+Robust Modem has been removed from the application and build. The material
+below describes historical revisions and their experimental limits. Commands,
+test groups and runtime controls described there are no longer available.
+See the [retirement and coverage record](robust-retirement.md) for the
+surviving shared components and tests.
 
 Use the [Robust operating guide and experimental lessons](indexes/robust.md)
 to connect a situation or configuration choice to its transmission contract,
@@ -184,9 +190,8 @@ from the preferred development GPU and from actual measured devices.
 The [local Radeon Vulkan path](triad-performance.md#local-radeon-vulkan-processing)
 and [arithmetic ceiling model](triad-performance.md#radeon-arithmetic-ceilings)
 keep native GPU results separate from processor peaks and CPU-only evidence.
-The manual suite and regression harness share efficient
-sampling methods; their pass decisions are different. Run `./build.sh test triad`
-before manual capacity measurements. Earlier partial-stage results do not
+The former manual suite and regression harness shared efficient
+sampling methods. Their pass decisions were different. Earlier partial-stage results do not
 qualify complete reception or whole-machine capacity.
 For repeat manual checks, start with a GPU workload trace and applicable local
 phase calibration. Reuse qualified GPU references and measure missing CPU cost
@@ -202,7 +207,7 @@ the [GPU-assisted procedure](triad-performance.md#runpod-gpu-assisted-manual-cap
 | --- | --- |
 | Product and operation | [Project overview](../README.md), [requirements and limits](requirements.md), [protocol](protocol.md), [manuals](#command-and-interface-manuals) |
 | Development and delivery | [Development contract](development.md), [build and test guide](building.md), [release procedures](releases.md), [offline installation](offline-installation.md) |
-| Helper Carrier | Native generation and acquisition share the [Robust stack](robust-current.md); historical measurements retain their original scope |
+| Helper Carrier | Matrix uses the shared [Helper Carrier interface](../include/datapump/helper_carrier.hpp); historical Robust measurements retain their original scope |
 | Simulation channels | [Doppler, delay spread, selective amplitude and FHSS tails](channel-models.md) |
 | GPU hardware and precision | [GPU selection contract](triad-performance.md#gpu-selection-for-accelerated-development): prefer a full RTX PRO 6000 Blackwell or a demonstrably more suitable modern accelerator; [representative receiver targets](triad-performance.md#representative-receiver-hardware) and [precision guidance](gpu-precision-controls.md) define qualification; the [strategy playbook](gpu-strategy-playbook.md) says what to try next and how to test it; the [GPU performance guide](triad-gpu-optimization.md) holds current limits, levers and method |
 | Fast Modem | [Fast topic index](indexes/fast.md) |

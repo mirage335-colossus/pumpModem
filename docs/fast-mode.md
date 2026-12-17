@@ -389,8 +389,8 @@ complete-receiver capacity. These limits remain attached to the original
 results in [validation](validation.md).
 
 Desktop launches select it with Speakers / mic · short and listen continuously.
-The modem dropdown lists Fast Modem, Robust Modem and Legacy Modem. Explicit Robust simulation or
-settings launches retain their workflow. Console opens first. Developer mode
+The modem dropdown lists Fast, Legacy and Matrix. An explicit simulation
+launch opens Matrix. Console opens first. Developer mode
 reveals **Sim / live** and **Modem details**. Turning it off from either tab
 returns to Console.
 The **OFDM** control in Modem details offers **Auto** and **Force Disable**.
@@ -551,20 +551,16 @@ py -3 tools\test_fast_receive_time_clock.py --binary .\build\Release\datapump-gu
 ```
 
 Fast settings, key selection, text/file drafts and history remain independent
-of other modem settings and drafts. Robust uses its own native session and
-configured-calendar controls. Shared mode handoff coordinates audio ownership:
-starting Fast hardware waits for the Robust device to close and refuses to
-interrupt an active Robust transmission. Switching away requests suspension
-of Robust reception; an active transmission can continue while its interface
-is hidden.
+of other modem settings and drafts. The application coordinates access to the audio
+device. Leaving Matrix requests cancellation of playback and reception.
+Legacy also releases its device when deselected. A new audio operation must
+wait for the previous owner to release the device.
 
 An active Fast transmission or duplex loopback test continues when switching
-to another modem; receive-only Fast listening stops and releases its audio path.
-Regular controls remain disabled until Fast releases the audio device; idle
-regular capture resumes when Fast is inactive and the regular view is selected.
+to another modem. Receive-only Fast listening stops and releases its audio path.
 Starting Fast allows up to two seconds for asynchronous device release, then
 reports if audio remains unavailable. Automatic listening retries after a short
-delay; a blocked transmission can be retried when regular work is idle.
+delay. A blocked transmission can be retried when the device is idle.
 
 Fast offers private-key confidentiality and separate AMATEUR authentication.
 AMATEUR zeros uses public zero-valued material. AMATEUR authentication uses

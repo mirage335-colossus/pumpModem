@@ -31,10 +31,10 @@
 namespace {
 void require(bool value,const char* message) {if(!value)throw std::runtime_error(message);}
 void NativeApp::verify_disabled_editor_presentation() {
-    application.select(ui::Field::fast_mode,"robust");
-    const auto found=std::find_if(bindings.begin(),bindings.end(),[](const auto& b){return b->control->field==ui::Field::carrier;});
+    application.select(ui::Field::fast_mode,"matrix");
+    const auto found=std::find_if(bindings.begin(),bindings.end(),[](const auto& b){return b->control->field==ui::Field::matrix_link_carrier;});
     require(found!=bindings.end()&&(*found)->input,"FLTK carrier editor missing");
-    auto& b=**found;auto& state=const_cast<ui::FieldState&>(application.field(ui::Field::carrier));
+    auto& b=**found;auto& state=const_cast<ui::FieldState&>(application.field(ui::Field::matrix_link_carrier));
     const auto saved=state;const auto revision=application.revision();
     const auto present=[&]{apply_binding(b,binding_presentation(application,*b.control,b.menu_items,window->w(),window->h(),b.declarations));};
     state.text="1500 Hz";state.display_text="choice label";state.disabled_text="201.5 kHz";state.enabled=false;present();
@@ -571,9 +571,9 @@ void fast_mode_visibility() {
     const std::function<NativeChoice*(Fl_Group&)> mode_choice=[&](Fl_Group& group) -> NativeChoice* {
         for(int i=0;i<group.children();++i) {
             auto* child=group.child(i);
-            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==5&&
-                literal_menu_text(choice->text(0))=="Fast Modem"&&literal_menu_text(choice->text(1))=="Robust Modem"&&
-                literal_menu_text(choice->text(3))=="Matrix Modem")return choice;
+            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==4&&
+                literal_menu_text(choice->text(0))=="Fast Modem"&&literal_menu_text(choice->text(1))=="Legacy Modem"&&
+                literal_menu_text(choice->text(2))=="Matrix Modem")return choice;
             if(auto* nested=dynamic_cast<Fl_Group*>(child))if(auto* choice=mode_choice(*nested))return choice;
         }
         return nullptr;
@@ -581,7 +581,7 @@ void fast_mode_visibility() {
     require(!(Fl_Preferences::file_access()&Fl_Preferences::ALL_WRITE_OK),"File chooser preferences may write implicitly");
     auto* selector=mode_choice(*window);
     auto* choose=find_button(*window,"Attach file…");auto* transmit=find_button(*window,"Transmit text");
-    auto* regular=find_button(*window,"Transmit");
+    auto* regular=find_button(*window,"Run simulation");
     require(!find_button(*window,"Listen")&&!find_button(*window,"Pause listening"),"Fast retained listening controls");
     const auto field_widget=[&]<class Widget>(const char* label,bool visible_only=false) -> Widget* {
         auto* heading=find_label(*window,label,visible_only);if(!heading)return nullptr;
@@ -622,11 +622,11 @@ void fast_mode_visibility() {
     auto* fast_shift=field_widget.template operator()<NativeInput>("Shift frequency (Hz)");
     require(selector&&security&&expected_snr&&profile&&symbol_rate&&text&&file&&choose&&transmit&&brightness&&regular,"Fast fixture lacks native controls");
     require(tape_time&&mark_tape&&fast_margin&&fast_shift,"Fast fixture lacks native tape or receiver controls");
-    require(selector->value()==1&&app.application.field(ui::Field::fast_mode).selected=="robust"&&!find_button(*window,"Fast"),
-        "Modem selector did not default to Robust Modem or retained the obsolete Fast toggle");
+    require(selector->value()==2&&app.application.field(ui::Field::fast_mode).selected=="matrix"&&!find_button(*window,"Fast"),
+        "Modem selector did not default to Matrix Modem or retained the obsolete Fast toggle");
     app.application.toggle(ui::Field::fast_mode,true);
     app.application.select(ui::Field::fast_mode,"invalid-mode");
-    require(app.application.field(ui::Field::fast_mode).selected=="robust","Obsolete toggle or invalid selection changed the modem");
+    require(app.application.field(ui::Field::fast_mode).selected=="matrix","Obsolete toggle or invalid selection changed the modem");
     const auto refresh=[] {
         const auto until=Clock::now()+std::chrono::milliseconds(130);
         while(Clock::now()<until)Fl::wait(.005);
@@ -711,10 +711,9 @@ void fast_mode_visibility() {
             }
         }
     };
-    app.application.edit(ui::Field::binary,"001");
+    app.application.edit(ui::Field::matrix_message_bits,"001");
     for(const auto size:{std::pair{ui::default_width,ui::default_height},std::pair{ui::min_width,ui::min_height}}) {
         window->size(size.first,size.second);refresh();
-        verify_audio(ui::Field::volume,ui::Field::exclusive);
         selector->picked(selector->menu());refresh();
         app.application.select(ui::Field::fast_profile,"acoustic-short");refresh();
         require(app.application.field(ui::Field::fast_mode).selected=="fast"&&selector->visible_r()&&selector->active_r()&&choose->visible_r()&&text->visible_r()&&
@@ -740,19 +739,19 @@ void fast_mode_visibility() {
         require(app.application.field(ui::Field::fast_epoch).text=="2024-02-29 86399",
             "Native tape-time edits did not reach Fast Console settings");
         tape_time->value("");tape_time->do_callback();refresh();
-        selector->picked(selector->menu()+1);refresh();
+        selector->picked(selector->menu()+2);refresh();
         window->get_size_range(&minimum_width,&minimum_height);
-        require(minimum_height==ui::min_height&&window->h()>=ui::min_height,
-            "FLTK Robust transition did not restore its minimum hint and enlarge the compact window");
-        const auto robust_size=app.application.window_sizing();
-        const int below_minimum_height=robust_size.min_height-24;
+        require(minimum_height==ui::matrix_min_height&&window->h()>=ui::matrix_min_height,
+            "FLTK Matrix transition did not restore its minimum hint and enlarge the compact window");
+        const auto matrix_size=app.application.window_sizing();
+        const int below_minimum_height=matrix_size.min_height-24;
         window->resize(window->x(),window->y(),window->w(),below_minimum_height);
         for(int frame=0;frame<3;++frame) {
             refresh();
             require(window->h()==below_minimum_height,
-                "FLTK Robust mode repeatedly overrode a short native window after applying its minimum hint");
+                "FLTK Matrix mode repeatedly overrode a short native window after applying its minimum hint");
         }
-        window->size(window->w(),robust_size.height);refresh();
+        window->size(window->w(),matrix_size.height);refresh();
         selector->picked(selector->menu());refresh();
         window->get_size_range(&minimum_width,&minimum_height);
         require(minimum_height==ui::fast_min_height,
@@ -1209,9 +1208,9 @@ void fast_mode_visibility() {
         find_button(*window,"Console")->do_callback();refresh();
         require(shift->visible_r()&&shift->active_r(),"Live receiver declaration is not editable on Console");
         require(text->x()+text->w()<=window->w()&&text->y()+text->h()<=window->h(),"Fast native composer escaped the viewport");
-        const auto draft=app.application.field(ui::Field::binary).text;
+        const auto draft=app.application.field(ui::Field::matrix_message_bits).text;
         regular->do_callback();refresh();
-        require(app.application.field(ui::Field::binary).text==draft,"Hidden regular native action changed its exact draft");
+        require(app.application.field(ui::Field::matrix_message_bits).text==draft,"Hidden regular native action changed its exact draft");
         Fl_Image_Surface surface(window->w(),window->h());Fl_Surface_Device::push_current(&surface);
         surface.draw(window);Fl_Surface_Device::pop_current();std::unique_ptr<Fl_RGB_Image> image(surface.image());
         require(image&&image->w()==window->w()&&image->h()==window->h(),"Fast native surface failed to render");
@@ -1220,14 +1219,14 @@ void fast_mode_visibility() {
                 !modem_tab->visible_r()&&!simulation_tab->visible_r(),
             "FLTK did not restore Console and hide both developer tabs after each viewport pass");
         app.application.toggle(ui::Field::fast_exclusive,false);refresh();
-        selector->picked(selector->menu()+1);refresh();
-        require(app.application.field(ui::Field::fast_mode).selected=="robust"&&selector->visible_r()&&selector->active_r()&&
-            !choose->visible_r()&&!text->visible_r()&&regular->visible_r()&&app.application.field(ui::Field::binary).text=="001",
+        selector->picked(selector->menu()+2);refresh();
+        require(app.application.field(ui::Field::fast_mode).selected=="matrix"&&selector->visible_r()&&selector->active_r()&&
+            !choose->visible_r()&&!text->visible_r()&&regular->visible_r()&&app.application.field(ui::Field::matrix_message_bits).text=="001",
             "Returning from Fast did not restore the native regular interface and source");
-        for(const auto* plot:plots)require(!plot->visible_r(),"Fast signal plot remained visible in Robust Modem");
+        for(const auto* plot:plots)require(!plot->visible_r(),"Fast signal plot remained visible in Matrix Modem");
         choose->do_callback();require(app.application.take_services().empty(),"Hidden fast native callback opened a file chooser");
     }
-    selector->picked(selector->menu()+2);refresh();
+    selector->picked(selector->menu()+1);refresh();
     const auto legacy_size=app.application.window_sizing();
     int legacy_min_width=0,legacy_min_height=0;
     window->get_size_range(&legacy_min_width,&legacy_min_height);
@@ -1253,7 +1252,7 @@ void fast_mode_visibility() {
     require(app.application.field(ui::Field::fast_mode).selected=="legacy"&&transcript&&legacy_draft&&legacy_carrier&&
         transcript->visible_r()&&transcript->active_r()&&transcript->read_only&&legacy_draft->visible_r()&&!legacy_draft->read_only&&
         std::string(legacy_carrier->value())=="1500","Legacy native text terminal failed to materialize");
-    require(!choose->visible_r()&&!text->visible_r()&&!regular->visible_r(),"Legacy retained Fast or Robust native controls");
+    require(!choose->visible_r()&&!text->visible_r()&&!regular->visible_r(),"Legacy retained Fast or Matrix native controls");
     require(legacy_draft->submit&&buffer_text(*legacy_draft->buffer()).empty()&&
         !legacy_draft->submit(false,false)&&!legacy_draft->submit(false,true)&&!legacy_draft->submit(true,true)&&
         legacy_draft->submit(true,false)&&app.application.field(ui::Field::legacy_text).text.empty(),
@@ -1267,133 +1266,60 @@ void developer_mode_visibility() {
     Launch launch;launch.simulation=true;NativeApp app(launch);Fl::check();
     auto* window=application_window();require(window,"Developer mode fixture has no native window");
 #ifdef __linux__
-    // This probe compares absolute client coordinates through a resize and a
-    // mode switch. Keep the window manager from substituting its work-area
-    // height for the requested viewport on smaller X11 displays.
     window->hide();window->set_override();window->show();Fl::check();
 #endif
     auto* toggle=dynamic_cast<NativeCheckbox*>(find_button(*window,"Developer mode"));
     auto* shellcode=dynamic_cast<NativeCheckbox*>(find_button(*window,"Shellcode mode"));
     auto* clear=find_button(*window,"Clear received");
-    require(toggle&&clear&&toggle->visible_r()&&!toggle->value(),"Developer mode did not start as an unchecked native toggle");
-    require(shellcode&&!shellcode->visible_r()&&!shellcode->value()&&
-        !app.application.field(ui::Field::shellcode_mode).checked,
-        "Shellcode mode did not start hidden and unchecked");
-    const auto refresh=[] {
-        const auto until=Clock::now()+std::chrono::milliseconds(130);
-        while(Clock::now()<until)Fl::wait(.005);
-    };
-    const auto frame=[](const Fl_Widget* widget) {return ui::Rect{widget->x(),widget->y(),widget->w(),widget->h()};};
-    const auto set_mode=[&](bool checked) {toggle->value(checked);toggle->do_callback();refresh();};
-    for(const auto& size:{std::pair{ui::default_width,ui::default_height},std::pair{ui::min_width,ui::min_height}}) {
-        window->size(size.first,size.second);refresh();
-        const auto preserved_window=std::pair{window->w(),window->h()};
-        require(preserved_window==size,"Developer mode fixture could not establish its requested client viewport");
+    require(toggle&&shellcode&&clear&&toggle->visible_r()&&!toggle->value()&&!shellcode->visible_r()&&!shellcode->value(),
+        "Developer and Shellcode mode did not start hidden/unchecked as appropriate");
+    const auto refresh=[] {const auto until=Clock::now()+std::chrono::milliseconds(130);while(Clock::now()<until)Fl::wait(.005);};
+    const auto frame=[](const Fl_Widget* w){return ui::Rect{w->x(),w->y(),w->w(),w->h()};};
+    const auto set_mode=[&](bool checked){toggle->value(checked);toggle->do_callback();refresh();};
+    for(const auto size:{std::pair{ui::default_width,ui::default_height},std::pair{ui::min_width,ui::matrix_min_height}})
+    for(const auto* modem:{"fast","matrix","legacy"}) {
+        app.application.select(ui::Field::fast_mode,modem);window->size(size.first,size.second);set_mode(false);
         require(toggle->x()+toggle->w()<=shellcode->x()&&shellcode->x()+shellcode->w()<clear->x()&&
-            toggle->y()==shellcode->y()&&shellcode->y()==clear->y(),
-            "Developer and Shellcode modes are not adjacent before Clear received");
-        std::vector<std::pair<Fl_Widget*,ui::Rect>> preserved;
-        std::vector<NativeControlGroup*> advanced;
-        const std::function<void(Fl_Group&)> collect=[&](Fl_Group& group) {
-            for(int i=0;i<group.children();++i) {
-                auto* child=group.child(i);
-                if(auto* control=dynamic_cast<NativeControlGroup*>(child)) {
-                    for(const auto& declaration:ui::console_screen())if(declaration.persistent&&
-                        app.application.control_layout(declaration,window->w(),window->h()).frame==frame(control)) {
-                        preserved.push_back({control,frame(control)});
-                        for(int j=0;j<control->children();++j)
-                            preserved.push_back({control->child(j),frame(control->child(j))});
-                        if(declaration.developer_only)advanced.push_back(control);
-                        break;
-                    }
-                }
-                if(auto* nested=dynamic_cast<Fl_Group*>(child))collect(*nested);
+            toggle->y()==shellcode->y()&&shellcode->y()==clear->y(),"Developer and Shellcode modes are not adjacent before Clear received");
+        const auto header=std::array{frame(toggle),frame(shellcode),frame(clear)};
+        for(bool checked:{false,true,false,true,false}) {
+            set_mode(checked);
+            require(app.application.field(ui::Field::developer_mode).checked==checked&&toggle->visible_r(),
+                "Native Developer callback failed or hid itself");
+            require(static_cast<bool>(shellcode->visible_r())==checked&&
+                (checked||(!shellcode->value()&&!app.application.field(ui::Field::shellcode_mode).checked)),
+                "Developer mode did not show Shellcode or reset and hide its exception");
+            if(checked) {
+                shellcode->value(true);shellcode->do_callback();refresh();
+                const bool allowed=std::string_view(modem)!="matrix";
+                require(static_cast<bool>(shellcode->active_r())==allowed&&
+                    static_cast<bool>(shellcode->value())==allowed&&app.application.field(ui::Field::shellcode_mode).checked==allowed,
+                    "Native Shellcode callback did not obey the active modem's key policy");
             }
-        };
-        collect(*window);require(!advanced.empty(),"Developer mode fixture found no advanced native controls");
-        for(const auto& definition:ui::pages()) {
-            auto* button=find_button(*window,definition.title);require(button,"Developer mode fixture lost a native tab");
-            preserved.push_back({button,frame(button)});
-        }
-        for(bool fast_developer:{false,true}) {
-            set_mode(fast_developer);
-            app.application.select(ui::Field::fast_mode,"fast");refresh();
-            window->size(size.first+20,size.second+20);refresh();
-            window->size(size.first,size.second);refresh();
-            app.application.select(ui::Field::fast_mode,"robust");refresh();
-            // No resize between changing modem and toggling developer mode:
-            // hidden Fast tabs must not retain their overlapping header slots.
-            for(bool checked:{false,true,false,true,false}) {
-                set_mode(checked);
-                require(app.application.field(ui::Field::developer_mode).checked==checked&&toggle->visible_r(),
-                    "Native developer mode callback failed or hid its own toggle");
-                require(static_cast<bool>(shellcode->visible_r())==checked&&
-                    (checked||(!shellcode->value()&&!app.application.field(ui::Field::shellcode_mode).checked)),
-                    "Developer mode did not show Shellcode or reset and hide its exception");
-                if(checked) {
-                    shellcode->value(true);shellcode->do_callback();refresh();
-                    require(shellcode->value()&&app.application.field(ui::Field::shellcode_mode).checked,
-                        "Native Shellcode callback did not enable printable ASCII mode");
-                }
-                for(auto* control:advanced)require(static_cast<bool>(control->visible_r())==checked,
-                    "Developer mode did not hide/show an entire advanced control in place");
-                for(const auto& definition:ui::pages()) {
-                    auto* button=find_button(*window,definition.title);
-                    require(static_cast<bool>(button->visible_r())==((checked||!definition.developer_only)&&
-                        definition.id!=ui::Page::fast_modem&&definition.id!=ui::Page::fast_simulation&&
-                        !std::string_view(definition.name).starts_with("matrix-")),
-                        "Developer mode did not update native tab visibility without resizing");
-                    if(!button->visible_r()) {
-                        require(!button->take_focus(),"Hidden advanced tab retained keyboard focus eligibility");
-                        button->do_callback();require(app.application.page()==ui::Page::console,
-                            "A stale native callback selected a hidden advanced tab");
-                    }
-                }
-                for(const auto& [widget,bounds]:preserved)if(const auto actual=frame(widget);actual!=bounds) {
-                    const auto rect_text=[](ui::Rect r) {
-                        return std::to_string(r.x)+","+std::to_string(r.y)+" "+
-                            std::to_string(r.w)+"x"+std::to_string(r.h);
-                    };
-                    throw std::runtime_error(std::string("Toggling developer mode moved native control or tab '")+
-                        (widget->label()?widget->label():"")+"' from "+rect_text(bounds)+" to "+rect_text(actual)+
-                        " as the window went from "+std::to_string(preserved_window.first)+"x"+
-                        std::to_string(preserved_window.second)+" to "+std::to_string(window->w())+"x"+std::to_string(window->h()));
-                }
-                for(const auto& tab:app.application.tab_layout(window->w(),window->h())) {
-                    const auto& definitions=ui::pages();
-                    const auto definition=std::find_if(definitions.begin(),definitions.end(),[&](const auto& value){return value.id==tab.page;});
-                    require(frame(find_button(*window,definition->title))==tab.frame,
-                        "Returning to Robust retained Fast tab geometry after a developer mode toggle");
-                }
-                auto* page=find_button(*window,"Transmit")->parent()->parent();
-                require(frame(page)==app.application.page_bounds(window->w(),window->h()),
-                    "Returning to Robust retained the Fast page viewport after a developer mode toggle");
+            require(std::array{frame(toggle),frame(shellcode),frame(clear)}==header,"Developer mode moved persistent header controls");
+            for(const auto& tab:app.application.tab_layout(window->w(),window->h())) {
+                const auto& definitions=ui::pages();const auto definition=std::ranges::find(definitions,tab.page,&ui::PageDefinition::id);
+                require(definition!=definitions.end(),"Native tab has no shared definition");
+                auto* button=find_button(*window,definition->title);require(button&&static_cast<bool>(button->visible_r())==tab.visible,
+                    "Native tab visibility differs from the active modem's declaration");
+                if(tab.visible)require(frame(button)==tab.frame,"Modem/Developer transition retained stale native tab geometry");
+                else {require(!button->take_focus(),"Hidden tab retained keyboard focus");button->do_callback();
+                    require(app.application.page()==ui::Page::console,"Stale native callback selected a hidden advanced tab");}
             }
         }
-        for(const auto& definition:ui::pages())if(definition.developer_only&&
-            definition.id!=ui::Page::fast_modem&&definition.id!=ui::Page::fast_simulation) {
-            set_mode(true);auto* button=find_button(*window,definition.title);button->do_callback();refresh();
-            require(app.application.page()==definition.id,"An enabled advanced native tab could not be selected");
-            set_mode(false);
-            require(app.application.page()==ui::Page::console&&find_button(*window,"Console")->value()&&
-                !button->value()&&!button->visible_r(),"Hiding the selected advanced tab did not display Console");
-        }
-        app.application.select(ui::Field::fast_mode,"legacy");refresh();
-        require(toggle->visible_r()&&!toggle->value()&&!shellcode->visible_r()&&!shellcode->value(),
-            "Legacy did not expose Developer mode with Shellcode hidden and unchecked");
         set_mode(true);
-        require(toggle->visible_r()&&shellcode->visible_r(),"Legacy hid the enabled Developer or Shellcode toggle");
-        shellcode->value(true);shellcode->do_callback();refresh();
-        require(app.application.field(ui::Field::shellcode_mode).checked&&shellcode->value(),
-            "Legacy native Shellcode callback did not enable the exception");
+        for(const auto& tab:app.application.tab_layout(window->w(),window->h()))if(tab.visible&&tab.page!=ui::Page::console) {
+            const auto& definitions=ui::pages();const auto definition=std::ranges::find(definitions,tab.page,&ui::PageDefinition::id);
+            auto* button=find_button(*window,definition->title);button->do_callback();refresh();
+            require(app.application.page()==tab.page,"Enabled native developer tab could not be selected");
+            set_mode(false);require(app.application.page()==ui::Page::console&&!button->visible_r()&&!button->value(),
+                "Hiding a selected developer page did not return to Console");set_mode(true);
+        }
         set_mode(false);
-        require(toggle->visible_r()&&!shellcode->visible_r()&&!shellcode->value()&&
-            !app.application.field(ui::Field::shellcode_mode).checked,
-            "Legacy Developer callback failed to hide and reset Shellcode");
-        app.application.select(ui::Field::fast_mode,"robust");refresh();
     }
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
+
 void matrix_workspace_visibility() {
     Launch launch;launch.simulation=true;launch.page=ui::Page::matrix_setup;
     NativeApp app(launch);Fl::check();
@@ -1512,12 +1438,12 @@ void matrix_suite_scrolling() {
 }
 void tab_clicks_for_modem(bool matrix) {
     Launch launch;launch.simulation=true;NativeApp app(launch);Fl::check();
-    if(matrix)app.application.select(ui::Field::fast_mode,"matrix");
+    app.application.select(ui::Field::fast_mode,matrix?"matrix":"fast");
     app.application.toggle(ui::Field::developer_mode,true);
     const auto in_modem=[matrix](const ui::PageDefinition& tab) {
         if(tab.id==ui::Page::console)return true;
-        if(tab.id==ui::Page::fast_modem||tab.id==ui::Page::fast_simulation)return false;
-        return std::string_view(tab.name).starts_with("matrix-")==matrix;
+        return matrix?std::string_view(tab.name).starts_with("matrix-")&&tab.id!=ui::Page::matrix_fhss:
+            tab.id==ui::Page::fast_modem||tab.id==ui::Page::fast_simulation;
     };
     auto* window=application_window();require(window,"Tab fixture has no native window");
     struct CallbackProbe {
@@ -1593,88 +1519,66 @@ void tab_clicks() {
 }
 void repeatable_clicks() {
     Launch launch;launch.simulation=true;NativeApp app(launch);Fl::check();
-    app.application.toggle(ui::Field::developer_mode,true);
-    auto* window=application_window();require(window,"Repeatable fixture has no native window");
-    auto* toggle=dynamic_cast<NativeCheckbox*>(find_button(*window,"Repeatable"));
-    require(toggle,"Repeatable fixture has no native checkbox");
-    struct CallbackProbe {
-        Fl_Widget& widget;Fl_Callback* original;void* context;unsigned calls=0;
-        explicit CallbackProbe(Fl_Widget& value):widget(value),original(value.callback()),context(value.user_data()) {
-            widget.callback([](Fl_Widget* sender,void* data) {
-                auto& probe=*static_cast<CallbackProbe*>(data);++probe.calls;probe.original(sender,probe.context);
-            },this);
-        }
-        ~CallbackProbe(){widget.callback(original,context);}
-    } probe(*toggle);
+    auto* window=application_window();require(window,"Toggle fixture has no native window");
+    auto* toggle=dynamic_cast<NativeCheckbox*>(find_button(*window,"Developer mode"));
+    require(toggle,"Toggle fixture has no native checkbox");
+    unsigned calls=0;auto* original=toggle->callback();auto* context=toggle->user_data();
+    struct Callback {unsigned& calls;Fl_Callback* original;void* context;} callback{calls,original,context};
+    toggle->callback([](Fl_Widget* widget,void* value) {
+        auto& c=*static_cast<Callback*>(value);++c.calls;c.original(widget,c.context);
+    },&callback);
     const auto key=Fl::e_keysym,x=Fl::e_x,y=Fl::e_y,state=Fl::e_state;
-    const auto refresh=[] {
-        const auto until=Clock::now()+std::chrono::milliseconds(130);
-        while(Clock::now()<until)Fl::wait(.005);
-    };
+    const auto refresh=[] {const auto until=Clock::now()+std::chrono::milliseconds(130);while(Clock::now()<until)Fl::wait(.005);};
     const auto pointer=[&](int event,int px,int py) {
         Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;Fl::e_x=px;Fl::e_y=py;
         Fl::e_state=event==FL_RELEASE?0:FL_BUTTON1;Fl::handle(event,window);
     };
-    app.application.edit(ui::Field::message,"Click test body");refresh();
+    app.application.edit(ui::Field::matrix_message_text,"Click test body");refresh();
     const auto geometry=ui::checkbox_layout(toggle->w(),toggle->h());
     for(const auto& target:{geometry.box,geometry.label})for(bool initial:{false,true}) {
-        app.application.toggle(ui::Field::repeatable,initial);refresh();
-        const auto before=app.application.field(ui::Field::message).text;
+        app.application.toggle(ui::Field::developer_mode,initial);refresh();
+        const auto before=app.application.field(ui::Field::matrix_message_text).text;
         const int px=toggle->x()+target.x+target.w/2,py=toggle->y()+target.y+target.h/2;
-        pointer(FL_PUSH,px,py);
-        require(Fl::pushed()==toggle,"Repeatable click missed its native target");
-        refresh();
-        require(app.application.field(ui::Field::repeatable).checked==initial&&
-            app.application.field(ui::Field::message).text==before,"Repeatable committed before mouse release");
-        pointer(FL_RELEASE,px,py);
-        require(app.application.field(ui::Field::repeatable).checked!=initial,
-            "Presentation during a held click swallowed the Repeatable toggle");
-        const auto after=app.application.field(ui::Field::message).text;
-        require(initial?after=="Click test body":after.starts_with("REPEATABLE-")&&after.substr(19)==" Click test body",
-            "Native Repeatable click lost the message body or duplicated its marker");
-        refresh();
-        require((toggle->value()!=0)==!initial&&app.application.field(ui::Field::message).text==after,
-            "Presentation after release reverted or repeated the Repeatable toggle");
-
-        // Dragging outside cancels; returning inside before release commits.
+        const auto count=calls;pointer(FL_PUSH,px,py);refresh();
+        require(Fl::pushed()==toggle&&app.application.field(ui::Field::developer_mode).checked==initial&&calls==count,
+            "Held native toggle committed before mouse release");
+        pointer(FL_RELEASE,px,py);refresh();
+        require(app.application.field(ui::Field::developer_mode).checked!=initial&&calls==count+1&&
+            app.application.field(ui::Field::matrix_message_text).text==before,
+            "Presentation swallowed or duplicated the native toggle or changed the draft");
         for(bool return_inside:{false,true}) {
-            const auto checked=app.application.field(ui::Field::repeatable).checked;
-            const auto calls=probe.calls;
-            const auto body=app.application.field(ui::Field::message).text;
-            pointer(FL_PUSH,px,py);refresh();
+            const auto checked=app.application.field(ui::Field::developer_mode).checked;
+            const auto count=calls;pointer(FL_PUSH,px,py);refresh();
             pointer(FL_DRAG,toggle->x()+toggle->w()+10,py);refresh();
-            if(return_inside) {pointer(FL_DRAG,px,py);refresh();}
-            pointer(FL_RELEASE,return_inside?px:toggle->x()+toggle->w()+10,py);
-            require(app.application.field(ui::Field::repeatable).checked==(checked!=return_inside)&&
-                probe.calls==calls+(return_inside?1:0),
-                "Presentation changed native Repeatable drag cancellation or release semantics");
-            const auto released=app.application.field(ui::Field::message).text;
-            require(return_inside?(checked?released=="Click test body":released.starts_with("REPEATABLE-")&&released.substr(19)==" Click test body"):released==body,
-                "Repeatable drag cancellation or release changed the message body");
-            refresh();
+            if(return_inside){pointer(FL_DRAG,px,py);refresh();}
+            pointer(FL_RELEASE,return_inside?px:toggle->x()+toggle->w()+10,py);refresh();
+            require(app.application.field(ui::Field::developer_mode).checked==(checked!=return_inside)&&
+                calls==count+(return_inside?1:0)&&app.application.field(ui::Field::matrix_message_text).text==before,
+                "Native toggle lost drag cancellation or dispatched more than once");
         }
     }
     for(bool initial:{false,true}) {
-        app.application.toggle(ui::Field::repeatable,initial);refresh();toggle->take_focus();
+        app.application.toggle(ui::Field::developer_mode,initial);refresh();toggle->take_focus();
         Fl::e_keysym=' ';Fl::e_state=0;toggle->handle(FL_KEYDOWN);refresh();
-        require(app.application.field(ui::Field::repeatable).checked!=initial&&(toggle->value()!=0)==!initial,
-            "Repeatable keyboard toggle did not survive presentation");
+        require(app.application.field(ui::Field::developer_mode).checked!=initial&&(toggle->value()!=0)==!initial,
+            "Keyboard toggle did not survive presentation");
     }
     pointer(FL_PUSH,toggle->x()+geometry.box.x+1,toggle->y()+geometry.box.y+1);
-    app.application.edit(ui::Field::message,std::string(237,'x'));refresh();
-    require(!toggle->active_r()&&!toggle->value()&&!app.application.field(ui::Field::repeatable).checked,
-        "Disabling Repeatable during a press retained a stale native value");
+    auto& state_value=const_cast<ui::FieldState&>(app.application.field(ui::Field::developer_mode));
+    const auto previous=state_value.checked;const auto count=calls;state_value.enabled=false;refresh();
     pointer(FL_RELEASE,toggle->x()+geometry.box.x+1,toggle->y()+geometry.box.y+1);refresh();
-    require(!app.application.field(ui::Field::repeatable).checked&&app.application.field(ui::Field::message).text==std::string(237,'x'),
-        "Releasing a disabled Repeatable control changed the draft");
+    require(!toggle->active_r()&&state_value.checked==previous&&calls==count,
+        "Releasing a control disabled during a press dispatched a stale callback");
+    state_value.enabled=true;toggle->callback(original,context);
     Fl::e_keysym=key;Fl::e_x=x;Fl::e_y=y;Fl::e_state=state;
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
+
 void expanded_bitmap_clicks() {
     Launch launch;launch.simulation=true;NativeApp app(launch);Fl::check();
     auto* window=application_window();require(window,"Expanded fixture has no native window");
     const auto controls=ui::console_screen();
-    const auto declared=std::find_if(controls.begin(),controls.end(),[](const auto& control){return control.bitmap==ui::Bitmap::qr;});
+    const auto declared=std::find_if(controls.begin(),controls.end(),[](const auto& control){return control.bitmap==ui::Bitmap::matrix_qr;});
     require(declared!=controls.end(),"Expanded fixture has no declared bitmap");
     const auto key=Fl::e_keysym,x=Fl::e_x,y=Fl::e_y,state=Fl::e_state;
     const auto refresh=[] {
@@ -1713,7 +1617,7 @@ void expanded_bitmap_clicks() {
         return nullptr;
     };
     std::function<NativeEditor*(Fl_Group&)> message_editor=[&](Fl_Group& group) -> NativeEditor* {
-        const auto expected=ui::DesktopLayout(window->w(),window->h())[ui::Slot::message];
+        const auto expected=ui::DesktopLayout(window->w(),window->h())[ui::Slot::matrix_message_editor];
         for(int i=0;i<group.children();++i) {
             auto* child=group.child(i);
             if(auto* editor=dynamic_cast<NativeEditor*>(child);editor&&editor->x()==expected.x&&editor->y()==expected.y)return editor;
@@ -1728,12 +1632,12 @@ void expanded_bitmap_clicks() {
         for(std::size_t i=0;i<count;++i)hash=(hash^pixels->array[i])*1099511628211ULL;
         return hash;
     };
-    app.application.edit(ui::Field::message,"Native expanded bitmap");
-    app.application.select(ui::Field::qr_brightness,"normal");refresh();
+    app.application.edit(ui::Field::matrix_message_text,"Native expanded bitmap");
+    app.application.select(ui::Field::matrix_qr_brightness,"normal");refresh();
     for(const auto& size:{std::pair{ui::default_width,ui::default_height},std::pair{ui::min_width,ui::min_height}}) {
         window->resize(43,61,size.first,size.second);refresh();
         auto* previous_focus=message_editor(*window);require(previous_focus,"Expanded fixture has no message editor focus target");
-        await_ready([&]{return app.application.field(ui::Field::message).enabled&&previous_focus->active_r();},
+        await_ready([&]{return app.application.field(ui::Field::matrix_message_text).enabled&&previous_focus->active_r();},
             "Expanded fixture message editor focus target did not become enabled before opening");
         require(previous_focus->take_focus()&&Fl::focus()==previous_focus,
             "Expanded fixture could not establish its original keyboard focus");
@@ -1760,9 +1664,9 @@ void expanded_bitmap_clicks() {
         require(window->damage()==FL_DAMAGE_CHILD,"Expanded bitmap damage probe did not isolate a covered child redraw");
         Fl::flush();require(covered_pixels()==covered,"A covered control repainted above the expanded bitmap between presentation ticks");
         const auto initial=fingerprint(*view);
-        app.application.edit(ui::Field::message,"Updated native expanded bitmap");refresh();
+        app.application.edit(ui::Field::matrix_message_text,"Updated native expanded bitmap");refresh();
         const auto updated=fingerprint(*view);require(updated!=initial,"Expanded bitmap retained the old source after a message edit");
-        app.application.select(ui::Field::qr_brightness,"dark");refresh();
+        app.application.select(ui::Field::matrix_qr_brightness,"dark");refresh();
         require(fingerprint(*view)!=updated,"Expanded bitmap ignored a brightness update");
         window->size(original.w+77,original.h+59);refresh();
         const ui::Rect enlarged{window->x(),window->y(),window->w(),window->h()};
@@ -1771,7 +1675,7 @@ void expanded_bitmap_clicks() {
             window_count()==original_windows,"Expanded bitmap did not follow an app window resize");
         // The overlay intentionally deactivates the native background. Check
         // shared eligibility so dismissal has a ready target to restore.
-        await_ready([&]{return app.application.field(ui::Field::message).enabled;},
+        await_ready([&]{return app.application.field(ui::Field::matrix_message_text).enabled;},
             "Expanded fixture updated draft did not retain message editor eligibility before dismissal");
         click(window->w()/2,window->h()/2);refresh();
         require(!expanded()&&!app.application.overlay()&&window->shown()&&window_count()==original_windows,
@@ -1789,11 +1693,11 @@ void expanded_bitmap_clicks() {
         require((reopened.w!=enlarged.w||reopened.h!=enlarged.h)&&
             ui::Rect{original_preview->x(),original_preview->y(),original_preview->w(),original_preview->h()}==reopened_preview,
             "Restoring the app size did not recover its shared preview geometry");
-        app.application.edit(ui::Field::message,"Native expanded bitmap");
-        app.application.select(ui::Field::qr_brightness,"normal");refresh();
+        app.application.edit(ui::Field::matrix_message_text,"Native expanded bitmap");
+        app.application.select(ui::Field::matrix_qr_brightness,"normal");refresh();
         click(reopened_preview.x+reopened_preview.w/2,reopened_preview.y+reopened_preview.h/2);refresh();
         overlay=expanded();require(overlay,"Restored bitmap could not be expanded again");
-        app.application.edit(ui::Field::message,std::string(4096,'x'));
+        app.application.edit(ui::Field::matrix_message_text,std::string(4096,'x'));
         // Bitmap sources poll every 40 ms; native presentation polls every
         // 100 ms. Wait for both stages instead of racing their relative phase.
         const auto caption_ready=[&] {
@@ -1809,7 +1713,7 @@ void expanded_bitmap_clicks() {
         require(!expanded()&&!app.application.overlay()&&!app.application.closing()&&window_count()==original_windows&&
             ui::Rect{window->x(),window->y(),window->w(),window->h()}==reopened,
             "Escape did not dismiss only the expanded bitmap within the original app window");
-        app.application.edit(ui::Field::message,"Native expanded bitmap");refresh();
+        app.application.edit(ui::Field::matrix_message_text,"Native expanded bitmap");refresh();
     }
     Fl::e_keysym=key;Fl::e_x=x;Fl::e_y=y;Fl::e_state=state;
     app.application.close();while(!app.application.finished())Fl::wait(.005);
@@ -1845,8 +1749,8 @@ void expanded_bitmap_hover_repaint() {
         return nullptr;
     };
     window->position(80,80);move(window->w()+30,window->h()+30);
-    app.application.edit(ui::Field::message,"Keep the complete expanded QR visible while the pointer moves");
-    app.application.select(ui::Field::qr_brightness,"normal");app.application.activate(ui::Command::toggle_qr_expanded);
+    app.application.edit(ui::Field::matrix_message_text,"Keep the complete expanded QR visible while the pointer moves");
+    app.application.select(ui::Field::matrix_qr_brightness,"normal");app.application.activate(ui::Command::toggle_qr_expanded);
     const auto overlay_deadline=Clock::now()+std::chrono::seconds(2);
     while((!surface()||!surface()->visible_r())&&Clock::now()<overlay_deadline)Fl::wait(.002);
     require(surface()&&surface()->visible_r(),"Expanded QR was not presented before the hover baseline");
@@ -1892,7 +1796,7 @@ void expanded_bitmap_hover_repaint() {
     // client QR; moving off it generates a real tooltip-uncover expose region.
     move(window->w()+30,window->h()+30);
     auto definition=*app.application.overlay();ui::Control hotspot{ui::Kind::label};
-    hotspot.label="QR preview";hotspot.help="Move away to uncover the QR image beneath this native tooltip.";
+    hotspot.scope=ui::ScreenScope::matrix;hotspot.label="QR preview";hotspot.help="Move away to uncover the QR image beneath this native tooltip.";
     hotspot.placement={.left=24,.top=24,.width=180,.height=28};definition.controls.push_back(hotspot);
     app.application.show_overlay(std::move(definition));settle();const auto with_hotspot=pixels();
     bool saw_tooltip=false;move(40,40);observe(with_hotspot,160,&saw_tooltip);
@@ -1925,16 +1829,17 @@ void shared_overlay_controls() {
         for(int i=0;i<heading->parent()->children();++i)if(auto* widget=dynamic_cast<Widget*>(heading->parent()->child(i)))return widget;
         return nullptr;
     };
+    auto* desktop_menu=find_button(*window,"Open keyfile…",true);
+    require(desktop_menu,"Matrix surface fixture has no visible keyfile action");
     app.application.show_overlay(datapump::gui::test::overlay_fixture());refresh();
     auto* surface=overlay();require(surface,"Shared declaration did not create the generic native surface");
     auto* choice=field_widget.template operator()<NativeChoice>(*surface,"Brightness");
-    auto* editor=field_widget.template operator()<NativeInput>(*surface,"Callsign in overlay");
+    auto* editor=field_widget.template operator()<NativeInput>(*surface,"Message in overlay");
     auto* close=find_button(*surface,"Close preview");
     auto* menu=dynamic_cast<NativeMenuButton*>(find_label(*surface,"Overlay actions"));
     require(choice&&editor&&close&&menu,"Ordinary factory did not create shared overlay choice, editor, action and scoped menu");
     const auto definition=app.application.overlay();
     require(menu->size()==3,"Overlay menu merged with the desktop's same named menu");
-    auto* desktop_menu=dynamic_cast<NativeMenuButton*>(find_label(*window,"Keyfile"));
     require(desktop_menu&&!desktop_menu->visible_r()&&!desktop_menu->active_r(),"Shared overlay layers did not hide and block desktop controls");
     for(const auto& declaration:definition->controls) {
         const auto geometry=app.application.control_layout(declaration,window->w(),window->h(),definition->controls);
@@ -1944,9 +1849,9 @@ void shared_overlay_controls() {
             "Shared overlay control bypassed ordinary shared layout");
     }
     choice->picked(choice->menu()+0);refresh();
-    require(app.application.field(ui::Field::qr_brightness).selected=="normal","Native overlay choice did not apply its declared field binding");
+    require(app.application.field(ui::Field::matrix_quiet_slots).selected=="1","Native overlay choice did not apply its declared field binding");
     editor->value("W1ABC");editor->do_callback();editor->take_focus();editor->insert_position(5);key('Z',0,"Z");refresh();
-    require(app.application.field(ui::Field::callsign).text=="W1ABCZ","Shared controls keyboard policy did not route editing through the ordinary native editor");
+    require(app.application.field(ui::Field::matrix_link_command).text=="W1ABCZ","Shared controls keyboard policy did not route editing through the ordinary native editor");
     close->do_callback();refresh();require(!overlay()&&!app.application.overlay(),"Shared overlay close action did not dismiss through its ordinary command binding");
 
     app.application.show_overlay(datapump::gui::test::overlay_fixture());refresh();
@@ -1970,11 +1875,11 @@ void shared_overlay_controls() {
     menu->popup();require(probe.retained&&probe.stale_ignored,"Replacing an overlay during a native popup invalidated its callbacks or let a stale menu dismiss the replacement");
     refresh();surface=overlay();require(surface&&probe.tracker.deleted(),"Native overlay replacement did not finish after its popup unwound");
     choice=field_widget.template operator()<NativeChoice>(*surface,"Preview brightness");
-    editor=field_widget.template operator()<NativeInput>(*surface,"Updated callsign");
+    editor=field_widget.template operator()<NativeInput>(*surface,"Updated message");
     require(choice&&editor&&find_button(*surface,"Return to console"),"Shared overlay reorder or relabel required a native factory change");
     require(desktop_menu->visible_r()&&!desktop_menu->active_r(),"Updated shared overlay layers did not show and block the desktop");
-    editor->take_focus();const auto before=app.application.field(ui::Field::callsign).text;key('Q',0,"Q");refresh();
-    require(app.application.field(ui::Field::callsign).text==before,"Shared consume keyboard policy allowed a native editor to change");
+    editor->take_focus();const auto before=app.application.field(ui::Field::matrix_link_command).text;key('Q',0,"Q");refresh();
+    require(app.application.field(ui::Field::matrix_link_command).text==before,"Shared consume keyboard policy allowed a native editor to change");
     key(FL_Escape);refresh();require(app.application.overlay()&&overlay(),"Native adapter hardcoded Escape dismissal instead of the updated shared key binding");
     key(FL_Enter,FL_CTRL);refresh();require(!app.application.overlay()&&!overlay(),"Shared Ctrl+Enter dismissal was not routed before native editor handling");
 
@@ -2003,6 +1908,8 @@ void shared_overlay_controls() {
 void extension_controls() {
     auto declarations=datapump::gui::test::extension_controls();
     Launch launch;launch.simulation=true;NativeApp app(launch,declarations);Fl::check();
+    app.application.edit(ui::Field::matrix_message_text,"Extension fixture");
+    const auto refresh_until=Clock::now()+std::chrono::milliseconds(140);while(Clock::now()<refresh_until)Fl::wait(.005);
     auto* window=application_window();require(window,"Extension fixture did not create a native window");
     for(const auto& page:ui::pages())require(find_button(*window,page.title),"Native tab label diverged from shared page title");
     require(find_label(*window,"Extension / literal & label"),"Shared extension label did not render through the unchanged control factory");
@@ -2028,14 +1935,14 @@ void extension_controls() {
     require(limited&&limited->size()>2,"Limited control has no native presets");
     const auto original=app.application.field(text_control.field).text;
     limited->picked(limited->menu()+1);
-    require(app.application.field(text_control.field).text==original&&app.application.field(ui::Field::status).text.find("byte")!=std::string::npos,
+    require(app.application.field(text_control.field).text==original&&app.application.field(ui::Field::matrix_status).text.find("byte")!=std::string::npos,
             "Native preset bypassed shared control validation");
     auto* menu=dynamic_cast<Fl_Menu_Button*>(find_label(*window,"Scoped menu"));
     require(menu&&menu->visible_r()&&menu->active_r()&&menu->size()==2,"Hidden leading menu item hid or disabled the visible shared menu");
     require(find_label(*window,"Other page menu")&&find_label(*window,"Other instance menu"),"Menus from distinct shared scopes were merged");
     require(literal_menu_text(menu->menu()[0].label())=="Clear from shared menu","Filtered native menu lost its shared label");
-    menu->picked(menu->menu());
-    require(app.application.field(ui::Field::status).text.find("cleared")!=std::string::npos,"Filtered native menu dispatched the wrong shared entry");
+    const auto menu_revision=app.application.revision();menu->picked(menu->menu());
+    require(app.application.revision()>menu_revision,"Filtered native menu did not dispatch its shared entry");
     auto* empty_action=find_button(*window,"Empty action");
     require(empty_action&&empty_action->w()==0&&!empty_action->visible_r()&&!empty_action->take_focus(),
         "Zero-stretch action retained native width, visibility or keyboard focus");
@@ -2058,7 +1965,7 @@ void extension_controls() {
     locate_bitmap(*window);require(empty_bitmap&&empty_bitmap->w()==0&&!empty_bitmap->visible_r(),"Empty bitmap retained a native drawable area");
     auto empty_probe=std::make_shared<datapump::gui::test::BitmapProbe>();empty_bitmap->set(datapump::gui::test::rectangle_bitmap(empty_probe));
     window->redraw();Fl::check();require(empty_probe->requests.empty(),"Empty native bitmap requested synthetic backing pixels");
-    action->do_callback();require(app.application.field(ui::Field::status).text.find("cleared")!=std::string::npos,"Shared extension action did not reach the common controller");
+    const auto action_revision=app.application.revision();action->do_callback();require(app.application.revision()>action_revision,"Shared extension action did not reach Matrix");
     datapump::gui::test::relabel_extension_controls(declarations);
     const auto until=Clock::now()+std::chrono::milliseconds(130);while(Clock::now()<until)Fl::wait(.005);
     for(std::size_t index=0;index<4;++index)
@@ -2067,143 +1974,69 @@ void extension_controls() {
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
 void inline_document_editor() {
+    // Matrix's Console provides the surviving editable preset and command input.
+    // Generic retained-document lifetime/clip checks live in test_fltk_document.
     Launch launch;launch.simulation=true;NativeApp app(launch);Fl::check();
-    app.application.activate(ui::Command::load_amateur);
+    app.application.toggle(ui::Field::developer_mode,true);
     auto* window=application_window();require(window,"Inline control fixture has no native window");
-    const auto refresh=[] {
-        const auto until=Clock::now()+std::chrono::milliseconds(140);
-        while(Clock::now()<until)Fl::wait(.005);
-    };
-    app.application.select_page(ui::Page::planner);refresh();
-    const auto help_for=[](ui::Field field) {
-        const auto& controls=ui::console_screen();
-        const auto found=std::find_if(controls.begin(),controls.end(),[&](const auto& control){return control.field==field;});
-        require(found!=controls.end(),"Inline fixture has no control declaration");return std::string(found->help);
-    };
-    const auto target_help=help_for(ui::Field::planner_target),command_help=help_for(ui::Field::planner_command);
-    NativeInput* editor=nullptr;NativeEditor* command_editor=nullptr;NativeMenuButton* presets=nullptr;FltkDocumentView* document=nullptr;
-    const std::function<void(Fl_Group&)> find=[&](Fl_Group& group) {
-        if(auto* view=dynamic_cast<FltkDocumentView*>(&group);view&&view->visible_r())document=view;
-        for(int i=0;i<group.children();++i) {
-            auto* child=group.child(i);
-            if(document&&document->contains(child)) {
-                const auto help=child->tooltip()?std::string_view(child->tooltip()):std::string_view{};
-                if(auto* input=dynamic_cast<NativeInput*>(child);input&&help==target_help)editor=input;
-                if(auto* menu=dynamic_cast<NativeMenuButton*>(child);menu&&help==target_help)presets=menu;
-                if(auto* command=dynamic_cast<NativeEditor*>(child);command&&help==command_help)command_editor=command;
+    const auto refresh=[] {const auto until=Clock::now()+std::chrono::milliseconds(140);while(Clock::now()<until)Fl::wait(.005);};
+    refresh();
+    const auto input_for=[&]<class Widget>(ui::Field field) -> Widget* {
+        const auto& declarations=ui::console_screen();
+        const auto control=std::ranges::find(declarations,field,&ui::Control::field);
+        require(control!=declarations.end(),"Matrix inline fixture has no declaration");
+        const auto expected=app.application.control_layout(*control,window->w(),window->h()).widget;
+        Widget* result=nullptr;
+        const std::function<void(Fl_Group&)> find=[&](Fl_Group& parent) {
+            for(int i=0;i<parent.children();++i) {
+                auto* child=parent.child(i);
+                if(auto* widget=dynamic_cast<Widget*>(child);widget&&widget->visible_r()&&
+                    ui::Rect{widget->x(),widget->y(),widget->w(),widget->h()}==expected)result=widget;
+                if(auto* nested=dynamic_cast<Fl_Group*>(child))find(*nested);
             }
-            if(auto* nested=dynamic_cast<Fl_Group*>(child))find(*nested);
-        }
+        };find(*window);return result;
     };
-    find(*window);
-    require(document&&editor&&presets&&presets->size()>2&&editor->parent()==presets->parent(),
-        "Scrollable planner did not construct its ordinary native editor and preset dropdown");
-    auto* scroll=dynamic_cast<Fl_Scroll*>(document->parent()->parent());require(scroll,"Inline editor has no native scroll host");
-    const auto show=[&](Fl_Widget& widget) {
-        scroll->scroll_to(0,std::max(0,scroll->yposition()+widget.y()-scroll->y()-20));refresh();
-    };
-    show(*editor);
-    require(editor->visible_r()&&editor->y()>=app.application.page_bounds(window->w(),window->h()).y&&editor->take_focus(),
-        "Inline editor remained in the persistent header or could not take focus");
-    const auto key=Fl::e_keysym,state=Fl::e_state,length=Fl::e_length;auto* event_text=Fl::e_text;
-    char tab_text[]={'\t',0};
-    const auto tab=[&](bool reverse) {
-        Fl::e_keysym=FL_Tab;Fl::e_state=reverse?FL_SHIFT:0;Fl::e_text=tab_text;Fl::e_length=1;Fl::handle(FL_KEYDOWN,window);
-    };
-    tab(false);require(Fl::focus()==presets,"Inline Tab did not move from editor to presets");
-    std::vector<Fl_Widget*> following;
-    for(const auto* label:{"Stronger","Weaker"}) {
-        auto* action=find_button(*document,label);
-        require(action,"Inline document lost a target adjustment action");
-        if(action->active_r())following.push_back(action);
-    }
-    for(const auto* label:{"Spread-Spectrum DSSS FHSS Example","Weak-Signal Example",
-                           "Sub-9kHz Example","Earth-Moon-Earth Example"})
-        require(!find_button(*document,label),"Inline document retained a retired planner example action");
-    auto* run_sample=find_button(*document,"Run simulation");
-    require(run_sample&&!find_button(*document,"Cancel simulation")&&!find_button(*document,"Measure RX pair"),
-        "Inline planner must show only Run simulation while idle");
-    if(run_sample->active_r())following.push_back(run_sample);
-    for(auto* expected:following) {
-        tab(false);require(Fl::focus()==expected,"Inline Tab did not follow enabled document actions in visual order");
-    }
-    for(std::size_t index=0;index<following.size()+1;++index)tab(true);
-    require(Fl::focus()==editor,"Inline reverse Tab did not restore document visual order");
-    Fl::e_keysym=key;Fl::e_state=state;Fl::e_text=event_text;Fl::e_length=length;
-    const auto* original=editor;editor->value("-");editor->do_callback();refresh();
-    find(*window);
-    require(editor==original&&Fl::focus()==editor&&std::string(editor->value())=="-"&&
-        app.application.field(ui::Field::planner_target).text=="-",
-        ("Invalid typed prefix was replaced or lost focus during a document rebuild: same="+std::to_string(editor==original)+
-         " focus="+std::to_string(Fl::focus()==editor)+" visible="+std::to_string(editor->visible_r()!=0)+
-         " y="+std::to_string(editor->y())+" scroll="+std::to_string(scroll->yposition())+
-         " value="+editor->value()+" field="+app.application.field(ui::Field::planner_target).text).c_str());
-    editor->value("-18");editor->insert_position(2,1);editor->do_callback();refresh();
-    require(Fl::focus()==editor&&editor->insert_position()==2&&editor->mark()==1&&std::string(editor->value())=="-18",
-        "Ordinary inline typing lost its cursor, selection or edit buffer");
-    const auto budget_target=app.application.field(ui::Field::planner_target).display_text;
-    require(editor->submit(false,false),"Inline editor did not preserve ordinary Enter submission");refresh();
-    require(std::string(editor->value())==app.application.field(ui::Field::planner_target).text&&
-        app.application.field(ui::Field::planner_target).text==app.application.field(ui::Field::snr).text&&
-        app.application.field(ui::Field::planner_target).display_text==budget_target,
-        "Inline Enter did not display the exact accepted target");
-    const auto before=std::string(editor->value());
-    presets->picked(presets->menu()+2);refresh();
-    require(std::string(editor->value())!=before&&std::string(editor->value())==app.application.field(ui::Field::snr).text&&
-        app.application.field(ui::Field::planner_target).display_text==budget_target,
-        "Inline preset failed to edit and commit through the ordinary native control callback");
-    if(app.application.enabled(ui::Command::cancel)) {
-        auto* cancel_sample=find_button(*document,"Cancel simulation");
-        require(cancel_sample&&cancel_sample->active_r()&&!find_button(*document,"Run simulation")&&
-            !find_button(*document,"Measure RX pair"),"Inline planner must show only Cancel simulation during sampling");
-    }
-    editor->take_focus();const int old_y=editor->y();
-    app.application.dispatch(ui::Command::planner_toggle_details);refresh();find(*window);
-    require(editor==original&&Fl::focus()==editor,"Adding document details replaced the inline editor or stole focus");
-    const auto target_scroll=scroll->yposition();
-    scroll->scroll_to(0,target_scroll+editor->y()+editor->h()-scroll->y()+1);refresh();
-    require(editor->y()<old_y&&!editor->visible_r()&&Fl::focus()!=editor&&!editor->take_focus(),
-        "Scrolling the inline editor out of the viewport retained visible input or keyboard focus");
-    scroll->scroll_to(0,target_scroll);refresh();
-    require(editor->visible_r()&&editor->take_focus(),"Scrolling the inline editor back did not restore input");
-    require(command_editor,"Planner has no retained launch command editor");show(*command_editor);
-    require(command_editor->visible_r()&&command_editor->byte_limit==8192&&command_editor->tab_nav(),
-        "Launch command is not a native multiline editor with ordinary focus navigation");
-    app.application.edit(ui::Field::message,"e");refresh();
-    const auto original_rate=app.application.field(ui::Field::bandwidth).text;
-    const auto original_target=app.application.field(ui::Field::snr).text;
-    const auto no_transmit_or_replay=[&] {
-        return !app.application.enabled(ui::Command::cancel)||app.application.enabled(ui::Command::planner_sample);
-    };
-    std::string lines="./datapump-gui --unsupported-setting 1";
+    auto* editor=input_for.template operator()<NativeInput>(ui::Field::matrix_link_loss);
+    auto* command_editor=input_for.template operator()<NativeEditor>(ui::Field::matrix_link_command);
+    require(editor&&command_editor&&editor->take_focus(),"Matrix settings did not construct editable native controls");
+    auto* original=editor;editor->value("-");editor->do_callback();refresh();
+    require(input_for.template operator()<NativeInput>(ui::Field::matrix_link_loss)==original&&Fl::focus()==editor&&
+        std::string(editor->value())=="-"&&app.application.field(ui::Field::matrix_link_loss).text=="-",
+        "Invalid numeric prefix replaced a native editor or lost its focus/text");
+    editor->value("130");editor->insert_position(3,1);editor->do_callback();refresh();
+    require(Fl::focus()==editor&&editor->insert_position()==3&&editor->mark()==1&&std::string(editor->value())=="130",
+        "Ordinary inline typing lost cursor, selection or edit buffer");
+    require(command_editor->visible_r()&&command_editor->tab_nav(),"Matrix command is not a visible native multiline editor");
+    app.application.edit(ui::Field::matrix_message_text,"e");refresh();
+    const auto original_loss=app.application.field(ui::Field::matrix_link_loss).text;
+    const auto original_reserve=app.application.field(ui::Field::matrix_link_reserve).text;
+    std::string lines="./datapump-gui --modem matrix --unsupported-setting 1";
     for(unsigned line=0;line<24;++line)lines+="\n--line "+std::to_string(line);
     command_editor->buffer()->select(0,command_editor->buffer()->length());
-    require(command_editor->paste(lines),"Multiline native command paste was rejected");refresh();
-    require(buffer_text(*command_editor->buffer())==lines&&app.application.field(ui::Field::planner_command).text==lines,
+    require(command_editor->paste(lines),"Multiline Matrix command paste was rejected");refresh();
+    require(buffer_text(*command_editor->buffer())==lines&&app.application.field(ui::Field::matrix_link_command).text==lines,
         "Native command paste changed wrapped/newline content or failed to retain the buffer");
     command_editor->take_focus();command_editor->insert_position(command_editor->buffer()->length());command_editor->show_insert_position();refresh();
     int px=0,py=0;
     require(command_editor->position_to_xy(command_editor->buffer()->length(),&px,&py)&&
-            !command_editor->position_to_xy(0,&px,&py),"Launch command editor did not scroll to its final line");
-    command_editor->scroll(1,0);refresh();
-    require(command_editor->position_to_xy(0,&px,&py),"Launch command editor could not scroll back to its first line");
+        !command_editor->position_to_xy(0,&px,&py),"Matrix command editor did not scroll to its final line");
+    command_editor->scroll(1,0);refresh();require(command_editor->position_to_xy(0,&px,&py),"Matrix command could not scroll to its first line");
     command_editor->insert_position(command_editor->buffer()->length());command_editor->show_insert_position();
-    const auto enter_key=Fl::e_keysym,enter_state=Fl::e_state,enter_length=Fl::e_length;auto* enter_text=Fl::e_text;
+    const auto old_key=Fl::e_keysym,old_state=Fl::e_state,old_length=Fl::e_length;auto* old_text=Fl::e_text;
     char newline[]={'\n',0};Fl::e_keysym=FL_Enter;Fl::e_state=0;Fl::e_text=newline;Fl::e_length=1;
-    command_editor->handle(FL_KEYDOWN);
-    Fl::e_keysym=enter_key;Fl::e_state=enter_state;Fl::e_text=enter_text;Fl::e_length=enter_length;refresh();
-    require(buffer_text(*command_editor->buffer())==lines+"\n"&&no_transmit_or_replay()&&
-            app.application.field(ui::Field::message).text=="e"&&app.application.field(ui::Field::bandwidth).text==original_rate&&
-            app.application.field(ui::Field::snr).text==original_target,
-        "Enter in Launch command transmitted, applied settings or failed to insert a newline");
-    auto* load=find_button(*document,"Load");require(load&&load->visible_r(),"Launch command has no native Load action");
-    load->do_callback();refresh();
-    require(app.application.field(ui::Field::planner_command).text==lines+"\n"&&
-            app.application.field(ui::Field::status).text.find("unsupported-setting")!=std::string::npos&&
-            app.application.field(ui::Field::bandwidth).text==original_rate&&no_transmit_or_replay(),
-        "Native Load failed to validate the retained command without starting transmission");
-    app.application.select_page(ui::Page::console);refresh();
-    require(!editor->visible_r()&&Fl::focus()!=editor,"Hiding the document page retained native editor focus");
+    command_editor->handle(FL_KEYDOWN);Fl::e_keysym=old_key;Fl::e_state=old_state;Fl::e_text=old_text;Fl::e_length=old_length;refresh();
+    require(buffer_text(*command_editor->buffer())==lines+"\n"&&
+        app.application.field(ui::Field::matrix_message_text).text=="e"&&
+        app.application.field(ui::Field::matrix_link_loss).text==original_loss&&
+        app.application.field(ui::Field::matrix_link_reserve).text==original_reserve&&!app.application.enabled(ui::Command::matrix_cancel),
+        "Enter in Matrix command applied settings, transmitted or failed to insert a newline");
+    app.application.dispatch(ui::Command::matrix_load_link_command);refresh();
+    require(app.application.field(ui::Field::matrix_link_command).text==lines+"\n"&&
+        app.application.field(ui::Field::matrix_status).text.find("unsupported-setting")!=std::string::npos&&
+        app.application.field(ui::Field::matrix_link_loss).text==original_loss&&!app.application.enabled(ui::Command::matrix_cancel),
+        "Matrix Load failed to retain malformed command and existing settings");
+    app.application.select(ui::Field::fast_mode,"fast");refresh();
+    require(!editor->visible_r()&&Fl::focus()!=editor,"Hiding Matrix retained native editor focus");
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
 
@@ -2328,7 +2161,8 @@ void popup_polling_and_document_layout() {
             document_geometry(*window);
         }
     }
-    auto* menu=dynamic_cast<NativeMenuButton*>(find_label(*window,"Keyfile"));require(menu,"Native popup fixture did not find its declared menu");
+    window->begin();auto* menu=new NativeMenuButton(20,20,100,27,"Polling menu");
+    populate(*menu,{{"first","First"},{"second","Second"}});window->end();
     struct Probe {NativeApp& app;std::uint64_t before,after=0;bool grabbed=false;int width=0;};
     Probe probe{app,app.application.poll_count()};
     Fl::add_timeout(.6,[](void* context) {
@@ -2349,7 +2183,7 @@ void popup_polling_and_document_layout() {
         }
     },&probe);
     choice->popup();require(probe.grabbed&&probe.width>=ui::popup_min_width,"Native choice did not consume the shared popup minimum width");
-    window->remove(choice);delete choice;
+    window->remove(choice);delete choice;window->remove(menu);delete menu;
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
 class PasteProbe : public Fl_Widget {
@@ -2362,71 +2196,33 @@ public:
     }
     void draw() override {}
 };
-void compression_page_labels() {
-    Launch launch;launch.simulation=true;launch.page=ui::Page::compression;
-    NativeApp app(launch);Fl::check();
-    app.application.toggle(ui::Field::developer_mode,true);app.application.select_page(ui::Page::compression);
-    auto* window=application_window();require(window,"Compression fixture has no native window");
+void matrix_bits_labels() {
+    Launch launch;launch.simulation=true;NativeApp app(launch);Fl::check();
+    auto* window=application_window();require(window,"Matrix label fixture has no native window");
     const auto& controls=ui::console_screen();
-    const auto console_airtime=std::find_if(controls.begin(),controls.end(),[](const auto& c) {
-        return c.page==ui::Page::console&&c.field==ui::Field::airtime;
-    });
-    require(console_airtime!=controls.end(),"Console airtime declaration is missing");
-    for(const auto& size:{std::pair{ui::min_width,ui::min_height},std::pair{1536,832}})
+    for(const auto& size:{std::pair{ui::min_width,ui::matrix_min_height},std::pair{1536,1048}})
     for(const auto& draft:std::array<std::string,5>{"","010","0010","01010",std::string(207,'0')+"1"}) {
-        window->size(size.first,size.second);
-        app.application.edit(ui::Field::short_bits,draft);
-        const auto check=[&]() -> std::optional<std::string> {
-            for(const auto& c:controls)if(c.page==ui::Page::compression&&c.kind==ui::Kind::label) {
-                const auto value=app.application.control(c).label;
-                const auto expected=app.application.control_layout(c,window->w(),window->h()).label;
-                // The same status can appear in both tabs; measure this
-                // visible native label at its page-specific geometry.
-                Fl_Widget* at_expected=nullptr;
-                const std::function<Fl_Widget*(Fl_Group&)> locate=[&](Fl_Group& group)->Fl_Widget* {
-                    for(int i=0;i<group.children();++i) {
-                        auto* child=group.child(i);
-                        if(child->visible_r()&&dynamic_cast<NativeLiteralText*>(child)&&
-                            ui::Rect{child->x(),child->y(),child->w(),child->h()}==expected) {
-                            at_expected=child;
-                            if(child->label()&&value==child->label())return child;
-                        }
-                        if(auto* nested=dynamic_cast<Fl_Group*>(child))if(auto* found=locate(*nested))return found;
-                    }
-                    return nullptr;
-                };
-                auto* label=locate(*window);
-                if(!label)return "Compression label for "+std::to_string(draft.size())+"-bit draft expected ["+value+
-                    "] at "+std::to_string(expected.x)+","+std::to_string(expected.y)+" "+
-                    std::to_string(expected.w)+"x"+std::to_string(expected.h)+" but found ["+
-                    (at_expected&&at_expected->label()?at_expected->label():"no visible label at bounds")+"]";
-                fl_font(label->labelfont(),label->labelsize());int width=0,height=0;fl_measure(value.c_str(),width,height,0);
-                if(width>label->w()||height>label->h())
-                    throw std::runtime_error("Compression label clips in the compact window: "+value+
-                        " (needs "+std::to_string(width)+"x"+std::to_string(height)+", has "+
-                        std::to_string(label->w())+"x"+std::to_string(label->h())+")");
-                if(c.field==ui::Field::airtime) {
-                    const auto bounds=app.application.control_layout(*console_airtime,window->w(),window->h()).label;
-                    fl_font(label->labelfont(),console_airtime->font_size);width=height=0;
-                    fl_measure(value.c_str(),width,height,0);
-                    if(width>bounds.w||height>bounds.h)
-                        throw std::runtime_error("Airtime label clips in the compact Console: "+value);
-                }
-            }
-            if(!draft.empty()&&!app.application.enabled(ui::Command::transmit_short_bits))
-                return "Compression simulation did not prepare its profile for the raw draft";
-            return {};
-        };
-        // The modeled airtime changes after asynchronous profile preparation.
-        // Wait for the real presentation rather than sampling between frames.
-        const auto deadline=Clock::now()+std::chrono::seconds(3);
-        while(const auto pending=check()) {
-            if(Clock::now()>=deadline)throw std::runtime_error(*pending);
-            Fl::wait(.005);
+        window->size(size.first,size.second);app.application.edit(ui::Field::matrix_message_bits,draft);
+        const auto until=Clock::now()+std::chrono::milliseconds(140);while(Clock::now()<until)Fl::wait(.005);
+        for(const auto& c:controls)if(c.page==ui::Page::console&&c.field==ui::Field::matrix_message_bits) {
+            const auto value=app.application.control(c).label;
+            const auto geometry=app.application.control_layout(c,window->w(),window->h());
+            auto* label=find_label(*window,value,true);require(label,"Matrix bits label did not update with its exact draft");
+            fl_font(label->labelfont(),label->labelsize());int width=0,line_height=0;fl_measure(value.c_str(),width,line_height,0);
+            int dx=0,dy=0,ink_width=0,ink_height=0;fl_text_extents(value.c_str(),dx,dy,ink_width,ink_height);
+            // FLTK vertically centers the line advance, then draws glyphs at
+            // baseline minus descent. Ink can fit even when line advance is
+            // one pixel taller than the single-line label allocation.
+            const int ink_top=(geometry.label.h-line_height)/2+line_height-fl_descent()+dy;
+            if(width>geometry.label.w||dx<0||dx+ink_width>geometry.label.w||ink_top<0||ink_top+ink_height>geometry.label.h)
+                throw std::runtime_error("Matrix bits label clips in the compact Console: "+value+
+                    " ink "+std::to_string(ink_width)+"x"+std::to_string(ink_height)+" at "+std::to_string(dx)+","+std::to_string(ink_top)+
+                    " in "+std::to_string(geometry.label.w)+"x"+std::to_string(geometry.label.h));
         }
     }
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
+
 void clipboard_shortcuts() {
     Fl_Double_Window host(600,220,"Native editor clipboard shortcuts");
     auto* source=new NativeEditor;source->resize(10,10,580,90);
@@ -3668,14 +3464,20 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--inline-document-editor") {
             theme::apply_palette();inline_document_editor();return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--shared-overlay") {
+            theme::apply_palette();shared_overlay_controls();return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--extension-controls") {
+            theme::apply_palette();extension_controls();policy_lifecycle();return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--expanded-hover") {
             theme::apply_palette();expanded_bitmap_hover_repaint();return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--expanded-clicks") {
             theme::apply_palette();expanded_bitmap_clicks();return 0;
         }
-        if(argc==2&&std::string_view(argv[1])=="--compression-labels") {
-            theme::apply_palette();compression_page_labels();return 0;
+        if(argc==2&&std::string_view(argv[1])=="--matrix-labels") {
+            theme::apply_palette();matrix_bits_labels();return 0;
         }
         if(argc!=1)throw std::runtime_error("Unknown FLTK adapter probe");
         theme::apply_palette();
@@ -3695,8 +3497,8 @@ int main(int argc,char** argv) {
             Probe{"shared_overlay_controls",shared_overlay_controls},Probe{"extension_controls",extension_controls},
             Probe{"inline_document_editor",inline_document_editor},Probe{"layout_lifecycle",layout_lifecycle},
             Probe{"policy_lifecycle",policy_lifecycle},Probe{"popup_polling_and_document_layout",popup_polling_and_document_layout},
-            Probe{"compression_page_labels",compression_page_labels}};
+            Probe{"matrix_bits_labels",matrix_bits_labels}};
         for(const auto& [name,probe]:probes){std::cout<<"FLTK adapter: "<<name<<std::endl;probe();}
-        std::cout<<"FLTK generic adapter checks passed: menus, tab clicks, repeatable clicks, expanded bitmaps, atomic UTF-8 edits, records, native clipboard, modal prompts, popup polling, document margins, compression labels and shared extensions.\n";return 0;}
+        std::cout<<"FLTK generic adapter checks passed: menus, tab clicks, repeatable clicks, expanded bitmaps, atomic UTF-8 edits, records, native clipboard, modal prompts, popup polling, document margins, Matrix bits labels and shared extensions.\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

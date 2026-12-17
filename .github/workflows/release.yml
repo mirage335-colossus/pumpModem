@@ -280,7 +280,7 @@ jobs:
 
   linux:
     name: Linux ${{ matrix.arch }} / ${{ matrix.backend }}
-    needs: [metadata, triad-abbreviated]
+    needs: metadata
     runs-on: ${{ matrix.arch == 'aarch64' && (inputs.arm_runner || 'ubuntu-24.04-arm') || inputs.linux_runner || 'ubuntu-24.04' }}
     container: ${{ matrix.image }}
     timeout-minutes: 45
@@ -366,7 +366,7 @@ jobs:
 
   windows:
     name: Windows x64 / ${{ matrix.backend }}
-    needs: [metadata, triad-abbreviated]
+    needs: metadata
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.metadata.outputs.windows_matrix) }}
@@ -414,25 +414,17 @@ jobs:
 
   wasm:
     name: Platform-independent HTML application
-    needs: [metadata, triad-abbreviated]
+    needs: metadata
     uses: ./.github/workflows/wasm-application.yml
     with:
       linux_runner: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
       scope: packages
       artifact_name: DataPump-Wasm
 
-  triad-abbreviated:
-    if: github.event_name == 'workflow_dispatch' && !inputs.source_release && inputs.package_check == 'none'
-    name: Check native Robust bounded regression before release builds
-    needs: metadata
-    uses: ./.github/workflows/triad-abbreviated.yml
-    with:
-      candidate_ref: ${{ needs.metadata.outputs.source_sha }}
-
   publish:
     outputs:
       release_tag: ${{ needs.metadata.outputs.tag }}
-    needs: [metadata, triad-abbreviated, linux, windows, wasm]
+    needs: [metadata, linux, windows, wasm]
     runs-on: ${{ inputs.linux_runner || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:

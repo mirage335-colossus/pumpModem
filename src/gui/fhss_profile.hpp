@@ -1,5 +1,5 @@
 #pragma once
-#include "datapump/modem.hpp"
+#include <cctype>
 #include "datapump/matrix/modem.hpp"
 #include <algorithm>
 #include <cmath>
@@ -14,13 +14,12 @@
 #include <limits>
 
 namespace datapump::gui::fhss {
-inline constexpr std::size_t list_limit=200,list_byte_limit=8192;
 inline constexpr std::size_t matrix_list_limit=datapump::matrix::max_fhss_list_size;
 inline constexpr std::size_t matrix_list_byte_limit=16384;
 inline constexpr std::size_t matrix_command_byte_limit=24576;
 // Pure argument/editor parsing. File access is confined to the controller.
-inline std::vector<double> parse_list(std::string_view text,std::size_t count_limit=list_limit,
-                                      std::size_t byte_limit=list_byte_limit) {
+inline std::vector<double> parse_matrix_list(std::string_view text) {
+    constexpr auto count_limit=matrix_list_limit,byte_limit=matrix_list_byte_limit;
     if(text.size()>byte_limit)throw std::invalid_argument("FHSS list exceeds "+std::to_string(byte_limit)+" bytes");
     std::string uncommented(text);
     for(std::size_t at=0;(at=uncommented.find('#',at))!=std::string::npos;) {
@@ -47,9 +46,6 @@ inline std::vector<double> parse_list(std::string_view text,std::size_t count_li
     if(result.size()<2)throw std::invalid_argument("FHSS list requires 2–"+std::to_string(count_limit)+" distinct frequencies");
     return result;
 }
-inline std::vector<double> parse_matrix_list(std::string_view text) {
-    return parse_list(text,matrix_list_limit,matrix_list_byte_limit);
-}
 inline std::string list_text(std::span<const double> list,char separator=',') {
     std::string result;
     for(const auto hz:list) {
@@ -75,6 +71,4 @@ inline Preference parse(std::string_view id) {
 inline std::string_view id(Preference p) {
     return p==Preference::fcc?"fake-fcc":p==Preference::eu?"fake-eu":p==Preference::list?"fake-list":"off";
 }
-struct Band {double lower_hz=0,upper_hz=0;};
-// The saved preference/list is retained for the canonical triad backend.
 }

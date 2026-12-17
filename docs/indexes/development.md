@@ -15,11 +15,11 @@
 | [Release guide](../releases.md) | Publication, exact source/binary assurance, reusable dependency recipes and certification policy. |
 | [Validation ledger](../validation.md) | Current qualification, coverage limits and links to historical evidence. |
 | [Development contract](../development.md) | Compatibility and preservation tests required by implementation changes. |
-| [Simulation channel integration](../channel-models.md) | Required starting point for new Robust sampled simulations: Doppler/delay spread, additional frequency-selective amplitude modulation, implementation APIs and focused checks. |
+| [Simulation channel integration](../channel-models.md) | Required starting point for sampled simulations covering Doppler/delay spread, additional frequency-selective amplitude modulation, implementation APIs and focused checks. |
 | [Stream evaluation and capture identity](../channel-models.md#stream-evaluation-workers-and-capture-identity) | Required before changing channel or pattern-source arithmetic, its speed or its workers: what keeps captures bit-identical, and proposals that would not. |
-| [GPU performance method](../triad-gpu-optimization.md#find-and-qualify-a-gpu-improvement) | Attribute GPU and stage time, compare routes, run a bounded device qualification. |
-| [Paired timing and load gating](../triad-performance.md#paired-timing-and-load-gating) | Alternated pairs, load gate, one-binary comparisons, microbenchmarks. |
-| [Current Robust architecture](../robust-current.md) | Canonical native waveform/channel/Helper/complete-receiver stack, GUI availability, qualification limits and computationally minimal checks. |
+| [Historical GPU performance method](../triad-gpu-optimization.md#find-and-qualify-a-gpu-improvement) | Attribute GPU and stage time, compare routes, run a bounded device qualification. |
+| [Historical paired timing and load gating](../triad-performance.md#paired-timing-and-load-gating) | Alternated pairs, load gate, one-binary comparisons, microbenchmarks. |
+| [Robust retirement](../robust-retirement.md) | Former dependencies, regression coverage in the surviving modems and historical source reference. |
 | [Contributor requirements](../../AGENTS.md) | Repository instructions and testing stages. |
 
 ## Dependencies and provenance

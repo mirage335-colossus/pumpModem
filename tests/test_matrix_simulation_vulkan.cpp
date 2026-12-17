@@ -3,7 +3,7 @@
 #include "matrix/scoring.hpp"
 #include "matrix/simulation_vulkan.hpp"
 #include "matrix/tone_transition.hpp"
-#include "triad_vulkan_loader.hpp"
+#include "vulkan_loader.hpp"
 
 #include <algorithm>
 #include <array>
@@ -20,7 +20,7 @@
 #include <vector>
 
 namespace {
-namespace loader = datapump::triad::v3::receiver_detail::vulkan::loader;
+namespace loader = datapump::gpu::vulkan::loader;
 using namespace datapump::matrix;
 using namespace datapump::matrix::detail;
 using datapump::channel_model::detail::FixedGaussianRay;

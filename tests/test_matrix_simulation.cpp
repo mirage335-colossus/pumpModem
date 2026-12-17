@@ -6109,6 +6109,43 @@ void rolling_long_tone_utc_reception() {
             "Matrix configured long hold lost its oldest power history during a large push");
 }
 
+// Launched in a fresh process with no visible device. A machine that really
+// has GPUs must exercise exactly the same fallback contract as a CPU host.
+void no_accelerator_reception() {
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1};
+    const auto key = datapump::Crypto::amateur();
+    Search search{.ordinal_count = 1, .carrier_radius_hz = 9.375f, .workers = 2,
+        .compute = Compute::gpu, .keep_detector = false, .configured_start = true};
+    bool unavailable = false;
+    try {
+        Receiver required(profile, key, search);
+    } catch (const datapump::Error& error) {
+        unavailable = std::string_view(error.what()).find("GPU scoring was required but is unavailable")
+            != std::string_view::npos;
+    }
+    require(unavailable, "GPU-only reception did not explicitly reject an unavailable accelerator");
+
+    search.compute = Compute::automatic;
+    Receiver receiver(profile, key, search);
+    constexpr std::uint16_t payload = 173;
+    std::vector<Sample> input(profile.block_samples());
+    modulate_into(profile, make_schedule(profile, key, search.first_ordinal), payload, input);
+    const auto data = receiver.push(input);
+    require(data.size() == 1 && data.front().decision == Decision::data && data.front().payload == payload,
+            "Automatic reception without an accelerator lost DATA");
+    // All-zero IQ can leave the phase branch unscored. Supply a real
+    // noise-only observation so the receiver must score physical absence.
+    std::mt19937_64 noise(173);
+    for (auto& sample : input) sample = .02f * coherent_fixture_noise(noise);
+    const auto quiet = receiver.push(input);
+    const auto stats = receiver.processing();
+    require(quiet.size() == 1 && quiet.front().decision == Decision::complete &&
+            quiet.front().scored_through > data.front().scored_through && !stats.input_gaps &&
+            stats.cpu.units && !stats.gpu.assignments && !stats.gpu.units && stats.adapters.empty(),
+            "CPU fallback lost physical closure or incorrectly reported GPU work");
+}
+
 void rolling_stationary_gpu_reception() {
     using namespace datapump::matrix;
     const Profile profile{.copies = 1, .cells_per_tone = 400};
@@ -9069,6 +9106,10 @@ void vhf_cb_wide_if_and_rf_restart(bool aurora_worst = false, bool check_wrong_k
 
 int main(int argc, const char* const* argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--no-accelerator") {
+            no_accelerator_reception();
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--helper-carrier") {
             console_beacon_simulations();
             mfsk_strong_carrier_keeps_data_sensitivity();

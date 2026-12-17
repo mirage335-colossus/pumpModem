@@ -248,6 +248,16 @@ class ClockGate:
         kind, payload = frame_info(block)
         if kind != 202 or len(payload) < 36:
             raise TransportError('invalid playback open')
+        if len(payload) > 68:
+            if len(payload) != 72:
+                raise TransportError('invalid playback policy extension')
+            flags = struct.unpack_from('<I', payload, 68)[0]
+            if flags > 3:
+                raise TransportError('invalid playback policy flags')
+            if not flags & 2:
+                # Ordinary scheduled playback has no strict UTC-error request.
+                # Capture dates and the relative-clock gate remain charged.
+                return block
         remaining = struct.unpack_from('<d', payload, 28)[0] - self.maximum - self.utc_uncertainty
         if not math.isfinite(remaining) or remaining <= 0:
             raise TransportError('clock assumptions exceed playback UTC error allowance')
@@ -427,7 +437,7 @@ def run(remote_command, local_command, maximum, utc_uncertainty, remote_drift_pp
         # Retain capture ownership through both CAP_END and CAP_STOP, which can
         # arrive in either order on separate pipes. The remote may also have
         # issued a credit before it learned that capture ended.
-        captures, playbacks = {}, set()
+        captures, playbacks = {}, {}
         max_streams = 256
         resources = {
             'capture_cap_bytes': _declared_bytes(local_command, '--capture-bytes'),
@@ -488,13 +498,12 @@ def run(remote_command, local_command, maximum, utc_uncertainty, remote_drift_pp
             elif kind == 202:
                 if stream in playbacks or len(playbacks) >= max_streams:
                     raise TransportError('duplicate or excessive playback streams')
-                playbacks.add(stream)
+                playbacks[stream] = False
                 block = gate.playback_open(block)
             elif stream not in playbacks:
                 raise TransportError('unknown playback stream')
-            elif kind == 204 and not any(c['cutoff_accepted'] and not c['ended'] and not c['stopped']
-                                         for c in captures.values()):
-                raise TransportError('playback PCM before an accepted live capture cutoff')
+            elif kind == 204 and not playbacks[stream]:
+                raise TransportError('playback PCM before an accepted playback schedule')
             outputs['local'].put(block, kind)
             if kind == 201 and captures[stream]['ended']:
                 del captures[stream]
@@ -616,6 +625,13 @@ def run(remote_command, local_command, maximum, utc_uncertainty, remote_drift_pp
                                 raise TransportError('invalid capture cutoff acknowledgment')
                             captures[stream]['cutoff_ack'] = True
                             captures[stream]['cutoff_accepted'] = bool(status)
+                        if kind == 224:
+                            if len(payload) < 12:
+                                raise TransportError('truncated playback schedule acknowledgment')
+                            status = struct.unpack_from('<I', payload, 8)[0]
+                            if status not in (0, 1) or playbacks[stream]:
+                                raise TransportError('invalid playback schedule acknowledgment')
+                            playbacks[stream] = bool(status)
                         if kind == 221:
                             block = gate.capture_pcm(block)
                         if kind in (220, 223):
@@ -630,7 +646,7 @@ def run(remote_command, local_command, maximum, utc_uncertainty, remote_drift_pp
                             if captures[stream]['stopped']:
                                 del captures[stream]
                         if kind in (226, 227):
-                            playbacks.remove(stream)
+                            del playbacks[stream]
                         outputs['remote'].put(envelope(0, block), kind)
                     else:
                         kind, payload = frame_info(block)

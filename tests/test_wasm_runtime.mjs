@@ -74,9 +74,8 @@ assert.equal(snapshot.ack,'1');
 const ping=Buffer.alloc(16);ping.writeBigUInt64LE(77n);ping.writeDoubleLE(1234.5,8);const packet=frame(15,ping);
 await send(packet.subarray(0,7));await send(packet.subarray(7));flush();
 const reply=received.find(message=>message.type===108);assert(reply);assert.equal(reply.bytes.readBigUInt64LE(),77n);assert.equal(reply.bytes.readDoubleLE(8),1234.5);
-// Exercise saved Robust controls and the explicit native-worker requirement.
-// Opaque file import uses Fast, which supports attachments. UI test selection
-// follows published labels and IDs; production renderer has no feature mapping.
+// Exercise the real Matrix composer and developer navigation before returning
+// to Fast for file and key operations.
 const control=label=>snapshot.controls.find(item=>item.label===label);
 const act=async(kind,id,value='',flags=0,amount=0)=>{
     const sequence=BigInt(snapshot.ack)+1n,start=received.length;
@@ -86,57 +85,31 @@ const act=async(kind,id,value='',flags=0,amount=0)=>{
     const uiError=received.slice(start).find(message=>message.type===103);
     assert(!uiError,'application reported UI fixture error: '+(uiError?.bytes.subarray(4).toString()??''));
 };
-const modem=snapshot.controls.find(item=>item.options?.some(option=>option.label==='Robust Modem'));
+const modem=snapshot.controls.find(item=>item.options?.some(option=>option.label==='Matrix Modem'));
 assert(modem,'modem selector missing');
-await act(2,modem.id,modem.options.find(option=>option.label==='Robust Modem').id);
-const robustComposer=()=>snapshot.controls.find(item=>item.kind==='text'&&item.multiline&&
-    item.enabled&&!item.readOnly&&item.byteLimit===4*1024*1024);
-await wait(()=>robustComposer());
-await act(1,robustComposer().id,literal);
-await wait(()=>snapshot.controls.some(item=>item.text==='Robust needs the desktop native receiver workers. Use the native application for Robust.'));
-assert.equal(control('Transmit')?.enabled,false,'Wasm must report its native Robust worker requirement');
-assert.equal(control('Attach file')?.enabled,false,'Robust text profile must reject attachments');
-assert(snapshot.tabs.some(tab=>tab.label==='Robust setup'),'configured-calendar setup missing');
-// Exercise browser glyph measurement through the compiled C++/libc++ parser,
-// then verify the common document engine refines its published geometry.
-const planner=snapshot.tabs.find(tab=>tab.label==='Link planner');
-assert(planner,'document page missing');await act(11,planner.id);
-assert(snapshot.document,'document navigation did not publish a document');
-const nodes=node=>[node,...(node.children??[]).flatMap(nodes)];
-const plannerNodes=()=>nodes(snapshot.document);
-const plannerControl=label=>plannerNodes().find(node=>node.control?.label.startsWith(label))?.control;
-const plannerAction=label=>plannerNodes().find(node=>node.kind==='action'&&node.text===label);
-const plannerLabel=prefix=>plannerNodes().find(node=>node.kind==='text'&&node.text.startsWith(prefix));
-const workersReason='Robust needs the desktop native receiver workers. Use the native application for Robust.';
-const checkPartialSweep=async(workspaceReason)=>{
-    await wait(()=>plannerLabel('DSP workspace: '+workspaceReason),60000);
-    assert(plannerControl('Target SNR')?.text,'target editor has no selected target');
-    const duration=plannerLabel('Time/bit · ')?.text,detection=plannerLabel('RX DATA model · ')?.text;
-    assert.match(duration,/^Time\/bit · [\d.e+-]+ (s|min|h|days) · log s: [\d.e+-]+\.\./);
-    assert.match(detection,/^RX DATA model · [\d.e+-]+%/);
-    assert(plannerLabel('Workspace · Unavailable · range unavailable'));
-    assert(plannerLabel('CPU: '+workersReason));
-    for(const label of ['Run simulation','Stronger','Weaker'])assert.equal(plannerAction(label)?.available,false,label);
-    return [duration,detection];
-};
-const automaticSweep=await checkPartialSweep('Robust receiver operating RAM is unavailable or insufficient');
-const launch=plannerControl('Launch command');
-assert(launch?.enabled,'planner launch command is unavailable');
-await act(1,launch.id,'--dsp-workspace 25%');
-await act(4,plannerAction('Load').id);
-assert.deepEqual(await checkPartialSweep(workersReason),automaticSweep);
-const paragraph=snapshot.document.children.find(node=>node.kind==='text'&&node.height===0&&node.geometry?.allocated&&node.measure);
-assert(paragraph,'document has no measurable auto-height paragraph');
-const priorHeight=paragraph.geometry.frame.h,measurementId=paragraph.measure.id,glyphHeight=priorHeight+37;
-assert(glyphHeight<=16384);await act(15,'0',`${measurementId} ${glyphHeight}\n`);
-const refined=snapshot.document.children.find(node=>node.measure?.id===measurementId);
-assert(refined,'measurement lost its published identity');
-assert.equal(refined.measure.height,glyphHeight,'Wasm did not retain the browser glyph measurement');
-assert(refined.geometry.frame.h>priorHeight,'Browser measurement did not refine shared C++ geometry');
+await act(2,modem.id,modem.options.find(option=>option.label==='Matrix Modem').id);
+// Active-editor arrows and the encoded bit count are part of the label.
+const composer=prefix=>snapshot.controls.find(item=>item.kind==='text' && item.label.startsWith(prefix));
+await wait(()=>composer('Transmit bits')?.enabled&&composer('Message text')?.enabled);
+await act(1,composer('Transmit bits').id,'0101101011');
+assert.equal(composer('Transmit bits').text,'0101101011','Matrix raw bits were lost');
+assert(composer('Transmit bits').label.endsWith(' →'));
+await act(1,composer('Message text').id,literal);
+assert.equal(composer('Message text').text,literal,'Matrix literal text was lost');
+assert(composer('Message text').label.endsWith(' →'));
+await act(1,composer('Message text').id,'');
+assert(!snapshot.tabs.some(tab=>tab.label==='Matrix Modem'),'Developer page exposed by default');
+await act(3,control('Developer mode').id,'',1);
+const setup=snapshot.tabs.find(tab=>tab.label==='Matrix Modem');assert(setup,'Matrix setup missing');
+await act(11,setup.id);
+assert(control('Link estimate and selected settings'),'Matrix setup controls missing');
 const consoleTab=snapshot.tabs.find(tab=>tab.label==='Console');assert(consoleTab);
-await act(11,consoleTab.id);assert.equal(snapshot.document,null);
+await act(11,consoleTab.id);
+await act(3,control('Developer mode').id,'',0);
+assert(!snapshot.tabs.some(tab=>tab.label==='Matrix Modem'),'Developer page remained visible');
 const fastOption=modem.options.find(option=>option.label==='Fast Modem');assert(fastOption);
 await act(2,modem.id,fastOption.id);
+await wait(()=>control('Attach file…')?.enabled);
 await act(4,control('Attach file…').id);
 await wait(()=>snapshot.service?.kind==='open_file');
 const incoming=snapshot.service.id,fixture=Buffer.from([0,1,2,3,255,192,128,68,97,116,97,80,117,109,112,10]);
@@ -1496,4 +1469,4 @@ assert(received.slice(overrunEvents).some(message=>message.type===103&&message.b
 for(let i=0;i<50;i++){await tick();await new Promise(resolve=>setTimeout(resolve,2));}
 await module.ccall('datapump_web_destroy',null,[],[],{async:true});
 assert(!errors.some(error=>/Aborted|out of bounds|unreachable/i.test(error)),errors.join('\n'));
-console.log('Actual Wasm initialization, Fast file and key operations, native Robust worker requirement, and Matrix DATA, TX quiet wait, and capture overflow passed');
+console.log('Actual Wasm initialization, Fast file and key operations, Matrix composer and navigation, and Matrix DATA, TX quiet wait, and capture overflow passed');

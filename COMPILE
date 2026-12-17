@@ -59,4 +59,4 @@ python3 tools/build-sdk.py verify "$datapump_sdk"
 # ./build/dev-cli-tui-fb/datapump-tui
 # ./build/dev-cli-tui-fb/datapump-fb
 # For SDK/Rev/custom profiles, use the executable paths printed by build.sh.
-# Fast and Legacy retain their simulation controls; Robust controls await backend connection.
+# Fast and Matrix offer simulations. Legacy requires live audio.

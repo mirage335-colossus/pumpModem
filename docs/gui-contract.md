@@ -9,16 +9,15 @@ See [GUI architecture](gui-architecture.md) for shared-code structure.
 
 ## Modems and current availability
 
-The Modem dropdown offers **Fast Modem**, **Robust Modem**, **Legacy Modem** and
+The Modem dropdown offers **Fast Modem**, **Legacy Modem** and
 **Matrix Modem**.
 Ordinary launches default to Fast. Each modem retains its own controller and
-settings. Robust connects the shared controls to the native C++ session linked
-into the application. Starting Fast does not start a Robust receiver or acquire
-its audio device. Mode changes and pending key loads preserve active intent
-without starting a session with a different key.
+settings. Mode changes and pending key loads preserve active intent without
+starting a session with a different key. Robust Modem is retired. See the
+[retirement record](robust-retirement.md).
 
 zLab Simulation uses the shared modem selector in the native package worker.
-Fast and Robust expose their simulated channels there. Legacy requires live
+Fast and Matrix expose their simulated channels there. Legacy requires live
 audio. Matrix offers an experimental ten-bit HF simulation, detector replay
 and a processing view. Selecting Matrix opens Console, which presents the
 native Live receiver, which starts automatically when its audio device is
@@ -263,78 +262,11 @@ A new modem declares its simulation capability and startup state in
 the shared C++ application alongside its normal controller. The desktop and
 browser consume the same declarations. [zLab application selection](../_zLab/README.md#choose-the-application-to-simulate)
 
-Robust GUI operation requires a key for transmission and reception. A normal
-startup selects the built-in public Amateur key. A file-backed key replaces
-that key after the file validates. The key selector lists only loaded keys,
-and the Keyfile menu switches between Amateur and file-backed keys.
-After a failed key operation, the Keyfile menu offers **Resume with current
-key** when a previous key is available. Select it to resume using the retained
-key, which the menu identifies by keyfile or as public Amateur. A
-startup explicitly configured with a keyfile remains inactive until that key
-loads successfully or the operator selects Amateur. Saved commands that ask
-for plaintext Robust operation are rejected and must be updated to select
-Amateur or a named key.
-
-**Calendar anchor** defaults to **Auto**. Both peers derive the same public
-schedule and waveform ordinals from UTC. Match the DATA cadence, key and
-waveform/FEC settings and keep both computers' clocks synchronized. A peer
-should be listening before the first transmission is submitted. **New shared
-anchor** remains available for an explicitly planned session. It sets a UTC
-start about two minutes ahead and ordinal 0. Share its Link Planner command
-with the peer or enter the same UTC anchor and ordinal directly.
-
-**Live noise calibration** defaults to **Auto** in ordinary live setup. Keep
-the channel idle while it measures a few seconds of dated input. Auto takes a
-fresh measurement after a rejected window and shows the reason while it retries.
-The receiver shows the usable baseline in dBFS/Hz, normalized PCM power per
-hertz, and uses it for that settings generation. **Recalibrate input** starts a
-fresh measurement on the existing calendar after an audio adjustment.
-A measured numeric value
-is available for manual use on that device and gain. Explicit Unspecified
-retains transmit-only operation. Simulation derives noise from its link model.
-Finite duplex requires an explicit numeric value.
-
-Target SNR is the shared C/N₀ design point, initially 32 dB-Hz. Keep it as a
-starting point while learning the radio path. It sets provisional DATA duration
-and live reference amplitude, but it does not measure received SNR or determine
-the local audio noise value. There is no universal dBFS/Hz value for live use.
-
-The first automatic live transmission of a message leaves two upcoming slots
-idle for the listening peer to score before DATA. A peer joining during DATA
-waits for a scored quiet boundary. Both peers advance their calendar through
-DATA and quiet slots. Native waveform duration, Helper timing, cadence and
-burst waits determine slot spacing. Leave Symbol Burst Off and Random extra
-at 0 for short messages. The Console's calendar estimate includes the DATA
-slots and the selected one or two scored quiet slots used to confirm physical completion. With
-one-hour slot spacing, one raw bit takes about three hours from its first slot
-and the text `e` with FEC Off takes about five hours. First-send startup on Auto
-can add the selected quiet-slot count plus alignment. Audio device preparation and receiver
-processing can add time. Physical reliability and real-time capacity require
-separate qualification.
-
-The former 2.4 kHz startup profile with Added Symbols Off and a 265 Hz spacing
-floor used 24-second slots for its 8.8-second DATA bit. Its modeled first Send
-started DATA in about 61–85 seconds, depending on UTC alignment and with the
-receiver listening through startup. Its second trailing quiet observation
-ended about 55 seconds after final DATA support.
-
-With no explicit saved or launch override, the Robust waveform defaults to
-**Rate 10 Hz**, **Added Symbols Interleave**, **Spreading 10×**, and a
-**31.25 Hz minimum carrier spacing**. Explicit saved or launch choices remain
-in effect. **Audio sample rate** on **Auto** chooses the smallest
-standard logical rate at or above 6 kHz whose converter passband fits the
-guarded waveform. Rate 3.6 kHz with Added Symbols Off at a 1725 Hz audio
-Carrier uses 8 kHz. A numeric sample rate remains available for experiments.
-The negotiated device passband
-limits live operation. The GUI reports both the required and available upper
-edges before receiving or transmitting with an incompatible device. A public
-observation that exceeds the local input cap reports its sample count, duration
-and limit. DSP workspace is admitted separately.
-
-Simulation can use its own local calendar. The finite duplex test requires an
-explicit anchor and numeric noise density.
-See [current architecture](robust-current.md) and
-[current validation](validation.md#native-gui-integration).
+Matrix uses the shared keyfile controls. The public Amateur key is available
+by default. A private keyfile must validate before its named entries are
+available for use. A failed key operation retains the previous key where
+available and offers an explicit resume action. Matrix and Fast retain their
+separate message and security contracts.
 
 Fast Modem opens to **Console**. **Sim / live** and **Modem details** are
 available in Developer mode. Turning Developer mode off returns an active
@@ -417,8 +349,6 @@ cable** or **Speakers / microphone**. Enable it before receiving an attachment.
 The profile is recorded with the result, and disabling Shellcode revokes pending
 public saves and clipboard requests. **Speakers / mic · short** uses the
 default export limits.
-Public Robust raw-bit copying applies the same limit to the emitted ASCII
-bit string.
 
 Fast exposes the waveform epoch in the editable **Tape time (UTC)** Console field using
 `YYYY-MM-DD N`, where the date is UTC and `N` is the number of seconds after
@@ -635,264 +565,9 @@ the SNR assumption from **Expected** for settings such as the fade-capped
 acoustic symbol rate and coding rate. Both peers must use matching geometry.
 Display timing never controls receiver decisions or completion.
 
-The TX generation scope keeps the selected frame's two DATA pattern alternatives
-as separate **Bit 0 pattern** and **Bit 1 pattern** rows. Each row shows up to
-16 inner symbols from the first tile as hexadecimal 16-bit words, most-significant
-byte first.
-Bits 11–9 encode the amplitude permutation, followed by the three carrier phase
-octants in left-to-right order. The rows show the guaranteed inner-symbol count,
-and the scope caption identifies the frame epoch and ordinal. The FHSS row
-shows the eight bytes used as the UTC-cycle hop seed. Its channel schedule is
-illustrative and leaves external radio tuning fixed.
-
-The scope format defaults to **Hex, auto-hide**, which displays the scope during
-transmission and hides it when transmission ends. **None** always hides the
-scope. **Hex** and **Bits** keep the last generated frame visible after
-transmission. These options only change the diagnostic display.
-
-| Shared control | Native meaning |
-| --- | --- |
-| Robust key | Reception and ordinary DATA transmission use the selected key. The built-in Amateur key is public and provides no confidentiality or sender authentication. Open a keyfile to use one of its named keys. |
-| Helper power, ratio limit, callsign | Requested Helper watts, native power allocation/ratio clamp and Helper metadata. Zero power disables Helper; these settings do not control radio hardware. |
-| Transmit power, path loss | DATA power and simulated link attenuation, separate from playback volume. |
-| Clock sync, region, offset, audio error | Public arrival bounds and sampled timing model. Audio error starts at **Default** and saved settings preserve that choice. Live capture also needs actual provider timestamps and uncertainty. |
-| Base/Shift oscillator, Margin | Declared oscillator bounds and public receiver search multiplier. Simulation draws synthetic oscillator errors from the selected model. |
-| Doppler, Doppler/delay spread, selective amplitude | Declared receiver search allowances in every mode. Simulation applies the selected effects to the sampled channel. Live playback uses the clean emitted waveform. |
-| Rate, Carrier, Shift | Rate is the native inner rate and defaults to 10 Hz. Robust starts with Interleave and 10× spreading. Carrier accepts a custom absolute frequency or a computed preset. Bare numbers are Hz. The baseband frequency is Carrier minus Shift. Configuration edits preserve a valid baseband frequency, including custom values, and translate it back to an absolute Carrier. Runtime FHSS hops keep the same baseband plan. |
-| Audio sample rate | Shared logical PCM rate for live and Simulation. Auto follows the guarded DATA and Helper band and displays the resolved rate. Higher settings increase input samples per second and require enough device passband for live audio. `--audio-sample-rate` accepts `auto` or an explicit rate in Hz. |
-| Added Symbols, Spreading | Off uses a factor of 1. Interleave uses the selected `N×` factor. The nominal bandwidth of each DATA carrier is `1.25 × Rate × N / 6`. |
-| Minimum carrier spacing | Robust setup offers 0, 3.5, 6.25, 18.75, 31.25, 62.50, 125, and 265 Hz, with 31.25 Hz as the startup default. Adjacent centers use the greater of the selected minimum and the nominal single-carrier bandwidth. The triplet spans twice the center spacing plus one carrier bandwidth before shaping allowances. Select 0 Hz to use the original rate-derived spacing. Both peers must use matching spacing. The launch option accepts each listed value. |
-| DATA cadence | Scheduled + short transitions is selected at startup and stays selected with Helper or FHSS. It fills the DATA gaps at the DATA gain and follows the original FHSS envelope. Scheduled + gap fill protects eligible same-band fill with a guard and requires Helper and FHSS Off. Both filled cadences keep the temporary key at the transmitter. Continuous DATA places successive gates on adjacent samples and requires Helper, FHSS and both Symbol Burst waits Off. Match cadence and settings at both endpoints. Explicit saved or launch choices are preserved. `--data-cadence` accepts `scheduled`, `scheduled-fill`, `scheduled-bridge`, or `continuous`. Older commands using `default` load `scheduled-bridge`. [Burst scheduling](symbol-burst.md) |
-| Calendar anchor, Initial ordinal | Auto derives the public calendar and waveform ordinal from UTC. `--calendar-epoch auto` saves that choice. A manual anchor and ordinal can be shared for a planned session. Slot spacing follows the planned waveform, Helper timing, cadence and waits. |
-| Symbol burst, Random extra | Optional shared whole-bit waits. Leave Symbol Burst Off and Random extra at 0 for short messages to avoid adding idle time. See [burst scheduling](symbol-burst.md). |
-| Wrong Key Admission | Reversible Robust history/browser filter. Unfiltered shows the baseline; stronger choices hide completed records when fewer than half their admitted DATA bits pass. Pattern evidence marks the selected filter's pass/reject results for rated slots. The original likelihoods, decisions and decoded content are retained. The dB labels are approximate HF reference visibility losses. Strong wanted signals can also be hidden. |
-| FHSS | Canonical envelope and illustrative frequency schedule. Short transitions applies the original FHSS envelope to filler and preserves the guards and ramps. The illustration leaves external radio tuning fixed. |
-| Target SNR | Shared C/N₀ design point, initially 32 dB-Hz. It drives provisional duration planning and the live reference DATA amplitude. The adjacent Budget target is a starting value from the nominal DATA link budget, rounded down to a whole dB-Hz within the supported range before fades. It leaves the selected target in place. |
-| Live noise calibration (dBFS/Hz) | Auto measures a startup baseline on the local audio input. A manual numeric value also sets the receiver noise reference. At fixed Target C/N₀, changing the baseline scales receiver variance and reference DATA amplitude together. See the [calibration scope](robust-current.md#configured-calendar-reception). |
-| DATA duration, slot spacing | Native modeled values for the selected waveform and cadence. DATA duration sets each bit's integration time. Slot spacing also accounts for Helper timing and configured waits. The airtime estimate includes the selected one or two scored quiet slots after DATA for physical completion; receiver processing can add time beyond the audio schedule. |
-| Error correction | Configured Off, RS20 or RS60 native short/long text profiles. Raw bits bypass text coding and FEC exactly. |
-| Search arithmetic | Default (fastest) selects the fastest supported complete receiver route for the hardware and workload. FP32 minimum selects FP32 products/FFT with higher-precision guards. FP64 force selects its native CPU reference policy. Sensitive stages retain higher precision. |
-| GPU | Runtime choice for native CUDA or Vulkan DATA processing, shared by live reception and simulation. The selector prefers usable CUDA when included, then a compatible physical Vulkan device. The checkbox is off and disabled during discovery, and defaults to checked when a compatible physical GPU initializes on the receiver machine. Without a usable device, it stays off and disabled and diagnostics explain CPU use. Desktop and zLab workers share this default. |
-| Simulation | The native emitted waveform runs through the continuous sampled channel and complete receiver without real-time pacing. The console shows modeled receiver-input time and compute wall time. Waveform, I/Q and spectrum details preview the newest accepted post-channel samples. The preview stops when input ends. The receiver can still be finishing queued scoring and quiet slots, as shown by the status. A three-second excerpt of signal activity replays at its original rate after finite processing. Live audio follows the device clock. |
-| Audio device, channel routing, Live/Duplex, TX volume, Exclusive | Native device selection, channel layout, capture/playback policy and output gain. Live/Duplex keeps live capture active during playback. |
-| Waterfall, Waveform, Receiver input I/Q | Bounded actual session observations; receiver I/Q is not a substitute TX trace. |
-| Pattern evidence, Pattern steps | Native public-slot classifications, scores, completeness, resource and stage diagnostics. |
-
-The simulation waterfall keeps a common scale relative to modeled FFT-bin
-noise. Strong configured links extend the bright end of the scale so carrier
-fades can remain visible across rows. The display retains the same brightness
-for noise near the modeled reference. For DATA bits lasting at least a minute,
-the first bit sets the Console overview's time scale. Rows fill the view from
-the first DATA arrival and then scroll through later DATA and quiet intervals.
-Each row averages FFT-bin power from evenly spaced windows within its time span.
-The caption gives the fill progress or the visible modeled-time range and the
-averaging interval. Cleared rows stay blank until they scroll out. The final
-overview stays visible through the three-second replay. **Replay sim** restores
-it with its original frequency and scale after a tuning change.
-
-**Robust setup** samples the compute host twice per second and retains up to
-one minute for its CPU, RAM, GPU and VRAM charts. CPU is the worker process
-share of its effective CPU-time capacity. On Linux the caption distinguishes
-a limiting cgroup quota from a wider CPU affinity mask. For example, a
-27.20-core quota permits 27.20 CPU seconds per wall second, even with 32 CPUs
-in the affinity mask. The active receiver's software worker ceiling appears
-separately. The default in this example is 54 workers for 27 whole effective
-CPUs. RAM shows usage against the visible container limit or physical system
-RAM. On Linux, available NVIDIA NVML and AMD `amdgpu` driver counters provide
-device-wide GPU utilization and VRAM usage for up to eight GPUs. Captions show
-the NVIDIA driver index or AMD DRM card number. The receiver's selected NVIDIA
-device is marked when its UUID matches. AMD VRAM shows the memory pool reported
-by the driver. The Vulkan workspace display reports temporary receiver leases
-and their peaks. The Console reports actual Vulkan search
-arithmetic and the sum of completed device-command intervals when timestamps
-are available. Command intervals can overlap. Device-wide VRAM usage and GPU
-busy time appear in the setup charts. Blank traces indicate unavailable
-observations.
-
-**Replay sim** beside **Clear waterfall** displays the previous completed
-simulation's retained activity again at its original frequency and scale.
-Retained Pattern evidence advances in public-slot order across the replay.
-The caption shows slots revealed and their modeled elapsed time. Replay leaves
-decoded reception and the public calendar in place. **Cancel TX** can stop it.
-Explicit raw simulations display the received bits even when the same bits
-also form a short-codec character.
-
-While computing, the waveform and short Console preview show the latest
-available window. Click the Console waterfall for the expanded amplitude and
-phase view. In simulation it shows 7.2 modeled seconds in 45 ms rows, using
-individual FFTs from a bounded tail of accepted receiver samples. UI updates
-can skip whole views while the native sample history still covers that span.
-The caption gives the modeled receive time at the end of the displayed batch.
-Each image stays in place until delivery of a newer batch.
-Unavailable input and the unfilled part of the three-second replay appear
-blank. The Pattern evidence axis uses a signed logarithmic scale for log
-evidence and its threshold, with exact values in **Pattern steps**.
-
-Carrier presets use the native occupied DATA bandwidth, including spreading,
-pulse shaping and gating, plus the declared oscillator and channel allowances.
-The Link Planner reports the same planned band. Half the inner Rate is offered
-when it fits the waveform, sampled band and any enabled Helper. This choice
-is intended for radio hardware with suitable baseband conversion and filtering.
-Higher recommendations leave a lower edge of at least 375 Hz without Helper
-or 1400 Hz with effective Helper power. The preferred higher carrier is
-1725 Hz if it fits. With Helper it tries 1775 Hz next, then searches upward
-in 5 Hz steps. Without Helper it searches upward in 5 Hz steps from 1725 Hz.
-With Helper the list also offers 1525, 1575 and 1775 Hz when they fit.
-When the current baseband frequency becomes invalid, the higher recommendation
-is used if it fits. The half-rate preset is the fallback when it is the only
-recommendation that fits.
-
-The shared **GPU** checkbox sits immediately left of **Developer**. Fast Modem
-and Legacy Modem use the CPU and show **GPU** unchecked and disabled. Returning
-to Robust Modem applies its existing GPU preference and device availability.
-The checkbox remains off and disabled during startup discovery. When no explicit
-`--gpu` preference is loaded, it defaults on if a compatible physical GPU initializes
-on the machine running that receiver. Without one, it stays off and disabled, the
-receiver uses CPU processing, and diagnostics show the discovery reason. The
-same rule applies to desktop and zLab workers using the devices they can
-initialize. Explicit launch settings `--gpu yes|no` and manual changes remain
-preferences. Generated launch commands omit `--gpu` in automatic mode so they
-use device discovery when run on another host. `--require-gpu` requires GPU
-initialization and reports failure if it cannot initialize.
-Enabling GPU initializes the selected physical device on the native session
-manager, away from the UI thread. The selector tries usable CUDA first when
-compiled, then a compatible physical Vulkan device. FP64 force uses CPU when
-GPU selection is automatic. An explicit GPU request with FP64 force is invalid.
-The selected device and selection or fallback reason appear in diagnostics.
-Clear **GPU** between runs to use the native CPU path in the same application.
-
-The [Search arithmetic preference](search-arithmetic.md) persists as
-`--search-arithmetic default|fp32-min|fp64-force`. Automatic native CPU processing
-can use Q15 spectral products with FP32 FFTs, FP32 products or a qualified FP64
-chirp-Z route; sensitive stages retain FP64. With GPU enabled, FP32 minimum
-selects FP32 CUDA bulk work (the current CUDA automatic FFT path already uses
-FP32), with higher precision retained for sensitive stages. Vulkan FP32 minimum
-selects its FP32 search path and disables the Default-only native chirp-Z
-crossover. Combining GPU with FP64 force is explicitly unavailable and rejected.
-The displayed policy is distinct from actual per-slot routing and precision in
-receiver diagnostics/receipts.
-
-GPU readiness identifies the device; positive GPU scored-row evidence identifies
-executed work. CUDA performs GPU coarse and bulk fine work when selected by its
-automatic route. Vulkan performs GPU
-frequency-grid search while Helper processing, FIR/template preparation,
-native lag/tight-clock routes, fine tracking and sensitive host scoring retain
-native CPU processing. On an NVIDIA Blackwell device with the OpenCL module,
-eligible searches use the dense FP4 search with its device template bank and
-qualified fine statistics use resident FP4 projection instead. The CUDA automatic policy also routes qualified small public
-fine blocks through canonical native fine processing while retaining CUDA
-coarse work; its native-fine session count and fallback reason are shown
-separately from arithmetic precision. The supported geometry and bounded
-[complete-stream measurements](validation.md#nvidia-and-intel-gpu-toggle-integration)
-define its qualification; routing alone does not prove acceleration. Receipts and
-diagnostics distinguish backend, executed stage work and fallback/selection
-reason. CUDA workspace admission is shared
-across sessions, bounded by available device memory with runtime headroom, and
-cancellable; status polling uses a cheap receipt query. Automatic Vulkan
-admission discovers a backend-wide workspace budget from available physical
-device memory after runtime headroom, and leases each whole coarse session from
-that shared pool. Diagnostics show current and peak leases, the largest owner
-lease, waiting sessions and any native coarse fallback count. If a geometry
-cannot fit even the smallest admissible Vulkan shape, its coarse work falls
-back to the native CPU path and is reported as `native-vulkan-workspace`, never
-as GPU work. Explicit pinned Vulkan probes may still use their configured
-per-owner limit. Vulkan's bounded persistent program cache remains separately
-charged; on an APU, device allocations count against shared host RAM. Both
-routes preserve the default `W=2*H` worker budget. This control does not promise
-a speedup for every geometry. Actual device and performance qualification is
-recorded separately in [validation](validation.md#native-gui-integration) and
-[measured scope and limits](triad-performance.md#local-radeon-vulkan-processing).
-
-Robust keeps one Target SNR shared by Console, Link Planner and saved
-`--target-snr`. Waveform selection uses canonical automatic defaults. Helper
-placement uses the fixed high/low pilots and separate auxiliary tone; an invalid
-selected IF/rate fails configuration explicitly. Pattern/tone and Helper
-frequency controls and their launch overrides remain removed.
-
-The Robust **Wrong Key Admission** choice is immediately left of Encryption key
-entry and persists in launch settings as
-`--wrong-key-admission`. It defaults to `current`. GUI reception always uses
-the unfiltered baseline for acquisition and decoding, retaining compact counts
-for the stronger choices. Changing this dropdown refreshes Signals and Files without
-reconfiguring the receiver, including during reception/transmission. It leaves
-the transmitted waveform, duration and original decoded content intact and
-remains retained while Fast or Legacy is selected.
-
-Choices show approximate HF reference visibility losses:
-
-| Choice | Estimated loss shown |
-| --- | --- |
-| Unfiltered | No added filter loss |
-| 2/3 reduction | ~1 dB |
-| 1/3 reduction | ~2 dB |
-| 1/10 reduction | ~3 dB |
-| 1/100 reduction | ~6 dB* |
-| 1/1000 reduction | ~6 dB* |
-
-The compact labels omit the space before `dB`; `*` identifies an extrapolated
-model target, as explained in the control's help.
-The rounded estimates summarize coarse tested grids, not confidence bounds or
-universal sensitivity limits. The deeper choices share an estimate because the
-measurements do not resolve distinct dB costs. These estimates concern visibility; the
-original unfiltered reception is preserved.
-Here a fraction means wrong-key DATA bits **remaining relative to Unfiltered**
-in the static-HF reference: 1/10 means 90% filtered. The two deepest choices
-are extrapolated model targets. Saved tokens are respectively `current`,
-`guarded`, `strict`, `very-strict`, `extreme`, `maximum`; existing settings
-remain valid. The numeric target is distinct from the multi-bit row rule.
-
-Completed rated Robust records are visible when at least half their baseline
-DATA bits pass the chosen filter; ties stay visible. The view reports passing
-bits over admitted DATA bits, excluding physical erasures and quiet slots.
-Pending records remain visible until completion. Fast, Legacy, Helper and
-unrated records stay visible; missing Robust evidence is identified rather than
-assigned confidence. Hidden selections cannot supply copy, paste or save
-actions. Selecting Unfiltered restores hidden records still retained in memory;
-already exported files are unchanged. This is a browser visibility policy,
-not bit erasure followed by FEC re-decoding or a message-level probability.
-The display reports the hidden count. Strong wanted signals can also be hidden,
-and higher SNR need not restore visibility; see the measured
-[tradeoffs](validation.md#reversible-wrong-key-admission-history--15-november-2026).
-No calibrated wrong-key/day rate, universal dB loss or authentication guarantee
-is provided.
-
-Robust text accepts up to 1 MiB of decoded bytes, with up to 4 MiB of escaped
-editor representation. Local edit frames allow up to 4 MiB for this declared
-Message control; the shared bridge enforces each control's published limit. Other
-event kinds and ordinary fields retain their 1 MiB ceiling. A 6 MiB JSON-text
-expansion preflight preserves the 8 MiB snapshot/frame envelope and rejects
-drafts whose escaped presentation would exceed it. Text of at most
-16 bytes keeps its short profile; longer
-text uses fixed marker/codeword intervals. Attachments remain unsupported by
-Robust. Exact raw-bit drafts remain 1–208 bits. Long compression and wire-length
-preparation run off the UI thread on Transmit; the active transmission retains
-its own count while the user edits the next draft. Received long messages retain
-bounded diagnostic bits, so exact-raw copy is available only when the complete
-bit sequence was retained. Source limits and authentication caveats are in
-[protocol](protocol.md#native-long-message-intervals).
-
-Transmit, Cancel TX, Transmit noise and Helper-only transmission dispatch to the
-same native session. Noise uses fresh independent DATA keys and encryption;
-Helper metadata uses the public Amateur key in that mode. **Force next
-transmission** appears only for the same-key waveform-address reuse lock. It is
-a one-shot override of that lock and separation wait, preserves reuse history,
-and retains draft, key, device and resource checks. Cancellation does not reset
-the public calendar or erase reuse history.
-
-The bounded TX generation scope shows source and wire previews, both current
-frame DATA pattern alternatives, and the FHSS hop seed. The separate live
-Pattern evidence and Pattern steps views show native receiver observations and
-score records.
-
-The **Link Planner** shares the Target SNR and shows native DATA duration,
-modeled detection, nominal host workspace, and available local receiver
-samples on one target graph. Committed targets and the Stronger/Weaker controls
-use the nominal workspace check. Committing a changed planner target starts the
-same two-trial simulation as **Run simulation**. The trials have no elapsed-time
-cutoff. Cancel the simulation on the Link Planner or with **Cancel TX** on the
-Console. The launch-command editor preserves shared on-air settings. A
-scheduled live transmission shows the seconds remaining until its start.
-See [Link Planner](link-planner.md) for sample and model scope.
+The retired Robust setup, planner, waveform controls and diagnostic plots are
+described in the [historical architecture](robust-current.md). The Matrix
+Console and Fast Console provide their own controls and diagnostic views.
 
 ## Received content and drafts
 
@@ -907,7 +582,7 @@ bits without turning rejected source bytes into text. See the
 Use `received_row_text` on received fragments in signal previews, filenames and
 single-line reports. It maps each LF to a space in addition to the ordinary
 byte filter. Keep status and message content distinct even without color.
-Robust and Fast use separate record cells. Matrix previews are labelled,
+Fast uses separate record cells. Matrix previews are labelled,
 including while awaiting a second quiet slot. For a completed text candidate,
 **Text** and **Info** switch the selected readout between a message body and
 receiver diagnostics. Its heading stays outside the scrollable content.
@@ -922,28 +597,12 @@ an active modem, must remain visibly pending and must not gain completed-message
 copy or save actions prematurely. Shared rows, selection, and safe copy behavior
 belong in the application layer, not separate toolkit-specific modem logic.
 
-An abandoned pending Robust episode is marked rejected before its display
-identity is released. While boundary recovery is active, its status explains
-that the receiver is waiting for its configured count of scored quiet slots. Raw Pattern steps
-continue during recovery, and a later episode gets a fresh identity. Rejection
-does not grant completed-message actions or transfer a later episode's evidence
-to the old row.
-
 Reception history remains RAM-only. The Matrix browser keeps up to 64
 records. It also evicts older entries to keep received text, files, row
 labels and rendered details within a combined 128 MiB budget.
 
-The separate Signals browser retains at most 4,096 records
-(formerly 64), with the existing bounded text/raw-bit previews. It applies
-one combined 256 MiB retained-workspace budget to cached content and charged
-history/metadata, evicting old records/content as necessary. This is not raw
-audio/IQ retention or persistent storage across restarts. File filter evidence
-shares the cached payload's identity/lifetime, even if its signal row expires.
-Changing a filter never itself evicts or supersedes an underlying reception.
-The lists show bounded pages of 64 records, with Older/Newer navigation and
-stable reception identities; all retained matching records remain reachable.
-Navigation rows cannot supply content actions. This keeps dense history within
-the shared 8 MiB frontend snapshot envelope even with a large editor draft.
+Fast uses its own bounded Signals and Files history. Both the Matrix browser
+and Fast history apply the shared received-content presentation restrictions.
 Retained-workspace charging is distinct from total process or transient RSS.
 
 ## Audio and lifecycle
@@ -983,10 +642,7 @@ The Console plots grow with the window, with the active FSK rate and tone
 spacing in the bottom diagnostic row. Switching to Matrix fits an oversized
 restored window vertically to keep the footer on the display.
 
-Robust uses a 1244×976 logical default and a 920-pixel minimum height. Legacy
-uses a 1040×760 logical target and an 880×600 minimum. The Robust Setup page keeps
-its calendar, local noise model, carrier-spacing and DATA-cadence choices,
-reception notes and resource charts within the compact viewport.
+Legacy uses a 1040×760 logical target and an 880×600 minimum.
 
 Features using existing controls should change shared declarations and
 application mapping only. Preserve selection and draft state when changing tabs

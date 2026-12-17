@@ -2,7 +2,6 @@
 #include "web_pixels.hpp"
 #include "plot_render.hpp"
 #include "document_presentation.hpp"
-#include "record_presentations.hpp"
 #include <array>
 #include <iostream>
 #include <map>
@@ -26,12 +25,12 @@ web::Event event(const web::Bridge& bridge,web::EventKind kind,std::uint64_t tar
     web::Event value;value.generation=bridge.generation();value.sequence=sequence;value.kind=kind;value.target=target;return value;
 }
 void disabled_editor_presentation() {
-    Application app({});app.select(ui::Field::fast_mode,"robust");web::Bridge bridge(app);
-    auto& state=const_cast<ui::FieldState&>(app.field(ui::Field::carrier));const auto saved=state;
+    Application app({});app.select(ui::Field::fast_mode,"matrix");web::Bridge bridge(app);
+    auto& state=const_cast<ui::FieldState&>(app.field(ui::Field::matrix_link_carrier));const auto saved=state;
     state.text="1500 Hz";state.display_text="choice label";state.disabled_text="201.5 kHz \"hop\"";state.enabled=false;
-    auto snapshot=bridge.snapshot(1200,1048);const auto carrier=id(snapshot,"Carrier");
+    auto snapshot=bridge.snapshot(1200,1048);const auto carrier=id(snapshot,"Carrier frequency");
     const auto object=[&](const std::string& json) {
-        const auto begin=json.find("{\"id\":\""+std::to_string(carrier)+"\",\"kind\":\"text\",\"label\":\"Carrier\"",json.find("\"controls\":["));
+        const auto begin=json.find("{\"id\":\""+std::to_string(carrier)+"\",\"kind\":\"text\",\"label\":\"Carrier frequency\"",json.find("\"controls\":["));
         check(begin!=std::string::npos,"Carrier target disappeared");
         const auto end=json.find(",\"options\":",begin);
         check(end!=std::string::npos,"Carrier target lost its options delimiter");
@@ -71,8 +70,8 @@ void pixel_runs() {
     }
 }
 void option_presentation() {
-    Application app({});app.select(ui::Field::fast_mode,"robust");web::Bridge bridge(app);
-    auto& state=const_cast<ui::FieldState&>(app.field(ui::Field::bandwidth));const auto saved=state;
+    Application app({});app.select(ui::Field::fast_mode,"matrix");web::Bridge bridge(app);
+    auto& state=const_cast<ui::FieldState&>(app.field(ui::Field::matrix_link_spread));const auto saved=state;
     state.selected="custom";state.enabled=true;state.options={{"plain","Ordinary",true},{"custom","Generic experiment",true,ui::TextTone::discouraged}};
     const auto snapshot=bridge.snapshot(1380,1072);
     check(snapshot.find("\"label\":\"Generic experiment\",\"enabled\":true,\"tone\":5,\"foreground\":\"rgb(156,100,94)\"")!=std::string::npos,
@@ -165,77 +164,66 @@ void suite_log_edits_keep_unseen_rows() {
     check(!bridge.accept(edit).accepted&&state.text=="updated\nSuite row\n","Merged web log exceeded the field's byte limit");
     app.close();
 }
-void robust_long_editor_bounds() {
+void matrix_long_editor_bounds() {
     using F=ui::Field;
     Application app({.simulation=true});
-    app.edit(F::binary,"00000000"); // Select the lossless escaped-byte editor.
+    app.select(F::fast_mode,"matrix");
+    app.edit(F::matrix_message_bits,"0101101011"); // Select the raw-bit draft.
     web::Bridge bridge(app);
     auto snapshot=bridge.snapshot();
     const auto editor_at=snapshot.find("\"byteLimit\":4194304");
-    check(editor_at!=std::string::npos,"Robust escaped editor declaration missing");
+    check(editor_at!=std::string::npos,"Matrix text editor declaration missing");
     const auto editor=std::stoull(snapshot.substr(snapshot.rfind("{\"id\":\"",editor_at)+7));
     std::string escaped;
     escaped.reserve(4*1024*1024);
-    for(std::size_t i=0;i<1024*1024;++i)escaped+="\\x00";
+    for(std::size_t i=0;i<512*1024;++i)escaped+="\\x00";
     auto edit=event(bridge,web::EventKind::edit,editor,1);edit.value=escaped;
-    check(bridge.accept(edit).accepted,"Legal 4 MiB escaped Robust edit rejected by bridge");
-    check(app.field(F::message).text==escaped&&app.field(F::airtime).text.starts_with("Long text · 1048576 bytes · FEC Off"),
-          "Escaped editor did not preserve its 1 MiB decoded payload");
+    check(bridge.accept(edit).accepted,"Legal 4 MiB literal Matrix edit rejected by bridge");
+    check(app.field(F::matrix_message_text).text==escaped&&app.field(F::matrix_editor_mode).selected=="text",
+          "Escaped editor did not preserve its literal payload");
     snapshot=bridge.snapshot();
     check(snapshot.size()<8*1024*1024&&snapshot.find("\\\\x00")!=std::string::npos,
           "Maximum escaped edit escaped its bounded literal presentation");
-    // The full receive history is retained, but only one bounded page enters
-    // any frontend snapshot. Exercise JSON's six-byte HTML escaping together
-    // with the maximum legal escaped draft and a full file-history page.
-    Signals history;Inbox received;
-    for(std::size_t i=0;i<Signals::maximum_records;++i) {
-        SignalLine row;row.id=i;row.text=std::string(4096,'<');row.complete=true;
-        row.robust_reception=true;row.wrong_key_evidence.available=true;
-        row.wrong_key_evidence.data_bits=4096;row.wrong_key_evidence.passing_bits.fill(4096);
-        history.update(std::move(row));
-        datapump::StreamContent file;file.message.kind=datapump::MessageKind::file;
-        file.message.local_id[0]=static_cast<std::uint8_t>(i);
-        file.message.local_id[1]=static_cast<std::uint8_t>(i>>8);
-        file.message.filename=std::string(255,'a');received.put(std::move(file));
+    // Exercise literal escaping of a bounded page of Matrix received rows
+    // together with the maximum-size draft.
+    auto& signal_field=const_cast<ui::FieldState&>(app.field(F::matrix_signals));
+    for(std::size_t i=0;i<65;++i) {
+        ui::Record row;row.id=std::to_string(i);
+        row.cells.push_back({std::string(4096,'<'),7,3,-7,24,13,ui::TextTone::normal,false});
+        signal_field.records.push_back(std::move(row));
     }
-    auto& signal_field=const_cast<ui::FieldState&>(app.field(F::signals));
-    auto& file_field=const_cast<ui::FieldState&>(app.field(F::files));
-    signal_field.records=signal_records(history,true,WrongKeyAdmission::current,63);
-    file_field.records=file_records(received,WrongKeyAdmission::current,63);
-    check(history.lines().size()==4096&&signal_field.records.size()==65&&file_field.records.size()==65,
-          "Receive pagination dropped history or exposed more than one bounded page");
     snapshot=bridge.snapshot();
-    check(snapshot.size()<8*1024*1024&&snapshot.find("Older records")!=std::string::npos,
-          "Long receive history and maximum draft exceeded the bridge envelope");
-    signal_field.records.clear();file_field.records.clear();
+    check(snapshot.size()<8*1024*1024&&snapshot.find("\\u003c")!=std::string::npos,
+          "Received rows and draft exceeded the bridge envelope");
+    signal_field.records.clear();
     edit=event(bridge,web::EventKind::edit,editor,2);edit.value=std::string(2*1024*1024,'<');
     const auto expansion=bridge.accept(edit);
     bool bounded=true;
     try {(void)bridge.snapshot();} catch(const std::length_error&) {bounded=false;}
-    check(!expansion.accepted&&bounded&&app.field(F::message).text==escaped,
+    check(!expansion.accepted&&bounded&&app.field(F::matrix_message_text).text==escaped,
           "Invalid escaped draft exceeded the bounded JSON presentation");
-    edit=event(bridge,web::EventKind::edit,editor,3);edit.value=escaped+"x";
-    check(!bridge.accept(edit).accepted&&app.field(F::message).text==escaped,
+    edit=event(bridge,web::EventKind::edit,editor,3);edit.value=std::string(4*1024*1024+1,'x');
+    check(!bridge.accept(edit).accepted&&app.field(F::matrix_message_text).text==escaped,
           "Escaped editor accepted more than its 4 MiB representation bound");
-    edit=event(bridge,web::EventKind::edit,id(snapshot,"Carrier"),4);edit.value=std::string(1024*1024+1,'x');
-    const auto carrier=app.field(F::carrier).text;
-    check(!bridge.accept(edit).accepted&&app.field(F::carrier).text==carrier,
+    edit=event(bridge,web::EventKind::edit,id(snapshot,"Carrier frequency"),4);edit.value=std::string(1024*1024+1,'x');
+    const auto carrier=app.field(F::matrix_link_carrier).text;
+    check(!bridge.accept(edit).accepted&&app.field(F::matrix_link_carrier).text==carrier,
           "Extended Message allowance leaked into another field");
     edit=event(bridge,web::EventKind::select,editor,5);edit.value=std::string(1024*1024+1,'x');
     check(!bridge.accept(edit).accepted,"Extended edit allowance leaked into another event kind");
     edit=event(bridge,web::EventKind::edit,editor,6);edit.value="";
-    check(bridge.accept(edit).accepted&&app.field(F::message).text.empty(),"Long editor could not return to plain text");
+    check(bridge.accept(edit).accepted&&app.field(F::matrix_message_text).text.empty(),"Matrix editor could not return to plain text");
     bridge.snapshot();
-    const std::string plain(1024*1024,'x');
+    const std::string plain(4*1024*1024,'x');
     edit=event(bridge,web::EventKind::edit,editor,7);edit.value=plain;
-    check(bridge.accept(edit).accepted&&app.field(F::message).text==plain,"Maximum decoded plain text rejected");
+    check(bridge.accept(edit).accepted&&app.field(F::matrix_message_text).text==plain,"Maximum decoded plain text rejected");
     bridge.snapshot();
     edit=event(bridge,web::EventKind::edit,editor,8);edit.value=plain+"x";
-    check(bridge.accept(edit).accepted&&app.field(F::message).text==plain,
-          "Extended representation allowance bypassed decoded byte quota");
+    check(!bridge.accept(edit).accepted&&app.field(F::matrix_message_text).text==plain,
+          "Extended edit bypassed Matrix byte quota");
     bridge.snapshot();
     edit=event(bridge,web::EventKind::edit,editor,9);edit.value=std::string(1024*1024,'<');
-    check(bridge.accept(edit).accepted&&app.field(F::message).text==edit.value&&bridge.snapshot().size()<8*1024*1024,
+    check(bridge.accept(edit).accepted&&app.field(F::matrix_message_text).text==edit.value&&bridge.snapshot().size()<8*1024*1024,
           "Legal maximum text lost its literal HTML-safe presentation");
     app.close();
 }
@@ -262,21 +250,16 @@ void layers_and_services() {
     check(!bridge.service(service).has_value(),"Completed service remains authorized");
     check(!bridge.accept(result).accepted,"Duplicate service completion accepted");app.close();
 }
-void document_withdrawal() {
-    Launch launch;launch.page=ui::Page::planner;
-    Application app(launch);web::Bridge bridge(app);
-    const auto snapshot=bridge.snapshot(1000,760);
-    const auto text=snapshot.find("\"kind\":\"action\",\"text\":\"Model limits and references\"");
-    check(text!=std::string::npos,"Planner fixture requires the details action");
-    const auto begin=snapshot.find(",\"id\":\"",text);
-    check(begin!=std::string::npos,"Document action has no opaque identity");
-    const auto target=std::stoull(snapshot.substr(begin+7));
-    // Navigation withdraws the previously rendered document before another
-    // snapshot. Eligibility must be checked independently of stale handles.
-    app.select_page(ui::Page::console);
-    const auto result=bridge.accept(event(bridge,web::EventKind::activate,target,1));
-    check(!result.accepted&&result.error.find("Presentation changed")!=std::string::npos,
-          "Withdrawn document action retained stale eligibility");app.close();
+void navigation_withdrawal() {
+    Application app({.simulation=true});web::Bridge bridge(app);
+    app.select(ui::Field::fast_mode,"matrix");app.toggle(ui::Field::developer_mode,true);
+    app.select_page(ui::Page::matrix_setup);
+    const auto snapshot=bridge.snapshot();
+    const auto target=id(snapshot,"Matrix Modem"); // Navigation is withdrawn when Developer mode is disabled.
+    const auto navigation=event(bridge,web::EventKind::navigate,target,1);
+    app.toggle(ui::Field::developer_mode,false);
+    check(!bridge.accept(navigation).accepted,"Withdrawn Matrix page retained stale eligibility");
+    app.close();
 }
 void service_completion_routing() {
     Application app({});web::Bridge bridge(app);bridge.snapshot();
@@ -314,8 +297,8 @@ std::string rect(ui::Rect value) {
 void shared_geometry_and_stable_snapshots() {
     Launch launch;launch.simulation=true;Application app(launch);web::Bridge bridge(app);
     auto sizing=app.window_sizing();
-    check(sizing==WindowSizing{ui::default_width,ui::default_height,ui::min_width,ui::min_height},
-          "Robust mode must use the compact shared window size");
+    check(sizing==WindowSizing{ui::default_width,ui::matrix_default_height,ui::min_width,ui::matrix_min_height,true},
+          "Matrix mode must use its display-fitting window size");
     const auto small=bridge.snapshot(360,640);
     check(small.find("\"layout\":{\"width\":"+std::to_string(sizing.min_width)+",\"height\":"+std::to_string(sizing.min_height))!=std::string::npos,
           "Small browser viewport must preserve shared minimum desktop extent");
@@ -336,17 +319,18 @@ void shared_geometry_and_stable_snapshots() {
     for(const auto& tab:app.tab_layout(width,height))if(tab.visible)
         check(snapshot.find("\"frame\":"+rect(tab.frame))!=std::string::npos,"Shared tab geometry omitted");
     check(snapshot==bridge.snapshot(width,height),"Full unchanged snapshot is not stable");
-    app.select_page(ui::Page::robust_setup);
-    const auto setup=bridge.snapshot(ui::min_width,ui::min_height);
-    const auto setup_page=app.page_bounds(ui::min_width,ui::min_height);
+    app.toggle(ui::Field::developer_mode,true);
+    app.select_page(ui::Page::matrix_setup);
+    const auto setup=bridge.snapshot(sizing.min_width,sizing.min_height);
+    const auto setup_page=app.page_bounds(sizing.min_width,sizing.min_height);
     for(const auto& control:ui::console_screen()) {
-        if(control.page!=ui::Page::robust_setup||control.document_only||!app.control(control).visible)continue;
-        const auto frame=app.control_layout(control,ui::min_width,ui::min_height).frame;
+        if(control.page!=ui::Page::matrix_setup||control.document_only||!app.control(control).visible)continue;
+        const auto frame=app.control_layout(control,sizing.min_width,sizing.min_height).frame;
         check(frame.x>=setup_page.x&&frame.y>=setup_page.y&&frame.x+frame.w<=setup_page.x+setup_page.w&&
               frame.y+frame.h<=setup_page.y+setup_page.h,
-              "Compact Robust setup control escaped its page viewport");
+              "Compact Matrix setup control escaped its page viewport");
         check(setup.find("\"geometry\":{\"frame\":"+rect(frame))!=std::string::npos,
-              "Compact Robust setup geometry was omitted from the browser snapshot");
+              "Compact Matrix setup geometry was omitted from the browser snapshot");
     }
     app.select(ui::Field::fast_mode,"fast");sizing=app.window_sizing();
     check(sizing==WindowSizing{ui::default_width,ui::fast_default_height,ui::min_width,ui::fast_min_height},
@@ -366,48 +350,24 @@ void shared_geometry_and_stable_snapshots() {
     app.close();
 }
 void measured_document_geometry() {
-    Launch launch;launch.page=ui::Page::planner;Application app(launch);web::Bridge bridge(app);
-    constexpr int width=ui::min_width,height=1000;
-    auto snapshot=bridge.snapshot(width,height);
-    const std::regex request("\\\"measure\\\":\\{\\\"id\\\":\\\"([0-9]+)\\\",\\\"width\\\":([0-9]+),\\\"height\\\":(-?[0-9]+)\\}");
-    std::map<std::uint64_t,int> requests;
-    for(auto i=std::sregex_iterator(snapshot.begin(),snapshot.end(),request);i!=std::sregex_iterator();++i)
-        requests.emplace(std::stoull((*i)[1]),std::stoi((*i)[2]));
-    check(!requests.empty()&&requests.size()<=512,"Document did not request bounded browser glyph measurements");
-    std::uint64_t sequence=1;
-    auto measured=event(bridge,web::EventKind::measure,0,sequence++);
-    const auto first=requests.begin()->first;
-    for(const auto value:{std::to_string(first)+" -1\n",std::to_string(first)+" 16385\n",std::to_string(first)+" 37",std::to_string(first)+" 37\n999999 37\n",std::to_string(first)+" 37\n"+std::to_string(first)+" 37\n"}) {
-        measured.sequence=sequence++;measured.value=value;
-        check(!bridge.accept(measured).accepted,"Malformed, duplicate or unknown measurement was accepted");
-    }
-    measured.sequence=sequence++;measured.value.clear();
-    for(const auto& [target,available]:requests){(void)available;measured.value+=std::to_string(target)+" 37\n";}
-    check(bridge.accept(measured).accepted,"Browser text measurement batch was rejected");
-    snapshot=bridge.snapshot(width,height);
+    ui::DocumentNode root;
+    root.kind=ui::DocumentKind::column;
+    ui::DocumentNode paragraph;
+    paragraph.kind=ui::DocumentKind::text;paragraph.text="Measured browser paragraph";
+    root.children.push_back(paragraph);
     ui::DocumentPresentation presentation;
-    const int content_width=ui::document_content_width(app.page_bounds(width,height).w,16);
-    presentation.reset(app.document(app.page(),content_width));
-    const auto geometry=presentation.layout(content_width,[](const auto&,int){return 37;});
-    for(const auto& item:geometry.nodes) {
-        const auto r=item.relative,c=item.content;
-        const auto expected="\"geometry\":{\"frame\":"+rect({r.x,r.y,r.width,r.height})+",\"content\":"+rect({c.x,c.y,c.width,c.height});
-        check(snapshot.find(expected)!=std::string::npos,"Web document diverged from the shared measured C++ layout");
-    }
-    check(snapshot==bridge.snapshot(width,height),"Measured document geometry did not stabilize");
-    bridge.snapshot(width+400,height);
-    measured.sequence=sequence++;measured.value=std::to_string(first)+" 44\n";
-    // The first auto-width paragraph changes its measurement identity on resize.
-    check(!bridge.accept(measured).accepted,"Resized document accepted a retired glyph-width measurement");
-    bridge.reconnect();bridge.snapshot(width,height);measured.sequence=sequence++;
-    check(!bridge.accept(measured).accepted,"Reconnected document accepted an old measurement generation");
-    app.close();
+    presentation.reset(std::make_shared<const ui::DocumentNode>(root));
+    const auto before=presentation.layout(500,[](const auto&,int){return 37;});
+    const auto after=presentation.layout(500,[](const auto&,int){return 74;});
+    check(!before.nodes.empty()&&!after.nodes.empty(),"Document layout lost its nodes");
+    check(after.nodes.back().relative.height>before.nodes.back().relative.height,
+          "Measured text did not refine document geometry");
 }
 }
 int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string(argv[1])=="--snapshot") {Application app({});web::Bridge bridge(app);std::cout<<bridge.snapshot(360,640);app.close();return 0;}
-        pixel_runs();bitmap_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();suite_log_edits_keep_unseen_rows();robust_long_editor_bounds();layers_and_services();document_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
+        pixel_runs();bitmap_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();navigation_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
         std::cout<<"web bridge envelopes, literal text, declarations, generations, layers and services passed\n";return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

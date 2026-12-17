@@ -1,13 +1,18 @@
 # Development contract
 
-This page covers maintained cross-component boundaries. The current Robust
-architecture is documented in [robust-current.md](robust-current.md); the
+This page covers maintained cross-component boundaries. Robust Modem is retired.
+The [retirement record](robust-retirement.md) maps relevant regression coverage
+to surviving modems. The [historical Robust architecture](robust-current.md)
+does not describe the current runtime. The
 [protocol](protocol.md) and [GUI contract](gui-contract.md) remain the source of
 truth for shared stream and presentation behavior. Do not treat retired
 single-carrier or standalone triad/Helper implementations as compatibility
 requirements.
 
 ## Automatic receiver capacity
+
+This guidance describes the retired Robust receiver. Matrix and Fast retain
+their own qualified automatic-mode behavior and resource controls.
 
 **Prioritize complete-receiver computational ceiling and DSP workspace capacity
 on challenging cases; defaults must minimize the risk of falling behind incoming
@@ -32,7 +37,8 @@ signal generation, filtering, acquisition, tracking, decisions, codec processing
 and audio processing in the native operating path. This rule does not require
 rewriting ordinary orchestration/reporting scripts or optional frontend code.
 
-The operating modem is one compiled C++ stack linked into the GUI application.
+The historical Robust modem was one compiled C++ stack linked into the GUI application.
+The following discussion records that architecture and its measured lessons.
 Helper generation/acquisition, DATA generation/scoring, ordered receiver state,
 and audio have explicit internal interfaces. They share native buffers and
 coordinate worker ownership in one process. Python may invoke, test or benchmark
@@ -85,6 +91,14 @@ CUDA or Tensor Cores, or that a C++ rewrite alone proves higher utilization.
 See [NumPy's native threading guidance](https://numpy.org/doc/stable/reference/thread_safety.html)
 and [PyTorch's CUDA and Tensor Core controls](https://docs.pytorch.org/docs/2.15/notes/cuda.html#tensorfloat-32-tf32-on-ampere-and-later-devices).
 Measure complete useful work, backlog service and total test turnaround.
+
+## Historical Robust receiver capacity
+
+The following Robust-specific scheduling and capacity guidance describes the
+retired implementation. Its commands and targets are no longer available.
+For current shared regression checks use `./build.sh test contract`, and use
+the Matrix, Fast or Legacy group for changed modem behavior. Matrix retains
+its own native Vulkan and CUDA paths.
 
 ## Receiver CPU allocation
 
@@ -454,7 +468,7 @@ for Doppler/delay spread, selective AM, modulation versus spread, or high-fideli
 channel qualification requires an explicit user request; see the
 [Fast testing scope](building.md#fast-modem).
 
-The headless Robust receiver keeps explicit CPU arithmetic. The RunPod
+The retired headless Robust receiver used explicit CPU arithmetic. The RunPod
 workload probe records its automatic CUDA precision class for forecast work.
 Numerical changes need paired decision and work checks with explicit
 arithmetic and fallback reporting. Follow the

@@ -148,7 +148,8 @@ struct Companion::Impl {
         cap_thread=std::jthread([this,m](std::stop_token stop) {
             try {
                 aud::Options options;options.exclusive=m.exclusive;options.request_capture_timing=true;
-                options.clock_timing=aud::ClockTimingPolicy{m.clock_halfwidth,m.clock_slew,m.clock_phase};
+                if(m.has_clock_policy)
+                    options.clock_timing=aud::ClockTimingPolicy{m.clock_halfwidth,m.clock_slew,m.clock_phase};
                 options.capture_timing=[this](const aud::TimePrediction& stamp) {
                     std::lock_guard lock(mutex);
                     if(pending_stamp)throw Error("physical capture timestamp has no matching PCM");
@@ -211,12 +212,13 @@ struct Companion::Impl {
         play_thread=std::jthread([this,m](std::stop_token stop) {
             try {
                 aud::Options options;options.exclusive=m.exclusive;options.transmit_gain=m.gain;
-                options.follow_system_clock=true;options.maximum_utc_error_seconds=m.max_utc_error;
+                options.follow_system_clock=m.follow_system_clock;options.maximum_utc_error_seconds=m.max_utc_error;
                 options.presentation_lag_seconds=m.lag;
                 // Native timed playback performs qualified preflight only when
                 // the caller supplies an observer. Never permit silent fallback.
                 options.timing_status=[](const aud::TimingStatus&){};
-                options.clock_timing=aud::ClockTimingPolicy{m.clock_halfwidth,m.clock_slew,m.clock_phase};
+                if(m.has_clock_policy)
+                    options.clock_timing=aud::ClockTimingPolicy{m.clock_halfwidth,m.clock_slew,m.clock_phase};
                 options.playback_discontinuity=[](const std::string&){throw Error("physical playback discontinuity");};
                 driver.playback(m.logical_rate,device,[this,m,stop](std::span<float> out)->std::size_t {
                     std::unique_lock lock(mutex);
@@ -238,7 +240,8 @@ struct Companion::Impl {
                     }
                     return n;
                 },stop,[this,m,stop](const aud::StreamFormat& f) {
-                    if(f.timing_quality==aud::TimingQuality::unavailable)throw Error("physical playback timing is unavailable");
+                    if(m.follow_system_clock&&f.timing_quality==aud::TimingQuality::unavailable)
+                        throw Error("physical playback timing is unavailable");
                     admit_device_workspace(f.workspace_bytes,false);
                     aw::Message format;format.kind=aw::Kind::playback_format;format.stream=m.stream;
                     format.logical_rate=f.logical_rate;format.hardware_rate=f.hardware_rate;format.passband=f.usable_passband_hz;
@@ -254,7 +257,10 @@ struct Companion::Impl {
                     if(!std::isfinite(driver.now_utc()) || !std::isfinite(driver.minimum_lead()) ||
                        epoch-driver.now_utc()<=driver.minimum_lead())
                         throw Error("physical playback schedule has insufficient lead");
-                    driver.schedule(epoch,stop);
+                    // Strict providers register the date without waiting for
+                    // it. Ordinary providers can block until the epoch, so
+                    // admit and prebuffer their source before that wait.
+                    if(m.follow_system_clock)driver.schedule(epoch,stop);
                     std::unique_lock lock(mutex);
                     aw::Message scheduled;scheduled.kind=aw::Kind::playback_scheduled;scheduled.stream=m.stream;scheduled.status=1;
                     enqueue_locked(std::move(scheduled));
@@ -275,6 +281,10 @@ struct Companion::Impl {
                     if(!playback_frames)throw Error("physical playback has no buffered PCM");
                     if(epoch-driver.now_utc()<=driver.minimum_lead())
                         throw Error("physical playback prebuffer missed its scheduled lead");
+                    if(!m.follow_system_clock){
+                        lock.unlock();
+                        driver.schedule(epoch,stop);
+                    }
                 },static_cast<aud::ChannelMode>(m.channel),std::move(options));
                 std::lock_guard lock(mutex);
                 if(!closing && !play_cancel && play_end && play_consumed==play_final) {
@@ -301,8 +311,9 @@ struct Companion::Impl {
         case aw::Kind::capture_open:
             if(m.stream<=last_capture_stream || std::find(used_streams.begin(),used_streams.begin()+static_cast<std::ptrdiff_t>(used_stream_count),m.stream)!=used_streams.begin()+static_cast<std::ptrdiff_t>(used_stream_count) || used_stream_count==used_streams.size())
                 throw Error("lab capture stream ID was reused, reordered or exhausted");
-            if(cap_end_sent && !cap_end_delivered)
-                changed.wait(lock,[&]{return closing || cap_end_delivered;});
+            if((cap_stop || cap_end_sent) && !cap_end_delivered &&
+               !changed.wait_for(lock,std::chrono::seconds(3),[&]{return closing || cap_end_delivered;}))
+                throw Error("previous physical capture did not stop before reopening");
             if(closing)throw Error("local audio companion stopped");
             capture_start(m);used_streams[used_stream_count++]=m.stream;
             last_capture_stream=m.stream;break;
@@ -314,9 +325,10 @@ struct Companion::Impl {
                 capture.clear();capture_bytes=0;cap_credit=0;
                 if(cap_error.empty())cap_error="capture stopped with unconsumed physical samples";
             }
+            cap_stop=true;
             if(cap_done){changed.notify_all();break;}
             if(cap_error.empty())cap_error="capture aborted before its planned cutoff";
-            cap_stop=true;cap_thread.request_stop();changed.notify_all();break;
+            cap_thread.request_stop();changed.notify_all();break;
         case aw::Kind::capture_cutoff:
             {
                 aw::Message ack;ack.kind=aw::Kind::capture_cutoff_ack;ack.stream=m.stream;

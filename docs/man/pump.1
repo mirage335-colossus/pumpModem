@@ -1,4 +1,4 @@
-.TH PUMP 1 "November 2026" "Data Pump 001_00" "User Commands"
+.TH PUMP 1 "December 2026" "Data Pump 001_00" "User Commands"
 .nh
 .ad l
 .nr HY 0
@@ -18,13 +18,9 @@ provides keyfile, audio-device and QR utilities, plus the Fast modem
 subcommands. Fast modem behavior and options are documented in
 .BR pump-fast (1).
 .PP
-The former single-carrier Robust audio commands have been removed. Robust
-transmission and reception are available through the shared GUI's canonical
-native modem stack; the command-line interface does not provide a Robust
-transmit or receive service. Python tools orchestrate native checks and analyze
-results, but do not provide an operating receiver. See
+Use
 .BR datapump-gui (1)
-and the project documentation for the configured-calendar and qualification limits.
+for the Matrix, Fast and Legacy consoles.
 .SH COMMANDS
 .TP
 .B devices
@@ -33,7 +29,7 @@ Accepts no command-specific options.
 .TP
 .B keygen
 Create a new owner-only symmetric keyfile. The file must not already exist.
-By default it contains one named entry, BDefaultR. Use
+By default it contains one named entry, \fBDefault\fR. Use
 .BR \-\-key-names
 for a comma-separated list of names. Key generation uses the selected audio
 input when available; an unavailable or unusable device can produce a warning
@@ -55,6 +51,12 @@ or read standard input when neither is specified. Input path
 also selects standard input. Output goes to standard output unless
 .B \-\-output
 names a new file.
+.TP
+.B fast-keygen
+Generate a Fast private keyfile and its matching public verification file.
+Specify the new private file with
+.BR \-\-output .
+The verification file uses the same path with a .pub suffix.
 .TP
 .B fast-info
 Print Fast modem profile information as JSON. See
@@ -146,9 +148,9 @@ The commands
 .BR status-tx
 and
 .B status-rx
-belonged to the retired single-carrier Robust modem and are unavailable.
-They return a clear error; use the independent Fast subcommands where their
-capabilities apply. This does not promise Fast wire compatibility.
+belonged to the retired Robust modem. They return an error before opening
+files or audio devices. The independent Fast subcommands use a different
+wire format.
 .SH SEE ALSO
 .BR pump-fast (1),
 .BR datapump-gui (1)

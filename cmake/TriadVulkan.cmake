@@ -3,7 +3,7 @@ if(NOT DATAPUMP_BUILD_WASM AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows)$")
   set(_triad_vulkan_supported ON)
 endif()
 set(DATAPUMP_TRIAD_VULKAN "${_triad_vulkan_supported}" CACHE STRING
-  "Build the native Vulkan receiver backend (ON, OFF for nonportable development, AUTO for the platform default)")
+  "Build the Matrix native Vulkan runtime (ON, OFF for nonportable development, AUTO for the platform default)")
 set_property(CACHE DATAPUMP_TRIAD_VULKAN PROPERTY STRINGS AUTO ON OFF)
 if(NOT DATAPUMP_TRIAD_VULKAN MATCHES "^(AUTO|ON|OFF)$")
   message(FATAL_ERROR "DATAPUMP_TRIAD_VULKAN must be AUTO, ON, or OFF (got '${DATAPUMP_TRIAD_VULKAN}')")
@@ -175,53 +175,21 @@ foreach(_entry IN LISTS _triad_vkfft_inventory)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_path}")
 endforeach()
 
-# The backend, its shared device core and the fine-stage device sessions.
-add_library(datapump_triad_vulkan STATIC src/triad_vulkan_backend.cpp src/triad_vulkan_core.cpp
-  src/triad_vulkan_loader.cpp
-  src/triad_vulkan_gain.cpp src/triad_vulkan_drift.cpp src/triad_vulkan_varying.cpp)
-target_include_directories(datapump_triad_vulkan PUBLIC include PRIVATE src)
-target_include_directories(datapump_triad_vulkan SYSTEM PRIVATE
+# Shared device, workspace, serialized FFT cache and command ownership.
+# DATAPUMP_TRIAD_VULKAN remains the build-option name for existing build profiles.
+add_library(datapump_vulkan STATIC src/vulkan_core.cpp src/vulkan_loader.cpp)
+target_include_directories(datapump_vulkan PUBLIC include PRIVATE src)
+target_include_directories(datapump_vulkan SYSTEM PRIVATE
   "${_triad_vkfft_root}/vkFFT" "${DATAPUMP_GLSLANG_C_INCLUDE_DIR}" "${DATAPUMP_VULKAN_INCLUDE_DIR}")
-target_compile_features(datapump_triad_vulkan PUBLIC cxx_std_20)
-target_compile_definitions(datapump_triad_vulkan PRIVATE VKFFT_BACKEND=0)
-include(cmake/TriadOpenClNvfp4.cmake)
-target_link_libraries(datapump_triad_vulkan PRIVATE
+target_compile_features(datapump_vulkan PUBLIC cxx_std_20)
+target_compile_definitions(datapump_vulkan PRIVATE VKFFT_BACKEND=0)
+target_link_libraries(datapump_vulkan PRIVATE
   glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_link_libraries(datapump_triad_vulkan PRIVATE ${CMAKE_DL_LIBS})
+  target_link_libraries(datapump_vulkan PRIVATE ${CMAKE_DL_LIBS})
 endif()
-target_link_libraries(datapump_triad_receiver PRIVATE datapump_triad_vulkan)
-target_compile_definitions(datapump_triad_receiver PUBLIC DATAPUMP_HAVE_TRIAD_VULKAN=1)
 if(CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$")
-  target_compile_options(datapump_triad_vulkan PRIVATE -ffp-contract=off -fno-fast-math)
+  target_compile_options(datapump_vulkan PRIVATE -ffp-contract=off -fno-fast-math)
 elseif(MSVC)
-  target_compile_options(datapump_triad_vulkan PRIVATE /fp:strict)
-endif()
-
-add_executable(test_triad_vulkan EXCLUDE_FROM_ALL tests/test_triad_vulkan.cpp
-  tests/triad_vulkan_stage_checks.hpp tests/triad_signed_gain_fixture.hpp tests/triad_vulkan_gain_checks.cpp
-  tests/triad_vulkan_drift_checks.cpp tests/triad_vulkan_varying_checks.cpp)
-target_include_directories(test_triad_vulkan PRIVATE src tools)
-target_link_libraries(test_triad_vulkan PRIVATE datapump_triad_receiver)
-if(BUILD_TESTING)
-  add_test(NAME triad_vulkan_plan COMMAND test_triad_vulkan --plan)
-  add_custom_target(test_triad_vulkan_plan DEPENDS test_triad_vulkan)
-  set_tests_properties(triad_vulkan_plan PROPERTIES LABELS "triad" TIMEOUT 30)
-  if(DATAPUMP_TRIAD_VULKAN_REQUIRE_DEVICE)
-    add_test(NAME triad_vulkan COMMAND test_triad_vulkan)
-    add_test(NAME triad_vulkan_host_scoring COMMAND test_triad_vulkan --host-scoring)
-    add_test(NAME triad_vulkan_workspace_admission COMMAND test_triad_vulkan --workspace-admission)
-    add_test(NAME triad_vulkan_segmented COMMAND test_triad_vulkan --segmented)
-    # The core's fine-stage generalizations and the fine-stage device
-    # sessions on the device. The device-free stage policy check,
-    # triad_vulkan_stage_policy, is in every build (CMakeLists.txt).
-    add_test(NAME triad_vulkan_core COMMAND test_triad_vulkan --core)
-    add_test(NAME triad_vulkan_gain_rank COMMAND test_triad_vulkan --gain-rank)
-    add_test(NAME triad_vulkan_drift COMMAND test_triad_vulkan --drift)
-    add_test(NAME triad_vulkan_varying COMMAND test_triad_vulkan --varying)
-    add_custom_target(test_triad_vulkan_host_scoring DEPENDS test_triad_vulkan)
-    set_tests_properties(triad_vulkan triad_vulkan_host_scoring triad_vulkan_workspace_admission triad_vulkan_segmented
-      triad_vulkan_core triad_vulkan_gain_rank triad_vulkan_drift triad_vulkan_varying
-      PROPERTIES LABELS "triad_gpu" TIMEOUT 120 RUN_SERIAL TRUE)
-  endif()
+  target_compile_options(datapump_vulkan PRIVATE /fp:strict)
 endif()

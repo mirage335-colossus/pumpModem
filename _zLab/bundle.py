@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Build an allowlisted source archive for the standalone lab worker.
 
-The canonical probe bundler supplies its checked native source inventory and
+The canonical native bundler supplies its checked native source inventory and
 safe archive-writing rules.  The lab adds the relay and build-boundary checks
 needed by the worker target. Build with DATAPUMP_PORTABLE=OFF; this archive is
-not a complete source or release distribution. CUDA requires its own toolkit
-and CUDA-enabled LibTorch on the pod, and is not established by this bundle.
+not a complete source or release distribution. CUDA requires its own toolkit and compatible runtime libraries on the pod.
+The archive alone does not establish executed acceleration.
 """
 from __future__ import annotations
 
@@ -17,15 +17,13 @@ import sys
 import threading
 
 _ROOT = Path(__file__).resolve().parent.parent
-_spec = importlib.util.spec_from_file_location("datapump_triad_gpu_bundle", _ROOT / "tools/triad_gpu_bundle.py")
+_spec = importlib.util.spec_from_file_location("datapump_native_source_bundle", _ROOT / "tools/native_source_bundle.py")
 if _spec is None or _spec.loader is None:
     raise ImportError("Cannot load the native source bundle builder")
 _native = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_native)
 BundleError = _native.BundleError
 _LOCK = threading.Lock()
-_CPU_CALIBRATION_TOOLS = ('tools/triad_manual_cases.py', 'tools/triad_case_suite.py',
-                          'tools/triad_cpu.py')
 _EXTRA_FILES = (
     "_zLab/worker_relay.py",
     "_zLab/probe_cuda_worker.cpp",
@@ -52,7 +50,7 @@ _EXTRA_FILES = (
 )
 
 
-def create_bundle(root: Path | str, destination: Path | str, *, cpu_research=False) -> dict[str, object]:
+def create_bundle(root: Path | str, destination: Path | str) -> dict[str, object]:
     """Create an exclusive private archive outside root with a content manifest.
 
     The native collector reads the extra exact entries with its descriptor-based
@@ -61,12 +59,7 @@ def create_bundle(root: Path | str, destination: Path | str, *, cpu_research=Fal
     with _LOCK:
         original = _native._EXACT_FILES
         try:
-            # The editable manual-case list is not needed to build the worker
-            # and may contain local experiment inputs.
-            _native._EXACT_FILES = tuple(path for path in original
-                                         if path != "_tests-RobustModem.md") + _EXTRA_FILES
-            if cpu_research:
-                _native._EXACT_FILES += _CPU_CALIBRATION_TOOLS
+            _native._EXACT_FILES = original + _EXTRA_FILES
             return _native.create_bundle(root, destination)
         finally:
             _native._EXACT_FILES = original

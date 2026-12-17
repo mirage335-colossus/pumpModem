@@ -18,10 +18,7 @@ struct Launch {
     double hold=0,timeout=100,scroll=0;
     ui::Page page=ui::Page::console;
     std::filesystem::path smoke_directory;
-    std::optional<launch_command::Patch> settings;
     std::optional<launch_command::MatrixLinkPatch> matrix_link;
-    bool require_gpu=false; // Embedding policy, independent of user settings.
-    bool finite_duplex=false; // Lab embedding: one physical-audio episode.
     bool simulation_only=false; // Lab embedding: no physical-audio mode.
 };
 struct WindowSizing {
@@ -103,6 +100,8 @@ public:
     void report_error(std::string message);
     std::uint64_t revision() const;
     std::uint64_t poll_count() const; // Native event-loop conformance diagnostic.
+    // Recheck visibility when a queued navigation arrives after a mode change.
+    bool page_visible(ui::Page page) const;
     void select_page(ui::Page page);
     ui::Page page() const;
     bool smoke_passed() const;
@@ -114,7 +113,6 @@ public:
     BitmapPresentation bitmap(const ui::Control& control,unsigned pixel_width=640) const;
     std::shared_ptr<const ui::DocumentNode> document(ui::Page page,int width);
 private:
-    bool page_visible(ui::Page page) const;
     bool accepts_surface(std::uint64_t surface) const;
     bool accepts_input(const ui::Control& control) const;
     struct Impl;

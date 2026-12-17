@@ -283,6 +283,9 @@ struct Controller::Impl {
         bool more() const {return next_case<cases.size()||next_channel<channels.size();}
     };
     struct SuiteSimulation {
+        // Make construction visible to optional while the enclosing Impl is
+        // incomplete (Clang with libstdc++ checks constructibility here).
+        SuiteSimulation() {}
         struct Case {
             std::string log;
             std::unique_ptr<fast::Session> session;

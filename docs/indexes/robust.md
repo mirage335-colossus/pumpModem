@@ -1,13 +1,14 @@
 # Robust operation and experimental lessons
 
-This is the practical entry point for the three-carrier Robust modem. It links
-current operating rules to the experiments that explain when a technique helps,
-where it failed, and what remains unqualified. Read the
-[current architecture](../robust-current.md) for implementation and limits,
-the [protocol](../protocol.md) for exact transmission formats, and the
-[GUI contract](../gui-contract.md) for controls. Research outcomes below are
-conditional findings; they do not promise sensitivity or real-time service in
-an untested configuration.
+**Historical reference.** Robust Modem is retired. See the
+[retirement record](../robust-retirement.md) for the source revision and
+current regression coverage. The operating instructions below describe
+the earlier three-carrier modem. To reproduce a study, use that revision's
+[architecture](../robust-current.md),
+[protocol](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/docs/protocol.md)
+and [GUI contract](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/docs/gui-contract.md).
+Research findings are conditional on the tested configuration. They do
+not establish sensitivity or real-time service for other modems.
 
 ## Start with a configuration both peers can receive
 

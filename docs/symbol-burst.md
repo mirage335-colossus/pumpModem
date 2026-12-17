@@ -1,5 +1,10 @@
 # Burst scheduling controls and research
 
+> Robust-specific commands, targets and results here refer to the
+> [pre-retirement implementation](robust-retirement.md).
+> Use the [current build guide](building.md#matrix-modem-accelerators)
+> for Matrix accelerator checks.
+
 The GUI minimum-wait choices Off, 1, 2, 3, 5 and 10 symbols map to
 `HelperBurstConfig::wait_bits`; Random extra 0 through 3 maps to
 `random_extra_bits`. These are complete logical DATA-bit waits in the native
@@ -50,8 +55,8 @@ GPSDO XO, 3× margin, HF Worst, Each 65% and Target 32 dB-Hz, the DATA gate
 lasts 160.4 s. Native planning gave the same timing at minimum carrier
 spacings of 0 and 265 Hz. The 210 s recurrence leaves 49.6 s nominally quiet
 between DATA gates. Of this, 26.668 s is reserved source support outside the
-gate, where the [envelope is zero](../src/triad_shaping.cpp), and 22.932 s is
-rounding to the [UTC grid](../include/datapump/triad_helper_burst.hpp). In
+gate, where the [envelope is zero](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_shaping.cpp), and 22.932 s is
+rounding to the [UTC grid](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/include/datapump/triad_helper_burst.hpp). In
 this profile the 60-second minimum is inactive. Disabling spread and selective
 perturbation shortened the observation window by 21 ms at both carrier
 spacings while preserving transmit timing. The configured 0.0003 ppm clock

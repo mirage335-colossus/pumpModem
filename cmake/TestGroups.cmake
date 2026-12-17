@@ -10,25 +10,8 @@ set(_aliases
   "gui_document_layout=test_document_layout"
   "gui_record_reconciliation=test_record_reconciliation"
   "gui_document_presentation=test_document_presentation"
-  "gui_inspection_page=test_inspection_page"
   "gui_binary_editor=test_binary_editor"
   "gui_native_policy=test_gui_native"
-  "gui_robust_oscilloscope=test_gui_robust_live"
-  "gui_robust_automatic_noise=test_gui_robust_live"
-  "gui_robust_automatic_calendar=test_gui_robust_live"
-  "gui_robust_automatic_calendar_latency=test_gui_robust_live"
-  "gui_robust_passband=test_gui_robust_live"
-  "gui_robust_modeled_waterfall=test_gui_robust_live"
-  "gui_robust_continuous_data=test_gui_robust_live"
-  "gui_robust_scheduled_fill=test_gui_robust_live"
-  "gui_robust_scheduled_bridge=test_gui_robust_live"
-  "gui_robust_bridge_helper_fhss=test_gui_robust_live"
-  "gui_robust_fixed_target=test_gui_robust_live"
-  "gui_robust_stronger_than_target=test_gui_robust_live"
-  "gui_robust_gpu=test_gui_robust_live"
-  "gui_robust_gpu_fp32=test_gui_robust_live"
-  "gui_robust_gpu_native_lag=test_gui_robust_live"
-  "gui_robust_gpu_unavailable=test_gui_robust_live"
   "alsa_audio_contract=test_alsa_audio"
   "alsa_exclusive_default=test_alsa_audio"
   "alsa_interleave_playback=test_alsa_audio"
@@ -111,21 +94,11 @@ set(_aliases
   "gui_document_conformance=test_fltk_document" "gui_platform_conformance=test_rev_platform"
   "gui_coordinates_1x=test_rev_coordinates" "gui_coordinates_2x=test_rev_coordinates"
   "fast_cli=pump" "fast_cable_benchmark=pump" "fast_snr=fast_regression"
-  "triad_vulkan_plan=test_triad_vulkan"
-  "triad_vulkan_host_scoring=test_triad_vulkan"
-  "triad_vulkan_workspace_admission=test_triad_vulkan"
-  "triad_vulkan_segmented=test_triad_vulkan"
-  "triad_vulkan_core=test_triad_vulkan"
-  "triad_vulkan_gain_rank=test_triad_vulkan"
-  "triad_vulkan_drift=test_triad_vulkan"
-  "triad_vulkan_varying=test_triad_vulkan"
-  "triad_opencl_fine_session_emulated_deferred=test_triad_opencl_fine_session_emulated"
-  "triad_opencl_nvfp4_emulated_deferred=test_triad_opencl_nvfp4_emulated"
-  "triad_opencl_coarse_session_emulated_one_ray=test_triad_opencl_coarse_session_emulated"
-  "triad_tensor_cuda_half_fft=test_triad_tensor_fft"
   "build_speculation_codegen=test_speculation"
   "matrix_simulation_replay=matrix_simulation"
   "matrix_audio_sub9=test_matrix_audio"
+  "matrix_vulkan_core_plan=test_matrix_vulkan_core"
+  "matrix_gpu_unavailable=test_matrix_simulation"
   "web_worker=datapump-worker" "web_preview=datapump-worker"
   "wasm_runtime=datapump-wasm-page" "wasm_live=datapump-wasm-page" "web_live=datapump-worker"
   "audio_entropy_helper_filter=test_audio_entropy_helper_filter")
@@ -138,9 +111,6 @@ endforeach()
 set(_prerequisites_native_relocation ${datapump_executables})
 # These suites validate only orchestration/statistics. Native subprocess suites
 # declare test_<name> targets so the production receiver is always built first.
-foreach(_pure_triad triad_abbreviated triad_cases triad_gpu_diagnostics)
-  set(_prerequisites_${_pure_triad} "")
-endforeach()
 set(_prerequisites_fast_manual_cases fast_channel_probe)
 foreach(_tail absent ambiguous foreign-lock intermittent-pilots)
   set(_prerequisites_fast_fsk_missing_terminal_${_tail} test_fast_fsk_modem_contract)
@@ -211,14 +181,12 @@ foreach(_test IN LISTS _tests)
     list(APPEND _labels build)
   elseif(_test MATCHES "^packaging_" OR _test STREQUAL "native_relocation" OR _test STREQUAL "sdk_packaging")
     list(APPEND _labels packaging)
-  elseif(_test MATCHES "^triad_")
-    list(APPEND _labels triad)
   elseif(_test MATCHES "^gui_" OR _test MATCHES "^rev_")
     list(APPEND _labels gui)
   elseif(NOT "frontends" IN_LIST _labels AND NOT "web" IN_LIST _labels)
     list(APPEND _labels regular)
   endif()
-  if(_test MATCHES "^(audio_entropy|keyfile_entropy|speculation)$")
+  if(_test MATCHES "^(audio_entropy|keyfile_entropy|speculation|audio_output|background_noise|serpent|helper_carrier|helper_metadata|continuous_clock|stream_codec)$")
     list(APPEND _labels contract)
   endif()
   if(_test MATCHES "^matrix_" OR _test STREQUAL "gui_matrix")
@@ -250,7 +218,7 @@ foreach(_test IN LISTS _tests)
 endforeach()
 add_custom_target(datapump-tests DEPENDS ${_all_test_targets})
 add_custom_target(datapump-tests-ci-core DEPENDS ${_group_contract} ${_group_regular})
-foreach(_group contract regular fast legacy matrix gui frontends web native packaging build triad)
+foreach(_group contract regular fast legacy matrix gui frontends web native packaging build)
   if(_group STREQUAL "native")
     set(_label native_gui)
   else()

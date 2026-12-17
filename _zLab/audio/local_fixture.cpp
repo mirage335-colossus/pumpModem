@@ -25,6 +25,7 @@ class Fixture final : public Driver {
     std::mutex mutex_;std::condition_variable_any changed_;
     std::optional<double> epoch_;std::optional<std::uint64_t> endpoint_;
     std::uint32_t output_rate_=0;std::vector<float> output_;bool aborted_=false;
+    bool strict_playback_=true;
     static double now() {return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();}
     static void wait_until(double epoch,std::stop_token stop) {
         while(!stop.stop_requested()) {
@@ -127,8 +128,11 @@ public:
     void playback(std::uint32_t rate,const std::string&,const aud::PlaybackCallback& callback,
                   std::stop_token stop,aud::StreamFormatCallback on_format,aud::ChannelMode,aud::Options options) override {
         {std::lock_guard lock(mutex_);output_.clear();output_rate_=rate;epoch_.reset();endpoint_.reset();aborted_=false;}
+        strict_playback_=options.follow_system_clock;
         try {
-            on_format(format(rate));
+            auto negotiated=format(rate);
+            if(!strict_playback_){negotiated.timing_quality=aud::TimingQuality::unavailable;negotiated.timing_uncertainty_seconds=0;}
+            on_format(negotiated);
             std::optional<double> epoch;{std::lock_guard lock(mutex_);epoch=epoch_;}
             if(!epoch)throw Error("fixture playback was not scheduled");
             std::vector<float> pcm(std::max<std::uint32_t>(1,std::min<std::uint32_t>(4096,rate/20)));
@@ -156,11 +160,15 @@ public:
         } catch(...) {{std::lock_guard lock(mutex_);aborted_=true;changed_.notify_all();}throw;}
     }
     void schedule(double epoch,std::stop_token stop) override {
-        if(stop.stop_requested() || !std::isfinite(epoch) || epoch-now()<2)throw Error("fixture scheduled start has insufficient lead");
-        std::lock_guard lock(mutex_);epoch_=epoch;changed_.notify_all();
+        if(stop.stop_requested() || !std::isfinite(epoch) || epoch-now()<minimum_lead())
+            throw Error("fixture scheduled start has insufficient lead");
+        {std::lock_guard lock(mutex_);epoch_=epoch;changed_.notify_all();}
+        // Match the native ordinary provider, whose schedule call waits for
+        // its date and makes no hardware UTC presentation guarantee.
+        if(!strict_playback_)wait_until(epoch,stop);
     }
     double now_utc() override {return now();}
-    double minimum_lead() override {return 2;}
+    double minimum_lead() override {return strict_playback_?2:0;}
 };
 }
 std::unique_ptr<Driver> native_driver(){return std::make_unique<Fixture>();}

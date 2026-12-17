@@ -1,5 +1,10 @@
 # GPU and Tensor Core strategy playbook
 
+> Robust-specific commands, targets and results here refer to the
+> [pre-retirement implementation](robust-retirement.md).
+> Use the [current build guide](building.md#matrix-modem-accelerators)
+> for Matrix accelerator checks.
+
 This page says which GPU and Tensor Core strategies to try next, how to
 derive new ones from measurements, and how to test them. It puts the decision
 rules, formulas, checklists and the status of every strategy in one place.
@@ -377,7 +382,7 @@ only path known for its stage.
 
 | Candidate (kind) | Slots it reaches | Tensor seconds now | Prerequisite chain, in order | Addressable at most | Status |
 | --- | --- | --- | --- | --- | --- |
-| Dense FP4 frequency search of varying-passband and midpoint-gain sessions (T, through device synthesis, G) | Holdout and 72 Hz/5× on the Vulkan/OpenCL route. HF only after lever 7 moves it to that route, and its 12,904,486-row bank (312 packed rows × 25.8 M) exceeds the kernel's 32-bit extents, so the bank must be split or the extents widened (*inferred* from `Geometry` in the [dense session](../src/triad_opencl_nvfp4_coarse.cpp)) | 0: the bank is withheld (`varying-passband`, `midpoint-gain`) | 1. Split the coarse remainder (`varying_coarse_seconds`, then `slot` sub-phases) and find the frequency search's share. 2. Estimate the dense time from the `plan` receipt's `coarse_full_prior` (step 5 below): `2 × 4 × rays × arrival_points × projected_template_rows × workspaces × frequency_points ÷ achieved rate`, plus synthesis and rescoring. Do not use the 1.21e9 `dense-cost` bound: it gates one-ray automatic sessions only, and these plans are two-ray. Holdout: 4 × 2 × 10,553 × 1,348,486 = 1.14e11 products per workspace and frequency (94× `dense-cost`), × 78 × 131 = 1.2e15, about 2 s of FP4 products at 1.15 PFLOP/s (*modeled*). The code admits that plan (*inferred*): `OpenClNvfp4Coarse::supports` takes up to 2^32/4 rows and arrivals, the 32-bit extents allow up to 197 tile frequencies, and `Geometry` needs about 2.5 GB of bank plus about 41 MB per tile frequency (1.3 GB at the default 32, 5.4 GB for all 131) and synthesis buffers; `make_coarse` then declines a geometry above the workspace limit, global memory or the largest allocation. 3. Synthesize their banks on the device (part of [lever 12](triad-gpu-optimization.md#next-levers-in-order)). 4. E3 planted-arrival sweep | The frequency-search part of about 110 s (holdout, at most 1.64×) and of the 208 s other coarse (HF, CUDA): share unmeasured. The 2 s above is the dense route's cost, not a saving: the gain is the frequency-search time it replaces, net of synthesis and rescoring | Untried. The only path by which the existing FP4 kernel reaches a challenging slot. |
+| Dense FP4 frequency search of varying-passband and midpoint-gain sessions (T, through device synthesis, G) | Holdout and 72 Hz/5× on the Vulkan/OpenCL route. HF only after lever 7 moves it to that route, and its 12,904,486-row bank (312 packed rows × 25.8 M) exceeds the kernel's 32-bit extents, so the bank must be split or the extents widened (*inferred* from `Geometry` in the [dense session](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_opencl_nvfp4_coarse.cpp)) | 0: the bank is withheld (`varying-passband`, `midpoint-gain`) | 1. Split the coarse remainder (`varying_coarse_seconds`, then `slot` sub-phases) and find the frequency search's share. 2. Estimate the dense time from the `plan` receipt's `coarse_full_prior` (step 5 below): `2 × 4 × rays × arrival_points × projected_template_rows × workspaces × frequency_points ÷ achieved rate`, plus synthesis and rescoring. Do not use the 1.21e9 `dense-cost` bound: it gates one-ray automatic sessions only, and these plans are two-ray. Holdout: 4 × 2 × 10,553 × 1,348,486 = 1.14e11 products per workspace and frequency (94× `dense-cost`), × 78 × 131 = 1.2e15, about 2 s of FP4 products at 1.15 PFLOP/s (*modeled*). The code admits that plan (*inferred*): `OpenClNvfp4Coarse::supports` takes up to 2^32/4 rows and arrivals, the 32-bit extents allow up to 197 tile frequencies, and `Geometry` needs about 2.5 GB of bank plus about 41 MB per tile frequency (1.3 GB at the default 32, 5.4 GB for all 131) and synthesis buffers; `make_coarse` then declines a geometry above the workspace limit, global memory or the largest allocation. 3. Synthesize their banks on the device (part of [lever 12](triad-gpu-optimization.md#next-levers-in-order)). 4. E3 planted-arrival sweep | The frequency-search part of about 110 s (holdout, at most 1.64×) and of the 208 s other coarse (HF, CUDA): share unmeasured. The 2 s above is the dense route's cost, not a saving: the gain is the frequency-search time it replaces, net of synthesis and rescoring | Untried. The only path by which the existing FP4 kernel reaches a challenging slot. |
 | Matrix-unit (factored) FFT for segmented timing (T) | All three | 0 | 1. Kernel trace of the CUDA stage ([worked example](#worked-examples)). 2. FP16 storage with scaling (lever 6). 3. A fused shared-memory factorization that removes DRAM passes, written per route: on CUDA a custom kernel with `mma.sync` HMMA (the rejected form used cuBLASLt FP16); on Vulkan cooperative matrices (FP16 16×8×16 and 16×16×16, BF16, FP8, INT8; no receiver kernel yet) or the `sm_120a` OpenCL module on SM 12.0 | The FFT kernels are about 400 s of HF's 1,626 s if the isolated cuFFT cost holds (*inferred*). If the kernel is DRAM-bound, a matrix-unit FFT saves at most what halving bytes saves, about 200 s; the isolated batch (33.5 MB) may have stayed in L2, so the trace or a cold-buffer timing must settle the pass count before using either bound. The other roughly 1,200 s of the HF stage is G work under the trace's stop rule. Vulkan in a slot: 0.71 µs per 16,384-point transform; 32,768-component [profile](validation.md#inside-vulkan-segmented-timing) | The unfused three-stage form is rejected (1.87–4.01× slower). |
 | Varying lane-A DFT-to-modes GEMM (T) | All three | 0 | Split host batches into device calls → `fp32-template` → device rendering → fused render and contraction ([lever 3](triad-gpu-optimization.md#next-levers-in-order)) | About 5.9e12 flops at HF over 516,614 blocks (*modeled*), about 0.05 s at the FP32 SIMT peak: matrix units save under 0.1 s of 401 s. Scaled by blocks: holdout 54,374 blocks, about 6e11 flops, about 5 ms; the 72 Hz/5× control under a tenth of the holdout's (4,310 blocks in a stored receipt of its arguments on an earlier source) | Not a Tensor lead on any of the three; the device port (G) is the lever. |
 | Split-precision Tensor DFT for the gain rank (T) | Holdout and 72 Hz/5× on the Vulkan route; HF only after CUDA parity (lever 7) | 0 | Fused FP32 kernel (lever 10) → measure transform against epilogue → TF32×3 or BF16×3 inside the E1 band | The transform share of 3.05 s (holdout, 1%) and of 1.34–1.47 s (72 Hz/5×, 7%) | Unpromising; E1 excludes FP16, BF16 and FP4 ([walk-through](#worked-eligibility-walk-throughs)). |
@@ -581,7 +586,7 @@ formulations. Apply every step; the
      (Hankel) form costs `8·A·r` flops per frequency against one
      `n`-point inverse FFT: `R = 8·A·r / (5·n·log2 n)`, 0.0343·r at
      n = 32,768 and A = 10,553. The plan sizes `n = bit_ceil(r + A − 1)`
-     (`make_segmented` in the [coarse receiver](../src/triad_receiver_coarse.cpp)),
+     (`make_segmented` in the [coarse receiver](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver_coarse.cpp)),
      so r ≥ 5,833 at HF's n; its families have r ≈ 20,714 and 7,333, so
      R ≈ 710 and 252 (*derived*). The dense DFT of the product spectrum,
      `1.6·m/log2 n` with m = 10,553, gives R ≈ 1,126.
@@ -736,7 +741,7 @@ formulations. Apply every step; the
       admission policies' decisions, whose thresholds count too where they
       matter.
    2. Binding margin: the smallest move that crosses any decision boundary
-      (`classify_operational_scores` in the [receiver](../src/triad_receiver.cpp)).
+      (`classify_operational_scores` in the [receiver](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_receiver.cpp)).
       - *data or ambiguous with presence passing*
         (`operational_log_e ≥ operational_threshold`): `D` = the smaller of
         the separation distance `|separation − minimum|` and the presence
@@ -933,7 +938,7 @@ candidate, no lever yet). Times are from the linked records on an RTX PRO
 | Scaled FP16 lag-domain DFT | Isolated 1.33–1.88× faster; acquisition 3.543 → 4.103 s | Surrounding costs rose | Measure surrounding costs first | [Retained lessons](gpu-precision-controls.md#retained-lessons) |
 | FP16 Gram for small fine Grams | 184 µs against 119 µs batched FP64 and 33 µs direct FP64 | Tiny matrices; Grams are 0.3% of fine time | Large batched Grams only | [Qualification limits](gpu-precision-controls.md#existing-qualification-and-remaining-limits) |
 | Dense FP4 forms of FFT-structured stages | R ≈ 546 at n = 4,096 | Dense arithmetic growth | Small n or pruned outputs, proposal-only | [Eligibility step 5](#eligibility-procedure) |
-| Direct time-domain (Hankel) correlation GEMM for segmented timing: per phase M = A lags, K = r rows, N = frequencies of that phase (*derived*, not built) | At HF (r ≈ 20,714 and 7,333) `8·A·r` flops per frequency, about 1.7e18 in all: about 1,450 s even at the measured 1.15 PFLOP/s FP4 rate, against the 1,626 s stage. Per frequency at 60% of the derived peaks: TF32 4.4–12.4 µs, FP16 2.2–6.2 µs, FP4 0.54–1.52 µs, against 1.25 µs in the slot and 0.30 µs isolated | `R ≈ 0.0343·r` is far above break-even at these r, and the in-slot FFT penalty is unattributed | r under about 1,000 rows or far fewer arrivals; E3 gates. `cuda_segmented_timing_oracle` in [`test_triad_tensor.cpp`](../tests/test_triad_tensor.cpp) is the existing time-domain reference | [Step 5](#eligibility-procedure) |
+| Direct time-domain (Hankel) correlation GEMM for segmented timing: per phase M = A lags, K = r rows, N = frequencies of that phase (*derived*, not built) | At HF (r ≈ 20,714 and 7,333) `8·A·r` flops per frequency, about 1.7e18 in all: about 1,450 s even at the measured 1.15 PFLOP/s FP4 rate, against the 1,626 s stage. Per frequency at 60% of the derived peaks: TF32 4.4–12.4 µs, FP16 2.2–6.2 µs, FP4 0.54–1.52 µs, against 1.25 µs in the slot and 0.30 µs isolated | `R ≈ 0.0343·r` is far above break-even at these r, and the in-slot FFT penalty is unattributed | r under about 1,000 rows or far fewer arrivals; E3 gates. `cuda_segmented_timing_oracle` in [`test_triad_tensor.cpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tests/test_triad_tensor.cpp) is the existing time-domain reference | [Step 5](#eligibility-procedure) |
 | Similar-lag (proposal-qualified) gain ranks | Bit separation equals one rank map's evidence difference to about 1e-13 | Decisions would change | Not at those shapes | [Ranks](triad-gpu-optimization.md#signed-lag-ranks) |
 | Separate processes sharing one device | 3.0 s against 0.45–0.81 s per slot | Device contention | Never for one receiver | [Remaining costs](triad-gpu-optimization.md#remaining-costs-after-the-dense-search) |
 | Fine windows above 16 blocks | No gain on the matched slot | Owner and device each wait for the other | Another geometry | [Remaining fine costs](triad-gpu-optimization.md#remaining-fine-costs) |
@@ -1241,7 +1246,7 @@ both pairs) with the slot inside the noise band, or add pairs.
   unverified, and the 3–4× in-slot penalty is unattributed. Settle the
   passes with the kernel trace or a cold-buffer isolated timing before
   using the 400 s or the 200 s matrix-unit bound. The
-  CUDA sequence ([backend](../src/triad_tensor_backend.cpp),
+  CUDA sequence ([backend](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_tensor_backend.cpp),
   `score_segment_plan`): per block, host-to-device copies of the block's
   observation spectra and raw column from host vectors, a column kernel and
   one forward FFT; per tile of up to 128 frequencies a product kernel that
@@ -1324,7 +1329,7 @@ both pairs) with the slot inside the noise band, or add pairs.
   FP16 on the same card (683 won),
   and INT8's twice-FP16 rate moves the crossover higher still. The gate's
   proxy, padded multiply-adds at most 30 paired-FFT row stages
-  (`select_automatic_matrix` in the [CUDA backend](../src/triad_tensor_backend.cpp)),
+  (`select_automatic_matrix` in the [CUDA backend](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_tensor_backend.cpp)),
   records no calibration device; recalibrate it per architecture (INT8
   660.6 against 1,007.6 TOPS, 1,008 against 1,792 GB/s). Test: the record
   compared two binaries with the same 25-slot, three-owner `backlog`
@@ -1558,7 +1563,7 @@ The recurring misreadings are collected in [Common mistakes](#common-mistakes).
   `--slot-owners` (default `--workers`) matters only for `message` and
   `backlog`; `admission` ignores it.
 - The probe's host check (`complete_probe_slot` in the
-  [probe](../tools/triad-receiver-probe.cpp)) requires
+  [probe](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad-receiver-probe.cpp)) requires
   `receiver_slot_workspace` at the run's `--workers` to fit in the host
   limit less the controller footprint and `W − 1` worker stacks; otherwise
   the run ends "Native full-slot probe exceeds its local memory lease". The
@@ -1575,7 +1580,7 @@ The recurring misreadings are collected in [Common mistakes](#common-mistakes).
     `--device-memory-limit-bytes` there is no automatic frequency plan, so
     the session quotes the explicit workspace plus its 128 MiB compilation
     bound on the host (`coarse_host_bytes` in the
-    [Vulkan backend](../src/triad_vulkan_backend.cpp));
+    [Vulkan backend](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_backend.cpp));
   - on the SM 12.0 route the larger caches, 59,088,896 B per owner and
     once more in the reservation;
   - the gain rank's 6.8–72 MB per owner (71.6 MB on the holdout);
@@ -1587,8 +1592,8 @@ The recurring misreadings are collected in [Common mistakes](#common-mistakes).
   ceiling and those quotes. Run `plan` at the pod's `W` for each slot and
   record its quote.
 - Device memory fields mean different things per backend (code:
-  `Shared::charge` in the [Vulkan core](../src/triad_vulkan_core.hpp), the
-  allocator statistics in the [CUDA backend](../src/triad_tensor_backend.cpp)):
+  `Shared::charge` in the [Vulkan core](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_vulkan_core.hpp), the
+  allocator statistics in the [CUDA backend](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_tensor_backend.cpp)):
 
   | Field | CUDA build | Vulkan/OpenCL build |
   | --- | --- | --- |
@@ -1661,7 +1666,7 @@ rerun an item, and record every deviation before the run it affects.
 
 Use this when a candidate is built and gated locally (step 3,
 `./build.sh test triad`, its device tests added to
-[`triad_gpu_bundle.py`](../tools/triad_gpu_bundle.py), the bundle built,
+[`triad_gpu_bundle.py`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad_gpu_bundle.py), the bundle built,
 `plan` at the target `W`). Choose a candidate whose cheapest check (above)
 already supports it; if the attribution it depends on is missing, spend
 the pod on the no-code plan instead, or ship the candidate with its own
@@ -1780,7 +1785,7 @@ administrator can also allow hardware counters.
 First experiments, in order:
 1. Qualify `--backend cuda --cuda-segmented-timing on` on the 72 Hz/5×
    control and the holdout, then widen the `automatic_sm120` condition in
-   `TensorCoarse::plan_segmented` ([backend](../src/triad_tensor_backend.cpp)).
+   `TensorCoarse::plan_segmented` ([backend](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_tensor_backend.cpp)).
    Segmented timing is the largest challenging-slot stage; expect it to
    scale with memory bandwidth if it is bandwidth-bound (the 4090 has
    1,008 GB/s against 1,792), which the kernel trace must confirm. Once it

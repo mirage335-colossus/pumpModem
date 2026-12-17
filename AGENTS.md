@@ -2,10 +2,12 @@
 
 Use the [documentation index](docs/README.md) for maintained guidance. Check
 [the development contract](docs/development.md), [build and test stages](docs/building.md#testing-stages),
-and [current Robust architecture](docs/robust-current.md) before changing those areas.
+and the [Robust retirement and test mapping](docs/robust-retirement.md) before changing those areas.
 Search `src/`, `include/`, `tests/` and `cmake/` first when locating implementation.
 
-For Robust operating choices or algorithm changes, consult the
+Robust Modem is retired. Robust-only build, test and capacity procedures
+below concern historical revisions. Use the surviving modem groups and
+shared contract tests for current changes. For historical choices, consult the
 [operating guide and experimental lessons](docs/indexes/robust.md). Preserve
 notable positive, negative and conditional findings in the relevant maintained
 guide, including their source/geometry limits and when an alternative merits

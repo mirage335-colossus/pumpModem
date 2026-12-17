@@ -42,7 +42,7 @@ while True:
 READY_PEER = PEER.replace(
     '{"generation":"1","ack":"0"}',
     '{"version":1,"generation":"1","ack":"0","simulationStartup":{"state":"ready"},"controls":'
-    '[{"kind":"label","text":"Robust simulation ready"}]}',
+    '[{"kind":"label","text":"Matrix simulation ready"}]}',
 )
 
 
@@ -763,7 +763,7 @@ class SimulationStartupReadinessTests(unittest.TestCase):
         self.assertFalse(worker.ready)
 
     def test_ui_ready_label_does_not_override_pending_startup(self):
-        worker = self.start_worker([{'kind': 'label', 'text': 'Robust simulation ready'}], {'state': 'pending'})
+        worker = self.start_worker([{'kind': 'label', 'text': 'Matrix simulation ready'}], {'state': 'pending'})
         with self.assertRaisesRegex(browser_bridge._preview.PreviewError, 'Timed out waiting'):
             worker.wait_ready(timeout=.1)
 
@@ -875,7 +875,7 @@ class ManagedBrowserTests(unittest.TestCase):
         self.assertEqual(self.bridge.status(), ('waiting', ''))
         original = self.attach()
         first_snapshot = self.request('/output', None, original)
-        self.assertIn(b'Robust simulation ready', first_snapshot)
+        self.assertIn(b'Matrix simulation ready', first_snapshot)
         self.request('/input', frame(1, b'12345678'), original)
         self.assertIn(b'changed value', self.request('/output', None, original))
         with self.assertRaises(urllib.error.HTTPError) as sibling:
@@ -905,7 +905,7 @@ class ManagedBrowserTests(unittest.TestCase):
         refreshed = self.attach()
         self.assertIsNot(worker, self.bridge.server.worker)
         self.assertNotEqual(original, refreshed)
-        self.assertIn(b'Robust simulation ready', self.request('/output', None, refreshed))
+        self.assertIn(b'Matrix simulation ready', self.request('/output', None, refreshed))
 
     def test_simulation_relay_restores_native_audio_default_on_reload_and_new_server(self):
         lab = Path(__file__).resolve().parent

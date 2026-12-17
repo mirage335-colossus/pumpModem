@@ -41,6 +41,23 @@ def expected_single_carrier_samples(info, intervals, rolloff, quiet_samples, min
     return math.floor(symbols * info["sample_rate"] / baud) + 1 + quiet_samples
 
 
+class CommandRouting(unittest.TestCase):
+    def test_retired_commands_cannot_start_a_different_modem(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = pathlib.Path(directory) / "unexpected.wav"
+            for command in ("tx", "rx", "listen", "simulate", "estimate", "analyze-link",
+                            "status-tx", "status-rx", "--tx", "--rx"):
+                with self.subTest(command=command):
+                    result = subprocess.run([PUMP, command, "--output", str(output), "--help"],
+                                            capture_output=True, timeout=5)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b"Robust Modem has been retired", result.stderr)
+                    self.assertFalse(output.exists())
+        info = subprocess.run([PUMP, "fast-info", "--estimate-bytes", "10"],
+                              check=True, capture_output=True, timeout=10)
+        self.assertEqual(json.loads(info.stdout)["format"], "capacity")
+
+
 class FastCLI(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

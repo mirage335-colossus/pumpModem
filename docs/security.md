@@ -5,9 +5,8 @@ network endpoint, or command. Saving original received bytes requires an
 explicit local path. Current format, authentication, and completion guarantees
 are specific to each maintained service. See [Matrix](#matrix-messages),
 [Fast](fast-mode.md), [Legacy](legacy-modem.md) and [cryptography](crypto.md).
-Robust transmission and configured-calendar reception use the native C++
-GUI session and retain these shared presentation and input bounds.
-See [current scope](robust-current.md).
+Robust Modem has been retired. Its historical security limits are recorded
+below and in the [retirement record](robust-retirement.md).
 
 ## Received-content presentation
 
@@ -223,6 +222,11 @@ method, as described in [NIST SP 800-88 Rev. 2](https://csrc.nist.gov/pubs/sp/80
 Received content remains untrusted input. Fast does
 not execute attachments, and cryptoshredding does not make a recovered file
 immune to malware.
+## Historical Robust security limits
+
+The following describes the retired Robust protocol. It does not apply to
+Matrix, Fast or Legacy. See the service-specific contracts above.
+
 Private-key authenticated Robust messages have the same default
 clipboard and file-save policy. In public Robust mode the same 128-byte limit
 applies to exported ASCII raw bits, and saving requires private authentication.

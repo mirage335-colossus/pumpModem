@@ -1,5 +1,4 @@
-// Shared audio container utilities and GUI setting validation. Robust DSP lives
-// in the canonical triad backend; no single-carrier transmitter/receiver remains.
+// Shared WAV container utilities and display geometry validation.
 #include "datapump/modem.hpp"
 #include <algorithm>
 #include <cmath>
@@ -33,22 +32,6 @@ void discard(std::istream& in, std::size_t count) {
     std::array<char,4096> buffer{};
     while (count) { const auto n = std::min(count, buffer.size()); exact(in, buffer.data(), n); count -= n; }
 }
-}
-unsigned parse_symbol_burst_wait(std::string_view value) {
-    if(value=="off")return 0;
-    if(value=="1")return 1;
-    if(value=="2")return 2;
-    if(value=="3")return 3;
-    if(value=="5")return 5;
-    if(value=="10")return 10;
-    throw Error("Symbol_Burst accepts off, 1, 2, 3, 5 or 10 symbols");
-}
-unsigned parse_symbol_burst_random(std::string_view value) {
-    if(value=="0")return 0;
-    if(value=="1")return 1;
-    if(value=="2")return 2;
-    if(value=="3")return 3;
-    throw Error("Symbol_Burst random extra accepts 0, 1, 2 or 3 symbols");
 }
 void validate(const Config& c) {
     check(c.sample_rate>=64&&c.sample_rate<=120000000,"invalid sample rate");

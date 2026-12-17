@@ -1,9 +1,10 @@
 #pragma once
-#include "datapump/live.hpp"
 #include "datapump/modem.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
+#include <cstdint>
 #include <deque>
 #include <limits>
 #include <numbers>
@@ -12,29 +13,15 @@
 #include <vector>
 
 namespace datapump::gui::plots {
-// One completed public-slot observation. Missing/invalid evidence stays absent;
-// it is never drawn as a zero score. Bit values include the model and original
-// public-coordinate priors used in the aggregate operational log evidence.
-struct PatternEvidencePoint {
-    std::uint64_t slot=0;
-    std::optional<std::array<double,2>> bit_log_e;
-    std::optional<double> operational_log_e, operational_threshold;
-    std::optional<double> quiet_energy, quiet_threshold;
-    // Browser visibility result under the selected Wrong Key Admission
-    // policy. This presentation marker never modifies the score data above.
-    std::optional<bool> browser_admitted;
-    bool operator==(const PatternEvidencePoint&) const = default;
-};
-inline constexpr std::size_t pattern_evidence_capacity=64;
-
+inline constexpr std::size_t oscilloscope_history_samples = 2048;
 inline constexpr std::size_t waveform_kernel_radius = 32;
 // The live oscilloscope follows an environmental timebase, independent of the
 // expected carrier. Low-rate inputs default to half a second; ordinary audio
 // uses the retained 2048-sample capture. Zoom can inspect the complete tail.
 inline std::size_t oscilloscope_extent(std::uint32_t sample_rate,double zoom=1) {
     if(!sample_rate || !(zoom>0) || !std::isfinite(zoom))throw Error("invalid oscilloscope timebase");
-    return static_cast<std::size_t>(std::clamp(std::ceil(live::waveform_default_intervals(sample_rate)*zoom)+1,
-        2.,static_cast<double>(live::waveform_history_samples)));
+    return static_cast<std::size_t>(std::clamp(std::ceil(std::min<double>(oscilloscope_history_samples-1,sample_rate*.5)*zoom)+1,
+        2.,static_cast<double>(oscilloscope_history_samples)));
 }
 // Keep the original samples. A useful timebase prevents hundreds of carrier
 // cycles being rasterized into a few hundred pixels as an apparent square wave.

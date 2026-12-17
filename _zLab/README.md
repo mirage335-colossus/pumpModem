@@ -1,24 +1,14 @@
 # zLab for Data Pump modem simulations
 
-**Implementation status:** the developer tool integrates managed Linode and
-RunPod compute, simulation and finite Live/Duplex controls with the native
-worker and local audio companion. The shared GUI runs through an SSH relay to
-the same native application worker shipped in Linux portable builds. In
-Simulation, the application's modem selector offers Fast and Robust. Legacy
-uses physical audio and is unavailable in this mode. A short Robust RunPod
-simulation decoded `e` on both a
-full RTX PRO
-6000 Blackwell Server Edition and a full GeForce RTX 5090. Both used Vulkan for
-coarse search and the native CPU receiver for fine processing. Local tests
-exercised fake-device audio and one physical analog loopback.
-**Finite Live/Duplex with physical audio is still experimental and not
-qualified.** The live profile uses the native audio and transport components;
-the simulation bridge rejects audio frames. A fake-device transport test has
-covered capture stopping before a delayed drain, but delayed drain through the
-complete receiver, other physical routes and remote transport remain unqualified.
+The developer tool runs the shared native application on managed Linode or
+RunPod compute through an SSH relay. Simulation starts on Matrix Modem and
+also offers Fast Modem. Legacy uses physical audio. The experimental live
+profile retains a separate native audio companion and dated sample transport.
+Robust Modem is retired. Its earlier reception and hardware results below
+remain historical evidence and do not qualify Matrix or Fast.
+
 At the local deadline, zLab asks before deleting a Linode and requests cleanup
-automatically for a RunPod pod. The controller resumes pending termination
-checks at startup.
+automatically for a RunPod pod. Pending termination checks resume at startup.
 
 All cloud API calls, SSH and credential handling belong to the separate lab
 tool. This work does not add networking to Data Pump's modem, GUI, CLI or
@@ -69,8 +59,8 @@ zLab runs the native worker on the selected host so it can use that host's
 threads, RAM and supported GPU backends. When adding a modem, implement its
 simulation in the normal application and register its simulation capability
 in the shared modem selector. The selector and startup status reach zLab over
-the ordinary worker protocol. Finite Live/Duplex uses its dedicated dated
-audio provider for the local physical device.
+the ordinary worker protocol. The experimental live profile uses its dedicated dated audio provider for
+the local physical device.
 
 Enter the Linode or RunPod API key in its masked field. zLab stores both
 credentials in the gitignored `Cloud_API_Keys/` directory at the checkout
@@ -177,47 +167,21 @@ the deadline duration in **Advanced**.
 
 ### Use the prepared Linode for CPU development
 
-After **Start simulation** finishes preparing a Linode, open **Advanced** and
-choose **Copy SSH command**. Paste that command into a terminal while leaving
-zLab and the managed session open. The command uses zLab's verified host key
-and per-instance SSH identity to open the prepared workspace. The Linode
-native-cpu deployment builds `datapump-worker` and
-`build/lab/triad_receiver_probe`; it also includes the bounded native
-regression and manual-case drivers. The editable `_tests-RobustModem.md` file
-is deliberately excluded. You can run a brief relative regression that
-generates its own fixed inputs:
+After setup, choose **Advanced → Copy SSH command**. The command uses the
+verified host key and per-instance identity. Native CPU deployments build
+`datapump-worker`. To build the shared Matrix diagnostic tool in that same
+revision, use
 
 ```sh
 cd -P /workspace/pump-lab/current
-cmake --build build/lab --target triad_receiver_probe \
-  --parallel "$(python3 -B tools/build_capacity.py)"
-build/lab/triad_receiver_probe describe --backend cpu \
-  > /tmp/linode-cpu-description.json
-python3 tools/triad_abbreviated.py \
-  --probe build/lab/triad_receiver_probe --device cpu \
-  --benchmark-deadline-ms 60000 --output /tmp/triad-abbreviated.json
+cmake --build build/lab --target matrix_simulation --parallel 2
+build/lab/matrix_simulation --help
 ```
 
-The unbaselined abbreviated report records observations for a later matched
-comparison. Add `--baseline PATH` when repeating it against an applicable
-prior native report. It does not test communication sensitivity or establish
-complete-receiver capacity. For a selected manual calibration case, transfer
-an authorized case-list file over the verified SSH connection, then run:
-
-```sh
-python3 tools/triad_manual_cases.py \
-  --case-list /path/to/authorized-cases.md --case-index N \
-  --probe build/lab/triad_receiver_probe \
-  --output /tmp/linode-case-N.json
-```
-
-The full case list is still parsed and validated. Follow the [complete-work calibration workflow](../docs/robust-manual-capacity.md)
-for its required inputs, measurements, sensitivity trials and interpretation.
-Remote Linode results characterize that cloud allocation. Local calibration
-and local complete-receiver capacity claims still require measurements on the
-target computer. Retrieve results before terminating the instance. When you
-are ready to delete it, choose **End simulation** and approve termination.
-zLab removes its managed SSH material after Linode confirms deletion.
+The [Matrix guide](../docs/matrix-modem.md) describes planning, simulation
+and performance checks. Retrieve results before terminating the instance.
+Remote timings characterize the tested allocation. Local receiver capacity
+requires measurement on the target computer.
 
 The main controls keep the selected provider and compute visible while setup
 runs. Selecting an existing owned resource lets you retry worker setup.
@@ -229,22 +193,16 @@ Reloading starts a fresh
 simulation with default settings on the same resource. Loading modem settings
 inside a simulation keeps that worker in Simulation. **Audio error** opens
 at **Default**, and a loaded explicit allowance retains its value.
-**Robust setup** shows compute-host CPU, RAM, GPU and VRAM history.
+**Matrix Processing**, visible in Developer mode, shows stage work and
+compute-host CPU, RAM, GPU and VRAM history.
 Watch the selected row
 change to **Terminating** and the status confirm termination. If termination
 fails, select the affected resource and retry with **End simulation**.
 
-For DATA bits of at least a minute, the Console waterfall uses the first bit's
-duration for its time span and scrolls through later receiver samples once full.
-The caption shows the modeled-time range and averaging interval per row. The
-three-second waveform replay runs at its original pace while the final overview
-stays visible. Click the waterfall to see individual spectra every 45 ms across
-the latest 7.2 modeled seconds. The caption shows the end time of the displayed
-batch. Unavailable input appears blank.
-
-In the simulation, choose a **Carrier** preset or enter a frequency with
-units, such as `1850 Hz`. Presets are calculated for the current **Shift**.
-The receiver uses Carrier minus Shift as its audio frequency.
+Matrix plots and diagnostic text follow its configured waveform. Use
+**Replay speed**, **Replay** and the waterfall history controls to inspect a
+completed simulation. See the [Matrix GUI guide](../docs/gui-contract.md).
+Carrier is absolute physical frequency, including Shift.
 
 The resource list shows active and pending work. zLab keeps the ownership
 record when the provider cannot confirm deletion. For Linodes, it saves your
@@ -275,7 +233,8 @@ The arrow to the right of the dropdown refreshes stock and prices. Refresh
 keeps a manual selection while it is available. If that selection disappears,
 choose another option. Choices with confirmed stock precede choices with
 unknown stock. Multi-GPU options require stock for the exact count.
-The receiver currently uses one GPU per session on a multi-GPU pod.
+Matrix can distribute eligible work across physical GPUs. Stage counters
+and completed service time establish what actually ran.
 
 **Start simulation** checks the selected hardware, count, region and plan again when creating an instance. If stock
 is **none**, the app stops before confirmation. Otherwise, review the fresh
@@ -348,8 +307,7 @@ and reuse a compatible build cache on a low-cost persistent volume across
 planned runs. Include storage charges when comparing the total cost.
 The pod needs Python, CMake, a C++ toolchain,
 OpenSSL development headers and the relevant native build dependencies on the
-pod; CUDA additionally needs a compatible toolkit, driver and C++11-ABI
-CUDA-enabled LibTorch. The direct SSH port must be accessible and the account
+pod; CUDA additionally needs a compatible toolkit and driver. The direct SSH port must be accessible and the account
 public key must be installed on the pod. Confirm the exact host key through an
 independent trusted channel before putting it in `known_hosts`; scanning a key
 over the connection alone does not authenticate it. With the verified host and
@@ -363,7 +321,7 @@ python3 _zLab/deploy.py --host POD_HOST --port POD_PORT --user root \
 
 The RunPod GUI uses the same GPU-capable deployment for CPU and GPU pods. The deployer checks whether
 CUDA can discover the device inside the worker's socket restrictions. With
-compatible CUDA and LibTorch prerequisites and a passing probe, automatic mode
+compatible CUDA prerequisites and a passing probe, automatic mode
 builds CUDA and also prepares Vulkan for Matrix energy scoring. If optional
 Vulkan preparation or configuration fails, zLab retains CUDA and records why
 Vulkan is unavailable in the deployment receipt. If CUDA is unavailable,
@@ -374,11 +332,11 @@ device at runtime. Explicit `--mode vulkan` requires the NVIDIA manifest.
 On the supported Ubuntu 24.04 amd64 image the deployer installs missing
 Vulkan build dependencies from signed Ubuntu packages. If the main archive
 cannot supply its indices, deployment tries the signed Ubuntu security archive.
-When NVCC is present, the deployer also supplies OpenCL C headers and the signed
-Ubuntu ICD loader if needed. A compatible build embeds the offline Blackwell
-NVFP4 program and opens the system loader by absolute path to avoid a conflicting
-CUDA toolkit loader. The worker uses a deployment-private NVIDIA ICD and checks
-the selected accelerator before any FP4 work.
+The native CUDA discovery probe reads device capability, name and runtime
+inside the worker's socket restrictions. Matrix CUDA is built with
+`DATAPUMP_MATRIX_CUDA=ON`, without LibTorch. Vulkan and VkFFT remain available
+for Matrix scoring. The `DATAPUMP_TRIAD_VULKAN` build switch retains its old
+name for compatibility with existing caches and build profiles.
 The standalone CLI defaults to the same `--mode gpu` build. Older `--mode cpu`
 commands also request that build. Use `--mode cuda` to require CUDA or
 `--mode vulkan` to build the Vulkan worker
@@ -387,17 +345,9 @@ are present. This lets a CUDA-capable host run the Vulkan/OpenCL route for a
 matched comparison. A required CUDA build ends at the discovery check if
 the expected device cannot initialize.
 The CUDA build can use the Blackwell NVFP4 fine projection when its driver
-initializes in that environment. The tested stock RTX PRO 6000 worker scores
-eligible broad coarse searches with the OpenCL dense FP4 search and keeps
-Vulkan for the sessions that search declines. It uses OpenCL for qualified
-NVFP4 template projection at every worker allocation. CUDA discovery and Vulkan's
-CUDA import extensions fail with the socket filter active on that driver. See the
-[matched runtime checks](../docs/validation.md#blackwell-nvfp4-fine-projection--19-november-2026).
-For Robust, the worker checks the machine running the receiver for a usable
-physical GPU. **GPU** starts off and disabled during discovery, then starts
-checked when CUDA or a physical Vulkan device initializes. If discovery fails,
-receiver diagnostics give the reason. The relay's `--require-gpu` option selects
-Robust and requires its accelerator.
+initializes in that environment. Earlier Robust accelerated-search results are recorded in the
+[historical validation guide](../docs/validation.md). They do not establish
+Matrix's executed arithmetic or capacity.
 
 For Matrix, **GPU** enables automatic assignment. **Matrix Processing** shows
 the active mode, work completed by stage and any fallback. Use
@@ -500,24 +450,21 @@ If a managed simulation disconnects, the browser keeps a read-only copy of
 the last Matrix Test Suites report it received on that page. Copy it before
 reloading or closing the page. Unfinished rows have no final result.
 
-The short RunPod fixture covers one
-simulation configuration. On a full RTX PRO 6000 Blackwell Server Edition,
-automatic deployment installed the missing build dependencies and selected
-Vulkan. The remote worker performed 780 GPU coarse-search rows and decoded
-`e` through the shared GUI protocol. The run used the selected pod's
-console-verified SSH key. A Secure Cloud RTX 5090 with the default image also
-completed this fixture with 780 Vulkan search rows, DATA 0, 0, 1 and two
-scored QUIET slots. [RTX 5090 validation](../docs/validation.md#rtx-5090-pod-creation-and-simulation--19-november-2026)
-
-Run the bounded 3.6 Hz shared-GUI check through the anonymous-pipe relay.
-Set `LAB_SIMULATION_WORKER` to the built native worker if it is outside the
-default CLI worker build. On a managed GPU deployment, also set
-`LAB_SIMULATION_REQUIRE_GPU=1` to require positive executed GPU search rows.
-The fixture checks three DATA slots, two scored QUIET slots and decoded text.
+The opt-in relay fixtures exercise one Matrix DATA word and physically
+scored quiet through the same DPW1 worker used by the browser. They also
+check scope/waterfall delivery, replay without duplicate messages and clearing
+received state. The two fixtures select 62.5 Hz and 6.25 Hz rate/spacing on a
+strong no-spread acoustic link. Run either or both after building the worker.
 
 ```sh
-LAB_RUN_LOW_RATE_SIMULATION=1 python3 -B _zLab/test_simulation.py -v
+LAB_RUN_SIMULATION=1 LAB_RUN_LOW_RATE_SIMULATION=1 \
+  python3 -B _zLab/test_simulation.py -v
 ```
+
+Set `LAB_SIMULATION_WORKER` to an absolute worker path when the executable
+is outside `build/dev-cli-web`. The checks have a 120-second per-case
+deadline. Their actual run status belongs in the current validation record.
+They do not establish GPU execution, sensitivity or sustained capacity.
 
 The experimental `live` profile deploys a separate lab worker under
 `/workspace/pump-lab-live`; it can coexist with a simulation deployment. The
@@ -576,14 +523,13 @@ used for development did not have Tk installed. These GUI checks do not qualify
 a physical audio device or a managed cloud session. The source bundle is distinct
 from the local controller and its browser assets.
 
-One local CPU test exercised the relay and native worker with a strong, simple
-link and draft `e`: it observed three DATA decisions, two scored QUIET slots,
-and the decoded message. Run this bounded, opt-in fixture with
-`LAB_RUN_SIMULATION=1 python3 -m unittest discover -s _zLab -p test_simulation.py -v`.
-It is a single functional case with a four-logical-thread affinity cap, not
-remote, GPU, sensitivity or capacity qualification. The provider, SSH and
-browser tests likewise do not establish actual RunPod hardware identity or
-GPU work.
+## Historical Robust and transport findings
+
+The following observations predate retirement at source revision
+`3493d4fc6c30749ec881cd23db03bbe30159f198`. The source and removed fixtures
+can be inspected with `git show REVISION:PATH`. These results retain their
+original scope. Current relay reception checks use Matrix, while modem
+lifecycle checks use the Matrix, Fast and Legacy fixtures named below.
 
 An earlier CPU build from the extracted worker bundle passed its no-socket
 self-check and the complete `tests/test_web_worker.py` suite in Release mode.
@@ -679,7 +625,7 @@ reliability, sensitivity, receiver capacity, RunPod execution or GPU work.
 The remainder of this guide preserves the operating requirements, research
 findings and unfinished acceptance checks for the requested complete tool.
 
-## Start from a known experiment
+### Retired HF experiment findings
 
 | Question | Result to carry forward |
 | --- | --- |
@@ -688,15 +634,14 @@ findings and unfinished acceptance checks for the requested complete tool.
 | How is that different from an SNR threshold? | Target selects a whole-tile duration. Power, path loss and noise determine the physical C/N₀, which was −12.99 dB-Hz at 2 mW and +4 dB-Hz at 100 mW. At fixed 256.8 s the measured stable and severe passing powers differed by 18 dB. At 100 mW, lengthening a bit could increase DATA presence while still leaving its value ambiguous. |
 | Which comparison with FT8 was actually made? | In one stable matched-energy test, Robust delivered `e` in 4,964.55 s of input. Standard FT8 repeated the same alarm 228 times with no decoded message in 330 slots. The two decoders ran offline. Severe-channel FT8 superiority and live delivery latency remain open. |
 
-The [58 editable experiment entries](../_tests-RobustModem-HF-simulations-2026-11-18.md)
-include losses, timeouts, controls, bit-pattern and slot durations. Start with
-the [measured operating points](../docs/indexes/robust.md#low-power-hf-alarm-results)
-and the [native replay command](../docs/validation.md#reproducing-the-stable-alarm-and-severe-bit-tests).
-Use `plan` for a cheap geometry check, `admission` for one scored bit or silence,
-and `message` for the probe's fixed complete-message fixture. Preserve the
-distinction between a physical erasure, a resource refusal and an interrupted job.
+The original 58-row list is available at
+`3493d4fc:_tests-RobustModem-HF-simulations-2026-11-18.md`. The
+[measured operating points](../docs/indexes/robust.md#low-power-hf-alarm-results)
+and [recorded replay method](../docs/validation.md#reproducing-the-stable-alarm-and-severe-bit-tests)
+preserve model assumptions, failures, durations and controls. Those retired
+probes are no longer commands in the current application.
 
-## Historical RunPod performance and operating notes
+### Retired RunPod performance findings
 
 One pod with one native receiver is sufficient for one admitted job. The GUI
 can run locally without renting a pod during development. Additional pods can
@@ -739,16 +684,11 @@ for the proposed implementation. Keep measured results, conditional bounds
 and untested possibilities explicit when planning further work.
 [How to interpret future performance](../docs/triad-gpu-optimization.md#interpreting-future-performance-and-utilization).
 
-Follow the [RunPod deployment recipe](../docs/triad-performance.md#run-a-native-simulation-on-runpod)
-for selection, upload, native build, execution, retrieval and teardown. The
-campaign uploaded about 2 MB of allowlisted source and built on the pod. The
-[bundle builder](../tools/triad_gpu_bundle.py) packages the probe closure.
-The separate [lab bundle builder](bundle.py) adds the relay and the worker's
-native build closure; it is not the local GUI package. Exclude local keys,
-payloads, recordings, build trees and
-account records from source uploads. Cache large compatible dependencies on a
-network volume when that saves meaningful transfer/build time. Record who owns
-that volume and when it can be released.
+That campaign uploaded about 2 MB of source. Current uploads use the
+[neutral native source collector](../tools/native_source_bundle.py) and
+[lab bundle builder](bundle.py). Exclude keys, payloads, recordings, build
+trees and account records. Cache large compatible dependencies when useful
+and record ownership and cleanup of any persistent volume.
 
 The GUI provides a masked, editable RunPod API-key field with private local
 file storage. The API key authorizes pod management. SSH
@@ -788,45 +728,17 @@ launch. Closeout receipts of earlier campaigns, with instance counts, elapsed
 and summed compute time, charges and deletion confirmations, are kept
 privately outside the checkout.
 
-## Shared GUI controls and remaining requirements
+## Shared application and audio boundaries
 
-Bind controls to the production option IDs and validation. This includes
-editable numerical inputs and custom values as well as fixed dropdowns.
-The shared [console declaration](../src/gui/screen_console.cpp),
-[settings controller](../src/gui/controller.cpp) and [GUI contract](../docs/gui-contract.md#modems-and-current-availability)
-are the inventory for current choices and defaults.
-The [launch settings parser and formatter](../src/gui/launch_command.hpp)
-already handles many preset fields. Keep the draft, local audio choice and
-provider job settings separately typed. Send user-entered values as data.
+The ordinary worker hosts the same compiled application and GUI state used
+by the native adapters. Matrix's [Console declaration](../src/gui/matrix/screen.cpp)
+and [controller](../src/gui/matrix/controller.cpp) define its controls.
+Fast and Legacy have their own controllers. The [GUI contract](../docs/gui-contract.md)
+defines content restrictions and the supported lifecycle.
 
-| Controls or view | Implementation detail that matters |
-| --- | --- |
-| Encryption and key selection, Helper Carrier Callsign, Helper and DATA transmit power, path loss, noise | Preserve key and Helper policies, units and the Helper-off case. Separate simulated noise in dBm/Hz from the live input reference in dBFS/Hz. |
-| Clock sync, Region, Offset, audio error, base and shift oscillator, Doppler/delay spread, additional frequency-selective modulation, Margin | Preserve the public calendar, initial keyed ordinal and selected receiver search. Support stable simulation with the severe receiver search unchanged so the comparison is repeatable. |
-| Added Symbols, Spreading, FHSS, Symbol_Burst, Rate, Carrier, Shift, Target SNR | Added Symbols Off resolves to one native lane. Interleave selects the spreading factor. The GUI subtracts Shift from Carrier to obtain the DATA IF. For the HF fixture, Carrier is 30.001725 MHz and Shift is 30 MHz, yielding 1,725 Hz. Fake FCC is a baseband dwell schedule. Keep planned duration and slot cadence visible. |
-| Message and Binary | Reuse the shared editor for partial-byte raw bits, escaped text and the 16-byte editable binary prefix. Exact raw bits and text follow different native encode paths. Carry the actual draft through the job. [Binary editor](../src/gui/binary_editor.hpp) |
-| Signal Browser, Spectrum, Live waveform, Receiver input I/Q, Pattern evidence and Pattern steps | Render bounded observations and ordered score/quiet events from the running receiver. Preserve source, sample coordinates, gaps and admission outcomes. Use existing received-text restrictions in all outputs. [Session snapshots](../include/datapump/live.hpp) and [receive presentation](../docs/security.md#received-content-presentation) |
-| Simulation or finite Live/Duplex | Only live device I/O uses the selected audio device, left mono, right mono or stereo, TX volume and exclusive mode. Apply routing and final volume on the local physical device. Show negotiated format, drain and any discontinuity. |
-
-## Reuse the native session and keep networking in the lab
-
-For simulation, the existing Linux `datapump-worker --simulation-only` hosts the
-shared C++ application, settings, drafts and UI snapshots. Its permitted modes
-use simulated input and output. The live profile
-uses a lab-only native worker linked to the same modem and GPU libraries, with
-its dated-audio provider. The lab relay starts each with local anonymous pipes
-and forwards framed events over SSH. The workers reject terminal, named FIFO
-or socket-backed stdio and enforce a no-socket sandbox. Preserve that boundary
-when qualifying CUDA. The native probe is the reference for physical
-outcomes and backend counters. Its fixed `message` fixture cannot replace
-arbitrary GUI drafts, audio capture or diagnostic views.
-[Worker build and tests](../docs/building.md#browser-application-and-pipe-worker),
-[DPW1 framing](../docs/web-protocol.md) and [shared session API](../include/datapump/live.hpp).
-
-Start on Linux with the commands below from the repository root. The protocol
-test launches a local simulation worker, reads its GUI snapshot and exercises
-the pipes and shutdown behavior. This gives the lab launcher a working local
-peer before any RunPod integration.
+The Linux simulation worker uses anonymous DPW1 pipes and a no-socket
+sandbox. The lab host owns networking, trusted file selection and managed
+compute. Preserve these boundaries when testing drivers and accelerators.
 
 ```sh
 ./build.sh --cli --web-worker
@@ -834,73 +746,80 @@ build/dev-cli-web/datapump-worker --self-check
 python3 tests/test_web_worker.py build/dev-cli-web/datapump-worker
 ```
 
-For reproducible research jobs record source and binary identities, resolved
-settings, seed, channel law, calendar/ordinal, time and memory limits, and
-actual backend. The normal GUI simulation generates fresh noise. The probe
-supplies explicit seeds. Return bit duration, slot cadence, received or erased
-bits, quiet-slot completion, wall time by stage, sample counts and peak
-workspace. A dry run can show planning estimates before any paid execution.
-[Profile preparation](../include/datapump/robust_profile.hpp) and
-[native receiver probe](../tools/triad-receiver-probe.cpp).
+Each deployment receipt binds source, builder, binary, settings and resource
+limits. Actual backend use is reported by the modem. An assignment count is
+a batch count, and a compatible GPU is availability information. Compare
+complete receiver time, work and contention before attributing a speedup.
+See [DPW1 framing](../docs/web-protocol.md) and the
+[worker build guide](../docs/building.md#browser-application-and-pipe-worker).
 
-### Finite Live/Duplex with physical audio
+The experimental live profile plays and captures on the local native
+companion and processes the dated samples in the remote application.
+Configure explicit sample/byte limits and credible clock uncertainty for the
+whole episode. Network arrival time cannot date audio. Report playback
+drain, capture end, gaps, receiver completion and shutdown separately. A
+local EOF or cancellation does not establish a decoded message. Matrix's
+normal scored-quiet rules and Fast's observed completion rules still apply.
+The old Robust-specific finite-capture policy and GPU-required launch flag
+have been removed. Lab open frames preserve whether a caller actually
+declared a clock model and requested system-clock-following playback.
+Their optional trailing flags retain the original encoding when both are
+present. Timestamp quality still comes from the physical provider. Ordinary
+scheduled playback can report unavailable presentation timing. It acknowledges
+the date and fills its bounded PCM prebuffer before entering the provider's
+blocking wait. Strict follow-clock requests still require dated timing and
+register their date before acknowledging it. Capture always requires dates.
 
-The pod should generate the transmit waveform and process the captured input.
-The local machine plays it through the selected physical output and captures
-the physical input. Prebuffer enough playback to meet the device schedule.
-Start capture early enough for the public window and filter support. Keep
-it running through the two actual quiet slots required for completion. Bound
-the pending audio to that one transmitted episode, using the known local TX
-plan and explicit sample/byte limits. A remote processing backlog may drain
-after capture ends. Report TX drain, capture cutoff and receiver commit as
-separate events. Only receiver decisions can complete the message.
+At 48 kHz float32 mono, each audio direction requires 192,000 bytes/s before
+framing. Keep transport buffers bounded and preserve missing-sample and
+clock metadata. The independent audio transport tests retain delayed-credit,
+ordered drain, cancellation and early-EOF coverage. Matrix native duplex,
+Fast session and Legacy live tests exercise the surviving modem paths.
 
-Preserve local frame number, sample rate, UTC date and uncertainty, timing
-quality and discontinuities alongside each range of PCM. Network arrival time
-cannot date a sample. The current DPW1 capture frame contains stream position
-and PCM but lacks the provider UTC information required by Robust live RX.
-The lab's separate dated-audio boundary carries the required timing fields;
-its fake-device integration has been exercised, while physical timing and
-remote execution remain unqualified. Reject gaps or represent them as missing
-according to native receiver semantics.
-Use the existing native real-PCM projection, filter delay and validity
-tracking. An EOF, timeout or short capture must leave the result incomplete.
-[Native audio API](../include/datapump/audio.hpp), [dated live receiver](../src/live.cpp),
-[PCM conversion](../include/datapump/robust_audio_frontend.hpp) and
-[bounded device tool](../tools/triad-audio-stream.cpp).
+- [Matrix audio and duplex](../tests/test_matrix_audio.cpp),
+  [Matrix GUI duplex](../tests/test_gui_matrix_duplex.cpp).
+- [Fast session](../tests/test_fast_session.cpp) and
+  [Fast GUI live](../tests/test_gui_fast_live.cpp).
+- [Legacy GUI live](../tests/test_gui_legacy_live.cpp) and
+  [host audio](../tests/test_host_audio.cpp).
+- [Worker protocol](../tests/test_web_worker.py) and
+  [transport tests](audio/test_transport.py).
 
-Budget audio separately from the source archive. At 48 kHz one float32 mono
-stream uses 192,000 bytes/s, about 953 MB for the 4,964.55 s alarm, per
-direction before overhead. The experiment's 6 kHz complex modem rate is a
-different quantity. The current DPW1 frame limit is 8 MiB. Keep audio flowing
-when plots refresh, spool in bounded chunks and surface overruns. Verify
-actual local device behavior separately from simulated or offline replay.
-[Audio timeline and flow control](../docs/web-protocol.md#audio-timeline).
+An opt-in Matrix loopback check uses the actual native lab worker and the
+synthetic native companion. Build `datapump-lab-worker`,
+`datapump-lab-audio-test`, `datapump-lab-local-test` and
+`datapump-lab-audio-fixture` in the injected lab profile. The last target
+exists only in a full source checkout and is excluded from remote bundles.
 
-## Remaining acceptance checks
+```sh
+LAB_AUDIO_WORKER="$PWD/build/lab-local/datapump-lab-worker" \
+LAB_FAKE_AUDIO="$PWD/build/lab-local/datapump-lab-audio-fixture" \
+LAB_RUN_LIVE_E2E=1 LAB_RUN_LIVE_CANCEL=1 LAB_RUN_LIVE_EOF=1 \
+  python3 -B _zLab/audio/test_end_to_end.py
+```
 
-1. The local window, fake provider, native-worker simulation and component
-   boundaries have the scoped checks recorded above. Complete the comparison
-   of resolved settings and enabled choices with the production controller,
-   including custom values and partial-byte drafts. Verify independent packaging
-   and ordinary Data Pump targets with the lab absent.
-2. Beyond the short native `e` simulation already exercised, inspect all six
-   views, cancellation during setup and processing, and restart recovery in an
-   integrated GUI/provider session. Compare returned samples, settings and
-   decisions to a matched native reference. Reserve the long HF replay for a
-   question a short fixture cannot answer.
-3. The bounded native GPU simulation covers one full Blackwell Server Edition
-   and a full RTX 5090. Exercise the CPU choice as a CPU job and run the same
-   fixture on an RTX 4090. [Accelerator checks](../docs/gpu-precision-controls.md)
-   and [representative receiver hardware](../docs/triad-performance.md#representative-receiver-hardware).
-4. For Live/Duplex, the fake-device holdout and bounded transport backlog and
-   EOF checks have passed within the scopes above. Still qualify local PCM and
-   timestamps on a real device, then capture real playback on a loopback device
-   or physical audio path and replay it through the remote native receiver.
-   Compare with local decoding of that *same* capture. Qualify missing audio,
-   deliberately delayed complete-receiver processing, early EOF and device
-   cancellation on the applicable physical and network path. Show both quiet
-   slots in order before reporting delivery.
-   [Native session tests](../tests/test_gui_robust_live.cpp),
-   [worker protocol tests](../tests/test_web_worker.py) and
-   [host audio checks](../tests/test_host_audio.cpp).
+The bounded cases exercise an ordinary Matrix ten-bit word, scored quiet,
+continued duplex reception, cancellation before DATA and an early input end.
+They use real-time synthetic audio and a fixed strong acoustic declaration.
+During the retirement check, both native 62.5 Hz and 6.25 Hz relay
+simulations passed in 14.0 seconds total. The generic remote and companion
+C++ checks passed with both declared and absent clock models. The real-time
+Matrix loopback, pre-DATA cancellation and early-EOF cases passed in
+21.848 seconds total after the synthetic provider was changed to match native
+ordinary playback, with unavailable presentation timing and a schedule call
+that blocks until the epoch. An earlier 17.4-second pass used an optimistic
+nonblocking synthetic schedule. Both used a 200 ms relative-clock envelope and 1 ms local UTC
+uncertainty on one computer with full visible CPU affinity. The inherited
+5 ms envelope had failed under load. Cancellation can report an unverified
+synthetic output flush, and that test checks that no message is completed.
+It does not establish successful device reuse after such a failure.
+
+Only Matrix's real worker loopback is checked here. Legacy transmission has
+no dated schedule in this embedding, and Fast's native-rate FSK input requires
+a transport recipe that this lab provider does not supply. Their ordinary
+native modem checks remain separate. The earlier physical Robust result and
+transport component checks do not qualify Matrix/Fast reception over a remote
+physical audio route. Such a
+claim needs a matched local/remote capture, real device timing and explicit
+missing-audio, delayed-processing, EOF and cancellation checks. Ordinary
+simulation and package checks remain independently useful.

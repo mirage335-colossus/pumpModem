@@ -17,38 +17,26 @@ features still changes shared declarations/models only. The boundary test checks
 both dependency directions and prevents either frontend from acquiring the
 other's implementation. See [frontend interfaces](frontend-interfaces.md).
 
-## Native Robust session
+## Native modem sessions
 
-The shared controller owns `live::Session`, linked through
-`datapump_robust_session` to the canonical C++ transmitter, Helper, complete
-receiver and audio interfaces. `robust_profile` translates validated controls
-into one public profile and receiver configuration. The receiver's in-process
-slot owners share immutable native input buffers and divide one aggregate
-worker budget. There is no Python receiver or receiver subprocess in the GUI's
-operating path. See [native interfaces](robust-current.md#native-interfaces-and-ownership).
+Each modem owns its operating state. The application selects the controller,
+routes platform replies to their original owner and polls asynchronous work
+through shutdown. Fast is the ordinary desktop default. An explicit simulation
+launch starts Matrix. The simulation-only worker restricts the choice to Matrix
+and Fast. See [retirement and regression coverage](robust-retirement.md).
 
-Preparation and device operations run outside the GUI thread. Receiver ingress,
-ordered commit, codec state and bounded snapshots belong to the session, never
-the audio callback or toolkit adapter. Cancellation requests invalidate the
-owning generation; completion retains resource ownership until workers stop.
-The application polls readiness to close rather than blocking the interface on
-receiver joins. Fast is the default active modem; inactive Robust sessions do
-not reserve capture devices. Active-mode changes and asynchronous key loads
-must preserve the requested state without temporary use of another key.
-
-Robust setup exposes the configured public calendar and local live-noise model.
-The shared declaration controls their validation and availability on every
-frontend. Plots receive actual bounded waveform, spectrum, receiver I/Q and
-native score/step snapshots. A view cannot fabricate receive evidence from
-simulation settings or transmitter truth. Current integration and validation
-limits are in [the validation record](validation.md#native-gui-integration).
+Audio ownership must transfer only when the previous owner is idle. Keyfile
+entropy capture also waits for idle audio. A pending key load must never
+substitute a temporary key. Changing the selected modem invalidates outstanding
+clipboard permissions. Plots use the selected controller's bounded snapshots.
+Simulated transmit previews must remain distinguishable from receiver evidence.
 
 ## Ownership
 
 | Shared module | Responsibility |
 | --- | --- |
 | `application.hpp` | Backend-facing facade; controller, workers and bitmap producers are private to its implementation. |
-| `application.cpp`, `fast/controller.*`, `fast/screen.*`, `legacy/*` | Shared mode host and independent Fast/Legacy state and screens. Existing engines remain polled; native service routes retain owner/generation and idle audio ownership prevents overlap. Legacy owns its auto-listen/simplex text workflow. Regular waveform and pending-reception policy remain in the existing controller/service. |
+| `fast/*`, `matrix/*`, `legacy/*` | Modem-specific controls, drafts, commands, audio ownership, live and simulation state where supported, history and plots. |
 | `ui_contract.hpp` | Control, page, field, command, record and service vocabulary. |
 | `ui_document.hpp`, `bitmap.hpp` | Generic document nodes and opaque `BitmapSource` pixel handles, without domain factories. |
 | `control_binding.hpp` | Declaration-order control groups and menu identity by page or persistent scope, plus instance. |
@@ -66,12 +54,9 @@ limits are in [the validation record](validation.md#native-gui-integration).
 | `theme.hpp`, `presentation_palette.hpp` | Shared widget states (border, hover, focus, selection, disabled and dialog colors), semantic text/document tones and fills. |
 | `screen_console.cpp` | Window/page titles, controls, bindings, menus, help, submit/activation/gesture policies. |
 | `desktop_layout.hpp`, `control_layout.hpp`, `cell_layout.hpp` | Desktop geometry, label/editor/preset/caption placement, and record cell/content extents in logical units. |
-| `controller.cpp` | Authoritative drafts, validation, settings, native Robust session, commands, key/file state, reception and eligibility. |
-| `record_presentations.hpp` | Signal/file records, including frequency, status, reception quality, text, tone and activation eligibility. |
-| `inspection_page.hpp` | Inspection section order, cards, tables, pagination and native text around plot snapshots. |
-| `link_planner_model.*`, `link_planner_page.*` | Bounded link previews, native planner controls and labels, logarithmic plot snapshots and model details. |
-| `launch_command.*` | Settings-only command parsing and formatting shared by GUI launch and the planner's copy/load editor; no process execution or shell expansion. |
-| `bitmap_sources.hpp`, `plot_render.cpp` | Shared snapshots, captions, error overlays, invalidation and pixel producers. |
+| `controller.cpp` | Audio device discovery and Matrix keyfile services, including entropy capture, readiness and cancellation. |
+| `launch_command.*` | Matrix link command parsing and formatting for GUI launch and the Console editor, without shell expansion or process execution. |
+| `plot_render.cpp`, `plot_data.hpp` | Shared pixel drawing and plot data used by the modem-specific views. |
 | `application.cpp` | Control/menu presentation and dispatch, validated edits/presets, launch parsing, lifecycle, submission/record dispatch, document caching and common self-check/smoke orchestration. |
 | `gui_smoke.cpp` | The same application workflow checks for both native backends and the headless harness. |
 
@@ -98,17 +83,10 @@ it remains selectable and scrollable while rejecting edits and paste. The
 flag defaults to false, preserving all existing editors. Native adapters share
 the same Legacy declarations, text presentation and waterfall snapshots.
 
-The planner command editor is an ordinary document-only multiline control.
-Its shared declaration makes Enter insert a newline and Tab navigate to the
-next control. Retained native editors preserve selection, caret and uncommitted
-text across document updates. Adapters keep glyphs, selection, hit testing and
-caret reveal in the same scrolled coordinates and pass a wheel event to the
-containing document when the editor cannot scroll further.
-The controller stages imported settings, including the derived link channel,
-and preflights live-session validation before committing fields or configuration.
-Parsing and validation errors therefore preserve both the existing settings and
-the pasted command. Successful loads use the ordinary configuration path and
-do not submit the message.
+The Matrix Console link command is a multiline settings editor available
+in Developer mode. Importing a command validates link parameters without
+submitting the draft. Native adapters keep selection, hit testing and caret
+reveal in the same scrolled coordinates.
 
 Full-window views use `OverlayDefinition.controls`, the same `Control` vocabulary
 and native factories as the desktop. Edit the QR view in `screen_overlay.hpp`:
@@ -149,14 +127,12 @@ through the list's horizontal scroll container.
 
 ## Adding functionality once
 
-1. Add the application's field/command binding and its state/action mapping in
-   `ui_contract.hpp` and `controller.cpp` when needed.
-2. Add or edit the control declaration in `screen_console.cpp`. Put its label,
-   help, submission, activation and optional native gestures there. Use a shared
-   desktop slot, or the generic ordered-row layout for a new arrangement.
-3. For richer content, add record cells in `record_presentations.hpp` or generic
-   document nodes in `inspection_page.hpp`. Put new image production and captions
-   in shared bitmap code.
+1. Declare new field or command identifiers in `ui_contract.hpp` and map
+   their state and actions in the relevant modem controller.
+2. Add the control, help and interaction policies to the modem's `screen.cpp`
+   or shared `screen_console.cpp`. Use a shared desktop slot or ordered row.
+3. Build richer views from record cells, generic document nodes and bitmap
+   producers. Keep modem-specific labels and data in the modem's own code.
 4. Test the shared behavior and run the same workflow in both backend builds.
 
 These edits require no adapter changes when they use existing primitives and
@@ -279,9 +255,8 @@ rectangles with padded strides and multiple formats. `gui_document_layout` and
 `gui_interactions` test geometry and event policy without a toolkit, including
 record arrow navigation, disabled rows, Space/Enter, double-click identity and
 activation-on-selection, along with record tail following, history retention and
-selection visibility. `gui_application` covers control/menu presentation,
-dispatch, stale submission callbacks, preset validation and persistent menu
-grouping. Native tests verify that those descriptions reach real widgets,
+selection visibility. `gui_native_policy` covers mode selection, editing and received content.
+`gui_launch_command` exercises settings validation. Native tests verify that those descriptions reach real widgets,
 refresh existing control labels and dispatch callbacks.
 Additional cases cover stale choice/toggle/gesture callbacks, shared UTF-8 edit
 proposals, record widths, zero/large stretch weights, exhausted control space,
@@ -305,28 +280,14 @@ the complete shared smoke through the production executable. This keeps the
 workflow's initial state and clock independent of native probe duration, and
 avoids maintaining a second workflow lifecycle in an adapter's test code.
 
-The replacement/cancellation smoke fixture controls only its replay presentation
-clock. It advances after observed GUI polls until the existing pending-row and
-frame prerequisites are satisfied, then holds while preparing the replacement.
-This lets the test issue replacement and cancellation before completion even
-when native painting takes longer than the normal three-second replay. The
-sampled computation, real workload deadlines and ordinary completion/cadence
-checks retain their existing clocks. Normal application sessions use the
-unchanged real-time replay clock. The focused
-`test_gui_controller --replay-interruption` regression demonstrates the original
-completion-before-cancel schedule and verifies both interruptions with delayed
-polls, retaining the no-late-content assertions.
-
-Rev replay/waterfall display cadence is advisory. The shared smoke measures
-the existing elapsed/frame/change/progress targets and emits
-`WARNING REV_REPLAY_CADENCE:` for Rev misses; FLTK retains its strict cadence
-check. Physical observations, pending-message identity, chronological frames,
-source/bitmap agreement and content/completion checks remain hard requirements.
-The display warning must stay visible in logs and release `warning.log` without
-turning low framerate into a failed build or certification.
+The native smoke checks a Matrix draft, raw bits, display changes, modem
+selection and unique screen bindings. It starts no physical audio and makes
+no reception claim. The separate `gui_matrix` suite runs the receiver,
+clears work in progress and checks that discarded results stay gone. It
+also verifies replay of a subsequent word after scored quiet.
 
 The CI GUI-contract matrix builds **both FLTK and Rev** and runs the same shared
-suite and simulation workflow, plus their native conformance tests on a private
+suite and application smoke check, plus their native conformance tests on a private
 display. Register display-dependent tests explicitly with
 `-DDATAPUMP_TEST_NATIVE_GUI=ON`, then run:
 
@@ -346,8 +307,7 @@ For the canonical wrapper profiles, use `./build.sh test gui` for headless GUI
 coverage and `./build.sh test native` inside a private display for the native
 checks. Add `--backend rev` for Rev. Both commands build their prerequisites;
 ordinary application builds omit the native test executables.
-Successful smoke runs remove their automatically created temporary fixtures;
-failed-run evidence and explicitly selected `--smoke-dir` output are retained.
+The shared smoke works in memory and reports its result on standard output.
 
 See [GUI contract](gui-contract.md) for the vocabulary and
 [Rev backend](rev-backend.md) for its pinned source, toolchain and software-GL

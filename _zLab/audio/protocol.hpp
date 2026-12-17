@@ -29,6 +29,10 @@ struct Message {
     double passband=0, uncertainty=0, seconds_per_frame=0, rate_uncertainty=0;
     double clock_extrapolation=0, clock_phase=0, provider_floor=0, utc_fraction=0;
     double clock_halfwidth=0, clock_slew=0, gain=0, max_utc_error=0, lag=0, epoch=0;
+    // The original open frames always declared a clock and requested timed
+    // playback. Optional trailing flags preserve absence for ordinary Matrix
+    // audio without changing the encoding of existing declared-clock frames.
+    bool has_clock_policy=true, follow_system_clock=true;
     std::vector<float> pcm;
     std::string reason;
 };
@@ -55,6 +59,8 @@ inline void check_clock(const Message& m) {
     finite(m.clock_halfwidth);finite(m.clock_slew);finite(m.clock_phase);
     check(m.clock_halfwidth>=0 && m.clock_halfwidth<1 && m.clock_slew>=0 &&
           m.clock_slew<=.001 && m.clock_phase>=0,"invalid lab audio clock policy");
+    check(m.has_clock_policy || (m.clock_halfwidth==0 && m.clock_slew==0 && m.clock_phase==0),
+          "undeclared lab clock has nonzero bounds");
 }
 inline void check_rate(std::uint32_t r) {check(r>=64 && r<=120000000,"invalid lab audio sample rate");}
 inline void check_format(const Message& m) {
@@ -74,13 +80,18 @@ inline wire::Frame encode(const Message& m) {
     switch(m.kind) {
     case Kind::capture_open:
         check_rate(m.logical_rate);check_bool(m.exclusive);check_clock(m);
-        w.u32(m.logical_rate);w.u32(m.exclusive);w.f64(m.clock_halfwidth);w.f64(m.clock_slew);w.f64(m.clock_phase);break;
+        w.u32(m.logical_rate);w.u32(m.exclusive);w.f64(m.clock_halfwidth);w.f64(m.clock_slew);w.f64(m.clock_phase);
+        if(!m.has_clock_policy)w.u32(0);
+        break;
     case Kind::playback_open:
         check_rate(m.logical_rate);check_bool(m.exclusive);check(m.channel<=2,"invalid lab output channel");check_clock(m);
         finite(m.gain);finite(m.max_utc_error);finite(m.lag);
         check(m.gain>=0 && m.max_utc_error>=0 && m.lag>=0,"invalid lab output settings");
         w.u32(m.logical_rate);w.u32(m.channel);w.u32(m.exclusive);w.f64(m.gain);w.f64(m.max_utc_error);w.f64(m.lag);
-        w.f64(m.clock_halfwidth);w.f64(m.clock_slew);w.f64(m.clock_phase);break;
+        w.f64(m.clock_halfwidth);w.f64(m.clock_slew);w.f64(m.clock_phase);
+        if(!m.has_clock_policy || !m.follow_system_clock)
+            w.u32((m.has_clock_policy?1U:0U)|(m.follow_system_clock?2U:0U));
+        break;
     case Kind::playback_schedule: finite(m.epoch);check(m.epoch>=0,"invalid lab output epoch");w.f64(m.epoch);break;
     case Kind::capture_cutoff: w.u64(m.first_frame);break;
     case Kind::playback_pcm: w.u64(m.first_frame);put_pcm(w,m);break;
@@ -113,10 +124,13 @@ inline Message decode(const wire::Frame& frame) {
     switch(m.kind) {
     case Kind::capture_open:
         m.logical_rate=r.u32();m.exclusive=r.u32();m.clock_halfwidth=r.f64();m.clock_slew=r.f64();m.clock_phase=r.f64();
+        if(!r.empty()){const auto flags=r.u32();check_bool(flags);m.has_clock_policy=flags!=0;}
         check_rate(m.logical_rate);check_bool(m.exclusive);check_clock(m);break;
     case Kind::playback_open:
         m.logical_rate=r.u32();m.channel=r.u32();m.exclusive=r.u32();m.gain=r.f64();m.max_utc_error=r.f64();m.lag=r.f64();
         m.clock_halfwidth=r.f64();m.clock_slew=r.f64();m.clock_phase=r.f64();
+        if(!r.empty()){const auto flags=r.u32();check(flags<=3,"invalid lab playback policy flags");
+            m.has_clock_policy=flags&1;m.follow_system_clock=flags&2;}
         check_rate(m.logical_rate);check_bool(m.exclusive);check(m.channel<=2,"invalid lab output channel");check_clock(m);
         finite(m.gain);finite(m.max_utc_error);finite(m.lag);check(m.gain>=0 && m.max_utc_error>=0 && m.lag>=0,"invalid lab output settings");break;
     case Kind::playback_schedule:m.epoch=r.f64();finite(m.epoch);check(m.epoch>=0,"invalid lab output epoch");break;

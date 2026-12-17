@@ -1,5 +1,10 @@
 # Robust computational checks
 
+> Robust-specific commands, targets and results here refer to the
+> [pre-retirement implementation](robust-retirement.md).
+> Use the [current build guide](building.md#matrix-modem-accelerators)
+> for Matrix accelerator checks.
+
 The operating modem and measured receiver are the same compiled C++ stack.
 Python's standard library orchestrates native probes and analyzes receipts; it
 contains no second receiver DSP implementation. The default application requires
@@ -623,7 +628,7 @@ the range measured above. No run on that host has tested the
 explanation directly.
 
 Code that runs once per sample now uses the forms in
-[`triad_coordinate.hpp`](../src/triad_coordinate.hpp). They return exactly
+[`triad_coordinate.hpp`](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/src/triad_coordinate.hpp). They return exactly
 the standard values without writing the control word. The changed channel
 executes 44 switches in a whole slot, all in its construction. The pattern
 source executed 478 for the severe slot's signal, 388 of them in its chip
@@ -893,7 +898,7 @@ scp -P "$POD_PORT" "$stage/source.tar.gz" "$stage/source.sha256" "$POD_HOST:/wor
 ssh -p "$POD_PORT" "$POD_HOST"
 ```
 
-The [bundler](../tools/triad_gpu_bundle.py) includes CMake, native `src/`
+The [bundler](https://github.com/mirage335-colossus/pumpModem/blob/3493d4fc6c30749ec881cd23db03bbe30159f198/tools/triad_gpu_bundle.py) includes CMake, native `src/`
 and `include/`, selected probe tools and tests, and pinned XZ, VkFFT and QR
 sources. This closure builds the receiver and bounded native checks. Use the
 full checkout for the general test suite. On the Pod, verify the archive

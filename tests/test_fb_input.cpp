@@ -125,14 +125,14 @@ void queued_taps() {
     queue(at(SDL_FINGERDOWN,5));queue(mouse(SDL_MOUSEBUTTONDOWN,id,SDL_TOUCH_MOUSEID,box.x+10,box.y+10));
     queue(at(SDL_FINGERDOWN,1,12));queue(at(SDL_FINGERUP,1,12));queue(at(SDL_FINGERMOTION,1));
     queue(up);queue(mouse(SDL_MOUSEBUTTONUP,id,SDL_TOUCH_MOUSEID,box.x+10,box.y+10));drain();
-    require(app.field(ui::Field::fast_mode).selected=="robust","touch did not advance modem exactly once");
+    require(app.field(ui::Field::fast_mode).selected=="legacy","touch did not advance modem exactly once");
     require(scene_text(session,"TUNE "),"motion or extra finger changed MFD bank");
     queue(at(SDL_FINGERDOWN,1));queue(at(SDL_FINGERUP,1));drain();
     require(scene_text(session,"ACTIONS "),"finger tap did not change bank");
     // A held finger loses ownership on focus loss; its trailing motion is inert.
     queue(at(SDL_FINGERDOWN,1));SDL_Event lost{};lost.type=SDL_WINDOWEVENT;lost.window.windowID=id;lost.window.event=SDL_WINDOWEVENT_FOCUS_LOST;
     queue(lost);queue(at(SDL_FINGERMOTION,5));queue(at(SDL_FINGERUP,5));drain();
-    require(scene_text(session,"TUNE ")&&app.field(ui::Field::fast_mode).selected=="robust","cancelled gesture activated a key");
+    require(scene_text(session,"TUNE ")&&app.field(ui::Field::fast_mode).selected=="legacy","cancelled gesture activated a key");
     // Resize, then use normalized coordinates of the new right edge.
     SDL_SetWindowSize(window.get(),900,600);session.resize({900,600,{8,18}});session.tick();
     queue(at(SDL_FINGERDOWN,1));queue(at(SDL_FINGERUP,1));drain();
@@ -141,7 +141,7 @@ void queued_taps() {
     require(scene_text(session,"TUNE "),"genuine mouse no longer activates bezel");
     surface::Event help;help.type=surface::Event::Type::key;help.key=surface::Key::help;session.input(help);session.tick();
     queue(at(SDL_FINGERDOWN,5));queue(at(SDL_FINGERUP,5));drain();
-    require(app.field(ui::Field::fast_mode).selected=="robust","modal touch activated background");
+    require(app.field(ui::Field::fast_mode).selected=="legacy","modal touch activated background");
     queue(at(SDL_FINGERDOWN,1));queue(at(SDL_FINGERUP,1));drain();
     require(!scene_text(session,"BACK"),"touch could not dismiss help");app.close();
 }

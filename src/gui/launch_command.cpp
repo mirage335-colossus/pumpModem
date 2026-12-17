@@ -5,11 +5,9 @@
 #include "datapump/clock_sync.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/fec_channel.hpp"
-#include "datapump/wrong_key_admission.hpp"
 #include <algorithm>
 #include <array>
 #include <charconv>
-#include <chrono>
 #include <cctype>
 #include <cmath>
 #include <limits>
@@ -101,21 +99,6 @@ std::string matrix_aux_only(std::string_view text) {
        text=="40W"||text=="4W"||text=="100mW"||text=="2mW")return std::string(text);
     invalid("--aux-only must be Off, +3dB, -3dB, -20dB, 40W, 4W, 100mW, or 2mW.");
 }
-unsigned workspace(std::string_view text) {
-    if(text=="auto")return 0;
-    if(!text.empty()&&text.back()=='%')text.remove_suffix(1);
-    if(text=="25")return 25;
-    if(text=="50")return 50;
-    if(text=="75")return 75;
-    invalid("--dsp-workspace must be auto, 25%, 50%, or 75%.");
-}
-std::uint64_t unsigned_integer(std::string_view text,std::string_view flag) {
-    std::uint64_t value=0;
-    const auto parsed=std::from_chars(text.data(),text.data()+text.size(),value);
-    if(text.empty()||parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size())
-        invalid(std::string(flag)+" requires an unsigned integer.");
-    return value;
-}
 double frequency(std::string_view text,std::string_view flag,double low,bool allow_zero=false,
                  double high=30000000) {
     const auto value=frequency_input::parse(text);
@@ -123,11 +106,6 @@ double frequency(std::string_view text,std::string_view flag,double low,bool all
     if(*value<low||(!allow_zero&&*value<=0)||*value>high)
         invalid(std::string(flag)+" is outside its supported frequency range.");
     return *value;
-}
-std::uint32_t checked_audio_sample_rate(double value) {
-    if(value<65||value>192000||value!=std::trunc(value)||static_cast<std::uint32_t>(value)%5)
-        invalid("Audio sample rate must be a whole multiple of 5 Hz from 65 Hz through 192 kHz.");
-    return static_cast<std::uint32_t>(value);
 }
 std::string numeric(double value) {
     if(!std::isfinite(value))invalid("Cannot format a non-finite launch setting.");
@@ -155,7 +133,7 @@ std::string quoted_argument(std::string_view value) {
     }
     return result+"'";
 }
-void validate_arguments(std::span<const std::string> arguments,bool matrix=false) {
+void validate_arguments(std::span<const std::string> arguments) {
     if(arguments.empty())invalid("Enter a launch command or settings flags.");
     if(arguments.size()>maximum_arguments)invalid("Launch command has too many arguments.");
     std::size_t total=0;
@@ -165,13 +143,13 @@ void validate_arguments(std::span<const std::string> arguments,bool matrix=false
         std::string_view value=argument;
         const bool separate_list=next_is_list&&!value.starts_with("--");
         next_is_list=false;
-        if(matrix&&(value=="--fhss-list"||value.starts_with("--fhss-list="))) {
+        if(value=="--fhss-list"||value.starts_with("--fhss-list=")) {
             if(list_seen)invalid("Repeated Matrix link option: --fhss-list.");
             list_seen=true;
             next_is_list=value=="--fhss-list";
         }
         // Only the bounded list payload is outside the ordinary argument budget.
-        if(separate_list||(matrix&&value.starts_with("--fhss-list="))) {
+        if(separate_list||value.starts_with("--fhss-list=")) {
             const auto prefix=separate_list?0:std::string_view("--fhss-list=").size();
             if(value.size()-prefix>fhss::matrix_list_byte_limit)invalid("Matrix FHSS list exceeds 16384 bytes.");
             value=value.substr(0,prefix);
@@ -180,8 +158,8 @@ void validate_arguments(std::span<const std::string> arguments,bool matrix=false
         total+=value.size();
     }
 }
-std::vector<std::string> setting_tokens(std::string_view command,bool matrix=false) {
-    auto arguments=tokenize(command,matrix?maximum_matrix_command_size:maximum_command_size);
+std::vector<std::string> setting_tokens(std::string_view command) {
+    auto arguments=tokenize(command,maximum_matrix_command_size);
     // The executable token is optional and never executed or inspected.
     if(!arguments.empty()&&arguments.front().empty())invalid("Launch command has an empty executable name.");
     if(!arguments.empty()&&!std::string_view(arguments.front()).starts_with("--"))arguments.erase(arguments.begin());
@@ -229,318 +207,6 @@ std::string matrix_fhss_dwell(std::string_view value) {
 }
 
 std::string format_number(double value) { return numeric(value); }
-
-void validate_key_selection(const Patch& settings) {
-    if(settings.keyset=="none"||settings.tx_key=="none")
-        invalid("Robust Modem requires a key. Use --keyset amateur or --keyfile PATH. Remove any --tx-key none option.");
-    if(settings.keyset&&settings.keyset!="amateur")invalid("--keyset must be amateur.");
-    if(settings.tx_key&&settings.tx_key!="named")invalid("--tx-key must be named.");
-    if(settings.keyset&&settings.keyfile)invalid("--keyset conflicts with --keyfile.");
-}
-
-std::uint32_t parse_audio_sample_rate(std::string_view value) {
-    if(value=="auto")return 0;
-    return checked_audio_sample_rate(frequency_input::parse(value).value_or(0));
-}
-
-std::uint64_t parse_calendar_epoch(std::string_view value) {
-    constexpr std::string_view usage="Use auto, UTC seconds from 6 through 4294967289, YYYY-MM-DD HH:MM:SS, or YYYY-MM-DDTHH:MM:SSZ.";
-    if(value=="none")return 0;
-    const auto check_range=[&](std::uint64_t seconds) {
-        if(seconds&&(seconds<6||seconds>4294967289ULL))
-            invalid("Calendar epoch is outside its supported range. "+std::string(usage));
-        return seconds;
-    };
-    if(!value.empty()&&std::all_of(value.begin(),value.end(),[](unsigned char ch){return ch>='0'&&ch<='9';})) {
-        std::uint64_t seconds=0;
-        const auto parsed=std::from_chars(value.data(),value.data()+value.size(),seconds);
-        if(parsed.ec!=std::errc{}||parsed.ptr!=value.data()+value.size())
-            invalid("Calendar epoch is outside its supported range. "+std::string(usage));
-        return check_range(seconds);
-    }
-
-    const bool spaced=value.size()==19&&value[10]==' ';
-    const bool iso=value.size()==20&&value[10]=='T'&&value[19]=='Z';
-    const bool delimiters=(spaced||iso)&&value[4]=='-'&&value[7]=='-'&&value[13]==':'&&value[16]==':';
-    const auto digits=[](std::string_view text,int& out) {
-        if(text.empty()||!std::all_of(text.begin(),text.end(),[](unsigned char ch){return ch>='0'&&ch<='9';}))return false;
-        const auto parsed=std::from_chars(text.data(),text.data()+text.size(),out);
-        return parsed.ec==std::errc{}&&parsed.ptr==text.data()+text.size();
-    };
-    int year=0,month=0,day=0,hour=0,minute=0,second=0;
-    if(!delimiters||!digits(value.substr(0,4),year)||!digits(value.substr(5,2),month)||
-       !digits(value.substr(8,2),day)||!digits(value.substr(11,2),hour)||
-       !digits(value.substr(14,2),minute)||!digits(value.substr(17,2),second))
-        invalid("Calendar epoch is invalid. "+std::string(usage));
-    const std::chrono::year_month_day date{std::chrono::year{year},std::chrono::month{static_cast<unsigned>(month)},
-                                           std::chrono::day{static_cast<unsigned>(day)}};
-    if(!date.ok()||hour>23||minute>59||second>59)
-        invalid("Calendar epoch must be a real UTC date and time (seconds 00–59). "+std::string(usage));
-    const auto duration=std::chrono::sys_days{date}.time_since_epoch()+std::chrono::hours{hour}+
-                        std::chrono::minutes{minute}+std::chrono::seconds{second};
-    const auto seconds=std::chrono::duration_cast<std::chrono::seconds>(duration).count();
-    if(seconds<0)invalid("Calendar epoch is outside its supported range. "+std::string(usage));
-    return check_range(static_cast<std::uint64_t>(seconds));
-}
-
-Patch parse_arguments(std::span<const std::string> arguments) {
-    validate_arguments(arguments);
-    Patch result;
-    bool lf_zero_reference=false;
-    std::optional<std::string> explicit_reference;
-    std::optional<double> carrier_alias;
-    for(std::size_t i=0;i<arguments.size();++i) {
-        const std::string_view argument=arguments[i];
-        const auto equal=argument.find('=');
-        const auto flag=argument.substr(0,equal);
-        const bool known=flag=="--tx-dbm"||flag=="--path-loss-db"||flag=="--noise-dbm-hz"||
-            flag=="--oscillator"||flag=="--target-snr"||
-            flag=="--rate"||flag=="--bw"||flag=="--audio-sample-rate"||flag=="--carrier"||flag=="--dsp-workspace"||
-            flag=="--spread-preset"||flag=="--selective-perturbation"||flag=="--rf-oscillator"||flag=="--shift"||flag=="--rf-shift"||flag=="--rf-carrier"||flag=="--search-margin"||
-            flag=="--reference"||flag=="--sideband"||flag=="--lf-reference"||
-            flag=="--clock-sync"||flag=="--audio-error"||flag=="--dsss-factor"||flag=="--dsss-version"||flag=="--dsss-mode"||flag=="--search-arithmetic"||flag=="--receiver-strategy"||flag=="--receiver-cpu-budget"||flag=="--doppler"||flag=="--fhss"||flag=="--fhss-list"||flag=="--fhss-list-file"||flag=="--live-duplex"||flag=="--gpu"||flag=="--hardware-channel-test"||
-            flag=="--keyfile"||flag=="--keyset"||flag=="--key-name"||flag=="--tx-key"||
-            flag=="--symbol-burst"||flag=="--symbol-burst-random"||flag=="--data-cadence"||
-            flag=="--helper-power"||flag=="--helper-ratio-limit"||flag=="--helper-callsign"||
-            flag=="--calendar-epoch"||flag=="--calendar-ordinal"||flag=="--live-noise-dbfs-hz"||
-            flag=="--minimum-carrier-spacing"||flag=="--fec"||flag=="--wrong-key-admission";
-        if(!known)invalid("Unknown launch option: "+std::string(flag));
-        std::string_view value;
-        if(equal!=std::string_view::npos)value=argument.substr(equal+1);
-        else {
-            if(i+1==arguments.size()||std::string_view(arguments[i+1]).starts_with("--"))
-                invalid("Missing value for "+std::string(flag)+".");
-            value=arguments[++i];
-        }
-        if(value.empty()&&flag!="--helper-callsign")invalid("Missing value for "+std::string(flag)+".");
-        if(flag=="--tx-dbm")result.tx_dbm=number(value,flag,-200,100);
-        else if(flag=="--helper-power")result.helper_power_w=helper_power(value);
-        else if(flag=="--helper-ratio-limit")result.helper_ratio_limit_db=helper_ratio(value);
-        else if(flag=="--helper-callsign")result.helper_callsign=value;
-        else if(flag=="--path-loss-db")result.path_loss_db=number(value,flag,0,500);
-        else if(flag=="--noise-dbm-hz")result.noise_dbm_hz=number(value,flag,-250,0);
-        else if(flag=="--target-snr")result.target_db_hz=number(value,flag,-200,200);
-        else if(flag=="--rate"||flag=="--bw")result.rate_hz=frequency(value,flag,tuning::minimum_bandwidth_hz);
-        else if(flag=="--audio-sample-rate")result.audio_sample_rate_hz=parse_audio_sample_rate(value);
-        else if(flag=="--carrier")result.carrier_hz=frequency(value,flag,0,false,std::numeric_limits<double>::max());
-        else if(flag=="--dsp-workspace")result.workspace_percent=workspace(value);
-        else if(flag=="--calendar-epoch") {
-            result.auto_calendar=value=="auto";
-            if(result.auto_calendar)result.calendar_epoch.reset();
-            else result.calendar_epoch=parse_calendar_epoch(value);
-        }
-        else if(flag=="--calendar-ordinal")result.calendar_ordinal=unsigned_integer(value,flag);
-        else if(flag=="--live-noise-dbfs-hz") {
-            result.auto_live_noise=value=="auto";
-            result.clear_live_noise=value=="unspecified";
-            result.live_noise_dbfs_hz.reset();
-            if(!result.clear_live_noise&&!result.auto_live_noise)result.live_noise_dbfs_hz=number(value,flag,-250,0);
-        }
-        else if(flag=="--minimum-carrier-spacing") {
-            const auto spacing=number(value,flag,0,265);
-            if(!tuning::valid_robust_minimum_carrier_spacing(spacing))
-                invalid("--minimum-carrier-spacing must be 0, 3.5, 6.25, 18.75, 31.25, 62.50, 125, or 265 Hz.");
-            result.minimum_carrier_spacing_hz=spacing;
-        }
-        else if(flag=="--fec") {
-            if(value!="off"&&value!="rs20"&&value!="rs60")invalid("--fec must be off, rs20 or rs60.");
-            result.fec=value;
-        }
-        else if(flag=="--wrong-key-admission") {
-            (void)triad::v3::parse_wrong_key_admission(value);
-            result.wrong_key_admission=value;
-        }
-        else if(flag=="--clock-sync")result.clock_sync=clock_sync::format(clock_sync::parse(value));
-        else if(flag=="--keyfile")result.keyfile=value;
-        else if(flag=="--keyset") {
-            result.keyset=value;
-            validate_key_selection(result);
-        }
-        else if(flag=="--key-name")result.key_name=value;
-        else if(flag=="--tx-key") {
-            result.tx_key=value;
-            validate_key_selection(result);
-        }
-        else if(flag=="--audio-error") {
-            result.audio_timing_error_seconds=clock_sync::parse_audio_error(value);
-            result.audio_timing_default=clock_sync::is_default(value);
-        }
-        else if(flag=="--dsss-mode") {
-            if(value!="off"&&value!="interleave")invalid("--dsss-mode must be off or interleave.");
-            result.dsss_mode=value;
-        }
-        else if(flag=="--dsss-factor") {
-            const auto factor=number(value,flag,1,1000);
-            if(factor!=1&&factor!=10&&factor!=100&&factor!=1000)
-                invalid("--dsss-factor must be 1 (off), 10, 100, or 1000.");
-            result.dsss_factor=static_cast<unsigned>(factor);
-        }
-        else if(flag=="--dsss-version")result.dsss_version=tuning::outer_dsss_version_id(tuning::parse_outer_dsss_version(value));
-        else if(flag=="--doppler")result.doppler=tuning::parse_doppler(value).canonical;
-        else if(flag=="--search-arithmetic")result.search_arithmetic=tuning::search_arithmetic_id(tuning::parse_search_arithmetic(value));
-        else if(flag=="--receiver-strategy")result.receiver_strategy=tuning::receiver_strategy_id(tuning::parse_receiver_strategy(value));
-        else if(flag=="--receiver-cpu-budget") {
-            result.receiver_cpu_budget=number(value,flag,0,std::numeric_limits<double>::max());
-            tuning::validate_receiver_cpu_budget(*result.receiver_cpu_budget);
-        }
-        else if(flag=="--symbol-burst")result.symbol_burst=modem::parse_symbol_burst_wait(value);
-        else if(flag=="--symbol-burst-random")result.symbol_burst_random=modem::parse_symbol_burst_random(value);
-        else if(flag=="--data-cadence") {
-            if(value=="default")value="scheduled-bridge";
-            if(value!="scheduled"&&value!="scheduled-fill"&&value!="scheduled-bridge"&&value!="continuous")
-                invalid("--data-cadence must be scheduled, scheduled-fill, scheduled-bridge, or continuous.");
-            result.data_cadence=value;
-        }
-        else if(flag=="--live-duplex") {
-            if(value!="yes"&&value!="no")invalid("--live-duplex must be yes or no.");
-            result.full_duplex=value=="yes";
-        }
-        else if(flag=="--gpu") {
-            if(value!="yes"&&value!="no")invalid("--gpu must be yes or no.");
-            result.gpu=value=="yes";
-        }
-        else if(flag=="--hardware-channel-test") {
-            if(value!="yes"&&value!="no")invalid("--hardware-channel-test must be yes or no.");
-            // Accept legacy imports. Synthetic channel effects are selected
-            // by the channel controls and applied during simulation.
-        }
-        else if(flag=="--fhss-list")result.fhss_list=fhss::list_text(fhss::parse_list(value));
-        else if(flag=="--fhss-list-file")result.fhss_list_file=value;
-        else if(flag=="--fhss") {
-            result.fhss=fhss::id(fhss::parse(value));
-        }
-        else if(flag=="--oscillator") {
-            const auto preset=tuning::parse_oscillator_preset(value);
-            if(!preset.baseband_supported)invalid("This oscillator is an RF Shift example; its audio-clock accuracy is not specified.");
-            result.oscillator=std::string(preset.id);
-        }
-        else if(flag=="--spread-preset")result.spread_preset=std::string(tuning::parse_fast_spread_preset(value).id);
-        else if(flag=="--selective-perturbation") {
-            bool valid=value=="off";
-            for(const auto* kind:{"slow","fast","each"})for(const auto* depth:{"1","5","10","25","65"})
-                if(value==std::string(kind)+"-"+depth)valid=true;
-            if(!valid)invalid("--selective-perturbation must be off, or slow/fast/each with depth 1, 5, 10, 25 or 65.");
-            result.selective_perturbation=value;
-        }
-        else if(flag=="--rf-oscillator")result.rf_oscillator=std::string(tuning::parse_oscillator_preset(value).id);
-        else if(flag=="--shift"||flag=="--rf-shift")result.rf_shift_hz=frequency(value,flag,0,true,std::numeric_limits<double>::max());
-        else if(flag=="--rf-carrier")carrier_alias=frequency(value,flag,0,false,std::numeric_limits<double>::max());
-        else if(flag=="--search-margin") {
-            if(value.ends_with("x"))value.remove_suffix(1);
-            result.search_margin=number(value,flag,1,std::numeric_limits<double>::max());
-        }
-        else if(flag=="--reference") {
-            if(value!="independent"&&value!="shared-radio")invalid("--reference must be independent or shared-radio.");
-            result.reference=value;explicit_reference=std::string(value);
-        }
-        else if(flag=="--lf-reference") {
-            if(frequency(value,flag,0,true)!=0)invalid("--lf-reference only accepts 0 Hz, indicating shared-radio clocks.");
-            result.reference="shared-radio";lf_zero_reference=true;
-        }
-        else if(flag=="--sideband") {
-            if(value!="upper")invalid("Only upper sideband is supported; Carrier minus Shift is the real stream frequency.");
-        }
-    }
-    if(carrier_alias) {
-        if(result.carrier_hz&&*result.carrier_hz!=*carrier_alias)
-            invalid("--carrier and --rf-carrier must specify the same absolute frequency.");
-        result.carrier_hz=carrier_alias;
-    }
-    if(result.fhss_list&&result.fhss_list_file)invalid("Use only one of --fhss-list and --fhss-list-file.");
-    // Omitted Doppler preserves the destination value. Validate a complete
-    // triplet here; the controller validates every partial patch against the
-    // retained settings before applying it.
-    if(result.carrier_hz&&result.rf_shift_hz&&result.doppler) {
-        const auto carrier=tuning::doppler_carrier_hz(*result.carrier_hz,
-            tuning::parse_doppler(result.doppler.value_or("0.000000c")));
-        const auto stream=static_cast<long double>(carrier)-*result.rf_shift_hz;
-        if(!std::isfinite(stream)||stream<=0||stream>30000000)
-            invalid("Doppler-adjusted Carrier minus Shift must be positive and at most 30 MHz for the real USB stream.");
-    }
-    if(lf_zero_reference&&explicit_reference=="independent")invalid("--lf-reference 0 conflicts with independent reference.");
-    if(result.reference=="shared-radio" && result.rf_shift_hz && *result.rf_shift_hz>0 && result.rf_oscillator &&
-       !tuning::parse_oscillator_preset(*result.rf_oscillator).baseband_supported)
-        invalid("An RF-only oscillator cannot describe the shared audio clock.");
-    validate_key_selection(result);
-    if(result.helper_callsign)helper_callsign(*result.helper_callsign);
-    if(result.dsss_mode=="interleave"&&(result.dsss_factor==1||result.dsss_version=="legacy"))
-        invalid("Interleave mode requires a spreading factor above one and the interleave construction.");
-    return result;
-}
-Patch parse(std::string_view command) {
-    return parse_arguments(setting_tokens(command));
-}
-std::string format(const Patch& settings) {
-    std::vector<std::string> arguments;
-    const auto add=[&](std::string flag,std::string value) {
-        arguments.push_back(std::move(flag));arguments.push_back(std::move(value));
-    };
-    if(settings.tx_dbm)add("--tx-dbm",numeric(*settings.tx_dbm));
-    if(settings.helper_power_w)add("--helper-power",numeric(*settings.helper_power_w));
-    if(settings.helper_ratio_limit_db)add("--helper-ratio-limit",numeric(*settings.helper_ratio_limit_db));
-    if(settings.helper_callsign)arguments.push_back("--helper-callsign="+*settings.helper_callsign);
-    if(settings.path_loss_db)add("--path-loss-db",numeric(*settings.path_loss_db));
-    if(settings.noise_dbm_hz)add("--noise-dbm-hz",numeric(*settings.noise_dbm_hz));
-    if(settings.oscillator)add("--oscillator",std::string(tuning::parse_oscillator_preset(*settings.oscillator).id));
-    if(settings.rf_oscillator)add("--rf-oscillator",std::string(tuning::parse_oscillator_preset(*settings.rf_oscillator).id));
-    if(settings.spread_preset)add("--spread-preset",std::string(tuning::parse_fast_spread_preset(*settings.spread_preset).id));
-    if(settings.selective_perturbation)add("--selective-perturbation",*settings.selective_perturbation);
-    if(settings.rf_shift_hz)add("--shift",numeric(*settings.rf_shift_hz));
-    if(settings.search_margin)add("--search-margin",numeric(*settings.search_margin));
-    if(settings.reference)add("--reference",*settings.reference);
-    if(settings.target_db_hz)add("--target-snr",numeric(*settings.target_db_hz));
-    if(settings.rate_hz)add("--rate",numeric(*settings.rate_hz));
-    if(settings.audio_sample_rate_hz) {
-        const auto rate=*settings.audio_sample_rate_hz;
-        add("--audio-sample-rate",rate?std::to_string(checked_audio_sample_rate(rate)):"auto");
-    }
-    if(settings.carrier_hz)add("--carrier",numeric(*settings.carrier_hz));
-    if(settings.doppler)add("--doppler",tuning::parse_doppler(*settings.doppler).canonical);
-    if(settings.workspace_percent)add("--dsp-workspace",*settings.workspace_percent?std::to_string(*settings.workspace_percent)+"%":"auto");
-    if(settings.auto_calendar)add("--calendar-epoch","auto");
-    else if(settings.calendar_epoch)add("--calendar-epoch",*settings.calendar_epoch?std::to_string(*settings.calendar_epoch):"none");
-    if(settings.calendar_ordinal)add("--calendar-ordinal",std::to_string(*settings.calendar_ordinal));
-    if(settings.live_noise_dbfs_hz)add("--live-noise-dbfs-hz",numeric(*settings.live_noise_dbfs_hz));
-    else if(settings.auto_live_noise)add("--live-noise-dbfs-hz","auto");
-    else if(settings.clear_live_noise)add("--live-noise-dbfs-hz","unspecified");
-    if(settings.fec)add("--fec",*settings.fec);
-    if(settings.wrong_key_admission)add("--wrong-key-admission",*settings.wrong_key_admission);
-    if(settings.clock_sync)add("--clock-sync",clock_sync::format(clock_sync::parse(*settings.clock_sync)));
-    if(settings.audio_timing_default)add("--audio-error","default");
-    else if(settings.audio_timing_error_seconds)add("--audio-error",clock_sync::duration_text(*settings.audio_timing_error_seconds));
-    if(settings.dsss_mode)add("--dsss-mode",*settings.dsss_mode);
-    if(settings.dsss_factor)add("--dsss-factor",std::to_string(*settings.dsss_factor));
-    if(settings.minimum_carrier_spacing_hz) {
-        if(!tuning::valid_robust_minimum_carrier_spacing(*settings.minimum_carrier_spacing_hz))
-            invalid("Minimum carrier spacing must be 0, 3.5, 6.25, 18.75, 31.25, 62.50, 125, or 265 Hz.");
-        add("--minimum-carrier-spacing",numeric(*settings.minimum_carrier_spacing_hz));
-    }
-    if(settings.dsss_version)add("--dsss-version",std::string(tuning::outer_dsss_version_id(tuning::parse_outer_dsss_version(*settings.dsss_version))));
-    if(settings.search_arithmetic)add("--search-arithmetic",std::string(tuning::search_arithmetic_id(tuning::parse_search_arithmetic(*settings.search_arithmetic))));
-    if(settings.receiver_strategy)add("--receiver-strategy",std::string(tuning::receiver_strategy_id(tuning::parse_receiver_strategy(*settings.receiver_strategy))));
-    if(settings.receiver_cpu_budget) {
-        tuning::validate_receiver_cpu_budget(*settings.receiver_cpu_budget);
-        add("--receiver-cpu-budget",numeric(*settings.receiver_cpu_budget));
-    }
-    if(settings.full_duplex)add("--live-duplex",*settings.full_duplex?"yes":"no");
-    if(settings.gpu)add("--gpu",*settings.gpu?"yes":"no");
-    if(settings.fhss)add("--fhss",std::string(fhss::id(fhss::parse(*settings.fhss))));
-    if(settings.symbol_burst)add("--symbol-burst",*settings.symbol_burst?std::to_string(*settings.symbol_burst):"off");
-    if(settings.symbol_burst_random)add("--symbol-burst-random",std::to_string(*settings.symbol_burst_random));
-    if(settings.data_cadence)
-        add("--data-cadence",*settings.data_cadence=="default"?"scheduled-bridge":*settings.data_cadence);
-    if(settings.fhss_list)add("--fhss-list",fhss::list_text(fhss::parse_list(*settings.fhss_list)));
-    if(settings.fhss_list_file)arguments.push_back("--fhss-list-file="+*settings.fhss_list_file);
-    // Equal syntax preserves a filename or key name beginning with '--'.
-    if(settings.keyfile)arguments.push_back("--keyfile="+*settings.keyfile);
-    if(settings.keyset)add("--keyset",*settings.keyset);
-    if(settings.key_name)arguments.push_back("--key-name="+*settings.key_name);
-    if(settings.tx_key)add("--tx-key",*settings.tx_key);
-    // Validate programmatic exports as strictly as pasted text before returning
-    // any command. File references are quoted for the host shell below.
-    (void)parse_arguments(arguments);
-    return format_arguments(arguments);
-}
 
 MatrixCarrier parse_matrix_carrier(std::string_view text) {
     while(!text.empty()&&space(text.front()))text.remove_prefix(1);
@@ -601,7 +267,7 @@ std::string format_matrix_rf_shift(double hz) {
 }
 
 MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> arguments) {
-    validate_arguments(arguments,true);
+    validate_arguments(arguments);
     MatrixLinkPatch result;
     bool whole_motion_seen=false;
     const auto motion=[&]() -> MatrixCarrierMotion& {
@@ -728,7 +394,7 @@ MatrixLinkPatch parse_matrix_link_arguments(std::span<const std::string> argumen
 }
 
 MatrixLinkPatch parse_matrix_link(std::string_view command) {
-    return parse_matrix_link_arguments(setting_tokens(command,true));
+    return parse_matrix_link_arguments(setting_tokens(command));
 }
 
 std::string format_matrix_link(const MatrixLinkPatch& settings) {
