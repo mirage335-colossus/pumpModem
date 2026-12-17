@@ -28,6 +28,7 @@ struct CableOptions {
     std::uint64_t completion_grace_samples=0;
     bool date_audio=false;
     std::uint32_t maximum_hardware_rate=0;
+    bool shared_playback=false;
 };
 struct CableProduced {
     std::size_t samples;

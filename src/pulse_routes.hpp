@@ -55,6 +55,21 @@ struct SourceDevice {
     const void* ports;
     const SourcePort* active_port;
 };
+// pa_sink_input_info through corked (libpulse 1.0 and later). We need
+// only the sink index and whether the client has paused its stream.
+struct SinkInput {
+    std::uint32_t index;
+    const char* name;
+    std::uint32_t owner_module,client,sink;
+    SampleSpec sample;
+    ChannelMap channel_map;
+    Volume volume;
+    std::uint64_t buffer_usec,sink_usec;
+    const char *resample_method,*driver;
+    int mute;
+    const void* properties;
+    int corked;
+};
 
 inline std::string_view capture_boost_control(std::string_view port) {
     // Match the ACP path's own merged element. Keep unknown paths and their
@@ -218,7 +233,25 @@ public:
         return result.route;
     }
 
-    struct Route { std::string name; std::optional<Hardware> alsa; };
+    bool playing(std::uint32_t sink) const {
+        struct Result {
+            std::uint32_t sink;
+            bool active=false,completed=false,failed=false;
+        } result{sink};
+        const auto query=symbol<void*(*)(void*,void(*)(void*,const SinkInput*,int,void*),void*)>(
+            "pa_context_get_sink_input_info_list");
+        check();
+        auto* operation=query(context_,[](void*,const SinkInput* input,int eol,void* user) noexcept {
+            auto& r=*static_cast<Result*>(user);
+            if(eol) { r.completed=true; r.failed=eol<0; return; }
+            if(input&&input->sink==r.sink&&!input->corked)r.active=true;
+        },&result);
+        if(!operation)return false;
+        wait(operation,result.completed);
+        return !result.failed&&result.active;
+    }
+
+    struct Route { std::string name; std::optional<Hardware> alsa; std::uint32_t index=0; };
     Route device(bool recording,const std::string& name,bool identify_hardware) const {
         struct Result {
             Route route;
@@ -237,6 +270,7 @@ public:
                 try {
                     if(!r.route.name.empty()) { r.failed=true; return; }
                     r.route.name=info->name;
+                    r.route.index=info->index;
                     if(r.property)r.route.alsa=hardware(*info,r.recording,r.property);
                     if(r.route.alsa&&source&&source->active_port&&source->active_port->name)
                         r.route.alsa->boost_control=capture_boost_control(source->active_port->name);
@@ -270,7 +304,8 @@ inline bool custom_alsa_config() {
 
 // This does not activate a sound-server stream or suspend other clients. An
 // authoritative virtual/default route must never open unrelated hardware.
-inline std::optional<pulse_route::Hardware> local_pulse_hardware(bool recording,std::stop_token stop) {
+inline std::optional<pulse_route::Hardware> local_pulse_hardware(bool recording,std::stop_token stop,
+                                                               bool* playing=nullptr) {
     if(stop.stop_requested())throw Error("audio operation cancelled");
     if(std::getenv("PIPEWIRE_REMOTE"))throw Error("cannot select exclusive hardware for a custom PipeWire server");
     const auto* variable=recording?"PULSE_SOURCE":"PULSE_SINK";
@@ -298,6 +333,7 @@ inline std::optional<pulse_route::Hardware> local_pulse_hardware(bool recording,
     if(!route.alsa)throw Error(std::string("selected audio server ")+direction+" '"+name+
         "' has no exclusive ALSA hardware endpoint");
     if(selected&&std::string_view(selected)!=default_alias)route.alsa->boost_control={};
+    if(!recording&&playing)*playing=connection.playing(route.index);
     return route.alsa;
 }
 

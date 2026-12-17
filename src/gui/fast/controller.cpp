@@ -48,6 +48,15 @@ constexpr std::array declaration_choices{F::fast_sim_baseband_oscillator,F::fast
     F::fast_sim_spread,F::fast_sim_selective};
 constexpr std::array declaration_numbers{F::fast_sim_margin,F::fast_sim_shift_hz};
 constexpr std::array simulation_budget_numbers{F::fast_sim_tx_power,F::fast_sim_path_loss,F::fast_sim_noise};
+constexpr std::string_view exclusive_input_shared_output="default-shared-tx";
+bool exclusive_hardware_device(std::string_view id) {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    return id.starts_with("hw:")||id.starts_with("plughw:");
+#else
+    (void)id;
+    return false;
+#endif
+}
 constexpr std::string_view audio_cable_simulation_id="audio-cable";
 constexpr std::string_view speakers_microphone_simulation_id="speakers-mic";
 struct MeasuredSimulationLink {
@@ -248,6 +257,7 @@ struct Controller::Impl {
     fast::Session session;
     fast::Settings settings;
     std::string shared_audio_device;
+    std::vector<audio::Device> audio_devices;
     fast::SimulationSettings declared_effects,simulation_settings;
     struct SimulationBudgetDraft {
         std::array<std::string,simulation_budget_numbers.size()> numbers;
@@ -935,6 +945,12 @@ struct Controller::Impl {
         return shellcode_mode&&f(F::fast_encryption).selected=="amateur_zeros";
     }
     bool receive_time_request_allowed() const {
+#ifdef _WIN32
+        // Windows shared playback cannot provide the dated waveform origin
+        // required by a clock-correcting loopback.
+        if(f(F::fast_simulation).selected=="loopback"&&
+           f(F::fast_device).selected==exclusive_input_shared_output)return false;
+#endif
         return developer_mode&&selected&&!closing&&!suite&&!simulation_only&&live_audio_mode()&&
             receiver_ready()&&(authenticated_receiver_ready()||unauthenticated_receive_time_ready())&&
             tape_time_valid&&!settings.receive_epoch;
@@ -1131,8 +1147,14 @@ struct Controller::Impl {
             if(!displayed.empty())f(F::fast_epoch).text=displayed;
         }
         const auto& message=next.error.empty()||next.cancelled?next.status:next.error;
-        if(next.status!=snapshot.status||next.error!=snapshot.error||next.active!=snapshot.active)
+        if(next.status!=snapshot.status||next.error!=snapshot.error||next.active!=snapshot.active) {
             status_message=message;
+            if(!next.error.empty()&&!next.cancelled&&current_transmitting&&settings.exclusive&&
+               f(F::fast_device).selected=="default"&&
+               (message.find("cannot open Exclusive System default output")!=std::string::npos||
+                (!next.loopback_test&&message.find("cannot open the Windows default device in exclusive mode")!=std::string::npos)))
+                status_message="Close other playback or choose Shared TX in Audio device. "+message;
+        }
         if(next.loopback_test&&!next.active) {
             last_loopback_status=message;
             last_loopback_snr=loopback_signal_snr(next);
@@ -1178,7 +1200,29 @@ struct Controller::Impl {
         return expected_budget?expected_budget->declared_snr_db:fast::default_expected_snr(settings.profile.channel);
     }
     std::string effective_audio_device() const {
-        return settings.exclusive?"default":f(F::fast_device).selected;
+        const auto& device=f(F::fast_device);
+        if(settings.exclusive&&device.selected==exclusive_input_shared_output)return "default";
+        return device.selected;
+    }
+    void refresh_audio_device_options() {
+        auto& device=f(F::fast_device);
+        ui::FieldState available;
+        audio_controls::set_device_options(available,audio_devices);
+        if(settings.exclusive) {
+            device.options={{"default",audio::default_device_description()},
+                {std::string(exclusive_input_shared_output),"Shared TX · Exclusive RX"}};
+            for(const auto& option:available.options)
+                if(exclusive_hardware_device(option.id))device.options.push_back(option);
+            // Keep a disconnected device visible so a re-enumeration cannot
+            // silently redirect an explicitly selected hardware route.
+            if(std::ranges::find(device.options,device.selected,&ui::Option::id)==device.options.end())
+                device.options.push_back({device.selected,device.selected+" · unavailable",false});
+        } else {
+            device.options=std::move(available.options);
+            if(!device.selected.empty()&&
+               std::ranges::find(device.options,device.selected,&ui::Option::id)==device.options.end())
+                device.options.push_back({device.selected,device.selected});
+        }
     }
     void set_audio_device(std::string id) {
         auto& device=f(F::fast_device);
@@ -1191,9 +1235,13 @@ struct Controller::Impl {
         if(settings.exclusive==value)return false;
         if(value) {
             shared_audio_device=f(F::fast_device).selected;
-            set_audio_device("default");
+            const auto& selected=f(F::fast_device).selected;
+            const bool available=exclusive_hardware_device(selected)&&
+                std::ranges::find(audio_devices,selected,&audio::Device::id)!=audio_devices.end();
+            set_audio_device(available?selected:"default");
         } else set_audio_device(std::exchange(shared_audio_device,{}));
         settings.exclusive=value;
+        refresh_audio_device_options();
         f(F::fast_exclusive).checked=value;
         return true;
     }
@@ -1203,6 +1251,8 @@ struct Controller::Impl {
         validate_expected(settings.profile,settings.expected_snr_db,assumptions);
         fast::validate_receiver_assumptions(settings.profile,assumptions);
         auto effective=settings;effective.device=effective_audio_device();effective.shellcode_mode=shellcode_mode;
+        effective.shared_playback=settings.exclusive&&
+            f(F::fast_device).selected==exclusive_input_shared_output;
         effective.receive_time=clock_armed;
         effective.mark_tape=developer_mode&&settings.mark_tape;
         effective.simulation=include_simulation?std::optional<fast::SimulationSettings>(simulation_settings):std::nullopt;
@@ -2092,7 +2142,6 @@ struct Controller::Impl {
         if(fast::uses_cable_apsk(settings.profile))
             for(const auto field:{F::fast_symbol_rate,F::fast_coding,F::fast_fec,F::fast_depth})f(field).enabled=false;
         f(F::fast_exclusive).enabled=edit&&audio::exclusive_supported();
-        f(F::fast_device).enabled=edit&&!settings.exclusive;
         const auto mode=f(F::fast_simulation).selected;
         const bool simulated=mode=="simulation";
         f(F::fast_simulation).enabled=edit&&!simulation_only;
@@ -2842,7 +2891,7 @@ ui::SimulationStartup Controller::simulation_startup() const {
     return {!impl_->live_audio_mode()&&error.empty(),error};
 }
 void Controller::set_devices(const std::vector<audio::Device>& devices) {
-    auto& p=*impl_;audio_controls::set_device_options(p.f(F::fast_device),devices);++p.revision;
+    auto& p=*impl_;p.audio_devices=devices;p.refresh_audio_device_options();++p.revision;
 }
 void Controller::edit(F field,std::string text) {
     auto& p=*impl_;if(!owns(field)||!p.f(field).enabled||!p.f(field).visible)return;
@@ -2882,8 +2931,15 @@ void Controller::edit(F field,std::string text) {
     }
     if(field==F::fast_device||field==F::fast_file||field==F::fast_text) {
         if(field==F::fast_device) {
+            if(p.settings.exclusive) {
+                // Exclusive accepts only routes from the picker, even when
+                // an adapter submits a late custom-device edit.
+                select(field,std::move(text));
+                return;
+            }
             // Preserve programmatic/custom-device edits while native adapters
             // present only the enumerated device dropdown.
+            if(text==exclusive_input_shared_output)return;
             p.set_audio_device(std::move(text));
             p.settings_changed();
         } else {
@@ -2923,9 +2979,16 @@ void Controller::select(F field,std::string id) {
             p.f(field).selected=std::move(id);++p.revision;p.refresh();return;
         }
         if(field==F::fast_device) {
-            if(p.settings.exclusive||id==p.f(field).selected)return;
+            if(id==p.f(field).selected)return;
+            const auto previous=p.effective_audio_device();
             p.set_audio_device(std::move(id));
-            p.settings_changed();++p.revision;p.refresh();return;
+            // Changing only the TX policy must not tear down an active RX
+            // or release its gain control. TX gets fresh settings at start.
+            if(previous!=p.effective_audio_device()||
+               ((p.clock_armed||p.clock_probe_running||p.clock_set_running)&&!p.receive_time_eligible()))
+                p.settings_changed();
+            else p.retry_after={};
+            ++p.revision;p.refresh();return;
         }
         if(field==F::fast_encryption) {
             if(p.f(field).selected==id)return;

@@ -1894,21 +1894,43 @@ void audio_settings() {
           "Selecting Fast Audio cable did not enable supported Exclusive audio");
     if(audio::exclusive_supported()) {
         const auto& device=controller.field(F::fast_device);
-        check(device.selected=="default"&&device.text=="default"&&!device.enabled&&
+        check(device.selected=="default"&&device.text=="default"&&device.enabled&&
             device.options.front().label==audio::default_device_description(),
             "Selecting Fast Audio cable did not select the system default Exclusive device");
-        controller.select(F::fast_device,"first");controller.edit(F::fast_device,"stale-device");
+        check(std::ranges::find(device.options,"default-shared-tx",&ui::Option::id)!=device.options.end(),
+            "Fast Exclusive did not offer an explicit shared-output route");
+        controller.select(F::fast_device,"default-shared-tx");
+        check(device.selected=="default-shared-tx"&&controller.field(F::fast_exclusive).checked,
+            "Shared output disabled Exclusive capture");
+        controller.select(F::fast_device,"first");
+        check(device.selected=="default-shared-tx","Exclusive accepted an unrelated shared device");
         controller.set_devices({{"first","Renamed interface"}});
         controller.select(F::fast_profile,"acoustic-short");
-        check(device.selected=="default"&&!device.enabled&&controller.field(F::fast_exclusive).checked,
+        check(device.selected=="default-shared-tx"&&device.enabled&&controller.field(F::fast_exclusive).checked,
             "Leaving Fast Audio cable changed the active Exclusive route");
         controller.toggle(F::fast_exclusive,false);
         check(device.enabled&&device.selected=="custom-interface"&&device.text=="custom-interface"&&
             std::ranges::find(device.options,"custom-interface",&ui::Option::id)!=device.options.end(),
             "Disabling Fast Exclusive did not restore the shared custom device after enumeration");
         controller.select(F::fast_profile,"wire");
-        check(controller.field(F::fast_exclusive).checked&&device.selected=="default"&&!device.enabled,
+        check(controller.field(F::fast_exclusive).checked&&device.selected=="default"&&device.enabled,
             "Selecting Fast Audio cable again did not re-enable Exclusive and restore its route");
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        controller.toggle(F::fast_exclusive,false);
+        controller.set_devices({{"hw:1,0","Hardware output"},{"plughw:2,0","Hardware input"}});
+        controller.select(F::fast_device,"hw:1,0");
+        controller.toggle(F::fast_exclusive,true);
+        check(device.enabled&&device.selected=="hw:1,0","Exclusive discarded the selected ALSA hardware");
+        controller.select(F::fast_device,"plughw:2,0");
+        check(device.selected=="plughw:2,0","Exclusive rejected an enumerated ALSA hardware endpoint");
+        controller.set_devices({{"hw:1,0","Hardware output"}});
+        const auto missing=std::ranges::find(device.options,"plughw:2,0",&ui::Option::id);
+        check(device.selected=="plughw:2,0"&&missing!=device.options.end()&&!missing->enabled,
+            "A disconnected Exclusive device silently switched to another route");
+        controller.toggle(F::fast_exclusive,false);
+        check(device.selected=="hw:1,0","Leaving Exclusive did not restore the prior shared device");
+        controller.toggle(F::fast_exclusive,true);
+#endif
     } else {
         check(controller.field(F::fast_device).selected=="custom-interface"&&
               controller.field(F::fast_device).enabled,

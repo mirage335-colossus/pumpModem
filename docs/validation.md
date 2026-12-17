@@ -123,6 +123,27 @@ updates averaging 0.510 seconds. At minimum Fast window size the
 The transfer finished 13.57 seconds after stop and saved matching
 442,326-byte files.
 
+## Fast playback startup and exclusive output
+
+A timed PCM fixture on Linux compared the native Fast session at
+`063fe16c` with millisecond scheduling and the shorter lead after preflight.
+It waited for the scheduled UTC instant and requested the first PCM block.
+With Audio cable at Tested 70 dB, the measured time from a send request
+fell from 5.61 to 0.85 s for text (`fox`) and from 6.05 to 0.84 s for a
+patterned 64 KiB attachment. Short at Tested 22 dB went from 5.95 to
+0.76 s for the same text. At the GUI's Generous 50 dB cable setting,
+the new build took 0.80 s for each source. These are individual public-zero
+starts with a test device. They exclude physical device handoff, calibration
+and acoustic propagation.
+
+On the local Linux PipeWire system, a silence-only native playback probe
+reproduced a busy 48 kHz default output. Reporting the active client took
+0.51 s compared with 6.21 s before the change. Shared output opened in
+0.12 s and completed the silence probe. The exclusive route stayed busy.
+The ALSA tests cover delayed release and busy-output detection. The GUI
+and loopback fixtures cover separate playback sharing and exclusive capture
+gain. These checks do not establish physical cable SNR or Windows latency.
+
 ## Fast Receive time
 
 The 48 kHz same-clock Audio cable loopback at Expected Generous 50 dB

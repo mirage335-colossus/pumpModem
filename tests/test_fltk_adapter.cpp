@@ -671,6 +671,17 @@ void fast_mode_visibility() {
         require(static_cast<bool>(exclusive->active_r())==supported,"Native Exclusive availability differs from the backend capability");
         exclusive->value(1);exclusive->do_callback();refresh();
         require(app.application.field(exclusive_field).checked==supported,"Native Exclusive callback bypassed or missed its capability check");
+        if(supported&&device_field==ui::Field::fast_device) {
+            auto* device=native_field.template operator()<NativeChoice>(device_field);
+            const auto& choices=app.application.field(device_field).options;
+            const auto split=std::find_if(choices.begin(),choices.end(),[](const auto& option){
+                return option.id=="default-shared-tx";
+            });
+            require(device&&device->active_r()&&split!=choices.end(),"Native Fast Exclusive hid the shared output choice");
+            device->picked(device->menu()+std::distance(choices.begin(),split));refresh();
+            require(app.application.field(device_field).selected=="default-shared-tx"&&exclusive->value()&&volume->active_r(),
+                "Native shared Fast playback disabled Exclusive input or TX volume");
+        }
         exclusive->value(0);exclusive->do_callback();refresh();
         require(!app.application.field(exclusive_field).checked,"Native Exclusive callback did not restore shared audio");
         if(device_field!=ui::Field::count) {

@@ -689,13 +689,16 @@ inline double conservative_timing_slew(std::uint32_t rate,double symbol_seconds)
 namespace detail {
 // A native playback scope intercepts schedule_output before source generation.
 // The scheduled epoch is a presentation target, never a request to reseed.
-inline thread_local bool utc_playback_active=false;
+inline thread_local double utc_playback_lead=0.;
 inline thread_local std::optional<long double> utc_playback_epoch;
 struct UtcPlaybackScope {
-    bool previous_active=utc_playback_active;
+    double previous_lead=utc_playback_lead;
     std::optional<long double> previous_epoch=utc_playback_epoch;
-    explicit UtcPlaybackScope(bool active) {utc_playback_active=active;utc_playback_epoch.reset();}
-    ~UtcPlaybackScope() {utc_playback_active=previous_active;utc_playback_epoch=previous_epoch;}
+    explicit UtcPlaybackScope(bool active,bool preflighted_start=false) {
+        utc_playback_lead=active?(preflighted_start?.75:2.):0.;
+        utc_playback_epoch.reset();
+    }
+    ~UtcPlaybackScope() {utc_playback_lead=previous_lead;utc_playback_epoch=previous_epoch;}
 };
 }
 }

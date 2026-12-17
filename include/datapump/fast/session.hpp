@@ -65,6 +65,10 @@ struct Settings {
     std::optional<std::uint64_t> simulation_file_max_bytes;
     // Optional device-clock ceiling for native audio. The waveform rate is unchanged.
     std::uint32_t maximum_hardware_rate=0;
+    // Explicit System default split route. Keep exclusive capture and its
+    // hardware gain control while allowing other clients on the output.
+    bool shared_playback=false;
+    bool exclusive_playback() const noexcept {return exclusive&&!shared_playback;}
     const std::optional<AmateurKey>& source_signing_key() const noexcept {
         return key?private_signing_key:amateur_key;
     }

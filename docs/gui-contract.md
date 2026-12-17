@@ -341,9 +341,13 @@ channel declarations are kept when switching profiles during a session.
 The channel opens on Tested if those declarations or a retained OFDM setting
 rule out the usual Generous default.
 
-Selecting Audio cable enables **Exclusive** on supported audio backends and
-routes audio through **System default**. Turning **Exclusive** off restores the
-previous shared audio device.
+Selecting Audio cable enables **Exclusive** on supported audio backends.
+**Audio device** offers **System default** for exclusive input and output,
+**Shared TX · Exclusive RX** for exclusive input gain with shared default
+playback, and enumerated raw hardware choices on Linux. An already selected
+Linux hardware device stays selected when available. Changing only output
+sharing leaves the active capture running. Turning **Exclusive** off
+restores the previous shared audio device.
 
 **Search margin** appears in Developer mode. **Shift frequency** also
 appears with either IC-7100 channel. Audio cable hides **Doppler / delay**.

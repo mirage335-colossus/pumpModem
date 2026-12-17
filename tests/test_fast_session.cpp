@@ -584,7 +584,8 @@ void exclusive_loopback_gain() {
             "Loopback transmit waveform did not overload the test capture input");
         std::lock_guard lock(fixture::mutex);
         const std::string_view selected=exclusive?"default":"fixture";
-        check(fixture::capture_device==selected&&fixture::playback_device==selected,
+        check(fixture::capture_device==selected&&fixture::playback_device==selected&&
+              fixture::last_exclusive==settings.exclusive_playback(),
             "Fast loopback did not use the correct device for its sharing mode");
     };
     const auto fixed_gain=[&](bool exclusive,bool gain_available) {
@@ -604,6 +605,19 @@ void exclusive_loopback_gain() {
     fixed_gain(false,true);
     if(!audio::exclusive_supported())return;
     fixed_gain(true,false);
+
+    {
+        fast::Session split;
+        settings.shared_playback=true;
+        start(split,true,true);
+        await([&]{return fixture::capture_gain_requested&&fixture::capture_gain_changes>0;},
+            "Shared TX lost hardware input gain adjustment");
+        split.cancel();
+        await_cable([&]{return !split.active();},"Shared TX did not release the capture gain lease");
+        check(fixture::active==0&&fixture::capture_gain_db==starting_gain,
+            "Shared TX left the exclusive input gain changed");
+        settings.shared_playback=false;
+    }
 
     fast::Session session;
     start(session,true,true);
@@ -1402,6 +1416,30 @@ void simulation_file_size_limit() {
           "Fast simulation accepted a file larger than the suite budget");
 }
 void receive_time_reference() {
+    for(const auto lead:{.75,2.,5.})for(const auto tape:{0.,12345./48000.})
+        for(const auto now:{1797236492.,1797236492.2499998,1797236492.9996}) {
+            const auto start=fast::detail::waveform_start(now,lead,tape);
+            const auto primary=start.epoch+start.milliseconds*.001;
+            check(start.milliseconds<1000&&std::abs(primary-tape-start.playback)<1e-6&&
+                  start.playback>=now+lead-1e-6&&start.playback<now+lead+.001001,
+                "Fast playback rounded to a whole second or lost the marked waveform origin");
+        }
+    {
+        audio::detail::UtcPlaybackScope normal(true);
+        check(audio::minimum_lead_seconds()==2.,"Regular UTC playback lost its original lead");
+        audio::schedule_output(123.);
+        {
+            audio::detail::UtcPlaybackScope brief(true,true);
+            check(audio::minimum_lead_seconds()==.75&&!audio::detail::utc_playback_epoch,
+                "Preflighted start-only playback did not isolate its short lead");
+            std::stop_source cancelled;
+            cancelled.request_stop();
+            try {audio::schedule_output(124.,cancelled.get_token());} catch(const Error&) {}
+            check(!audio::detail::utc_playback_epoch,"Cancelled start committed a waveform time");
+        }
+        check(audio::minimum_lead_seconds()==2.&&audio::detail::utc_playback_epoch==123.,
+            "Short playback lead escaped its callback");
+    }
     constexpr std::uint32_t rate=48000;
     const fast::WaveformTiming waveform{0,{},rate/2.,5ULL*rate};
     fast::Settings settings;

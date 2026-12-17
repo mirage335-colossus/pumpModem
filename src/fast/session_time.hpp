@@ -17,6 +17,22 @@ using TimeClock=std::chrono::steady_clock;
 inline constexpr double time_playback_allowance=.12;
 inline constexpr double time_maximum_uncertainty=.75;
 
+struct WaveformStart {
+    std::uint64_t epoch;
+    std::uint16_t milliseconds;
+    double playback;
+};
+inline WaveformStart waveform_start(double now,double lead,double tape) {
+    // The primary waveform follows the optional tape mark. Commit that
+    // instant at the codec's millisecond resolution and schedule the first
+    // PCM sample from the same instant, including across a UTC rollover.
+    const auto ticks=std::ceil((now+lead+tape)*1000.);
+    if(!std::isfinite(ticks)||ticks<1000.||ticks>=0x1p53)
+        throw Error("Fast waveform time is outside the supported clock range");
+    const auto ms=static_cast<std::uint64_t>(ticks);
+    return {ms/1000,static_cast<std::uint16_t>(ms%1000),ticks/1000.-tape};
+}
+
 // Capture timing describes the first sample of the immediately following PCM
 // callback. Keep that coordinate and translate UTC to the local steady clock
 // at the observation, so processing, authentication and teardown are excluded.

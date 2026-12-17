@@ -23,6 +23,7 @@ struct State {
     std::vector<HardwareEndpoint> hardware_endpoints;
     std::vector<std::pair<int,int>> hardware_control_errors;
     std::optional<std::string> pulse_default_capture,pulse_default_playback,pulse_capture_port;
+    std::string active_playback;
     std::string pulse_default_error;
     bool configured_alsa=false;
     std::vector<std::string> available,wrong_format,attempts;

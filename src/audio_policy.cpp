@@ -22,9 +22,9 @@ bool utc_follow_supported() {
 #endif
 }
 std::string default_device_description() {return "System default";}
-double minimum_lead_seconds(){return detail::utc_playback_active?2.:0.;}
+double minimum_lead_seconds(){return detail::utc_playback_lead;}
 void schedule_output(double epoch,std::stop_token stop) {
-    if(detail::utc_playback_active) {
+    if(detail::utc_playback_lead>0.) {
         if(stop.stop_requested())throw Error("transmission cancelled");
         if(!std::isfinite(epoch) || epoch<0)throw Error("invalid UTC output schedule");
         detail::utc_playback_epoch=static_cast<long double>(epoch);return;

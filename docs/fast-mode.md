@@ -514,6 +514,12 @@ clock. Fast can date its 48 kHz waveform when the native audio device runs
 at 44.1 kHz, subject to the profile's audio bandwidth requirements. Ordinary
 fallback playback can still send ordinary content.
 Only a sender with a dated playback schedule commits a time reference.
+Fast schedules the main waveform at millisecond resolution, allowing for
+the duration of an optional tape mark. After the Linux start-time preflight
+on silence, the normal scheduling lead is 0.75 seconds. Timed Windows output
+retains two seconds. AMATEUR authentication of files and long text reserves
+at least five seconds for signing after the start time has been chosen.
+Opening the device, preflight and preparing the source can add time.
 Clock accuracy also depends on the absolute delay of the live audio or radio
 link. A one-way authenticated waveform carries no proof that it was delivered
 without delay. Use this mode with a trusted live link. An old recording can
@@ -526,7 +532,8 @@ group and other write permissions from its executable when you own it.
 On Windows, run Data Pump as administrator to set the clock. Checking
 **Receive time** automatically enables **Exclusive** on the receiver and
 selects **System default**. Exclusive stays selected after Receive time
-disarms. A Windows sender should select **Exclusive** before transmitting.
+disarms. For a dated Windows transmission or clock-setting loopback, use
+**Exclusive** with **System default** for both directions.
 Set the intended system-default input and output in Windows Sound settings.
 Fast schedules the waveform origin against the WASAPI playback clock and
 dates the captured first frame using the WASAPI capture clock. Exclusive
@@ -905,13 +912,27 @@ selected.
 
 ### Exclusive input gain
 
-Fast **Exclusive** uses **System default**. The device picker shows that
-selection until Exclusive is turned off, when the shared selection returns.
-Input and output defaults resolve independently.
+Audio cable starts with **Exclusive** on supported systems. In **Audio
+device**, **System default** opens both directions exclusively. Input and
+output defaults resolve independently. On Linux you can also select a
+dedicated ALSA hardware device for both directions. Fast retains an already
+selected hardware route when enabling Exclusive. Turning Exclusive off
+restores the previous shared selection.
+
+If another application holds the output, stop that playback or choose
+**Shared TX · Exclusive RX**. This option uses the system defaults and keeps
+exclusive capture with automatic hardware gain where available. Switching
+only output sharing leaves ongoing reception alone. **TX volume** still
+sets the modem's output level. Shared playback can apply mixer volume,
+resampling and other applications' sounds. Prefer a dedicated exclusive
+route for maximum cable dynamic range. Fast never retries an exclusive
+transmission through a shared output automatically.
 
 Linux opens the raw ALSA endpoint reported by local PulseAudio or PipeWire's
 PulseAudio interface. Fast can wait up to six seconds for the sound server
-to release that endpoint. Explicit raw ALSA defaults take precedence. With
+to release an idle endpoint. After repeated busy responses on output, Fast
+can report contention sooner if the server confirms an active playback
+stream on that same device. Explicit raw ALSA defaults take precedence. With
 the ordinary ALSA default and an absent raw endpoint, Fast can use a sole
 hardware endpoint in that direction. Virtual and ambiguous routes, custom
 ALSA PCM graphs without a raw default, and persistently busy endpoints report

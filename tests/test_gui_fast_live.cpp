@@ -57,11 +57,17 @@ std::atomic<bool> capture_overlap=false;
 std::atomic<bool> loopback_audio=false;
 std::atomic<bool> pace_playback=false;
 std::atomic<bool> clocked_playback=false;
+std::atomic<double> scheduled_lead=0.;
 std::atomic<bool> hold_capture_close=false;
 std::atomic<bool> relinquish_capture_gain=false;
+std::atomic<bool> fail_exclusive_playback=false;
+std::atomic<unsigned> playback_opens=0;
 std::atomic<double> playback_gain=1.;
 std::string last_device;
 std::string capture_error;
+std::string last_playback_device;
+bool last_playback_exclusive=false;
+std::atomic<unsigned> playback_completions=0;
 // Enabled only in the key-generation regression; never linked into the app.
 std::atomic<int> keygen_samples{0};
 audio::Options last_options;
@@ -84,8 +90,16 @@ private:
 namespace datapump::audio {
 std::vector<Device> devices() {return {{"fixture","Fast fixture"}};}
 
-void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& source,
+void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& source,
               std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options options) {
+    {
+        std::lock_guard lock(fixture::mutex);
+        fixture::last_playback_device=device;
+        fixture::last_playback_exclusive=options.exclusive;
+    }
+    ++fixture::playback_opens;
+    if(options.exclusive&&fixture::fail_exclusive_playback)
+        throw Error("cannot open Exclusive System default output (fixture busy)");
     const bool loopback=fixture::loopback_audio;
     const bool paced=loopback||fixture::pace_playback;
     const bool clocked=fixture::clocked_playback;
@@ -93,7 +107,7 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
     if(clocked) {
         if(!options.follow_system_clock||!options.allow_start_only_timing)
             throw Error("Fast dated playback did not request scheduled waveform-origin timing");
-        utc_scope.emplace(true);
+        utc_scope.emplace(true,options.allow_start_only_timing&&options.timing_status);
     }
     fixture::playback_gain=options.transmit_gain;
     {
@@ -109,11 +123,13 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
             fixture::input_ready.notify_all();
         }
     } ended{loopback};
+    const auto before_format=std::chrono::system_clock::now();
     if(format)format({rate,rate,rate*.49,4096});
     if(clocked&&detail::utc_playback_epoch) {
         const auto target=std::chrono::system_clock::time_point(
             std::chrono::duration_cast<std::chrono::system_clock::duration>(
                 std::chrono::duration<long double>(*detail::utc_playback_epoch)));
+        fixture::scheduled_lead=std::chrono::duration<double>(target-before_format).count();
         while(!stop.stop_requested()&&std::chrono::system_clock::now()<target)
             std::this_thread::sleep_for(1ms);
     }
@@ -127,7 +143,11 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
     }
     std::vector<float> block(rate/20);
     while(!stop.stop_requested()) {
-        const auto count=source(block);if(!count)break;
+        const auto count=source(block);
+        if(!count) {
+            if(!stop.stop_requested())++fixture::playback_completions;
+            break;
+        }
         {std::lock_guard lock(fixture::mutex);
             fixture::transmitted.insert(fixture::transmitted.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
             if(loopback)for(std::size_t i=0;i<count;++i)
@@ -404,8 +424,18 @@ void audio_reconfiguration() {
                   fixture::last_options.request_capture_gain,
                 "Fast Audio cable did not reopen capture on System default with Exclusive access");
         }
-        controller.select(F::fast_device,"first");
-        ++opens;controller.toggle(F::fast_exclusive,false);
+        opens=fixture::capture_opens.load();
+        controller.select(F::fast_device,"default-shared-tx");
+        for(unsigned i=0;i<15;++i) {controller.poll();std::this_thread::sleep_for(10ms);}
+        check(fixture::capture_opens==opens&&fixture::capture_active==1,
+            "Changing only Fast output sharing interrupted Exclusive reception");
+        {
+            std::lock_guard lock(fixture::mutex);
+            check(fixture::last_device=="default"&&fixture::last_options.exclusive&&
+                  fixture::last_options.request_capture_gain,
+                "Shared Fast output disabled Exclusive capture gain");
+        }
+        controller.toggle(F::fast_exclusive,false);
         wait([&] {return fixture::capture_opens==opens+1&&fixture::capture_active==1;},
             "Turning Fast Exclusive off did not restart shared capture");
         std::lock_guard lock(fixture::mutex);
@@ -415,6 +445,90 @@ void audio_reconfiguration() {
     check(!fixture::capture_overlap,"Fast reconfiguration opened audio before the old capture closed");
     controller.close();wait([&] {return controller.ready_to_close();},"Fast reconfigured capture did not close");
     check(fixture::capture_active==0,"Fast close acknowledged before capture release");
+}
+
+void exclusive_output_recovery() {
+    if(!audio::exclusive_supported())return;
+    using F=ui::Field;using C=ui::Command;
+    fast_ui::Controller controller([] {return true;});
+    struct Reset {~Reset(){
+        fixture::fail_exclusive_playback=false;
+        fixture::clocked_playback=false;
+        fixture::pace_playback=false;
+    }} reset;
+    const auto wait=[&](auto predicate,const char* message,std::chrono::seconds timeout=8s) {
+        const auto deadline=std::chrono::steady_clock::now()+timeout;
+        while(!predicate()) {
+            controller.poll();
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw Error(std::string(message)+". "+controller.field(F::fast_status).text);
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+    controller.select(F::fast_profile,"wire");
+    controller.select(F::fast_expected_snr,"generous:50");
+    controller.select(F::fast_volume,"30");
+    controller.edit(F::fast_text,"fox");
+    controller.set_selected(true);
+    wait([&]{return fixture::capture_active==1;},
+        "Fast Exclusive capture did not start for output recovery");
+    fixture::fail_exclusive_playback=true;
+    const auto before=fixture::playback_opens.load();
+    const auto completions=fixture::playback_completions.load();
+    check(controller.enabled(C::fast_transmit),"Fast Exclusive transmit was not enabled");
+    controller.activate(C::fast_transmit);
+    wait([&]{const auto& status=controller.field(F::fast_status).text;
+        return status.find("fixture busy")!=std::string::npos&&status.find("Shared TX")!=std::string::npos;},
+        "Exclusive output failure did not reach the Fast status");
+    check(fixture::playback_opens==before+1,
+        "Fast silently retried a busy Exclusive output");
+    {
+        std::lock_guard lock(fixture::mutex);
+        check(fixture::last_playback_device=="default"&&fixture::last_playback_exclusive,
+            "Fast did not try the selected Exclusive output");
+    }
+    controller.select(F::fast_device,"default-shared-tx");
+    wait([&]{
+        if(fixture::capture_active!=1)return false;
+        std::lock_guard lock(fixture::mutex);
+        return fixture::last_device=="default"&&fixture::last_options.exclusive&&
+            fixture::last_options.request_capture_gain;
+    },"Fast shared-output recovery did not retain Exclusive capture gain");
+    check(controller.enabled(C::fast_transmit),"Fast shared-output transmit was not enabled");
+    fixture::scheduled_lead=0.;
+    fixture::clocked_playback=audio::utc_playback_start_supported(false);
+    // Keep the cable FIFO at its physical consumer rate, as in the other
+    // live cable fixtures. Plot-only playback runs over eight times faster.
+    fixture::pace_playback=true;
+    controller.activate(C::fast_transmit);
+    wait([&]{return fixture::playback_opens==before+2;},
+        "Fast did not open the explicitly selected shared output");
+    {
+        std::lock_guard lock(fixture::mutex);
+        check(fixture::last_playback_device=="default"&&!fixture::last_playback_exclusive,
+            "Fast shared-output recovery still requested Exclusive playback");
+    }
+    std::string last_status;
+    wait([&]{
+        if(fixture::capture_active==1&&controller.field(F::fast_text).enabled)return true;
+        last_status=controller.field(F::fast_status).text;
+        return false;
+    },
+        "Fast did not return to Exclusive reception after shared playback",50s);
+    if(fixture::playback_completions!=completions+1)
+        throw Error("Shared playback did not reach the end of the Fast transmission. "+last_status);
+    check(fixture::playback_gain==.3,"Fast shared output lost the selected TX volume");
+    if(fixture::clocked_playback)
+        check(fixture::scheduled_lead>=.749&&fixture::scheduled_lead<1.25,
+            "Fast text did not use the short preflighted playback lead");
+    {
+        std::lock_guard lock(fixture::mutex);
+        check(fixture::last_options.exclusive&&fixture::last_options.request_capture_gain,
+            "Fast did not restore Exclusive receive gain after shared playback");
+    }
+    controller.close();
+    wait([&]{return controller.ready_to_close();},"Fast output recovery did not close");
+    check(!fixture::capture_overlap,"Fast output recovery overlapped capture ownership");
 }
 void deselect_during_fsk_preflight_stops_monitor() {
     using F=ui::Field;using C=ui::Command;
@@ -2220,7 +2334,9 @@ void completion_between_polls() {
 }
 int main(int argc,char** argv) {
     try {
-        if(argc==2&&std::string_view(argv[1])=="--audio-reconfiguration") {audio_reconfiguration();return 0;}
+        if(argc==2&&std::string_view(argv[1])=="--audio-reconfiguration") {
+            audio_reconfiguration();exclusive_output_recovery();return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--continuous-console") {continuous_console();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--incomplete-history") {incomplete_history_reason();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--keygen-staging") {generated_key_preserves_capture();return 0;}
@@ -2257,7 +2373,7 @@ int main(int argc,char** argv) {
         }
         if(argc==2&&std::string_view(argv[1])=="--communications-waveform") {communications_waveform();return 0;}
         check(argc==1,"Unknown Fast GUI live test selector");
-        audio_reconfiguration();deselect_during_fsk_preflight_stops_monitor();continuous_console();completion_between_polls();
+        audio_reconfiguration();exclusive_output_recovery();deselect_during_fsk_preflight_stops_monitor();continuous_console();completion_between_polls();
         incomplete_history_reason();communications_waveform();
         independent_public_live_noise();independent_live_noise();receiver_shellcode_live_noise();
         // Exercise the ordinary controller/session path for cable and both

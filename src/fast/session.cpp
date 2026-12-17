@@ -25,6 +25,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/resampler.hpp"
+#include "datapump/received_text.hpp"
 #include "datapump/serpent.hpp"
 #include <openssl/evp.h>
 #include <openssl/rand.h>
@@ -70,17 +71,19 @@ constexpr std::string_view generated_filename="message.bin";
 bool authenticated_transmission(const Settings& settings) {
     return settings.key.has_value()||settings.amateur_key.has_value();
 }
-std::optional<WaveformTimeAnchor> schedule_time_anchor(const Settings& settings,std::stop_token stop) {
+std::optional<WaveformTimeAnchor> schedule_time_anchor(const Settings& settings,SourceDescription source,std::stop_token stop) {
     // A fallback or an ordinary audio provider has no verified presentation
     // schedule. Such a transfer still authenticates content as usual.
     const auto lead=audio::minimum_lead_seconds();
     if(lead<=0.)return {};
     const auto tape=settings.mark_tape?
         static_cast<double>(tape_mark_samples(settings.profile))/settings.profile.sample_rate:0.;
-    const auto epoch=std::ceil(detail::waveform_clock_seconds()+lead+tape+3.);
-    if(!std::isfinite(epoch)||epoch<1.||epoch>=0x1p53)throw Error("Fast waveform time is outside the supported clock range");
-    audio::schedule_output(epoch-tape,stop);
-    return WaveformTimeAnchor{static_cast<std::uint64_t>(epoch),detail::new_waveform_nonce(),0};
+    // Only public-key signatures must digest and sign the prepared source
+    // after choosing its time commitment. Retain their setup allowance.
+    const bool signing=settings.amateur_key&&(source.attachment||source.bytes>unauthenticated_export_limit);
+    const auto start=detail::waveform_start(detail::waveform_clock_seconds(),signing?std::max(lead,5.):lead,tape);
+    audio::schedule_output(start.playback,stop);
+    return WaveformTimeAnchor{start.epoch,detail::new_waveform_nonce(),start.milliseconds};
 }
 std::size_t generated_chunk_bytes(const Settings& settings) {
     return std::min<std::size_t>(16384,capacity_source_bytes_per_cycle(settings.profile,settings.key.has_value()));
@@ -227,6 +230,8 @@ std::uint32_t fsk_audio_rate_floor(const Profile& profile) {
     return floor;
 }
 void check_settings(const Settings& s) {
+    if(s.shared_playback&&(!s.exclusive||s.device!="default"))
+        throw Error("Shared Fast output with exclusive input requires System default");
     if(s.key&&s.amateur_key)throw Error("Fast confidentiality keys and AMATEUR authentication keys are separate modes");
     if(s.key&&!s.key->has_private_confidentiality())
         throw Error("Fast file confidentiality requires a private non-AMATEUR keyfile");
@@ -857,7 +862,7 @@ struct Session::Impl {
             throw Error("Fast loopback ended during source preparation");
         const bool public_time=s.shellcode_mode&&!authenticated_transmission(s);
         const bool date_audio=s.receive_time&&(authenticated_transmission(s)||public_time)&&
-            audio::utc_playback_start_supported(s.exclusive);
+            audio::utc_playback_start_supported(s.exclusive_playback());
         std::uint64_t epoch=0;
         std::optional<WaveformTimeAnchor> transmitted_anchor;
         std::optional<StreamEncoder> encoder;
@@ -914,6 +919,7 @@ struct Session::Impl {
         detail::CableOptions options{s.profile,s.device,s.device,audio::output_channels(s.mono,s.channel_mode),
             s.transmit_gain,detail::cable_upper_hz(s.profile,published),s.exclusive,audio_limit,deadline};
         options.date_audio=date_audio;
+        options.shared_playback=s.shared_playback;
         options.maximum_hardware_rate=s.maximum_hardware_rate;
         if(s.exclusive&&(s.device.empty()||s.device=="default"))
             options.capture_start_timeout=std::chrono::seconds(8);
@@ -926,7 +932,7 @@ struct Session::Impl {
         if(date_audio) {
             callbacks.capture_timing=[&](const audio::TimePrediction& value){capture_time.stamp(value);};
             callbacks.playback_ready=[&] {
-                prepare_source(schedule_time_anchor(s,token));
+                prepare_source(schedule_time_anchor(s,source,token));
                 update([&](auto& out){out.waveform_epoch=epoch;});
             };
         }
@@ -1177,7 +1183,7 @@ struct Session::Impl {
                 return available;
             },[&](std::complex<float> symbol) noexcept {if(!s.simulation)telemetry.record_symbol(symbol);},std::move(waveform));
         };
-        const bool date_audio=!s.simulation&&audio::utc_playback_start_supported(s.exclusive);
+        const bool date_audio=!s.simulation&&audio::utc_playback_start_supported(s.exclusive_playback());
         if(!date_audio)prepare_source({});
         if(s.simulation) {
             simulate(stop,s,*transmitter,telemetry,estimate);
@@ -1212,7 +1218,7 @@ struct Session::Impl {
         std::uint64_t posted=0;
         audio::Options audio_options;
         audio_options.transmit_gain=s.transmit_gain;
-        audio_options.exclusive=s.exclusive;
+        audio_options.exclusive=s.exclusive_playback();
         audio_options.maximum_hardware_rate=s.maximum_hardware_rate;
         if(date_audio) {
             audio_options.follow_system_clock=true;
@@ -1227,6 +1233,9 @@ struct Session::Impl {
             audio_options.minimum_hardware_rate=detail::wide_cable_minimum_audio_rate;
         if(s.profile.modulation==ModulationFamily::fsk)
             audio_options.minimum_hardware_rate=fsk_audio_rate_floor(s.profile);
+        update([&](auto& out) {
+            if(!out.finishing_noise)out.status=audio_options.exclusive?"Opening exclusive audio output":"Opening shared audio output";
+        });
         audio::playback(s.profile.sample_rate,s.device,[&](std::span<float> output) {
             if(stop.stop_requested())return std::size_t{0};
             const auto next=[&] {
@@ -1258,7 +1267,13 @@ struct Session::Impl {
         },stop,[&](const auto& format){
             check_format(s,format);
             update([&](auto& out){out.playback_hardware_sample_rate=format.hardware_rate;});
-            if(!transmitter)prepare_source(schedule_time_anchor(s,stop));
+            if(!transmitter) {
+                const auto anchor=schedule_time_anchor(s,source,stop);
+                if(anchor)update([](auto& out) {
+                    if(!out.finishing_noise)out.status="Starting timed Fast playback";
+                });
+                prepare_source(anchor);
+            }
         },audio::output_channels(s.mono,s.channel_mode),std::move(audio_options));
         buffer.reset();
         update([&](auto& out) {
@@ -1383,7 +1398,14 @@ Session::Session():impl_(std::make_unique<Impl>()){}
 Session::~Session()=default;
 void Session::configure(const Settings& s) {
     auto configured=s;
-    if(configured.exclusive)configured.device="default";
+    if(configured.exclusive) {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        // The native provider validates the full hardware coordinates and
+        // opens that exact PCM. Never interpret a shared plugin as hardware.
+        if(!configured.device.starts_with("hw:")&&!configured.device.starts_with("plughw:"))
+#endif
+            configured.device="default";
+    }
     if(configured.receiver_assumptions&&requires_extended_training(*configured.receiver_assumptions))
         configured.profile.extended_training=true;
     if(configured.simulation&&(requires_extended_training(channel_assumptions(*configured.simulation))||

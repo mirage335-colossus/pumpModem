@@ -622,6 +622,25 @@ SystemHardware system_hardware(Alsa& api,bool recording,std::stop_token stop) {
         route?route->boost_control:std::string_view{}};
 #endif
 }
+// Only used after repeated EBUSY. An idle server can still be in its normal
+// delayed suspend period. Inconclusive route queries get the full grace time.
+bool active_playback_client(Alsa& api,const std::string& endpoint,std::stop_token stop) {
+#ifdef DATAPUMP_ALSA_STUB
+    using Query=bool(*)(const char*);
+    const auto query=reinterpret_cast<Query>(dlsym(api.library,"datapump_test_active_playback"));
+    return query&&query(endpoint.c_str());
+#else
+    (void)api;
+    try {
+        bool active=false;
+        const auto route=detail::local_pulse_hardware(false,stop,&active);
+        return active&&route&&route->endpoint()==endpoint;
+    } catch(const Error&) {
+        check_cancelled(stop);
+        return false;
+    }
+#endif
+}
 struct Stream {
     Alsa& api; Alsa::PCM* pcm=nullptr;
     std::uint32_t hardware_rate=0;
@@ -643,6 +662,7 @@ struct Stream {
         const auto requested=device.empty()?std::string("default"):device;
         std::string attempted;
         int last_error=0,open_error=0;
+        bool active_output=false;
         const auto try_device=[&](const std::string& name,bool server_handoff=false) {
             open_error=0;
             using Clock=std::chrono::steady_clock;
@@ -656,11 +676,15 @@ struct Stream {
                     if(!attempted.empty())attempted+=", ";
                     attempted+=name+"@"+std::to_string(candidate)+"Hz/"+std::to_string(candidate_channels)+"ch";
                     constexpr int nonblock_flag=1; // SND_PCM_NONBLOCK ABI
-                    for(;;) {
+                    for(unsigned retry=0;;++retry) {
                         last_error=api.open(&pcm,name.c_str(),direction,nonblocking?nonblock_flag:0);
                         if(last_error<0)pcm=nullptr;
                         check_cancelled(stop);
                         if(!server_handoff||last_error!=-EBUSY||Clock::now()>=handoff_deadline)break;
+                        if(!direction&&retry==3&&active_playback_client(api,name,stop)) {
+                            active_output=true;
+                            break;
+                        }
                         // The shared server can keep its PCM open briefly after
                         // its last client closes. Retry this exact raw endpoint.
                         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -703,7 +727,8 @@ struct Stream {
                 if(sole&&try_device(*sole)) {cleanup.committed=true;return;}
             }
             std::string message="cannot open Exclusive System default "+std::string(purpose)+" (tried "+attempted+"). ";
-            if(open_error==-EBUSY)message+="Close other audio using this device or wait for it to release the hardware.";
+            if(active_output)message+="Another application is playing on this output. Stop playback to use it exclusively.";
+            else if(open_error==-EBUSY)message+="Close other audio using this device or wait for it to release the hardware.";
             else message+="Select an explicit ALSA hardware device with this direction available.";
             throw Error(message);
         }
@@ -1062,7 +1087,10 @@ static void playback_device(std::uint32_t rate,const std::string& device,const P
     const auto wait=[&](int ms){return graph?graph->wait(ms):api.wait(stream.pcm,ms);};
     const auto drop=[&]{if(graph){graph->reset_silence();return 0;}return api.drop(stream.pcm);};
     const auto prepare=[&]{return graph?0:api.prepare(stream.pcm);};
-    detail::UtcPlaybackScope timing_scope(timed);
+    // A start-only client with a preflight callback chooses its origin
+    // after the provider has run on silence. It needs only the restart
+    // reserve. Keep the normal lead for full ongoing UTC discipline.
+    detail::UtcPlaybackScope timing_scope(timed,timed&&options->allow_start_only_timing&&options->timing_status);
     std::unique_ptr<AlsaTimeline> timing;
     const bool timed_44100=timed && options->allow_timed_44100_playback &&
         rate==48000 && stream.hardware_rate==44100;

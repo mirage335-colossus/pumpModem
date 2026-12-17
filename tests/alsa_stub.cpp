@@ -46,6 +46,9 @@ const char* datapump_test_pulse_capture_port() {
     const auto& port=alsa_test::state.pulse_capture_port;
     return port?port->c_str():nullptr;
 }
+bool datapump_test_active_playback(const char* endpoint) {
+    return alsa_test::state.active_playback==endpoint;
+}
 #if defined(__linux__) && __has_include(<sound/asound.h>)
 std::size_t snd_pcm_info_sizeof(){return sizeof(snd_pcm_info);}
 std::size_t snd_ctl_elem_id_sizeof(){return sizeof(snd_ctl_elem_id);}

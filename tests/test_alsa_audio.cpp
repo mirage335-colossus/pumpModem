@@ -3070,6 +3070,25 @@ void exclusive_default_routes() {
     rejects([&]{capture(stop.get_token());});
     check(f::state.attempts==std::vector<std::string>{"hw:1,0","hw:1,0"}&&f::state.live==0,
         "Exclusive must retry only the busy default and honor cancellation");
+
+    f::reset();
+    f::state.pulse_default_playback="hw:4,2";
+    f::state.available={"default","pulse","hw:4,2"};
+    f::state.supported_channels={2};
+    f::state.open_errors={{"hw:4,2",-EBUSY}};
+    f::state.active_playback="hw:4,2";
+    rejects(playback);
+    check(f::state.attempts==std::vector<std::string>(4,"hw:4,2")&&f::state.played.empty(),
+        "A playing client on the selected output should fail promptly without switching to shared audio");
+
+    f::state.attempts.clear();
+    f::state.active_playback="hw:9,0";
+    f::state.after_open=[] {
+        if(f::state.attempts.size()==5)f::state.open_errors.front().first="released";
+    };
+    playback();
+    check(f::state.attempts==std::vector<std::string>(6,"hw:4,2")&&!f::state.played.empty()&&f::state.live==0,
+        "An unrelated active output prevented a delayed handoff of the selected hardware");
 }
 void minimum_hardware_rate() {
     constexpr std::uint32_t logical=6000;
