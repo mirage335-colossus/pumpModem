@@ -3068,6 +3068,25 @@ void matrix_private_message_history() {
         matrix_ui::MessageHistory history;
         ui::FieldState signals,detail;
         history.set_capture_key(key);
+        // The opening and the next ten bits of x.bin also happen to be a
+        // complete dictionary string. Neither quiet slot may publish that text.
+        auto interrupted=encode_private_message(prepare_private_file("x.bin",{}),key);
+        interrupted.resize(13);
+        check(!decode_message(MessageKind::text,interrupted).text.empty(),"Missing dictionary collision fixture");
+        deliver(history,signals,detail,interrupted,false,false);
+        Receipt end;
+        end.ordinal=interrupted.size();
+        end.decision=Decision::quiet;
+        history.accept(end,signals,detail,1);
+        check(detail.text.find("Awaiting second quiet")!=std::string::npos&&
+              detail.text.find("Possible text")==std::string::npos&&!history.selected_file(),
+              "A partial private attachment entered the pending text preview");
+        ++end.ordinal;
+        end.decision=Decision::complete;
+        history.accept(end,signals,detail,1);
+        check(detail.text.starts_with("Corrupted")&&!history.selected_file(),
+              "A truncated private attachment exposed a file or text");
+        history.reset_history(signals,detail);
         deliver(history,signals,detail,words,false,false);
         check(!history.selected_file()&&detail.text.find("note.bin")==std::string::npos,
               "Matrix granted attachment access before physical completion");
@@ -3160,13 +3179,29 @@ void matrix_private_message_history() {
         const auto suggestion=[&](const std::string& name) {
             history.reset_history(signals,detail);
             history.set_shellcode(true,signals,detail);
-            deliver(history,signals,detail,encode_private_message(prepare_private_file(name,{}),key));
+            const Bytes payload{0,255,0,1};
+            // Simulate a peer with arbitrary filename bytes. Local transmit
+            // preparation rejects names outside the filename policy.
+            const auto xz=prepare_private_file("safe.bin",payload).xz_file;
+            const auto marker=std::string("#ATTACHMENT### ")+name+" ###ATTACHMENT# ";
+            Bytes source(marker.begin(),marker.end());
+            source.insert(source.end(),xz.begin(),xz.end());
+            Bytes bits;
+            for(auto byte:source)
+                for(int shift=7;shift>=0;--shift)bits.push_back((byte>>shift)&1U);
+            bits.push_back(1);
+            while(bits.size()%10)bits.push_back(0);
+            deliver(history,signals,detail,encode_message(MessageKind::raw_bits,bits,message_text_limit_max));
             check(history.suggested_filename().empty()&&history.advance_file_check(signals,detail),
                   "Matrix exposed the filename to Save before checking the file");
+            check(history.selected_file()&&restore_private_file(*history.selected_file())==payload,
+                  "Matrix basename policy changed a valid XZ attachment");
             return history.suggested_filename();
         };
-        check(suggestion("Signal 3.wav")=="Signal 3.wav"&&suggestion("a$%.xz")=="a__.xz"&&
-              suggestion("CoM1.txt")=="_CoM1.txt"&&suggestion("NUL")=="_NUL"&&
+        check(suggestion("Signal-3.wav")=="Signal-3.wav"&&suggestion("Signal 3.wav")=="received.bin"&&
+              suggestion("a$%.xz")=="received.bin"&&
+              suggestion("CoM1.txt")=="received.bin"&&suggestion("NUL")=="received.bin"&&
+              suggestion("caf\xc3\xa9.bin")=="received.bin"&&
               suggestion(std::string(252,'a')+".xz")==std::string(237,'a')+".xz",
               "Matrix save suggestion lost a safe name or kept an unsafe one");
     }
@@ -3212,17 +3247,18 @@ void matrix_private_message_workflow(bool long_replay=false) {
     using S=ui::ServiceKind;
     using namespace std::chrono_literals;
     struct Fixtures {
-        std::filesystem::path directory, key, input, output, cancelled;
+        std::filesystem::path directory, key, input, output, cancelled, unsafe_input;
         ~Fixtures() {
             std::error_code ignored;
-            for(const auto& path:{key,input,output,cancelled})std::filesystem::remove(path,ignored);
+            for(const auto& path:{key,input,output,cancelled,unsafe_input})std::filesystem::remove(path,ignored);
             std::filesystem::remove(directory,ignored);
         }
     };
     const auto base=std::filesystem::temp_directory_path()/
         ("datapump-matrix-private-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     check(std::filesystem::create_directory(base),"Private Matrix fixture directory already exists");
-    Fixtures files{base,base/"private.key",base/(long_replay?"note.bin":"note.xz"),base/"saved.bin",base/"cancelled.bin"};
+    Fixtures files{base,base/"private.key",base/(long_replay?"note.bin":"note.xz"),base/"saved.bin",base/"cancelled.bin",
+                   base/"unsafe name.bin"};
     check(create_keyring(files.key,{"Matrix private message fixture"},std::nullopt,
                          fixture_keyfile::generation()).audio_used,"Private Matrix key fixture failed");
     Bytes bytes{0,0xff,0x42,0x0a,0x80};
@@ -3300,6 +3336,13 @@ void matrix_private_message_workflow(bool long_replay=false) {
     app.complete_service({request.id,true});
     check(app.control(attach).label.find("Attach file")!=std::string::npos,
           "Cancelling the attachment selector changed the draft");
+    check(std::filesystem::copy_file(files.input,files.unsafe_input),"Unsafe basename fixture failed");
+    app.activate(attach);
+    request=service(S::open_file);
+    app.complete_service({request.id,false,files.unsafe_input.string()});
+    check(wait_for([&]{return app.control(text).label.find("received.bin")!=std::string::npos;},8s),
+          "Matrix did not replace an unsafe selected basename");
+    app.activate(attach);
     app.activate(attach);
     request=service(S::open_file);
     app.complete_service({request.id,false,files.input.string()});

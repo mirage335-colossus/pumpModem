@@ -363,10 +363,15 @@ void check_private_message_codec() {
     auto bad_padding = file_words;
     bad_padding.back() = 0;
     require_error([&] { (void)decode_private_message(bad_padding, key); }, "missing terminal padding accepted");
-    // Even a complete second marker cannot repair a bad initial basename.
+    // A bad initial basename is replaced without scanning the opaque payload
+    // for another marker.
     std::string invalid = "#ATTACHMENT### ../bad ###ATTACHMENT# " + datapump::attachment::marker("later.bin");
     const auto invalid_words = attachment_words(datapump::Bytes(invalid.begin(), invalid.end()));
-    require_error([&] { (void)decode_private_message(invalid_words, key); }, "rescanned a damaged file");
+    const auto invalid_file = decode_private_message(invalid_words, key);
+    const auto nested_source = datapump::attachment::marker("later.bin");
+    require(invalid_file.filename == "received.bin" &&
+            invalid_file.xz_file == datapump::Bytes(nested_source.begin(), nested_source.end()),
+            "unsafe initial basename discarded or rescanned attachment bytes");
     const auto nested_marker = datapump::attachment::marker("other.bin");
     auto nested = file;
     nested.xz_file.insert(nested.xz_file.end(), nested_marker.begin(), nested_marker.end());
@@ -380,7 +385,15 @@ void check_private_message_codec() {
     auto invalid_word = file_words;
     invalid_word.back() |= 0x400;
     require_error([&] { (void)decode_private_message(invalid_word, key); }, "non-10-bit private word accepted");
-    round_trip(PrivateMessage{{}, "caf\xc3\xa9.bin", {1}});
+    // Construct an older or hostile sender's wire marker directly. The local
+    // encoder rejects this name, while the receiver keeps the opaque bytes.
+    const std::string unicode_source = "#ATTACHMENT### caf\xc3\xa9.bin ###ATTACHMENT# ";
+    datapump::Bytes unicode_bytes(unicode_source.begin(),unicode_source.end());
+    const datapump::Bytes unicode_payload{0,1,0xff,0,0};
+    unicode_bytes.insert(unicode_bytes.end(),unicode_payload.begin(),unicode_payload.end());
+    const auto received_unicode = decode_private_message(attachment_words(unicode_bytes),key);
+    require(received_unicode.filename == "received.bin" && received_unicode.xz_file == unicode_payload,
+            "unsafe UTF-8 filename changed the file payload");
     round_trip(PrivateMessage{{}, std::string(255, 'a'), {}});
 
     require_error([&] { (void)encode_private_message(PrivateMessage{{'a'}, "sample.bin", {1}}, key); },
@@ -391,7 +404,9 @@ void check_private_message_codec() {
                   "unnamed private file accepted");
     for (const auto& name : {std::string("../file"), std::string("dir/file"), std::string("dir\\file"),
                              std::string("."), std::string(".."), std::string("a\0b", 3),
-                             std::string("a\nb"), std::string("\xff"), std::string(256, 'a')}) {
+                             std::string("a\nb"), std::string("\xff"), std::string(256, 'a'),
+                             std::string("caf\xc3\xa9.bin"),std::string("a b"),std::string("NUL.txt"),
+                             std::string(".hidden"),std::string("trailing.")}) {
         require_error([&] { (void)encode_private_message(PrivateMessage{{}, name, {1}}, key); },
                       "invalid private filename accepted");
     }

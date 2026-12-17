@@ -80,7 +80,10 @@ public:
     // reception whose salt contains this epoch and nonce commitment.
     std::optional<std::int64_t> waveform_start_microseconds(
         std::uint64_t epoch,const std::array<std::uint8_t,16>& nonce) const;
+    // Received names are safe suggestions and may have been substituted.
     const std::string& filename() const;
+    // Loopback checks the original envelope without exposing its raw name.
+    bool matches_attachment_prefix(std::string_view expected) const;
     // Exact content bytes; a completed attachment's leading envelope is omitted.
     std::span<const std::uint8_t> bytes() const;
     // Exclusive creation: an existing destination is never overwritten.

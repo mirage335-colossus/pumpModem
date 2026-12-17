@@ -32,8 +32,9 @@ presentation layer does not gain permission to interpret arbitrary bytes.
 independently to the restricted ASCII set (including LF newlines) or an underscore,
 without Unicode, locale or escape decoding. GUI Shellcode mode permits additional
 printable ASCII only when Developer mode also permits it. Native widgets,
-clipboard requests, received filenames, CLI text and received-derived transmit
-drafts get the permitted view.
+clipboard requests, CLI text and received-derived transmit drafts get the
+permitted view. Matrix and Fast apply the stricter [filename check](security.md#received-attachment-names)
+at the attachment boundary before publishing any received name.
 Original bytes remain separate for explicit saving. See the complete
 [received-text policy](security.md#received-content-presentation), including revocation
 and the locally entered QR input exception.
@@ -55,7 +56,7 @@ geometry from ordinary arithmetic on fixed, locally bounded arrays.
 | Fast capacity Reed–Solomon, `include/datapump/fast/outer_rs.hpp` | Bound selected locator, erasure, root-count, pivot and correction indices, with checked geometry before allocating matrix scratch. |
 | Acoustic OFDM interpolation, `src/fast/acoustic_ofdm.cpp` | Use a legal fallback sample for empty storage and bound selected PCM tap offsets through the address dependency. GNU/Clang targets use the register-mask helper; the MSVC helper instead fences accepted indices and needs separate performance validation. |
 | LZMA/LZMA2 history and properties | Apply the generated XZ overlay described below. |
-| Source decoding and attachment metadata | Place barriers after accepted source dimensions, output quotas and filename lengths; clip selected filename and UTF-8 continuation reads. Existing metadata formats and validation rules remain unchanged. |
+| Source decoding and attachment metadata | Place barriers after accepted source dimensions, output quotas and filename lengths. Clip selected filename reads and validate received names bytewise as ASCII. |
 | Text and file output | Filter received text before native consumers, and place a barrier before direct explicit payload writes. |
 
 The full-domain GF(256) and GF(65536) log/exp tables are unchanged: their element
@@ -144,7 +145,7 @@ recognition of the initial private attachment marker. The bounded liblzma
 decoder discards the check output. Explicit Save decodes that same layer
 again before calling `write_new_file`, with the same 4 MiB output limit and
 16 MiB decoder cap. Inner bytes remain opaque regardless of the extension.
-The filtered original basename is a suggestion. The operator chooses the
+The accepted basename or `received.bin` is a suggestion. The operator chooses the
 new local path. See [Matrix messages](security.md#matrix-messages).
 
 This limits application processing; it does not make the saved file safe to

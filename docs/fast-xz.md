@@ -73,18 +73,22 @@ live encoder has its own size bound for loopback admission.
 ## Attachment source prefix
 
 A file source starts with exactly `#ATTACHMENT### filename.ext #ATTACHMENT### `,
-followed by its original bytes. The basename is valid UTF-8, 1–255 bytes, with
-no path separators, control characters or ambiguous closing delimiter. Its name
-is only a suggestion for an explicit Save action. Ordinary text has no added
+followed by its original bytes. The sender supplies a 1–255 byte ASCII
+basename, using `received.bin` if the selected file has an unsuitable name.
+Its name is only a suggestion for an explicit Save action. Ordinary text has no added
 envelope. This Fast convention is independent of the regular modem's convention.
 
 Recognition is bounded and starts strictly at decoded source byte zero, after
 physical completion, integrity validation and XZ decoding. A marker after a BOM,
-newline or other content is ordinary content. Invalid or missing envelopes also
-remain ordinary bytes. The exact valid leading envelope is reserved: text that
-starts with it is interpreted as an attachment. Nested markers in the file's
-payload are never interpreted again. No source length or filename influences
-modem geometry, allocation, acquisition or completion.
+newline or other content is ordinary content. Without a closing delimiter
+in the bounded prefix, the source remains ordinary bytes. A complete leading
+envelope always identifies an attachment. Fast rejects sending a literal
+text draft with an unsafe name in that position. On reception a rejected
+[received name](security.md#received-attachment-names) becomes `received.bin`
+without changing the payload offset or bypassing file permissions. Loopback
+compares the original prefix bytes even if the name was replaced. Nested
+markers in the file's payload are never interpreted again. No source length
+or filename influences modem geometry, allocation, acquisition or completion.
 
 Completed attachment metadata identifies its suggested name; `bytes()`, `size()`,
 Save, source byte counts and goodput all describe only the file payload. Text

@@ -433,8 +433,9 @@ Text is limited to 32,768 source bytes, including UTF-8 bytes. The GUI accepts
 valid UTF-8 without NUL; files preserve arbitrary binary data. Text and files use
 XZ compression. File sources begin with the bounded application prefix
 `#ATTACHMENT### filename.ext #ATTACHMENT### ` before compression; text sources
-have no added prefix. Only a valid prefix at byte zero identifies an attachment.
-Its filename is a suggested Save basename, never a destination path. The
+have no added prefix. Only a complete [bounded prefix](fast-xz.md#attachment-source-prefix)
+at byte zero identifies an attachment. Unsafe [received names](security.md#received-attachment-names)
+become `received.bin` and the file still requires permission to save. The
 prefix is interpreted after decompression and physical completion, and is
 excluded from saved file bytes. XZ metadata, including decoded block
 sizes, is interpreted only after physical completion; it never chooses modem

@@ -6,6 +6,7 @@
 #include "datapump/compression.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/received_text.hpp"
+#include "datapump/attachment_name.hpp"
 #include "../ui_contract.hpp"
 #include "waterfall.hpp"
 
@@ -53,25 +54,7 @@ public:
 
     std::string suggested_filename() const {
         const auto* file = selected_file();
-        if (!file) return {};
-        // The marker already requires a UTF-8 basename without paths or
-        // controls. Never widen the save suggestion in Shellcode mode.
-        auto name = received_text(file->filename);
-        // The host file bridge accepts 240 bytes. Preserve the extension
-        // and end of longer names without introducing a trailing dot/space.
-        constexpr std::size_t limit = 240;
-        if (name.size() > limit) name.erase(limit / 2, name.size() - limit);
-        // A syntactically valid basename may still denote a Windows device.
-        auto stem = name.substr(0, name.find('.'));
-        while (!stem.empty() && stem.back() == ' ') stem.pop_back();
-        for (char& c : stem) if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
-        if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" ||
-            (stem.size() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) &&
-             stem.back() >= '0' && stem.back() <= '9')) {
-            if (name.size() == limit) name.erase(limit / 2, 1);
-            name.insert(0, 1, '_');
-        }
-        return name;
+        return file ? suggested_save_filename(file->filename) : std::string{};
     }
 
     // The oldest completed file owns the only active decoder. Advance one
@@ -513,6 +496,9 @@ private:
     }
 
     std::optional<std::string> possible_text() const {
+        // Even an interrupted private attachment can also decode as short
+        // dictionary text. Keep its pending row out of the text preview.
+        if (private_key_ && datapump::matrix::private_message_prefix(words_)) return std::nullopt;
         // Raw words have no type marker. A valid prefix decode only establishes
         // that these exact bits could represent the displayed text.
         try {

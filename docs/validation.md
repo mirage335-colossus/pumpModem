@@ -51,6 +51,24 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix and Fast attachment names
+
+The [filename policy](security.md#received-attachment-names) checks passed
+on native Linux. The attachment test exercised all 256 byte values in the
+first, middle and final positions, including a run under AddressSanitizer
+and UndefinedBehaviorSanitizer. Fast tests covered signed, private and
+public transfers, exact saves with a nested marker and rejection of overwrite.
+Matrix private GUI tests covered XZ recovery, interrupted previews and long
+replay. The WebAssembly wire vectors and runtime checks passed. Windows
+device names were tested as input bytes on Linux.
+
+In the [Fast GUI fixture](../tests/test_gui_fast_live.cpp), consuming 50 ms
+of signed cable playback every 6 ms exhausted the buffer both with the
+original Fast sources at `5bcb35dc` and with the filename change. The fixture
+now paces that transfer at audio speed and requires successful transmission
+before accepting the plots. The full mock-audio run passed in 384.80 s.
+Production audio buffering is unchanged.
+
 ## Fast Transmit noise
 
 The earlier tagged-probe implementation confirmed physical termination on the

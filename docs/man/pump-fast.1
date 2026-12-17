@@ -73,13 +73,19 @@ options are rejected.
 Transmit text, including empty text, with
 .BR fast-tx .
 The limit is 32768 source bytes, counting UTF-8 bytes.
+A complete leading attachment marker selects a file even in a text draft.
+An unsafe name in such a draft is rejected.
 .TP
 .BI \-\-input " file"
 Read a source file for
 .BR fast-tx ,
 or a WAV recording for
 .BR fast-rx .
-File transfers retain the source basename as a suggested filename.
+File transfers retain suitable basenames as suggestions. Names must start
+with an ASCII letter or digit and contain only ASCII letters, digits,
+periods, underscores and hyphens, up to 255 bytes. A final period or a
+reserved device name is disallowed. An unsuitable basename becomes
+.BR received.bin .
 .TP
 .BI \-\-output " wav"
 Write the transmitted waveform to a new mono 16-bit PCM WAV file.

@@ -761,7 +761,7 @@ class FastCLI(unittest.TestCase):
         result = json.loads(self.run_pump("fast-rx", "--input", wave, "--save", destination,
                                         *self.key_options, *PROFILE, "--json").stdout)
         self.assertTrue(result["complete"])
-        self.assertEqual(result["filename"], "payload__x__caf__.bin")
+        self.assertEqual(result["filename"], "received.bin")
         self.assertEqual(destination.read_bytes(), SOURCE_BYTES)
 
     def test_text_utf8_newlines_and_empty_text_in_both_modes(self):
@@ -797,9 +797,8 @@ class FastCLI(unittest.TestCase):
         self.assertNotIn("; authenticated", human)
 
     def test_attachment_marker_only_at_byte_zero_and_empty_file(self):
-        marker = "#ATTACHMENT### café.bin #ATTACHMENT### "
-        for index, text in enumerate((marker + "payload", "prefix " + marker + "payload",
-                                     "#ATTACHMENT### ../bad #ATTACHMENT### payload")):
+        marker = "#ATTACHMENT### file.bin #ATTACHMENT### "
+        for index, text in enumerate((marker + "payload", "prefix " + marker + "payload")):
             wave = self.directory / f"attachment-marker-{index}.wav"
             destination = self.directory / f"attachment-marker-{index}.bin"
             self.run_pump("fast-tx", "--text", text, "--output", wave,
@@ -807,8 +806,13 @@ class FastCLI(unittest.TestCase):
             result = json.loads(self.run_pump("fast-rx", "--input", wave, "--save", destination,
                                              *self.key_options, *PROFILE, "--json").stdout)
             self.assertEqual(result["is_attachment"], index == 0)
-            self.assertEqual(result["filename"], "caf__.bin" if index == 0 else "")
+            self.assertEqual(result["filename"], "file.bin" if index == 0 else "")
             self.assertEqual(destination.read_bytes(), b"payload" if index == 0 else text.encode("utf-8"))
+        for name in ("../bad", "café.bin", "NUL.txt"):
+            text = f"#ATTACHMENT### {name} #ATTACHMENT### payload"
+            wave = self.directory / "unsafe-attachment-marker.wav"
+            self.run_pump("fast-tx", "--text", text, "--output", wave, *self.key_options, *PROFILE, ok=False)
+            self.assertFalse(wave.exists())
         source = self.directory / "empty-attachment.bin"
         source.write_bytes(b"")
         wave = self.directory / "empty-attachment.wav"

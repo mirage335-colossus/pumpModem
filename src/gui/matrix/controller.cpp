@@ -3459,7 +3459,7 @@ void Controller::complete_service(ui::ServiceResult result) {
         if(request->kind==ui::ServiceKind::open_file) {
             const auto path=std::filesystem::path(std::u8string(result.value.begin(),result.value.end()));
             const auto basename=path.filename().u8string();
-            std::string name(basename.begin(),basename.end());
+            auto name=safe_attachment_name({reinterpret_cast<const char*>(basename.data()),basename.size()});
             if(!std::filesystem::is_regular_file(path)||std::filesystem::file_size(path)>datapump::matrix::private_file_limit)
                 throw Error("Select a regular file of at most 4 MiB");
             std::ifstream input(path,std::ios::binary);

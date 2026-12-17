@@ -30,6 +30,31 @@ through explicit saving. The policy changes presentation, not the underlying
 wire format or cryptographic guarantees. See the
 [GUI contract](gui-contract.md#received-content-and-drafts) for adapter behavior.
 
+## Received attachment names
+
+Matrix and Fast look for their own opening delimiter at byte zero and the
+first closing delimiter after at most 255 name bytes. Once both match, an empty or
+unsafe name becomes `received.bin`. The file keeps its original payload
+and remains subject to the same authorization, size and integrity checks.
+The receiver never searches the payload for another name.
+
+The [shared check](../include/datapump/attachment_name.hpp) works on bytes
+before any Unicode or locale processing. The first byte must be an ASCII
+letter or digit. Later bytes may also be periods, hyphens and underscores.
+The check rejects whitespace, a final period and
+[Windows device names](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file)
+such as `NUL.txt` and `com1.tar.gz`. It ignores case and extensions when
+checking device names and also excludes COM0 and LPT0. Shellcode mode never
+widens this policy. Accepted names survive unchanged in received metadata. Only
+the Save suggestion is shortened in the middle when needed for the 240-byte
+host limit. The operator chooses the destination.
+
+When attaching a local file, the sender reads the selected path unchanged
+and substitutes `received.bin` for an unsuitable basename on the air. Direct
+marker construction and Fast text drafts that explicitly supply an unsafe
+attachment name are rejected. Neither the marker format nor the file body
+depends on the filename policy.
+
 ## Matrix messages
 
 **Public Amateur** uses a publicly known key. Text longer than 64 bytes and
@@ -46,7 +71,7 @@ The waveform provides no message replay protection.
 Text-only messages use the fixed prefix table and pad with ones at any
 length. Raw bits remain available independently. Files use the shared
 `#ATTACHMENT### <basename> ###ATTACHMENT# ` marker at the start, followed by
-one XZ stream. The basename is limited to 255 UTF-8 bytes. A one bit
+one XZ stream. The basename is limited to 255 ASCII bytes. A one bit
 followed by zeros pads the file to the next ten-bit word boundary, using
 2 to 10 padding bits. No length or additional header is sent. Text and files
 are separate drafts and transfers.
@@ -57,16 +82,15 @@ spelling of `h` that canonical text cannot use. The receiver restores the
 bits only on a full exact match. Generated text needs no extra bits and remains
 distinct from attachments. Intentional raw bits can still match either form.
 
-The receiver waits for the configured one or two scored quiet slots before
-examining the initial marker. It examines at most that one marker. A malformed
-marker cannot trigger scanning later data for another header. Text and files
+While awaiting a second quiet slot, the private receiver suppresses tentative
+text previews for words beginning with the file prefix. Only after the configured
+one or two scored quiet slots does it parse the name and payload boundary. A
+malformed marker cannot trigger a search for another header. Text and files
 each have a separate 4 MiB limit. Developer mode and **Shellcode mode** together
 permit the wider printable filter for private long text. Compact text, raw bits
-and filenames retain the conservative policy. Saving a private attachment
-requires a new local path chosen by the operator. The suggestion uses the
-filtered basename, shortened in the middle to fit the 240-byte host limit.
-Windows device names gain a leading underscore. The application never opens
-or runs the saved content automatically.
+and [attachment names](#received-attachment-names) retain the conservative
+policy. Saving a private attachment requires a new local path chosen by the
+operator. The application never opens or runs the saved content automatically.
 
 On attachment, liblzma prepares one XZ stream using LZMA2 preset 9 extreme
 and CRC64. The dictionary is capped at the useful source size, with a 4 KiB

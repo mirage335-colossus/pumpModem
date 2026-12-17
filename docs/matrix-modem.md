@@ -124,7 +124,9 @@ filename and original size. **Save file…** stays disabled until the check pass
 **Corrupted** result removes the decoded attachment from the receive entry.
 Unsupported options or limits show the reason and prevent saving. An explicit
 save decompresses one layer to the original bytes, even if the original was
-itself an invalid .xz file. The dialog suggests the filtered original basename.
+itself an invalid .xz file. The dialog suggests the original basename if it
+passes the [received filename check](security.md#received-attachment-names),
+otherwise `received.bin`.
 Choose a new local destination. The application never opens the saved file.
 File transfer works with Shellcode mode off. For long messages, the arrows in
 the details header step through the complete text in 128 KiB pages.

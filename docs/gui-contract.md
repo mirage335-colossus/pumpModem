@@ -128,8 +128,8 @@ drafts. **Remove file** also cancels pending compression. Larger files show
 **Compressing…** while the GUI prepares a single XZ stream. After scored
 completion, the details show **Checking XZ** and then the filtered filename
 and original byte count on success. **Save file…** stays disabled until the
-check passes. It suggests the filtered original basename and requires a new
-local path chosen by the operator. **Corrupted** removes the decoded attachment
+check passes. It suggests the [accepted name or `received.bin`](security.md#received-attachment-names)
+and requires a new local path chosen by the operator. **Corrupted** removes the decoded attachment
 from the entry and disables saving. Unsupported options or resource limits
 show the reason and prevent saving. An explicit save restores the original
 file by decompressing exactly one layer.

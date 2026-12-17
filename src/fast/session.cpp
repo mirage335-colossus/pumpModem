@@ -346,9 +346,10 @@ bool detail::received_text_matches(const ReceivedFile& file,std::string_view tex
     // The native decoder interprets an attachment prefix in raw source bytes,
     // even when those bytes came from the Console. Compare that prefix too.
     if(file.is_attachment()) {
-        const auto prefix=attachment::prefix(file.filename());
-        if(!text.starts_with(prefix))return false;
-        text.remove_prefix(prefix.size());
+        if(text.size()<file.size())return false;
+        const auto length=text.size()-file.size();
+        if(!file.matches_attachment_prefix(text.substr(0,length)))return false;
+        text.remove_prefix(length);
     }
     return std::ranges::equal(std::as_bytes(file.bytes()),std::as_bytes(std::span(text)));
 }
@@ -1070,13 +1071,13 @@ struct Session::Impl {
         if(end && decoded.complete && file && (!authenticated_transmission(s) || decoded.authenticated) &&
            (!s.mark_tape||receiver->progress().marked_tape_epoch==epoch)) {
             if(filler) {
-                if(file->is_attachment()&&file->filename()==generated_filename&&file->size()==filler->size()) {
+                if(file->matches_attachment_prefix(attachment::prefix(generated_filename))&&file->size()==filler->size()) {
                     SourceDigest digest;
                     if(file->size())digest.append(file->bytes());
                     passed=digest.finish()==filler->digest();
                 }
             } else if(text)passed=detail::received_text_matches(*file,*text);
-            else if(file->is_attachment() && file->filename()==filename && file->size()==source.bytes) {
+            else if(file->matches_attachment_prefix(attachment::prefix(filename)) && file->size()==source.bytes) {
                 SourceDigest digest;
                 digest.append(file->bytes());
                 passed=digest.finish()==expected_hash;

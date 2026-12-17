@@ -721,6 +721,10 @@ bool ReceivedFile::save_allowed(bool shellcode_mode)const {
     return impl_->locally_generated||impl_->authenticated||(shellcode_mode&&impl_->public_audio_profile);
 }
 const std::string& ReceivedFile::filename()const{return impl_->filename;}
+bool ReceivedFile::matches_attachment_prefix(std::string_view expected)const {
+    return impl_->prefix_bytes && expected.size()==impl_->prefix_bytes &&
+        std::string_view(reinterpret_cast<const char*>(impl_->data.data()),impl_->prefix_bytes)==expected;
+}
 std::span<const std::uint8_t> ReceivedFile::bytes()const{return std::span<const std::uint8_t>(impl_->data).subspan(impl_->prefix_bytes);}
 void ReceivedFile::save(const std::filesystem::path& path,bool shellcode_mode)const {
     if(!save_allowed(shellcode_mode))

@@ -20,6 +20,7 @@
 #include "datapump/fast/preset.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/received_text.hpp"
+#include "datapump/attachment_name.hpp"
 #include "../../fast/acoustic_ofdm.hpp"
 #include "../../fast/burst_erasure.hpp"
 #include "../../fast/fsk_parallel.hpp"
@@ -3176,7 +3177,7 @@ void Controller::activate(C command) {
         case C::fast_save: {
             const auto& entry=*p.selected_file_entry();
             p.request(command,ui::ServiceKind::save_file,entry.sent_file?"Save sent file":"Save received attachment",
-                received_text(entry.file()->filename()));
+                suggested_save_filename(entry.file()->filename()));
             break;
         }
         case C::fast_suite_spreads:case C::fast_suite_expected:case C::fast_suite_channels:

@@ -47,6 +47,7 @@ std::atomic<unsigned> capture_opens=0,capture_active=0,capture_registered=0;
 std::atomic<std::uint64_t> capture_samples=0;
 std::atomic<bool> capture_overlap=false;
 std::atomic<bool> loopback_audio=false;
+std::atomic<bool> pace_playback=false;
 std::atomic<bool> clocked_playback=false;
 std::atomic<bool> hold_capture_close=false;
 std::atomic<bool> relinquish_capture_gain=false;
@@ -78,6 +79,7 @@ std::vector<Device> devices() {return {{"fixture","Fast fixture"}};}
 void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& source,
               std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options options) {
     const bool loopback=fixture::loopback_audio;
+    const bool paced=loopback||fixture::pace_playback;
     const bool clocked=fixture::clocked_playback;
     std::optional<detail::UtcPlaybackScope> utc_scope;
     if(clocked) {
@@ -126,7 +128,7 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
         if(loopback)fixture::input_ready.notify_one();
         // Linked endpoints preserve audio time and feed the captured stream
         // at the receiver's sample rate. Playback-only plots can run faster.
-        std::this_thread::sleep_for(loopback?50ms:6ms);
+        std::this_thread::sleep_for(paced?50ms:6ms);
     }
 }
 void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consume,
@@ -570,6 +572,8 @@ void run_transfer(fast_ui::Controller& controller,bool receive,const std::functi
     }
     controller.poll();
     if(!receive) {
+        if(!controller.field(ui::Field::fast_progress).text.starts_with("TRANSMISSION FINISHED"))
+            throw Error("Fast attachment playback did not finish: "+controller.field(ui::Field::fast_status).text);
         check(!controller.field(ui::Field::fast_airtime).text.starts_with("Transmitting"),
             "Completed manual transmission retained an active transmitting estimate");
         check(controller.field(ui::Field::fast_history).records.empty()&&controller.field(ui::Field::fast_files).records.empty(),
@@ -2252,7 +2256,7 @@ int main(int argc,char** argv) {
             controller.edit(ui::Field::fast_device,"fixture");
             const auto suffix=std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".txt";
             const auto filename=std::string("Fast ")+profile+" café;()-"+suffix;
-            const auto displayed_filename=std::string("Fast ")+profile+" caf_____-"+suffix;
+            const auto displayed_filename=std::string("received.bin");
             // GUI service paths are UTF-8 even when the test process uses the
             // Windows ANSI code page. Keep the accented filename intact.
             const auto input_path=std::filesystem::temp_directory_path()/std::filesystem::path(std::u8string(filename.begin(),filename.end()));
@@ -2272,7 +2276,11 @@ int main(int argc,char** argv) {
                 std::this_thread::sleep_for(5ms);
             }
             unsynchronized_audio(controller);
+            // Consuming a 50 ms block every 6 ms can drain the dense cable
+            // encoder during a coding-row refill. Exercise it at audio pace.
+            fixture::pace_playback=channel==fast::Channel::wire;
             run_transfer(controller,false);
+            fixture::pace_playback=false;
             std::chrono::seconds receive_budget;
             {
                 std::lock_guard lock(fixture::mutex);

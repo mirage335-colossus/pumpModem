@@ -214,7 +214,12 @@ PreparedXzSource prepare_xz_source(SourceReader source,std::uint64_t quota,std::
 }
 PreparedXzSource prepare_xz_text(std::string_view text,std::uint64_t quota,std::stop_token stop) {
     const auto bytes=std::span(reinterpret_cast<const std::uint8_t*>(text.data()),text.size());
-    const auto prefix_bytes=attachment::inspect(bytes).prefix_bytes;
+    const auto description=attachment::inspect(bytes);
+    const auto prefix_bytes=description.prefix_bytes;
+    // A complete leading envelope in a Console draft is a file too. Never
+    // silently rewrite a literal draft or send a rejected name as metadata.
+    if(prefix_bytes&&!text.starts_with(attachment::prefix(description.filename)))
+        throw Error("Fast attachment text requires a safe ASCII filename");
     auto result=prepare_xz_source(byte_source(Bytes(bytes.begin(),bytes.end())),quota,stop);
     result.source_bytes-=prefix_bytes;
     result.attachment=prefix_bytes!=0;
