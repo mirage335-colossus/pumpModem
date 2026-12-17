@@ -1,5 +1,9 @@
 # Morse messages for Data Pump
 
+[**Decoder context and factual references**](context/README.md) supplement the examples with real repeater names and calls, documented Morse IDs, scheduled beacons, vocabulary, shorthand, phrase patterns and competing interpretations. The [combined lookup](context/lookup.tsv) groups candidates with identical marks so that spacing, frequency and conversational cues can be compared. Its sources and reuse notes are separate from the fictional messages below.
+
+## Practice messages
+
 [**messages.txt**](messages.txt) contains 400 distinct, polite English and amateur-radio practice messages. It is the canonical list. [**morse.txt**](morse.txt) gives the corresponding International Morse on the same line numbers. Use either list by itself or pair the lines for a reference transcription. A single-letter acknowledgment is an intentional example.
 
 ## Reuse and origin
@@ -10,7 +14,7 @@ The messages, their arrangement, the Morse rendering and the optional templates 
 
 These examples were generated with AI for Data Pump on 17 December 2026 and reviewed for courteous, general-audience use. No third-party message collection, practice text, recording, QSO log, book excerpt, lyric or quotation was used as source material for the lines. Ordinary words, radio abbreviations and short conventional exchanges such as `QSL` and `TU 73` can occur independently elsewhere. CC0 covers the rights the project can grant. It provides no warranty of uniqueness or clearance of unrelated third-party rights. The project license leaves other software components under their own terms.
 
-These are fictional examples for software and practice. Reports, schedules and device states are illustrative. The collection contains no recorded timings or actual contact records. Its distribution of words, signal reports and conversation styles was chosen for variety and cannot estimate their prevalence on the air.
+These 400 messages are fictional examples for software and practice. Reports, schedules and device states are illustrative. The practice pairs contain no recorded timings or actual contact records. Their distribution of words, signal reports and conversation styles was chosen for variety and cannot estimate their prevalence on the air.
 
 ## File format
 

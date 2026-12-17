@@ -1,0 +1,61 @@
+pattern	domain	meaning	cue	source
+QRL?	before-call	Check whether a frequency is occupied	A short reply can be an occupancy indication rather than an answer to CQ.	https://www.arrl.org/files/file/DXCC/Eth-operating-EN-ARRL-CORR-JAN-2011.pdf#page=22
+CQ CQ DE {TX} {TX} K	open-call	General call with repeated sender	A second copy may fill the first. Keep both if suffixes differ.	https://www.skccgroup.com/member_services/beginners_corner/
+CQ DX DE {TX} K	open-call	Call for distant stations	DX is a request here, not an addressee.	https://www.arrl.org/files/file/DXCC/Eth-operating-EN-ARRL-CORR-JAN-2011.pdf#page=22
+CQ TEST DE {TX}	contest-call	Contest invitation	An answer can be a bare call. Infer the event separately.	https://cqww.com/rules/
+{RX} DE {TX} K	answer	Reply addressing the earlier caller	DE separates recipient from sender. After a change of speaker, roles can reverse.	https://www.skccgroup.com/member_services/beginners_corner/
+{TX} {TX}	answer	A caller repeats its own identifier	Two stations in a pileup can create an apparent near-repeat.	https://www.arrl.org/files/file/DXCC/Eth-operating-EN-ARRL-CORR-JAN-2011.pdf#page=22
+{RX} {RST} {RST} K	report	Recipient and repeated readability, strength and tone	Weak second copies and revised reports both occur.	https://www.skccgroup.com/member_services/beginners_corner/
+UR RST {RST}	report	CW report addressed to the other station	A report is not necessarily a measurement, particularly in contests.	https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1
+{RST}C	report	Chirp qualifier	Attached C can be a quality suffix or the beginning of the next word.	https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1
+{RST}K	report	Key clicks qualifier	Separate K at a handoff is also plausible.	https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1
+{RST}X	report	Crystal-like steadiness qualifier	Not a fourth rating digit.	https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1
+QTH {PLACE} {PLACE}	location	Location followed by a repeat	Uncommon settlement names can legitimately be absent from the dictionary.	https://www.skccgroup.com/member_services/beginners_corner/
+NAME {NAME} {NAME}	introduction	Operator repeats a name	First name need not match a license record or a future operator of this station.	https://www.skccgroup.com/member_services/beginners_corner/
+RIG HR {TEXT}	equipment	Station description	Model numbers and component types compete with call-shaped strings.	https://www.skccgroup.com/member_services/beginners_corner/
+PWR {VALUE} W	equipment	Power followed by watts	W could start a callsign after a real word break.	https://www.skccgroup.com/member_services/beginners_corner/
+ANT {TEXT} AT {VALUE} FT	equipment	Antenna and approximate height	The first number may indicate band, the second height.	https://www.skccgroup.com/member_services/beginners_corner/
+WX HR {TEXT}	weather	Weather description	Cloud and temperature shorthand appropriate here may be wrong inside a name.	https://www.skccgroup.com/member_services/beginners_corner/
+{RX} DE {TX} <KN>	handoff	Invitation to one correspondent	Compare KN as separate letters. Do not identify a station by the invitation alone.	https://www.radiomanual.info/schemi/Vari/Preppcomm_MMX_user_2023.pdf#page=61
+BK {TEXT} BK	turn	Short exchange without restating both calls	Do not automatically convert either BK into a joined sign.	https://www.arrl.org/files/file/DXCC/Eth-operating-EN-ARRL-CORR-JAN-2011.pdf#page=22
+{RX} DE {TX} <SK>	closing	End of contact	A subsequent caller can have a different speed without a pause.	https://www.arrl.org/files/file/DXCC/Eth-operating-EN-ARRL-CORR-JAN-2011.pdf#page=22
+{TX}/P	call-qualifier	Possible portable suffix	Location need not be the home address. Local usage varies.	https://www.ofcom.org.uk/__data/assets/pdf_file/0026/82637/amateur_radio_licence_guidance_for_licensees.pdf#page=20
+{TX}/M	call-qualifier	Possible mobile suffix	Vehicle-related operation is plausible. Keep the slash.	https://www.ofcom.org.uk/__data/assets/pdf_file/0026/82637/amateur_radio_licence_guidance_for_licensees.pdf#page=20
+{TX}/MM	call-qualifier	Possible maritime mobile suffix	Two Ms differ from a single mobile indicator.	https://www.ofcom.org.uk/__data/assets/pdf_file/0026/82637/amateur_radio_licence_guidance_for_licensees.pdf#page=20
+{TX}/A	call-qualifier	Alternative address in some practice	Do not globalize one administration's conventions.	https://www.ofcom.org.uk/__data/assets/pdf_file/0026/82637/amateur_radio_licence_guidance_for_licensees.pdf#page=20
+{PREFIX}/{TX}	call-qualifier	Possible guest operation from another administration	A prefix before the slash and one inside the home call can differ.	https://www.arrl.org/files/file/DXCC/Eth-operating-EN-ARRL-CORR-JAN-2011.pdf#page=22
+WA {ANCHOR}	fill	Request the word after a reference	A repeated anchor may need more than one alignment.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=5
+WB {ANCHOR}	fill	Request the word before a reference	Do not include the cue itself in the missing text.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=5
+AA {ANCHOR}	fill	Request all after a reference	Distinguish two spaced A characters from one line break.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=5
+AB {ANCHOR}	fill	Request all before a reference	May instead be Alberta in a section field.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=5
+BN {LEFT} {RIGHT}	fill	Request material between reference groups	Repeated anchors make the scope ambiguous.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=5
+{OLD} <HH> {NEW}	repair	Possible cancellation and restart	Do not assume that exactly one character, group or field was retracted.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+{OLD} II {NEW}	repeat	Repetition for clarification	Check for a change. Do not silently overwrite the earlier sequence.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=5
+NR {SERIAL} {PRECEDENCE} {TX} {CHECK} {PLACE} {DATE}	radiogram	Abbreviated formal preamble	Handling instructions and filing time can intervene. Check counts groups of text.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=5
+<BT> {TEXT} <BT>	radiogram	Message text bounded by separators	The two signs do not contribute to the group count.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=5
+<AR> N	radiogram	End with no more messages	N here need not encode nine.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=5
+<AR> B	radiogram	More traffic will follow	The preceding message has ended, not necessarily the turn.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=5
+QTC {COUNT}	net	Traffic count	A destination may also be present. Do not read it as an RST.	https://www.arrl.org/files/file/Public%20Service/fsd218.pdf#page=1
+QNI {TX}	net	Check-in context	A directed net has different turn-taking from a general CQ.	https://www.arrl.org/files/file/Public%20Service/fsd218.pdf#page=1
+{RST} {CQZONE}	cq-ww	Report plus CQ zone	A repeated zone is more plausible than a serial change in this event.	https://cqww.com/rules/
+{RST} {SERIAL}	cq-wpx	Report plus serial number	A later contact can advance the value. A repeated request may hold it steady.	https://cqwpx.com/rules/2026_cqwpx_rules.pdf
+{RST} {ITUZONE}	iaru-hf	Report plus ITU zone	Do not map this to a CQ zone of the same number.	https://contests.arrl.org/ContestRules/IARU-HF-Rules.pdf
+{RST} {HQ}	iaru-hf	Report plus society or official identifier	A nonnumeric field is allowed for a qualifying station.	https://contests.arrl.org/ContestRules/IARU-HF-Rules.pdf
+{RST} {STATE}	arrl-dx	US or Canadian side gives an eligible state or province	Check contest definitions for exceptions. This is not the section namespace.	https://contests.arrl.org/ContestRules/DX-Rules.pdf
+{RST} {POWER}	arrl-dx	Other side gives power	A value resembling a serial can instead be watts or a power abbreviation.	https://contests.arrl.org/ContestRules/DX-Rules.pdf
+{CLASS} {SECTION}	field-day	Station class then ARRL or RAC section	In this context ONE may be Ontario East and SK may be Saskatchewan.	https://www.arrl.org/field-day-rules/
+{SERIAL} {PRECEDENCE} {TX} {CHECK} {SECTION}	sweepstakes-2022	Serial, entry class, call, check and section	Check here is two year digits. Do not use radiogram group-count semantics.	https://www.arrl.org/files/file/Contest%20Rules%20PDFs/2022/November%20Sweepstakes%20Rules%201_07%283%29.pdf
+{NAME} {MEMBER}	cwops-cwt	Name and member identifier	Nonmembers have another branch. The number is not a signal report.	https://cwops.org/cwops-tests/
+{NAME} {PLACE}	cwops-cwt	Name and nonmember location	A location token may collide with a prefix or an ordinary word.	https://cwops.org/cwops-tests/
+{RST} {AGE}	all-asian	Report and age field	Retain the event-specific 01 alternative for withheld age.	https://www.jarl.org/English/4_Library/A-4-3_Contests/aadx_eng.html
+{RST} {SERIAL} {GRID6}	iaru-r1-vhf	Report, serial, six-place locator	Test locator grammar here before preferring a callsign.	https://www.iaru-r1.org/wp-content/uploads/2024/02/Rules-IARU-R1-VHF-up-Contests.pdf
+{RST} {PROVINCE}	rac-winter	Canadian station sends a province or territory indicator	Event-specific abbreviations take priority over postal assumptions.	https://www.rac.ca/mivahih/2026/10/RAC_CanadaWinterContestRules_2026.pdf
+{RST} {SERIAL}	rac-winter	Non-Canadian station sends a serial	The same contest has different sides.	https://www.rac.ca/mivahih/2026/10/RAC_CanadaWinterContestRules_2026.pdf
+{IBP}	scheduled-beacon	Call preceding four power steps	Use frequency and UTC phase as independent hints. Missing low-power dashes are possible.	https://www.ncdxf.org/beacon/beaconschedule.html
+QST DE W1AW	practice	A documented practice file closing	Not universal bulletin syntax. Controls can intervene in the reference file.	https://www.arrl.org/20-wpm-code-archive
+GB3CS G	repeater-id	Documented controller ID with tone letter	The trailing G is not automatically the start of the next call.	https://www.csfmg.com/GB3/GB3CS.htm
+K	repeater-courtesy	Normal access acknowledgment on GB3TD	Neither a station ID nor an invitation from a calling operator in this context.	https://www.rrg.org.uk/gb3td/GB3TD_userguide_2022.pdf#page=1
+P	repeater-courtesy	Battery-state alternative on GB3TD	A one-character change can carry equipment state. Do not normalize to K.	https://www.rrg.org.uk/gb3td/GB3TD_userguide_2022.pdf#page=1
+VK2RMP	repeater-beacon	Published leading identifier of an experimental telemetry message	It is only the start of the message. Allow variable readings.	https://www.iars.org.au/?page_id=2427
+QF55LR TEMP {VALUE}	repeater-beacon	Locator before a temperature reading	The initial mixed group is a locator even though it resembles a call.	https://www.iars.org.au/?page_id=2427
+SYSTEM VOLTS {VALUE}	repeater-beacon	Telemetry field in the same message	Compare candidate decimal points to individual marks. Do not predict the value.	https://www.iars.org.au/?page_id=2427

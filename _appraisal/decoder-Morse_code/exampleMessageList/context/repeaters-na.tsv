@@ -1,0 +1,47 @@
+call	name	region	output_mhz	evidence	morse_text	note	source
+K4LKW	Lake Wales Radio Amateurs	Florida, US	147.330	cw	-	Controller description mentions CW identification.	https://lwra.us/repeaters/
+K4LKW	Dundee linked repeater	Florida, US	442.425	listed	-	Linked service listed by Lake Wales club.	https://lwra.us/repeaters/
+W3YA	Little Flat Mountain	Pennsylvania, US	146.850	listed	-	Near Boalsburg.	https://nittany-arc.net/repeaters.html
+W3GA	Black Moshannon State Park	Pennsylvania, US	146.760	listed	-	Rattlesnake Pike site.	https://nittany-arc.net/repeaters.html
+K3YV	Tussey Mountain	Pennsylvania, US	444.850	cw	-	Club describes a CW identification feature.	https://nittany-arc.net/repeaters.html
+W1BIM	Asnebumskit Hill	Massachusetts, US	146.970	cw	-	Club history describes voice and CW identification.	https://cmara.org/club-history/
+W3ZGD	Red Lion repeater	Pennsylvania, US	146.865	text	W3ZGD	Operator page labels this as the CW ID.	https://www.qsl.net/w3zgd/repeater.htm
+W6PRN	Blacks Mountain	California, US	444.675	text	W6PRN	Historical club test configuration. Recheck before using as a current ID.	https://www.qsl.net/k6lrc/meeting.html
+K6JBH	Shaffer Mountain	California, US	444.975	text	K6JBH	Historical club test configuration. Recheck before using as a current ID.	https://www.qsl.net/k6lrc/meeting.html
+K6QEH	Fullerton repeater	California, US	146.970	cw	-	Page describes a CW identification behavior on backup power.	https://www.hdscs.org/qeh.html
+W8BLV	Rosedale Road	Ohio, US	146.610	listed	-	Middletown site.	https://dialradioclub.org/repeaters/
+W8BLV	Walton Court	Ohio, US	444.825	listed	-	Middletown linked service.	https://dialradioclub.org/repeaters/
+W8JEU	Britton Lane	Ohio, US	147.315	cw	-	Monroe site. Club lists CW identification.	https://dialradioclub.org/repeaters/
+W8MUM	Monroe repeater	Ohio, US	443.5375	listed	-	Club lists shared antenna location.	https://dialradioclub.org/repeaters/
+W4IY	Woodbridge Wireless 2 m	Virginia, US	147.240	cw	-	Controller supports voice and CW identification.	https://woodbridgewireless.org/about-wwi/repeaters/
+W4IY	Woodbridge Wireless 1.25 m	Virginia, US	224.780	listed	-	Linked service.	https://woodbridgewireless.org/about-wwi/repeaters/
+W4IY	Woodbridge Wireless 70 cm	Virginia, US	444.900	listed	-	Linked service.	https://woodbridgewireless.org/about-wwi/repeaters/
+W8VPV	Cuyahoga Falls 2 m	Ohio, US	147.270	cw	-	Club describes automatic voice and CW identification behavior.	https://cfarc-hamfest.org/repeater.php
+W8VPV	Cuyahoga Falls 70 cm	Ohio, US	444.850	cw	-	Club describes voice interruption and CW identification.	https://cfarc-hamfest.org/repeater.php
+W9AWE	Quincy 2 m	Illinois, US	146.940	listed	-	Club repeater listing.	https://w9awe.org/repeaters/
+W9AWE	Quincy 2 m north	Illinois, US	147.195	listed	-	Club repeater listing.	https://w9awe.org/repeaters/
+W4DW	RARS 6-4 repeater	North Carolina, US	146.640	listed	-	Raleigh Amateur Radio Society calls this the 6-4 repeater.	https://www.rars.org/repeaters.php
+W4RNC	Bayleaf repeater	North Carolina, US	444.525	listed	-	Raleigh club listing.	https://www.rars.org/repeaters.php
+W4RNC	Research Triangle Park repeater	North Carolina, US	145.130	listed	-	Raleigh club listing.	https://www.rars.org/repeaters.php
+KC8KGZ	Flint 2 m	Michigan, US	147.260	listed	-	Michigan Specialized Communications Group listing.	https://www.mscginc.org/repeaters.php
+KC8KGZ	Flint Township 2 m	Michigan, US	147.100	listed	-	Listed as backup service.	https://www.mscginc.org/repeaters.php
+KC8KGZ	Flint 1.25 m	Michigan, US	224.480	listed	-	Michigan club listing.	https://www.mscginc.org/repeaters.php
+KC8KGZ	Millington 70 cm	Michigan, US	444.650	listed	-	Michigan club listing.	https://www.mscginc.org/repeaters.php
+N8UMW	Flint 70 cm	Michigan, US	442.000	listed	-	Club lists analog and D-STAR modes.	https://www.mscginc.org/repeaters.php
+W4VA	Fauquier repeater	Virginia, US	147.165	listed	-	Warrenton site.	https://w4va.org/repeaters/
+K5RWK	Richardson 2 m	Texas, US	147.120	listed	-	Richardson Wireless Klub listing.	https://www.k5rwk.org/repeaters/
+K5RWK	Richardson 70 cm	Texas, US	443.375	listed	-	Richardson Wireless Klub listing.	https://www.k5rwk.org/repeaters/
+K5UTD	University of Texas at Dallas	Texas, US	145.430	listed	-	Richardson club listing.	https://www.k5rwk.org/repeaters/
+W5ZDN	Heart of Texas repeater	Texas, US	442.875	listed	-	Waco site.	https://w5zdn.org/repeaters
+VE3SKY	Skywide repeater	Ontario, Canada	146.985	listed	-	Toronto club listing.	https://www.skywide.ca/radio-nets-2/
+VE3RTR	Quinte 2 m	Ontario, Canada	145.150	listed	-	Club newsletter lists the call and frequency.	https://www.quintearc.ca/qrm/2025/QRM%202025-10.pdf#page=4
+VE3KFR	Quinte 2 m alternate	Ontario, Canada	145.330	listed	-	Club newsletter lists the call and frequency.	https://www.quintearc.ca/qrm/2025/QRM%202025-10.pdf#page=4
+VE3RTR	Quinte 70 cm	Ontario, Canada	444.975	cw	-	October 2025 newsletter reports incorrect CW identification.	https://www.quintearc.ca/qrm/2025/QRM%202025-10.pdf#page=4
+KS0MAN	Manhattan 2 m	Kansas, US	147.255	cw	-	Archived club page describes a CW ID and a beep.	https://ks0man.org/history/old-home-page/
+VE2CRA	Gatineau Hills	Quebec, Canada	146.940	listed	-	Ottawa club analog repeater.	https://oarc.net/equipment/
+VE5YQR	Regina 2 m	Saskatchewan, Canada	147.120	listed	-	Regina association listing.	https://www.ve5nn.ca/index.php
+VE5YQR	Regina 70 cm	Saskatchewan, Canada	444.350	listed	-	Regina association listing.	https://www.ve5nn.ca/index.php
+VE5REC	Regina 2 m alternate	Saskatchewan, Canada	146.640	listed	-	Regina association listing.	https://www.ve5nn.ca/index.php
+VE5UHF	Regina UHF	Saskatchewan, Canada	444.250	listed	-	Regina association listing.	https://www.ve5nn.ca/index.php
+VE7RBJ	Okanagan Mountain	British Columbia, Canada	145.490	listed	-	Orchard City club lists FM and Fusion.	https://www.ocarc.ca/index.php/frequencies/okanagan-mtn-c4fm
+VE6CNP	Crowsnest Pass	Alberta, Canada	145.490	listed	-	Orchard City club lists the Coleman-area repeater.	https://www.ocarc.ca/index.php/frequencies/crowsnest-pass

@@ -1,0 +1,123 @@
+form	domain	meaning	cue	source
+BJR	fr-cw	Bonjour, hello or good day	French greeting near a call or opening	https://www.qsl.net/on5mu/Download/Abreviations_CW_v2.pdf
+BSR	fr-cw	Bonsoir, good evening	French evening greeting, also could be literal letters	https://www.qsl.net/on5mu/Download/Abreviations_CW_v2.pdf
+BCP	fr-cw	Beaucoup, much or many	French shorthand in a French sentence	https://www.qsl.net/on5mu/Download/Abreviations_CW_v2.pdf
+BNE	fr-cw	Bonne, good in feminine form	Look for a following French noun	https://www.qsl.net/on5mu/Download/Abreviations_CW_v2.pdf
+SVP	fr-cw	S il vous plait, please	Request before a question or fill	https://www.qsl.net/on5mu/Download/Abreviations_CW_v2.pdf
+VTRE	fr-cw	Votre, your	Before a field or noun, may be truncated text	https://www.qsl.net/on5mu/Download/Abreviations_CW_v2.pdf
+VCI	fr-cw	Voici, here is	Before a station or item	https://www.qsl.net/on5mu/Download/Abreviations_CW_v2.pdf
+VS	fr-cw	Vous or vos, you or your plural	French text, can resemble other initials	https://www.qsl.net/on5mu/Download/Abreviations_CW_v2.pdf
+TJRS	fr-cw	Toujours, always or still	French sentence rather than a station call	https://www.qsl.net/on5mu/Download/Abreviations_CW_v2.pdf
+MCI	fr-cw	Merci, thank you	Often near report or close	https://www.qsl.net/on5mu/Download/Abreviations_CW_v2.pdf
+TPS	fr-cw	Temps, time or weather	Weather nearby helps, otherwise time is possible	https://www.qsl.net/on5mu/Download/Abreviations_CW_v2.pdf
+CR	fr-cw	Compte rendu, report	May refer to a written report	https://www.qsl.net/on5mu/Download/Abreviations_CW_v2.pdf
+TU	fr-cw	Thank you in international CW	Do not infer French tu from the letters alone	https://www.qsl.net/on5mu/Download/Abreviations_CW_v2.pdf
+BN	fr-cw	Bon, good in French lists	Other CW lists use BN for been or between	https://arrbs.wordpress.com/2019/11/07/les-abreviations-de-trafic-en-cw/
+BJR MCI	fr-cw	Hello and thanks	Possible greeting sequence, word spacing can vary	https://www.radioamateurs-france.fr/wp-content/uploads/n3-mars-2020.pdf#page=39
+BONJOUR	fr-cw	Hello in French	May be sent in full at the opening	https://www.radioamateurs-france.fr/wp-content/uploads/n3-mars-2020.pdf#page=39
+BONSOIR	fr-cw	Good evening in French	Possible evening greeting in clear text	https://www.radioamateurs-france.fr/wp-content/uploads/n3-mars-2020.pdf#page=39
+MERCI	fr-cw	Thank you in French	May follow a call or report	https://www.radioamateurs-france.fr/wp-content/uploads/n3-mars-2020.pdf#page=39
+BON TRAFIC	fr-cw	Good operating or traffic wishes	French farewell sentiment, possibly expanded in clear	https://www.radioamateurs-france.fr/wp-content/uploads/n3-mars-2020.pdf#page=39
+CDR	fr-contest	Coupe du REF contest shorthand	Contest CQ or French event context	https://arml.r-e-f.org/pdf/mercredisdelaradio/cw/QSO_type_Coupe_du_REF2024.pdf
+COUPE DU REF	fr-contest	French REF competition name	May identify the event in a CQ	https://arml.r-e-f.org/pdf/mercredisdelaradio/cw/QSO_type_Coupe_du_REF2024.pdf
+DPT	fr-contest	Department in French contest exchange	Often near a request for a missing serial	https://arml.r-e-f.org/pdf/mercredisdelaradio/cw/QSO_type_Coupe_du_REF2024.pdf
+NMR	fr-contest	Number in a French exchange request	Near DPT or a question mark	https://arml.r-e-f.org/pdf/mercredisdelaradio/cw/QSO_type_Coupe_du_REF2024.pdf
+NR DPT?	fr-contest	Request for department number	French contest field can be repeated	https://arml.r-e-f.org/pdf/mercredisdelaradio/cw/QSO_type_Coupe_du_REF2024.pdf
+NMR DPT?	fr-contest	Request for department number	Alternative request form in REF training	https://arml.r-e-f.org/pdf/mercredisdelaradio/cw/QSO_type_Coupe_du_REF2024.pdf
+599FM	fr-contest	Report followed by Martinique code in REF example	599 and FM may be joined, event specific	https://arml.r-e-f.org/pdf/mercredisdelaradio/cw/QSO_type_Coupe_du_REF2024.pdf
+599FG	fr-contest	Report followed by Guadeloupe code in REF example	Check territory and contest rules	https://arml.r-e-f.org/pdf/mercredisdelaradio/cw/QSO_type_Coupe_du_REF2024.pdf
+599FY	fr-contest	Report followed by French Guiana code in REF example	Check territory and contest rules	https://arml.r-e-f.org/pdf/mercredisdelaradio/cw/QSO_type_Coupe_du_REF2024.pdf
+BD	es-cw	Buenos dias, good morning	Local greeting in Argentina and neighboring areas, BT and BN differ	https://gacw.ar/aprendiendo-cw/abreviaturas-en-cw/
+BT	es-cw	Buenas tardes, good afternoon	Local greeting, also used as a joined separator in other contexts	https://gacw.ar/aprendiendo-cw/abreviaturas-en-cw/
+BN	es-cw	Buenas noches, good evening or night	Local greeting, can also mean been in international shorthand	https://gacw.ar/aprendiendo-cw/abreviaturas-en-cw/
+GRS	es-cw	Gracias, thank you	Local thanks, near a report or signoff	https://gacw.ar/aprendiendo-cw/abreviaturas-en-cw/
+HL	es-cw	Hasta luego, see you later	Local farewell, may be part of another call	https://gacw.ar/aprendiendo-cw/abreviaturas-en-cw/
+C	es-cw	Si, yes	Local acknowledgment, single letter can have other roles	https://gacw.ar/aprendiendo-cw/abreviaturas-en-cw/
+EL	es-cw	Element of a directional antenna	Spanish technical shorthand, compare ELE	https://gacw.ar/aprendiendo-cw/abreviaturas-en-cw/
+ELE	es-cw	Antenna element	Near a number or antenna description	https://gacw.ar/aprendiendo-cw/abreviaturas-en-cw/
+HPE CUAGN	es-cw	Hope to meet again	International shorthand near closing	https://gacw.ar/aprendiendo-cw/abreviaturas-en-cw/
+FM	es-cw	From in compressed text	Before a location, also frequency modulation	https://gacw.ar/aprendiendo-cw/abreviaturas-en-cw/
+FRM	es-cw	From	Before a location or station, compare FM	https://gacw.ar/aprendiendo-cw/abreviaturas-en-cw/
+TU	es-cw	Thank you	Often near signoff, internationally used	https://gacw.ar/aprendiendo-cw/abreviaturas-en-cw/
+UP	es-cw	Receive above the transmit frequency	Split context, frequency offset may follow	https://gacw.ar/aprendiendo-cw/abreviaturas-en-cw/
+ABZO	es-cw	Abrazo, affectionate farewell	Suggested local shorthand, personal tone	https://www.ure.es/foros/temas-diversos-miscelanea/lugar-de-encuentro-de-telegrafistas-no-expertos/paged/2/
+ADS	es-cw	Adios, goodbye	Suggested Spanish closing, may resemble address	https://www.ure.es/foros/temas-diversos-miscelanea/lugar-de-encuentro-de-telegrafistas-no-expertos/paged/2/
+BDS	es-cw	Buenos dias, good morning	Suggested spelling, alternate BD	https://www.ure.es/foros/temas-diversos-miscelanea/lugar-de-encuentro-de-telegrafistas-no-expertos/paged/2/
+BTS	es-cw	Buenas tardes, good afternoon	Suggested spelling, alternate BT	https://www.ure.es/foros/temas-diversos-miscelanea/lugar-de-encuentro-de-telegrafistas-no-expertos/paged/2/
+SLD	es-cw	Saludos, regards	Suggested farewell, can mean solid elsewhere	https://www.ure.es/foros/temas-diversos-miscelanea/lugar-de-encuentro-de-telegrafistas-no-expertos/paged/2/
+RB	es-cw	Reciba, receive or accept	Suggested local courtesy word, ambiguous in isolation	https://www.ure.es/foros/temas-diversos-miscelanea/lugar-de-encuentro-de-telegrafistas-no-expertos/paged/2/
+URE	es-cw	Union Radioaficionados Espanoles	Spanish amateur association, organization reference	https://www.ure.es/foros/temas-diversos-miscelanea/lugar-de-encuentro-de-telegrafistas-no-expertos/paged/2/
+SL	it-cw	Saluti, regards	Italian guide gives this as a closing shorthand	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+SA	it-cw	I say	Italian guide gloss, may be two unrelated letters	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+SLD	it-cw	Solid or fully received	Signal report in this context, compare Spanish salutation	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+BCNU	it-cw	See you again	Closing shorthand, used beyond Italy	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+BZC	it-cw	Because	A reason may follow, uncommon form	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+BTR	it-cw	Better	Comparison of signals or conditions	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+C	it-cw	Yes	Possible acknowledgment, also a literal character	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+CN	it-cw	Can	Before an action or question	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+CNT	it-cw	Cannot	Before an action, also can be an identifier fragment	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+CNDX	it-cw	Conditions	Usually propagation or operating conditions	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+FONE	it-cw	Voice operation	Compare phone or SSB in a station description	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+GLD	it-cw	Glad	Friendly exchange or acknowledgment	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+INPT	it-cw	Input power	Near a power measurement, distinguish output	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+MO	it-cw	Master oscillator	Equipment description, may be a location code	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+ND	it-cw	Nothing doing	Historical operating conditions phrase	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+NM	it-cw	Nothing more	Italian guide usage, also no member or New Mexico	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+OB	it-cw	Old boy, familiar address	Older greeting, avoid assuming identity	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+OC	it-cw	Old chap	Older familiar address, context dependent	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+OT	it-cw	Old timer	Experienced operator or acquaintance	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+PPA	it-cw	Push pull amplifier	Equipment description	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+RAC	it-cw	Rectified or residual AC hum	Equipment or audio complaint, historical shorthand	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+SED	it-cw	Said	Near a reported word, historical shorthand	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+SINE	it-cw	Operator nickname or identifying sign	Historical telegraph context, not necessarily a call	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+SN	it-cw	Soon	Ordinary shorthand, Japanese Wabun context has another meaning	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+TRUB	it-cw	Trouble	Equipment problems or interference	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+YF	it-cw	Wife	Personal field in older usage, avoid inferring identity	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+XS	it-cw	Atmospheric disturbances	Historical noise shorthand, compare QRN	https://www.inorc.it/wp/wp-content/uploads/2016/12/ITALIANO-X_STAMPA.pdf#page=30
+DOK	de-contest	District and local club identifier	German contest exchange after RST, usually letter and digits	https://www.darc.de/der-club/referate/conteste/cwa/darc-cw-training-rules/
+NM	de-contest	No member in DARC training contest	Can replace DOK for nonmembers in the event	https://www.darc.de/der-club/referate/conteste/cwa/darc-cw-training-rules/
+RST DOK	de-contest	Report followed by DARC club identifier	German training contest, actual values vary	https://www.darc.de/der-club/referate/conteste/cwa/darc-cw-training-rules/
+RST NM	de-contest	Report followed by nonmember marker	German training contest only when rules apply	https://www.darc.de/der-club/referate/conteste/cwa/darc-cw-training-rules/
+RST 001	de-contest	Report and first serial number	Example of foreign-station serial pattern, not fixed content	https://www.darc.de/der-club/referate/conteste/cwa/darc-cw-training-rules/
+CQ RLP TEST	de-contest	Rhineland-Palatinate activity call	German regional activity contest example	https://www.darc.de/fileadmin/filemounts/distrikte/k/raw2025/raw-ausschreibung-2025.pdf
+RLP	de-contest	Rhineland-Palatinate	In activity week CQ or special station call	https://www.darc.de/fileadmin/filemounts/distrikte/k/raw2025/raw-ausschreibung-2025.pdf
+OV	de-contest	Local association	German club context, may appear in documentation	https://www.darc.de/fileadmin/filemounts/distrikte/k/raw2025/raw-ausschreibung-2025.pdf
+VFDB	de-contest	German radio amateur association for postal and telecom staff	Club context and DOK identifiers	https://www.darc.de/fileadmin/filemounts/distrikte/k/raw2025/raw-ausschreibung-2025.pdf
+DARC	de-contest	German national amateur radio club	Association and contest context	https://www.darc.de/fileadmin/filemounts/distrikte/k/raw2025/raw-ausschreibung-2025.pdf
+CQ X-TEST	de-contest	Contest call form	German regional contest example, hyphen is spelling choice	https://www.darc.de/fileadmin/filemounts/distrikte/x/HF-Referat/Th%C3%BCringencontest/Ausschreibung_Th%C3%BCringencontest.pdf
+DLD	de-award	Germany award	German award context, may follow a band or score	https://mods-ham.darc.de/16_Wissenswertes/Franken-Chronik/Franken-Chronik_Tabelle.htm
+DOK	de-award	District and local club code	Club identifier used with German awards	https://mods-ham.darc.de/16_Wissenswertes/Franken-Chronik/Franken-Chronik_Tabelle.htm
+OV	de-award	Local club branch	German district and branch context	https://mods-ham.darc.de/16_Wissenswertes/Franken-Chronik/Franken-Chronik_Tabelle.htm
+AJD	ja-award	All Japan Districts Award	Japanese call area award, look for award discussion	https://www.jarl.org/Japanese/1_Tanoshimo/1-2_Award/Award-kitei-2024.pdf
+WAJA	ja-award	Worked All Japan Prefectures Award	Award and prefecture context	https://www.jarl.org/Japanese/1_Tanoshimo/1-2_Award/Award-kitei-2024.pdf
+HAJA	ja-award	Heard All Japan Prefectures Award	Listening award counterpart to WAJA	https://www.jarl.org/Japanese/1_Tanoshimo/1-2_Award/Award-kitei-2024.pdf
+JCC	ja-award	Japan Century Cities Award	Japanese city award, numeric level may follow	https://www.jarl.org/Japanese/1_Tanoshimo/1-2_Award/Award-kitei-2024.pdf
+JCG	ja-award	Japan Century Guns Award	Japanese county group award, numeric level may follow	https://www.jarl.org/Japanese/1_Tanoshimo/1-2_Award/Award-kitei-2024.pdf
+WACA	ja-award	Worked All Cities Award	Japanese award context	https://www.jarl.org/Japanese/1_Tanoshimo/1-2_Award/Award-kitei-2024.pdf
+WAGA	ja-award	Worked All Guns Award	Japanese county group award	https://www.jarl.org/Japanese/1_Tanoshimo/1-2_Award/Award-kitei-2024.pdf
+WAKU	ja-award	Worked all wards award	Japanese designated city ward context	https://www.jarl.org/Japanese/1_Tanoshimo/1-2_Award/Award-kitei-2024.pdf
+AJA	ja-award	All Japan Award	Japanese domestic area or award context	https://www.jarl.org/Japanese/1_Tanoshimo/1-2_Award/Award-kitei-2024.pdf
+JCC-100	ja-award	Japan city award level 100	Award designation, may be spoken as separate parts	https://www.jarl.org/Japanese/1_Tanoshimo/1-2_Award/Award-kitei-2024.pdf
+JCG-100	ja-award	Japan county award level 100	Award designation, may be spoken as separate parts	https://www.jarl.org/Japanese/1_Tanoshimo/1-2_Award/Award-kitei-2024.pdf
+JST	ja-cw	Japan Standard Time	Time field, JARL notes UTC is nine hours behind	https://www.jarl.org/Japanese/6_Hajimeyo/JARL_ham_eggs.pdf
+QRA	ja-cw	Station or operator name in Japanese amateur practice	Name field, official Q code uses can differ	https://www.jarl.org/Japanese/6_Hajimeyo/JARL_ham_eggs.pdf
+QTH	ja-cw	Operating location	Japanese examples include city and portable sites	https://www.jarl.org/Japanese/6_Hajimeyo/JARL_ham_eggs.pdf
+QRP	ja-cw	Low transmit power	Power discussion, a number may follow	https://www.jarl.org/Japanese/6_Hajimeyo/JARL_ham_eggs.pdf
+QRT	ja-cw	Ending station operation	Near the close of a contact	https://www.jarl.org/Japanese/6_Hajimeyo/JARL_ham_eggs.pdf
+QRZ?	ja-cw	Who is calling me	A call may follow in reply	https://www.jarl.org/Japanese/6_Hajimeyo/JARL_ham_eggs.pdf
+QSL	ja-cw	Confirmation or card	May refer to a card or bureau routing	https://www.jarl.org/Japanese/6_Hajimeyo/JARL_ham_eggs.pdf
+QSO	ja-cw	Radio contact	Often with thanks at the end	https://www.jarl.org/Japanese/6_Hajimeyo/JARL_ham_eggs.pdf
+QSY	ja-cw	Change frequency	May be followed by a frequency	https://www.jarl.org/Japanese/6_Hajimeyo/JARL_ham_eggs.pdf
+JARL	ja-cw	Japan Amateur Radio League	Japanese organization or QSL bureau context	https://www.jarl.org/Japanese/6_Hajimeyo/JARL_ham_eggs.pdf
+PSE QSL	ja-cw	Request a QSL card	Japanese card example, also used internationally	https://www.jarl.org/Japanese/6_Hajimeyo/JARL_ham_eggs.pdf
+QSL TNX	ja-cw	Thanks for a received QSL	Card confirmation context	https://www.jarl.org/Japanese/6_Hajimeyo/JARL_ham_eggs.pdf
+TNX FB QSO	ja-cw	Thanks for a good contact	Japanese QSL example, international phrasing	https://www.jarl.org/Japanese/6_Hajimeyo/JARL_ham_eggs.pdf
+JARD	ja-label	Japan Amateur Radio Development Association	Organization name, appears in administrative context	https://www.jarl.org/English/1_Amateur/A-1-a.htm
+WABUN	ja-sign	Japanese Morse system	Name of a different code table, not a literal CW message	https://a1club.org/CW_J_e.htm
+OUBUN	ja-sign	International alphabet Morse in Japanese practice	Contrasts with WABUN, label only	https://a1club.org/CW_J_e.htm
+KANA	ja-sign	Japanese syllabic characters	Wabun context, labels do not encode the actual sounds	https://a1club.org/CW_J_e.htm
+DO	ja-sign	Notation for the Wabun opening or switch sign	Joined sign notation in the source, not two separately sent letters	https://a1club.org/CW_J_e.htm
+SN	ja-sign	Notation for Wabun ending or correction	Joined sign in Wabun, also can mean soon in international shorthand	https://a1club.org/CW_J_e.htm
+HH	ja-sign	Notation for international error sign	Usually eight dots, source uses this label for comparison	https://a1club.org/CW_J_e.htm
+O HA YO U	ja-sign	Japanese good morning syllables in romanization	Wabun example, syllables represent Japanese code characters	https://a1club.org/CW_J_e.htm
+SA YO U NA RA	ja-sign	Japanese goodbye syllables in romanization	Wabun example, syllables represent Japanese code characters	https://a1club.org/CW_J_e.htm

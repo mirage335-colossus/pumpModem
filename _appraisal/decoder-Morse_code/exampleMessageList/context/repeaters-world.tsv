@@ -1,0 +1,47 @@
+call	name	region	output_mhz	evidence	morse_text	note	source
+VK5RSB	Summertown	South Australia, Australia	147.175	listed	-	Central SA network as described by AREG. Configuration may change	https://www.areg.org.au/page/31
+VK5RSA	Adelaide CBD	South Australia, Australia	438.025	listed	-	Central SA network as described by AREG. Configuration may change	https://www.areg.org.au/page/31
+VK5RKW	Adelaide NE	South Australia, Australia	438.050	listed	-	Central SA network as described by AREG. Configuration may change	https://www.areg.org.au/page/31
+VK5RAH	Lobethal	South Australia, Australia	146.775	listed	-	Central SA network as described by AREG. Configuration may change	https://www.areg.org.au/page/31
+VK5RBV	Barossa Valley	South Australia, Australia	146.825	listed	-	Central SA network as described by AREG. Configuration may change	https://www.areg.org.au/page/31
+VK5RLH	Lochiel	South Australia, Australia	146.925	listed	-	Central SA network as described by AREG. Configuration may change	https://www.areg.org.au/page/31
+VK5RMB	Mount Bevor / Murray Bridge	South Australia, Australia	146.875	listed	-	Central SA network as described by AREG. Configuration may change	https://www.areg.org.au/page/31
+VK5RWR	Waikerie	South Australia, Australia	146.750	listed	-	Central SA network as described by AREG. Configuration may change	https://www.areg.org.au/page/31
+VK5RLD	Moorook	South Australia, Australia	147.325	listed	-	Central SA network as described by AREG. Configuration may change	https://www.areg.org.au/page/31
+VK5RMK	Renmark	South Australia, Australia	438.200	listed	-	Central SA network as described by AREG. Configuration may change	https://www.areg.org.au/page/31
+VK2RCH	Coramba Mountain	New South Wales, Australia	146.850	listed	-	Club lists EchoLink connection	https://www.chadarc.org.au/repeaters/
+VK2RDO	Toormina clubhouse	New South Wales, Australia	146.650	listed	-	Club VHF repeater	https://www.chadarc.org.au/repeaters/
+VK2RMY	Mount Yarrahapinni	New South Wales, Australia	146.875	listed	-	Club lists North West Link connection	https://www.chadarc.org.au/repeaters/
+VK2RDO	Mount Yarrahapinni	New South Wales, Australia	439.875	listed	-	DMR-only service. Separate output	https://www.chadarc.org.au/repeaters/
+VK2RGL	Cabbage Tree Mountain	New South Wales, Australia	147.100	listed	-	Club VHF voice output	https://www.glrc.org.au/
+VK2RGL	Cabbage Tree Mountain	New South Wales, Australia	439.775	listed	-	DMR service at same site	https://www.glrc.org.au/
+VK2RMP	Maddens	New South Wales, Australia	1296.850	fragment	VK2RMP	Experimental simplex repeater. Published CW begins with this call and includes changing telemetry	https://www.iars.org.au/?page_id=2427
+VK5RSB	Summertown	South Australia, Australia	439.900	cw	-	AREG 2020 report describes a low-level CW ID over long overs. Configuration later changed	https://www.areg.org.au/archives/category/repeaters/page/3
+ZL2VH	Mount Climie	New Zealand	147.300	listed	-	IRLP-linked service	https://nzart.org.nz/wp-content/uploads/2024/11/ZL-Beacon-Update-01032025.pdf
+ZL2VH	Mount Climie	New Zealand	145.425	listed	-	D-Star service	https://nzart.org.nz/wp-content/uploads/2024/11/ZL-Beacon-Update-01032025.pdf
+ZL2VH	Mount Climie	New Zealand	438.600	listed	-	D-Star service	https://nzart.org.nz/wp-content/uploads/2024/11/ZL-Beacon-Update-01032025.pdf
+ZL3AC	Mount Grey	New Zealand	146.750	listed	-	Canterbury YSF access listed	https://nzart.org.nz/wp-content/uploads/2024/11/ZL-Beacon-Update-01032025.pdf
+ZL3AC	Cass Peak	New Zealand	438.500	listed	-	EchoLink access listed	https://nzart.org.nz/wp-content/uploads/2024/11/ZL-Beacon-Update-01032025.pdf
+JR1WA	つくば市筑波	Japan	439.020	listed	-	JARL published downlink. CW behavior unverified	https://www.jarl.org/Japanese/A_Shiryo/A-1_Repeater/list/allweb.pdf
+JP1YEZ	箱根町	Japan	439.140	listed	-	JARL published downlink. CW behavior unverified	https://www.jarl.org/Japanese/A_Shiryo/A-1_Repeater/list/allweb.pdf
+JP1YFA	前橋市富士見町赤城山	Japan	439.180	listed	-	JARL published downlink. CW behavior unverified	https://www.jarl.org/Japanese/A_Shiryo/A-1_Repeater/list/allweb.pdf
+JP1YCR	日立市若葉町	Japan	439.520	listed	-	JARL published downlink. CW behavior unverified	https://www.jarl.org/Japanese/A_Shiryo/A-1_Repeater/list/allweb.pdf
+JP1YCB	甲府市太田町	Japan	439.540	listed	-	JARL published downlink. CW behavior unverified	https://www.jarl.org/Japanese/A_Shiryo/A-1_Repeater/list/allweb.pdf
+JP1YGJ	取手市取手	Japan	439.960	listed	-	JARL published downlink. CW behavior unverified	https://www.jarl.org/Japanese/A_Shiryo/A-1_Repeater/list/allweb.pdf
+JP1YDV	鹿嶋市宮中	Japan	439.900	listed	-	JARL published downlink. CW behavior unverified	https://www.jarl.org/Japanese/A_Shiryo/A-1_Repeater/list/allweb.pdf
+JP1YKX	常陸大宮市中富町	Japan	439.660	listed	-	JARL published downlink. CW behavior unverified	https://www.jarl.org/Japanese/A_Shiryo/A-1_Repeater/list/allweb.pdf
+JP1YIM	筑西市岡芹	Japan	439.660	listed	-	JARL published downlink. CW behavior unverified	https://www.jarl.org/Japanese/A_Shiryo/A-1_Repeater/list/allweb.pdf
+JP1YDW	稲敷市桑山	Japan	439.620	listed	-	JARL published downlink. CW behavior unverified	https://www.jarl.org/Japanese/A_Shiryo/A-1_Repeater/list/allweb.pdf
+ZS1CTB	Cape Town Branch	Western Cape, South Africa	145.750	listed	-	Historical club history lists this output in 1982	https://www.ctarc.org.za/history
+PY2KSR	Santa Rita do Passa Quatro	Sao Paulo, Brazil	145.210	listed	-	VHF link to Americana in CRAM listing	https://www.cram.org.br/wordpress/?page_id=2
+PY2KCA	Artur Nogueira	Sao Paulo, Brazil	145.230	listed	-	D-Star listing in CRAM listing	https://www.cram.org.br/wordpress/?page_id=2
+PY2KSS	Aguas da Prata	Sao Paulo, Brazil	145.370	listed	-	VHF service in CRAM listing	https://www.cram.org.br/wordpress/?page_id=2
+PY2KJZ	Americana	Sao Paulo, Brazil	146.770	listed	-	CRAM VHF link to Santa Rita in CRAM listing	https://www.cram.org.br/wordpress/?page_id=2
+PY2KPD	Sao Jose do Rio Pardo	Sao Paulo, Brazil	146.970	listed	-	CRAM repeater page lists 146.970. General club page differs	https://www.cram.org.br/wordpress/?page_id=6039
+PY2KJR	Santa Rita do Passa Quatro	Sao Paulo, Brazil	438.200	listed	-	UHF service in CRAM listing	https://www.cram.org.br/wordpress/?page_id=2
+PY2KBR	Americana	Sao Paulo, Brazil	438.800	listed	-	UHF service in CRAM listing	https://www.cram.org.br/wordpress/?page_id=2
+PY2KSS	Aguas da Prata	Sao Paulo, Brazil	439.000	listed	-	UHF service in CRAM listing	https://www.cram.org.br/wordpress/?page_id=2
+PY2KJF	Americana	Sao Paulo, Brazil	439.550	listed	-	CRAM list marks D-Star service under maintenance	https://www.cram.org.br/wordpress/?page_id=6039
+PY2KRL	Americana	Sao Paulo, Brazil	223.940	listed	-	VHF service in CRAM listing	https://www.cram.org.br/wordpress/?page_id=6039
+PY2KBK	Indaiatuba	Sao Paulo, Brazil	439.125	listed	-	EchoLink service in CRAM listing	https://www.cram.org.br/wordpress/?page_id=6039
+PY2KMJ	Cordeiropolis	Sao Paulo, Brazil	439.375	listed	-	DMR service in CRAM listing	https://www.cram.org.br/wordpress/?page_id=6039

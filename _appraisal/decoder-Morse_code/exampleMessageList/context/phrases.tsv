@@ -1,0 +1,829 @@
+form	domain
+QRL?	frequency-check
+QRL? QRL?	frequency-check
+IS FREQ IN USE?	frequency-check
+IS THIS FREQ IN USE?	frequency-check
+FREQ IN USE	frequency-check
+YES QRL	frequency-check
+R QRL	frequency-check
+QRL TNX	frequency-check
+SRI QRL	frequency-check
+QSY PSE	frequency-check
+PSE QSY	frequency-check
+QSY UP	frequency-check
+QSY DN	frequency-check
+QSY DOWN	frequency-check
+QSY TO	frequency-check
+QSY NOW?	frequency-check
+QSY OK	frequency-check
+QSX UP	frequency-check
+QSX DN	frequency-check
+UP 1	frequency-check
+UP UP	frequency-check
+UP 2	frequency-check
+UP 5	frequency-check
+DWN 1	frequency-check
+DOWN 2	frequency-check
+LISTEN UP	frequency-check
+LSN UP	frequency-check
+WRK SPLIT	frequency-check
+SPLIT UP	frequency-check
+ON THIS FREQ	frequency-check
+ON UR FREQ	frequency-check
+HERE ON THIS BAND	frequency-check
+CQ CQ	calling
+CQ CQ CQ	calling
+CQ DE	calling
+CQ CQ DE	calling
+CQ CQ CQ DE	calling
+CQ DX	calling
+CQ DX DE	calling
+CQ CQ DX	calling
+CQ DX CQ DX	calling
+CQ NA	calling
+CQ EU	calling
+CQ SA	calling
+CQ AS	calling
+CQ JA	calling
+CQ PAC	calling
+CQ DX ONLY	calling
+CQ QRP	calling
+CQ QRS	calling
+CQ QRS DE	calling
+CQ SKCC	calling
+CQ FISTS	calling
+CQ SOTA	calling
+CQ POTA	calling
+CQ TEST	calling
+CQ CQ TEST	calling
+CQ FD	calling
+CQ SS	calling
+CQ CWT	calling
+CQ WW	calling
+CQ WPX	calling
+TEST DE	calling
+CQ CONTEST	calling
+CQ 40	calling
+CQ 20	calling
+PSE K	calling
+PSE KN	calling
+PSE <KN>	calling
+<AR> K	calling
+QRZ?	calling
+QRZ DX?	calling
+ANY DX?	calling
+DX ONLY	calling
+PSE DX	calling
+DX PSE	calling
+PSE CALL	calling
+UR CALL?	calling
+CALLING CQ	calling
+CALLING U	calling
+HR IS	calling
+CLG CQ	calling
+GM TNX	answer
+GM DR OM	answer
+GM OM	answer
+GM ES TNX	answer
+GA OM	answer
+GA DR OM	answer
+GE OM	answer
+GE DR OM	answer
+GOOD MORNING	answer
+GOOD EVENING	answer
+HI OM	answer
+HELLO AGAIN	answer
+TNX FER CALL	answer
+TNX FOR CALL	answer
+TU FER CALL	answer
+TNX FER UR CALL	answer
+TNX FER THE CALL	answer
+TNX FER ANSWER	answer
+TNX FER COMEBACK	answer
+TKS FER CALL	answer
+TNX FER REPLY	answer
+MNI TNX	answer
+VY GLAD	answer
+GLAD TO MEET U	answer
+NICE TO MEET U	answer
+NICE TO HEAR U	answer
+GLAD TO CU	answer
+FIRST TIME	answer
+FIRST QSO	answer
+ON THIS BAND	answer
+BACK TO U	answer
+BTU OM	answer
+BTU FER	answer
+NOW BACK TO	answer
+GO AHEAD	answer
+GA PSE	answer
+BK BK	answer
+R BK	answer
+<BK> <BK>	answer
+R R	copy
+RR R	copy
+R R R	copy
+QSL?	copy
+QSL QSL	copy
+R QSL	copy
+R TU	copy
+R TNX	copy
+R OK	copy
+R FB	copy
+R ALL OK	copy
+R ALL	copy
+ALL OK	copy
+ALL OK HR	copy
+ALL COPIED	copy
+ALL RCVD	copy
+ALL SOLID	copy
+SOLID COPY	copy
+SLD CPY	copy
+FB CPY	copy
+FB COPY	copy
+Q5 COPY	copy
+GUD CPY	copy
+CPY ALL	copy
+CPI ALL	copy
+CPI OK	copy
+QSL ON	copy
+FB ON	copy
+OK ON	copy
+R ON UR	copy
+GOT IT	copy
+GOT ALL	copy
+NOT SURE	copy
+NO CPY	copy
+NIL HR	copy
+NIL COPY	copy
+VERY WEAK	copy
+VY WEAK	copy
+JUST READABLE	copy
+READ U OK	copy
+CAN COPY	copy
+COPY U	copy
+COPY YOU	copy
+HOW COPY?	copy
+HW CPY?	copy
+HW CPI?	copy
+HW COPY?	copy
+HW NW?	copy
+HOW NOW?	copy
+HW ABT U?	copy
+HW ABT UR	copy
+HW IS MY	copy
+HW DO U CPY?	copy
+CAN U CPY?	copy
+CAN U HR ME?	copy
+PSE CFM	copy
+CFM PSE	copy
+PSE QSL	copy
+CFM RST	copy
+RPT OK	copy
+UR RST	report
+UR RST IS	report
+RST IS	report
+RST HR	report
+UR SIG	report
+UR SIGS	report
+UR SIGNAL	report
+SIGS HR	report
+MY RST?	report
+RST PSE	report
+PSE RST	report
+PSE RPT	report
+UR RPT	report
+UR RPRT	report
+RPT IS	report
+RPT HR	report
+RST 599	report
+RST 5NN	report
+UR 5NN	report
+UR 599	report
+R 5NN	report
+R 599	report
+5NN TU	report
+5NN 5NN	report
+599 599	report
+579 579	report
+559 559	report
+UR 559	report
+UR 579	report
+UR 449	report
+VY STRONG	report
+VY LOUD	report
+STRONG SIG	report
+FB SIGS	report
+RST AGN	report
+RPT AGN	report
+TNX FER RPT	report
+TU FER RPT	report
+TKS FER RST	report
+TNX FOR REPORT	report
+TNX FER FB RPT	report
+ON PEAKS	report
+PEAKING AT	report
+PLUS 10	report
+S9 PLUS	report
+QSB HR	report
+SOME QSB	report
+DEEP QSB	report
+VY HVY QSB	report
+WID QSB	report
+SRI QRM	report
+QRM HR	report
+HVY QRM	report
+SOME QRN	report
+HVY QRN	report
+QRN HR	report
+VY NOISY	report
+BAND IS OPEN	report
+BAND IS QUIET	report
+BAND IS CLOSING	report
+POOR CONDX	report
+GUD CONDX	report
+FB CONDS	report
+UR TONE	report
+VY GUD TONE	report
+SIGS UP	report
+SIGS DOWN	report
+VIA LONG PATH	report
+SHORT PATH	report
+NAME IS	identity
+MY NAME	identity
+MY NAME IS	identity
+NAME HR	identity
+NAME HERE	identity
+HR NAME	identity
+HR NAME IS	identity
+OP IS	identity
+OP HR	identity
+OP NAME	identity
+MY CALL	identity
+MY CALL IS	identity
+UR NAME?	identity
+NAME PSE	identity
+PSE NAME	identity
+UR OP?	identity
+QTH IS	identity
+QTH HR	identity
+HR QTH	identity
+MY QTH	identity
+MY QTH IS	identity
+QTH HERE	identity
+QTH NR	identity
+QTH ABT	identity
+QTH ES NAME	identity
+UR QTH?	identity
+PSE QTH	identity
+NAME AND QTH	identity
+MY GRID	identity
+GRID IS	identity
+GRID SQ	identity
+MY LOC	identity
+LOC IS	identity
+UR LOC?	identity
+UR GRID?	identity
+NR THE	identity
+NEAR THE	identity
+MILES FROM	identity
+KM FROM	identity
+KM NORTH OF	identity
+JUST WEST OF	identity
+IN THE CITY	identity
+ON THE COAST	identity
+IN THE STATE OF	identity
+HERE IN	identity
+I LIVE IN	identity
+PORTABLE FROM	identity
+FIRST NAME	identity
+LAST NAME	identity
+I AM IN	identity
+NOW IN	identity
+AGN AGN	repair
+AGN PSE	repair
+PSE AGN	repair
+PSE RPT AGN	repair
+PSE SEND AGN	repair
+SAY AGN	repair
+I SAY AGN	repair
+I SAY AGAIN	repair
+I REPEAT	repair
+PSE REPEAT	repair
+CALL AGN	repair
+CALL AGN PSE	repair
+PSE CALL AGN	repair
+UR CALL AGN	repair
+SFX AGN	repair
+PFX AGN	repair
+PSE SFX	repair
+PSE FULL CALL	repair
+FULL CALL PSE	repair
+LAST TWO	repair
+FIRST LETTER	repair
+LAST LETTER	repair
+LAST WORD	repair
+PSE SPELL	repair
+NAME AGN	repair
+UR NAME AGN	repair
+QTH AGN	repair
+PSE NR	repair
+NR AGN	repair
+NR AGN PSE	repair
+PSE NR AGN	repair
+PSE RST AGN	repair
+REPORT AGN	repair
+UR POWER?	repair
+ALL AFTER	repair
+ALL BEFORE	repair
+WORD AFTER	repair
+WORD BEFORE	repair
+BETWEEN THE	repair
+ALL AGN	repair
+LAST PART	repair
+MISSED UR	repair
+SRI MISSED	repair
+SRI QSB	repair
+SRI NO CPY	repair
+SRI MY FAULT	repair
+MY ERROR	repair
+SRI ERROR	repair
+SRI ABT	repair
+SRI FOR	repair
+CORRECTION IS	repair
+SHOULD BE	repair
+PSE CORRECT	repair
+NO NEED	repair
+NO PROBLEM	repair
+NO WORRIES	repair
+ALL OK NOW	repair
+OK NW	repair
+QSL NW	repair
+TU AGN	repair
+QRS PSE	tempo
+PSE QRS	tempo
+QRS QRS	tempo
+PSE QRQ	tempo
+QRQ?	tempo
+QRQ OK	tempo
+SLOW DOWN	tempo
+A BIT SLOWER	tempo
+TOO FAST	tempo
+SPEED OK?	tempo
+TAKE UR TIME	tempo
+NO RUSH	tempo
+JUST LEARNING	tempo
+NEW TO CW	tempo
+FIRST CW QSO	tempo
+FIRST TIME ON CW	tempo
+BACK ON CW	tempo
+PRACTICING CW	tempo
+BY EAR	tempo
+HEAD COPY	tempo
+PSE WAIT	tempo
+WAIT PSE	tempo
+QRX PSE	tempo
+PSE QRX	tempo
+QRX 1	tempo
+QRX 5	tempo
+JUST A MOMENT	tempo
+ONE MOMENT	tempo
+ONE MINUTE	tempo
+BACK IN	tempo
+STAND BY	tempo
+<AS> PSE	tempo
+BK TO U	tempo
+<BK> TO U	tempo
+RIG IS	station
+RIG HR	station
+RIG HERE	station
+MY RIG	station
+MY RIG IS	station
+HR RIG	station
+THE RIG IS	station
+USING A	station
+I USE A	station
+MY SETUP	station
+RUNNING A	station
+PWR IS	station
+PWR HR	station
+MY PWR	station
+HW MUCH PWR?	station
+WHAT RIG?	station
+UR RIG?	station
+WATTS TO	station
+WATTS INTO	station
+WATTS OUT	station
+WATTS INPUT	station
+WATTS OUTPUT	station
+W OUT	station
+W TO A	station
+W INTO A	station
+QRP HR	station
+RUNNING QRP	station
+QRP QRP	station
+HOME MADE	station
+HOME BREW	station
+HOMEBREW RIG	station
+NEW RIG	station
+OLD RIG	station
+JUST FINISHED	station
+ON BATTERY	station
+BATTERY POWER	station
+SOLAR POWER	station
+KEY IS	station
+MY KEY	station
+STRAIGHT KEY	station
+USING A BUG	station
+KEYER HR	station
+VY NICE FIST	station
+FB FIST	station
+A PAIR OF	station
+MY FIRST RIG	station
+IN THE SHACK	station
+AT THE CLUB	station
+MY STATION	station
+TESTING A NEW	station
+OUT IN THE FIELD	station
+ANT IS	antenna
+ANT HR	antenna
+ANT HERE	antenna
+MY ANT	antenna
+MY ANT IS	antenna
+ANTENNA IS	antenna
+UR ANT?	antenna
+HW HIGH?	antenna
+INTO A DIPOLE	antenna
+INTO A VERTICAL	antenna
+A YAGI	antenna
+A LOOP	antenna
+A LONG WIRE	antenna
+END FED	antenna
+INVERTED V	antenna
+GROUND PLANE	antenna
+AT ABT	antenna
+UP ABT	antenna
+FT UP	antenna
+FEET UP	antenna
+M HIGH	antenna
+ABOVE GROUND	antenna
+FEET HIGH	antenna
+IN THE ATTIC	antenna
+IN THE GARDEN	antenna
+IN THE TREES	antenna
+ON THE ROOF	antenna
+POINTED AT	antenna
+BEAM TO	antenna
+FB ON UR ANT	antenna
+SWR IS	antenna
+OPEN WIRE	antenna
+FEED LINE	antenna
+WX HR	weather
+WX IS	weather
+WX HERE	weather
+HR WX	weather
+THE WX	weather
+WX NW	weather
+UR WX?	weather
+HW WX?	weather
+TEMP IS	weather
+TEMP HR	weather
+TEMP ABT	weather
+WX ES TEMP	weather
+WX SUNNY	weather
+WX FAIR	weather
+WX CLDY	weather
+WX COLD	weather
+COLD ES WET	weather
+HOT ES DRY	weather
+SUNNY ES WARM	weather
+CLEAR SKY	weather
+RAIN HR	weather
+RAIN ALL DAY	weather
+NO RAIN	weather
+LIGHT RAIN	weather
+RAIN AND WIND	weather
+SNOW HR	weather
+SNOW ON THE	weather
+BELOW ZERO	weather
+DEG C	weather
+DEG F	weather
+DEGREES HERE	weather
+WIND FROM	weather
+NO WIND	weather
+NICE DAY	weather
+WX VY FB	weather
+THIS MORNING	weather
+LAST NITE	weather
+LAST NIGHT	weather
+THIS AFTERNOON	weather
+THIS EVENING	weather
+AT THE MOMENT	weather
+QSL VIA	card
+QSL DIRECT	card
+VIA BURO	card
+VIA BUREAU	card
+VIA THE BUREAU	card
+VIA LOTW	card
+QSL VIA BURO	card
+QSL VIA LOTW	card
+PSE QSL VIA	card
+PSE SEND QSL	card
+QSL CARD	card
+UR QSL	card
+QSL OK	card
+QSL SURE	card
+TNX FER QSL	card
+TNX FER CARD	card
+WILL QSL	card
+I WILL QSL	card
+IN THE LOG	card
+LOGGED U	card
+LOG IS	card
+MY ADDRESS	card
+QRZ COM	card
+NO QSL NEEDED	card
+NEW ONE	card
+NEW BAND	card
+NEW COUNTRY	card
+FIRST CONTACT WITH	card
+FIRST QSO WITH	card
+FOR THE AWARD	card
+NET CONTROL	net
+THIS IS	net
+CALLING THE NET	net
+CHECK IN	net
+ANY CHECK INS?	net
+ANY TRAFFIC?	net
+NO TRAFFIC	net
+NO TFC	net
+HAVE TFC	net
+PSE LIST	net
+QNI PSE	net
+PSE QNI	net
+QNI QNI	net
+QTC 1	net
+QTC NIL	net
+QTC?	net
+QTC FOR	net
+PSE RELAY	net
+RELAY TO	net
+CAN RELAY	net
+PSE QSP	net
+PSE QSY TO	net
+PSE STANDBY	net
+READY TO COPY	net
+QSK NR	net
+OP NOTE	net
+END BOOK	net
+<AR> N	net
+<AR> B	net
+<AR> B 1	net
+<AR> 1	net
+BACK TO NET	net
+NET IS CLOSED	net
+THANKS TO ALL	net
+TEST TEST	contest
+TU TEST	contest
+TU CQ	contest
+TU QRZ?	contest
+QRZ TEST	contest
+TEST K	contest
+TU TU	contest
+TU 5NN	contest
+R 5NN TU	contest
+QSL TU	contest
+TNX TEST	contest
+SRI DUPE	contest
+QSO B4	contest
+QSO B4 TU	contest
+WRKD B4	contest
+WRK B4	contest
+PSE LOG	contest
+PSE EXCH	contest
+PSE SECTION	contest
+SEC AGN	contest
+ZONE AGN	contest
+PSE POWER	contest
+PSE CLASS	contest
+CLASS AGN	contest
+NR IS	contest
+QSO NR	contest
+GL TEST	contest
+GL IN TEST	contest
+GL IN THE TEST	contest
+TU GL	contest
+GL ES 73	contest
+TU DE	contest
+UR NR	contest
+RST NR	contest
+5NN KW	contest
+5NN 001	contest
+5NN TT1	contest
+5NN TTA	contest
+5NN AE	contest
+CQ POTA DE	activity
+PARK TO PARK	activity
+P2P P2P	activity
+POTA REF	activity
+UR REF?	activity
+REF AGN	activity
+REF IS	activity
+TNX FER PARK	activity
+TNX FER ACTIVATION	activity
+HAPPY HUNTING	activity
+SOTA REF	activity
+S2S S2S	activity
+SUMMIT TO SUMMIT	activity
+CQ SOTA DE	activity
+PORTABLE HR	activity
+OUT PORTABLE	activity
+MOBILE HR	activity
+ON THE AIR	activity
+NOW QRV	activity
+QRV ON	activity
+QRT SOON	activity
+QRV AGN	activity
+BACK ON THE AIR	activity
+FIRST TIME HERE	activity
+SPECIAL EVENT	activity
+CLUB STATION	activity
+SKCC NR	activity
+MY SKCC	activity
+SKCC NUMBER	activity
+FISTS NR	activity
+CQ CQ SKCC	activity
+CQ NAQCC	activity
+CQ QRP DE	activity
+CQ DX PSE K	activity
+HOW ARE YOU?	chat
+HW R U?	chat
+HOW HAVE YOU BEEN?	chat
+I AM	chat
+I HAVE	chat
+I WAS	chat
+I WILL	chat
+I THINK	chat
+I KNOW	chat
+I HOPE	chat
+I HEAR	chat
+I CAN	chat
+I HAD	chat
+I DID	chat
+I DO	chat
+I WOULD	chat
+I LIKE	chat
+I JUST	chat
+I AM A	chat
+I AM USING	chat
+I HAVE BEEN	chat
+I WILL BE	chat
+I WILL TRY	chat
+I USED TO	chat
+WE HAVE	chat
+WE ARE	chat
+WE HAD	chat
+WE WILL	chat
+MY FIRST	chat
+MY LAST	chat
+MY OLD	chat
+MY NEW	chat
+IT IS	chat
+IT WAS	chat
+IT HAS BEEN	chat
+THIS IS MY	chat
+THAT IS	chat
+THAT WAS	chat
+THAT SOUNDS	chat
+THERE IS	chat
+THERE ARE	chat
+GOOD TO HEAR	chat
+NICE TO	chat
+GLAD TO	chat
+YOU ARE	chat
+YOU HAVE	chat
+DO YOU	chat
+ARE YOU	chat
+CAN YOU	chat
+HAVE YOU	chat
+WHAT IS	chat
+HOW DO YOU	chat
+WHAT ABOUT	chat
+HOW ABOUT	chat
+THANK YOU	chat
+THANK YOU FOR	chat
+THANKS FOR THE	chat
+OUT OF	chat
+IN THE	chat
+ON THE	chat
+AT THE	chat
+END OF	chat
+ONE OF THE	chat
+A LOT OF	chat
+A FEW	chat
+A LITTLE	chat
+ALL THE	chat
+ALL OF	chat
+SAME AS	chat
+THE OTHER	chat
+BY THE WAY	chat
+FIRST TIME IN	chat
+YEARS AGO	chat
+LAST WEEK	chat
+NEXT WEEK	chat
+EVERY DAY	chat
+A LONG TIME	chat
+LONG TIME NO HEAR	chat
+FOR MANY YEARS	chat
+YRS OLD	chat
+AGE HR	chat
+SINCE I WAS	chat
+LICENSED IN	chat
+ON CW	chat
+HI HI	chat
+VY INTERESTING	chat
+FB FB	chat
+FB DR OM	chat
+VERY NICE	chat
+VERY GOOD	chat
+SOUNDS GOOD	chat
+FB ON UR	chat
+SAME HERE	chat
+SAME HR	chat
+SO FAR	chat
+NOT MUCH	chat
+WELL OM	chat
+OK DR OM	chat
+ALL THE BEST	chat
+MUST GO	closing
+TIME TO GO	closing
+TIME FOR	closing
+TIME FOR DINNER	closing
+HAVE TO GO	closing
+MUST QRT	closing
+QRT NW	closing
+QRT NOW	closing
+WILL QRT	closing
+GOING QRT	closing
+LAST ONE	closing
+LAST CALL	closing
+SRI MUST GO	closing
+TNX FER QSO	closing
+TNX FOR QSO	closing
+TU FER QSO	closing
+TKS FER QSO	closing
+MNI TNX FER QSO	closing
+TNX FER FB QSO	closing
+TNX FER NICE QSO	closing
+TNX FER CHAT	closing
+TNX FER CONTACT	closing
+TNX FER HELP	closing
+TNX AGN	closing
+TU AGN ES 73	closing
+THANKS AGAIN	closing
+HPE CU	closing
+HPE CU AGN	closing
+HPE CUAGN	closing
+CU AGN	closing
+CU SN	closing
+CU LATER	closing
+CUL OM	closing
+CU NEXT TIME	closing
+CU TOMORROW	closing
+SAME TIME	closing
+SAME FREQ	closing
+SAME TIME TOMORROW	closing
+SEE YOU SOON	closing
+ON THE NEXT ONE	closing
+BEST REGARDS	closing
+BEST WISHES	closing
+KIND REGARDS	closing
+TAKE CARE	closing
+GOOD LUCK	closing
+GOOD NIGHT	closing
+GN OM	closing
+GN ES 73	closing
+GL DX	closing
+GUD DX	closing
+GD DX	closing
+GL ES DX	closing
+GL WID	closing
+HAPPY NEW YEAR	closing
+HNY ES 73	closing
+HAVE A NICE DAY	closing
+73 ES GL	closing
+ES 73	closing
+VY 73	closing
+BEST 73	closing
+73 OM	closing
+73 DR OM	closing
+73 ES TNX	closing
+TNX ES 73	closing
+TU 73	closing
+73 73	closing
+72 ES 73	closing
+73 <SK>	closing
+<SK> CL	closing
+<AR> <SK>	closing
+<SK> E E	closing
+E E	closing

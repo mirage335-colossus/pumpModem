@@ -1,0 +1,106 @@
+form	place	postal	arrl_rac
+AB	Alberta	CA	section
+AK	Alaska	US	section
+AL	Alabama	US	section
+AR	Arkansas	US	section
+AS	American Samoa	US	-
+AZ	Arizona	US	section
+BC	British Columbia	CA	section
+CA	California	US	-
+CO	Colorado	US	section
+CT	Connecticut	US	section
+DC	District of Columbia	US	-
+DE	Delaware	US	section
+EB	East Bay	-	section
+EMA	Eastern Massachusetts	-	section
+ENY	Eastern New York	-	section
+EPA	Eastern Pennsylvania	-	section
+EWA	Eastern Washington	-	section
+FL	Florida	US	-
+GA	Georgia	US	section
+GH	Golden Horseshoe	-	section
+GTA	Greater Toronto Area	-	former-GH
+GU	Guam	US	-
+HI	Hawaii	US	-
+IA	Iowa	US	section
+ID	Idaho	US	section
+IL	Illinois	US	section
+IN	Indiana	US	section
+KS	Kansas	US	section
+KY	Kentucky	US	section
+LA	Louisiana	US	section
+LAX	Los Angeles	-	section
+MA	Massachusetts	US	-
+MB	Manitoba	CA	section
+MD	Maryland	US	-
+MDC	Maryland and DC	-	section
+ME	Maine	US	section
+MI	Michigan	US	section
+MN	Minnesota	US	section
+MO	Missouri	US	section
+MP	Northern Mariana Islands	US	-
+MS	Mississippi	US	section
+MT	Montana	US	section
+NB	New Brunswick	CA	section
+NC	North Carolina	US	section
+ND	North Dakota	US	section
+NE	Nebraska	US	section
+NFL	Northern Florida	-	section
+NH	New Hampshire	US	section
+NJ	New Jersey	US	-
+NL	Newfoundland and Labrador	CA	section
+NLI	New York City and Long Island	-	section
+NM	New Mexico	US	section
+NNJ	Northern New Jersey	-	section
+NNY	Northern New York	-	section
+NS	Nova Scotia	CA	section
+NT	Northwest Territories	CA	-
+NT	Canadian territories	-	former-TER
+NTX	North Texas	-	section
+NU	Nunavut	CA	-
+NV	Nevada	US	section
+NY	New York	US	-
+OH	Ohio	US	section
+OK	Oklahoma	US	section
+ON	Ontario	CA	-
+ONE	Ontario East	-	section
+ONN	Ontario North	-	section
+ONS	Ontario South	-	section
+OR	Oregon	US	section
+ORG	Orange	-	section
+PA	Pennsylvania	US	-
+PAC	Pacific	-	section
+PE	Prince Edward Island	CA	section
+PR	Puerto Rico	US	section
+QC	Quebec	CA	section
+RI	Rhode Island	US	section
+SB	Santa Barbara	-	section
+SC	South Carolina	US	section
+SCV	Santa Clara Valley	-	section
+SD	South Dakota	US	section
+SDG	San Diego	-	section
+SF	San Francisco	-	section
+SFL	Southern Florida	-	section
+SJV	San Joaquin Valley	-	section
+SK	Saskatchewan	CA	section
+SNJ	Southern New Jersey	-	section
+STX	South Texas	-	section
+SV	Sacramento Valley	-	section
+TER	Territories	-	section
+TN	Tennessee	US	section
+TX	Texas	US	-
+UT	Utah	US	section
+VA	Virginia	US	section
+VI	US Virgin Islands	US	section
+VT	Vermont	US	section
+WA	Washington	US	-
+WCF	West Central Florida	-	section
+WI	Wisconsin	US	section
+WMA	Western Massachusetts	-	section
+WNY	Western New York	-	section
+WPA	Western Pennsylvania	-	section
+WTX	West Texas	-	section
+WV	West Virginia	US	section
+WWA	Western Washington	-	section
+WY	Wyoming	US	section
+YT	Yukon	CA	-

@@ -1,0 +1,33 @@
+form	morse	domain	meaning	cue	source
+<AR>	.-.-.	procedure	End marker	May close the message without ending the contact. Same pattern as plus.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=5
+<BT>	-...-	procedure	Text boundary	Can separate topics or enclose formal text. Identical to the equals character.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=5
+<AA>	.-.-	procedure	End of address line	Written AA with a letter gap can request everything after a word.	https://www3.arrl.org/files/file/Public%20Service/MPG304A.pdf#page=5
+<AS>	.-...	procedure	Wait	A pause may be deliberate. Keep the track available.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+<SK>	...-.-	procedure	End of work	Also writable as joined VA. Separate S K can mean Saskatchewan.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+<VA>	...-.-	procedure	End of work	Alias of joined SK. With a letter gap, VA may be Virginia.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+<HH>	........	procedure	Sender error	Eight dots without a letter gap. The scope of a repair needs other evidence.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+<SN>	...-.	procedure	Understood	ITU pattern. Compare the Japanese use and the separately spaced word SN.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+<CT>	-.-.-	procedure	Start	ITU start pattern. CT with a character gap could be Connecticut.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+<KA>	-.-.-	procedure	Start	Alternative mnemonic for the same group as joined CT.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+K	-.-	procedure	Invitation to transmit	Also a letter inside a callsign or a local courtesy signal.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+<KN>	-.--.	procedure	Invite one station	A joined form recognized by equipment. Same as opening parenthesis.	https://www.radiomanual.info/schemi/Vari/Preppcomm_MMX_user_2023.pdf#page=61
+KN	-.- -.	procedure	Invite one station	The IARU guide describes two separate letters. Compare joined KN.	https://www.arrl.org/files/file/DXCC/Eth-operating-EN-ARRL-CORR-JAN-2011.pdf#page=22
+<BK>	-...-.-	procedure	Interruption	Joined form in some amateur practice. Context distinguishes it from two spaced letters.	https://www.fistsna.org/pubnewsletters/keynote_2005_3.pdf#page=9
+BK	-... -.-	procedure	Break or short handoff	Two-letter version, which some guides prefer.	https://www.arrl.org/files/file/DXCC/Eth-operating-EN-ARRL-CORR-JAN-2011.pdf#page=22
+<DO>	-..---	ja-switch	Enter Japanese code	A possible change of code table, not the English verb DO.	https://a1club.org/CW_J_e.htm
+<SN>	...-.	ja-switch	Leave Japanese code or mark a repair	Also the ITU understood signal. Test the surrounding code system.	https://a1club.org/CW_J_e.htm
+<AAA>	.-.-.-	punctuation	Period	Same as a literal full stop. A separate A A A would have two letter gaps.	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=2
+<IMI>	..--..	punctuation	Question or request to repeat	Same as question mark. Standalone between turns can ask for a fill.	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=2
+<DN>	-..-.	punctuation	Slash	May separate a base call and suffix. DN as letters can mean down.	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=2
++	.-.-.	punctuation	Plus	Arithmetic or a signed value can compete with a procedural reading.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+=	-...-	punctuation	Double hyphen	Often used in print for a section break. Distinguish the six-element hyphen.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+-	-....-	punctuation	Hyphen or minus	Identical marks to TEST and NV with different spacing.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+/	-..-.	punctuation	Fraction bar	Literal slash in calls and fractions. Never silently insert a word boundary.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+?	..--..	punctuation	Question mark	Changes many Q codes into queries.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+.	.-.-.-	punctuation	Full stop	May mark a decimal point in received text.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+,	--..--	punctuation	Comma	A joined punctuation character.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+(	-.--.	punctuation	Open parenthesis	Competes with joined KN in a handoff.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+)	-.--.-	punctuation	Close parenthesis	Look for earlier opening parenthesis.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+:	---...	punctuation	Colon	Can separate fields, depending on the material.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+'	.----.	punctuation	Apostrophe	Another legitimate sequence in ordinary text.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf
+@	.--.-.	punctuation	Commercial at	An address can contain letters, digits and punctuation.	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1677-1-200910-I!!PDF-E.pdf

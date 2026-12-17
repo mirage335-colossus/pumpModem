@@ -1,0 +1,4316 @@
+form	morse	uses
+T	-	contest-fields:cut-number,radio-terms:skcc
+TT	- -	abbreviations:conversation
+TTT	- - -	contest-fields:cut-number
+TM	- --	abbreviations:historical
+MT	-- -	locations:US,locations:section
+TO	- ---	words
+OT	--- -	abbreviations:conversation,regional:it-cw
+MO	-- ---	locations:US,locations:section,regional:it-cw
+OM	--- --	abbreviations:conversation
+OO	--- ---	abbreviations:historical
+TOO	- --- ---	words
+MOM	-- --- --	abbreviations:turns
+001 A	----- ----- .---- / .-	contest-fields:sweepstakes
+002 U	----- ----- ..--- / ..-	contest-fields:sweepstakes
+MOON	-- --- --- -.	words
+TOMORROW	- --- -- --- .-. .-. --- .--	words
+MOONBOUNCE	-- --- --- -. -... --- ..- -. -.-. .	radio-terms:propagation,words
+TOOK	- --- --- -.-	words
+MOMENT	-- --- -- . -. -	words
+TOOL	- --- --- .-..	words
+TOOLS	- --- --- .-.. ...	words
+TOO FAST	- --- --- / ..-. .- ... -	phrases:tempo
+07 STX	----- --... / ... - -..-	contest-fields:sweepstakes
+MON	-- --- -.	words
+MONDAY	-- --- -. -.. .- -.--	words
+MONTH	-- --- -. - ....	words
+MONTHLY	-- --- -. - .... .-.. -.--	words
+MONTHS	-- --- -. - .... ...	words
+TOGETHER	- --- --. . - .... . .-.	words
+MODE	-- --- -.. .	words
+OMNI	--- -- -. ..	words
+MODEM	-- --- -.. . --	words
+MONITOR	-- --- -. .. - --- .-.	words
+MONITORING	-- --- -. .. - --- .-. .. -. --.	words
+MODEMS	-- --- -.. . -- ...	words
+MODERN	-- --- -.. . .-. -.	words
+MODULATION	-- --- -.. ..- .-.. .- - .. --- -.	words
+MODEL	-- --- -.. . .-..	words
+MODELS	-- --- -.. . .-.. ...	words
+MODES	-- --- -.. . ...	words
+MOTHER	-- --- - .... . .-.	words
+MODIFY	-- --- -.. .. ..-. -.--	words
+MOBILE	-- --- -... .. .-.. .	words
+MODIFIED	-- --- -.. .. ..-. .. . -..	words
+MOBILE HR	-- --- -... .. .-.. . / .... .-.	phrases:activity
+MOE	-- --- .	radio-terms:ardf
+010 Q	----- .---- ----- / --.-	contest-fields:sweepstakes
+TOKYO	- --- -.- -.-- ---	words
+TOTAL	- --- - .- .-..	words
+MORNING	-- --- .-. -. .. -. --.	words
+MORNINGS	-- --- .-. -. .. -. --. ...	words
+MORE	-- --- .-. .	words
+MORSE	-- --- .-. ... .	words
+TONE	- --- -. .	words
+MOI	-- --- ..	radio-terms:ardf
+023 B	----- ..--- ...-- / -...	contest-fields:sweepstakes
+MOUNT	-- --- ..- -. -	words
+MOUNTED	-- --- ..- -. - . -..	words
+MOUNTAIN	-- --- ..- -. - .- .. -.	words
+MOUNTAINTOP	-- --- ..- -. - .- .. -. - --- .--.	words
+MOUNTAINS	-- --- ..- -. - .- .. -. ...	words
+MOUSE	-- --- ..- ... .	words
+MOS	-- --- ...	radio-terms:ardf
+MOST	-- --- ... -	words
+TODAY	- --- -.. .- -.--	words
+TONIGHT	- --- -. .. --. .... -	words
+TONITE	- --- -. .. - .	words
+MOVE	-- --- ...- .	words
+MOVEMENT	-- --- ...- . -- . -. -	words
+MOVABLE	-- --- ...- .- -... .-.. .	words
+MOVED	-- --- ...- . -..	words
+MOSTLY	-- --- ... - .-.. -.--	words
+MOVING	-- --- ...- .. -. --.	words
+MOH	-- --- ....	radio-terms:ardf
+041 M	----- ....- .---- / --	contest-fields:sweepstakes
+TONES	- --- -. . ...	words
+MO5	-- --- .....	radio-terms:ardf
+MOSFET	-- --- ... ..-. . -	radio-terms:electronics
+ON	--- -.	locations:CA,words
+OK	--- -.-	abbreviations:copy,locations:US,locations:section,words
+ONTO	--- -. - ---	words
+OK ON	--- -.- / --- -.	phrases:copy
+TOWN	- --- .-- -.	words
+TOP	- --- .--.	words
+TOWARD	- --- .-- .- .-. -..	words
+TOWARDS	- --- .-- .- .-. -.. ...	words
+OK NW	--- -.- / -. .--	phrases:repair
+TOWER	- --- .-- . .-.	words
+OK DR OM	--- -.- / -.. .-. / --- --	phrases:chat
+OTR	--- - .-.	abbreviations:historical
+ONN	--- -. -.	locations:section
+OC	--- -.-.	abbreviations:conversation,regional:it-cw
+OCT	--- -.-. -	words
+OCTOBER	--- -.-. - --- -... . .-.	words
+TOROID	- --- .-. --- .. -..	words
+OKAY	--- -.- .- -.--	words
+9 CM	----. / -.-. --	radio-terms:band
+ONCE	--- -. -.-. .	words
+ON CW	--- -. / -.-. .--	phrases:chat
+TOLD	- --- .-.. -..	words
+OCEAN	--- -.-. . .- -.	words
+ON BATTERY	--- -. / -... .- - - . .-. -.--	phrases:station
+ON THE	--- -. / - .... .	phrases:chat
+ON THE COAST	--- -. / - .... . / -.-. --- .- ... -	phrases:identity
+ON THE NEXT ONE	--- -. / - .... . / -. . -..- - / --- -. .	phrases:closing
+ON THE ROOF	--- -. / - .... . / .-. --- --- ..-.	phrases:antenna
+ON THE AIR	--- -. / - .... . / .- .. .-.	phrases:activity
+ON THIS BAND	--- -. / - .... .. ... / -... .- -. -..	phrases:answer
+ON THIS FREQ	--- -. / - .... .. ... / ..-. .-. . --.-	phrases:frequency-check
+ONE	--- -. .	locations:section,words
+ONE MOMENT	--- -. . / -- --- -- . -. -	phrases:tempo
+ONE OF THE	--- -. . / --- ..-. / - .... .	phrases:chat
+TOUCH	- --- ..- -.-. ....	words
+ONE MINUTE	--- -. . / -- .. -. ..- - .	phrases:tempo
+ON PEAKS	--- -. / .--. . .- -.- ...	phrases:report
+MGR	-- --. .-.	abbreviations:message
+TOUR	- --- ..- .-.	words
+ONLY	--- -. .-.. -.--	words
+ONLI	--- -. .-.. ..	abbreviations:conversation
+ONLINE	--- -. .-.. .. -. .	words
+OB	--- -...	abbreviations:conversation,regional:it-cw
+ON UR FREQ	--- -. / ..- .-. / ..-. .-. . --.-	phrases:frequency-check
+ONS	--- -. ...	locations:section
+ONES	--- -. . ...	words
+OTHER	--- - .... . .-.	words
+OBVIOUSLY	--- -... ...- .. --- ..- ... .-.. -.--	words
+OTHERWISE	--- - .... . .-. .-- .. ... .	words
+TTN	- - -.	contest-fields:cut-number
+MN	-- -.	locations:US,locations:section
+TMW	- -- .--	abbreviations:conversation
+MY	-- -.--	words
+OW	--- .--	abbreviations:conversation
+MY OLD	-- -.-- / --- .-.. -..	phrases:chat
+MY QTH	-- -.-- / --.- - ....	phrases:identity
+MY QTH IS	-- -.-- / --.- - .... / .. ...	phrases:identity
+MY GRID	-- -.-- / --. .-. .. -..	phrases:identity
+OWN	--- .-- -.	words
+MY KEY	-- -.-- / -.- . -.--	phrases:station
+MY CALL	-- -.-- / -.-. .- .-.. .-..	phrases:identity
+MY CALL IS	-- -.-- / -.-. .- .-.. .-.. / .. ...	phrases:identity
+MY NAME	-- -.-- / -. .- -- .	phrases:identity
+MY NAME IS	-- -.-- / -. .- -- . / .. ...	phrases:identity
+MY NEW	-- -.-- / -. . .--	phrases:chat
+MNG	-- -. --.	abbreviations:historical
+OP	--- .--.	abbreviations:station
+MY ANT	-- -.-- / .- -. -	phrases:antenna
+MY ANT IS	-- -.-- / .- -. - / .. ...	phrases:antenna
+MY PWR	-- -.-- / .--. .-- .-.	phrases:station
+MY ADDRESS	-- -.-- / .- -.. -.. .-. . ... ...	phrases:card
+OPN	--- .--. -.	abbreviations:historical
+OP NOTE	--- .--. / -. --- - .	phrases:net
+MY LOC	-- -.-- / .-.. --- -.-.	phrases:identity
+OP NAME	--- .--. / -. .- -- .	phrases:identity
+MY RIG	-- -.-- / .-. .. --.	phrases:station
+MY RIG IS	-- -.-- / .-. .. --. / .. ...	phrases:station
+MY LAST	-- -.-- / .-.. .- ... -	phrases:chat
+MY RST?	-- -.-- / .-. ... - ..--..	phrases:report
+OPEN	--- .--. . -.	words
+OPR	--- .--. .-.	abbreviations:station
+OPEN WIRE	--- .--. . -. / .-- .. .-. .	phrases:antenna
+MY ERROR	-- -.-- / . .-. .-. --- .-.	phrases:repair
+OPENED	--- .--. . -. . -..	words
+OPENING	--- .--. . -. .. -. --.	words
+OPENS	--- .--. . -. ...	words
+MY FIRST	-- -.-- / ..-. .. .-. ... -	phrases:chat
+MY FIRST RIG	-- -.-- / ..-. .. .-. ... - / .-. .. --.	phrases:station
+MY SKCC	-- -.-- / ... -.- -.-. -.-.	phrases:activity
+MY STATION	-- -.-- / ... - .- - .. --- -.	phrases:station
+OPERATOR	--- .--. . .-. .- - --- .-.	words
+OPERATORS	--- .--. . .-. .- - --- .-. ...	words
+OPERATE	--- .--. . .-. .- - .	words
+OPERATED	--- .--. . .-. .- - . -..	words
+OPERATION	--- .--. . .-. .- - .. --- -.	words
+OPERATIONAL	--- .--. . .-. .- - .. --- -. .- .-..	words
+OPERATIONS	--- .--. . .-. .- - .. --- -. ...	words
+OPERATING	--- .--. . .-. .- - .. -. --.	words
+OPERATES	--- .--. . .-. .- - . ...	words
+MY SETUP	-- -.-- / ... . - ..- .--.	phrases:station
+MYSELF	-- -.-- ... . .-.. ..-.	words
+OP IS	--- .--. / .. ...	phrases:identity
+OP HR	--- .--. / .... .-.	phrases:identity
+OR	--- .-.	locations:US,locations:section,words
+MNY	-- -. -.--	abbreviations:historical
+ORG	--- .-. --.	locations:section
+ORGANIZATION	--- .-. --. .- -. .. --.. .- - .. --- -.	words
+ORDER	--- .-. -.. . .-.	words
+ORDERED	--- .-. -.. . .-. . -..	words
+ORBIT	--- .-. -... .. -	words
+ORANGE	--- .-. .- -. --. .	words
+OLD	--- .-.. -..	words
+OLD RIG	--- .-.. -.. / .-. .. --.	phrases:station
+OLDER	--- .-.. -.. . .-.	words
+OLDEST	--- .-.. -.. . ... -	words
+MCI	-- -.-. ..	abbreviations:conversation,regional:fr-cw
+ORIGIN	--- .-. .. --. .. -.	words
+ORIGINAL	--- .-. .. --. .. -. .- .-..	words
+ORS	--- .-. ...	abbreviations:historical
+OA4B	--- .- ....- -...	ibp
+MD	-- -..	locations:US
+OUT	--- ..- -	words
+80 M	---.. ----- / --	radio-terms:band
+OUT OF	--- ..- - / --- ..-.	phrases:chat
+OUTGOING	--- ..- - --. --- .. -. --.	words
+88	---.. ---..	abbreviations:farewell
+OUTDOOR	--- ..- - -.. --- --- .-.	words
+OUTDOORS	--- ..- - -.. --- --- .-. ...	words
+OUGHT	--- ..- --. .... -	words
+OUT PORTABLE	--- ..- - / .--. --- .-. - .- -... .-.. .	phrases:activity
+OUTPUT	--- ..- - .--. ..- -	words
+OUTPUTS	--- ..- - .--. ..- - ...	words
+OUT IN THE FIELD	--- ..- - / .. -. / - .... . / ..-. .. . .-.. -..	phrases:station
+OUTSIDE	--- ..- - ... .. -.. .	words
+OF	--- ..-.	words
+MDC	-- -.. -.-.	locations:section
+OUR	--- ..- .-.	words
+OFTEN	--- ..-. - . -.	words
+OURS	--- ..- .-. ...	words
+OURSELVES	--- ..- .-. ... . .-.. ...- . ...	words
+OFF	--- ..-. ..-.	words
+OFFLINE	--- ..-. ..-. .-.. .. -. .	words
+OFFICE	--- ..-. ..-. .. -.-. .	words
+OFFICIAL	--- ..-. ..-. .. -.-. .. .- .-..	words
+OFFICES	--- ..-. ..-. .. -.-. . ...	words
+OFFSET	--- ..-. ..-. ... . -	words
+OFS	--- ..-. ...	abbreviations:historical
+MNI	-- -. ..	abbreviations:conversation
+MB	-- -...	locations:CA,locations:section
+:	---...	signals:punctuation
+OV	--- ...-	regional:de-award,regional:de-contest
+OVC	--- ...- -.-.	abbreviations:reception
+MNI TNX	-- -. .. / - -. -..-	phrases:answer
+MNI TNX FER QSO	-- -. .. / - -. -..- / ..-. . .-. / --.- ... ---	phrases:closing
+OSCAR	--- ... -.-. .- .-.	words
+OSCILLATOR	--- ... -.-. .. .-.. .-.. .- - --- .-.	words
+OSCILLATION	--- ... -.-. .. .-.. .-.. .- - .. --- -.	words
+OVER	--- ...- . .-.	words
+OVERCAST	--- ...- . .-. -.-. .- ... -	words
+OH	--- ....	locations:US,locations:section,words
+OHM	--- .... --	words
+OHMS	--- .... -- ...	words
+OH2B	--- .... ..--- -...	ibp
+TN	- -.	locations:US,locations:section
+ME	-- .	locations:US,locations:section,words
+G	--.	contest-fields:cut-number
+MET	-- . -	words
+MA	-- .-	locations:US,radio-terms:quantity
+GT	--. -	abbreviations:conversation,abbreviations:historical
+TY	- -.--	abbreviations:historical
+MW	-- .--	radio-terms:quantity
+GM	--. --	abbreviations:conversation
+GO	--. ---	words
+QTT	--.- - -	q-codes:international-radio
+GOT	--. --- -	words
+QOT	--.- --- -	q-codes:international-radio
+GM OM	--. -- / --- --	phrases:answer
+QOO	--.- --- ---	q-codes:international-radio
+GOOD	--. --- --- -..	words
+GOOD MORNING	--. --- --- -.. / -- --- .-. -. .. -. --.	phrases:answer
+GOOD TO HEAR	--. --- --- -.. / - --- / .... . .- .-.	phrases:chat
+GOOD NIGHT	--. --- --- -.. / -. .. --. .... -	phrases:closing
+GOODBYE	--. --- --- -.. -... -.-- .	words
+GOODNESS	--. --- --- -.. -. . ... ...	words
+GOOD LUCK	--. --- --- -.. / .-.. ..- -.-. -.-	phrases:closing
+GOOD EVENING	--. --- --- -.. / . ...- . -. .. -. --.	phrases:answer
+QOC	--.- --- -.-.	q-codes:international-radio
+MEMORY	-- . -- --- .-. -.--	words
+MEMORIES	-- . -- --- .-. .. . ...	words
+QOD	--.- --- -..	q-codes:international-radio
+QOB	--.- --- -...	q-codes:international-radio
+QTG	--.- - --.	q-codes:international-radio
+QTQ	--.- - --.-	q-codes:international-radio
+QOA	--.- --- .-	q-codes:international-radio
+GOT ALL	--. --- - / .- .-.. .-..	phrases:copy
+GM TNX	--. -- / - -. -..-	phrases:answer
+GONE	--. --- -. .	words
+GOT IT	--. --- - / .. -	phrases:copy
+GTG	--. - --.	abbreviations:historical
+QTC	--.- - -.-.	q-codes:international-radio
+QTC NIL	--.- - -.-. / -. .. .-..	phrases:net
+QTC 1	--.- - -.-. / .----	phrases:net
+GOLD	--. --- .-.. -..	words
+MAGNETIC	-- .- --. -. . - .. -.-.	words
+QTC?	--.- - -.-. ..--..	phrases:net
+QTC FOR	--.- - -.-. / ..-. --- .-.	phrases:net
+GOLF	--. --- .-.. ..-.	words
+MATCH	-- .- - -.-. ....	words
+GO AHEAD	--. --- / .- .... . .- -..	phrases:answer
+MATCHED	-- .- - -.-. .... . -..	words
+MATCHING	-- .- - -.-. .... .. -. --.	words
+QTX	--.- - -..-	q-codes:international-radio
+MAGAZINE	-- .- --. .- --.. .. -. .	words
+GOING	--. --- .. -. --.	words
+GOING QRT	--. --- .. -. --. / --.- .-. -	phrases:closing
+QTB	--.- - -...	q-codes:international-radio
+GM DR OM	--. -- / -.. .-. / --- --	phrases:answer
+GOES	--. --- . ...	words
+MEMBER	-- . -- -... . .-.	words
+MEMBERS	-- . -- -... . .-. ...	words
+MEMBERSHIP	-- . -- -... . .-. ... .... .. .--.	words
+TNG	- -. --.	abbreviations:historical
+MP	-- .--.	locations:US
+GG	--. --.	abbreviations:conversation
+QTE	--.- - .	q-codes:international-radio
+QTA	--.- - .-	q-codes:international-radio
+QNT	--.- -. -	q-codes:arrl-nts-net
+MAY	-- .- -.--	words
+QNM	--.- -. --	q-codes:arrl-nts-net
+QNO	--.- -. ---	q-codes:arrl-nts-net
+MAYBE	-- .- -.-- -... .	words
+QNG	--.- -. --.	q-codes:arrl-nts-net
+QNQ	--.- -. --.-	q-codes:arrl-nts-net
+TYPE	- -.-- .--. .	words
+QNZ	--.- -. --..	q-codes:arrl-nts-net
+TYPES	- -.-- .--. . ...	words
+MAKE	-- .- -.- .	words
+QTR	--.- - .-.	q-codes:international-radio
+QNN	--.- -. -.	q-codes:arrl-nts-net
+QC	--.- -.-.	locations:CA,locations:section
+QNK	--.- -. -.-	q-codes:arrl-nts-net
+MANY	-- .- -. -.--	words
+QNY	--.- -. -.--	q-codes:arrl-nts-net
+QNC	--.- -. -.-.	q-codes:arrl-nts-net
+QND	--.- -. -..	q-codes:arrl-nts-net
+QNX	--.- -. -..-	q-codes:arrl-nts-net
+MAKING	-- .- -.- .. -. --.	words
+QNB	--.- -. -...	q-codes:arrl-nts-net
+MAKES	-- .- -.- . ...	words
+MACHINE	-- .- -.-. .... .. -. .	words
+MACHINES	-- .- -.-. .... .. -. . ...	words
+QTI	--.- - ..	q-codes:international-radio
+QNE	--.- -. .	q-codes:arrl-nts-net
+QTU	--.- - ..-	q-codes:international-radio
+QNA	--.- -. .-	q-codes:arrl-nts-net
+QNW	--.- -. .--	q-codes:arrl-nts-net
+QNJ	--.- -. .---	q-codes:arrl-nts-net
+MANAGEMENT	-- .- -. .- --. . -- . -. -	words
+MANAGER	-- .- -. .- --. . .-.	words
+QNP	--.- -. .--.	q-codes:arrl-nts-net
+QTF	--.- - ..-.	q-codes:international-radio
+QNR	--.- -. .-.	q-codes:arrl-nts-net
+QNL	--.- -. .-..	q-codes:arrl-nts-net
+MAXIMUM	-- .- -..- .. -- ..- --	words
+MATERIAL	-- .- - . .-. .. .- .-..	words
+MATERIALS	-- .- - . .-. .. .- .-.. ...	words
+MEGAHERTZ	-- . --. .- .... . .-. - --..	words
+MADE	-- .- -.. .	words
+QTS	--.- - ...	q-codes:international-radio
+QNI	--.- -. ..	q-codes:arrl-nts-net
+QTV	--.- - ...-	q-codes:international-radio
+QNU	--.- -. ..-	q-codes:arrl-nts-net
+QNI QNI	--.- -. .. / --.- -. ..	phrases:net
+QNF	--.- -. ..-.	q-codes:arrl-nts-net
+MANUAL	-- .- -. ..- .- .-..	words
+QTH	--.- - ....	q-codes:amateur-usage,q-codes:international-radio,regional:ja-cw
+QNS	--.- -. ...	q-codes:arrl-nts-net
+QNV	--.- -. ...-	q-codes:arrl-nts-net
+GM ES TNX	--. -- / . ... / - -. -..-	phrases:answer
+QNI PSE	--.- -. .. / .--. ... .	phrases:net
+QTH NR	--.- - .... / -. .-.	phrases:identity
+QNH	--.- -. ....	q-codes:arrl-nts-net
+QTH AGN	--.- - .... / .- --. -.	phrases:repair
+QTH ABT	--.- - .... / .- -... -	phrases:identity
+QTH ES NAME	--.- - .... / . ... / -. .- -- .	phrases:identity
+QTH IS	--.- - .... / .. ...	phrases:identity
+Q65	--.- -.... .....	radio-terms:mode
+QTH HR	--.- - .... / .... .-.	phrases:identity
+QTH HERE	--.- - .... / .... . .-. .	phrases:identity
+TC	- -.-.	abbreviations:historical
+GN	--. -.	abbreviations:farewell
+GTA	--. - .-	locations:former-GH
+GN OM	--. -. / --- --	phrases:closing
+METEOR	-- . - . --- .-.	words
+METEOR SCATTER	-- . - . --- .-. / ... -.-. .- - - . .-.	radio-terms:propagation
+MAP	-- .- .--.	words
+GNG	--. -. --.	abbreviations:historical
+QPSK	--.- .--. ... -.-	radio-terms:mode
+MAR	-- .- .-.	words
+QRT	--.- .-. -	q-codes:amateur-usage,q-codes:international-radio,regional:ja-cw
+QRM	--.- .-. --	q-codes:amateur-usage,q-codes:international-radio
+QRO	--.- .-. ---	q-codes:amateur-usage,q-codes:international-radio
+QRG	--.- .-. --.	q-codes:international-radio
+QRQ	--.- .-. --.-	q-codes:amateur-usage,q-codes:international-radio
+QRQ OK	--.- .-. --.- / --- -.-	phrases:tempo
+QRT NOW	--.- .-. - / -. --- .--	phrases:closing
+QRQ?	--.- .-. --.- ..--..	phrases:tempo
+QRZ	--.- .-. --..	q-codes:amateur-usage,q-codes:international-radio,words
+QRT NW	--.- .-. - / -. .--	phrases:closing
+QRZ COM	--.- .-. --.. / -.-. --- --	phrases:card
+QRZ DX?	--.- .-. --.. / -.. -..- ..--..	phrases:calling
+QRZ TEST	--.- .-. --.. / - . ... -	phrases:contest
+QRZ?	--.- .-. --.. ..--..	phrases:calling,regional:ja-cw
+QRM HR	--.- .-. -- / .... .-.	phrases:report
+QRN	--.- .-. -.	q-codes:amateur-usage,q-codes:international-radio
+QRK	--.- .-. -.-	q-codes:international-radio
+QRY	--.- .-. -.--	q-codes:international-radio
+QRC	--.- .-. -.-.	q-codes:international-radio
+MARCH	-- .- .-. -.-. ....	words
+QRD	--.- .-. -..	q-codes:international-radio
+QRX	--.- .-. -..-	q-codes:amateur-usage,q-codes:international-radio
+QRX 1	--.- .-. -..- / .----	phrases:tempo
+QRX PSE	--.- .-. -..- / .--. ... .	phrases:tempo
+QRX 5	--.- .-. -..- / .....	phrases:tempo
+QRB	--.- .-. -...	q-codes:international-radio
+QRT SOON	--.- .-. - / ... --- --- -.	phrases:activity
+QRN HR	--.- .-. -. / .... .-.	phrases:report
+METRE	-- . - .-. .	words
+GND	--. -. -..	abbreviations:station
+QRE	--.- .-. .	q-codes:international-radio
+QRA	--.- .-. .-	q-codes:international-radio,regional:ja-cw
+QRW	--.- .-. .--	q-codes:international-radio
+QRJ	--.- .-. .---	q-codes:international-radio
+MENTION	-- . -. - .. --- -.	words
+MENTIONED	-- . -. - .. --- -. . -..	words
+QRP	--.- .-. .--.	q-codes:amateur-usage,q-codes:international-radio,regional:ja-cw
+QRP QRP	--.- .-. .--. / --.- .-. .--.	phrases:station
+QRPP	--.- .-. .--. .--.	radio-terms:activity
+QRP HR	--.- .-. .--. / .... .-.	phrases:station
+QRR	--.- .-. .-.	q-codes:international-radio
+QRL	--.- .-. .-..	q-codes:amateur-usage,q-codes:international-radio
+QRL TNX	--.- .-. .-.. / - -. -..-	phrases:frequency-check
+QRL?	--.- .-. .-.. ..--..	frames:before-call,phrases:frequency-check
+QRL? QRL?	--.- .-. .-.. ..--.. / --.- .-. .-.. ..--..	phrases:frequency-check
+QRI	--.- .-. ..	q-codes:international-radio
+QRU	--.- .-. ..-	q-codes:international-radio
+QRF	--.- .-. ..-.	q-codes:international-radio
+MARINE	-- .- .-. .. -. .	words
+MARITIME	-- .- .-. .. - .. -- .	words
+QRS	--.- .-. ...	q-codes:amateur-usage,q-codes:international-radio
+QRV	--.- .-. ...-	q-codes:amateur-usage,q-codes:international-radio
+QRV ON	--.- .-. ...- / --- -.	phrases:activity
+QRS QRS	--.- .-. ... / --.- .-. ...	phrases:tempo
+QRV AGN	--.- .-. ...- / .- --. -.	phrases:activity
+METRES	-- . - .-. . ...	words
+QRH	--.- .-. ....	q-codes:international-radio
+QRS PSE	--.- .-. ... / .--. ... .	phrases:tempo
+MECHANICAL	-- . -.-. .... .- -. .. -.-. .- .-..	words
+QRSS	--.- .-. ... ...	radio-terms:mode
+GD	--. -..	abbreviations:conversation
+TNX	- -. -..-	abbreviations:conversation
+TKU	- -.- ..-	abbreviations:historical
+TNX TEST	- -. -..- / - . ... -	phrases:contest
+METER	-- . - . .-.	words
+MAIN	-- .- .. -.	words
+QUA	--.- ..- .-	q-codes:international-radio
+TNX AGN	- -. -..- / .- --. -.	phrases:closing
+QUAD	--.- ..- .- -..	words
+QUARTER	--.- ..- .- .-. - . .-.	words
+QUALITY	--.- ..- .- .-.. .. - -.--	words
+QUEBEC	--.- ..- . -... . -.-.	words
+QUITE	--.- ..- .. - .	words
+TNX FOR QSO	- -. -..- / ..-. --- .-. / --.- ... ---	phrases:closing
+TNX FOR CALL	- -. -..- / ..-. --- .-. / -.-. .- .-.. .-..	phrases:answer
+TNX FOR REPORT	- -. -..- / ..-. --- .-. / .-. . .--. --- .-. -	phrases:report
+MEXICO	-- . -..- .. -.-. ---	words
+QUICK	--.- ..- .. -.-. -.-	words
+QUICKLY	--.- ..- .. -.-. -.- .-.. -.--	words
+TNX FB QSO	- -. -..- / ..-. -... / --.- ... ---	regional:ja-cw
+GD DX	--. -.. / -.. -..-	phrases:closing
+TNX FER QSO	- -. -..- / ..-. . .-. / --.- ... ---	phrases:closing
+TNX FER QSL	- -. -..- / ..-. . .-. / --.- ... .-..	phrases:card
+TNX FER COMEBACK	- -. -..- / ..-. . .-. / -.-. --- -- . -... .- -.-. -.-	phrases:answer
+TNX FER CONTACT	- -. -..- / ..-. . .-. / -.-. --- -. - .- -.-. -	phrases:closing
+TNX FER CARD	- -. -..- / ..-. . .-. / -.-. .- .-. -..	phrases:card
+TNX FER CALL	- -. -..- / ..-. . .-. / -.-. .- .-.. .-..	phrases:answer
+TNX FER CHAT	- -. -..- / ..-. . .-. / -.-. .... .- -	phrases:closing
+TNX FER NICE QSO	- -. -..- / ..-. . .-. / -. .. -.-. . / --.- ... ---	phrases:closing
+TNX FER THE CALL	- -. -..- / ..-. . .-. / - .... . / -.-. .- .-.. .-..	phrases:answer
+TNX FER ACTIVATION	- -. -..- / ..-. . .-. / .- -.-. - .. ...- .- - .. --- -.	phrases:activity
+TNX FER PARK	- -. -..- / ..-. . .-. / .--. .- .-. -.-	phrases:activity
+TNX FER ANSWER	- -. -..- / ..-. . .-. / .- -. ... .-- . .-.	phrases:answer
+TNX FER RPT	- -. -..- / ..-. . .-. / .-. .--. -	phrases:report
+TNX FER REPLY	- -. -..- / ..-. . .-. / .-. . .--. .-.. -.--	phrases:answer
+TNX FER UR CALL	- -. -..- / ..-. . .-. / ..- .-. / -.-. .- .-.. .-..	phrases:answer
+TNX FER FB QSO	- -. -..- / ..-. . .-. / ..-. -... / --.- ... ---	phrases:closing
+TNX FER FB RPT	- -. -..- / ..-. . .-. / ..-. -... / .-. .--. -	phrases:report
+TNX FER HELP	- -. -..- / ..-. . .-. / .... . .-.. .--.	phrases:closing
+QUIET	--.- ..- .. . -	words
+QUIETER	--.- ..- .. . - . .-.	words
+METERS	-- . - . .-. ...	words
+TNX ES 73	- -. -..- / . ... / --... ...--	phrases:closing
+TKS	- -.- ...	abbreviations:conversation
+GB	--. -...	abbreviations:farewell
+MENU	-- . -. ..-	words
+MAST	-- .- ... -	words
+QST	--.- ... -	q-codes:amateur-usage
+QSM	--.- ... --	q-codes:international-radio
+QSO	--.- ... ---	q-codes:amateur-usage,q-codes:international-radio,regional:ja-cw
+QSO NR	--.- ... --- / -. .-.	phrases:contest
+QSO B4	--.- ... --- / -... ....-	phrases:contest
+QSO B4 TU	--.- ... --- / -... ....- / - ..-	phrases:contest
+QSG	--.- ... --.	q-codes:international-radio
+QSQ	--.- ... --.-	q-codes:international-radio
+QSZ	--.- ... --..	q-codes:international-radio
+QST DE W1AW	--.- ... - / -.. . / .-- .---- .- .--	frames:practice,radio-terms:practice
+QSN	--.- ... -.	q-codes:international-radio
+QSK	--.- ... -.-	q-codes:amateur-usage,q-codes:international-radio
+QSY	--.- ... -.--	q-codes:amateur-usage,q-codes:international-radio,regional:ja-cw
+QSY TO	--.- ... -.-- / - ---	phrases:frequency-check
+QSY OK	--.- ... -.-- / --- -.-	phrases:frequency-check
+QSY NOW?	--.- ... -.-- / -. --- .-- ..--..	phrases:frequency-check
+QSY DOWN	--.- ... -.-- / -.. --- .-- -.	phrases:frequency-check
+QSY DN	--.- ... -.-- / -.. -.	phrases:frequency-check
+QSY PSE	--.- ... -.-- / .--. ... .	phrases:frequency-check
+QSK NR	--.- ... -.- / -. .-.	phrases:net
+QSY UP	--.- ... -.-- / ..- .--.	phrases:frequency-check
+QSC	--.- ... -.-.	q-codes:international-radio
+MAIL	-- .- .. .-..	words
+QSD	--.- ... -..	q-codes:international-radio
+QSX	--.- ... -..-	q-codes:international-radio
+QSX DN	--.- ... -..- / -.. -.	phrases:frequency-check
+QSX UP	--.- ... -..- / ..- .--.	phrases:frequency-check
+MAILBOX	-- .- .. .-.. -... --- -..-	words
+QSB	--.- ... -...	q-codes:amateur-usage,q-codes:international-radio
+QSB HR	--.- ... -... / .... .-.	phrases:report
+GBA	--. -... .-	abbreviations:message
+QSA	--.- ... .-	q-codes:international-radio
+QSW	--.- ... .--	q-codes:international-radio
+QSJ	--.- ... .---	q-codes:international-radio
+METHOD	-- . - .... --- -..	words
+QSP	--.- ... .--.	q-codes:international-radio
+QSR	--.- ... .-.	q-codes:international-radio
+QSL	--.- ... .-..	q-codes:amateur-usage,q-codes:international-radio,regional:ja-cw,words
+QSL ON	--.- ... .-.. / --- -.	phrases:copy
+QSL OK	--.- ... .-.. / --- -.-	phrases:card
+QSL TNX	--.- ... .-.. / - -. -..-	regional:ja-cw
+QSL QSL	--.- ... .-.. / --.- ... .-..	phrases:copy
+QSL CARD	--.- ... .-.. / -.-. .- .-. -..	phrases:card
+QSL TU	--.- ... .-.. / - ..-	phrases:contest
+QSL NW	--.- ... .-.. / -. .--	phrases:repair
+MEDITERRANEAN	-- . -.. .. - . .-. .-. .- -. . .- -.	words
+QSL DIRECT	--.- ... .-.. / -.. .. .-. . -.-. -	phrases:card
+QSL?	--.- ... .-.. ..--..	phrases:copy
+QSLING	--.- ... .-.. .. -. --.	words
+QSL VIA	--.- ... .-.. / ...- .. .-	phrases:card
+QSL VIA BURO	--.- ... .-.. / ...- .. .- / -... ..- .-. ---	phrases:card
+QSL VIA LOTW	--.- ... .-.. / ...- .. .- / .-.. --- - .--	phrases:card
+QSL SURE	--.- ... .-.. / ... ..- .-. .	phrases:card
+QSI	--.- ... ..	q-codes:international-radio
+QSU	--.- ... ..-	q-codes:international-radio
+GN ES 73	--. -. / . ... / --... ...--	phrases:closing
+Q5 COPY	--.- ..... / -.-. --- .--. -.--	phrases:copy
+TKS FER QSO	- -.- ... / ..-. . .-. / --.- ... ---	phrases:closing
+TKS FER CALL	- -.- ... / ..-. . .-. / -.-. .- .-.. .-..	phrases:answer
+TKS FER RST	- -.- ... / ..-. . .-. / .-. ... -	phrases:report
+QSS	--.- ... ...	q-codes:international-radio
+QSV	--.- ... ...-	q-codes:international-radio
+MEDIUM	-- . -.. .. ..- --	words
+GB3TD	--. -... ...-- - -..	repeater:call
+GB3GJ	--. -... ...-- --. .---	repeater:call
+GB3GJ B	--. -... ...-- --. .--- / -...	repeater:text
+GB3TE	--. -... ...-- - .	repeater:call
+GB3NT	--. -... ...-- -. -	repeater:call
+GB3CD	--. -... ...-- -.-. -..	repeater:call
+GB3CE	--. -... ...-- -.-. .	repeater:call
+GB3CL	--. -... ...-- -.-. .-..	repeater:call
+GB3KS	--. -... ...-- -.- ...	repeater:call
+GB3KV	--. -... ...-- -.- ...-	repeater:call
+GB3KV G	--. -... ...-- -.- ...- / --.	repeater:text
+GB3CS	--. -... ...-- -.-. ...	repeater:call
+GB3CS G	--. -... ...-- -.-. ... / --.	frames:repeater-id,repeater:text
+GB3DG	--. -... ...-- -.. --.	repeater:call
+GB3DG G	--. -... ...-- -.. --. / --.	repeater:text
+GB3TS	--. -... ...-- - ...	repeater:call
+GB3DR	--. -... ...-- -.. .-.	repeater:call
+GB3WA	--. -... ...-- .-- .-	repeater:call
+GB3PO	--. -... ...-- .--. ---	repeater:call
+GB3PA	--. -... ...-- .--. .-	repeater:call,repeater:text
+GB3WH	--. -... ...-- .-- ....	repeater:call
+GB3LM	--. -... ...-- .-.. --	repeater:call
+GB3LS	--. -... ...-- .-.. ...	repeater:call
+GB3FK	--. -... ...-- ..-. -.-	repeater:call
+GB3FF	--. -... ...-- ..-. ..-.	repeater:call
+GB3FF G	--. -... ...-- ..-. ..-. / --.	repeater:text
+GB3ST	--. -... ...-- ... -	repeater:call
+GB3SM	--. -... ...-- ... --	repeater:call
+GB3IR	--. -... ...-- .. .-.	repeater:call
+GB3SD	--. -... ...-- ... -..	repeater:call
+GB3HG	--. -... ...-- .... --.	repeater:call
+GB3HR	--. -... ...-- .... .-.	repeater:call
+GB3HR D	--. -... ...-- .... .-. / -..	repeater:text
+GB3IH	--. -... ...-- .. ....	repeater:call
+GB3HI	--. -... ...-- .... ..	repeater:call
+GB3HI G	--. -... ...-- .... .. / --.	repeater:text
+QSH	--.- ... ....	q-codes:international-radio
+MI	-- ..	abbreviations:conversation,abbreviations:historical,locations:US,locations:section
+GE	--. .	abbreviations:farewell
+TX	- -..-	locations:US,radio-terms:receiver
+MEET	-- . . -	words
+GET	--. . -	words
+GA	--. .-	abbreviations:turns,locations:US,locations:section
+TXT	- -..- -	abbreviations:message
+,	--..--	signals:punctuation
+GE OM	--. . / --- --	phrases:answer
+GA OM	--. .- / --- --	phrases:answer
+ZONE	--.. --- -. .	words
+ZONE AGN	--.. --- -. . / .- --. -.	phrases:contest
+GAME	--. .- -- .	words
+GAMES	--. .- -- . ...	words
+MEAN	-- . .- -.	words
+GATE	--. .- - .	words
+MEANT	-- . .- -. -	words
+MUCH	-- ..- -.-. ....	words
+GETTING	--. . - - .. -. --.	words
+GA DR OM	--. .- / -.. .-. / --- --	phrases:answer
+MEANS	-- . .- -. ...	words
+MIGHT	-- .. --. .... -	words
+MF	-- ..-.	radio-terms:propagation
+GRT	--. .-. -	abbreviations:conversation
+TDY	- -.. -.--	abbreviations:conversation
+GROW	--. .-. --- .--	words
+GROWING	--. .-. --- .-- .. -. --.	words
+GROUND	--. .-. --- ..- -. -..	words
+GROUNDWAVE	--. .-. --- ..- -. -.. .-- .- ...- .	words
+GROUND PLANE	--. .-. --- ..- -. -.. / .--. .-.. .- -. .	phrases:antenna
+GROUNDED	--. .-. --- ..- -. -.. . -..	words
+GROUNDING	--. .-. --- ..- -. -.. .. -. --.	words
+GROUP	--. .-. --- ..- .--.	words
+GROUPS	--. .-. --- ..- .--. ...	words
+GAP	--. .- .--.	words
+GA PSE	--. .- / .--. ... .	phrases:answer
+MIKE	-- .. -.- .	words
+MIC	-- .. -.-.	words
+MERCI	-- . .-. -.-. ..	regional:fr-cw
+GARDEN	--. .- .-. -.. . -.	words
+MEAL	-- . .- .-..	words
+GARAGE	--. .- .-. .- --. .	words
+MICROPHONE	-- .. -.-. .-. --- .--. .... --- -. .	words
+MULTIBAND	-- ..- .-.. - .. -... .- -. -..	words
+MULTIPLE	-- ..- .-.. - .. .--. .-.. .	words
+MULTIPLIER	-- ..- .-.. - .. .--. .-.. .. . .-.	words
+GALE	--. .- .-.. .	words
+MINE	-- .. -. .	words
+GL	--. .-..	abbreviations:farewell
+ZX	--.. -..-	abbreviations:station
+GRAM	--. .-. .- --	words
+GRAMS	--. .-. .- -- ...	words
+GRAY	--. .-. .- -.--	words
+GRANDCHILDREN	--. .-. .- -. -.. -.-. .... .. .-.. -.. .-. . -.	words
+GRANDDAUGHTER	--. .-. .- -. -.. -.. .- ..- --. .... - . .-.	words
+GRANDSON	--. .-. .- -. -.. ... --- -.	words
+MUF	-- ..- ..-.	radio-terms:propagation
+GAIN	--. .- .. -.	words
+GREY	--. .-. . -.--	words
+MEETING	-- . . - .. -. --.	words
+MEETINGS	-- . . - .. -. --. ...	words
+GRAPH	--. .-. .- .--. ....	words
+GLD	--. .-.. -..	regional:it-cw
+MIXER	-- .. -..- . .-.	words
+GL DX	--. .-.. / -.. -..-	phrases:closing
+MELBOURNE	-- . .-.. -... --- ..- .-. -. .	words
+MIDDAY	-- .. -.. -.. .- -.--	words
+MIDNIGHT	-- .. -.. -. .. --. .... -	words
+MIDDLE	-- .. -.. -.. .-.. .	words
+GL TEST	--. .-.. / - . ... -	phrases:contest
+GETS	--. . - ...	words
+MUST	-- ..- ... -	words
+GREAT	--. .-. . .- -	words
+GREW	--. .-. . .--	words
+MUST GO	-- ..- ... - / --. ---	phrases:closing
+MUST QRT	-- ..- ... - / --.- .-. -	phrases:closing
+MINUTE	-- .. -. ..- - .	words
+GLAD	--. .-.. .- -..	words
+MINIMUM	-- .. -. .. -- ..- --	words
+GLAD TO	--. .-.. .- -.. / - ---	phrases:chat
+GLAD TO MEET U	--. .-.. .- -.. / - --- / -- . . - / ..-	phrases:answer
+GLAD TO CU	--. .-.. .- -.. / - --- / -.-. ..-	phrases:answer
+GREATER	--. .-. . .- - . .-.	words
+GL WID	--. .-.. / .-- .. -..	phrases:closing
+MINUTES	-- .. -. ..- - . ...	words
+GAVE	--. .- ...- .	words
+GREEN	--. .-. . . -.	words
+GE DR OM	--. . / -.. .-. / --- --	phrases:answer
+GRID	--. .-. .. -..	words
+GREETINGS	--. .-. . . - .. -. --. ...	words
+GENERALLY	--. . -. . .-. .- .-.. .-.. -.--	words
+MINUS	-- .. -. ..- ...	words
+GRID SQ	--. .-. .. -.. / ... --.-	phrases:identity
+GRID IS	--. .-. .. -.. / .. ...	phrases:identity
+GRS	--. .-. ...	regional:es-cw
+GL IN TEST	--. .-.. / .. -. / - . ... -	phrases:contest
+GL IN THE TEST	--. .-.. / .. -. / - .... . / - . ... -	phrases:contest
+MUSIC	-- ..- ... .. -.-.	words
+MEASURE	-- . .- ... ..- .-. .	words
+MEASUREMENT	-- . .- ... ..- .-. . -- . -. -	words
+MEASUREMENTS	-- . .- ... ..- .-. . -- . -. - ...	words
+MEASURED	-- . .- ... ..- .-. . -..	words
+MEASURING	-- . .- ... ..- .-. .. -. --.	words
+GL ES 73	--. .-.. / . ... / --... ...--	phrases:contest
+GL ES DX	--. .-.. / . ... / -.. -..-	phrases:closing
+MS	-- ...	locations:US,locations:section,radio-terms:propagation
+GU	--. ..-	locations:US
+70 CM	--... ----- / -.-. --	radio-terms:band
+MSG	-- ... --.	abbreviations:message
+GUY	--. ..- -.--	words
+GUYS	--. ..- -.-- ...	words
+GUD	--. ..- -..	abbreviations:conversation
+GUD CONDX	--. ..- -.. / -.-. --- -. -.. -..-	phrases:report
+GUD CPY	--. ..- -.. / -.-. .--. -.--	phrases:copy
+GUD DX	--. ..- -.. / -.. -..-	phrases:closing
+MSK	-- ... -.-	radio-terms:mode
+GERMAN	--. . .-. -- .- -.	words
+GERMANY	--. . .-. -- .- -. -.--	words
+MSK144	-- ... -.- .---- ....- ....-	radio-terms:mode
+GUITAR	--. ..- .. - .- .-.	words
+MILD	-- .. .-.. -..	words
+ZL6B	--.. .-.. -.... -...	ibp
+MILE	-- .. .-.. .	words
+GUSTS	--. ..- ... - ...	words
+MILLION	-- .. .-.. .-.. .. --- -.	words
+MILLIMETER	-- .. .-.. .-.. .. -- . - . .-.	words
+MILLIMETERS	-- .. .-.. .-.. .. -- . - . .-. ...	words
+MILLIWATTS	-- .. .-.. .-.. .. .-- .- - - ...	words
+GUEST	--. ..- . ... -	words
+ZL2VH	--.. .-.. ..--- ...- ....	repeater:call
+ZL3AC	--.. .-.. ...-- .- -.-.	repeater:call
+MILES	-- .. .-.. . ...	words
+GUESS	--. ..- . ... ...	words
+MILES FROM	-- .. .-.. . ... / ..-. .-. --- --	phrases:identity
+GVG	--. ...- --.	abbreviations:historical
+MHZ	-- .... --..	radio-terms:quantity
+ZERO	--.. . .-. ---	words
+ZERO BEAT	--.. . .-. --- / -... . .- -	radio-terms:operation
+ZEALAND	--.. . .- .-.. .- -. -..	words
+ZULU	--.. ..- .-.. ..-	words
+GES	--. . ...	abbreviations:historical
+GH	--. ....	locations:section
+MIST	-- .. ... -	words
+72	--... ..---	abbreviations:farewell
+72 ES 73	--... ..--- / . ... / --... ...--	phrases:closing
+ZIP	--.. .. .--.	words
+GHZ	--. .... --..	radio-terms:quantity
+ZS6DN	--.. ... -.... -.. -.	ibp
+73	--... ...--	abbreviations:farewell
+73 OM	--... ...-- / --- --	phrases:closing
+ZS1CTB	--.. ... .---- -.-. - -...	repeater:call
+73 73	--... ...-- / --... ...--	phrases:closing
+73 DR OM	--... ...-- / -.. .-. / --- --	phrases:closing
+73 <SK>	--... ...-- / ...-.-	phrases:closing
+73 ES TNX	--... ...-- / . ... / - -. -..-	phrases:closing
+73 ES GL	--... ...-- / . ... / --. .-..	phrases:closing
+M HIGH	-- / .... .. --. ....	phrases:antenna
+GIVE	--. .. ...- .	words
+GIVEN	--. .. ...- . -.	words
+GIVING	--. .. ...- .. -. --.	words
+MISS	-- .. ... ...	words
+MESSAGE	-- . ... ... .- --. .	words
+MESSAGES	-- . ... ... .- --. . ...	words
+MISSED	-- .. ... ... . -..	words
+MISSED UR	-- .. ... ... . -.. / ..- .-.	phrases:repair
+MISSING	-- .. ... ... .. -. --.	words
+TE	- .	repeater:courtesy
+N	-.	contest-fields:cut-number
+NT	-. -	abbreviations:historical,locations:CA,locations:former-TER
+K	-.-	abbreviations:turns,frames:repeater-courtesy,repeater:courtesy,signals:procedure
+NM	-. --	abbreviations:historical,locations:US,locations:section,regional:de-contest,regional:it-cw
+NO	-. ---	words
+YT	-.-- -	locations:CA
+NOT	-. --- -	words
+TWO	- .-- ---	words
+NOON	-. --- --- -.	words
+NOT MUCH	-. --- - / -- ..- -.-. ....	phrases:chat
+YORK	-.-- --- .-. -.-	words
+NO QSL NEEDED	-. --- / --.- ... .-.. / -. . . -.. . -..	phrases:card
+YOU	-.-- --- ..-	words
+K9JM	-.- ----. .--- --	radio-terms:station
+YOUNG	-.-- --- ..- -. --.	words
+YOUNGER	-.-- --- ..- -. --. . .-.	words
+YOUNGEST	-.-- --- ..- -. --. . ... -	words
+YOUR	-.-- --- ..- .-.	words
+YOU ARE	-.-- --- ..- / .- .-. .	phrases:chat
+YOURE	-.-- --- ..- .-. .	words
+YOURS	-.-- --- ..- .-. ...	words
+YOURSELF	-.-- --- ..- .-. ... . .-.. ..-.	words
+YOURSELVES	-.-- --- ..- .-. ... . .-.. ...- . ...	words
+YOU HAVE	-.-- --- ..- / .... .- ...- .	phrases:chat
+NOTE	-. --- - .	words
+KM NORTH OF	-.- -- / -. --- .-. - .... / --- ..-.	phrases:identity
+NO CPY	-. --- / -.-. .--. -.--	phrases:copy
+NO TRAFFIC	-. --- / - .-. .- ..-. ..-. .. -.-.	phrases:net
+NONE	-. --- -. .	words
+NO TFC	-. --- / - ..-. -.-.	phrases:net
+NOTICES	-. --- - .. -.-. . ...	words
+NODE	-. --- -.. .	words
+NOBODY	-. --- -... --- -.. -.--	words
+NO NEED	-. --- / -. . . -..	phrases:repair
+NOTES	-. --- - . ...	words
+NOTIFY	-. --- - .. ..-. -.--	words
+NOT SURE	-. --- - / ... ..- .-. .	phrases:copy
+NOTHING	-. --- - .... .. -. --.	words
+NTG	-. - --.	abbreviations:historical
+NOW	-. --- .--	words
+NO WORRIES	-. --- / .-- --- .-. .-. .. . ...	phrases:repair
+NOW QRV	-. --- .-- / --.- .-. ...-	phrases:activity
+NOW BACK TO	-. --- .-- / -... .- -.-. -.- / - ---	phrases:answer
+NOW IN	-. --- .-- / .. -.	phrases:identity
+NO PROBLEM	-. --- / .--. .-. --- -... .-.. . --	phrases:repair
+NO WIND	-. --- / .-- .. -. -..	phrases:weather
+NOWHERE	-. --- .-- .... . .-. .	words
+NORMAL	-. --- .-. -- .- .-..	words
+NORMALLY	-. --- .-. -- .- .-.. .-.. -.--	words
+NORTH	-. --- .-. - ....	words
+NORTHWEST	-. --- .-. - .... .-- . ... -	words
+NORTHERN	-. --- .-. - .... . .-. -.	words
+NORTHEAST	-. --- .-. - .... . .- ... -	words
+NO RAIN	-. --- / .-. .- .. -.	phrases:weather
+NO RUSH	-. --- / .-. ..- ... ....	phrases:tempo
+TJRS	- .--- .-. ...	regional:fr-cw
+KM FROM	-.- -- / ..-. .-. --- --	phrases:identity
+NOV	-. --- ...-	words
+YDA	-.-- -.. .-	abbreviations:historical
+NOVEMBER	-. --- ...- . -- -... . .-.	words
+NOVICE	-. --- ...- .. -.-. .	words
+N8UMW	-. ---.. ..- -- .--	repeater:call
+NOISY	-. --- .. ... -.--	words
+NOISE	-. --- .. ... .	words
+KN	-.- -.	abbreviations:turns,signals:procedure
+(	-.--.	signals:punctuation
+<KN>	-.--.	signals:procedure
+YET	-.-- . -	words
+)	-.--.-	signals:punctuation
+KY	-.- -.--	locations:US,locations:section
+KNOB	-.- -. --- -...	words
+KNOBS	-.- -. --- -... ...	words
+KNOW	-.- -. --- .--	words
+KNOWN	-.- -. --- .-- -.	words
+KNOWING	-.- -. --- .-- .. -. --.	words
+KNOWS	-.- -. --- .-- ...	words
+YAGI	-.-- .- --. ..	radio-terms:antenna,words
+YAGIS	-.-- .- --. .. ...	words
+TEMP	- . -- .--.	abbreviations:conversation,words
+TANGO	- .- -. --. ---	words
+YANKEE	-.-- .- -. -.- . .	words
+TEMP ABT	- . -- .--. / .- -... -	phrases:weather
+TEMPERATURE	- . -- .--. . .-. .- - ..- .-. .	words
+TEMPERATURES	- . -- .--. . .-. .- - ..- .-. . ...	words
+TEMP IS	- . -- .--. / .. ...	phrases:weather
+TEMP HR	- . -- .--. / .... .-.	phrases:weather
+TAKE	- .- -.- .	words
+NMR	-. -- .-.	regional:fr-contest
+YR	-.-- .-.	abbreviations:calendar,abbreviations:conversation
+KC8KGZ	-.- -.-. ---.. -.- --. --..	repeater:call
+TWENTY	- .-- . -. - -.--	words
+TAKEN	- .- -.- . -.	words
+YARD	-.-- .- .-. -..	words
+TAKE CARE	- .- -.- . / -.-. .- .-. .	phrases:closing
+YARDS	-.-- .- .-. -.. ...	words
+NMR DPT?	-. -- .-. / -.. .--. - ..--..	regional:fr-contest
+YL	-.-- .-..	abbreviations:conversation
+TAKING	- .- -.- .. -. --.	words
+TAKE UR TIME	- .- -.- . / ..- .-. / - .. -- .	phrases:tempo
+YRS	-.-- .-. ...	abbreviations:conversation
+YRS OLD	-.-- .-. ... / --- .-.. -..	phrases:chat
+NTX	-. - -..-	locations:section
+KNW	-.- -. .--	abbreviations:conversation
+YEP	-.-- . .--.	words
+TWIN	- .-- .. -.	words
+YF	-.-- ..-.	abbreviations:conversation,regional:it-cw
+YEAR	-.-- . .- .-.	words
+TWICE	- .-- .. -.-. .	words
+YEARS	-.-- . .- .-. ...	words
+YEARS AGO	-.-- . .- .-. ... / .- --. ---	phrases:chat
+YELLOW	-.-- . .-.. .-.. --- .--	words
+YEAH	-.-- . .- ....	words
+TWELFTH	- .-- . .-.. ..-. - ....	words
+TWELVE	- .-- . .-.. ...- .	words
+KNEW	-.- -. . .--	words
+YV5B	-.-- ...- ..... -...	ibp
+TPS	- .--. ...	regional:fr-cw
+YES	-.-- . ...	words
+YES QRL	-.-- . ... / --.- .-. .-..	phrases:frequency-check
+K6QEH	-.- -.... --.- . ....	repeater:call
+K6KPH	-.- -.... -.- .--. ....	radio-terms:station
+K6XX	-.- -.... -..- -..-	radio-terms:station
+YESTERDAY	-.-- . ... - . .-. -.. .- -.--	words
+TABLE	- .- -... .-.. .	words
+TABLET	- .- -... .-.. . -	words
+K6JBH	-.- -.... .--- -... ....	repeater:call,repeater:text
+TEN	- . -.	words
+TR	- .-.	abbreviations:historical
+C	-.-.	abbreviations:conversation,radio-terms:skcc,regional:es-cw,regional:it-cw,repeater:courtesy
+TENT	- . -. -	words
+CT	-.-. -	locations:US,locations:section
+<CT>	-.-.-	signals:procedure
+<KA>	-.-.-	signals:procedure
+NY	-. -.--	locations:US
+KW	-.- .--	radio-terms:quantity
+CO	-.-. ---	locations:US,locations:section
+COMMON	-.-. --- -- -- --- -.	words
+COMMON MODE	-.-. --- -- -- --- -. / -- --- -.. .	radio-terms:antenna
+COMMONLY	-.-. --- -- -- --- -. .-.. -.--	words
+COOK	-.-. --- --- -.-	words
+COOKING	-.-. --- --- -.- .. -. --.	words
+COMMUNITY	-.-. --- -- -- ..- -. .. - -.--	words
+COMMUNICATION	-.-. --- -- -- ..- -. .. -.-. .- - .. --- -.	words
+COMMUNICATIONS	-.-. --- -- -- ..- -. .. -.-. .- - .. --- -. ...	words
+COOTIE	-.-. --- --- - .. .	words
+COMMISSION	-.-. --- -- -- .. ... ... .. --- -.	words
+COORDINATOR	-.-. --- --- .-. -.. .. -. .- - --- .-.	words
+COORDINATED	-.-. --- --- .-. -.. .. -. .- - . -..	words
+COORDINATION	-.-. --- --- .-. -.. .. -. .- - .. --- -.	words
+COOL	-.-. --- --- .-..	words
+COOLER	-.-. --- --- .-.. . .-.	words
+COMBINATION	-.-. --- -- -... .. -. .- - .. --- -.	words
+COME	-.-. --- -- .	words
+COTTAGE	-.-. --- - - .- --. .	words
+COMPONENT	-.-. --- -- .--. --- -. . -. -	words
+COMPONENTS	-.-. --- -- .--. --- -. . -. - ...	words
+COMPANY	-.-. --- -- .--. .- -. -.--	words
+COMPARE	-.-. --- -- .--. .- .-. .	words
+COMPARED	-.-. --- -- .--. .- .-. . -..	words
+COMPLETE	-.-. --- -- .--. .-.. . - .	words
+COMPLETELY	-.-. --- -- .--. .-.. . - . .-.. -.--	words
+COMPUTER	-.-. --- -- .--. ..- - . .-.	words
+COMPUTERS	-.-. --- -- .--. ..- - . .-. ...	words
+COMING	-.-. --- -- .. -. --.	words
+COMES	-.-. --- -- . ...	words
+CMG	-.-. -- --.	abbreviations:conversation,abbreviations:historical
+CONGRATULATIONS	-.-. --- -. --. .-. .- - ..- .-.. .- - .. --- -. ...	words
+CONGRATS	-.-. --- -. --. .-. .- - ...	abbreviations:conversation,words
+CONTACT	-.-. --- -. - .- -.-. -	words
+CONTACTING	-.-. --- -. - .- -.-. - .. -. --.	words
+CONTACTS	-.-. --- -. - .- -.-. - ...	words
+CONTROL	-.-. --- -. - .-. --- .-..	words
+CONTROLLER	-.-. --- -. - .-. --- .-.. .-.. . .-.	words
+CONTROLS	-.-. --- -. - .-. --- .-.. ...	words
+CONDO	-.-. --- -. -.. ---	words
+CONNECT	-.-. --- -. -. . -.-. -	words
+CONNECTOR	-.-. --- -. -. . -.-. - --- .-.	words
+CONNECTORS	-.-. --- -. -. . -.-. - --- .-. ...	words
+CONNECTED	-.-. --- -. -. . -.-. - . -..	words
+CONNECTION	-.-. --- -. -. . -.-. - .. --- -.	words
+CONNECTIONS	-.-. --- -. -. . -.-. - .. --- -. ...	words
+CONNECTING	-.-. --- -. -. . -.-. - .. -. --.	words
+CONDX	-.-. --- -. -.. -..-	abbreviations:reception
+CONTINENT	-.-. --- -. - .. -. . -. -	words
+CONTEST	-.-. --- -. - . ... -	words
+CONDITION	-.-. --- -. -.. .. - .. --- -.	words
+CONDITIONS	-.-. --- -. -.. .. - .. --- -. ...	words
+CONTESTING	-.-. --- -. - . ... - .. -. --.	words
+CONTESTS	-.-. --- -. - . ... - ...	words
+CODE	-.-. --- -.. .	words
+CONFIGURATION	-.-. --- -. ..-. .. --. ..- .-. .- - .. --- -.	words
+CONFERENCE	-.-. --- -. ..-. . .-. . -. -.-. .	words
+CONFIRM	-.-. --- -. ..-. .. .-. --	words
+CONFIRMATION	-.-. --- -. ..-. .. .-. -- .- - .. --- -.	words
+CONVENTION	-.-. --- -. ...- . -. - .. --- -.	words
+CONVERSATION	-.-. --- -. ...- . .-. ... .- - .. --- -.	words
+CONVERSION	-.-. --- -. ...- . .-. ... .. --- -.	words
+TROPO	- .-. --- .--. ---	words
+TROPOSCATTER	- .-. --- .--. --- ... -.-. .- - - . .-.	radio-terms:propagation
+COPY	-.-. --- .--. -.--	words
+COPY YOU	-.-. --- .--. -.-- / -.-- --- ..-	phrases:copy
+COPY U	-.-. --- .--. -.-- / ..-	phrases:copy
+COPYING	-.-. --- .--. -.-- .. -. --.	words
+COAX	-.-. --- .- -..-	radio-terms:antenna,words
+COPPER	-.-. --- .--. .--. . .-.	words
+COAXIAL	-.-. --- .- -..- .. .- .-..	words
+TROPICAL	- .-. --- .--. .. -.-. .- .-..	words
+COPIED	-.-. --- .--. .. . -..	words
+COR	-.-. --- .-.	radio-terms:electronics
+CORE	-.-. --- .-. .	words
+COLOR	-.-. --- .-.. --- .-.	words
+COLD	-.-. --- .-.. -..	words
+CORRECT	-.-. --- .-. .-. . -.-. -	words
+CORRECTED	-.-. --- .-. .-. . -.-. - . -..	words
+CORRECTLY	-.-. --- .-. .-. . -.-. - .-.. -.--	words
+CORRECTION	-.-. --- .-. .-. . -.-. - .. --- -.	words
+CORRECTION IS	-.-. --- .-. .-. . -.-. - .. --- -. / .. ...	phrases:repair
+COLDER	-.-. --- .-.. -.. . .-.	words
+CORRESPONDING	-.-. --- .-. .-. . ... .--. --- -. -.. .. -. --.	words
+COLD ES WET	-.-. --- .-.. -.. / . ... / .-- . -	phrases:weather
+COAST	-.-. --- .- ... -	words
+COASTAL	-.-. --- .- ... - .- .-..	words
+COLLEGE	-.-. --- .-.. .-.. . --. .	words
+COLLECTION	-.-. --- .-.. .-.. . -.-. - .. --- -.	words
+COLLECTING	-.-. --- .-.. .-.. . -.-. - .. -. --.	words
+COUNT	-.-. --- ..- -. -	words
+COUNTY	-.-. --- ..- -. - -.--	words
+COUNTRY	-.-. --- ..- -. - .-. -.--	words
+COUNTRIES	-.-. --- ..- -. - .-. .. . ...	words
+COUNTER	-.-. --- ..- -. - . .-.	words
+TROUBLE	- .-. --- ..- -... .-.. .	words
+COUPE DU REF	-.-. --- ..- .--. . / -.. ..- / .-. . ..-.	regional:fr-contest
+COURTESY	-.-. --- ..- .-. - . ... -.--	words
+COURTESY TONE	-.-. --- ..- .-. - . ... -.-- / - --- -. .	radio-terms:operation
+COULD	-.-. --- ..- .-.. -..	words
+COULDNT	-.-. --- ..- .-.. -.. -. -	words
+COURSE	-.-. --- ..- .-. ... .	words
+COFFEE	-.-. --- ..-. ..-. . .	words
+COS	-.-. --- ...	abbreviations:conversation
+COIL	-.-. --- .. .-..	words
+COVER	-.-. --- ...- . .-.	words
+COVERED	-.-. --- ...- . .-. . -..	words
+COILS	-.-. --- .. .-.. ...	words
+CQ	-.-. --.-	abbreviations:turns
+CQ QRP	-.-. --.- / --.- .-. .--.	phrases:calling
+CQ QRP DE	-.-. --.- / --.- .-. .--. / -.. .	phrases:activity
+CQ QRS	-.-. --.- / --.- .-. ...	phrases:calling
+CQ QRS DE	-.-. --.- / --.- .-. ... / -.. .	phrases:calling
+CQ CONTEST	-.-. --.- / -.-. --- -. - . ... -	phrases:calling
+CQ CQ	-.-. --.- / -.-. --.-	phrases:calling
+CQ CQ CQ	-.-. --.- / -.-. --.- / -.-. --.-	phrases:calling
+CQ CQ CQ DE	-.-. --.- / -.-. --.- / -.-. --.- / -.. .	phrases:calling
+CQ CQ DX	-.-. --.- / -.-. --.- / -.. -..-	phrases:calling
+CQ CQ DE	-.-. --.- / -.-. --.- / -.. .	phrases:calling
+CQ CQ TEST	-.-. --.- / -.-. --.- / - . ... -	contest-fields:contest-cq,phrases:calling
+CQ CQ SKCC	-.-. --.- / -.-. --.- / ... -.- -.-. -.-.	phrases:activity
+CQ CWT	-.-. --.- / -.-. .-- -	contest-fields:cwops-cwt,phrases:calling
+CQ CWT K	-.-. --.- / -.-. .-- - / -.-	contest-fields:cwops-cwt
+CQ CWT CWT	-.-. --.- / -.-. .-- - / -.-. .-- -	contest-fields:cwops-cwt
+CQ NA	-.-. --.- / -. .-	phrases:calling
+CQ NAQCC	-.-. --.- / -. .- --.- -.-. -.-.	phrases:activity
+CQ X-TEST	-.-. --.- / -..- -....- - . ... -	regional:de-contest
+CQ DX	-.-. --.- / -.. -..-	phrases:calling
+CQ DX ONLY	-.-. --.- / -.. -..- / --- -. .-.. -.--	phrases:calling
+CQ DX CQ DX	-.-. --.- / -.. -..- / -.-. --.- / -.. -..-	phrases:calling
+CQ DX DE	-.-. --.- / -.. -..- / -.. .	phrases:calling
+CQ DX PSE K	-.-. --.- / -.. -..- / .--. ... . / -.-	phrases:activity
+CQ DE	-.-. --.- / -.. .	phrases:calling
+CQ TEST	-.-. --.- / - . ... -	contest-fields:contest-cq,phrases:calling
+CQ TEST K	-.-. --.- / - . ... - / -.-	contest-fields:contest-cq
+CQ TEST DE	-.-. --.- / - . ... - / -.. .	contest-fields:contest-cq
+CQ JA	-.-. --.- / .--- .-	phrases:calling
+CQ WW	-.-. --.- / .-- .--	contest-fields:cq-ww,phrases:calling
+CQ POTA	-.-. --.- / .--. --- - .-	phrases:calling
+CQ POTA DE	-.-. --.- / .--. --- - .- / -.. .	phrases:activity
+CQ WPX	-.-. --.- / .-- .--. -..-	contest-fields:cq-wpx,phrases:calling
+CQ PAC	-.-. --.- / .--. .- -.-.	phrases:calling
+CQ AA	-.-. --.- / .- .-	contest-fields:all-asian
+CQ AA K	-.-. --.- / .- .- / -.-	contest-fields:all-asian
+CQ AA CONTEST	-.-. --.- / .- .- / -.-. --- -. - . ... -	contest-fields:all-asian
+CQ RDXC	-.-. --.- / .-. -.. -..- -.-.	contest-fields:rdxc
+CQ RLP TEST	-.-. --.- / .-. .-.. .--. / - . ... -	regional:de-contest
+CQ AS	-.-. --.- / .- ...	phrases:calling
+CQ 20	-.-. --.- / ..--- -----	phrases:calling
+CQ FD	-.-. --.- / ..-. -..	contest-fields:field-day,phrases:calling
+CQ FISTS	-.-. --.- / ..-. .. ... - ...	phrases:calling
+CQ EU	-.-. --.- / . ..-	phrases:calling
+CQ SOTA	-.-. --.- / ... --- - .-	phrases:calling
+CQ SOTA DE	-.-. --.- / ... --- - .- / -.. .	phrases:activity
+CQ SKCC	-.-. --.- / ... -.- -.-. -.-.	phrases:calling
+CQ IARU	-.-. --.- / .. .- .-. ..-	contest-fields:iaru-hf
+CQ SA	-.-. --.- / ... .-	phrases:calling
+CQ 40	-.-. --.- / ....- -----	phrases:calling
+CQ SS	-.-. --.- / ... ...	contest-fields:sweepstakes,phrases:calling
+CTCSS	-.-. - -.-. ... ...	radio-terms:electronics
+TAPE	- .- .--. .	words
+NC	-. -.-.	locations:US,locations:section
+CN	-.-. -.	regional:it-cw
+CNT	-.-. -. -	regional:it-cw
+CK	-.-. -.-	abbreviations:copy
+TRY	- .-. -.--	words
+NNY	-. -. -.--	locations:section
+KEY	-.- . -.--	words
+CKT	-.-. -.- -	abbreviations:historical
+CY	-.-. -.--	abbreviations:historical
+CYCLE	-.-. -.-- -.-. .-.. .	words
+CYCLES	-.-. -.-- -.-. .-.. . ...	words
+KEYBOARD	-.- . -.-- -... --- .- .-. -..	words
+KEYPAD	-.- . -.-- .--. .- -..	words
+KEYER	-.- . -.-- . .-.	radio-terms:operation,words
+TRYING	- .-. -.-- .. -. --.	words
+KEYING	-.- . -.-- .. -. --.	words
+KEYERS	-.- . -.-- . .-. ...	words
+KEYER HR	-.- . -.-- . .-. / .... .-.	phrases:station
+KEYS	-.- . -.-- ...	words
+KEY IS	-.- . -.-- / .. ...	phrases:station
+CTL	-.-. - .-..	abbreviations:turns
+CNDX	-.-. -. -.. -..-	regional:it-cw
+NCDXF	-. -.-. -.. -..- ..-.	radio-terms:beacon
+CX	-.-. -..-	abbreviations:reception
+TALK	- .- .-.. -.-	words
+TALKED	- .- .-.. -.- . -..	words
+TALKING	- .- .-.. -.- .. -. --.	words
+CDR	-.-. -.. .-.	regional:fr-contest
+TENTH	- . -. - ....	words
+CBA	-.-. -... .-	abbreviations:message
+TRBL	- .-. -... .-..	abbreviations:reception
+KLIX	-.- .-.. .. -..-	abbreviations:reception
+TECHNICAL	- . -.-. .... -. .. -.-. .- .-..	words
+TECHNICIAN	- . -.-. .... -. .. -.-. .. .- -.	words
+TRE	- .-. .	abbreviations:conversation
+ND	-. -..	locations:US,locations:section,regional:it-cw
+KIT	-.- .. -	words
+CA	-.-. .-	locations:US
+TEXT	- . -..- -	words
+CAT	-.-. .- -	words
+CW	-.-. .--	radio-terms:mode
+NNJ	-. -. .---	locations:section
+CWT	-.-. .-- -	radio-terms:club
+CWOPS	-.-. .-- --- .--. ...	radio-terms:club
+CAME	-.-. .- -- .	words
+CAMP	-.-. .- -- .--.	words
+CAMPER	-.-. .- -- .--. . .-.	words
+CAMPING	-.-. .- -- .--. .. -. --.	words
+CATCH	-.-. .- - -.-. ....	words
+CAMERA	-.-. .- -- . .-. .-	words
+CAN	-.-. .- -.	words
+KEPT	-.- . .--. -	words
+CANT	-.-. .- -. -	words
+CWA	-.-. .-- .-	contest-fields:cwops-cwt
+CATEGORY	-.-. .- - . --. --- .-. -.--	words
+CAKE	-.-. .- -.- .	words
+CPY	-.-. .--. -.--	abbreviations:copy
+CANNOT	-.-. .- -. -. --- -	words
+CAN YOU	-.-. .- -. / -.-- --- ..-	phrases:chat
+CPY ALL	-.-. .--. -.-- / .- .-.. .-..	phrases:copy
+CAN COPY	-.-. .- -. / -.-. --- .--. -.--	phrases:copy
+TRACE	- .-. .- -.-. .	words
+KITCHEN	-.- .. - -.-. .... . -.	words
+CANADA	-.-. .- -. .- -.. .-	words
+CANADIAN	-.-. .- -. .- -.. .. .- -.	words
+CANAL	-.-. .- -. .- .-..	words
+CAN RELAY	-.-. .- -. / .-. . .-.. .- -.--	phrases:net
+CPI	-.-. .--. ..	abbreviations:copy
+CPI OK	-.-. .--. .. / --- -.-	phrases:copy
+CAN U CPY?	-.-. .- -. / ..- / -.-. .--. -.-- ..--..	phrases:copy
+CW SKIMMER	-.-. .-- / ... -.- .. -- -- . .-.	radio-terms:spotting
+CAN U HR ME?	-.-. .- -. / ..- / .... .-. / -- . ..--..	phrases:copy
+CANS	-.-. .- -. ...	abbreviations:historical
+TRANSMIT	- .-. .- -. ... -- .. -	words
+TRANSMITTED	- .-. .- -. ... -- .. - - . -..	words
+TRANSMITTER	- .-. .- -. ... -- .. - - . .-.	words
+TRANSMITTING	- .-. .- -. ... -- .. - - .. -. --.	words
+TRANSMITTERS	- .-. .- -. ... -- .. - - . .-. ...	words
+TRANSMISSION	- .-. .- -. ... -- .. ... ... .. --- -.	words
+TRANSMISSIONS	- .-. .- -. ... -- .. ... ... .. --- -. ...	words
+CPI ALL	-.-. .--. .. / .- .-.. .-..	phrases:copy
+TRANSCEIVER	- .-. .- -. ... -.-. . .. ...- . .-.	words
+TRANSCEIVERS	- .-. .- -. ... -.-. . .. ...- . .-. ...	words
+CABLE	-.-. .- -... .-.. .	words
+TRANSPORT	- .-. .- -. ... .--. --- .-. -	words
+CABIN	-.-. .- -... .. -.	words
+CABINET	-.-. .- -... .. -. . -	words
+TRANSFORMER	- .-. .- -. ... ..-. --- .-. -- . .-.	words
+TRANSISTOR	- .-. .- -. ... .. ... - --- .-.	words
+TRANSISTORS	- .-. .- -. ... .. ... - --- .-. ...	words
+CR	-.-. .-.	regional:fr-cw
+CROSSBAND	-.-. .-. --- ... ... -... .- -. -..	radio-terms:operation
+CROSSBAND REPEATER	-.-. .-. --- ... ... -... .- -. -.. / .-. . .--. . .- - . .-.	radio-terms:operation
+TRAP	- .-. .- .--.	words
+KINGDOM	-.- .. -. --. -.. --- --	words
+CAPACITOR	-.-. .- .--. .- -.-. .. - --- .-.	words
+CAPACITORS	-.-. .- .--. .- -.-. .. - --- .-. ...	words
+CAPACITANCE	-.-. .- .--. .- -.-. .. - .- -. -.-. .	words
+CAPITAL	-.-. .- .--. .. - .- .-..	words
+TRAPS	- .-. .- .--. ...	words
+CAR	-.-. .- .-.	words
+CRYSTAL	-.-. .-. -.-- ... - .- .-..	words
+CRYSTALS	-.-. .-. -.-- ... - .- .-.. ...	words
+CENTRE	-.-. . -. - .-. .	words
+CARD	-.-. .- .-. -..	words
+CENTRAL	-.-. . -. - .-. .- .-..	words
+CARDS	-.-. .- .-. -.. ...	words
+KIND	-.- .. -. -..	words
+CARE	-.-. .- .-. .	words
+CRD	-.-. .-. -..	abbreviations:historical,abbreviations:message
+CALM	-.-. .- .-.. --	words
+CENTIMETER	-.-. . -. - .. -- . - . .-.	words
+CENTIMETERS	-.-. . -. - .. -- . - . .-. ...	words
+CENTIGRADE	-.-. . -. - .. --. .-. .- -.. .	words
+CENTER	-.-. . -. - . .-.	words
+CARRY	-.-. .- .-. .-. -.--	words
+CARRIER	-.-. .- .-. .-. .. . .-.	words
+TEXAS	- . -..- .- ...	words
+CALL	-.-. .- .-.. .-..	words
+K INDEX	-.- / .. -. -.. . -..-	radio-terms:propagation
+KIND REGARDS	-.- .. -. -.. / .-. . --. .- .-. -.. ...	phrases:closing
+KINDLY	-.- .. -. -.. .-.. -.--	words
+CALLBOOK	-.-. .- .-.. .-.. -... --- --- -.-	words
+CALL DISTRICT	-.-. .- .-.. .-.. / -.. .. ... - .-. .. -.-. -	radio-terms:operation
+CALL AGN	-.-. .- .-.. .-.. / .- --. -.	phrases:repair
+CALL AGN PSE	-.-. .- .-.. .-.. / .- --. -. / .--. ... .	phrases:repair
+CALL AREA	-.-. .- .-.. .-.. / .- .-. . .-	radio-terms:operation
+CALLED	-.-. .- .-.. .-.. . -..	words
+CARIBBEAN	-.-. .- .-. .. -... -... . .- -.	words
+CALLER	-.-. .- .-.. .-.. . .-.	words
+CALLING	-.-. .- .-.. .-.. .. -. --.	words
+CALLING CQ	-.-. .- .-.. .-.. .. -. --. / -.-. --.-	phrases:calling
+CALLING THE NET	-.-. .- .-.. .-.. .. -. --. / - .... . / -. . -	phrases:net
+CALLING U	-.-. .- .-.. .-.. .. -. --. / ..-	phrases:calling
+CALLING FREQUENCY	-.-. .- .-.. .-.. .. -. --. / ..-. .-. . --.- ..- . -. -.-. -.--	radio-terms:operation
+CALLERS	-.-. .- .-.. .-.. . .-. ...	words
+CALLS	-.-. .- .-.. .-.. ...	words
+CALLSIGN	-.-. .- .-.. .-.. ... .. --. -.	words
+CALLSIGNS	-.-. .- .-.. .-.. ... .. --. -. ...	words
+CAREFUL	-.-. .- .-. . ..-. ..- .-..	words
+CALIBRATION	-.-. .- .-.. .. -... .-. .- - .. --- -.	words
+CALIFORNIA	-.-. .- .-.. .. ..-. --- .-. -. .. .-	words
+CL	-.-. .-..	abbreviations:turns
+CLOCK	-.-. .-.. --- -.-. -.-	words
+CLOCKS	-.-. .-.. --- -.-. -.- ...	words
+CLOUD	-.-. .-.. --- ..- -..	words
+CLOUDY	-.-. .-.. --- ..- -.. -.--	words
+CLOUDS	-.-. .-.. --- ..- -.. ...	words
+CLOSE	-.-. .-.. --- ... .	words
+CLOSED	-.-. .-.. --- ... . -..	words
+CAUGHT	-.-. .- ..- --. .... -	words
+CLOSING	-.-. .-.. --- ... .. -. --.	words
+CLOSELY	-.-. .-.. --- ... . .-.. -.--	words
+CLG	-.-. .-.. --.	abbreviations:turns
+CLG CQ	-.-. .-.. --. / -.-. --.-	phrases:calling
+TRAIN	- .-. .- .. -.	words
+CLD	-.-. .-.. -..	abbreviations:historical,abbreviations:turns
+CLDY	-.-. .-.. -.. -.--	abbreviations:reception
+TRAINED	- .-. .- .. -. . -..	words
+TRAINER	- .-. .- .. -. . .-.	words
+TRAINING	- .-. .- .. -. .. -. --.	words
+TRAFFIC	- .-. .- ..-. ..-. .. -.-.	words
+CAUSE	-.-. .- ..- ... .	words
+CAUSES	-.-. .- ..- ... . ...	words
+KITS	-.- .. - ...	words
+CREW	-.-. .-. . .--	words
+CLAMP	-.-. .-.. .- -- .--.	words
+CLR	-.-. .-.. .-.	abbreviations:conversation
+CASTLE	-.-. .- ... - .-.. .	words
+TRAIL	- .-. .- .. .-..	words
+TRAVEL	- .-. .- ...- . .-..	words
+TRAVELLING	- .-. .- ...- . .-.. .-.. .. -. --.	words
+TRAVELING	- .-. .- ...- . .-.. .. -. --.	words
+TRAVELS	- .-. .- ...- . .-.. ...	words
+CLASS	-.-. .-.. .- ... ...	words
+CLASS AGN	-.-. .-.. .- ... ... / .- --. -.	phrases:contest
+CLASSIC	-.-. .-.. .- ... ... .. -.-.	words
+CLASSES	-.-. .-.. .- ... ... . ...	words
+CASE	-.-. .- ... .	words
+CLIMB	-.-. .-.. .. -- -...	words
+CLEAN	-.-. .-.. . .- -.	words
+CLUB	-.-. .-.. ..- -...	words
+CLUBS	-.-. .-.. ..- -... ...	words
+CLUB STATION	-.-. .-.. ..- -... / ... - .- - .. --- -.	phrases:activity
+CLUBHOUSE	-.-. .-.. ..- -... .... --- ..- ... .	words
+CLEAR	-.-. .-.. . .- .-.	words
+CLICK	-.-. .-.. .. -.-. -.-	words
+CLICKS	-.-. .-.. .. -.-. -.- ...	words
+CLEARLY	-.-. .-.. . .- .-. .-.. -.--	words
+CLEARING	-.-. .-.. . .- .-. .. -. --.	words
+CLEAR SKY	-.-. .-.. . .- .-. / ... -.- -.--	phrases:weather
+CLUSTER	-.-. .-.. ..- ... - . .-.	radio-terms:operation,words
+KIDS	-.- .. -.. ...	words
+TREE	- .-. . .	words
+NTS	-. - ...	radio-terms:operation
+NB	-. -...	locations:CA,locations:section
+KS	-.- ...	locations:US,locations:section
+CU	-.-. ..-	abbreviations:farewell
+CUT	-.-. ..- -	words
+CU TOMORROW	-.-. ..- / - --- -- --- .-. .-. --- .--	phrases:closing
+KS0MAN	-.- ... ----- -- .- -.	repeater:call
+K3YV	-.- ...-- -.-- ...-	repeater:call
+CUZ	-.-. ..- --..	abbreviations:conversation
+CUTTING	-.-. ..- - - .. -. --.	words
+KEEP	-.- . . .--.	words
+CITY	-.-. .. - -.--	words
+TRUCK	- .-. ..- -.-. -.-	words
+CUD	-.-. ..- -..	abbreviations:conversation
+CU NEXT TIME	-.-. ..- / -. . -..- - / - .. -- .	phrases:closing
+TRUB	- .-. ..- -...	regional:it-cw
+KEEPING	-.- . . .--. .. -. --.	words
+TRUE	- .-. ..- .	words
+CFM	-.-. ..-. --	abbreviations:copy
+CUAGN	-.-. ..- .- --. -.	abbreviations:farewell
+CU AGN	-.-. ..- / .- --. -.	phrases:closing
+CFM PSE	-.-. ..-. -- / .--. ... .	phrases:copy
+CFM RST	-.-. ..-. -- / .-. ... -	phrases:copy
+CERTAINLY	-.-. . .-. - .- .. -. .-.. -.--	words
+CUL	-.-. ..- .-..	abbreviations:farewell
+CUL OM	-.-. ..- .-.. / --- --	phrases:closing
+CURRENT	-.-. ..- .-. .-. . -. -	words
+CURRENTLY	-.-. ..- .-. .-. . -. - .-.. -.--	words
+CU LATER	-.-. ..- / .-.. .- - . .-.	phrases:closing
+CERTIFICATE	-.-. . .-. - .. ..-. .. -.-. .- - .	words
+TAIL	- .- .. .-..	words
+KILO	-.- .. .-.. ---	words
+KILOMETRE	-.- .. .-.. --- -- . - .-. .	words
+KILOMETRES	-.- .. .-.. --- -- . - .-. . ...	words
+KILOMETER	-.- .. .-.. --- -- . - . .-.	words
+KILOMETERS	-.- .. .-.. --- -- . - . .-. ...	words
+KILOWATT	-.- .. .-.. --- .-- .- - -	words
+KILOWATTS	-.- .. .-.. --- .-- .- - - ...	words
+KILOHERTZ	-.- .. .-.. --- .... . .-. - --..	words
+CU SN	-.-. ..- / ... -.	phrases:closing
+CELL	-.-. . .-.. .-..	words
+CELLS	-.-. . .-.. .-.. ...	words
+CELSIUS	-.-. . .-.. ... .. ..- ...	words
+CS	-.-. ...	abbreviations:message
+TRIP	- .-. .. .--.	words
+KHZ	-.- .... --..	radio-terms:quantity
+TRIPLE	- .-. .. .--. .-.. .	words
+CIRCUIT	-.-. .. .-. -.-. ..- .. -	words
+CIRCUITRY	-.-. .. .-. -.-. ..- .. - .-. -.--	words
+CIRCUITS	-.-. .. .-. -.-. ..- .. - ...	words
+K4LKW	-.- ....- .-.. -.- .--	repeater:call
+TRIED	- .-. .. . -..	words
+KH6RS	-.- .... -.... .-. ...	ibp
+CHOOSE	-.-. .... --- --- ... .	words
+CHOKE	-.-. .... --- -.- .	words
+CHOKE BALUN	-.-. .... --- -.- . / -... .- .-.. ..- -.	radio-terms:antenna
+CHOSE	-.-. .... --- ... .	words
+CHG	-.-. .... --.	abbreviations:historical
+NBFM	-. -... ..-. --	radio-terms:mode
+TREES	- .-. . . ...	words
+CHAT	-.-. .... .- -	words
+TENSION	- . -. ... .. --- -.	words
+CHATTING	-.-. .... .- - - .. -. --.	words
+CHANGE	-.-. .... .- -. --. .	words
+CHANGED	-.-. .... .- -. --. . -..	words
+CHANGING	-.-. .... .- -. --. .. -. --.	words
+CHANGES	-.-. .... .- -. --. . ...	words
+CHANCE	-.-. .... .- -. -.-. .	words
+CHANNEL	-.-. .... .- -. -. . .-..	words
+CHANNELS	-.-. .... .- -. -. . .-.. ...	words
+CHARGE	-.-. .... .- .-. --. .	words
+CHARGED	-.-. .... .- .-. --. . -..	words
+CHARGER	-.-. .... .- .-. --. . .-.	words
+CHARGING	-.-. .... .- .-. --. .. -. --.	words
+CHECK	-.-. .... . -.-. -.-	words
+CHECKED	-.-. .... . -.-. -.- . -..	words
+CHECKIN	-.-. .... . -.-. -.- .. -.	words
+CHECK IN	-.-. .... . -.-. -.- / .. -.	phrases:net
+CHECKING	-.-. .... . -.-. -.- .. -. --.	words
+CHECKS	-.-. .... . -.-. -.- ...	words
+CHECKSUM	-.-. .... . -.-. -.- ... ..- --	words
+CHARLIE	-.-. .... .- .-. .-.. .. .	words
+K5RWK	-.- ..... .-. .-- -.-	repeater:call
+CHAIR	-.-. .... .- .. .-.	words
+CHASER	-.-. .... .- ... . .-.	radio-terms:operation,words
+CHASERS	-.-. .... .- ... . .-. ...	words
+CHRISTMAS	-.-. .... .-. .. ... - -- .- ...	words
+TRIES	- .-. .. . ...	words
+K5UTD	-.- ..... ..- - -..	repeater:call
+CHIMNEY	-.-. .... .. -- -. . -.--	words
+CS3B	-.-. ... ...-- -...	ibp
+CHEAP	-.-. .... . .- .--.	words
+CHURCH	-.-. .... ..- .-. -.-. ....	words
+CHIRP	-.-. .... .. .-. .--.	words
+CHILD	-.-. .... .. .-.. -..	words
+CHILDREN	-.-. .... .. .-.. -.. .-. . -.	words
+CHEERIO	-.-. .... . . .-. .. ---	words
+CHILLY	-.-. .... .. .-.. .-.. -.--	words
+CHEERS	-.-. .... . . .-. ...	words
+NE	-. .	locations:US,locations:section
+D	-..	contest-fields:cut-number
+TEA	- . .-	words
+TU	- ..-	abbreviations:conversation,regional:es-cw,regional:fr-cw
+NET	-. . -	words
+NW	-. .--	abbreviations:conversation,abbreviations:turns
+TEAM	- . .- --	words
+NJ	-. .---	locations:US
+DO	-.. ---	words
+<DO>	-..---	signals:ja-switch
+DMM	-.. -- --	radio-terms:electronics
+DOT	-.. --- -	words
+XO	-..- ---	radio-terms:electronics
+DOG	-.. --- --.	words
+DOZEN	-.. --- --.. . -.	words
+DONT	-.. --- -. -	words
+DOK	-.. --- -.-	regional:de-award,regional:de-contest
+DO YOU	-.. --- / -.-- --- ..-	phrases:chat
+DONE	-.. --- -. .	words
+DOTS	-.. --- - ...	words
+NAME	-. .- -- .	words
+DOWN	-.. --- .-- -.	words
+DOWNLINK	-.. --- .-- -. .-.. .. -. -.-	radio-terms:propagation
+DOWN 2	-.. --- .-- -. / ..---	phrases:frequency-check
+DOWNSTAIRS	-.. --- .-- -. ... - .- .. .-. ...	words
+NAQCC	-. .- --.- -.-. -.-.	radio-terms:club
+DOPPLER	-.. --- .--. .--. .-.. . .-.	words
+DOPPLER SHIFT	-.. --- .--. .--. .-.. . .-. / ... .... .. ..-. -	radio-terms:propagation
+TU QRZ?	- ..- / --.- .-. --.. ..--..	phrases:contest
+XMAS	-..- -- .- ...	abbreviations:conversation
+NAME AGN	-. .- -- . / .- --. -.	phrases:repair
+NAME AND QTH	-. .- -- . / .- -. -.. / --.- - ....	phrases:identity
+DOUBLE	-.. --- ..- -... .-.. .	words
+DOUBLET	-.. --- ..- -... .-.. . -	words
+DOUBLING	-.. --- ..- -... .-.. .. -. --.	radio-terms:operation
+NAME PSE	-. .- -- . / .--. ... .	phrases:identity
+DTMF	-.. - -- ..-.	radio-terms:electronics
+DOING	-.. --- .. -. --.	words
+TU GL	- ..- / --. .-..	phrases:contest
+TEAMS	- . .- -- ...	words
+NAMES	-. .- -- . ...	words
+DOES	-.. --- . ...	words
+DOESNT	-.. --- . ... -. -	words
+NAME IS	-. .- -- . / .. ...	phrases:identity
+TU 73	- ..- / --... ...--	phrases:closing
+NAME HR	-. .- -- . / .... .-.	phrases:identity
+NAME HERE	-. .- -- . / .... . .-. .	phrases:identity
+TEP	- . .--.	radio-terms:propagation
+TIME	- .. -- .	words
+DG	-.. --.	abbreviations:historical
+TIME TO GO	- .. -- . / - --- / --. ---	phrases:closing
+TIMEOUT	- .. -- . --- ..- -	words
+XYL	-..- -.-- .-..	abbreviations:conversation
+NET CONTROL	-. . - / -.-. --- -. - .-. --- .-..	phrases:net
+TU CQ	- ..- / -.-. --.-	phrases:contest
+TU CQ TEST	- ..- / -.-. --.- / - . ... -	contest-fields:contest-cq
+XTAL	-..- - .- .-..	radio-terms:electronics
+XCVR	-..- -.-. ...- .-.	radio-terms:receiver
+TEACH	- . .- -.-. ....	words
+TEACHER	- . .- -.-. .... . .-.	words
+TUNE	- ..- -. .	words
+TU TU	- ..- / - ..-	phrases:contest
+NATIONAL	-. .- - .. --- -. .- .-..	words
+NATIONS	-. .- - .. --- -. ...	words
+TIMER	- .. -- . .-.	words
+TIMING	- .. -- .. -. --.	words
+NETTING	-. . - - .. -. --.	words
+TUNED	- ..- -. . -..	words
+TU DE	- ..- / -.. .	phrases:contest
+TUNER	- ..- -. . .-.	radio-terms:antenna,words
+TIME FOR	- .. -- . / ..-. --- .-.	phrases:closing
+TIME FOR DINNER	- .. -- . / ..-. --- .-. / -.. .. -. -. . .-.	phrases:closing
+TUNING	- ..- -. .. -. --.	words
+TIMES	- .. -- . ...	words
+TUBE	- ..- -... .	words
+TU TEST	- ..- / - . ... -	phrases:contest
+TUNES	- ..- -. . ...	words
+TUBES	- ..- -... . ...	words
+TER	- . .-.	locations:section
+TUE	- ..- .	words
+NR	-. .-.	abbreviations:message
+DN	-.. -.	abbreviations:conversation
+/	-..-.	signals:punctuation
+<DN>	-..-.	signals:punctuation
+DY	-.. -.--	abbreviations:historical
+NETWORK	-. . - .-- --- .-. -.-	words
+NETWORKS	-. . - .-- --- .-. -.- ...	words
+NR 023	-. .-. / ----- ..--- ...--	contest-fields:contest-serial
+TU AGN	- ..- / .- --. -.	phrases:repair
+TU AGN ES 73	- ..- / .- --. -. / . ... / --... ...--	phrases:closing
+TERMINAL	- . .-. -- .. -. .- .-..	words
+TERMINALS	- . .-. -- .. -. .- .-.. ...	words
+DC	-.. -.-.	locations:US
+TINY	- .. -. -.--	words
+TURN	- ..- .-. -.	words
+TFC	- ..-. -.-.	abbreviations:message
+TURNED	- ..- .-. -. . -..	words
+TURNING	- ..- .-. -. .. -. --.	words
+TURNS	- ..- .-. -. ...	words
+XRAY	-..- .-. .- -.--	words
+NARROW	-. .- .-. .-. --- .--	words
+NR DPT?	-. .-. / -.. .--. - ..--..	regional:fr-contest
+NR THE	-. .-. / - .... .	phrases:identity
+NECESSARY	-. . -.-. . ... ... .- .-. -.--	words
+NL	-. .-..	locations:CA,locations:section
+DD	-.. -..	abbreviations:historical
+DX	-.. -..-	abbreviations:reception,radio-terms:operation
+XIT	-..- .. -	radio-terms:receiver
+NEXT	-. . -..- -	words
+DX ONLY	-.. -..- / --- -. .-.. -.--	phrases:calling
+NR AGN	-. .-. / .- --. -.	contest-fields:contest-serial,phrases:repair
+NR AGN PSE	-. .-. / .- --. -. / .--. ... .	phrases:repair
+NEXT WEEK	-. . -..- - / .-- . . -.-	phrases:chat
+DXCC	-.. -..- -.-. -.-.	radio-terms:propagation
+DXPEDITION	-.. -..- .--. . -.. .. - .. --- -.	radio-terms:operation
+DX PSE	-.. -..- / .--. ... .	phrases:calling
+TU FER QSO	- ..- / ..-. . .-. / --.- ... ---	phrases:closing
+TU FER CALL	- ..- / ..-. . .-. / -.-. .- .-.. .-..	phrases:answer
+TU FER RPT	- ..- / ..-. . .-. / .-. .--. -	phrases:report
+TIDE	- .. -.. .	words
+NETS	-. . - ...	words
+DB	-.. -...	radio-terms:quantity
+XS	-..- ...	regional:it-cw
+DBM	-.. -... --	radio-terms:electronics
+DB0KB	-.. -... ----- -.- -...	repeater:call
+DB0TVI	-.. -... ----- - ...- ..	repeater:call
+DB0AGM	-.. -... ----- .- --. --	repeater:call
+DB0HHH	-.. -... ----- .... .... ....	repeater:call
+TELEGRAM	- . .-.. . --. .-. .- --	words
+TELL	- . .-.. .-..	words
+TELLING	- . .-.. .-.. .. -. --.	words
+TUES	- ..- . ...	words
+NLI	-. .-.. ..	locations:section
+DBW	-.. -... .--	radio-terms:electronics
+TUESDAY	- ..- . ... -.. .- -.--	words
+DDS	-.. -.. ...	radio-terms:electronics
+DBI	-.. -... ..	radio-terms:electronics
+TU 5NN	- ..- / ..... -. -.	phrases:contest
+NET IS CLOSED	-. . - / .. ... / -.-. .-.. --- ... . -..	phrases:net
+NR IS	-. .-. / .. ...	phrases:contest
+TS	- ...	abbreviations:historical
+DE	-.. .	abbreviations:turns,locations:US,locations:section
+B	-...	abbreviations:historical
+NU	-. ..-	locations:CA
+DA	-.. .-	abbreviations:historical
+BT	-... -	abbreviations:historical,regional:es-cw
+<BT>	-...-	signals:procedure
+=	-...-	signals:punctuation
+NEAT	-. . .- -	words
+NEW	-. . .--	words
+DEMO	-.. . -- ---	words
+BOOM	-... --- --- --	words
+BOOK	-... --- --- -.-	words
+NEW TO CW	-. . .-- / - --- / -.-. .--	phrases:tempo
+BOOKS	-... --- --- -.- ...	words
+NEW ONE	-. . .-- / --- -. .	phrases:card
+BON TRAFIC	-... --- -. / - .-. .- ..-. .. -.-.	regional:fr-cw
+BOX	-... --- -..-	words
+BONJOUR	-... --- -. .--- --- ..- .-.	regional:fr-cw
+BOTH	-... --- - ....	words
+BONSOIR	-... --- -. ... --- .. .-.	regional:fr-cw
+NUMBER	-. ..- -- -... . .-.	words
+NUMBERS	-. ..- -- -... . .-. ...	words
+DWN	-.. .-- -.	radio-terms:operation
+BOAT	-... --- .- -	words
+DAMP	-.. .- -- .--.	words
+NEWCOMER	-. . .-- -.-. --- -- . .-.	words
+NEW COUNTRY	-. . .-- / -.-. --- ..- -. - .-. -.--	phrases:card
+BOARD	-... --- .- .-. -..	words
+BOARDS	-... --- .- .-. -.. ...	words
+BORDER	-... --- .-. -.. . .-.	words
+DWN 1	-.. .-- -. / .----	phrases:frequency-check
+BOUGHT	-... --- ..- --. .... -	words
+NUMERAL	-. ..- -- . .-. .- .-..	words
+NEW BAND	-. . .-- / -... .- -. -..	phrases:card
+DATE	-.. .- - .	words
+DATA	-.. .- - .-	words
+DPT	-.. .--. -	regional:fr-contest
+DAY	-.. .- -.--	words
+DAYTIME	-.. .- -.-- - .. -- .	words
+DAYLIGHT	-.. .- -.-- .-.. .. --. .... -	words
+DAYS	-.. .- -.-- ...	words
+DAC	-.. .- -.-.	radio-terms:receiver
+DEG C	-.. . --. / -.-.	phrases:weather
+NEWLY	-. . .-- .-.. -.--	words
+NEW RIG	-. . .-- / .-. .. --.	phrases:station
+NEWER	-. . .-- . .-.	words
+BZC	-... --.. -.-.	regional:it-cw
+DEGREE	-.. . --. .-. . .	words
+DEGREES	-.. . --. .-. . . ...	words
+DEGREES HERE	-.. . --. .-. . . ... / .... . .-. .	phrases:weather
+NEWS	-. . .-- ...	words
+DEG F	-.. . --. / ..-.	phrases:weather
+NEWEST	-. . .-- . ... -	words
+NEWSPAPER	-. . .-- ... .--. .- .--. . .-.	words
+DPSK	-.. .--. ... -.-	radio-terms:mode
+NIGHT	-. .. --. .... -	words
+NIGHTS	-. .. --. .... - ...	words
+NITE	-. .. - .	abbreviations:conversation,words
+NF	-. ..-.	radio-terms:electronics
+DR	-.. .-.	abbreviations:conversation
+BN	-... -.	abbreviations:copy,regional:es-cw,regional:fr-cw
+BK	-... -.-	abbreviations:turns,signals:procedure
+<BK>	-...-.-	signals:procedure
+BY	-... -.--	words
+BK TO U	-... -.- / - --- / ..-	phrases:tempo
+<BK> TO U	-...-.- / - --- / ..-	phrases:tempo
+DAWN	-.. .- .-- -.	words
+BTWN	-... - .-- -.	abbreviations:conversation
+BKG	-... -.- --.	abbreviations:historical
+DROP	-.. .-. --- .--.	words
+DROPPED	-.. .-. --- .--. .--. . -..	words
+DROVE	-.. .-. --- ...- .	words
+BY THE WAY	-... -.-- / - .... . / .-- .- -.--	phrases:chat
+BYE	-... -.-- .	words
+BY EAR	-... -.-- / . .- .-.	phrases:tempo
+BK BK	-... -.- / -... -.-	phrases:answer
+<BK> <BK>	-...-.- / -...-.-	phrases:answer
+NEAR	-. . .- .-.	words
+DEC	-.. . -.-.	words
+BTR	-... - .-.	abbreviations:conversation,regional:it-cw
+BC	-... -.-.	locations:CA,locations:section
+DRY	-.. .-. -.--	words
+DECODE	-.. . -.-. --- -.. .	words
+DECODED	-.. . -.-. --- -.. . -..	words
+DECODER	-.. . -.-. --- -.. . .-.	words
+DECODING	-.. . -.-. --- -.. .. -. --.	words
+DETECT	-.. . - . -.-. -	words
+DARK	-.. .- .-. -.-	words
+DETECTOR	-.. . - . -.-. - --- .-.	words
+DARC	-.. .- .-. -.-.	regional:de-contest
+DETECTED	-.. . - . -.-. - . -..	words
+DETECTION	-.. . - . -.-. - .. --- -.	words
+BCNU	-... -.-. -. ..-	abbreviations:farewell,regional:it-cw
+NEARBY	-. . .- .-. -... -.--	words
+NEAR THE	-. . .- .-. / - .... .	phrases:identity
+NICE	-. .. -.-. .	words
+NICE TO	-. .. -.-. . / - ---	phrases:chat
+NICE TO MEET U	-. .. -.-. . / - --- / -- . . - / ..-	phrases:answer
+NICE TO HEAR U	-. .. -.-. . / - --- / .... . .- .-. / ..-	phrases:answer
+DECEMBER	-.. . -.-. . -- -... . .-.	words
+BCP	-... -.-. .--.	abbreviations:conversation,regional:fr-cw
+BCL	-... -.-. .-..	abbreviations:historical,abbreviations:station
+NEARLY	-. . .- .-. .-.. -.--	words
+NICE DAY	-. .. -.-. . / -.. .- -.--	phrases:weather
+DECIMAL	-.. . -.-. .. -- .- .-..	words
+DECIDE	-.. . -.-. .. -.. .	words
+DECIDED	-.. . -.-. .. -.. . -..	words
+NINTH	-. .. -. - ....	words
+NEAREST	-. . .- .-. . ... -	words
+TIL	- .. .-..	abbreviations:conversation
+NEED	-. . . -..	words
+NINE	-. .. -. .	words
+BNE	-... -. .	regional:fr-cw
+BD	-... -..	abbreviations:conversation,regional:es-cw
+BTU	-... - ..-	abbreviations:turns
+BTU OM	-... - ..- / --- --	phrases:answer
+DAUGHTER	-.. .- ..- --. .... - . .-.	words
+NINETY	-. .. -. . - -.--	words
+DLY	-.. .-.. -.--	abbreviations:historical
+DRAWING	-.. .-. .- .-- .. -. --.	words
+NFL	-. ..-. .-..	locations:section
+DLD	-.. .-.. -..	abbreviations:historical,regional:de-award
+NINETEEN	-. .. -. . - . . -.	words
+BTU FER	-... - ..- / ..-. . .-.	phrases:answer
+BTS	-... - ...	regional:es-cw
+D LAYER	-.. / .-.. .- -.-- . .-.	radio-terms:propagation
+DLR	-.. .-.. .-.	abbreviations:historical
+TILL	- .. .-.. .-..	words
+NEEDED	-. . . -.. . -..	words
+DAILY	-.. .- .. .-.. -.--	words
+NEEDLE	-. . . -.. .-.. .	words
+NITES	-. .. - . ...	words
+DAH	-.. .- ....	words
+BTH	-... - ....	abbreviations:conversation
+NEEDING	-. . . -.. .. -. --.	words
+DRILL	-.. .-. .. .-.. .-..	words
+DRILLS	-.. .-. .. .-.. .-.. ...	words
+NEEDS	-. . . -.. ...	words
+BDS	-... -.. ...	regional:es-cw
+DLVD	-.. .-.. ...- -..	abbreviations:message
+DRIFT	-.. .-. .. ..-. -	words
+DRIFTING	-.. .-. .. ..-. - .. -. --.	words
+DRIVE	-.. .-. .. ...- .	words
+DRIVEN ELEMENT	-.. .-. .. ...- . -. / . .-.. . -- . -. -	radio-terms:antenna
+DRIVER	-.. .-. .. ...- . .-.	words
+DRIVING	-.. .-. .. ...- .. -. --.	words
+DASH	-.. .- ... ....	words
+DAHS	-.. .- .... ...	words
+DASHES	-.. .- ... .... . ...	words
+NS	-. ...	locations:CA,locations:section
+BE	-... .	words
+6	-....	contest-fields:cut-number
+TEST	- . ... -	words
+NV	-. ...-	locations:US,locations:section
+DIT	-.. .. -	words
+-	-....-	signals:punctuation
+BW	-... .--	radio-terms:receiver
+6 M	-.... / --	radio-terms:band
+60 M	-.... ----- / --	radio-terms:band
+DUMMY	-.. ..- -- -- -.--	words
+DUMMY LOAD	-.. ..- -- -- -.-- / .-.. --- .- -..	radio-terms:antenna
+DIODE	-.. .. --- -.. .	words
+DIODES	-.. .. --- -.. . ...	words
+BJR	-... .--- .-.	abbreviations:conversation,regional:fr-cw
+BJR MCI	-... .--- .-. / -- -.-. ..	regional:fr-cw
+THOUGH	- .... --- ..- --. ....	words
+THOUGHT	- .... --- ..- --. .... -	words
+BATTERY	-... .- - - . .-. -.--	words
+BATTERY POWER	-... .- - - . .-. -.-- / .--. --- .-- . .-.	phrases:station
+THOUSAND	- .... --- ..- ... .- -. -..	words
+BATTERIES	-... .- - - . .-. .. . ...	words
+THOSE	- .... --- ... .	words
+TEST K	- . ... - / -.-	phrases:contest
+BAY	-... .- -.--	words
+BACK	-... .- -.-. -.-	words
+BACK TO NET	-... .- -.-. -.- / - --- / -. . -	phrases:net
+BACK ON CW	-... .- -.-. -.- / --- -. / -.-. .--	phrases:tempo
+BACK ON THE AIR	-... .- -.-. -.- / --- -. / - .... . / .- .. .-.	phrases:activity
+BACK TO U	-... .- -.-. -.- / - --- / ..-	phrases:answer
+BACKGROUND	-... .- -.-. -.- --. .-. --- ..- -. -..	words
+BACKPACK	-... .- -.-. -.- .--. .- -.-. -.-	words
+BACK IN	-... .- -.-. -.- / .. -.	phrases:tempo
+BACKUP	-... .- -.-. -.- ..- .--.	words
+BACKSCATTER	-... .- -.-. -.- ... -.-. .- - - . .-.	words
+BAND	-... .- -. -..	words
+BANDWIDTH	-... .- -. -.. .-- .. -.. - ....	radio-terms:antenna,words
+BAND PLAN	-... .- -. -.. / .--. .-.. .- -.	radio-terms:antenna
+BANDS	-... .- -. -.. ...	words
+BAND IS OPEN	-... .- -. -.. / .. ... / --- .--. . -.	phrases:report
+BAND IS QUIET	-... .- -. -.. / .. ... / --.- ..- .. . -	phrases:report
+BAND IS CLOSING	-... .- -. -.. / .. ... / -.-. .-.. --- ... .. -. --.	phrases:report
+DEAD	-.. . .- -..	words
+BAD	-... .- -..	words
+BEGAN	-... . --. .- -.	words
+BETTER	-... . - - . .-.	words
+DEPEND	-.. . .--. . -. -..	words
+BPL	-... .--. .-..	abbreviations:historical
+TEST DE	- . ... - / -.. .	phrases:calling
+DIGIT	-.. .. --. .. -	words
+BEGUN	-... . --. ..- -.	words
+BEGIN	-... . --. .. -.	words
+BPF	-... .--. ..-.	radio-terms:receiver
+DIGITAL	-.. .. --. .. - .- .-..	words
+BEGINNER	-... . --. .. -. -. . .-.	words
+BEGINNING	-... . --. .. -. -. .. -. --.	words
+DIGITS	-.. .. --. .. - ...	words
+TEST TEST	- . ... - / - . ... -	phrases:contest
+BPSK	-... .--. ... -.-	radio-terms:mode
+NEIGHBOR	-. . .. --. .... -... --- .-.	words
+NEIGHBORS	-. . .. --. .... -... --- .-. ...	words
+NEIGHBOUR	-. . .. --. .... -... --- ..- .-.	words
+NEIGHBOURS	-. . .. --. .... -... --- ..- .-. ...	words
+BEN	-... . -.	abbreviations:conversation
+BEYOND	-... . -.-- --- -. -..	words
+DF0HHH	-.. ..-. ----- .... .... ....	repeater:call
+BROKE	-... .-. --- -.- .	words
+BROKEN	-... .-. --- -.- . -.	words
+BROTHER	-... .-. --- - .... . .-.	words
+BROWN	-... .-. --- .-- -.	words
+BROADCAST	-... .-. --- .- -.. -.-. .- ... -	words
+BROADCASTING	-... .-. --- .- -.. -.-. .- ... - .. -. --.	words
+BROADBAND	-... .-. --- .- -.. -... .- -. -..	words
+BROUGHT	-... .-. --- ..- --. .... -	words
+BETWEEN	-... . - .-- . . -.	words
+BETWEEN THE	-... . - .-- . . -. / - .... .	phrases:repair
+DUPLEX	-.. ..- .--. .-.. . -..-	radio-terms:operation,words
+DUPLEXER	-.. ..- .--. .-.. . -..- . .-.	radio-terms:antenna,words
+DUPLICATE	-.. ..- .--. .-.. .. -.-. .- - .	radio-terms:operation
+BRK	-... .-. -.-	abbreviations:turns
+BECOME	-... . -.-. --- -- .	words
+BAROMETER	-... .- .-. --- -- . - . .-.	words
+BECOMES	-... . -.-. --- -- . ...	words
+BENCH	-... . -. -.-. ....	words
+TESTED	- . ... - . -..	words
+BECAME	-... . -.-. .- -- .	words
+DURATIONS	-.. ..- .-. .- - .. --- -. ...	words
+BALCONY	-... .- .-.. -.-. --- -. -.--	words
+BECAUSE	-... . -.-. .- ..- ... .	words
+BECUZ	-... . -.-. ..- --..	abbreviations:conversation
+DINNER	-.. .. -. -. . .-.	words
+DURING	-.. ..- .-. .. -. --.	words
+BALUN	-... .- .-.. ..- -.	radio-terms:antenna,words
+NIL	-. .. .-..	abbreviations:copy
+DID	-.. .. -..	words
+BLOWING	-... .-.. --- .-- .. -. --.	words
+BRAZIL	-... .-. .- --.. .. .-..	words
+BRACKET	-... .-. .- -.-. -.- . -	words
+DELTA	-.. . .-.. - .-	words
+DIDNT	-.. .. -.. -. -	words
+TESTING	- . ... - .. -. --.	words
+TESTING A NEW	- . ... - .. -. --. / .- / -. . .--	phrases:station
+NIL COPY	-. .. .-.. / -.-. --- .--. -.--	phrases:copy
+DELTA LOOP	-.. . .-.. - .- / .-.. --- --- .--.	radio-terms:antenna
+BRAVO	-... .-. .- ...- ---	words
+BRASS	-... .-. .- ... ...	words
+TESTS	- . ... - ...	words
+DITS	-.. .. - ...	words
+BREAK	-... .-. . .- -.-	words
+DELAY	-.. . .-.. .- -.--	words
+BLACK	-... .-.. .- -.-. -.-	words
+BREAK IN	-... .-. . .- -.- / .. -.	radio-terms:operation
+BREAKING	-... .-. . .- -.- .. -. --.	words
+BREAKFAST	-... .-. . .- -.- ..-. .- ... -	words
+BREAD	-... .-. . .- -..	words
+BREEZY	-... .-. . . --.. -.--	words
+BREEZE	-... .-. . . --.. .	words
+BRIGHT	-... .-. .. --. .... -	words
+DUSK	-.. ..- ... -.-	words
+BRING	-... .-. .. -. --.	words
+BRINGING	-... .-. .. -. --. .. -. --.	words
+BRINGS	-... .-. .. -. --. ...	words
+BRIDGE	-... .-. .. -.. --. .	words
+BRITISH	-... .-. .. - .. ... ....	words
+BASE	-... .- ... .	words
+BASEMENT	-... .- ... . -- . -. -	words
+BLUE	-... .-.. ..- .	words
+NVIS	-. ...- .. ...	radio-terms:propagation
+BLV	-... .-.. ...-	abbreviations:historical
+BASICALLY	-... .- ... .. -.-. .- .-.. .-.. -.--	words
+NEITHER	-. . .. - .... . .-.	words
+BRIEF	-... .-. .. . ..-.	words
+NIL HR	-. .. .-.. / .... .-.	phrases:copy
+DELIVER	-.. . .-.. .. ...- . .-.	words
+THE	- .... .	words
+NH	-. ....	locations:US,locations:section
+BIT	-... .. -	words
+THEM	- .... . --	words
+THAT	- .... .- -	words
+BEAT	-... . .- -	words
+BUT	-... ..- -	words
+DVM	-.. ...- --	radio-terms:electronics
+BEAM	-... . .- --	radio-terms:antenna,words
+BEAM TO	-... . .- -- / - ---	phrases:antenna
+BUTTON	-... ..- - - --- -.	words
+BUTTONS	-... ..- - - --- -. ...	words
+THE OTHER	- .... . / --- - .... . .-.	phrases:chat
+BUG	-... ..- --.	abbreviations:station,radio-terms:operation,words
+BUZZ	-... ..- --.. --..	words
+BUZZ MODE	-... ..- --.. --.. / -- --- -.. .	radio-terms:propagation
+BEAMING	-... . .- -- .. -. --.	words
+DIAGRAM	-.. .. .- --. .-. .- --	words
+BEAMS	-... . .- -- ...	words
+THAN	- .... .- -.	words
+DEEP	-.. . . .--.	words
+BIG	-... .. --.	words
+BUY	-... ..- -.--	words
+DIPOLE	-.. .. .--. --- .-.. .	radio-terms:antenna,words
+DIPOLES	-.. .. .--. --- .-.. . ...	words
+THAT WAS	- .... .- - / .-- .- ...	phrases:chat
+DEEP QSB	-.. . . .--. / --.- ... -...	phrases:report
+BIGGER	-... .. --. --. . .-.	words
+THANK	- .... .- -. -.-	words
+BEACON	-... . .- -.-. --- -.	radio-terms:operation,words
+BEACONS	-... . .- -.-. --- -. ...	words
+THANK YOU	- .... .- -. -.- / -.-- --- ..-	phrases:chat
+THANK YOU FOR	- .... .- -. -.- / -.-- --- ..- / ..-. --- .-.	phrases:chat
+THANKFUL	- .... .- -. -.- ..-. ..- .-..	words
+THANKS	- .... .- -. -.- ...	words
+THANKS TO ALL	- .... .- -. -.- ... / - --- / .- .-.. .-..	phrases:net
+THANKS AGAIN	- .... .- -. -.- ... / .- --. .- .. -.	phrases:closing
+THANKS FOR THE	- .... .- -. -.- ... / ..-. --- .-. / - .... .	phrases:chat
+BEACH	-... . .- -.-. ....	words
+BIZ	-... .. --..	abbreviations:historical
+DIPLOMA	-.. .. .--. .-.. --- -- .-	words
+THATS	- .... .- - ...	words
+THAT SOUNDS	- .... .- - / ... --- ..- -. -.. ...	phrases:chat
+THAT IS	- .... .- - / .. ...	phrases:chat
+THEMSELVES	- .... . -- ... . .-.. ...- . ...	words
+THEN	- .... . -.	words
+BEEN	-... . . -.	words
+THEY	- .... . -.--	words
+BFO	-... ..-. ---	radio-terms:receiver
+THROUGH	- .... .-. --- ..- --. ....	words
+THROUGHOUT	- .... .-. --- ..- --. .... --- ..- -	words
+DIRTY	-.. .. .-. - -.--	words
+THEYRE	- .... . -.-- .-. .	words
+BIKE	-... .. -.- .	words
+BURO	-... ..- .-. ---	abbreviations:message
+DIAL	-.. .. .- .-..	words
+BUREAU	-... ..- .-. . .- ..-	words
+BULLETIN	-... ..- .-.. .-.. . - .. -.	words
+BULLETINS	-... ..- .-.. .-.. . - .. -. ...	words
+BELOW	-... . .-.. --- .--	words
+BELOW ZERO	-... . .-.. --- .-- / --.. . .-. ---	phrases:weather
+BEAUTIFUL	-... . .- ..- - .. ..-. ..- .-..	words
+NEVER	-. . ...- . .-.	words
+DIRECT	-.. .. .-. . -.-. -	words
+DIRECTOR	-.. .. .-. . -.-. - --- .-.	radio-terms:antenna,words
+BINARY	-... .. -. .- .-. -.--	words
+DIRECTED	-.. .. .-. . -.-. - . -..	words
+DIRECTLY	-.. .. .-. . -.-. - .-.. -.--	words
+DIRECTION	-.. .. .-. . -.-. - .. --- -.	words
+DIRECTIONAL ANTENNA	-.. .. .-. . -.-. - .. --- -. .- .-.. / .- -. - . -. -. .-	radio-terms:antenna
+DEFAULT	-.. . ..-. .- ..- .-.. -	words
+THREE	- .... .-. . .	words
+DSB	-.. ... -...	radio-terms:mode
+BITS	-... .. - ...	words
+BUS	-... ..- ...	words
+THRU	- .... .-. ..-	abbreviations:conversation
+BUSY	-... ..- ... -.--	words
+BUILT	-... ..- .. .-.. -	words
+BUILD	-... ..- .. .-.. -..	words
+BUILDER	-... ..- .. .-.. -.. . .-.	words
+BUILDING	-... ..- .. .-.. -.. .. -. --.	words
+BUILDINGS	-... ..- .. .-.. -.. .. -. --. ...	words
+BUSINESS	-... ..- ... .. -. . ... ...	words
+BELIEVE	-... . .-.. .. . ...- .	words
+THRESHOLD	- .... .-. . ... .... --- .-.. -..	words
+THU	- .... ..-	words
+BST	-... ... -	abbreviations:historical
+DSW	-.. ... .--	abbreviations:farewell
+THUMB	- .... ..- -- -...	words
+THE WX	- .... . / .-- -..-	phrases:weather
+DSP	-.. ... .--.	radio-terms:receiver
+THUNDER	- .... ..- -. -.. . .-.	words
+THUNDERSTORM	- .... ..- -. -.. . .-. ... - --- .-. --	words
+THIN	- .... .. -.	words
+DESK	-.. . ... -.-	words
+DESKTOP	-.. . ... -.- - --- .--.	words
+BEFORE	-... . ..-. --- .-. .	words
+BEING	-... . .. -. --.	words
+THUR	- .... ..- .-.	words
+THINK	- .... .. -. -.-	words
+THICK	- .... .. -.-. -.-	words
+THINKING	- .... .. -. -.- .. -. --.	words
+THINKS	- .... .. -. -.- ...	words
+BIRD	-... .. .-. -..	words
+DESCRIBE	-.. . ... -.-. .-. .. -... .	words
+DESCRIBED	-.. . ... -.-. .-. .. -... . -..	words
+THURSDAY	- .... ..- .-. ... -.. .- -.--	words
+BIRTHDAY	-... .. .-. - .... -.. .- -.--	words
+BIRDS	-... .. .-. -.. ...	words
+THERE	- .... . .-. .	words
+DEVICE	-.. . ...- .. -.-. .	words
+DEVICES	-.. . ...- .. -.-. . ...	words
+DESTINATION	-.. . ... - .. -. .- - .. --- -.	words
+THE RIG IS	- .... . / .-. .. --. / .. ...	phrases:station
+THERE ARE	- .... . .-. . / .- .-. .	phrases:chat
+DIFFICULT	-.. .. ..-. ..-. .. -.-. ..- .-.. -	words
+DIFFERENT	-.. .. ..-. ..-. . .-. . -. -	words
+DIFFERENCE	-.. .. ..-. ..-. . .-. . -. -.-. .	words
+BILLION	-... .. .-.. .-.. .. --- -.	words
+THERES	- .... . .-. . ...	words
+THERE IS	- .... . .-. . / .. ...	phrases:chat
+BEST	-... . ... -	words
+B4	-... ....-	abbreviations:conversation
+630 M	-.... ...-- ----- / --	radio-terms:band
+DISTORTION	-.. .. ... - --- .-. - .. --- -.	words
+BEST 73	-... . ... - / --... ...--	phrases:closing
+DESPITE	-.. . ... .--. .. - .	words
+BSR	-... ... .-.	regional:fr-cw
+DISTANT	-.. .. ... - .- -. -	words
+THIRTY	- .... .. .-. - -.--	words
+DISTANCE	-.. .. ... - .- -. -.-. .	words
+BEST WISHES	-... . ... - / .-- .. ... .... . ...	phrases:closing
+DISCONNECT	-.. .. ... -.-. --- -. -. . -.-. -	words
+THIRD	- .... .. .-. -..	words
+BEST REGARDS	-... . ... - / .-. . --. .- .-. -.. ...	phrases:closing
+THIRTEEN	- .... .. .-. - . . -.	words
+DISTRICT	-.. .. ... - .-. .. -.-. -	words
+DIVISION	-.. .. ...- .. ... .. --- -.	words
+DESIGN	-.. . ... .. --. -.	words
+DESIGNATED	-.. . ... .. --. -. .- - . -..	words
+DESIGNED	-.. . ... .. --. -. . -..	words
+DISPLAY	-.. .. ... .--. .-.. .- -.--	words
+DISABLED	-.. .. ... .- -... .-.. . -..	words
+THEIR	- .... . .. .-.	words
+DESERT	-.. . ... . .-. -	words
+DISASTER	-.. .. ... .- ... - . .-.	words
+THEIRS	- .... . .. .-. ...	words
+THESE	- .... . ... .	words
+THIS	- .... .. ...	words
+THIS MORNING	- .... .. ... / -- --- .-. -. .. -. --.	phrases:weather
+BESIDE	-... . ... .. -.. .	words
+BEHIND	-... . .... .. -. -..	words
+THIS AFTERNOON	- .... .. ... / .- ..-. - . .-. -. --- --- -.	phrases:weather
+THIS EVENING	- .... .. ... / . ...- . -. .. -. --.	phrases:weather
+THIS IS	- .... .. ... / .. ...	phrases:net
+THIS IS MY	- .... .. ... / .. ... / -- -.--	phrases:chat
+E	.	contest-fields:cut-number
+A	.-	contest-fields:cut-number,words
+EM	. --	abbreviations:historical
+AT	.- -	words
+W	.--	radio-terms:quantity
+ATT	.- - -	contest-fields:cut-number
+AM	.- --	radio-terms:mode,words
+WT	.-- -	abbreviations:historical
+AMT	.- -- -	abbreviations:historical
+WO	.-- ---	abbreviations:historical
+10 M	.---- ----- / --	radio-terms:band
+WOOD	.-- --- --- -..	words
+WOODEN	.-- --- --- -.. . -.	words
+WOODS	.-- --- --- -.. ...	words
+JT9	.--- - ----.	radio-terms:mode
+AMONG	.- -- --- -. --.	words
+AMTOR	.- -- - --- .-.	radio-terms:mode
+JOKE	.--- --- -.- .	words
+JOB	.--- --- -...	words
+WON	.-- --- -.	words
+WONT	.-- --- -. -	words
+W TO A	.-- / - --- / .-	phrases:station
+WONDER	.-- --- -. -.. . .-.	words
+WONDERING	.-- --- -. -.. . .-. .. -. --.	words
+WONDERFUL	.-- --- -. -.. . .-. ..-. ..- .-..	words
+AMOUNT	.- -- --- ..- -. -	words
+JOIN	.--- --- .. -.	words
+W9AWE	.-- ----. .- .-- .	repeater:call
+JOURNEY	.--- --- ..- .-. -. . -.--	words
+JOINED	.--- --- .. -. . -..	words
+JOINING	.--- --- .. -. .. -. --.	words
+17 M	.---- --... / --	radio-terms:band
+JMP	.--- -- .--.	abbreviations:conversation
+WORK	.-- --- .-. -.-	words
+WORKED	.-- --- .-. -.- . -..	words
+WORKING	.-- --- .-. -.- .. -. --.	words
+WORKS	.-- --- .-. -.- ...	words
+WORKSHOP	.-- --- .-. -.- ... .... --- .--.	words
+WORD	.-- --- .-. -..	words
+WORD BEFORE	.-- --- .-. -.. / -... . ..-. --- .-. .	phrases:repair
+WORD AFTER	.-- --- .-. -.. / .- ..-. - . .-.	phrases:repair
+WORDS	.-- --- .-. -.. ...	words
+WORRY	.-- --- .-. .-. -.--	words
+WORLD	.-- --- .-. .-.. -..	words
+WORST	.-- --- .-. ... -	words
+WORSE	.-- --- .-. ... .	words
+W OUT	.-- / --- ..- -	phrases:station
+W8MUM	.-- ---.. -- ..- --	repeater:call
+WOULD	.-- --- ..- .-.. -..	words
+WOULDNT	.-- --- ..- .-.. -.. -. -	words
+W8BLV	.-- ---.. -... .-.. ...-	repeater:call
+1B	.---- -...	contest-fields:field-day
+W8JEU	.-- ---.. .--- . ..-	repeater:call
+1B DX	.---- -... / -.. -..-	contest-fields:field-day
+160 M	.---- -.... ----- / --	radio-terms:band
+161	.---- -.... .----	abbreviations:farewell
+W8VPV	.-- ---.. ...- .--. ...-	repeater:call
+JT65	.--- - -.... .....	radio-terms:mode
+1E	.---- .	contest-fields:field-day
+'	.----.	signals:punctuation
+WMA	.-- -- .-	locations:section
+JCG	.--- -.-. --.	regional:ja-award
+JCG-100	.--- -.-. --. -....- .---- ----- -----	regional:ja-award
+JCC	.--- -.-. -.-.	regional:ja-award
+JCC-100	.--- -.-. -.-. -....- .---- ----- -----	regional:ja-award
+1.25 M	.---- .-.-.- ..--- ..... / --	radio-terms:band
+WTX	.-- - -..-	locations:section
+12 M	.---- ..--- / --	radio-terms:band
+123 S	.---- ..--- ...-- / ...	contest-fields:sweepstakes
+13 CM	.---- ...-- / -.-. --	radio-terms:band
+JT4	.--- - ....-	radio-terms:mode
+15 M	.---- ..... / --	radio-terms:band
+WN	.-- -.	abbreviations:historical
+WY	.-- -.--	locations:US,locations:section
+AGO	.- --. ---	words
+WKG	.-- -.- --.	abbreviations:turns
+AMAZING	.- -- .- --.. .. -. --.	words
+AMP	.- -- .--.	words
+JAN	.--- .- -.	words
+WKD	.-- -.- -..	abbreviations:turns
+JP1YGJ	.--- .--. .---- -.-- --. .---	repeater:call
+JP1YKX	.--- .--. .---- -.-- -.- -..-	repeater:call
+JP1YCB	.--- .--. .---- -.-- -.-. -...	repeater:call
+JP1YCR	.--- .--. .---- -.-- -.-. .-.	repeater:call
+JP1YDW	.--- .--. .---- -.-- -.. .--	repeater:call
+JP1YDV	.--- .--. .---- -.-- -.. ...-	repeater:call
+JP1YEZ	.--- .--. .---- -.-- . --..	repeater:call
+JP1YIM	.--- .--. .---- -.-- .. --	repeater:call
+JP1YFA	.--- .--. .---- -.-- ..-. .-	repeater:call
+AMPLIFIER	.- -- .--. .-.. .. ..-. .. . .-.	words
+AMPLIFIERS	.- -- .--. .-.. .. ..-. .. . .-. ...	words
+AMATEUR	.- -- .- - . ..- .-.	words
+JANUARY	.--- .- -. ..- .- .-. -.--	words
+AMATEURS	.- -- .- - . ..- .-. ...	words
+AMPERES	.- -- .--. . .-. . ...	words
+AMPS	.- -- .--. ...	words
+EMC	. -- -.-.	radio-terms:electronics
+AGN	.- --. -.	abbreviations:copy
+WNY	.-- -. -.--	locations:section
+EMCOMM	. -- -.-. --- -- --	radio-terms:operation
+JAPAN	.--- .- .--. .- -.	words
+JAPANESE	.--- .- .--. .- -. . ... .	words
+AGC	.- --. -.-.	radio-terms:receiver
+JARL	.--- .- .-. .-..	regional:ja-cw
+ATTENDING	.- - - . -. -.. .. -. --.	words
+JR1WA	.--- .-. .---- .-- .-	repeater:call
+AGN AGN	.- --. -. / .- --. -.	phrases:repair
+JA2IGY	.--- .- ..--- .. --. -.--	ibp
+AGN PSE	.- --. -. / .--. ... .	phrases:repair
+WCF	.-- -.-. ..-.	locations:section
+ATTENUATOR	.- - - . -. ..- .- - --- .-.	words
+ATTENUATION	.- - - . -. ..- .- - .. --- -.	words
+AGE	.- --. .	words
+AZ	.- --..	locations:US,locations:section
+WD	.-- -..	abbreviations:historical,abbreviations:message
+WX	.-- -..-	abbreviations:conversation
+JUN	.--- ..- -.	words
+WX COLD	.-- -..- / -.-. --- .-.. -..	phrases:weather
+WX CLDY	.-- -..- / -.-. .-.. -.. -.--	phrases:weather
+JUNE	.--- ..- -. .	words
+WX NW	.-- -..- / -. .--	phrases:weather
+ATTIC	.- - - .. -.-.	words
+AGENCY	.- --. . -. -.-. -.--	words
+JUL	.--- ..- .-..	words
+JULY	.--- ..- .-.. -.--	words
+JULIET	.--- ..- .-.. .. . -	words
+JULIETT	.--- ..- .-.. .. . - -	words
+JFET	.--- ..-. . -	radio-terms:electronics
+AGAIN	.- --. .- .. -.	words
+WX FAIR	.-- -..- / ..-. .- .. .-.	phrases:weather
+AGAINST	.- --. .- .. -. ... -	words
+AGREE	.- --. .-. . .	words
+JUST	.--- ..- ... -	words
+WX VY FB	.-- -..- / ...- -.-- / ..-. -...	phrases:weather
+JUST A MOMENT	.--- ..- ... - / .- / -- --- -- . -. -	phrases:tempo
+JUST WEST OF	.--- ..- ... - / .-- . ... - / --- ..-.	phrases:identity
+AMERICA	.- -- . .-. .. -.-. .-	words
+AMERICAN	.- -- . .-. .. -.-. .- -.	words
+JUST READABLE	.--- ..- ... - / .-. . .- -.. .- -... .-.. .	phrases:copy
+JUST LEARNING	.--- ..- ... - / .-.. . .- .-. -. .. -. --.	phrases:tempo
+JUST FINISHED	.--- ..- ... - / ..-. .. -. .. ... .... . -..	phrases:station
+WX ES TEMP	.-- -..- / . ... / - . -- .--.	phrases:weather
+WX IS	.-- -..- / .. ...	phrases:weather
+WX SUNNY	.-- -..- / ... ..- -. -. -.--	phrases:weather
+WX HR	.-- -..- / .... .-.	phrases:weather
+AGREEING	.- --. .-. . . .. -. --.	words
+WX HERE	.-- -..- / .... . .-. .	phrases:weather
+WB	.-- -...	abbreviations:copy,abbreviations:historical
+JST	.--- ... -	regional:ja-cw
+AT THE	.- - / - .... .	phrases:chat
+AGES	.- --. . ...	words
+WDS	.-- -.. ...	abbreviations:message
+AT THE MOMENT	.- - / - .... . / -- --- -- . -. -	phrases:weather
+W6WX	.-- -.... .-- -..-	ibp
+W6PRN	.-- -.... .--. .-. -.	repeater:call,repeater:text
+WBFM	.-- -... ..-. --	radio-terms:mode
+AT THE CLUB	.- - / - .... . / -.-. .-.. ..- -...	phrases:station
+AGE HR	.- --. . / .... .-.	phrases:chat
+EME	. -- .	radio-terms:propagation
+AN	.- -.	words
+WE	.-- .	words
+P	.--.	frames:repeater-courtesy,repeater:courtesy
+EMA	. -- .-	locations:section
+ANT	.- -. -	abbreviations:station
+AK	.- -.-	locations:US,locations:section
+WET	.-- . -	words
+WA	.-- .-	abbreviations:copy,abbreviations:historical,locations:US
+WW	.-- .--	abbreviations:conversation
+PTT	.--. - -	radio-terms:electronics
+WATT	.-- .- - -	words
+POOR	.--. --- --- .-.	words
+POOR CONDX	.--. --- --- .-. / -.-. --- -. -.. -..-	phrases:report
+W1BIM	.-- .---- -... .. --	repeater:call
+POTA	.--. --- - .-	radio-terms:operation
+W1AW	.-- .---- .- .--	radio-terms:station
+POTA REF	.--. --- - .- / .-. . ..-.	phrases:activity
+POND	.--. --- -. -..	words
+ANOTHER	.- -. --- - .... . .-.	words
+POWER	.--. --- .-- . .-.	words
+POWERED	.--. --- .-- . .-. . -..	words
+POPULAR	.--. --- .--. ..- .-.. .- .-.	words
+PORT	.--. --- .-. -	words
+PORTABLE	.--. --- .-. - .- -... .-.. .	words
+PORTABLE FROM	.--. --- .-. - .- -... .-.. . / ..-. .-. --- --	phrases:identity
+PORTABLE HR	.--. --- .-. - .- -... .-.. . / .... .-.	phrases:activity
+POLE	.--. --- .-.. .	words
+POLARIZATION	.--. --- .-.. .- .-. .. --.. .- - .. --- -.	words
+WATCH	.-- .- - -.-. ....	words
+POLES	.--. --- .-.. . ...	words
+WATCHED	.-- .- - -.-. .... . -..	words
+WATCHING	.-- .- - -.-. .... .. -. --.	words
+WATCHES	.-- .- - -.-. .... . ...	words
+WAGA	.-- .- --. .-	regional:ja-award
+POUND	.--. --- ..- -. -..	words
+POUNDS	.--. --- ..- -. -.. ...	words
+POINT	.--. --- .. -. -	words
+POINTED	.--. --- .. -. - . -..	words
+POINTED AT	.--. --- .. -. - . -.. / .- -	phrases:antenna
+POINTS	.--. --- .. -. - ...	words
+WATTS	.-- .- - - ...	words
+POST	.--. --- ... -	words
+WATTS TO	.-- .- - - ... / - ---	phrases:station
+WATTS OUT	.-- .- - - ... / --- ..- -	phrases:station
+WATTS OUTPUT	.-- .- - - ... / --- ..- - .--. ..- -	phrases:station
+POSTCARD	.--. --- ... - -.-. .- .-. -..	words
+POSTAL	.--. --- ... - .- .-..	words
+WATTS INTO	.-- .- - - ... / .. -. - ---	phrases:station
+POSITION	.--. --- ... .. - .. --- -.	words
+WATTS INPUT	.-- .- - - ... / .. -. .--. ..- -	phrases:station
+POSSIBLY	.--. --- ... ... .. -... .-.. -.--	words
+POSSIBLE	.--. --- ... ... .. -... .-.. .	words
+WANT	.-- .- -. -	words
+WWA	.-- .-- .-	locations:section
+WAY	.-- .- -.--	words
+WPM	.-- .--. --	radio-terms:quantity
+A YAGI	.- / -.-- .- --. ..	phrases:antenna
+EMPTY	. -- .--. - -.--	words
+WAC	.-- .- -.-.	radio-terms:propagation
+WANTED	.-- .- -. - . -..	words
+WAKU	.-- .- -.- ..-	regional:ja-award
+WACA	.-- .- -.-. .-	regional:ja-award
+WANTS	.-- .- -. - ...	words
+WPA	.-- .--. .-	locations:section
+WATER	.-- .- - . .-.	words
+ANGLE	.- -. --. .-.. .	words
+WATERFALL	.-- .- - . .-. ..-. .- .-.. .-..	words
+AT ABT	.- - / .- -... -	phrases:antenna
+WATSA	.-- .- - ... .-	abbreviations:conversation
+WR	.-- .-.	abbreviations:historical
+@	.--.-.	signals:punctuation
+WENT	.-- . -. -	words
+ANY	.- -. -.--	words
+ANYONE	.- -. -.-- --- -. .	words
+WROTE	.-- .-. --- - .	words
+WRONG	.-- .-. --- -. --.	words
+WAJA	.-- .- .--- .-	regional:ja-award
+ANY TRAFFIC?	.- -. -.-- / - .-. .- ..-. ..-. .. -.-. ..--..	phrases:net
+ANY CHECK INS?	.- -. -.-- / -.-. .... . -.-. -.- / .. -. ... ..--..	phrases:net
+ANNOUNCE	.- -. -. --- ..- -. -.-. .	words
+ANNOUNCEMENT	.- -. -. --- ..- -. -.-. . -- . -. -	words
+ANNOUNCEMENTS	.- -. -. --- ..- -. -.-. . -- . -. - ...	words
+ANY DX?	.- -. -.-- / -.. -..- ..--..	phrases:calling
+ANYBODY	.- -. -.-- -... --- -.. -.--	words
+ANYTHING	.- -. -.-- - .... .. -. --.	words
+EMRG	. -- .-. --.	abbreviations:conversation
+ANYWAY	.- -. -.-- .-- .- -.--	words
+ANYWHERE	.- -. -.-- .-- .... . .-. .	words
+PY2KMJ	.--. -.-- ..--- -.- -- .---	repeater:call
+PY2KCA	.--. -.-- ..--- -.- -.-. .-	repeater:call
+PY2KBK	.--. -.-- ..--- -.- -... -.-	repeater:call
+PY2KBR	.--. -.-- ..--- -.- -... .-.	repeater:call
+PY2KJZ	.--. -.-- ..--- -.- .--- --..	repeater:call
+PY2KJR	.--. -.-- ..--- -.- .--- .-.	repeater:call
+PY2KJF	.--. -.-- ..--- -.- .--- ..-.	repeater:call
+PY2KPD	.--. -.-- ..--- -.- .--. -..	repeater:call
+PY2KRL	.--. -.-- ..--- -.- .-. .-..	repeater:call
+PY2KSR	.--. -.-- ..--- -.- ... .-.	repeater:call
+PY2KSS	.--. -.-- ..--- -.- ... ...	repeater:call
+WRK	.-- .-. -.-	abbreviations:turns
+WARM	.-- .- .-. --	words
+ACKNOWLEDGE	.- -.-. -.- -. --- .-- .-.. . -.. --. .	words
+WARMER	.-- .- .-. -- . .-.	words
+WRKD B4	.-- .-. -.- -.. / -... ....-	phrases:contest
+WRK B4	.-- .-. -.- / -... ....-	phrases:contest
+ACCT	.- -.-. -.-. -	abbreviations:historical
+ANTENNA	.- -. - . -. -. .-	radio-terms:antenna,words
+ANTENNAE	.- -. - . -. -. .- .	words
+ANTENNAS	.- -. - . -. -. .- ...	words
+ANTENNA IS	.- -. - . -. -. .- / .. ...	phrases:antenna
+ACCEPT	.- -.-. -.-. . .--. -	words
+ACCEPTED	.- -.-. -.-. . .--. - . -..	words
+WARNING	.-- .- .-. -. .. -. --.	words
+WARNINGS	.-- .- .-. -. .. -. --. ...	words
+ACCURACY	.- -.-. -.-. ..- .-. .- -.-. -.--	words
+WRK SPLIT	.-- .-. -.- / ... .--. .-.. .. -	phrases:frequency-check
+ACCESS	.- -.-. -.-. . ... ...	words
+ACTION	.- -.-. - .. --- -.	words
+WALK	.-- .- .-.. -.-	words
+ACTUAL	.- -.-. - ..- .- .-..	words
+WALKED	.-- .- .-.. -.- . -..	words
+ACTUALLY	.- -.-. - ..- .- .-.. .-.. -.--	words
+WALKING	.-- .- .-.. -.- .. -. --.	words
+ACTIVE	.- -.-. - .. ...- .	words
+ACTIVATOR	.- -.-. - .. ...- .- - --- .-.	radio-terms:operation,words
+ACTIVATE	.- -.-. - .. ...- .- - .	words
+ACTIVATION	.- -.-. - .. ...- .- - .. --- -.	radio-terms:operation,words
+ACTIVITY	.- -.-. - .. ...- .. - -.--	words
+ACTIVITIES	.- -.-. - .. ...- .. - .. . ...	words
+WALES	.-- .- .-.. . ...	words
+AND	.- -. -..	words
+WED	.-- . -..	words
+WL	.-- .-..	abbreviations:conversation
+WAIT	.-- .- .. -	words
+PX	.--. -..-	abbreviations:station
+ACROSS	.- -.-. .-. --- ... ...	words
+WAIT PSE	.-- .- .. - / .--. ... .	phrases:tempo
+WAITED	.-- .- .. - . -..	words
+WAITING	.-- .- .. - .. -. --.	words
+EQUIPMENT	. --.- ..- .. .--. -- . -. -	words
+WEDNESDAY	.-- . -.. -. . ... -.. .- -.--	words
+WEB	.-- . -...	words
+WAS	.-- .- ...	radio-terms:propagation,words
+WRITTEN	.-- .-. .. - - . -.	words
+ATLANTIC	.- - .-.. .- -. - .. -.-.	words
+WAVE	.-- .- ...- .	words
+WRITE	.-- .-. .. - .	words
+WASNT	.-- .- ... -. -	words
+ANNUAL	.- -. -. ..- .- .-..	words
+EMAIL	. -- .- .. .-..	words
+WRITER	.-- .-. .. - . .-.	words
+WRITING	.-- .-. .. - .. -. --.	words
+WAVEFORM	.-- .- ...- . ..-. --- .-. --	words
+WAVES	.-- .- ...- . ...	words
+WRITES	.-- .-. .. - . ...	words
+PBL	.--. -... .-..	abbreviations:message
+ANT IS	.- -. - / .. ...	phrases:antenna
+ANT HR	.- -. - / .... .-.	phrases:antenna
+ANT HERE	.- -. - / .... . .-. .	phrases:antenna
+ANNIVERSARY	.- -. -. .. ...- . .-. ... .- .-. -.--	words
+WEBSITE	.-- . -... ... .. - .	words
+EMI	. -- ..	radio-terms:electronics
+EZ	. --..	abbreviations:historical
+WI	.-- ..	abbreviations:historical,locations:US,locations:section
+PE	.--. .	locations:CA,locations:section
+PET	.--. . -	words
+PA	.--. .-	locations:US
+PEOPLE	.--. . --- .--. .-.. .	words
+PATCH	.--. .- - -.-. ....	words
+PAGE	.--. .- --. .	words
+PATTERN	.--. .- - - . .-. -.	words
+PAGES	.--. .- --. . ...	words
+WEAK	.-- . .- -.-	words
+PAY	.--. .- -.--	words
+PAC	.--. .- -.-.	locations:section
+PWR	.--. .-- .-.	abbreviations:station
+PACTOR	.--. .- -.-. - --- .-.	radio-terms:mode
+PACK	.--. .- -.-. -.-	words
+PACKS	.--. .- -.-. -.- ...	words
+PACE	.--. .- -.-. .	words
+WEAKER	.-- . .- -.- . .-.	words
+WEAKEST	.-- . .- -.- . ... -	words
+PACIFIC	.--. .- -.-. .. ..-. .. -.-.	words
+PWR IS	.--. .-- .-. / .. ...	phrases:station
+PWR HR	.--. .-- .-. / .... .-.	phrases:station
+WUD	.-- ..- -..	abbreviations:conversation,abbreviations:historical
+PAD	.--. .- -..	words
+PPA	.--. .--. .-	regional:it-cw
+PADDLE	.--. .- -.. -.. .-.. .	radio-terms:operation,words
+PADDLES	.--. .- -.. -.. .-.. . ...	words
+PATIENT	.--. .- - .. . -. -	words
+PATIENCE	.--. .- - .. . -. -.-. .	words
+PANEL	.--. .- -. . .-..	words
+WE WILL	.-- . / .-- .. .-.. .-..	phrases:chat
+PANELS	.--. .- -. . .-.. ...	words
+PATH	.--. .- - ....	words
+WEATHER	.-- . .- - .... . .-.	words
+PATHS	.--. .- - .... ...	words
+ANR	.- -. .-.	abbreviations:conversation
+WIN	.-- .. -.	words
+PEN	.--. . -.	words
+PR	.--. .-.	locations:US,locations:section
+WEEK	.-- . . -.-	words
+PROTON EVENT	.--. .-. --- - --- -. / . ...- . -. -	radio-terms:propagation
+PROGRAM	.--. .-. --- --. .-. .- --	words
+PROGRAMMING	.--. .-. --- --. .-. .- -- -- .. -. --.	words
+PROGRAMS	.--. .-. --- --. .-. .- -- ...	words
+PROGRESS	.--. .-. --- --. .-. . ... ...	words
+PROMISE	.--. .-. --- -- .. ... .	words
+W INTO A	.-- / .. -. - --- / .-	phrases:station
+PROTECTION	.--. .-. --- - . -.-. - .. --- -.	words
+PROCEDURE	.--. .-. --- -.-. . -.. ..- .-. .	words
+PROCEDURES	.--. .-. --- -.-. . -.. ..- .-. . ...	words
+PROBABLY	.--. .-. --- -... .- -... .-.. -.--	words
+PROBLEM	.--. .-. --- -... .-.. . --	words
+PROBLEMS	.--. .-. --- -... .-.. . -- ...	words
+PROJECT	.--. .-. --- .--- . -.-. -	words
+PROJECTS	.--. .-. --- .--- . -.-. - ...	words
+PROPAGATION	.--. .-. --- .--. .- --. .- - .. --- -.	words
+PROPERLY	.--. .-. --- .--. . .-. .-.. -.--	words
+PROVINCE	.--. .-. --- ...- .. -. -.-. .	words
+PROVIDE	.--. .-. --- ...- .. -.. .	words
+PROVIDES	.--. .-. --- ...- .. -.. . ...	words
+PROSIGN	.--. .-. --- ... .. --. -.	words
+PROSIGNS	.--. .-. --- ... .. --. -. ...	words
+PAPA	.--. .- .--. .-	words
+EMERGENCY	. -- . .-. --. . -. -.-. -.--	words
+WEEKDAY	.-- . . -.- -.. .- -.--	words
+WEEKDAYS	.-- . . -.- -.. .- -.-- ...	words
+PAPER	.--. .- .--. . .-.	words
+ADC	.- -.. -.-.	radio-terms:receiver
+PART	.--. .- .-. -	words
+PARTNER	.--. .- .-. - -. . .-.	words
+PARK	.--. .- .-. -.-	words
+PARK TO PARK	.--. .- .-. -.- / - --- / .--. .- .-. -.-	phrases:activity
+WEEKEND	.-- . . -.- . -. -..	words
+PARKS	.--. .- .-. -.- ...	words
+WEEKENDS	.-- . . -.- . -. -.. ...	words
+PARDON	.--. .- .-. -.. --- -.	words
+WEEKLY	.-- . . -.- .-.. -.--	words
+PARTICULAR	.--. .- .-. - .. -.-. ..- .-.. .- .-.	words
+PARTICULARLY	.--. .- .-. - .. -.-. ..- .-.. .- .-. .-.. -.--	words
+PARTICIPANTS	.--. .- .-. - .. -.-. .. .--. .- -. - ...	words
+PARTICIPATION	.--. .- .-. - .. -.-. .. .--. .- - .. --- -.	words
+PARTS	.--. .- .-. - ...	words
+PARTIAL	.--. .- .-. - .. .- .-..	words
+PARTIAL CALL	.--. .- .-. - .. .- .-.. / -.-. .- .-.. .-..	radio-terms:operation
+PENCIL	.--. . -. -.-. .. .-..	words
+WE ARE	.-- . / .- .-. .	phrases:chat
+WIND	.-- .. -. -..	words
+WINDOM	.-- .. -. -.. --- --	words
+ANALOG	.- -. .- .-.. --- --.	words
+ANALOGUE	.- -. .- .-.. --- --. ..- .	words
+WINDOW	.-- .. -. -.. --- .--	words
+WINTER	.-- .. -. - . .-.	words
+WINDY	.-- .. -. -.. -.--	words
+PARENTS	.--. .- .-. . -. - ...	words
+PARALLEL	.--. .- .-. .- .-.. .-.. . .-..	words
+WEEKS	.-- . . -.- ...	words
+WEARING	.-- . .- .-. .. -. --.	words
+WINDING	.-- .. -. -.. .. -. --.	words
+WINDINGS	.-- .. -. -.. .. -. --. ...	words
+WIND FROM	.-- .. -. -.. / ..-. .-. --- --	phrases:weather
+ADD	.- -.. -..	words
+WERE	.-- . .-. .	words
+WID	.-- .. -..	abbreviations:conversation
+PLOT	.--. .-.. --- -	words
+PRETTY	.--. .-. . - - -.--	words
+PRACTICE	.--. .-. .- -.-. - .. -.-. .	words
+PRACTICAL	.--. .-. .- -.-. - .. -.-. .- .-..	words
+PRACTICING	.--. .-. .- -.-. - .. -.-. .. -. --.	words
+PRACTICING CW	.--. .-. .- -.-. - .. -.-. .. -. --. / -.-. .--	phrases:tempo
+PRACTISE	.--. .-. .- -.-. - .. ... .	words
+PRACTISING	.--. .-. .- -.-. - .. ... .. -. --.	words
+WID QSB	.-- .. -.. / --.- ... -...	phrases:report
+WELCOME	.-- . .-.. -.-. --- -- .	words
+PAUSE	.--. .- ..- ... .	words
+PAUSES	.--. .- ..- ... . ...	words
+WIDE	.-- .. -.. .	words
+PAST	.--. .- ... -	words
+PREAMBLE	.--. .-. . .- -- -... .-.. .	words
+PREAMP	.--. .-. . .- -- .--.	words
+PRIOR	.--. .-. .. --- .-.	words
+PRIORITY	.--. .-. .. --- .-. .. - -.--	words
+PLAN	.--. .-.. .- -.	words
+PLAY	.--. .-.. .- -.--	words
+PLAYBACK	.--. .-.. .- -.-- -... .- -.-. -.-	words
+PLAYED	.--. .-.. .- -.-- . -..	words
+PLAYING	.--. .-.. .- -.-- .. -. --.	words
+PLACE	.--. .-.. .- -.-. .	words
+PLANNED	.--. .-.. .- -. -. . -..	words
+PLACED	.--. .-.. .- -.-. . -..	words
+PLANNING	.--. .-.. .- -. -. .. -. --.	words
+PLANE	.--. .-.. .- -. .	words
+PREPARED	.--. .-. . .--. .- .-. . -..	words
+PLANS	.--. .-.. .- -. ...	words
+ADDR	.- -.. -.. .-.	abbreviations:message
+PAIR	.--. .- .. .-.	words
+PRINT	.--. .-. .. -. -	words
+PLENTY	.--. .-.. . -. - -.--	words
+PRINTED	.--. .-. .. -. - . -..	words
+PEDAL	.--. . -.. .- .-..	words
+PRINTER	.--. .-. .. -. - . .-.	words
+ADDED	.- -.. -.. . -..	words
+WELL	.-- . .-.. .-..	words
+PLL	.--. .-.. .-..	radio-terms:electronics
+WELL OM	.-- . .-.. .-.. / --- --	phrases:chat
+PLASTIC	.--. .-.. .- ... - .. -.-.	words
+ADDRESS	.- -.. -.. .-. . ... ...	words
+ADDRESSEE	.- -.. -.. .-. . ... ... . .	words
+WITH	.-- .. - ....	words
+PLUG	.--. .-.. ..- --.	words
+WITHOUT	.-- .. - .... --- ..- -	words
+ADDING	.- -.. -.. .. -. --.	words
+ADDITION	.- -.. -.. .. - .. --- -.	words
+ADDITIONAL	.- -.. -.. .. - .. --- -. .- .-..	words
+PLUS	.--. .-.. ..- ...	words
+PREFER	.--. .-. . ..-. . .-.	words
+PREFIX	.--. .-. . ..-. .. -..-	radio-terms:operation,words
+PLEASE	.--. .-.. . .- ... .	words
+PLUS 10	.--. .-.. ..- ... / .---- -----	phrases:report
+PLEASANT	.--. .-.. . .- ... .- -. -	words
+PLEASURE	.--. .-.. . .- ... ..- .-. .	words
+PLS	.--. .-.. ...	abbreviations:conversation,abbreviations:historical
+PREVIOUS	.--. .-. . ...- .. --- ..- ...	words
+PASS	.--. .- ... ...	words
+WITHIN	.-- .. - .... .. -.	words
+PRESENT	.--. .-. . ... . -. -	words
+PASSED	.--. .- ... ... . -..	words
+PRESIDENT	.--. .-. . ... .. -.. . -. -	words
+PRESS	.--. .-. . ... ...	words
+PASSING	.--. .- ... ... .. -. --.	words
+PASSES	.--. .- ... ... . ...	words
+PRESSURE	.--. .-. . ... ... ..- .-. .	words
+ANI	.- -. ..	abbreviations:conversation
+AB	.- -...	abbreviations:copy,locations:CA,locations:section
+WS	.-- ...	abbreviations:historical
+ATV	.- - ...-	radio-terms:mode
+ABT	.- -... -	abbreviations:conversation
+WV	.-- ...-	abbreviations:historical,locations:US,locations:section
+PUT	.--. ..- -	words
+W3GA	.-- ...-- --. .-	repeater:call
+W3ZGD	.-- ...-- --.. --. -..	repeater:call,repeater:text
+P2P	.--. ..--- .--.	radio-terms:operation
+W3YA	.-- ...-- -.-- .-	repeater:call
+P2P P2P	.--. ..--- .--. / .--. ..--- .--.	phrases:activity
+ABOARD	.- -... --- .- .-. -..	words
+ABOUT	.- -... --- ..- -	words
+PUTTING	.--. ..- - - .. -. --.	words
+ADJUST	.- -.. .--- ..- ... -	words
+ADJUSTMENT	.- -.. .--- ..- ... - -- . -. -	words
+ABOVE	.- -... --- ...- .	words
+ABOVE GROUND	.- -... --- ...- . / --. .-. --- ..- -. -..	phrases:antenna
+PEP	.--. . .--.	radio-terms:electronics
+PEAK	.--. . .- -.-	words
+PUNCTUATION	.--. ..- -. -.-. - ..- .- - .. --- -.	words
+PEAKING	.--. . .- -.- .. -. --.	words
+PEAKING AT	.--. . .- -.- .. -. --. / .- -	phrases:report
+PEAKS	.--. . .- -.- ...	words
+PITCH	.--. .. - -.-. ....	words
+ABZO	.- -... --.. ---	regional:es-cw
+PUBLIC	.--. ..- -... .-.. .. -.-.	words
+PUBLICATION	.--. ..- -... .-.. .. -.-. .- - .. --- -.	words
+PUBLISHED	.--. ..- -... .-.. .. ... .... . -..	words
+WEIGHT	.-- . .. --. .... -	words
+WEIGHTING	.-- . .. --. .... - .. -. --.	words
+ADR	.- -.. .-.	abbreviations:message
+PER	.--. . .-.	words
+PICK	.--. .. -.-. -.-	words
+PICKED	.--. .. -.-. -.- . -..	words
+PICKUP	.--. .. -.-. -.- ..- .--.	words
+PERCENT	.--. . .-. -.-. . -. -	words
+PICTURE	.--. .. -.-. - ..- .-. .	words
+PICTURES	.--. .. -.-. - ..- .-. . ...	words
+PFX	.--. ..-. -..-	abbreviations:station
+PFX AGN	.--. ..-. -..- / .- --. -.	phrases:repair
+PURITY	.--. ..- .-. .. - -.--	words
+PULSE	.--. ..- .-.. ... .	words
+WIRE	.-- .. .-. .	words
+WILL	.-- .. .-.. .-..	words
+WILL QRT	.-- .. .-.. .-.. / --.- .-. -	phrases:closing
+WILL QSL	.-- .. .-.. .-.. / --.- ... .-..	phrases:card
+PERFECT	.--. . .-. ..-. . -.-. -	words
+PERSON	.--. . .-. ... --- -.	words
+WIRES	.-- .. .-. . ...	words
+PERHAPS	.--. . .-. .... .- .--. ...	words
+ANS	.- -. ...	abbreviations:copy
+WEST	.-- . ... -	words
+WHO	.-- .... ---	words
+WHOM	.-- .... --- --	words
+WHOSE	.-- .... --- ... .	words
+PIANO	.--. .. .- -. ---	words
+WSPR	.-- ... .--. .-.	radio-terms:mode
+W4DW	.-- ....- -.. .--	repeater:call
+WEVE	.-- . ...- .	words
+PSK	.--. ... -.-	radio-terms:mode
+WHY	.-- .... -.--	words
+W4RNC	.-- ....- .-. -. -.-.	repeater:call
+PSK31	.--. ... -.- ...-- .----	radio-terms:mode
+ABL	.- -... .-..	abbreviations:historical
+WIFE	.-- .. ..-. .	words
+W4IY	.-- ....- .. -.--	repeater:call
+WESTERN	.-- . ... - . .-. -.	words
+ABLE	.- -... .-.. .	words
+W4VA	.-- ....- ...- .-	repeater:call
+PILEUP	.--. .. .-.. . ..- .--.	radio-terms:operation,words
+ADS	.- -.. ...	abbreviations:message,regional:es-cw
+PSE	.--. ... .	abbreviations:conversation
+WHAT	.-- .... .- -	words
+PHOTO	.--. .... --- - ---	words
+PHOTOGRAPH	.--. .... --- - --- --. .-. .- .--. ....	words
+PHOTOGRAPHY	.--. .... --- - --- --. .-. .- .--. .... -.--	words
+PHOTOS	.--. .... --- - --- ...	words
+PHONE	.--. .... --- -. .	words
+PHONES	.--. .... --- -. . ...	words
+PSE QNI	.--. ... . / --.- -. ..	phrases:net
+WHAT ABOUT	.-- .... .- - / .- -... --- ..- -	phrases:chat
+PSE QTH	.--. ... . / --.- - ....	phrases:identity
+PSE QRQ	.--. ... . / --.- .-. --.-	phrases:tempo
+PSE QRX	.--. ... . / --.- .-. -..-	phrases:tempo
+PSE QRS	.--. ... . / --.- .-. ...	phrases:tempo
+WHAT RIG?	.-- .... .- - / .-. .. --. ..--..	phrases:station
+PSE QSY	.--. ... . / --.- ... -.--	phrases:frequency-check
+PSE QSY TO	.--. ... . / --.- ... -.-- / - ---	phrases:net
+PSE QSP	.--. ... . / --.- ... .--.	phrases:net
+PSE QSL	.--. ... . / --.- ... .-..	phrases:copy,regional:ja-cw
+PSE QSL VIA	.--. ... . / --.- ... .-.. / ...- .. .-	phrases:card
+ANSWER	.- -. ... .-- . .-.	words
+W5ZDN	.-- ..... --.. -.. -.	repeater:call
+ANSWERED	.- -. ... .-- . .-. . -..	words
+ANSWERING	.- -. ... .-- . .-. .. -. --.	words
+WHAT IS	.-- .... .- - / .. ...	phrases:chat
+WHEN	.-- .... . -.	words
+PSE K	.--. ... . / -.-	phrases:calling
+PSE KN	.--. ... . / -.- -.	phrases:calling
+PSE <KN>	.--. ... . / -.--.	phrases:calling
+PSE CORRECT	.--. ... . / -.-. --- .-. .-. . -.-. -	phrases:repair
+PSE CALL	.--. ... . / -.-. .- .-.. .-..	phrases:calling
+PSE CALL AGN	.--. ... . / -.-. .- .-.. .-.. / .- --. -.	phrases:repair
+PSE CLASS	.--. ... . / -.-. .-.. .- ... ...	phrases:contest
+PSE CFM	.--. ... . / -.-. ..-. --	phrases:copy
+PSE NAME	.--. ... . / -. .- -- .	phrases:identity
+PSE NR	.--. ... . / -. .-.	phrases:repair
+PSE DX	.--. ... . / -.. -..-	phrases:calling
+PSE NR AGN	.--. ... . / -. .-. / .- --. -.	phrases:repair
+A BIT SLOWER	.- / -... .. - / ... .-.. --- .-- . .-.	phrases:tempo
+WHETHER	.-- .... . - .... . .-.	words
+PSE AGN	.--. ... . / .- --. -.	phrases:repair
+PSE POWER	.--. ... . / .--. --- .-- . .-.	phrases:contest
+PSE WAIT	.--. ... . / .-- .- .. -	phrases:tempo
+WE HAD	.-- . / .... .- -..	phrases:chat
+WHITE	.-- .... .. - .	words
+WHICH	.-- .... .. -.-. ....	words
+WHERE	.-- .... . .-. .	words
+PSE LOG	.--. ... . / .-.. --- --.	phrases:contest
+PSE RPT	.--. ... . / .-. .--. -	phrases:report
+PSE RPT AGN	.--. ... . / .-. .--. - / .- --. -.	phrases:repair
+PSE EXCH	.--. ... . / . -..- -.-. ....	phrases:contest
+PSE REPEAT	.--. ... . / .-. . .--. . .- -	phrases:repair
+WE HAVE	.-- . / .... .- ...- .	phrases:chat
+PSE RELAY	.--. ... . / .-. . .-.. .- -.--	phrases:net
+PHASE	.--. .... .- ... .	words
+PSE RST	.--. ... . / .-. ... -	phrases:report
+PSE RST AGN	.--. ... . / .-. ... - / .- --. -.	phrases:repair
+PSE LIST	.--. ... . / .-.. .. ... -	phrases:net
+WHIP	.-- .... .. .--.	words
+WHILE	.-- .... .. .-.. .	words
+PSE FULL CALL	.--. ... . / ..-. ..- .-.. .-.. / -.-. .- .-.. .-..	phrases:repair
+PSE STANDBY	.--. ... . / ... - .- -. -.. -... -.--	phrases:net
+WISH	.-- .. ... ....	words
+PSE SPELL	.--. ... . / ... .--. . .-.. .-..	phrases:repair
+WHISKEY	.-- .... .. ... -.- . -.--	words
+PSE SECTION	.--. ... . / ... . -.-. - .. --- -.	phrases:contest
+PSE SEND QSL	.--. ... . / ... . -. -.. / --.- ... .-..	phrases:card
+PSE SEND AGN	.--. ... . / ... . -. -.. / .- --. -.	phrases:repair
+EMISSION	. -- .. ... ... .. --- -.	radio-terms:operation
+PSE SFX	.--. ... . / ... ..-. -..-	phrases:repair
+WISHES	.-- .. ... .... . ...	words
+AE	.- .	contest-fields:cut-number
+R	.-.	abbreviations:copy,repeater:courtesy
+AA	.- .-	abbreviations:copy
+<AA>	.-.-	signals:procedure
+ROOM	.-. --- --- --	words
+ROTOR	.-. --- - --- .-.	words
+ROOF	.-. --- --- ..-.	words
+ROMEO	.-. --- -- . ---	words
+ROGER	.-. --- --. . .-.	words
+R OK	.-. / --- -.-	phrases:copy
+ROTATOR	.-. --- - .- - --- .-.	words
+ROTATE	.-. --- - .- - .	words
+ROTATION	.-. --- - .- - .. --- -.	words
+ROCK	.-. --- -.-. -.-	words
+AJD	.- .--- -..	regional:ja-award
+ROD	.-. --- -..	words
+R ON UR	.-. / --- -. / ..- .-.	phrases:copy
+AJA	.- .--- .-	regional:ja-award
+RTTY	.-. - - -.--	radio-terms:mode
+ROAD	.-. --- .- -..	words
+ROPE	.-. --- .--. .	words
+ENOUGH	. -. --- ..- --. ....	words
+ROUGH	.-. --- ..- --. ....	words
+ROUND	.-. --- ..- -. -..	words
+ROUTINE	.-. --- ..- - .. -. .	words
+ROUTES	.-. --- ..- - . ...	words
+AWDH	.- .-- -.. ....	abbreviations:farewell
+APOGEE	.- .--. --- --. . .	radio-terms:propagation
+AWAY	.- .-- .- -.--	words
+AWARD	.- .-- .- .-. -..	words
+AWARDS	.- .-- .- .-. -.. ...	words
+R QRL	.-. / --.- .-. .-..	phrases:frequency-check
+R TNX	.-. / - -. -..-	phrases:copy
+R QSL	.-. / --.- ... .-..	phrases:copy
+APPROX	.- .--. .--. .-. --- -..-	words
+APPROXIMATELY	.- .--. .--. .-. --- -..- .. -- .- - . .-.. -.--	words
+APPRECIATE	.- .--. .--. .-. . -.-. .. .- - .	words
+APPEAR	.- .--. .--. . .- .-.	words
+APPEARED	.- .--. .--. . .- .-. . -..	words
+APPEARS	.- .--. .--. . .- .-. ...	words
+APR	.- .--. .-.	words
+APART	.- .--. .- .-. -	words
+APARTMENT	.- .--. .- .-. - -- . -. -	words
+ENGLAND	. -. --. .-.. .- -. -..	words
+A PAIR OF	.- / .--. .- .. .-. / --- ..-.	phrases:station
+APRS	.- .--. .-. ...	radio-terms:operation
+APRIL	.- .--. .-. .. .-..	words
+ENGLISH	. -. --. .-.. .. ... ....	words
+RMS	.-. -- ...	radio-terms:electronics
+ENGINEER	. -. --. .. -. . . .-.	words
+ENGINEERING	. -. --. .. -. . . .-. .. -. --.	words
+ENN	. -. -.	contest-fields:cut-number
+AR	.- .-.	locations:US,locations:section
++	.-.-.	signals:punctuation
+<AR>	.-.-.	signals:procedure
+ART	.- .-. -	abbreviations:historical
+.	.-.-.-	signals:punctuation
+<AAA>	.-.-.-	signals:punctuation
+ENY	. -. -.--	locations:section
+AROUND	.- .-. --- ..- -. -..	words
+ARQ	.- .-. --.-	radio-terms:mode
+ARGENTINA	.- .-. --. . -. - .. -. .-	words
+<AR> N	.-.-. / -.	frames:radiogram,phrases:net
+<AR> K	.-.-. / -.-	phrases:calling
+ENCODE	. -. -.-. --- -.. .	words
+ENCODER	. -. -.-. --- -.. . .-.	words
+ENTRY	. -. - .-. -.--	words
+ARCTIC	.- .-. -.-. - .. -.-.	words
+ARND	.- .-. -. -..	abbreviations:conversation
+RCD	.-. -.-. -..	abbreviations:historical
+ARTICLE	.- .-. - .. -.-. .-.. .	words
+ARTICLES	.- .-. - .. -.-. .-.. . ...	words
+<AR> B	.-.-. / -...	frames:radiogram,phrases:net
+<AR> B 1	.-.-. / -... / .----	phrases:net
+RCVD	.-. -.-. ...- -..	abbreviations:copy
+ARDF	.- .-. -.. ..-.	radio-terms:operation
+RCVR	.-. -.-. ...- .-.	abbreviations:station
+END	. -. -..	words
+ARE	.- .-. .	words
+AL	.- .-..	locations:US,locations:section
+RX	.-. -..-	abbreviations:station,radio-terms:receiver
+R TU	.-. / - ..-	phrases:copy
+<AR> 1	.-.-. / .----	phrases:net
+A LOT OF	.- / .-.. --- - / --- ..-.	phrases:chat
+A LOOP	.- / .-.. --- --- .--.	phrases:antenna
+ALMOST	.- .-.. -- --- ... -	words
+ALONG	.- .-.. --- -. --.	words
+A LONG TIME	.- / .-.. --- -. --. / - .. -- .	phrases:chat
+A LONG WIRE	.- / .-.. --- -. --. / .-- .. .-. .	phrases:antenna
+ALONE	.- .-.. --- -. .	words
+ALOUD	.- .-.. --- ..- -..	words
+END OF	. -. -.. / --- ..-.	phrases:chat
+ENTITY	. -. - .. - -.--	words
+ENTER	. -. - . .-.	words
+ARE YOU	.- .-. . / -.-- --- ..-	phrases:chat
+ALC	.- .-.. -.-.	radio-terms:receiver
+ARRAY	.- .-. .-. .- -.--	words
+ARRANGE	.- .-. .-. .- -. --. .	words
+ARRANGEMENT	.- .-. .-. .- -. --. . -- . -. -	words
+ARRANGED	.- .-. .-. .- -. --. . -..	words
+ALTERNATE	.- .-.. - . .-. -. .- - .	words
+ENTERED	. -. - . .-. . -..	words
+ARRL	.- .-. .-. .-..	radio-terms:organization
+END BOOK	. -. -.. / -... --- --- -.-	phrases:net
+ALTHOUGH	.- .-.. - .... --- ..- --. ....	words
+ENTITIES	. -. - .. - .. . ...	words
+ARRIVE	.- .-. .-. .. ...- .	words
+ARRIVED	.- .-. .-. .. ...- . -..	words
+ARRIVING	.- .-. .-. .. ...- .. -. --.	words
+RB	.-. -...	regional:es-cw
+AREA	.- .-. . .-	words
+ALWAYS	.- .-.. .-- .- -.-- ...	words
+ALPHA	.- .-.. .--. .... .-	words
+ALPHABET	.- .-.. .--. .... .- -... . -	words
+RBN	.-. -... -.	radio-terms:spotting
+R BK	.-. / -... -.-	phrases:answer
+ENTIRE	. -. - .. .-. .	words
+ENDED	. -. -.. . -..	words
+ALL	.- .-.. .-..	words
+ALL OK	.- .-.. .-.. / --- -.-	phrases:copy
+ALL OK NOW	.- .-.. .-.. / --- -.- / -. --- .--	phrases:repair
+ALL OK HR	.- .-.. .-.. / --- -.- / .... .-.	phrases:copy
+ALLOW	.- .-.. .-.. --- .--	words
+ALL OF	.- .-.. .-.. / --- ..-.	phrases:chat
+ALL COPIED	.- .-.. .-.. / -.-. --- .--. .. . -..	phrases:copy
+ALL THE	.- .-.. .-.. / - .... .	phrases:chat
+ALL THE BEST	.- .-.. .-.. / - .... . / -... . ... -	phrases:chat
+ALL BEFORE	.- .-.. .-.. / -... . ..-. --- .-. .	phrases:repair
+ALL AGN	.- .-.. .-.. / .- --. -.	phrases:repair
+ALREADY	.- .-.. .-. . .- -.. -.--	words
+ALRIGHT	.- .-.. .-. .. --. .... -	words
+ALASKA	.- .-.. .- ... -.- .-	words
+ALL RCVD	.- .-.. .-.. / .-. -.-. ...- -..	phrases:copy
+ENTIRELY	. -. - .. .-. . .-.. -.--	words
+ALL AFTER	.- .-.. .-.. / .- ..-. - . .-.	phrases:repair
+ALL SOLID	.- .-.. .-.. / ... --- .-.. .. -..	phrases:copy
+ALUMINUM	.- .-.. ..- -- .. -. ..- --	words
+ALUMINIUM	.- .-.. ..- -- .. -. .. ..- --	words
+ALIGNMENT	.- .-.. .. --. -. -- . -. -	words
+A LITTLE	.- / .-.. .. - - .-.. .	phrases:chat
+<AR> <SK>	.-.-. / ...-.-	phrases:closing
+ALERTS	.- .-.. . .-. - ...	words
+ALFA	.- .-.. ..-. .-	words
+END FED	. -. -.. / ..-. . -..	phrases:antenna
+ECHO	. -.-. .... ---	words
+ALSO	.- .-.. ... ---	words
+ECHOES	. -.-. .... --- . ...	words
+L	.-..	repeater:courtesy
+LOT	.-.. --- -	words
+LOOK	.-.. --- --- -.-	words
+ENJOY	. -. .--- --- -.--	words
+ENJOYABLE	. -. .--- --- -.-- .- -... .-.. .	words
+ENJOYED	. -. .--- --- -.-- . -..	words
+ENJOYING	. -. .--- --- -.-- .. -. --.	words
+AUTOMATIC	.- ..- - --- -- .- - .. -.-.	words
+AUTOMATICALLY	.- ..- - --- -- .- - .. -.-. .- .-.. .-.. -.--	words
+LOOKED	.-.. --- --- -.- . -..	words
+LOOKING	.-.. --- --- -.- .. -. --.	words
+LOOKS	.-.. --- --- -.- ...	words
+REMOTE	.-. . -- --- - .	words
+LOOP	.-.. --- --- .--.	words
+LOOPS	.-.. --- --- .--. ...	words
+LOG	.-.. --- --.	radio-terms:operation,words
+AUTOPATCH	.- ..- - --- .--. .- - -.-. ....	radio-terms:operation
+LOGGED	.-.. --- --. --. . -..	words
+LOGGED U	.-.. --- --. --. . -.. / ..-	phrases:card
+LOGGING	.-.. --- --. --. .. -. --.	radio-terms:operation,words
+LOGBOOK	.-.. --- --. -... --- --- -.-	words
+REMOVE	.-. . -- --- ...- .	words
+LOGS	.-.. --- --. ...	words
+LOG IS	.-.. --- --. / .. ...	phrases:card
+LOTW	.-.. --- - .--	radio-terms:confirmation,words
+LONG	.-.. --- -. --.	words
+LONG TIME NO HEAR	.-.. --- -. --. / - .. -- . / -. --- / .... . .- .-.	phrases:chat
+LONGER	.-.. --- -. --. . .-.	words
+LONGITUDE	.-.. --- -. --. .. - ..- -.. .	words
+LOCK	.-.. --- -.-. -.-	words
+LOCKED	.-.. --- -.-. -.- . -..	words
+LOCATOR	.-.. --- -.-. .- - --- .-.	words
+LONDON	.-.. --- -. -.. --- -.	words
+LOCATED	.-.. --- -.-. .- - . -..	words
+LOCATION	.-.. --- -.-. .- - .. --- -.	words
+LOCAL	.-.. --- -.-. .- .-..	words
+LOC IS	.-.. --- -.-. / .. ...	phrases:identity
+AUG	.- ..- --.	words
+LOW	.-.. --- .--	words
+LOAD	.-.. --- .- -..	words
+LOWER	.-.. --- .-- . .-.	words
+LOWEST	.-.. --- .-- . ... -	words
+RAGCHEW	.-. .- --. -.-. .... . .--	radio-terms:operation,words
+RAGCHEWING	.-. .- --. -.-. .... . .-- .. -. --.	words
+LOUD	.-.. --- ..- -..	words
+LOUDER	.-.. --- ..- -.. . .-.	words
+LOFT	.-.. --- ..-. -	words
+LOST	.-.. --- ... -	words
+LOVE	.-.. --- ...- .	words
+LOVED	.-.. --- ...- . -..	words
+LOVELY	.-.. --- ...- . .-.. -.--	words
+AUGUST	.- ..- --. ..- ... -	words
+LOSE	.-.. --- ... .	words
+LOSS	.-.. --- ... ...	words
+LOSSES	.-.. --- ... ... . ...	words
+RATE	.-. .- - .	words
+RAN	.-. .- -.	words
+RPT	.-. .--. -	abbreviations:copy
+RPT OK	.-. .--. - / --- -.-	phrases:copy
+REMEMBER	.-. . -- . -- -... . .-.	words
+REMEMBERED	.-. . -- . -- -... . .-. . -..	words
+RANGE	.-. .- -. --. .	words
+RAC	.-. .- -.-.	regional:it-cw
+RPT AGN	.-. .--. - / .- --. -.	phrases:report
+EXTRA	. -..- - .-. .-	words
+RANDOM	.-. .- -. -.. --- --	words
+REMAIN	.-. . -- .- .. -.	words
+REMAINING	.-. . -- .- .. -. .. -. --.	words
+REQUIRED	.-. . --.- ..- .. .-. . -..	words
+REQUIRES	.-. . --.- ..- .. .-. . ...	words
+REMAINS	.-. . -- .- .. -. ...	words
+REQUEST	.-. . --.- ..- . ... -	words
+EXCEPT	. -..- -.-. . .--. -	words
+EXCELLENT	. -..- -.-. . .-.. .-.. . -. -	words
+RPT IS	.-. .--. - / .. ...	phrases:report
+RPT HR	.-. .--. - / .... .-.	phrases:report
+EXTENSION	. -..- - . -. ... .. --- -.	words
+EXCHANGE	. -..- -.-. .... .- -. --. .	words
+EXCHANGING	. -..- -.-. .... .- -. --. .. -. --.	words
+EDGE	. -.. --. .	words
+RATIO	.-. .- - .. ---	words
+AUTUMN	.- ..- - ..- -- -.	words
+RPRT	.-. .--. .-. -	abbreviations:copy
+REGARDS	.-. . --. .- .-. -.. ...	words
+REMIND	.-. . -- .. -. -..	words
+EXTERNAL	. -..- - . .-. -. .- .-..	words
+REMINDER	.-. . -- .. -. -.. . .-.	words
+REGION	.-. . --. .. --- -.	words
+REGULAR	.-. . --. ..- .-.. .- .-.	words
+AUDIO	.- ..- -.. .. ---	words
+RADIO	.-. .- -.. .. ---	words
+RADIOGRAM	.-. .- -.. .. --- --. .-. .- --	words
+RADIOGRAMS	.-. .- -.. .. --- --. .-. .- -- ...	words
+RADIO BLACKOUT	.-. .- -.. .. --- / -... .-.. .- -.-. -.- --- ..- -	radio-terms:propagation
+RADIOS	.-. .- -.. .. --- ...	words
+ENABLED	. -. .- -... .-.. . -..	words
+AUDIBLE	.- ..- -.. .. -... .-.. .	words
+RADIAL	.-. .- -.. .. .- .-..	words
+RADIALS	.-. .- -.. .. .- .-.. ...	words
+RATHER	.-. .- - .... . .-.	words
+AER	.- . .-.	abbreviations:historical
+AF	.- ..-.	radio-terms:receiver
+R R	.-. / .-.	phrases:copy
+AINT	.- .. -. -	words
+RR9O	.-. .-. ----. ---	ibp
+AERONAUTICAL	.- . .-. --- -. .- ..- - .. -.-. .- .-..	words
+EXAMPLE	. -..- .- -- .--. .-.. .	words
+EXACT	. -..- .- -.-. -	words
+EXACTLY	. -..- .- -.-. - .-.. -.--	words
+EXPECT	. -..- .--. . -.-. -	words
+EXPECTED	. -..- .--. . -.-. - . -..	words
+EXPECTING	. -..- .--. . -.-. - .. -. --.	words
+EXPLAIN	. -..- .--. .-.. .- .. -.	words
+EXPLAINED	. -..- .--. .-.. .- .. -. . -..	words
+EXPLAINS	. -..- .--. .-.. .- .. -. ...	words
+EXPEDITION	. -..- .--. . -.. .. - .. --- -.	words
+EXPENSIVE	. -..- .--. . -. ... .. ...- .	words
+EXPERT	. -..- .--. . .-. -	words
+RAPID	.-. .- .--. .. -..	words
+LTR	.-.. - .-.	abbreviations:historical
+RECOMMEND	.-. . -.-. --- -- -- . -. -..	words
+RECORD	.-. . -.-. --- .-. -..	words
+RECORDED	.-. . -.-. --- .-. -.. . -..	words
+RECORDING	.-. . -.-. --- .-. -.. .. -. --.	words
+AURORA	.- ..- .-. --- .-. .-	radio-terms:propagation,words
+AURORAL	.- ..- .-. --- .-. .- .-..	words
+AFC	.- ..-. -.-.	radio-terms:receiver
+RARE	.-. .- .-. .	words
+AFTER	.- ..-. - . .-.	words
+RECENT	.-. . -.-. . -. -	words
+AFTERNOON	.- ..-. - . .-. -. --- --- -.	words
+RECENTLY	.-. . -.-. . -. - .-.. -.--	words
+R ALL	.-. / .- .-.. .-..	phrases:copy
+A INDEX	.- / .. -. -.. . -..-	radio-terms:propagation
+R ALL OK	.-. / .- .-.. .-.. / --- -.-	phrases:copy
+RARELY	.-. .- .-. . .-.. -.--	words
+RECEIPT	.-. . -.-. . .. .--. -	words
+RECEIVE	.-. . -.-. . .. ...- .	words
+RECEIVED	.-. . -.-. . .. ...- . -..	words
+RECEIVER	.-. . -.-. . .. ...- . .-.	words
+RECEIVING	.-. . -.-. . .. ...- .. -. --.	words
+RECEIVERS	.-. . -.-. . .. ...- . .-. ...	words
+RECEIVES	.-. . -.-. . .. ...- . ...	words
+RED	.-. . -..	words
+LX0DMM	.-.. -..- ----- -.. -- --	repeater:call
+LX0LU	.-.. -..- ----- .-.. ..-	repeater:call
+LX0HI	.-.. -..- ----- .... ..	repeater:call
+RAIN	.-. .- .. -.	words
+RR R	.-. .-. / .-.	phrases:copy
+R R R	.-. / .-. / .-.	phrases:copy
+RAINY	.-. .- .. -. -.--	words
+RETURN	.-. . - ..- .-. -.	words
+RETURNED	.-. . - ..- .-. -. . -..	words
+RETURNING	.-. . - ..- .-. -. .. -. --.	words
+EXERCISE	. -..- . .-. -.-. .. ... .	words
+EXERCISES	. -..- . .-. -.-. .. ... . ...	words
+RAIN AND WIND	.-. .- .. -. / .- -. -.. / .-- .. -. -..	phrases:weather
+RAIN ALL DAY	.-. .- .. -. / .- .-.. .-.. / -.. .- -.--	phrases:weather
+RAINING	.-. .- .. -. .. -. --.	words
+AFRICA	.- ..-. .-. .. -.-. .-	words
+AFRICAN	.- ..-. .-. .. -.-. .- -.	words
+RAINFALL	.-. .- .. -. ..-. .- .-.. .-..	words
+RAIN HR	.-. .- .. -. / .... .-.	phrases:weather
+A FEW	.- / ..-. . .--	phrases:chat
+RLP	.-. .-.. .--.	regional:de-contest
+AUSTRALIA	.- ..- ... - .-. .- .-.. .. .-	words
+AUSTRALIAN	.- ..- ... - .-. .- .-.. .. .- -.	words
+RETIREMENT	.-. . - .. .-. . -- . -. -	words
+RETIRED	.-. . - .. .-. . -..	words
+REDUCE	.-. . -.. ..- -.-. .	words
+REDUCED	.-. . -.. ..- -.-. . -..	words
+AFSK	.- ..-. ... -.-	radio-terms:mode
+AERIAL	.- . .-. .. .- .-..	words
+AERIALS	.- . .-. .. .- .-.. ...	words
+RAISE	.-. .- .. ... .	words
+RAISED	.-. .- .. ... . -..	words
+EB	. -...	locations:section
+AS	.- ...	abbreviations:turns,locations:US,words
+RI	.-. ..	locations:US,locations:section
+<AS>	.-...	signals:procedure
+RIT	.-. .. -	radio-terms:receiver
+LET	.-.. . -	words
+LA	.-.. .-	locations:US,locations:section
+LAT	.-.. .- -	words
+RIG	.-. .. --.	abbreviations:station,words
+RUN	.-. ..- -.	words
+LATE	.-.. .- - .	words
+LAYOUT	.-.. .- -.-- --- ..- -	words
+REPORT	.-. . .--. --- .-. -	words
+REPORT AGN	.-. . .--. --- .-. - / .- --. -.	phrases:repair
+REPORTING	.-. . .--. --- .-. - .. -. --.	words
+REPORTS	.-. . .--. --- .-. - ...	words
+LAYER	.-.. .- -.-- . .-.	words
+LANGUAGE	.-.. .- -. --. ..- .- --. .	words
+LANGUAGES	.-.. .- -. --. ..- .- --. . ...	words
+AVC	.- ...- -.-.	radio-terms:receiver
+LAKE	.-.. .- -.- .	words
+LAND	.-.. .- -. -..	words
+RUNNING	.-. ..- -. -. .. -. --.	words
+RUNNING QRP	.-. ..- -. -. .. -. --. / --.- .-. .--.	phrases:station
+RUNNING A	.-. ..- -. -. .. -. --. / .-	phrases:station
+REACH	.-. . .- -.-. ....	words
+REACHED	.-. . .- -.-. .... . -..	words
+REACHING	.-. . .- -.-. .... .. -. --.	words
+READ	.-. . .- -..	words
+LAX	.-.. .- -..-	locations:section
+READOUT	.-. . .- -.. --- ..- -	words
+LETTER	.-.. . - - . .-.	words
+LATER	.-.. .- - . .-.	words
+READY	.-. . .- -.. -.--	words
+READY TO COPY	.-. . .- -.. -.-- / - --- / -.-. --- .--. -.--	phrases:net
+LATITUDE	.-.. .- - .. - ..- -.. .	words
+REPLY	.-. . .--. .-.. -.--	words
+LATELY	.-.. .- - . .-.. -.--	words
+REPLACE	.-. . .--. .-.. .- -.-. .	words
+REPLACED	.-. . .--. .-.. .- -.-. . -..	words
+REPAIR	.-. . .--. .- .. .-.	words
+LETTERS	.-.. . - - . .-. ...	words
+LADDER	.-.. .- -.. -.. . .-.	words
+REPLIED	.-. . .--. .-.. .. . -..	words
+REPEAT	.-. . .--. . .- -	words
+REPEATED	.-. . .--. . .- - . -..	words
+REPEATER	.-. . .--. . .- - . .-.	radio-terms:operation,words
+REPEATING	.-. . .--. . .- - .. -. --.	words
+REPEATERS	.-. . .--. . .- - . .-. ...	words
+READABLE	.-. . .- -.. .- -... .-.. .	words
+READABILITY	.-. . .- -.. .- -... .. .-.. .. - -.--	words
+LPF	.-.. .--. ..-.	radio-terms:receiver
+RIGS	.-. .. --. ...	words
+RUNS	.-. ..- -. ...	words
+LATEST	.-.. .- - . ... -	words
+READ U OK	.-. . .- -.. / ..- / --- -.-	phrases:copy
+READING	.-. . .- -.. .. -. --.	words
+READINGS	.-. . .- -.. .. -. --. ...	words
+READS	.-. . .- -.. ...	words
+RIGHT	.-. .. --. .... -	words
+RIG IS	.-. .. --. / .. ...	phrases:station
+RIG HR	.-. .. --. / .... .-.	phrases:station
+RIG HERE	.-. .. --. / .... . .-. .	phrases:station
+AIR	.- .. .-.	words
+RITE	.-. .. - .	abbreviations:historical
+RF	.-. ..-.	radio-terms:receiver
+ASK	.- ... -.-	words
+LAPTOP	.-.. .- .--. - --- .--.	words
+ENERGY	. -. . .-. --. -.--	words
+LENGTH	.-.. . -. --. - ....	words
+LENGTHS	.-.. . -. --. - .... ...	words
+LARGE	.-.. .- .-. --. .	words
+LARGER	.-.. .- .-. --. . .-.	words
+LARGELY	.-.. .- .-. --. . .-.. -.--	words
+ASKED	.- ... -.- . -..	words
+AIRCRAFT	.- .. .-. -.-. .-. .- ..-. -	words
+REAL	.-. . .- .-..	words
+LEND	.-.. . -. -..	words
+ASKING	.- ... -.- .. -. --.	words
+R FB	.-. / ..-. -...	phrases:copy
+AVENUE	.- ...- . -. ..- .	words
+REALLY	.-. . .- .-.. .-.. -.--	words
+AVAILABLE	.- ...- .- .. .-.. .- -... .-.. .	words
+LED	.-.. . -..	words
+RIDGE	.-. .. -.. --. .	words
+ENUF	. -. ..- ..-.	abbreviations:conversation
+RUF	.-. ..- ..-.	abbreviations:historical
+AVERAGE	.- ...- . .-. .- --. .	words
+RFI	.-. ..-. ..	radio-terms:electronics
+LETS	.-.. . - ...	words
+LAST	.-.. .- ... -	words
+LAST ONE	.-.. .- ... - / --- -. .	phrases:closing
+REASON	.-. . .- ... --- -.	words
+RELAY	.-. . .-.. .- -.--	words
+LAST TWO	.-.. .- ... - / - .-- ---	phrases:repair
+RELAY TO	.-. . .-.. .- -.-- / - ---	phrases:net
+RELAYED	.-. . .-.. .- -.-- . -..	words
+LAST CALL	.-.. .- ... - / -.-. .- .-.. .-..	phrases:closing
+LAST NAME	.-.. .- ... - / -. .- -- .	phrases:identity
+LAST NIGHT	.-.. .- ... - / -. .. --. .... -	phrases:weather
+LAST NITE	.-.. .- ... - / -. .. - .	phrases:weather
+LAST WORD	.-.. .- ... - / .-- --- .-. -..	phrases:repair
+LAST WEEK	.-.. .- ... - / .-- . . -.-	phrases:chat
+LAST PART	.-.. .- ... - / .--. .- .-. -	phrases:repair
+LASTED	.-.. .- ... - . -..	words
+LAST LETTER	.-.. .- ... - / .-.. . - - . .-.	phrases:repair
+LASTS	.-.. .- ... - ...	words
+RIBBON	.-. .. -... -... --- -.	words
+RELIABLE	.-. . .-.. .. .- -... .-.. .	words
+RELIABILITY	.-. . .-.. .. .- -... .. .-.. .. - -.--	words
+RST	.-. ... -	abbreviations:reception
+RST 001	.-. ... - / ----- ----- .----	regional:de-contest
+LIMA	.-.. .. -- .-	words
+RST NM	.-. ... - / -. --	regional:de-contest
+LUCK	.-.. ..- -.-. -.-	words
+LUCKY	.-.. ..- -.-. -.- -.--	words
+LUCKILY	.-.. ..- -.-. -.- .. .-.. -.--	words
+LUNCH	.-.. ..- -. -.-. ....	words
+LITTLE	.-.. .. - - .-.. .	words
+LEAD	.-.. . .- -..	words
+RST DOK	.-. ... - / -.. --- -.-	regional:de-contest
+RST NR	.-. ... - / -. .-.	phrases:contest
+LEADS	.-.. . .- -.. ...	words
+<AS> PSE	.-... / .--. ... .	phrases:tempo
+LIGHT	.-.. .. --. .... -	words
+LIGHTNING	.-.. .. --. .... - -. .. -. --.	words
+LIGHT RAIN	.-.. .. --. .... - / .-. .- .. -.	phrases:weather
+LIGHTS	.-.. .. --. .... - ...	words
+REF	.-. . ..-.	abbreviations:message
+LF	.-.. ..-.	radio-terms:propagation
+RST AGN	.-. ... - / .- --. -.	phrases:report
+RST PSE	.-. ... - / .--. ... .	phrases:report
+LIKE	.-.. .. -.- .	words
+LINK	.-.. .. -. -.-	words
+LEARN	.-.. . .- .-. -.	words
+LINKED	.-.. .. -. -.- . -..	words
+LIKED	.-.. .. -.- . -..	words
+LINKING	.-.. .. -. -.- .. -. --.	words
+LEARNED	.-.. . .- .-. -. . -..	words
+LEARNER	.-.. . .- .-. -. . .-.	words
+LEARNING	.-.. . .- .-. -. .. -. --.	words
+LITRE	.-.. .. - .-. .	words
+LICENCE	.-.. .. -.-. . -. -.-. .	words
+LICENSE	.-.. .. -.-. . -. ... .	words
+LICENSED	.-.. .. -.-. . -. ... . -..	words
+LICENSED IN	.-.. .. -.-. . -. ... . -.. / .. -.	phrases:chat
+LICENSEE	.-.. .. -.-. . -. ... . .	words
+LICENSES	.-.. .. -.-. . -. ... . ...	words
+LIKES	.-.. .. -.- . ...	words
+AHD	.- .... -..	abbreviations:historical
+LINE	.-.. .. -. .	words
+EDITION	. -.. .. - .. --- -.	words
+REF AGN	.-. . ..-. / .- --. -.	phrases:activity
+LITER	.-.. .. - . .-.	words
+LUF	.-.. ..- ..-.	radio-terms:propagation
+ENVELOPE	. -. ...- . .-.. --- .--. .	words
+REFLECTOR	.-. . ..-. .-.. . -.-. - --- .-.	radio-terms:antenna,words
+REFLECTED POWER	.-. . ..-. .-.. . -.-. - . -.. / .--. --- .-- . .-.	radio-terms:antenna
+REFLECTION	.-. . ..-. .-.. . -.-. - .. --- -.	words
+LEAST	.-.. . .- ... -	words
+REFER	.-. . ..-. . .-.	words
+LEAVE	.-.. . .- ...- .	words
+LINEAR	.-.. .. -. . .- .-.	words
+LEAVING	.-.. . .- ...- .. -. --.	words
+REFERENCE	.-. . ..-. . .-. . -. -.-. .	words
+LEAVES	.-.. . .- ...- . ...	words
+LU4AA	.-.. ..- ....- .- .-	ibp
+LIBRARY	.-.. .. -... .-. .- .-. -.--	words
+RST IS	.-. ... - / .. ...	phrases:report
+LINES	.-.. .. -. . ...	words
+RST 599	.-. ... - / ..... ----. ----.	phrases:report
+RST HR	.-. ... - / .... .-.	phrases:report
+RST 5NN	.-. ... - / ..... -. -.	phrases:report
+REF IS	.-. . ..-. / .. ...	phrases:activity
+REST	.-. . ... -	words
+LST	.-.. ... -	abbreviations:historical
+LV	.-.. ...-	abbreviations:historical
+RESTORE	.-. . ... - --- .-. .	words
+RESTORED	.-. . ... - --- .-. . -..	words
+RESONANT	.-. . ... --- -. .- -. -	words
+RESONANCE	.-. . ... --- -. .- -. -.-. .	words
+LVG	.-.. ...- --.	abbreviations:historical
+RESOLUTION	.-. . ... --- .-.. ..- - .. --- -.	words
+RESOURCE	.-. . ... --- ..- .-. -.-. .	words
+RESOURCES	.-. . ... --- ..- .-. -.-. . ...	words
+LSN	.-.. ... -.	abbreviations:copy
+LEFT	.-.. . ..-. -	words
+RHYTHM	.-. .... -.-- - .... --	words
+RESTART	.-. . ... - .- .-. -	words
+RESCUE	.-. . ... -.-. ..- .	words
+LIL	.-.. .. .-..	abbreviations:conversation
+RESTING	.-. . ... - .. -. --.	words
+LSB	.-.. ... -...	radio-terms:mode
+LSN UP	.-.. ... -. / ..- .--.	phrases:frequency-check
+ASIA	.- ... .. .-	words
+RESET	.-. . ... . -	words
+R 599	.-. / ..... ----. ----.	phrases:report
+ASSOCIATION	.- ... ... --- -.-. .. .- - .. --- -.	words
+ASIAN	.- ... .. .- -.	words
+RESPOND	.-. . ... .--. --- -. -..	words
+RESPONSE	.-. . ... .--. --- -. ... .	words
+AHEAD	.- .... . .- -..	words
+LIFT	.-.. .. ..-. -	words
+R 5NN	.-. / ..... -. -.	phrases:report
+R 5NN TU	.-. / ..... -. -. / - ..-	phrases:contest
+RIVER	.-. .. ...- . .-.	words
+LEVER	.-.. . ...- . .-.	words
+LEVEL	.-.. . ...- . .-..	words
+LEVELS	.-.. . ...- . .-.. ...	words
+LIS	.-.. .. ...	abbreviations:station
+LIST	.-.. .. ... -	words
+LIVE	.-.. .. ...- .	words
+LISTEN	.-.. .. ... - . -.	words
+RESEARCH	.-. . ... . .- .-. -.-. ....	words
+LISTED	.-.. .. ... - . -..	words
+LIVED	.-.. .. ...- . -..	words
+RESULT	.-. . ... ..- .-.. -	words
+LISTENED	.-.. .. ... - . -. . -..	words
+RESULTS	.-. . ... ..- .-.. - ...	words
+LISTENING	.-.. .. ... - . -. .. -. --.	words
+LISTEN UP	.-.. .. ... - . -. / ..- .--.	phrases:frequency-check
+LIVING	.-.. .. ...- .. -. --.	words
+LIVES	.-.. .. ...- . ...	words
+ASSUME	.- ... ... ..- -- .	words
+LESS	.-.. . ... ...	words
+LESSON	.-.. . ... ... --- -.	words
+LESSONS	.-.. . ... ... --- -. ...	words
+RESISTOR	.-. . ... .. ... - --- .-.	words
+RESISTANCE	.-. . ... .. ... - .- -. -.-. .	words
+ASSIST	.- ... ... .. ... -	words
+ASSISTANCE	.- ... ... .. ... - .- -. -.-. .	words
+E E	. / .	phrases:closing
+I	..	words
+IT	.. -	words
+U	..-	abbreviations:conversation,contest-fields:cut-number
+IM	.. --	words
+UT	..- -	locations:US,locations:section
+2 M	..--- / --	radio-terms:band
+20 M	..--- ----- / --	radio-terms:band
+IONOSPHERE	.. --- -. --- ... .--. .... . .-. .	words
+2A DX	..--- .- / -.. -..-	contest-fields:field-day
+UTC	..- - -.-.	radio-terms:time
+UTC DAY	..- - -.-. / -.. .- -.--	radio-terms:operation
+IMD	.. -- -..	radio-terms:electronics
+2200 M	..--- ..--- ----- ----- / --	radio-terms:band
+2F	..--- ..-.	contest-fields:field-day
+23 CT	..--- ...-- / -.-. -	contest-fields:sweepstakes
+23 CM	..--- ...-- / -.-. --	radio-terms:band
+25A STX	..--- ..... .- / ... - -..-	contest-fields:field-day
+EWA	. .-- .-	locations:section
+IMAGE	.. -- .- --. .	words
+IMPORTANT	.. -- .--. --- .-. - .- -. -	words
+IMPOSSIBLE	.. -- .--. --- ... ... .. -... .-.. .	words
+IMPROVING	.. -- .--. .-. --- ...- .. -. --.	words
+IMPEDANCE	.. -- .--. . -.. .- -. -.-. .	words
+UNTIL	..- -. - .. .-..	words
+UNDER	..- -. -.. . .-.	words
+UNDERSTOOD	..- -. -.. . .-. ... - --- --- -..	words
+UNDERSTAND	..- -. -.. . .-. ... - .- -. -..	words
+UNDERSTANDING	..- -. -.. . .-. ... - .- -. -.. .. -. --.	words
+EACH	. .- -.-. ....	words
+<IMI>	..--..	signals:punctuation
+?	..--..	signals:punctuation
+EPA	. .--. .-	locations:section
+UNABLE	..- -. .- -... .-.. .	words
+UNREADABLE	..- -. .-. . .- -.. .- -... .-.. .	words
+UNLIS	..- -. .-.. .. ...	abbreviations:station
+UNLESS	..- -. .-.. . ... ...	words
+UNIT	..- -. .. -	words
+UNUN	..- -. ..- -.	words
+UNITED	..- -. .. - . -..	words
+UNITS	..- -. .. - ...	words
+UNUSUAL	..- -. ..- ... ..- .- .-..	words
+UNIFORM	..- -. .. ..-. --- .-. --	words
+UNIVERSAL	..- -. .. ...- . .-. ... .- .-..	words
+UNIVERSITY	..- -. .. ...- . .-. ... .. - -.--	words
+IN	.. -.	locations:US,locations:section,words
+FM	..-. --	abbreviations:conversation,radio-terms:mode,regional:es-cw
+INTO	.. -. - ---	words
+FOOT	..-. --- --- -	words
+FOG	..-. --- --.	words
+FOGGY	..-. --- --. --. -.--	words
+INTO A DIPOLE	.. -. - --- / .- / -.. .. .--. --- .-.. .	phrases:antenna
+INTO A VERTICAL	.. -. - --- / .- / ...- . .-. - .. -.-. .- .-..	phrases:antenna
+FT8	..-. - ---..	radio-terms:mode
+FONE	..-. --- -. .	regional:it-cw
+FOXTROT	..-. --- -..- - .-. --- -	words
+FOX HUNTING	..-. --- -..- / .... ..- -. - .. -. --.	radio-terms:operation
+FONES	..-. --- -. . ...	abbreviations:historical
+FOR	..-. --- .-.	words
+FORM	..-. --- .-. --	words
+FORTY	..-. --- .-. - -.--	words
+FORGOT	..-. --- .-. --. --- -	words
+FORGOTTEN	..-. --- .-. --. --- - - . -.	words
+FOR MANY YEARS	..-. --- .-. / -- .- -. -.-- / -.-- . .- .-. ...	phrases:chat
+FORGET	..-. --- .-. --. . -	words
+FOR THE AWARD	..-. --- .-. / - .... . / .- .-- .- .-. -..	phrases:card
+FORWARD POWER	..-. --- .-. .-- .- .-. -.. / .--. --- .-- . .-.	radio-terms:antenna
+FORECAST	..-. --- .-. . -.-. .- ... -	words
+FOLKS	..-. --- .-.. -.- ...	words
+FOLLOW	..-. --- .-.. .-.. --- .--	words
+FOLLOWING	..-. --- .-.. .-.. --- .-- .. -. --.	words
+FOREIGN	..-. --- .-. . .. --. -.	words
+FOREST	..-. --- .-. . ... -	words
+FOUND	..-. --- ..- -. -..	words
+FOUR	..-. --- ..- .-.	words
+FOURTEEN	..-. --- ..- .-. - . . -.	words
+FOURTH	..-. --- ..- .-. - ....	words
+UP	..- .--.	abbreviations:conversation,radio-terms:operation,regional:es-cw,words
+I KNOW	.. / -.- -. --- .--	phrases:chat
+IT WAS	.. - / .-- .- ...	phrases:chat
+UPDATE	..- .--. -.. .- - .	words
+UPDATED	..- .--. -.. .- - . -..	words
+UPDATES	..- .--. -.. .- - . ...	words
+UP 1	..- .--. / .----	phrases:frequency-check
+UP ABT	..- .--. / .- -... -	phrases:antenna
+UPPER	..- .--. .--. . .-.	words
+UPLINK	..- .--. .-.. .. -. -.-	radio-terms:propagation
+UP 2	..- .--. / ..---	phrases:frequency-check
+UP UP	..- .--. / ..- .--.	phrases:frequency-check
+UP 5	..- .--. / .....	phrases:frequency-check
+EAR	. .- .-.	words
+UR	..- .-.	abbreviations:conversation
+UR TONE	..- .-. / - --- -. .	phrases:report
+UR OP?	..- .-. / --- .--. ..--..	phrases:identity
+UR QTH?	..- .-. / --.- - .... ..--..	phrases:identity
+UR QSL	..- .-. / --.- ... .-..	phrases:card
+URGENT	..- .-. --. . -. -	words
+UR GRID?	..- .-. / --. .-. .. -.. ..--..	phrases:identity
+ICY	.. -.-. -.--	words
+INCOMING	.. -. -.-. --- -- .. -. --.	words
+UR CALL AGN	..- .-. / -.-. .- .-.. .-.. / .- --. -.	phrases:repair
+UR CALL?	..- .-. / -.-. .- .-.. .-.. ..--..	phrases:calling
+UR NAME AGN	..- .-. / -. .- -- . / .- --. -.	phrases:repair
+UR NAME?	..- .-. / -. .- -- . ..--..	phrases:identity
+UR NR	..- .-. / -. .-.	phrases:contest
+ITALY	.. - .- .-.. -.--	words
+INCREASE	.. -. -.-. .-. . .- ... .	words
+INCREASED	.. -. -.-. .-. . .- ... . -..	words
+INCREASING	.. -. -.-. .-. . .- ... .. -. --.	words
+INCLUDING	.. -. -.-. .-.. ..- -.. .. -. --.	words
+EARTH	. .- .-. - ....	words
+INCH	.. -. -.-. ....	words
+ITALIAN	.. - .- .-.. .. .- -.	words
+INCHES	.. -. -.-. .... . ...	words
+ICE	.. -.-. .	words
+URE	..- .-. .	regional:es-cw
+INDOOR	.. -. -.. --- --- .-.	words
+UR WX?	..- .-. / .-- -..- ..--..	phrases:weather
+I CAN	.. / -.-. .- -.	phrases:chat
+UR POWER?	..- .-. / .--. --- .-- . .-. ..--..	phrases:repair
+UR ANT?	..- .-. / .- -. - ..--..	phrases:antenna
+FT UP	..-. - / ..- .--.	phrases:antenna
+INTERNET	.. -. - . .-. -. . -	words
+INTERNATIONAL	.. -. - . .-. -. .- - .. --- -. .- .-..	words
+INTERNAL	.. -. - . .-. -. .- .-..	words
+UR LOC?	..- .-. / .-.. --- -.-. ..--..	phrases:identity
+UR RPT	..- .-. / .-. .--. -	phrases:report
+UR RPRT	..- .-. / .-. .--. .-. -	phrases:report
+EARLY	. .- .-. .-.. -.--	words
+UR RIG?	..- .-. / .-. .. --. ..--..	phrases:station
+INTERFERENCE	.. -. - . .-. ..-. . .-. . -. -.-. .	words
+UR RST	..- .-. / .-. ... -	phrases:report
+UR REF?	..- .-. / .-. . ..-. ..--..	phrases:activity
+UR RST IS	..- .-. / .-. ... - / .. ...	phrases:report
+INTEREST	.. -. - . .-. . ... -	words
+INTERESTED	.. -. - . .-. . ... - . -..	words
+INTERESTING	.. -. - . .-. . ... - .. -. --.	words
+EARLIER	. .- .-. .-.. .. . .-.	words
+FB	..-. -...	abbreviations:conversation
+FB ON	..-. -... / --- -.	phrases:copy
+FB ON UR	..-. -... / --- -. / ..- .-.	phrases:chat
+FB ON UR ANT	..-. -... / --- -. / ..- .-. / .- -. -	phrases:antenna
+FB CONDS	..-. -... / -.-. --- -. -.. ...	phrases:report
+FB COPY	..-. -... / -.-. --- .--. -.--	phrases:copy
+FB CPY	..-. -... / -.-. .--. -.--	phrases:copy
+INDEX	.. -. -.. . -..-	words
+FB DR OM	..-. -... / -.. .-. / --- --	phrases:chat
+EARS	. .- .-. ...	words
+URS	..- .-. ...	abbreviations:conversation
+FT4	..-. - ....-	radio-terms:mode
+INDUCTOR	.. -. -.. ..- -.-. - --- .-.	words
+INDUCTANCE	.. -. -.. ..- -.-. - .- -. -.-. .	words
+INDEED	.. -. -.. . . -..	words
+IN THE	.. -. / - .... .	phrases:chat
+INDIA	.. -. -.. .. .-	words
+INDIAN	.. -. -.. .. .- -.	words
+IN THE GARDEN	.. -. / - .... . / --. .- .-. -.. . -.	phrases:antenna
+FB FB	..-. -... / ..-. -...	phrases:chat
+IN THE CITY	.. -. / - .... . / -.-. .. - -.--	phrases:identity
+IN THE TREES	.. -. / - .... . / - .-. . . ...	phrases:antenna
+UR 449	..- .-. / ....- ....- ----.	phrases:report
+FB FIST	..-. -... / ..-. .. ... -	phrases:station
+UR 599	..- .-. / ..... ----. ----.	phrases:report
+IN THE ATTIC	.. -. / - .... . / .- - - .. -.-.	phrases:antenna
+UR SIG	..- .-. / ... .. --.	phrases:report
+UR SIGNAL	..- .-. / ... .. --. -. .- .-..	phrases:report
+UR 579	..- .-. / ..... --... ----.	phrases:report
+UR SIGS	..- .-. / ... .. --. ...	phrases:report
+UR 5NN	..- .-. / ..... -. -.	phrases:report
+IN THE LOG	.. -. / - .... . / .-.. --- --.	phrases:card
+FB SIGS	..-. -... / ... .. --. ...	phrases:report
+IN THE STATE OF	.. -. / - .... . / ... - .- - . / --- ..-.	phrases:identity
+UR 559	..- .-. / ..... ..... ----.	phrases:report
+IN THE SHACK	.. -. / - .... . / ... .... .- -.-. -.-	phrases:station
+EL	. .-..	regional:es-cw
+ID	.. -..	locations:US,locations:section,words
+FET	..-. . -	radio-terms:electronics
+I DO	.. / -.. ---	phrases:chat
+F10.7	..-. .---- ----- .-.-.- --...	radio-terms:propagation
+F1ZDG	..-. .---- --.. -.. --.	repeater:call
+F1ZDA	..-. .---- --.. -.. .-	repeater:call
+FWD	..-. .-- -..	abbreviations:conversation
+FAMILY	..-. .- -- .. .-.. -.--	words
+INPT	.. -. .--. -	regional:it-cw
+FANTASTIC	..-. .- -. - .- ... - .. -.-.	words
+INACTIVE	.. -. .- -.-. - .. ...- .	words
+FACILITY	..-. .- -.-. .. .-.. .. - -.--	words
+ELMER	. .-.. -- . .-.	radio-terms:operation
+FADE	..-. .- -.. .	words
+INPUT	.. -. .--. ..- -	words
+FADING	..-. .- -.. .. -. --.	words
+FADES	..-. .- -.. . ...	words
+FATHER	..-. .- - .... . .-.	words
+FR	..-. .-.	abbreviations:historical
+FRM	..-. .-. --	regional:es-cw
+FROM	..-. .-. --- --	words
+FROZEN	..-. .-. --- --.. . -.	words
+FRONT	..-. .-. --- -. -	words
+ERROR	. .-. .-. --- .-.	words
+ERRORS	. .-. .-. --- .-. ...	words
+FROST	..-. .-. --- ... -	words
+FAR	..-. .- .-.	words
+FARM	..-. .- .-. --	words
+UFB	..- ..-. -...	abbreviations:conversation
+FALL	..-. .- .-.. .-..	words
+FALLING	..-. .- .-.. .-.. .. -. --.	words
+FALSE	..-. .- .-.. ... .	words
+FED	..-. . -..	words
+FL	..-. .-..	locations:US
+FLOOD	..-. .-.. --- --- -..	words
+FLOWER	..-. .-.. --- .-- . .-.	words
+FLOWERS	..-. .-.. --- .-- . .-. ...	words
+FLORIDA	..-. .-.. --- .-. .. -.. .-	words
+FRANCE	..-. .-. .- -. -.-. .	words
+FRACTION	..-. .-. .- -.-. - .. --- -.	words
+FREQUENCY	..-. .-. . --.- ..- . -. -.-. -.--	words
+FREQUENCIES	..-. .-. . --.- ..- . -. -.-. .. . ...	words
+FREQ IN USE	..-. .-. . --.- / .. -. / ..- ... .	phrases:frequency-check
+F REGION	..-. / .-. . --. .. --- -.	radio-terms:propagation
+FLY	..-. .-.. -.--	words
+FLYING	..-. .-.. -.-- .. -. --.	words
+FRENCH	..-. .-. . -. -.-. ....	words
+FEB	..-. . -...	words
+FREE	..-. .-. . .	words
+FRI	..-. .-. ..	words
+FAST	..-. .- ... -	words
+FLAT	..-. .-.. .- -	words
+FAVORITE	..-. .- ...- --- .-. .. - .	words
+FAVOURITE	..-. .- ...- --- ..- .-. .. - .	words
+FLAGPOLE	..-. .-.. .- --. .--. --- .-.. .	words
+FREEZING	..-. .-. . . --.. .. -. --.	words
+FAIR	..-. .- .. .-.	words
+FAIL	..-. .- .. .-..	words
+FASTER	..-. .- ... - . .-.	words
+FAIRLY	..-. .- .. .-. .-.. -.--	words
+FLEXIBLE	..-. .-.. . -..- .. -... .-.. .	words
+FRIDAY	..-. .-. .. -.. .- -.--	words
+FAILED	..-. .- .. .-.. . -..	words
+FASTEST	..-. .- ... - . ... -	words
+FAILURE	..-. .- .. .-.. ..- .-. .	words
+FLUTTER	..-. .-.. ..- - - . .-.	words
+FLUX	..-. .-.. ..- -..-	words
+ELDER	. .-.. -.. . .-.	words
+FRIEND	..-. .-. .. . -. -..	words
+FRIENDLY	..-. .-. .. . -. -.. .-.. -.--	words
+FRIENDS	..-. .-. .. . -. -.. ...	words
+FRIENDSHIP	..-. .-. .. . -. -.. ... .... .. .--.	words
+FEBRUARY	..-. . -... .-. ..- .- .-. -.--	words
+FAHRENHEIT	..-. .- .... .-. . -. .... . .. -	words
+FRESH	..-. .-. . ... ....	words
+ELE	. .-.. .	regional:es-cw
+ITS	.. - ...	words
+US	..- ...	words
+EAST	. .- ... -	words
+FEET	..-. . . -	words
+FEW	..-. . .--	words
+FUN	..-. ..- -.	words
+ELEMENT	. .-.. . -- . -. -	words
+FUNCTION	..-. ..- -. -.-. - .. --- -.	words
+ELEMENTS	. .-.. . -- . -. - ...	words
+FEATURE	..-. . .- - ..- .-. .	words
+FUTURE	..-. ..- - ..- .-. .	words
+FEATURES	..-. . .- - ..- .-. . ...	words
+FIGURE	..-. .. --. ..- .-. .	words
+FIGURES	..-. .. --. ..- .-. . ...	words
+FER	..-. . .-.	abbreviations:conversation
+IDENT	.. -.. . -. -	words
+EASY	. .- ... -.--	words
+INFO	.. -. ..-. ---	abbreviations:message
+INFORMATION	.. -. ..-. --- .-. -- .- - .. --- -.	words
+INFORMATIONAL	.. -. ..-. --- .-. -- .- - .. --- -. .- .-..	words
+FINGER	..-. .. -. --. . .-.	words
+ELECTRONIC	. .-.. . -.-. - .-. --- -. .. -.-.	words
+ELECTRONICS	. .-.. . -.-. - .-. --- -. .. -.-. ...	words
+ELECTRIC	. .-.. . -.-. - .-. .. -.-.	words
+ELECTRICAL	. .-.. . -.-. - .-. .. -.-. .- .-..	words
+FIND	..-. .. -. -..	words
+FULL	..-. ..- .-.. .-..	words
+FULLY	..-. ..- .-.. .-.. -.--	words
+FULL CALL	..-. ..- .-.. .-.. / -.-. .- .-.. .-..	radio-terms:operation
+FULL CALL PSE	..-. ..- .-.. .-.. / -.-. .- .-.. .-.. / .--. ... .	phrases:repair
+FINDING	..-. .. -. -.. .. -. --.	words
+IDENTIFICATION	.. -.. . -. - .. ..-. .. -.-. .- - .. --- -.	words
+IDENTIFIER	.. -.. . -. - .. ..-. .. . .-.	words
+FINDS	..-. .. -. -.. ...	words
+FEED	..-. . . -..	words
+FINE	..-. .. -. .	words
+FELT	..-. . .-.. -	words
+FIX	..-. .. -..-	words
+EASTER	. .- ... - . .-.	words
+FEET UP	..-. . . - / ..- .--.	phrases:antenna
+EASTERN	. .- ... - . .-. -.	words
+FINAL	..-. .. -. .- .-..	words
+FIXED	..-. .. -..- . -..	words
+FIXING	..-. .. -..- .. -. --.	words
+FINLAND	..-. .. -. .-.. .- -. -..	words
+FERRITE	..-. . .-. .-. .. - .	radio-terms:antenna,words
+USB	..- ... -...	radio-terms:mode
+FEEDPOINT	..-. . . -.. .--. --- .. -. -	words
+FEED POINT	..-. . . -.. / .--. --- .. -. -	radio-terms:antenna
+FEED POINT IMPEDANCE	..-. . . -.. / .--. --- .. -. - / .. -- .--. . -.. .- -. -.-. .	radio-terms:antenna
+INITIAL	.. -. .. - .. .- .-..	words
+INITIALS	.. -. .. - .. .- .-.. ...	words
+FELL	..-. . .-.. .-..	words
+FELLOW	..-. . .-.. .-.. --- .--	words
+FEEDLINE	..-. . . -.. .-.. .. -. .	words
+FEED LINE	..-. . . -.. / .-.. .. -. .	phrases:antenna,radio-terms:antenna
+FUSE	..-. ..- ... .	words
+FEEDER	..-. . . -.. . .-.	words
+FIBRE	..-. .. -... .-. .	words
+FIBER	..-. .. -... . .-.	words
+FEET HIGH	..-. . . - / .... .. --. ....	phrases:antenna
+FINISH	..-. .. -. .. ... ....	words
+FINISHED	..-. .. -. .. ... .... . -..	words
+FINISHING	..-. .. -. .. ... .... .. -. --.	words
+USE	..- ... .	words
+IBP	.. -... .--.	radio-terms:beacon
+USABLE	..- ... .- -... .-.. .	words
+FSK	..-. ... -.-	radio-terms:mode
+FIRMWARE	..-. .. .-. -- .-- .- .-. .	words
+FSK/CW	..-. ... -.- -..-. -.-. .--	radio-terms:mode
+INSTALL	.. -. ... - .- .-.. .-..	words
+INSTALLATION	.. -. ... - .- .-.. .-.. .- - .. --- -.	words
+INSTALLED	.. -. ... - .- .-.. .-.. . -..	words
+INSTRUCTIONS	.. -. ... - .-. ..- -.-. - .. --- -. ...	words
+I DID	.. / -.. .. -..	phrases:chat
+USED	..- ... . -..	words
+FEEL	..-. . . .-..	words
+FIL	..-. .. .-..	abbreviations:historical
+INSTEAD	.. -. ... - . .- -..	words
+INVITATION	.. -. ...- .. - .- - .. --- -.	words
+INVERTED	.. -. ...- . .-. - . -..	words
+INVERTED V	.. -. ...- . .-. - . -.. / ...-	phrases:antenna
+FILTER	..-. .. .-.. - . .-.	words
+FILTERING	..-. .. .-.. - . .-. .. -. --.	words
+FILTERS	..-. .. .-.. - . .-. ...	words
+FILE	..-. .. .-.. .	words
+FILL	..-. .. .-.. .-..	words
+FILLS	..-. .. .-.. .-.. ...	words
+FIRST	..-. .. .-. ... -	words
+FST4	..-. ... - ....-	radio-terms:mode
+FIRST QSO	..-. .. .-. ... - / --.- ... ---	phrases:answer
+FIRST QSO WITH	..-. .. .-. ... - / --.- ... --- / .-- .. - ....	phrases:card
+FIRST CONTACT WITH	..-. .. .-. ... - / -.-. --- -. - .- -.-. - / .-- .. - ....	phrases:card
+FIRST CW QSO	..-. .. .-. ... - / -.-. .-- / --.- ... ---	phrases:tempo
+FIRST NAME	..-. .. .-. ... - / -. .- -- .	phrases:identity
+FIRST TIME	..-. .. .-. ... - / - .. -- .	phrases:answer
+FIRST TIME ON CW	..-. .. .-. ... - / - .. -- . / --- -. / -.-. .--	phrases:tempo
+FIRST TIME IN	..-. .. .-. ... - / - .. -- . / .. -.	phrases:chat
+FIRST TIME HERE	..-. .. .-. ... - / - .. -- . / .... . .-. .	phrases:activity
+FST4W	..-. ... - ....- .--	radio-terms:mode
+FIRST LETTER	..-. .. .-. ... - / .-.. . - - . .-.	phrases:repair
+FEELS	..-. . . .-.. ...	words
+FILES	..-. .. .-.. . ...	words
+IT IS	.. - / .. ...	phrases:chat
+USING	..- ... .. -. --.	words
+FIFTY	..-. .. ..-. - -.--	words
+USING A	..- ... .. -. --. / .-	phrases:station
+USING A BUG	..- ... .. -. --. / .- / -... ..- --.	phrases:station
+USUAL	..- ... ..- .- .-..	words
+USUALLY	..- ... ..- .- .-.. .-.. -.--	words
+FIFTEEN	..-. .. ..-. - . . -.	words
+FIFTH	..-. .. ..-. - ....	words
+FIELD	..-. .. . .-.. -..	words
+IT HAS BEEN	.. - / .... .- ... / -... . . -.	phrases:chat
+ITSELF	.. - ... . .-.. ..-.	words
+ELSE	. .-.. ... .	words
+FIST	..-. .. ... -	abbreviations:conversation,radio-terms:operation,words
+UHF	..- .... ..-.	radio-terms:propagation
+FIVE	..-. .. ...- .	words
+ELEVATION	. .-.. . ...- .- - .. --- -.	words
+ELEVEN	. .-.. . ...- . -.	words
+I THINK	.. / - .... .. -. -.-	phrases:chat
+ELEVENTH	. .-.. . ...- . -. - ....	words
+INSULATOR	.. -. ... ..- .-.. .- - --- .-.	words
+INSULATORS	.. -. ... ..- .-.. .- - --- .-. ...	words
+EASILY	. .- ... .. .-.. -.--	words
+INSIDE	.. -. ... .. -.. .	words
+USEFUL	..- ... . ..-. ..- .-..	words
+FISTS NR	..-. .. ... - ... / -. .-.	phrases:activity
+USES	..- ... . ...	words
+ELSEWHERE	. .-.. ... . .-- .... . .-. .	words
+FISH	..-. .. ... ....	words
+FISHING	..-. .. ... .... .. -. --.	words
+S	...	radio-terms:skcc
+EU	. ..-	abbreviations:reception
+IA	.. .-	locations:US,locations:section
+V	...-	contest-fields:cut-number,radio-terms:quantity
+VT	...- -	locations:US,locations:section
+I AM	.. / .- --	phrases:chat
+SO	... ---	words
+30 M	...-- ----- / --	radio-terms:band
+SMOOTH	... -- --- --- - ....	words
+SOON	... --- --- -.	words
+SOME	... --- -- .	words
+SOMEONE	... --- -- . --- -. .	words
+VOYAGE	...- --- -.-- .- --. .	words
+SOME QRN	... --- -- . / --.- .-. -.	phrases:report
+SOME QSB	... --- -- . / --.- ... -...	phrases:report
+SOMETIMES	... --- -- . - .. -- . ...	words
+SOMEBODY	... --- -- . -... --- -.. -.--	words
+SOMETHING	... --- -- . - .... .. -. --.	words
+VOX	...- --- -..-	radio-terms:electronics
+SOMEWHERE	... --- -- . .-- .... . .-. .	words
+I WOULD	.. / .-- --- ..- .-.. -..	phrases:chat
+SOMEHOW	... --- -- . .... --- .--	words
+SON	... --- -.	words
+SOTA	... --- - .-	radio-terms:operation
+STOP	... - --- .--.	words
+SONG	... --- -. --.	words
+STOPPED	... - --- .--. .--. . -..	words
+STOPS	... - --- .--. ...	words
+STORM	... - --- .-. --	words
+STORMS	... - --- .-. -- ...	words
+STORY	... - --- .-. -.--	words
+SOCKET	... --- -.-. -.- . -	words
+SOTA REF	... --- - .- / .-. . ..-.	phrases:activity
+STORE	... - --- .-. .	words
+VOLT	...- --- .-.. -	words
+STORAGE	... - --- .-. .- --. .	words
+VOLTAGE	...- --- .-.. - .- --. .	words
+VOLTAGES	...- --- .-.. - .- --. . ...	words
+VOLTS	...- --- .-.. - ...	words
+VOLUME	...- --- .-.. ..- -- .	words
+SOCIETY	... --- -.-. .. . - -.--	words
+VOLUNTEER	...- --- .-.. ..- -. - . . .-.	words
+S9 PLUS	... ----. / .--. .-.. ..- ...	phrases:report
+VOICE	...- --- .. -.-. .	words
+IAMBIC	.. .- -- -... .. -.-.	words
+I AM A	.. / .- -- / .-	phrases:chat
+3 CM	...-- / -.-. --	radio-terms:band
+SORRY	... --- .-. .-. -.--	words
+SOLD	... --- .-.. -..	words
+SOLDER	... --- .-.. -.. . .-.	words
+SOLDERING	... --- .-.. -.. . .-. .. -. --.	words
+SOLAR	... --- .-.. .- .-.	words
+SOLAR POWER	... --- .-.. .- .-. / .--. --- .-- . .-.	phrases:station
+SOLAR FLARE	... --- .-.. .- .-. / ..-. .-.. .- .-. .	radio-terms:propagation
+SOLID	... --- .-.. .. -..	words
+SOLID COPY	... --- .-.. .. -.. / -.-. --- .--. -.--	phrases:copy
+SOUND	... --- ..- -. -..	words
+SOUNDED	... --- ..- -. -.. . -..	words
+SOUNDS	... --- ..- -. -.. ...	words
+SOUNDS GOOD	... --- ..- -. -.. ... / --. --- --- -..	phrases:chat
+SOUTH	... --- ..- - ....	words
+SOUTHWEST	... --- ..- - .... .-- . ... -	words
+SOUTHERN	... --- ..- - .... . .-. -.	words
+SOUTHEAST	... --- ..- - .... . .- ... -	words
+I AM IN	.. / .- -- / .. -.	phrases:identity
+SOFT	... --- ..-. -	words
+SOFTWARE	... --- ..-. - .-- .- .-. .	words
+SOURCE	... --- ..- .-. -.-. .	words
+SO FAR	... --- / ..-. .- .-.	phrases:chat
+I JUST	.. / .--- ..- ... -	phrases:chat
+I AM USING	.. / .- -- / ..- ... .. -. --.	phrases:chat
+STN	... - -.	abbreviations:station
+SG	... --.	abbreviations:historical
+3A	...-- .-	contest-fields:field-day
+VY	...- -.--	abbreviations:conversation
+VY GLAD	...- -.-- / --. .-.. .- -..	phrases:answer
+VY GUD TONE	...- -.-- / --. ..- -.. / - --- -. .	phrases:report
+VY 73	...- -.-- / --... ...--	phrases:closing
+VY NOISY	...- -.-- / -. --- .. ... -.--	phrases:report
+VY NICE FIST	...- -.-- / -. .. -.-. . / ..-. .. ... -	phrases:station
+VY WEAK	...- -.-- / .-- . .- -.-	phrases:copy
+3A CT	...-- .- / -.-. -	contest-fields:field-day
+VY LOUD	...- -.-- / .-.. --- ..- -..	phrases:report
+STYLE	... - -.-- .-.. .	words
+VY INTERESTING	...- -.-- / .. -. - . .-. . ... - .. -. --.	phrases:chat
+VY STRONG	...- -.-- / ... - .-. --- -. --.	phrases:report
+VK6RBP	...- -.- -.... .-. -... .--.	ibp
+VY HVY QSB	...- -.-- / .... ...- -.-- / --.- ... -...	phrases:report
+VCO	...- -.-. ---	radio-terms:electronics
+SMALL	... -- .- .-.. .-..	words
+SMALLER	... -- .- .-.. .-.. . .-.	words
+VTRE	...- - .-. .	regional:fr-cw
+VK2RMY	...- -.- ..--- .-. -- -.--	repeater:call
+VK2RMP	...- -.- ..--- .-. -- .--.	frames:repeater-beacon,repeater:call,repeater:fragment
+VK2RGL	...- -.- ..--- .-. --. .-..	repeater:call
+VK2RCH	...- -.- ..--- .-. -.-. ....	repeater:call
+VK2RDO	...- -.- ..--- .-. -.. ---	repeater:call
+S METER	... / -- . - . .-.	radio-terms:receiver
+SQUARE	... --.- ..- .- .-. .	words
+SQUARES	... --.- ..- .- .-. . ...	words
+SQUEEZE	... --.- ..- . . --.. .	words
+SQUELCH	... --.- ..- . .-.. -.-. ....	words
+I WAS	.. / .-- .- ...	phrases:chat
+VCI	...- -.-. ..	regional:fr-cw
+VK5RMK	...- -.- ..... .-. -- -.-	repeater:call
+VK5RMB	...- -.- ..... .-. -- -...	repeater:call
+VK5RKW	...- -.- ..... .-. -.- .--	repeater:call
+VK5RBV	...- -.- ..... .-. -... ...-	repeater:call
+VK5RWR	...- -.- ..... .-. .-- .-.	repeater:call
+VK5RLD	...- -.- ..... .-. .-.. -..	repeater:call
+VK5RAH	...- -.- ..... .-. .- ....	repeater:call
+VK5RLH	...- -.- ..... .-. .-.. ....	repeater:call
+VK5RSB	...- -.- ..... .-. ... -...	repeater:call
+VK5RSA	...- -.- ..... .-. ... .-	repeater:call
+STX	... - -..-	locations:section
+VX	...- -..-	abbreviations:station
+VXO	...- -..- ---	radio-terms:electronics
+33	...-- ...--	abbreviations:farewell
+339	...-- ...-- ----.	radio-terms:report-example
+33 CM	...-- ...-- / -.-. --	radio-terms:band
+I WILL	.. / .-- .. .-.. .-..	phrases:chat
+I WILL QSL	.. / .-- .. .-.. .-.. / --.- ... .-..	phrases:card
+I WILL TRY	.. / .-- .. .-.. .-.. / - .-. -.--	phrases:chat
+I WILL BE	.. / .-- .. .-.. .-.. / -... .	phrases:chat
+EIGHT	. .. --. .... -	words
+EIGHTY	. .. --. .... - -.--	words
+35N	...-- ..... -.	radio-terms:report-example
+EIGHTEEN	. .. --. .... - . . -.	words
+EIGHTH	. .. --. .... - ....	words
+SN	... -.	abbreviations:conversation,regional:it-cw
+<SN>	...-.	signals:ja-switch,signals:procedure
+SK	... -.-	abbreviations:historical,locations:CA,locations:section
+VA	...- .-	locations:US,locations:section
+<SK>	...-.-	signals:procedure
+<VA>	...-.-	signals:procedure
+IRON	.. .-. --- -.	words
+SNOW	... -. --- .--	words
+SNOW ON THE	... -. --- .-- / --- -. / - .... .	phrases:weather
+SNOWY	... -. --- .-- -.--	words
+STAMP	... - .- -- .--.	words
+SNOWING	... -. --- .-- .. -. --.	words
+STAMPS	... - .- -- .--. ...	words
+SNOW HR	... -. --- .-- / .... .-.	phrases:weather
+SYNC	... -.-- -. -.-.	words
+STAGE	... - .- --. .	words
+VE8AT	...- . ---.. .- -	ibp
+STATE	... - .- - .	words
+STAY	... - .- -.--	words
+SKY	... -.- -.--	words
+SKYWAVE	... -.- -.-- .-- .- ...- .	words
+STAYED	... - .- -.-- . -..	words
+STAYING	... - .- -.-- .. -. --.	words
+SKCC	... -.- -.-. -.-.	radio-terms:club
+STACKED	... - .- -.-. -.- . -..	words
+SKCC NR	... -.- -.-. -.-. / -. .-.	phrases:activity
+SKCC NUMBER	... -.- -.-. -.-. / -. ..- -- -... . .-.	phrases:activity
+STAND	... - .- -. -..	words
+VACATION	...- .- -.-. .- - .. --- -.	words
+<SK> CL	...-.- / -.-. .-..	phrases:closing
+STANDBY	... - .- -. -.. -... -.--	words
+STAND BY	... - .- -. -.. / -... -.--	phrases:tempo
+STANDARD	... - .- -. -.. .- .-. -..	words
+STANDING	... - .- -. -.. .. -. --.	words
+STATION	... - .- - .. --- -.	words
+STATIONS	... - .- - .. --- -. ...	words
+STATIC	... - .- - .. -.-.	words
+STATUS	... - .- - ..- ...	words
+SYSTEM	... -.-- ... - . --	words
+SYSTEMS	... -.-- ... - . -- ...	words
+STATES	... - .- - . ...	words
+VE7RBJ	...- . --... .-. -... .---	repeater:call
+STABLE	... - .- -... .-.. .	words
+SK6WW	... -.- -.... .-- .--	repeater:call
+SK6WW/R	... -.- -.... .-- .-- -..-. .-.	repeater:text
+STABILITY	... - .- -... .. .-.. .. - -.--	words
+SC	... -.-.	locations:US,locations:section
+STRONG	... - .-. --- -. --.	words
+STRONGER	... - .-. --- -. --. . .-.	words
+STRONGEST	... - .-. --- -. --. . ... -	words
+STRONG SIG	... - .-. --- -. --. / ... .. --.	phrases:report
+SCOTLAND	... -.-. --- - .-.. .- -. -..	words
+EUROPE	. ..- .-. --- .--. .	words
+EUROPEAN	. ..- .-. --- .--. . .- -.	words
+SCORE	... -.-. --- .-. .	words
+START	... - .- .-. -	words
+STARTED	... - .- .-. - . -..	words
+STARTING	... - .- .-. - .. -. --.	words
+SKED	... -.- . -..	abbreviations:turns,radio-terms:operation,words
+VALLEY	...- .- .-.. .-.. . -.--	words
+STARS	... - .- .-. ...	words
+VARIABLE	...- .- .-. .. .- -... .-.. .	words
+VALUE	...- .- .-.. ..- .	words
+VALUES	...- .- .-.. ..- . ...	words
+VALVE	...- .- .-.. ...- .	words
+VALVES	...- .- .-.. ...- . ...	words
+SND	... -. -..	abbreviations:copy
+<SK> E E	...-.- / . / .	phrases:closing
+SKIMMER	... -.- .. -- -- . .-.	words
+SCATTER	... -.-. .- - - . .-.	words
+STRANGE	... - .-. .- -. --. .	words
+STRAND	... - .-. .- -. -..	words
+STRENGTH	... - .-. . -. --. - ....	words
+SCALE	... -.-. .- .-.. .	words
+VETERAN	...- . - . .-. .- -.	words
+STRAIGHT	... - .-. .- .. --. .... -	words
+STRAIGHT KEY	... - .-. .- .. --. .... - / -.- . -.--	phrases:station,radio-terms:operation
+SCREW	... -.-. .-. . .--	words
+SCREEN	... -.-. .-. . . -.	words
+STREET	... - .-. . . -	words
+STREAM	... - .-. . .- --	words
+VR2B	...- .-. ..--- -...	ibp
+SKIP	... -.- .. .--.	words
+SKILL	... -.- .. .-.. .-..	words
+SKILLS	... -.- .. .-.. .-.. ...	words
+SCV	... -.-. ...-	locations:section
+VLF	...- .-.. ..-.	radio-terms:propagation
+SCIENCE	... -.-. .. . -. -.-. .	words
+VE6CNP	...- . -.... -.-. -. .--.	repeater:call
+SCHOOL	... -.-. .... --- --- .-..	words
+SKIES	... -.- .. . ...	words
+SCHEDULE	... -.-. .... . -.. ..- .-.. .	words
+SCHEDULED	... -.-. .... . -.. ..- .-.. . -..	words
+IL	.. .-..	locations:US,locations:section
+SD	... -..	locations:US,locations:section
+VI	...- ..	locations:US,locations:section
+SNW	... -. .--	abbreviations:reception
+SNJ	... -. .---	locations:section
+SDG	... -.. --.	locations:section
+VUCC	...- ..- -.-. -.-.	radio-terms:propagation
+STEADY	... - . .- -.. -.--	words
+STUDY	... - ..- -.. -.--	words
+STUDYING	... - ..- -.. -.-- .. -. --.	words
+STUDENT	... - ..- -.. . -. -	words
+STUDENTS	... - ..- -.. . -. - ...	words
+VFO	...- ..-. ---	radio-terms:receiver
+S/N	... -..-. -.	radio-terms:electronics
+VERY	...- . .-. -.--	words
+VERY GOOD	...- . .-. -.-- / --. --- --- -..	phrases:chat
+VICTOR	...- .. -.-. - --- .-.	words
+VERY NICE	...- . .-. -.-- / -. .. -.-. .	phrases:chat
+VERY WEAK	...- . .-. -.-- / .-- . .- -.-	phrases:copy
+STICK	... - .. -.-. -.-	words
+VERTICAL	...- . .-. - .. -.-. .- .-..	words
+VFDB	...- ..-. -.. -...	regional:de-contest
+VIDEO	...- .. -.. . ---	words
+VERIFY	...- . .-. .. ..-. -.--	words
+VERIFICATION	...- . .-. .. ..-. .. -.-. .- - .. --- -.	words
+VERSION	...- . .-. ... .. --- -.	words
+SB	... -...	locations:section
+VS	...- ...	regional:fr-cw
+VIA	...- .. .-	words
+VE2CRA	...- . ..--- -.-. .-. .-	repeater:call
+I REPEAT	.. / .-. . .--. . .- -	phrases:repair
+VIA BURO	...- .. .- / -... ..- .-. ---	phrases:card
+VIA BUREAU	...- .. .- / -... ..- .-. . .- ..-	phrases:card
+VIA THE BUREAU	...- .. .- / - .... . / -... ..- .-. . .- ..-	phrases:card
+SDR	... -.. .-.	radio-terms:equipment
+VIA LOTW	...- .. .- / .-.. --- - .--	phrases:card
+VIA LONG PATH	...- .. .- / .-.. --- -. --. / .--. .- - ....	phrases:report
+ILL	.. .-.. .-..	words
+STEEL	... - . . .-..	words
+EFFECT	. ..-. ..-. . -.-. -	words
+EFFECTS	. ..-. ..-. . -.-. - ...	words
+EFFECTIVE	. ..-. ..-. . -.-. - .. ...- .	words
+EFFECTIVELY	. ..-. ..-. . -.-. - .. ...- . .-.. -.--	words
+IRELAND	.. .-. . .-.. .- -. -..	words
+EFFICIENT	. ..-. ..-. .. -.-. .. . -. -	words
+EFFICIENCY	. ..-. ..-. .. -.-. .. . -. -.-. -.--	words
+STILL	... - .. .-.. .-..	words
+VILLAGE	...- .. .-.. .-.. .- --. .	words
+VE3KFR	...- . ...-- -.- ..-. .-.	repeater:call
+VSWR	...- ... .-- .-.	radio-terms:antenna
+VE3RTR	...- . ...-- .-. - .-.	repeater:call
+VE3SKY	...- . ...-- ... -.- -.--	repeater:call
+I LIKE	.. / .-.. .. -.- .	phrases:chat
+EITHER	. .. - .... . .-.	words
+VHF	...- .... ..-.	radio-terms:propagation
+VE5YQR	...- . ..... -.-- --.- .-.	repeater:call
+VISIT	...- .. ... .. -	words
+VISITOR	...- .. ... .. - --- .-.	words
+VISITED	...- .. ... .. - . -..	words
+VISITING	...- .. ... .. - .. -. --.	words
+VE5REC	...- . ..... .-. . -.-.	repeater:call
+I LIVE IN	.. / .-.. .. ...- . / .. -.	phrases:identity
+VE5UHF	...- . ..... ..- .... ..-.	repeater:call
+ES	. ...	abbreviations:conversation,radio-terms:propagation
+II	.. ..	abbreviations:copy
+SET	... . -	words
+SA	... .-	abbreviations:conversation,regional:it-cw
+4	....-	contest-fields:cut-number
+SAT	... .- -	words
+SW	... .--	abbreviations:reception
+HM	.... --	abbreviations:historical
+HOT	.... --- -	words
+40 M	....- ----- / --	radio-terms:band
+HOME	.... --- -- .	words
+HOMEMADE	.... --- -- . -- .- -.. .	words
+HOME MADE	.... --- -- . / -- .- -.. .	phrases:station
+HOMEBREW	.... --- -- . -... .-. . .--	words
+HOME BREW	.... --- -- . / -... .-. . .--	phrases:station
+HOMEBREW RIG	.... --- -- . -... .-. . .-- / .-. .. --.	phrases:station
+HOMEBUILT	.... --- -- . -... ..- .. .-.. -	words
+HONOR	.... --- -. --- .-.	words
+HONOUR	.... --- -. --- ..- .-.	words
+HOTEL	.... --- - . .-..	words
+HOBBY	.... --- -... -... -.--	words
+HOBBIES	.... --- -... -... .. . ...	words
+HOT ES DRY	.... --- - / . ... / -.. .-. -.--	phrases:weather
+SAME	... .- -- .	words
+HOW	.... --- .--	words
+HOW NOW?	.... --- .-- / -. --- .-- ..--..	phrases:copy
+HOW COPY?	.... --- .-- / -.-. --- .--. -.-- ..--..	phrases:copy
+HOW DO YOU	.... --- .-- / -.. --- / -.-- --- ..-	phrases:chat
+HOW ABOUT	.... --- .-- / .- -... --- ..- -	phrases:chat
+HOW ARE YOU?	.... --- .-- / .- .-. . / -.-- --- ..- ..--..	phrases:chat
+HOPE	.... --- .--. .	words
+HOPED	.... --- .--. . -..	words
+SAMPLE	... .- -- .--. .-.. .	words
+SAMPLING	... .- -- .--. .-.. .. -. --.	words
+HOPING	.... --- .--. .. -. --.	words
+HOWEVER	.... --- .-- . ...- . .-.	words
+HOPEFULLY	.... --- .--. . ..-. ..- .-.. .-.. -.--	words
+HOPES	.... --- .--. . ...	words
+HOW HAVE YOU BEEN?	.... --- .-- / .... .- ...- . / -.-- --- ..- / -... . . -. ..--..	phrases:chat
+SAME TIME	... .- -- . / - .. -- .	phrases:closing
+SAME TIME TOMORROW	... .- -- . / - .. -- . / - --- -- --- .-. .-. --- .--	phrases:closing
+HOLD	.... --- .-.. -..	words
+HOLDING	.... --- .-.. -.. .. -. --.	words
+HORIZON	.... --- .-. .. --.. --- -.	words
+HORIZONTAL	.... --- .-. .. --.. --- -. - .- .-..	words
+HOLIDAY	.... --- .-.. .. -.. .- -.--	words
+HOLIDAYS	.... --- .-.. .. -.. .- -.-- ...	words
+HORSE	.... --- .-. ... .	words
+HOUR	.... --- ..- .-.	words
+HOURS	.... --- ..- .-. ...	words
+SAME AS	... .- -- . / .- ...	phrases:chat
+HOUSE	.... --- ..- ... .	words
+SJV	... .--- ...-	locations:section
+SAME FREQ	... .- -- . / ..-. .-. . --.-	phrases:closing
+SAME HR	... .- -- . / .... .-.	phrases:chat
+SAME HERE	... .- -- . / .... . .-. .	phrases:chat
+EVY	. ...- -.--	abbreviations:historical
+SAY	... .- -.--	words
+SPOT	... .--. --- -	radio-terms:operation,words
+SPOTTED	... .--. --- - - . -..	words
+SPOKE	... .--. --- -.- .	words
+SPOTS	... .--. --- - ...	words
+SPORT	... .--. --- .-. -	words
+SPORADIC	... .--. --- .-. .- -.. .. -.-.	words
+SAY AGN	... .- -.-- / .- --. -.	phrases:repair
+SAYING	... .- -.-- .. -. --.	words
+SAYS	... .- -.-- ...	words
+SWR	... .-- .-.	radio-terms:antenna
+SWL	... .-- .-..	abbreviations:station,radio-terms:operation
+SWR IS	... .-- .-. / .. ...	phrases:antenna
+SEMI	... . -- ..	words
+SEZ	... . --..	abbreviations:conversation
+HZ	.... --..	radio-terms:quantity
+SPACE	... .--. .- -.-. .	words
+SPACING	... .--. .- -.-. .. -. --.	words
+SWITCH	... .-- .. - -.-. ....	words
+SPACES	... .--. .- -.-. . ...	words
+SWITCHED	... .-- .. - -.-. .... . -..	words
+SWITCHING	... .-- .. - -.-. .... .. -. --.	words
+SWITCHES	... .-- .. - -.-. .... . ...	words
+4X6TU	....- -..- -.... - ..-	ibp
+SPANISH	... .--. .- -. .. ... ....	words
+SPENT	... .--. . -. -	words
+SETTING	... . - - .. -. --.	words
+SWING	... .-- .. -. --.	words
+SETTINGS	... . - - .. -. --. ...	words
+SPECTRUM	... .--. . -.-. - .-. ..- --	words
+SATURDAY	... .- - ..- .-. -.. .- -.--	words
+SPEND	... .--. . -. -..	words
+SPARE	... .--. .- .-. .	words
+SPENDING	... .--. . -. -.. .. -. --.	words
+SPECIAL	... .--. . -.-. .. .- .-..	words
+SPECIAL EVENT	... .--. . -.-. .. .- .-.. / . ...- . -. -	phrases:activity
+SPECIFIC	... .--. . -.-. .. ..-. .. -.-.	words
+SPAIN	... .--. .- .. -.	words
+SPLATTER	... .--. .-.. .- - - . .-.	words
+SPRING	... .--. .-. .. -. --.	words
+SATELLITE	... .- - . .-.. .-.. .. - .	words
+SATELLITES	... .- - . .-.. .-.. .. - . ...	words
+SPLIT	... .--. .-.. .. -	radio-terms:operation,words
+SPLIT PILEUP	... .--. .-.. .. - / .--. .. .-.. . ..- .--.	radio-terms:operation
+SPLIT UP	... .--. .-.. .. - / ..- .--.	phrases:frequency-check
+SPEAK	... .--. . .- -.-	words
+SPEAKER	... .--. . .- -.- . .-.	words
+SPEAKING	... .--. . .- -.- .. -. --.	words
+SPEED	... .--. . . -..	words
+SPEED OK?	... .--. . . -.. / --- -.- ..--..	phrases:tempo
+SPELL	... .--. . .-.. .-..	words
+SPELLING	... .--. . .-.. .-.. .. -. --.	words
+ES 73	. ... / --... ...--	phrases:closing
+EVE	. ...- .	abbreviations:conversation
+IF	.. ..-.	radio-terms:receiver,words
+SAE	... .- .	abbreviations:message
+SENT	... . -. -	words
+SAW	... .- .--	words
+EVEN	. ...- . -.	words
+EVENT	. ...- . -. -	words
+SRY	... .-. -.--	abbreviations:conversation
+HNY	.... -. -.--	abbreviations:farewell
+SECOND	... . -.-. --- -. -..	words
+SECONDARY	... . -.-. --- -. -.. .- .-. -.--	words
+SECONDS	... . -.-. --- -. -.. ...	words
+HNY ES 73	.... -. -.-- / . ... / --... ...--	phrases:closing
+SECTION	... . -.-. - .. --- -.	words
+EVENTS	. ...- . -. - ...	words
+SEND	... . -. -..	words
+SEC AGN	... . -.-. / .- --. -.	phrases:contest
+SECRETARY	... . -.-. .-. . - .- .-. -.--	words
+EVENING	. ...- . -. .. -. --.	words
+EVENINGS	. ...- . -. .. -. --. ...	words
+SENDING	... . -. -.. .. -. --.	words
+SENDS	... . -. -.. ...	words
+SED	... . -..	abbreviations:conversation,regional:it-cw
+SL	... .-..	regional:it-cw
+HD	.... -..	abbreviations:historical
+SLOW	... .-.. --- .--	words
+SLOW DOWN	... .-.. --- .-- / -.. --- .-- -.	phrases:tempo
+SLOWLY	... .-.. --- .-- .-.. -.--	words
+SLOPE	... .-.. --- .--. .	words
+SLOWER	... .-.. --- .-- . .-.	words
+SLOPER	... .-.. --- .--. . .-.	words
+SLOWEST	... .-.. --- .-- . ... -	words
+EIRP	. .. .-. .--.	radio-terms:electronics
+EVER	. ...- . .-.	words
+4U1UN	....- ..- .---- ..- -.	ibp
+SETUP	... . - ..- .--.	words
+EVERY	. ...- . .-. -.--	words
+EVERYONE	. ...- . .-. -.-- --- -. .	words
+EVERYBODY	. ...- . .-. -.-- -... --- -.. -.--	words
+EVERY DAY	. ...- . .-. -.-- / -.. .- -.--	phrases:chat
+EVERYTHING	. ...- . .-. -.-- - .... .. -. --.	words
+EVERYWHERE	. ...- . .-. -.-- .-- .... . .-. .	words
+SAID	... .- .. -..	words
+SAFE	... .- ..-. .	words
+SLD	... .-.. -..	regional:es-cw,regional:it-cw
+SAFETY	... .- ..-. . - -.--	words
+SLD CPY	... .-.. -.. / -.-. .--. -.--	phrases:copy
+SETS	... . - ...	words
+SRI	... .-. ..	abbreviations:conversation
+SRI MY FAULT	... .-. .. / -- -.-- / ..-. .- ..- .-.. -	phrases:repair
+SRI QRM	... .-. .. / --.- .-. --	phrases:report
+SRI QRL	... .-. .. / --.- .-. .-..	phrases:frequency-check
+SRI QSB	... .-. .. / --.- ... -...	phrases:repair
+SRI MUST GO	... .-. .. / -- ..- ... - / --. ---	phrases:closing
+4S7B	....- ... --... -...	ibp
+SRI MISSED	... .-. .. / -- .. ... ... . -..	phrases:repair
+SRI NO CPY	... .-. .. / -. --- / -.-. .--. -.--	phrases:repair
+SAIL	... .- .. .-..	words
+SAILING	... .- .. .-.. .. -. --.	words
+SRI DUPE	... .-. .. / -.. ..- .--. .	phrases:contest
+SASE	... .- ... .	abbreviations:message
+44	....- ....-	abbreviations:farewell
+449	....- ....- ----.	radio-terms:report-example
+SENSOR	... . -. ... --- .-.	words
+SRI ABT	... .-. .. / .- -... -	phrases:repair
+I USED TO	.. / ..- ... . -.. / - ---	phrases:chat
+I USE A	.. / ..- ... . / .-	phrases:station
+459	....- ..... ----.	radio-terms:report-example
+SLEEP	... .-.. . . .--.	words
+SRI FOR	... .-. .. / ..-. --- .-.	phrases:repair
+SRI ERROR	... .-. .. / . .-. .-. --- .-.	phrases:repair
+IS	.. ...	words
+SEE	... . .	words
+HE	.... .	words
+SEA	... . .-	words
+SIT	... .. -	words
+SEEM	... . . --	words
+HW	.... .--	abbreviations:copy
+SUM	... ..- --	abbreviations:conversation
+HAM	.... .- --	abbreviations:station,words
+SUMMIT	... ..- -- -- .. -	words
+SUMMIT TO SUMMIT	... ..- -- -- .. - / - --- / ... ..- -- -- .. -	phrases:activity
+SUMMER	... ..- -- -- . .-.	words
+SUMMIT REF	... ..- -- -- .. - / .-. . ..-.	radio-terms:operation
+599	..... ----. ----.	radio-terms:report-example
+599 001	..... ----. ----. / ----- ----- .----	contest-fields:arrl-10m,contest-fields:cq-wpx,contest-fields:rdxc
+599 001 IO91AA	..... ----. ----. / ----- ----- .---- / .. --- ----. .---- .- .-	contest-fields:iaru-r1-vhf
+599 003 JO20DB	..... ----. ----. / ----- ----- ...-- / .--- --- ..--- ----- -.. -...	contest-fields:iaru-r1-vhf
+599 08	..... ----. ----. / ----- ---..	contest-fields:cq-ww
+599 01	..... ----. ----. / ----- .----	contest-fields:all-asian
+599 012	..... ----. ----. / ----- .---- ..---	contest-fields:arrl-10m
+599 023	..... ----. ----. / ----- ..--- ...--	contest-fields:cq-wpx,contest-fields:rdxc
+599 03	..... ----. ----. / ----- ...--	contest-fields:cq-ww
+599 05	..... ----. ----. / ----- .....	contest-fields:cq-ww
+599 ON	..... ----. ----. / --- -.	contest-fields:arrl-dx,contest-fields:rac-winter
+599K	..... ----. ----. -.-	radio-terms:report-example
+599X	..... ----. ----. -..-	radio-terms:report-example
+599 BC	..... ----. ----. / -... -.-.	contest-fields:arrl-10m,contest-fields:rac-winter
+599 NS	..... ----. ----. / -. ...	contest-fields:rac-winter
+599 100	..... ----. ----. / .---- ----- -----	contest-fields:arrl-dx
+599 102	..... ----. ----. / .---- ----- ..---	contest-fields:cq-wpx
+599 1K	..... ----. ----. / .---- -.-	contest-fields:arrl-dx
+599 14	..... ----. ----. / .---- ....-	contest-fields:cq-ww
+599 15	..... ----. ----. / .---- .....	contest-fields:iaru-hf
+599 1500	..... ----. ----. / .---- ..... ----- -----	contest-fields:arrl-dx
+599 AC	..... ----. ----. / .- -.-.	contest-fields:iaru-hf
+599 AB	..... ----. ----. / .- -...	contest-fields:arrl-dx
+599 R1	..... ----. ----. / .-. .----	contest-fields:arrl-10m,contest-fields:iaru-hf
+599 R2	..... ----. ----. / .-. ..---	contest-fields:arrl-10m,contest-fields:iaru-hf
+599 R3	..... ----. ----. / .-. ...--	contest-fields:arrl-10m,contest-fields:iaru-hf
+599 25	..... ----. ----. / ..--- .....	contest-fields:all-asian
+599FM	..... ----. ----. ..-. --	regional:fr-contest
+599FG	..... ----. ----. ..-. --.	regional:fr-contest
+599FY	..... ----. ----. ..-. -.--	regional:fr-contest
+599 30	..... ----. ----. / ...-- -----	contest-fields:all-asian
+599 IARU	..... ----. ----. / .. .- .-. ..-	contest-fields:iaru-hf
+599 40	..... ----. ----. / ....- -----	contest-fields:cq-ww
+599 45	..... ----. ----. / ....- .....	contest-fields:all-asian
+599 599	..... ----. ----. / ..... ----. ----.	phrases:report
+599 5W	..... ----. ----. / ..... .--	contest-fields:arrl-dx
+59N	..... ----. -.	radio-terms:report-example
+HW MUCH PWR?	.... .-- / -- ..- -.-. .... / .--. .-- .-. ..--..	phrases:station
+HW COPY?	.... .-- / -.-. --- .--. -.-- ..--..	phrases:copy
+HW CPY?	.... .-- / -.-. .--. -.-- ..--..	phrases:copy
+HW CPI?	.... .-- / -.-. .--. .. ..--..	phrases:copy
+589	..... ---.. ----.	radio-terms:report-example
+HW DO U CPY?	.... .-- / -.. --- / ..- / -.-. .--. -.-- ..--..	phrases:copy
+HW NW?	.... .-- / -. .-- ..--..	phrases:copy
+58N	..... ---.. -.	radio-terms:report-example
+HAMFEST	.... .- -- ..-. . ... -	words
+S2S	... ..--- ...	radio-terms:operation
+HAMS	.... .- -- ...	words
+HAZE	.... .- --.. .	words
+S2S S2S	... ..--- ... / ... ..--- ...	phrases:activity
+SEP	... . .--.	words
+SIG	... .. --.	abbreviations:reception
+SUN	... ..- -.	words
+SEPT	... . .--. -	words
+HW WX?	.... .-- / .-- -..- ..--..	phrases:weather
+SIMPLY	... .. -- .--. .-.. -.--	words
+SIMPLE	... .. -- .--. .-.. .	words
+SIMPLEX	... .. -- .--. .-.. . -..-	radio-terms:operation,words
+SIMPLEX PILEUP	... .. -- .--. .-.. . -..- / .--. .. .-.. . ..- .--.	radio-terms:operation
+HW ABT UR	.... .-- / .- -... - / ..- .-.	phrases:copy
+HW ABT U?	.... .-- / .- -... - / ..- ..--..	phrases:copy
+SIGN	... .. --. -.	words
+SEPTEMBER	... . .--. - . -- -... . .-.	words
+SUNNY	... ..- -. -. -.--	words
+SUNNY ES WARM	... ..- -. -. -.-- / . ... / .-- .- .-. --	phrases:weather
+HAND	.... .- -. -..	words
+SIGNATURE	... .. --. -. .- - ..- .-. .	words
+HANDKEY	.... .- -. -.. -.- . -.--	words
+SIGNAL	... .. --. -. .- .-..	words
+SIGNALS	... .. --. -. .- .-.. ...	words
+SUNDAY	... ..- -. -.. .- -.--	words
+HANDWRITING	.... .- -. -.. .-- .-. .. - .. -. --.	words
+SIGNING	... .. --. -. .. -. --.	words
+HW R U?	.... .-- / .-. / ..- ..--..	phrases:chat
+HANDLE	.... .- -. -.. .-.. .	words
+HANDLING	.... .- -. -.. .-.. .. -. --.	words
+SIGNS	... .. --. -. ...	words
+SUCH	... ..- -.-. ....	words
+HANDSET	.... .- -. -.. ... . -	words
+HANDHELD	.... .- -. -.. .... . .-.. -..	words
+HANDHELDS	.... .- -. -.. .... . .-.. -.. ...	words
+HAD	.... .- -..	words
+HPE	.... .--. .	abbreviations:conversation
+SEPARATE	... . .--. .- .-. .- - .	words
+HPE CU	.... .--. . / -.-. ..-	phrases:closing
+SIMULATED	... .. -- ..- .-.. .- - . -..	words
+HPE CUAGN	.... .--. . / -.-. ..- .- --. -.	phrases:closing,regional:es-cw
+HPE CU AGN	.... .--. . / -.-. ..- / .- --. -.	phrases:closing
+ESPECIALLY	. ... .--. . -.-. .. .- .-.. .-.. -.--	words
+SUNRISE	... ..- -. .-. .. ... .	words
+SEEMS	... . . -- ...	words
+SIZE	... .. --.. .	words
+579	..... --... ----.	radio-terms:report-example
+579C	..... --... ----. -.-.	radio-terms:report-example
+579 123 IN55CC	..... --... ----. / .---- ..--- ...-- / .. -. ..... ..... -.-. -.-.	contest-fields:iaru-r1-vhf
+579 579	..... --... ----. / ..... --... ----.	phrases:report
+HPF	.... .--. ..-.	radio-terms:receiver
+57N	..... --... -.	radio-terms:report-example
+SIMILAR	... .. -- .. .-.. .- .-.	words
+SIGS	... .. --. ...	abbreviations:reception
+SIGS DOWN	... .. --. ... / -.. --- .-- -.	phrases:report
+SUNSET	... ..- -. ... . -	words
+HW IS MY	.... .-- / .. ... / -- -.--	phrases:copy
+SUNSPOT	... ..- -. ... .--. --- -	words
+SUNSPOTS	... ..- -. ... .--. --- - ...	words
+5Z4B	..... --.. ....- -...	ibp
+HW HIGH?	.... .-- / .... .. --. .... ..--..	phrases:antenna
+SIGS UP	... .. --. ... / ..- .--.	phrases:report
+SIGS HR	... .. --. ... / .... .-.	phrases:report
+SUNSHINE	... ..- -. ... .... .. -. .	words
+IVE	.. ...- .	words
+SEEN	... . . -.	words
+SITE	... .. - .	words
+SF	... ..-.	locations:section
+HR	.... .-.	abbreviations:conversation
+ISNT	.. ... -. -	words
+SEE YOU SOON	... . . / -.-- --- ..- / ... --- --- -.	phrases:closing
+5N9	..... -. ----.	radio-terms:report-example
+HAJA	.... .- .--- .-	regional:ja-award
+HR QTH	.... .-. / --.- - ....	phrases:identity
+HAWAII	.... .- .-- .- .. ..	words
+SUPPORT	... ..- .--. .--. --- .-. -	words
+HAPPY	.... .- .--. .--. -.--	words
+HAPPY NEW YEAR	.... .- .--. .--. -.-- / -. . .-- / -.-- . .- .-.	phrases:closing
+HAPPY HUNTING	.... .- .--. .--. -.-- / .... ..- -. - .. -. --.	phrases:activity
+HAPPEN	.... .- .--. .--. . -.	words
+SUPPLY	... ..- .--. .--. .-.. -.--	words
+HAPPENED	.... .- .--. .--. . -. . -..	words
+HAPPENING	.... .- .--. .--. . -. .. -. --.	words
+HAPPENS	.... .- .--. .--. . -. ...	words
+SUPPLIES	... ..- .--. .--. .-.. .. . ...	words
+SINGLE	... .. -. --. .-.. .	words
+SUPER	... ..- .--. . .-.	words
+5NN	..... -. -.	contest-fields:contest-report,contest-fields:cut-number
+5 CM	..... / -.-. --	radio-terms:band
+5NN 007	..... -. -. / ----- ----- --...	contest-fields:rac-winter
+5NN 001	..... -. -. / ----- ----- .----	contest-fields:cq-wpx,contest-fields:cut-number,contest-fields:rac-winter,phrases:contest
+5NN 084	..... -. -. / ----- ---.. ....-	contest-fields:rdxc
+HARMONIC	.... .- .-. -- --- -. .. -.-.	words
+HARMONICS	.... .- .-. -- --- -. .. -.-. ...	words
+5NN 01	..... -. -. / ----- .----	contest-fields:all-asian
+5NN 03	..... -. -. / ----- ...--	contest-fields:cq-ww
+5NN 05	..... -. -. / ----- .....	contest-fields:cq-ww
+5NN TTA	..... -. -. / - - .-	contest-fields:cut-number,phrases:contest
+5NN TT1	..... -. -. / - - .----	contest-fields:cut-number,phrases:contest
+SURGE	... ..- .-. --. .	words
+5NN CT	..... -. -. / -.-. -	contest-fields:arrl-dx
+5NN KW	..... -. -. / -.- .--	phrases:contest
+SEARCH	... . .- .-. -.-. ....	words
+SINCE	... .. -. -.-. .	words
+HARD	.... .- .-. -..	words
+5NN TU	..... -. -. / - ..-	phrases:report
+HARBOR	.... .- .-. -... --- .-.	words
+HARBOUR	.... .- .-. -... --- ..- .-.	words
+HARDWARE	.... .- .-. -.. .-- .- .-. .	words
+HARDLY	.... .- .-. -.. .-.. -.--	words
+SINCE I WAS	... .. -. -.-. . / .. / .-- .- ...	phrases:chat
+SURE	... ..- .-. .	words
+HRD	.... .-. -..	abbreviations:copy
+SFX	... ..-. -..-	abbreviations:station
+5NN ATT	..... -. -. / .- - -	contest-fields:arrl-dx
+5NN 100	..... -. -. / .---- ----- -----	contest-fields:arrl-dx
+5NN 124	..... -. -. / .---- ..--- ....-	contest-fields:cq-wpx
+5NN 14	..... -. -. / .---- ....-	contest-fields:cq-ww
+HR NAME	.... .-. / -. .- -- .	phrases:identity
+HR NAME IS	.... .-. / -. .- -- . / .. ...	phrases:identity
+5NN AE	..... -. -. / .- .	phrases:contest
+SFX AGN	... ..-. -..- / .- --. -.	phrases:repair
+5NN 25	..... -. -. / ..--- .....	contest-fields:all-asian,contest-fields:cq-ww
+HALL	.... .- .-.. .-..	words
+SURELY	... ..- .-. . .-.. -.--	words
+5NN 30	..... -. -. / ...-- -----	contest-fields:all-asian
+5NN 33	..... -. -. / ...-- ...--	contest-fields:cq-ww
+HALF	.... .- .-.. ..-.	words
+5NN 599	..... -. -. / ..... ----. ----.	contest-fields:contest-report
+5NN 5NN	..... -. -. / ..... -. -.	phrases:report
+SINE	... .. -. .	abbreviations:historical,abbreviations:message,regional:it-cw
+HL	.... .-..	regional:es-cw
+SIX	... .. -..-	words
+SIXTY	... .. -..- - -.--	words
+HR WX	.... .-. / .-- -..-	phrases:weather
+SIXTEEN	... .. -..- - . . -.	words
+SIXTH	... .. -..- - ....	words
+SFR	... ..-. .-.	abbreviations:turns
+SUITABLE	... ..- .. - .- -... .-.. .	words
+SFL	... ..-. .-..	locations:section
+HR RIG	.... .-. / .-. .. --.	phrases:station
+SUFFIX	... ..- ..-. ..-. .. -..-	radio-terms:operation,words
+ISB	.. ... -...	radio-terms:mode
+SIDE	... .. -.. .	words
+SFI	... ..-. ..	radio-terms:propagation
+HAS	.... .- ...	words
+SIDETONE	... .. -.. . - --- -. .	radio-terms:operation,words
+SEASON	... . .- ... --- -.	words
+SEASONS	... . .- ... --- -. ...	words
+HAVE	.... .- ...- .	words
+HASNT	.... .- ... -. -	words
+HAVE TO GO	.... .- ...- . / - --- / --. ---	phrases:closing
+SELECT	... . .-.. . -.-. -	words
+HAVENT	.... .- ...- . -. -	words
+HAVE YOU	.... .- ...- . / -.-- --- ..-	phrases:chat
+SELECTOR	... . .-.. . -.-. - --- .-.	words
+SELECTED	... . .-.. . -.-. - . -..	words
+HAVE TFC	.... .- ...- . / - ..-. -.-.	phrases:net
+SELL	... . .-.. .-..	words
+HAIL	.... .- .. .-..	words
+HAVE A NICE DAY	.... .- ...- . / .- / -. .. -.-. . / -.. .- -.--	phrases:closing
+HAVING	.... .- ...- .. -. --.	words
+SIDEBAND	... .. -.. . -... .- -. -..	words
+HRS	.... .-. ...	abbreviations:conversation
+569	..... -.... ----.	radio-terms:report-example
+SERIAL	... . .-. .. .- .-..	words
+SERVING	... . .-. ...- .. -. --.	words
+SERVICE	... . .-. ...- .. -.-. .	words
+SERVICES	... . .-. ...- .. -.-. . ...	words
+SELF SPOT	... . .-.. ..-. / ... .--. --- -	radio-terms:operation
+HR IS	.... .-. / .. ...	phrases:calling
+SIDESWIPER	... .. -.. . ... .-- .. .--. . .-.	words
+IS THIS FREQ IN USE?	.. ... / - .... .. ... / ..-. .-. . --.- / .. -. / ..- ... . ..--..	phrases:frequency-check
+HEE	.... . .	abbreviations:conversation
+HI	.... ..	abbreviations:conversation,locations:US,words
+SV	... ...-	locations:section
+HIM	.... .. --	words
+HUM	.... ..- --	words
+HI OM	.... .. / --- --	phrases:answer
+I HOPE	.. / .... --- .--. .	phrases:chat
+HUGE	.... ..- --. .	words
+HUMID	.... ..- -- .. -..	words
+HUMIDITY	.... ..- -- .. -.. .. - -.--	words
+HUNT	.... ..- -. -	words
+I SAY AGN	.. / ... .- -.-- / .- --. -.	phrases:repair
+I SAY AGAIN	.. / ... .- -.-- / .- --. .- .. -.	phrases:repair
+SVC	... ...- -.-.	abbreviations:message
+HUNTER	.... ..- -. - . .-.	radio-terms:operation,words
+HUNDRED	.... ..- -. -.. .-. . -..	words
+HEAD	.... . .- -..	words
+HEAD COPY	.... . .- -.. / -.-. --- .--. -.--	phrases:tempo
+HEADPHONE	.... . .- -.. .--. .... --- -. .	words
+HEADPHONES	.... . .- -.. .--. .... --- -. . ...	words
+HIGH	.... .. --. ....	words
+HIMSELF	.... .. -- ... . .-.. ..-.	words
+HEADSET	.... . .- -.. ... . -	words
+HIGHLY	.... .. --. .... .-.. -.--	words
+HIGHER	.... .. --. .... . .-.	words
+HIGHEST	.... .. --. .... . ... -	words
+HER	.... . .-.	words
+HF	.... ..-.	radio-terms:propagation
+HFO	.... ..-. ---	radio-terms:electronics
+HERTZ	.... . .-. - --..	words
+SVP	... ...- .--.	regional:fr-cw
+HEAR	.... . .- .-.	words
+HEARD	.... . .- .-. -..	words
+HIKING	.... .. -.- .. -. --.	words
+HEALTH	.... . .- .-.. - ....	words
+HEALTHY	.... . .- .-.. - .... -.--	words
+HEARING	.... . .- .-. .. -. --.	words
+HEARS	.... . .- .-. ...	words
+HERE	.... . .-. .	words
+HERE ON THIS BAND	.... . .-. . / --- -. / - .... .. ... / -... .- -. -..	phrases:frequency-check
+HELD	.... . .-.. -..	words
+SSB	... ... -...	radio-terms:mode
+SSTV	... ... - ...-	radio-terms:mode
+HELP	.... . .-.. .--.	words
+HEAVY	.... . .- ...- -.--	words
+ISLAND	.. ... .-.. .- -. -..	words
+ISLANDS	.. ... .-.. .- -. -.. ...	words
+HELPED	.... . .-.. .--. . -..	words
+HELPING	.... . .-.. .--. .. -. --.	words
+HELPS	.... . .-.. .--. ...	words
+HELLO	.... . .-.. .-.. ---	words
+HELLO AGAIN	.... . .-.. .-.. --- / .- --. .- .. -.	phrases:answer
+HUSBAND	.... ..- ... -... .- -. -..	words
+HERS	.... . .-. ...	words
+HERE IN	.... . .-. . / .. -.	phrases:identity
+SILVER	... .. .-.. ...- . .-.	words
+HERSELF	.... . .-. ... . .-.. ..-.	words
+HV	.... ...-	abbreviations:conversation
+529	..... ..--- ----.	radio-terms:report-example
+HVG	.... ...- --.	abbreviations:conversation,abbreviations:historical
+SHOW	... .... --- .--	words
+SHOWN	... .... --- .-- -.	words
+SHOP	... .... --- .--.	words
+SHOWED	... .... --- .-- . -..	words
+SHOWER	... .... --- .-- . .-.	words
+SHOWING	... .... --- .-- .. -. --.	words
+SHOWERS	... .... --- .-- . .-. ...	words
+SHOWS	... .... --- .-- ...	words
+SHORT	... .... --- .-. -	words
+SHORT PATH	... .... --- .-. - / .--. .- - ....	phrases:report
+SHORTLY	... .... --- .-. - .-.. -.--	words
+SHORTER	... .... --- .-. - . .-.	words
+SHOULD	... .... --- ..- .-.. -..	words
+SHOULDNT	... .... --- ..- .-.. -.. -. -	words
+SHOULD BE	... .... --- ..- .-.. -.. / -... .	phrases:repair
+HVY	.... ...- -.--	abbreviations:historical,abbreviations:reception
+HVY QRM	.... ...- -.-- / --.- .-. --	phrases:report
+HVY QRN	.... ...- -.-- / --.- .-. -.	phrases:report
+I HAD	.. / .... .- -..	phrases:chat
+HEIGHT	.... . .. --. .... -	words
+EHF	. .... ..-.	radio-terms:propagation
+SEEING	... . . .. -. --.	words
+SEVEN	... . ...- . -.	words
+SEVENTY	... . ...- . -. - -.--	words
+SEVENTEEN	... . ...- . -. - . . -.	words
+SEVENTH	... . ...- . -. - ....	words
+SIERRA	... .. . .-. .-. .-	words
+IS FREQ IN USE?	.. ... / ..-. .-. . --.- / .. -. / ..- ... . ..--..	phrases:frequency-check
+SEVERAL	... . ...- . .-. .- .-..	words
+I HAVE	.. / .... .- ...- .	phrases:chat
+I HAVE BEEN	.. / .... .- ...- . / -... . . -.	phrases:chat
+HILL	.... .. .-.. .-..	words
+HILLS	.... .. .-.. .-.. ...	words
+SHE	... .... .	words
+HES	.... . ...	words
+<HH>	........	signals:procedure
+539	..... ...-- ----.	radio-terms:report-example
+SHACK	... .... .- -.-. -.-	words
+SHACKS	... .... .- -.-. -.- ...	words
+I HEAR	.. / .... . .- .-.	phrases:chat
+SHARE	... .... .- .-. .	words
+SHARP	... .... .- .-. .--.	words
+SHARED	... .... .- .-. . -..	words
+SHALL	... .... .- .-.. .-..	words
+SHALLOW	... .... .- .-.. .-.. --- .--	words
+SHED	... .... . -..	words
+SISTER	... .. ... - . .-.	words
+HIS	.... .. ...	words
+HISTORY	.... .. ... - --- .-. -.--	words
+SHUD	... .... ..- -..	abbreviations:conversation
+SHF	... .... ..-.	radio-terms:propagation
+55	..... .....	abbreviations:farewell
+559	..... ..... ----.	radio-terms:report-example
+559 559	..... ..... ----. / ..... ..... ----.	phrases:report
+SHIP	... .... .. .--.	words
+ISSUE	.. ... ... ..- .	words
+55N	..... ..... -.	radio-terms:report-example
+SHES	... .... . ...	words
+SHIFT	... .... .. ..-. -	words
+HISS	.... .. ... ...	words
+HI HI	.... .. / .... ..	phrases:chat
+SESSION	... . ... ... .. --- -.	words

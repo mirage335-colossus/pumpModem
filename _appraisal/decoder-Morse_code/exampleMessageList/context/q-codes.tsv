@@ -1,0 +1,116 @@
+form	domain	meaning	cue	source
+QRA	international-radio	Request or report station or vessel name	A name may follow	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRB	international-radio	Request or report approximate distance between stations	Look for distance units	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRC	international-radio	Request or report station billing administration	Historical accounting context	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRD	international-radio	Request or report origin and destination	Place names may follow	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRE	international-radio	Request or report estimated arrival time	Time and place	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRF	international-radio	Ask about or indicate return to a place	Destination follows	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRG	international-radio	Request or report exact frequency	Frequency value and unit	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRH	international-radio	Ask whether frequency varies or report variation	Frequency drift discussion	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRI	international-radio	Ask or report quality of transmitted tone	Tone quality numbers 1 to 3 in maritime usage	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRJ	international-radio	Request or report radiotelephone calls to book	Maritime calling traffic	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRK	international-radio	Request or report signal intelligibility	Readability scale 1 to 5	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRL	international-radio	Ask whether station is busy or indicate busy	Before a general call often frequency in use	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRM	international-radio	Ask about or report interference	Other transmissions often cause it	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRN	international-radio	Ask about or report static	Often atmospheric noise	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRO	international-radio	Ask whether to increase transmitter power or direct an increase	Power discussion	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRP	international-radio	Ask whether to decrease transmitter power or direct a decrease	Amateur usage often low power	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRQ	international-radio	Ask whether to send faster or request greater speed	Speed in words per minute may follow	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRR	international-radio	Ask or report readiness for automatic operation	Maritime meaning differs from amateur emergency usage	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRS	international-radio	Ask whether to send slower or request reduced speed	Often followed by speed or PSE	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRT	international-radio	Ask whether to stop sending or direct cessation	At end of operation may indicate closing	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRU	international-radio	Ask whether there is traffic or indicate none	Often follows net check in	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRV	international-radio	Ask whether ready or indicate readiness	Before receiving or starting traffic	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRW	international-radio	Ask or request that another station be informed of a call	Station identity and frequency	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRX	international-radio	Ask when a further call will come or give callback time	Time or wait context	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRY	international-radio	Ask or report position in the communication queue	Turn number may follow	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QRZ	international-radio	Ask who is calling or identify caller	Often after a general call	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSA	international-radio	Ask or report signal strength	Scale 1 to 5 in formal code	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSB	international-radio	Ask about or report signal fading	Often with changing signal strength	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSC	international-radio	Ask or report low traffic status of a ship station	Maritime ship traffic	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSD	international-radio	Ask about or report distorted signals	Signal quality discussion	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSG	international-radio	Ask or specify number of telegrams per batch	Formal message handling	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSH	international-radio	Ask or report ability to home by direction finding	Bearing or direction finding	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSI	international-radio	Report inability to break into a transmission or ask for notification	Break in unsuccessful	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSJ	international-radio	Request or report charges including internal charges	Older tariff discussion	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSK	international-radio	Ask or report ability to break in between signals	CW break in	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSL	international-radio	Ask for acknowledgment or acknowledge receipt	Also commonly refers to contact confirmation	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSM	international-radio	Ask about repeating a telegram or request repetition	Message number may identify it	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSN	international-radio	Ask or report hearing a station on a frequency	Station and frequency may follow	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSO	international-radio	Ask or report ability to communicate directly or by relay	Amateurs also call a contact a QSO	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSP	international-radio	Ask or offer free relay to another station	Recipient follows	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSQ	international-radio	Ask or report whether a doctor is aboard	Maritime onboard context	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSR	international-radio	Request a repeated call on the calling frequency or ask about repeating it	Call not heard or interference	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSS	international-radio	Ask or report intended working frequency	Frequency follows	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSU	international-radio	Ask or direct transmission on a specified frequency	May include emission class	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSV	international-radio	Ask or request a series of Vs for adjustment	Receiver adjustment	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSW	international-radio	Ask or report intention to transmit on a frequency	Frequency and emission class	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSX	international-radio	Ask or report listening to another station on a frequency	Station and frequency follow	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSY	international-radio	Ask or direct a change of frequency	A new frequency may follow	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QSZ	international-radio	Ask or request repeated sending of words or groups	May specify number of repetitions	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTA	international-radio	Ask about or request cancellation of a message	Telegram number may follow	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTB	international-radio	Ask or dispute a word count	Formal message check	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTC	international-radio	Ask how many messages or announce message traffic	Count often follows	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTE	international-radio	Request or report true bearing	Direction finding and degrees	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTF	international-radio	Request or report position from direction finding stations	Coordinates or position class	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTG	international-radio	Request or announce long dashes and identification for direction finding	Specialized radiolocation procedure	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTH	international-radio	Ask or report station location	Town grid or coordinates follow	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTI	international-radio	Ask or report true course	Navigation heading	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTQ	international-radio	Ask or indicate use of International Code of Signals	INTERCO or maritime signaling	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTR	international-radio	Ask or report correct time	Clock time may follow	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTS	international-radio	Ask or offer call sign transmission for a specified duration	Seconds or identification	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QOA	international-radio	Ask or report ability to use maritime radiotelegraphy at 500 kHz	Historical maritime frequency	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QOB	international-radio	Ask or report ability to use radiotelephony at 2182 kHz	Maritime radiotelephony	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QOC	international-radio	Ask or report ability to use VHF channel 16	Maritime voice channel	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QOD	international-radio	Ask or report language of communication by number	Digit selects a language in maritime code	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QOT	international-radio	Ask or report call reception and delay before traffic exchange	Delay in minutes	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QOO	international-radio	Ask or report ability to send on any working frequency	Working frequency choice	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTT	international-radio	Indicate that the following identification overlaps another transmission	Identification superimposed on another signal	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTU	international-radio	Ask or state station operating hours	Opening and closing times	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTV	international-radio	Ask or direct listening watch on a frequency	Frequency and time interval	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QTX	international-radio	Ask or offer to remain available for further contact	Until a stated time	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QUA	international-radio	Ask or provide news of a named station or person	Name or call follows	https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1172-0-199510-I%21%21PDF-E.pdf
+QNA	arrl-nts-net	Answer in a prearranged order	Net control calling stations	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNB	arrl-nts-net	Relay between two named stations	Two station names follow	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNC	arrl-nts-net	All net stations copy	Net control addressing entire net	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QND	arrl-nts-net	Net is directed by control	Controlled net status	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNE	arrl-nts-net	Entire net stand by	Pause in net activity	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNF	arrl-nts-net	Net is free of control	Net status after directed operation	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNG	arrl-nts-net	Take over net control	Transfer of control	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNH	arrl-nts-net	Your net frequency is high	Frequency correction	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNI	arrl-nts-net	Check in to the net or announce your check in	May precede traffic listing	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNJ	arrl-nts-net	Ask whether a station can copy	Station name may follow	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNK	arrl-nts-net	Send traffic for a destination to another station	Dispatch with named stations	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNL	arrl-nts-net	Your net frequency is low	Frequency correction	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNM	arrl-nts-net	You are interfering with the net	Control may ask station to wait	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNN	arrl-nts-net	Identify the net control station	Control call sign follows	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNO	arrl-nts-net	Station is leaving the net	Departure notice	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNP	arrl-nts-net	Unable to copy a station	May name the station	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNQ	arrl-nts-net	Move frequency and wait for a specified station to finish before passing traffic	Stack dispatch may include frequency and station	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNR	arrl-nts-net	Answer a station and receive its traffic	Receiving assignment	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNS	arrl-nts-net	List or request list of net stations	Roster may follow	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNT	arrl-nts-net	Request temporary leave from net	Number of minutes follows	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNU	arrl-nts-net	Net holds traffic for you and asks you to wait	Often after check in	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNV	arrl-nts-net	Contact specified station and arrange traffic exchange	Dispatch with station and destination	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNW	arrl-nts-net	Ask how to route messages for a destination	Destination follows	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNX	arrl-nts-net	Excuse a station from net or request release	Departure and acknowledgment	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNY	arrl-nts-net	Older dispatch to another frequency to clear traffic	Archaic ambiguous dispatch	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QNZ	arrl-nts-net	Zero beat your signal with mine	Frequency alignment request	https://www.arrl.org/files/file/Public%20Service/MPG404A.pdf
+QRP	amateur-usage	Low power amateur operation or equipment	Watts or rig may follow	https://www.arrl.org/qrp-low-power-operating
+QRO	amateur-usage	Higher power or increase power	Power comparison	https://www.arrl.org/aresletterissue?issue=2024-05-29
+QSO	amateur-usage	A radio contact or conversation	Often preceded by a or our	https://www.arrl.org/files/file/Technology/tis/info/pdf/8401022.pdf
+QTH	amateur-usage	Station location	Town or locator often follows	https://www.arrl.org/files/file/Get%20Licensed/Quickstart%20Guide%20EBOOK.pdf
+QSL	amateur-usage	Contact confirmation or acknowledgment card	Card bureau or confirmation context	https://www.arrl.org/files/file/Get%20Licensed/Quickstart%20Guide%20EBOOK.pdf
+QSK	amateur-usage	Full break in CW operation	Between element reception	https://www.arrl.org/files/file/Instructor%20resources/General%20Class/AD7FO%202011%20General%20syllabus%20rev%201_02%20pdf.pdf
+QSY	amateur-usage	Change operating frequency	Destination frequency may follow	https://www.arrl.org/operating-aids
+QRX	amateur-usage	Wait or call again later	A time may follow	https://www.iaru-r1.org/wp-content/uploads/2019/10/34-ethics-operating-DANISH.pdf
+QRL	amateur-usage	Frequency in use or station busy	Often before CQ	https://www.arrl.org/operating-aids
+QRM	amateur-usage	Interference from other transmissions	Other stations or competing signals	https://www.arrl.org/operating-aids
+QRN	amateur-usage	Atmospheric static or noise	Often lightning or crashes	https://www.arrl.org/operating-aids
+QSB	amateur-usage	Fading signal	Often up and down	https://www.arrl.org/operating-aids
+QRS	amateur-usage	Send more slowly	Often PSE or WPM	https://www.arrl.org/operating-aids
+QRQ	amateur-usage	Send faster	Speed context	https://www.arrl.org/operating-aids
+QRT	amateur-usage	Stop transmitting or close down	Often followed by time	https://www.arrl.org/operating-aids
+QRV	amateur-usage	Ready or available	Before traffic	https://www.arrl.org/operating-aids
+QRZ	amateur-usage	Who is calling	Often after a contact	https://www.arrl.org/operating-aids
+QST	amateur-usage	General amateur announcement	Often bulletin or all station traffic	https://www.arrl.org/files/file/Technology/tis/info/pdf/8401022.pdf

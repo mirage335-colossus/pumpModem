@@ -1,0 +1,287 @@
+form	domain	meaning	cue	source
+RX	receiver	Receiving equipment or the act of receiving	Often paired with TX	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+TX	receiver	Transmitting equipment or the act of transmitting	Often paired with RX	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+XCVR	receiver	Radio combining transmitter and receiver	Usually names a rig	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+VFO	receiver	Oscillator with adjustable frequency	Look for tuning or frequency	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+RIT	receiver	Receiver tuning adjustment independent of transmit frequency	Often near split or zero beat	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+XIT	receiver	Transmitter tuning adjustment independent of receive frequency	Check for offset discussion	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+BFO	receiver	Oscillator used to produce an audible beat in reception	Often near CW or IF	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+IF	receiver	Frequency at an intermediate stage of conversion	Often before filter or gain	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+AF	receiver	Audio-frequency signal or circuitry	Near gain speaker or tone	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+RF	receiver	Radio-frequency signal or circuitry	Near power antenna or gain	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+AGC	receiver	Automatic adjustment of receiver gain	Often near fading or overload	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+AVC	receiver	Automatic volume adjustment in a receiver	Older receiver terminology overlaps AGC	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+AFC	receiver	Automatic correction of frequency drift	Near tracking or oscillator	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+ALC	receiver	Automatic control of transmit signal level	Near drive or amplifier	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+DSP	receiver	Digital processing of a signal	Near filter noise or audio	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+ADC	receiver	Converter from analog signal to digital samples	Near sampling or bits	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+DAC	receiver	Converter from digital values to analog output	Near audio output	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+BPF	receiver	Filter passing a selected frequency range	Near bandwidth or filter	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+HPF	receiver	Filter favoring frequencies above a cutoff	Near cutoff or noise	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+LPF	receiver	Filter favoring frequencies below a cutoff	Near harmonics or cutoff	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+BW	receiver	Width of a frequency range	A number with Hz or KHZ may follow	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+DDS	electronics	Digital synthesis of a waveform or frequency	Near oscillator or tuning	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+PLL	electronics	Feedback loop locking an oscillator to a reference	Near synthesizer or lock	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+VCO	electronics	Oscillator tuned by an applied voltage	Near PLL or tuning	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+XO	electronics	Oscillator based on a crystal	Near frequency stability	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+VXO	electronics	Crystal oscillator with limited adjustable frequency	Near a vintage rig or tuning	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+XTAL	electronics	Crystal resonator	Near filter or oscillator	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+HFO	electronics	Oscillator used in frequency conversion	May refer to a heterodyne stage	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+MOSFET	electronics	Field-effect transistor with insulated gate	Near bias or amplifier	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+JFET	electronics	Junction field-effect transistor	Near gate or preamp	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+FET	electronics	Transistor controlled by an electric field	Near transistor or bias	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+DMM	electronics	Digital multimeter	Near bench measurements	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+DVM	electronics	Digital voltmeter	Often near supply voltage	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+PEP	electronics	Peak power of the modulation envelope	Near watts or SSB	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+IMD	electronics	Distortion generating combinations of signal frequencies	Near two tone or amplifier	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+NF	electronics	Measure of degradation of signal-to-noise ratio	Often near preamp or noise	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+S/N	electronics	Ratio comparing signal and noise	Often followed by a decibel value	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+DBM	electronics	Power expressed relative to one milliwatt	Uppercase rendering of unit notation may lose case distinctions	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+DBI	electronics	Antenna gain referenced to isotropic radiation	Uppercase rendering of unit notation may lose case distinctions	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+DBW	electronics	Power expressed relative to one watt	Uppercase rendering of unit notation may lose case distinctions	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+RMS	electronics	Root mean square value	Near voltage measurement	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+EIRP	electronics	Radiated power referred to an isotropic antenna	Near antenna gain or power	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+EMI	electronics	Unwanted electromagnetic interference	Near noise or shielding	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+RFI	electronics	Interference involving radio frequencies	Near household noise or equipment	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+EMC	electronics	Ability of equipment to coexist electromagnetically	Near interference or compliance	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+DTMF	electronics	Paired audio tones used for signaling	Near repeater keypad	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+PTT	electronics	Control that switches equipment to transmit	Near mic or key	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+VOX	electronics	Voice-operated transmit switching	Near microphone or delay	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+COR	electronics	Carrier-operated control of a relay	Near repeater receiver	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+CTCSS	electronics	Continuous subaudible tone used for squelch control	Near repeater tone or access	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+ANTENNA	antenna	Structure that couples radio energy to or from space	Often followed by type height or gain	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+DIPOLE	antenna	Antenna with two principal arms	Often near wire length or feed point	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+BALUN	antenna	Device joining balanced and unbalanced circuits	Near feed line or common mode	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+COAX	antenna	Cable with concentric conductors	Near feed line loss or connector	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+FEED LINE	antenna	Transmission line between radio and antenna	Often followed by length or loss	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+FEED POINT	antenna	Location where the antenna is energized	Near impedance or matching	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+YAGI	antenna	Directional array with driven and parasitic elements	Near beam heading or gain	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+DELTA LOOP	antenna	Triangular loop antenna	Near wire or feed point	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+BEAM	antenna	A directional antenna	May instead describe a direction	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+SWR	antenna	Standing wave ratio on a transmission line	Often followed by a ratio	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+VSWR	antenna	Voltage standing wave ratio	Near matching or reflected power	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+DUMMY LOAD	antenna	Nonradiating load used to absorb transmitter power	Near test or power measurement	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+TUNER	antenna	Network for matching impedances in a radio system	Near SWR or match	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+FORWARD POWER	antenna	Power traveling toward a load on a line	Often paired with reflected power	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+REFLECTED POWER	antenna	Power traveling back toward the source	Near SWR or mismatch	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+COMMON MODE	antenna	Signal component shared by conductors relative to a reference	Near choke or feed line	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+CHOKE BALUN	antenna	Device suppressing unwanted common-mode current in a balanced feed	Near coax or ferrite	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+FERRITE	antenna	Magnetic material used in cores and interference suppression	Near choke or core	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+DIRECTIONAL ANTENNA	antenna	Antenna favoring certain directions	Near heading or beam	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+DRIVEN ELEMENT	antenna	Antenna element directly supplied with RF	Near Yagi or array	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+DIRECTOR	antenna	Parasitic element shaping a Yagi forward pattern	Near reflector or beam	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+REFLECTOR	antenna	Element or surface redirecting radiation	Near Yagi or dish	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+FEED POINT IMPEDANCE	antenna	Electrical impedance at the antenna connection	Near ohms or matching	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+BAND PLAN	antenna	Arrangement of operating segments within a band	Near mode or calling frequency	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+BANDWIDTH	antenna	Frequency span of a signal or filter	A number and Hz often follow	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+DUPLEXER	antenna	Filter assembly allowing shared antenna use across frequencies	Near repeater or isolation	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+BREAK IN	operation	CW reception possible between sending intervals	Near keying or switching	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+BUG	operation	Semi-automatic mechanical Morse key	Near fist or key	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+CALLING FREQUENCY	operation	Frequency conventionally used to initiate contacts	Near band and mode	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+CROSSBAND	operation	Receiving and transmitting on different radio bands	Near repeater or uplink	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+DOUBLING	operation	Two stations transmitting at once on one frequency	Near sorry or go ahead	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+DUPLEX	operation	Use of separate frequencies for the two directions	Check whether simultaneous operation is intended	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+DX	operation	Distant station or distance in radio usage	Near working or prefix	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+DXPEDITION	operation	Trip made to operate from a particular distant location	Near rare entity or pileup	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+ELMER	operation	Experienced amateur helping a newcomer	Near thanks or training	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+FOX HUNTING	operation	Activity locating a hidden radio transmitter	Near bearing or hunt	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+EMCOMM	operation	Communications supporting emergency response	Near net or exercise	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+REPEATER	operation	Station receiving and retransmitting signals	Near input output or tone	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+SIMPLEX	operation	Operation using the same frequency for both directions	Near direct or local	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+CROSSBAND REPEATER	operation	Relay between different frequency bands	Near input and output	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+COURTESY TONE	operation	Audible indication associated with repeater operation	Near pause or squelch	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+AUTOPATCH	operation	Radio connection into a telephone system	Near older repeater discussions	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+BEACON	operation	Station sending a signal for identification or observation	Near propagation or scheduled ID	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+ARDF	operation	Amateur radio direction finding	Near bearings or fox hunt	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+APRS	operation	Packet-based position and status reporting system	Near track or location	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+SWL	operation	Listener monitoring shortwave radio	May accompany reception reports	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+NTS	operation	Formal message-handling network	Near traffic or radiogram	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+CW	mode	Continuous-wave operation commonly carrying keyed Morse	Near WPM or a signal report	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+SSB	mode	Single-sideband voice or signal mode	Often near USB or LSB	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+USB	mode	Upper sideband	Near SSB or frequency	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+LSB	mode	Lower sideband	Near SSB or frequency	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+AM	mode	Amplitude modulation	Near carrier or voice	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+FM	mode	Frequency modulation	Near repeater or deviation	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+NBFM	mode	Narrow-band frequency modulation	Near VHF repeater	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+WBFM	mode	Wide-band frequency modulation	Check bandwidth context	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+DSB	mode	Double-sideband modulation	Near carrier or sideband	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+ISB	mode	Independent sidebands	Near separate audio channels	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+AFSK	mode	Audio tones used for frequency-shift keying	Near digital mode or tones	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+FSK	mode	Frequency-shift keying	Near RTTY or data	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+RTTY	mode	Radio teletype	Near digital mode or baud	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+SSTV	mode	Slow-scan television	Near image or picture	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+ATV	mode	Amateur television	Near video or UHF	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+ARQ	mode	Automatic request to repeat data	Near error correction	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+DPSK	mode	Differential phase-shift keying	Near digital modes	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+MSK	mode	Minimum-shift keying	Near digital mode	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+AMTOR	mode	Amateur radio teletype over radio with error handling	Near ARQ or older digital modes	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+PACTOR	mode	Digital radio mode combining packet and AMTOR ideas	Near data or ARQ	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+FT8	mode	Timed digital mode for short weak-signal contacts	Near grid or numerical report	https://wsjt.sourceforge.io/wsjtx-main_en.html
+FT4	mode	Timed digital mode intended for faster contacts	Near contest or FT8	https://wsjt.sourceforge.io/wsjtx-main_en.html
+WSPR	mode	Weak-signal propagation reporting protocol	Near power grid or beacon	https://wsjt.sourceforge.io/wsjtx-main_en.html
+JT65	mode	Timed weak-signal digital mode used for moonbounce	Near EME or grid	https://wsjt.sourceforge.io/wsjtx-main_en.html
+JT9	mode	Narrowband timed digital mode	Near weak signals or JT65	https://wsjt.sourceforge.io/wsjtx-main_en.html
+JT4	mode	Digital weak-signal mode used on microwave paths	Near EME	https://wsjt.sourceforge.io/wsjtx-main_en.html
+Q65	mode	Digital mode for weak or fading paths	Near scatter or EME	https://wsjt.sourceforge.io/wsjtx-main_en.html
+MSK144	mode	Fast digital mode for meteor scatter	Near meteor bursts	https://wsjt.sourceforge.io/wsjtx-main_en.html
+FST4	mode	Timed digital mode for LF and MF contacts	Near 630 M or weak signals	https://wsjt.sourceforge.io/wsjtx-main_en.html
+FST4W	mode	Timed propagation-reporting mode for LF and MF	Near WSPR or beacon	https://wsjt.sourceforge.io/wsjtx-main_en.html
+POTA	operation	Parks on the Air activity from designated parks	Near park reference or activation	https://docs.pota.app/docs/rules.html
+P2P	operation	Park-to-park contact within POTA	Both stations may be activating	https://docs.pota.app/docs/rules.html
+ACTIVATOR	operation	Participant operating from a designated park	Near park reference or log	https://docs.pota.app/docs/rules.html
+HUNTER	operation	Participant contacting a park activator	Near POTA or park	https://docs.pota.app/docs/rules.html
+ACTIVATION	operation	Attempt or qualifying operation at a park	Near log or park number	https://docs.pota.app/docs/rules.html
+SELF SPOT	operation	Operator posts their own activity to a spotting service	Near frequency or park	https://docs.pota.app/docs/rules.html
+UTC DAY	operation	Date boundary used for park activity records	Near Z or log	https://docs.pota.app/docs/rules.html
+SOTA	operation	Summits on the Air activity from qualifying summits	Near summit reference or activation	https://www.sota.org.uk/Joining-In/Introduction-to-Activating
+S2S	operation	Summit-to-summit contact	Both stations may be on summits	https://www.sota.org.uk/Joining-In/Introduction-to-Activating
+CHASER	operation	Participant contacting a summit activator	Near SOTA or summit	https://www.sota.org.uk/Joining-In/Introduction-to-Activating
+SUMMIT REF	operation	Identifier for a designated summit	Near SOTA or log	https://www.sota.org.uk/Joining-In/Introduction-to-Activating
+MUF	propagation	Upper usable frequency for a specified skywave path	Near path or propagation	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+LUF	propagation	Lower usable frequency for a specified skywave path	Near MUF or absorption	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+MS	propagation	Meteor scatter in radio propagation	Near VHF or short bursts	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+EME	propagation	Earth Moon Earth radio path	Near moonbounce or Doppler	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+HF	propagation	High frequency radio band	Near a band or skywave	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+VHF	propagation	Very high frequency radio band	Near two meters or six meters	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+UHF	propagation	Ultra high frequency radio band	Near 70 CM or repeater	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+LF	propagation	Low frequency radio band	Near 2200 M or beacon	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+MF	propagation	Medium frequency radio band	Near 630 M or groundwave	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+VLF	propagation	Very low frequency radio band	Near very long wavelengths	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+EHF	propagation	Extremely high frequency radio band	Near microwave discussion	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+SHF	propagation	Super high frequency radio band	Near microwave discussion	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+DXCC	propagation	Award tracking contacts with eligible DX entities	Near entity or award	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+VUCC	propagation	Award tracking VHF UHF grid squares	Near grid or VHF	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+WAC	propagation	Award for contacts on all continents	Near award or continents	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+WAS	propagation	Award for contacts across US states	Near award or states	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+NVIS	propagation	High-angle skywave useful for relatively nearby HF contacts	Near low dipole or regional coverage	https://www.arrl.org/files/file/QST%20Binaries/Straw1205.pdf#page=1
+MOONBOUNCE	propagation	Radio communication via reflection from the Moon	Near EME or weak signal	https://www.arrl.org/weak-signal-vhf-dx-meteor-scatter-eme-moonbounce
+METEOR SCATTER	propagation	Radio propagation through ionized meteor trails	Near bursts or VHF	https://www.arrl.org/weak-signal-vhf-dx-meteor-scatter-eme-moonbounce
+TROPOSCATTER	propagation	Radio propagation by scattering in the lower atmosphere	Near VHF or long path	https://www.arrl.org/weak-signal-vhf-dx-meteor-scatter-eme-moonbounce
+SOLAR FLARE	propagation	Solar eruption that can increase HF absorption	Near X ray or blackout	https://swpc-drupal.woc.noaa.gov/phenomena/solar-flares-radio-blackouts
+RADIO BLACKOUT	propagation	Loss of radio communication during enhanced ionospheric absorption	Near flare or dayside	https://swpc-drupal.woc.noaa.gov/phenomena/solar-flares-radio-blackouts
+D LAYER	propagation	Lower ionospheric region important to HF absorption	Near solar flare or absorption	https://swpc-drupal.woc.noaa.gov/phenomena/solar-flares-radio-blackouts
+AURORA	propagation	Polar atmospheric light displays associated with disturbed conditions	Near geomagnetic activity	https://swpc-drupal.woc.noaa.gov/impacts/hf-radio-communications
+PROTON EVENT	propagation	Solar particle activity that can impair polar HF paths	Near polar cap or radiation storm	https://swpc-drupal.woc.noaa.gov/impacts/hf-radio-communications
+DOPPLER SHIFT	propagation	Observed frequency displacement from relative motion	Near satellite or tracking	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+DOWNLINK	propagation	Radio path from satellite to ground	Near satellite frequency	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+UPLINK	propagation	Radio path toward a satellite	Near satellite transmit frequency	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+APOGEE	propagation	Orbital point farthest from Earth	Near orbit or satellite	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+SPLIT	operation	Transmit and receive on different frequencies	Often near UP or DWN	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+PILEUP	operation	Many callers trying to contact one station	Near DX or split	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+SIMPLEX PILEUP	operation	Many callers sharing the DX station frequency	Near crowd or DX	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+SPLIT PILEUP	operation	Callers spread away from the DX transmit frequency	Near UP 5 or listening range	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+UP	operation	Listener is asked to call higher in frequency	A number may indicate kHz	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+DWN	operation	Listener is asked to call lower in frequency	Near split or listening offset	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+ZERO BEAT	operation	Matching the received frequency by eliminating the audible beat	Near tuning or CW	https://www.arrl.org/making-your-first-contact
+RAGCHEW	operation	Extended informal radio conversation	Near personal topics or long contact	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+SKED	operation	Prearranged radio contact	Near a time or frequency	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf#page=22
+SPOT	operation	Report of a station on a frequency	Near cluster or DX	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+CLUSTER	operation	Network or service distributing station spots	Near DX or frequency	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+CALL DISTRICT	operation	Numbered geographic subdivision in some call systems	Near callsign or numbered invitation	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+FULL CALL	operation	Complete station identification	Often requested after partial copy	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+PARTIAL CALL	operation	Only a fragment of a station identification	Near correction or repeat	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+CALL AREA	operation	Geographic call subdivision in some countries	Near a number or prefix	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+PREFIX	operation	Leading part of a station callsign	Near entity or suffix	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+SUFFIX	operation	Final part of a station callsign	Near partial call or portable	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+LOG	operation	Record of radio contacts	Near time band or report	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+LOGGING	operation	Recording contact details	Near time or callsign	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+DUPLICATE	operation	Previously worked station or repeated contact	Check rules and band	https://www.arrl.org/files/file/Get%20Licensed/1-Eth-operating-IARU-ENGLISH-version3-2010.pdf
+KEYER	operation	Device forming Morse elements from control input	Near paddle or speed	https://www.arrl.org/files/file/Technology/QST_Dec_2003_p38-40.pdf
+PADDLE	operation	Keying control used to request Morse elements	Near keyer or squeeze	https://www.arrl.org/files/file/Technology/QST_Dec_2003_p38-40.pdf
+STRAIGHT KEY	operation	Manual on-off Morse key	Near fist or sending	https://www.arrl.org/files/file/Technology/QST_Dec_2003_p38-40.pdf
+SIDETONE	operation	Local audio feedback while sending Morse	Near key or pitch	https://www.arrl.org/files/file/Technology/QST_Dec_2003_p38-40.pdf
+FIST	operation	Individual manner of sending Morse	Near timing or key	https://www.arrl.org/files/file/Morse/Morse%20Code-Efficient%20or%20over%20the%20Hill-QST_Jan_2009_p55-58%20%282%29.pdf#page=2
+2200 M	band	Amateur band commonly named for 2200 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+630 M	band	Amateur band commonly named for 630 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+160 M	band	Amateur band commonly named for 160 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+80 M	band	Amateur band commonly named for 80 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+60 M	band	Amateur band commonly named for 60 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+40 M	band	Amateur band commonly named for 40 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+30 M	band	Amateur band commonly named for 30 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+20 M	band	Amateur band commonly named for 20 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+17 M	band	Amateur band commonly named for 17 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+15 M	band	Amateur band commonly named for 15 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+12 M	band	Amateur band commonly named for 12 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+10 M	band	Amateur band commonly named for 10 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+6 M	band	Amateur band commonly named for 6 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+2 M	band	Amateur band commonly named for 2 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+1.25 M	band	Amateur band commonly named for 1.25 meters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+70 CM	band	Amateur band commonly named for 70 centimeters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+33 CM	band	Amateur band commonly named for 33 centimeters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+23 CM	band	Amateur band commonly named for 23 centimeters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+13 CM	band	Amateur band commonly named for 13 centimeters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+9 CM	band	Amateur band commonly named for 9 centimeters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+5 CM	band	Amateur band commonly named for 5 centimeters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+3 CM	band	Amateur band commonly named for 3 centimeters wavelength	Near band change or frequency or approximate wavelength	https://www.arrl.org/band-plan
+ES	propagation	Sporadic E ionospheric propagation in a propagation discussion	Can also mean and in Morse shorthand	https://www.arrl.org/news/the-k7ra-solar-update-340
+TEP	propagation	Trans-equatorial propagation across the magnetic equatorial region	Near north south path or VHF	https://www.arrl.org/news/the-k7ra-solar-update-340
+BUZZ MODE	propagation	Informal description of distorted auroral propagation	Near aurora or VHF	https://www.arrl.org/news/the-k7ra-solar-update-340
+SFI	propagation	Solar flux index used in propagation discussion	Near solar activity or 10.7 CM	https://ema.arrl.org/operating/understanding-propagation-numbers/
+A INDEX	propagation	Daily index of geomagnetic activity	Near K index or solar conditions	https://ema.arrl.org/operating/understanding-propagation-numbers/
+K INDEX	propagation	Short interval measure of geomagnetic activity	Near A index or disturbance	https://ema.arrl.org/operating/understanding-propagation-numbers/
+S METER	receiver	Receiver indication of relative signal strength	Near S9 or signal report	https://www.arrl.org/test-procedures-to-measure-bpl-interference
+F10.7	propagation	Solar radio flux index at 10.7 cm	Near solar cycle or SFI	https://testbed.swpc.noaa.gov/sites/default/files/2024-01/solar_cycle_experimental_prediction_validation.pdf
+EMISSION	operation	Radio energy radiated by a transmitter	Near mode or bandwidth	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+F REGION	propagation	Upper ionospheric region important to HF paths	Near skywave or MUF	https://www.arrl.org/files/file/Education/HRLM%2520Online%2520Glossary.pdf
+HZ	quantity	Hertz	Look for a pitch or bandwidth value. Not necessarily a carrier frequency.	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+KHZ	quantity	Kilohertz	Scale of one thousand hertz. Also used for an offset.	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+MHZ	quantity	Megahertz	Plausible after a dial frequency. Unit is often omitted.	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+GHZ	quantity	Gigahertz	A microwave frequency is possible.	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+W	quantity	Watt	After a power number. Also west or the start of a call.	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+KW	quantity	Kilowatt	Can describe a contest power level.	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+MW	quantity	Milliwatt or megawatt	Morse loses the case distinction between mW and MW. QRP suggests milliwatts.	https://www.nist.gov/pml/owm/metric-si-prefixes
+V	quantity	Volt	Possible after a reading. Distinguish repeated Vs for testing.	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+MA	quantity	Milliampere in ordinary radio work	Compare Massachusetts in a location field. Case is absent.	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+DB	quantity	Decibel	Gain or relative strength. DBM denotes a different reference.	https://www.arrl.org/files/file/Abbrev_AWE.pdf
+WPM	quantity	Words per minute	Usually follows a number describing sending speed.	https://www.arrl.org/w1aw-operating-schedule
+UTC	time	Coordinated Universal Time	A group of clock digits can precede the time basis.	https://www.arrl.org/w1aw-operating-schedule
+QST DE W1AW	practice	Station marker on practice texts	Can follow the practice text rather than introducing the next bulletin.	https://www.arrl.org/20-wpm-code-archive
+W1AW	station	ARRL headquarters station	A candidate on scheduled practice and bulletin channels. Check the time and content as well.	https://www.arrl.org/w1aw-operating-schedule
+K6KPH	station	One West Coast qualifying-run source	One of several possible senders. Not a universal alternative spelling of W1AW.	https://www.arrl.org/w1aw-operating-schedule
+K9JM	station	One West Coast qualifying-run source	Check the schedule for the specific run.	https://www.arrl.org/w1aw-operating-schedule
+K6XX	station	One West Coast qualifying-run source	Only the qualifying-run context motivates this prior.	https://www.arrl.org/w1aw-operating-schedule
+MOE	ardf	Direction-finding transmitter 1	One final dot. First minute in classic format, first 12 seconds in sprint.	https://www.iaru-r1.org/wp-content/uploads/2025/01/ARDF-Rules_B_2025.pdf
+MOI	ardf	Direction-finding transmitter 2	Two final dots. Second minute or second 12-second slot.	https://www.iaru-r1.org/wp-content/uploads/2025/01/ARDF-Rules_B_2025.pdf
+MOS	ardf	Direction-finding transmitter 3	Three final dots. Third minute or third 12-second slot.	https://www.iaru-r1.org/wp-content/uploads/2025/01/ARDF-Rules_B_2025.pdf
+MOH	ardf	Direction-finding transmitter 4	Four final dots. Fourth minute or fourth 12-second slot.	https://www.iaru-r1.org/wp-content/uploads/2025/01/ARDF-Rules_B_2025.pdf
+MO5	ardf	Direction-finding transmitter 5	Five final dots. Last minute or last 12-second slot. The second character is O.	https://www.iaru-r1.org/wp-content/uploads/2025/01/ARDF-Rules_B_2025.pdf
+SKCC	club	Straight Key Century Club	Look for a membership number or a mechanical key discussion.	https://www.skccgroup.com/SKCC_Handbook_2025_English.pdf#page=6
+C	skcc	Centurion	After an SKCC number. Elsewhere C can affirm a copy or flag chirp.	https://www.skccgroup.com/SKCC_Handbook_2025_English.pdf#page=6
+T	skcc	Tribune	After an SKCC number this can be a rank rather than a cut zero.	https://www.skccgroup.com/SKCC_Handbook_2025_English.pdf#page=6
+S	skcc	Senator	Consider rank at the end of a membership number and a literal S elsewhere.	https://www.skccgroup.com/SKCC_Handbook_2025_English.pdf#page=6
+LOTW	confirmation	Logbook of the World	A means of confirming contacts. Often near QSL.	https://lotw.arrl.org/lotw/intro
+ARRL	organization	US amateur radio association	Can precede a service name, event or bulletin.	https://lotw.arrl.org/lotw/intro
+CWOPS	club	CW operators club	A possible neighbor of CWT and a membership number.	https://cwops.org/cwops-tests/
+CWT	club	CWops Test	Expect a short exchange with a name. Not a generic unit of weight here.	https://cwops.org/cwops-tests/
+599	report-example	Possible RST 5, 9, 9	In a report field. The same digits may be a serial elsewhere.	https://cwops.org/wp-content/uploads/2024/01/Practice-Instructions-and-Homework-Assignments-Beginner-CW-Rev-4.2.7.2.pdf#page=42
+589	report-example	Possible RST 5, 8, 9	In a report field. The same digits may be a serial elsewhere.	https://cwops.org/wp-content/uploads/2024/01/Practice-Instructions-and-Homework-Assignments-Beginner-CW-Rev-4.2.7.2.pdf#page=42
+579	report-example	Possible RST 5, 7, 9	In a report field. The same digits may be a serial elsewhere.	https://cwops.org/wp-content/uploads/2024/01/Practice-Instructions-and-Homework-Assignments-Beginner-CW-Rev-4.2.7.2.pdf#page=42
+559	report-example	Possible RST 5, 5, 9	In a report field. The same digits may be a serial elsewhere.	https://cwops.org/wp-content/uploads/2024/01/Practice-Instructions-and-Homework-Assignments-Beginner-CW-Rev-4.2.7.2.pdf#page=42
+569	report-example	Possible RST 5, 6, 9	In a report field. The same digits may be a serial elsewhere.	https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1
+539	report-example	Possible RST 5, 3, 9	In a report field. The same digits may be a serial elsewhere.	https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1
+339	report-example	Possible RST 3, 3, 9	In a report field. The same digits may be a serial elsewhere.	https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1
+449	report-example	Possible RST 4, 4, 9	In a report field. The same digits may be a serial elsewhere.	https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1
+459	report-example	Possible RST 4, 5, 9	In a report field. The same digits may be a serial elsewhere.	https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1
+529	report-example	Possible RST 5, 2, 9	In a report field. The same digits may be a serial elsewhere.	https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1
+579C	report-example	Possible RST 5, 7, 9	Possible chirp qualifier.	https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1
+599K	report-example	Possible RST 5, 9, 9	Possible click qualifier. Retain the handoff reading if spaced.	https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1
+599X	report-example	Possible RST 5, 9, 9	Possible crystal steadiness qualifier.	https://www.arrl.org/files/file/Public%2520Service/fsd220.pdf#page=1
+5N9	report-example	Possible RST 5, 9, 9	N can stand for 9 in this field. Keep the literal N.	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+59N	report-example	Possible RST 5, 9, 9	N can stand for 9 in this field. Keep the literal N.	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+55N	report-example	Possible RST 5, 5, 9	N can stand for 9 in this field. Keep the literal N.	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+57N	report-example	Possible RST 5, 7, 9	N can stand for 9 in this field. Keep the literal N.	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+58N	report-example	Possible RST 5, 8, 9	N can stand for 9 in this field. Keep the literal N.	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+35N	report-example	Possible RST 3, 5, 9	N can stand for 9 in this field. Keep the literal N.	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+PSK	mode	Phase-shift keying	The letters may precede a mode number	https://www.arrl.org/psk31-spec
+PSK31	mode	Keyboard conversation mode at 31.25 baud	The number belongs to the mode name here	https://www.arrl.org/psk31-spec
+BPSK	mode	Binary phase-shift keying	Possible PSK31 modulation	https://www.arrl.org/psk31-spec
+QPSK	mode	Quadrature phase-shift keying	Possible PSK31 modulation with coding	https://www.arrl.org/psk31-spec
+QRSS	mode	Very slow Morse with long elements	A beacon mode or topic of discussion. A second S after QRS can be deliberate	https://www.qrp-labs.com/images/ultimate3/operation3.01.pdf#page=14
+FSK/CW	mode	Frequency shift represents the key state in this slow Morse mode	Carrier can persist during element gaps	https://www.qrp-labs.com/images/ultimate3/operation3.01.pdf#page=14
+SDR	equipment	Software-defined radio	Look for a receiver or station description	https://www.arrl.org/software-defined-radio
+RBN	spotting	Reverse Beacon Network	Reporting by receiving stations. A spot is not a full contact transcript	https://reversebeacon.net/pages/How%2Bto%2Bget%2Bspotted%2Bby%2Bthe%2BRBN%2B44
+CW SKIMMER	spotting	Software for parallel Morse reception and callsign extraction	Near RBN or a discussion of spots	https://reversebeacon.net/pages/How%2Bto%2Bget%2Bspotted%2Bby%2Bthe%2BRBN%2B44
+IBP	beacon	International Beacon Project	Near a propagation check or a scheduled beacon	https://www.ncdxf.org/beacon/intro.html
+NCDXF	beacon	Foundation collaborating with IARU on the beacon network	The organization name need not occur in a beacon transmission	https://www.ncdxf.org/beacon/intro.html
+NAQCC	club	North American QRP CW Club	Near a sprint or slow-speed net	https://naqcc.info/
+QRPP	activity	Very low power operation	NAQCC uses below one watt for its QRPp events. Retain the second P as a possibility	https://naqcc.info/

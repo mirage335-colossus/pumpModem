@@ -1,0 +1,44 @@
+call	name	region	output_mhz	evidence	morse_text	note	source
+GB3CS	Lanarkshire repeater	Lanarkshire, Scotland	145.750	text	GB3CS G	Operator describes Morse call with CTCSS letter G.	https://www.csfmg.com/GB3/GB3CS.htm
+GB3FF	Upper Largo repeater	Fife, Scotland	145.600	text	GB3FF G	Operator describes Morse call with CTCSS letter G.	https://www.csfmg.com/GB3/GB3FF.htm
+GB3HI	Torosay repeater	Isle of Mull, Scotland	145.700	text	GB3HI G	Operator describes Morse call with CTCSS letter G.	https://www.csfmg.com/GB3/GB3HI.htm
+GB3KV	Berryhill Farm repeater	Kilsyth, Scotland	430.975	text	GB3KV G	Operator describes Morse call with CTCSS letter G.	https://www.csfmg.com/GB3/GB3KV.htm
+GB3PA	Dumbarton repeater	Dumbarton, Scotland	145.625	text	GB3PA	Serves Paisley and Clydebank. Morse identification after idle or at ten-minute intervals.	https://www.csfmg.com/GB3/GB3PA.htm
+GB3WA	Baidland Hill repeater	Dalry, Scotland	430.875	listed	-	Operator describes co-site with GB3AY.	https://www.csfmg.com/GB3/GB3WA.htm
+GB3CL	Clacton repeater	Essex, England	433.225	courtesy	C	Documented courtesy character(s) between overs. Full ID unspecified.	https://martellotowergroup.com/repeaters/
+GB3CE	Colchester repeater	Essex, England	433.350	courtesy	L	Documented courtesy character(s) between overs. Full ID unspecified.	https://martellotowergroup.com/repeaters/
+GB3TE	Tendring repeater	Essex, England	145.775	courtesy	TE	Documented courtesy character(s) between overs. Full ID unspecified.	https://martellotowergroup.com/repeaters/
+GB3HR	Harrow Weald repeater	Harrow, England	433.350	text	GB3HR D	Operator reports Morse ID with D for CTCSS 82.5 Hz.	https://www.g3efx.org.uk/repeaters/gb3hr-70cm-band-repeater/
+GB3WH	Swindon 2 m repeater	Wiltshire, England	145.650	courtesy	R	Operator describes R on access. Courtesy signal only.	https://wow.rrg.org.uk/gb3wh/
+GB3TD	Swindon 70 cm repeater	Wiltshire, England	438.3875	courtesy	K	Normally K on access. P replaces K on battery power.	https://www.rrg.org.uk/gb3td/GB3TD_userguide_2022.pdf#page=1
+GB3TD	Swindon 70 cm repeater	Wiltshire, England	438.3875	courtesy	P	Battery backup replaces the usual K with P. Same service as the K entry.	https://www.rrg.org.uk/gb3td/GB3TD_userguide_2022.pdf#page=1
+GB3DR	Portland repeater	Dorset, England	145.7375	cw	-	Operator describes Morse ID. Earlier controller used a B suffix and DORSET variation.	https://sites.google.com/view/amateur-radio-south-dorset/sdrg/gb3dr-and-gb3sd
+GB3SD	Ridgeway Hill repeater	Dorset, England	433.350	listed	-	Operator describes voice ID and historical control replacement.	https://sites.google.com/view/amateur-radio-south-dorset/sdrg/gb3dr-and-gb3sd
+GB3GJ	Jersey repeater	Jersey	145.6375	text	GB3GJ B	Historical installation account dated 2012. Morse ID includes B.	https://www.qsl.net/gj7jhf/gb3gj/index.html
+GB3CD	Stanley Crook repeater	County Durham, England	145.6875	listed	-	Club lists this repeater. Morse ID unverified.	https://www.barac.org.uk/repeaters/gb3cd/
+GB3HG	Bedale repeater	North Yorkshire, England	145.625	listed	-	Club lists this repeater. Morse ID unverified.	https://www.barac.org.uk/repeaters/gb3hg/
+GB3IR	Richmond repeater	North Yorkshire, England	145.7625	listed	-	Club lists this repeater. Morse ID unverified.	https://www.barac.org.uk/repeaters/gb3ir/
+GB3NT	Tyneside repeater	North East England	433.000	listed	-	Club lists this repeater. Morse ID unverified.	https://www.barac.org.uk/repeaters/gb3nt/
+GB3TS	Wear Tees repeater	North East England	433.175	listed	-	Club lists this repeater. Morse ID unverified.	https://www.barac.org.uk/repeaters/gb3ts/
+GB3IH	Ipswich Hospital 70 cm	Suffolk, England	439.725	listed	-	Group lists analogue FM service. ID unverified.	https://sargroup.co.uk/
+GB3PO	Ipswich Hospital 2 m	Suffolk, England	145.650	listed	-	Group lists analogue FM service. ID unverified.	https://sargroup.co.uk/
+GB3LM	Lincoln Cathedral 2 m	Lincoln, England	145.725	listed	-	Club lists cathedral tower site.	https://g5fz.co.uk/lincoln-repeaters/
+GB3LS	Lincoln Cathedral 70 cm	Lincoln, England	433.050	listed	-	Club lists cathedral tower site.	https://g5fz.co.uk/lincoln-repeaters/
+GB3ST	Stoke-on-Trent RB09	Staffordshire, England	433.225	listed	-	Group lists analogue FM service.	https://www.ukfmgw.co.uk/tx/gb3st/
+GB3SM	Stoke-on-Trent RB13	Staffordshire, England	433.325	listed	-	Group lists analogue FM service.	https://www.ukfmgw.co.uk/tx/gb3sm/
+GB3FK	Folkestone 2 m	Kent, England	145.750	listed	-	Group describes analogue FM operation.	https://folkestonerepeatergroup.org.uk/gb3fk-dual-mode-fm-fusion/
+GB3KS	Folkestone 2 m	Kent, England	145.625	listed	-	Group describes analogue FM operation.	https://folkestonerepeatergroup.org.uk/gb3ks-dual-mode-fm-fusion/
+LX0HI	Bourscheid FM repeater	Luxembourg	145.725	cw	-	Network operator describes periodic Morse identification and voice IDs.	https://rl.lu/fr/voice-repeaters/
+LX0LU	Blaschette FM repeater	Luxembourg	145.700	cw	-	Network operator describes periodic Morse identification and voice IDs.	https://rl.lu/fr/voice-repeaters/
+LX0DMM	Machtum FM repeater	Luxembourg	145.5875	cw	-	Network operator describes periodic Morse identification and voice IDs.	https://rl.lu/fr/voice-repeaters/
+F1ZDG	Petit Ballon VHF relay	Alsace, France	145.625	listed	-	REF68 lists FM service and network link capability.	https://www.ref68.com/relais-et-balises/
+F1ZDA	Petit Ballon UHF relay	Alsace, France	430.075	listed	-	REF68 lists UHF FM relay.	https://www.ref68.com/relais-et-balises/
+SK6WW	Karlsborg repeater	Karlsborg, Sweden	145.7625	text	SK6WW/R	Group describes SK6WW/R as the CW ID after release.	https://www.lwdxg.se/
+DB0AGM	Lüneburg tower repeater	Lüneburg, Germany	438.575	listed	-	Source lists the relay frequency. Morse ID unverified.	https://z27.vfdb.org/stationen/clubstation-relais/
+DB0HHH	Lohbrügge tower 2 m	Hamburg, Germany	145.750	listed	-	Source lists the relay frequency. Morse ID unverified.	https://z27.vfdb.org/stationen/clubstation-relais/
+DB0HHH	Lohbrügge tower 70 cm	Hamburg, Germany	438.625	listed	-	Source lists the relay frequency. Morse ID unverified.	https://z27.vfdb.org/stationen/clubstation-relais/
+DF0HHH	Rosengarten 10 m	Rosengarten, Germany	29.690	listed	-	Source lists the relay frequency. Morse ID unverified.	https://z27.vfdb.org/stationen/clubstation-relais/
+DF0HHH	Rosengarten 70 cm	Rosengarten, Germany	438.700	listed	-	Source lists the relay frequency. Morse ID unverified.	https://z27.vfdb.org/stationen/clubstation-relais/
+DB0TVI	Großer Inselsberg 70 cm	Thuringia, Germany	439.200	listed	-	Source lists the relay frequency. Morse ID unverified.	https://www.amateurfunk-db0tvi.de/fm-relais-70cm/
+DB0KB	Köterberg repeater	Lower Saxony, Germany	439.425	listed	-	Source lists the relay frequency. Morse ID unverified.	https://www.funkbetrieb.de/start/in-deutschland/koeterberg-db0
+GB3DG	Cambret Hill repeater	Dumfriesshire, Scotland	145.775	text	GB3DG G	Published identifier includes the tone letter.	https://www.csfmg.com/GB3/GB3DG.htm

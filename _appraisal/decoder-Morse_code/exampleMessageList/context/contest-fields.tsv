@@ -1,0 +1,112 @@
+form	domain	meaning	cue	source
+T	cut-number	Zero in a numeric field	Single dash. Also the letter T outside numbers	https://cwops.org/wp-content/uploads/2024/10/Solid-Copy_2024_October_FINAL.pdf#page=35
+N	cut-number	Nine in a numeric field	Dah dit. Common in RST and serials	https://cwops.org/wp-content/uploads/2024/10/Solid-Copy_2024_October_FINAL.pdf#page=35
+A	cut-number	One in a numeric field	Dit dah. Could be a letter in a call	https://cwops.org/wp-content/uploads/2024/10/Solid-Copy_2024_October_FINAL.pdf#page=35
+E	cut-number	Five in some cut-number schemes	Less usual than T or N. May be an acknowledgment	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+U	cut-number	Two in one extended cut-number scheme	Dit dit dah. Uncommon and ambiguous	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+V	cut-number	Three in one extended cut-number scheme	Dit dit dit dah. Uncommon	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+4	cut-number	Digit 4 retained in this scheme	Other schemes may differ	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+6	cut-number	Digit 6 retained in this scheme	Other schemes may differ	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+5NN	cut-number	RST 599	Often a conventional report before a contest exchange	https://cwops.org/wp-content/uploads/2024/10/Solid-Copy_2024_October_FINAL.pdf#page=35
+5NN TTA	cut-number	Illustrative RST 599 and serial 001	After a serial-number contest CQ. T and A can be literal letters	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+ENN	cut-number	Possible RST 599 with all three digits cut	Less common than 5NN. Only in a numeric report field	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+ATT	cut-number	Possible 100	Power field in ARRL DX can contain a power number	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+TTN	cut-number	Possible 009	Serial field and leading zeroes provide context	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+TTT	cut-number	Possible 000	All dashes in cut form can equally be letter T repetitions	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+5NN 001	cut-number	Illustrative RST 599 and serial 001	WPX serial may retain digits or be sent in cuts	https://cqwpx.com/rules/2026_cqwpx_rules.pdf
+5NN TT1	cut-number	Illustrative RST 599 and serial 001	The two Ts may be leading zeroes. WPX need not send leading zeroes	https://cqwpx.com/rules_faq.htm
+5NN 05	cq-ww	Illustrative RST 599 and CQ zone 05	CQ WW uses CQ zone rather than serial	https://cqww.com/rules/
+5NN 14	cq-ww	Illustrative RST 599 and CQ zone 14	Zone follows report. Not an incrementing serial	https://cqww.com/rules/
+5NN 25	cq-ww	Illustrative RST 599 and CQ zone 25	CQ zone is the transmitter location	https://cqww.com/rules/
+5NN 33	cq-ww	Illustrative RST 599 and CQ zone 33	Valid CQ zone range is 01 to 40	https://cqww.com/rules/
+CQ TEST	contest-cq	General contest call	Does not identify the contest on its own	https://cqww.com/rules/
+CQ CQ TEST	contest-cq	Repeated contest invitation	A caller may answer with just their call	https://cqww.com/rules/
+CQ WPX	cq-wpx	Invitation identifying WPX	Expect report then serial if event is confirmed	https://cqwpx.com/rules/2026_cqwpx_rules.pdf
+CQ WW	cq-ww	Invitation identifying World Wide	Expect report and CQ zone in CQ WW DX	https://cqww.com/rules/
+CQ AA	all-asian	All Asian DX Contest call	Report then age or 01	https://www.jarl.org/English/4_Library/A-4-3_Contests/aadx_eng.html
+CQ CWT	cwops-cwt	CWops Test invitation	Expect first name then member number or nonmember location	https://cwops.org/cwops-tests/
+CQ TEST DE	contest-cq	Contest call followed by sender identification	DE introduces the calling station	https://cqww.com/rules/
+CQ FD	field-day	Possible Field Day invitation	Look for class and section in the exchange	https://www.arrl.org/field-day-rules/
+CQ SS	sweepstakes	Possible November Sweepstakes invitation	Expect serial precedence call check section	https://www.arrl.org/sweepstakes
+CQ RDXC	rdxc	Russian DX Contest invitation	Russian station sends oblast code or other station sends serial	https://www.rdxc.org/rules_eng
+CQ IARU	iaru-hf	IARU HF Championship invitation	Exchange after report is zone or official abbreviation	https://contests.arrl.org/ContestRules/IARU-HF-Rules.pdf
+CQ AA CONTEST	all-asian	All Asian contest invitation	Possible extended call form. AA is event label here	https://www.jarl.org/English/4_Library/A-4-3_Contests/aadx_eng.html
+CQ CWT CWT	cwops-cwt	Repeated CWops Test call	Name and member number or location follow in exchange	https://cwops.org/cwops-tests/
+CQ TEST K	contest-cq	Contest invitation ending with invitation to send	K is a turn cue, not part of the report	https://cqww.com/rules/
+599 001	cq-wpx	Illustrative report and first serial	Serial increases through contacts in WPX	https://cqwpx.com/rules/2026_cqwpx_rules.pdf
+599 023	cq-wpx	Illustrative report and serial 23	Not a geographic code in WPX	https://cqwpx.com/rules/2026_cqwpx_rules.pdf
+5NN 124	cq-wpx	Illustrative cut report and serial 124	Use serial field after report. Cuts may appear in either	https://cqwpx.com/rules/2026_cqwpx_rules.pdf
+599 102	cq-wpx	Illustrative report and serial 102	A serial can also resemble a zone plus extra digit	https://cqwpx.com/rules/2026_cqwpx_rules.pdf
+599 03	cq-ww	Illustrative report and CQ zone 03	CQ WW zone follows report	https://cqww.com/rules/
+599 14	cq-ww	Illustrative report and CQ zone 14	CQ zone and ITU zone are different systems	https://cqww.com/rules/
+599 40	cq-ww	Illustrative report and CQ zone 40	Check CQ zone against station location	https://cqww.com/rules/
+599 08	cq-ww	Illustrative report and CQ zone 08	Do not infer a serial from a two-digit zone	https://cqww.com/rules/
+3A	field-day	Example class with three transmitters	Field Day class and section follow contact identification	https://www.arrl.org/field-day-rules/
+1B	field-day	Example single-transmitter Class B	Section follows class. B is a class letter	https://www.arrl.org/field-day-rules/
+2A DX	field-day	Example two-transmitter Class A outside ARRL/RAC sections	DX follows operating class for DX stations	https://www.arrl.org/field-day-rules/
+3A CT	field-day	Example Class A with three transmitters in Connecticut	Class followed by section. Not RST	https://www.arrl.org/field-day-rules/
+25A STX	field-day	Example Class A with 25 transmitters and section	Class number can have two digits	https://www.arrl.org/field-day-rules/
+1B DX	field-day	Example Class B DX exchange	DX is the section substitute for stations outside US or Canada	https://www.arrl.org/field-day-rules/
+1E	field-day	One-transmitter Class E	Class code precedes section	https://www.arrl.org/field-day-rules/
+2F	field-day	Two-transmitter Class F	Class and section belong together	https://www.arrl.org/field-day-rules/
+599 100	arrl-dx	Example DX report and power 100 watts	DX sends power. W/VE sends state or province	https://contests.arrl.org/ContestRules/DX-Rules.pdf
+5NN ATT	arrl-dx	Example DX report and power 100 watts	ATT can be one-zero-zero in a power field	https://contests.arrl.org/ContestRules/DX-Rules.pdf
+599 5W	arrl-dx	Example DX report and five watts	Power follows report. W may be explicit	https://contests.arrl.org/ContestRules/DX-Rules.pdf
+599 1K	arrl-dx	Example DX report and kilowatt power	K after a number may mark kilo. Elsewhere invitation to transmit	https://contests.arrl.org/ContestRules/DX-Rules.pdf
+599 1500	arrl-dx	Example DX report and 1500 watts	Power is not a serial in ARRL DX	https://contests.arrl.org/ContestRules/DX-Rules.pdf
+5NN CT	arrl-dx	Example W/VE report and Connecticut	State or province follows report. CT is not cut numbers	https://contests.arrl.org/ContestRules/DX-Rules.pdf
+599 AB	arrl-dx	Example W/VE report and Alberta	Province follows report in ARRL DX	https://contests.arrl.org/ContestRules/DX-Rules.pdf
+599 ON	arrl-dx	Example W/VE report and Ontario	On can also be ordinary text outside exchange	https://contests.arrl.org/ContestRules/DX-Rules.pdf
+599 01	all-asian	Report with age withheld	01 is an allowed alternative to age	https://www.jarl.org/English/4_Library/A-4-3_Contests/aadx_eng.html
+599 25	all-asian	Report with example age 25	Multi-operator reports average age or 01	https://www.jarl.org/English/4_Library/A-4-3_Contests/aadx_eng.html
+599 30	all-asian	Report with example age 30	Could be a serial in other contests	https://www.jarl.org/English/4_Library/A-4-3_Contests/aadx_eng.html
+5NN 01	all-asian	Cut report with age withheld	01 is permissible in All Asian. Cuts are optional sending practice	https://www.jarl.org/English/4_Library/A-4-3_Contests/aadx_eng.html
+5NN 30	all-asian	Cut report with example age 30	Age or average age follows report	https://www.jarl.org/English/4_Library/A-4-3_Contests/aadx_eng.html
+599 45	all-asian	Report with example age 45	Age meaning depends on All Asian context	https://www.jarl.org/English/4_Library/A-4-3_Contests/aadx_eng.html
+599 15	iaru-hf	Example report and ITU zone 15	Ordinary station sends ITU zone, not CQ zone	https://contests.arrl.org/ContestRules/IARU-HF-Rules.pdf
+599 IARU	iaru-hf	International Secretariat example report and IARU	IARU is the identifier sent by NU1AW per rules	https://contests.arrl.org/ContestRules/IARU-HF-Rules.pdf
+599 AC	iaru-hf	Example report and Administrative Council code	AC is an official exchange code	https://contests.arrl.org/ContestRules/IARU-HF-Rules.pdf
+599 R1	iaru-hf	Example report and Region 1 official code	R1 identifies an IARU regional official	https://contests.arrl.org/ContestRules/IARU-HF-Rules.pdf
+599 R2	iaru-hf	Example report and Region 2 official code	R2 identifies an IARU regional official	https://contests.arrl.org/ContestRules/IARU-HF-Rules.pdf
+599 R3	iaru-hf	Example report and Region 3 official code	R3 identifies an IARU regional official	https://contests.arrl.org/ContestRules/IARU-HF-Rules.pdf
+599 001	rdxc	Example non-Russian report and serial	Russian stations send oblast code instead	https://www.rdxc.org/rules_eng
+5NN 084	rdxc	Example non-Russian report and serial 084	Serial advances with QSOs	https://www.rdxc.org/rules_eng
+599 023	rdxc	Example non-Russian report and serial 023	Multi-op may use separate sequences by band	https://www.rdxc.org/rules_eng
+599 003 JO20DB	iaru-r1-vhf	Example report serial and locator	Six-character locator follows serial in Region 1 VHF contest	https://www.iaru-r1.org/wp-content/uploads/2024/02/Rules-IARU-R1-VHF-up-Contests.pdf
+579 123 IN55CC	iaru-r1-vhf	Example report serial and locator	Last two characters of locator are letters	https://www.iaru-r1.org/wp-content/uploads/2024/02/Rules-IARU-R1-VHF-up-Contests.pdf
+599 001 IO91AA	iaru-r1-vhf	Example report serial and locator	A locator alternates letters and digits in fixed positions	https://www.iaru-r1.org/wp-content/uploads/2024/02/Rules-IARU-R1-VHF-up-Contests.pdf
+599 012	arrl-10m	Example DX report and serial	DX sends serial. W/VE sends state or province	https://contests.arrl.org/ContestRules/10M-Rules.pdf
+599 R1	arrl-10m	Example report and maritime ITU Region 1	Maritime mobile uses region, not serial	https://contests.arrl.org/ContestRules/10M-Rules.pdf
+599 R2	arrl-10m	Example report and maritime ITU Region 2	R2 here is a region, not RST	https://contests.arrl.org/ContestRules/10M-Rules.pdf
+599 R3	arrl-10m	Example report and maritime ITU Region 3	Maritime status changes expected field	https://contests.arrl.org/ContestRules/10M-Rules.pdf
+599 001	arrl-10m	Example DX report and serial 001	Mexico sends state rather than DX serial	https://contests.arrl.org/ContestRules/10M-Rules.pdf
+599 BC	arrl-10m	Example report and British Columbia	W/VE uses state or province	https://contests.arrl.org/ContestRules/10M-Rules.pdf
+5NN 001	rac-winter	Example outside-Canada report and serial	Canadian stations send province or territory instead	https://www.rac.ca/mivahih/2026/10/RAC_CanadaWinterContestRules_2026.pdf
+599 ON	rac-winter	Example Canadian report and province	Canadian maritime mobile sends serial	https://www.rac.ca/mivahih/2026/10/RAC_CanadaWinterContestRules_2026.pdf
+599 NS	rac-winter	Example Canadian report and province	NS can also be two letters in another context	https://www.rac.ca/mivahih/2026/10/RAC_CanadaWinterContestRules_2026.pdf
+599 BC	rac-winter	Example Canadian report and province	Province field follows report	https://www.rac.ca/mivahih/2026/10/RAC_CanadaWinterContestRules_2026.pdf
+5NN 007	rac-winter	Example outside-Canada report and serial 007	VE0 maritime mobile also sends a serial	https://www.rac.ca/mivahih/2026/10/RAC_CanadaWinterContestRules_2026.pdf
+001 A	sweepstakes	Example serial and precedence	Call, check and section follow in recommended order	https://www.arrl.org/sweepstakes
+023 B	sweepstakes	Example serial and precedence B	Letter is category precedence, not a cut number	https://www.arrl.org/sweepstakes
+010 Q	sweepstakes	Example serial and precedence Q	Q is a precedence letter in this event	https://www.arrl.org/sweepstakes
+041 M	sweepstakes	Example serial and precedence M	Read check as licensing year suffix after call	https://www.arrl.org/sweepstakes
+123 S	sweepstakes	Example serial and precedence S	Precedence occupies second field	https://www.arrl.org/sweepstakes
+002 U	sweepstakes	Example serial and precedence U	Precedence depends on entry class	https://www.arrl.org/sweepstakes
+23 CT	sweepstakes	Example check 23 and section CT	Follows sender call in recommended ordering	https://www.arrl.org/sweepstakes
+07 STX	sweepstakes	Example check 07 and section STX	A check is licensing-year suffix. Section comes last	https://www.arrl.org/sweepstakes
+CWA	cwops-cwt	CW Academy student exchange marker	Replaces state province or country prefix after name	https://cwops.org/cwops-tests/
+CQ CWT K	cwops-cwt	Illustrative invitation to CWT	After answering expect name and number or location	https://cwops.org/cwops-tests/
+CQ AA K	all-asian	Illustrative All Asian invitation	Report and age or 01 expected	https://www.jarl.org/English/4_Library/A-4-3_Contests/aadx_eng.html
+TU CQ TEST	contest-cq	Illustrative thanks followed by another contest call	A running station may finish one QSO then call again	https://cqww.com/rules/
+5NN	contest-report	Possible 599 signal report	Common shortened RST. Actual signal can differ	https://cwops.org/wp-content/uploads/2024/10/Solid-Copy_2024_October_FINAL.pdf#page=35
+599 05	cq-ww	Illustrative report and CQ zone	Two-digit CQ zone follows report	https://cqww.com/rules/
+5NN 001	cq-wpx	Illustrative report and serial 001	Serial can vary per band for some multi-op entries	https://cqwpx.com/rules/2026_cqwpx_rules.pdf
+5NN 599	contest-report	Possible repetition of report 599	A repeated report may be a fill rather than two fields	https://cwops.org/wp-content/uploads/2024/10/Solid-Copy_2024_October_FINAL.pdf#page=35
+NR 023	contest-serial	Possible number 23	NR can request or announce a number. Event determines field	https://cqwpx.com/rules_faq.htm
+NR AGN	contest-serial	Possible request to repeat number	Do not fill missing serial from neighboring contacts	https://cqwpx.com/rules_faq.htm
+5NN 25	all-asian	Illustrative shortened report and age 25	Same digits can be zone or serial in other events	https://www.jarl.org/English/4_Library/A-4-3_Contests/aadx_eng.html
+5NN 03	cq-ww	Illustrative report and CQ zone 03	Trailing two digits may be a zone	https://cqww.com/rules/
+5NN 100	arrl-dx	Illustrative DX power 100 watts	Only for DX side of ARRL DX	https://contests.arrl.org/ContestRules/DX-Rules.pdf
+G	cut-number	Seven in one extended cut-number scheme	Uncommon. G is usually a literal letter	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+D	cut-number	Eight in one extended cut-number scheme	Uncommon. D is usually a literal letter	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
+AE	cut-number	Possible 15 in an explicitly numeric field	A and E can also be letters. Example of a CQ zone	https://www.swodxa.org/wp-content/uploads/2018/12/Cut-Numbers.pdf#page=1
