@@ -582,10 +582,14 @@ ReceiveWork estimate_receive_work(const Profile& profile, const Search& search, 
     if (profile.coded_mfsk) {
         // Each clock/start/address deposits a full permutation per tone
         // followed by 32 label lookups per possible word.
-        const auto searches = starts * addresses * profile.mfsk_slopes(search.clock_trial_ppm);
+        const auto searches = starts * addresses * profile.mfsk_slopes(search.clock_trial_ppm) *
+            search.mfsk_windows();
         const auto rows = tones * profile.position_count() / words + symbols;
         const auto projections = profile.iq_rate_hz() / profile.mfsk_projection_step();
-        return {(searches * rows + projection_weight * projections) / reference, searches * words};
+        // Share the FFT. Each additional aperture sums nine power bins
+        // per position, in the same word-normalized units as row deposits.
+        const double extra = (search.mfsk_windows() - 1) * 9. * profile.position_count() / words;
+        return {(searches * rows + (projection_weight + extra) * projections) / reference, searches * words};
     }
     if (profile.sub9()) {
         // Budget full independent FFTs even when adjacent starts can reuse a cell.
@@ -1761,7 +1765,11 @@ Search plan_search_for_profile(const LinkInputs& inputs, const Profile& profile)
             search.spread = true;
             search.carrier_slew_hz_per_second = upward_float_bound(*slew);
             const auto coverage = unsigned(std::ceil(search.carrier_radius_hz / Profile::mfsk_bin_hz));
-            search.spread_bins = std::clamp(1u + coverage, 2u, Profile::mfsk_max_side_bins);
+            // Keep the established aperture, sensitivity and work budget
+            // for declarations already covered by the standard search.
+            const auto limit = coverage <= Profile::mfsk_standard_side_bins ?
+                Profile::mfsk_standard_side_bins : Profile::mfsk_max_side_bins;
+            search.spread_bins = std::clamp(1u + coverage, 2u, limit);
             // The first guarded aperture used to skip directly from three
             // to seven bins. Five also cover this whole carrier interval.
             // Include the outer pair only if the extra signal outweighs
@@ -2006,8 +2014,15 @@ std::optional<LinkPlan> prefer_mfsk(LinkPlan& baseline, const LinkInputs& inputs
     const auto radius = receive_rf_error(inputs, rf) + references.baseband.clock_error_ppm * 1.e-6 *
         maximum_audio_frequency(p);
     if (!p.audio_carrier_hz && !p.nominal_shift_hz && (radius > ordinary_carrier_limit_hz ||
-                                                       inputs.carrier_slew_hz_per_second))
+                                                       inputs.carrier_slew_hz_per_second)) {
+        // The extreme negative tone is 62.5 Hz farther from center than
+        // the positive edge. Move up 50 Hz for the widest guarded searches.
         p.nominal_shift_hz = wide_offset_nominal_shift_hz;
+        const auto at_center = receive_rf_error(inputs, rf) + references.baseband.clock_error_ppm *
+            1.e-6 * maximum_audio_frequency(p);
+        if (at_center > Profile::mfsk_standard_side_bins * Profile::mfsk_bin_hz)
+            p.nominal_shift_hz += 50;
+    }
     const auto watts = std::pow(10., (inputs.transmit_dbm - 30.) / 10.);
     const auto work_limit = baseline.fits ? std::max(short_compact_word_work_limit,
         comparable_receive_work * baseline.estimated_receiver_work) : short_compact_word_work_limit;

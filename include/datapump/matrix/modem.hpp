@@ -261,7 +261,11 @@ struct Profile {
     static constexpr std::array mfsk_lengths{1u, 2u, 4u, 10u, 20u, 40u, 80u, 160u};
     // At 8 kHz each short look is padded to twice its length for the FFT.
     static constexpr double mfsk_bin_hz = 8000. / (2 * mfsk_look_samples);
-    static constexpr unsigned mfsk_max_side_bins = 16;
+    static constexpr unsigned mfsk_standard_side_bins = 16;
+    // 19 half-bins, the 1 kHz allocation edge and the 50 Hz filter
+    // allowance fit within the ordinary ±1650 Hz IQ capture.
+    static constexpr unsigned mfsk_max_side_bins = 19;
+    static_assert(mfsk_max_side_bins * mfsk_bin_hz + 1050. <= wide_offset_iq_edge_hz);
     static constexpr unsigned mfsk_clock_trials = 9;
     // One keyed placement spans whole 16 ms FFT intervals. Ten is the
     // original 6.25-symbol/s wire format.

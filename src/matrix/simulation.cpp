@@ -2030,7 +2030,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
             maximum_gpu_lanes * (20+20*detail::simulation_vulkan_maximum_carrier_records+
                 4*quiet)*sizeof(std::uint32_t) : 0;
         const auto fixed = sizeof(CarrierWaveform) + carrier_staging +
-            (monitor_auxiliary ? AuxiliaryMonitor::working_bytes() : 0);
+            (monitor_auxiliary ? AuxiliaryMonitor::working_bytes(search.carrier_radius_hz) : 0);
         if (source_bytes > std::numeric_limits<std::uint64_t>::max() - fixed ||
             quiet > (std::numeric_limits<std::uint64_t>::max() - source_bytes - fixed) / interval_bytes)
             throw std::length_error("Matrix carrier source workspace exceeds its address range");
@@ -2914,9 +2914,10 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     // Short captures, live RX, DATA and propagation consume the full stream.
     const auto beacon_window = static_cast<SampleIndex>(std::ceil(180. * iq_rate));
     const auto beacon_period = std::max(beacon_window, 1 + (output_count - 1) / 8);
+    const auto auxiliary_radius = pilot_if || tuner ? 0. : search.carrier_radius_hz;
     if (capture_plan && settings.carrier) {
         const auto anchor = capture_utc ? std::chrono::duration<long double>(capture_utc->time_since_epoch()).count() : 0.L;
-        auxiliary.emplace(profile, &key, static_cast<std::uint64_t>(std::max(0.L, anchor) * 65536));
+        auxiliary.emplace(profile, &key, static_cast<std::uint64_t>(std::max(0.L, anchor) * 65536), auxiliary_radius);
     }
     const auto consume = [&](SampleIndex offset, std::span<const Sample> chunk,
                              std::size_t first, std::span<const SimulationBlock> prepared) {
@@ -3086,7 +3087,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     SimulationPhaseSlab* next_phase = nullptr;
     bool phase_ready = false;
     const auto base_buffer_bytes = input.capacity() * sizeof(Sample) + phase_buffer.diffusion.capacity() * sizeof(double) +
-        (tuner ? tuner->working_bytes() : 0) + (auxiliary ? AuxiliaryMonitor::working_bytes() : 0) +
+        (tuner ? tuner->working_bytes() : 0) + (auxiliary ? AuxiliaryMonitor::working_bytes(auxiliary_radius) : 0) +
         (pilot_if ? pilot_if->working_bytes() : 0);
     work.peak_buffer_bytes = base_buffer_bytes;
     const auto prepare_slab = [&](SimulationPhaseSlab& slab, SampleIndex first, std::size_t count) {

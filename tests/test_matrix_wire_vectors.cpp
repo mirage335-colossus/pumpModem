@@ -1975,6 +1975,16 @@ void check_preferred_rates() {
     guarded(radio);
     radio.carrier_hz.reset();
     radio.shift_hz = 500.e6;
+    const auto extended_search = plan_link(radio, utc);
+    require(extended_search.fits && extended_search.profile.coded_mfsk && extended_search.carrier_error_hz > 500. &&
+            extended_search.search.spread_bins * Profile::mfsk_bin_hz >= extended_search.carrier_error_hz &&
+            extended_search.profile.receive_audio_center_hz() == 1900. && extended_search.search.mfsk_windows() == 6 &&
+            extended_search.minimum_capture_audio_hz >= 250. && extended_search.maximum_capture_audio_hz <= 3500. &&
+            extended_search.margin_db >= radio.reserve_db,
+            "Auto failed to cover the full extended MFSK interval inside the guarded passband");
+    // At 1 ppm, 593.75 MHz plus the independent audio clock is just
+    // outside even the expanded search. Never clip the declared error.
+    radio.shift_hz = 593.75e6;
     require(!plan_link(radio, utc).profile.coded_mfsk,
             "Auto silently truncated an excessive carrier offset to the widest MFSK window");
 }

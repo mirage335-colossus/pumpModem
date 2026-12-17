@@ -78,6 +78,11 @@ struct Search {
     // Also evaluate a multi-bin energy aperture alongside one-bin energy.
     bool spread = true;
     unsigned spread_bins = 1; // Projection-grid bins on each side of the trial center.
+    // Beyond ±500 Hz keep the full moving-carrier window and add five
+    // overlapping trials to separate DATA from strong guard carriers.
+    unsigned mfsk_windows() const {
+        return spread && spread_bins > Profile::mfsk_standard_side_bins ? 6u : 1u;
+    }
     bool wide_offset_flat_spread = false; // Equal weights on the wide-offset aperture.
     // Optional per-section flat apertures for moving paths, in tone order.
     // Each value counts the Fourier bins to either side of that row's center.

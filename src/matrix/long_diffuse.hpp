@@ -148,7 +148,9 @@ public:
           reference_begin_(profile.wide_offset_pool() ? grid_positions / 2 - 96 :
                            static_cast<unsigned>(profile.position_begin())),
           reference_count_(profile.wide_offset_pool() ? 192 : static_cast<unsigned>(profile.position_extent())),
-          clamp_needed_(needs_clipping(config_)), plan_(fft_size_) {
+          clamp_needed_(needs_clipping(config_)),
+          guard_sidelobes_(profile.wide_offset_pool() && profile.iq_rate() == 8000 && look_samples_ == cell_samples),
+          plan_(fft_size_) {
         if (look_samples_ > checkpoint_cells_ * cell_samples)
             throw std::invalid_argument("Matrix diffuse look exceeds its rolling checkpoint");
     }
@@ -250,7 +252,7 @@ private:
     unsigned fine_bin(unsigned bin) const { return bin * (fft_size_ / projection_bins); }
 
     float estimate_floor(std::span<const Sample> spectrum) const {
-        std::array<float, grid_positions> reference;
+        std::array<float, grid_positions> reference{};
         for (unsigned p = 0; p < reference_count_; ++p)
             reference[p] = std::norm(spectrum[fine_bin(physical_bin(reference_begin_ + p))]);
         const auto median = reference.begin() + reference_count_ / 2;
@@ -270,7 +272,30 @@ private:
         const auto mode_step = fft_size_ / look_samples_;
         const auto mask = fft_size_ - 1;
         if (config_.side_bins == 0) {
-            for (unsigned bin = 0; bin < projection_bins; ++bin) result[bin] = normalized(fine_bin(bin));
+            float peak = 0.;
+            for (unsigned bin = 0; bin < projection_bins; ++bin) {
+                const auto power = std::norm(spectrum[fine_bin(bin)]);
+                peak = std::max(peak, power);
+                result[bin] = std::min(power, clip * floor) / floor;
+            }
+            // A strong off-grid tone can clip even its distant rectangular
+            // sidelobes across the compact DATA pool. For these exceptional
+            // looks (also flagged by the Vulkan reference guard), apply a
+            // cubed periodic Hann via its finite Fourier series. The
+            // adjacent unpadded modes are two FFT bins apart here.
+            // Re-estimate the floor before applying the same bounded clip.
+            if (guard_sidelobes_ && peak > 4096.f * floor) {
+                std::array<Sample, projection_bins> tapered;
+                for (unsigned k = 0; k < projection_bins; ++k) {
+                    const auto pair = [&](unsigned d) {
+                        return spectrum[(k - d * mode_step) & mask] + spectrum[(k + d * mode_step) & mask];
+                    };
+                    tapered[k] = spectrum[k] - .75f * pair(1) + .30f * pair(2) - .05f * pair(3);
+                }
+                const auto noise = estimate_floor(tapered);
+                for (unsigned k = 0; k < projection_bins; ++k)
+                    result[k] = std::min(std::norm(tapered[k]), clip * noise) / noise;
+            }
         } else if (config_.side_bins == 1) {
             for (unsigned bin = 0; bin < projection_bins; ++bin) {
                 const auto k = fine_bin(bin);
@@ -311,7 +336,7 @@ private:
 
     const LongDiffusePlan config_;
     const unsigned look_samples_, checkpoint_cells_, fft_size_, reference_begin_, reference_count_;
-    const bool clamp_needed_;
+    const bool clamp_needed_, guard_sidelobes_;
     modem::detail::search_fft::FloatPlan plan_;
 };
 

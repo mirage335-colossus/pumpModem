@@ -2126,9 +2126,11 @@ void matrix_carrier_console_controls() {
           "Matrix Aux only choices changed");
     app.select(F::matrix_profile,"auto");
     app.select(F::matrix_fhss,"fake-fcc");
+    app.edit(F::matrix_carrier_callsign,"K1TEST");
+    check(app.field(F::matrix_carrier_status).text.find("Beacon off")!=std::string::npos,
+          "Matrix callsign alone failed to explain that the beacon is off");
     app.select(F::matrix_carrier_power,"40");
     app.select(F::matrix_carrier_ratio,"20");
-    app.edit(F::matrix_carrier_callsign,"K1TEST");
     check(app.field(F::matrix_carrier_power).enabled&&app.field(F::matrix_carrier_ratio).enabled&&
           app.field(F::matrix_carrier_callsign).enabled,
           "Matrix Helper controls were gated with Auto and FHSS");

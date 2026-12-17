@@ -25,12 +25,24 @@ namespace datapump::matrix::detail {
 class MfskBank {
     static constexpr unsigned look = Profile::mfsk_look_samples, bins = 2 * look;
     using Spectrum = std::array<float, 32>;
+    using Transform = std::array<Sample, bins>;
     struct Row {
         Spectrum power{};
         float mean{}, variance{};
     };
     const unsigned positions_, step_, side_bins_, looks_, hop_, phases_;
     const bool coherent_, fhss_;
+    const unsigned windows_;
+    const std::size_t rows_;
+    // Window zero covers every declared offset in every look, including
+    // abrupt changes. The others keep energy from distant positions out
+    // of the score when the carrier stays in one part of that range.
+    int center(unsigned window) const {
+        if (window < 2) return 0;
+        const int outer = int(side_bins_) - 4;
+        const int shift = window < 4 ? (outer + 1) / 2 : outer;
+        return window & 1 ? shift : -shift;
+    }
     const std::size_t level_period_;
     // Lowest sustained level in this interval and the preceding one.
     // Four disjoint looks keep a short fade from setting the reference.
@@ -59,7 +71,7 @@ class MfskBank {
     using Coefficients = std::array<Sample, 32>;
     std::vector<Spectrum> previous_;
     std::vector<Coefficients> complex_history_;
-    std::array<std::array<double, 32>, 4> sums_{};
+    std::vector<std::array<double, 32>> sums_;
     std::array<std::array<std::complex<double>, 32>, 4> phasors_{};
     std::uint64_t origin_{}, next_{};
     std::vector<Sample> device_apertures_;
@@ -73,10 +85,11 @@ class MfskBank {
         return make_carrier_guard_basis<look>({-1250. / 8000., 1250. / 8000., 1500. / 8000.});
     }
 
-    std::array<Sample, bins> transform(std::span<const Sample> input, std::stop_token stop,
-                                         std::optional<std::uint64_t> replay = {},
-                                         std::span<const Sample> raw = {}) {
-        std::array<Sample, bins> coefficients{};
+    Transform transform(std::span<const Sample> input, std::stop_token stop,
+                        std::optional<std::uint64_t> replay = {},
+                        std::span<const Sample> raw = {},
+                        std::optional<Transform>* centered = nullptr) {
+        Transform coefficients{};
         const auto samples = input.first<look>();
         bool elevated = false;
         double energy = 0.;
@@ -116,7 +129,9 @@ class MfskBank {
         constexpr unsigned pilot_bin = 40, auxiliary_bin = 48;
         static_assert(pilot_bin * Profile::mfsk_bin_hz == 1250. && auxiliary_bin * Profile::mfsk_bin_hz == 1500.);
         const unsigned edge = positions_ / 2 * step_ + side_bins_;
-        if (edge + 3 <= pilot_bin) {
+        // The extra center trial ends at bin 36 or closer. Only that
+        // trial can use the fit when the full search overlaps a pilot.
+        if (edge + 3 <= pilot_bin || centered) {
             double peak = 0.;
             for (unsigned k = pilot_bin; k <= auxiliary_bin; k += 2)
                 peak = std::max({peak, double(std::norm(coefficients[k])), double(std::norm(coefficients[bins-k]))});
@@ -137,10 +152,11 @@ class MfskBank {
                 double remaining = 0.;
                 for (auto z : residual) remaining += std::norm(z);
                 const auto scale = remaining > 0 ? float(std::sqrt(look / remaining)) : 0.f;
-                coefficients = {};
-                for (unsigned i = 0; i < look; ++i) coefficients[i] = residual[i] * scale;
-                modem::detail::search_fft::fft(coefficients, false, fft_, stop);
-                return coefficients;
+                auto& filtered = centered ? centered->emplace() : coefficients;
+                filtered = {};
+                for (unsigned i = 0; i < look; ++i) filtered[i] = residual[i] * scale;
+                modem::detail::search_fft::fft(filtered, false, fft_, stop);
+                if (!centered) return coefficients;
             }
         }
         if (elevated) {
@@ -150,27 +166,38 @@ class MfskBank {
             for (unsigned k = 0; k < bins; k += 2)
                 if (std::norm(coefficients[k]) >= float(look * look) / 8) return coefficients;
             if (!erased_.empty()) erased_[next_ % erased_.size()] = true;
+            if (centered) centered->reset();
             coefficients = {};
         }
         return coefficients;
     }
 
     void project(std::span<const Sample> samples, std::stop_token stop, std::span<const Sample> raw = {}) {
-        const auto coefficients = transform(samples, stop, {}, raw);
+        std::optional<Transform> centered;
+        const auto coefficients = transform(samples, stop, {}, raw, windows_ > 1 ? &centered : nullptr);
+        for (unsigned window = 0; window < windows_; ++window)
+            accumulate(window, window == 1 && centered ? *centered : coefficients);
+        ++next_;
+    }
+
+    void accumulate(unsigned window, const Transform& coefficients) {
         // Sub-look onset phases overlap in time. Each running sum uses
         // disjoint looks of one phase, never the intervening projections.
-        const auto slot = next_ % previous_.size();
-        auto& old = previous_[slot];
-        auto& sums = sums_[next_ % phases_];
+        const auto depth = looks_ * phases_;
+        const auto slot = next_ % depth;
+        auto& old = previous_[window * depth + slot];
+        auto& sums = sums_[window * phases_ + next_ % phases_];
         auto& phasors = phasors_[next_ % phases_];
-        auto& row = history_[next_ % history_.size()];
+        auto& row = history_[window * rows_ + next_ % rows_];
+        const auto side = window ? 4u : side_bins_;
+        const auto shift = center(window);
         double total = 0., squares = 0.;
         for (unsigned i = 0; i < positions_; ++i) {
             // In each 16 ms look, half-grid side projections protect
             // against the entire moving carrier envelope, even on RF return.
-            const auto k = ((i - positions_ / 2) * step_) & (bins - 1);
+            const auto k = ((i - positions_ / 2) * step_ + shift) & (bins - 1);
             auto value = std::norm(coefficients[k]);
-            for (unsigned d = 1; d <= side_bins_; ++d)
+            for (unsigned d = 1; d <= side; ++d)
                 value += std::norm(coefficients[(k + d) & (bins - 1)]) +
                          std::norm(coefficients[(k - d) & (bins - 1)]);
             if (!std::isfinite(value)) throw Error("Nonfinite Matrix MFSK projection.");
@@ -196,22 +223,21 @@ class MfskBank {
         const auto mean = total / positions_;
         row.mean = float(mean);
         row.variance = float(std::max(0., squares / positions_ - mean * mean));
-        ++next_;
     }
 
-    const Row& evidence(std::uint64_t start, double scale, std::uint32_t offset) const {
+    const Row& evidence(std::uint64_t start, double scale, std::uint32_t offset, unsigned window) const {
         const auto t = start - origin_ + scale * offset;
         // A one-second RF dwell spans 62.5 looks. Resolve exact half-look
         // ties to the earlier window so the last symbol can be scored as
         // soon as its word ends, independent of the next push's size.
         const auto end = std::uint64_t(std::ceil((t - hop_ / 2) / hop_)) + (looks_ - 1) * phases_;
-        if (end >= next_ || next_ - end > history_.size())
+        if (end >= next_ || next_ - end > rows_)
             throw Error("Matrix MFSK score outside the projected input history.");
-        return history_[end % history_.size()];
+        return history_[window * rows_ + end % rows_];
     }
 
 public:
-    struct Result { unsigned word; float score; };
+    struct Result { unsigned word; float score; unsigned window = 0; };
     static constexpr std::size_t maximum_device_looks = 1024;
     using BatchProjector = std::function<bool(std::span<Sample>)>;
 
@@ -236,21 +262,23 @@ public:
         return sizeof(MfskBank) +
             (s.compute != Compute::cpu && s.projection_compute != StageCompute::cpu ?
                 maximum_device_looks * bins * sizeof(Sample) : 0) + (history_samples(p) / p.mfsk_projection_step() + 1) *
-            (sizeof(Row) + (retain_erasures(p, s) ? sizeof(std::uint8_t) : 0)) +
+            (s.mfsk_windows() * sizeof(Row) + (retain_erasures(p, s) ? sizeof(std::uint8_t) : 0)) +
+            s.mfsk_windows() * (look / p.mfsk_projection_step()) * sizeof(std::array<double, 32>) +
             (MfskFrequency::eligible(p, s) ? sizeof(MfskFrequency) + p.tone_count() * sizeof(Row) : 0) +
-            p.tone_samples() / p.mfsk_projection_step() * (sizeof(Spectrum) + sizeof(Coefficients));
+            p.tone_samples() / p.mfsk_projection_step() * (s.mfsk_windows() * sizeof(Spectrum) + sizeof(Coefficients));
     }
 
     MfskBank(const Profile& p, const Search& search)
         : positions_(unsigned(p.position_count())), step_(unsigned(p.position_stride() / 2)),
           side_bins_(search.spread ? search.spread_bins : 0), looks_(p.mfsk_looks),
           hop_(p.mfsk_projection_step()), phases_(look / hop_), coherent_(search.mfsk_coherent_symbol),
-          fhss_(p.fhss.enabled()),
+          fhss_(p.fhss.enabled()), windows_(search.mfsk_windows()),
+          rows_(history_samples(p) / hop_ + 1),
           level_period_(fhss_ ? phases_ * (std::min(p.dwell_samples(), p.max_word_samples()) / look) : 0),
-          history_(history_samples(p) / hop_ + 1), erased_(retain_erasures(p, search) ? history_.size() : 0),
+          history_(windows_ * rows_), erased_(retain_erasures(p, search) ? rows_ : 0),
           frequency_(MfskFrequency::eligible(p, search) ? std::make_unique<MfskFrequency>(p, search) : nullptr),
-          predicted_(frequency_ ? p.tone_count() : 0), previous_(looks_ * phases_),
-          complex_history_(coherent_ ? previous_.size() : 0) {}
+          predicted_(frequency_ ? p.tone_count() : 0), previous_(windows_ * looks_ * phases_),
+          complex_history_(coherent_ ? previous_.size() : 0), sums_(windows_ * phases_) {}
 
     void forget_frequency() {
         if (frequency_) frequency_->reset();
@@ -266,7 +294,7 @@ public:
         origin_ = first;
         next_ = 0;
         std::ranges::fill(previous_, Spectrum{});
-        sums_ = {};
+        std::ranges::fill(sums_, std::array<double, 32>{});
         std::ranges::fill(complex_history_, Coefficients{});
         phasors_ = {};
     }
@@ -312,9 +340,14 @@ public:
 
     Result score(const MfskCode& code, std::uint64_t start, float ppm, float cutoff) const {
         const auto scale = 1. / (1. + ppm * 1.e-6);
-        return score_rows(code, cutoff, [&](const auto& tone) -> const Row& {
-            return evidence(start, scale, tone.offset);
-        });
+        Result best{};
+        for (unsigned w = 0; w < windows_; ++w) {
+            const auto trial = score_rows(code, cutoff, [&](const auto& tone) -> const Row& {
+                return evidence(start, scale, tone.offset, w);
+            });
+            if (!w || trial.score > best.score) best = {trial.word, trial.score, w};
+        }
+        return best;
     }
 
 private:
@@ -408,7 +441,7 @@ public:
     // receipt, align spectra on the decoded sequence and report its peak.
     // This post-decode estimate never narrows the acquisition window.
     double carrier(const Profile& profile, const MfskCode& code, unsigned word, std::span<const Sample> input,
-                   std::uint64_t start, float ppm, std::stop_token stop) {
+                   std::uint64_t start, float ppm, std::stop_token stop, unsigned window = 0) {
         constexpr int radius = Profile::mfsk_max_side_bins;
         std::array<double, 2 * radius + 1> power{};
         const auto scale = 1. / (1. + ppm * 1.e-6);
@@ -420,7 +453,10 @@ public:
             for (unsigned j = edge; j + edge < looks_; ++j) {
                 const auto offset = std::size_t(std::llround(scale * (tone.offset + j * look)));
                 if (offset + look > input.size()) break;
-                const auto coefficients = transform(input.subspan(offset), stop, start + offset);
+                std::optional<Transform> centered;
+                const auto raw = transform(input.subspan(offset), stop, start + offset, {},
+                                           window == 1 ? &centered : nullptr);
+                const auto& coefficients = centered ? *centered : raw;
                 if (frequency_) frequency_->observe(profile.fhss.shifts_hz[tone.fhss_channel], coefficients, k);
                 for (int d = -int(side_bins_); d <= int(side_bins_); ++d)
                     power[d + radius] += std::norm(coefficients[(k + d) & (bins - 1)]);
@@ -432,12 +468,12 @@ public:
     }
 
     std::vector<DetectorRow> detector(const Profile& p, const MfskCode& code, unsigned word,
-                                      std::uint64_t start, float ppm, bool predicted) const {
+                                      std::uint64_t start, float ppm, bool predicted, unsigned window = 0) const {
         std::vector<DetectorRow> result(code.tones.size());
         for (std::size_t slot = 0; slot < result.size(); ++slot) {
             const auto& tone = code.tones[slot];
             auto& output = result[slot];
-            const auto& row = predicted ? predicted_[slot] : evidence(start, 1. / (1. + ppm * 1.e-6), tone.offset);
+            const auto& row = predicted ? predicted_[slot] : evidence(start, 1. / (1. + ppm * 1.e-6), tone.offset, window);
             output.power_db.fill(-120.f);
             const auto pos = [&](unsigned k) { return p.position_begin() + p.position_stride() * k; };
             output.position = int(pos(tone.position[code.labels[tone.symbol][word]]));

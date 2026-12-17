@@ -2260,8 +2260,8 @@ the requested reserve. Above 15.625 Hz combined uncertainty
 the projection also includes the adjacent ±31.25 Hz half-bins.
 
 For a carrier radius above 31.25 Hz or a measured slew declaration,
-each 16 ms look covers the whole offset window, with up to 16 bins
-on each side (±500 Hz). For radii above 31.25 through 62.5 Hz, compare
+each 16 ms look covers the whole offset window, with up to 19 bins
+on each side (±593.75 Hz). For radii above 31.25 through 62.5 Hz, compare
 the worst-case finite-window response for five and seven bins, including
 the correlated noise and overlap between positions. Five bins suffice
 when their response wins. Near the outer edge seven can recover enough
@@ -2269,13 +2269,26 @@ additional signal to win, as on HF Worst at a 62.28 Hz radius. The
 selected width also determines the saturation allowance and filter guard.
 This requires a bounded slew and at most
 100 ppm clock error. An offset-only declaration cannot supply a slew.
-The automatic center is 1,850 Hz. Explicit carriers remain fixed.
+The automatic guarded center is 1,850 Hz through ±500 Hz and 1,900 Hz
+for the extended range. Explicit carriers remain fixed.
 The full spectral window, Doppler allowance and 50 Hz filter guard
-must fit 250–3,500 Hz audio and ±1,650 Hz IQ. This approach uses one
-FFT history for all offsets. After admission, the receiver aligns the
+must fit 250–3,500 Hz audio and ±1,650 Hz IQ.
+
+Beyond ±500 Hz a single broad sum can count a strong Auxiliary line
+in many possible DATA positions. The receiver keeps that full moving
+window and also scores five overlapping nine-bin windows on the same
+short-look FFT. Each has separate history and measured row statistics.
+The center trial can remove nominal guard carriers outside its DATA
+support. Other trials keep the original spectrum. All trials share
+the same erasures. Planning charges the additional scoring work, storage
+and six-way threshold and retains the full-window sensitivity estimate.
+Using the extra trials on narrower links changed existing VHF/UHF Auto
+choices and displaced a useful weak-signal FHSS prediction, so those
+links retain the original single window and prediction retry.
+After admission, the receiver aligns the
 interior spectra of each decoded symbol and reports the aggregate peak
 in 31.25 Hz steps. A required GPU search reports unavailable for coded
-MFSK. Helper and cover are off.
+MFSK. Automatic can use Vulkan projection and CPU scoring.
 
 **FHSS obstruction tolerance.** During both acquisition and tracking,
 the coded MFSK receiver normalizes the 128 complex samples in each
@@ -2692,6 +2705,29 @@ the chosen [oscillator environment](#carrier-slew-without-a-prescribed-shape),
 the planner accounts for rounding and bounded motion between checkpoints.
 The historical daily experiment below uses its own curvature allowance.
 The simulator keeps each time and phase realization private to the source.
+On the 8 kHz single-cell rolling path, strong off-grid tones can saturate
+the detector across several DATA positions through rectangular-window
+sidelobes. When peak power exceeds 4,096 times the estimated floor, the
+CPU reference applies a cubed Hann window from adjacent Fourier modes
+and re-estimates the floor before the ordinary clip. A single Hann still
+lost contrast ten positions from a strong fractional-bin tone in the
+8 kHz checkpoint check. The Vulkan path already
+returns those exceptional spectra for reference processing. This changes
+receive processing only. The ordinary weak-signal projection is unchanged.
+The wider main lobe trades resolution for sidelobe suppression, as in
+[Harris's discussion of cosine-power windows](https://www.cs.cmu.edu/afs/cs/user/bhiksha/WWW/courses/dsp/spring2013/WWW/schedule/readings/windows_comparison2_harris.pdf).
+
+For a check just beyond the short MFSK range, the 15 MHz CB-SSB Auto
+plan used 196.608 s per word. Two native CPU receivers processed the
+same 4,718,592 samples at a fixed +517 Hz error and 100 dB block E/N₀.
+The matching key recovered the one 10-bit word and closed on physical
+quiet. The other key yielded neither DATA nor closure. In separate
+declared-oscillator simulations at the 14 MHz example's power, loss and
+noise settings below, moving the shift to 15 MHz also recovered one
+word with and without 400 ms Fake FCC, both with and without +3 dB
+Aux only. The hopping Aux-only and fixed DATA-only wrong-key controls
+gave no DATA or closure. These are bounded strong-signal checks.
+
 Wider diffuse declarations use the
 Doppler-tolerant weighted power branch. The four-position profile uses
 two separately keyed visits to improve word discrimination and retain
@@ -5186,6 +5222,8 @@ linearity and actual output separately. A very strong carrier can overload
 a receiver or leak into the DATA band.
 
 Enter zero to 16 printable ASCII characters in **Helper Carrier Callsign**.
+Entering a callsign alone leaves the beacon off. Enable **Aux only** or
+allocate Helper power above DATA to transmit it.
 The Auxiliary sends successive records throughout DATA, including a time
 record when the field is blank. Matrix uses the same nine-symbol APSK
 codec and character cipher for public and private operation. The public
@@ -5243,7 +5281,7 @@ level in dB relative to unit IQ, with a callsign only when recoverable.
 The live monitor and simulation replay use received IQ independently of
 DATA. A strong straight tone alone does not demonstrate a record. The
 monitor checks local phase coherence, searches within 150 Hz of the
-expected Auxiliary frequency, then verifies the shaped phase reversal and
+estimated Auxiliary frequency, then verifies the shaped phase reversal and
 smooth transitions before resolving the APSK points. Only a very clean
 record stands alone. Otherwise a second observation must agree in
 frequency and record timing for a carrier report. Decoded text or a
@@ -5264,6 +5302,20 @@ The result is a diagnostic, never evidence of sender identity, DATA, or
 message closure. The wide EME simulation tuner can use the midpoint of
 a strong measured pilot pair to center its next frequency trial. Ordinary
 keyed DATA still confirms tuning. No joint decoding is performed.
+
+**Wide Aux-only acquisition.** Without pilot tuning, a declared radius
+above 150 Hz enables a coarse search on the captured 8, 16 or 32 kHz IQ.
+Two consecutive 32 ms spectra must agree on a dominant line. A measured
+pilot companion distinguishes the high pilot from the beacon. The monitor
+can remix up to 128 ms of recent IQ into its narrow decoder. It retains
+the original capture dates and restores the measured frequency for display.
+This processing has no effect on DATA. Gaps reset the acquisition history.
+Hopping can change the frequency error by up to the declared error times
+the dial span divided by the highest dial. Three matching decoded records
+can use this allowance across hops. Unresolved carrier confirmation retains
+the 4 Hz tolerance. Live reception requires the signal to reach the input.
+A beacon 1,500 Hz above center with a further +484 Hz error can be outside
+a radio's filter even when the DATA tones pass.
 
 **Helper tuning with a wide oscillator search.** With Console pilots on
 and a carrier search wider than ±120 Hz, the 8, 16 and 32 kHz receivers
@@ -5295,7 +5347,8 @@ capture gaps. It has no nominal hardware dial events or physical radio
 control. Both pilots must reach the audio input. A 2.2 kHz filter
 cannot pass the 2.5 kHz pilot pair together.
 
-In a native 14 MHz flat simulation with Fake FCC at 400 ms, 2 mW DATA,
+In the earlier rolling configuration, a native 14 MHz flat simulation
+with Fake FCC at 400 ms, 2 mW DATA,
 40 W total, 100 dB loss, −165 dBm/Hz noise and 3 dB reserve, CB-SSB
 put the beacon about 484 Hz off center in one realization. Before tuning
 the ±150 Hz monitor reported no Auxiliary observations. With seed 1 and
@@ -5313,6 +5366,33 @@ CPU channel rendering and Vulkan energy scoring on RADV RENOIR.
 These are simulated examples, with fresh noise on each run. Acquisition
 can consume the first records of a short signal. A live-path PCM fixture
 tracked a +460 Hz pair and released lock after the pilots stopped.
+
+**14 MHz CB-SSB Auto check.** At 4 W DATA, 90 dB loss, −165 dBm/Hz,
+3 dB reserve, crystal baseband and no spread, the pair's RF allowance
+alone is ±560 Hz. The former ±500 Hz limit led to 196.608 s per 10 bits
+and a nominal 98.32 dB margin without hopping. All four original
+simulations missed `fox`. With expanded coverage Auto selects 128
+independently keyed 16 ms tones at 62.5 symbols/s, with the following
+results for either DATA alone or +3 dB Aux only.
+
+| RF setting | Mean seconds per 10 bits | Estimated margin | Margin at the simulator's 100 dB block E/N₀ cap |
+| --- | ---: | ---: | ---: |
+| Off | 2.048 | 71.52 dB | 57.39 dB |
+| Fake FCC, 400 ms | 2.560 | 70.35 dB | 56.22 dB |
+
+The high C/N₀ of 111.02 dB-Hz leaves substantial excess energy even at
+the fastest short-look rate. The margin is a link estimate. It cannot
+predict front-end overload or guarantee acquisition. A native Console
+replay recovered the full pangram and scored quiet in all four cases.
+The two Aux-only cases also resolved `blah`. In each of four `fox`
+runs Automatic used one 512-look Vulkan projection batch on RADV
+RENOIR and CPU processing for the remaining projections and scoring.
+A one-word Aux-only hopping probe initially missed callsign confirmation
+on 5 of 60 oscillator seeds. Allowing bounded hop motion and recentering
+before the edge of the narrow filter recovered the text and callsign
+on those 60 seeds at UTC second 1,800,000,000. These are simulation
+checks with fresh background noise, without physical radio qualification
+or a measured probability of success.
 
 At 8, 16 and 32 kHz the Auxiliary monitor filters before reducing to
 800 samples/s. It first mixes to the Auxiliary center and averages pairs

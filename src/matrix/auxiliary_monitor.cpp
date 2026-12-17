@@ -1,5 +1,6 @@
 #include "datapump/matrix/auxiliary_monitor.hpp"
 #include "datapump/helper_metadata.hpp"
+#include "../search_fft.hpp"
 
 #include <algorithm>
 #include <array>
@@ -313,6 +314,7 @@ struct AuxiliaryMonitor::Impl {
     std::array<std::array<Complex,weak_post>,offset_count> weak_post_filter{};
     std::array<std::array<WeakMoment,weak_phases>,offset_count> weak{};
     std::optional<AuxiliaryObservation> pending_strong;
+    double hop_change_hz=0.;
     std::array<std::optional<AuxiliaryObservation>,8> recent_text;
     unsigned next_text=0;
     std::optional<std::uint64_t> last_weak_check,weak_aperture_first;
@@ -720,7 +722,7 @@ void AuxiliaryMonitor::Impl::confirm_text(AuxiliaryObservation& found,bool clean
         if(seconds<.24)duplicate=true;
         const auto records=std::round(seconds/.4);
         if(records>=1 && records<=recent_text.size() && std::abs(seconds-.4*records)<.008 &&
-           std::abs(found.frequency_hz-old->frequency_hz)<4.) {
+           std::abs(found.frequency_hz-old->frequency_hz)<4.+hop_change_hz) {
             if(found.callsign==old->callsign)++agree;
             else ++disagree;
         }
@@ -740,15 +742,16 @@ void AuxiliaryMonitor::Impl::confirm_text(AuxiliaryObservation& found,bool clean
 }
 
 std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::confirm_strong(AuxiliaryObservation found) {
-    // Ambiguous records need another received reversal at the same physical
-    // phase and frequency. Their text has no role in this confirmation.
+    // Require another reversal on the same record clock. Only after three
+    // independently decoded records agree can an RF hop explain a larger
+    // frequency change. Unresolved carrier detections keep the 4 Hz gate.
     const auto old=pending_strong;
     pending_strong=found;
     if(!old || found.first_sample<=old->first_sample)return {};
     const auto seconds=double(found.first_sample-old->first_sample)/rate;
     const auto records=std::round(seconds/.4);
     if(records<1 || records>8 || std::abs(seconds-.4*records)>.008 ||
-       std::abs(found.frequency_hz-old->frequency_hz)>4.)return {};
+       std::abs(found.frequency_hz-old->frequency_hz)>4.+(found.callsign_decoded?hop_change_hz:0.))return {};
     return found;
 }
 
@@ -910,21 +913,182 @@ std::optional<AuxiliaryObservation> AuxiliaryMonitor::Impl::append(
     return result;
 }
 
-AuxiliaryMonitor::AuxiliaryMonitor(const Profile& p,const Crypto* key,std::optional<std::uint64_t> utc)
-    :impl_(std::make_unique<Impl>(p,key,utc)) {}
+// A single full-rate acquisition path feeds the ordinary narrow decoder.
+// The spectral estimate only proposes a frequency. Record shape, timing,
+// and keyed metadata must still pass the ordinary receiver's checks.
+struct AuxiliaryMonitor::Wide {
+    unsigned rate, look;
+    double nominal, pilot_low, pilot_high, lower, upper, offset=0.;
+    modem::detail::search_fft::FloatPlan plan;
+    std::vector<Sample> fft, history, shifted;
+    std::vector<float> window;
+    std::size_t filled=0;
+    std::optional<std::uint64_t> expected, last_report;
+    std::optional<double> previous;
+
+    Wide(const Profile& p,double r)
+        :rate(p.iq_rate()),look(rate*32/1000),
+         nominal(carrier_frequencies(p).auxiliary_hz-p.transmit_audio_center_hz()),
+         pilot_low(carrier_frequencies(p).low_hz-p.transmit_audio_center_hz()),
+         pilot_high(carrier_frequencies(p).high_hz-p.transmit_audio_center_hz()),
+         lower(std::max(-r,-double(rate)*.5-nominal+1.)),
+         upper(std::min(r,rate*.5-nominal-1.)),plan(2*look),
+         fft(2*look),history(4*look),shifted(4*look),window(look) {
+        for(unsigned i=0;i<look;++i)
+            window[i]=float(.5-.5*std::cos(tau*i/look));
+    }
+    void reset() {
+        filled=0;
+        offset=0.;
+        previous.reset();
+        expected.reset();
+        last_report.reset();
+    }
+    std::optional<double> measure(std::span<const Sample> input) {
+        double energy=0.;
+        for(unsigned i=0;i<look;++i) {
+            energy+=std::norm(input[i]);
+            fft[i]=input[i]*window[i];
+        }
+        if(!(energy>0.) || !std::isfinite(energy))return {};
+        std::fill(fft.begin()+look,fft.end(),Sample{});
+        modem::detail::search_fft::fft(fft,false,plan);
+        const int n=int(fft.size());
+        const double bin=double(rate)/n;
+        const auto power=[&](int i){return double(std::norm(fft[(i%n+n)%n]));};
+        const int first=int(std::ceil((nominal+lower)/bin))-1;
+        const int last=int(std::floor((nominal+upper)/bin))+1;
+        double peak=0.;
+        int best=0;
+        for(int k=first;k<=last;++k) {
+            const auto p=power(k);
+            if(p>peak && p>=power(k-1) && p>=power(k+1)) {peak=p;best=k;}
+        }
+        // A coherent line must account for a substantial part of the input.
+        // This is only a proposal gate and cannot admit an Auxiliary record.
+        if(!std::isfinite(peak) || peak<.12*look*energy)return {};
+        const auto a=std::log(std::max(power(best-1),1.e-30));
+        const auto b=std::log(std::max(peak,1.e-30));
+        const auto c=std::log(std::max(power(best+1),1.e-30));
+        const auto curvature=a-2*b+c;
+        const auto fraction=curvature < -1.e-9 ? std::clamp(.5*(a-c)/curvature,-.5,.5) : 0.;
+        auto hz=(best+fraction)*bin-nominal;
+        // A strong Helper's high pilot can fall inside the Auxiliary search
+        // interval. Identify its companion before interpreting that line as
+        // the Auxiliary. The actual record still has to pass the decoder.
+        const auto low_bin=int(std::lround((best+fraction)+(pilot_low-pilot_high)/bin));
+        if ((best+fraction)*bin >= pilot_high+lower &&
+            (best+fraction)*bin <= pilot_high+upper) {
+            const auto low=std::max({power(low_bin-1),power(low_bin),power(low_bin+1)});
+            const auto ratio=low/peak;
+            if(ratio>.25 && ratio<.85) hz=(best+fraction)*bin-pilot_high;
+        }
+        if(!std::isfinite(hz) || hz<lower || hz>upper)return {};
+        return hz;
+    }
+    std::optional<AuxiliaryObservation> append(Impl& decoder,std::span<const Sample> input,
+                                                std::uint64_t first) {
+        if(input.empty())return {};
+        if(!expected || *expected!=first) {
+            reset();
+            decoder.reset();
+            decoder.expected.reset();
+        }
+        if(input.size()>std::numeric_limits<std::uint64_t>::max()-first) {
+            reset();
+            decoder.reset();
+            decoder.expected.reset();
+            return {};
+        }
+        std::optional<AuxiliaryObservation> result;
+        const auto deliver=[&](std::span<const Sample> samples,std::uint64_t start) {
+            const auto cycles=std::remainder(static_cast<long double>(offset)*start/rate,1.L);
+            Complex phase=std::polar(1.,-tau*double(cycles));
+            const auto step=std::polar(1.,-tau*offset/rate);
+            for(std::size_t i=0;i<samples.size();++i) {
+                shifted[i]=Sample(Complex(samples[i])*phase);
+                phase*=step;
+            }
+            if(auto found=decoder.append(std::span(shifted).first(samples.size()),start)) {
+                found->frequency_hz+=offset;
+                if((!last_report || found->first_sample>*last_report) &&
+                   (!result || !result->callsign_decoded || found->callsign_decoded))
+                    result=std::move(found);
+            }
+        };
+        for(std::size_t pos=0;pos<input.size();) {
+            const auto partial=filled%look;
+            const auto n=std::min<std::size_t>(look-partial,input.size()-pos);
+            std::copy_n(input.begin()+pos,n,history.begin()+filled);
+            filled+=n;
+            pos+=n;
+            if(filled%look)continue;
+            const auto start=first+pos-filled;
+            const auto current=std::span(history).subspan(filled-look,look);
+            const auto candidate=measure(current);
+            bool change=false;
+            if(candidate && previous && std::abs(*candidate-*previous)<4.) {
+                const auto proposed=.5*(*candidate+*previous);
+                // Leave room on both sides of the APSK spectrum for filter
+                // rolloff and hop motion. Keep the narrow path near zero.
+                if(std::abs(proposed-offset)>max_offset*.6) {
+                    offset=proposed;
+                    change=true;
+                }
+            }
+            previous=candidate;
+            if(change) {
+                decoder.reset();
+                decoder.expected.reset();
+                deliver(std::span(history).first(filled),start);
+            } else deliver(current,first+pos-look);
+            if(filled==history.size()) {
+                std::move(history.begin()+look,history.end(),history.begin());
+                filled-=look;
+            }
+        }
+        expected=first+input.size();
+        if(result)last_report=result->first_sample;
+        return result;
+    }
+};
+
+AuxiliaryMonitor::AuxiliaryMonitor(const Profile& p,const Crypto* key,std::optional<std::uint64_t> utc,
+                                   double carrier_radius_hz)
+    :impl_(std::make_unique<Impl>(p,key,utc)) {
+    if(!p.sub9() && (p.iq_rate()==8000 || p.iq_rate()==16000 || p.iq_rate()==32000) &&
+       std::isfinite(carrier_radius_hz) && carrier_radius_hz>max_offset) {
+        wide_=std::make_unique<Wide>(p,carrier_radius_hz);
+        // At fixed fractional oscillator error, the maximum change between
+        // two dials is the declared error at the top dial times span/top.
+        if(p.fhss.enabled() && !p.fhss.shifts_hz.empty()) {
+            const auto [lo,hi]=std::ranges::minmax(p.fhss.shifts_hz);
+            if(hi>lo && lo>0.)impl_->hop_change_hz=carrier_radius_hz*((hi-lo)/hi);
+        }
+    }
+}
 AuxiliaryMonitor::~AuxiliaryMonitor()=default;
 AuxiliaryMonitor::AuxiliaryMonitor(AuxiliaryMonitor&&) noexcept=default;
 AuxiliaryMonitor& AuxiliaryMonitor::operator=(AuxiliaryMonitor&&) noexcept=default;
-std::size_t AuxiliaryMonitor::working_bytes() noexcept {
+std::size_t AuxiliaryMonitor::working_bytes(double carrier_radius_hz) noexcept {
     // Include the fixed equalizer scratch used during a strong observation.
+    // Maximum 32 ms look at 32 kHz. The FFT and its twiddle plan each
+    // need up to twice the look, plus two four-look histories.
+    constexpr std::size_t max_look=1024;
     return sizeof(Impl)+sizeof(fading_aux::Rows)+4*sizeof(fading_aux::Samples)+
-           sizeof(std::array<fading_aux::Points,fading_aux::pairs>);
+           sizeof(std::array<fading_aux::Points,fading_aux::pairs>)+
+           (std::isfinite(carrier_radius_hz) && carrier_radius_hz>max_offset ?
+            sizeof(Wide)+max_look*(12*sizeof(Sample)+sizeof(float)) : 0);
 }
 void AuxiliaryMonitor::set_capture_clock(std::optional<std::uint64_t> first_sample_unix_q16, bool discontinuity) {
     impl_->utc_zero = first_sample_unix_q16;
-    if (discontinuity) impl_->reset();
+    if (discontinuity) {
+        impl_->reset();
+        impl_->expected.reset();
+        if(wide_)wide_->reset();
+    }
 }
 std::optional<AuxiliaryObservation> AuxiliaryMonitor::append(std::span<const Sample> input, std::uint64_t first) {
-    return impl_->append(input,first);
+    return wide_ ? wide_->append(*impl_,input,first) : impl_->append(input,first);
 }
 } // namespace datapump::matrix

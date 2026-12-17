@@ -16,6 +16,7 @@
 
 namespace {
 using namespace datapump::matrix;
+constexpr double tau=2*std::numbers::pi;
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -81,6 +82,63 @@ std::optional<AuxiliaryObservation> feed(AuxiliaryMonitor& monitor, const std::v
         pos+=size;
     }
     return result;
+}
+
+void check_wide_auxiliary(bool hopping,double offset,bool pilots=false) {
+    Profile p{.waveform=Waveform::mid_15_62};
+    p.rf_shift_hz=14.e6;
+    if(hopping)configure_fhss(p,Fhss{.mode=FhssMode::fcc,.dwell_ms=400});
+    const auto rate=p.iq_rate();
+    const auto nominal=carrier_frequencies(p).auxiliary_hz-p.transmit_audio_center_hz();
+    constexpr unsigned seconds=3;
+    const CarrierSettings settings{.data_watts=4.,.helper_watts=40.,.callsign="blah",
+                                   .aux_only=pilots?"Off":"+3dB"};
+    const CarrierWaveform tx(p,settings,0,std::uint64_t(seconds)*rate);
+    const auto key=datapump::Crypto::amateur(), wrong_key=datapump::Crypto::temporary();
+    AuxiliaryMonitor monitor(p,&key,0,700.), wrong(p,&wrong_key,0,700.);
+    std::mt19937 random(235);
+    std::normal_distribution<float> noise(0.f,.01f);
+    std::vector<Sample> block(137);
+    bool decoded=false;
+    for(std::uint64_t first=0;first<std::uint64_t(seconds)*rate;first+=block.size()) {
+        const auto count=std::min<std::uint64_t>(block.size(),std::uint64_t(seconds)*rate-first);
+        for(std::size_t i=0;i<count;++i) {
+            const auto n=first+i;
+            const auto t=double(n)/rate;
+            const auto hop=hopping ? .83*double(n/p.dwell_samples()) : 0.;
+            // Independent phase at each RF retune, with simultaneous DATA.
+            const auto rotation=std::polar(1.,tau*offset*t+hop);
+            const auto data=std::polar(1.,tau*80.*t);
+            block[i]=Sample((tx.sample(double(n))+data)*rotation)+Sample(noise(random),noise(random));
+        }
+        const auto input=std::span(block).first(count);
+        if(auto bad=wrong.append(input,first))
+            require(!bad->callsign_decoded,"wrong key decoded a wide Auxiliary callsign");
+        if(auto found=monitor.append(input,first);found && found->callsign_decoded) {
+            require(found->callsign=="blah","wrong wide Auxiliary callsign");
+            require(std::abs(found->frequency_hz-(p.receive_audio_center_hz()+nominal+offset))<2.,
+                    "wide Auxiliary frequency was not restored");
+            decoded=true;
+        }
+    }
+    require(decoded,"wide Auxiliary callsign did not decode");
+    for(bool tone:{false,true}) {
+        AuxiliaryMonitor negative(p,&key,0,700.);
+        std::vector<Sample> iq(std::uint64_t(rate)*seconds);
+        for(std::size_t n=0;n<iq.size();++n) {
+            const auto t=double(n)/rate;
+            iq[n]=Sample(noise(random),noise(random));
+            if(tone)iq[n]+=Sample(std::polar(1.,tau*(nominal+offset)*t));
+        }
+        const auto found=feed(negative,iq);
+        require(!found,"noise or an unmodulated tone was reported as an Auxiliary");
+    }
+    // Strong DATA alone must not be interpreted as a beacon.
+    AuxiliaryMonitor data_only(p,&key,0,700.);
+    std::vector<Sample> data(std::uint64_t(rate)*seconds);
+    for(std::size_t n=0;n<data.size();++n)
+        data[n]=Sample(std::polar(1.,tau*(80.+offset)*double(n)/rate));
+    require(!feed(data_only,data),"DATA alone was reported as an Auxiliary");
 }
 void exercise(Profile p, double offset, bool pilots=false, bool hopping=false, bool data=false) {
     CarrierSettings settings;
@@ -451,6 +509,9 @@ void check_keyed(const datapump::Crypto& key) {
 }
 int main() {
     try {
+        check_wide_auxiliary(false,-485.);
+        check_wide_auxiliary(true,485.);
+        check_wide_auxiliary(true,485.,true);
         for(auto rate:{Waveform::mid_15,Waveform::fast_31,Waveform::fast_62})check_pilot_tuning(rate);
         Profile p;
         p.waveform=Waveform::standard;

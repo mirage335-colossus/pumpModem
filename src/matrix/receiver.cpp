@@ -284,6 +284,7 @@ struct Peak {
     bool keyed_placement = false;
     bool opening_rejected = false;
     unsigned fhss_tracking_bins = 0;
+    unsigned mfsk_window = 0;
 };
 
 float ratio(const Peak& peak) {
@@ -505,8 +506,8 @@ void Search::validate(std::uint32_t iq_rate) const {
         throw Error("Matrix fine phase acquisition requires an explicit local start window.");
     if (acquisition_window_samples && *acquisition_window_samples > 20ull * iq_rate)
         throw Error("Matrix acquisition start window exceeds 20 seconds.");
-    if (spread_bins == 0 || spread_bins > 16)
-        throw Error("Matrix spread aperture requires 1–16 bins on each side of the center.");
+    if (spread_bins == 0 || spread_bins > (guarded_capture && iq_rate == 8000 ? Profile::mfsk_max_side_bins : 16))
+        throw Error("Matrix spread aperture exceeds its supported range.");
     if (carrier_restart_bins && (*carrier_restart_bins > 16 || !carrier_radius_hz || long_diffuse_projection ||
         clock_trial_ppm || drift_trial_hz_per_second || fine_phase_search))
         throw Error("Matrix carrier restart requires bounded nominal-rate power apertures.");
@@ -596,6 +597,8 @@ float Search::energy_cutoff_for(const Profile& profile, bool acquiring) const {
     const auto tracked = profile.long_tone_energy() ? std::max(energy_cutoff, long_acquisition_energy_cutoff) :
         energy_cutoff;
     const auto charge_carriers = [&](float cutoff) {
+        if (profile.coded_mfsk && mfsk_windows() > 1)
+            return detail::carrier_trajectory_cutoff(cutoff, mfsk_windows() - 1);
         if (profile.wide_offset_pool()) {
             // Bound the whole half-bin carrier family. The receiver stores
             // frequencies in normalized units internally, so use the
@@ -4657,11 +4660,12 @@ struct Receiver::Impl {
             const auto best = mfsk->score(mfsk_codes[address], arrival, ppm, cutoff);
             candidates[trial] = Peak{arrival, address, best.word, 0, 0., best.score, cutoff, search.spread,
                 0., {ppm, 0.f}};
+            candidates[trial].mfsk_window = best.window;
         });
         SearchPeaks result;
         for (const auto& peak : candidates)
             if (peak.score > result.energy.score) result.energy = peak;
-        record(stats.cpu, scoring, candidates.size() * words);
+        record(stats.cpu, scoring, candidates.size() * words * search.mfsk_windows());
         // A prior cannot veto a broad decision. Only try the predicted
         // continuation timing and the strongest ordinary timing after a
         // miss. Charge all possible timing/clock selections for the retry.
@@ -5202,7 +5206,8 @@ struct Receiver::Impl {
         }
         if (mfsk) {
             receipt.detector = mfsk->detector(profile, mfsk_codes[winner.schedule], winner.word,
-                                               winner.start, winner.affine.clock_ppm, winner.fhss_tracking_bins != 0);
+                                               winner.start, winner.affine.clock_ppm, winner.fhss_tracking_bins != 0,
+                                               winner.mfsk_window);
             return;
         }
         const bool admitted = receipt.decision == Decision::data;
@@ -5276,7 +5281,8 @@ struct Receiver::Impl {
         if (mfsk && !admitted) mfsk->forget_frequency();
         if (admitted && mfsk && search.wide_offset_guard_hz > 0) {
             receipt.carrier_hz = mfsk->carrier(profile, mfsk_codes[peak.schedule], peak.word,
-                std::span(input).subspan(peak.start - origin), peak.start, peak.affine.clock_ppm, stop);
+                std::span(input).subspan(peak.start - origin), peak.start, peak.affine.clock_ppm, stop,
+                peak.mfsk_window);
             peak.frequency = receipt.carrier_hz / frequency_scale;
         }
         if (winner.restart_tone) {
@@ -5597,6 +5603,8 @@ struct Receiver::Impl {
 Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
     profile.validate();
     search.validate(profile.iq_rate());
+    if (!profile.coded_mfsk && search.spread_bins > 16)
+        throw Error("Matrix spread apertures above 16 bins require coded MFSK.");
     if (profile.wide_capture_rolling_waveform() != search.wide_eme_carrier_bank ||
         profile.wide_eme_capture != search.wide_eme_carrier_bank)
         throw Error("Matrix wide IF reception requires its dedicated real IF and carrier bank.");

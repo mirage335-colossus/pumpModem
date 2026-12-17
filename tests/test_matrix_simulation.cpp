@@ -2230,7 +2230,8 @@ void console_beacon_simulation(bool pilots, std::int64_t unix_seconds, std::stri
     apply_declared_simulation(simulation,plan);
     simulation.scheduled_data_utc=UtcTime{std::chrono::seconds{unix_seconds}};
     simulation.carrier=carrier;
-    if(pilots)require(profile.iq_rate()==(wide_search?8000:32000) && !profile.coded_mfsk && simulation.channel==Channel::flat &&
+    if(pilots)require(profile.iq_rate()==(wide_search?8000:32000) && profile.coded_mfsk==wide_search &&
+            simulation.channel==Channel::flat &&
             simulation.oscillators && simulation.oscillators->clock_bound_ppm>0 &&
             simulation.oscillators->phase_rad_sqrt_s>0 && simulation.oscillators->wander,
             "Matrix flat Helper fixture lost the short FSK grid or declared oscillators");
@@ -2293,6 +2294,66 @@ void console_beacon_simulation(bool pilots, std::int64_t unix_seconds, std::stri
     }
 }
 
+void cb_ssb_without_pilots(bool hopping, bool beacon) {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    LinkInputs link{.transmit_dbm=10*std::log10(4000.), .path_loss_db=90., .noise_dbm_hz=-165.,
+        .reserve_db=3., .shift_hz=14e6, .baseband_oscillator="crystal", .shift_oscillator="cb-ssb",
+        .spread="none"};
+    if(hopping)link.fhss.mode=FhssMode::fcc;
+    link.fhss.dwell_ms=400;
+    const auto plan=plan_link(link,Profile{.address_mode=AddressMode::utc});
+    const auto& p=plan.profile;
+    auto s=plan.search;
+    require(plan.fits && p.coded_mfsk && p.fsk_rate_hz()==62.5 && p.mean_word_seconds()<=2.561 &&
+            p.fhss.enabled()==hopping && s.carrier_radius_hz>=560. && s.carrier_radius_hz<=593.75 &&
+            s.spread_bins*Profile::mfsk_bin_hz>=s.carrier_radius_hz && s.mfsk_windows()>1 &&
+            !s.track_helper && !s.configured_start && !s.acquisition_window_samples &&
+            plan.block_en0_db>100. && plan.margin_db>=link.reserve_db,
+            "Matrix CB Auto lost fast full-width acquisition without pilots");
+    s.compute=Compute::cpu;
+    s.workers=2;
+    s.keep_detector=s.keep_tone_scope=false;
+    // Exercise both signs and the edge of the narrow metadata passband.
+    // The shortest message has just a few complete 400 ms records.
+    for(unsigned seed : {1u,213u,45u}) {
+        const std::string_view text=seed==213 ? "fox" : "a";
+        const auto words=encode_message(MessageKind::text,
+            std::span(reinterpret_cast<const std::uint8_t*>(text.data()),text.size()));
+        Simulation sim{.block_en0_db=100.,.seed=seed};
+        apply_declared_simulation(sim,plan);
+        sim.scheduled_data_utc=UtcTime{std::chrono::seconds{1'800'000'000}};
+        if(beacon)sim.carrier=CarrierSettings{.data_watts=4.,.helper_watts=40.,.callsign="blah",.aux_only="+3dB"};
+        unsigned decoded=0, closed=0, calls=0;
+        const auto proc=simulate(p,Crypto::amateur(),s,words,sim,[&](SessionUpdate u) {
+            for(const auto& r:u.receipts) {
+                if(r.decision==Decision::data) {
+                    require(!closed && decoded<words.size() && r.payload==words[decoded],
+                            "Matrix CB MFSK decoded unexpected DATA");
+                    ++decoded;
+                }
+                if(r.decision==Decision::complete)++closed;
+            }
+        },{},{},{},[&](CaptureRow row) {
+            if(!row.auxiliary)return;
+            require(beacon,"Matrix CB DATA alone produced a spurious Auxiliary");
+            if(!row.auxiliary->callsign_decoded)return;
+            require(row.auxiliary->callsign=="blah","Matrix CB Aux-only decoded the wrong callsign");
+            ++calls;
+        });
+        require(!proc.input_gaps && !proc.helper_tuning && decoded==words.size() && closed==1 &&
+                (calls>0)==beacon,"Matrix CB Auto missed DATA, closure or the independent Aux-only beacon");
+        if(hopping && beacon && seed==1) {
+            sim.wrong_key_control=true;
+            simulate(p,Crypto::amateur(),s,words,sim,[](SessionUpdate u) {
+                for(const auto& r:u.receipts)
+                    require(r.decision!=Decision::data && r.decision!=Decision::complete,
+                            "Matrix wide MFSK admitted wrong-key DATA or closure");
+            });
+        }
+    }
+}
+
 void console_beacon_simulations() {
     constexpr std::string_view text="the quick brown fox jumps over the lazy dog";
     console_beacon_simulation(false,1'800'000'000,text);
@@ -2303,6 +2364,8 @@ void console_beacon_simulations() {
     console_beacon_simulation(true,1'800'000'000,"fox");
     console_beacon_simulation(true,1'800'000'000,"fox","ic-7100");
     console_beacon_simulation(true,1'800'000'000,"a","cb-ssb");
+    for(bool hopping:{false,true})
+        for(bool beacon:{false,true})cb_ssb_without_pilots(hopping,beacon);
 }
 
 void mfsk_strong_carrier_keeps_data_sensitivity() {
@@ -4940,6 +5003,22 @@ void diffuse_rolling_checkpoint() {
     split.row(123, blocks * cells, actual);
     require(std::ranges::all_of(actual, [](auto value) { return value == 1.f; }),
         "Matrix diffuse checkpoint retained evidence across a capture discontinuity");
+
+    // A strong fractional-bin carrier used to saturate the same-parity
+    // reference on the compact 8 kHz rolling path before keyed scoring.
+    const Profile p{.copies=1, .cells_per_tone=96, .position_pool=PositionPool::hf_wide_offset,
+                    .waveform=Waveform::mid_15};
+    LongDiffuse rolling(p,wide_offset_power_plan);
+    std::array<double,projection_bins> power{};
+    for (const double hz : {-517., -484., 484., 517.}) {
+        for (unsigned i=0;i<stride;++i)
+            input[i]=Sample(std::polar(1.,2.*std::numbers::pi*hz*i/p.iq_rate_hz())) +
+                     .001f*Sample{noise(random),noise(random)};
+        rolling.project(std::span(input).first(stride),power,{});
+        const auto carrier=(projection_bins+std::lround(hz*projection_bins/p.iq_rate_hz()))%projection_bins;
+        require(power[carrier]-power[carrier+20]>4.*cells,
+                "Matrix wide rolling projection lost contrast on a bright off-grid tone");
+    }
 }
 
 void declared_spread_weak_link_planning() {

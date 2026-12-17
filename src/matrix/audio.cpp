@@ -991,7 +991,8 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     search.validate(profile.iq_rate());
     if (search.helper_assistance && profile.receive_audio_center_hz() != grid_center_hz)
         throw Error("Matrix Helper assistance requires the unshifted audio carrier");
-    check_operation_workspace(profile, search, observe ? AuxiliaryMonitor::working_bytes() : 0);
+    const auto auxiliary_radius = detail::PilotTuner::eligible(profile, search) ? 0. : search.carrier_radius_hz;
+    check_operation_workspace(profile, search, observe ? AuxiliaryMonitor::working_bytes(auxiliary_radius) : 0);
     Receiver receiver(profile, key, search);
     const auto iq_rate = profile.iq_rate_hz();
     AudioQueue queue;
@@ -1035,7 +1036,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             try {
                 // This optional monitor runs outside both audio ingress and
                 // DATA scoring. Dropped observation rows break packet history.
-                AuxiliaryMonitor auxiliary(profile, &key);
+                AuxiliaryMonitor auxiliary(profile, &key, {}, auxiliary_radius);
                 while (auto item = observation_queue.take()) {
                     auto& row = item->row;
                     auxiliary.set_capture_clock(item->utc_zero_q16, row.gap_before);

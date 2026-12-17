@@ -1246,7 +1246,8 @@ struct Controller::Impl {
                 }
                 status.text=text.str();
             } catch(const std::exception& e) {status.text=e.what();}
-        }
+        } else if(!fields[index(Field::matrix_carrier_callsign)].text.empty())
+            status.text="Beacon off · callsign will not be transmitted";
         bool zero_shift=false;
         try {zero_shift=std::stod(fields[index(Field::matrix_shift)].text)==0.;}
         catch(const std::exception&) {}
@@ -1836,11 +1837,12 @@ struct Controller::Impl {
                         <<" ppm sample-clock allowance\n";
                 else if(!plan.search.clock_trial_ppm&&plan.declared_clock_error_ppm>0.)
                     display<<"Nominal clock trial · ±"<<plan.declared_clock_error_ppm<<" ppm budgeted for flat tones\n";
-                if(plan.block_en0_db>100)display<<"Simulated block E/N₀ caps at 100 dB.\n";
+                if(plan.block_en0_db>100)display<<"Simulated block E/N₀ caps at 100 dB. "
+                    <<"Margin at this cap is "<<std::fixed<<std::setprecision(2)<<100.-plan.required_en0_db<<" dB.\n";
                 if(plan.profile.long_tone_energy()||plan.profile.coded_mfsk) {
                     display<<(plan.profile.coded_mfsk?"Independent MFSK · ":"Long-tone rolling power search · ")
-                        <<static_cast<double>(plan.profile.acquisition_step_samples())/
-                        plan.profile.iq_rate_hz()<<" s acquisition step\n";
+                        <<launch_command::format_number(plan.profile.acquisition_step_samples()/
+                            plan.profile.iq_rate_hz())<<" s acquisition step\n";
                     if(!plan.search.carrier_slew_hz_per_second&&plan.search.long_carrier_wander_hz>0)
                         display<<"Automatic carrier trajectories ±"<<plan.search.long_carrier_wander_hz<<" Hz"
                             <<(conditional_carrier_motion(plan)?" · Daily engineering stress":"")<<'\n';
@@ -4366,16 +4368,15 @@ void Controller::activate(Command command) {
             search.long_diffuse_translations=false;
             search.spread=true;
         }
-        try {
+        {
             const auto& aperture=impl_->fields[index(Field::matrix_energy_aperture)].text;
             const auto parsed=std::from_chars(aperture.data(),aperture.data()+aperture.size(),search.spread_bins);
-            if(parsed.ec!=std::errc{}||parsed.ptr!=aperture.data()+aperture.size()||search.spread_bins<1||search.spread_bins>16) {
-                impl_->fields[index(Field::matrix_status)].text="Energy aperture must be from 1 through 16 bins per side";
+            const auto limit=profile.coded_mfsk?datapump::matrix::Profile::mfsk_max_side_bins:16u;
+            if(parsed.ec!=std::errc{}||parsed.ptr!=aperture.data()+aperture.size()||search.spread_bins<1||search.spread_bins>limit) {
+                impl_->fields[index(Field::matrix_status)].text="Energy aperture must be from 1 through "+
+                    std::to_string(limit)+" bins per side";
                 ++impl_->revision;return;
             }
-        } catch(const std::exception&) {
-            impl_->fields[index(Field::matrix_status)].text="Energy aperture must be an integer from 1 through 16";
-            ++impl_->revision;return;
         }
         if(search.fine_phase_search) {
             double window_ms=0;
