@@ -1,8 +1,10 @@
 #include "datapump/crypto.hpp"
+#include "datapump/attachment.hpp"
 #include "datapump/compression.hpp"
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/matrix/modem.hpp"
+#include <lzma.h>
 
 #include <array>
 #include <algorithm>
@@ -135,6 +137,139 @@ void check_message_codec() {
                   "caller limit above hard cap was accepted");
 }
 
+// Reference the same vendored library in one uninterrupted call. A UI yield
+// must never imply an XZ flush, dictionary reset, or extra on-air bytes.
+datapump::Bytes uninterrupted_xz(std::span<const std::uint8_t> input) {
+    struct Encoder {
+        lzma_stream stream = LZMA_STREAM_INIT;
+        ~Encoder() { lzma_end(&stream); }
+    } encoder;
+    lzma_options_lzma options{};
+    require(!lzma_lzma_preset(&options, 9U | LZMA_PRESET_EXTREME), "XZ extreme preset unavailable");
+    options.dict_size = static_cast<std::uint32_t>(std::max<std::size_t>(4096, input.size()));
+    const lzma_filter filters[]{{LZMA_FILTER_LZMA2, &options}, {LZMA_VLI_UNKNOWN, nullptr}};
+    auto& s = encoder.stream;
+    require(lzma_stream_encoder(&s, filters, LZMA_CHECK_CRC64) == LZMA_OK, "XZ reference failed to initialize");
+    datapump::Bytes result(lzma_stream_buffer_bound(input.size()));
+    s.next_in = input.data();
+    s.avail_in = input.size();
+    s.next_out = result.data();
+    s.avail_out = result.size();
+    require(lzma_code(&s, LZMA_FINISH) == LZMA_STREAM_END && !s.avail_in, "XZ reference did not finish");
+    result.resize(result.size() - s.avail_out);
+    return result;
+}
+
+void check_xz_integrity() {
+    using datapump::compression::decode_xz;
+    using datapump::compression::encode_xz;
+    using datapump::compression::XzCheck;
+    using datapump::compression::XzStatus;
+    const auto hex = [](std::string_view text) {
+        const auto digit = [](char c) -> unsigned {
+            if (c >= '0' && c <= '9') return static_cast<unsigned>(c - '0');
+            if (c >= 'a' && c <= 'f') return static_cast<unsigned>(c - 'a' + 10);
+            throw std::runtime_error("invalid XZ test fixture");
+        };
+        require(text.size() % 2 == 0, "odd XZ test fixture");
+        datapump::Bytes bytes;
+        for (std::size_t i = 0; i < text.size(); i += 2)
+            bytes.push_back(static_cast<std::uint8_t>((digit(text[i]) << 4) | digit(text[i + 1])));
+        return bytes;
+    };
+    // XZ Utils 5.8.1, printf 'matrix attachment\n' | xz -c --check=TYPE.
+    const auto crc64 = hex("fd377a585a000004e6d6b44604c01612210116000000000000000000a751779e"
+                           "0100116d6174726978206174746163686d656e740a0000003ec4bf518fae53a5"
+                           "0001321212904f3e1fb6f37d010000000004595a");
+    const auto crc32 = hex("fd377a585a0000016922de3604c01612210116000000000000000000a751779e"
+                           "0100116d6174726978206174746163686d656e740a000000c24662fd00012e12"
+                           "4fcd38d89042990d010000000001595a");
+    const auto no_check = hex("fd377a585a000000ff12d94104c01612210116000000000000000000a751779e"
+                              "0100116d6174726978206174746163686d656e740a00000000012a124b0854"
+                              "bc06729e7a010000000000595a");
+    const datapump::Bytes expected{'m','a','t','r','i','x',' ','a','t','t','a','c','h','m','e','n','t','\n'};
+    const auto verify = [](std::span<const std::uint8_t> input, std::size_t limit) {
+        XzCheck check(limit);
+        for (unsigned i = 0; i < 4096; ++i) {
+            const auto status = check.advance(input);
+            if (status != XzStatus::checking) return status;
+        }
+        throw std::runtime_error("XZ verifier did not finish within step budget");
+    };
+    require(verify(crc64, expected.size()) == XzStatus::passed &&
+            decode_xz(crc64, expected.size()) == expected, "CRC64 XZ fixture rejected");
+    {
+        XzCheck check(expected.size());
+        XzStatus status = XzStatus::checking;
+        for (unsigned i = 0; i < 4096 && status == XzStatus::checking; ++i) status = check.advance(crc64);
+        require(status == XzStatus::passed && check.decoded_size() == expected.size(), "incorrect XZ decoded size");
+    }
+    require(verify(crc32, expected.size()) == XzStatus::corrupted &&
+            verify(no_check, expected.size()) == XzStatus::corrupted, "non-CRC64 XZ accepted");
+    require_error([&] { (void)decode_xz(crc32, expected.size()); }, "CRC32 XZ decoded");
+    require_error([&] { (void)decode_xz(no_check, expected.size()); }, "unchecked XZ decoded");
+
+    auto corrupt = crc64;
+    corrupt[48] ^= 1; // Block check, after compressed data and alignment.
+    require(verify(corrupt, expected.size()) == XzStatus::corrupted, "corrupt XZ check accepted");
+    require_error([&] { (void)decode_xz(corrupt, expected.size()); }, "corrupt XZ decoded");
+    corrupt = crc64;
+    corrupt.pop_back();
+    require(verify(corrupt, expected.size()) == XzStatus::corrupted, "truncated XZ accepted");
+    require_error([&] { (void)decode_xz(corrupt, expected.size()); }, "truncated XZ decoded");
+    for (const std::size_t padding : {std::size_t{1}, std::size_t{4}}) {
+        corrupt = crc64;
+        corrupt.insert(corrupt.end(), padding, 0);
+        require(verify(corrupt, expected.size()) == XzStatus::corrupted, "trailing XZ padding accepted");
+    }
+    corrupt = crc64;
+    corrupt.push_back(0x7f);
+    require(verify(corrupt, expected.size()) == XzStatus::corrupted, "trailing XZ garbage accepted");
+    corrupt = crc64;
+    corrupt.insert(corrupt.end(), crc64.begin(), crc64.end());
+    require(verify(corrupt, expected.size() * 2) == XzStatus::corrupted, "concatenated XZ accepted");
+    require_error([&] { (void)decode_xz(corrupt, expected.size() * 2); }, "concatenated XZ decoded");
+    require(verify(crc64, expected.size() - 1) == XzStatus::limited, "XZ output limit ignored");
+    require_error([&] { (void)decode_xz(crc64, expected.size() - 1); }, "oversized XZ decoded");
+    require(verify({}, 0) == XzStatus::corrupted, "empty input accepted as XZ");
+    require_error([&] { (void)decode_xz({}, 0); }, "empty input decoded as XZ");
+
+    const auto empty = encode_xz({}, 4096);
+    require(decode_xz(empty, 0).empty(), "empty XZ did not round trip");
+    require_error([&] { (void)encode_xz(expected, 1); }, "XZ encoder ignored output limit");
+    const auto encoded = encode_xz(expected, 4096);
+    constexpr std::array<std::uint8_t, 6> magic{0xfd, '7', 'z', 'X', 'Z', 0};
+    require(encoded.size() >= 8 && std::equal(magic.begin(), magic.end(), encoded.begin()) &&
+            encoded[7] == 4 && decode_xz(encoded, expected.size()) == expected, "encoder did not produce CRC64 XZ");
+    const auto outer = encode_xz(encoded, 4096);
+    require(decode_xz(outer, encoded.size()) == encoded, "nested XZ was recursively decoded");
+
+    // The local file quota applies before XZ. Even incompressible input
+    // at that boundary must fit, including the separate container overhead.
+    datapump::Bytes data(private_file_limit);
+    std::uint32_t state = 0x12345678U;
+    for (auto& byte : data) {
+        state = state * 1664525U + 1013904223U;
+        byte = static_cast<std::uint8_t>(state >> 24);
+    }
+    const auto large = encode_xz(data, private_xz_limit);
+    require(large.size() > private_file_limit, "boundary fixture no longer exercises XZ expansion");
+    require(large == uninterrupted_xz(data), "incremental compression changed an incompressible file");
+    // Reuse data across many scheduling slices. Resetting the dictionary
+    // between slices would lose the distant matches in this file.
+    auto repeated = datapump::Bytes(data.begin(), data.begin() + 32771);
+    for (int i = 0; i < 7; ++i) repeated.insert(repeated.end(), data.begin(), data.begin() + 32771);
+    const auto dense = encode_xz(repeated, private_xz_limit);
+    require(dense.size() < repeated.size() / 4 && dense == uninterrupted_xz(repeated),
+            "incremental compression lost long-distance matches or increased airtime");
+    XzCheck check(data.size());
+    require(check.advance(large) == XzStatus::checking, "large XZ did not yield");
+    XzStatus status = XzStatus::checking;
+    for (unsigned i = 0; i < 4096 && status == XzStatus::checking; ++i) status = check.advance(large);
+    require(status == XzStatus::passed && check.decoded_size() == data.size() &&
+            decode_xz(large, data.size()) == data, "incremental XZ round trip failed");
+}
+
 datapump::Crypto test_key();
 
 void check_private_message_codec() {
@@ -147,82 +282,144 @@ void check_private_message_codec() {
         return datapump::Crypto::from_independent_roots(serpent, aes);
     }();
     const auto other_key = test_key();
-    constexpr ChannelAddress channel{5'800'001'550'000, 25'000, 3};
+    // Independent fixtures for the two wire encodings. Text uses ones to
+    // finish its last word. Attachments use a single 1 followed by zeros.
+    const auto pack_bits = [](std::span<const std::uint8_t> bits, bool ones) {
+        std::vector<std::uint16_t> result((bits.size() + 9) / 10, 0);
+        for (std::size_t i = 0; i < bits.size(); ++i)
+            result[i / 10] |= static_cast<std::uint16_t>(bits[i] << (9 - i % 10));
+        if (ones && bits.size() % 10)
+            result.back() |= static_cast<std::uint16_t>((1U << (10 - bits.size() % 10)) - 1U);
+        return result;
+    };
+    const auto attachment_words = [&](std::span<const std::uint8_t> source) {
+        datapump::Bytes bits;
+        bits.reserve(source.size() * 8 + 1);
+        for (const auto byte : source)
+            for (int shift = 7; shift >= 0; --shift) bits.push_back((byte >> shift) & 1U);
+        bits.push_back(1);
+        return pack_bits(bits, false);
+    };
     const auto round_trip = [&](const PrivateMessage& message) {
-        const auto words = encode_private_message(message, key, channel);
-        require(words.size() == private_message_word_count(message.text, message.filename, message.file.size()),
+        const auto words = encode_private_message(message, key);
+        require(words.size() == private_message_word_count(message.text, message.filename, message.xz_file.size()),
                 "private editor airtime estimate does not match encoded word count");
         require(!words.empty() && words.size() <= private_word_limit, "private message exceeded word bound");
-        require(private_message_prefix(words), "private message prefix not recognized");
-        require(decode_private_message(words, key, channel) == message, "private message round trip failed");
+        require(decode_private_message(words, key) == message, "private message round trip failed");
         return words;
     };
 
+    const auto public_key = datapump::Crypto::amateur();
     const PrivateMessage text{{'t', 'e', 'x', 't', 0, 0xff}, {}, {}};
     const auto words = round_trip(text);
-    require(words == encode_private_message(text, key, channel), "private encoding was not deterministic");
-    require_error([&] { (void)decode_private_message(words, other_key, channel); }, "wrong private key accepted");
-    const auto public_key = datapump::Crypto::amateur();
-    require_error([&] { (void)decode_private_message(words, public_key, channel); }, "public key accepted private message");
-    require_error([&] { (void)encode_private_message(text, public_key, channel); }, "public key encoded private message");
-    for (const auto changed : {ChannelAddress{channel.center_millihz + 1, channel.interval_millihz, channel.fec_channel},
-                               ChannelAddress{channel.center_millihz, channel.interval_millihz + 1, channel.fec_channel},
-                               ChannelAddress{channel.center_millihz, channel.interval_millihz, 4}}) {
-        require_error([&] { (void)decode_private_message(words, key, changed); }, "changed channel accepted private message");
-    }
-    for (std::size_t i = 0; i < words.size(); ++i) {
-        auto changed = words;
-        changed[i] ^= 1;
-        require_error([&] { (void)decode_private_message(changed, key, channel); }, "tampered private word accepted");
-    }
-    // The six-byte text gives a 47-byte envelope, leaving four delimiter bits.
-    require((words.back() & 15U) == 8, "private padding delimiter was not canonical");
-    auto bad_padding = words;
-    bad_padding.back() |= 1U;
-    require_error([&] { (void)decode_private_message(bad_padding, key, channel); }, "noncanonical private padding accepted");
-    for (std::size_t n = 0; n < words.size(); ++n) {
-        const auto prefix = std::span<const std::uint16_t>(words).first(n);
-        require_error([&] { (void)decode_private_message(prefix, key, channel); }, "truncated private message accepted");
-    }
-    auto invalid_word = words;
-    invalid_word.back() |= 0x400;
-    require_error([&] { (void)decode_private_message(invalid_word, key, channel); }, "non-10-bit private word accepted");
-    auto extra_word = words;
-    extra_word.push_back(0);
-    require_error([&] { (void)decode_private_message(extra_word, key, channel); }, "extra private word accepted");
-    require(!private_message_prefix({}) && !private_message_prefix(encode_message(MessageKind::text, datapump::Bytes{'t'})),
-            "ordinary short text recognized as private");
+    require(words == encode_message(MessageKind::text, text.text) && !private_message_prefix(words),
+            "short private text acquired framing");
+    require_error([&] { (void)decode_private_message(words, public_key); }, "public key decoded private message");
+    require_error([&] { (void)encode_private_message(text, public_key); }, "public key encoded private message");
+    require(words == encode_private_message(text, other_key) && decode_private_message(words, other_key) == text,
+            "logical DATA codec unexpectedly depended on private key");
+    require(!private_message_prefix({}), "empty words recognized as attachment");
 
-    for (std::size_t n = 1; n <= 5; ++n) round_trip(PrivateMessage{datapump::Bytes(n, 0), {}, {}});
-    for (std::size_t n = 65; n <= 72; ++n) {
-        const auto packed = round_trip(PrivateMessage{datapump::Bytes(n, 't'), {}, {}});
-        require(packed.size() == (41 + (3 * n + 7) / 8) * 8 / 10 + 1, "Long text lost dictionary compression");
+    // Include arbitrary binary bytes, trailing zeros and lengths above the
+    // ordinary public text limit. No length or other frame is added.
+    for (const std::size_t n : {std::size_t{1}, std::size_t{5}, std::size_t{63}, std::size_t{64},
+                                std::size_t{65}, std::size_t{127}, std::size_t{256}}) {
+        PrivateMessage sample{datapump::Bytes(n), {}, {}};
+        for (std::size_t i = 0; i < n; ++i) sample.text[i] = static_cast<std::uint8_t>(i * 73U + 0xf9U);
+        sample.text.back() = 0;
+        const auto encoded = round_trip(sample);
+        require(encoded == pack_bits(datapump::compression::encode_short_bits(sample.text), true) &&
+                !private_message_prefix(encoded), "private text differs from canonical dictionary words");
     }
     constexpr std::string_view literal = "#ATTACHMENT### note.txt ###ATTACHMENT# ordinary text";
-    round_trip(PrivateMessage{{literal.begin(), literal.end()}, {}, {}});
-    round_trip(PrivateMessage{{}, "empty.bin", {}});
-    round_trip(PrivateMessage{{'a', ' ', 'b'}, "sample.bin", {0, 1, 127, 128, 255}});
-    round_trip(PrivateMessage{{'a'}, "caf\xc3\xa9.bin", {1}});
+    const PrivateMessage marker_text{{literal.begin(), literal.end()}, {}, {}};
+    const auto marker_text_words = round_trip(marker_text);
+    require(!private_message_prefix(marker_text_words), "dictionary text mistaken for raw attachment");
+    // These ordinary dictionary words happen to be exactly the raw file
+    // marker for x.bin plus padding, before checking the XZ body.
+    const auto collision = round_trip(PrivateMessage{{}, "x.bin", {}});
+    const auto collision_text = decode_message(MessageKind::text, collision, 256).text;
+    const auto escaped = round_trip(PrivateMessage{collision_text, {}, {}});
+    require(escaped.size() == collision.size() && !private_message_prefix(escaped) &&
+            encode_message(MessageKind::text, collision_text, 256) == collision,
+            "literal marker collision changed the dictionary word count or selected a file");
+
+    // The packing layer treats a prepared stream as opaque, including
+    // malformed bodies. XZ validation happens only after physical closure.
+    // The marker is raw ASCII at byte zero. The five consecutive lengths
+    // exercise every byte/word alignment, including a whole padding word.
+    const auto marker = datapump::attachment::marker("sample.bin");
+    for (std::size_t n = 0; n < 5; ++n) {
+        PrivateMessage file{{}, "sample.bin", datapump::Bytes(n, 0)};
+        const auto encoded = round_trip(file);
+        datapump::Bytes source(marker.begin(), marker.end());
+        source.insert(source.end(), file.xz_file.begin(), file.xz_file.end());
+        require(encoded == attachment_words(source) && private_message_prefix(encoded),
+                "attachment marker, raw bytes or terminal padding changed");
+        require(encoded.size() == (source.size() * 8 + 10) / 10, "attachment added unexpected overhead");
+    }
+    const PrivateMessage file{{}, "sample.bin", {0, 1, 127, 128, 255, 0, 0}};
+    const auto file_words = round_trip(file);
+    auto bad_padding = file_words;
+    bad_padding.back() = 0;
+    require_error([&] { (void)decode_private_message(bad_padding, key); }, "missing terminal padding accepted");
+    // Even a complete second marker cannot repair a bad initial basename.
+    std::string invalid = "#ATTACHMENT### ../bad ###ATTACHMENT# " + datapump::attachment::marker("later.bin");
+    const auto invalid_words = attachment_words(datapump::Bytes(invalid.begin(), invalid.end()));
+    require_error([&] { (void)decode_private_message(invalid_words, key); }, "rescanned a damaged file");
+    const auto nested_marker = datapump::attachment::marker("other.bin");
+    auto nested = file;
+    nested.xz_file.insert(nested.xz_file.end(), nested_marker.begin(), nested_marker.end());
+    nested.xz_file.insert(nested.xz_file.end(), {0, 0xff, 0});
+    round_trip(nested); // A later marker is file content.
+    auto changed = file;
+    changed.xz_file[4] ^= 1;
+    require(decode_private_message(encode_private_message(changed, key), key) == changed,
+            "same-length file change was not preserved");
+    require_error([&] { (void)decode_private_message(file_words, public_key); }, "public key decoded attachment");
+    auto invalid_word = file_words;
+    invalid_word.back() |= 0x400;
+    require_error([&] { (void)decode_private_message(invalid_word, key); }, "non-10-bit private word accepted");
+    round_trip(PrivateMessage{{}, "caf\xc3\xa9.bin", {1}});
     round_trip(PrivateMessage{{}, std::string(255, 'a'), {}});
-    PrivateMessage maximum;
-    maximum.text.assign(private_text_limit, 0xff);
-    maximum.filename = "max.bin";
-    maximum.file.resize(private_file_limit);
-    for (std::size_t i = 0; i < maximum.file.size(); ++i) maximum.file[i] = static_cast<std::uint8_t>(i);
-    round_trip(maximum);
-    auto oversized = maximum;
-    oversized.text.push_back('a');
-    require_error([&] { (void)encode_private_message(oversized, key, channel); }, "oversized private text accepted");
-    oversized = maximum;
-    oversized.file.push_back(0);
-    require_error([&] { (void)encode_private_message(oversized, key, channel); }, "oversized private file accepted");
-    require_error([&] { (void)encode_private_message(PrivateMessage{{'a'}, {}, {1}}, key, channel); },
+
+    require_error([&] { (void)encode_private_message(PrivateMessage{{'a'}, "sample.bin", {1}}, key); },
+                  "caption and attachment accepted together");
+    require_error([&] { (void)private_message_word_count(datapump::Bytes{'a'}, "sample.bin", 1); },
+                  "caption and attachment accepted by airtime estimate");
+    require_error([&] { (void)encode_private_message(PrivateMessage{{'a'}, {}, {1}}, key); },
                   "unnamed private file accepted");
     for (const auto& name : {std::string("../file"), std::string("dir/file"), std::string("dir\\file"),
                              std::string("."), std::string(".."), std::string("a\0b", 3),
                              std::string("a\nb"), std::string("\xff"), std::string(256, 'a')}) {
-        require_error([&] { (void)encode_private_message(PrivateMessage{{}, name, {1}}, key, channel); },
+        require_error([&] { (void)encode_private_message(PrivateMessage{{}, name, {1}}, key); },
                       "invalid private filename accepted");
+    }
+
+    // Text and files have independent bounds.
+    {
+        PrivateMessage maximum{datapump::Bytes(private_text_limit, 0xff), {}, {}};
+        round_trip(maximum);
+        maximum.text.push_back('a');
+        require_error([&] { (void)encode_private_message(maximum, key); }, "oversized private text accepted");
+    }
+    {
+        auto empty = prepare_private_file("empty", {});
+        require(!empty.xz_file.empty() && restore_private_file(decode_private_message(round_trip(empty), key)).empty(),
+                "empty file omitted its XZ layer");
+        const auto nested = prepare_private_file("original.xz", empty.xz_file);
+        require(restore_private_file(decode_private_message(round_trip(nested), key)) == empty.xz_file,
+                "Matrix inspected or removed the original XZ archive");
+        datapump::Bytes original(private_file_limit);
+        for (std::size_t i = 0; i < original.size(); ++i) original[i] = static_cast<std::uint8_t>(i);
+        const auto maximum = prepare_private_file("max.bin", original);
+        require(maximum.xz_file.size() < original.size() &&
+                restore_private_file(decode_private_message(round_trip(maximum), key)) == original,
+                "maximum private file did not compress and restore");
+        original.push_back(0);
+        require_error([&] { (void)prepare_private_file("max.bin", original); }, "oversized private file accepted");
+        require_error([&] { (void)private_message_word_count({}, "max.bin", private_xz_limit + 1); },
+                      "oversized XZ source accepted");
     }
 }
 
@@ -2356,6 +2553,7 @@ void check_coded_mfsk_wire(const datapump::Crypto& key) {
 int main() {
     check_message_codec();
     check_private_message_codec();
+    check_xz_integrity();
     using datapump::matrix::PositionPool;
     auto wide_positive = Profile{};
     wide_positive.nominal_shift_hz = 20;

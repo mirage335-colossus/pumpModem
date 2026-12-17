@@ -3034,20 +3034,15 @@ void matrix_private_message_history() {
         aes[i]=static_cast<std::uint8_t>(231-i);
     }
     const auto key=Crypto::from_independent_roots(serpent,aes);
-    serpent[0]^=1;
-    const auto stale_key=Crypto::from_independent_roots(serpent,aes);
-    const ChannelAddress channel{5'800'001'550'000,25'000,3};
-    PrivateMessage message;
-    message.text.assign(1800,'a');
-    message.text[0]='t';
-    message.text[1]='e';
-    message.text[2]='s';
-    message.text[3]='t';
-    message.text[4]='$';
-    message.text[5]=0x01;
-    message.filename="note.bin";
-    message.file={'s','e','c','r','e','t','_','f','i','l','e'};
-    const auto words=encode_private_message(message,key,channel);
+    Bytes original(700);
+    std::uint32_t state=0x8125U;
+    for(auto& byte:original) {
+        state=state*1664525U+1013904223U;
+        byte=static_cast<std::uint8_t>(state>>24);
+    }
+    original.back()=0;
+    const auto message=prepare_private_file("note.bin",original);
+    const auto words=encode_private_message(message,key);
     check(words.size()>512,"Private Matrix history fixture did not exceed the old 512-word bound");
 
     const auto deliver=[](matrix_ui::MessageHistory& history,ui::FieldState& signals,ui::FieldState& detail,
@@ -3072,34 +3067,34 @@ void matrix_private_message_history() {
     {
         matrix_ui::MessageHistory history;
         ui::FieldState signals,detail;
-        history.set_capture_key(key,channel);
+        history.set_capture_key(key);
         deliver(history,signals,detail,words,false,false);
-        check(!history.selected_file()&&detail.text.find("Verified")==std::string::npos,
+        check(!history.selected_file()&&detail.text.find("note.bin")==std::string::npos,
               "Matrix granted attachment access before physical completion");
         history.reset_history(signals,detail);
         // A fresh episode uses its own ordinal sequence.
         deliver(history,signals,detail,words);
-        check(history.selected_file()&&*history.selected_file()==message&&
-              detail.text.find("Verified attachment")!=std::string::npos&&
-              detail.text.find("test__")!=std::string::npos&&
-              detail.text.find("secret_file")==std::string::npos,
-              "Long verified Matrix message or filtered caption was lost");
+        check(!history.selected_file()&&detail.text.starts_with("Checking XZ · note.bin"),
+              "Matrix offered Save before the automatic XZ check");
+        check(history.advance_file_check(signals,detail)&&history.selected_file()&&
+              restore_private_file(*history.selected_file())==original&&
+              detail.text.starts_with("Attachment · note.bin · 700 bytes")&&
+              signals.records.back().cells.back().text=="Attachment · note.bin",
+              "Long private Matrix file did not pass its XZ check");
         history.select_event(1,words.size()-400,std::nullopt,signals,detail);
         check(history.selected_file()&&*history.selected_file()==message,
               "Scrolling back within retained waterfall rows lost the private message");
         history.follow_latest(signals,detail);
         history.set_shellcode(true,signals,detail);
-        check(detail.text.find("test$_")!=std::string::npos&&history.selected_file()&&
-              *history.selected_file()==message,"Shellcode failed to reveal only printable verified text");
+        check(detail.text.starts_with("Attachment · note.bin · 700 bytes")&&history.selected_file()&&
+              *history.selected_file()==message,"Shellcode toggle changed a checked attachment");
         history.set_shellcode(false,signals,detail);
-        check(detail.text.find("test__")!=std::string::npos&&detail.text.find("test$")==std::string::npos,
-              "Matrix did not refilter the verified caption");
         history.reset_history(signals,detail);
-        check(!history.selected_file()&&signals.records.empty(),"Matrix reset retained a verified attachment");
+        check(!history.selected_file()&&signals.records.empty(),"Matrix reset retained an attachment");
         PrivateMessage long_text;
         long_text.text.assign(128*1024,'a');
         long_text.text.push_back('$');
-        deliver(history,signals,detail,encode_private_message(long_text,key,channel));
+        deliver(history,signals,detail,encode_private_message(long_text,key));
         check(!history.selected_file()&&detail.display_text=="1/2"&&history.can_page(true)&&
               !history.can_page(false),"Long private Matrix text was clipped or mistaken for a file");
         history.text_page(true,signals,detail);
@@ -3108,31 +3103,80 @@ void matrix_private_message_history() {
         history.set_shellcode(true,signals,detail);
         check(detail.text.ends_with("\n$"),"Private opt-in did not apply on the last page");
         history.text_page(false,signals,detail);
-        check(detail.display_text=="1/2"&&detail.text.ends_with("aaaa"),"Cannot navigate back to verified text");
+        check(detail.display_text=="1/2"&&detail.text.ends_with("aaaa"),"Cannot navigate back to private text");
     }
-    const auto rejected=[&](const Crypto& candidate,const ChannelAddress& candidate_channel,
-                            std::span<const std::uint16_t> data,bool gap,const char* reason) {
+    const auto rejected=[&](const Crypto& candidate,std::span<const std::uint16_t> data,bool gap,const char* reason) {
         matrix_ui::MessageHistory history;
         ui::FieldState signals,detail;
-        history.set_capture_key(candidate,candidate_channel);
+        history.set_capture_key(candidate);
         history.set_shellcode(true,signals,detail);
         deliver(history,signals,detail,data,gap);
-        check(!history.selected_file()&&detail.text.find("Verified")==std::string::npos,reason);
+        check(!history.selected_file()&&detail.text.find("note.bin")==std::string::npos,reason);
     };
     auto damaged=words;
-    damaged[damaged.size()/2]^=1;
-    rejected(key,channel,damaged,false,"Matrix accepted a changed authenticated word");
-    rejected(stale_key,channel,words,false,"Matrix accepted a stale key");
-    auto other_channel=channel;
-    ++other_channel.center_millihz;
-    rejected(key,other_channel,words,false,"Matrix accepted a stale channel");
-    rejected(key,channel,words,true,"Matrix authenticated a message across an input gap");
-    rejected(key,channel,std::span(words).first(words.size()-1),false,"Matrix authenticated an incomplete message");
-    rejected(Crypto::amateur(),channel,words,false,"Public Matrix key granted attachment access");
+    damaged.back()=0;
+    rejected(key,damaged,false,"Matrix accepted a file with invalid terminal padding");
+    rejected(key,words,true,"Matrix accepted an attachment across an input gap");
+    rejected(Crypto::amateur(),words,false,"Public Matrix key granted attachment access");
+    for(bool truncate:{false,true}) {
+        auto bad=message;
+        if(truncate)bad.xz_file.pop_back();
+        else bad.xz_file[bad.xz_file.size()/2]^=1;
+        matrix_ui::MessageHistory history;
+        ui::FieldState signals,detail;
+        history.set_capture_key(key);
+        deliver(history,signals,detail,encode_private_message(bad,key));
+        check(!history.selected_file()&&history.advance_file_check(signals,detail)&&
+              !history.selected_file()&&detail.text.starts_with("Corrupted · note.bin"),
+              "Invalid XZ attachment did not leave a Corrupted row");
+        history.set_shellcode(true,signals,detail);
+        check(!history.selected_file()&&!history.advance_file_check(signals,detail)&&
+              signals.records.back().cells.back().text=="Corrupted · note.bin",
+              "Reprojection resurrected discarded file bytes");
+    }
+    {
+        // A small encoded file which needs several bounded output slices.
+        const auto large=encode_private_message(prepare_private_file("zeros.xz",Bytes(600000)),key);
+        matrix_ui::MessageHistory history;
+        ui::FieldState signals,detail;
+        history.set_capture_key(key);
+        for(bool erase:{false,true}) {
+            deliver(history,signals,detail,large);
+            check(!history.advance_file_check(signals,detail)&&!history.selected_file(),
+                  "XZ verifier did not yield or allowed early Save");
+            if(erase)history.erase_selected(signals,detail);
+            else history.clear(signals,detail);
+            check(!history.advance_file_check(signals,detail)&&signals.records.empty()&&!history.selected_file(),
+                  "Matrix retained a pending XZ decoder across deletion");
+        }
+        deliver(history,signals,detail,large);
+        for(int n=0;n<5&&!history.selected_file();++n)history.advance_file_check(signals,detail);
+        check(history.selected_file()&&restore_private_file(*history.selected_file())==Bytes(600000),
+              "Matrix treated an original .xz filename as instructions to decompress twice");
+        history.reset_history(signals,detail);
+        deliver(history,signals,detail,encode_private_message(prepare_private_file("empty",{}),key));
+        check(history.advance_file_check(signals,detail)&&history.selected_file()&&
+              restore_private_file(*history.selected_file()).empty(),"Empty attachment could not be saved");
+        const auto suggestion=[&](const std::string& name) {
+            history.reset_history(signals,detail);
+            history.set_shellcode(true,signals,detail);
+            deliver(history,signals,detail,encode_private_message(prepare_private_file(name,{}),key));
+            check(history.suggested_filename().empty()&&history.advance_file_check(signals,detail),
+                  "Matrix exposed the filename to Save before checking the file");
+            return history.suggested_filename();
+        };
+        check(suggestion("Signal 3.wav")=="Signal 3.wav"&&suggestion("a$%.xz")=="a__.xz"&&
+              suggestion("CoM1.txt")=="_CoM1.txt"&&suggestion("NUL")=="_NUL"&&
+              suggestion(std::string(252,'a')+".xz")==std::string(237,'a')+".xz",
+              "Matrix save suggestion lost a safe name or kept an unsafe one");
+    }
+    const auto small_file=encode_private_message(prepare_private_file("note.bin",{}),key);
+    check(small_file.size()<message_word_limit(),"Public rejection fixture exceeded the compact word limit");
+    rejected(Crypto::amateur(),small_file,false,"Public Matrix accepted a compact-sized attachment");
     {
         matrix_ui::MessageHistory history;
         ui::FieldState signals,detail;
-        history.set_capture_key(key,channel);
+        history.set_capture_key(key);
         history.set_shellcode(true,signals,detail);
         const auto compact=encode_message(MessageKind::text,Bytes{'t','e','s','t','$'});
         deliver(history,signals,detail,compact);
@@ -3142,6 +3186,23 @@ void matrix_private_message_history() {
         history.set_shellcode(true,signals,detail);
         check(detail.text.find("test_")!=std::string::npos&&detail.text.find("test$")==std::string::npos,
               "Shellcode refiltering widened a stored compact message");
+        history.reset_history(signals,detail);
+        const std::string collision="e l iietot toeit ou iowtoe reooae  $";
+        const Bytes plain(collision.begin(),collision.end());
+        const auto escaped=encode_private_message({plain,{},{}},key);
+        check(private_message_prefix(encode_message(MessageKind::text,plain))&&!private_message_prefix(escaped),
+              "Matrix short escaped text fixture no longer covers an attachment prefix");
+        deliver(history,signals,detail,escaped);
+        history.set_shellcode(false,signals,detail);
+        history.set_shellcode(true,signals,detail);
+        check(!history.selected_file()&&detail.text.starts_with("Possible text · "+received_text(plain)+"\nBits: ")&&
+              signals.records.back().cells.back().text=="Possible text · "+received_text(plain),
+              "Escaping a private marker collision changed compact text filtering");
+        history.reset_history(signals,detail);
+        // 240 raw zero bits are indistinguishable from 80 dictionary spaces.
+        deliver(history,signals,detail,encode_message(MessageKind::raw_bits,Bytes(240)));
+        check(!history.selected_file()&&detail.text.find("Bits: "+std::string(240,'0'))!=std::string::npos,
+              "Private dictionary decoding hid a headerless binary message");
     }
 }
 
@@ -3161,10 +3222,18 @@ void matrix_private_message_workflow(bool long_replay=false) {
     const auto base=std::filesystem::temp_directory_path()/
         ("datapump-matrix-private-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     check(std::filesystem::create_directory(base),"Private Matrix fixture directory already exists");
-    Fixtures files{base,base/"private.key",base/"note.bin",base/"saved.bin",base/"cancelled.bin"};
+    Fixtures files{base,base/"private.key",base/(long_replay?"note.bin":"note.xz"),base/"saved.bin",base/"cancelled.bin"};
     check(create_keyring(files.key,{"Matrix private message fixture"},std::nullopt,
                          fixture_keyfile::generation()).audio_used,"Private Matrix key fixture failed");
-    const std::array<unsigned char,5> bytes{0,0xff,0x42,0x0a,0x80};
+    Bytes bytes{0,0xff,0x42,0x0a,0x80};
+    if(long_replay) {
+        std::uint32_t state=0x599919U;
+        for(int i=0;i<640;++i) {
+            state=state*1664525U+1013904223U;
+            bytes.push_back(static_cast<std::uint8_t>(state>>24));
+        }
+        bytes.resize(256*1024,0);
+    } else bytes=compression::encode_xz(bytes,4096); // An original archive must be restored intact.
     {
         std::ofstream output(files.input,std::ios::binary);
         output.write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
@@ -3222,10 +3291,10 @@ void matrix_private_message_workflow(bool long_replay=false) {
           !app.field(F::matrix_message_bits).text.empty(),"Private Matrix rejected text longer than 64 bytes");
     const auto first_bits=app.field(F::matrix_message_bits).text;
     app.edit(F::matrix_fec_channel,"1");
-    check(!app.field(F::matrix_message_bits).text.empty()&&app.field(F::matrix_message_bits).text!=first_bits,
-          "Matrix draft kept a tag from the previous FEC channel");
+    check(app.field(F::matrix_message_bits).text==first_bits&&first_bits.size()==24*11-1,
+          "80 lowercase a bytes require exactly 24 DATA words, independent of radio channel");
     app.edit(F::matrix_fec_channel,"0");
-    check(app.field(F::matrix_message_bits).text==first_bits,"Matrix draft did not restore the original tag");
+    check(app.field(F::matrix_message_bits).text==first_bits,"Matrix logical DATA changed with the FEC channel");
     app.activate(attach);
     request=service(S::open_file);
     app.complete_service({request.id,true});
@@ -3238,9 +3307,34 @@ void matrix_private_message_workflow(bool long_replay=false) {
           app.control(text).label.find(files.input.filename().string())!=std::string::npos&&
           app.field(F::matrix_message_text).text==long_text,
           "Private Matrix did not retain text and display the attached filename");
+    const auto& switch_draft=matrix_console_command(C::matrix_use_text_draft);
+    const auto prepared=matrix::prepare_private_file(files.input.filename().string(),bytes);
+    const auto file_bits=std::to_string(matrix::private_message_word_count({},prepared.filename,prepared.xz_file.size())*10)+" bits";
+    if(long_replay) {
+        check(app.field(F::matrix_message_bits).display_text=="Compressing…"&&
+              !app.control(matrix_console_command(C::matrix_run_operation)).enabled,
+              "Matrix allowed a partially compressed attachment to start");
+        app.activate(attach);
+        app.tick();
+        check(app.field(F::matrix_message_bits).text==first_bits,
+              "Removing a pending file did not cancel compression");
+        app.activate(attach);
+        request=service(S::open_file);
+        app.complete_service({request.id,false,files.input.string()});
+        check(wait_for([&]{return app.field(F::matrix_message_bits).display_text==file_bits;},8s),
+              "Matrix failed to finish incremental XZ compression");
+    }
+    check(app.control(text).label.starts_with("File → ")&&
+          app.field(F::matrix_message_bits).display_text==file_bits,"Matrix airtime did not use the XZ source size");
+    app.activate(switch_draft);
+    check(app.control(switch_draft).label=="Use file"&&app.field(F::matrix_message_bits).text==first_bits,
+          "Matrix did not restore the independent text draft");
+    app.activate(switch_draft);
+    check(app.control(text).label.starts_with("File → ")&&app.field(F::matrix_message_bits).display_text==file_bits,
+          "Matrix failed to restore the file draft");
     app.activate(attach);
     check(app.control(attach).label.find("Attach file")!=std::string::npos&&
-          app.field(F::matrix_message_text).text==long_text,"Removing a Matrix attachment lost its caption");
+          app.field(F::matrix_message_text).text==long_text,"Removing a Matrix attachment lost the text draft");
     app.select(F::matrix_compute,"cpu");
     app.select(F::matrix_link_preset,"acoustic");
     check(wait_for([&]{return app.field(F::matrix_link_status).text!="Applying…";},8s)&&
@@ -3261,7 +3355,8 @@ void matrix_private_message_workflow(bool long_replay=false) {
     app.activate(attach);
     request=service(S::open_file);
     app.complete_service({request.id,false,files.input.string()});
-    app.edit(text,long_replay?"test$"+std::string(600,'x')+"tail":"test$");
+    check(wait_for([&]{return app.field(F::matrix_message_bits).display_text==file_bits;},8s),
+          "File draft remained unavailable after attachment");
     app.activate(matrix_console_command(C::matrix_run_operation));
     check(wait_for([&] {
         if(app.field(F::matrix_console_status).text.find("closed")==std::string::npos)return false;
@@ -3269,20 +3364,14 @@ void matrix_private_message_workflow(bool long_replay=false) {
         if(records.empty())return false;
         app.select(F::matrix_signals,records.back().id);
         return app.control(save).enabled;
-    },long_replay?180s:20s),"Private Matrix simulation did not publish a scored, authenticated attachment");
+    },long_replay?180s:20s),"Private Matrix simulation did not publish an attachment after scored quiet");
     const auto detail=app.field(F::matrix_signal_detail).text;
-    if(long_replay)check(detail.find("tail")!=std::string::npos,"Long Matrix caption lost its tail");
-    check(detail.find("Verified")!=std::string::npos&&detail.find(files.input.filename().string())!=std::string::npos&&
-          detail.find("test_")!=std::string::npos,"Private Matrix received details omitted verified attachment or filtered caption");
-    app.toggle(F::shellcode_mode,true);
-    check(app.field(F::matrix_signal_detail).text.find("test$")!=std::string::npos,
-          "Private Matrix Shellcode did not reveal the verified printable caption");
-    app.toggle(F::shellcode_mode,false);
-    check(app.field(F::matrix_signal_detail).text.find("test_")!=std::string::npos&&
-          app.field(F::matrix_signal_detail).text.find("test$")==std::string::npos,
-          "Disabling Matrix Shellcode did not refilter the stored caption");
+    check(detail.starts_with("Attachment · "+files.input.filename().string()+" · "+std::to_string(bytes.size())+" bytes")&&
+          detail.find(long_text)==std::string::npos,"Private Matrix showed the wrong file size or sent the text draft");
     app.activate(save);
     request=service(S::save_file);
+    check(request.title=="Save Matrix attachment"&&request.value==files.input.filename().string(),
+          "Matrix save dialog did not suggest the original filename");
     app.complete_service({request.id,true});
     check(!std::filesystem::exists(files.cancelled),"Cancelling Matrix save wrote a file");
     app.enable_service_completions(true);
@@ -3298,7 +3387,7 @@ void matrix_private_message_workflow(bool long_replay=false) {
           "Private Matrix file save did not complete successfully");
     {
         std::ifstream input(files.output,std::ios::binary);
-        std::array<unsigned char,bytes.size()> actual{};
+        Bytes actual(bytes.size());
         input.read(reinterpret_cast<char*>(actual.data()),actual.size());
         check(bool(input)&&actual==bytes&&input.peek()==std::char_traits<char>::eof(),
               "Saved Matrix attachment differs from the original bytes");

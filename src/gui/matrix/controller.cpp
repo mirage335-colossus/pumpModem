@@ -13,8 +13,9 @@
 #include "test_suite_failures.hpp"
 #include "waterfall.hpp"
 #include "tone_scope.hpp"
-#include "datapump/crypto.hpp"
 #include "datapump/attachment.hpp"
+#include "datapump/compression.hpp"
+#include "datapump/crypto.hpp"
 #include "datapump/runtime.hpp"
 #include "datapump/clock_sync.hpp"
 #include "datapump/qr.hpp"
@@ -427,7 +428,7 @@ struct Controller::Impl {
         acquire_audio(std::move(acquire)),resource_history(std::move(resources)),simulation_only(simulationOnly) {
         choice(fields[index(Field::matrix_source)],simulationOnly?"simulation":"live",{{"simulation","Simulation"},{"live","Live audio"}});
         if(simulation_only)fields[index(Field::matrix_source)].options[1].enabled=false;
-        choice(fields[index(Field::matrix_editor_mode)],"text",{{"text","Text"},{"bits","Raw bits"}});
+        choice(fields[index(Field::matrix_editor_mode)],"text",{{"text","Text"},{"bits","Raw bits"},{"file","File"}});
         choice(fields[index(Field::matrix_qr_brightness)],"dark",{{"normal","Normal"},{"dim","Dim"},
             {"dark","Dark"},{"off","Off"}});
         auto& preset=fields[index(Field::matrix_link_preset)];
@@ -876,8 +877,15 @@ struct Controller::Impl {
     std::string nonflat_delay="1",nonflat_spread="0.5";
     std::optional<std::string> raw_draft;
     bool shellcode = false;
-    std::string attachment_name;
-    Bytes attachment_bytes;
+    datapump::matrix::PrivateMessage attached;
+    std::size_t original_file_bytes=0;
+    struct PreparingFile {
+        Bytes input;
+        compression::XzEncoder encoder;
+        explicit PreparingFile(Bytes bytes):input(std::move(bytes)),
+            encoder(input.size(),datapump::matrix::private_xz_limit) {}
+    };
+    std::optional<PreparingFile> preparing_file;
     std::uint64_t next_service = 0;
     std::optional<ui::ServiceRequest> pending_file;
     std::string save_row;
@@ -904,24 +912,52 @@ struct Controller::Impl {
         return std::chrono::ceil<std::chrono::seconds>(std::max(until-now,ReplayClock::duration::zero()));
     }
 
-    datapump::matrix::MessageKind message_kind() const {
-        return fields[index(Field::matrix_editor_mode)].selected=="bits"?
-            datapump::matrix::MessageKind::raw_bits:datapump::matrix::MessageKind::text;
-    }
+    std::string_view editor_mode() const { return fields[index(Field::matrix_editor_mode)].selected; }
+    bool use_file_action() const { return !attached.filename.empty() && editor_mode()!="file"; }
     bool private_ready() const {
         const auto key=selected_key?selected_key():std::nullopt;
         return key&&key->has_private_confidentiality();
     }
     bool private_draft() const {
-        return message_kind()==datapump::matrix::MessageKind::text&&
-            (!attachment_name.empty()||fields[index(Field::matrix_message_text)].text.size()>datapump::matrix::message_text_limit);
+        return editor_mode()=="file" || (editor_mode()=="text" &&
+            fields[index(Field::matrix_message_text)].text.size()>datapump::matrix::message_text_limit);
+    }
+    void remove_file() {
+        preparing_file.reset();
+        attached={};
+        original_file_bytes=0;
+        if(editor_mode()=="file")fields[index(Field::matrix_editor_mode)].selected="text";
+        refresh_draft();
+        refresh_operation_status();
+        ++revision;
+    }
+    void advance_file_preparation() {
+        if(!preparing_file)return;
+        // Spend a short slice on compression between display updates. Each
+        // liblzma call also has a fixed input limit on cooperative hosts.
+        const auto until=ReplayClock::now()+std::chrono::milliseconds(4);
+        do {
+            auto result=preparing_file->encoder.advance(preparing_file->input);
+            if(result) {
+                attached.xz_file=std::move(*result);
+                preparing_file.reset();
+                if(editor_mode()=="file") {
+                    refresh_draft();
+                    refresh_operation_status();
+                }
+                ++revision;
+                return;
+            }
+        } while(ReplayClock::now()<until);
     }
     std::vector<std::uint16_t> private_words() const {
         const auto key=selected_key?selected_key():std::nullopt;
         if(!key||!key->has_private_confidentiality())throw Error("Private keyfile required above 64 bytes or for files");
+        if(editor_mode()=="file"&&preparing_file)throw Error("Compressing attachment…");
+        if(editor_mode()=="file")
+            return datapump::matrix::encode_private_message(attached,*key);
         const auto& text=fields[index(Field::matrix_message_text)].text;
-        return datapump::matrix::encode_private_message({Bytes(text.begin(),text.end()),attachment_name,attachment_bytes},
-                                                         *key,profile().channel_address());
+        return datapump::matrix::encode_private_message({Bytes(text.begin(),text.end()),{},{}},*key);
     }
     void refresh_draft() {
         refresh_qr();
@@ -930,24 +966,30 @@ struct Controller::Impl {
         draft_count=0;
         draft_error.clear();
         editor.display_text.clear();
-        const auto kind=message_kind();
         try {
-            if(kind==datapump::matrix::MessageKind::text) {
+            if(editor_mode()!="bits") {
                 editor.text.clear();
-                const auto& text=fields[index(Field::matrix_message_text)].text;
-                if(text.empty()&&attachment_name.empty())return;
-                if(private_draft()) {
-                    if(!private_ready())throw Error("Private keyfile required above 64 bytes or for files");
-                    draft_count=datapump::matrix::private_message_word_count(
-                        {reinterpret_cast<const std::uint8_t*>(text.data()),text.size()},attachment_name,attachment_bytes.size());
+                if(editor_mode()=="file") {
+                    if(!private_ready())throw Error("Private keyfile required for files");
+                    if(preparing_file) {
+                        editor.display_text="Compressing…";
+                        return;
+                    }
+                    draft_count=datapump::matrix::private_message_word_count({},attached.filename,attached.xz_file.size());
                     editor.display_text=std::to_string(draft_count*10)+" bits";
-                    // Never project files or incomplete frames into the editor.
-                    // Avoid hashing an entire file on every caption keystroke.
-                    if(!attachment_name.empty()||draft_count*11>2048)return;
+                    return;
+                }
+                const auto& text=fields[index(Field::matrix_message_text)].text;
+                if(text.empty())return;
+                const std::span data{reinterpret_cast<const std::uint8_t*>(text.data()),text.size()};
+                if(private_ready()) {
+                    draft_count=datapump::matrix::private_message_word_count(data,{},0);
+                    editor.display_text=std::to_string(draft_count*10)+" bits";
+                    if(draft_count*11>2048)return;
                     draft_words=private_words();
                 } else {
-                    draft_words=datapump::matrix::encode_message(kind,std::span(
-                        reinterpret_cast<const std::uint8_t*>(text.data()),text.size()));
+                    if(private_draft())throw Error("Private keyfile required above 64 bytes");
+                    draft_words=datapump::matrix::encode_message(datapump::matrix::MessageKind::text,data);
                     draft_count=draft_words.size();
                     editor.display_text=std::to_string(draft_count*10)+" bits";
                 }
@@ -965,7 +1007,7 @@ struct Controller::Impl {
                     bits.push_back(static_cast<std::uint8_t>(byte-'0'));
                 }
                 if(bits.empty())return;
-                draft_words=datapump::matrix::encode_message(kind,bits);
+                draft_words=datapump::matrix::encode_message(datapump::matrix::MessageKind::raw_bits,bits);
                 draft_count=draft_words.size();
                 const auto wire_bits=draft_words.size()*10;
                 editor.display_text=std::to_string(wire_bits)+" bits";
@@ -978,7 +1020,7 @@ struct Controller::Impl {
         }
     }
     void refresh_qr() {
-        const auto text=message_kind()==datapump::matrix::MessageKind::text?
+        const auto text=editor_mode()=="text"?
             std::string_view(fields[index(Field::matrix_message_text)].text):std::string_view{};
         const auto& brightness=fields[index(Field::matrix_qr_brightness)].selected;
         if(text==qr_text&&brightness==qr_brightness)return;
@@ -996,7 +1038,6 @@ struct Controller::Impl {
         ++qr_revision;
     }
     std::vector<std::uint16_t> compose_message() const {
-        // Rebind to the accepted RF/FEC channel after any link edits.
         if(private_draft())return private_words();
         if(!draft_error.empty())throw datapump::Error(draft_error);
         if(draft_words.empty())throw datapump::Error("Enter message text or transmit bits on Console");
@@ -1978,7 +2019,6 @@ struct Controller::Impl {
             }
         }
         applied_link=plan;
-        if(private_draft())refresh_draft();
         applied_fsk_watts=declared_fsk_watts();
         observer_time_ratio=datapump::matrix::radiometer_data_time_ratio(plan);
         accepted_link_settings=link_settings();
@@ -3383,14 +3423,16 @@ void Controller::key_changed(bool was_private) {
     impl_->save_row.clear();
     impl_->queued_words.clear();
     impl_->queued_transmit.reset();
-    if(was_private||!impl_->attachment_name.empty()) {
+    impl_->preparing_file.reset();
+    if(was_private||!impl_->attached.filename.empty()) {
         impl_->fields[index(Field::matrix_message_text)].text.clear();
         impl_->fields[index(Field::matrix_message_bits)].text.clear();
         impl_->raw_draft.reset();
+        impl_->fields[index(Field::matrix_editor_mode)].selected="text";
         ++impl_->fields[index(Field::matrix_message_text)].text_history_revision;
         ++impl_->fields[index(Field::matrix_message_bits)].text_history_revision;
-        impl_->attachment_name.clear();
-        impl_->attachment_bytes.clear();
+        impl_->attached={};
+        impl_->original_file_bytes=0;
     }
     impl_->refresh_draft();
     impl_->reset_receive_display(false);
@@ -3398,9 +3440,9 @@ void Controller::key_changed(bool was_private) {
     restart_live();
 }
 std::string Controller::attachment_label() const {
-    if(impl_->attachment_name.empty())return {};
-    const auto safe=received_text(impl_->attachment_name);
-    return (safe.size()>15?safe.substr(0,12)+"…":safe)+" · "+std::to_string(impl_->attachment_bytes.size())+" B";
+    if(impl_->attached.filename.empty())return {};
+    const auto safe=received_text(impl_->attached.filename);
+    return (safe.size()>15?safe.substr(0,12)+"…":safe)+" · "+std::to_string(impl_->original_file_bytes)+" B";
 }
 std::vector<ui::ServiceRequest> Controller::take_services() {return std::exchange(impl_->file_requests,{});}
 std::vector<ui::ServiceCompletion> Controller::take_service_completions() {return std::exchange(impl_->file_completions,{});}
@@ -3418,20 +3460,29 @@ void Controller::complete_service(ui::ServiceResult result) {
             const auto path=std::filesystem::path(std::u8string(result.value.begin(),result.value.end()));
             const auto basename=path.filename().u8string();
             std::string name(basename.begin(),basename.end());
-            (void)attachment::marker(name);
             if(!std::filesystem::is_regular_file(path)||std::filesystem::file_size(path)>datapump::matrix::private_file_limit)
                 throw Error("Select a regular file of at most 4 MiB");
             std::ifstream input(path,std::ios::binary);
             if(!input)throw Error("Cannot read Matrix attachment");
-            impl_->attachment_bytes=read_bounded(input,datapump::matrix::private_file_limit);
-            impl_->attachment_name=std::move(name);
-            impl_->fields[index(Field::matrix_editor_mode)].selected="text";
+            auto original=read_bounded(input,datapump::matrix::private_file_limit);
+            const auto size=original.size();
+            if(size<=8192) {
+                impl_->attached=datapump::matrix::prepare_private_file(std::move(name),original);
+            } else {
+                (void)attachment::marker(name);
+                impl_->preparing_file.emplace(std::move(original));
+                impl_->attached.filename=std::move(name);
+            }
+            impl_->original_file_bytes=size;
+            impl_->fields[index(Field::matrix_editor_mode)].selected="file";
             impl_->refresh_draft();
             impl_->refresh_operation_status();
         } else {
             const auto* selected=impl_->messages.selected_file();
             if(!selected||impl_->save_row!=impl_->signals().selected)throw Error("Selected Matrix attachment changed");
-            write_new_file(result.value,selected->file);
+            // Decode and recheck completely before opening the local destination.
+            const auto original=datapump::matrix::restore_private_file(*selected);
+            write_new_file(result.value,original);
             impl_->fields[index(Field::matrix_status)].text="Saved Matrix attachment";
         }
     } catch(const std::exception& error) {
@@ -3449,6 +3500,7 @@ void Controller::selected(bool value) {
     if(impl_->selected==value)return;
     impl_->selected=value;
     if(!value) {
+        if(impl_->preparing_file)impl_->remove_file();
         impl_->pending_file.reset();
         impl_->file_requests.clear();
         impl_->save_row.clear();
@@ -3928,6 +3980,14 @@ void Controller::poll() {
     if(impl_->refresh_decision())++impl_->revision;
     const bool worker_finished=!impl_->running.load();
     lock.unlock();
+    if(impl_->preparing_file) {
+        try { impl_->advance_file_preparation(); }
+        catch(const std::exception& error) {
+            impl_->remove_file();
+            report_error(error.what());
+        }
+    }
+    if(impl_->messages.advance_file_check(impl_->signals(),impl_->signal_detail()))++impl_->revision;
     apply_pending_link();
     if(worker_finished)impl_->channel_restart_at.reset();
     else if(impl_->channel_restart_at&&Impl::ReplayClock::now()>=*impl_->channel_restart_at)restart_live();
@@ -3976,6 +4036,7 @@ void Controller::poll() {
 void Controller::close() {
     if(!impl_||impl_->closing)return;
     impl_->closing=true;
+    impl_->preparing_file.reset();
     impl_->requested_suite.reset();
     impl_->stop();
 }
@@ -4048,7 +4109,6 @@ void Controller::edit(Field field,std::string value) {
         const auto channel=FecChannel::parse(state.text);
         impl_->accepted_link_settings.fec_channel=state.text=="0"?std::nullopt:std::optional{state.text};
         if(impl_->applied_link)impl_->applied_link->profile.fec_channel=channel;
-        if(impl_->private_draft())impl_->refresh_draft();
         if(!impl_->link_command_edited)
             impl_->fields[index(Field::matrix_link_command)].text=launch_command::format_matrix_link(impl_->accepted_link_settings);
         impl_->refresh_link_plan();
@@ -4101,7 +4161,6 @@ void Controller::edit(Field field,std::string value) {
     }
     impl_->refresh_link_draft(field,true);
     if(field==Field::matrix_shift)impl_->update_helper_fields();
-    if(field==Field::matrix_shift&&impl_->private_draft())impl_->refresh_draft();
     if(field==Field::matrix_shift||field==Field::matrix_epoch)restart_live();
 }
 void Controller::preset_transmit_power(std::string value) {
@@ -4122,6 +4181,7 @@ void Controller::select(Field field,std::string value) {
     if((impl_->wide_offset_active()||impl_->sub9_active())&&manual_search_control(field))return;
     if(impl_->sub9_active()&&manual_link_geometry(field))return;
     if(field==Field::matrix_scope_view&&impl_->transmitting_plots())return;
+    if(field==Field::matrix_editor_mode&&value=="file"&&impl_->attached.filename.empty())return;
     if(field==Field::matrix_signals) {
         impl_->select_message(value);
         return;
@@ -4324,7 +4384,6 @@ void Controller::select(Field field,std::string value) {
         ++impl_->bitmap_revision;
     if(field==Field::matrix_track||field==Field::matrix_phase||field==Field::matrix_scope_view)
         impl_->refresh_decision();
-    if(manual_link_geometry(field)&&impl_->private_draft())impl_->refresh_draft();
     const bool restarts_capture=field==Field::matrix_source||
         field==Field::matrix_position_pool||field==Field::matrix_compute||field==Field::matrix_device||
         field==Field::matrix_hopping||
@@ -4368,17 +4427,14 @@ void Controller::activate(Command command) {
     if(command==Command::matrix_attach_file||command==Command::matrix_save_file) {
         if(!enabled(command))return;
         const bool save=command==Command::matrix_save_file;
-        if(!save&&!impl_->attachment_name.empty()) {
-            impl_->attachment_name.clear();
-            impl_->attachment_bytes.clear();
-            impl_->refresh_draft();
-            impl_->refresh_operation_status();
+        if(!save&&!impl_->attached.filename.empty()) {
+            impl_->remove_file();
         } else {
             impl_->save_row=save?impl_->signals().selected:std::string{};
             impl_->pending_file=ui::ServiceRequest{++impl_->next_service,
                 save?ui::ServiceKind::save_file:ui::ServiceKind::open_file,
-                save?"Save verified Matrix attachment":"Attach Matrix file (up to 4 MiB)",
-                save?"matrix-received.bin":""};
+                save?"Save Matrix attachment":"Attach Matrix file (up to 4 MiB)",
+                save?impl_->messages.suggested_filename():""};
             impl_->file_requests.push_back(*impl_->pending_file);
         }
         ++impl_->revision;
@@ -4446,7 +4502,8 @@ void Controller::activate(Command command) {
         if(!enabled(command))return;
     }
     if(command==Command::matrix_use_text_draft||command==Command::matrix_use_bits_draft) {
-        if(enabled(command))select(Field::matrix_editor_mode,command==Command::matrix_use_text_draft?"text":"bits");
+        if(enabled(command))select(Field::matrix_editor_mode,command==Command::matrix_use_bits_draft?"bits":
+            impl_->use_file_action()?"file":"text");
         return;
     }
     if(command==Command::matrix_clear_received) {
@@ -4997,7 +5054,7 @@ void Controller::activate(Command command) {
             if(source=="simulation") {
                 impl_->messages.reset_history(impl_->signals(),impl_->signal_detail());
             } else impl_->messages.reset_pending(impl_->signals(),impl_->signal_detail());
-            impl_->messages.set_capture_key(*key,profile.channel_address());
+            impl_->messages.set_capture_key(*key);
             impl_->messages.set_shellcode(impl_->shellcode,impl_->signals(),impl_->signal_detail());
         }
         impl_->refresh_decision();
@@ -5163,6 +5220,8 @@ bool Controller::enabled(Command command) const {
         return impl_->preset_available();
     }
     if(command==Command::matrix_run_operation)return enabled(impl_->console_operation());
+    if(impl_->preparing_file&&impl_->editor_mode()=="file"&&
+       (command==Command::matrix_preview||(command==Command::matrix_start&&!impl_->live_selected())))return false;
     if(selected_suite(command))return impl_->preset_available();
     if(command==Command::matrix_cancel_suite)return impl_->requested_suite.has_value()||
         (impl_->suite_running&&impl_->running&&!impl_->suite_cancelling);
@@ -5174,9 +5233,9 @@ bool Controller::enabled(Command command) const {
         !impl_->fields[index(Field::matrix_signals)].records.empty()||
         impl_->waterfall.history_size()||impl_->simulation_ready||
         (impl_->running&&!impl_->suite_running&&(impl_->live_listener||impl_->simulation_run)&&!impl_->discard_receive_output);
-    if(command==Command::matrix_use_text_draft)return impl_->message_kind()==datapump::matrix::MessageKind::raw_bits&&
-        (!impl_->fields[index(Field::matrix_message_text)].text.empty()||!impl_->attachment_name.empty());
-    if(command==Command::matrix_use_bits_draft)return impl_->message_kind()==datapump::matrix::MessageKind::text&&
+    if(command==Command::matrix_use_text_draft)return impl_->use_file_action()||
+        (impl_->editor_mode()!="text"&&!impl_->fields[index(Field::matrix_message_text)].text.empty());
+    if(command==Command::matrix_use_bits_draft)return impl_->editor_mode()!="bits"&&
         impl_->raw_draft&&!impl_->raw_draft->empty();
     if(command==Command::matrix_cancel) {
         if(const auto delay=impl_->quiet_cancel_delay(Impl::ReplayClock::now()))return delay->count()==0;
@@ -5200,7 +5259,8 @@ bool Controller::enabled(Command command) const {
 }
 bool Controller::qr_available() const { return impl_->qr_drawable; }
 std::string Controller::command_label(Command command) const {
-    if(command==Command::matrix_attach_file)return impl_->attachment_name.empty()?"Attach file…":"Remove file";
+    if(command==Command::matrix_use_text_draft&&impl_->use_file_action())return "Use file";
+    if(command==Command::matrix_attach_file)return impl_->attached.filename.empty()?"Attach file…":"Remove file";
     if(command==Command::matrix_transmit_noise)return impl_->noise_active()?"Stop noise":"Transmit noise";
     if(command==Command::matrix_run_operation)
         return impl_->console_operation()==Command::matrix_transmit?"Transmit":"Run simulation";

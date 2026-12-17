@@ -139,6 +139,14 @@ path prompt. A locally selected destination then reaches `write_new_file` in
 write the retained bytes directly with `fwrite`; a barrier precedes the payload
 write. The save action does not decode, preview, launch or execute the payload.
 
+Matrix checks one outer CRC64 XZ stream only after physical completion and
+recognition of the initial private attachment marker. The bounded liblzma
+decoder discards the check output. Explicit Save decodes that same layer
+again before calling `write_new_file`, with the same 4 MiB output limit and
+16 MiB decoder cap. Inner bytes remain opaque regardless of the extension.
+The filtered original basename is a suggestion. The operator chooses the
+new local path. See [Matrix messages](security.md#matrix-messages).
+
 This limits application processing; it does not make the saved file safe to
 open later, prove standard-library or kernel code free of defects, or control
 external indexing, antivirus, backup or other host services. The filename

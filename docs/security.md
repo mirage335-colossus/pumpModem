@@ -32,37 +32,59 @@ wire format or cryptographic guarantees. See the
 
 ## Matrix messages
 
-**Public Amateur** uses a publicly known key and provides no secrecy or
-sender authentication. With either key, compact text up to 64 bytes without
-a file and raw bits have no message tag. **Possible text** means a valid
-dictionary interpretation of those bits. A keyed waveform alone cannot
-establish who sent them.
+**Public Amateur** uses a publicly known key. Text longer than 64 bytes and
+every attachment require a private keyfile. The radio masks each ten-bit
+word using the [keyed schedule](matrix-modem.md#frequency-and-fec-channels).
+The Console previews the logical bits before that step.
 
-Longer text and every attachment require a private keyfile. The Matrix
-frame starts with `fb 2b 4d 58 01`. Its first 13 bits escape a byte that
-has a shorter mandatory spelling, so compact text cannot start that way.
-The next four bytes hold the encoded text length in big-endian order.
-The high bit selects dictionary coding when it saves at least one byte,
-with up to seven one bits of padding. Otherwise the text is stored verbatim.
-A file follows the text as the shared
-`#ATTACHMENT### <basename> ###ATTACHMENT# ` marker and the original bytes.
-The basename is limited to 255 UTF-8 bytes.
-A 32-byte tag covers this entire body and the frequency and FEC channel
-address under a Matrix-specific domain. The shared confidentiality MAC
-combines the two independently keyed HMAC-SHA256
-results by XOR. A single one bit and zero padding finish the last ten-bit
-word, adding a word if the tag ends on a word boundary.
-Any holder of the shared key can produce a valid tag.
-**There is no replay protection.**
+Matrix uses airtime for the payload without a message authentication tag,
+message CRC or message-level Reed–Solomon coding. A change to text or the
+filename can go undetected. Dictionary text cut short at a valid code boundary
+can also appear complete. Raw bits can match a text or attachment format.
+The waveform provides no message replay protection.
 
-The receiver waits for the configured one or two scored quiet slots and
-checks the tag before interpreting the text length or attachment metadata.
-The sender's length cannot set receive geometry, allocate an unbounded
-buffer or end a transmission. An unverified frame never enables file saving
-or the wider text filter. In Matrix, **Shellcode mode** applies only to the
-text of verified private frames. Filenames keep the default filter. Saving
-requires an explicit new local path. The application never opens or runs
-the saved content automatically. [Matrix operation](matrix-modem.md#operation)
+Text-only messages use the fixed prefix table and pad with ones at any
+length. Raw bits remain available independently. Files use the shared
+`#ATTACHMENT### <basename> ###ATTACHMENT# ` marker at the start, followed by
+one XZ stream. The basename is limited to 255 UTF-8 bytes. A one bit
+followed by zeros pads the file to the next ten-bit word boundary, using
+2 to 10 padding bits. No length or additional header is sent. Text and files
+are separate drafts and transfers.
+
+If packed private dictionary text starts with the exact 120-bit raw marker
+prefix, its first five bits are replaced with `11111`. This is the escape
+spelling of `h` that canonical text cannot use. The receiver restores the
+bits only on a full exact match. Generated text needs no extra bits and remains
+distinct from attachments. Intentional raw bits can still match either form.
+
+The receiver waits for the configured one or two scored quiet slots before
+examining the initial marker. It examines at most that one marker. A malformed
+marker cannot trigger scanning later data for another header. Text and files
+each have a separate 4 MiB limit. Developer mode and **Shellcode mode** together
+permit the wider printable filter for private long text. Compact text, raw bits
+and filenames retain the conservative policy. Saving a private attachment
+requires a new local path chosen by the operator. The suggestion uses the
+filtered basename, shortened in the middle to fit the 240-byte host limit.
+Windows device names gain a leading underscore. The application never opens
+or runs the saved content automatically.
+
+On attachment, liblzma prepares one XZ stream using LZMA2 preset 9 extreme
+and CRC64. The dictionary is capped at the useful source size, with a 4 KiB
+minimum and a 4 MiB maximum. Empty files and existing .xz files are wrapped
+as well. There is no extension sniffing or recursive processing.
+
+After physical completion, an incremental in-process check requires exactly
+one CRC64 XZ stream. Decoder memory is limited to 16 MiB, original output to
+4 MiB and compressed input to 4 MiB plus 64 KiB. Saving is disabled until the
+check passes. **Corrupted** drops the decoded attachment from the receive entry
+and disables saving. This does not securely erase DSP replay data. Unsupported
+options or exceeded limits show the reason and prevent saving. Explicit
+saving decompresses exactly one layer to the original bytes, including when
+the original file is itself an invalid .xz file. The [XZ integrity
+check](https://tukaani.org/xz/man/xz.1.html) detects accidental corruption
+of the original file contents. Its coverage excludes the separate filename
+and it provides no [sender authentication](https://csrc.nist.gov/projects/block-cipher-techniques/bcm/authentication-for-confidentiality-modes).
+[Matrix operation](matrix-modem.md#operation)
 
 ## Cryptography and format limits
 

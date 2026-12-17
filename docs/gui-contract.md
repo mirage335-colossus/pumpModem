@@ -122,9 +122,17 @@ and generation actions.
 
 **Public Amateur** allows up to 64 bytes of text and disables file transfer.
 With **Private keyfile**, the normal 4 MiB text editor limit applies.
-**Attach file…** selects one file of up to 4 MiB, with or without text.
-**Use bits** leaves the file on the text draft. **Save file…** requires a
-selected, verified attachment and a new path chosen by the operator.
+**Attach file…** selects one file of up to 4 MiB and switches to the file
+draft. **Use text**, **Use file** and **Use bits** switch between separate
+drafts. **Remove file** also cancels pending compression. Larger files show
+**Compressing…** while the GUI prepares a single XZ stream. After scored
+completion, the details show **Checking XZ** and then the filtered filename
+and original byte count on success. **Save file…** stays disabled until the
+check passes. It suggests the filtered original basename and requires a new
+local path chosen by the operator. **Corrupted** removes the decoded attachment
+from the entry and disables saving. Unsupported options or resource limits
+show the reason and prevent saving. An explicit save restores the original
+file by decompressing exactly one layer.
 For text over 128 KiB, use the arrows in the details header to read each
 page. The Console filters each page before displaying it. Changing the key
 clears Matrix history and private drafts and invalidates pending file dialogs.
@@ -133,8 +141,9 @@ clears Matrix history and private drafts and invalidates pending file dialogs.
 **Shellcode mode** appears only in Developer mode. In Matrix it stays
 unchecked and disabled unless a private key is available. Entering or
 leaving Matrix, changing the active key or turning off Developer mode
-clears the check. Only [verified private text](security.md#matrix-messages)
-can use the wider printable character set.
+clears the check. Only [private long text](security.md#matrix-messages) can use the wider
+printable character set when enabled. Compact text, raw bits and filenames
+retain the conservative policy.
 
 The editable **FEC Channels** dropdown keeps presets
 0 (default) through 10 and accepts 1–5 lowercase ASCII letters or 1–5
@@ -899,7 +908,7 @@ does not grant completed-message actions or transfer a later episode's evidence
 to the old row.
 
 Reception history remains RAM-only. The Matrix browser keeps up to 64
-records. It also evicts older entries to keep verified text, files, row
+records. It also evicts older entries to keep received text, files, row
 labels and rendered details within a combined 128 MiB budget.
 
 The separate Signals browser retains at most 4,096 records

@@ -80,7 +80,7 @@ Control console_message_editor(Field field,const char* label) {
     value.purpose=ControlPurpose::content;
     value.byte_limit=field==Field::matrix_message_text?datapump::matrix::private_text_limit:2048;
     if(field==Field::matrix_message_text)
-        value.help="Enter text for transmission. Public mode allows up to 64 bytes. Private mode supports longer text and one optional file.";
+        value.help="Editing selects the text draft. Public mode allows up to 64 bytes. Private mode supports longer text and a separate file draft.";
     return value;
 }
 Control console_signals() {
@@ -351,9 +351,9 @@ const std::vector<Control>& screen() {
             value.slot=Slot::clear;value.persistent=true;return value;}(),
         console_message_editor(Field::matrix_message_text,"Message text"),
         console_header_action(Command::matrix_attach_file,Slot::matrix_attach_file,"Attach file…",
-                              "Attach one binary file to the private message, or remove the current attachment."),
+                              "Select a private file to send by itself with XZ compression, or remove the selected file."),
         console_header_action(Command::matrix_use_text_draft,Slot::matrix_use_text_draft,"Use text",
-                              "Send the text draft and any private file attachment."),
+                              "Switch between the saved text and file drafts. Only the draft marked with an arrow will be sent."),
         [] {auto value=console_message_editor(Field::matrix_message_bits,"Transmit bits");
             value.help="Edit these bits to send them directly in 10-bit words. An incomplete last word is padded with zeros. Spaces and line breaks can group bits.";
             return value;}(),
@@ -361,7 +361,7 @@ const std::vector<Control>& screen() {
                               "Send the saved raw bits draft."),
         console_signals(),
         console_header_action(Command::matrix_save_file,Slot::matrix_save_file,"Save file…",
-                              "Save the binary attachment from the selected received message."),
+                              "Restore the original file after its XZ check passes. Choose a new local destination."),
         console_header_action(Command::matrix_delete_signal,Slot::matrix_delete_signal,"Delete message",
                               "Delete the selected received message, including a provisional message."),
         [] {auto value=console_readout(Field::matrix_signal_detail,Slot::matrix_signal_detail,"Selected signal · details");

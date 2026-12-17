@@ -608,12 +608,10 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     }
     if(declaration.kind==ui::Kind::text&&
        (declaration.field==ui::Field::matrix_message_text||declaration.field==ui::Field::matrix_message_bits)) {
-        if(declaration.field==ui::Field::matrix_message_text) {
-            const auto attachment=impl_->matrix_controller.attachment_label();
-            if(!attachment.empty())view.label+=" · "+attachment;
-        }
-        const bool sending_bits=field(ui::Field::matrix_editor_mode).selected=="bits";
-        if((declaration.field==ui::Field::matrix_message_bits)==sending_bits)view.label+=" →";
+        const auto& mode=field(ui::Field::matrix_editor_mode).selected;
+        const bool text=declaration.field==ui::Field::matrix_message_text;
+        if(text&&mode=="file")view.label="File → "+impl_->matrix_controller.attachment_label();
+        else if((text&&mode=="text")||(!text&&mode=="bits"))view.label+=" →";
     }
     if(declaration.scope==ui::ScreenScope::matrix&&
        (declaration.bitmap==ui::Bitmap::matrix_scope||declaration.bitmap==ui::Bitmap::matrix_waterfall))

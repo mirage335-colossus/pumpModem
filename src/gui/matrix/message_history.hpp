@@ -3,6 +3,7 @@
 #include "datapump/matrix/message.hpp"
 #include "datapump/matrix/carrier.hpp"
 #include "datapump/matrix/receiver.hpp"
+#include "datapump/compression.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/received_text.hpp"
 #include "../ui_contract.hpp"
@@ -13,6 +14,8 @@
 #include <deque>
 #include <iomanip>
 #include <iterator>
+#include <memory>
+#include <new>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -30,23 +33,78 @@ public:
 
     // Fixed at capture start, including for later replay. Key changes clear
     // both history and pending observations in the controller.
-    void set_capture_key(const Crypto& key, const datapump::matrix::ChannelAddress& channel) {
+    void set_capture_key(const Crypto& key) {
         private_key_.reset();
         if (key.has_private_confidentiality()) private_key_.emplace(key);
-        channel_ = channel;
     }
 
     void set_shellcode(bool enabled, ui::FieldState& signals, ui::FieldState& detail) {
         shellcode_ = enabled && private_key_.has_value();
-        for (auto& row : records_) if (row.verified) present_verified(row);
+        for (auto& row : records_) if (row.decoded) present_decoded(row);
         trim_records();
         project(signals, detail);
     }
 
     const datapump::matrix::PrivateMessage* selected_file() const {
         const auto row = find(selected_id_);
-        if (row == records_.end() || !row->verified || row->verified->filename.empty()) return nullptr;
-        return &*row->verified;
+        if (row == records_.end() || !row->decoded || !row->original_size) return nullptr;
+        return &*row->decoded;
+    }
+
+    std::string suggested_filename() const {
+        const auto* file = selected_file();
+        if (!file) return {};
+        // The marker already requires a UTF-8 basename without paths or
+        // controls. Never widen the save suggestion in Shellcode mode.
+        auto name = received_text(file->filename);
+        // The host file bridge accepts 240 bytes. Preserve the extension
+        // and end of longer names without introducing a trailing dot/space.
+        constexpr std::size_t limit = 240;
+        if (name.size() > limit) name.erase(limit / 2, name.size() - limit);
+        // A syntactically valid basename may still denote a Windows device.
+        auto stem = name.substr(0, name.find('.'));
+        while (!stem.empty() && stem.back() == ' ') stem.pop_back();
+        for (char& c : stem) if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+        if (stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" ||
+            (stem.size() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) &&
+             stem.back() >= '0' && stem.back() <= '9')) {
+            if (name.size() == limit) name.erase(limit / 2, 1);
+            name.insert(0, 1, '_');
+        }
+        return name;
+    }
+
+    // The oldest completed file owns the only active decoder. Advance one
+    // bounded slice per UI poll, even if a different row is selected. Erasing
+    // or evicting that row releases both the input and its decoder.
+    bool advance_file_check(ui::FieldState& signals, ui::FieldState& detail) {
+        using compression::XzStatus;
+        for (auto& row : records_) {
+            if (!row.decoded || row.decoded->filename.empty() || row.original_size) continue;
+            XzStatus result;
+            try {
+                if (!row.check) row.check = std::make_unique<compression::XzCheck>(datapump::matrix::private_file_limit);
+                result = row.check->advance(row.decoded->xz_file);
+            } catch (const std::bad_alloc&) {
+                result = XzStatus::limited;
+            }
+            if (result == XzStatus::checking) return false;
+            if (result == XzStatus::passed) {
+                row.original_size = row.check->decoded_size();
+                present_decoded(row);
+            } else {
+                const auto name = received_text(row.decoded->filename);
+                row.decoded.reset();
+                const std::string reason = result == XzStatus::limited ? "XZ limit exceeded" :
+                    result == XzStatus::unsupported ? "Unsupported XZ options" : "Corrupted";
+                row.label = reason + " · " + name.substr(0, 64);
+                row.detail = reason + " · " + name + "\nAttachment discarded.";
+            }
+            row.check.reset();
+            project(signals, detail);
+            return true;
+        }
+        return false;
     }
 
     bool can_page(bool next) const {
@@ -308,8 +366,10 @@ private:
         bool utc_addressed = false, auxiliary = false;
         std::optional<Anchor> latest_data;
         std::deque<Event> events;
-        std::string label, detail, last_callsign;
-        std::optional<datapump::matrix::PrivateMessage> verified;
+        std::string label, detail, last_callsign, compact_bits;
+        std::optional<datapump::matrix::PrivateMessage> decoded;
+        std::unique_ptr<compression::XzCheck> check;
+        std::optional<std::size_t> original_size;
     };
 
     std::deque<Published> records_;
@@ -322,14 +382,13 @@ private:
     bool timeline_selection_ = false;
     bool shellcode_ = false;
     std::optional<Crypto> private_key_;
-    datapump::matrix::ChannelAddress channel_{};
     // Only the visible portion goes into a widget or a browser snapshot.
     // Even six-byte JSON escapes leave room for the outgoing editor.
     static constexpr std::size_t page_bytes = 128 * 1024;
     std::size_t page_ = 0, pages_ = 1;
 
     std::size_t word_limit() const {
-        return private_key_ && datapump::matrix::private_message_prefix(words_) ?
+        return private_key_ ?
             datapump::matrix::private_word_limit : datapump::matrix::message_word_limit();
     }
 
@@ -347,11 +406,11 @@ private:
     // rollover. A new decoded beacon replaces that protection, and explicit
     // deletion or clearing still removes the selected record.
     void trim_records() {
-        // Leave headroom for in-flight words, drafts, authentication
-        // scratch and the selected text view.
+        // Leave headroom for in-flight words, drafts, decoding buffers
+        // and the selected text view.
         const auto retained = [](const Published& row) {
-            return row.detail.capacity() + row.label.capacity() + (row.verified ?
-                row.verified->text.capacity() + row.verified->file.capacity() : 0);
+            return row.detail.capacity() + row.label.capacity() + row.compact_bits.capacity() + (row.decoded ?
+                row.decoded->text.capacity() + row.decoded->xz_file.capacity() : 0);
         };
         std::size_t bytes = 0;
         for (const auto& row : records_) bytes += retained(row);
@@ -447,14 +506,13 @@ private:
         if (row == records_.end()) return;
         row->last_ordinal = last_ordinal_.value_or(first_ordinal_);
         row->label = invalid_ ? invalid_reason_ : "Incoming · " + std::to_string(words_.size() * 10) + " bits";
-        if (private_key_ && datapump::matrix::private_message_prefix(words_))
-            row->detail = row->label + (invalid_ ? "" : " · awaiting verification");
+        if (private_key_ && words_.size() > datapump::matrix::message_word_limit())
+            row->detail = row->label;
         else row->detail = row->label + "\nReceived bits: " + accumulated_bits();
         if (!suffix.empty()) row->detail += "\n" + std::string(suffix);
     }
 
     std::optional<std::string> possible_text() const {
-        if (datapump::matrix::private_message_prefix(words_)) return std::nullopt;
         // Raw words have no type marker. A valid prefix decode only establishes
         // that these exact bits could represent the displayed text.
         try {
@@ -482,17 +540,19 @@ private:
         row.detail = "Matrix message not decoded: " + row.label + "\nReceived bits: " + accumulated_bits();
     }
 
-    void present_verified(Published& row) const {
-        const auto& message = *row.verified;
-        row.label = "Verified · ";
+    void present_decoded(Published& row) const {
+        const auto& message = *row.decoded;
         if (message.filename.empty()) {
+            row.label = "Possible text · ";
             row.label += received_text(std::span(message.text).first(std::min<std::size_t>(64, message.text.size())), shellcode_);
             std::ranges::replace(row.label, '\n', ' ');
-            row.detail = "Verified private message";
+            row.detail = "Possible text";
         } else {
             const auto name = received_text(message.filename);
-            row.label += name.substr(0, 64);
-            row.detail = "Verified attachment · " + name + " · " + std::to_string(message.file.size()) + " bytes";
+            const std::string status = row.original_size ? "Attachment · " : "Checking XZ · ";
+            row.label = status + name.substr(0, 64);
+            row.detail = status + name;
+            if (row.original_size) row.detail += " · " + std::to_string(*row.original_size) + " bytes";
         }
     }
 
@@ -510,32 +570,42 @@ private:
                 row->last_ordinal = closing_ordinal;
                 if (invalid_) {
                     publish_incomplete(*row);
-                } else if (datapump::matrix::private_message_prefix(words_)) {
+                } else {
+                    // The same prefix code covers both short and long text.
+                    // Keep the existing exact-bit view for compact messages.
+                    auto compact = private_key_ ? std::nullopt : possible_text();
                     if (private_key_) {
                         try {
-                            row->verified = datapump::matrix::decode_private_message(words_, *private_key_, channel_);
+                            row->decoded = datapump::matrix::decode_private_message(words_, *private_key_);
+                            // Classify by the restored length, including the
+                            // rare escaped spelling of the attachment prefix.
+                            if (row->decoded->filename.empty() &&
+                                row->decoded->text.size() <= datapump::matrix::message_text_limit) {
+                                compact = received_text(row->decoded->text);
+                                row->decoded.reset();
+                            }
                         } catch (const Error&) {
-                            // A raw word sequence can also match the marker.
-                            // Neither a failed tag nor a public key grants access.
+                            // Arbitrary raw bits can also start with an escape.
+                            // Invalid structure never grants attachment access.
                         }
                     }
-                    if (row->verified) present_verified(*row);
-                    else {
-                        row->label = "Unverified · raw bits";
-                        row->detail = row->label + "\nBits: " + accumulated_bits();
-                    }
-                } else {
-                    if (const auto safe = possible_text()) {
-                        row->label = "Possible text · " + *safe;
-                        row->detail = row->label;
+                    if (row->decoded) {
+                        // Even more than 64 text bytes may fit in the raw
+                        // editor. Preserve that alternative interpretation.
+                        if (row->decoded->filename.empty() && words_.size() <= datapump::matrix::message_word_limit())
+                            row->compact_bits = accumulated_bits();
+                        present_decoded(*row);
+                    } else if (!compact && private_key_ && datapump::matrix::private_message_prefix(words_)) {
+                        row->label = "Corrupted · attachment";
+                        row->detail = "Corrupted · invalid attachment marker or padding. Attachment discarded.";
                     } else {
-                        row->label = "Raw bits · " + std::to_string(words_.size() * 10);
-                        row->detail = row->label;
+                        row->label = compact ? "Possible text · " + *compact :
+                            "Raw bits · " + std::to_string(words_.size() * 10);
+                        row->detail = row->label + "\nBits: " + accumulated_bits() +
+                            (row->utc_addressed ? "\nUTC addresses " : "\nOrdinals ") +
+                            std::to_string(first_ordinal_) + "–" +
+                            std::to_string(closing_ordinal) + ".";
                     }
-                    row->detail += "\nBits: " + accumulated_bits() +
-                        (row->utc_addressed ? "\nUTC addresses " : "\nOrdinals ") +
-                        std::to_string(first_ordinal_) + "–" +
-                        std::to_string(closing_ordinal) + ".";
                 }
             }
         }
@@ -572,9 +642,10 @@ private:
     std::string describe(const Published& row) const {
         std::ostringstream text;
         text << row.detail;
-        if (row.verified && !row.verified->text.empty()) {
-            const auto bytes = std::span(row.verified->text).subspan(page_ * page_bytes);
+        if (row.decoded && !row.decoded->text.empty()) {
+            const auto bytes = std::span(row.decoded->text).subspan(page_ * page_bytes);
             text << '\n' << received_text(bytes.first(std::min(page_bytes, bytes.size())), shellcode_);
+            if (!row.compact_bits.empty()) text << "\nBits: " << row.compact_bits;
         }
         if (!row.auxiliary && row.data_end_sample <= row.first_sample) return text.str();
         text << std::fixed << std::setprecision(3);
@@ -608,7 +679,7 @@ private:
         if (found == records_.end() && !timeline_selection_ && !records_.empty())
             found = std::prev(records_.end());
         selected_id_ = found == records_.end() ? std::string{} : found->id;
-        const auto size = found == records_.end() || !found->verified ? 0 : found->verified->text.size();
+        const auto size = found == records_.end() || !found->decoded ? 0 : found->decoded->text.size();
         pages_ = size ? (size - 1) / page_bytes + 1 : 1;
         if (signals.selected != selected_id_ || page_ >= pages_) page_ = 0;
         signals.selected = selected_id_;

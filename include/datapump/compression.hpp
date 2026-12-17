@@ -1,8 +1,40 @@
 #pragma once
 #include "datapump/types.hpp"
+#include <memory>
+#include <optional>
 #include <span>
 
 namespace datapump::compression {
+// The attachment codec adds exactly one CRC64-protected XZ stream. Verification
+// accepts the same immutable input on every advance and retains no decoded data.
+enum class XzStatus { checking, passed, corrupted, limited, unsupported };
+class XzCheck {
+public:
+    explicit XzCheck(std::size_t output_limit);
+    ~XzCheck();
+    XzCheck(const XzCheck&)=delete;
+    XzCheck& operator=(const XzCheck&)=delete;
+    XzStatus advance(std::span<const std::uint8_t> input);
+    std::size_t decoded_size() const;
+private:
+    friend Bytes decode_xz(std::span<const std::uint8_t>,std::size_t);
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+class XzEncoder {
+public:
+    explicit XzEncoder(std::size_t input_size,std::size_t output_limit);
+    ~XzEncoder();
+    XzEncoder(const XzEncoder&)=delete;
+    XzEncoder& operator=(const XzEncoder&)=delete;
+    // Supply the same immutable whole input each time. The result is returned once.
+    std::optional<Bytes> advance(std::span<const std::uint8_t> input);
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+Bytes encode_xz(std::span<const std::uint8_t> input,std::size_t output_limit);
+Bytes decode_xz(std::span<const std::uint8_t> input,std::size_t output_limit);
 // Fixed short dictionary over bytes: space/e/t/a/o use 3 bits, i/n use 4,
 // fourteen other lowercase bytes use 6, and remaining bytes use a 5-bit
 // escape plus 8 literal bits. Each output element is one 0/1 symbol bit;

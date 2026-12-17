@@ -38,7 +38,7 @@ absent from Git. Recheck the local inventory with
 
 `cmake/VendoredLzma.cmake` builds the library statically with the project's C
 compiler, including native MSVC and its static runtime. Only LZMA1/LZMA2
-filters, the BT4 match finder, and the library's mandatory CRC32 support are
+filters, the BT4 match finder, and CRC32 and CRC64 checks are
 enabled. XZ executables, scripts, translations, shared libraries, and threaded
 container codecs are disabled. CMake performs no source download and does not
 search for a system liblzma. No liblzma DLL or system package is needed when a

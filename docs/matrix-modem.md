@@ -68,14 +68,20 @@ unavailable.
 The editor label ending in `→` marks the draft selected for
 transmission. **Transmit bits** previews encoded text when it fits and shows
 the bit count for larger drafts and attachments. Editing the bits selects Raw.
-**Use text** or **Use bits** restores the other saved draft when available.
+**Use text**, **Use file** and **Use bits** select the corresponding draft
+when available.
 
 Text of up to 64 bytes without a file uses the same compact format with
 either key. It adds no marker or authentication tag. Matrix uses the fixed
 prefix table, packs the compressed bits directly into ten-bit DATA words
 and fills any unused bits of the last word with ones. The receiver consumes
 whole prefix codes before discarding that final padding, which preserves
-trailing spaces.
+trailing spaces. Private dictionary text that would begin with the exact
+120-bit raw attachment marker prefix has its first five bits replaced by
+`11111`, the escape spelling of `h` that canonical text cannot use. The
+receiver restores those bits only on a full exact match. This adds no bits
+and distinguishes generated text from attachments. Deliberate raw bits can
+still match either format.
 For example, `t` compresses to `010` and sends the single word `0101111111`.
 The Console estimates DATA airtime separately from the following quiet time.
 After playback ends, **Cancel** counts down for up to five seconds of the
@@ -89,24 +95,40 @@ also form valid text. Both text peers need the same framing version.
 
 **Public Amateur** allows compact text and raw bits. For longer text or a file,
 select **Private keyfile** and the same named key at both stations. Choose
-**Attach file…** to send one binary file with or without text. **Remove file**
-keeps the text. The file travels with the text draft only. Private text uses
-the application's 4 MiB editor limit and the file has a separate 4 MiB limit.
-Use matching builds at both ends. Matrix compresses long text and captions
-with the fixed prefix table when that saves bytes. It sends file contents
-verbatim and adds no message-level Reed–Solomon coding.
+**Attach file…** to select one binary file of up to 4 MiB. Attaching selects
+the file draft. The text draft remains separate and can be selected with
+**Use text**. Use **Remove file** to discard the file selection. Private text
+uses the application's 4 MiB editor limit.
+Use matching builds at both ends. Text-only messages use the fixed prefix table
+and pad with ones at any length. Attaching prepares one XZ stream using
+LZMA2 preset 9 extreme and CRC64. Every file is wrapped, including empty files
+and existing .xz files. The dictionary is capped at the useful source size,
+with a 4 KiB minimum and 4 MiB maximum. During **Compressing…** the GUI can
+service other work without flushing the stream or resetting the dictionary.
+**Remove file** cancels preparation. The shared in-band marker containing
+the filename precedes the stream. A one bit followed by zeros pads the result
+to a ten-bit word boundary. Matrix adds no file length, message authentication
+tag, or message-level Reed–Solomon coding.
 Check the airtime estimate before sending. The selected waveform, calibrated
 playback workspace and simulation memory limits can further restrict a run.
+At 62.5 Hz with one copy and no hopping, each ten-bit word takes 0.512 s.
+Even 1 MiB **after compression** takes about 4.97 days for the payload alone
+(838,861 words), before the filename, any lead-in and scored quiet.
 For long direct playback, Matrix reserves UTC addresses as it prepares
 the audio. Cancelling protects addresses already reserved, including the
 current word, without locking out the entire unsent tail.
 
-Long text and files appear as **Verified** only after the configured quiet
-interval and a valid tag. Select a verified attachment and choose
-**Save file…** to write its original bytes to a new local file. File
-transfer works with Shellcode mode off. For long messages, the arrows in
+After the configured scored quiet interval, Matrix checks the single XZ
+stream incrementally. After **Checking XZ**, **Attachment** shows the filtered
+filename and original size. **Save file…** stays disabled until the check passes. A
+**Corrupted** result removes the decoded attachment from the receive entry.
+Unsupported options or limits show the reason and prevent saving. An explicit
+save decompresses one layer to the original bytes, even if the original was
+itself an invalid .xz file. The dialog suggests the filtered original basename.
+Choose a new local destination. The application never opens the saved file.
+File transfer works with Shellcode mode off. For long messages, the arrows in
 the details header step through the complete text in 128 KiB pages.
-[Matrix verification and replay limits](security.md#matrix-messages)
+[Matrix integrity and replay limits](security.md#matrix-messages)
 
 Choose one or two scored quiet slots on Console. One is the default, and both
 peers must use the same count. With two slots, the receiver previews possible
@@ -3697,8 +3719,8 @@ HF measurements show that those can vary with path, local time and solar
 conditions. [ITU-R F.1487](https://www.itu.int/dms_pubrec/itu-r/rec/f/R-REC-F.1487-0-200005-I%21%21PDF-E.pdf#page=12) ·
 [Grape HF Doppler observations](https://essd.copernicus.org/articles/15/1403/2023/essd-15-1403-2023.html#section4)
 
-A run uses the active text draft with any attachment, or the raw bits on
-Console. The TX preview renders the first DATA word from the same draft.
+A run uses the active text, file or raw bits draft on Console.
+The TX preview renders the first DATA word from the same draft.
 Both operations require a valid draft. Developer mode exposes diagnostic search and
 receiver overrides in Matrix Simulation. The applied-model readout identifies
 diagnostic settings used for the run, including overrides that remain active
@@ -4324,8 +4346,8 @@ route admitted it before any split-restart scoring. Compensated HF and UHF
 fade controls also admitted one false DATA each with an unrelated key. These
 replays expose active wrong-key false admission in supported configurations.
 The false-admission rate remains unmeasured. Keyed contrast provides
-statistical evidence of a word. Only a [verified private
-frame](security.md#matrix-messages) supplies separate message authentication.
+statistical evidence of a word. [Matrix messages](security.md#matrix-messages)
+have no message authentication or guaranteed integrity.
 [Noise and wrong-key controls](../_ref/algorithms-matrixModem/fsk-presence-calibration.md#noise-reference-and-wrong-key-calibration)
 
 The earlier 62.5 Hz/16.384 s VHF CB-class plan admitted 12 of the 13 suite
@@ -7048,16 +7070,16 @@ representativeness.
 
 ## Evidence and limits
 
-The private-message codec round-tripped 4 MiB of text with a separate
-4 MiB file in the native and WebAssembly wire tests. This checks the
-format at the storage limits. The native Acoustic simulation
-(`build/dev/test_gui_matrix --private-long-replay`) recovered 1,120 bytes
-of prefix-coded text including the trailing space, then a 609-byte caption
-with a five-byte binary attachment. Both transfers crossed the 512-row
-plot history. The saved bytes matched the input.
-`build/dev/test_gui_matrix --private-message` checks rejection of damaged,
-incomplete and mismatched frames, display filtering and revocation on
-key changes. These checks do not establish delivery on a physical link.
+The [native and WebAssembly wire vectors](../tests/test_matrix_wire_vectors.cpp)
+cover separate text and file framing. On both builds, incremental XZ compression
+matched a single uninterrupted call byte for byte for a 4 MiB incompressible
+source and eight copies of a 32,771-byte pattern. The GUI scheduling steps
+added zero DATA words in those checks. The
+[GUI Matrix tests](../tests/test_gui_matrix.cpp) cover long text, binary
+and nested archive replay, corruption, explicit saving, display filtering
+and key-change revocation. XZ checks the file contents. Changes to the
+filename or text, including truncation at a valid dictionary boundary, can
+go undetected. These checks do not establish delivery on a physical link.
 
 On 15 December 2026, the shared-dwell calendar passed all seven native
 Matrix checks on a Ryzen 5 PRO 5650U. The subsequent longest-word drift

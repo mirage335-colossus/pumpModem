@@ -25,6 +25,10 @@ void formats_and_bounds() {
     const auto reference=unhex("fd377a585a0000016922de360200210116000000742fe5a301000b4661737420585a00ff0080000068413f240001200ca2ddb4bc9042990d010000000001595a");
     const Bytes original{'F','a','s','t',' ','X','Z',0,255,0,128,0};
     check(decode_xz(reference,original.size())==original,"Independent XZ reference did not preserve bytes");
+    // Same input from xz --threads=1 --check=crc64. The shared library
+    // supports this check for Matrix, but Fast still requires CRC32.
+    const auto crc64=unhex("fd377a585a000004e6d6b4460200210116000000742fe5a301000b4661737420585a00ff0080000077450887f6744ab30001240ca618d8d81fb6f37d010000000004595a");
+    rejects([&]{decode_xz(crc64,original.size());},"Fast accepted XZ with a different integrity check");
     // Valid block-header CRC, but a hostile 4 GiB dictionary request.
     const auto oversized_dictionary=unhex("fd377a585a0000016922de360200210128000000e6a011b301000b4661737420585a00ff0080000068413f240001200ca2ddb4bc9042990d010000000001595a");
     bool memory_limited=false;
