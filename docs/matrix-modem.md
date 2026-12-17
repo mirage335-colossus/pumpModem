@@ -3911,6 +3911,10 @@ uses the existing Auto catalogue and schedules one replay per enabled run for ea
 
 ### Test Suites
 
+The [case study of human-curated tests](../_ref/algorithms-matrixModem/human-curated-test-suites/README.md)
+explains how the suite evolved and why some historical logs use different
+conditions. The instructions below describe the current controls.
+
 In Developer mode the last Matrix tab, **Test Suites**, has separate HF, Sub-9kHz,
 Earth–Moon–Earth, Acoustic, and VHF/UHF groups. Each HF, VHF, and UHF
 oscillator suite covers every Console Doppler / delay declaration, including None.

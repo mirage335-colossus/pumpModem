@@ -1,0 +1,34 @@
+source,kind,review_title,sha256,duplicate_of,passed,failed,suite_wall_s,compatible_gpus,worker_lane_budget
+A01,review,RF Sensitivity & Computational Bottleneck Report,fa6318ff93dc9a737fb0d0011763210c142128ef916d89d3fab56c024db4b1a6,,,,,,
+A02,HF,,e1f5865adf6ebdc5e2984f6738eae439aac2b1453cd21d5f57f685a588042cf9,,52,0,2041.5,3,
+A03,review,HF Sensitivity and Computational Bottleneck Analysis,26a88a1976037b475ee11bd6e3b5775bf241a27c410ac21a166537b9a727577d,,,,,,
+A04,HF,,14f2cc58a12dc4a215684b50f5aa2dfda32a3b7ca68c0ae9cfed929f7b73aab3,,52,0,1273.7,3,
+A05,review,HF Simulation — Comprehensive Diagnostic Summary,0428b54ab77b2b39bf8edd4a22979347282b2590dff78b8ffe0f7f083f30855d,,,,,,
+A06,HF,,ca1706bd747a29ae650f24ed01be8ef150fc7dd6a6755829b6633110deb955cd,,52,0,530.4,2,108
+A07,review,HF Simulation — Performance Audit and Optimization Priorities,a844e354ce07d978d68b78b0453d9aeeb04d6d92e26438d34317e2d54fb9b4fd,,,,,,
+A08,HF,,695f14cbca2567329b4c7ef670e0d82f4958945d29372b975b5bbfe30fb76dfb,,52,0,432.1,3,244
+A09,review,HF Weak-Signal Simulation — Diagnostic Analysis and Investigation Priorities,7a0ac0a96493bd7ece30b2f57fe9423bb8ddef0a50c4445ada45c4d1b8d56b24,,,,,,
+A10,HF,,88efc05fee711b7c41e47ede8594a54850d7e569fea390696452c850ed41db99,,52,0,441.4,3,244
+A11,Sub9,,c55a9c90f8693d3cc82ca9f630b699a1f90d2da7febe4a5688cc8856dd5a6c7a,,5,1,0.2,1,24
+A12,Sub9,,31923f775e59dd06a9f627e86d24cd3feec9f3a7cad38882c32ae3d237b4aaa7,,4,2,0.2,1,24
+A13,Sub9,,27ab765a3640d9f434495f80a9b60bd8a82d8c1d710ee3160d7f480bf70b32a1,,5,1,0.2,1,24
+A14,Sub9,,3eb63806bb5e243963e1c475193f765363dd26a1532865c26388bd9b9933902c,,4,2,0.2,1,24
+A15,Sub9,,43701eea12e02701fb2223f05922c62e9468835e029e65f0febe82c22de96657,,5,1,0.2,1,24
+A16,Sub9,,55239f502cce894eb3d5b434ff7ae843b38d3546776b24e9c235e480f492a05e,,5,1,0.2,1,24
+A17,Sub9,,a9f07f29d7836adcc4cde1fb41cc1216b799563c80455ef6329c260c2b2ca1c1,,5,1,0.2,1,24
+A18,Sub9,,42dcf3aa9920aa583df9bac11bcb1b82e8da01b36d72997c39f57f6e67f1cadf,,5,1,0.2,1,24
+A19,Sub9,,abfa4e79998bc67ce63cb7eaecfca10b7c1689f6310e57222277098d5efa2d05,,5,1,0.2,1,24
+A20,Sub9,,c756f500814203a1f08643bfa5205102286d0759af50439039f364e01365337c,,5,1,0.2,1,24
+A21,Sub9,,581a79d4ad3be69739a0d050148a6b0f98a96362ecfe3ec948141b5e0e6e9b1e,,5,1,0.2,1,24
+A22,Sub9,,3514224be2d5a91e41372cc77ab06121fbbf30ba684d9cd67dac587413d196e2,,5,1,0.2,1,24
+A23,all bands,,d3fafd7f94423604adc63fc16d591f3d8ae1ab054fa7aa621cb82022f8084cf5,,128,2,349.3,2,54
+A24,review,Third-Generation RF Benchmark Review,e26c58bd8e4dfba910311fa428aa02bbfc54966b4bcb1dc32767ac445101aa3e,,,,,,
+A25,review,Updated RF Benchmark Assessment Following Codex Investigation,49a9f60564cd8ad48017d10ed4ef6b7929081456c88b89b851626a0589e194d7,,,,,,
+A26,all bands,,d1fc695463515410f311f97e7c54066d7cb107e53f34346a600cd4b16610ab6f,,130,0,635.4,3,184
+A27,review,Fourth-Generation RF Benchmark Review,c69eee6655027ae247c13875e3e96cff921e5f233bbf7dfc8ee465283c25295e,,,,,,
+A28,all bands,,0858b51b9b91b2cbf4c6e015a94870c6cf0e83e2be1fe3b079465d9b6b3d4ee6,,128,2,646.8,3,162
+A29,review,Fifth-Generation RF Benchmark Review,4ab7b796de84fc05def565b45b90e78c2ac5a0c0580879cfcdac2fc3d77bdfd0,,,,,,
+A30,lead-in failures,,9662e40d1cb32a04249612252dc7bffc973a9f3d5b81509dbbb706bd087f9c60,,0,3,,,
+A31,negative,,0ccb85bf6ee10dba04e1816f740e2593ab1639a8505656ae95a2c7fe3a767348,,32,2,759.8,2,108
+A32,negative failures,,c9cc7baa1c4f63d80fe9982628c77ef86a70cd357cacc9da93b0c36b6827a801,,0,7,,,
+A33,negative failures,,c9cc7baa1c4f63d80fe9982628c77ef86a70cd357cacc9da93b0c36b6827a801,A32,,,,,

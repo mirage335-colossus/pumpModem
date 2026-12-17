@@ -19,6 +19,13 @@ The [Matrix Modem guide](matrix-modem.md) describes the experimental native
 HF profile, GUI and simulator, and distinguishes implemented behavior from
 open qualification.
 
+The [human-curated regression suites study](../_ref/algorithms-matrixModem/human-curated-test-suites/README.md)
+traces how operator feedback shaped testing during AI-assisted development.
+Its [case record](../_ref/algorithms-matrixModem/human-curated-test-suites/case-record.md)
+links reported failures to native regression fixtures. The
+[methods and data](../_ref/algorithms-matrixModem/human-curated-test-suites/methods.md)
+support independent checks of the manuscript tables and figure.
+
 The [Matrix FSK specification](../_appraisal/matrixModem-FSK.md) is the current
 design contract where later decisions refine the original brief. It distinguishes
 general receiver requirements from scoped reference algorithms and prototype
