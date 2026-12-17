@@ -734,7 +734,7 @@ void matrix_console_geometry() {
         const auto dwell=layout[Slot::matrix_fhss_dwell];
         const auto list=layout[Slot::matrix_fhss_list],schedule=layout[Slot::matrix_fhss_status];
         const auto apply=layout[Slot::matrix_fhss_apply];
-        check(carrier.y==fhss.y&&fhss.y==dwell.y&&dwell.y==link_status.y&&
+        check(carrier.y==fhss.y&&fhss.y==dwell.y&&dwell.y+dwell.h==link_status.y+link_status.h&&
               carrier.x+carrier.w<fhss.x&&fhss.x+fhss.w<dwell.x&&dwell.x+dwell.w<link_status.x&&
               fhss.w>0&&dwell.w>0,
               "Matrix FHSS selectors must follow the carrier and precede link status");
@@ -774,7 +774,7 @@ void matrix_console_geometry() {
         check(power.y==unit.y&&unit.y==loss.y&&loss.y==noise.y&&noise.y==margin_control.y&&
               power.x+power.w<unit.x&&unit.x+unit.w<loss.x&&loss.x+loss.w<noise.x&&
               noise.x+noise.w<margin_control.x&&margin_control.x+margin_control.w<link_status.x&&
-              link_status.y==power.y&&link_status.w>=100&&link_status.x+link_status.w<qr.x,
+              link_status.y>=power.y-label_height&&link_status.x+link_status.w<qr.x,
               "Matrix link assumptions must share the first compact Console row");
         check(baseband.y==shift.y&&shift.y==spread.y&&spread.y==rf_shift.y&&
               power.y+power.h<=baseband.y-label_height&&baseband.y+baseband.h<=security.y-label_height&&
@@ -791,6 +791,13 @@ void matrix_console_geometry() {
 
         const DesktopLayout developer(size.w,size.h,true,false,true);
         const auto command=developer[Slot::matrix_link_command],load=developer[Slot::matrix_load_link_command];
+        for(const auto* console:{&layout,&developer}) {
+            const auto status=(*console)[Slot::matrix_link_status],last=(*console)[Slot::matrix_fhss_dwell];
+            const auto side=(*console)[console==&layout?Slot::matrix_qr:Slot::matrix_link_command];
+            check(status.w>=17*8&&status.h>=2*18&&status.y>=last.y-label_height&&
+                  status.y+status.h==last.y+last.h&&last.x+last.w<status.x&&status.x+status.w<side.x,
+                  "Matrix CDMA warning must fit two lines between FHSS dwell and the side panel");
+        }
         const auto dev_baseband=developer[Slot::matrix_link_baseband],dev_shift=developer[Slot::matrix_link_shift_oscillator];
         const auto baseband_env=developer[Slot::matrix_link_environment],rf_env=developer[Slot::matrix_link_rf_environment];
         const auto dev_spread=developer[Slot::matrix_link_spread],dev_rf_shift=developer[Slot::matrix_link_rf_shift];

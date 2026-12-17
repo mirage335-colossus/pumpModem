@@ -5008,7 +5008,7 @@ const FieldState& Controller::field(Field field) const {
     if(!owns(field))return empty;
     if(field==Field::matrix_console_status)impl_->refresh_console_status();
     if(field==Field::matrix_link_status&&!impl_->channel_ready()) {
-        static const FieldState invalid{.text="Use 1–5 letters (a–z) or 1–5 digits",.text_tone=TextTone::alert};
+        static const FieldState invalid{.text="1–5 letters (a–z)\nor 1–5 digits",.text_tone=TextTone::alert};
         return invalid;
     }
     if(field==Field::matrix_link_status)

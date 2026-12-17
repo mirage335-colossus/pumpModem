@@ -3650,7 +3650,9 @@ void matrix_console_cdma_channels() {
     for (const auto* invalid : {"", "Team", "a-b", "a b", "é", "25dog", "1e0", "dog25"}) {
         app.edit(channel, invalid);
         check(!app.enabled(C::matrix_start) && !app.enabled(C::matrix_preview) &&
-              app.field(F::matrix_link_status).text_tone == ui::TextTone::alert && exported_channel() == "7",
+              app.field(F::matrix_link_status).text_tone == ui::TextTone::alert &&
+              app.field(F::matrix_link_status).text == "1–5 letters (a–z)\nor 1–5 digits" &&
+              exported_channel() == "7",
               "An invalid CDMA edit changed the active channel or allowed simulation");
     }
     // Suggest can replace an invalid draft and repeat without leaving the action selected.

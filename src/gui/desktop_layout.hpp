@@ -388,9 +388,13 @@ struct DesktopLayout {
                 x+=control_width+matrix_link_gap;
             }
         };
+        // The two-line CDMA warning needs 17 columns at the default 8 × 18
+        // cell size. Use the status area’s empty caption space above the row.
+        constexpr int matrix_link_status_width=17*8,matrix_link_status_height=2*18;
         place_row(matrix_link_first_y,{{Slot::matrix_link_power,90},{Slot::matrix_link_power_unit,64},
             {Slot::matrix_link_loss,92},{Slot::matrix_link_noise,112},{Slot::matrix_link_margin,96},
-            {Slot::matrix_link_carrier,172},{Slot::matrix_fhss,88},{Slot::matrix_fhss_dwell,98}},104+matrix_gap);
+            {Slot::matrix_link_carrier,172},{Slot::matrix_fhss,88},{Slot::matrix_fhss_dwell,98}},
+            matrix_link_status_width+matrix_gap);
         if(matrix_developer_mode) {
             constexpr int baseband_width=172,shift_width=190,environment_width=120,environment_min_width=80;
             place_row(matrix_link_second_y,{{Slot::matrix_link_baseband,baseband_width+environment_width+matrix_link_gap},
@@ -416,8 +420,8 @@ struct DesktopLayout {
             {Slot::matrix_clock_offset,150},{Slot::matrix_audio_error,150}});
         const auto& fhss_dwell=out[Slot::matrix_fhss_dwell];
         const int matrix_link_status_x=fhss_dwell.x+fhss_dwell.w+matrix_gap;
-        out[Slot::matrix_link_status]={matrix_link_status_x,matrix_link_first_y,
-            std::max(0,matrix_command_x-matrix_gap-matrix_link_status_x),matrix_link_control_height};
+        out[Slot::matrix_link_status]={matrix_link_status_x,fhss_dwell.y+fhss_dwell.h-matrix_link_status_height,
+            std::max(0,matrix_command_x-matrix_gap-matrix_link_status_x),matrix_link_status_height};
         // The list and its independently scrollable schedule share the page.
         // Leave room above each editor for the native control label.
         const int fhss_left_width=(matrix_width-matrix_gap)*3/5;

@@ -390,6 +390,9 @@ assert.equal(control('CDMA Channels').text,'10');
 assert.match(control('Link command').text,/--cdma-channel 10(?:\s|$)/);
 for (const invalid of ['Room','25dog','dog25']) {
     await act(1,control('CDMA Channels').id,invalid);
+    const warning=snapshot.controls.find(item=>item.kind==='label'&&item.text==='1–5 letters (a–z)\nor 1–5 digits');
+    assert(warning&&warning.geometry.widget.h>=36&&warning.geometry.widget.w>=136,
+        'The CDMA warning needs room for both lines');
     assert.equal(control('Run simulation').enabled,false);
     assert.match(control('Link command').text,/--cdma-channel 10(?:\s|$)/);
 }
