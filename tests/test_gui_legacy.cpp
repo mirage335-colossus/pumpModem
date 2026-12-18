@@ -2,6 +2,7 @@
 #include "../src/gui/legacy/controller.hpp"
 #include "../src/gui/legacy/presentation.hpp"
 #include "../src/gui/legacy/plots.hpp"
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -48,15 +49,15 @@ void presentation_and_isolation() {
             }
         }
     }
-    check(actions==7&&editors==2&&plots==1,"Legacy console is missing its message, monitor or key actions");
+    check(actions==10&&editors==2&&plots==1,"Legacy console is missing its history, message, monitor or key actions");
     check(app.page_visible(ui::Page::console)&&app.page_visible(ui::Page::legacy_trust)&&app.page_visible(ui::Page::legacy_map)&&
           !app.page_visible(ui::Page::fast_modem)&&!app.page_visible(ui::Page::matrix_setup),
           "Legacy must expose Console, Web of trust and World map without other modem tabs");
     const auto& transcript=control(F::legacy_transcript);
     check(transcript.read_only&&app.control(transcript).enabled,"Transcript must remain selectable while read-only");
     app.edit(transcript,"must not modify transcript");check(app.field(F::legacy_transcript).text.empty(),"Read-only transcript accepted an edit");
-    check(app.field(F::legacy_carrier).text=="1500"&&app.field(F::legacy_profile).options.size()==16,"Legacy frequency or modes are incorrect");
-    for(const auto& id:{"olivia8-250","olivia16-1000","olivia32-1000","contestia4-125","contestia8-250",
+    check(app.field(F::legacy_carrier).text=="1500"&&app.field(F::legacy_profile).options.size()==18,"Legacy frequency or modes are incorrect");
+    for(const auto& id:{"qpsk63","qpsk125","olivia8-250","olivia16-1000","olivia32-1000","contestia4-125","contestia8-250",
                         "contestia16-500","contestia32-1000","contestia64-2000"}) {
         app.select(F::legacy_profile,id);
         check(app.field(F::legacy_profile).selected==id,"New MFSK profile unavailable at the default carrier");
@@ -117,6 +118,61 @@ void presentation_and_isolation() {
     check(app.field(F::legacy_text).text=="CQ TEST\n"&&app.field(F::legacy_carrier).text=="1700"&&app.field(F::legacy_profile).selected=="bpsk125",
         "Legacy settings/draft were not retained");
     app.close();
+}
+void radio_and_keying() {
+    using F=ui::Field;using C=ui::Command;using P=ui::Page;
+    Application app({.simulation=true});
+    app.select(F::fast_mode,"legacy");
+    app.edit(F::legacy_text,"CQ TEST");
+    const auto slow=app.field(F::legacy_duration).text;
+    app.select(F::legacy_profile,"bpsk125");
+    check(slow.starts_with("Est. TX")&&slow!=app.field(F::legacy_duration).text&&
+          app.field(F::legacy_duration).text.ends_with("s"),"Draft airtime did not follow modulation");
+    app.edit(F::legacy_carrier,"1000");
+    app.select_page(P::legacy_radio);
+    check(app.page()==P::legacy_radio&&app.control(control(F::legacy_dial)).visible,"Radio tab is unreachable");
+    app.select(F::legacy_shift_oscillator,"30000000");
+    check(app.field(F::legacy_dial).text=="30000000"&&app.field(F::legacy_rf_detail).text.find("30.001000 MHz")!=std::string::npos,
+          "USB did not add the carrier to the shift oscillator");
+    app.select(F::legacy_sideband,"LSB");
+    check(app.field(F::legacy_rf_detail).text.find("29.999000 MHz")!=std::string::npos,
+          "LSB did not subtract the carrier from the shift oscillator");
+    app.edit(F::legacy_dial,"14074001");
+    check(app.field(F::legacy_shift_oscillator).selected=="custom"&&
+          app.field(F::legacy_rf_detail).text.find("14.073001 MHz")!=std::string::npos,"Custom shift was ignored");
+    app.select(F::legacy_frequency_group,"Time");
+    const auto& rows=app.field(F::legacy_frequencies).records;
+    check(rows.size()>=15,"Time preset group incomplete");
+    const auto id=rows.front().id;
+    app.select(F::legacy_frequencies,id);
+    check(app.field(F::legacy_frequencies).selected==id&&app.field(F::legacy_sideband).selected=="AM"&&
+          app.field(F::legacy_profile).selected=="bpsk125"&&app.field(F::legacy_carrier).text=="1000",
+          "Time reference changed the chat mode or failed to load radio settings");
+    app.edit(F::legacy_dial,"24999000");
+    check(app.field(F::legacy_rf_detail).text.find("MIKES")!=std::string::npos,
+          "Manual 25 MHz tuning hid the UTC/civil-time ambiguity");
+    app.select(F::legacy_frequency_group,"Olivia");
+    const auto olivia=app.field(F::legacy_frequencies).records.front().id;
+    app.select(F::legacy_frequencies,olivia);
+    check(app.field(F::legacy_profile).selected=="olivia8-250"&&app.field(F::legacy_carrier).text=="1500"&&
+          app.field(F::legacy_sideband).selected=="USB","Calling preset did not apply modem settings");
+    app.select_page(P::legacy_map);
+    check(control(F::legacy_time_review).read_only&&!app.enabled(C::legacy_hold_time)&&
+          !app.enabled(C::legacy_sync_clock),"Clock controls admitted a missing fix");
+    app.select_page(P::legacy_practice);
+    check(app.page()==P::legacy_practice&&!app.enabled(C::legacy_transmit)&&
+          !app.field(F::legacy_practice_audio).checked,"Practice opened a transmit or sidetone path");
+    const auto& controls=ui::console_screen();
+    const auto key=std::ranges::find(controls,C::legacy_practice_key,&ui::Control::command);
+    check(key!=controls.end()&&key->release==C::legacy_practice_release,"Straight key lacks a release gesture");
+    app.press(*key,true);app.press(*key,true);
+    check(app.field(F::legacy_practice_status).text.starts_with("Key down"),"Practice key did not engage");
+    app.press(*key,false);app.activate(C::legacy_practice_clear);
+    app.activate(C::legacy_practice_dot);app.activate(C::legacy_practice_dash);
+    check(app.field(F::legacy_practice_marks).text==".-","Dot/dash input lost");
+    app.press(*key,true);app.select_page(P::console);
+    check(app.field(F::legacy_practice_status).text.starts_with("Key up")&&app.field(F::legacy_text).text=="CQ TEST"&&
+          app.enabled(C::legacy_transmit),"Leaving practice left the key engaged or modified chat");
 }
 void progress_and_bounded_text() {
     legacy_ui::TextPresentation presentation;ui::FieldState transcript,draft;legacy::Snapshot snapshot;
@@ -256,7 +312,15 @@ void waterfall() {
     check(before.pixels()[96*3]>before.pixels()[30*3]+50,"Waterfall frequency axis does not place 1500 Hz at the expected bin");
     check(!plot.update(samples,1,true,false,start+std::chrono::seconds(1))&&plot.history_size()==1,"Status poll duplicated waterfall rows");
     for(std::uint64_t i=2;i<110;++i)plot.update(samples,i,true,true,start+std::chrono::milliseconds(i*100));
-    check(plot.history_size()==legacy_ui::Waterfall::history_capacity&&plot.title().find("TX")!=std::string::npos,"Waterfall history or direction is incorrect");
+    check(plot.history_size()==109&&plot.title().find("TX")!=std::string::npos,"Waterfall history or direction is incorrect");
+    for(std::size_t i=0;i<samples.size();++i)samples[i]=static_cast<float>(.5*std::sin(2*3.141592653589793*2500*i/8000));
+    plot.update(samples,110,true,true,start+std::chrono::milliseconds(11000));
+    const auto live=paint(plot.source(),full_bitmap_request(256,96));
+    check(live.pixels()[160*3]>live.pixels()[(95*256+160)*3]+50,"Newest waterfall row is not at the top");
+    for(std::uint64_t i=111;i<=legacy_ui::Waterfall::retained_rows+10;++i)
+        plot.update(samples,i,true,true,start+std::chrono::milliseconds(i*100));
+    check(plot.history_size()==legacy_ui::Waterfall::retained_rows&&plot.scroll(10)&&
+          plot.pages_back()==10&&!plot.can_scroll_back()&&plot.live(),"Waterfall scrollback bound is incorrect");
     check(paint(source,full_bitmap_request(256,96)).pixels()==before.pixels(),"New PCM mutated a retained bitmap");
     for(const bool mono:{false,true}) {
         auto request=full_bitmap_request(177,91,mono,true);const auto full=paint(source,request);BitmapImage split(177,91);
@@ -268,6 +332,6 @@ void waterfall() {
 }
 }
 int main() {
-    try {audio_settings();presentation_and_isolation();progress_and_bounded_text();received_character_boundary();send_shortcut_and_cancel();deferred_ownership();waterfall();std::cout<<"Legacy GUI checks passed\n";}
+    try {radio_and_keying();audio_settings();presentation_and_isolation();progress_and_bounded_text();received_character_boundary();send_shortcut_and_cancel();deferred_ownership();waterfall();std::cout<<"Legacy GUI checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

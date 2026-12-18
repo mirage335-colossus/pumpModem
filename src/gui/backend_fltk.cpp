@@ -211,6 +211,48 @@ private:
     }
 };
 
+// A momentary action follows the physical press, including a release outside
+// the control. Keep keyboard and pointer ownership separate so key repeat or
+// an unrelated mouse release cannot create extra edges.
+class NativeMomentaryButton : public theme::Widget<Fl_Button> {
+public:
+    using theme::Widget<Fl_Button>::Widget;
+    std::function<void(bool)> edge;
+    void release_key() {
+        if(!owner_)return;
+        owner_=0;value(0);redraw();
+        if(edge)edge(false);
+    }
+    int handle(int event) override {
+        if(event==FL_UNFOCUS||event==FL_HIDE||event==FL_DEACTIVATE) {
+            release_key();
+            return theme::Widget<Fl_Button>::handle(event);
+        }
+        if(event==FL_PUSH&&Fl::event_button()==FL_LEFT_MOUSE&&active_r()&&Fl::event_inside(this)) {
+            take_focus();press(1);return 1;
+        }
+        if(event==FL_RELEASE&&Fl::event_button()==FL_LEFT_MOUSE&&owner_==1) {
+            release_key();return 1;
+        }
+        if((event==FL_KEYDOWN||event==FL_KEYUP)&&Fl::event_key()==' ') {
+            if(event==FL_KEYUP&&owner_==2) {release_key();return 1;}
+            if(!(Fl::event_state()&(FL_CTRL|FL_ALT|FL_META|FL_SHIFT))) {
+                if(event==FL_KEYDOWN&&active_r()&&Fl::focus()==this)press(2);
+                return 1;
+            }
+        }
+        if(event==FL_DRAG&&owner_==1)return 1;
+        return theme::Widget<Fl_Button>::handle(event);
+    }
+private:
+    int owner_=0;
+    void press(int owner) {
+        if(owner_)return;
+        owner_=owner;value(1);redraw();
+        if(edge)edge(true);
+    }
+};
+
 class NativeControlGroup : public Fl_Group {
 public:
     explicit NativeControlGroup(const ui::Control& control):Fl_Group(0,0,1,1),control_(control) {}
@@ -497,6 +539,7 @@ class NativeBitmap : public Fl_Widget {
 public:
     NativeBitmap():Fl_Widget(0,0,1,1) {}
     std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t)> pointer;
+    std::function<void(int)> wheel;
     void set(BitmapSource source,std::uint64_t revision=0) {
         display_ready_=false;++generation_;source_=std::move(source);revision_=revision;redraw();
     }
@@ -505,6 +548,9 @@ public:
         Fl_Widget::resize(left,top,width,height);
     }
     int handle(int event) override {
+        if(event==FL_MOUSEWHEEL&&wheel&&active_r()&&Fl::event_inside(this)&&Fl::event_dy()) {
+            wheel(Fl::event_dy());return 1;
+        }
         if(pointer&&active_r()&&display_ready_&&displayed_bounds_==std::array{x(),y(),w(),h()}&&w()>0&&h()>0) {
             const bool click=event==FL_PUSH&&Fl::event_button()==FL_LEFT_MOUSE;
             const bool drag=event==FL_DRAG&&(Fl::event_state()&FL_BUTTON1);
@@ -1104,8 +1150,15 @@ private:
                 b.toggle=new NativeCheckbox(0,0,1,1,control.label);
                 bind_control(b,*b.toggle,[this,p=&b]{application.toggle(*p->control,p->toggle->value()!=0);});break;
             case ui::Kind::action:
-                b.button=new theme::Widget<Fl_Button>(0,0,1,1,control.label);
-                bind_control(b,*b.button,[this,c=&control]{application.activate(*c);});break;
+                if(control.release!=ui::Command::none) {
+                    auto* button=new NativeMomentaryButton(0,0,1,1,control.label);
+                    b.button=button;
+                    button->edge=[this,c=&control](bool down){application.press(*c,down);};
+                } else {
+                    b.button=new theme::Widget<Fl_Button>(0,0,1,1,control.label);
+                    bind_control(b,*b.button,[this,c=&control]{application.activate(*c);});
+                }
+                break;
             case ui::Kind::list:
                 b.records=new NativeRecords(control);
                 b.records->selected=[this,c=&control](std::string id){application.select(*c,id);};
@@ -1246,7 +1299,10 @@ private:
         }
         if(b.records){b.records->configure(c);b.records->apply(state);}
         if(b.scrollbar)b.scrollbar->apply(state.scroll);
-        if(b.button) {enabled(b.button,view.enabled);label(b.button,view.control.label);}
+        if(b.button) {
+            if(!view.enabled||!view.visible)if(auto* button=dynamic_cast<NativeMomentaryButton*>(b.button))button->release_key();
+            enabled(b.button,view.enabled);label(b.button,view.control.label);
+        }
         if(b.menu)label(b.menu,view.control.label);
     }
     void layout() {
@@ -1480,6 +1536,7 @@ private:
             monitor_bitmap->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
                 if(monitor_presentation)application.bitmap_pointer(monitor_presentation->plot,x,y,width,height,click,revision,true);
             };
+            monitor_bitmap->wheel=[this](int dy) {application.scroll_detached_monitor(dy>0?1:-1);};
             monitor_quarantine->callback([](Fl_Widget*,void* context) {
                 auto& self=*static_cast<NativeApp*>(context);
                 if(self.monitor_presentation&&self.monitor_presentation->quarantine_enabled)

@@ -1,4 +1,4 @@
-# PSK31 sample compatibility
+# Legacy PSK interoperability
 
 The audio embedded in the [Wikipedia PSK31 article](https://en.wikipedia.org/wiki/PSK31)
 is **QPSK31**. Select QPSK31 or click its decoded waterfall label. The carrier
@@ -48,6 +48,37 @@ imaginary projection to recognize an actual hold. Four short deterministic
 reproductions passed after the fix, as did another 18 fresh records.
 The two batches used different randomized signatures. A fixed regression
 reproduces the five-character loss independently of key generation.
+
+## QPSK63 and QPSK125
+
+QPSK63 uses 62.5 symbols/s and QPSK125 uses 125 symbols/s. They use the
+same varicode, K=5 rate-1/2 convolutional code and differential phase
+mapping as QPSK31. The symbol durations are respectively 128 and 64 samples
+at 8000 Hz. [FLDigi's PSK implementation](https://github.com/w1hkj/fldigi/blob/master/src/psk/psk.cxx)
+configures those durations and the common code. The native implementation
+scales its existing equations without incorporating FLDigi source.
+The 32-symbol traceback contributes 512 ms at QPSK63 and 256 ms at QPSK125.
+Both modes support Legacy signed text and use the usual coded-zero tail.
+The native duration estimate includes that tail, both idle intervals and
+the exact varicode length of every byte.
+
+The browser proposes both alphabets at each of the three rates from the
+shared idle pairs. One fourth-power transform supplies ongoing QPSK carrier
+proposals for all rates. Each retains its own symbol clock and code checks.
+The 1, 2 and 3 kHz fold controls and same-frequency BPSK/QPSK changes
+exercise all three rates. A list entry for an unsupported rate never becomes
+a successful decode merely because another decoder copied the signal.
+
+The [independent QPSK captures](../tests/fixtures/legacy/qpsk-fast-fixtures.md)
+from installed FLDigi 4.2.06 return the exact 27-byte test message through
+the tuned receivers and automatic browser. Independent phase vectors check
+both sideband polarities and small tuning errors. These sampled controls
+establish reception for their recorded geometry. A reciprocal attempt with
+FLDigi as receiver crashed even on its own recording. That test did not
+establish external reception of Data Pump's transmissions. These checks
+do not measure radio sensitivity or fading-channel coding gain. The
+[FLDigi mode guidance](https://www.w1hkj.org/FldigiHelp/psk_page.html)
+notes QPSK's lack of an interleaver and its limited burst-error protection.
 
 ## Simultaneous PSK preambles
 
@@ -110,6 +141,110 @@ proposals. Drift, noise and overlapping stations can reduce the value
 for genuine BPSK. An adjacent-band power check alone still accepted the
 false track. These observations give neither a universal rejection rate
 nor a threshold for tuned PSK reception.
+
+## Rejecting an incorrect symbol rate
+
+A signed-style BPSK125 signal at the selected BPSK31 carrier also exposed
+an error within the tuned decoder. Independent review reproduced 192
+unwanted bytes from a 905-byte record at 1500 Hz, with further failures
+at 562.5 and 437.5 Hz. The correct BPSK125 browser observation remained
+complete. A pre-decimation frequency guard alone cannot distinguish those
+same-carrier rates.
+
+Each native PSK receiver now maintains sixteen slow envelope-power averages
+at its trial symbol phases. New observations have weight 0.02. Once per
+trial symbol it measures the fundamental, second and fourth harmonics of
+that power profile. Acquisition needs four consecutive observations whose
+fundamental exceeds 4% of total phase-bin power and four times the sum of
+the second and fourth harmonic magnitudes. Character decisions also require
+that clock support. After BPSK locks, its fundamental/total-power floor
+falls to 1.5%, while the harmonic comparison remains unchanged. A faster
+symbol rate can leave a repeated pattern in
+these higher harmonics. A keyed Morse carrier lacks the persistent envelope
+line expected of the trial PSK clock. These thresholds are empirical and
+can reject reception with distorted pulse shaping or inadequate local S/N.
+They add no condition on total audio-band power.
+
+Independent review found that applying the 4% floor throughout BPSK
+reception lost part of a legal sparse-transition message. Of 38 repeated
+exclamation marks after `CQ `, BPSK31, BPSK63 and BPSK125 retained only
+15, 16 and 17. Exclamation has nine consecutive one bits followed by two
+zero delimiter bits, giving a weaker clock line than mixed text. Locked
+continuation now uses the lower floor above. The retained regression
+recovers all 38 marks at all six PSK profiles. The original mismatched-rate
+and distant-carrier checks remain silent with this hysteresis.
+
+[Gardner's introduction](https://cyclostationarity.com/wp-content/uploads/2021/08/An-Introduction-to-Cyclostationary-Signals.pdf)
+explains how nonlinear operations reveal periodic statistical structure. It
+also gives a rectangular-pulse example whose square has no nonzero clock
+line. The measured clock shape therefore depends on pulse shaping.
+[Zhu et al., IEICE, June 2026](https://doi.org/10.1587/transfun.2025EAP1157)
+address envelope-spectrum ambiguity using an adaptive deconvolution method.
+Their comparisons use root-raised-cosine QPSK, including 500–1000-symbol
+observations, and show that multipath and pink noise can weaken or confuse
+the relevant lines. Those experiments do not set the native thresholds.
+A longer deconvolution-based estimator merits reconsideration if independent
+impaired-path tests expose useful receptions rejected by this smaller check,
+with its additional computational cost included.
+
+The three-carrier reproduction then emitted no BPSK31 text at eleven
+selected offsets per carrier, including the exact source frequency. The
+maintained tuned regression also checks BPSK63 against the faster waveform.
+A new QPSK125 hypothesis had displaced an independent BPSK31 station at
+2500 Hz with garbage. With the clock check the BPSK125 signal at 1500 Hz
+and the 14 dB weaker BPSK31 neighbor are both exact. Controls at 1800 and
+2100 Hz remain exact. Neighbors at 1650 and 1750 Hz remain undetected as in
+the preceding implementation. The retained overlapping CW recording again
+publishes only Morse observations while preserving its required fragments.
+
+A coded postamble can also leave one unadmitted space in a BPSK candidate.
+The browser drops pending whitespace after more than half a second without
+new text when another idle preamble is observed. Continuous leading line
+breaks remain visible. Tests change between both alphabets at every rate,
+with zero, 250 ms and one-second gaps, and preserve all message bytes.
+
+A matched independent-file holdout used the two FLDigi recordings, receiver
+frequency 1501.25 Hz, Gaussian generator seed 3812, and the same samples
+before and after the clock check. Input was converted with the fixture's
+32760 scale, multiplied by the listed gain, then given the listed noise
+standard deviation. Results were unchanged in these six cases.
+
+| Gain | Noise standard deviation | QPSK63 | QPSK125 |
+| ---: | ---: | --- | --- |
+| 0.1 | 0.02 | Exact 27 bytes | Exact 27 bytes |
+| 0.03 | 0.015 | Exact 27 bytes | No text |
+| 0.015 | 0.015 | No text | No text |
+
+No fading or clock drift was added. Reusing each recording and noise seed
+supports the comparison, without providing independent success trials.
+
+## Pre-decimation frequency support
+
+A 1,586-byte signed-style BPSK125 waveform at 928.62 Hz also opened a
+BPSK31 browser track at 62.5025 Hz. That false track emitted 236 bytes
+while the correct track copied the complete record. The fixed seed is
+11474, with 1,400 draws modulo 64 from the printable signature alphabet
+and a marker every 128 draws. This uses authentication-like text without
+consulting the intended message during reception.
+
+The half-symbol rectangular integrator passes distant sidelobes. Sampling
+its output at a sixteenth of a symbol can alias a remote residual into a
+plausible BPSK clock. The receiver now additionally compares adjacent
+complex integrator outputs at the original 8000 Hz. It exponentially
+averages their real correlation and the mean of their two powers, giving
+each observation weight 0.002. Before BPSK clock acquisition, correlation
+must exceed 0.90 times that mean power. The earlier decimated phase check
+still applies. This is an empirical frequency-support guard.
+
+The false low-frequency track disappeared in this case and seven other
+carrier/record checks while each intended message remained exact. Adding
+an independent BPSK31 station at 287.35 Hz, starting three seconds later
+at amplitude factor 0.2, recovered both messages exactly without extra
+tracks. An initial amplitude-factor-0.05 control gave incomplete BPSK31
+copy before this correction and no complete copy after it. That noiseless
+near–far observation supplies no minimum-S/N claim. The guard can still
+reject a wanted signal whose integrator output is dominated by a stronger
+remote signal. Separate stations retain their own acquisition and text records.
 
 ## Distant carrier leakage
 

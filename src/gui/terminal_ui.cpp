@@ -698,7 +698,7 @@ struct Session::Impl {
         const auto& c=item.control;
         if(!item.menu.empty()){open_popup(index);return;}
         switch(c.kind) {
-        case ui::Kind::action:app.activate(c);break;
+        case ui::Kind::action:if(c.release==ui::Command::none)app.activate(c);break;
         case ui::Kind::toggle:app.toggle(c,!app.control(c).state.checked);break;
         case ui::Kind::choice:open_popup(index);break;
         case ui::Kind::bitmap:app.gesture(c,double_click?c.double_click:c.click);break;

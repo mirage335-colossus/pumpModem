@@ -184,6 +184,40 @@ for(const event of delayedAccepted) {
 }
 assert.equal(delayedPosition,2250*128,'relay latency lost captured PCM');
 
+// Local key feedback is the only unscheduled stream. Exercise the bridge and
+// worklet together, without a clock handshake or hardware output.
+for(const rate of [8000,44100,48000,192000]) {
+    const local=browser(),device=worklet(rate);
+    local.audio.context.sampleRate=rate;
+    local.audio.node.port.postMessage=message=>device.send(message);
+    const send=(kind,extra={})=>local.audio.accept({kind,generation:'1',stream:'2',rate,channels:0,gain:1,...extra});
+    send(2,{presentationEpoch:-1});
+    assert.equal(device.messages.at(-1).kind,'playback_ready');
+    for(let i=0;i<8;++i)device.render();
+    assert(!device.messages.some(e=>e.kind==='playback_started'));
+    const block=Math.floor(rate/200);
+    let position=0;
+    while(position<128) {
+        send(3,{position,presentationEpoch:0,samples:new Float32Array(block).fill(.125)});
+        position+=block;
+    }
+    const opening=device.realm.currentFrame;
+    assert.equal(device.render()[0][0],.125);
+    assert.equal(device.messages.find(e=>e.kind==='playback_started').frame,opening);
+    for(let i=0;i<12;++i)device.render();
+    assert.equal(device.messages.at(-1).kind,'playback_progress');
+    assert.equal(device.messages.at(-1).position,position,'silence was credited as key audio');
+    send(3,{position,presentationEpoch:0,samples:new Float32Array(128).fill(.25)});
+    assert.equal(device.render()[0][0],.25,'practice output did not recover after a delayed host turn');
+    send(5);assert.equal(device.messages.at(-1).kind,'playback_cancelled');
+    assert(!device.messages.some(e=>e.kind==='playback_endpoint'||e.kind==='playback_failed'));
+    local.audio.accept({kind:2,generation:'1',stream:'3',rate,channels:0,gain:1,presentationEpoch:0});
+    assert(local.audio.pendingStart,'a subsequent modem transmission skipped clock qualification');
+}
+const badPractice=browser();
+badPractice.audio.accept({kind:2,generation:'1',stream:'2',rate:48000,channels:0,gain:1,presentationEpoch:-1});
+badPractice.audio.accept({kind:3,generation:'1',stream:'2',rate:48000,position:0,presentationEpoch:1001,samples:new Float32Array(128)});
+await settle();assert.equal(badPractice.sent.at(-1).kind,'playback_failed','scheduled feedback was accepted');
 const b=browser();b.audio.accept({kind:2,generation:'1',stream:'2',rate:48000,channels:0,gain:1});await settle();
 assert.equal(b.posted.length,0,'unqualified output opened before clock handshake');
 let ping=b.sent.find(e=>e.kind==='clock_ping');b.setNow(200);

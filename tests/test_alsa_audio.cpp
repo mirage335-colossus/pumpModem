@@ -2082,6 +2082,31 @@ void zero_audio_error_requests() {
     check(a::record(.2,8000,"default",1024*1024,{},{},capture)==reference && statuses==1 && !timestamps,
         "zero-cap capture changed samples or admitted qualified timing");
 }
+void interactive_playback_chunks() {
+    for(const bool interactive:{false,true})for(const unsigned minimum:{0u,50000u}) {
+        f::reset();auto& device=f::state;
+        device.available={"default"};device.supported_channels={2};
+        device.supported_rates={48000};device.minimum_buffer_us=minimum;
+        device.write_limit=4096;
+        a::Options options;options.interactive_playback=interactive;
+        const auto expected=interactive?40u:400u;
+        std::size_t left=1600;
+        a::playback(8000,"default",[&](std::span<float> output) {
+            check(output.size()==expected,"wrong logical callback size");
+            std::fill(output.begin(),output.end(),.1f);
+            auto take=std::min(left,output.size());left-=take;return take;
+        },{},{},a::ChannelMode::left_mono,options);
+        check(!left && !device.live && device.played.size()==2*9600,
+            "interactive playback truncated or extended resampled PCM");
+        check(!device.write_frames.empty() &&
+            *std::max_element(device.write_frames.begin(),device.write_frames.end())==6*expected,
+            "hardware write quantum did not follow the selected playback policy");
+        check(!device.requested_buffer_us.empty() &&
+              device.requested_buffer_us.front()==(interactive?20000u:100000u) &&
+              device.requested_buffer_us.back()==(interactive&&!minimum?20000u:100000u),
+            "ALSA buffer request or compatibility retry did not match playback policy");
+    }
+}
 void playback_discontinuity_observer() {
     std::vector<float> input(7003,.125f);
     for(const auto error:{-EPIPE,-ESTRPIPE})for(const bool fatal:{false,true}) {
@@ -3421,6 +3446,7 @@ int main(int argc,char** argv){try{
         continuous_clock_runtime();capture_sample_map_runtime();continuous_clock_invalid_and_discontinuous();
         std::cout<<"Continuous full-baseband clock discipline passed\n";return 0;
     }
+    interactive_playback_chunks();
     full_rate_background_noise_output();
     if(argc==2&&std::string(argv[1])=="--minimum-rate") {minimum_hardware_rate();return 0;}
     minimum_hardware_rate();

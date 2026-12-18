@@ -128,6 +128,18 @@ struct Session::Impl {
     std::map<Identity,ui::RecordScroll> list_scroll;
     std::map<Identity,ui::RecordInteractions> list_events;
     std::optional<Identity> focus,saved_focus,popup,drag;
+    struct HeldAction {ui::Control control;Identity identity;bool keyboard;};
+    std::optional<HeldAction> held_action;
+    void release_action() {
+        if(!held_action)return;
+        const auto control=held_action->control;
+        held_action.reset();app.press(control,false);dirty=true;
+    }
+    void hold_action(const Item& item,bool keyboard) {
+        if(held_action)return;
+        held_action=HeldAction{item.control,identity(item),keyboard};
+        app.press(item.control,true);dirty=true;
+    }
     struct ScrollbarDrag {Identity id;ui::Control control;int grab_offset;};
     std::optional<ScrollbarDrag> scrollbar_drag;
     std::optional<ui::TextSelection> saved_selection;
@@ -848,6 +860,10 @@ struct Session::Impl {
         std::set<Identity> current;for(const auto& item:items)current.insert(identity(item));
         for(auto it=editors.begin();it!=editors.end();)if(!current.contains(it->first))it=editors.erase(it);else ++it;
         if(focus&&find(focus)<0)focus.reset();
+        if(held_action) {
+            const int n=find(held_action->identity);
+            if(n<0||!items[n].enabled||!focus||*focus!=held_action->identity)release_action();
+        }
         if(popup&&find(popup)<0)popup.reset();
         if(scrollbar_drag) {
             const int n=find(scrollbar_drag->id);
@@ -871,6 +887,7 @@ struct Session::Impl {
         dirty=true;
     }
     void move_focus(int direction) {
+        release_action();
         std::vector<int> order;
         if(app.overlay_layers().enable_background)for(int n=0;n<static_cast<int>(pages.size());++n)order.push_back(-n-1);
         for(int n=0;n<static_cast<int>(items.size());++n)if(items[n].enabled&&items[n].control.kind!=ui::Kind::label)order.push_back(n);
@@ -905,7 +922,7 @@ struct Session::Impl {
         const auto item=items[index];const auto& c=item.control;
         if(!item.menu.empty()){open_popup(index);return;}
         switch(c.kind) {
-        case ui::Kind::action:app.activate(c);break;
+        case ui::Kind::action:if(c.release==ui::Command::none)app.activate(c);break;
         case ui::Kind::toggle:app.toggle(c,!app.control(c).state.checked);break;
         case ui::Kind::choice:open_popup(index);break;
         case ui::Kind::bitmap:app.gesture(c,twice&&c.double_click!=ui::Command::none?c.double_click:c.click);break;
@@ -1054,6 +1071,17 @@ struct Session::Impl {
         // Input may arrive between host paints. Keep the last published
         // revision until tick() presents the new scene.
         presented_revision=previous_presentation;
+        if(event.type==Event::Type::focus_lost) {
+            release_action();drag.reset();finish_scrollbar_drag();return;
+        }
+        if(event.type==Event::Type::pointer_up) {
+            if(held_action&&!held_action->keyboard)release_action();
+            drag.reset();finish_scrollbar_drag();return;
+        }
+        if(event.type==Event::Type::key_up) {
+            if(event.key==Key::space&&held_action&&held_action->keyboard)release_action();
+            return;
+        }
         if(const auto monitor=app.detached_monitor();monitor&&monitor_hidden&&!dialog&&!host_wait&&
            event.type==Event::Type::pointer&&contains(monitor_show,event.x,event.y)) {
             monitor_hidden=false;monitor_focus=0;dirty=true;return;
@@ -1069,6 +1097,8 @@ struct Session::Impl {
                     else if(monitor->quarantine_enabled)app.detached_monitor_quarantine();
                     dirty=true;
                 }
+            } else if(event.type==Event::Type::wheel&&contains(monitor_plot,event.x,event.y)) {
+                app.scroll_detached_monitor(event.wheel);
             } else if(event.type==Event::Type::pointer||event.type==Event::Type::pointer_move) {
                 const bool click=event.type==Event::Type::pointer;
                 if(contains(monitor_plot,event.x,event.y)&&presented_monitor.bounds==monitor_plot)
@@ -1083,7 +1113,6 @@ struct Session::Impl {
             return;
         }
         if(event.type==Event::Type::input_rejected){notice=event.text;dirty=true;return;}
-        if(event.type==Event::Type::pointer_up){drag.reset();finish_scrollbar_drag();return;}
         if(event.type==Event::Type::pointer_move&&scrollbar_drag) {
             move_scrollbar_drag(event.y-interior.y);
             return;
@@ -1148,6 +1177,7 @@ struct Session::Impl {
             return;
         }
         if(event.type==Event::Type::pointer) {
+            if(held_action)release_action();
             // A miss must not fall back to the previously focused action.
             for(auto h=hits.rbegin();h!=hits.rend();++h)if(contains(h->bounds,event.x,event.y)) {
                 if(h->kind==Hit::Kind::tab){app.navigate(pages[h->index]);focus.reset();focus_tab=h->index;document_scroll=0;dirty=true;return;}
@@ -1155,7 +1185,8 @@ struct Session::Impl {
                 const int n=h->index;auto& item=items[n];if(!item.enabled)return;
                 focus=identity(item);focus_tab=-1;
                 if(h->kind==Hit::Kind::suggestion){open_popup(n);return;}
-                if(item.control.kind==ui::Kind::text) {editor_pointer(editor(item),item.geometry.widget,event,item.control.multiline,event.shift);drag=focus;}
+                if(item.control.kind==ui::Kind::action&&item.control.release!=ui::Command::none)hold_action(item,false);
+                else if(item.control.kind==ui::Kind::text) {editor_pointer(editor(item),item.geometry.widget,event,item.control.multiline,event.shift);drag=focus;}
                 else if(item.control.kind==ui::Kind::bitmap&&item.control.pointer_coordinates)pointer_bitmap(item,event,true);
                 else if(item.control.kind==ui::Kind::list)record_event(n,event);
                 else if(item.control.kind==ui::Kind::scrollbar)begin_scrollbar_drag(item,event.y);
@@ -1203,6 +1234,10 @@ struct Session::Impl {
             if(focus_tab<static_cast<int>(pages.size())){app.navigate(pages[focus_tab]);document_scroll=0;dirty=true;}return;
         }
         const int n=find(focus);if(n<0||!items[n].enabled)return;auto& item=items[n];const auto& c=item.control;
+        if(c.kind==ui::Kind::action&&c.release!=ui::Command::none) {
+            if(event.type==Event::Type::key&&event.key==Key::space&&!event.ctrl&&!event.alt&&!event.shift&&!event.repeat)hold_action(item,true);
+            return;
+        }
         if(event.type==Event::Type::key&&event.alt&&(event.key==Key::down||event.key==Key::up)){open_popup(n);return;}
         if(c.kind==ui::Kind::text)edit_key(editor(item),event,std::max(1,editor_content(item.geometry.widget).w/cw()),c.multiline,c.byte_limit,&c,c.read_only);
         else if(c.kind==ui::Kind::list&&event.type==Event::Type::key)record_event(n,event);
@@ -1223,7 +1258,7 @@ struct Session::Impl {
     }
 };
 Session::Session(Application& app,bool mfd,unsigned buttons):impl_(std::make_unique<Impl>(app,mfd,buttons)){}
-Session::~Session()=default;
+Session::~Session(){impl_->release_action();}
 void Session::resize(Viewport viewport) {
     if(viewport.width<1||viewport.height<1||viewport.metrics.cell_width<1||viewport.metrics.line_height<1)throw std::invalid_argument("Invalid framebuffer viewport");
     impl_->resize(viewport);

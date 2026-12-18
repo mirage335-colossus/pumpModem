@@ -412,6 +412,14 @@ FtxStatistics FtxBrowser::statistics()const {
     result.subtractions+=other.subtractions;result.historical_decoded+=other.historical_decoded;return result;
 }
 namespace detail {
+std::uint64_t ftx_samples(Config config,std::string_view text) {
+    const auto g=geometry(config.mode);
+    // Use the same packing validation as the transmitter. All supported
+    // packets of a given mode have the same number of symbols.
+    std::string message(text);
+    (void)encode(message);
+    return static_cast<std::uint64_t>(g.period)*g.symbols;
+}
 std::unique_ptr<WaveTransmitter> ftx_transmitter(Config config,std::string text,TextCallback sent){return std::make_unique<FtxTransmitter>(config,std::move(text),std::move(sent));}
 std::unique_ptr<WaveReceiver> ftx_receiver(Config config,TextCallback text){return std::make_unique<FtxReceiver>(config,std::move(text));}
 }

@@ -85,6 +85,15 @@ void report_format(std::uint32_t logical,std::uint32_t hardware,double passband,
         callback(format);
     }
 }
+// A straight key can be down for only 20 ms. Keep the logical producer
+// and the device writes small at both rates, including after resampling.
+bool interactive(const Options* options) {
+    return options && options->interactive_playback && !options->follow_system_clock &&
+           !options->continuous_clock;
+}
+std::size_t playback_frames(std::uint32_t rate,bool immediate) {
+    return std::clamp<std::size_t>(rate/(immediate?200:20),1,4096);
+}
 class PlaybackSource {
     const PlaybackCallback& next_;
     std::stop_token stop_;
@@ -97,8 +106,9 @@ class PlaybackSource {
 public:
     PlaybackSource(std::uint32_t logical,std::uint32_t hardware,const PlaybackCallback& next,std::stop_token stop,bool timed,
             ResamplingBand band,
-            std::function<double(long double)> gain={},std::function<float(float,long double,std::uint32_t)> transform={})
-        :next_(next),stop_(stop),converter_(logical,hardware,timed,band),input_(std::min<std::size_t>(4096,logical/20)) {
+            std::function<double(long double)> gain={},std::function<float(float,long double,std::uint32_t)> transform={},
+            bool immediate=false)
+        :next_(next),stop_(stop),converter_(logical,hardware,timed,band),input_(playback_frames(logical,immediate)) {
         converter_.set_output_gain(std::move(gain));
         converter_.set_output_transform(std::move(transform));
     }
@@ -697,7 +707,13 @@ struct Stream {
                     }
                     // Let the application own rate conversion: an accepted ALSA
                     // rate is the selected endpoint's clock, not a modem setting.
-                    last_error=api.set_params(pcm,2,3,candidate_channels,candidate,0,100000);
+                    const bool local_key=direction==0 && interactive(options);
+                    last_error=api.set_params(pcm,2,3,candidate_channels,candidate,0,local_key?20000:100000);
+                    if(local_key && last_error<0) {
+                        check_cancelled(stop);
+                        // Some plugins cannot negotiate the shorter buffer.
+                        last_error=api.set_params(pcm,2,3,candidate_channels,candidate,0,100000);
+                    }
                     check_cancelled(stop);
                     if(last_error>=0) {
                         hardware_rate=candidate;channels=candidate_channels;endpoint=name;
@@ -1127,9 +1143,9 @@ static void playback_device(std::uint32_t rate,const std::string& device,const P
     PlaybackSource source(rate,stream.hardware_rate,next_samples,stop,timed || continuous,
         options?options->resampling_band:ResamplingBand::standard,
         options?options->playback_output_gain:std::function<double(long double)>{},
-        options?options->playback_output_transform:std::function<float(float,long double,std::uint32_t)>{});
+        options?options->playback_output_transform:std::function<float(float,long double,std::uint32_t)>{},interactive(options));
     PlaybackOutput output(stream.hardware_rate,options?options->background_noise:background_noise::Config{},gain);
-    const auto chunk_limit=std::min<std::size_t>(4096,stream.hardware_rate/20);
+    const auto chunk_limit=playback_frames(stream.hardware_rate,interactive(options));
     std::vector<std::int16_t> block(chunk_limit*stream.channels);
     std::vector<float> samples(chunk_limit);
     const bool estimated=timed && options->estimated_timing.has_value();
@@ -1784,7 +1800,7 @@ void wasapi_playback(std::uint32_t rate,const PlaybackCallback& next,std::stop_t
     const auto limit=options.maximum_utc_error_seconds;
     double endpoint_allowance=0,qualified_uncertainty=0;
     PlaybackSource source(rate,stream.hardware_rate,next,stop,false,options.resampling_band,
-        options.playback_output_gain,options.playback_output_transform);
+        options.playback_output_gain,options.playback_output_transform,interactive(&options));
     PlaybackOutput output(stream.hardware_rate,options.background_noise,options.transmit_gain);
     std::vector<float> mono(stream.frames);
     std::vector<std::int16_t> pcm(stream.frames*stream.channels);
@@ -2141,11 +2157,11 @@ static void playback_device(std::uint32_t rate,const std::string& device,const P
     PlaybackSource source(rate,session.hardware_rate,next_samples,stop,false,
         options?options->resampling_band:ResamplingBand::standard,
         options?options->playback_output_gain:std::function<double(long double)>{},
-        options?options->playback_output_transform:std::function<float(float,long double,std::uint32_t)>{});
+        options?options->playback_output_transform:std::function<float(float,long double,std::uint32_t)>{},interactive(options));
     PlaybackOutput output(session.hardware_rate,options?options->background_noise:background_noise::Config{},gain);
     session.prepare();
     mm_check(waveOutPause(session.output),"waveOut pause failed");
-    std::vector<float> samples(std::min<std::size_t>(WaveSession::block_frames,session.hardware_rate/20));
+    std::vector<float> samples(playback_frames(session.hardware_rate,interactive(options)));
     report_format(rate,session.hardware_rate,source.converter().passband_hz(),
         source.workspace_bytes()+sizeof(session)+samples.capacity()*sizeof(float),on_format,
         false,0,TimingQuality::unavailable,{},session.channels);

@@ -32,7 +32,7 @@ void run() {
                     "CQ FN42 EN37","RR73 W9XYZ EN37"})
             require(!parse_qth(m,s),"FT accepted a non-location");
     }
-    for(auto m:{M::bpsk31,M::bpsk63,M::bpsk125,M::qpsk31,M::olivia4_2000,
+    for(auto m:{M::bpsk31,M::bpsk63,M::bpsk125,M::qpsk31,M::qpsk63,M::qpsk125,M::olivia4_2000,
                 M::olivia8_250,M::olivia16_1000,M::olivia32_1000,
                 M::contestia4_125,M::contestia8_250,M::contestia16_500,
                 M::contestia32_1000,M::contestia64_2000,M::morse}) {

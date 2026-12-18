@@ -4,7 +4,9 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <deque>
 #include <numbers>
+#include <unordered_map>
 namespace datapump::gui::legacy_ui {
 namespace {
 // The label reads from top to bottom, with each glyph rotated clockwise.
@@ -32,7 +34,7 @@ std::vector<Label> label_layout(const std::vector<Annotation>& messages,
     for(std::size_t i=0;i<messages.size();++i) {
         const auto& message=messages[i];
         if(!message.visible||message.text.empty()||!std::isfinite(message.config.carrier_hz)||
-           message.config.carrier_hz<0||message.config.carrier_hz>4000)continue;
+           message.config.carrier_hz<0||message.config.carrier_hz>4000||rows[i]>current_row)continue;
         const auto age=current_row-rows[i];
         if(age>=Waterfall::history_capacity)continue;
         auto count=static_cast<unsigned>(std::min<std::size_t>(64,message.text.size()));
@@ -42,7 +44,7 @@ std::vector<Label> label_layout(const std::vector<Annotation>& messages,
         unsigned sharing=1;
         for(std::size_t j=i+1;j<messages.size()&&sharing<3;++j) {
             const auto& older=messages[j];
-            if(!older.visible||older.text.empty()||current_row-rows[j]>=Waterfall::history_capacity||
+            if(!older.visible||older.text.empty()||rows[j]>current_row||current_row-rows[j]>=Waterfall::history_capacity||
                !std::isfinite(older.config.carrier_hz)||older.config.carrier_hz<0||older.config.carrier_hz>4000)continue;
             const auto other=label_x(older);
             if(x<other+w+1&&other<x+w+1)++sharing;
@@ -81,17 +83,18 @@ unsigned glyph_coverage(unsigned char ch,unsigned x,unsigned y) {
 }
 }
 struct Waterfall::Frame {
-    std::vector<std::array<float,256>> rows;
+    std::deque<std::array<float,256>> rows;
     std::vector<Annotation> messages;
     std::vector<std::uint64_t> message_rows;
     std::uint64_t current_row=0;
+    std::size_t offset=0;
     double carrier_hz=1500;
     bool active=false,transmitting=false;
 };
 Waterfall::Waterfall():frame_(std::make_shared<Frame>()) {}
 void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages) {
     // Bound retained display data even if a producer presents a large batch.
-    if(messages.size()>64)messages.resize(64);
+    if(messages.size()>annotation_capacity)messages.resize(annotation_capacity);
     for(auto& message:messages) {
         if(message.text.size()>256)message.text.resize(256);
         if(message.key.size()>256)message.key.resize(256);
@@ -101,21 +104,32 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages) {
     const auto same=[](const Annotation& a,const Annotation& b) {
         return a.config.mode==b.config.mode&&a.config.carrier_hz==b.config.carrier_hz&&
             a.config.squelch==b.config.squelch&&a.config.historical_search==b.config.historical_search&&
-            a.text==b.text&&a.key==b.key&&a.serial==b.serial&&a.visible==b.visible&&a.updates==b.updates;
+            a.text==b.text&&a.key==b.key&&a.serial==b.serial&&a.visible==b.visible&&a.updates==b.updates&&
+            a.observation==b.observation;
     };
     if(carrier_hz==frame_->carrier_hz&&messages.size()==frame_->messages.size()&&
        std::equal(messages.begin(),messages.end(),frame_->messages.begin(),same))return;
     auto next=std::make_shared<Frame>(*frame_);
     next->message_rows.clear();
     std::vector<bool> used(frame_->messages.size());
+    std::unordered_map<std::uint64_t,std::size_t> prior;
+    for(std::size_t i=0;i<frame_->messages.size();++i)
+        if(frame_->messages[i].serial)prior.emplace(frame_->messages[i].serial,i);
     for(const auto& message:messages) {
         auto row=frame_->current_row;
         // Hiding, blocking or downgrading a label must not make an old
         // observation appear live again when its visibility changes.
-        for(std::size_t i=0;i<frame_->messages.size();++i)if(!used[i]&&
-            (message.serial?message.serial==frame_->messages[i].serial:same(message,frame_->messages[i]))) {
+        const auto retain=[&](std::size_t i) {
             if(message.updates==frame_->messages[i].updates)row=frame_->message_rows[i];
-            used[i]=true;break;
+            used[i]=true;
+        };
+        if(message.serial) {
+            const auto it=prior.find(message.serial);
+            if(it!=prior.end()&&!used[it->second])retain(it->second);
+        } else {
+            for(std::size_t i=0;i<frame_->messages.size();++i)if(!used[i]&&same(message,frame_->messages[i])) {
+                retain(i);break;
+            }
         }
         next->message_rows.push_back(row);
     }
@@ -124,16 +138,16 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages) {
 }
 std::optional<Annotation> Waterfall::hit(unsigned x,unsigned y,unsigned width,unsigned height) const {
     if(x>=width||y>=height||width>16384||height>16384)return {};
-    for(const auto& label:label_layout(frame_->messages,frame_->message_rows,frame_->current_row,width,height))
+    for(const auto& label:label_layout(frame_->messages,frame_->message_rows,frame_->current_row-frame_->offset,width,height))
         if(x>=label.x&&x<label.x+label.w&&y>=label.y&&y<label.y+label.h)
             return frame_->messages[label.annotation];
     return {};
 }
 bool Waterfall::update(std::span<const float> samples,std::uint64_t audio_revision,bool active,bool transmitting,Clock::time_point now) {
-    const bool audio_new=audio_revision!=audio_revision_&&samples.size()>=512;
+    const bool audio_new=(!have_audio_revision_||audio_revision!=audio_revision_)&&samples.size()>=512;
     const bool state_new=active!=frame_->active||transmitting!=frame_->transmitting;
     if(!audio_new&&!state_new)return false;
-    if(audio_new&&!state_new&&now-last_update_<std::chrono::milliseconds(100))return false;
+    if(audio_new&&have_audio_revision_&&!state_new&&now-last_update_<std::chrono::milliseconds(100))return false;
     auto next=std::make_shared<Frame>(*frame_);next->active=active;next->transmitting=transmitting;
     if(audio_new) {
         std::array<std::complex<double>,512> fft{};
@@ -154,14 +168,48 @@ bool Waterfall::update(std::span<const float> samples,std::uint64_t audio_revisi
         }
         std::array<float,256> bins{};
         for(std::size_t i=0;i<bins.size();++i)bins[i]=static_cast<float>(20*std::log10(std::max(1e-6,std::abs(fft[i])/128.)));
-        if(next->rows.size()==history_capacity)next->rows.erase(next->rows.begin());
-        next->rows.push_back(bins);++next->current_row;audio_revision_=audio_revision;last_update_=now;
+        if(next->rows.size()==retained_rows)next->rows.pop_front();
+        next->rows.push_back(bins);++next->current_row;audio_revision_=audio_revision;have_audio_revision_=true;last_update_=now;
+        // A historical view remains on the same samples as live audio arrives.
+        // Once the oldest retained page expires, keep the nearest available page.
+        if(next->offset)next->offset=std::min(next->offset+1,
+            next->rows.size()>history_capacity?next->rows.size()-history_capacity:0);
     }
     frame_=std::move(next);++revision_;return true;
 }
 std::size_t Waterfall::history_size() const {return frame_->rows.size();}
-std::string Waterfall::caption() const {return frame_->rows.empty()?"Waiting for audio · 0–4 kHz":"0–4 kHz · −120…0 dBFS · newest at top";}
-std::string Waterfall::title() const {return std::string(frame_->active?"Live ":"Retained ")+(frame_->transmitting?"TX waterfall":"RX waterfall");}
+bool Waterfall::scroll(int pages) {
+    const auto limit=frame_->rows.size()>history_capacity?frame_->rows.size()-history_capacity:0;
+    const auto next=static_cast<std::size_t>(std::clamp(
+        static_cast<std::int64_t>(frame_->offset)+static_cast<std::int64_t>(pages)*static_cast<std::int64_t>(history_capacity),
+        std::int64_t{0},static_cast<std::int64_t>(limit)));
+    if(next==frame_->offset)return false;
+    auto updated=std::make_shared<Frame>(*frame_);
+    updated->offset=next;frame_=std::move(updated);++revision_;return true;
+}
+bool Waterfall::live() {return scroll(-static_cast<int>(scrollback_pages+1));}
+void Waterfall::clear() {
+    auto next=std::make_shared<Frame>();
+    next->carrier_hz=frame_->carrier_hz;
+    next->active=frame_->active;
+    next->transmitting=frame_->transmitting;
+    frame_=std::move(next);
+    // The next update may carry the same audio revision as the cleared view.
+    have_audio_revision_=false;
+    last_update_={};
+    ++revision_;
+}
+std::size_t Waterfall::pages_back() const {return (frame_->offset+history_capacity-1)/history_capacity;}
+bool Waterfall::can_scroll_back() const {return frame_->rows.size()>history_capacity&&frame_->offset<frame_->rows.size()-history_capacity;}
+std::string Waterfall::caption() const {
+    if(frame_->rows.empty())return "Waiting for audio · 0–4 kHz";
+    if(frame_->offset)return "0–4 kHz · History · "+std::to_string(pages_back())+" page(s) back";
+    return "0–4 kHz · −120…0 dBFS · newest at top";
+}
+std::string Waterfall::title() const {
+    return std::string(frame_->offset?"History ":frame_->active?"Live ":"Retained ")+
+        (frame_->transmitting?"TX waterfall":"RX waterfall");
+}
 BitmapSource Waterfall::source() const {
     return BitmapSource([frame=frame_](const BitmapRequest& r,const BitmapSink& sink,bool preference) {
         if(!r.width||!r.height||!r.damage.width||!r.damage.height||r.damage.x>=r.width||r.damage.y>=r.height)return;
@@ -170,7 +218,7 @@ BitmapSource Waterfall::source() const {
         const auto format=r.monochrome?PixelFormat::mono1:color?PixelFormat::rgb24:PixelFormat::gray8;
         const auto width=std::min(r.damage.width,r.width-r.damage.x),height=std::min(r.damage.height,r.height-r.damage.y);
         std::vector<unsigned char> row(pixel_row_bytes(width,format));
-        const auto labels=label_layout(frame->messages,frame->message_rows,frame->current_row,r.width,r.height);
+        const auto labels=label_layout(frame->messages,frame->message_rows,frame->current_row-frame->offset,r.width,r.height);
         const auto marker=frequency_x(frame->carrier_hz,r.width);
         constexpr unsigned bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
         for(unsigned y=r.damage.y;y<r.damage.y+height;++y) {
@@ -187,7 +235,7 @@ BitmapSource Waterfall::source() const {
                 }
             };
             for(unsigned i=0;i<width;++i) {
-                const auto x=r.damage.x+i,age=static_cast<unsigned>(y*history_capacity/r.height);
+                const auto x=r.damage.x+i,age=static_cast<unsigned>(y*history_capacity/r.height+frame->offset);
                 unsigned char level=theme::background;
                 if(age<frame->rows.size()) {
                     const auto& bins=frame->rows[frame->rows.size()-1-age];

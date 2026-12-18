@@ -247,6 +247,24 @@ public:
     }
 };
 }
+std::uint64_t olivia_samples(Config config,std::string_view text) {
+    const Geometry geometry(config);
+    std::uint64_t characters=0;
+    for(unsigned char byte:text) {
+        if(geometry.contestia) {
+            (void)contestia_code(byte);
+            ++characters;
+        } else {
+            if(byte<8||byte==127)
+                throw std::invalid_argument("Olivia reserves ASCII 0..7 and 127 for idle/control signaling");
+            characters+=byte>=128?2:1;
+        }
+    }
+    // Each shaped symbol advances one period and the overlap adds one
+    // final period after the last idle block.
+    const auto payload=(characters+geometry.lanes-1)/geometry.lanes;
+    return (2*geometry.idle+payload)*geometry.block_samples()+geometry.period;
+}
 std::unique_ptr<WaveTransmitter> olivia_transmitter(Config config,std::string text,TextCallback sent) {
     return std::make_unique<OliviaTransmitter>(config,std::move(text),std::move(sent));
 }

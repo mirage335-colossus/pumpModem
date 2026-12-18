@@ -151,7 +151,11 @@ endif()
 include(cmake/LegacyFT.cmake)
 add_library(datapump_legacy STATIC EXCLUDE_FROM_ALL src/legacy/modem.cpp src/legacy/psk.cpp
   src/legacy/olivia.cpp src/legacy/session.cpp src/legacy/morse.cpp src/legacy/ftx.cpp
-  src/legacy/auth.cpp src/legacy/fec.cpp src/legacy/browser.cpp src/legacy/monitor.cpp)
+  src/legacy/auth.cpp src/legacy/fec.cpp src/legacy/browser.cpp src/legacy/monitor.cpp
+  src/legacy/duration.cpp src/legacy/frequencies.cpp src/legacy/practice.cpp
+  src/legacy/tones.cpp src/legacy/lowfer.cpp src/legacy/ticks.cpp src/legacy/clock.cpp
+  src/legacy/wwv.cpp src/legacy/lf_time.cpp src/legacy/bpc.cpp src/legacy/als.cpp
+  src/legacy/rbu.cpp src/legacy/pcsk.cpp src/legacy/wspr.cpp src/legacy/opera.cpp)
 target_include_directories(datapump_legacy PUBLIC include)
 target_link_libraries(datapump_legacy PRIVATE datapump datapump_legacy_sqi datapump_legacy_ftx)
 add_custom_target(datapump_legacy_boundary
@@ -388,7 +392,8 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     target_link_options(test_speculation PRIVATE -fsanitize=address,undefined)
   endif()
   add_test(NAME speculation COMMAND test_speculation)
-  foreach(component psk olivia session simulation morse browser discovery fec auth ftx monitor)
+  foreach(component psk olivia session simulation morse browser discovery fec auth ftx monitor
+          duration frequencies practice tones lowfer ticks clock wwv lf_time bpc als rbu pcsk wspr opera)
     add_executable(test_legacy_${component} tests/test_legacy_${component}.cpp)
     target_link_libraries(test_legacy_${component} PRIVATE datapump_legacy)
     add_test(NAME legacy_${component} COMMAND test_legacy_${component})
@@ -402,7 +407,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   add_executable(test_gui_legacy tests/test_gui_legacy.cpp)
   target_link_libraries(test_gui_legacy PRIVATE datapump_gui_application datapump_legacy datapump)
   add_test(NAME gui_legacy COMMAND test_gui_legacy)
-  foreach(component plots keys qth world_map stations)
+  foreach(component plots keys qth world_map stations clock)
     add_executable(test_gui_legacy_${component} tests/test_gui_legacy_${component}.cpp)
     target_link_libraries(test_gui_legacy_${component} PRIVATE datapump_gui_application datapump_legacy datapump)
     add_test(NAME gui_legacy_${component} COMMAND test_gui_legacy_${component})

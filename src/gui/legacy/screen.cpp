@@ -20,11 +20,11 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_map_contestia);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_practice_status);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
-        (command>=Command::legacy_open_keys&&command<=Command::legacy_map_clear);
+        (command>=Command::legacy_open_keys&&command<=Command::legacy_practice_clear);
 }
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
@@ -60,7 +60,13 @@ const std::vector<Control>& screen() {
             c.help="Ctrl+Enter transmits. Enter inserts a newline. Cancellation keeps the draft.";return c;}(),
         [] {auto c=placed(Kind::bitmap,Field::count,"Waterfall",Slot::legacy_waterfall);c.bitmap=Bitmap::legacy_waterfall;
             c.pointer_coordinates=true;
-            c.help="Live audio from 0 to 4 kHz. Click the red carrier marker or a decoded message to tune.";return c;}(),
+            c.wheel_up=Command::legacy_older;c.wheel_down=Command::legacy_newer;
+            c.help="Scroll through ten pages of audio history. Click a chat message to tune. Time, beacon and squelch labels are receive-only.";return c;}(),
+        action(Command::legacy_older,"Older",Slot::legacy_older),
+        action(Command::legacy_newer,"Newer",Slot::legacy_newer),
+        action(Command::legacy_live,"Live",Slot::legacy_live),
+        placed(Kind::label,Field::legacy_duration,"",Slot::legacy_duration,Page::console,
+            "Approximate airtime. Signed drafts include estimated signature and error correction. FT slot waiting is additional."),
         [] {auto c=placed(Kind::text,Field::legacy_hovered_key,"Last hovered public key",Slot::legacy_hovered_key);
             c.read_only=true;c.byte_limit=256;return c;}(),
         action(Command::legacy_quarantine_key,"Quarantine Public Key",Slot::legacy_quarantine_key,Page::console,
@@ -96,6 +102,8 @@ const std::vector<Control>& screen() {
         action(Command::legacy_approve_key,"Accept Received Key",Slot::legacy_approve_key,Page::legacy_trust),
         action(Command::legacy_reject_key,"Reject Received Key",Slot::legacy_reject_key,Page::legacy_trust),
         placed(Kind::label,Field::legacy_status,"",Slot::legacy_status,Page::legacy_trust),
+        placed(Kind::label,Field::legacy_key_duration,"",Slot::legacy_key_duration,Page::legacy_trust,
+            "Estimated airtime at the current chat modulation. Each public key has its own signature and framing."),
         placed(Kind::toggle,Field::legacy_map_ft,"FT8 / FT4",Slot::legacy_map_ft,Page::legacy_map,
             "Show received FT8 and FT4 location reports."),
         placed(Kind::toggle,Field::legacy_map_psk,"PSK",Slot::legacy_map_psk,Page::legacy_map,
@@ -108,13 +116,46 @@ const std::vector<Control>& screen() {
             "Show received Morse location reports."),
         action(Command::legacy_map_clear,"Clear map",Slot::legacy_map_clear,Page::legacy_map,
             "Clear the received location reports."),
+        [] {auto c=placed(Kind::text,Field::legacy_time_review,"Radio time correction (unauthenticated)",Slot::legacy_time_review,Page::legacy_map,
+            "Positive advances the system clock. Radio propagation, receiver and capture latency can bias the estimate. Only hold verified live input.");
+            c.multiline=true;c.read_only=true;return c;}(),
+        action(Command::legacy_hold_time,"Hold latest time",Slot::legacy_hold_time,Page::legacy_map,
+            "Freeze this observation for review. The estimate advances with elapsed time."),
+        action(Command::legacy_sync_clock,"Sync system clock",Slot::legacy_sync_clock,Page::legacy_map,
+            "Apply the reviewed correction to this computer. This requires system clock permission."),
         [] {auto c=placed(Kind::bitmap,Field::count,"Received QTH locations",Slot::legacy_map,Page::legacy_map);
             c.bitmap=Bitmap::legacy_map;c.pointer_coordinates=true;c.wide_bitmap=true;
             c.help="Select a location marker to inspect its received report. Locations are self-reported.";return c;}(),
         placed(Kind::list,Field::legacy_map_list,"Received location reports",Slot::legacy_map_list,Page::legacy_map,
             "Select a report to highlight its location on the map."),
         [] {auto c=placed(Kind::text,Field::legacy_map_detail,"Selected report",Slot::legacy_map_detail,Page::legacy_map);
-            c.read_only=true;c.multiline=true;c.byte_limit=4096;return c;}()
+            c.read_only=true;c.multiline=true;c.byte_limit=4096;return c;}(),
+        placed(Kind::choice,Field::legacy_frequency_group,"Show stations",Slot::legacy_frequency_group,Page::legacy_radio),
+        placed(Kind::choice,Field::legacy_shift_oscillator,"Shift oscillator · IC-7100 dial",Slot::legacy_shift_oscillator,Page::legacy_radio,
+            "Select a radio dial frequency or enter a custom value in Hz. The app does not control the radio."),
+        [] {auto c=placed(Kind::text,Field::legacy_dial,"Custom dial (Hz)",Slot::legacy_dial,Page::legacy_radio);
+            c.byte_limit=20;return c;}(),
+        placed(Kind::choice,Field::legacy_sideband,"Radio mode",Slot::legacy_sideband,Page::legacy_radio),
+        placed(Kind::list,Field::legacy_frequencies,"Calling and reference frequencies · select a row to load its settings",Slot::legacy_frequencies,
+            Page::legacy_radio,"Dial and audio frequencies are distinct. Confirm local band plans and listen before transmitting."),
+        [] {auto c=placed(Kind::text,Field::legacy_rf_detail,"Radio tuning · set the physical dial manually",Slot::legacy_rf_detail,Page::legacy_radio);
+            c.multiline=true;c.read_only=true;c.byte_limit=2048;return c;}(),
+        placed(Kind::choice,Field::legacy_practice_wpm,"Speed (WPM)",Slot::legacy_practice_wpm,Page::legacy_practice),
+        placed(Kind::choice,Field::legacy_practice_pitch,"Pitch (Hz)",Slot::legacy_practice_pitch,Page::legacy_practice),
+        placed(Kind::choice,Field::legacy_practice_device,"Practice output · speakers or headphones only",Slot::legacy_practice_device,Page::legacy_practice),
+        placed(Kind::toggle,Field::legacy_practice_audio,"Local sidetone",Slot::legacy_practice_audio,Page::legacy_practice,
+            "Check the output before enabling sound. Audio sent to a radio or picked up by its microphone could trigger VOX."),
+        placed(Kind::label,Field::count,"Focus the key and hold Space or press the key with the mouse. Keep VOX off during practice.",Slot::legacy_practice_help,Page::legacy_practice),
+        [] {auto c=action(Command::legacy_practice_key,"Straight key · hold Space",Slot::legacy_practice_key,Page::legacy_practice);
+            c.release=Command::legacy_practice_release;return c;}(),
+        action(Command::legacy_practice_dot,"Dot  .",Slot::legacy_practice_dot,Page::legacy_practice),
+        action(Command::legacy_practice_dash,"Dash  –",Slot::legacy_practice_dash,Page::legacy_practice),
+        action(Command::legacy_practice_clear,"Clear practice",Slot::legacy_practice_clear,Page::legacy_practice),
+        [] {auto c=placed(Kind::text,Field::legacy_practice_marks,"Current character",Slot::legacy_practice_marks,Page::legacy_practice);
+            c.read_only=true;return c;}(),
+        [] {auto c=placed(Kind::text,Field::legacy_practice_text,"Your Morse practice",Slot::legacy_practice_text,Page::legacy_practice);
+            c.read_only=true;c.multiline=true;c.follow_tail=true;c.font_size=18;c.byte_limit=4096;return c;}(),
+        placed(Kind::label,Field::legacy_practice_status,"",Slot::legacy_practice_status,Page::legacy_practice)
     };
     return controls;
 }

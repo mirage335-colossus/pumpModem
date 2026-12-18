@@ -151,6 +151,13 @@ struct Bridge::Impl {
     std::map<std::string,std::uint64_t> identities;
     std::map<std::string,std::uint64_t> retained;
     std::map<std::uint64_t,Target> targets;
+    // Only an admitted press can be released. Keep the declaration alive
+    // across presentation changes so a withdrawn button cannot leave a key down.
+    std::map<std::uint64_t,ui::Control> pressed;
+    void release_pressed() {
+        for(const auto& [id,control]:pressed)app.press(control,false);
+        pressed.clear();
+    }
     std::map<std::string,unsigned> occurrences;
     std::string signature;
     std::string previous_payload;
@@ -243,6 +250,7 @@ struct Bridge::Impl {
            <<",\"overlay\":"<<(overlay?"true":"false")<<",\"row\":"<<c.row
            <<",\"stretch\":"<<c.stretch<<",\"multiline\":"<<(c.multiline?"true":"false")
            <<",\"readOnly\":"<<(c.read_only?"true":"false")<<",\"byteLimit\":"<<c.byte_limit
+           <<",\"momentary\":"<<(c.release!=ui::Command::none?"true":"false")
            <<",\"styledText\":"<<(c.styled_text?"true":"false")
            <<",\"followTail\":"<<(c.follow_tail?"true":"false")<<",\"activateOnSelect\":"<<(c.activate_on_select?"true":"false")
            <<",\"submit\":"<<(c.submit!=ui::Command::none?"true":"false")
@@ -446,11 +454,12 @@ struct Bridge::Impl {
 Bridge::Bridge(Application& application):impl_(std::make_unique<Impl>(application)) {
     application.enable_service_completions(true);application.set_local_key_files_available(false);
 }
-Bridge::~Bridge() {impl_->app.enable_service_completions(false);}
+Bridge::~Bridge() {impl_->release_pressed();impl_->app.enable_service_completions(false);}
 std::uint64_t Bridge::generation() const {return impl_->epoch;}
 std::uint64_t Bridge::last_sequence() const {return impl_->sequence;}
 void Bridge::reconnect() {
     auto& s=*impl_;
+    s.release_pressed();
     if(const auto* request=s.services.next()) {
         ui::ServiceResult result{request->id,true,{},{}};
         if(s.services.complete(result))s.app.complete_service(std::move(result));
@@ -470,7 +479,10 @@ std::string Bridge::snapshot(int width,int height) {
     auto& s=*impl_;const auto sizing=s.app.window_sizing();
     s.width=std::clamp(width,sizing.min_width,4096);s.height=std::clamp(height,sizing.min_height,4096);
     s.synchronize_services();
-    if(s.initialized&&s.current_signature()!=s.signature)++s.epoch;
+    if(s.initialized&&s.current_signature()!=s.signature) {
+        s.release_pressed();++s.epoch;
+    }
+    if(s.service_id)s.release_pressed();
     s.retained.clear();s.targets.clear();s.occurrences.clear();s.document_occurrences.clear();s.used_bitmaps.clear();
     s.node_measures.clear();for(auto& [key,value]:s.text_measures)value.used=false;
     std::ostringstream body;
@@ -521,6 +533,8 @@ std::string Bridge::snapshot(int width,int height) {
             <<",\"quarantineLabel\":"<<json_string(monitor->quarantine_label)
             <<",\"quarantineEnabled\":"<<(monitor->quarantine_enabled?"true":"false")
             <<",\"caption\":"<<json_string(picture.caption)
+            <<",\"wheel\":{\"up\":"<<(monitor->plot.wheel_up!=ui::Command::none?"true":"false")
+            <<",\"down\":"<<(monitor->plot.wheel_down!=ui::Command::none?"true":"false")<<'}'
             <<",\"pointerRevision\":"<<identifier(picture.revision)<<",\"bitmap\":";
         s.picture(body,"detached:"+std::to_string(id),picture.source,picture.revision,640,320);
         body<<'}';
@@ -550,7 +564,16 @@ std::string Bridge::snapshot(int width,int height) {
             <<",\"title\":"<<json_string(request->title)<<",\"value\":"<<json_string(request->value)
             <<",\"byteLimit\":"<<request->byte_limit<<'}';
     } else body<<"null";
-    body<<'}';s.identities=std::move(s.retained);s.signature=s.current_signature();s.initialized=true;
+    body<<'}';
+    for(auto it=s.pressed.begin();it!=s.pressed.end();) {
+        const auto target=s.targets.find(it->first);
+        const auto p=s.app.control(it->second);
+        if(target==s.targets.end()||!p.enabled||!p.visible||
+           (it->second.surface?!layers.enable_overlay:!layers.enable_background)) {
+            s.app.press(it->second,false);it=s.pressed.erase(it);
+        } else ++it;
+    }
+    s.identities=std::move(s.retained);s.signature=s.current_signature();s.initialized=true;
     for(auto i=s.bitmaps.begin();i!=s.bitmaps.end();) {
         if(!s.used_bitmaps.contains(i->first))i=s.bitmaps.erase(i);else ++i;
     }
@@ -569,7 +592,18 @@ Result Bridge::accept(const Event& e) {
     if((e.value.size()>maximum_text&&!extended_edit)||e.error.size()>4096)return reject("Web event exceeds input limit");
     if(e.value.size()>maximum_text&&!bounded_json_text(e.value))return reject("Web edit exceeds JSON presentation limit");
     if(!s.initialized)return reject("A full snapshot is required before input");
-    if(s.current_signature()!=s.signature) {++s.epoch;s.initialized=false;return reject("Presentation changed; obtain a fresh snapshot");}
+    // A release may arrive after the page or the button has been withdrawn.
+    // It can only undo a press already admitted for this generation and ID.
+    if(e.kind==EventKind::press&&!e.checked&&e.generation==s.epoch&&e.sequence>s.sequence) {
+        const auto down=s.pressed.find(e.target);
+        if(down!=s.pressed.end()) {
+            s.sequence=e.sequence;s.app.press(down->second,false);s.pressed.erase(down);return {true,{}};
+        }
+    }
+    if(s.current_signature()!=s.signature) {
+        s.release_pressed();++s.epoch;s.initialized=false;
+        return reject("Presentation changed; obtain a fresh snapshot");
+    }
     if(e.generation!=s.epoch)return reject("Stale web presentation generation");
     if(e.sequence==0||e.sequence<=s.sequence)return reject("Duplicate or out-of-order web event");
     // Consume every admitted envelope once, including invalid operations. A
@@ -623,6 +657,12 @@ Result Bridge::accept(const Event& e) {
             if(!monitor->quarantine_enabled)return reject("Monitor key is unavailable");
             s.app.detached_monitor_quarantine();return {true,{}};
         }
+        if(e.kind==EventKind::monitor_wheel) {
+            if((e.amount!=1&&e.amount!=-1)||
+               (e.amount>0?monitor->plot.wheel_up:monitor->plot.wheel_down)==ui::Command::none)
+                return reject("Invalid monitor wheel amount");
+            s.app.scroll_detached_monitor(e.amount);return {true,{}};
+        }
         if(e.kind!=EventKind::pointer)return reject("Input kind does not match monitor");
         const auto position=pointer(e.value);
         if(!position||position->revision!=target.pointer_revision||position->width!=target.pointer_width||
@@ -648,6 +688,11 @@ Result Bridge::accept(const Event& e) {
     if(!p.enabled||!p.visible||(c.surface?!layers.enable_overlay:!layers.enable_background))return reject("Web control is unavailable");
     const auto option=[&]{return std::any_of(state.options.begin(),state.options.end(),[&](const auto& v){return v.id==e.value&&v.enabled;});};
     switch(e.kind) {
+    case EventKind::press:
+        if(c.kind!=ui::Kind::action||c.release==ui::Command::none||!e.checked)
+            return reject("Control does not accept a momentary press");
+        if(s.pressed.contains(e.target))return reject("Control is already pressed");
+        s.app.press(c,true);s.pressed.emplace(e.target,c);break;
     case EventKind::pointer: {
         const auto position=pointer(e.value);
         if(c.kind!=ui::Kind::bitmap||!c.pointer_coordinates||!position||
@@ -691,7 +736,7 @@ Result Bridge::accept(const Event& e) {
         if(c.kind!=ui::Kind::toggle)return reject("Control is not a toggle");
         s.app.toggle(c,e.checked);break;
     case EventKind::activate:
-        if(c.kind!=ui::Kind::action)return reject("Control is not an action");
+        if(c.kind!=ui::Kind::action||c.release!=ui::Command::none)return reject("Control is not an ordinary action");
         s.app.activate(c);break;
     case EventKind::submit:
         if(c.kind!=ui::Kind::text||!s.app.submit_gesture(c,e.ctrl,e.shift))return reject("Control does not submit this gesture");

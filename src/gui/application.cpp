@@ -1,6 +1,7 @@
 #include "application.hpp"
 #include "controller.hpp"
 #include "fast/clock_command.hpp"
+#include "fast/clock_control.hpp"
 #include "fast/controller.hpp"
 #include "fast/screen.hpp"
 #include "legacy/controller.hpp"
@@ -50,7 +51,7 @@ struct Application::Impl {
             return legacy_controller.release_audio()&&!matrix_controller.active()&&controller.can_start_audio();
         },launch.simulation_only),legacy_controller([this] {
             return !fast_controller.using_device()&&!matrix_controller.using_device()&&controller.can_start_audio();
-        }),matrix_controller([this] {
+        },fast_ui::system_clock_control().set),matrix_controller([this] {
             return !fast_controller.active()&&legacy_controller.release_audio()&&controller.can_start_audio();
         },[this] {return controller.selected_matrix_key();},launch.simulation_only,[this] {return resources.history();}) {
         fast_controller.set_capture_observer(legacy_controller.observer());
@@ -382,7 +383,18 @@ void Application::activate(ui::Command command) {
     }
 }
 void Application::activate(const ui::Control& declaration) {
-    if(accepts_input(declaration))activate(declaration.command);
+    if(!accepts_input(declaration))return;
+    activate(declaration.command);
+    if(declaration.release!=ui::Command::none)activate(declaration.release);
+}
+void Application::press(const ui::Control& declaration,bool down) {
+    if(declaration.release==ui::Command::none||declaration.kind!=ui::Kind::action)return;
+    if(down) {
+        if(accepts_input(declaration))activate(declaration.command);
+    } else activate(declaration.release);
+}
+void Application::scroll_detached_monitor(int pages) {
+    if(accepts_surface(0)&&impl_->legacy_controller.monitor_open())impl_->legacy_controller.scroll_history(pages);
 }
 void Application::gesture(const ui::Control& declaration,ui::Command command) {
     if(command==ui::Command::none)return;
@@ -518,7 +530,8 @@ bool Application::page_visible(ui::Page page) const {
         if(launch.simulation_only&&page==ui::Page::matrix_transmission)return false;
         if(page==ui::Page::matrix_fhss)return field(ui::Field::matrix_fhss).selected=="fake-list";
     } else if(impl_->legacy_selected()) {
-        return page==ui::Page::console||page==ui::Page::legacy_trust||page==ui::Page::legacy_map;
+        return page==ui::Page::console||page==ui::Page::legacy_trust||page==ui::Page::legacy_map||
+            page==ui::Page::legacy_radio||page==ui::Page::legacy_practice;
     } else return false;
     const auto& definitions=ui::pages();
     const auto found=std::find_if(definitions.begin(),definitions.end(),[&](const auto& item){return item.id==page;});
@@ -751,6 +764,7 @@ std::uint64_t Application::revision() const { return impl_->controller.revision(
 std::uint64_t Application::poll_count() const { return impl_->poll_count; }
 void Application::select_page(ui::Page page) {
     if(page_visible(page)) {
+        if(impl_->page!=page)impl_->legacy_controller.practice_page(page==ui::Page::legacy_practice);
         if(impl_->matrix_selected()&&page!=impl_->page)impl_->matrix_controller.end_history_drag();
         if(impl_->page!=page&&impl_->overlay&&impl_->overlay->policy.dismiss_on_page_change)dismiss_overlay();
         impl_->page=page;

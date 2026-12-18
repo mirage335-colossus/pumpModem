@@ -195,9 +195,11 @@ int snd_pcm_open(void** pcm,const char* name,int direction,int mode) {
     *pcm=reinterpret_cast<void*>(1);s.selected=name;s.direction=direction;++s.opens;++s.live;
     if(s.after_open)s.after_open();return 0;
 }
-int snd_pcm_set_params(void*,int format,int access,unsigned channels,unsigned rate,int,unsigned) {
+int snd_pcm_set_params(void*,int format,int access,unsigned channels,unsigned rate,int,unsigned buffer_us) {
     auto& s=alsa_test::state;s.rate=rate;s.configured.emplace_back(s.selected,rate);
     s.configured_channels.push_back(channels);
+    s.requested_buffer_us.push_back(buffer_us);
+    if(buffer_us<s.minimum_buffer_us)return -22;
     if(s.after_configure)s.after_configure();
     if(format!=2 || access!=3 || (channels!=1 && channels!=2))throw std::runtime_error("expected interleaved S16 ALSA PCM");
     if(std::find(s.supported_channels.begin(),s.supported_channels.end(),channels)==s.supported_channels.end())return -22;

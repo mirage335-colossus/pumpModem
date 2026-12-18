@@ -1,0 +1,119 @@
+# Received time review
+
+A decoded broadcast time is a received observation. The map page displays
+the proposed correction in signed milliseconds. `+125 ms` means the system
+clock would advance by 125 milliseconds. `-125 ms` means it would move back.
+The source, observation age and whether the value is held appear alongside
+the correction. The preview has no absolute UTC timestamp.
+
+**Hold latest time** copies the current observation for review. Later
+decodes continue updating the latest value while the held value stays
+selected. Holding has no effect on the system clock. **Sync system clock**
+projects the held reference forward by elapsed steady time and applies that
+current target. Reviewing it for several seconds therefore does not set
+the clock to an instant several seconds in the past. Release the hold to
+return to the latest received value.
+
+The application compares elapsed wall and steady time after Hold. A change
+over 50 ms, plus the measured local clock-read interval, requires holding
+again. This covers a clock adjustment by another application while the
+operator is reviewing the preview. Successful application consumes that
+hold so repeated button presses cannot apply it again. Failure remains
+visible. The hold is consumed once the platform setter is invoked. An
+error can occur after a write, so **Hold latest time** starts a fresh review
+before retrying an unsuccessful attempt.
+
+Clock application runs in a cancellable native task. The GUI continues
+receiving signals and updating the latest observation during that work.
+Completing the task updates the held attempt's result without replacing a
+newer received observation. Hold, release and another sync stay unavailable
+while the task is running. Closing requests cancellation. A clock update
+already completed by the operating system cannot be undone by cancellation.
+
+Observations older than one hour cannot be held or applied. This is the
+same age bound used by the existing Fast clock helper. It limits reliance
+on an old local clock rate while allowing time for an operator to inspect
+the result. A future steady-clock reference, invalid source, nonfinite
+uncertainty or out-of-range calendar value is rejected. A large correction
+alone does not reject a valid signal, since the system date may be wrong.
+Historical recordings can be held and inspected when the capture owner
+marks them as historical. They cannot enable clock synchronization.
+
+## Timing accuracy
+
+Millisecond display units describe the adjustment's representation. They
+do not establish millisecond accuracy. Each decoder identifies a UTC
+reference and its sample count. The capture owner maps that sample count
+to the steady clock. Legacy capture asks for a provider timestamp at the
+first logical sample of each block. Where available, this date is mapped
+to steady time at capture and advanced to the end of the block. Undated
+audio, including detached observations of another modem, uses the callback
+arrival time. Decoder positions are measured back from that boundary so
+worker and display queues do not add a further time offset. Gaps and dial
+changes invalidate the latest reading but preserve an explicit hold.
+Propagation, receiver filters, USB audio buffering,
+resampling, capture timestamps and local clock drift can contribute error.
+Unknown complete receive-path uncertainty is displayed as **UNCALIBRATED**.
+An explicit supplied uncertainty is rounded up when shown.
+The preview uses three or four lines, each at most 68 characters. Important
+errors appear first. **Paced input** means that the capture owner observed
+plausible real-time sample delivery. A recording played at normal speed
+can satisfy that condition, so it supplies no proof of a live RF source.
+
+[NIST's radio broadcast FAQ](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv/nist-radio-broadcasts-frequently)
+distinguishes transmitter accuracy from propagation delay at the receiver.
+Its ordinary reception figures do not calibrate Data Pump's audio path.
+The more detailed
+[NIST SP 250-67 discussion](https://www.nist.gov/system/files/documents/calibrations/sp250-67.pdf)
+also distinguishes path-corrected uncertainty from casual reception.
+Its approximately one-millisecond discussion assumes propagation work
+beyond the present decoder tests. Time broadcast formats supply no Legacy
+signature. A format-valid decode does not prove the source's identity or
+that captured audio is a current radio broadcast.
+
+## Operating-system support
+
+The application injects its existing Linux or Windows clock service into
+the Legacy clock job. This shares the supported operating-system path and
+its error handling. A dated target supplies UTC microseconds together with
+the corresponding steady-clock instant. The service advances that target
+through its own permission and execution delay before applying it.
+
+The shared Linux service uses the running Data Pump executable's existing
+noninteractive privileged clock command through `sudo -n`, with an
+eight-second deadline and cancellation. Its native command calls
+[`clock_settime(CLOCK_REALTIME)`](https://man7.org/linux/man-pages/man2/clock_settime.2.html).
+The operating system must already grant the required permission. Linux
+uses the system-time permission described under
+[`CAP_SYS_TIME`](https://man7.org/linux/man-pages/man7/capabilities.7.html).
+The helper is launched with fixed argument fields through the existing
+service. It runs no shell. See the maintained
+[platform clock support](fast-mode.md#receive-time) for installation details.
+
+Windows converts UTC milliseconds to `SYSTEMTIME` and calls
+[`SetSystemTime`](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-setsystemtime).
+The process must already hold the Windows system-time privilege. The
+function's documented temporary privilege enabling is part of that API.
+Browser builds have no clock setter and keep synchronization unavailable
+while still showing the preview. A standalone review without an injected
+setter also keeps synchronization unavailable.
+
+## Checks on 18 December 2026
+
+The standalone native C++ checks use injected wall and steady clocks and
+an injected setter. They exercise positive and negative corrections,
+elapsed review time, a new source arriving during Hold, external clock
+steps in both directions, stale and historical observations, calendar
+limits, malformed metadata, unsupported platforms, permission failure,
+readback error, repeated application and a one-year date correction.
+The native GUI clock-job tests additionally delay an injected permission
+service, receive a new station during application, invalidate latest time
+without losing the hold, check cancellation and verify the four-line view.
+An additional test passes paced, synthetic PCSK225 PCM through the live
+monitor and controller, holds its correction, then initiates sync against
+an injected permission failure. No other action in that sequence requests
+a write. The failed attempt remains visible.
+The default readers are inspected without invoking their setter. No test
+changes the host clock. These checks establish the calculation and action
+boundary. They do not qualify physical time-transfer accuracy or prove
+that a particular installation has clock-setting permission.

@@ -136,7 +136,7 @@ int run(Launch launch,const HostOptions& options) {
                         if(!event.key.repeat)runtime.press_mfd_button(static_cast<unsigned>(event.key.keysym.sym-SDLK_F5)+1);
                         continue;
                     }
-                    surface::Event input;input.type=surface::Event::Type::key;input.key=key(event.key.keysym.sym);
+                    surface::Event input;input.type=surface::Event::Type::key;input.key=key(event.key.keysym.sym);input.repeat=event.key.repeat!=0;
                     input.ctrl=(modifiers&KMOD_CTRL)!=0;input.shift=(modifiers&KMOD_SHIFT)!=0;input.alt=(modifiers&KMOD_ALT)!=0;
                     if(input.ctrl&&event.key.keysym.sym==SDLK_v) {
                         std::unique_ptr<char,decltype(&SDL_free)> clipboard(SDL_GetClipboardText(),SDL_free);
@@ -154,6 +154,8 @@ int run(Launch launch,const HostOptions& options) {
                         // shared runtime also uses the key event for toggles.
                         if(input.key!=surface::Key::none||input.ctrl||input.alt)runtime.input(input);
                     }
+                } else if(!closing&&event.type==SDL_KEYUP) {
+                    surface::Event input;input.type=surface::Event::Type::key_up;input.key=key(event.key.keysym.sym);runtime.input(input);
                 } else if(!closing&&event.type==SDL_TEXTINPUT) {
                     surface::Event input;input.type=surface::Event::Type::text;input.text=event.text.text;runtime.input(input);
                 } else if(!closing) {

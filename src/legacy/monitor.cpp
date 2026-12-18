@@ -1,12 +1,22 @@
 #include "datapump/legacy/monitor.hpp"
 #include "datapump/legacy/browser.hpp"
 #include "datapump/legacy/ftx.hpp"
+#include "datapump/legacy/tones.hpp"
+#include "datapump/legacy/lowfer.hpp"
+#include "datapump/legacy/ticks.hpp"
+#include "datapump/legacy/wwv.hpp"
+#include "datapump/legacy/lf_time.hpp"
+#include "datapump/legacy/bpc.hpp"
+#include "datapump/legacy/als.hpp"
+#include "datapump/legacy/rbu.hpp"
+#include "datapump/legacy/pcsk.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/resampler.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <deque>
 #include <mutex>
 #include <stdexcept>
@@ -35,6 +45,73 @@ struct Input {
     std::vector<float> samples;
     std::uint32_t rate=0;
     std::uint64_t segment=0;
+    std::chrono::steady_clock::time_point captured{};
+};
+// Relate the decoders' common sample clock to capture, never to the time
+// at which the worker or GUI happens to consume a completed frame.
+struct RadioSignals {
+    using Steady=std::chrono::steady_clock;
+    using Report=std::function<void(double,std::string_view,std::optional<TimeFix>)>;
+    Report report;
+    std::uint64_t native_samples=0;
+    Steady::time_point end{},start{};
+    double elapsed=0;
+    bool live=true;
+    TimePreset preset;
+    double last_hla_tick=-1000;
+    ToneDecoder tones;
+    LowferDecoder lowfer;
+    TickDecoder ticks;
+    WwvDecoder wwv;
+    LfTimeDecoder lf;
+    BpcDecoder bpc;
+    AlsDecoder als;
+    RbuDecoder rbu;
+    PcskDecoder pcsk;
+    auto observation() {
+        return [this](double hz,std::string_view label){report(hz,label,{});};
+    }
+    auto reference() {
+        return [this](double hz,std::string_view label,std::int64_t utc,std::uint64_t index) {
+            using namespace std::chrono;
+            // A 100 Hz BCD signal with HLA tick evidence cannot safely
+            // inherit WWV UTC semantics. Its calendar scale is unresolved.
+            if(hz==100.&&(preset==TimePreset::hla||elapsed-last_hla_tick<70.)) {
+                report(hz,"100 Hz code - UTC source ambiguous",{});return;
+            }
+            if(preset==TimePreset::ambiguous_dcf&&label=="DCF77 AM") {
+                report(hz,"DCF-like code - select MIKES to confirm UTC",{});return;
+            }
+            const double delay=elapsed-static_cast<double>(index)/sample_rate;
+            if(delay<-.001||delay>3600.)return;
+            const auto observed=end-duration_cast<Steady::duration>(duration<double>(std::max(0.,delay)));
+            const auto seconds=static_cast<unsigned>(utc/1000%86400);
+            char suffix[24];
+            std::snprintf(suffix,sizeof suffix," %02uh%02um%02us UTC",seconds/3600,seconds/60%60,seconds%60);
+            report(hz,std::string(label)+suffix,TimeFix{std::string(label),utc,observed,live});
+        };
+    }
+    explicit RadioSignals(Report send,TimePreset selection)
+        :report(std::move(send)),preset(selection),tones(observation()),lowfer(observation()),
+         ticks([this](double hz,std::string_view label) {
+             if(hz==1800.)last_hla_tick=elapsed;
+             report(hz,label,{});
+         }),
+         wwv(reference()),lf(reference(),1000.,selection==TimePreset::mikes),bpc(reference()),als(reference()),rbu(reference()),pcsk(reference()) {}
+    void capture(const Input& block) {
+        using namespace std::chrono;
+        end=block.captured;
+        if(!native_samples)start=end-duration_cast<Steady::duration>(duration<double>(double(block.samples.size())/block.rate));
+        native_samples+=block.samples.size();
+        elapsed=double(native_samples)/block.rate;
+        // Timestamp jitter and buffering remain uncalibrated. A discontinuous
+        // or accelerated source must never qualify as a live clock reference.
+        if(std::abs(duration<double>(end-start).count()-elapsed)>.5)live=false;
+    }
+    void push(std::span<const float> pcm) {
+        tones.push(pcm);ticks.push(pcm);lowfer.push(pcm);
+        wwv.push(pcm);lf.push(pcm);bpc.push(pcm);als.push(pcm);rbu.push(pcm);pcsk.push(pcm);
+    }
 };
 struct Delivery {
     std::uint64_t segment=0;
@@ -56,6 +133,7 @@ struct State {
     std::atomic<std::uint64_t> configuration=1;
     std::atomic<unsigned> squelch=1;
     std::atomic<bool> historical=false;
+    std::atomic<TimePreset> time_preset=TimePreset::automatic;
     std::atomic<bool> enabled=false,closing=false,running=false,input_lost=false,faulted=false;
     std::atomic<std::uint64_t> segment=1,minimum_valid_segment=1;
     std::atomic<Reason> reason=Reason::disabled,loss_reason=Reason::input_loss;
@@ -94,7 +172,7 @@ struct State {
         output.status=reason_text(reason.load(std::memory_order_relaxed));
         if(reason.load(std::memory_order_relaxed)==Reason::decode_error&&!error.empty())output.status+=" - "+error;
     }
-    void observe(std::span<const float> pcm,std::uint32_t rate) noexcept {
+    void observe(std::span<const float> pcm,std::uint32_t rate,std::chrono::steady_clock::time_point captured) noexcept {
         if(!enabled.load(std::memory_order_acquire)||closing.load(std::memory_order_relaxed)||faulted.load(std::memory_order_relaxed))return;
         // Ordinary observer callbacks are serial under the single audio-owner
         // contract. Fail visibly if a provider violates that contract.
@@ -140,7 +218,7 @@ struct State {
                write-head.load(std::memory_order_acquire)>=input.size()) {
                 invalidate(Reason::input_loss);changed.notify_all();return;
             }
-            Input next{std::vector<float>(pcm.begin(),pcm.end()),rate,segment.load(std::memory_order_acquire)};
+            Input next{std::vector<float>(pcm.begin(),pcm.end()),rate,segment.load(std::memory_order_acquire),captured};
             input[write%input.size()]=std::move(next);
             queued_samples.fetch_add(pcm.size(),std::memory_order_relaxed);
             tail.store(write+1,std::memory_order_release);changed.notify_all();
@@ -148,7 +226,7 @@ struct State {
             invalidate(Reason::input_loss);changed.notify_all();
         }
     }
-    void detection(std::uint64_t epoch,Config config,std::string_view text) {
+    void detection(std::uint64_t epoch,Config config,std::string_view text,bool observation=false,std::optional<TimeFix> time={}) {
         if(text.empty()||!valid(epoch))return;
         std::lock_guard lock(output_mutex);
         if(!enabled.load(std::memory_order_acquire)||closing.load(std::memory_order_relaxed)||!valid(epoch))return;
@@ -157,7 +235,7 @@ struct State {
             pending.clear();output.detections.clear();retained_text=retained_events=0;
             invalidate(Reason::text_loss);changed.notify_all();return;
         }
-        output.detections.push_back({config,std::string(text)});retained_text+=text.size();++retained_events;
+        output.detections.push_back({config,std::string(text),observation,std::move(time)});retained_text+=text.size();++retained_events;
     }
     void audio(std::uint64_t epoch,std::span<const float> pcm,bool overloaded) {
         if(!valid(epoch))return;
@@ -206,6 +284,7 @@ struct Monitor::Impl {
                 struct Finished {std::shared_ptr<State> s;~Finished(){s->running.store(false,std::memory_order_release);}} finished{s};
                 std::unique_ptr<SignalBrowser> browser;
                 std::unique_ptr<FtxBrowser> ftx;
+                std::unique_ptr<RadioSignals> radio;
                 std::unique_ptr<audio::Resampler> resampler;
                 std::uint64_t local_segment=0;
                 std::uint32_t local_rate=0;
@@ -217,7 +296,7 @@ struct Monitor::Impl {
                         if(!s->pop(next)) {
                             if(!s->valid(local_segment)) {
                                 local_segment=s->minimum_valid_segment.load(std::memory_order_acquire);
-                                browser.reset();ftx.reset();resampler.reset();local_rate=0;
+                                browser.reset();ftx.reset();radio.reset();resampler.reset();local_rate=0;
                             }
                             std::unique_lock lock(s->wait_mutex);
                             // Producer notification needs no mutex. The short
@@ -235,14 +314,14 @@ struct Monitor::Impl {
                         if(!s->valid(next.segment))continue;
                         if(next.samples.empty()) {
                             if(!next.rate&&browser)browser->flush();
-                            browser.reset();ftx.reset();resampler.reset();local_rate=next.rate;local_segment=next.segment;
+                            browser.reset();ftx.reset();radio.reset();resampler.reset();local_rate=next.rate;local_segment=next.segment;
                             std::lock_guard lock(s->output_mutex);
                             s->sync_output(local_segment);s->output.active=false;
                             s->output.status=reason_text(next.rate?Reason::stream_start:Reason::stream_end);
                             continue;
                         }
                         if(next.segment!=local_segment||next.rate!=local_rate) {
-                            browser.reset();ftx.reset();resampler.reset();local_rate=next.rate;local_segment=next.segment;
+                            browser.reset();ftx.reset();radio.reset();resampler.reset();local_rate=next.rate;local_segment=next.segment;
                         }
                         if(std::any_of(next.samples.begin(),next.samples.end(),[](float sample){return !std::isfinite(sample);})) {
                             s->invalidate(Reason::input_loss);continue;
@@ -252,8 +331,13 @@ struct Monitor::Impl {
                             const auto decoded=[s,epoch](Config config,std::string_view text) {s->detection(epoch,config,text);};
                             browser=std::make_unique<SignalBrowser>(level,decoded);
                             ftx=std::make_unique<FtxBrowser>(historical,decoded);
+                            radio=std::make_unique<RadioSignals>([s,epoch](double hz,std::string_view label,std::optional<TimeFix> time){
+                                Config location;location.carrier_hz=hz;
+                                s->detection(epoch,location,label,true,std::move(time));
+                            },s->time_preset.load());
                             if(local_rate!=sample_rate)resampler=std::make_unique<audio::Resampler>(local_rate,sample_rate);
                         }
+                        radio->capture(next);
                         auto feed=[&](std::span<const float> pcm) {
                             while(!pcm.empty()&&!stop.stop_requested()&&s->valid(local_segment)) {
                                 execution::checkpoint();
@@ -261,6 +345,7 @@ struct Monitor::Impl {
                                 browser->push(part);
                                 if(stop.stop_requested()||!s->valid(local_segment))break;
                                 ftx->push(part);
+                                radio->push(part);
                                 s->audio(local_segment,part,browser->overloaded());pcm=pcm.subspan(part.size());
                             }
                         };
@@ -294,8 +379,22 @@ struct Monitor::Impl {
 Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
 Monitor::~Monitor()=default;
 audio::CaptureMonitor Monitor::observer() const {
+    return [send=timed_observer()](std::span<const float> pcm,std::uint32_t rate) {
+        send(pcm,rate,std::chrono::steady_clock::now());
+    };
+}
+Monitor::TimedObserver Monitor::timed_observer() const {
     std::weak_ptr<State> weak=impl_->state;
-    return [weak](std::span<const float> pcm,std::uint32_t rate) {if(auto state=weak.lock())state->observe(pcm,rate);};
+    return [weak](std::span<const float> pcm,std::uint32_t rate,std::chrono::steady_clock::time_point end) {
+        if(auto state=weak.lock())state->observe(pcm,rate,end);
+    };
+}
+void Monitor::retune(TimePreset preset) {
+    auto& s=*impl_->state;
+    s.time_preset.store(preset);
+    s.configuration.fetch_add(1,std::memory_order_release);
+    s.invalidate(Reason::waiting);
+    s.changed.notify_all();
 }
 void Monitor::configure(bool enabled,unsigned squelch,bool historical_search) {
     if(squelch>2)throw std::invalid_argument("Unknown Legacy monitor squelch");
@@ -327,6 +426,9 @@ MonitorSnapshot Monitor::poll() {
         }else {result.detections=std::move(s.output.detections);s.output.detections.clear();}
         for(const auto& detection:result.detections)s.retained_text-=detection.text.size();
         s.retained_events-=result.detections.size();
+        result.capture_segment=s.segment.load(std::memory_order_acquire);
+        if(result.segment!=result.capture_segment)
+            for(auto& detection:result.detections)detection.time.reset();
         result.loss=s.loss.load(std::memory_order_acquire);
         if(result.loss) {
             const auto* warning=reason_text(s.loss_reason.load(std::memory_order_acquire));

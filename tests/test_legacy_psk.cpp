@@ -13,7 +13,7 @@
 using namespace datapump::legacy;
 namespace {
 void require(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
-std::size_t period(Config c) {return c.mode==Mode::bpsk125?64:c.mode==Mode::bpsk63?128:256;}
+std::size_t period(Config c) {return static_cast<std::size_t>(sample_rate/psk_baud(c.mode));}
 std::vector<float> transmit(Config c,const std::string& text,std::size_t chunk=173) {
     std::string sent;
     auto tx=detail::psk_transmitter(c,text,[&](std::string_view s){sent+=s;});
@@ -81,6 +81,7 @@ void vectors(Config c) {
     const auto n=period(c);
     const auto pcm=transmit(c,known);
     require(pcm.size()==16384+bits.size()*n,"PSK wire duration differs from standard varicode");
+    require(pcm.size()==detail::psk_samples(c,known),"PSK duration estimate differs from emitted audio");
     require(pcm==transmit(c,known,1),"PSK TX changes with read chunk sizes");
     // Independently extract the sign at every symbol boundary. The waveform is
     // at its prior phase at that boundary; the next boundary exposes this bit.
@@ -155,8 +156,8 @@ void long_noise_rejection(Config c) {
         carrier[i]=static_cast<float>(.2*std::cos(2*std::numbers::pi*c.carrier_hz*i/sample_rate));
     require(receive(c,carrier).empty(),"steady carrier manufactured PSK text");
 }
-void qpsk() {
-    Config c{Mode::qpsk31,1500};
+void qpsk(Mode mode) {
+    Config c{mode,1500};
     const std::string message="CQ de N0CALL Test 123 % Z p\nThe quick brown fox jumps over the lazy dog.";
     require(receive(c,transmit(c,message))==message,"Coded QPSK31 lost text or its last character");
     // This printable group has 24 successive positive real projections
@@ -164,6 +165,13 @@ void qpsk() {
     // consecutive characters on an otherwise noiseless channel.
     const std::string labelled="CQ DE K1ABC 2Ylc79MZG94Hrt4yTz7HhDkudDBgkaKcwc ABC123 hello.";
     require(receive(c,transmit(c,labelled))==labelled,"QPSK data mistaken for a steady postamble");
+    std::mt19937 attachment_random(22891);
+    std::string attachment="\n\n\n-signed- SQIsign\nCQ DE K1ABC 73\nDPF1.-signature-.";
+    for(unsigned i=0;i<720;++i)attachment+="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[attachment_random()%64];
+    attachment+='\n';
+    const auto attachment_pcm=transmit(c,attachment);
+    require(receive(c,attachment_pcm,1)==attachment,"QPSK profile lost printable authentication data");
+    require(attachment_pcm.size()==detail::psk_samples(c,attachment),"QPSK attachment duration differs");
     // Independent differential-phase table from the published five-bit code,
     // driven by wire bits for 'e aZp'. Test both receiver sideband polarities.
     constexpr unsigned rotations[]{2,1,3,0,3,0,2,1,0,3,1,2,1,2,0,3,1,2,0,3,0,3,1,2,3,0,2,1,2,1,3,0};
@@ -175,8 +183,8 @@ void qpsk() {
         for(const char bit:bits) {
             state=((state<<1)|static_cast<unsigned>(bit=='1'))&31;
             const double target=previous+polarity*rotations[state]*std::numbers::pi/2;
-            for(std::size_t i=0;i<256;++i) {
-                const double blend=.5-.5*std::cos(std::numbers::pi*i/256);
+            for(std::size_t i=0;i<period(c);++i) {
+                const double blend=.5-.5*std::cos(std::numbers::pi*i/period(c));
                 // Interpolate the two I/Q endpoints independently, as an
                 // independent cosine-shaped reference modem would do.
                 pcm.push_back(static_cast<float>(.24*((1-blend)*std::cos(phase+previous)+blend*std::cos(phase+target))));
@@ -189,6 +197,22 @@ void qpsk() {
             auto detuned=c;detuned.carrier_hz+=mismatch;
             require(receive(detuned,pcm,509)=="e aZp","QPSK31 failed a small receiver tuning error");
         }
+    }
+    const auto pcm=transmit(c,message);
+    require(pcm.size()==detail::psk_samples(c,message),"PSK duration estimator differs from emitted audio");
+    long_noise_rejection(c);
+    if(mode!=Mode::qpsk31) {
+        const auto filename=mode==Mode::qpsk63?"qpsk63-fldigi-4.2.06.s16le":"qpsk125-fldigi-4.2.06.s16le";
+        const auto file=std::filesystem::path(__FILE__).parent_path()/"fixtures/legacy"/filename;
+        std::ifstream in(file,std::ios::binary);require(bool(in),"Independent QPSK capture missing");
+        std::vector<float> external;unsigned char bytes[2];
+        while(in.read(reinterpret_cast<char*>(bytes),2)) {
+            const auto bits=unsigned(bytes[0])|(unsigned(bytes[1])<<8);
+            external.push_back(static_cast<float>((bits<32768?int(bits):int(bits)-65536)/32760.));
+        }
+        require(in.eof()&&!in.gcount(),"Independent QPSK capture truncated");
+        require(receive(c,external,137)=="CQ de N0CALL Test 123 % Z p","Independent QPSK63/125 capture failed");
+        return;
     }
     const auto wikipedia=legacy_test::wikipedia_psk();
     c.carrier_hz=1006.6;
@@ -219,9 +243,39 @@ static void distant_attachment() {
     }
 }
 
+static void sparse_transitions() {
+    // '!' is nine ones followed by its two-bit delimiter. Its repeated
+    // clock line is weaker than the mixed text used for acquisition.
+    const auto message=std::string("CQ ")+std::string(38,'!')+" END\n";
+    for(const auto mode:{Mode::bpsk31,Mode::bpsk63,Mode::bpsk125,Mode::qpsk31,Mode::qpsk63,Mode::qpsk125}) {
+        const Config config{mode,1500};
+        require(receive(config,transmit(config,message),173)==message,
+            "Sparse-transition varicode lost repeated punctuation");
+    }
+}
+
+static void mismatched_rates() {
+    std::mt19937 random(12235);
+    std::string wire="\n\n\n-signed- SQIsign\nCQ DE N0CALL see you\nDPF1.-signature-.";
+    for(unsigned i=0;i<768;++i) {
+        wire+="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[random()%64];
+        if(i%128==127)wire+=".-signature-.";
+    }
+    wire+='\n';
+    for(const double carrier:{1500.,562.5,437.5}) {
+        const Config source{Mode::bpsk125,carrier};
+        const auto pcm=transmit(source,wire);
+        require(receive(source,pcm,509)==wire,"Matched BPSK125 lost a signed-style record");
+        for(const auto mode:{Mode::bpsk31,Mode::bpsk63})for(const auto offset:{0.,-15.625,15.625,31.25,125.})
+            require(receive({mode,carrier+offset},pcm,173).empty(),"Faster PSK aliased into a slower tuned receiver");
+    }
+}
+
 int main() {try {
+    sparse_transitions();
+    mismatched_rates();
     distant_attachment();
-    qpsk();
+    for(const auto mode:{Mode::qpsk31,Mode::qpsk63,Mode::qpsk125})qpsk(mode);
     vectors({Mode::bpsk63,1500});
     long_noise_rejection({Mode::bpsk63,1500});
     for(const auto mode:{Mode::bpsk31,Mode::bpsk125}) {

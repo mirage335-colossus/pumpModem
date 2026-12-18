@@ -157,6 +157,27 @@ std::string readable_text(std::string_view text) {
     }
     result+='\n';return result;
 }
+std::string estimated_attachment(std::string_view content,bool key) {
+    if(key&&(content.empty()||content.size()>180))invalid();
+    std::string result=key?"-pubkey- "+std::string(content)+"\n":readable_text(content);
+    // Three header bytes, 32-byte identity, 16-byte nonce, data and 200-byte
+    // signature. A key announcement also includes the 83-byte public key.
+    std::size_t remaining=251+content.size()+(key?83:0),group=0,position=0;
+    result+="DPF1";
+    while(remaining) {
+        const auto n=std::min(payload_per_word,remaining);
+        remaining-=n;
+        for(std::size_t word=n+header_bytes+parity;word;) {
+            const auto data=std::min(word,group_bytes);
+            if(group++%4==0)result+=key?".-pubkey-":".-signature-";
+            result+='.';
+            // 3-byte coordinates, coded group and CRC16, without padding.
+            for(std::size_t i=0;i<((data+5)*8+5)/6;++i)result+=alphabet[position++%alphabet.size()];
+            word-=data;
+        }
+    }
+    return result;
+}
 std::string on_air(std::string_view canonical) {
     const auto coded=protect(canonical);
     const auto parts=fields(canonical);

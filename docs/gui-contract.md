@@ -16,7 +16,7 @@ settings. Mode changes and pending key loads preserve active intent without
 starting a session with a different key. Robust Modem is retired. See the
 [retirement record](robust-retirement.md).
 
-Legacy has **Console**, **Web of trust** and **World map** tabs. Frequency, callsign,
+Legacy has **Console**, **Web of trust**, **World map**, **Frequencies** and **Morse practice** tabs. Frequency, callsign,
 signing identity, draft, receive policy and trust handling belong to the shared
 controller. The [Legacy guide](legacy-modem.md) describes the visible behavior.
 On-air signature and key data remains visible in the bounded transcript.
@@ -28,6 +28,15 @@ the adapter painted. Text hits carry a byte offset into a specific filtered
 transcript revision. Stale hits cannot select a replacement signer. A verified
 message carries a trusted fingerprint, while display filenames are obtained
 locally. Revocation removes the style and hover target from retained messages.
+Receive-only signal annotations have no chat tuning target. The main and
+detached waterfalls share a bounded history and one scroll position.
+Momentary controls declare separate press and release commands. Adapters
+suppress repeated key-down events and release on focus loss, cancellation
+or withdrawal. The straight key is scoped to the practice page. Its audio
+is opt-in and separate from chat playback. The radio clock controls accept
+only decoded observations. A user must hold one before requesting a write
+through the shared dated platform service.
+
 The detached monitor uses the same controller and one capture observer.
 Its presence must not reserve hardware against a foreground live modem.
 The [World map](legacy-world-map.md) shares one received-report history,

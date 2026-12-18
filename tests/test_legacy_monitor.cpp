@@ -12,9 +12,9 @@
 #include <thread>
 
 #ifndef DATAPUMP_LEGACY_MONITOR_NATIVE
-// Decoder substitutes keep this test focused on the actual asynchronous
-// monitor, ownership, rate conversion and continuity contract. Codec and
-// simultaneous-signal correctness have their own sampled-audio tests.
+#include "legacy_wwv_fixture.hpp"
+// Substitute the chat and FT receivers only. The radio observation bank,
+// conversion, capture queue and asynchronous handoff run their native code.
 namespace fixture {
 std::mutex mutex;
 std::condition_variable changed;
@@ -78,10 +78,18 @@ void lifecycle_and_drain() {
     observer(block,8000);check(fixture::browsers==0&&monitor.poll().detections.empty(),"Disabled monitor started DSP or retained audio");
     monitor.configure(true,1,false);check(fixture::browsers==0,"Monitor allocated decoders before receiving audio");
     observer({},8000);const auto first_segment=monitor.poll().segment;
-    observer(block,8000);monitor.poll();until([]{return fixture::ft_pushes.load()==1;});
-    const auto state=monitor.poll();
+    observer(block,8000);
+    // A decoder callback may precede the bank finishing this block. Keep
+    // incremental text while waiting for publication of the actual PCM.
+    MonitorSnapshot state;
+    std::vector<Detection> decoded;
+    until([&] {
+        state=monitor.poll();
+        for(auto& event:state.detections)decoded.push_back(std::move(event));
+        return state.active;
+    });
     check(state.active&&state.recent_samples.size()==400&&state.recent_samples[0]==.1f,"Monitor lost or changed native-rate PCM");
-    check(state.detections.size()==1&&state.detections[0].text=="DPF1.literal\n"&&state.detections[0].config.carrier_hz==1234,"Monitor lost text framing or decoder configuration");
+    check(fixture::ft_pushes==1&&decoded.size()==1&&decoded[0].text=="DPF1.literal\n"&&decoded[0].config.carrier_hz==1234,"Monitor lost text framing or decoder configuration");
     check(state.segment==first_segment&&fixture::dsp_thread!=std::this_thread::get_id(),"Monitor decoded on capture caller or changed a continuous segment");
     check(monitor.poll().detections.empty(),"Polling replayed consumed text events");
     observer({},0);MonitorSnapshot ended;
@@ -135,6 +143,81 @@ void resampled_audio() {
     }
     std::vector<float> native(400,.3f);observer(native,8000);until([&]{return monitor.poll().segment>before.segment;});
     close(monitor);
+}
+void broadcast_time(unsigned rate,std::size_t chunk,std::chrono::milliseconds delay) {
+    using namespace std::chrono;
+    using namespace wwv_fixture;
+    fixture::reset();fixture::emit=false;
+    const bool test_gap=rate==sample_rate;
+    std::vector<Bits> frames;
+    for(unsigned i=0;i<(test_gap?6:3);++i)frames.push_back(frame(26,352,6,30+i));
+    auto pcm=audio(frames,Sound{.skip=58.5,.other_tones=true},rate);
+    pcm.resize(pcm.size()+rate); // Drain detector lookahead before reading results.
+    Monitor monitor;monitor.configure(true,1,false);
+    const auto observe=monitor.timed_observer();
+    const auto epoch=steady_clock::now()-15min;
+    constexpr std::int64_t calendar=1797575400000; // 2026-12-18 06:30 UTC
+    const auto end_at=[&](std::size_t n) {
+        return epoch+58500ms+duration_cast<steady_clock::duration>(duration<double>(double(n)/rate))+delay;
+    };
+    observe({},rate,end_at(0));
+    std::size_t at=0;
+    const auto converted=[&]{return std::uint64_t(at)*sample_rate/rate;};
+    const auto feed=[&](std::size_t limit) {
+        // Pace only by the queue bound. Seconds of synthetic input pass in
+        // milliseconds, well separated from the artificial capture epoch.
+        while(at<limit) {
+            const auto n=std::min(chunk,limit-at);
+            observe(std::span(pcm).subspan(at,n),rate,end_at(at+n));
+            if(!at)monitor.poll();
+            at+=n;
+            until([&]{return fixture::samples.load()+sample_rate>=converted();});
+        }
+        until([&]{return fixture::samples.load()+256>=converted();});
+    };
+    feed(test_gap?rate*243/2:pcm.size());
+    const auto first=monitor.poll();
+    check(!first.loss,"Radio signal bank overran the monitor queue");
+    unsigned fixes=0;
+    for(const auto& event:first.detections)if(event.time) {
+        const auto& fix=*event.time;
+        check(event.observation&&event.config.carrier_hz==100&&event.text=="WWV/WWVH 06h32m59s UTC"&&
+              fix.source=="WWV/WWVH"&&fix.utc_ms==calendar+179000&&fix.live,
+              "Wrong source, calendar or cadence in the shared signal bank");
+        check(abs(fix.observed-(epoch+179s+delay))<=15ms,
+              "UTC anchor changed with device rate, callback size or processing delay");
+        ClockReview clock({[]{return calendar+370000-75;},[&]{return epoch+370s;},
+                           [](std::int64_t){throw std::runtime_error("Clock write during preview");}});
+        clock.receive(fix);clock.hold();
+        check(std::abs(std::stoi(clock.preview())-(75-delay.count()))<=15,
+              "Held correction did not account for elapsed time or capture bias");
+        ++fixes;
+    }
+    check(fixes==1,"Lost or competing time references from a single WWV broadcast");
+    if(test_gap) {
+        // A fresh stream lacks the marker just before 06:33. No new pair
+        // can be complete until 06:35:59. End it before fetching the result.
+        observe({},rate,end_at(at));
+        feed(pcm.size());
+        observe({},0,end_at(at));
+        const auto ended=monitor.poll();
+        unsigned labels=0;
+        for(const auto& event:ended.detections) {
+            check(!event.time,"An old segment retained an actionable time after capture ended");
+            if(event.text.starts_with("WWV/WWVH")) {
+                check(event.text=="WWV/WWVH 06h35m59s UTC","Time before the gap corroborated a later frame");
+                ++labels;
+            }
+        }
+        check(ended.segment>first.segment&&ended.loss&&labels==1,
+              "Capture gap lost the fresh time label or joined frames across a discontinuity");
+    }
+    close(monitor);
+}
+void broadcast_times() {
+    broadcast_time(8000,1793,0ms);
+    broadcast_time(44100,7339,120ms);
+    broadcast_time(48000,22117,0ms);
 }
 void gaps_and_bounds() {
     fixture::reset();Monitor monitor;monitor.configure(true,1,false);const auto observer=monitor.observer();
@@ -233,6 +316,7 @@ int main() {
         run("gap deliveries",published_text_survives_gap);
         run("clean end drain",clean_end_drains_admitted_pcm);
         run("resampling",resampled_audio);
+        run("broadcast time",broadcast_times);
         run("input bounds",gaps_and_bounds);
         run("capture discontinuity",in_stream_gap_latches_loss);
         run("queue contention",producer_consumer_contention);

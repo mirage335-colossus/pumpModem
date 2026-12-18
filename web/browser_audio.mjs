@@ -96,6 +96,10 @@ export class BrowserAudio {
     }
     startPlayback(message) {
         this.playbackStream=String(message.stream);this.failedPlayback=null;
+        // Only playback_start uses -1 to request local, unscheduled key
+        // feedback. Ordinary starts use 0 and must qualify the clock first.
+        this.interactiveStream=message.presentationEpoch===-1?this.playbackStream:null;
+        if(this.interactiveStream!==null){this.node.port.postMessage(message);return;}
         if(this.clockQualified()){this.node.port.postMessage(message);return;}
         // Readiness authorizes C++ waveform preparation and its scheduled epoch.
         // Hold that handshake until the clock is qualified, so an immediate
@@ -247,6 +251,10 @@ export class BrowserAudio {
         // scheduled epoch; never attempt to schedule the readiness handshake.
         if(message.kind==='playback_pcm'&&event.position===0) {
             if(event.rate!==this.context.sampleRate){this.playbackFailure(event.stream,'Audio sample rate changed');return;}
+            if(this.interactiveStream===String(event.stream)&&this.playbackStream===this.interactiveStream) {
+                if(event.presentationEpoch!==0){this.playbackFailure(event.stream,'Unexpected scheduled sidetone');return;}
+                this.node.port.postMessage(message,[message.samples.buffer]);return;
+            }
             if(!this.clockQualified()){this.playbackFailure(event.stream,'Audio clock has not been qualified');return;}
             const delay=event.presentationEpoch-this.clockOffset-this.now();
             if(!Number.isFinite(delay)||delay<this.clockUncertainty+512/event.rate||delay>10){this.playbackFailure(event.stream,'Scheduled audio start is late or outside the bounded horizon');return;}

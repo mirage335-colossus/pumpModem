@@ -33,6 +33,8 @@ struct State {
     std::vector<unsigned> supported_rates;
     // Existing scalar PCM fixtures model a mono-only sound card.
     std::vector<unsigned> supported_channels{1},configured_channels;
+    std::vector<unsigned> requested_buffer_us;
+    unsigned minimum_buffer_us=0;
     std::vector<std::pair<std::string,unsigned>> configured;
     std::vector<std::size_t> write_frames;
     std::function<std::int16_t(std::size_t,unsigned)> sample;

@@ -31,7 +31,7 @@ class DataPumpAudio extends AudioWorkletProcessor {
         if(event.kind==='playback_start') {
             if(this.play){this.failPlayback('Concurrent playback is unavailable',event.stream);return;}
             if(!Number.isFinite(event.gain)||event.gain<0||event.gain>16||![0,1,2].includes(event.channels)){this.failPlayback('Invalid audio output format',event.stream);return;}
-            this.play={stream:String(event.stream),startFrame:null,gain:event.gain,channels:event.channels,queue:[],offset:0,queued:0,admitted:0,consumed:0,reported:0,started:false,end:false};
+            this.play={stream:String(event.stream),interactive:event.presentationEpoch===-1,startFrame:null,gain:event.gain,channels:event.channels,queue:[],offset:0,queued:0,admitted:0,consumed:0,reported:0,started:false,end:false};
             this.notify('playback_ready',{stream:this.play.stream});return;
         }
         if(String(event.stream)===this.retiredPlayback)return;
@@ -42,7 +42,7 @@ class DataPumpAudio extends AudioWorkletProcessor {
             if(!(pcm instanceof Float32Array)||!pcm.length||pcm.length>4096||event.position!==play.admitted||play.end||play.queued+pcm.length>192000||pcm.some(x=>!Number.isFinite(x)||Math.abs(x)>8)) {
                 this.failPlayback('Invalid, reordered or excessive playback PCM');return;
             }
-            if(play.admitted===0) {
+            if(play.admitted===0&&!play.interactive) {
                 if(!Number.isSafeInteger(event.startFrame)||event.startFrame<currentFrame){this.failPlayback('Invalid scheduled output frame');return;}
                 play.startFrame=event.startFrame;
             }
@@ -78,7 +78,11 @@ class DataPumpAudio extends AudioWorkletProcessor {
             }
         }
         const play=this.play;
-        if(!play||this.failed||!frames||play.startFrame===null)return true;
+        if(!play||this.failed||!frames)return true;
+        // Local practice uses the next render quantum, without scheduling a
+        // UTC waveform. The native host bounds its outstanding PCM separately.
+        if(play.interactive&&!play.started&&play.queued&&(play.queued>=frames||play.end))play.startFrame=currentFrame;
+        if(play.startFrame===null)return true;
         let written=0;
         if(!play.started) {
             if(currentFrame+frames<=play.startFrame)return true;
@@ -99,9 +103,12 @@ class DataPumpAudio extends AudioWorkletProcessor {
         }
         if(play.queued===0&&play.end) {
             this.notify('playback_endpoint',{stream:play.stream,position:play.consumed,frame:currentFrame+written});this.play=null;
-        } else if(written<frames) {
+        } else if(written<frames&&!play.interactive) {
             this.failPlayback('Playback underrun; transmission did not complete');
-        } else if(play.consumed-play.reported>=1024) {
+        } else if(play.consumed-play.reported>=(play.interactive?Math.ceil(sampleRate/200):1024)||
+                  (play.interactive&&!play.queued&&play.consumed!==play.reported)) {
+            // Unfilled local feedback is silence. Grant credit only for real
+            // samples so a delayed host cannot stall waiting for a full block.
             play.reported=play.consumed;this.notify('playback_progress',{stream:play.stream,position:play.consumed});
         }
         return true;

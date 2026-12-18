@@ -161,8 +161,8 @@ void qpsk31() {
     require(joined.size()==1&&sentence.ends_with(find(joined,Mode::qpsk31,1006.6).text)&&
         find(joined,Mode::qpsk31,1006.6).text.ends_with("that anyone can edit."),
         "Fourth-harmonic QPSK discovery failed while joining an ongoing message");
-    for(const double carrier:{512.3,1512.,2000.,2800.}) {
-        const Config config{Mode::qpsk31,carrier};
+    for(const auto mode:{Mode::qpsk31,Mode::qpsk63,Mode::qpsk125})for(const double carrier:{512.3,1512.,2000.,2800.}) {
+        const Config config{mode,carrier};
         const std::string text="CQ QPSK31 de N0CALL 123\n";
         auto pcm=wave(config,text);pcm.resize(pcm.size()+sample_rate*2);
         const auto result=browse(pcm);
@@ -170,32 +170,105 @@ void qpsk31() {
             "Off-grid QPSK discovery lost text or manufactured another mode");
     }
 }
+void qpsk_independent_profiles() {
+    const auto directory=std::filesystem::path(__FILE__).parent_path()/"fixtures/legacy";
+    for(const auto mode:{Mode::qpsk63,Mode::qpsk125}) {
+        const auto name=mode==Mode::qpsk63?"qpsk63-fldigi-4.2.06.s16le":"qpsk125-fldigi-4.2.06.s16le";
+        std::ifstream file(directory/name,std::ios::binary);require(bool(file),"Independent QPSK browser capture missing");
+        std::vector<float> pcm;unsigned char bytes[2];
+        while(file.read(reinterpret_cast<char*>(bytes),2)) {
+            const auto bits=unsigned(bytes[0])|(unsigned(bytes[1])<<8);
+            pcm.push_back(static_cast<float>((bits<32768?int(bits):int(bits)-65536)/32760.));
+        }
+        const auto result=browse(pcm);
+        require(result.size()==1&&find(result,mode,1500).text=="CQ de N0CALL Test 123 % Z p",
+            "Independent QPSK profile was missed or produced another mode's text");
+        std::mt19937 random(9381);
+        std::string attachment="\n\n\n-signed- SQIsign\nCQ K1ABC 73\nDPF1.-signature-.";
+        for(unsigned i=0;i<512;++i)attachment+="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[random()%64];
+        attachment+='\n';
+        const Config c{mode,mode==Mode::qpsk63?928.62:2537.17};
+        const auto labelled=browse(wave(c,attachment),509);
+        require(labelled.size()==1&&find(labelled,mode,c.carrier_hz).text==attachment,
+            "Fast QPSK browser lost authentication data or printed another rate's text");
+    }
+}
+void signed_rate_aliases() {
+    std::mt19937 random(11474);
+    std::string text="\n\n\n-signed- SQIsign\nCQ K1ABC QTH FN42\nDPF1.-signature-.";
+    for(unsigned i=0;i<1400;++i) {
+        text+="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[random()%64];
+        if(i%128==127)text+=".-signature-.";
+    }
+    text+='\n';
+    const Config source{Mode::bpsk125,928.62};
+    auto pcm=wave(source,text);pcm.resize(pcm.size()+2*sample_rate);
+    // Before checking the filtered signal at the original sample rate, the
+    // browser also printed 236 garbage bytes as BPSK31 near 62.5025 Hz.
+    const auto single=browse(pcm,113);
+    require(single.size()==1&&find(single,source.mode,source.carrier_hz).text==text,
+        "Signed-style BPSK125 caused an aliased low-frequency BPSK31 transcript");
+    const Config neighbor{Mode::bpsk31,287.35};
+    const std::string other="CQ WEAK NEIGHBOR 73\n";
+    const auto weak=wave(neighbor,other);
+    const auto offset=3*sample_rate;
+    require(offset+weak.size()<pcm.size(),"Nearby PSK control exceeds attachment length");
+    for(std::size_t i=0;i<weak.size();++i)pcm[offset+i]+=.2f*weak[i];
+    const auto result=browse(pcm,509);
+    if(result.size()!=2||find(result,source.mode,source.carrier_hz).text!=text||find(result,neighbor.mode,neighbor.carrier_hz).text!=other)for(const auto& e:result)std::cerr<<mode_name(e.config.mode)<<" @ "<<e.config.carrier_hz<<" ["<<e.text.substr(0,80)<<"] bytes="<<e.text.size()<<'\n';
+    require(result.size()==2&&find(result,source.mode,source.carrier_hz).text==text&&
+        find(result,neighbor.mode,neighbor.carrier_hz).text==other,
+        "PSK alias rejection suppressed an independent weak BPSK31 station");
+}
+void weaker_psk_rate() {
+    std::mt19937 random(7332);
+    std::string text="\n\n\n-signed- SQIsign\nCQ DE N0CALL see you\nDPF1.-signature-.";
+    for(unsigned i=0;i<196;++i)text+="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"[random()%64];
+    text+='\n';
+    const std::string second="CQ WEAK NEIGHBOR 73\n";
+    auto pcm=wave({Mode::bpsk125,1500},text);
+    const auto weak=wave({Mode::bpsk31,2500},second);
+    pcm.resize(std::max(pcm.size(),weak.size()+3*sample_rate)+2*sample_rate);
+    for(std::size_t i=0;i<weak.size();++i)pcm[3*sample_rate+i]+=.2f*weak[i];
+    const auto result=browse(pcm,173);
+    require(result.size()==2&&find(result,Mode::bpsk125,1500).text==text&&find(result,Mode::bpsk31,2500).text==second,
+        "QPSK125 hypothesis displaced a genuine weaker BPSK31 neighbor");
+}
 void same_baud_alphabet_changes() {
     const std::string a="CQ FIRST STATION 123\n",b="CQ SECOND STATION 456\n";
-    for(const auto mode:{Mode::bpsk31,Mode::qpsk31})for(const auto gap:{0u,2000u,8000u}) {
-        const Config first{mode,1512},second{mode==Mode::bpsk31?Mode::qpsk31:Mode::bpsk31,1512};
+    for(const auto pair:{std::pair{Mode::bpsk31,Mode::qpsk31},std::pair{Mode::bpsk63,Mode::qpsk63},std::pair{Mode::bpsk125,Mode::qpsk125}})
+    for(const auto mode:{pair.first,pair.second})for(const auto gap:{0u,2000u,8000u}) {
+        const Config first{mode,1512},second{mode==pair.first?pair.second:pair.first,1512};
         auto pcm=wave(first,a);const auto next=wave(second,b);
         pcm.resize(pcm.size()+gap);pcm.insert(pcm.end(),next.begin(),next.end());pcm.resize(pcm.size()+sample_rate*2);
         const auto result=browse(pcm);
+        if(result.size()!=2||find(result,first.mode,1512).text!=a||find(result,second.mode,1512).text!=b) {
+            std::cerr<<"Switched "<<mode_name(first.mode)<<" to "<<mode_name(second.mode)<<" gap "<<gap<<'\n';
+            for(const auto& e:result)std::cerr<<mode_name(e.config.mode)<<" @ "<<e.config.carrier_hz<<" ["<<e.text<<"]\n";
+        }
         require(result.size()==2&&find(result,first.mode,1512).text==a&&find(result,second.mode,1512).text==b,
-            "BPSK31/QPSK31 switch kept a stale decoder, lost text or repeated a prior tail");
+            "BPSK/QPSK switch kept a stale decoder, lost text or repeated a prior tail");
     }
 }
 void qpsk_fold_joins() {
     const std::string text="CQ DE N0CALL 123 TEST QPSK31 the quick brown fox jumps over the lazy dog.\n";
-    for(const double carrier:{1000.,1500.,2000.,3000.}) {
-        const Config config{Mode::qpsk31,carrier};
+    for(const auto mode:{Mode::qpsk31,Mode::qpsk63,Mode::qpsk125})for(const double carrier:{1000.,1500.,2000.,3000.}) {
+        const Config config{mode,carrier};
         auto pcm=wave(config,text);pcm.resize(pcm.size()+sample_rate*2);
         // Begin inside text. There is no idle pair from which to discover the
         // carrier. Three cases put the fourth harmonic at Nyquist or DC.
-        const auto result=browse(std::span<const float>(pcm).subspan(8192+5*256+117));
+        const auto result=browse(std::span<const float>(pcm).subspan(8192+5*static_cast<std::size_t>(sample_rate/psk_baud(mode))+117));
         const auto& found=find(result,config.mode,carrier).text;
+        if(result.size()!=1||!text.ends_with(found)||!found.ends_with("the quick brown fox jumps over the lazy dog.\n")) {
+            std::cerr<<"Joined "<<mode_name(mode)<<" at "<<carrier<<" Hz\n";
+            for(const auto& e:result)std::cerr<<mode_name(e.config.mode)<<" @ "<<e.config.carrier_hz<<" ["<<e.text<<"]\n";
+        }
         require(result.size()==1&&text.ends_with(found)&&found.ends_with("the quick brown fox jumps over the lazy dog.\n"),
             "Late QPSK discovery failed at a fourth-harmonic fold or rejected a concentrated spectrum");
     }
 }
 }
 int main() {
-    try {same_baud_alphabet_changes();qpsk_fold_joins();qpsk31();psk_mixture();independent();olivia();silence_noise_and_reset();psk63_center_and_long_line();morse();olivia_reacquisition();short_messages();adjacent_station_and_mode_changes();std::cout<<"Legacy continuous spectrum browser checks passed\n";return 0;}
+    try {weaker_psk_rate();signed_rate_aliases();qpsk_independent_profiles();same_baud_alphabet_changes();qpsk_fold_joins();qpsk31();psk_mixture();independent();olivia();silence_noise_and_reset();psk63_center_and_long_line();morse();olivia_reacquisition();short_messages();adjacent_station_and_mode_changes();std::cout<<"Legacy continuous spectrum browser checks passed\n";return 0;}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

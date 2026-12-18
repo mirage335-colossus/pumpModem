@@ -3,13 +3,17 @@
 #include "../bitmap.hpp"
 #include "datapump/audio.hpp"
 #include <functional>
+#include <stop_token>
 #include <memory>
 namespace datapump::gui::legacy_ui {
 class Controller {
 public:
-    explicit Controller(std::function<bool()> acquire_audio);
+    using ClockSetter=std::function<void(std::int64_t,std::chrono::steady_clock::time_point,std::stop_token)>;
+    explicit Controller(std::function<bool()> acquire_audio,ClockSetter set_clock={});
     ~Controller();
     void selected(bool);
+    void practice_page(bool);
+    void scroll_history(int pages);
     audio::CaptureMonitor observer() const;
     bool monitor_open() const;
     void close_monitor();

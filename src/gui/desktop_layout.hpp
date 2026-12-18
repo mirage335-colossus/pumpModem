@@ -102,6 +102,12 @@ enum class Slot {
     legacy_key_list, legacy_key_notice, legacy_approve_key, legacy_reject_key,
     legacy_map_ft, legacy_map_psk, legacy_map_olivia, legacy_map_morse, legacy_map_clear,
     legacy_map, legacy_map_list, legacy_map_detail, legacy_map_contestia,
+    legacy_duration, legacy_key_duration, legacy_older, legacy_newer, legacy_live,
+    legacy_frequency_group, legacy_frequencies, legacy_dial, legacy_sideband,
+    legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_hold_time, legacy_sync_clock,
+    legacy_practice_wpm, legacy_practice_pitch, legacy_practice_device, legacy_practice_audio,
+    legacy_practice_key, legacy_practice_dot, legacy_practice_dash, legacy_practice_clear,
+    legacy_practice_marks, legacy_practice_text, legacy_practice_status, legacy_practice_help,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -744,7 +750,13 @@ struct DesktopLayout {
         out[Slot::legacy_squelch]={width-margin-240,height-80,240,field_height};
         out[Slot::legacy_transcript]={margin,legacy_body_y,legacy_text_width,legacy_draft_y-draft_label_gap-legacy_body_y};
         out[Slot::legacy_text]={margin,legacy_draft_y,legacy_text_width,legacy_draft_height};
-        out[Slot::legacy_waterfall]={legacy_plot_x,legacy_body_y,legacy_plot_width,legacy_body_bottom-legacy_body_y-53};
+        out[Slot::legacy_waterfall]={legacy_plot_x,legacy_body_y,legacy_plot_width,legacy_body_bottom-legacy_body_y-88};
+        const int history_y=legacy_body_bottom-85;
+        const int history_w=(legacy_plot_width-2*legacy_gap)/3;
+        out[Slot::legacy_older]={legacy_plot_x,history_y,history_w,action_height};
+        out[Slot::legacy_newer]={legacy_plot_x+history_w+legacy_gap,history_y,history_w,action_height};
+        out[Slot::legacy_live]={legacy_plot_x+2*(history_w+legacy_gap),history_y,history_w,action_height};
+        out[Slot::legacy_duration]={margin+legacy_text_width-225,legacy_draft_y-draft_label_gap,225,22};
         const int legacy_quarantine_width=std::min(186,legacy_plot_width/2);
         out[Slot::legacy_hovered_key]={legacy_plot_x,legacy_body_bottom-field_height,
             legacy_plot_width-legacy_quarantine_width-legacy_gap,field_height};
@@ -765,13 +777,17 @@ struct DesktopLayout {
         out[Slot::legacy_key_notice]={margin,height-139,legacy_width-12,49};
         out[Slot::legacy_approve_key]={margin,height-80,160,action_height};
         out[Slot::legacy_reject_key]={margin+170,height-80,160,action_height};
+        out[Slot::legacy_key_duration]={margin+346,height-80,legacy_width-346,action_height};
         // Keep the world projection at its natural 2:1 aspect. The reports
         // and selected report share the remaining space below the map.
         legacy_row(112,{{Slot::legacy_map_ft,140},{Slot::legacy_map_psk,112},
             {Slot::legacy_map_olivia,118},{Slot::legacy_map_contestia,130},
             {Slot::legacy_map_morse,120},{Slot::legacy_map_clear,120}});
         out[Slot::legacy_map_clear].h=action_height;
-        constexpr int map_y=157;
+        out[Slot::legacy_time_review]={margin,163,legacy_width-200,82};
+        out[Slot::legacy_hold_time]={width-margin-183,164,183,action_height};
+        out[Slot::legacy_sync_clock]={width-margin-183,207,183,action_height};
+        constexpr int map_y=271;
         const int map_h=std::max(1,std::min({(height-map_y)*60/100,(legacy_width/2),height-map_y-145}));
         const int map_w=map_h*2;
         out[Slot::legacy_map]={(width-map_w)/2,map_y,map_w,map_h};
@@ -781,6 +797,21 @@ struct DesktopLayout {
         out[Slot::legacy_map_list]={margin,report_y,list_w,report_h};
         out[Slot::legacy_map_detail]={margin+list_w+legacy_gap,report_y,
             legacy_width-list_w-legacy_gap,report_h};
+        legacy_row(112,{{Slot::legacy_frequency_group,155},{Slot::legacy_shift_oscillator,legacy_width-475},
+                        {Slot::legacy_dial,180},{Slot::legacy_sideband,110}});
+        out[Slot::legacy_frequencies]={margin,168,legacy_width,height-325};
+        out[Slot::legacy_rf_detail]={margin,height-128,legacy_width,108};
+
+        legacy_row(112,{{Slot::legacy_practice_wpm,130},{Slot::legacy_practice_pitch,125},
+                    {Slot::legacy_practice_device,legacy_width-450},{Slot::legacy_practice_audio,165}});
+        out[Slot::legacy_practice_help]={margin,150,legacy_width,28};
+        out[Slot::legacy_practice_key]={margin,190,legacy_width-310,78};
+        out[Slot::legacy_practice_dot]={width-margin-300,190,145,78};
+        out[Slot::legacy_practice_dash]={width-margin-145,190,145,78};
+        out[Slot::legacy_practice_marks]={margin,300,legacy_width-180,field_height};
+        out[Slot::legacy_practice_clear]={width-margin-170,300,170,action_height};
+        out[Slot::legacy_practice_text]={margin,357,legacy_width,height-414};
+        out[Slot::legacy_practice_status]={margin,height-42,legacy_width,26};
         // Generic document/fixture fallback. Modem applications pass their
         // own page viewport without changing the surviving slotted controls.
         out[Slot::tabs] = {margin, tabs_y, width - 2 * margin, std::max(0,page_bottom-tabs_y)};

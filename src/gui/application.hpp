@@ -76,6 +76,8 @@ public:
     void scroll(const ui::Control& control,int position,bool dragging);
     void activate(ui::Command command);
     void activate(const ui::Control& control);
+    void press(const ui::Control& control,bool down);
+    void scroll_detached_monitor(int pages);
     void gesture(const ui::Control& control,ui::Command command);
     void bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
         bool click,std::uint64_t revision,bool detached=false);

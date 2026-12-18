@@ -10,7 +10,7 @@
 namespace datapump::gui::ui {
 // Numeric identities are stable across frontends. Retired names reserve their
 // existing values and have no page or control declarations.
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,
@@ -75,7 +75,11 @@ enum class Field {
     legacy_key_list, legacy_filter, legacy_not_filter, legacy_filter_text, legacy_hovered_key,
     legacy_historical_search, legacy_key_notice, legacy_identity,
     legacy_map_ft, legacy_map_psk, legacy_map_olivia, legacy_map_morse,
-    legacy_map_list, legacy_map_detail, legacy_map_contestia, count
+    legacy_map_list, legacy_map_detail, legacy_map_contestia,
+    legacy_duration, legacy_key_duration, legacy_frequency_group, legacy_frequencies, legacy_dial, legacy_sideband,
+    legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_practice_wpm,
+    legacy_practice_pitch, legacy_practice_device, legacy_practice_audio, legacy_practice_marks,
+    legacy_practice_text, legacy_practice_status, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -116,7 +120,10 @@ enum class Command {
     matrix_previous_text_page, matrix_next_text_page, matrix_toggle_signal_text, matrix_file_draft,
     legacy_open_keys, legacy_generate_keys, legacy_send_key, legacy_send_selected, legacy_check_all,
     legacy_uncheck_all, legacy_quarantine_all, legacy_quarantine_key, legacy_approve_key,
-    legacy_reject_key, legacy_hide_messages, legacy_block_unsigned, legacy_monitor, legacy_map_clear
+    legacy_reject_key, legacy_hide_messages, legacy_block_unsigned, legacy_monitor, legacy_map_clear,
+    legacy_older, legacy_newer, legacy_live, legacy_hold_time, legacy_sync_clock,
+    legacy_practice_key, legacy_practice_release, legacy_practice_dot, legacy_practice_dash,
+    legacy_practice_clear
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
@@ -219,6 +226,7 @@ struct Control {
     bool wide_bitmap = false; // Allow more raster columns within the presentation's existing pixel budget.
     bool styled_text = false; // TextSpan ranges carry presentation and signer identity.
     bool pointer_coordinates = false; // Deliver normalized pointer positions for this bitmap.
+    Command release=Command::none; // Momentary action. Release also on loss of focus/capture.
 };
 inline bool panel_frame(const Control& c) {return c.panel!=Slot::none&&c.panel==c.slot;}
 const std::vector<Control>& console_screen();

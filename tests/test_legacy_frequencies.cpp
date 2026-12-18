@@ -1,0 +1,76 @@
+#include "datapump/legacy/frequencies.hpp"
+#include <array>
+#include <iostream>
+#include <set>
+#include <stdexcept>
+#include <string>
+
+using namespace datapump::legacy;
+namespace {
+void require(bool ok,const char* message) {if(!ok)throw std::runtime_error(message);}
+}
+int main() {
+    try {
+        const auto list=frequencies();
+        constexpr std::array<std::string_view,5> groups={"PSK31","Olivia","Contestia","Time","LowFER"};
+        std::array<unsigned,5> counts{};
+        std::set<std::string_view> labels;
+        bool wwv=false,wwvb=false,dcf=false,low=false,psk20=false,olivia20=false;
+        bool bpc=false,bpm=false,rbu=false,rtz=false,rwm=false,als=false,chu=false,below=false,mikes=false;
+        constexpr std::array<std::uint64_t,10> usb_time_rf={
+            40000,50000,60000,66667,68500,77500,100000,162000,225000,25000000
+        };
+        std::array<bool,usb_time_rf.size()> rf_seen{};
+        for(const auto& f:list) {
+            require(!f.label.empty()&&!f.note.empty()&&labels.insert(f.label).second,"Missing or duplicate label");
+            std::size_t group=0;
+            while(group<groups.size()&&groups[group]!=f.group)++group;
+            require(group<groups.size(),"Unknown group");
+            ++counts[group];
+            require(f.dial_hz>0&&f.dial_hz<=199999000,"Outside HF/LF reference range");
+            if(f.group=="Time"&&f.radio_mode=="USB") {
+                require(f.audio_hz==1000,"Time signals require a 1000 Hz USB beat");
+                for(std::size_t i=0;i<usb_time_rf.size();++i)
+                    rf_seen[i]|=f.dial_hz+f.audio_hz==usb_time_rf[i];
+            }
+            if(f.dial_hz<30000) {
+                below=true;
+                require(f.group=="Time"&&f.note.find("below IC-7100")!=f.note.npos,
+                        "Out-of-range reference must be labelled");
+            }
+            require(f.radio_mode=="USB"||f.radio_mode=="AM","Unexpected radio mode");
+            require(f.audio_hz>0&&f.audio_hz<3900,"Invalid audio frequency");
+            if(group<3) {
+                require(f.profile.has_value(),"Missing chat profile");
+                require(group==0?*f.profile==Mode::bpsk31:group==1?is_olivia(*f.profile):is_contestia(*f.profile),
+                        "Profile does not match group");
+                validate({*f.profile,static_cast<double>(f.audio_hz)});
+                require(f.radio_mode=="USB"&&f.audio_hz==1500,"Unexpected chat tuning convention");
+            } else require(!f.profile,"Non-chat entry cannot select a chat profile");
+            wwv|=f.group=="Time"&&f.dial_hz==10000000&&f.radio_mode=="AM"&&f.audio_hz==100;
+            chu|=f.group=="Time"&&f.label.starts_with("CHU");
+            bpc|=f.group=="Time"&&f.dial_hz+f.audio_hz==68500;
+            bpm|=f.group=="Time"&&f.label=="BPM 10 MHz";
+            rbu|=f.group=="Time"&&f.dial_hz+f.audio_hz==66667;
+            rtz|=f.group=="Time"&&f.dial_hz+f.audio_hz==50000;
+            rwm|=f.group=="Time"&&f.dial_hz+f.audio_hz==9996000;
+            als|=f.group=="Time"&&f.dial_hz+f.audio_hz==162000;
+            if(f.group=="Time"&&f.label.starts_with("MIKES ")) {
+                require(f.time_preset==TimePreset::mikes&&f.audio_hz==1000&&
+                        ((f.dial_hz==24999000&&f.radio_mode=="USB")||(f.dial_hz==25000000&&f.radio_mode=="AM")),
+                        "MIKES must tune 25 MHz with 1000 Hz audio");
+                mikes=true;
+            }
+            wwvb|=f.group=="Time"&&f.dial_hz+f.audio_hz==60000&&f.radio_mode=="USB";
+            dcf|=f.group=="Time"&&f.dial_hz+f.audio_hz==77500;
+            low|=f.group=="LowFER"&&f.dial_hz+f.audio_hz==185300;
+            psk20|=f.group=="PSK31"&&f.dial_hz==14070000;
+            olivia20|=f.group=="Olivia"&&f.dial_hz==14071500&&f.profile==Mode::olivia8_250;
+        }
+        for(bool seen:rf_seen)require(seen,"Missing time carrier or incorrect USB dial");
+        require(counts[0]>=10&&counts[1]>=10&&counts[2]>=3&&counts[3]>=10&&counts[4]>=1,"Incomplete groups");
+        require(wwv&&!chu&&wwvb&&dcf&&low&&psk20&&olivia20&&bpc&&bpm&&rbu&&rtz&&rwm&&als&&below&&mikes,
+                "Missing or retired reference frequency");
+        std::cout<<"Legacy frequency reference checks passed\n";
+    } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
+}

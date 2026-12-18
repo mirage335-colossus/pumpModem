@@ -241,6 +241,28 @@ void pixel_interaction() {
     app.edit(edit.field,"restricted");select_all(session);input(session,"current");require(app.field(edit.field).text=="current","authoritative editor refresh failed");
     app.close();
 }
+void momentary_action() {
+    Launch launch;launch.smoke=true;Application app(launch);
+    app.select(ui::Field::fast_mode,"legacy");app.navigate(ui::Page::legacy_practice);
+    framebuffer::Session session(app);session.resize({1600,1200,{6,18}});session.tick();
+    const auto key_label=std::find_if(session.scene().primitives.begin(),session.scene().primitives.end(),[](const auto& p) {
+        return p.kind==surface::Primitive::Kind::text&&p.text=="Straight key · hold Space";
+    });
+    require(key_label!=session.scene().primitives.end(),"practice key not displayed");
+    const int x=key_label->bounds.x+2,y=key_label->bounds.y+2;
+    const auto status=[&](std::string_view value){return app.field(ui::Field::legacy_practice_status).text.starts_with(value);};
+    click(session,x,y);require(status("Key down"),"pointer did not hold practice key");
+    click(session,-10,-10,surface::Event::Type::pointer_up);require(status("Key up"),"outside release stuck practice key");
+    key(session,surface::Key::space);require(status("Key down"),"Space did not hold practice key");
+    surface::Event repeat;repeat.key=surface::Key::space;repeat.repeat=true;send(session,repeat);
+    require(status("Key down"),"repeated Space changed held key");
+    surface::Event lost;lost.type=surface::Event::Type::focus_lost;send(session,lost);
+    require(status("Key up"),"focus loss stuck practice key");
+    key(session,surface::Key::space);
+    surface::Event up;up.type=surface::Event::Type::key_up;up.key=surface::Key::space;send(session,up);
+    require(status("Key up"),"Space release stuck practice key");
+    app.close();
+}
 void pixel_presets() {
     Application app({});app.select(ui::Field::fast_mode,"matrix");auto edit=declaration(ui::Field::matrix_link_loss);edit.label="Pixel preset";edit.placement={20,40,0,0,300,30};
     require(!app.field(edit.field).options.empty(),"pixel preset fixture has no options");
@@ -611,6 +633,6 @@ void mfd_operating_subset() {
 
 }
 int main() {
-    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
+    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();momentary_action();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

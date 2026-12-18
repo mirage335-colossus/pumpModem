@@ -1,6 +1,7 @@
 #pragma once
 #include "datapump/audio.hpp"
 #include "datapump/legacy/modem.hpp"
+#include "datapump/legacy/monitor.hpp"
 #include <memory>
 #include "datapump/legacy/auth.hpp"
 namespace datapump::legacy {
@@ -21,6 +22,8 @@ struct Settings {
     // PCM, including capture segment boundaries, never TX or entropy audio.
     audio::CaptureMonitor observer;
     SignedTransmission signing;
+    // Optional dated alternative for PCM, preserving observer for boundaries.
+    Monitor::TimedObserver timed_observer;
 };
 struct TextEvent {
     std::uint64_t serial=0;
@@ -38,6 +41,8 @@ struct Snapshot {
     // The hardware API does not acknowledge individual characters; failures
     // retain the entire draft.
     std::size_t sent_bytes=0;
+    std::uint64_t tx_samples=0,generated_samples=0;
+    std::size_t tx_part=0,tx_parts=0;
     std::string status="Legacy modem ready",error;
     // Chronological, independently numbered events; oldest text is dropped at
     // 64 KiB. A serial gap also indicates interrupted input. All TX echoes

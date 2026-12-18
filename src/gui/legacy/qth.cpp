@@ -138,9 +138,7 @@ std::optional<Qth> parse_qth(legacy::Mode mode,std::string_view line) {
         tokens.emplace_back(normalized.data()+i,end-i);i=end;
     }
     if(legacy::is_ft(mode))return ft(tokens);
-    if(mode!=legacy::Mode::bpsk31&&mode!=legacy::Mode::bpsk63&&mode!=legacy::Mode::bpsk125&&
-       !legacy::is_mfsk(mode)&&mode!=legacy::Mode::morse&&
-       mode!=legacy::Mode::qpsk31)return {};
+    if(!legacy::is_psk(mode)&&!legacy::is_mfsk(mode)&&mode!=legacy::Mode::morse)return {};
     std::string sender;
     for(std::size_t marker=0;marker<tokens.size();++marker) {
         if(!label(tokens[marker]))continue;

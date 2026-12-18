@@ -82,6 +82,34 @@ for(const count of [1,255,256,257,640*320]) {
 const sent=[];let renderer;
 const control={id:'1',kind:'text',label:'Generic extension',help:'<img src=x>',enabled:true,stretch:1,multiline:true,readOnly:false,byteLimit:128,history:'0',cursorEnd:'0',text:'<script>literal</script>',options:[],submitEnter:false,submitCtrlEnter:true};
 const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],controls:[control],overlay:[],document:null,service:null,layers:{showBackground:true,enableBackground:true,showOverlay:false,enableOverlay:false}};
+// Momentary controls release on every input-loss path, including withdrawal.
+{
+    const events=[],r=new Renderer(doc.root,e=>events.push(e));
+    const key={id:'40',kind:'action',label:'Practice key',enabled:true,momentary:true};
+    const apply=extra=>r.apply({...snapshot,controls:[key],...extra});
+    const states=()=>events.map(e=>[e.kind,e.checked]);
+    const pair=[[eventKinds.press,true],[eventKinds.press,false]];
+    apply();const button=r.views.get(key.id).input;
+    button.dispatch('pointerdown',{button:0,pointerId:3});
+    button.dispatch('pointerdown',{button:0,pointerId:3});
+    button.dispatch('pointerup',{pointerId:4});
+    button.dispatch('pointercancel',{pointerId:3});
+    button.dispatch('lostpointercapture',{pointerId:3});
+    button.dispatch('click');assert.deepEqual(states(),pair,'Pointer cancellation or synthetic click repeated a key');
+    button.dispatch('keydown',{key:' ',repeat:false});button.dispatch('keydown',{key:' ',repeat:true});
+    button.dispatch('blur');button.dispatch('keyup',{key:' '});
+    assert.deepEqual(states(),[...pair,...pair],'Keyboard blur or repeat did not release');
+    button.dispatch('pointerdown',{button:0,pointerId:7});
+    apply({controls:[{...key,enabled:false}]});
+    assert.deepEqual(states(),[...pair,...pair,...pair],'Disabled control retained its key');
+    apply();button.dispatch('keydown',{key:' ',repeat:false});
+    apply({generation:'2',controls:[]});
+    assert.deepEqual(states(),[...pair,...pair,...pair,...pair],'Withdrawn generation retained its key');
+    button.dispatch('keydown',{key:' ',repeat:false});
+    assert.equal(events.length,8,'Withdrawn button accepted a press');
+    apply({generation:'2'});r.views.get(key.id).input.dispatch('keydown',{key:' '});
+    r.destroy();assert.deepEqual(states(),[...pair,...pair,...pair,...pair,...pair],'Destroy retained a key');
+}
 // Pointer coordinates use the displayed raster extent and its source revision.
 // Browser scaling and pointer capture must not change the tuned frequency.
 {
@@ -144,8 +172,13 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
     const canvas=r.monitorState.view.input;canvas.getBoundingClientRect=()=>({left:0,top:0,width:200,height:100});
     canvas.dispatch('pointerdown',{clientX:150,clientY:50,button:0});
     assert.deepEqual([events[0].kind,events[0].value,events[0].checked],[eventKinds.pointer,'4 1 0 2 1',true]);
+    r.apply({...snapshot,controls:[],detachedMonitor:{...monitor,wheel:{up:true,down:true}}});
+    assert.equal(canvas.dispatch('wheel',{deltaY:-12}).prevented,true);
+    assert.deepEqual([events[1].kind,events[1].target,events[1].amount],[eventKinds.monitor_wheel,'52',1]);
+    canvas.dispatch('wheel',{deltaY:12});
+    assert.deepEqual([events[2].kind,events[2].amount],[eventKinds.monitor_wheel,-1]);
     r.apply({...snapshot,controls:[control],detachedMonitor:monitor});assert.equal(r.monitorState.window,popup);
-    r.destroy();assert.equal(popup.closed,true);assert.equal(events.length,1,'Programmatic popup disposal emitted a stale close');
+    r.destroy();assert.equal(popup.closed,true);assert.equal(events.length,3,'Programmatic popup disposal emitted a stale close');
 }
 renderer=new Renderer(doc.root,event=>sent.push(event));renderer.apply(snapshot);const input=renderer.views.get('1').input;
 assert.equal(input.value,control.text);assert.equal(renderer.views.get('1').label.textContent,'Generic extension');

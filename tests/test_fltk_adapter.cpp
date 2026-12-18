@@ -86,6 +86,55 @@ void NativeApp::verify_detached_monitor() {
 void detached_monitor_lifecycle() {
     Launch launch;launch.simulation=true;NativeApp app(launch);app.verify_detached_monitor();
 }
+void momentary_actions() {
+    Fl_Window window(320,170);
+    window.begin();
+    auto* key=new NativeMomentaryButton(10,10,120,40,"Key");
+    auto* plot=new NativeBitmap;
+    plot->resize(10,65,300,90);
+    ui::Control declaration{ui::Kind::bitmap};
+    declaration.wheel_up=ui::Command::matrix_previous_text_page;
+    declaration.wheel_down=ui::Command::matrix_next_text_page;
+    auto* group=new NativeControlGroup(declaration);
+    group->resize(0,65,320,95);group->end();
+    window.end();window.show();Fl::check();
+    std::vector<bool> edges;
+    std::vector<int> wheels;
+    std::vector<ui::Command> commands;
+    group->dispatch=[&](ui::Command command){commands.push_back(command);};
+    key->edge=[&](bool down){edges.push_back(down);};
+    plot->wheel=[&](int dy){wheels.push_back(dy);};
+    const auto saved_key=Fl::e_keysym,saved_state=Fl::e_state,saved_x=Fl::e_x,
+        saved_y=Fl::e_y,saved_dy=Fl::e_dy;
+    auto pointer=[&](int event,int x,int y) {
+        Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;
+        Fl::e_state=event==FL_RELEASE?0:FL_BUTTON1;Fl::e_x=x;Fl::e_y=y;
+        key->handle(event);
+    };
+    pointer(FL_PUSH,20,20);pointer(FL_DRAG,200,20);pointer(FL_RELEASE,200,20);
+    require(edges==std::vector<bool>{true,false},"Momentary pointer failed to release outside");
+    pointer(FL_RELEASE,20,20);
+    require(edges.size()==2,"Momentary pointer repeated release");
+    Fl::focus(key);Fl::e_keysym=' ';Fl::e_state=0;
+    key->handle(FL_KEYDOWN);key->handle(FL_KEYDOWN);key->handle(FL_KEYDOWN);
+    require(edges==std::vector<bool>{true,false,true},"Momentary key repeated on keydown");
+    Fl::e_state=FL_SHIFT;key->handle(FL_KEYUP);Fl::e_state=0;
+    require(edges==std::vector<bool>{true,false,true,false},"Momentary key failed to release");
+    key->handle(FL_KEYDOWN);key->handle(FL_UNFOCUS);key->handle(FL_KEYUP);
+    require(edges==std::vector<bool>{true,false,true,false,true,false},"Momentary key stuck after focus loss");
+    pointer(FL_PUSH,20,20);key->deactivate();pointer(FL_RELEASE,20,20);
+    require(edges==std::vector<bool>{true,false,true,false,true,false,true,false},
+        "Momentary key stuck after deactivation");
+    Fl::e_x=30;Fl::e_y=90;Fl::e_dy=-1;plot->handle(FL_MOUSEWHEEL);
+    group->handle(FL_MOUSEWHEEL);
+    Fl::e_dy=2;plot->handle(FL_MOUSEWHEEL);
+    group->handle(FL_MOUSEWHEEL);
+    require(wheels==std::vector<int>{-1,2},"Bitmap wheel direction was lost");
+    require(commands==std::vector<ui::Command>{declaration.wheel_up,declaration.wheel_down,declaration.wheel_down},
+        "Control group did not dispatch generic bitmap wheel bindings");
+    Fl::e_keysym=saved_key;Fl::e_state=saved_state;Fl::e_x=saved_x;Fl::e_y=saved_y;Fl::e_dy=saved_dy;
+    window.hide();
+}
 NativeWindow* application_window() {
     // first_window() is event ordered, not the application's main window. A
     // tooltip or other native surface can become first during Fl::check().
@@ -550,6 +599,37 @@ Fl_Button* find_button(Fl_Group& parent,const std::string& text,bool visible_onl
         if(auto* group=dynamic_cast<Fl_Group*>(child))if(auto* found=find_button(*group,text,visible_only))return found;
     }
     return nullptr;
+}
+void practice_key_presentation() {
+    Launch launch;launch.simulation=true;
+    NativeApp app(launch);
+    app.application.select(ui::Field::fast_mode,"legacy");
+    app.application.select_page(ui::Page::legacy_practice);
+    const auto refresh=[] {
+        const auto end=Clock::now()+std::chrono::milliseconds(100);
+        while(Clock::now()<end)Fl::wait(.005);
+    };
+    refresh();
+    auto* window=application_window();require(window,"Practice fixture has no window");
+    auto* key=dynamic_cast<NativeMomentaryButton*>(find_button(*window,"Straight key · hold Space",true));
+    require(key,"Practice page did not materialize a momentary key");
+    const auto status=[&] {return app.application.field(ui::Field::legacy_practice_status).text;};
+    const auto saved_key=Fl::e_keysym,saved_state=Fl::e_state,saved_x=Fl::e_x,saved_y=Fl::e_y;
+    key->take_focus();Fl::e_keysym=' ';Fl::e_state=0;
+    key->handle(FL_KEYDOWN);refresh();
+    require(status().find("Key down")!=std::string::npos,"Practice keyboard press did not reach application");
+    key->handle(FL_KEYDOWN);key->handle(FL_KEYUP);refresh();
+    require(status().find("Key up")!=std::string::npos||status().find("Ready")!=std::string::npos,
+        "Practice keyboard release did not reach application");
+    Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;Fl::e_state=FL_BUTTON1;
+    Fl::e_x=key->x()+key->w()/2;Fl::e_y=key->y()+key->h()/2;
+    key->handle(FL_PUSH);refresh();
+    require(status().find("Key down")!=std::string::npos,"Practice pointer press did not reach application");
+    Fl::e_state=0;Fl::e_x=key->x()+key->w()+10;key->handle(FL_RELEASE);refresh();
+    require(status().find("Key up")!=std::string::npos||status().find("Ready")!=std::string::npos,
+        "Practice pointer release outside did not reach application");
+    Fl::e_keysym=saved_key;Fl::e_state=saved_state;Fl::e_x=saved_x;Fl::e_y=saved_y;
+    app.application.close();while(!app.application.finished())Fl::wait(.005);
 }
 NativeBitmap* visible_bitmap_at(Fl_Group& parent,ui::Rect bounds) {
     for(int i=0;i<parent.children();++i) {
@@ -3589,7 +3669,7 @@ int main(int argc,char** argv) {
             theme::apply_palette();disabled_editor_presentation();return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--legacy-presentation") {
-            styled_transcript_and_pointer();detached_monitor_lifecycle();return 0;
+            styled_transcript_and_pointer();detached_monitor_lifecycle();momentary_actions();practice_key_presentation();return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--layout-lifecycle") {
             theme::apply_palette();layout_lifecycle();return 0;
@@ -3624,7 +3704,8 @@ int main(int argc,char** argv) {
             Probe{"editor_cursor_requests",editor_cursor_requests},Probe{"editor_history_requests",editor_history_requests},
             Probe{"disabled_editor_presentation",disabled_editor_presentation},
             Probe{"styled_transcript_and_pointer",styled_transcript_and_pointer},
-            Probe{"detached_monitor_lifecycle",detached_monitor_lifecycle},
+            Probe{"detached_monitor_lifecycle",detached_monitor_lifecycle},Probe{"momentary_actions",momentary_actions},
+            Probe{"practice_key_presentation",practice_key_presentation},
             Probe{"editors_and_records",editors_and_records},Probe{"clipboard",clipboard},
             Probe{"clipboard_shortcuts",clipboard_shortcuts},Probe{"prompts",prompts},
             Probe{"fast_mode_visibility",fast_mode_visibility},Probe{"fast_receive_time_layout",fast_receive_time_layout},

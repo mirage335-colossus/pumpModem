@@ -176,14 +176,15 @@ a new receiver.
 
 A new nonzero audio generation must exceed the previous one and can be configured
 only after capture stops and playback is flushed. Playback starts by waiting for
-device readiness before requesting C++ source samples. The first PCM packet has
+device readiness before requesting C++ source samples. For a modem transmission,
+the start event carries epoch zero and the first PCM packet has
 an absolute intended presentation epoch. Generic C++ scheduling provides delivery
 lead time; the browser maps the worker clock to its audio device timeline and
 rejects an unachievable start. Clock probes use bounded round-trip offset/uncertainty
 measurement; stale mappings and excessive jitter fail instead of silently moving
 an encrypted transmission's epoch.
 
-Clock qualification happens before playback readiness. A noisy probe is retried
+Clock qualification happens before modem playback readiness. A noisy probe is retried
 without stopping input; if no qualified mapping is available within the readiness
 deadline, that output fails. Playback failure (type 16) belongs to its stream:
 it wakes the C++ producer and follows the normal cancel/flush handshake while
@@ -192,6 +193,17 @@ Capture discontinuity, device suspension and whole-context failure still interru
 the audio generation. Capture batches retain the first device-frame position and
 every sample; an unstarted input graph is not mistaken for an established-stream
 gap, and no samples are invented during startup.
+
+Local Morse practice requests interactive feedback with epoch −1 on the
+type 102 playback start event. Only this case accepts an unscheduled first
+PCM packet with epoch zero. The producer rejects an attempt to schedule that
+stream. It requests 5 ms blocks and limits unacknowledged audio to 20 ms
+with a minimum allowance of 256 device frames. The worklet uses the next
+available render block and inserts output silence if interactive PCM runs
+short. Only real consumed frames earn credit. A stop request lets the local
+practice task exit without waiting on the GUI thread. A new stream or
+generation still requires the actual flush acknowledgment. This exception
+does not change transmission timing or capture.
 
 Playback buffers at most a quarter-second ahead of acknowledged consumed frames.
 `playback_end` is not completion: the device must acknowledge consumption of the

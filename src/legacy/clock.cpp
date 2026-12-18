@@ -1,0 +1,197 @@
+#include "datapump/legacy/clock.hpp"
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+namespace datapump::legacy {
+namespace {
+// 9999-12-31T23:59:59.999Z. A finite calendar range prevents arithmetic or
+// platform conversion overflow without restricting the size of a correction.
+constexpr std::int64_t last_utc_ms=253402300799999LL;
+long double milliseconds(ClockReview::Clock::time_point value) {
+    return std::chrono::duration<long double,std::milli>(value.time_since_epoch()).count();
+}
+long double elapsed_ms(ClockReview::Clock::time_point newer,ClockReview::Clock::time_point older) {
+    return milliseconds(newer)-milliseconds(older);
+}
+std::int64_t projected(const TimeFix& fix,ClockReview::Clock::time_point at) {
+    const long double result=fix.utc_ms+elapsed_ms(at,fix.observed);
+    if(!std::isfinite(result)||result<0||result>last_utc_ms)
+        throw std::runtime_error("Received time is outside the supported calendar range");
+    return static_cast<std::int64_t>(std::llround(result));
+}
+ClockAccess platform_access() {
+    ClockAccess access;
+    access.system_ms=[] {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+    };
+    access.steady_now=[] {return ClockReview::Clock::now();};
+    return access;
+}
+bool valid_source(const std::string& source) {
+    if(source.empty()||source.size()>96)return false;
+    for(unsigned char c:source)if(c<32||c>126)return false;
+    return source.find_first_not_of(' ')!=std::string::npos;
+}
+std::string shorten(std::string text,std::size_t size) {
+    if(text.size()>size) {text.resize(size-3);text+="...";}
+    return text;
+}
+std::vector<std::string> banner_lines(std::string_view text) {
+    std::string printable;
+    printable.reserve(text.size());
+    for(unsigned char c:text)printable+=c>=32&&c<127?static_cast<char>(c):' ';
+    text=printable;
+    std::vector<std::string> lines;
+    while(!text.empty()&&lines.size()<2) {
+        const auto count=std::min<std::size_t>(68,text.size());
+        auto boundary=text.find_last_of(" \n",count);
+        if(text.size()<=68)boundary=text.size();
+        else if(boundary==std::string_view::npos||boundary<20)boundary=count;
+        lines.emplace_back(text.substr(0,boundary));
+        text.remove_prefix(boundary);
+        while(!text.empty()&&(text.front()==' '||text.front()=='\n'))text.remove_prefix(1);
+    }
+    if(!text.empty())lines.back()=shorten(lines.back()+"...",68);
+    return lines;
+}
+}
+ClockReview::ClockReview():ClockReview(platform_access()) {}
+ClockReview::ClockReview(ClockAccess access):access_(std::move(access)) {
+    if(!access_.system_ms||!access_.steady_now)
+        throw std::invalid_argument("Clock review requires wall and steady clock readers");
+    if(access_.set_system_ms) {
+        const auto write=access_.set_system_ms;
+        const auto steady=access_.steady_now;
+        setter_=[write,steady](std::int64_t utc_us,Clock::time_point at,std::stop_token stop) {
+            if(stop.stop_requested())throw std::runtime_error("System clock synchronization cancelled");
+            const auto elapsed=elapsed_ms(steady(),at);
+            if(elapsed<0||elapsed>std::chrono::duration<long double,std::milli>(maximum_age).count())
+                throw std::runtime_error("Clock write has an invalid steady-clock reference");
+            const auto target=static_cast<long double>(utc_us)/1000+elapsed;
+            if(target<0||target>last_utc_ms)throw std::runtime_error("Clock write exceeds the supported calendar range");
+            write(static_cast<std::int64_t>(std::llround(target)));
+        };
+    }
+}
+ClockReview::ClockReview(Setter setter):ClockReview(platform_access(),std::move(setter)) {}
+ClockReview::ClockReview(ClockAccess access,Setter setter):ClockReview(std::move(access)) {setter_=std::move(setter);}
+ClockReview::Reading ClockReview::now() const {
+    const auto before=access_.steady_now();
+    const auto wall=access_.system_ms();
+    const auto after=access_.steady_now();
+    // before + half the interval avoids adding two potentially large epochs.
+    if(after<before)throw std::runtime_error("Steady clock moved backwards during time review");
+    if(elapsed_ms(after,before)>1000)
+        throw std::runtime_error("Clock reading was delayed. Review the correction again");
+    return {before+(after-before)/2,wall,elapsed_ms(after,before)/2};
+}
+std::string ClockReview::problem(const TimeFix& fix,const Reading& reading) const {
+    if(!valid_source(fix.source))return "Time signal source is invalid";
+    if(fix.utc_ms<0||fix.utc_ms>last_utc_ms)return "Received time is outside the supported calendar range";
+    if(!std::isfinite(fix.uncertainty_ms))return "Time signal uncertainty is invalid";
+    if(fix.uncertainty_ms>std::chrono::duration<long double,std::milli>(maximum_age).count())
+        return "Time signal uncertainty exceeds one hour";
+    const auto age=elapsed_ms(reading.steady,fix.observed);
+    if(age<0)return "Time observation has a future steady-clock reference";
+    if(age>std::chrono::duration<long double,std::milli>(maximum_age).count())
+        return "Time observation is more than one hour old";
+    if(reading.wall<0||reading.wall>last_utc_ms)return "System clock is outside the supported calendar range";
+    if(static_cast<long double>(fix.utc_ms)+age>last_utc_ms)return "Projected time exceeds the supported calendar range";
+    return {};
+}
+void ClockReview::receive(TimeFix fix) {
+    latest_=std::move(fix);
+    if(!held_)status_.clear();
+}
+void ClockReview::invalidate_latest() {latest_.reset();if(!held_)status_.clear();}
+bool ClockReview::can_hold() const {
+    if(!latest_)return false;
+    try {return problem(*latest_,now()).empty();}catch(...) {return false;}
+}
+void ClockReview::hold() {
+    if(!latest_)throw std::runtime_error("No decoded time is available to hold");
+    const auto reading=now();
+    if(const auto issue=problem(*latest_,reading);!issue.empty())throw std::runtime_error(issue);
+    held_=latest_;held_at_=reading;applied_=write_started_=false;status_.clear();
+}
+void ClockReview::release() {held_.reset();held_at_.reset();applied_=write_started_=false;status_.clear();}
+std::string ClockReview::sync_problem(const Reading& reading) const {
+    if(!held_||!held_at_)return "Hold a decoded time before syncing";
+    if(applied_)return "This held time has already been applied. Hold again to review another adjustment";
+    if(write_started_)return "Clock application was attempted. Hold again to retry";
+    if(const auto issue=problem(*held_,reading);!issue.empty())return issue;
+    if(!held_->live)return "Historical time can be inspected but cannot set the system clock";
+    if(!setter_)return "System clock synchronization is unavailable on this platform";
+    const auto steady_delta=elapsed_ms(reading.steady,held_at_->steady);
+    const auto wall_delta=static_cast<long double>(reading.wall)-held_at_->wall;
+    if(steady_delta<0||std::abs(wall_delta-steady_delta)>
+       clock_step_tolerance_ms+reading.spread_ms+held_at_->spread_ms)
+        return "System clock changed after Hold. Hold again to review the new correction";
+    return {};
+}
+bool ClockReview::can_sync() const {
+    try {return sync_problem(now()).empty();}catch(...) {return false;}
+}
+std::string ClockReview::preview(std::string_view activity) const {
+    const auto& fix=held_?held_:latest_;
+    if(!fix)return "Waiting for a valid time signal";
+    try {
+        const auto reading=now();
+        if(const auto issue=problem(*fix,reading);!issue.empty())return issue;
+        const auto target=projected(*fix,reading.steady);
+        const auto correction=target-reading.wall;
+        const auto age=static_cast<std::int64_t>(elapsed_ms(reading.steady,fix->observed)/1000);
+        std::string banner(activity);
+        if(banner.empty()&&held_&&!write_started_)banner=sync_problem(reading);
+        if(banner.empty()&&!status_.empty())banner=status_;
+        if(banner.empty()&&held_)banner=sync_problem(reading);
+        if(activity.empty()&&write_started_&&!applied_&&!status_.empty())banner+=". Hold again to retry";
+        auto lines=banner_lines(banner);
+        lines.push_back((correction>=0?"+":"")+std::to_string(correction)+" ms | "+shorten(fix->source,24)+
+            (held_?(applied_?" | applied":" | held"):" | latest"));
+        const auto age_text="Age "+std::to_string(age)+" s"+(fix->live?" | paced input":" | historical input");
+        const auto uncertainty=fix->uncertainty_ms<0?std::string("UNCALIBRATED receive path"):
+            "Stated uncertainty +/-"+std::to_string(static_cast<std::uint64_t>(std::ceil(fix->uncertainty_ms)))+" ms";
+        if(lines.size()<3) {lines.push_back(age_text);lines.push_back(uncertainty);}
+        else lines.push_back(age_text+" | "+uncertainty);
+        std::string text;
+        for(const auto& line:lines) {if(!text.empty())text+='\n';text+=shorten(line,68);}
+        return text;
+    }catch(const std::exception& error) {
+        std::string text;
+        for(const auto& line:banner_lines(error.what())) {if(!text.empty())text+='\n';text+=line;}
+        return text;
+    }
+}
+void ClockReview::sync(std::stop_token stop) {
+    try {
+        auto reading=now();
+        if(stop.stop_requested())throw std::runtime_error("System clock synchronization cancelled");
+        if(const auto issue=sync_problem(reading);!issue.empty())throw std::runtime_error(issue);
+        const auto target=projected(*held_,reading.steady);
+        write_started_=true;
+        setter_(target*1000,reading.steady,stop);
+        // A successful setter has already affected global state. Consume this
+        // hold even if independent readback cannot confirm the requested value.
+        applied_=true;
+        reading=now();
+        const auto expected=projected(*held_,reading.steady);
+        if(std::abs(static_cast<long double>(reading.wall)-expected)>
+           clock_step_tolerance_ms+reading.spread_ms)
+            throw std::runtime_error("System clock was updated, but readback differs from the requested time by more than 50 ms");
+        status_="System clock synchronized from the held time";
+    }catch(const std::exception& error) {status_=error.what();throw;}
+    catch(...) {status_="System clock service failed";throw std::runtime_error(status_);}
+}
+void ClockReview::finish_sync(const ClockReview& attempt) {
+    if(!held_||!attempt.held_||held_->source!=attempt.held_->source||
+       held_->utc_ms!=attempt.held_->utc_ms||held_->observed!=attempt.held_->observed||
+       held_->live!=attempt.held_->live||held_->uncertainty_ms!=attempt.held_->uncertainty_ms)
+        throw std::runtime_error("Clock application result no longer matches the held time");
+    applied_=attempt.applied_;write_started_=attempt.write_started_;status_=attempt.status_;
+}
+}

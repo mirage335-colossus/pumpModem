@@ -288,9 +288,12 @@ void AudioEndpoint::playback(std::uint32_t logical,const audio::PlaybackCallback
             throw Error("browser audio rate is above the requested maximum hardware rate");
         if(p.playback_stream || p.cancelling_stream)throw Error("host playback is in use or awaits a flush acknowledgment");
         stream=++p.next_stream;p.playback_stream=stream;p.sent=p.played=0;p.ready=p.ending=p.drained=false;
-        p.scheduled_epoch=0;p.playback_failure.clear();
+        // Only local sidetone is unscheduled. The otherwise unused epoch
+        // field on playback_start declares it explicitly to the browser.
+        // A nonzero sentinel also prevents schedule_output on this stream.
+        p.scheduled_epoch=options.interactive_playback?-1.:0.;p.playback_failure.clear();
         playback_output=std::make_unique<audio::PlaybackOutput>(rate,options.background_noise,options.transmit_gain);
-        p.event({Kind::playback_start,generation,stream,0,rate,channels,playback_output->provider_gain(),{}});
+        p.event({Kind::playback_start,generation,stream,0,rate,channels,playback_output->provider_gain(),{},p.scheduled_epoch});
     }
     try {
         {
@@ -299,7 +302,13 @@ void AudioEndpoint::playback(std::uint32_t logical,const audio::PlaybackCallback
             p.valid_playback(generation,stop);if(!ready)throw Error("host playback readiness timed out");
         }
         audio::Resampler converter(logical,rate,false,options.resampling_band);
-        std::vector<float> input(std::max<std::size_t>(1,std::min<std::size_t>(4096,logical/20))),output(std::min<std::size_t>(2048,rate/20));
+        const auto blocks_per_second=options.interactive_playback?200u:20u;
+        std::vector<float> input(std::max<std::size_t>(1,std::min<std::size_t>(4096,logical/blocks_per_second))),
+            output(std::min<std::size_t>(2048,rate/blocks_per_second));
+        // Limit local feedback to four 5 ms blocks, with room for at least
+        // two Web Audio render quanta even at an 8 kHz device rate.
+        const auto limit=options.interactive_playback?std::max<std::uint64_t>(256,rate/50):
+            std::min<std::uint64_t>(max_queue_frames,rate/4);
         converter.set_output_gain(options.playback_output_gain);
         converter.set_output_transform(options.playback_output_transform);
         if(format)format({logical,rate,converter.passband_hz(),converter.workspace_bytes()+(input.capacity()+output.capacity()+max_queue_frames)*sizeof(float)});
@@ -312,11 +321,10 @@ void AudioEndpoint::playback(std::uint32_t logical,const audio::PlaybackCallback
             auto samples=std::span<float>(output.data(),progress.produced);check_pcm(samples);
             playback_output->mix_float(samples);
             std::unique_lock lock(p.mutex);p.valid_playback(generation,stop);
-            const auto limit=std::min<std::uint64_t>(max_queue_frames,rate/4);
             auto writable=p.changed.wait_for(lock,stop,std::chrono::seconds(3),[&]{return p.closed || !p.failure.empty() || !p.playback_failure.empty() || p.sent-p.played+samples.size()<=limit;});
             p.valid_playback(generation,stop);if(!writable)throw Error("host playback stopped consuming samples");
             Event event{Kind::playback_pcm,generation,stream,p.sent,rate,channels,playback_output->provider_gain(),{samples.begin(),samples.end()}};
-            if(!p.sent) {
+            if(!p.sent&&!options.interactive_playback) {
                 if(!p.scheduled_epoch)p.scheduled_epoch=epoch_now()+.5;
                 if(p.scheduled_epoch-epoch_now()<.15)throw Error("first host output samples missed their delivery deadline");
                 event.presentation_epoch=p.scheduled_epoch;
@@ -335,6 +343,10 @@ void AudioEndpoint::playback(std::uint32_t logical,const audio::PlaybackCallback
         if(!p.closed && p.events.size()<128)p.event({Kind::playback_cancel,generation,stream,p.sent,rate,channels,playback_output->provider_gain(),{}});
         // A cancelled callback cannot authorize another stream until the device
         // confirms that old scheduled samples have actually been removed.
+        // The UI joins local key feedback synchronously. Return its cancellation
+        // to that UI so it can deliver the flush request and receive the ack.
+        // cancelling_stream still fences every new playback and reconfigure.
+        if(options.interactive_playback&&stop.stop_requested())throw;
         if(!p.closed && !p.changed.wait_for(lock,std::chrono::seconds(3),[&]{return p.closed || !p.cancelling_stream;}))
             p.fail("host playback flush acknowledgment timed out");
         throw;

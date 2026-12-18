@@ -1,6 +1,8 @@
 #pragma once
 #include "datapump/audio.hpp"
 #include "datapump/legacy/modem.hpp"
+#include "datapump/legacy/clock.hpp"
+#include "datapump/legacy/frequencies.hpp"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -10,6 +12,10 @@ namespace datapump::legacy {
 struct Detection {
     Config config;
     std::string text;
+    // Non-chat decoders publish observations only. Their audio position
+    // cannot select a modem, enter chat, or provide a verified identity.
+    bool observation=false;
+    std::optional<TimeFix> time={};
 };
 struct MonitorSnapshot {
     // Fresh incremental text only. Each poll consumes one segment's events.
@@ -19,6 +25,8 @@ struct MonitorSnapshot {
     std::vector<float> recent_samples;
     std::uint64_t audio_revision=0,segment=0;
     bool active=false;
+    // Current physical capture, independent of old labels waiting for delivery.
+    std::uint64_t capture_segment=0;
     // Latched after lost PCM, lost text or decoder failure. Ordinary polls and
     // successful audio do not clear it. An explicit capture start or changed
     // monitor settings clears it. The status also retains the loss reason.
@@ -43,6 +51,13 @@ public:
     // and in-flight old work immediately.
     // The callback is safe after Monitor destruction and may be installed once.
     audio::CaptureMonitor observer() const;
+    // A dated block carries the steady-clock position just past its last
+    // sample. Undated producers use the callback arrival time in observer().
+    using TimedObserver=std::function<void(std::span<const float>,std::uint32_t,
+                                           std::chrono::steady_clock::time_point)>;
+    TimedObserver timed_observer() const;
+    // The dial or mode changed without the audio device being reopened.
+    void retune(TimePreset preset=TimePreset::automatic);
     void configure(bool enabled,unsigned squelch,bool historical_search);
     MonitorSnapshot poll();
     void close();

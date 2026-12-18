@@ -31,12 +31,22 @@ physical fidelity still depend on the browser/device. Foreground operation is
 required. Suspension, missing capture, playback underrun or withdrawn permission
 interrupts the audio session and cannot finish reception.
 
-Playback requires a measured server/browser clock mapping. Round trips above
+Modem playback requires a measured server/browser clock mapping. Round trips above
 100 ms, stale mappings and clock changes fail audio timing qualification. The
 worklet emits the first sample at the scheduled context frame and rejects a late
 start or inadequate prebuffer. Completion waits for the reported output timestamp
 where available, otherwise an explicitly estimated output latency criterion.
 This is not a physical-device timing qualification.
+
+Local Morse practice alone uses unscheduled feedback. Its `playback_start`
+event carries `presentationEpoch = -1` and its first PCM event has epoch
+zero. A normal start still uses zero and requires scheduled PCM. The native
+host requests 5 ms blocks with at most 20 ms outstanding, subject to a
+256-frame minimum. The worklet starts on the next available render block,
+fills any gaps with silence and credits only samples it consumed. Leaving
+practice requests cancellation without blocking the UI. A new playback
+stream must still wait for the real flush acknowledgment. Browser buffering
+and the host connection can add delay.
 
 Files selected with the ordinary browser picker stay local. Imports and explicit
 exports have a 256 MiB bound, matching the pipe interface and admitting normal

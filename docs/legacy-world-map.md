@@ -1,7 +1,6 @@
 # Legacy world map
 
-Choose **Legacy Modem → World map**. Reception continues on all three Legacy
-tabs. The map uses decoded input from the tuned receiver and the signal
+Choose **Legacy Modem → World map**. Reception continues on all Legacy tabs. The map uses decoded input from the tuned receiver and the signal
 browser. It does not plot the transmit draft, request your position, send
 reports to a server or download map tiles.
 
@@ -23,6 +22,24 @@ The map keeps at most 256 recent reports in memory. Compatible duplicates
 from the tuned and wideband decoders share a row. A later unsigned copy
 cannot change a signed observation. Reports from different signers remain
 separate. The history ends when the application closes.
+
+## Review a radio time correction
+
+Choose a [time reference](legacy-frequencies.md#time-signals) and tune
+the physical receiver. A complete calendar appears above the map as a
+signed correction. A positive value advances the computer clock. The
+preview uses elapsed time since the received sample, including while
+you review a held observation. Check the source and listen for evidence
+of live reception. A recording played at normal speed can pass the
+cadence check. The broadcast has no Legacy signature.
+
+Choose **Hold latest time** and review the correction again. Choose
+**Release time** to return to the latest observation or **Sync system
+clock** to apply the held one. Receiving and holding leave the clock
+untouched. Browser builds have no system clock setter. See the
+[clock guide](legacy-clock.md) for permissions, uncertainty, stale readings
+and the effect of a failed write. Clearing location reports is independent
+of time review.
 
 ## Recognized reports
 

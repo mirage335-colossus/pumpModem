@@ -10,7 +10,8 @@ namespace datapump::legacy {
 enum class Mode {
     olivia4_2000, bpsk31, bpsk125, bpsk63, morse, ft8, ft4, qpsk31,
     olivia8_250, olivia16_1000, olivia32_1000,
-    contestia4_125, contestia8_250, contestia16_500, contestia32_1000, contestia64_2000
+    contestia4_125, contestia8_250, contestia16_500, contestia32_1000, contestia64_2000,
+    qpsk63, qpsk125
 };
 struct Config { Mode mode=Mode::bpsk31; double carrier_hz=1500; unsigned squelch=1; bool historical_search=false; };
 inline constexpr std::uint32_t sample_rate=8000;
@@ -19,6 +20,17 @@ inline constexpr std::size_t text_byte_limit=32768;
 // This codec-only allowance does not increase the submitted draft limit.
 inline constexpr std::size_t encoded_text_byte_limit=text_byte_limit+4;
 constexpr bool is_ft(Mode mode) {return mode==Mode::ft8||mode==Mode::ft4;}
+constexpr bool is_qpsk(Mode mode) {
+    return mode==Mode::qpsk31||mode==Mode::qpsk63||mode==Mode::qpsk125;
+}
+constexpr bool is_psk(Mode mode) {
+    return is_qpsk(mode)||mode==Mode::bpsk31||mode==Mode::bpsk63||mode==Mode::bpsk125;
+}
+constexpr double psk_baud(Mode mode) {
+    if(mode==Mode::bpsk31||mode==Mode::qpsk31)return 31.25;
+    if(mode==Mode::bpsk63||mode==Mode::qpsk63)return 62.5;
+    return mode==Mode::bpsk125||mode==Mode::qpsk125?125.:0.;
+}
 constexpr bool is_olivia(Mode mode) {
     return mode==Mode::olivia4_2000||mode==Mode::olivia8_250||
            mode==Mode::olivia16_1000||mode==Mode::olivia32_1000;
@@ -45,8 +57,10 @@ constexpr unsigned mfsk_bandwidth(Mode mode) {
     return is_olivia(mode)?1000:0;
 }
 constexpr bool carries_signed_text(Mode mode) {
-    return is_olivia(mode)||mode==Mode::bpsk31||mode==Mode::qpsk31||mode==Mode::bpsk63||mode==Mode::bpsk125;
+    return is_olivia(mode)||is_psk(mode);
 }
+// Duration of a prepared, on-air message (including any session separators).
+std::uint64_t transmit_samples(Config,std::string_view);
 double upper_edge_hz(const Config&);
 void validate(const Config&);
 std::string_view mode_name(Mode);
@@ -75,6 +89,8 @@ public:
 private: struct Impl;std::unique_ptr<Impl> impl_;
 };
 namespace detail {
+char morse_letter(std::string_view);
+std::uint64_t psk_samples(Config,std::string_view);
 class WaveTransmitter {public:virtual ~WaveTransmitter()=default;virtual std::size_t read(std::span<float>)=0;};
 class WaveReceiver {public:virtual ~WaveReceiver()=default;virtual void push(std::span<const float>)=0;};
 std::unique_ptr<WaveTransmitter> morse_transmitter(Config,std::string,TextCallback);

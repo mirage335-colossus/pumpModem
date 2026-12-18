@@ -4,7 +4,8 @@ Choose **Legacy Modem** in the Modem dropdown. **Console** starts simplex
 reception on the selected audio device. **Web of trust** manages independent
 Legacy signing keys. **[World map](legacy-world-map.md)** plots received
 FT8/FT4 grids and location reports such as `DE K1ABC QTH FN42` or
-`QTH 42.5N 71.2W`. Changing pages leaves the draft and audio session intact.
+`QTH 42.5N 71.2W`. Use **Frequencies** for calling and reference
+stations and **Morse practice** to key locally. Changing tabs keeps the draft.
 
 ## Tune and send
 
@@ -12,12 +13,22 @@ The red marker starts at 1500 Hz. Click the waterfall to set the audio
 frequency or click a vertical message to select its mode and frequency together.
 Each new line gets a separate label, even at the same frequency. As more
 characters arrive, only the current line changes. Labels share vertical
-space, scroll with the audio and expire after 96 displayed audio rows.
-Two dots at the end indicate a shortened label. At most 64 labels are
-retained. Crowded or very small plots may have too little room to show all
+space and scroll with the audio. Use the mouse wheel or **Older** and
+**Newer** to review up to ten previous pages. **Live** returns to the
+newest page. A scrolled view stays on the same rows until they age out.
+The ring holds 1056 displayed rows, including the 96 live rows, and up to
+640 labels. Two dots indicate a shortened label. Crowded or very small plots may have too little room to show all
 of them. Refine an estimated frequency by typing in the Carrier field.
 Keep the signal within the 0–3900 Hz usable range and the physical device passband. FT8 and FT4 use the
 lowest tone as their reference. Other modes use the carrier center.
+
+**Est. TX** gives approximate waveform time rounded up to seconds.
+The draft estimate includes framing, error correction and representative
+signature characters when signing is selected. Actual PSK time varies with
+the encoded characters. Web of trust shows estimates for your key and the
+checked set. During playback the counter tracks audio remaining to generate
+for the current part. Device buffering, signing, final drain and the wait
+for an FT slot are additional.
 
 **Transmit** or **Ctrl+Enter** sends the draft once. PSK, Olivia and Contestia
 send three leading line breaks and a trailing line break. Enter and Shift+Enter
@@ -52,6 +63,70 @@ FLTK and Rev provide a detached window. Web views use a popup or a separate
 view in the original page if popups are blocked. Single-surface terminal and
 framebuffer adapters use a monitor view with a return action. The browser
 does not get host filesystem access for Legacy keys.
+
+## Calling frequencies and receive-only signals
+
+On **[Frequencies](legacy-frequencies.md)** select PSK31, Olivia,
+Contestia, Time or LowFER. Select a row to load the dial, radio mode
+and suggested audio frequency. Chat presets change the modulation and
+carrier. Time and LowFER presets leave the chat transmitter configured
+as before. Check the actual radio and band plan before sending.
+
+**Shift oscillator** is the external radio dial frequency. Choose a
+preset or type a custom dial in whole Hz. A 30,000,000 Hz dial and a
+1000 Hz tone place the signal at 30.001000 MHz on USB and 29.999000 MHz
+on LSB. AM and FM show the dial as the RF carrier. The app displays RF
+and audio tuning separately. Set the IC-7100 manually. No CAT or CI-V
+commands are sent. Changing the dial or radio mode starts fresh decoder
+state so a calendar frame cannot span two stations.
+
+For time reception, use the preset and a path that passes the required
+audio. The LF decoders listen for a 1000 Hz beat, independently of the
+chat marker. The following observations share the existing capture
+stream. Click a receive-only label to inspect it without retuning chat.
+
+* [WWV/WWVH](legacy-wwv.md) needs 100 Hz audio in AM. For
+  [WWVB AM, DCF77 AM, MSF and JJY](legacy-lf-time.md), set USB 1000 Hz
+  below the carrier. See the receiver guides for [ALS162](legacy-als.md),
+  [BPC](legacy-bpc.md), [RBU/RTZ](legacy-rbu.md) and
+  [PCSK225](legacy-pcsk.md). Use the explicit **MIKES** preset for
+  its UTC interpretation of a DCF-like signal at 25 MHz.
+* A validated calendar produces a UTC waterfall label and a signed
+  [clock correction](legacy-clock.md) on **World map**. Inspect the
+  source, sign and size. **Hold latest time** freezes the choice.
+  **Sync system clock** is a separate, privileged action. Radio time
+  is unauthenticated. Recordings, propagation delay, receiver filters,
+  buffering or incorrect tuning can all produce a misleading correction.
+  Never sync from playback. [Second and minute ticks](legacy-ticks.md)
+  alone cannot set the clock.
+* [CTCSS, DCS and 1750 Hz bursts](legacy-tones.md) need demodulated
+  audio that retains the signaling. Some speaker and USB audio paths
+  filter out subaudible signaling. DCS polarity aliases are displayed
+  together. A code is evidence of channel use, not operator identity.
+* [LowFER](legacy-lowfer.md) can take minutes to identify strong QRSS,
+  FSK/CW or DFCW. The monitor also looks for [WSPR-2 and WSPR-15](legacy-wspr.md)
+  and [Opera-32](legacy-opera.md). An unclassified carrier indicates activity without
+  claiming that a message has been recovered. Always check the spectrum
+  before transmitting. An empty label area cannot establish a clear channel.
+
+## Morse practice
+
+Open **Morse practice**. Press and hold the on-screen straight key, or
+focus it and hold **Space**. Release to end the mark. The speed sets
+the dot and dash timing shown beside the key. Watch the current dots
+and dashes, then pause to see the decoded character. **Dot** and **Dash**
+also work on terminals that cannot deliver key-up events. **Clear practice**
+resets only the local exercise.
+
+Practice starts silent at 15 WPM and 700 Hz. Select speakers or headphones
+and enable **Local sidetone** to hear the key. Keep the output away from
+the radio input and disable VOX. A computer's default playback device can
+be a radio. Practice never submits the draft, keys PTT or sends a chat
+message. Leaving this page stops the sidetone and releases the key.
+A three-second watchdog limits a stuck key. Practice requests short playback
+buffers. Actual key-to-speaker delay also depends on the audio driver, mixer
+and output device. For ordinary Morse chat,
+select Morse on **Console** and send a text draft.
 
 ## Sign text and exchange public keys
 
@@ -150,8 +225,8 @@ Logical audio is 8000 Hz. The audio service converts hardware rates as needed.
 * **BPSK31**, **BPSK63** and **BPSK125** use 31.25, 62.5 and 125 symbols per
   second respectively, differential phase shifts, cosine transitions, PSK
   varicode and two-zero character delimiters.
-* **QPSK31** uses four differential phases and convolutional coding at
-  31.25 symbols per second. For the [Wikipedia sample](legacy-psk.md),
+* **QPSK31**, **QPSK63** and **QPSK125** use four differential phases and
+  convolutional coding at 31.25, 62.5 and 125 symbols per second respectively. For the [Wikipedia sample](legacy-psk.md),
   select QPSK31 near **1007 Hz** or click the QPSK31 waterfall label.
 * **Olivia-4/2k** uses four tones at 500 symbols/second, Gray mapping and two
   interleaved scrambled 64-symbol Walsh lanes. At 1500 Hz the tone centers are
@@ -203,7 +278,7 @@ FLDigi. Specifications and interoperability references include the
 One bounded native worker consumes shared capture samples. PSK, Olivia, Contestia
 and Morse discovery share 4096-point spectral observations every 2048 samples,
 including a square-law view for phase-reversing carriers and a shared
-fourth-power search for QPSK31. Recent PCM allows
+fourth-power search for all three QPSK rates. Recent PCM allows
 a new decoder to revisit the start of a signal. Up to 48 tracks are admitted.
 Each FT mode reuses its own rolling symbol-matched spectra across carrier and
 timing hypotheses. Selecting an FT mode routes those results to chat without

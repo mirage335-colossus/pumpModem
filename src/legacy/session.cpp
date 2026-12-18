@@ -1,6 +1,7 @@
 #include "datapump/legacy/session.hpp"
 #include "datapump/legacy/fec.hpp"
 #include <chrono>
+#include <cmath>
 #include "datapump/execution.hpp"
 #include "datapump/audio.hpp"
 #include <algorithm>
@@ -74,13 +75,37 @@ struct Session::Impl {
         execution::Task capture([&](std::stop_token capture_stop) {
             try {
                 auto options=options_for(s);
+                std::optional<audio::TimePrediction> stamp;
+                if(s.observer&&s.timed_observer) {
+                    options.request_capture_timing=true;
+                    options.capture_timing=[&](const auto& prediction){stamp=prediction;};
+                }
                 options.capture_discontinuity=[&] {
+                    stamp.reset();
+                    if(s.observer)s.observer({},sample_rate);
                     std::lock_guard lock(queue_mutex);
                     if(queue.empty()||!queue.back().empty())queue.emplace_back();
                     changed.notify_all();
                 };
                 audio::capture(sample_rate,s.device,[&](std::span<const float> block) {
                     if(block.empty())return !stop.stop_requested();
+                    // Timestamp the observer at capture, before queueing the
+                    // tuned receiver's work. Both paths still see each gap.
+                    if(s.observer&&s.timed_observer) {
+                        using namespace std::chrono;
+                        auto end=steady_clock::now();
+                        if(stamp&&stamp->quality!=audio::TimingQuality::unavailable) {
+                            // Provider UTC is for the *first* logical sample.
+                            // Translate once to steady time. A discontinuous
+                            // or unusable date falls back to callback arrival.
+                            const auto wall=duration<long double>(system_clock::now().time_since_epoch()).count();
+                            const auto offset=stamp->utc_seconds-wall+static_cast<long double>(block.size())/sample_rate;
+                            if(std::isfinite(offset)&&offset>=-2&&offset<=.01L)
+                                end+=duration_cast<steady_clock::duration>(duration<long double>(offset));
+                        }
+                        stamp.reset();
+                        s.timed_observer(block,sample_rate,end);
+                    } else if(s.observer)s.observer(block,sample_rate);
                     std::lock_guard lock(queue_mutex);
                     if(block.size()>sample_rate-queued_samples) {overrun=true;changed.notify_all();return false;}
                     queue.emplace_back(block.begin(),block.end());queued_samples+=block.size();changed.notify_all();
@@ -107,7 +132,6 @@ struct Session::Impl {
                 }
                 block=std::move(queue.front());queue.pop_front();queued_samples-=block.size();
             }
-            if(s.observer)s.observer(block,sample_rate);
             if(block.empty()) {
                 // A serial gap invalidates any incomplete line in the UI.
                 // Never demodulate or authenticate across missing samples.
@@ -136,6 +160,10 @@ struct Session::Impl {
             const bool lines=carries_signed_text(s.config.mode)||is_contestia(s.config.mode);
             if(lines)body="\n\n\n"+body+(signing?"\n\n\n":"\n");
             const auto wire_size=body.size();
+            const auto total=transmit_samples(s.config,body);
+            update([&](auto& out){
+                out.tx_samples=total;out.generated_samples=0;out.tx_part=part+1;out.tx_parts=count;
+            });
             std::size_t encoded=0,previous_percent=0;
             const std::string action=announce?"Signed key "+std::to_string(part+1)+" of "+std::to_string(count):
                 signing?"Signed text":"Transmitting · simplex";
@@ -171,7 +199,12 @@ struct Session::Impl {
             update([&](auto& out){out.status=signing?action+" · 0% encoded":action;});
             audio::playback(sample_rate,s.device,[&](std::span<float> out) {
                 if(stop.stop_requested())return std::size_t{};
-                const auto n=transmitter.read(out);if(n)samples(out.first(n));return n;
+                const auto n=transmitter.read(out);
+                if(n) {
+                    samples(out.first(n));
+                    update([&](auto& state){state.generated_samples+=n;});
+                }
+                return n;
             },stop,[&](const auto& format){check_format(s,format);},audio::output_channels(s.mono,s.channel_mode),options_for(s));
             if(!stop.stop_requested()&&signing)
                 append(announce?"Signed public key sent\n":text+'\n',true,s.signing.signer);
@@ -190,7 +223,7 @@ struct Session::Impl {
                 throw std::invalid_argument("Legacy text must contain 1 to 32768 non-NUL bytes");
             s=settings;current.active=true;current.listening=!tx;current.transmitting=tx;current.error.clear();
             current.recent_samples.clear();
-            if(tx){++current.transmission;current.sent_bytes=0;}
+            if(tx){++current.transmission;current.sent_bytes=0;current.tx_samples=current.generated_samples=0;}
             current.status=tx?"Transmitting · simplex":"Listening · simplex";++current.revision;
         }
         if(worker.joinable())worker.join();

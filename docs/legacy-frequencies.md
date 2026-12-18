@@ -1,0 +1,121 @@
+# Legacy frequency reference
+
+The frequency selector is an operating aid. It does not control the radio.
+Select a row, then set the indicated dial frequency and mode on the radio.
+A chat row also sets the modem and audio carrier. Time and LowFER rows
+leave the chat controls unchanged. The time decoders use the listed audio
+frequencies independently of the red chat marker. For USB, RF center equals dial plus audio
+frequency. For AM, the dial is the RF carrier and the listed audio frequency
+is a demodulated subcarrier or tone. The time monitor decodes WWV/WWVH
+100 Hz code, the amplitude codes of WWVB, DCF77, MSF and JJY, and the
+phase or pulse codes of ALS162, BPC, RBU/RTZ and PCSK225. It also observes
+some audible and RF ticks without deriving a calendar time. A time-station
+entry does not imply a decoder for every format it transmits. All received
+time remains unauthenticated and requires an operator's clock preview.
+
+## Digital chat
+
+The PSK31 entries are common USB dial settings. Operators can use the whole
+passband. The 1500 Hz cursor is a convenient starting point and does not
+define a single compulsory calling channel. Region 1, 2 and 3 have different
+40 m band plans. The 17 m and 15 m conventions also vary. See the
+[N1MM operating guide](https://n1mmwp.hamdocs.com/manual-operating/digital-modes/),
+[RSGB PSK31 guide](https://rsgb.org/main/get-started-in-amateur-radio/operating-your-new-station/psk31-work-the-world-with-low-power/)
+and [ARRL JOTA guide](https://nediv.arrl.org/wp-content/uploads/2024/09/JOTA-Successful-Event-rev-083119a.pdf).
+The 17 m example uses 18.097 MHz to avoid the busy FT8 area at 18.100 MHz.
+
+The [Olivia Digital DXers Club](https://oliviadigitalmode.org/) recommends
+8/250 as a voluntary calling configuration. Its
+[community group](https://groups.io/g/Olivia) and the
+[West Mountain Radio guide](https://www.westmountainradio.com/kb_view_topic.php?id=OT183)
+describe calling windows. The [VK6YSF table](https://www.vk6ysf.com/olivia_freq.htm)
+and [Headwaters club guide](https://harcmt.org/chasing-squirrels/keyboard-modes/)
+give specific dial and center examples, including the 160 m regional
+alternatives. The 6 m example comes from VK6YSF. The presets use a 1500 Hz audio center and
+represent suggested points within those windows. The club's published
+windows and individual operators' dial settings can differ by several
+hundred hertz. The 32/1000 preset is a suggested wideband listening point
+within the published 20 m wideband window. These settings do not define
+exclusive allocations or guarantee activity.
+
+Contestia has no single universal calling channel. The
+[MixW 4 manual](https://rigexpert.com/wp-content/uploads/2023/02/mixw4_help_en-1.pdf)
+describes activity ranges around 7072–7074, 10134–10139 and 14100–14112 kHz.
+The selector offers example centers within those ranges using 8/250.
+The manual also suggests 8/500 for calling, which is not a current
+Data Pump profile. Check for traffic across the whole occupied bandwidth.
+
+## Time signals
+
+The [BIPM 2025 time-signals survey](https://webtai.bipm.org/ftp/pub/tai/annual-reports/bipm-annual-report/TIMESIGNALS/timesignals_2025.pdf)
+uses information received in February and March 2026. It is a survey of
+services and schedules at that time, not a live status feed. The reference
+includes services which have since changed or may be off air. The
+[NIST WWV](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv),
+[NIST WWVB](https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwvb),
+[PTB DCF77](https://publica.ptb.de/resources/show/28057),
+[NPL MSF](https://www.npl.co.uk/products-services/time-frequency/msf-radio-time-signal)
+and [NICT JJY](https://www.nict.go.jp/en/sts/jjy_signal.html) pages describe
+their respective services.
+
+* WWV and WWVH share 2.5, 5, 10 and 15 MHz. WWV also lists 20 and 25 MHz.
+  HLA shares 5 MHz. A carrier frequency alone cannot identify the station.
+* WWVB, MSF and JJY share 60 kHz. JJY also uses 40 kHz. DCF77 uses
+  77.5 kHz. The suggested USB dial is 1000 Hz below the RF carrier to
+  produce a 1000 Hz audio beat. These decoders use the amplitude code,
+  including WWVB's legacy amplitude code, without decoding the phase code.
+  Check the radio filter and antenna.
+* ALS162 (162 kHz) uses phase modulation for French civil time. BPC
+  (68.5 kHz) uses phase and pulse widths for Chinese local time. RBU
+  (200/3 kHz) and RTZ (50 kHz) use DXXXW pulses. PCSK225 (225 kHz)
+  uses phase modulation and a coded frame. Their respective native
+  calendar decoders use the 1000 Hz USB beat. Preserve the modulation
+  sidebands, especially the 312.5 Hz sidebands for RBU/RTZ. An ordinary
+  AM envelope does not preserve carrier phase. BPL (100 kHz) uses a
+  multipulse phase code and remains a tuning reference without a decoder.
+  The [ITU-R BPL description](https://www.itu.int/dms_pub/itu-r/opb/rep/R-REP-TF.2487-2021-PDF-E.pdf#page=64)
+  describes the wideband pulse timing. The narrow SSB audio path does
+  not deliver the original 100 kHz pulses.
+* BPM (2.5, 5, 10 and 15 MHz), LOL (10 and 15 MHz), RWM (4996, 9996 and
+  14996 kHz) and the scheduled RAB/RJH services carry various time
+  announcements or second/minute markers. The tick detector observes
+  1000, 1200 and 1800 Hz audio pulses and corroborated 1500 Hz hour
+  markers. It reports repetition and
+  approximate duration without identifying a transmitter. HLA's 100 Hz
+  BCD subcarrier is not decoded. A marker alone cannot supply a UTC
+  calendar date. BPM alternates UTC and UT1 periods and must not be
+  treated as continuously transmitting UTC. RWM uses keyed RF pulses
+  and DUT1 indications. The suggested USB dial places the carrier at
+  1000 Hz for observing its ticks. The scheduled RAB/RJH entries have
+  no dedicated decoder.
+* MIKES is 25 MHz (the BIPM table is in kHz). It uses DCF77-like
+  amplitude coding in UTC with an additional 1 kHz modulation.
+  Select **MIKES 25 MHz AM** for the keyed beeps or **MIKES 25 MHz USB**
+  for a carrier beat at 1000 Hz. This choice controls calendar interpretation.
+  DCF77 uses German civil time. Confusing the two can introduce a one- or
+  two-hour error. Changing the dial or sideband clears the selection.
+  A manual dial within 4 kHz of 25 MHz withholds DCF-like fixes. The BIPM lists RAB/RJH at 20.5–25.5 kHz.
+  Those frequencies are below the IC-7100's nominal receive range.
+  A suitable external receiver or frequency converter is needed.
+* Canada's CHU formerly broadcast on 3330, 7850 and 14670 kHz.
+  [NRC discontinued its shortwave time service on 22 June 2026](https://nrc.canada.ca/en/certifications-evaluations-standards/canadas-official-time/nrc-shortwave-station-broadcasts-chu).
+  CHU is absent from the active list.
+
+The [Icom IC-7100 specifications](https://www.icomjapan.com/lineup/products/IC-7100USA/?open=2)
+give a nominal 0.030–199.999 MHz and 400–470 MHz receiver range, with
+some bands not guaranteed. This is not a guarantee of sensitivity at LF.
+USB audio must pass the beat frequency and its modulation. AM time codes
+at 100 Hz may be attenuated by the radio's audio filtering. A radio
+frequency setting alone cannot restore filtered-out components.
+
+## LowFER
+
+US LowFER operation uses the 160–190 kHz band under
+[47 CFR 15.217](https://www.law.cornell.edu/cfr/text/47/15.217).
+The [LWCA message board](https://lwca.net/mb/index.html) reports activity
+around 185.3 kHz. [SIW's operator](https://lwca.net/mb/msg/13704.htm)
+has also reported WSPR-15 and Opera-32 at 185.185 kHz. Both presets
+place the respective RF center at 1500 Hz in USB.
+It is an observed activity area, not a reserved channel. Other countries
+and amateur LF/MF bands have different allocations. Listen across the
+passband and check local rules before transmitting.

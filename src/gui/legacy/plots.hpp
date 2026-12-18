@@ -13,11 +13,15 @@ struct Annotation {
     std::uint64_t serial=0;
     bool visible=true;
     std::uint64_t updates=0; // New decoded text only, independent of filtering or trust.
+    bool observation=false; // Receive observation without a chat tuning target.
 };
 class Waterfall {
 public:
     using Clock=std::chrono::steady_clock;
     static constexpr std::size_t history_capacity=96;
+    static constexpr std::size_t scrollback_pages=10;
+    static constexpr std::size_t retained_rows=history_capacity*(scrollback_pages+1);
+    static constexpr std::size_t annotation_capacity=640;
     Waterfall();
     bool update(std::span<const float>,std::uint64_t audio_revision,bool active,bool transmitting,Clock::time_point now=Clock::now());
     // Display text must already have passed the received-content policy.
@@ -25,6 +29,13 @@ public:
     // Coordinates are relative to the same bitmap extent used for painting.
     std::optional<Annotation> hit(unsigned x,unsigned y,unsigned width,unsigned height) const;
     BitmapSource source() const;
+    // Positive pages move toward older audio. Scrolled views stay anchored
+    // while new audio arrives. Return true if the view changed.
+    bool scroll(int pages);
+    bool live();
+    void clear();
+    std::size_t pages_back() const;
+    bool can_scroll_back() const;
     std::uint64_t revision() const {return revision_;}
     std::size_t history_size() const;
     std::string caption() const;
@@ -34,5 +45,6 @@ private:
     std::shared_ptr<const Frame> frame_;
     Clock::time_point last_update_{};
     std::uint64_t revision_=1,audio_revision_=0;
+    bool have_audio_revision_=false;
 };
 }

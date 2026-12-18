@@ -267,8 +267,25 @@ void observation_history() {
         next[0].serial==both[0].serial&&both[0].serial!=both[1].serial&&
         both[0].text=="CQ TEST"&&both[1].text==both[0].text,
         "Repeated same-channel CW erased history or duplicated a partial label");
-    for(int i=0;i<80;++i)receive("DE TEST\n");
-    check(traffic.annotations(false).size()==64,"Waterfall history exceeded its bound");
+    const auto before=transcript.text;
+    monitor.detections={{{legacy::Mode::bpsk31,100},"DCS 023N / 047I",true},
+                        {{legacy::Mode::bpsk31,100},"WWV/WWVH 06h32m59s UTC",true}};
+    traffic.consume(monitor,cw);traffic.present(transcript,draft,status,false);
+    const auto radio=traffic.annotations(false);
+    check(transcript.text==before&&radio.size()==4&&radio[0].observation&&radio[1].observation&&
+          radio[0].visible&&radio[0].text=="WWV/WWVH 06h32m59s UTC"&&radio[1].text=="DCS 023N / 047I"&&
+          radio[0].serial!=radio[1].serial&&radio[2].serial==both[0].serial,
+          "Receive-only signals entered chat or displaced earlier labels");
+    traffic.block_unsigned(true,transcript);
+    check(!traffic.annotations(false).front().visible,"Unsigned radio observation escaped filtering");
+    traffic.block_unsigned(false,transcript);
+    check(traffic.annotations(false).front().visible&&transcript.text==before,
+          "Restoring radio labels changed received text");
+    for(int i=0;i<700;++i)receive("DE TEST "+std::to_string(i)+"\n");
+    const auto history=traffic.annotations(false);
+    check(history.size()==legacy_ui::Waterfall::annotation_capacity&&
+          history.front().text=="DE TEST 699"&&history.back().text=="DE TEST 60",
+          "Waterfall history did not retain the newest bounded annotations");
 }
 
 void ui_workflow() {

@@ -44,8 +44,9 @@ double interpolated(const std::array<double,fft_size/2>& power,std::size_t bin) 
     const double divisor=a-2*b+c;
     return static_cast<double>(bin)+(std::abs(divisor)>1e-15?std::clamp(.5*(a-c)/divisor,-.5,.5):0.);
 }
-double baud(Mode mode) {return mode==Mode::bpsk31||mode==Mode::qpsk31?31.25:mode==Mode::bpsk63?62.5:125.;}
-bool psk(Mode mode) {return mode==Mode::bpsk31||mode==Mode::bpsk63||mode==Mode::bpsk125||mode==Mode::qpsk31;}
+double baud(Mode mode) {return psk_baud(mode);}
+bool psk(Mode mode) {return is_psk(mode);}
+Mode coded(Mode mode) {return mode==Mode::bpsk31?Mode::qpsk31:mode==Mode::bpsk63?Mode::qpsk63:Mode::qpsk125;}
 bool printable(unsigned char value) {return value>=32||value=='\n'||value=='\r';}
 }
 
@@ -123,7 +124,7 @@ struct SignalBrowser::Impl {
             track.suppressed=false;
         }
         if(track.suppressed)return;
-        if(psk(track.config.mode)&&(track.config.mode!=Mode::qpsk31||!track.admitted)&&!track.spectral) {
+        if(psk(track.config.mode)&&(!is_qpsk(track.config.mode)||!track.admitted)&&!track.spectral) {
             track.pending.clear();return;
         }
         track.last_text=observed;
@@ -139,14 +140,14 @@ struct SignalBrowser::Impl {
     bool add(Mode mode,double carrier,bool preamble=false) {
         Config config{mode,carrier,squelch};
         try {validate(config);}catch(const std::exception&) {return false;}
-        if(psk(mode)&&mode!=Mode::qpsk31&&!binary_phase(carrier,mode))return false;
+        if(psk(mode)&&!is_qpsk(mode)&&!binary_phase(carrier,mode))return false;
         if(psk(mode)&&preamble) {
             // A coded postamble can resemble a different baud's idle pair.
             // Keep a decoder that is still emitting its delayed valid text.
             for(const auto& track:tracks)
                 if(psk(track->config.mode)&&track->admitted&&samples-track->last_text<sample_rate/2&&
                    std::abs(track->config.carrier_hz-carrier)<8.)return true;
-            // The two 31-baud alphabets share their idle. When idle returns
+            // The two alphabets at each rate share their idle. When idle returns
             // after the admitted decoder stopped producing text, rearm both
             // candidates, including a previously suppressed trellis. Replay
             // only observations after the last published text so it cannot
@@ -172,8 +173,16 @@ struct SignalBrowser::Impl {
                 else ++it;
             }
         }
-        const double radius=is_mfsk(mode)?static_cast<double>(mfsk_bandwidth(mode))/mfsk_tones(mode)/4:mode==Mode::morse?12:mode==Mode::qpsk31?2:8;
-        if(auto* found=existing(mode,carrier,radius)) {found->last_energy=samples;found->preamble=found->preamble||preamble;return true;}
+        const double radius=is_mfsk(mode)?static_cast<double>(mfsk_bandwidth(mode))/mfsk_tones(mode)/4:mode==Mode::morse?12:is_qpsk(mode)?2:8;
+        if(auto* found=existing(mode,carrier,radius)) {
+            // A retiring coded alphabet can leave a space in its BPSK rival.
+            // Do not attach that old, unadmitted whitespace to text following
+            // a later idle. Ordinary leading line breaks arrive continuously.
+            if(psk(mode)&&preamble&&!found->admitted&&samples-found->last_text>sample_rate/2&&
+               std::all_of(found->pending.begin(),found->pending.end(),[](char c){return c==' '||c=='\r'||c=='\n';}))
+                found->pending.clear();
+            found->last_energy=samples;found->preamble=found->preamble||preamble;return true;
+        }
         if(psk(mode))for(const auto& track:tracks)
             if(track->admitted&&psk(track->config.mode)&&std::abs(track->config.carrier_hz-carrier)<8.)return true;
         if(is_mfsk(mode)) {
@@ -476,9 +485,9 @@ struct SignalBrowser::Impl {
                 bool qualified=false;
                 if(best_pair>noise*12&&plausible(best)) {
                     qualified=add(best,carrier,preamble);
-                    // BPSK31 and coded QPSK31 share the phase-reversal idle.
+                    // BPSK and coded QPSK share the phase-reversal idle.
                     // Their native symbol and trellis checks disambiguate data.
-                    if(best==Mode::bpsk31&&qualified)add(Mode::qpsk31,carrier,preamble);
+                    if(qualified)add(coded(best),carrier,preamble);
                 }
                 else for(const auto mode:{Mode::bpsk31,Mode::bpsk63,Mode::bpsk125})if(plausible(mode))qualified=add(mode,carrier)||qualified;
                 if(qualified)++proposals;
@@ -512,12 +521,12 @@ struct SignalBrowser::Impl {
                 if(sum_band(a,3)+sum_band(b,3)<=(folded?.65:.90)*sum_band(carrier,2*r))continue;
                 if(!folded) {idle_pairs.emplace_back(mode,carrier);continue;}
                 add(mode,carrier,true);
-                if(mode==Mode::bpsk31)add(Mode::qpsk31,carrier,true);
+                add(coded(mode),carrier,true);
                 if(++pairs>=16) {overflow=true;break;}
             }
             if(pairs>=16)break;
         }
-        // A 31-baud idle may need two decoders. Rotate oversubscribed
+        // Each idle may need both PSK alphabets. Rotate oversubscribed
         // observations so recurring lower tones cannot monopolize the list.
         constexpr std::size_t pair_limit=SignalBrowser::track_limit/2;
         if(idle_pairs.size()>pair_limit) {
@@ -527,7 +536,7 @@ struct SignalBrowser::Impl {
             idle_pairs.resize(pair_limit);
         }
         for(const auto& [mode,carrier]:idle_pairs)
-            if(add(mode,carrier,true)&&mode==Mode::bpsk31)add(Mode::qpsk31,carrier,true);
+            if(add(mode,carrier,true))add(coded(mode),carrier,true);
         ranked.clear();
         double fourth_mean=0;
         for(std::size_t i=4;i+4<fourth_power.size();++i) {
@@ -541,14 +550,18 @@ struct SignalBrowser::Impl {
             if(fourth_power[static_cast<std::size_t>(index)]<std::max(1e-20,fourth_mean*(squelch==0?10:20)))break;
             const double folded=interpolated(fourth_power,static_cast<std::size_t>(index))*bin_hz/4;
             for(const double carrier:{folded,2000-folded,2000+folded,4000-folded}) {
-                constexpr double r=31.25;
-                if(carrier<62.5||carrier>3837.5||!centered(carrier,r))continue;
-                const double adjacent=.5*(band(carrier-2*r,r/2)+band(carrier+2*r,r/2));
-                // QPSK text can concentrate power at the carrier. Its
-                // quarter-turn and convolutional-code checks reject CW.
-                if(band(carrier,r)<=3*std::max(noise,adjacent))continue;
-                add(Mode::qpsk31,carrier);
-                if(++qpsk_proposals>=4)break;
+                if(carrier<62.5||carrier>3837.5)continue;
+                bool qualified=false;
+                for(const auto mode:{Mode::qpsk31,Mode::qpsk63,Mode::qpsk125}) {
+                    const double r=baud(mode);
+                    if(!centered(carrier,r))continue;
+                    const double adjacent=.5*(band(carrier-2*r,r/2)+band(carrier+2*r,r/2));
+                    // QPSK text can concentrate power at the carrier. Its
+                    // quarter-turn and convolutional-code checks reject CW.
+                    if(band(carrier,r)<=3*std::max(noise,adjacent))continue;
+                    qualified=add(mode,carrier)||qualified;
+                }
+                if(qualified&&++qpsk_proposals>=4)break;
             }
             if(qpsk_proposals>=4)break;
         }
@@ -556,9 +569,11 @@ struct SignalBrowser::Impl {
         // removed DC. Test only those three narrowband singularities using
         // the shared linear spectrum, then require the native coded decoder.
         for(const double carrier:{1000.,2000.,3000.}) {
-            constexpr double r=31.25;
-            const double adjacent=.5*(band(carrier-2*r,r/2)+band(carrier+2*r,r/2));
-            if(centered(carrier,r)&&band(carrier,r)>3*std::max(noise,adjacent))add(Mode::qpsk31,carrier);
+            for(const auto mode:{Mode::qpsk31,Mode::qpsk63,Mode::qpsk125}) {
+                const double r=baud(mode);
+                const double adjacent=.5*(band(carrier-2*r,r/2)+band(carrier+2*r,r/2));
+                if(centered(carrier,r)&&band(carrier,r)>3*std::max(noise,adjacent))add(mode,carrier);
+            }
         }
         unsigned cw=0;
         std::vector<std::size_t> peaks;

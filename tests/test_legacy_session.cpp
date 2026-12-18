@@ -43,7 +43,18 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
 void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format,Options options) {
     fixture::last_gain=options.transmit_gain;fixture::last_exclusive=options.exclusive;
     if(fixture::signal_gap.exchange(false)&&options.capture_discontinuity)options.capture_discontinuity();
-    capture(rate,device,consume,stop,std::move(format));
+    if(options.request_capture_timing&&options.capture_timing) {
+        capture(rate,device,[&](std::span<const float> pcm) {
+            // This callback's first sample was captured 175 ms ago. A logical
+            // 400-frame block at 8 kHz ends 125 ms before the callback.
+            TimePrediction stamp;
+            stamp.quality=TimingQuality::estimated;
+            stamp.utc_seconds=std::chrono::duration<long double>(
+                std::chrono::system_clock::now().time_since_epoch()).count()-.175L;
+            options.capture_timing(stamp);
+            return consume(pcm);
+        },stop,std::move(format));
+    } else capture(rate,device,consume,stop,std::move(format));
 }
 void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& source,std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options options) {
     fixture::last_gain=options.transmit_gain;fixture::last_exclusive=options.exclusive;
@@ -139,9 +150,14 @@ int main() {
         monitored.observer=[&](std::span<const float> pcm,std::uint32_t rate){
             if(pcm.empty()&&rate==sample_rate)++starts;
         };
+        std::atomic<bool> timed=false;
+        monitored.timed_observer=[&](std::span<const float> pcm,std::uint32_t rate,auto end) {
+            const auto lag=std::chrono::steady_clock::now()-end;
+            if(pcm.size()==400&&rate==sample_rate&&lag>=120ms&&lag<=145ms)timed=true;
+        };
         fixture::signal_gap=true;
         Session s;s.configure(monitored);s.listen();
-        wait([&]{return fixture::inputs.load()==1&&starts==2;});
+        wait([&]{return fixture::inputs.load()==1&&starts==2&&timed;});
         check(fixture::last_gain==1.0&&!fixture::last_exclusive,"Legacy default changed volume or required exclusive audio");
         bool rejected=false;try{s.transmit_text("busy");}catch(const std::exception&){rejected=true;}
         check(rejected,"TX started while RX was open");
@@ -159,6 +175,8 @@ int main() {
         auto p=s.poll();std::string sent;std::uint64_t serial=0;
         for(const auto& e:p.events){check(e.serial>serial,"Unstable text event sequence");serial=e.serial;if(e.transmitted)sent+=e.text;}
         check(p.error.empty()&&p.sent_bytes==text.size()&&sent=="\n\n\n"+text+'\n',"Sent transcript differs from exact LF-wrapped text");
+        check(p.tx_samples==fixture::samples&&p.generated_samples==p.tx_samples&&p.tx_part==1&&p.tx_parts==1,
+              "Airtime progress did not follow the framed waveform through playback");
         check(incremental&&p.audio_revision>1&&fixture::samples>0,"No incremental sampled TX progress");
         const auto batch=s.take_snapshot(),again=s.take_snapshot();
         check(transcript(batch)==sent&&again.events.empty()&&again.sent_bytes==p.sent_bytes&&

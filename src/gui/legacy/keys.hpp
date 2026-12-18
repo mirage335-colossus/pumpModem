@@ -35,6 +35,8 @@ public:
     void received(const legacy::auth::ReceiveResult&);
     std::string signer() const;
     std::vector<std::string> targets() const;
+    // Only cached public metadata is read to estimate a key transmission.
+    std::vector<std::string_view> announcement_names(bool selected) const;
     std::shared_ptr<legacy::auth::Keyring> ring() const;
     std::vector<ui::ServiceRequest> take_services();
     void complete_service(ui::ServiceResult);

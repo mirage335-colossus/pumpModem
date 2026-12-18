@@ -1,5 +1,6 @@
 #include "../src/gui/legacy/plots.hpp"
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -101,8 +102,61 @@ void run() {
     scrolling.overlay(1600,{next});
     check(scrolling.hit(145,12,400,320).has_value(),"New reception of identical text inherited an expired label's age");
 }
+void history() {
+    Waterfall plot;
+    check(!plot.can_scroll_back()&&!plot.scroll(1)&&!plot.live(),"Empty history scrolled");
+    std::vector<float> samples(512);
+    for(unsigned i=0;i<samples.size();++i)
+        samples[i]=static_cast<float>(std::sin(2*3.141592653589793*1000*i/8000));
+    auto push=[&](unsigned first,unsigned last) {
+        for(unsigned i=first;i<=last;++i)
+            plot.update(samples,i,true,false,Waterfall::Clock::time_point{}+std::chrono::milliseconds(i*100));
+    };
+    push(1,100);
+    Annotation old{{}, "OLDER", "signer",1};
+    old.updates=1;
+    plot.overlay(1500,{old});
+    push(101,200);
+    check(plot.can_scroll_back()&&plot.scroll(1)&&plot.pages_back()==1,"Could not scroll one page");
+    check(plot.caption().find("History")!=std::string::npos,"History state is not visible");
+    auto hit=plot.hit(145,25,400,320);
+    check(hit&&hit->key=="signer","Historical signer hit failed");
+    const auto snapshot=paint(plot.source(),400,320).pixels();
+    const auto revision=plot.revision();
+    push(201,205);
+    check(plot.pages_back()==2&&plot.revision()>revision,"Historical view did not remain anchored");
+    check(snapshot==paint(plot.source(),400,320).pixels(),"Incoming audio moved the historical viewport");
+    hit=plot.hit(145,25,400,320);
+    check(hit&&hit->key=="signer","Historical hit moved after new audio");
+    auto hidden=old;hidden.visible=false;
+    plot.overlay(1500,{hidden});
+    check(!plot.hit(145,25,400,320),"Hidden historical label remains selectable");
+    auto revoked=old;revoked.key.clear();
+    Annotation fresh{{}, "LIVE", "",2};fresh.updates=1;
+    plot.overlay(1500,{fresh,revoked});
+    hit=plot.hit(145,25,400,320);
+    check(hit&&hit->key.empty()&&hit->text=="OLDER","Historical trust update moved the label");
+    check(!plot.hit(145,12,400,320),"New label appeared in old viewport");
+    check(plot.live()&&plot.pages_back()==0,"Return to live failed");
+    check(plot.hit(145,12,400,320)->text=="LIVE","Live label not restored");
+    push(206,1200);
+    check(plot.history_size()==Waterfall::retained_rows,"History retention bound incorrect");
+    check(plot.scroll(100)&&plot.pages_back()==Waterfall::scrollback_pages&&!plot.can_scroll_back(),
+        "Oldest retained page was not reachable");
+    check(!plot.scroll(1)&&plot.scroll(-1)&&plot.pages_back()==Waterfall::scrollback_pages-1,
+        "History page limits or forward scroll failed");
+    check(plot.live()&&plot.pages_back()==0,"Live did not reset full scrollback");
+    const auto retained=plot.source();
+    plot.scroll(2);plot.clear();
+    check(plot.history_size()==0&&plot.pages_back()==0&&!plot.hit(145,12,400,320),
+        "Clear left historical rows or labels");
+    check(plot.update(samples,1200,true,false,Waterfall::Clock::time_point{}),
+        "Clear failed to accept the current audio revision");
+    check(paint(retained,400,320).pixels()!=paint(plot.source(),400,320).pixels(),
+        "Clear changed an immutable source");
+}
 }
 int main() {
-    try {run();std::cout<<"Legacy waterfall overlays passed\n";}
+    try {run();history();std::cout<<"Legacy waterfall overlays and history passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -3,6 +3,7 @@
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/auth.hpp"
 #include "datapump/legacy/fec.hpp"
+#include "datapump/legacy/browser.hpp"
 #include "datapump/audio.hpp"
 #include <atomic>
 #include <chrono>
@@ -11,6 +12,8 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <numbers>
+#include <ranges>
 #include <sstream>
 #include <thread>
 #include <stdexcept>
@@ -24,7 +27,7 @@ std::atomic<bool> overlap=false;
 std::atomic<datapump::audio::ChannelMode> channels=datapump::audio::ChannelMode::stereo;
 std::atomic<double> gain=1.0;
 std::atomic<bool> exclusive=false;
-std::atomic<bool> accelerated=false;
+std::atomic<bool> accelerated=false,interactive=false;
 std::string device;
 }
 namespace datapump::audio {
@@ -47,11 +50,13 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
 void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& source,std::stop_token stop,StreamFormatCallback format,ChannelMode channels) {
     fixture::channels=channels;
     ++fixture::outputs;if(fixture::inputs)fixture::overlap=true;
-    if(format)format({rate,rate,3900,4096});std::vector<float> block(137);
+    const bool local_key=fixture::interactive;
+    if(format)format({rate,rate,3900,4096});std::vector<float> block(local_key?rate/200:137);
     while(!stop.stop_requested()) {
         const auto n=source(block);if(!n)break;
         {std::lock_guard lock(fixture::mutex);fixture::output.insert(fixture::output.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));}
-        if(!fixture::accelerated)std::this_thread::sleep_for(1ms);
+        if(local_key)std::this_thread::sleep_for(5ms);
+        else if(!fixture::accelerated)std::this_thread::sleep_for(1ms);
     }
     --fixture::outputs;
 }
@@ -63,9 +68,11 @@ void capture(std::uint32_t rate,const std::string& device,const CaptureCallback&
 }
 void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& source,std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options options) {
     validate_options(options);
+    fixture::interactive=options.interactive_playback;
     fixture::gain=options.transmit_gain;fixture::exclusive=options.exclusive;
     {std::lock_guard lock(fixture::mutex);fixture::device=device;}
     playback(rate,device,source,stop,std::move(format),channels);
+    fixture::interactive=false;
 }
 }
 void check(bool value,const char* why){if(!value)throw std::runtime_error(why);}
@@ -130,6 +137,54 @@ template<class F> void until(datapump::gui::legacy_ui::Controller& controller,co
     }
     controller.poll();
 }
+void sidetone_device() {
+    using namespace datapump::gui;
+    using F=ui::Field;using C=ui::Command;
+    clear_output();fixture::accelerated=false;
+    // The mock capture lease is unavailable. Practice uses only the local
+    // playback route that the operator explicitly selects.
+    legacy_ui::Controller controller([]{return false;});
+    controller.selected(true);controller.practice_page(true);
+    controller.set_devices({{"speakers","Practice speakers"}});
+    controller.select(F::legacy_practice_device,"speakers");
+    controller.select(F::legacy_practice_pitch,"800");
+    controller.toggle(F::legacy_practice_audio,true);
+    until(controller,"opening the practice output",[&]{return fixture::outputs==1;});
+    {std::lock_guard lock(fixture::mutex);check(fixture::device=="speakers","Practice opened the wrong output");}
+    check(fixture::interactive,"Practice did not request responsive key feedback");
+    controller.activate(C::legacy_practice_key);
+    const auto pressed=recorded_output().size();
+    until(controller,"generating local sidetone",[&] {
+        const auto audio=recorded_output();
+        return std::ranges::count_if(audio,[](auto v){return std::abs(v)>.04;})>=600;
+    });
+    controller.activate(C::legacy_practice_release);
+    const auto released=recorded_output().size();
+    until(controller,"silencing the local key",[&] {
+        const auto audio=recorded_output();
+        return audio.size()>released+800&&std::ranges::all_of(std::span(audio).last(400),[](auto v){return v==0;});
+    });
+    controller.practice_page(false);
+    check(fixture::outputs==0&&!fixture::inputs&&!controller.field(F::legacy_practice_audio).checked&&
+          controller.field(F::legacy_transcript).text.empty(),"A practice mark entered chat or outlived its page");
+    const auto audio=recorded_output();
+    // Count generated PCM, independently of how long this machine takes to
+    // service each 5 ms mock callback. Allow an in-flight block and the ramp.
+    const auto audible=[](float value){return std::abs(value)>.003f;};
+    const auto first=std::ranges::find_if(audio,audible);
+    const auto last=std::ranges::find_if(audio|std::views::reverse,audible);
+    check(first!=audio.end()&&std::size_t(first-audio.begin())<=pressed+80&&
+          std::size_t(last.base()-audio.begin())<=released+80,
+          "Practice added more than 10 ms of queued audio at a key edge");
+    double tone=0,quadrature=0;
+    for(std::size_t i=0;i<audio.size();++i) {
+        const auto angle=i*2*std::numbers::pi/10.;
+        tone+=audio[i]*std::cos(angle);quadrature+=audio[i]*std::sin(angle);
+    }
+    check(std::hypot(tone,quadrature)>20,"Practice playback did not use the selected pitch");
+    controller.close();until(controller,"closing sidetone controller",[&]{return controller.ready_to_close();});
+    clear_output();
+}
 void signed_live() {
     using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
     TemporaryKeys temporary;
@@ -152,6 +207,11 @@ void signed_live() {
     until(controller,"opening ephemeral Legacy keys",[&] {
         return controller.field(F::legacy_identity).selected==own.id&&fixture::inputs==1;
     },60s);
+    check(controller.field(F::legacy_key_duration).text.starts_with("Est. own key "), "Signed key airtime is absent");
+    controller.activate(C::legacy_check_all);
+    check(controller.field(F::legacy_key_duration).text.find("Selected (2)")!=std::string::npos,
+          "Selected key airtime did not include all signed announcements");
+    controller.activate(C::legacy_uncheck_all);
     check(controller.field(F::legacy_callsign).text==own.callsign,"Private key did not infer the callsign");
     check(controller.field(F::legacy_cipher).text==legacy::auth::scheme,"Loaded key cipher was not shown");
     controller.edit(F::legacy_cipher,"other cipher");
@@ -190,6 +250,22 @@ void signed_live() {
           sent.find("-signature-")!=sent.rfind("-signature-"),"Encoded chat signature was hidden on transmit");
     auto pcm=recorded_output();
     check(!pcm.empty(),"Signed chat produced no audio");
+    // The initially selected receiver and browser run side by side. Exercise
+    // actual nonce/signature bytes as well as the repeatable alias vectors.
+    std::string wrong_rate,browser_chat;
+    legacy::Receiver wrong_tuned({legacy::Mode::bpsk31,1500},[&](std::string_view text){wrong_rate+=text;});
+    legacy::SignalBrowser browser(1,[&](legacy::Config config,std::string_view text) {
+        if(config.mode==legacy::Mode::bpsk31)wrong_rate+=text;
+        if(config.mode==legacy::Mode::bpsk125)browser_chat+=text;
+    });
+    for(std::size_t at=0;at<pcm.size();at+=400) {
+        auto chunk=std::span(pcm).subspan(at,std::min<std::size_t>(400,pcm.size()-at));
+        wrong_tuned.push(chunk);browser.push(chunk);
+    }
+    browser.flush();
+    check(wrong_rate.empty()&&browser_chat.find(signed_text)!=browser_chat.npos&&
+          browser_chat.find("DPF1.-signature-.")!=browser_chat.npos,
+          "Signed BPSK125 was missed or also printed as BPSK31");
     auto verified=remote.receive(recover_frame(pcm,{legacy::Mode::bpsk125,1500},signed_text,"-signature-"),false);
     check(verified.authenticated&&verified.key_id==own.id&&verified.text==signed_text,
           "Actual transmitted signed chat did not verify");
@@ -419,7 +495,7 @@ int main() {
         controller.selected(false);until(controller,"leaving Legacy",[&]{return !controller.active();});
         check(!fixture::inputs&&!fixture::outputs,"Leaving Legacy did not close audio");
         controller.close();until(controller,"closing the controller",[&]{return controller.ready_to_close();});
-        signed_live();
+        sidetone_device();signed_live();
         std::cout<<"Legacy GUI RX/TX, signed traffic, trust, waterfall and detached monitor checks passed\n";
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

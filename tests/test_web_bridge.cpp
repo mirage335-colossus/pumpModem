@@ -280,6 +280,34 @@ void layers_and_services() {
     check(!bridge.service(service).has_value(),"Completed service remains authorized");
     check(!bridge.accept(result).accepted,"Duplicate service completion accepted");app.close();
 }
+void momentary_actions() {
+    Application app({});web::Bridge bridge(app);
+    const auto show=[&] {
+        ui::OverlayDefinition overlay;
+        ui::Control key{};key.kind=ui::Kind::action;key.label="Held test key";key.scope=ui::ScreenScope::fast;
+        key.command=key.release=ui::Command::dismiss_overlay;
+        overlay.controls.push_back(key);app.show_overlay(std::move(overlay));
+    };
+    show();auto snapshot=bridge.snapshot();const auto key=id(snapshot,"Held test key");
+    check(snapshot.find("\"momentary\":true")!=std::string::npos,"Momentary action not exposed");
+    auto down=event(bridge,web::EventKind::press,key,1);down.checked=true;
+    check(bridge.accept(down).accepted,"Momentary press rejected");
+    check(!app.overlay(),"Press did not invoke its declared command");
+    auto up=event(bridge,web::EventKind::press,key,2);
+    check(bridge.accept(up).accepted,"Release after withdrawal was rejected");
+    check(!bridge.accept(up).accepted,"Duplicate release accepted");
+
+    show();snapshot=bridge.snapshot();const auto second=id(snapshot,"Held test key");
+    auto click=event(bridge,web::EventKind::activate,second,3);
+    check(!bridge.accept(click).accepted,"Momentary action accepted a synthetic click");
+    down=event(bridge,web::EventKind::press,second,4);down.checked=true;
+    check(bridge.accept(down).accepted,"Second momentary press rejected");
+    show();
+    bridge.reconnect();
+    check(!app.overlay(),"Reconnect left a momentary action held");
+    bridge.snapshot();check(!bridge.accept(down).accepted,"Reconnected bridge accepted stale press");
+    app.close();
+}
 void navigation_withdrawal() {
     Application app({.simulation=true});web::Bridge bridge(app);
     app.select(ui::Field::fast_mode,"matrix");app.toggle(ui::Field::developer_mode,true);
@@ -397,7 +425,7 @@ void measured_document_geometry() {
 int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string(argv[1])=="--snapshot") {Application app({});web::Bridge bridge(app);std::cout<<bridge.snapshot(360,640);app.close();return 0;}
-        pixel_runs();bitmap_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();navigation_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
+        pixel_runs();bitmap_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();momentary_actions();navigation_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
         std::cout<<"web bridge envelopes, literal text, declarations, generations, layers and services passed\n";return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

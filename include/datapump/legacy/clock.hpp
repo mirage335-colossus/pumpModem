@@ -1,0 +1,68 @@
+#pragma once
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <string_view>
+
+namespace datapump::legacy {
+struct TimeFix {
+    std::string source;
+    // UTC at the specified steady-clock observation, already corrected for
+    // decoder delay. The capture owner supplies the observation timestamp.
+    std::int64_t utc_ms=0;
+    std::chrono::steady_clock::time_point observed{};
+    // Historical files may be inspected, but cannot authorize a clock write.
+    bool live=true;
+    // Negative means that the complete receive-path uncertainty is unknown.
+    double uncertainty_ms=-1;
+};
+struct ClockAccess {
+    std::function<std::int64_t()> system_ms;
+    std::function<std::chrono::steady_clock::time_point()> steady_now;
+    // An immediate fake or native write. Empty unless provided explicitly.
+    // GUI platform services use the dated Setter interface below instead.
+    std::function<void(std::int64_t)> set_system_ms;
+};
+// GUI-owned state. Receiving or holding time never invokes the setter.
+class ClockReview {
+public:
+    using Clock=std::chrono::steady_clock;
+    using Setter=std::function<void(std::int64_t target_utc_microseconds,
+        Clock::time_point target_at,std::stop_token)>;
+    static constexpr auto maximum_age=std::chrono::hours(1);
+    static constexpr std::int64_t clock_step_tolerance_ms=50;
+    ClockReview();
+    explicit ClockReview(ClockAccess access);
+    explicit ClockReview(Setter setter);
+    ClockReview(ClockAccess access,Setter setter);
+    void receive(TimeFix);
+    void invalidate_latest();
+    std::string preview(std::string_view activity={}) const;
+    bool can_hold() const;
+    void hold();
+    bool held() const {return held_.has_value();}
+    void release();
+    bool can_sync() const;
+    // Explicit user action only. Rechecks freshness and the host clock before
+    // writing. Invoking the setter consumes this hold, including on an error
+    // because a platform service can fail after applying the clock update.
+    void sync(std::stop_token stop={});
+    // Merge an asynchronous attempt's outcome without replacing observations
+    // received while that attempt was running. The held identity must match.
+    void finish_sync(const ClockReview& attempt);
+private:
+    struct Reading {Clock::time_point steady;std::int64_t wall;long double spread_ms;};
+    Reading now() const;
+    std::string problem(const TimeFix&,const Reading&) const;
+    std::string sync_problem(const Reading&) const;
+    ClockAccess access_;
+    Setter setter_;
+    std::optional<TimeFix> latest_,held_;
+    std::optional<Reading> held_at_;
+    bool applied_=false,write_started_=false;
+    std::string status_;
+};
+}

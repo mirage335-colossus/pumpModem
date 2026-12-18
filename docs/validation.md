@@ -60,6 +60,124 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Legacy radio monitoring and practice on 18 December 2026
+
+The local Linux checks used native C++ on a Ryzen 5 PRO 5650U with about
+15 GiB of installed RAM. No cloud instance, external radio, GPU or
+privileged clock operation was needed. See the [operating guide](legacy-modem.md)
+and [frequency sources](legacy-frequencies.md). Tests cover USB and LSB
+dial arithmetic, including 30 MHz USB plus 1000 Hz, mode selection,
+receive-only presets and invalid dial edits. The waterfall retains ten
+previous pages. Its tests cover fixed historical rows while capture
+continues, label hit testing, wrap, explicit Live and reset. Duration
+checks compare estimates with generated waveforms. Signed draft estimates
+use representative signature characters, so variable-length codes can
+differ from the actual transmission.
+
+* [PSK checks](legacy-psk.md) reproduce both 236 spurious BPSK31 bytes
+  on a distant alias and 192 at a tuned BPSK125 carrier. Local frequency
+  support before decimation and symbol-rate checks on the envelope address
+  different failures. A broad QPSK hypothesis also produced 132 unwanted
+  bytes on the overlapping CW fixture. The revised receiver retains the
+  Morse controls, all 36 repeated-character checks and the genuine signed
+  BPSK125 browser message with BPSK31 selected. The weaker neighbor at
+  2500 Hz was recovered again. Neighbors at 1650 and 1750 Hz remained
+  undetected in the tested geometry. Both [FLDigi QPSK recordings](../tests/fixtures/legacy/qpsk-fast-fixtures.md)
+  decoded exactly. The reciprocal FLDigi receiver crashed on its own
+  recording as well, so this establishes only the inbound direction.
+* In a separate cross-format replay, six calendar decoder implementations
+  processed 1742.76 seconds of constructed audio for nine signal families.
+  They yielded 15 expected UTC observations and no incompatible fixes.
+  The largest reference-sample error was 7.875 ms on those inputs.
+  [WWVB](legacy-lf-time.md) review caught a 731-day year contradiction and
+  a one-second advance during an announced leap. The decoder now checks
+  the year indicator and defers the affected minute. [ALS162](legacy-als.md)
+  and [RBU/RTZ](legacy-rbu.md) have additional onset and rate-error controls.
+  See [WWV/WWVH](legacy-wwv.md) for subcarrier and validation requirements.
+* The [PCSK225](legacy-pcsk.md) receiver produced eleven validated times at
+  the default beat on a 1208.864 s public recording and none on a second
+  258.709 s file. The [BPC](legacy-bpc.md) receiver recovered two times
+  consistent with an independent 500 Hz beat recording. The later
+  [MIKES](legacy-lf-time.md) preset passed synthetic UTC and polarity tests.
+  A 2014 AM recording confirmed positive beeps, but yielded no valid
+  calendar. Those recordings are not distributed. [Tick observations](legacy-ticks.md)
+  do not supply UTC. Ambiguous HLA timing and a manual dial near 25 MHz
+  with a DCF-like code are withheld from clock review.
+* The real monitor decoder bank with a stubbed chat browser received
+  synthetic WWV at 8, 44.1 and 48 kHz. The signed correction matched
+  the injected +75 ms or −45 ms within 15 ms, including a 120 ms capture
+  bias. A separate provider test maps a first-sample time 175 ms earlier
+  to a block end 125 ms earlier for 400 samples at 8 kHz. A paced PCSK225
+  stream reached the [clock controls](legacy-clock.md) through the GUI
+  controller. Hold did not call the setter. Explicit sync called the
+  injected setter once and retained the permission failure. These tests
+  do not calibrate a physical receiver or establish the origin of audio.
+* [Squelch checks](legacy-tones.md) identified an out-of-range access at
+  the last DCS bit for one sample phase and 200 false 100 Hz CTCSS reports
+  on 240 s of constructed WWV. The corrected word indexing and amplitude
+  stability check passed the controls. No false CTCSS report remained.
+  [LowFER checks](legacy-lowfer.md) include slow Morse, FSK/CW and 0.5 Hz
+  DFCW separation. [WSPR](legacy-wspr.md) retained two pairs at 8 and
+  10 Hz spacing, missing the 6.4 Hz pair. A preceding carrier and a 3:1
+  gain change initially lost two of four [Opera-32](legacy-opera.md)
+  handoffs. Replaying the observed onset after a confirmed gain change
+  restored all four. These are finite strong-signal tests. No detector
+  can certify an idle channel from missing labels.
+
+The original Morse practice gate lost taps between callbacks. Delaying
+the key by 100 ms preserved them at the cost of more than a default dot
+in feedback delay. The revised local sidetone queues timestamped edges
+and asks for 5 ms playback blocks. The ALSA stub checks the 20 ms device
+buffer request, fallback to 100 ms, 8-to-48 kHz resampling and unchanged
+ordinary playback. The [web provider](web-protocol.md#audio-timeline)
+has a separate unscheduled and bounded practice stream.
+
+In an independent playback mock, 5 ms callbacks gave 3.95 ms from press
+to the first audible sample and 7.86 ms from release to silence. Four
+prefetched blocks gave 18.87 and 22.79 ms respectively. For requested
+20, 40 and 80 ms marks the first test measured approximately 24, 43 and
+83 ms including the envelope. Rapid dot, dash, dot gave 23, 63 and 23 ms.
+A coarse 64 ms callback preserved a 20 ms tap with 52.9 ms onset delay.
+Device and mixer latency are additional. No actual speaker delay was
+measured in this exercise.
+
+Two complete native monitor inputs exercised all the normal browser and
+radio decoders together, with historical FT search off. A temporary driver
+submitted dated 1024-sample blocks at 8000 Hz, polling for a new audio
+revision at 100 µs intervals before each next submission. Timing includes
+that wait. Input generation, the separate tuned session, physical devices,
+authentication and GUI drawing were excluded. This used the local Release
+build with GCC 14.2 and ordinary CPU code. Each input was run once per
+check. There were no reported queue losses or capacity warnings.
+
+| Constructed audio | Duration | Wall time | 95th percentile per block | Longest block |
+| --- | ---: | ---: | ---: | ---: |
+| WWV, other tones and noise σ 0.015 | 121.5 s | 6.75 s | 22.3 ms | 46.5 ms |
+| Four PSK signals and eight slowly keyed tones | 45 s | 3.88 s | 40.7 ms | 108.3 ms |
+
+The first case started 58.5 seconds into three consecutive WWV frames.
+It returned one UTC fix and no chat. The second alternated BPSK125 and
+BPSK31 from 560 Hz at 700 Hz spacing. Three-second keying intervals
+used tones from 335 Hz at 428 Hz spacing. This was a processing check,
+without a complete text-recovery criterion. Earlier runs during development
+took 11.87 and 5.60 s with respective maxima of 85.2 and 117.4 ms.
+Load and source differed. Those differences do not measure a speedup.
+Neither run qualifies real-time capacity under arbitrary combinations
+of simultaneous receivers, input devices or interference.
+
+The native Legacy group passed 37 checks, the shared contract group 26,
+and the targeted ALSA and Windows adapter run five. The host audio,
+browser audio, renderer and web bridge checks passed. Five WebAssembly
+checks passed with the separate long Fast-only `wasm_live` test excluded.
+Desktop layout, framebuffer and virtual-display FLTK interactions passed.
+ALSA reported an unavailable PCM during virtual-display device discovery.
+These checks do not verify a physical audio connection. A later direct
+waterfall check caught the received-text policy displaying time separators
+as underscores. Generated labels now use safe forms such as
+`06h32m59s UTC`. The policy is unchanged. Regressions check that
+receive-only observations stay out of chat, retain distinct labels on
+the same frequency and follow the unsigned filter.
+
 ### Additional Legacy profiles, wire display and overlapping CW on 18 December 2026
 
 The local 12-thread Ryzen 5 PRO 5650U ran the native C++ application and

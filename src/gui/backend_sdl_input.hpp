@@ -15,7 +15,7 @@ public:
                                            SDL_Keymod modifiers=KMOD_NONE) {
         surface::Event input;
         if(event.type==SDL_WINDOWEVENT&&event.window.windowID==window&&event.window.event==SDL_WINDOWEVENT_FOCUS_LOST) {
-            finger_.reset();last_tap_.reset();mouse_down_=false;input.type=surface::Event::Type::pointer_up;return input;
+            finger_.reset();last_tap_.reset();mouse_down_=false;input.type=surface::Event::Type::focus_lost;return input;
         }
         if(event.type==SDL_FINGERDOWN||event.type==SDL_FINGERMOTION||event.type==SDL_FINGERUP) {
             const auto& touch=event.tfinger;

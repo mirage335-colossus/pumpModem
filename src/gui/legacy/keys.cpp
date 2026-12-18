@@ -511,6 +511,14 @@ std::string Keys::signer() const {
     if(callsign!=key->callsign)throw std::runtime_error("The amateur callsign must match the selected Legacy private key.");
     return key->id;
 }
+std::vector<std::string_view> Keys::announcement_names(bool selected) const {
+    const auto& p=*impl_;
+    std::vector<std::string_view> names;
+    if(!p.signer_ready())return names;
+    if(!selected)names.push_back(p.identity()->filename);
+    else for(const auto& key:p.keys)if(p.checked.contains(key.id))names.push_back(key.filename);
+    return names;
+}
 std::vector<std::string> Keys::targets() const {return {impl_->checked.begin(),impl_->checked.end()};}
 std::shared_ptr<legacy::auth::Keyring> Keys::ring() const {return impl_->ring;}
 std::vector<ui::ServiceRequest> Keys::take_services() {std::vector<ui::ServiceRequest> out;out.swap(impl_->services);return out;}

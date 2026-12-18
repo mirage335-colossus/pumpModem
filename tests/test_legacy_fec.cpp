@@ -94,6 +94,8 @@ void authenticated_roundtrip() {
     Keyring sender(temporary.directory/"sender"),receiver(temporary.directory/"receiver");
     const auto key=sender.generate("N0FEC","2026-12-18");
     const auto announcement=sender.sign_public_key(key.id,key.id);
+    check(estimated_attachment(key.filename,true).size()==on_air(announcement).size(),
+          "Estimated signed key framing diverged from its on-air size");
     const auto check_air=[](const std::string& record,std::string_view label) {
         const auto wire=on_air(record);
         const auto delimiter=wire.find("\nDPF1.");
@@ -125,7 +127,9 @@ void authenticated_roundtrip() {
     // before a Legacy receiver interprets any of the attachment.
     using namespace datapump::legacy;
     const auto air=on_air(signed_text);
-    for(auto mode:{Mode::bpsk31,Mode::bpsk63,Mode::bpsk125,Mode::qpsk31,Mode::olivia4_2000,
+    check(estimated_attachment("CQ N0FEC corrected signed text").size()==air.size(),
+          "Estimated signed chat framing diverged from its on-air size");
+    for(auto mode:{Mode::bpsk31,Mode::bpsk63,Mode::bpsk125,Mode::qpsk31,Mode::qpsk63,Mode::qpsk125,Mode::olivia4_2000,
                    Mode::olivia8_250,Mode::olivia16_1000,Mode::olivia32_1000}) {
         const Config config{mode,1500,1};
         std::string copy;

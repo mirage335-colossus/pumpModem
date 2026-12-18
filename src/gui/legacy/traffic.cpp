@@ -15,7 +15,7 @@ std::string heading(Config config) {
 bool same_channel(Config detected,Config tuned) {
     if(detected.mode!=tuned.mode)return false;
     const double spacing=is_mfsk(tuned.mode)?double(mfsk_bandwidth(tuned.mode))/mfsk_tones(tuned.mode):
-        tuned.mode==Mode::bpsk125?125.:tuned.mode==Mode::bpsk63?62.5:31.25;
+        is_psk(tuned.mode)?psk_baud(tuned.mode):31.25;
     return std::abs(detected.carrier_hz-tuned.carrier_hz)<=spacing/4;
 }
 bool possible_packet(std::string_view line) {
@@ -62,7 +62,7 @@ void Traffic::plot(Config config,std::string_view text,const std::string& key,st
     }
     messages_.push_front({config,preview,key,++annotation_serial_});
     if(active)*active=annotation_serial_;
-    if(messages_.size()>64)messages_.pop_back();
+    if(messages_.size()>Waterfall::annotation_capacity)messages_.pop_back();
 }
 void Traffic::queue(Config config,std::string wire) {
     if(queue_.size()>=8) {notice_="Legacy verification backlog full. Signed frame dropped.";return;}
@@ -171,6 +171,14 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
     for(const auto& detection:snapshot.detections) {
         const auto config=detection.config;
         if(!std::isfinite(config.carrier_hz))continue;
+        if(detection.observation) {
+            const auto label=received_row_text(std::string_view(detection.text).substr(0,256));
+            if(!label.empty()) {
+                messages_.push_front({config,label,{},++annotation_serial_,true,0,true});
+                if(messages_.size()>Waterfall::annotation_capacity)messages_.pop_back();
+            }
+            continue;
+        }
         if(is_ft(config.mode)) {
             stations_.receive(config,detection.text);
             const auto title=std::string(mode_name(config.mode))+(config.historical_search?" deep ":" ");

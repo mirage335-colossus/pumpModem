@@ -933,6 +933,12 @@ public:
         plot->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
             application.bitmap_pointer(presentation.plot,x,y,width,height,click,revision,true);
         };
+        plot->onMouseWheel([this](re::Event& event) {
+            if(event.mouse.wheel.y) {
+                application.scroll_detached_monitor(event.mouse.wheel.y>0?1:-1);
+                event.propagate=false;
+            }
+        });
         caption=new theme::RevText(this,"",{&smallText});
         layout_monitor();apply(presentation);show();refresh(event);
     }
@@ -989,6 +995,17 @@ public:
     std::vector<DocumentControlHost*> document_control_bindings;
     std::span<const ui::Control> declarations;
     std::function<void(ui::Command)> command_observer;
+    struct HeldAction {ui::Control control;re::Element* button;bool keyboard;};
+    std::optional<HeldAction> held_action;
+    void release_action() {
+        if(!held_action)return;
+        const auto control=held_action->control;
+        held_action.reset();application.press(control,false);
+    }
+    void hold_action(const ui::Control& control,re::Element* button,bool keyboard) {
+        if(held_action||!allows_input(button))return;
+        held_action=HeldAction{control,button,keyboard};application.press(control,true);
+    }
     std::unique_ptr<OverlayView> overlay_view;
     std::vector<std::unique_ptr<OverlayView>> retired_overlays;
     re::Element* overlay_previous_focus=nullptr;
@@ -1166,7 +1183,7 @@ public:
         create_controls(declarations,bindings);
         select_page(launch.page);application.start();apply();layout_desktop();show();refresh(event);
     }
-    ~RevApp() override {*document_registry_alive=false;monitor.reset();window->tryMakeContextCurrent();application.close();}
+    ~RevApp() override {release_action();*document_registry_alive=false;monitor.reset();window->tryMakeContextCurrent();application.close();}
     void draw(re::Event& e) override {
         if(!native_callback_depth&&!retired_overlays.empty()) {
             retired_overlays.clear();shared->layoutDirty=true;
@@ -1209,6 +1226,7 @@ public:
         return target;
     }
     void focus_control(re::Element* target) {
+        if(held_action&&held_action->button!=target)release_action();
         bool present=false;
         std::function<void(re::Element*)> clear=[&](re::Element* element) {
             present=present || element==target;
@@ -1230,9 +1248,19 @@ public:
         // Native pointer dispatch may clear the editor's focus before it
         // reaches the bitmap gesture. Retain it before that dispatch begins.
         NativeCallback guard(native_callback_depth);
+        if(held_action)release_action();
         auto* previous=focused_control();Rev::Window::mouseDown(e);
         if(application.overlay()&&!overlay_view&&!overlay_previous_focus)overlay_previous_focus=previous;
     }
+    void mouseUp(re::Event& e) override {
+        if(held_action&&!held_action->keyboard)release_action();
+        Rev::Window::mouseUp(e);
+    }
+    void keyUp(re::Event& e) override {
+        if(e.keyboard.space&&held_action&&held_action->keyboard)release_action();
+        Rev::Window::keyUp(e);
+    }
+    void onDefocus() override {release_action();Rev::Window::onDefocus();}
     static ui::KeyStroke key_stroke(re::Event& e) {
         auto& keyboard=e.keyboard;
         auto key=ui::Key::other;
@@ -1313,7 +1341,15 @@ public:
         for(auto* element:topDown) if(element->targetFlags.focus && element->tabStop && allows_input(element) && dynamic_cast<re::Button*>(element)) {
             if(auto* list=dynamic_cast<ListView*>(element->parent);list&&(e.keyboard.arrows.up||e.keyboard.arrows.down)) {
                 if(auto* target=list->navigate(element,e.keyboard.arrows.up?-1:1))focus_control(target);
-            } else if(e.keyboard.enter || e.keyboard.space)element->click(e);
+            } else {
+                const ui::Control* momentary=nullptr;
+                for(auto set:binding_sets())for(auto& binding:set)
+                    if(binding.button==element&&binding.control.release!=ui::Command::none)momentary=&binding.control;
+                if(momentary) {
+                    if(e.keyboard.space&&!e.keyboard.ctrl&&!e.keyboard.alt&&!e.keyboard.shift)
+                        hold_action(*momentary,element,true);
+                } else if(e.keyboard.enter || e.keyboard.space)element->click(e);
+            }
             e.propagate=false;return;
         }
         for(auto set:binding_sets())for(auto& binding:set)if(binding.toggle && binding.toggle->checkbox->targetFlags.focus && allows_input(binding.toggle->checkbox) && (e.keyboard.enter || e.keyboard.space)) {
@@ -1447,7 +1483,16 @@ public:
                 case ui::Kind::action:
                     b.button=new theme::RevButton(container,re::Button::Params::Secondary(c.label));b.button->tabStop=true;
                     b.button->styles.add(&theme::rev_disabled_control);b.button->labelText->styles.add(&theme::rev_disabled_text);
-                    b.button->onClick(callback(lifetime,alive,[this,control=&c](re::Event&){dispatch(*control);}));break;
+                    if(c.release!=ui::Command::none) {
+                        auto* button=b.button;
+                        button->onMouseDown(callback(lifetime,alive,[this,control=&c,button](re::Event& event) {
+                            if(event.mouse.lb)hold_action(*control,button,false);
+                        }));
+                        button->onLoseFocus(callback(lifetime,alive,[this,button](re::Event&) {
+                            if(held_action&&held_action->button==button)release_action();
+                        }));
+                    } else b.button->onClick(callback(lifetime,alive,[this,control=&c](re::Event&){dispatch(*control);}));
+                    break;
                 case ui::Kind::list:
                     b.list=new ListView(container,c,launch.color);
                     b.list->select=callback(lifetime,alive,[this,control=&c](std::string id){application.select(*control,std::move(id));});

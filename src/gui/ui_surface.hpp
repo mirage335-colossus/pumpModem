@@ -11,7 +11,7 @@ struct Metrics { int cell_width=1,line_height=1; };
 struct Viewport { int width=80,height=24; Metrics metrics; };
 enum class Key { none,escape,enter,space,tab,left,right,up,down,backspace,del,home,end,page_up,page_down,help };
 struct Event {
-    enum class Type { key,text,pointer,pointer_move,pointer_up,wheel,input_rejected };
+    enum class Type { key,text,pointer,pointer_move,pointer_up,wheel,input_rejected,key_up,focus_lost };
     Type type=Type::key;
     Key key=Key::none;
     bool ctrl=false,shift=false,alt=false;
@@ -21,7 +21,7 @@ struct Event {
     // For input_rejected, a short host diagnostic; no partial input is applied.
     std::string text;
     int x=0,y=0,wheel=0;
-    bool double_click=false,paste=false;
+    bool double_click=false,paste=false,repeat=false;
 };
 enum class Tone { normal,muted,accent,positive,caution,negative,data,inverse,discouraged,alert,authenticated,unsigned_message };
 enum class Icon { chevron_down,check };

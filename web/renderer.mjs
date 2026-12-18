@@ -4,7 +4,7 @@ export const protocolVersion = 1;
 export const eventKinds = Object.freeze({edit:1, select:2, toggle:3, activate:4,
     preset:5, submit:6, record:7, click:8, double_click:9, wheel:10,
     navigate:11, key:12, service:13, close:14, measure:15, scroll:16,
-    pointer:17, text_hover:18, monitor_close:19, monitor_quarantine:20});
+    pointer:17, text_hover:18, monitor_close:19, monitor_quarantine:20, press:21, monitor_wheel:22});
 const decimal = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value);
 const utf8 = new TextEncoder();
 const documentExtent=16*1024*1024;
@@ -33,6 +33,11 @@ export class Renderer {
         this.root=root; this.doc=root.ownerDocument; this.send=send;
         this.platformService=platformService; this.generation='0'; this.sequence=0n;
         this.views=new Map();this.tabViews=new Map();this.documentViews=new Map();this.painted=new WeakMap(); this.serviceState=null; this.lastSnapshot=null;
+        this.held=new Set();
+        this.releaseAll=()=>{for(const view of [...this.held])view.releaseKey?.();};
+        this.onVisibility=()=>{if(this.doc.hidden)this.releaseAll();};
+        this.doc.defaultView?.addEventListener?.('blur',this.releaseAll);
+        this.doc.addEventListener?.('visibilitychange',this.onVisibility);
         this.measured=new Map();this.measurements=new Map();
         this.measurePass=0;
         this.onFonts=()=>{this.measured.clear();if(this.lastSnapshot)this.apply(this.lastSnapshot);};
@@ -92,7 +97,7 @@ export class Renderer {
            BigInt(snapshot.revision)<BigInt(this.lastSnapshot.revision))return false;
         const changed=this.generation!==snapshot.generation;
         // A generation withdraws all outstanding edits, dialogs and callbacks.
-        if(changed) {this.cancelService();this.measured.clear();for(const view of this.views.values())view.invalidate=true;}
+        if(changed) {this.releaseAll();this.cancelService();this.measured.clear();for(const view of this.views.values())view.invalidate=true;}
         this.generation=snapshot.generation;this.sequence=this.sequence>BigInt(snapshot.ack)?this.sequence:BigInt(snapshot.ack);
         this.lastSnapshot=snapshot;this.doc.title=String(snapshot.title);
         if(snapshot.layout) {
@@ -139,7 +144,7 @@ export class Renderer {
         this.document.hidden=!snapshot.document;
         for(const [id] of this.documentViews)if(!documents.has(id))this.documentViews.delete(id);
         this.renderControls(this.overlay,snapshot.overlay,used,snapshot.layers.enableOverlay);
-        for(const [id,view] of this.views)if(!used.has(id)){view.node.remove();this.views.delete(id);}
+        for(const [id,view] of this.views)if(!used.has(id)){view.releaseKey?.();view.node.remove();this.views.delete(id);}
         this.background.hidden=!snapshot.layers.showBackground;
         this.background.inert=!snapshot.layers.enableBackground;
         this.overlay.hidden=!snapshot.layers.showOverlay;
@@ -182,6 +187,7 @@ export class Renderer {
         used.add(c.id);
         let view=this.views.get(c.id);
         if(view&&(view.kind!==c.kind||view.history!==c.history||view.invalidate||
+            (c.kind==='action'&&Boolean(view.momentary)!==Boolean(c.momentary))||
             view.styled!==Boolean(c.styledText&&c.readOnly))) {
             const input=view.kind===c.kind?view.input:null;
             const focused=input&&this.doc.activeElement===input;
@@ -189,7 +195,7 @@ export class Renderer {
                 [input.selectionStart,input.selectionEnd]:null;
             const restore=input?{focused,selection,scroll:input.scrollTop}:null;
             const listSelection=view.listSelection;
-            view.node.remove();
+            view.releaseKey?.();view.node.remove();
             view=this.makeControl(c);this.views.set(c.id,view);
             if(c.kind==='list')view.listSelection=listSelection;
             if(restore)view.restore=restore;
@@ -210,6 +216,7 @@ export class Renderer {
             view.node.style.position='relative';view.node.style.width='100%';view.node.style.height='100%';
         }
         const enabled=Boolean(c.enabled&&layerEnabled);
+        if(!enabled)view.releaseKey?.();
         view.enabled=enabled;
         if(view.input)view.input.disabled=!enabled;
         if(!enabled&&this.doc.activeElement===view.input)view.input.blur?.();
@@ -398,7 +405,40 @@ export class Renderer {
             view.input.value='';
         });
         else if(c.kind==='toggle')input('input','checkbox').addEventListener('change',()=>this.controlEvent(view,'toggle',view.data.id,{checked:view.input.checked}));
-        else if(c.kind==='action')input('button','button').addEventListener('click',()=>this.controlEvent(view,'activate',view.data.id));
+        else if(c.kind==='action') {
+            const button=input('button','button');view.momentary=Boolean(c.momentary);
+            if(!view.momentary)button.addEventListener('click',()=>this.controlEvent(view,'activate',view.data.id));
+            else {
+                let source=null;
+                const down=origin=>{
+                    if(source!==null||!view.enabled||this.views.get(view.data.id)!==view||!view.node.isConnected)return false;
+                    source=origin;this.held.add(view);
+                    this.controlEvent(view,'press',view.data.id,{checked:true});return true;
+                };
+                view.releaseKey=()=>{
+                    if(source===null)return;
+                    source=null;this.held.delete(view);
+                    // Release remains necessary even when this control was
+                    // disabled or removed since the corresponding press.
+                    this.event('press',view.data.id,{checked:false});
+                };
+                button.addEventListener('pointerdown',e=>{
+                    if(e.button!==0||e.isPrimary===false)return;
+                    if(down(e.pointerId)) {
+                        e.preventDefault();button.focus?.();
+                        try {button.setPointerCapture?.(e.pointerId);} catch {}
+                    }
+                });
+                for(const type of ['pointerup','pointercancel','lostpointercapture'])
+                    button.addEventListener(type,e=>{if(source===e.pointerId)view.releaseKey();});
+                button.addEventListener('keydown',e=>{
+                    if(e.key!==' '||e.isComposing)return;
+                    e.preventDefault();if(!e.repeat)down('space');
+                });
+                button.addEventListener('keyup',e=>{if(e.key===' '){e.preventDefault();if(source==='space')view.releaseKey();}});
+                button.addEventListener('blur',view.releaseKey);
+            }
+        }
         else if(c.kind==='label') {view.value=element(this.doc,'pre');view.node.append(view.value);}
         else if(c.kind==='list') {input('div').setAttribute('role','listbox');view.rows=new Map();}
         else if(c.kind==='scrollbar')this.makeScrollbar(view,input('div'));
@@ -522,6 +562,11 @@ export class Renderer {
             if(!('button' in event)||event.button===0) {this.bitmapPointer(view,event,true);canvas.setPointerCapture?.(event.pointerId);}
         });
         canvas.addEventListener('pointermove',event=>this.bitmapPointer(view,event,Boolean(event.buttons&1)));
+        canvas.addEventListener('wheel',event=>{
+            const up=event.deltaY<0;
+            if(this.monitorState!==state||!event.deltaY||!state.data.wheel?.[up?'up':'down'])return;
+            this.event('monitor_wheel',state.data.id,{amount:up?1:-1});event.preventDefault();
+        },{passive:false});
         close.addEventListener('click',()=>{if(this.monitorState===state)this.event('monitor_close',state.data.id);});
         quarantine.addEventListener('click',()=>{if(this.monitorState===state&&state.data.quarantineEnabled)this.event('monitor_quarantine',state.data.id);});
         return view;
@@ -744,5 +789,5 @@ export class Renderer {
         }
         this.services.append(cancel);
     }
-    destroy() {++this.measurePass;this.closeMonitorView();this.cancelService();this.observer?.disconnect();this.doc.fonts?.removeEventListener?.('loadingdone',this.onFonts);this.root.removeEventListener('keydown',this.onKey);this.root.replaceChildren();this.views.clear();this.tabViews.clear();this.documentViews.clear();this.measured.clear();}
+    destroy() {++this.measurePass;this.releaseAll();this.doc.defaultView?.removeEventListener?.('blur',this.releaseAll);this.doc.removeEventListener?.('visibilitychange',this.onVisibility);this.closeMonitorView();this.cancelService();this.observer?.disconnect();this.doc.fonts?.removeEventListener?.('loadingdone',this.onFonts);this.root.removeEventListener('keydown',this.onKey);this.root.replaceChildren();this.views.clear();this.tabViews.clear();this.documentViews.clear();this.measured.clear();}
 }

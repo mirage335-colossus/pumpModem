@@ -13,6 +13,10 @@ std::string protect(std::string_view canonical);
 // the canonical record recovered from the attachment can authenticate text.
 std::string on_air(std::string_view canonical);
 std::string readable_text(std::string_view text);
+// Estimate airtime without signing, generating a nonce, or reading a key.
+// Key content is the public short filename. Returns framed character count
+// with representative armor for variable-width PSK varicode.
+std::string estimated_attachment(std::string_view content,bool key=false);
 // Returns the exact canonical DPL1 line or throws. The caller must then verify
 // its SQIsign signature. Error correction alone never authenticates a sender.
 std::string recover(std::string_view wire);

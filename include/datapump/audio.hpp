@@ -290,6 +290,9 @@ struct Options {
     // Accept estimated UTC from a browser host with dated capture packets.
     // The estimate is independent of native provider-clock admission.
     bool request_host_capture_timing=false;
+    // Local key feedback requests small playback quanta. Actual device and
+    // mixer latency depend on the selected route. No effect on capture.
+    bool interactive_playback=false;
 };
 // Capabilities belong to the selected audio provider, not the UI or target OS.
 bool exclusive_supported();

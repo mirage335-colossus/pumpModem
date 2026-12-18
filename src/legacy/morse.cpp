@@ -347,6 +347,34 @@ private:
     bool have_text_=false,separator_after_reset_=false;
 };
 }
+char morse_letter(std::string_view marks) {return letter(marks);}
+std::uint64_t morse_samples(Config,std::string_view text) {
+    // Mirror MorseTransmitter::next(), including the final transmission
+    // pause and the first whitespace byte already covered by a word gap.
+    std::size_t last_letter=std::string_view::npos;
+    for(std::size_t i=0;i<text.size();++i)if(!space(text[i])) {
+        if(!code(text[i]))throw std::invalid_argument("Unsupported character in Morse text");
+        last_letter=i;
+    }
+    std::uint64_t count=0;
+    bool covered_space=false;
+    for(std::size_t i=0;i<text.size();++i) {
+        if(space(text[i])) {
+            if(!covered_space)count+=7*dot_samples;
+            covered_space=false;
+            continue;
+        }
+        const std::string_view word=code(text[i]);
+        for(char element:word)count+=(element=='-'?3:1)*dot_samples;
+        count+=(word.size()-1)*dot_samples;
+        const bool next_space=i+1<text.size()&&space(text[i+1]);
+        const bool word_end=i+1==text.size()||next_space;
+        count+=i==last_letter?std::max(14*dot_samples,sample_rate*12/10):
+            (word_end?7:3)*dot_samples;
+        covered_space=next_space;
+    }
+    return count;
+}
 std::unique_ptr<WaveTransmitter> morse_transmitter(Config c,std::string text,TextCallback callback) {
     return std::make_unique<MorseTransmitter>(c,std::move(text),std::move(callback));
 }

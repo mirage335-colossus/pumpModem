@@ -6,8 +6,8 @@ namespace {
 double lower_margin(Mode mode) {
     switch(mode) {
     case Mode::bpsk31:case Mode::qpsk31:return 62.5;
-    case Mode::bpsk63:return 125;
-    case Mode::bpsk125:return 250;
+    case Mode::bpsk63:case Mode::qpsk63:return 125;
+    case Mode::bpsk125:case Mode::qpsk125:return 250;
     case Mode::morse:return 150;
     case Mode::ft8:case Mode::ft4:return 50;
     default:if(is_mfsk(mode))return mfsk_bandwidth(mode)/2.;
@@ -37,6 +37,8 @@ std::string_view mode_name(Mode mode) {
     case Mode::contestia64_2000:return "Contestia 2000/64";
     case Mode::bpsk31:return "BPSK31";
     case Mode::qpsk31:return "QPSK31";
+    case Mode::qpsk63:return "QPSK63";
+    case Mode::qpsk125:return "QPSK125";
     case Mode::bpsk125:return "BPSK125";
     case Mode::bpsk63:return "BPSK63";
     case Mode::morse:return "Morse";

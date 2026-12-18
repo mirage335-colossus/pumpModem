@@ -8,6 +8,7 @@
 #include <deque>
 #include <limits>
 #include <numbers>
+#include <stdexcept>
 #include <utility>
 
 namespace datapump::legacy::detail {
@@ -45,7 +46,11 @@ constexpr auto varicode=[] {
     return result;
 }();
 
-std::size_t symbol_samples(Mode mode) {return mode==Mode::bpsk125?64:mode==Mode::bpsk63?128:256;}
+std::size_t symbol_samples(Mode mode) {
+    const double rate=psk_baud(mode);
+    if(rate==0)throw std::invalid_argument("Legacy PSK requires a PSK modulation");
+    return static_cast<std::size_t>(sample_rate/rate);
+}
 
 // ITU-R M.2034 / Martinez PSK31 K=5, rate-1/2 convolutional code.
 // Both parity outputs select a differential quarter-turn, rather than two
@@ -90,7 +95,7 @@ class PskTransmitter final:public WaveTransmitter {
 public:
     PskTransmitter(Config config,std::string text,TextCallback sent)
         :text_(std::move(text)),sent_(std::move(sent)),period_(symbol_samples(config.mode)),
-        idle_symbols_(8192/period_),sample_(period_),qpsk_(config.mode==Mode::qpsk31),step_(2*pi*config.carrier_hz/sample_rate) {}
+        idle_symbols_(8192/period_),sample_(period_),qpsk_(is_qpsk(config.mode)),step_(2*pi*config.carrier_hz/sample_rate) {}
     std::size_t read(std::span<float> out) override {
         std::size_t written=0;
         while(written<out.size()) {
@@ -152,7 +157,7 @@ private:
 class PskReceiver final:public WaveReceiver {
 public:
     PskReceiver(Config config,TextCallback callback)
-        :squelch_(config.squelch),qpsk_(config.mode==Mode::qpsk31),callback_(std::move(callback)),period_(symbol_samples(config.mode)),
+        :squelch_(config.squelch),qpsk_(is_qpsk(config.mode)),callback_(std::move(callback)),period_(symbol_samples(config.mode)),
          decimation_(period_/16),window_(period_/2),step_(2*pi*config.carrier_hz/sample_rate) {}
     void push(std::span<const float> pcm) override {
         for(const auto sample:pcm) {
@@ -163,6 +168,15 @@ public:
             phase_+=step_;if(phase_>=2*pi)phase_-=2*pi;
             sum_+=mixed-history_[position_];history_[position_]=mixed;
             position_=(position_+1)%window_;
+            // Check frequency support before decimation. A remote carrier can
+            // alias onto the symbol clock after the integrate-and-dump stage.
+            if(!qpsk_) {
+                const double nearby=(sum_*std::conj(full_previous_)).real();
+                const double energy=.5*(std::norm(sum_)+std::norm(full_previous_));
+                full_correlation_+=.002*(nearby-full_correlation_);
+                full_energy_+=.002*(energy-full_energy_);
+                full_previous_=sum_;
+            }
             if(++samples_%decimation_==0)observe(sum_/static_cast<double>(window_));
         }
     }
@@ -190,6 +204,8 @@ private:
         const double scale=std::sqrt(power*old_power);
         const double confidence=scale>1e-18?difference.real()/scale:0;
         candidate.power+=.08*(power-candidate.power);
+        clock_power_[phase]+=.02*(power-clock_power_[phase]);
+        if(phase==0)measure_clock();
         candidate.reversals=(confidence<-.7&&power>1e-12)?std::min(32u,candidate.reversals+1):0;
         const double axis=scale>1e-18?std::max(std::abs(difference.real()),std::abs(difference.imag()))/scale:0;
         candidate.coherent_symbols=((qpsk_?axis:std::abs(confidence))>.9&&power>1e-12)?
@@ -210,7 +226,8 @@ private:
             const auto changes=std::popcount(candidate.transitions);
             const bool ongoing=candidate.coherent_symbols>=24&&changes>=2&&changes<=22&&
                 minimum<.9*candidate.power;
-            if(phase==best&&(candidate.reversals>=16||ongoing)&&(qpsk_||correlation_>0)) {
+            if(phase==best&&supported_symbols_>=4&&(candidate.reversals>=16||ongoing)&&
+               (qpsk_||(correlation_>0&&full_correlation_>.9*full_energy_))) {
                 locked_=true;previous_=value;next_tick_=ticks_+16;weak_symbols_=0;steady_symbols_=0;
                 word_=0;bits_=0;zero_=false;overlong_=false;
                 character_sync_=candidate.reversals>=16;
@@ -221,7 +238,7 @@ private:
             const double norm=std::sqrt(power*previous_power);
             const double decision=norm>1e-18?(value*std::conj(previous_)).real()/norm:0;
             const auto differential=norm>1e-18?value*std::conj(previous_)/norm:Complex{};
-            const bool present=power>1e-12&&(qpsk_?std::max(std::abs(differential.real()),std::abs(differential.imag())):std::abs(decision))>(squelch_==0?.35:squelch_==1?.55:.8);
+            const bool present=clock_supported_&&power>1e-12&&(qpsk_?std::max(std::abs(differential.real()),std::abs(differential.imag())):std::abs(decision))>(squelch_==0?.35:squelch_==1?.55:.8);
             previous_=value;next_tick_+=16;
             if(!present) {
                 word_=0;bits_=0;zero_=false;overlong_=false;character_sync_=false;
@@ -258,6 +275,27 @@ private:
         }
         ++ticks_;
     }
+    void measure_clock() {
+        static const auto roots=[] {
+            std::array<Complex,16> values{};
+            for(unsigned i=0;i<values.size();++i)values[i]=std::polar(1.,2*pi*i/values.size());
+            return values;
+        }();
+        Complex fundamental{},second{},fourth{};double total=0;
+        for(unsigned i=0;i<clock_power_.size();++i) {
+            const double value=clock_power_[i];total+=value;
+            fundamental+=value*roots[i];second+=value*roots[(2*i)%16];fourth+=value*roots[(4*i)%16];
+        }
+        const double strength=std::abs(fundamental);
+        // Faster symbol clocks appear at harmonics of a slower trial clock.
+        // A keyed carrier has no persistent symbol-rate envelope line.
+        const bool distinct=strength>4*(std::abs(second)+std::abs(fourth));
+        const bool acquisition=distinct&&strength>.04*total;
+        // Sparse legal varicode has fewer reversals than the idle preamble.
+        // Retain a lower floor after BPSK locks, keeping acquisition strict.
+        clock_supported_=distinct&&strength>(locked_&&!qpsk_?.015:.04)*total;
+        supported_symbols_=acquisition?std::min(4u,supported_symbols_+1):0;
+    }
     void decode_qpsk(Complex difference) {
         if(std::abs(difference.imag())>.85)++quarter_symbols_;
         for(unsigned polarity=0;polarity<2;++polarity) {
@@ -274,7 +312,7 @@ private:
         }
         if(qpsk_selected_<0)return;
         auto& pending=qpsk_bits_[static_cast<unsigned>(qpsk_selected_)];
-        if(viterbi_[static_cast<unsigned>(qpsk_selected_)].loss()>.3) {
+        if(!clock_supported_||viterbi_[static_cast<unsigned>(qpsk_selected_)].loss()>.3) {
             character_sync_=false;word_=0;bits_=0;zero_=false;
         } else for(const bool bit:pending)decode(bit);
         for(auto& bits:qpsk_bits_)bits.clear();
@@ -308,8 +346,11 @@ private:
     std::size_t period_,decimation_,window_,position_=0;
     std::array<Complex,128> history_{};
     std::array<ClockCandidate,16> clocks_{};
-    Complex sum_{},previous_{},adjacent_{};
-    double correlation_=0;
+    std::array<double,16> clock_power_{};
+    bool clock_supported_=false;
+    unsigned supported_symbols_=0;
+    Complex sum_{},previous_{},adjacent_{},full_previous_{};
+    double correlation_=0,full_correlation_=0,full_energy_=0;
     double step_,phase_=0;
     std::uint64_t samples_=0,ticks_=0,next_tick_=0;
     unsigned weak_symbols_=0,steady_symbols_=0,track_symbols_=0,word_=0,bits_=0;
@@ -319,6 +360,13 @@ private:
     int qpsk_selected_=-1;
     unsigned quarter_symbols_=0;
 };
+}
+
+std::uint64_t psk_samples(Config config,std::string_view text) {
+    const auto period=symbol_samples(config.mode);
+    std::uint64_t symbols=is_qpsk(config.mode)?16:0;
+    for(const unsigned char byte:text)symbols+=std::bit_width(varicode[byte])+2;
+    return 16384+symbols*period;
 }
 
 std::unique_ptr<WaveTransmitter> psk_transmitter(Config config,std::string text,TextCallback sent) {

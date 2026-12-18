@@ -73,6 +73,45 @@ void playback(std::uint32_t output_rate,bool composed=false) {
     endpoint.playback_progress(1,stream,frames,true);require(task.wait_for(2s)==std::future_status::ready,"playback did not finish after drain");task.get();
     require(!composed || transformed==frames,"host composition did not run once per hardware frame");
 }
+void interactive_feedback(std::uint32_t rate) {
+    AudioEndpoint endpoint;endpoint.configure(1,rate);
+    std::stop_source stop;std::atomic<bool> wrong_size=false;
+    audio::Options options;options.interactive_playback=true;
+    auto task=std::async(std::launch::async,[&] {
+        fails([&]{endpoint.playback(8000,[&](std::span<float> out) {
+            if(out.size()!=40)wrong_size=true;
+            std::fill(out.begin(),out.end(),.125f);return out.size();
+        },stop.get_token(),{},audio::ChannelMode::left_mono,options);});
+    });
+    std::uint64_t stream=0,frames=0;
+    const auto bound=std::max(256u,rate/50);
+    auto packet=[&](const auto& event) {
+        require(event.kind==AudioEndpoint::Kind::playback_pcm&&event.stream==stream&&
+            event.position==frames&&event.presentation_epoch==0,"interactive PCM used a scheduled start or lost its order");
+        require(event.samples.size()<=rate/200,"local feedback exceeded its block duration");
+        frames+=event.samples.size();
+    };
+    until(endpoint,[&](const auto& event) {
+        if(event.kind==AudioEndpoint::Kind::playback_start) {
+            require(event.presentation_epoch==-1,"local feedback needs an explicit unscheduled start");
+            stream=event.stream;
+            fails([&]{endpoint.schedule_output(1e12,{});});
+            endpoint.playback_ready(1,stream);
+        } else packet(event);
+        return frames+rate/200>bound;
+    });
+    std::this_thread::sleep_for(15ms);
+    for(const auto& event:endpoint.take_events())packet(event);
+    require(!wrong_size&&frames<=bound,"interactive output exceeded the credit or callback bound");
+    endpoint.playback_progress(1,stream,frames,false);
+    until(endpoint,[&](const auto& event) {packet(event);return true;});
+    stop.request_stop();
+    require(task.wait_for(1s)==std::future_status::ready,"synchronous key release blocked delivery of the flush");
+    task.get();
+    until(endpoint,[&](const auto& event) {return event.kind==AudioEndpoint::Kind::playback_cancel&&event.stream==stream;});
+    fails([&]{endpoint.configure(2,rate);});
+    endpoint.playback_cancelled(1,stream);endpoint.configure(2,rate);
+}
 void full_rate_background_noise() {
     const auto run=[] {
         constexpr std::size_t frames=8192;
@@ -546,4 +585,4 @@ void keyfile_entropy_with_host_capture() {
         "audio fallback did not report OS-only entropy after the malformed source");
 }
 }
-int main(){try{playback(8000);playback(44100);playback(48000);playback(8000,true);playback(44100,true);playback(48000,true);full_rate_background_noise();minimum_hardware_rate();gap_and_close();capture_monitor_pair();fresh_ingress_excludes_queued_input();fresh_ingress_rejects_invalid_and_discontinuous_packets();require(dated_capture_resampling(true)==dated_capture_resampling(false),"dated capture changed resampled PCM");dated_capture_expires();fresh_ingress_rejects_overrun();capture_restart();stopped_capture();cancellation();failed_output_keeps_capture();paced_capture_stops();keyfile_entropy_with_host_capture();std::cout<<"Host audio bounds, continuity, resampling, readiness, drain, cancellation and output recovery passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(){try{for(auto rate:{8000u,44100u,48000u,192000u})interactive_feedback(rate);playback(8000);playback(44100);playback(48000);playback(8000,true);playback(44100,true);playback(48000,true);full_rate_background_noise();minimum_hardware_rate();gap_and_close();capture_monitor_pair();fresh_ingress_excludes_queued_input();fresh_ingress_rejects_invalid_and_discontinuous_packets();require(dated_capture_resampling(true)==dated_capture_resampling(false),"dated capture changed resampled PCM");dated_capture_expires();fresh_ingress_rejects_overrun();capture_restart();stopped_capture();cancellation();failed_output_keeps_capture();paced_capture_stops();keyfile_entropy_with_host_capture();std::cout<<"Host audio bounds, continuity, resampling, readiness, drain, cancellation and output recovery passed\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

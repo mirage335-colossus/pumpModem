@@ -98,7 +98,13 @@ void legacy_compact_geometry() {
                              Slot::legacy_key_list,Slot::legacy_key_notice,Slot::legacy_approve_key,Slot::legacy_reject_key,
                              Slot::legacy_map_ft,Slot::legacy_map_psk,Slot::legacy_map_olivia,Slot::legacy_map_morse,
                              Slot::legacy_map_clear,Slot::legacy_map,Slot::legacy_map_list,Slot::legacy_map_detail,
-                             Slot::legacy_map_contestia})
+                             Slot::legacy_map_contestia,Slot::legacy_duration,Slot::legacy_key_duration,Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,
+                             Slot::legacy_time_review,Slot::legacy_hold_time,Slot::legacy_sync_clock,
+                             Slot::legacy_frequencies,Slot::legacy_frequency_group,Slot::legacy_shift_oscillator,
+                             Slot::legacy_dial,Slot::legacy_sideband,Slot::legacy_rf_detail,Slot::legacy_practice_help,
+                             Slot::legacy_practice_wpm,Slot::legacy_practice_pitch,Slot::legacy_practice_device,
+                             Slot::legacy_practice_audio,Slot::legacy_practice_key,Slot::legacy_practice_dot,Slot::legacy_practice_dash,
+                             Slot::legacy_practice_clear,Slot::legacy_practice_marks,Slot::legacy_practice_text,Slot::legacy_practice_status})
             check(contains(size,layout[slot])&&layout[slot].w>0&&layout[slot].h>0,
                   "Legacy control falls outside its compact, default, or maximized window");
         const auto list=layout[Slot::legacy_key_list],notice=layout[Slot::legacy_key_notice];
@@ -114,6 +120,9 @@ void legacy_compact_geometry() {
               reports.x+reports.w<detail.x&&reports.h>=100&&detail.h==reports.h&&
               detail.x+detail.w==size.w-margin,
               "Legacy map must preserve world aspect and readable, separate report controls");
+        const auto review=layout[Slot::legacy_time_review],hold=layout[Slot::legacy_hold_time],sync=layout[Slot::legacy_sync_clock];
+        check(review.x+review.w<hold.x&&hold.y+hold.h<sync.y&&sync.y+sync.h<=map.label_above().y&&
+              review.y+review.h<=map.label_above().y,"Time preview overlaps controls or map");
         const auto contestia=layout[Slot::legacy_map_contestia];
         check(contestia.x>=layout[Slot::legacy_map_olivia].x+layout[Slot::legacy_map_olivia].w&&
               contestia.x+contestia.w<=layout[Slot::legacy_map_morse].x,
