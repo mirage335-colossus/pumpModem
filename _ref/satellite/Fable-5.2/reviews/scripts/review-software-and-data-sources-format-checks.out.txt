@@ -1,0 +1,30 @@
+1. TLE checksum and catalogue-number field
+   CelesTrak AO-7 line 1              len=69 computed=9 stated=9 OK  satnum field '07530' -> 7530
+   CelesTrak AO-7 line 2              len=69 computed=8 stated=8 OK  satnum field '07530' -> 7530
+   SatNOGS AO-7 line 1                len=69 computed=0 stated=0 OK  satnum field '07530' -> 7530
+   SatNOGS 101095 line 1 (Alpha-5)    len=69 computed=3 stated=3 OK  satnum field 'A1095' -> 101095
+   SatNOGS 101095 line 2 (Alpha-5)    len=69 computed=3 stated=3 OK  satnum field 'A1095' -> 101095
+   Note: the two AO-7 line-1 copies differ only in the sign character of the
+   unused second-derivative field ('+0' versus '-0'), which changes the checksum.
+   Alpha-5 range: A0000 = 100000 ... Z9999 = 339999
+
+2. Characters outside the repository's received-text presentation set
+   TLE (CelesTrak AO-7, 2 lines)      139 chars, outside set: ['+']
+   TLE (SatNOGS Alpha-5, 2 lines)     139 chars, outside set: none
+   OMM KVN (CelesTrak)                574 chars, outside set: ['(', ')', ':']
+   CSV with header (CelesTrak)        370 chars, outside set: ['(', ')', ':']
+
+3. Footprint (0 deg elevation circle) on a spherical Earth, R = 6378.137 km
+   altitude     400 km: Earth-central half-angle 19.78 deg, diameter   4404 km, max slant range   2294 km
+   altitude     800 km: Earth-central half-angle 27.31 deg, diameter   6080 km, max slant range   3293 km
+   altitude    1450 km: Earth-central half-angle 35.44 deg, diameter   7889 km, max slant range   4539 km
+   altitude   35786 km: Earth-central half-angle 81.30 deg, diameter  18100 km, max slant range  41679 km
+
+4. Eclipse timing scales (circular orbit, two-body period)
+   altitude   400 km: period   5554 s; 1 arcmin of Sun-direction error ~ 0.26 s of shadow-entry time; solar diameter 0.53 deg ~ 8.2 s of penumbra (central crossing)
+   altitude   800 km: period   6052 s; 1 arcmin of Sun-direction error ~ 0.28 s of shadow-entry time; solar diameter 0.53 deg ~ 8.9 s of penumbra (central crossing)
+   altitude  1450 km: period   6893 s; 1 arcmin of Sun-direction error ~ 0.32 s of shadow-entry time; solar diameter 0.53 deg ~ 10.1 s of penumbra (central crossing)
+
+5. Translation sums in one circulated Doppler.SQF (inverting transponders: down + up)
+   FO-29         file 435850.45 + 145951.05 = 581801.50 kHz; nominal passband centres 435850.0 + 145950.0 = 581800.0 kHz; difference +1.50 kHz
+   AO-07 Mode B  file 145950.00 + 432151.70 = 578101.70 kHz; nominal passband centres 145950.0 + 432150.0 = 578100.0 kHz; difference +1.70 kHz

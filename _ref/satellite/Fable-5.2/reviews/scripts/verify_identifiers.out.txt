@@ -1,0 +1,251 @@
+# Identifier check, 2026-12-18 01:15 UTC
+# 82 distinct identifiers in /home/user/___quick/p/_cur/dataPump/pumpModem/_ref/satellite/Fable-5.2
+
+arxiv        arxiv:1002.2277
+             Improved orbit predictions using two-line elements
+             cited in: 20-orbit-prediction-and-timing-error.md, reviews/review-orbit-prediction-accuracy.md
+arxiv        arxiv:1304.0842
+             Development of a MATLAB/STK TLE Accuracy Assessment Tool, in support of the NASA Ames Space Traffic Management Project
+             cited in: reviews/review-orbit-prediction-accuracy.md
+arxiv        arxiv:1509.03270
+             Orbit Determination and Differential-drag Control of Planet Labs Cubesat Constellations
+             cited in: 20-orbit-prediction-and-timing-error.md, reviews/review-orbit-prediction-accuracy.md
+arxiv        arxiv:1803.00650
+             Kernel Embedding Approaches to Orbit Determination of Spacecraft Clusters
+             cited in: 20-orbit-prediction-and-timing-error.md, reviews/review-orbit-refinement-from-measurements.md
+arxiv        arxiv:2003.04013
+             A LOFAR Observation of Ionospheric Scintillation from Two Simultaneous Travelling Ionospheric Disturbances
+             cited in: reviews/review-propagation-fading-scintillation.md
+arxiv        arxiv:2005.03205
+             A Stochastic Geometry Approach to Doppler Characterization in a LEO Satellite Network
+             cited in: reviews/review-doppler-kinematics.md
+arxiv        arxiv:2010.00491
+             LR-FHSS: Overview and Performance Analysis
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+arxiv        arxiv:2010.04906
+             Narrowband Internet of Things for Non-terrestrial Networks
+             cited in: 10-doppler-over-a-pass.md, reviews/review-doppler-estimation-signal-processing.md, reviews/review-doppler-kinematics.md
+arxiv        arxiv:2101.08079
+             NB-IoT Random Access for Non-Terrestrial Networks
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+arxiv        arxiv:2107.01067
+             NB-IoT via LEO satellites: An efficient resource allocation strategy for uplink data transmission
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+arxiv        arxiv:2107.12827
+             Exploring the Interdependencies Between Transmit Waveform Ambiguity Function Shape and Off-Axis Bearing Estimation
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+arxiv        arxiv:2108.07757
+             Doppler Shift Estimation in 5G New Radio Non-Terrestrial Networks
+             cited in: reviews/review-doppler-compensation-practice.md, reviews/review-doppler-kinematics.md
+arxiv        arxiv:2305.13779
+             Transceiver Design and Performance Analysis for LR-FHSS-based Direct-to-Satellite IoT
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+arxiv        arxiv:2403.06788
+             Efficient dual-scale generalized Radon-Fourier transform detector family for long time coherent integration
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+arxiv        arxiv:2403.14154
+             LR-FHSS Transceiver for Direct-to-Satellite IoT Communications: Design, Implementation, and Verification
+             cited in: 65-receiving-under-residual-doppler.md, reviews/review-doppler-estimation-signal-processing.md
+arxiv        arxiv:2406.08617
+             Satellite Drag Analysis During the May 2024 Gannon Geomagnetic Storm
+             cited in: 20-orbit-prediction-and-timing-error.md, reviews/review-orbit-prediction-accuracy.md
+arxiv        arxiv:2408.09954
+             Experiment-based Models for Air Time and Current Consumption of LoRaWAN LR-FHSS
+             cited in: reviews/review-doppler-compensation-practice.md
+arxiv        arxiv:2411.01654
+             The 10 October 2024 geomagnetic storm may have caused the premature reentry of a Starlink satellite
+             cited in: 20-orbit-prediction-and-timing-error.md, reviews/review-orbit-prediction-accuracy.md
+arxiv        arxiv:2412.15793
+             Debiasing of Two-Line Element Sets for Batch Least Squares Pseudo-Orbit Determination in MEO and GEO
+             cited in: reviews/review-orbit-prediction-accuracy.md
+arxiv        arxiv:2502.16179
+             Orthogonality Analysis in LoRa Uplink Satellite Communications Affected by Doppler Effect
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+arxiv        arxiv:2506.20858
+             Doppler Estimation and Compensation Techniques in LoRa Direct-to-Satellite Communications
+             cited in: reviews/review-doppler-compensation-practice.md, reviews/review-doppler-estimation-signal-processing.md
+arxiv        arxiv:2506.23817
+             Statistical Modeling for Accurate Characterization of Doppler Effect in LEO-Terrestrial Networks
+             cited in: reviews/review-doppler-kinematics.md
+arxiv        arxiv:2603.19499
+             Geometric Performance Analysis of Doppler-Based Positioning with a Single LEO Satellite
+             cited in: reviews/review-orbit-refinement-from-measurements.md
+arxiv        arxiv:2604.22685
+             CosmicDancePro -- Measuring LEO satellite's orbital decay and network connectivity implications during solar storms
+             cited in: reviews/review-orbit-prediction-accuracy.md
+arxiv        arxiv:2605.19850
+             How long can you trust a Starlink TLE? An empirical comparison of SGP4 and high-fidelity propagation against operator-updated truth across a megaconstellation
+             cited in: 20-orbit-prediction-and-timing-error.md, reviews/review-orbit-prediction-accuracy.md
+crossref     doi:10.1002/navi.438
+             Navigation using carrier Doppler shift from a LEO constellation: TRANSIT on steroids | NAVIGATION | 2021
+             cited in: reviews/review-doppler-estimation-signal-processing.md, reviews/review-orbit-refinement-from-measurements.md
+crossref     doi:10.1007/s00190-019-01304-3
+             Time bias service: analysis and monitoring of satellite orbit prediction quality | Journal of Geodesy | 2019
+             cited in: reviews/review-orbit-refinement-from-measurements.md
+crossref     doi:10.1007/s44195-022-00010-6
+             The observations of localize ionospheric scintillation structure by FORMOSAT-7/COSMIC-2 Tri-band Beacon network | Terrestrial, Atmospheric and Oceanic Sciences | 2022
+             cited in: reviews/review-propagation-fading-scintillation.md
+crossref     doi:10.1016/j.actaastro.2023.08.010
+             Satellite uplink interference measurements in the 437 MHz UHF amateur radio band onboard LUME-1 | Acta Astronautica | 2023
+             cited in: reviews/review-propagation-fading-scintillation.md
+crossref     doi:10.1016/j.asr.2008.11.017
+             Propagation errors analysis of TLE data | Advances in Space Research | 2009
+             cited in: reviews/review-orbit-prediction-accuracy.md
+crossref     doi:10.1016/j.asr.2010.10.017
+             Improved orbit predictions using two-line elements | Advances in Space Research | 2011
+             cited in: reviews/review-orbit-prediction-accuracy.md
+crossref     doi:10.1016/j.asr.2017.02.038
+             TLE uncertainty estimation using robust weighted differencing | Advances in Space Research | 2017
+             cited in: reviews/review-orbit-prediction-accuracy.md
+crossref     doi:10.1029/2008RS004035
+             Measurements and simulation of ionospheric scattering on VHF and UHF radar signals: Coherence times, coherence bandwidths, and S<sub>4</sub> | Radio Science | 2009
+             cited in: reviews/review-propagation-fading-scintillation.md
+crossref     doi:10.1029/2022SW003193
+             Space Weather Environment During the SpaceX Starlink Satellite Loss in February 2022 | Space Weather | 2022
+             cited in: reviews/review-orbit-prediction-accuracy.md
+crossref     doi:10.1029/JZ068i018p05157
+             The effect of tropospheric refraction on the Doppler shift of a satellite signal | Journal of Geophysical Research | 1963
+             cited in: reviews/review-doppler-kinematics.md
+crossref     doi:10.1088/0026-1394/44/6/007
+             An assessment of relativistic effects for low Earth orbiters: the GRACE satellites | Metrologia | 2007
+             cited in: 10-doppler-over-a-pass.md, reviews/review-doppler-kinematics.md
+crossref     doi:10.1093/imamat/hxt056
+             Examination of SGP4 along-track errors for initially circular orbits | IMA Journal of Applied Mathematics | 2014
+             cited in: reviews/review-orbit-prediction-accuracy.md
+crossref     doi:10.1109/26.380125
+             The performance of noncoherent orthogonal M-FSK in the presence of timing and frequency errors | IEEE Transactions on Communications | 1995
+             cited in: 65-receiving-under-residual-doppler.md, reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/26.662636
+             Doppler characterization for LEO satellites | IEEE Transactions on Communications | 1998
+             cited in: 10-doppler-over-a-pass.md, reviews/review-doppler-kinematics.md
+crossref     doi:10.1109/29.61538
+             Parameter estimation of chirp signals | IEEE Transactions on Acoustics, Speech, and Signal Processing | 1990
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/7.32088
+             Frequency estimation techniques for high dynamic trajectories | IEEE Transactions on Aerospace and Electronic Systems | 1989
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/7.745691
+             SAR imaging of moving targets | IEEE Transactions on Aerospace and Electronic Systems | 1999
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/78.403349
+             The discrete polynomial-phase transform | IEEE Transactions on Signal Processing | 1995
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/78.678501
+             Comments on "The Cramer-Rao lower bounds for signals with constant amplitude and polynomial phase | IEEE Transactions on Signal Processing | 1998
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/78.80864
+             The Cramer-Rao lower bound for signals with constant amplitude and polynomial phase | IEEE Transactions on Signal Processing | 1991
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/78.875469
+             Discrete chirp-Fourier transform and its application to chirp rate estimation | IEEE Transactions on Signal Processing | 2000
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/ACCESS.2019.2919274
+             Experimental Study of LoRa Modulation Immunity to Doppler Effect in CubeSat Radio Communications | IEEE Access | 2019
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/ACCESS.2022.3207762
+             First Flight-Testing of LoRa Modulation in Satellite Radio Communications in Low-Earth Orbit | IEEE Access | 2022
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/AERO.2012.6187098
+             Spacecraft-to-earth communications for Juno and Mars Science Laboratory critical events | 2012 IEEE Aerospace Conference | 2012
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/AERO.2013.6496816
+             Direct-to-Earth communications with Mars Science Laboratory during Entry, Descent, and Landing | 2013 IEEE Aerospace Conference | 2013
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/AERO47225.2020.9172616
+             Detecting Juno's ‘Heartbeat’: Communications Support during Critical Events of the Juno Mission | 2020 IEEE Aerospace Conference | 2020
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/AERO53065.2022.9843672
+             Direct to Earth Communications Using MFSK Tones during M2020 Entry, Descent, and Landing | 2022 IEEE Aerospace Conference (AERO) | 2022
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/FCS.2015.7138909
+             Practical limitations of NTP time transfer | 2015 Joint Conference of the IEEE International Frequency Control Symposium &amp; the European Frequency and Time Forum | 2015
+             cited in: 60-station-radio-clock-and-control.md, reviews/review-ic7100-and-station-hardware.md
+crossref     doi:10.1109/ICCW.2017.7962769
+             Satellite-enabled LTE systems in LEO constellations | 2017 IEEE International Conference on Communications Workshops (ICC Workshops) | 2017
+             cited in: reviews/review-doppler-kinematics.md
+crossref     doi:10.1109/IEEECONF60004.2024.10943109
+             An Algorithm for Harsh Doppler Shift Estimation for Satellite Communications | 2024 58th Asilomar Conference on Signals, Systems, and Computers | 2024
+             cited in: reviews/review-doppler-kinematics.md
+crossref     doi:10.1109/MCOMSTD.001.2000004
+             Narrowband Internet of Things for Non-Terrestrial Networks | IEEE Communications Standards Magazine | 2020
+             cited in: 65-receiving-under-residual-doppler.md, reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/OJCOMS.2023.3337004
+             Understanding the Limits of LoRa Direct-to-Satellite: The Doppler Perspectives | IEEE Open Journal of the Communications Society | 2024
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/TAES.1986.310805
+             Fast Maximnurm Likelihood Joint Estimation of Frequency and Frequency Rate | IEEE Transactions on Aerospace and Electronic Systems | 1986
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/TAES.1987.310876
+             High Dynamic GPS Receiver Using Maximum Likelihood Estimationand Frequency Tracking | IEEE Transactions on Aerospace and Electronic Systems | 1987
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/TAES.2011.5751251
+             Radon-Fourier Transform for Radar Target Detection, I: Generalized Doppler Filter Bank | IEEE Transactions on Aerospace and Electronic Systems | 2011
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/TAES.2023.3325797
+             Ephemeris Tracking and Error Propagation Analysis of LEO Satellites With Application to Opportunistic Navigation | IEEE Transactions on Aerospace and Electronic Systems | 2024
+             cited in: 65-receiving-under-residual-doppler.md, reviews/review-doppler-estimation-signal-processing.md, reviews/review-orbit-prediction-accuracy.md, reviews/review-orbit-refinement-from-measurements.md
+crossref     doi:10.1109/TCOM.1970.1090433
+             The Design of a Low Data Rate MFSK Communication System | IEEE Transactions on Communications | 1970
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/TGRS.2013.2284293
+             Improving Argos Doppler Location Using Multiple-Model Kalman Filtering | IEEE Transactions on Geoscience and Remote Sensing | 2014
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/TIT.1974.1055282
+             Single tone parameter estimation from discrete-time observations | IEEE Transactions on Information Theory | 1974
+             cited in: reviews/review-doppler-estimation-signal-processing.md, reviews/review-orbit-refinement-from-measurements.md
+crossref     doi:10.1109/TSP.2003.821097
+             A Fast Algorithm for Estimating the Parameters of a Quadratic FM Signal | IEEE Transactions on Signal Processing | 2004
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/TSP.2007.916144
+             Generalized High-Order Phase Function for Parameter Estimation of Polynomial Phase Signal | IEEE Transactions on Signal Processing | 2008
+             cited in: 65-receiving-under-residual-doppler.md, reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1109/TSP.2009.2034939
+             Performance of Instantaneous Frequency Rate Estimation Using High-Order Phase Function | IEEE Transactions on Signal Processing | 2010
+             cited in: 65-receiving-under-residual-doppler.md, reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1186/BF03353137
+             Digital beacon receiver for ionospheric TEC measurement developed with GNU Radio | Earth, Planets and Space | 2008
+             cited in: reviews/review-doppler-kinematics.md
+crossref     doi:10.1186/s40317-015-0073-4
+             Improving Argos Doppler location using multiple-model smoothing | Animal Biotelemetry | 2015
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.1186/s40623-023-01877-6
+             Simultaneous equatorial plasma bubble observation using amplitude scintillations from GNSS and LEO satellites in low-latitude region | Earth, Planets and Space | 2023
+             cited in: reviews/review-propagation-fading-scintillation.md
+crossref     doi:10.12942/lrr-2003-1
+             Relativity in the Global Positioning System | Living Reviews in Relativity | 2003
+             cited in: 10-doppler-over-a-pass.md, reviews/review-doppler-kinematics.md
+crossref     doi:10.2322/stj.7.33
+             A Correction Method of Orbit Elements Using Amateur Radio Facilities for Nano-Satellites | SPACE TECHNOLOGY JAPAN, THE JAPAN SOCIETY FOR AERONAUTICAL AND SPACE SCIENCES | 2008
+             cited in: reviews/review-doppler-compensation-practice.md, reviews/review-orbit-refinement-from-measurements.md
+crossref     doi:10.2514/1.55843
+             Accuracy of Two-Line-Element Data for Geostationary and High-Eccentricity Orbits | Journal of Guidance, Control, and Dynamics | 2012
+             cited in: reviews/review-orbit-prediction-accuracy.md
+crossref     doi:10.2514/1.A32352
+             Estimation and Analysis of Two-Line Elements for Small Satellites | Journal of Spacecraft and Rockets | 2013
+             cited in: reviews/review-orbit-prediction-accuracy.md
+crossref     doi:10.2514/1.A36164
+             Satellite Drag Analysis During the May 2024 Gannon Geomagnetic Storm | Journal of Spacecraft and Rockets | 2024
+             cited in: reviews/review-orbit-prediction-accuracy.md
+crossref     doi:10.2514/6.2018-5241
+             High-Integrity TLE Error Models for MEO and GEO Satellites | 2018 AIAA SPACE and Astronautics Forum and Exposition | 2018
+             cited in: reviews/review-orbit-prediction-accuracy.md
+crossref     doi:10.3389/fspas.2023.1091340
+             Ground-based infrastructure for monitoring and characterizing intermediate-scale ionospheric irregularities at mid-latitudes | Frontiers in Astronomy and Space Sciences | 2023
+             cited in: reviews/review-propagation-fading-scintillation.md
+NOT FOUND    doi:10.3389/fspas.2023.1091340/full
+             doi.org HTTP 404
+             cited in: 40-propagation-fading-and-noise.md, reviews/review-propagation-fading-scintillation.md
+crossref     doi:10.3390/rs13163252
+             In-Orbit Measurements and Analysis of Radio Interference in the UHF Amateur Radio Band from the LUME-1 Satellite | Remote Sensing | 2021
+             cited in: reviews/review-propagation-fading-scintillation.md
+crossref     doi:10.3390/rs13173367
+             Generalized Dechirp-Keystone Transform for Radar High-Speed Maneuvering Target Detection and Localization | Remote Sensing | 2021
+             cited in: reviews/review-doppler-estimation-signal-processing.md
+crossref     doi:10.3390/rs16050912
+             Non-Cooperative LEO Satellite Orbit Determination Using Single Station for Space-Based Opportunistic Positioning | Remote Sensing | 2024
+             cited in: reviews/review-orbit-refinement-from-measurements.md
+crossref     doi:10.3390/s22082902
+             Study of the Two-Line Element Accuracy by 1U CubeSat with a GPS Receiver | Sensors | 2022
+             cited in: reviews/review-orbit-prediction-accuracy.md
+
+# Summary: 1 NOT FOUND, 25 arxiv, 56 crossref

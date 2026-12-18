@@ -1,0 +1,157 @@
+== Table 1. Orbits from CelesTrak GP mean elements (fetched 2026-12-17) ==
+satellite         NORAD         epoch (UTC)  perigee   apogee    incl   period      da/dt  H/|da/dt|
+                                                  km       km     deg      min      km/yr yr (H=50..75)
+AO-7               7530 2026-12-17T13:00:00     1439     1459  101.98   114.86       0.12 n/a (drag negligible or station-kept)
+FO-29             24278 2026-12-17T07:07:18      800     1320   98.51   106.41       0.10 decades or more (not estimated)
+RS-44             44909 2026-12-17T08:05:55     1174     1511   82.52   112.52      -0.05 n/a (drag negligible or station-kept)
+HO-113            50466 2026-12-17T14:09:35      751      756   98.50    99.90      -1.13 decades or more (not estimated)
+TO-108 (44881)    44881 2026-12-17T14:12:17      599      617   97.73    96.86      -0.24 decades or more (not estimated)
+CAS-6 (44879)     44879 2026-12-17T13:57:21      571      587   97.77    96.24      -4.99 10.0..15.0
+AO-73             39444 2026-12-17T19:21:27      508      554   97.85    95.25      -9.15 5.5..8.2
+JO-97             43803 2026-12-17T14:58:28      444      451   97.39    93.54     -21.83 2.3..3.4
+Ten-Koh 2         68261 2026-12-16T19:01:29      483      492   51.66    94.36      -8.41 5.9..8.9
+SO-132 HADES-L   101102 2026-12-17T04:13:09      506      508   97.43    94.76     -13.26 3.8..5.7
+EO-79 QB50p1      40025 2026-12-17T06:58:17      499      509   98.09    94.70      -9.49 5.3..7.9
+UKube-1           40074 2026-12-17T00:27:06      518      518   98.42    95.00      -8.99 5.6..8.3
+IO-117 (MEO)      53109 2026-12-17T01:22:02     5832     5854   70.12   224.10       0.03 n/a (drag negligible or station-kept)
+QO-100 (GEO)      43700 2026-12-17T20:55:04    35777    35796    0.02  1436.10     -35.02 n/a (drag negligible or station-kept)
+
+da/dt = -(2/3) a (ndot/n), ndot = 2 x the GP MEAN_MOTION_DOT field.  The last column is the
+exponential-atmosphere e-folding time H/|da/dt| for scale heights 50 and 75 km at the
+present drag level.  It is a crude indicator only: the fitted ndot is noisy and thermospheric
+density at 450-550 km changes by roughly an order of magnitude over a solar cycle.
+
+== Table 2. Footprint diameter (great-circle km) ==
+satellite            alt km    el>=0 deg   el>=10 deg max range km
+AO-7                   1439         7865         5908         4520
+FO-29 perigee           800         6081         4219         3294
+FO-29 apogee           1320         7582         5638         4311
+RS-44 perigee          1174         7208         5282         4044
+RS-44 apogee           1511         8027         6063         4643
+HO-113                  751         5909         4060         3186
+TO-108 (44881)          599         5325         3520         2829
+CAS-6 (44879)           571         5206         3411         2758
+AO-73                   508         4930         3160         2596
+JO-97                   444         4630         2889         2422
+Ten-Koh 2               483         4815         3056         2529
+SO-132 HADES-L          506         4922         3152         2591
+EO-79 QB50p1            499         4889         3123         2572
+UKube-1                 518         4977         3203         2623
+IO-117 (MEO)           5832        13027        10919        10412
+QO-100 (GEO)          35777        18100        15903        41670
+
+== Table 3. Single-station passes (30 simulated days, 10 s steps) ==
+per station latitude: passes/day, median min, longest min, total min/day
+-- elevation >= 0 deg --
+satellite          lat 30N: n/day  med  max  tot   lat 45N: n/day  med  max  tot   lat 60N: n/day  med  max  tot
+AO-7                          6.2 19.3 22.3  109              9.2 18.2 22.2  154             10.2 20.2 22.2  194
+FO-29                         6.0 16.3 20.8   91              8.1 16.5 21.0  124             11.3 17.5 21.0  189
+RS-44                         5.7 18.2 23.0   96              7.5 17.8 22.7  122             10.6 18.2 22.3  181
+HO-113                        5.2 12.7 14.7   59              6.6 12.5 14.7   75             10.6 12.3 14.7  123
+TO-108 (44881)                4.9 10.8 13.0   48              6.0 11.2 13.0   60             10.6 10.2 13.0  101
+AO-73                         4.6 10.5 12.2   43              5.8 10.5 12.2   54             10.5  9.7 12.2   92
+JO-97                         4.3  9.3 10.8   36              5.3  9.3 10.8   45              8.7  8.8 10.8   70
+Ten-Koh 2                     7.4  9.5 12.0   62              6.7 11.5 12.0   70              5.1 10.0 11.0   46
+IO-117 (MEO)                  4.9 73.7 77.3  335              5.4 75.0 78.3  363              6.4 71.3 78.7  422
+-- elevation >= 10 deg --
+satellite          lat 30N: n/day  med  max  tot   lat 45N: n/day  med  max  tot   lat 60N: n/day  med  max  tot
+AO-7                          4.5 14.5 16.8   60              6.0 14.3 16.8   78              8.7 14.5 16.8  122
+FO-29                         4.2 12.2 15.5   47              5.6 12.3 15.7   63              9.6 12.2 15.7  111
+RS-44                         4.2 13.3 17.5   52              5.3 13.2 17.2   64              8.9 12.5 16.7  103
+HO-113                        3.5  8.7 10.0   28              4.4  8.7 10.2   34              6.9  8.5 10.2   53
+TO-108 (44881)                3.1  7.5  8.7   21              3.8  7.5  8.7   26              6.0  7.3  8.7   39
+AO-73                         2.9  6.8  7.8   18              3.7  6.7  8.0   23              5.6  6.7  8.0   34
+JO-97                         2.7  5.8  6.8   14              3.2  5.8  6.8   17              4.8  5.8  6.8   25
+Ten-Koh 2                     3.8  6.5  7.7   23              5.5  7.0  7.7   36              3.1  5.3  6.0   15
+IO-117 (MEO)                  4.5 58.2 64.5  247              4.8 62.5 65.0  272              6.0 59.5 65.5  309
+
+== Table 4. Mutual visibility, two stations at 45N separated east-west ==
+each cell: windows/day, median min, longest min, total min/day
+-- both stations at elevation >= 0 deg --
+satellite                       500 km               1000 km               2000 km               3000 km               4000 km               5000 km               6000 km               7000 km               8000 km
+AO-7                 9.0/17.2/21.8/142     8.8/16.3/21.3/131     8.3/14.3/20.0/109      7.9/11.8/18.5/86       7.4/9.2/16.3/64       6.2/7.2/13.7/43       4.2/6.0/10.0/24         2.5/3.7/5.2/8                  none
+FO-29                7.7/16.2/20.5/114     7.2/15.8/20.2/104      6.2/14.8/19.0/84      5.2/13.0/17.8/65      4.2/11.3/15.7/46       3.2/9.5/13.2/29        2.1/6.0/9.7/13         1.0/2.5/4.3/2                  none
+RS-44                7.0/17.5/22.3/112     6.6/17.0/22.2/102      5.7/15.8/21.0/83      4.8/14.5/20.0/64      3.8/12.8/18.2/46      2.9/10.8/15.7/29       1.8/8.0/12.0/14         0.8/2.8/7.7/3                  none
+HO-113                6.1/12.2/14.3/67      5.6/11.8/14.0/60      4.6/10.7/12.8/45       3.5/9.3/11.2/30        2.5/7.5/8.8/17         1.4/4.7/5.3/6                  none                  none                  none
+TO-108 (44881)        5.7/10.5/12.7/53      5.0/10.5/12.2/46       4.0/9.3/11.2/33        2.8/8.0/9.3/20         1.9/5.8/6.8/9         0.8/1.7/2.7/1                  none                  none                  none
+AO-73                 5.3/10.0/11.8/48       4.9/9.3/11.5/42       3.7/8.7/10.3/29        2.7/6.8/8.5/17         1.5/5.0/5.8/7         0.4/0.7/1.0/0                  none                  none                  none
+JO-97                  4.8/9.0/10.5/39       4.2/8.7/10.2/33        3.2/7.7/9.0/22        2.0/6.2/7.0/11         1.0/3.5/4.0/3                  none                  none                  none                  none
+Ten-Koh 2             6.4/10.3/10.8/62        6.1/9.2/9.7/53        5.7/6.8/7.5/37        5.0/4.5/5.0/22         4.4/2.0/2.3/8                  none                  none                  none                  none
+IO-117 (MEO)         5.2/74.3/76.2/347     5.2/71.2/74.3/333     5.0/65.3/71.5/303     4.6/62.5/69.0/273     4.4/55.8/66.2/244     4.2/52.2/63.3/215     4.0/46.5/59.3/184     3.6/42.0/54.3/152     4.0/33.2/47.3/122
+-- both stations at elevation >= 10 deg --
+satellite                       500 km               1000 km               2000 km               3000 km               4000 km               5000 km               6000 km               7000 km               8000 km
+AO-7                  5.6/13.7/16.2/70      5.1/13.2/15.7/62      4.3/11.8/14.2/46      3.3/10.2/12.2/31        2.4/7.7/9.2/17         1.5/4.5/5.3/6                  none                  none                  none
+FO-29                 5.2/11.8/15.2/56      4.6/11.3/14.8/49       3.7/9.8/13.5/35       2.7/8.7/11.5/21        1.7/6.7/8.8/10         0.6/3.7/4.3/2                  none                  none                  none
+RS-44                 4.8/12.8/16.7/57      4.3/12.5/16.3/50      3.4/11.3/15.2/36       2.5/9.8/13.7/23       1.6/7.5/11.0/11         0.6/3.8/6.8/2                  none                  none                  none
+HO-113                  3.9/8.3/9.7/29        3.4/7.8/9.2/24        2.3/6.7/7.8/14         1.3/4.8/5.3/6         0.2/0.5/0.7/0                  none                  none                  none                  none
+TO-108 (44881)          3.3/7.0/8.3/21        2.9/6.2/7.8/17         1.8/5.2/6.2/8         0.7/3.0/3.3/2                  none                  none                  none                  none                  none
+AO-73                   3.2/6.5/7.7/18        2.6/6.0/7.2/14         1.6/4.8/5.5/7         0.5/1.7/2.2/1                  none                  none                  none                  none                  none
+JO-97                   2.7/5.7/6.5/13        2.2/5.0/5.8/10         1.1/3.5/4.0/3                  none                  none                  none                  none                  none                  none
+Ten-Koh 2               5.2/5.8/6.5/30        5.0/4.8/5.3/23        4.4/2.3/2.8/10         0.9/0.2/0.2/0                  none                  none                  none                  none                  none
+IO-117 (MEO)         4.8/59.5/63.3/259     4.6/57.2/61.8/245     4.4/52.7/59.0/219     4.2/48.3/56.0/193     4.0/44.7/53.0/165     3.6/38.0/48.7/138     3.4/32.3/43.7/112      3.2/27.3/37.5/86      2.8/20.5/28.5/59
+
+== Table 4b. Mutual visibility, two stations on one meridian, midpoint 45N (north-south) ==
+each cell: windows/day, median min, longest min, total min/day
+-- both stations at elevation >= 0 deg --
+satellite                      1000 km               2000 km               3000 km               4000 km               5000 km
+AO-7                 7.9/16.7/19.5/118      6.9/14.8/16.8/92      6.3/12.2/14.2/69       5.7/9.7/11.3/50        5.1/7.2/8.5/33
+FO-29                 7.1/14.3/18.3/97      6.6/12.2/15.7/76       6.1/9.8/13.0/56       5.5/7.5/10.2/38        4.9/5.0/7.3/23
+RS-44                 6.7/15.5/19.8/97      6.1/13.2/17.0/76      5.8/10.7/14.2/57       5.4/8.0/11.3/40        4.8/5.5/8.3/25
+HO-113                6.0/10.5/12.3/57        5.5/8.3/9.8/42        5.0/6.2/7.3/27        4.3/4.0/5.0/15         3.2/1.8/2.3/5
+TO-108 (44881)         5.5/8.8/10.7/45        5.2/6.8/8.3/31        4.6/4.7/5.8/19         3.6/2.7/3.3/8         2.0/0.7/1.0/1
+AO-73                   5.3/8.3/9.8/40        4.7/6.3/7.5/27        4.2/4.2/5.2/16         3.3/2.0/2.8/6         0.6/0.2/0.3/0
+JO-97                   5.0/7.2/8.7/32        4.5/5.2/6.3/21        3.8/3.2/4.0/11         2.5/1.3/1.7/3                  none
+Ten-Koh 2             6.3/10.3/10.8/59        5.9/8.5/9.3/46        5.3/5.7/7.0/29         3.2/2.8/3.7/8                  none
+IO-117 (MEO)         5.2/70.0/77.2/332     5.0/64.7/75.5/302     5.0/59.2/73.0/274     4.8/54.3/69.5/246     4.8/48.7/64.2/218
+-- both stations at elevation >= 10 deg --
+satellite                      1000 km               2000 km               3000 km               4000 km               5000 km
+AO-7                  5.4/12.0/14.0/59       4.8/9.7/11.3/42        4.4/7.2/8.5/28        3.8/4.7/5.7/15         2.8/2.0/2.8/5
+FO-29                 5.0/10.2/13.0/47       4.5/7.7/10.3/33        4.0/5.2/7.5/20         3.3/2.8/4.7/9         1.7/1.0/1.8/2
+RS-44                 4.8/10.7/14.2/48       4.5/8.2/11.3/34        4.0/5.7/8.5/21        3.4/3.2/5.5/10         2.0/0.8/2.7/2
+HO-113                  4.0/6.5/7.7/23        3.6/4.3/5.3/14         2.7/2.2/2.8/5         0.6/0.2/0.2/0                  none
+TO-108 (44881)          3.5/5.3/6.3/16         3.0/3.0/4.0/8         2.0/1.0/1.5/2                  none                  none
+AO-73                   3.4/4.7/5.7/14         2.7/2.5/3.3/6         1.3/0.5/0.8/1                  none                  none
+JO-97                   2.9/3.8/4.5/10         2.2/1.8/2.2/3                  none                  none                  none
+Ten-Koh 2               5.0/5.5/6.2/26         3.1/3.3/4.0/9         0.4/0.2/0.3/0                  none                  none
+IO-117 (MEO)         4.7/58.8/60.3/246     4.6/53.3/56.8/221     4.5/47.8/52.3/194     4.4/41.8/46.3/167     4.4/34.8/37.8/136
+
+== Table 5. Doppler extremes seen from 45N in the simulated 30 days ==
+(max |range rate|, max |range acceleration|, highest pass elevation in sample)
+satellite              km/s      m/s^2   max el
+AO-7                  5.937       29.9     89.4
+FO-29                 6.616       50.0     88.6
+RS-44                 6.167       38.0     87.8
+HO-113                6.764       67.6     88.7
+TO-108 (44881)        6.984       88.4     89.1
+AO-73                 7.100      102.9     86.1
+JO-97                 7.208      122.4     84.3
+Ten-Koh 2             6.803      101.2     81.4
+IO-117 (MEO)          2.849        2.7     88.5
+
+per transponder: one-way Doppler (kHz) and rate (Hz/s) at uplink and downlink centre,
+and the net shift for a station hearing its own signal (loop):
+inverting  -> (f_up - f_down) v/c ;  non-inverting -> (f_up + f_down) v/c
+satellite        transponder     up kHz  down kHz   up Hz/s   dn Hz/s   loop kHz  loop Hz/s
+AO-7             mode B U/v        8.56      2.89      43.1      14.6       5.67       28.6
+AO-7             mode A V/a        2.89      0.58      14.6       2.9       3.47       17.5
+FO-29            V/u               3.22      9.62      24.4      72.7       6.40       48.4
+RS-44            V/u               3.00      8.96      18.5      55.2       5.96       36.7
+HO-113           V/u               3.29      9.82      32.9      98.2       6.53       65.3
+TO-108 (44881)   U/v              10.14      3.40     128.4      43.0       6.74       85.3
+AO-73            U/v              10.31      3.46     149.3      50.1       6.85       99.2
+JO-97            U/v              10.46      3.51     177.7      59.6       6.95      118.1
+Ten-Koh 2        V/u               3.31      9.89      49.3     147.2       6.58       97.9
+
+Analytic cross-check for an overhead pass of a circular orbit (non-rotating Earth):
+max range rate = RE*n at the horizon; max range acceleration = RE*(RE+h)*n^2/h at zenith
+AO-7             h=  1449 km  v_max=5.815 km/s  a_max=28.6 m/s^2
+HO-113           h=   754 km  v_max=6.686 km/s  a_max=66.3 m/s^2
+TO-108 (44881)   h=   608 km  v_max=6.896 km/s  a_max=85.7 m/s^2
+AO-73            h=   531 km  v_max=7.012 km/s  a_max=100.3 m/s^2
+JO-97            h=   448 km  v_max=7.141 km/s  a_max=121.9 m/s^2
+Ten-Koh 2        h=   488 km  v_max=7.078 km/s  a_max=110.6 m/s^2
+
+QO-100 (GEO): h=35787 km; central angle to el=0: 81.3 deg, to el=10: 71.4 deg;
+footprint diameter 18100 km (el>=0), 15904 km (el>=10); two stations share it continuously
+while both lie inside it.  5 ppb peak-to-peak Doppler (EA4GPZ, 2019) = 52 Hz at 10489.75 MHz,
+12 Hz at 2400.25 MHz.

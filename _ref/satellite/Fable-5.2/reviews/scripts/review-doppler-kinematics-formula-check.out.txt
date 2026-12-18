@@ -1,0 +1,430 @@
+
+==============================================================================
+A. Circular-orbit basics (no Earth rotation).  beta = range-rate/c.
+   beta_max(E) = (v/c)(R/r) cos E   [in-plane pass, elevation E]
+   rate_max    = R v^2 / (r h c)    [overhead pass, at closest approach]
+==============================================================================
+   h km   v km/s    T min  ppm@0deg  ppm@5deg ppm@10deg  ppm/s ovh    vis0 s   vis10 s
+    400   7.6726    92.41    24.081    23.989    23.715    0.46191       610       372
+    500   7.6166    94.47    23.557    23.468    23.199    0.35885       693       443
+    550   7.5890    95.50    23.302    23.214    22.948    0.32153       732       476
+    600   7.5617    96.54    23.052    22.965    22.702    0.29052       771       510
+    800   7.4555   100.72    22.095    22.011    21.759    0.20591       917       637
+   1000   7.3537   104.97    21.201    21.121    20.879    0.15591      1056       758
+   1200   7.2559   109.27    20.367    20.289    20.058    0.12315      1191       875
+   1500   7.1163   115.83    19.214    19.141    18.922    0.09115      1388      1048
+   5800   5.7228   222.71     9.992     9.954     9.841    0.00986      4338      3635
+   8000   5.2665   285.75     7.788     7.758     7.670    0.00513      6066      5154
+  10000   4.9344   347.43     6.405     6.381     6.308    0.00316      7771      6655
+  35786   3.0749  1435.70     1.550     1.544     1.527    0.00013     38911     34189
+(35786 km row is a non-rotating-Earth formality only; a geostationary
+ satellite has ~zero range-rate.  MEO rows: Earth rotation is not small.)
+
+==============================================================================
+B. Pass extremes against maximum elevation (no Earth rotation).
+   ppm = 1e-6 of carrier; ppb/s^2 and ppb/s^3 = 1e-9 of carrier.
+   Multiply ppm by f[MHz] for Hz; ppb by f[MHz]/1000.
+   'tj' = time from closest approach at which |jerk| peaks.
+==============================================================================
+  h km  elmax   vis0 s  ppm max     ppm/s    ppb/s^2    tj s    ppb/s^3
+   400     10      487   18.927   0.12552     0.5605    98.0    0.01000
+   400     20      561   22.035   0.18600     1.2118    66.5    0.03186
+   400     30      587   23.123   0.24879     2.1552    49.8    0.07562
+   400     45      602   23.732   0.33545     3.9048    37.0    0.18448
+   400     60      607   23.961   0.40370     5.6479    30.8    0.32095
+   400     90      610   24.081   0.46191     7.3892    26.9    0.48033
+   500     10      538   17.931   0.10271     0.3848   117.6    0.00573
+   500     20      629   21.205   0.14841     0.7872    82.0    0.01679
+   500     30      662   22.426   0.19600     1.3617    62.2    0.03823
+   500     45      681   23.138   0.26203     2.4217    46.7    0.09072
+   500     60      689   23.412   0.31423     3.4761    38.9    0.15604
+   500     90      693   23.557   0.35885     4.5287    34.1    0.23207
+   600     10      586   17.063   0.08682     0.2819   136.6    0.00361
+   600     20      692   20.440   0.12299     0.5519    97.3    0.00992
+   600     30      732   21.768   0.16069     0.9320    74.8    0.02179
+   600     45      756   22.569   0.21320     1.6299    56.5    0.05043
+   600     60      766   22.884   0.25486     2.3227    47.3    0.08581
+   600     90      771   23.052   0.29052     3.0141    41.5    0.12686
+   800     10      673   15.604   0.06584     0.1706   173.9    0.00172
+   800     20      807   19.072   0.09062     0.3124   127.9    0.00427
+   800     30      862   20.552   0.11640     0.5074   100.2    0.00886
+   800     45      896   21.498   0.15247     0.8615    76.7    0.01963
+   800     60      910   21.884   0.18122     1.2117    64.7    0.03275
+   800     90      917   22.095   0.20591     1.5607    57.0    0.04789
+  1000     10      755   14.403   0.05246     0.1140   210.8    0.00095
+  1000     20      914   17.876   0.07077     0.1988   158.7    0.00219
+  1000     30      983   19.453   0.08974     0.3131   126.1    0.00434
+  1000     45     1028   20.509   0.11634     0.5185    97.8    0.00928
+  1000     60     1046   20.954   0.13761     0.7208    82.8    0.01521
+  1000     90     1056   21.201   0.15591     0.9220    73.2    0.02202
+  1200     10      833   13.382   0.04311     0.0810   247.8    0.00057
+  1200     20     1017   16.817   0.05732     0.1361   189.9    0.00126
+  1200     30     1099   18.453   0.07197     0.2091   152.7    0.00240
+  1200     45     1155   19.593   0.09252     0.3389   119.6    0.00496
+  1200     60     1178   20.087   0.10897     0.4662   101.8    0.00801
+  1200     90     1191   20.367   0.12315     0.5926    90.2    0.01148
+  1500     10      948   12.097   0.03337     0.0523   304.6    0.00030
+  1500     20     1167   15.430   0.04370     0.0844   237.9    0.00062
+  1500     30     1269   17.110   0.05427     0.1257   194.0    0.00114
+  1500     45     1340   18.339   0.06906     0.1984   153.9    0.00226
+  1500     60     1371   18.894   0.08092     0.2692   131.8    0.00357
+  1500     90     1388   19.214   0.09115     0.3393   117.4    0.00506
+
+B2. Same, in Hz for an overhead (90 deg) pass, one hop:
+  h km     f MHz |    max Hz      Hz/s     Hz/s^2      Hz/s^3
+   400     145.9 |      3513     67.39     1.0781     0.07008
+   400     435.0 |     10475    200.93     3.2143     0.20894
+   500     145.9 |      3437     52.36     0.6607     0.03386
+   500     435.0 |     10247    156.10     1.9700     0.10095
+   800     145.9 |      3224     30.04     0.2277     0.00699
+   800     435.0 |      9611     89.57     0.6789     0.02083
+  1200     145.9 |      2972     17.97     0.0865     0.00167
+  1200     435.0 |      8860     53.57     0.2578     0.00499
+  1500     145.9 |      2803     13.30     0.0495     0.00074
+  1500     435.0 |      8358     39.65     0.1476     0.00220
+
+==============================================================================
+C. Magnitude table: max one-hop Doppler (kHz, at 0 deg elevation,
+   in-plane pass) and max rate (Hz/s, overhead pass).  No rotation.
+==============================================================================
+   h km     29.45 MHz    145.90 MHz    435.00 MHz   1268.00 MHz   2400.00 MHz  10490.00 MHz
+    400   0.71/  13.6   3.51/  67.4  10.48/ 200.9  30.53/ 585.7  57.79/1108.6 252.61/4845.5
+    550   0.69/   9.5   3.40/  46.9  10.14/ 139.9  29.55/ 407.7  55.93/ 771.7 244.44/3372.9
+    800   0.65/   6.1   3.22/  30.0   9.61/  89.6  28.02/ 261.1  53.03/ 494.2 231.77/2160.0
+   1200   0.60/   3.6   2.97/  18.0   8.86/  53.6  25.83/ 156.2  48.88/ 295.6 213.65/1291.9
+   1500   0.57/   2.7   2.80/  13.3   8.36/  39.7  24.36/ 115.6  46.11/ 218.8 201.55/ 956.2
+   5800   0.29/   0.3   1.46/   1.4   4.35/   4.3  12.67/  12.5  23.98/  23.7 104.82/ 103.4
+   8000   0.23/   0.2   1.14/   0.7   3.39/   2.2   9.88/   6.5  18.69/  12.3  81.70/  53.8
+  10000   0.19/   0.1   0.93/   0.5   2.79/   1.4   8.12/   4.0  15.37/   7.6  67.19/  33.2
+(each cell: +-kHz / Hz/s)
+
+==============================================================================
+D. Comparison with published tables
+==============================================================================
+3GPP TR 38.811 V15.1.0 Table 5.3.4.3.2-7 (2 GHz, UE in orbital plane):
+  h=  600 km: published +-48 kHz, 544 Hz/s | formula 46.10 kHz @0deg, 45.40 kHz @10deg, 581.0 Hz/s  (ratio 1.041, 0.936)
+  h= 1500 km: published +-40 kHz, 180 Hz/s | formula 38.43 kHz @0deg, 37.84 kHz @10deg, 182.3 Hz/s  (ratio 1.041, 0.987)
+  h=10000 km: published +-15 kHz, 6 Hz/s | formula 12.81 kHz @0deg, 12.62 kHz @10deg, 6.3 Hz/s  (ratio 1.171, 0.949)
+3GPP TR 38.821 figures as quoted second-hand (24 ppm, 0.27 ppm/s at 600 km; 21 ppm, 0.13 ppm/s at 1200 km):
+  h=  600 km: formula 23.05 ppm @0deg, 22.70 ppm @10deg, 0.2905 ppm/s
+  h= 1200 km: formula 20.37 ppm @0deg, 20.06 ppm @10deg, 0.1232 ppm/s
+VK3JED 'A Closeup of Doppler Shift' Table 1 (800 km):
+      21.28 MHz: published +-0.477 kHz | formula 0.470 kHz (ratio 1.015)
+      29.40 MHz: published +-0.659 kHz | formula 0.650 kHz (ratio 1.014)
+     145.90 MHz: published +-3.270 kHz | formula 3.224 kHz (ratio 1.014)
+     435.07 MHz: published +-9.760 kHz | formula 9.613 kHz (ratio 1.015)
+    1269.00 MHz: published +-28.500 kHz | formula 28.038 kHz (ratio 1.016)
+    2401.00 MHz: published +-53.800 kHz | formula 53.049 kHz (ratio 1.014)
+   10250.00 MHz: published +-230.000 kHz | formula 226.470 kHz (ratio 1.016)
+WA4SCA, AMSAT Journal Jul/Aug 2010, Table 1 (circular orbits):
+  h=  800 km (published vs formula, kHz): 3.0 vs 3.22; 9.0 vs 9.63; 26.2 vs 28.28; 49.6 vs 53.05 ; published/(v/c*f) = 0.827, R/r = 0.888
+  h= 1500 km (published vs formula, kHz): 2.9 vs 2.80; 8.6 vs 8.38; 25.0 vs 24.59; 47.3 vs 46.13 ; published/(v/c*f) = 0.837, R/r = 0.809
+  h= 8000 km (published vs formula, kHz): 2.1 vs 1.14; 6.4 vs 3.40; 18.5 vs 9.97; 35.0 vs 18.70 ; published/(v/c*f) = 0.819, R/r = 0.443
+Sputnik 1 (Guier & Weiffenbach): audio tone ~1500 -> ~500 Hz at 20 MHz = +-500 Hz = +-25.0 ppm
+
+==============================================================================
+E. Earth rotation: exact circular-orbit/rotating-station simulation
+   against the Ali et al. closed form with w_F = w_s - w_E cos(i).
+   errA  = max |beta_true - beta_Ali| over elevation >= 0 (ppm)
+   errA10= same over elevation >= 10 deg
+   asym  = max |beta_true(+tau) + beta_true(-tau)| about TCA (ppm)
+   'wTCA' variants use w = |v_ECEF|/r evaluated at closest approach.
+==============================================================================
+
+Ali et al. example: h=1000 km, i=53 deg, station lat 39 deg; w_E/w_s=0.0731; Ali w_F/w_s=0.9560; 174 passes found
+   elmax     errA   errA10   errTCA     asym  ppm max rate true  rate Ali rate wTCA  rate w_s
+    14.8   0.3651   0.2646   0.3390   0.1554   15.959   0.05726   0.05574   0.05587   0.06099
+    30.2   0.2421   0.2396   0.2188   0.0945   18.820   0.08385   0.08230   0.08248   0.09005
+    59.9   0.1132   0.1074   0.1240   0.0761   19.994   0.12476   0.12565   0.12579   0.13748
+    85.5   0.0238   0.0183   0.0376   0.0459   20.286   0.14215   0.14211   0.14230   0.15549
+  worst over all passes: errA=0.3929 ppm, errA10=0.3496 ppm, errTCA=0.3669 ppm, asym=0.1605 ppm, max beta=20.302 ppm, max rate=0.14269 ppm/s
+  (1 ppm = 145.9 Hz at 145.9 MHz, 435 Hz at 435 MHz)
+
+ISS-like: h=420 km, i=51.6 deg, station lat 45 deg; w_E/w_s=0.0646; Ali w_F/w_s=0.9599; 132 passes found
+   elmax     errA   errA10   errTCA     asym  ppm max rate true  rate Ali rate wTCA  rate w_s
+    15.1   0.2134   0.1838   0.1998   0.0372   20.072   0.13886   0.13669   0.13684   0.14837
+    29.9   0.1384   0.1384   0.1394   0.0177   21.938   0.21500   0.21728   0.21729   0.23583
+    60.4   0.0482   0.0455   0.0525   0.0238   22.871   0.35258   0.35369   0.35383   0.38390
+    84.9   0.0202   0.0181   0.0140   0.0170   23.029   0.40181   0.40139   0.40161   0.43567
+  worst over all passes: errA=0.2758 ppm, errA10=0.1843 ppm, errTCA=0.2605 ppm, asym=0.0500 ppm, max beta=23.029 ppm, max rate=0.40306 ppm/s
+  (1 ppm = 145.9 Hz at 145.9 MHz, 435 Hz at 435 MHz)
+
+Sun-synchronous 500: h=500 km, i=97.4 deg, station lat 45 deg; w_E/w_s=0.0658; Ali w_F/w_s=1.0085; 90 passes found
+   elmax     errA   errA10   errTCA     asym  ppm max rate true  rate Ali rate wTCA  rate w_s
+    14.8   0.2731   0.2027   0.3008   0.1279   19.980   0.12399   0.12601   0.12628   0.12390
+    30.0   0.1547   0.1385   0.1810   0.0982   22.558   0.19765   0.19929   0.19972   0.19596
+    59.9   0.0544   0.0426   0.0794   0.0606   23.614   0.31869   0.31924   0.31991   0.31390
+    84.9   0.0450   0.0429   0.0206   0.0341   23.798   0.36454   0.36359   0.36433   0.35750
+  worst over all passes: errA=0.3818 ppm, errA10=0.2530 ppm, errTCA=0.3705 ppm, asym=0.1305 ppm, max beta=23.798 ppm, max rate=0.36516 ppm/s
+  (1 ppm = 145.9 Hz at 145.9 MHz, 435 Hz at 435 MHz)
+
+Sun-synchronous 800: h=800 km, i=98.6 deg, station lat 45 deg; w_E/w_s=0.0701; Ali w_F/w_s=1.0105; 123 passes found
+   elmax     errA   errA10   errTCA     asym  ppm max rate true  rate Ali rate wTCA  rate w_s
+    14.9   0.4321   0.3441   0.4112   0.0902   18.195   0.08195   0.07936   0.07949   0.07772
+    30.1   0.2460   0.2232   0.2745   0.1597   20.702   0.11753   0.11916   0.11945   0.11670
+    60.0   0.0949   0.0807   0.1215   0.0934   22.111   0.18428   0.18497   0.18541   0.18115
+    84.5   0.0367   0.0325   0.0461   0.0569   22.357   0.20964   0.20938   0.20986   0.20505
+  worst over all passes: errA=0.5228 ppm, errA10=0.3510 ppm, errTCA=0.5059 ppm, asym=0.1983 ppm, max beta=22.373 ppm, max rate=0.21075 ppm/s
+  (1 ppm = 145.9 Hz at 145.9 MHz, 435 Hz at 435 MHz)
+
+Sun-synchronous 600 (3GPP altitude): h=600 km, i=97.8 deg, station lat 0 deg; w_E/w_s=0.0672; Ali w_F/w_s=1.0091; 70 passes found
+   elmax     errA   errA10   errTCA     asym  ppm max rate true  rate Ali rate wTCA  rate w_s
+    15.2   0.1436   0.0901   0.0892   0.1549   19.515   0.10768   0.10706   0.10753   0.10513
+    29.8   0.1046   0.0918   0.0557   0.1072   22.034   0.16348   0.16270   0.16340   0.15977
+    59.7   0.0651   0.0651   0.0286   0.0415   23.151   0.25998   0.25884   0.25997   0.25418
+    87.7   0.0571   0.0571   0.0102   0.0029   23.305   0.29692   0.29563   0.29692   0.29031
+  worst over all passes: errA=0.1574 ppm, errA10=0.0992 ppm, errTCA=0.1047 ppm, asym=0.1613 ppm, max beta=23.305 ppm, max rate=0.29708 ppm/s
+  (1 ppm = 145.9 Hz at 145.9 MHz, 435 Hz at 435 MHz)
+
+LEO 1450 (AO-7-like): h=1450 km, i=101.7 deg, station lat 45 deg; w_E/w_s=0.0799; Ali w_F/w_s=1.0162; 187 passes found
+   elmax     errA   errA10   errTCA     asym  ppm max rate true  rate Ali rate wTCA  rate w_s
+    15.0   0.6037   0.4100   0.6366   0.3334   14.330   0.03968   0.04138   0.04151   0.04007
+    30.1   0.4250   0.4222   0.4029   0.1142   17.960   0.06070   0.05862   0.05874   0.05677
+    60.5   0.1730   0.1551   0.2030   0.1637   19.397   0.08717   0.08787   0.08813   0.08509
+    85.2   0.0653   0.0653   0.0353   0.0571   19.768   0.09877   0.09833   0.09860   0.09522
+  worst over all passes: errA=0.7445 ppm, errA10=0.5254 ppm, errTCA=0.7376 ppm, asym=0.3350 ppm, max beta=19.768 ppm, max rate=0.09893 ppm/s
+  (1 ppm = 145.9 Hz at 145.9 MHz, 435 Hz at 435 MHz)
+
+MEO 5800 (GreenCube-like): h=5800 km, i=70.2 deg, station lat 45 deg; w_E/w_s=0.1551; Ali w_F/w_s=0.9475; 137 passes found
+   elmax     errA   errA10   errTCA     asym  ppm max rate true  rate Ali rate wTCA  rate w_s
+    14.6   1.2078   0.7712   1.1686   0.4926    6.092   0.00512   0.00409   0.00413   0.00456
+    30.1   0.9710   0.9178   0.9145   0.5537    8.039   0.00651   0.00562   0.00569   0.00627
+    60.3   0.4291   0.4291   0.3597   0.1950    9.381   0.00854   0.00798   0.00808   0.00889
+    85.1   0.1566   0.1566   0.0995   0.1612    9.571   0.00901   0.00883   0.00892   0.00983
+  worst over all passes: errA=1.2134 ppm, errA10=0.9593 ppm, errTCA=1.1770 ppm, asym=0.5693 ppm, max beta=9.574 ppm, max rate=0.00902 ppm/s
+  (1 ppm = 145.9 Hz at 145.9 MHz, 435 Hz at 435 MHz)
+
+==============================================================================
+F. Linear (bent-pipe) transponder, first order.
+   bA = uplink range-rate/c (station A -> satellite), bB = downlink.
+   non-inverting: f_rx = f_d0 - (f_u bA + f_d0 bB)
+   inverting:     f_rx = f_d0 + (f_u bA - f_d0 bB)
+   'loop' = same station hears itself (bA = bB); 'bound' = bA, bB of
+   worst signs, both at the 0 deg horizon value (limit of mutual
+   visibility, not a typical case).
+   Rates: the range acceleration is >= 0 on both hops while the
+   satellite is above the horizon, so the two hop rates have the same
+   sign.  Non-inverting: rates add, bound (f_u+f_d)*rate_max (stations
+   co-located).  Inverting: rates subtract, bound max(f_u,f_d)*rate_max
+   (one station at closest approach, the other far from it).
+==============================================================================
+mode                           h km   loop kHz  bound kHz   loop Hz/s   bound Hz/s
+V/U inverting                   500       6.81      13.68       103.7        156.1
+V/U inverting                   800       6.39      12.83        59.5         89.6
+V/U inverting                  1200       5.89      11.83        35.6         53.6
+V/U inverting                  1450       5.61      11.27        27.6         41.5
+U/V inverting                   500       6.81      13.68       103.7        156.1
+U/V inverting                   800       6.39      12.83        59.5         89.6
+U/V inverting                  1200       5.89      11.83        35.6         53.6
+U/V inverting                  1450       5.61      11.27        27.6         41.5
+AO-7 Mode A 2m/10m non-inv      500       4.13       4.13        62.9         62.9
+AO-7 Mode A 2m/10m non-inv      800       3.87       3.87        36.1         36.1
+AO-7 Mode A 2m/10m non-inv     1200       3.57       3.57        21.6         21.6
+AO-7 Mode A 2m/10m non-inv     1450       3.40       3.40        16.7         16.7
+L/U inverting (assumed)         500      19.62      40.12       298.9        455.0
+L/U inverting (assumed)         800      18.40      37.63       171.5        261.1
+L/U inverting (assumed)        1200      16.97      34.68       102.6        156.2
+L/U inverting (assumed)        1450      16.16      33.04        79.6        121.1
+
+F2. Two stations on the same ground track, B ahead of A by D km (both overhead passes), h = 800 km, V/U inverting (145.9 up, 435.0 down).
+    Mutual window: both elevations >= 5 deg.  dT0 = time of zero net Doppler minus TCA of A; TCA_B - TCA_A also shown.
+    D km   window s   net min Hz   net max Hz   max |Hz/s|      dT0 s    TCA_B-A
+  -- V/U inv
+       0        764        -6363         6363         59.5        0.0        0.0
+     250        726        -6309         6381         65.0       54.5       37.7
+     500        688        -6220         6411         73.3      102.0       75.5
+    1000        612        -5862         8282         83.3      185.0      151.0
+    2000        462        -2624        11095         88.5      339.5      301.9
+    3000        310         8625        12188         53.8          -      452.9
+    4000        160        12223        12624          7.5          -      603.9
+  -- U/V inv
+       0        764        -6363         6363         59.5        0.0        0.0
+     250        726        -6310         6381         65.0      -16.5       37.7
+     500        688        -6220         6411         73.3      -26.0       75.5
+    1000        612        -5861         8282         83.3      -33.5      151.0
+    2000        462        -2621        11095         88.5      -37.5      301.9
+    3000        310         8630        12188         53.7          -      452.9
+    4000        160        12224        12624          7.5          -      603.9
+  -- 2m/10m non-inv
+       0        764        -3859         3859         36.1        0.0        0.0
+     250        726        -3856         3842         35.3        6.5       37.7
+     500        688        -3850         3811         33.7       11.5       75.5
+    1000        612        -3825         3691         31.4       18.0      151.0
+    2000        462        -3606         2604         30.3       21.5      301.9
+    3000        310        -2845        -1169         18.2          -      452.9
+    4000        160        -2601        -2375          2.7          -      603.9
+
+F3. QO-100 (geostationary, non-inverting, 2400.25 up / 10489.75 down).
+  measured beacon Doppler 5.0 ppb peak-to-peak (Estevez 2019, one station): 52.4 Hz p-p at 10489.75 MHz; if a user path had the same range-rate amplitude on both hops: +-32.2 Hz net, max slew 2.35e-03 Hz/s (24 h sinusoid)
+  TR 38.811 GEO examples scale: 0.25-2.25 Hz at 2 GHz = 0.12-1.12 ppb
+
+==============================================================================
+G. Time-scale (signal compression/stretch) and delay.
+   Received time scale = (1 - range-rate/c) per hop; the audio tone
+   lattice and the symbol clock scale by the same factor.
+==============================================================================
+  h km  delay ovh delay 0deg   ms change    us/s max     Hz/3kHz
+   400     1.33 ms     7.65 ms        6.31       24.08      0.0722
+   500     1.67 ms     8.58 ms        6.92       23.56      0.0707
+   800     2.67 ms    10.98 ms        8.31       22.09      0.0663
+  1200     4.00 ms    13.64 ms        9.64       20.37      0.0611
+  1500     5.00 ms    15.42 ms       10.41       19.21      0.0576
+(two hops: delays and their changes add; the time-scale factors multiply, i.e. bA + bB for both transponder types to first order.)
+
+Timing slip of a signal of duration T at constant beta (worst case, 800 km):
+  T=  0.16 s: slip      3.5 us one hop,      7.1 us two hops (bound)
+  T=  5.00 s: slip    110.5 us one hop,    220.9 us two hops (bound)
+  T= 13.00 s: slip    287.2 us one hop,    574.5 us two hops (bound)
+  T= 60.00 s: slip   1325.7 us one hop,   2651.4 us two hops (bound)
+  T=300.00 s: slip   6628.4 us one hop,  13256.8 us two hops (bound)
+Narrowband (pure frequency shift) criterion |beta|*B*T << 1:
+  B=   6.25 Hz: beta*B*T = 0.1 at T =     724.2 s (one hop, beta=22.1 ppm)
+  B=  62.50 Hz: beta*B*T = 0.1 at T =      72.4 s (one hop, beta=22.1 ppm)
+  B= 500.00 Hz: beta*B*T = 0.1 at T =       9.1 s (one hop, beta=22.1 ppm)
+  B=3000.00 Hz: beta*B*T = 0.1 at T =       1.5 s (one hop, beta=22.1 ppm)
+Differential Doppler across a passband (one hop, beta max at 800 km):
+       6.25 Hz wide:   0.0001 Hz
+    3000.00 Hz wide:   0.0663 Hz
+   30000.00 Hz wide:   0.6628 Hz
+   60000.00 Hz wide:   1.3257 Hz
+  250000.00 Hz wide:   5.5237 Hz
+
+==============================================================================
+H. Second-order and relativistic terms (fractional, and Hz).
+==============================================================================
+  h km     v^2/2c^2         grav    net clock |  Hz@145.9    Hz@435 |     beta^2     Hz@435
+   400    3.275e-10    4.193e-11   -2.856e-10 |   -0.0417   -0.1242 |  5.799e-10     0.2523
+   500    3.227e-10    5.146e-11   -2.713e-10 |   -0.0396   -0.1180 |  5.549e-10     0.2414
+   800    3.092e-10    7.846e-11   -2.308e-10 |   -0.0337   -0.1004 |  4.882e-10     0.2124
+  1200    2.929e-10    1.111e-10   -1.818e-10 |   -0.0265   -0.0791 |  4.148e-10     0.1804
+  1500    2.817e-10    1.335e-10   -1.483e-10 |   -0.0216   -0.0645 |  3.692e-10     0.1606
+  5800    1.822e-10    3.325e-10    1.503e-10 |    0.0219    0.0654 |  9.985e-11     0.0434
+ 20200    8.346e-11    5.300e-10    4.466e-10 |    0.0652    0.1943 |  9.596e-12     0.0042
+(net clock = fractional offset of an orbiting oscillator seen from the geoid, circular orbit, negative = runs slow; beta^2 = size of the second-order kinematic term at the horizon, which is also the size of the two-hop cross term bA*bB.)
+
+==============================================================================
+I. Atmospheric contributions (single hop).
+   Ionosphere: df = +K/(c f) * dSTEC/dt, K = 40.3 m^3/s^2 (first order).
+   Geometric part: thin shell at 350 km, STEC = VTEC*M(E),
+   M = 1/sqrt(1-(R cosE/(R+350))^2); satellite assumed above the shell
+   and VTEC taken as the content below the satellite (an assumption).
+==============================================================================
+     29.45 MHz:  45.6456 Hz per (TECU/s); phase-path    464.66 m per TECU
+    145.90 MHz:   9.2136 Hz per (TECU/s); phase-path     18.93 m per TECU
+    435.00 MHz:   3.0903 Hz per (TECU/s); phase-path      2.13 m per TECU
+   1268.00 MHz:   1.0601 Hz per (TECU/s); phase-path      0.25 m per TECU
+   2400.00 MHz:   0.5601 Hz per (TECU/s); phase-path      0.07 m per TECU
+  check (Ohta et al. 1998): 150/400 MHz differential constant = 7.702e-16 cycles per el/m^2
+  check (ITU-R P.531-14, 0.7e16 el/m^2/s <-> 0.11 m/s): implies f = 1.60 GHz
+
+  Geometric dSTEC/dt per unit VTEC over a pass (elevation >= 5 deg):
+    h km  elmax max 1/s (x1e-3) max 1/s^2 (x1e-5)
+     500     30          6.987           10.020
+     500     90         10.431           20.849
+     800     30          5.160            4.339
+     800     90          7.278            7.804
+    1200     30          4.026            2.130
+    1200     90          5.567            3.285
+
+  Resulting geometric ionospheric Doppler, 800 km overhead pass:
+   VTEC TECU       TECU/s   Hz@145.9     Hz@435   Hz/s@145.9     Hz/s@435
+           5       0.0364      0.335      0.112      0.00360      0.00121
+          10       0.0728      0.671      0.225      0.00719      0.00241
+          30       0.2183      2.012      0.675      0.02157      0.00723
+          60       0.4367      4.023      1.349      0.04314      0.01447
+         100       0.7278      6.706      2.249      0.07190      0.02412
+
+  Structure crossed by the moving ray (assumed inputs, see review text):
+  pierce-point speed ~ v*350/h: 500 km 5.3 km/s, 800 km 3.3 km/s, 1200 km 2.1 km/s
+  case (800 km satellite)                         TECU/s  Hz@145.9    Hz@435  Hz/s@145.9
+  MSTID, 0.5 TECU amplitude, 200 km wavelength     0.051      0.47      0.16      0.0484
+  TID per Ohta 1998: 3 TECU, 750 km wavelength     0.082      0.76      0.25      0.0206
+  LSTID storm, 10 TECU, 1500 km wavelength         0.137      1.26      0.42      0.0172
+  gradient 2 TECU/100 km (quiet mid-latitude)      0.065      0.60      0.20           -
+  gradient 10 TECU/100 km (anomaly crest/storm)     0.326      3.01      1.01           -
+  gradient 50 TECU/100 km (depletion wall)         1.631     15.03      5.04           -
+  ITU-R P.531-14 observed maximum 0.7 TECU/s: 6.45 Hz at 145.9 MHz, 2.16 Hz at 435 MHz
+
+  Troposphere (non-dispersive): excess path = ZTD * m(E), m(E) = 1.001/sqrt(0.002001 + sin^2 E) (assumed mapping form), ZTD = 2.3 m (Hopfield 1972 dry zenith value) and 2.6 m (with a wet allowance).
+    h km  E deg  m/s (2.3 m)        x1e-9   Hz@145.9     Hz@435
+     500      2       0.5333        1.779     0.2595     0.7738
+     500      5       0.2987        0.996     0.1454     0.4334
+     500     10       0.1251        0.417     0.0609     0.1815
+     500     20       0.0565        0.188     0.0275     0.0820
+     500     45       0.0272        0.091     0.0133     0.0395
+     800      2       0.4902        1.635     0.2385     0.7112
+     800      5       0.2652        0.884     0.1290     0.3847
+     800     10       0.1042        0.348     0.0507     0.1512
+     800     20       0.0418        0.140     0.0204     0.0607
+     800     45       0.0175        0.058     0.0085     0.0254
+  (sign: the troposphere steepens the S-curve; the ionosphere flattens it.)
+
+==============================================================================
+J. Sensitivity of a predicted one-hop Doppler curve (no rotation).
+   dt  : timing/along-track error, error = rate * dt (max at TCA)
+   dx  : cross-track shift of the ground track by dx km
+   dh  : altitude error (geometry only, same angular rate)
+   Values are max |error| over elevation >= 5 deg, in ppm and Hz.
+==============================================================================
+  h km  elmax |   1 s: ppm     Hz@435 | 1 km x:ppm     Hz@435 | 1 km h:ppm     Hz@435
+   500     15 |     0.1250       54.4 |     0.0068       2.94 |     0.0013       0.58
+   500     30 |     0.1960       85.3 |     0.0091       3.98 |     0.0045       1.95
+   500     60 |     0.3142      136.7 |     0.0083       3.62 |     0.0129       5.61
+   500     90 |     0.3588      156.1 |     0.0000       0.01 |     0.0171       7.44
+   800     15 |     0.0780       33.9 |     0.0047       2.03 |     0.0008       0.34
+   800     30 |     0.1164       50.6 |     0.0058       2.54 |     0.0026       1.12
+   800     60 |     0.1812       78.8 |     0.0051       2.21 |     0.0073       3.19
+   800     90 |     0.2059       89.6 |     0.0000       0.00 |     0.0097       4.22
+  1200     15 |     0.0501       21.8 |     0.0035       1.51 |     0.0005       0.21
+  1200     30 |     0.0720       31.3 |     0.0040       1.75 |     0.0015       0.67
+  1200     60 |     0.1090       47.4 |     0.0033       1.44 |     0.0043       1.88
+  1200     90 |     0.1232       53.6 |     0.0000       0.00 |     0.0057       2.49
+
+Along-track position error equivalent: 1 s = 7.62 km (500 km), 7.46 km (800 km) along the orbit
+Frequency reference: 0.5 ppm = 73 Hz at 145.9 MHz, 218 Hz at 435 MHz; two independent +-0.5 ppm stations through a V/U transponder: up to 290 Hz
+Hopfield 1972 Fig. 8 check (residuals scaled to 300 MHz): section I value at 5 deg, 800 km -> 0.27 Hz at 300 MHz
+Light-time: evaluating range-rate at reception instead of emission time shifts the curve by <= 11.0 ms (800 km, horizon), i.e. <= 0.98 Hz at 435 MHz at the peak rate
+
+==============================================================================
+K. Elliptical (HEO, Molniya-type) illustration.  ASSUMED apsides, not a
+   specific satellite's published elements.  Two-body, no Earth rotation.
+   v_r = sqrt(GM/p) e sin(nu), v_t = sqrt(GM/p)(1 + e cos(nu)).
+   'sub' = station at the sub-satellite point (range-rate = v_r);
+   'limb' = in-plane station on the horizon, worst sign:
+            |v_r| cos(eta) + v_t sin(eta), sin(eta) = R/r.
+==============================================================================
+
+1000 x 58800 km (assumed): a=36271 km, e=0.7968, period 19.10 h, v_perigee=9.857 km/s, v_apogee=1.115 km/s
+  nu deg    alt km   sub ppm  limb ppm limb@145.9   limb@435   limb@2400     sub@435
+       0      1000     0.000    28.419     4.15kHz    12.36kHz     68.21kHz      0.00kHz
+      30      1466     7.290    29.388     4.29kHz    12.78kHz     70.53kHz      3.17kHz
+      60      3100    12.627    26.557     3.87kHz    11.55kHz     63.74kHz      5.49kHz
+      90      6873    14.581    21.586     3.15kHz     9.39kHz     51.81kHz      6.34kHz
+     120     15643    12.627    15.273     2.23kHz     6.64kHz     36.65kHz      5.49kHz
+     150     36356     7.290     8.055     1.18kHz     3.50kHz     19.33kHz      3.17kHz
+     170     55136     2.532     2.926     0.43kHz     1.27kHz      7.02kHz      1.10kHz
+     180     58800     0.000     0.364     0.05kHz     0.16kHz      0.87kHz      0.00kHz
+
+2500 x 36300 km (assumed): a=25771 km, e=0.6558, period 11.44 h, v_perigee=8.625 km/s, v_apogee=1.793 km/s
+  nu deg    alt km   sub ppm  limb ppm limb@145.9   limb@435   limb@2400     sub@435
+       0      2500     0.000    20.663     3.01kHz     8.99kHz     49.59kHz      0.00kHz
+      30      2997     5.698    22.706     3.31kHz     9.88kHz     54.49kHz      2.48kHz
+      60      4690     9.868    21.357     3.12kHz     9.29kHz     51.26kHz      4.29kHz
+      90      8317    11.395    17.804     2.60kHz     7.74kHz     42.73kHz      4.96kHz
+     120     15483     9.868    12.844     1.87kHz     5.59kHz     30.83kHz      4.29kHz
+     150     27623     5.698     7.004     1.02kHz     3.05kHz     16.81kHz      2.48kHz
+     170     35100     1.979     2.901     0.42kHz     1.26kHz      6.96kHz      0.86kHz
+     180     36300     0.000     0.893     0.13kHz     0.39kHz      2.14kHz      0.00kHz
+
+4000 x 35500 km (assumed): a=26121 km, e=0.6030, period 11.67 h, v_perigee=7.849 km/s, v_apogee=1.944 km/s
+  nu deg    alt km   sub ppm  limb ppm limb@145.9   limb@435   limb@2400     sub@435
+       0      4000     0.000    16.084     2.35kHz     7.00kHz     38.60kHz      0.00kHz
+      30      4550     4.924    18.503     2.70kHz     8.05kHz     44.41kHz      2.14kHz
+      60      6402     8.529    17.995     2.63kHz     7.83kHz     43.19kHz      3.71kHz
+      90     10253     9.848    15.356     2.24kHz     6.68kHz     36.85kHz      4.28kHz
+     120     17428     8.529    11.272     1.64kHz     4.90kHz     27.05kHz      3.71kHz
+     150     28421     4.924     6.270     0.91kHz     2.73kHz     15.05kHz      2.14kHz
+     170     34556     1.710     2.722     0.40kHz     1.18kHz      6.53kHz      0.74kHz
+     180     35500     0.000     0.987     0.14kHz     0.43kHz      2.37kHz      0.00kHz
+
+(Earth rotation adds up to +-1.55 ppm for an equatorial station and matters most near apogee, where the other terms are small.)

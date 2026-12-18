@@ -1,0 +1,51 @@
+records: 3335  last: 2026-11
+
+Smoothed maxima (month, smoothed SSN, smoothed F10.7; -1.0 = not in file)
+  cycle 23: ('2001-11', 180.3, -1.0)
+  cycle 24: ('2014-04', 116.4, 144.2)
+  cycle 25: ('2024-10', 160.9, 194.5)
+
+Study periods
+2003-10  SSN   97.8  smoothed SSN   89.1  F10.7   -1.00  smoothed F10.7   -1.0  Halloween storms (comparison case in Parker & Linares)
+2006-06  SSN   24.5  smoothed SSN   26.2  F10.7   76.68  smoothed F10.7   80.6  Kelso 2007 GPS comparison window
+2009-06  SSN    6.3  smoothed SSN    4.1  F10.7   68.57  smoothed F10.7   70.2  Aida & Kirschner low-flux case
+2011-12  SSN  109.3  smoothed SSN   92.5  F10.7  141.46  smoothed F10.7  122.0  Aida & Kirschner high-flux case
+2014-09  SSN  130.0  smoothed SSN  101.9  F10.7  146.57  smoothed F10.7  140.4  Riesing, ISS-deployed Flock 1B
+2021-08  SSN   22.0  smoothed SSN   35.4  F10.7   77.93  smoothed F10.7   85.7  Kovar et al., Lucky-7 GPS campaign
+2022-02  SSN   60.9  smoothed SSN   64.7  F10.7  109.15  smoothed F10.7  108.6  Starlink Group 4-7 loss (Fang et al.)
+2024-05  SSN  172.1  smoothed SSN  149.1  F10.7  188.37  smoothed F10.7  185.7  Gannon storm
+2024-10  SSN  165.8  smoothed SSN  160.9  F10.7  222.62  smoothed F10.7  194.5  October 2024 storm; cycle 25 smoothed maximum
+2026-04  SSN   79.0  smoothed SSN   88.6  F10.7  120.01  smoothed F10.7  132.1  Jankovic Starlink sample
+
+Cycle 25 from the maximum to the latest month
+2024-07  SSN  196.8  smoothed SSN  155.0  F10.7  198.63  smoothed F10.7  191.8  
+2024-08  SSN  216.0  smoothed SSN  156.8  F10.7  245.60  smoothed F10.7  193.3  
+2024-09  SSN  141.1  smoothed SSN  159.4  F10.7  196.71  smoothed F10.7  194.1  
+2024-10  SSN  165.8  smoothed SSN  160.9  F10.7  222.62  smoothed F10.7  194.5  
+2024-11  SSN  154.1  smoothed SSN  157.2  F10.7  199.95  smoothed F10.7  192.3  
+2024-12  SSN  154.6  smoothed SSN  151.2  F10.7  196.90  smoothed F10.7  187.9  
+2025-01  SSN  137.0  smoothed SSN  146.2  F10.7  189.39  smoothed F10.7  183.1  
+2025-02  SSN  155.7  smoothed SSN  139.8  F10.7  184.31  smoothed F10.7  176.8  
+2025-03  SSN  134.2  smoothed SSN  135.9  F10.7  163.78  smoothed F10.7  171.3  
+2025-04  SSN  141.4  smoothed SSN  133.3  F10.7  162.21  smoothed F10.7  166.1  
+2025-05  SSN   78.5  smoothed SSN  128.6  F10.7  135.25  smoothed F10.7  160.2  
+2025-06  SSN  114.6  smoothed SSN  124.7  F10.7  131.45  smoothed F10.7  156.2  
+2025-07  SSN  125.9  smoothed SSN  122.5  F10.7  137.72  smoothed F10.7  153.1  
+2025-08  SSN  133.7  smoothed SSN  118.4  F10.7  156.11  smoothed F10.7  149.5  
+2025-09  SSN  129.7  smoothed SSN  113.1  F10.7  153.93  smoothed F10.7  146.1  
+2025-10  SSN  114.8  smoothed SSN  108.5  F10.7  139.68  smoothed F10.7  142.9  
+2025-11  SSN   91.7  smoothed SSN  106.9  F10.7  141.63  smoothed F10.7  140.8  
+2025-12  SSN  124.2  smoothed SSN  107.0  F10.7  160.13  smoothed F10.7  140.7  
+2026-01  SSN  115.0  smoothed SSN  104.1  F10.7  151.16  smoothed F10.7  140.9  
+2026-02  SSN   77.4  smoothed SSN   99.7  F10.7  135.93  smoothed F10.7  139.2  
+2026-03  SSN   86.6  smoothed SSN   94.4  F10.7  130.66  smoothed F10.7  135.5  
+2026-04  SSN   79.0  smoothed SSN   88.6  F10.7  120.01  smoothed F10.7  132.1  
+2026-05  SSN  101.8  smoothed SSN   84.7  F10.7  125.69  smoothed F10.7  129.5  
+2026-06  SSN   93.3  smoothed SSN   -1.0  F10.7  138.21  smoothed F10.7   -1.0  
+2026-07  SSN   78.1  smoothed SSN   -1.0  F10.7  136.01  smoothed F10.7   -1.0  
+2026-08  SSN   76.0  smoothed SSN   -1.0  F10.7  116.22  smoothed F10.7   -1.0  
+2026-09  SSN   60.3  smoothed SSN   -1.0  F10.7  105.41  smoothed F10.7   -1.0  
+2026-10  SSN   45.7  smoothed SSN   -1.0  F10.7  108.47  smoothed F10.7   -1.0  
+2026-11  SSN   67.0  smoothed SSN   -1.0  F10.7  110.13  smoothed F10.7   -1.0  
+
+2026 monthly F10.7 range so far: 105.4 to 151.2 sfu

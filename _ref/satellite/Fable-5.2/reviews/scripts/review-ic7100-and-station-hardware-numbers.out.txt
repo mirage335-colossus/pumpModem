@@ -1,0 +1,226 @@
+
+==============================================================================
+1. Reference error in hertz (specification +/-0.5 ppm; service adjust +/-30 Hz at 440 MHz)
+==============================================================================
+  0.500 ppm at   145.9 MHz = +/-   73.0 Hz
+  0.500 ppm at   435.0 MHz = +/-  217.5 Hz
+  0.500 ppm at   437.0 MHz = +/-  218.5 Hz
+  0.100 ppm at   145.9 MHz = +/-   14.6 Hz
+  0.100 ppm at   435.0 MHz = +/-   43.5 Hz
+  0.100 ppm at   437.0 MHz = +/-   43.7 Hz
+  0.068 ppm at   145.9 MHz = +/-    9.9 Hz
+  0.068 ppm at   435.0 MHz = +/-   29.6 Hz
+  0.068 ppm at   437.0 MHz = +/-   29.7 Hz
+  +/-30 Hz at 440 MHz = +/-0.068 ppm (service-manual adjustment tolerance)
+
+==============================================================================
+2. Oscillator slew classes of the repository oscillator note, in Hz/s at RF
+==============================================================================
+  state                                             145.9 MHz  435.6 MHz   (Hz/s)
+  settled, receiving (<=0.02 ppb/s)                    0.0029     0.0087
+  warm-up / intermittent TX low (0.05 ppb/s)           0.0073     0.0218
+  warm-up, one IC-7100, min 5-10 (0.23 ppb/s)          0.0336     0.1002
+  warm-up / intermittent TX high (0.3 ppb/s)           0.0438     0.1307
+  key-down or fan switch low (1.0 ppb/s)               0.1459     0.4356
+  key-down, one IC-705 at 10 W (1.57 ppb/s)            0.2291     0.6839
+  Excursions:
+    warm-up 70 ppb (one IC-7100, 5 min)          10.2 Hz at 145.9 MHz,   30.5 Hz at 435.6 MHz
+    key-down 203 ppb in 5 min (one IC-705)       29.6 Hz at 145.9 MHz,   88.4 Hz at 435.6 MHz
+  Settled rate over a 900 s pass at 435.6 MHz: <= 7.8 Hz; over a 10 s word: <= 0.087 Hz
+
+==============================================================================
+3. One station hearing itself through a transponder: how its own reference error appears
+==============================================================================
+  Inverting transponder, f_down = K - f_up; station error eps on both TX and RX:
+    audio offset = -(eps) * (f_up + f_down)
+    eps = 0.5 ppm, 145.9 + 435.6 MHz: 290.8 Hz
+  Non-inverting transponder, f_down = f_up + K':
+    audio offset = eps * (f_up - f_down)
+    eps = 0.5 ppm, |145.9 - 435.6| MHz: 144.8 Hz
+  Two different stations (A transmits, B receives), independent errors eps_A, eps_B:
+    worst case |eps_A|*f_up + |eps_B|*f_down at 0.5 ppm each: 290.8 Hz (V/U or U/V)
+
+==============================================================================
+4. IC-7100 local-oscillator arithmetic from the service manual
+==============================================================================
+  Reference 41.344 MHz x3 = 124.032 MHz (2nd LO); x9 = 372.096 MHz (1st LO DDS clock)
+  41.344 MHz / 4 = 10.336 MHz (3rd LO DDS clock)
+  AD9951, 32-bit tuning word: step = clock/2^32 = 0.08664 Hz at the DDS output
+    first-LO step after multiplication, HF (x2)               : 0.1733 Hz
+    first-LO step after multiplication, VHF 30-200 MHz (x4)   : 0.3465 Hz
+    first-LO step after multiplication, UHF 400-470 MHz (x8)  : 0.6931 Hz
+  AD9837, 28-bit tuning word at 10.336 MHz: step = 0.03850 Hz (3rd LO)
+  Operating 145.900 MHz: 1st LO = 270.387 MHz, DDS output = 67.5968 MHz (x4)
+  Operating 435.600 MHz: 1st LO = 560.087 MHz, DDS output = 70.0109 MHz (x8)
+  IF chain check: 124.487 - 124.032 = 455 kHz; 455 - 419 = 36 kHz; 455 + 36 = 491 kHz
+
+==============================================================================
+5. Simplified Doppler rate and line-of-sight rate at closest approach, overhead pass
+==============================================================================
+  Assumption: straight-line fly-by at circular speed, non-rotating Earth.
+  Doppler rate = (f/c) * v^2 / h ; line-of-sight angular rate = v / h
+    h km  v km/s  LOS rad/s  145.9 MHz Hz/s  435.6 MHz Hz/s
+     400   7.673    0.01918            71.6           213.8
+     800   7.456    0.00932            33.8           101.0
+    1500   7.116    0.00474            16.4            49.1
+  Maximum one-way Doppler shift, same assumption at the horizon (v_radial <= v*Re/(Re+h)):
+    h =  400 km: +/-3.51 kHz at 145.9 MHz, +/-10.49 kHz at 435.6 MHz
+    h =  800 km: +/-3.22 kHz at 145.9 MHz, +/-9.62 kHz at 435.6 MHz
+    h = 1500 km: +/-2.80 kHz at 145.9 MHz, +/-8.37 kHz at 435.6 MHz
+
+==============================================================================
+6. Frequency error from a timing error: delta_f = (Doppler rate) * delta_t
+==============================================================================
+  rate                                1ms       10ms       30ms      100ms      300ms     1000ms
+  33 Hz/s (2 m, 800 km)            0.03Hz     0.34Hz     1.01Hz     3.38Hz    10.14Hz    33.81Hz
+  71 Hz/s (2 m, 400 km)            0.07Hz     0.72Hz     2.15Hz     7.16Hz    21.49Hz    71.62Hz
+  100 Hz/s (brief)                 0.10Hz     1.00Hz     3.00Hz    10.00Hz    30.00Hz   100.00Hz
+  213 Hz/s (70 cm, 400 km)         0.21Hz     2.14Hz     6.42Hz    21.38Hz    64.15Hz   213.84Hz
+  300 Hz/s (brief)                 0.30Hz     3.00Hz     9.00Hz    30.00Hz    90.00Hz   300.00Hz
+
+==============================================================================
+7. Stepped CI-V tuning: peak sawtooth error = rate * update interval
+==============================================================================
+  rate                             1000ms      500ms      100ms       50ms       20ms
+  33 Hz/s (2 m, 800 km)           33.81Hz    16.91Hz     3.38Hz     1.69Hz     0.68Hz
+  71 Hz/s (2 m, 400 km)           71.62Hz    35.81Hz     7.16Hz     3.58Hz     1.43Hz
+  100 Hz/s (brief)               100.00Hz    50.00Hz    10.00Hz     5.00Hz     2.00Hz
+  213 Hz/s (70 cm, 400 km)       213.84Hz   106.92Hz    21.38Hz    10.69Hz     4.28Hz
+  300 Hz/s (brief)               300.00Hz   150.00Hz    30.00Hz    15.00Hz     6.00Hz
+  Time for Doppler to cross a usable audio span if the radio is not retuned:
+    span    500 Hz:   14.8 s at 33 Hz/s,    7.0 s at 71 Hz/s,    5.0 s at 100 Hz/s,    2.3 s at 213 Hz/s,    1.7 s at 300 Hz/s
+    span   1000 Hz:   29.6 s at 33 Hz/s,   14.0 s at 71 Hz/s,   10.0 s at 100 Hz/s,    4.7 s at 213 Hz/s,    3.3 s at 300 Hz/s
+    span   2000 Hz:   59.1 s at 33 Hz/s,   27.9 s at 71 Hz/s,   20.0 s at 100 Hz/s,    9.4 s at 213 Hz/s,    6.7 s at 300 Hz/s
+
+==============================================================================
+8. Frequency error from a station position error: delta_f <= (f/c) * d * (LOS angular rate)
+==============================================================================
+  4-char square (2 deg x 1 deg)    at 45 deg latitude:  157.253 km x  111.195 km, centre-to-corner   96.298 km
+  6-char subsquare (5' x 2.5')     at 45 deg latitude:    6.552 km x    4.633 km, centre-to-corner    4.012 km
+  8-char extended (30" x 15")      at 45 deg latitude:    0.655 km x    0.463 km, centre-to-corner    0.401 km
+
+  offset            h km  145.9 MHz Hz  435.6 MHz Hz  equivalent time shift s (d / ground speed)
+  GPS 10 m           400          0.09          0.28    0.0014
+  GPS 10 m           800          0.05          0.14    0.0015
+  GPS 10 m          1500          0.02          0.07    0.0017
+  100 m              400          0.93          2.79    0.0139
+  100 m              800          0.45          1.35    0.0151
+  100 m             1500          0.23          0.69    0.0174
+  8-char corner      400          3.75         11.18    0.0556
+  8-char corner      800          1.82          5.43    0.0606
+  8-char corner     1500          0.93          2.77    0.0697
+  6-char corner      400         37.46        111.83    0.5558
+  6-char corner      800         18.20         54.33    0.6058
+  6-char corner     1500          9.26         27.66    0.6966
+  4-char corner      400        898.94       2683.89   13.3388
+  4-char corner      800        436.76       1303.98   14.5381
+  4-char corner     1500        222.34        663.81   16.7180
+  (Upper bound at closest approach of an overhead pass, offset perpendicular to the line of sight;
+   the 4-char rows exceed the small-offset approximation and are shown only for scale.)
+
+==============================================================================
+9. Round-trip delay of the station's own signal through a LEO transponder, 2R/c
+==============================================================================
+  Transponder group delay not included.  ARRL Lab T-R turnaround for one IC-7100: 30 ms.
+  h =   400 km: overhead  2.67 ms; at the horizon (range   2293 km) 15.30 ms
+  h =   800 km: overhead  5.34 ms; at the horizon (range   3291 km) 21.96 ms
+  h =  1000 km: overhead  6.67 ms; at the horizon (range   3707 km) 24.73 ms
+  h =  1500 km: overhead 10.01 ms; at the horizon (range   4622 km) 30.83 ms
+
+==============================================================================
+10. Third harmonic of a 2 m uplink against 70 cm downlinks
+==============================================================================
+  3 x 145.800 = 437.400 MHz; 3 x 146.000 = 438.000 MHz
+  RS-44: 3 x uplink = 437.805-437.985 MHz; downlink 435.610-435.670 MHz; gap 2.135 MHz above the passband
+  FO-29: 3 x uplink = 437.700-438.000 MHz; downlink 435.800-435.900 MHz; gap 1.800 MHz above the passband
+  Harmonic level if it sat at the ARRL-measured 67 dB worst-case suppression (144 MHz):
+     50.0 W = +47.0 dBm ->  -20.0 dBm at the antenna connector; after a further 30 dB / 60 dB isolation:  -50.0 /  -80.0 dBm
+     44.0 W = +46.4 dBm ->  -20.6 dBm at the antenna connector; after a further 30 dB / 60 dB isolation:  -50.6 /  -80.6 dBm
+      1.4 W = +31.5 dBm ->  -35.5 dBm at the antenna connector; after a further 30 dB / 60 dB isolation:  -65.5 /  -95.5 dBm
+  Fundamental through a diplexer with 60 dB port rejection (AA2TX figure):
+     50.0 W = +47.0 dBm ->  -13.0 dBm at the 70 cm port
+      1.4 W = +31.5 dBm ->  -28.5 dBm at the 70 cm port
+      0.1 W = +20.0 dBm ->  -40.0 dBm at the 70 cm port
+
+==============================================================================
+11. CI-V frame time on the wire (8N1, 10 bits per byte)
+==============================================================================
+  4800 baud:
+    set frequency 0x05 (FE FE 88 E0 05 + 5 BCD + FD)     11 bytes =  22.92 ms
+    set unselected VFO 0x25 0x01 (one more byte)         12 bytes =  25.00 ms
+    OK reply (FE FE E0 88 FB FD)                          6 bytes =  12.50 ms
+    select VFO 0x07 0x00/0x01                             7 bytes =  14.58 ms
+    select-B + set + select-A with replies: 43 bytes =  89.58 ms (echo not counted)
+    0x25 direct write with reply:           18 bytes =  37.50 ms (echo not counted)
+  9600 baud:
+    set frequency 0x05 (FE FE 88 E0 05 + 5 BCD + FD)     11 bytes =  11.46 ms
+    set unselected VFO 0x25 0x01 (one more byte)         12 bytes =  12.50 ms
+    OK reply (FE FE E0 88 FB FD)                          6 bytes =   6.25 ms
+    select VFO 0x07 0x00/0x01                             7 bytes =   7.29 ms
+    select-B + set + select-A with replies: 43 bytes =  44.79 ms (echo not counted)
+    0x25 direct write with reply:           18 bytes =  18.75 ms (echo not counted)
+  19200 baud:
+    set frequency 0x05 (FE FE 88 E0 05 + 5 BCD + FD)     11 bytes =   5.73 ms
+    set unselected VFO 0x25 0x01 (one more byte)         12 bytes =   6.25 ms
+    OK reply (FE FE E0 88 FB FD)                          6 bytes =   3.12 ms
+    select VFO 0x07 0x00/0x01                             7 bytes =   3.65 ms
+    select-B + set + select-A with replies: 43 bytes =  22.40 ms (echo not counted)
+    0x25 direct write with reply:           18 bytes =   9.38 ms (echo not counted)
+  Hamlib IC-7100 defaults: timeout 700 ms, retry 3 -> worst-case blocking 2.8 s for one failing command
+
+==============================================================================
+12. Power below the minimum RF POWER setting
+==============================================================================
+  ARRL-measured minimum: 1.4 W (144 MHz), 0.9 W (432 MHz).  Constant-envelope tone below ALC:
+    1.4 W: -6 dB ->  351.664 mW, -10 dB ->  140.000 mW, -20 dB ->   14.000 mW, -30 dB ->    1.400 mW, -40 dB ->    0.140 mW
+    0.9 W: -6 dB ->  226.070 mW, -10 dB ->   90.000 mW, -20 dB ->    9.000 mW, -30 dB ->    0.900 mW, -40 dB ->    0.090 mW
+  Fixed residuals relative to a signal reduced by audio drive alone (carrier >70 dB below 50 W PEP, ARRL):
+    signal  +31.5 dBm vs residual carrier <= -23.0 dBm: at least  54.5 dB
+    signal  +21.5 dBm vs residual carrier <= -23.0 dBm: at least  44.5 dB
+    signal  +11.5 dBm vs residual carrier <= -23.0 dBm: at least  34.5 dB
+    signal   +1.5 dBm vs residual carrier <= -23.0 dBm: at least  24.5 dB
+    signal   -8.5 dBm vs residual carrier <= -23.0 dBm: at least  14.5 dB
+  (The 70 dB figure was measured at HF and rated power; the 144 MHz value was not found.)
+
+==============================================================================
+13. Audio-clock and computer-clock arithmetic
+==============================================================================
+  Sample-clock error    20 ppm: 0.0300 Hz at a 1500 Hz tone, 0.0560 Hz at 2800 Hz
+  Sample-clock error    50 ppm: 0.0750 Hz at a 1500 Hz tone, 0.1400 Hz at 2800 Hz
+  Sample-clock error   500 ppm: 0.7500 Hz at a 1500 Hz tone, 1.4000 Hz at 2800 Hz
+  PCM2901 filter delay: ADC 17.4/fs, DAC 14.3/fs
+    fs = 48000 Hz: ADC 0.362 ms, DAC 0.298 ms
+    fs = 44100 Hz: ADC 0.395 ms, DAC 0.324 ms
+  PipeWire quantum at 48 kHz: 32 = 0.67 ms, 1024 = 21.33 ms, 8192 = 170.67 ms
+  Free-running computer clock between synchronisations (no frequency discipline assumed):
+       5 ppm: 1024 s ->    0.005 s, 2048 s ->    0.010 s, 32768 s ->    0.164 s, 604800 s ->    3.024 s
+      20 ppm: 1024 s ->    0.020 s, 2048 s ->    0.041 s, 32768 s ->    0.655 s, 604800 s ->   12.096 s
+      50 ppm: 1024 s ->    0.051 s, 2048 s ->    0.102 s, 32768 s ->    1.638 s, 604800 s ->   30.240 s
+
+==============================================================================
+14. Receive system noise figure with feedline loss ahead of the radio
+==============================================================================
+  Loss L dB at ~290 K ahead of a receiver of noise figure NF: system NF = L + NF (dB).
+    preamp on, 144 MHz, 4 dB (ARRL)             : L=0.5 dB ->  4.5 dB, L=2.2 dB ->  6.2 dB, L=4.0 dB ->  8.0 dB
+    preamp on, 432 MHz, 5 dB (AB4OJ measured)   : L=0.5 dB ->  5.5 dB, L=2.2 dB ->  7.2 dB, L=4.0 dB ->  9.0 dB
+    preamp off, 432 MHz, 15 dB (ARRL)           : L=0.5 dB -> 15.5 dB, L=2.2 dB -> 17.2 dB, L=4.0 dB -> 19.0 dB
+  AA2TX test: 50 W in, about 30 W out of ~100 ft of coax at 436 MHz = 2.22 dB
+  Illustrative mast-head preamplifier (ASSUMED 1.0 dB NF, 20 dB gain; not from a source), Friis:
+    feedline 2.2 dB, radio NF 5 dB: system NF = 1.14 dB (against 7.2 dB without)
+    feedline 4.0 dB, radio NF 5 dB: system NF = 1.23 dB (against 9.0 dB without)
+
+==============================================================================
+15. Heat while transmitting at minimum power (ARRL Lab currents at 13.8 V, band not stated)
+==============================================================================
+  receive, no signal                              : DC input   12.0 W, RF    0.0 W, dissipated about   12.0 W
+  transmit, minimum RF output (1.6 W typical HF)  : DC input   64.9 W, RF    1.6 W, dissipated about   63.3 W
+  transmit, 100 W RF output                       : DC input  262.2 W, RF  100.0 W, dissipated about  162.2 W
+  Extra dissipation, minimum-power transmit against receive: about 51 W
+
+==============================================================================
+16. Uplink Doppler change left uncorrected during one transmission (no retune while keyed)
+==============================================================================
+      5 s word:      169 Hz at 33 Hz/s,      358 Hz at 71 Hz/s,      500 Hz at 100 Hz/s,     1069 Hz at 213 Hz/s,     1500 Hz at 300 Hz/s
+     13 s word:      440 Hz at 33 Hz/s,      931 Hz at 71 Hz/s,     1300 Hz at 100 Hz/s,     2780 Hz at 213 Hz/s,     3900 Hz at 300 Hz/s
+     60 s word:     2029 Hz at 33 Hz/s,     4297 Hz at 71 Hz/s,     6000 Hz at 100 Hz/s,    12830 Hz at 213 Hz/s,    18000 Hz at 300 Hz/s
+  (Peak rates at closest approach; away from it the rate is lower.)

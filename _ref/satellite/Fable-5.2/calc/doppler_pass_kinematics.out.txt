@@ -1,0 +1,1335 @@
+Theoretical calculation, not a measurement: Doppler kinematics of satellite passes.
+
+What it computes
+  For several orbit classes and observer latitudes it simulates a week of
+  passes and tabulates range-rate, range acceleration and its rate of change,
+  then converts them to Doppler shift, rate and second derivative on the
+  amateur satellite bands and for linear-transponder band pairs. It then takes
+  representative passes and computes
+    - what an uncompensated receiver would see inside one word of a given
+      length (total excursion, departure from a straight line, departure from
+      a parabola), and
+    - what remains after an open-loop prediction whose timing is wrong by dt
+      (the residual offset, drift and curvature inside one word), and
+    - how far the predicted curve moves for 1 km errors in station position and
+      satellite position.
+
+Assumptions (state them with any figure taken from the output)
+  - two-body Keplerian orbit: no J2, drag, or third bodies
+  - spherical Earth of radius 6371.0 km rotating at the sidereal rate
+  - observer at sea level, no terrain, no atmosphere (no refraction, no
+    ionospheric or tropospheric Doppler)
+  - first-order Doppler, shift = -f * range_rate / c; no relativistic terms
+  - no light-time correction (range and range-rate taken at a common instant)
+  - orbit classes are round-number examples; the "-like" names are not the
+    current elements of any satellite
+
+Run:  python3 -I doppler_pass_kinematics.py > doppler_pass_kinematics.out.txt
+Standard library only.
+
+====================================================================================================
+TABLE 1. Pass ensemble over 7 days, observer longitude 10 E; elliptical orbits sampled at four
+arguments of perigee. Two-body motion: the ensemble is a sample of geometries, not a pass forecast.
+====================================================================================================
+
+400 km circular, 51.6 deg (space-station-like): period 92.4 min, speed at perigee 7.673 km/s
+  latitude  0.0 N:  4.14 passes/day above 0 deg;  2.43/day reaching 10 deg; time above 10 deg   12.8 min/day; longest pass  10.6 min (0 deg),   6.5 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           41.4% |                 6.8 |         1449 |         2293 |                 5.430 |                  34.4 |                  0.147
+     10-20 deg      |           17.2% |                 9.2 |         1063 |         2292 |                 6.229 |                  47.5 |                  0.276
+     20-40 deg      |           17.2% |                10.0 |          700 |         2293 |                 6.710 |                  72.8 |                  0.640
+     40-70 deg      |           20.7% |                10.5 |          432 |         2293 |                 6.923 |                 118.6 |                  1.690
+     70-90 deg      |            3.4% |                10.6 |          400 |         2291 |                 6.939 |                 127.9 |                  1.967
+  latitude 40.0 N:  7.00 passes/day above 0 deg;  6.00/day reaching 10 deg; time above 10 deg   27.9 min/day; longest pass  10.6 min (0 deg),   6.4 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           14.3% |                 6.0 |         1662 |         2293 |                 4.860 |                  30.4 |                  0.114
+     10-20 deg      |           40.8% |                 9.1 |          985 |         2293 |                 6.304 |                  50.7 |                  0.315
+     20-40 deg      |           22.4% |                10.1 |          630 |         2293 |                 6.784 |                  80.9 |                  0.787
+     40-70 deg      |           18.4% |                10.5 |          447 |         2293 |                 6.904 |                 113.8 |                  1.562
+     70-90 deg      |            4.1% |                10.6 |          414 |         2291 |                 6.928 |                 123.2 |                  1.827
+  latitude 65.0 N:  4.00 passes/day above 0 deg;  0.00/day reaching 10 deg; time above 10 deg    0.0 min/day; longest pass   7.8 min (0 deg),   0.0 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |          100.0% |                 7.0 |         1586 |         2293 |                 5.112 |                  32.1 |                  0.127
+     10-20 deg      |      none
+     20-40 deg      |      none
+     40-70 deg      |      none
+     70-90 deg      |      none
+
+500 km circular, 97.4 deg (low CubeSat): period 94.5 min, speed at perigee 7.617 km/s
+  latitude  0.0 N:  3.71 passes/day above 0 deg;  2.29/day reaching 10 deg; time above 10 deg   13.8 min/day; longest pass  11.4 min (0 deg),   7.3 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           38.5% |                 6.6 |         1723 |         2573 |                 5.378 |                  30.9 |                  0.116
+     10-20 deg      |           15.4% |                 9.9 |         1219 |         2573 |                 6.399 |                  44.5 |                  0.234
+     20-40 deg      |           23.1% |                10.9 |          760 |         2573 |                 6.952 |                  72.0 |                  0.605
+     40-70 deg      |           15.4% |                11.3 |          546 |         2573 |                 7.111 |                 100.6 |                  1.176
+     70-90 deg      |            7.7% |                11.4 |          501 |         2572 |                 7.135 |                 109.6 |                  1.395
+  latitude 40.0 N:  5.00 passes/day above 0 deg;  3.29/day reaching 10 deg; time above 10 deg   18.7 min/day; longest pass  11.4 min (0 deg),   7.3 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           34.3% |                 7.2 |         1714 |         2573 |                 5.335 |                  30.4 |                  0.113
+     10-20 deg      |           25.7% |                10.0 |         1196 |         2573 |                 6.465 |                  45.9 |                  0.247
+     20-40 deg      |           17.1% |                10.9 |          851 |         2573 |                 6.883 |                  64.7 |                  0.487
+     40-70 deg      |           14.3% |                11.2 |          575 |         2572 |                 7.097 |                  95.7 |                  1.062
+     70-90 deg      |            8.6% |                11.4 |          500 |         2573 |                 7.135 |                 109.6 |                  1.397
+  latitude 65.0 N: 10.86 passes/day above 0 deg;  6.43/day reaching 10 deg; time above 10 deg   36.9 min/day; longest pass  11.4 min (0 deg),   7.3 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           40.8% |                 7.4 |         1699 |         2573 |                 5.496 |                  32.2 |                  0.123
+     10-20 deg      |           21.1% |                 9.9 |         1203 |         2573 |                 6.463 |                  45.8 |                  0.246
+     20-40 deg      |           18.4% |                10.9 |          790 |         2573 |                 6.899 |                  68.3 |                  0.548
+     40-70 deg      |           11.8% |                11.3 |          566 |         2573 |                 7.102 |                  97.2 |                  1.097
+     70-90 deg      |            7.9% |                11.4 |          503 |         2573 |                 7.130 |                 108.9 |                  1.378
+
+600 km circular, 97.8 deg (CubeSat): period 96.5 min, speed at perigee 7.562 km/s
+  latitude  0.0 N:  4.00 passes/day above 0 deg;  2.57/day reaching 10 deg; time above 10 deg   17.5 min/day; longest pass  12.7 min (0 deg),   8.4 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           35.7% |                 7.2 |         2054 |         2829 |                 4.885 |                  24.9 |                  0.078
+     10-20 deg      |           21.4% |                10.9 |         1407 |         2829 |                 6.195 |                  37.3 |                  0.168
+     20-40 deg      |           14.3% |                12.2 |          968 |         2829 |                 6.721 |                  54.9 |                  0.358
+     40-70 deg      |           21.4% |                12.6 |          648 |         2829 |                 6.962 |                  82.4 |                  0.801
+     70-90 deg      |            7.1% |                12.7 |          605 |         2828 |                 6.985 |                  88.4 |                  0.921
+  latitude 40.0 N:  5.57 passes/day above 0 deg;  3.71/day reaching 10 deg; time above 10 deg   24.5 min/day; longest pass  12.7 min (0 deg),   8.4 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           33.3% |                 6.5 |         2003 |         2829 |                 5.068 |                  26.2 |                  0.084
+     10-20 deg      |           20.5% |                10.8 |         1529 |         2829 |                 6.000 |                  34.2 |                  0.141
+     20-40 deg      |           25.6% |                11.9 |          911 |         2829 |                 6.787 |                  58.8 |                  0.408
+     40-70 deg      |           12.8% |                12.5 |          691 |         2829 |                 6.921 |                  76.7 |                  0.697
+     70-90 deg      |            7.7% |                12.7 |          608 |         2829 |                 6.980 |                  87.6 |                  0.906
+  latitude 65.0 N: 11.29 passes/day above 0 deg;  7.86/day reaching 10 deg; time above 10 deg   49.2 min/day; longest pass  12.7 min (0 deg),   8.4 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           30.4% |                 8.8 |         1950 |         2829 |                 5.210 |                  27.2 |                  0.090
+     10-20 deg      |           26.6% |                10.5 |         1414 |         2829 |                 6.230 |                  37.9 |                  0.171
+     20-40 deg      |           21.5% |                11.9 |          956 |         2829 |                 6.754 |                  56.1 |                  0.372
+     40-70 deg      |           13.9% |                12.6 |          639 |         2829 |                 6.970 |                  83.7 |                  0.825
+     70-90 deg      |            7.6% |                12.7 |          602 |         2829 |                 6.982 |                  88.4 |                  0.923
+
+800 km circular, 98.6 deg: period 100.7 min, speed at perigee 7.456 km/s
+  latitude  0.0 N:  4.29 passes/day above 0 deg;  3.14/day reaching 10 deg; time above 10 deg   25.2 min/day; longest pass  15.1 min (0 deg),  10.5 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           26.7% |                 9.4 |         2388 |         3291 |                 4.721 |                  20.1 |                  0.053
+     10-20 deg      |           20.0% |                12.5 |         1896 |         3291 |                 5.634 |                  25.9 |                  0.085
+     20-40 deg      |           23.3% |                13.7 |         1330 |         3291 |                 6.325 |                  37.7 |                  0.175
+     40-70 deg      |           26.7% |                15.0 |          860 |         3291 |                 6.678 |                  58.9 |                  0.421
+     70-90 deg      |            3.3% |                15.1 |          800 |         3290 |                 6.706 |                  63.3 |                  0.486
+  latitude 40.0 N:  6.14 passes/day above 0 deg;  4.14/day reaching 10 deg; time above 10 deg   34.4 min/day; longest pass  15.1 min (0 deg),  10.5 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           32.6% |                 8.1 |         2381 |         3291 |                 4.794 |                  20.8 |                  0.055
+     10-20 deg      |           20.9% |                12.5 |         1784 |         3291 |                 5.840 |                  28.2 |                  0.099
+     20-40 deg      |           20.9% |                14.2 |         1212 |         3291 |                 6.398 |                  40.9 |                  0.206
+     40-70 deg      |           16.3% |                14.9 |          866 |         3291 |                 6.660 |                  58.1 |                  0.411
+     70-90 deg      |            9.3% |                15.1 |          800 |         3291 |                 6.708 |                  63.2 |                  0.485
+  latitude 65.0 N: 11.29 passes/day above 0 deg;  9.57/day reaching 10 deg; time above 10 deg   76.8 min/day; longest pass  15.1 min (0 deg),  10.5 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           15.2% |                 8.1 |         2499 |         3291 |                 4.325 |                  18.1 |                  0.044
+     10-20 deg      |           31.6% |                12.3 |         1789 |         3291 |                 5.814 |                  27.9 |                  0.097
+     20-40 deg      |           27.8% |                14.1 |         1174 |         3291 |                 6.488 |                  43.3 |                  0.228
+     40-70 deg      |           16.5% |                14.9 |          864 |         3291 |                 6.681 |                  58.7 |                  0.418
+     70-90 deg      |            8.9% |                15.1 |          802 |         3291 |                 6.703 |                  62.9 |                  0.481
+
+800 x 1320 km, 98.5 deg (FO-29-like): period 106.3 min, speed at perigee 7.585 km/s
+  latitude  0.0 N:  4.75 passes/day above 0 deg;  3.36/day reaching 10 deg; time above 10 deg   35.1 min/day; longest pass  20.9 min (0 deg),  15.6 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           29.3% |                 9.5 |         2556 |         4304 |                 4.468 |                  19.4 |                  0.049
+     10-20 deg      |           17.3% |                14.8 |         1972 |         4284 |                 5.657 |                  25.8 |                  0.083
+     20-40 deg      |           26.3% |                17.1 |         1174 |         4259 |                 6.585 |                  44.5 |                  0.238
+     40-70 deg      |           16.5% |                17.8 |          863 |         4244 |                 6.794 |                  60.9 |                  0.442
+     70-90 deg      |           10.5% |                18.0 |          831 |         4230 |                 6.810 |                  63.3 |                  0.477
+  latitude 40.0 N:  6.57 passes/day above 0 deg;  4.61/day reaching 10 deg; time above 10 deg   48.7 min/day; longest pass  20.1 min (0 deg),  14.8 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           29.9% |                 8.9 |         2690 |         4290 |                 4.475 |                  18.5 |                  0.045
+     10-20 deg      |           19.0% |                13.8 |         1904 |         4294 |                 5.825 |                  26.7 |                  0.089
+     20-40 deg      |           20.7% |                18.1 |         1726 |         4304 |                 6.019 |                  29.5 |                  0.108
+     40-70 deg      |           29.9% |                16.1 |          918 |         4305 |                 6.737 |                  55.6 |                  0.375
+     70-90 deg      |            0.5% |                20.1 |         1299 |         4303 |                 6.090 |                  33.6 |                  0.149
+  latitude 65.0 N: 11.82 passes/day above 0 deg;  9.64/day reaching 10 deg; time above 10 deg  102.8 min/day; longest pass  20.7 min (0 deg),  15.4 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           18.4% |                 8.7 |         2437 |         4308 |                 4.743 |                  19.3 |                  0.049
+     10-20 deg      |           18.1% |                13.7 |         1801 |         4306 |                 5.968 |                  29.1 |                  0.104
+     20-40 deg      |           33.2% |                16.3 |         1193 |         4305 |                 6.601 |                  44.0 |                  0.233
+     40-70 deg      |           18.7% |                18.4 |          870 |         4304 |                 6.800 |                  59.9 |                  0.429
+     70-90 deg      |           11.5% |                19.1 |          841 |         4302 |                 6.812 |                  62.0 |                  0.461
+
+1175 x 1510 km, 82.5 deg (RS-44-like): period 112.4 min, speed at perigee 7.346 km/s
+  latitude  0.0 N:  4.75 passes/day above 0 deg;  3.68/day reaching 10 deg; time above 10 deg   47.0 min/day; longest pass  23.4 min (0 deg),  17.7 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           22.6% |                11.0 |         3271 |         4634 |                 3.805 |                  12.5 |                  0.023
+     10-20 deg      |           18.8% |                16.5 |         2567 |         4612 |                 4.964 |                  16.6 |                  0.038
+     20-40 deg      |           28.6% |                20.1 |         1834 |         4600 |                 5.747 |                  24.1 |                  0.077
+     40-70 deg      |           19.5% |                21.2 |         1349 |         4587 |                 6.079 |                  33.3 |                  0.144
+     70-90 deg      |           10.5% |                21.6 |         1176 |         4583 |                 6.158 |                  38.4 |                  0.190
+  latitude 40.0 N:  6.89 passes/day above 0 deg;  4.89/day reaching 10 deg; time above 10 deg   62.1 min/day; longest pass  23.0 min (0 deg),  17.4 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           29.0% |                11.5 |         3187 |         4631 |                 4.158 |                  13.2 |                  0.025
+     10-20 deg      |           19.2% |                16.8 |         2537 |         4632 |                 5.049 |                  17.0 |                  0.040
+     20-40 deg      |           22.3% |                19.5 |         1745 |         4637 |                 5.830 |                  25.2 |                  0.085
+     40-70 deg      |           20.7% |                21.9 |         1318 |         4638 |                 6.082 |                  33.3 |                  0.146
+     70-90 deg      |            8.8% |                20.4 |         1215 |         4638 |                 6.145 |                  36.5 |                  0.174
+  latitude 65.0 N: 12.75 passes/day above 0 deg;  9.79/day reaching 10 deg; time above 10 deg  130.4 min/day; longest pass  23.3 min (0 deg),  17.7 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           23.2% |                10.4 |         3120 |         4636 |                 4.197 |                  14.0 |                  0.027
+     10-20 deg      |           10.9% |                16.3 |         2469 |         4636 |                 5.162 |                  18.0 |                  0.044
+     20-40 deg      |           34.5% |                19.6 |         1699 |         4636 |                 5.871 |                  26.0 |                  0.089
+     40-70 deg      |           20.7% |                21.5 |         1272 |         4634 |                 6.132 |                  35.3 |                  0.162
+     70-90 deg      |           10.6% |                22.2 |         1189 |         4632 |                 6.152 |                  37.6 |                  0.183
+
+1450 km circular, 101.9 deg (AO-7-like): period 114.7 min, speed at perigee 7.139 km/s
+  latitude  0.0 N:  5.14 passes/day above 0 deg;  3.71/day reaching 10 deg; time above 10 deg   49.6 min/day; longest pass  22.2 min (0 deg),  16.7 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           27.8% |                 9.8 |         3654 |         4536 |                 3.646 |                  10.6 |                  0.017
+     10-20 deg      |           16.7% |                17.8 |         2941 |         4536 |                 4.732 |                  13.8 |                  0.028
+     20-40 deg      |           25.0% |                20.5 |         2096 |         4536 |                 5.549 |                  20.2 |                  0.056
+     40-70 deg      |           22.2% |                21.8 |         1561 |         4536 |                 5.879 |                  27.6 |                  0.101
+     70-90 deg      |            8.3% |                22.2 |         1450 |         4536 |                 5.923 |                  29.8 |                  0.117
+  latitude 40.0 N:  7.71 passes/day above 0 deg;  5.29/day reaching 10 deg; time above 10 deg   70.8 min/day; longest pass  22.2 min (0 deg),  16.7 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           31.5% |                11.6 |         3644 |         4536 |                 3.672 |                  11.1 |                  0.018
+     10-20 deg      |           16.7% |                17.7 |         2866 |         4536 |                 4.881 |                  14.7 |                  0.030
+     20-40 deg      |           24.1% |                20.1 |         2017 |         4536 |                 5.638 |                  21.4 |                  0.062
+     40-70 deg      |           20.4% |                21.9 |         1533 |         4536 |                 5.887 |                  27.9 |                  0.103
+     70-90 deg      |            7.4% |                22.2 |         1451 |         4536 |                 5.928 |                  29.7 |                  0.117
+  latitude 65.0 N: 11.14 passes/day above 0 deg;  9.00/day reaching 10 deg; time above 10 deg  132.1 min/day; longest pass  22.2 min (0 deg),  16.7 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           19.2% |                13.0 |         3638 |         4536 |                 3.494 |                   9.7 |                  0.015
+     10-20 deg      |            7.7% |                18.0 |         3063 |         4536 |                 4.407 |                  12.3 |                  0.023
+     20-40 deg      |           26.9% |                20.5 |         2047 |         4536 |                 5.624 |                  21.2 |                  0.060
+     40-70 deg      |           35.9% |                21.7 |         1527 |         4536 |                 5.903 |                  28.3 |                  0.106
+     70-90 deg      |           10.3% |                22.2 |         1451 |         4536 |                 5.923 |                  29.6 |                  0.117
+
+5800 km circular, 70.2 deg (MEO, IO-117-like): period 222.7 min, speed at perigee 5.723 km/s
+  latitude  0.0 N:  4.29 passes/day above 0 deg;  3.57/day reaching 10 deg; time above 10 deg  186.5 min/day; longest pass  75.8 min (0 deg),  63.4 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           16.7% |                38.1 |         9548 |        10370 |                 1.209 |                   1.0 |                  0.000
+     10-20 deg      |           13.3% |                59.6 |         8554 |        10370 |                 1.875 |                   1.3 |                  0.001
+     20-40 deg      |           26.7% |                69.1 |         7098 |        10370 |                 2.528 |                   2.0 |                  0.001
+     40-70 deg      |           26.7% |                74.3 |         6075 |        10370 |                 2.819 |                   2.5 |                  0.002
+     70-90 deg      |           16.7% |                75.7 |         5800 |        10370 |                 2.846 |                   2.7 |                  0.002
+  latitude 40.0 N:  5.14 passes/day above 0 deg;  4.43/day reaching 10 deg; time above 10 deg  248.8 min/day; longest pass  77.1 min (0 deg),  64.1 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           13.9% |                30.9 |         9439 |        10370 |                 1.454 |                   1.4 |                  0.001
+     10-20 deg      |            2.8% |                44.7 |         9228 |        10370 |                 1.608 |                   1.4 |                  0.001
+     20-40 deg      |           30.6% |                65.3 |         7141 |        10370 |                 2.586 |                   2.1 |                  0.001
+     40-70 deg      |           36.1% |                76.6 |         6023 |        10370 |                 2.835 |                   2.6 |                  0.002
+     70-90 deg      |           16.7% |                76.7 |         5805 |        10370 |                 2.866 |                   2.7 |                  0.002
+  latitude 65.0 N:  6.43 passes/day above 0 deg;  6.43/day reaching 10 deg; time above 10 deg  331.5 min/day; longest pass  77.2 min (0 deg),  64.6 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |      none
+     10-20 deg      |           15.6% |                49.5 |         8647 |        10370 |                 1.969 |                   1.7 |                  0.001
+     20-40 deg      |           26.7% |                59.5 |         7091 |        10370 |                 2.611 |                   2.2 |                  0.001
+     40-70 deg      |           20.0% |                70.8 |         5989 |        10370 |                 2.850 |                   2.7 |                  0.002
+     70-90 deg      |           37.8% |                76.5 |         5800 |        10370 |                 2.871 |                   2.7 |                  0.002
+
+300 x 2000 km, 63.4 deg (low-perigee elliptical example): period 108.2 min, speed at perigee 8.155 km/s
+  latitude  0.0 N:  4.86 passes/day above 0 deg;  3.57/day reaching 10 deg; time above 10 deg   45.6 min/day; longest pass  29.3 min (0 deg),  23.2 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           26.5% |                 9.5 |         1308 |         5429 |                 5.974 |                  45.5 |                  0.235
+     10-20 deg      |           20.6% |                16.4 |          828 |         5380 |                 7.026 |                  72.7 |                  0.590
+     20-40 deg      |           25.0% |                19.4 |          590 |         5295 |                 7.361 |                 102.5 |                  1.166
+     40-70 deg      |           16.9% |                19.8 |          351 |         5176 |                 7.566 |                 172.8 |                  3.299
+     70-90 deg      |           11.0% |                19.7 |          300 |         5081 |                 7.594 |                 202.1 |                  4.509
+  latitude 40.0 N:  7.29 passes/day above 0 deg;  5.61/day reaching 10 deg; time above 10 deg   72.5 min/day; longest pass  27.1 min (0 deg),  20.9 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           23.0% |                 9.5 |         1507 |         5415 |                 6.032 |                  36.7 |                  0.161
+     10-20 deg      |           19.6% |                12.7 |         1102 |         5427 |                 6.602 |                  50.6 |                  0.300
+     20-40 deg      |           28.9% |                23.0 |          701 |         5430 |                 7.107 |                  79.7 |                  0.738
+     40-70 deg      |           19.6% |                25.7 |          519 |         5430 |                 7.302 |                 107.7 |                  1.343
+     70-90 deg      |            8.8% |                26.4 |          495 |         5429 |                 7.326 |                 112.8 |                  1.472
+  latitude 65.0 N:  7.68 passes/day above 0 deg;  5.96/day reaching 10 deg; time above 10 deg   79.0 min/day; longest pass  29.3 min (0 deg),  23.2 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           22.3% |                 8.6 |         1337 |         5430 |                 6.298 |                  44.6 |                  0.226
+     10-20 deg      |           14.0% |                16.8 |          861 |         5428 |                 7.046 |                  69.9 |                  0.547
+     20-40 deg      |           21.4% |                20.5 |          464 |         5414 |                 7.501 |                 130.4 |                  1.883
+     40-70 deg      |           26.0% |                21.6 |          351 |         5360 |                 7.567 |                 172.7 |                  3.293
+     70-90 deg      |           16.3% |                20.8 |          993 |         5227 |                 6.544 |                  46.5 |                  0.280
+
+250 x 6000 km, 63.4 deg (low-perigee elliptical example): period 153.5 min, speed at perigee 8.856 km/s
+  latitude  0.0 N:  4.64 passes/day above 0 deg;  3.71/day reaching 10 deg; time above 10 deg  127.6 min/day; longest pass  75.4 min (0 deg),  66.4 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           20.0% |                22.5 |         1050 |        10574 |                 7.256 |                  68.4 |                  0.481
+     10-20 deg      |           17.7% |                28.7 |          706 |        10303 |                 7.873 |                 102.5 |                  1.067
+     20-40 deg      |           28.5% |                43.3 |          459 |        10268 |                 8.185 |                 158.0 |                  2.525
+     40-70 deg      |           24.6% |                70.9 |         2139 |        10131 |                 5.623 |                  18.8 |                  0.052
+     70-90 deg      |            9.2% |                42.5 |         2103 |         9930 |                 5.680 |                  18.9 |                  0.053
+  latitude 40.0 N:  5.79 passes/day above 0 deg;  5.00/day reaching 10 deg; time above 10 deg  176.4 min/day; longest pass  75.6 min (0 deg),  64.7 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           13.6% |                10.4 |         1694 |        10594 |                 6.574 |                  38.0 |                  0.162
+     10-20 deg      |           10.5% |                38.2 |         1506 |        10582 |                 6.646 |                  42.4 |                  0.202
+     20-40 deg      |           28.4% |                32.9 |         1014 |        10604 |                 7.154 |                  62.5 |                  0.432
+     40-70 deg      |           31.5% |                63.0 |          764 |        10603 |                 7.626 |                  81.3 |                  0.734
+     70-90 deg      |           16.0% |                65.0 |          696 |        10451 |                 7.699 |                  89.4 |                  0.885
+  latitude 65.0 N:  6.96 passes/day above 0 deg;  5.71/day reaching 10 deg; time above 10 deg  187.9 min/day; longest pass  75.6 min (0 deg),  66.6 min (10 deg)
+    max-elev class | share of passes | median dur>0deg min | min range km | max range km | max |range-rate| km/s | max range accel m/s^2 | max |d(accel)/dt| m/s^3
+      0-10 deg      |           17.9% |                13.8 |         1592 |        10187 |                 6.830 |                  43.8 |                  0.206
+     10-20 deg      |           17.4% |                39.1 |          836 |        10394 |                 7.696 |                  85.5 |                  0.752
+     20-40 deg      |           19.0% |                48.3 |          478 |        10558 |                 8.176 |                 151.2 |                  2.321
+     40-70 deg      |           24.6% |                51.3 |          309 |        10559 |                 8.306 |                 235.0 |                  5.570
+     70-90 deg      |           21.0% |                47.5 |         1757 |        10428 |                 6.165 |                  25.9 |                  0.091
+
+====================================================================================================
+TABLE 2. Largest one-way Doppler shift, rate and second derivative found in each ensemble
+(observer 40 N; all passes, whole pass above the horizon). Hz, Hz/s, Hz/s^2.
+====================================================================================================
+
+400 km circular, 51.6 deg (space-station-like):  range-rate 6.928 km/s = 23.11 ppm; accel 123.2 m/s^2 = 0.4109 ppm/s; jerk 1.827 m/s^3 = 0.006094 ppm/s^2
+    MHz     | +/- shift Hz | max rate Hz/s | max 2nd derivative Hz/s^2
+      29.45 |          681 |         12.10 |       0.1795
+     145.90 |         3372 |         59.95 |       0.8890
+     435.10 |        10055 |        178.77 |       2.6513
+    1268.00 |        29304 |        520.98 |       7.7266
+    2400.00 |        55465 |        986.09 |      14.6244
+    Linear transponder, both stations at the same place (effective carrier = downlink -/+ uplink):
+      V/U or U/V inverting, |435.1 - 145.9| MHz           : +/-   6684 Hz,  118.82 Hz/s,  1.7622 Hz/s^2
+      V/U non-inverting, 435.1 + 145.9 MHz                : +/-  13427 Hz,  238.72 Hz/s,  3.5403 Hz/s^2
+      2 m up / 10 m down non-inverting, 145.9 + 29.45 MHz : +/-   4052 Hz,   72.05 Hz/s,  1.0685 Hz/s^2
+    Time scale: +/-23.11 ppm one way, +/-46.22 ppm through a transponder (co-located); delay one way 1.38 to 7.65 ms
+
+500 km circular, 97.4 deg (low CubeSat):  range-rate 7.135 km/s = 23.80 ppm; accel 109.6 m/s^2 = 0.3657 ppm/s; jerk 1.397 m/s^3 = 0.004660 ppm/s^2
+    MHz     | +/- shift Hz | max rate Hz/s | max 2nd derivative Hz/s^2
+      29.45 |          701 |         10.77 |       0.1372
+     145.90 |         3473 |         53.36 |       0.6798
+     435.10 |        10356 |        159.13 |       2.0274
+    1268.00 |        30180 |        463.75 |       5.9084
+    2400.00 |        57123 |        877.77 |      11.1832
+    Linear transponder, both stations at the same place (effective carrier = downlink -/+ uplink):
+      V/U or U/V inverting, |435.1 - 145.9| MHz           : +/-   6883 Hz,  105.77 Hz/s,  1.3476 Hz/s^2
+      V/U non-inverting, 435.1 + 145.9 MHz                : +/-  13828 Hz,  212.49 Hz/s,  2.7073 Hz/s^2
+      2 m up / 10 m down non-inverting, 145.9 + 29.45 MHz : +/-   4174 Hz,   64.13 Hz/s,  0.8171 Hz/s^2
+    Time scale: +/-23.80 ppm one way, +/-47.60 ppm through a transponder (co-located); delay one way 1.67 to 8.58 ms
+
+600 km circular, 97.8 deg (CubeSat):  range-rate 6.980 km/s = 23.28 ppm; accel 87.6 m/s^2 = 0.2922 ppm/s; jerk 0.906 m/s^3 = 0.003021 ppm/s^2
+    MHz     | +/- shift Hz | max rate Hz/s | max 2nd derivative Hz/s^2
+      29.45 |          686 |          8.61 |       0.0890
+     145.90 |         3397 |         42.63 |       0.4407
+     435.10 |        10130 |        127.14 |       1.3144
+    1268.00 |        29522 |        370.52 |       3.8305
+    2400.00 |        55877 |        701.30 |       7.2501
+    Linear transponder, both stations at the same place (effective carrier = downlink -/+ uplink):
+      V/U or U/V inverting, |435.1 - 145.9| MHz           : +/-   6733 Hz,   84.51 Hz/s,  0.8736 Hz/s^2
+      V/U non-inverting, 435.1 + 145.9 MHz                : +/-  13527 Hz,  169.77 Hz/s,  1.7551 Hz/s^2
+      2 m up / 10 m down non-inverting, 145.9 + 29.45 MHz : +/-   4082 Hz,   51.24 Hz/s,  0.5297 Hz/s^2
+    Time scale: +/-23.28 ppm one way, +/-46.56 ppm through a transponder (co-located); delay one way 2.03 to 9.44 ms
+
+800 km circular, 98.6 deg:  range-rate 6.708 km/s = 22.38 ppm; accel 63.2 m/s^2 = 0.2108 ppm/s; jerk 0.485 m/s^3 = 0.001617 ppm/s^2
+    MHz     | +/- shift Hz | max rate Hz/s | max 2nd derivative Hz/s^2
+      29.45 |          659 |          6.21 |       0.0476
+     145.90 |         3265 |         30.76 |       0.2360
+     435.10 |         9735 |         91.73 |       0.7037
+    1268.00 |        28372 |        267.33 |       2.0508
+    2400.00 |        53700 |        505.99 |       3.8816
+    Linear transponder, both stations at the same place (effective carrier = downlink -/+ uplink):
+      V/U or U/V inverting, |435.1 - 145.9| MHz           : +/-   6471 Hz,   60.97 Hz/s,  0.4677 Hz/s^2
+      V/U non-inverting, 435.1 + 145.9 MHz                : +/-  13000 Hz,  122.49 Hz/s,  0.9397 Hz/s^2
+      2 m up / 10 m down non-inverting, 145.9 + 29.45 MHz : +/-   3923 Hz,   36.97 Hz/s,  0.2836 Hz/s^2
+    Time scale: +/-22.38 ppm one way, +/-44.75 ppm through a transponder (co-located); delay one way 2.67 to 10.98 ms
+
+800 x 1320 km, 98.5 deg (FO-29-like):  range-rate 6.737 km/s = 22.47 ppm; accel 55.6 m/s^2 = 0.1854 ppm/s; jerk 0.375 m/s^3 = 0.001251 ppm/s^2
+    MHz     | +/- shift Hz | max rate Hz/s | max 2nd derivative Hz/s^2
+      29.45 |          662 |          5.46 |       0.0368
+     145.90 |         3279 |         27.05 |       0.1826
+     435.10 |         9778 |         80.68 |       0.5444
+    1268.00 |        28495 |        235.12 |       1.5866
+    2400.00 |        53934 |        445.03 |       3.0029
+    Linear transponder, both stations at the same place (effective carrier = downlink -/+ uplink):
+      V/U or U/V inverting, |435.1 - 145.9| MHz           : +/-   6499 Hz,   53.63 Hz/s,  0.3619 Hz/s^2
+      V/U non-inverting, 435.1 + 145.9 MHz                : +/-  13057 Hz,  107.73 Hz/s,  0.7270 Hz/s^2
+      2 m up / 10 m down non-inverting, 145.9 + 29.45 MHz : +/-   3941 Hz,   32.52 Hz/s,  0.2194 Hz/s^2
+    Time scale: +/-22.47 ppm one way, +/-44.94 ppm through a transponder (co-located); delay one way 3.06 to 14.36 ms
+
+1175 x 1510 km, 82.5 deg (RS-44-like):  range-rate 6.145 km/s = 20.50 ppm; accel 36.5 m/s^2 = 0.1218 ppm/s; jerk 0.174 m/s^3 = 0.000581 ppm/s^2
+    MHz     | +/- shift Hz | max rate Hz/s | max 2nd derivative Hz/s^2
+      29.45 |          604 |          3.59 |       0.0171
+     145.90 |         2991 |         17.76 |       0.0848
+     435.10 |         8919 |         52.97 |       0.2528
+    1268.00 |        25991 |        154.38 |       0.7367
+    2400.00 |        49195 |        292.20 |       1.3944
+    Linear transponder, both stations at the same place (effective carrier = downlink -/+ uplink):
+      V/U or U/V inverting, |435.1 - 145.9| MHz           : +/-   5928 Hz,   35.21 Hz/s,  0.1680 Hz/s^2
+      V/U non-inverting, 435.1 + 145.9 MHz                : +/-  11909 Hz,   70.74 Hz/s,  0.3376 Hz/s^2
+      2 m up / 10 m down non-inverting, 145.9 + 29.45 MHz : +/-   3594 Hz,   21.35 Hz/s,  0.1019 Hz/s^2
+    Time scale: +/-20.50 ppm one way, +/-41.00 ppm through a transponder (co-located); delay one way 4.05 to 15.47 ms
+
+1450 km circular, 101.9 deg (AO-7-like):  range-rate 5.928 km/s = 19.77 ppm; accel 29.7 m/s^2 = 0.0990 ppm/s; jerk 0.117 m/s^3 = 0.000391 ppm/s^2
+    MHz     | +/- shift Hz | max rate Hz/s | max 2nd derivative Hz/s^2
+      29.45 |          582 |          2.92 |       0.0115
+     145.90 |         2885 |         14.45 |       0.0570
+     435.10 |         8604 |         43.09 |       0.1700
+    1268.00 |        25075 |        125.57 |       0.4953
+    2400.00 |        47460 |        237.66 |       0.9375
+    Linear transponder, both stations at the same place (effective carrier = downlink -/+ uplink):
+      V/U or U/V inverting, |435.1 - 145.9| MHz           : +/-   5719 Hz,   28.64 Hz/s,  0.1130 Hz/s^2
+      V/U non-inverting, 435.1 + 145.9 MHz                : +/-  11489 Hz,   57.53 Hz/s,  0.2269 Hz/s^2
+      2 m up / 10 m down non-inverting, 145.9 + 29.45 MHz : +/-   3468 Hz,   17.36 Hz/s,  0.0685 Hz/s^2
+    Time scale: +/-19.77 ppm one way, +/-39.55 ppm through a transponder (co-located); delay one way 4.84 to 15.13 ms
+
+5800 km circular, 70.2 deg (MEO, IO-117-like):  range-rate 2.866 km/s = 9.56 ppm; accel 2.7 m/s^2 = 0.0089 ppm/s; jerk 0.002 m/s^3 = 0.000006 ppm/s^2
+    MHz     | +/- shift Hz | max rate Hz/s | max 2nd derivative Hz/s^2
+      29.45 |          282 |          0.26 |       0.0002
+     145.90 |         1395 |          1.30 |       0.0009
+     435.10 |         4160 |          3.88 |       0.0026
+    1268.00 |        12123 |         11.32 |       0.0076
+    2400.00 |        22946 |         21.43 |       0.0145
+    Linear transponder, both stations at the same place (effective carrier = downlink -/+ uplink):
+      V/U or U/V inverting, |435.1 - 145.9| MHz           : +/-   2765 Hz,    2.58 Hz/s,  0.0017 Hz/s^2
+      V/U non-inverting, 435.1 + 145.9 MHz                : +/-   5555 Hz,    5.19 Hz/s,  0.0035 Hz/s^2
+      2 m up / 10 m down non-inverting, 145.9 + 29.45 MHz : +/-   1676 Hz,    1.57 Hz/s,  0.0011 Hz/s^2
+    Time scale: +/-9.56 ppm one way, +/-19.12 ppm through a transponder (co-located); delay one way 19.36 to 34.59 ms
+
+300 x 2000 km, 63.4 deg (low-perigee elliptical example):  range-rate 7.326 km/s = 24.44 ppm; accel 112.8 m/s^2 = 0.3761 ppm/s; jerk 1.472 m/s^3 = 0.004911 ppm/s^2
+    MHz     | +/- shift Hz | max rate Hz/s | max 2nd derivative Hz/s^2
+      29.45 |          720 |         11.08 |       0.1446
+     145.90 |         3565 |         54.88 |       0.7165
+     435.10 |        10632 |        163.65 |       2.1367
+    1268.00 |        30986 |        476.93 |       6.2268
+    2400.00 |        58648 |        902.72 |      11.7858
+    Linear transponder, both stations at the same place (effective carrier = downlink -/+ uplink):
+      V/U or U/V inverting, |435.1 - 145.9| MHz           : +/-   7067 Hz,  108.78 Hz/s,  1.4202 Hz/s^2
+      V/U non-inverting, 435.1 + 145.9 MHz                : +/-  14198 Hz,  218.53 Hz/s,  2.8532 Hz/s^2
+      2 m up / 10 m down non-inverting, 145.9 + 29.45 MHz : +/-   4285 Hz,   65.95 Hz/s,  0.8611 Hz/s^2
+    Time scale: +/-24.44 ppm one way, +/-48.87 ppm through a transponder (co-located); delay one way 1.65 to 18.11 ms
+
+250 x 6000 km, 63.4 deg (low-perigee elliptical example):  range-rate 7.699 km/s = 25.68 ppm; accel 89.4 m/s^2 = 0.2981 ppm/s; jerk 0.885 m/s^3 = 0.002951 ppm/s^2
+    MHz     | +/- shift Hz | max rate Hz/s | max 2nd derivative Hz/s^2
+      29.45 |          756 |          8.78 |       0.0869
+     145.90 |         3747 |         43.49 |       0.4306
+     435.10 |        11174 |        129.69 |       1.2840
+    1268.00 |        32563 |        377.95 |       3.7420
+    2400.00 |        61633 |        715.35 |       7.0826
+    Linear transponder, both stations at the same place (effective carrier = downlink -/+ uplink):
+      V/U or U/V inverting, |435.1 - 145.9| MHz           : +/-   7427 Hz,   86.20 Hz/s,  0.8535 Hz/s^2
+      V/U non-inverting, 435.1 + 145.9 MHz                : +/-  14920 Hz,  173.18 Hz/s,  1.7146 Hz/s^2
+      2 m up / 10 m down non-inverting, 145.9 + 29.45 MHz : +/-   4503 Hz,   52.27 Hz/s,  0.5175 Hz/s^2
+    Time scale: +/-25.68 ppm one way, +/-51.36 ppm through a transponder (co-located); delay one way 2.32 to 35.37 ms
+
+====================================================================================================
+TABLE 2b. Constructed worst geometry: an exactly overhead pass, at perigee for the elliptical
+examples. A week's ensemble need not contain it (the 400 km ensemble above peaks at 74.5 deg),
+so the observer is placed under the satellite at perigee (at 40 N where the inclination allows,
+otherwise at the perigee's highest latitude).
+Closed form for comparison, Earth rotation ignored: accel = v_p^2/h_p - mu/r_p^2.
+====================================================================================================
+
+400 km circular, 51.6 deg (space-station-like): observer latitude 40.0 N, max elevation 90.0 deg
+    range-rate 6.937 km/s = 23.14 ppm; accel 127.7 m/s^2 (closed form 138.5) = 0.4261 ppm/s; jerk 1.963 m/s^3
+     145.90 MHz: +/-  3376 Hz,   62.17 Hz/s,  0.9553 Hz/s^2
+     435.10 MHz: +/- 10068 Hz,  185.40 Hz/s,  2.8488 Hz/s^2
+    unit errors at 435.1 MHz (Hz): clock/along-track 1 s: 185.4; station 1 km north: 16.3; station 1 km east: 21.2; orbit 1 km higher: 11.5; node moved 1 km: 16.2
+
+500 km circular, 97.4 deg (low CubeSat): observer latitude 40.0 N, max elevation 90.0 deg
+    range-rate 7.135 km/s = 23.80 ppm; accel 109.7 m/s^2 (closed form 107.6) = 0.3658 ppm/s; jerk 1.398 m/s^3
+     145.90 MHz: +/-  3472 Hz,   53.38 Hz/s,  0.6803 Hz/s^2
+     435.10 MHz: +/- 10355 Hz,  159.18 Hz/s,  2.0287 Hz/s^2
+    unit errors at 435.1 MHz (Hz): clock/along-track 1 s: 159.2; station 1 km north: 21.8; station 1 km east: 4.8; orbit 1 km higher: 9.8; node moved 1 km: 3.7
+
+600 km circular, 97.8 deg (CubeSat): observer latitude 40.0 N, max elevation 90.0 deg
+    range-rate 6.987 km/s = 23.31 ppm; accel 88.9 m/s^2 (closed form 87.1) = 0.2966 ppm/s; jerk 0.932 m/s^3
+     145.90 MHz: +/-  3401 Hz,   43.27 Hz/s,  0.4537 Hz/s^2
+     435.10 MHz: +/- 10141 Hz,  129.05 Hz/s,  1.3530 Hz/s^2
+    unit errors at 435.1 MHz (Hz): clock/along-track 1 s: 129.0; station 1 km north: 18.0; station 1 km east: 4.2; orbit 1 km higher: 8.2; node moved 1 km: 3.2
+
+800 km circular, 98.6 deg: observer latitude 40.0 N, max elevation 90.0 deg
+    range-rate 6.708 km/s = 22.37 ppm; accel 63.2 m/s^2 (closed form 61.7) = 0.2108 ppm/s; jerk 0.485 m/s^3
+     145.90 MHz: +/-  3264 Hz,   30.76 Hz/s,  0.2360 Hz/s^2
+     435.10 MHz: +/-  9735 Hz,   91.73 Hz/s,  0.7037 Hz/s^2
+    unit errors at 435.1 MHz (Hz): clock/along-track 1 s: 91.7; station 1 km north: 13.3; station 1 km east: 3.4; orbit 1 km higher: 6.3; node moved 1 km: 2.6
+
+800 x 1320 km, 98.5 deg (FO-29-like): observer latitude 40.0 N, max elevation 90.0 deg
+    range-rate 6.826 km/s = 22.77 ppm; accel 65.6 m/s^2 (closed form 64.2) = 0.2190 ppm/s; jerk 0.513 m/s^3
+     145.90 MHz: +/-  3322 Hz,   31.95 Hz/s,  0.2498 Hz/s^2
+     435.10 MHz: +/-  9907 Hz,   95.27 Hz/s,  0.7450 Hz/s^2
+    unit errors at 435.1 MHz (Hz): clock/along-track 1 s: 95.3; station 1 km north: 13.5; station 1 km east: 3.4; orbit 1 km higher: 6.5; node moved 1 km: 2.6
+
+1175 x 1510 km, 82.5 deg (RS-44-like): observer latitude 40.0 N, max elevation 90.0 deg
+    range-rate 6.162 km/s = 20.55 ppm; accel 38.3 m/s^2 (closed form 38.9) = 0.1278 ppm/s; jerk 0.190 m/s^3
+     145.90 MHz: +/-  2999 Hz,   18.64 Hz/s,  0.0924 Hz/s^2
+     435.10 MHz: +/-  8943 Hz,   55.59 Hz/s,  0.2755 Hz/s^2
+    unit errors at 435.1 MHz (Hz): clock/along-track 1 s: 55.6; station 1 km north: 8.9; station 1 km east: 1.0; orbit 1 km higher: 4.5; node moved 1 km: 0.8
+
+1450 km circular, 101.9 deg (AO-7-like): observer latitude 40.0 N, max elevation 90.0 deg
+    range-rate 5.928 km/s = 19.77 ppm; accel 29.7 m/s^2 (closed form 28.6) = 0.0990 ppm/s; jerk 0.117 m/s^3
+     145.90 MHz: +/-  2885 Hz,   14.45 Hz/s,  0.0570 Hz/s^2
+     435.10 MHz: +/-  8603 Hz,   43.08 Hz/s,  0.1699 Hz/s^2
+    unit errors at 435.1 MHz (Hz): clock/along-track 1 s: 43.1; station 1 km north: 6.9; station 1 km east: 2.4; orbit 1 km higher: 3.7; node moved 1 km: 1.8
+
+5800 km circular, 70.2 deg (MEO, IO-117-like): observer latitude 40.0 N, max elevation 90.0 deg
+    range-rate 2.654 km/s = 8.85 ppm; accel 2.7 m/s^2 (closed form 3.0) = 0.0090 ppm/s; jerk 0.002 m/s^3
+     145.90 MHz: +/-  1291 Hz,    1.31 Hz/s,  0.0009 Hz/s^2
+     435.10 MHz: +/-  3851 Hz,    3.90 Hz/s,  0.0026 Hz/s^2
+    unit errors at 435.1 MHz (Hz): clock/along-track 1 s: 3.9; station 1 km north: 1.3; station 1 km east: 0.5; orbit 1 km higher: 0.8; node moved 1 km: 0.4
+
+300 x 2000 km, 63.4 deg (low-perigee elliptical example): observer latitude 40.0 N, max elevation 90.0 deg
+    range-rate 7.592 km/s = 25.33 ppm; accel 201.9 m/s^2 (closed form 212.7) = 0.6733 ppm/s; jerk 4.500 m/s^3
+     145.90 MHz: +/-  3695 Hz,   98.24 Hz/s,  2.1901 Hz/s^2
+     435.10 MHz: +/- 11019 Hz,  292.96 Hz/s,  6.5312 Hz/s^2
+    unit errors at 435.1 MHz (Hz): clock/along-track 1 s: 292.9; station 1 km north: 32.0; station 1 km east: 21.3; orbit 1 km higher: 16.2; node moved 1 km: 16.3
+
+250 x 6000 km, 63.4 deg (low-perigee elliptical example): observer latitude 40.0 N, max elevation 90.0 deg
+    range-rate 8.337 km/s = 27.81 ppm; accel 290.4 m/s^2 (closed form 304.6) = 0.9687 ppm/s; jerk 8.505 m/s^3
+     145.90 MHz: +/-  4057 Hz,  141.33 Hz/s,  4.1390 Hz/s^2
+     435.10 MHz: +/- 12099 Hz,  421.47 Hz/s, 12.3434 Hz/s^2
+    unit errors at 435.1 MHz (Hz): clock/along-track 1 s: 421.4; station 1 km north: 41.7; station 1 km east: 27.9; orbit 1 km higher: 20.8; node moved 1 km: 21.4
+
+====================================================================================================
+TABLE 3. Inside one word: uncompensated motion, and what a timing error leaves behind.
+Observer 40 N. 'High' = the pass with the largest range acceleration in the ensemble (near overhead, and near
+perigee for the elliptical orbits); 'mid' = pass nearest 30 deg; 'low' = nearest 12 deg.
+One-way figures; for a transponder scale by (effective carrier)/(carrier) for co-located stations.
+====================================================================================================
+
+  high: 500 km circular, 97.4 deg (low CubeSat), max elevation 88.2 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |               25.5 |                       0.00 |                        0.000
+        1.28 |              203.7 |                       0.24 |                        0.001
+        5.12 |              814.2 |                       4.29 |                        0.106
+       10.24 |             1624.9 |                      17.39 |                        0.890
+       12.80 |             2027.8 |                      27.21 |                        1.750
+       40.00 |             6103.0 |                     258.18 |                       51.104
+      120.00 |            14267.2 |                    1815.77 |                      857.418
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            3.18 |            0.041 |                                      0.10 |                                        0.004
+      0.02 |  12.80 |            3.17 |            0.040 |                                      0.26 |                                        0.028
+      0.02 |  40.00 |            3.05 |            0.038 |                                      0.77 |                                        0.252
+      0.10 |   5.12 |           15.90 |            0.203 |                                      0.52 |                                        0.022
+      0.10 |  12.80 |           15.84 |            0.202 |                                      1.29 |                                        0.140
+      0.10 |  40.00 |           15.25 |            0.192 |                                      3.84 |                                        1.258
+      0.30 |   5.12 |           47.71 |            0.608 |                                      1.56 |                                        0.066
+      0.30 |  12.80 |           47.52 |            0.605 |                                      3.87 |                                        0.419
+      0.30 |  40.00 |           45.76 |            0.576 |                                     11.52 |                                        3.775
+      1.00 |   5.12 |          159.01 |            2.025 |                                      5.18 |                                        0.221
+      1.00 |  12.80 |          158.40 |            2.015 |                                     12.89 |                                        1.398
+      1.00 |  40.00 |          152.52 |            1.920 |                                     38.40 |                                       12.582
+      3.00 |   5.12 |          476.93 |            6.073 |                                     15.55 |                                        0.664
+      3.00 |  12.80 |          475.10 |            6.044 |                                     38.66 |                                        4.190
+      3.00 |  40.00 |          457.47 |            5.757 |                                    115.15 |                                       37.709
+      10.00 |   5.12 |         1585.83 |           20.136 |                                     51.54 |                                        2.185
+      10.00 |  12.80 |         1579.85 |           20.040 |                                    128.20 |                                       13.795
+      10.00 |  40.00 |         1521.75 |           19.099 |                                    381.94 |                                      124.340
+
+  high: 500 km circular, 97.4 deg (low CubeSat), max elevation 88.2 deg, carrier 145.9 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                8.5 |                       0.00 |                        0.000
+        1.28 |               68.3 |                       0.08 |                        0.000
+        5.12 |              273.0 |                       1.44 |                        0.036
+       10.24 |              544.9 |                       5.83 |                        0.298
+       12.80 |              680.0 |                       9.12 |                        0.587
+       40.00 |             2046.5 |                      86.57 |                       17.137
+      120.00 |             4784.2 |                     608.87 |                      287.514
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            1.07 |            0.014 |                                      0.03 |                                        0.001
+      0.02 |  12.80 |            1.06 |            0.014 |                                      0.09 |                                        0.009
+      0.02 |  40.00 |            1.02 |            0.013 |                                      0.26 |                                        0.084
+      0.10 |   5.12 |            5.33 |            0.068 |                                      0.17 |                                        0.007
+      0.10 |  12.80 |            5.31 |            0.068 |                                      0.43 |                                        0.047
+      0.10 |  40.00 |            5.11 |            0.064 |                                      1.29 |                                        0.422
+      0.30 |   5.12 |           16.00 |            0.204 |                                      0.52 |                                        0.022
+      0.30 |  12.80 |           15.94 |            0.203 |                                      1.30 |                                        0.141
+      0.30 |  40.00 |           15.34 |            0.193 |                                      3.86 |                                        1.266
+      1.00 |   5.12 |           53.32 |            0.679 |                                      1.74 |                                        0.074
+      1.00 |  12.80 |           53.12 |            0.676 |                                      4.32 |                                        0.469
+      1.00 |  40.00 |           51.14 |            0.644 |                                     12.88 |                                        4.219
+      3.00 |   5.12 |          159.93 |            2.036 |                                      5.21 |                                        0.223
+      3.00 |  12.80 |          159.31 |            2.027 |                                     12.96 |                                        1.405
+      3.00 |  40.00 |          153.40 |            1.931 |                                     38.61 |                                       12.645
+      10.00 |   5.12 |          531.77 |            6.752 |                                     17.28 |                                        0.733
+      10.00 |  12.80 |          529.76 |            6.720 |                                     42.99 |                                        4.626
+      10.00 |  40.00 |          510.28 |            6.404 |                                    128.07 |                                       41.694
+
+  mid: 500 km circular, 97.4 deg (low CubeSat), max elevation 28.4 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |               13.3 |                       0.00 |                        0.000
+        1.28 |              106.0 |                       0.07 |                        0.000
+        5.12 |              423.9 |                       1.18 |                        0.015
+       10.24 |              847.3 |                       4.79 |                        0.129
+       12.80 |             1058.7 |                       7.50 |                        0.254
+       40.00 |             3273.0 |                      73.10 |                        7.788
+      120.00 |             9000.0 |                     605.87 |                      180.302
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            1.66 |            0.011 |                                      0.03 |                                        0.001
+      0.02 |  12.80 |            1.65 |            0.011 |                                      0.07 |                                        0.004
+      0.02 |  40.00 |            1.64 |            0.011 |                                      0.22 |                                        0.039
+      0.10 |   5.12 |            8.28 |            0.056 |                                      0.14 |                                        0.003
+      0.10 |  12.80 |            8.27 |            0.056 |                                      0.36 |                                        0.020
+      0.10 |  40.00 |            8.18 |            0.055 |                                      1.10 |                                        0.195
+      0.30 |   5.12 |           24.84 |            0.167 |                                      0.43 |                                        0.010
+      0.30 |  12.80 |           24.81 |            0.167 |                                      1.07 |                                        0.061
+      0.30 |  40.00 |           24.54 |            0.165 |                                      3.29 |                                        0.585
+      1.00 |   5.12 |           82.79 |            0.557 |                                      1.43 |                                        0.032
+      1.00 |  12.80 |           82.71 |            0.556 |                                      3.56 |                                        0.203
+      1.00 |  40.00 |           81.81 |            0.549 |                                     10.96 |                                        1.950
+      3.00 |   5.12 |          248.37 |            1.671 |                                      4.28 |                                        0.096
+      3.00 |  12.80 |          248.11 |            1.668 |                                     10.68 |                                        0.609
+      3.00 |  40.00 |          245.43 |            1.646 |                                     32.89 |                                        5.847
+      10.00 |   5.12 |          827.32 |            5.561 |                                     14.24 |                                        0.318
+      10.00 |  12.80 |          826.45 |            5.553 |                                     35.54 |                                        2.024
+      10.00 |  40.00 |          817.57 |            5.478 |                                    109.47 |                                       19.427
+
+  low: 500 km circular, 97.4 deg (low CubeSat), max elevation 12.2 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                8.1 |                       0.00 |                        0.000
+        1.28 |               65.1 |                       0.03 |                        0.000
+        5.12 |              260.3 |                       0.45 |                        0.004
+       10.24 |              520.5 |                       1.82 |                        0.030
+       12.80 |              650.5 |                       2.85 |                        0.059
+       40.00 |             2024.6 |                      27.95 |                        1.828
+      120.00 |             5864.1 |                     243.83 |                       46.672
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            1.02 |            0.004 |                                      0.01 |                                        0.000
+      0.02 |  12.80 |            1.02 |            0.004 |                                      0.03 |                                        0.001
+      0.02 |  40.00 |            1.01 |            0.004 |                                      0.08 |                                        0.009
+      0.10 |   5.12 |            5.08 |            0.021 |                                      0.05 |                                        0.001
+      0.10 |  12.80 |            5.08 |            0.021 |                                      0.14 |                                        0.005
+      0.10 |  40.00 |            5.06 |            0.021 |                                      0.42 |                                        0.046
+      0.30 |   5.12 |           15.25 |            0.063 |                                      0.16 |                                        0.002
+      0.30 |  12.80 |           15.25 |            0.063 |                                      0.41 |                                        0.014
+      0.30 |  40.00 |           15.18 |            0.063 |                                      1.26 |                                        0.138
+      1.00 |   5.12 |           50.84 |            0.211 |                                      0.54 |                                        0.007
+      1.00 |  12.80 |           50.82 |            0.211 |                                      1.35 |                                        0.047
+      1.00 |  40.00 |           50.61 |            0.210 |                                      4.20 |                                        0.459
+      3.00 |   5.12 |          152.52 |            0.634 |                                      1.62 |                                        0.022
+      3.00 |  12.80 |          152.46 |            0.634 |                                      4.06 |                                        0.141
+      3.00 |  40.00 |          151.84 |            0.631 |                                     12.61 |                                        1.378
+      10.00 |   5.12 |          508.28 |            2.113 |                                      5.41 |                                        0.074
+      10.00 |  12.80 |          508.08 |            2.112 |                                     13.52 |                                        0.470
+      10.00 |  40.00 |          505.99 |            2.101 |                                     42.00 |                                        4.588
+
+  high: 800 x 1320 km, 98.5 deg (FO-29-like), max elevation 67.5 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |               12.9 |                       0.00 |                        0.000
+        1.28 |              103.3 |                       0.07 |                        0.000
+        5.12 |              413.0 |                       1.15 |                        0.015
+       10.24 |              825.5 |                       4.68 |                        0.126
+       12.80 |             1031.4 |                       7.33 |                        0.248
+       40.00 |             3188.6 |                      71.43 |                        7.602
+      120.00 |             8766.9 |                     591.90 |                      175.929
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            1.61 |            0.011 |                                      0.03 |                                        0.001
+      0.02 |  12.80 |            1.61 |            0.011 |                                      0.07 |                                        0.004
+      0.02 |  40.00 |            1.59 |            0.011 |                                      0.21 |                                        0.038
+      0.10 |   5.12 |            8.07 |            0.054 |                                      0.14 |                                        0.003
+      0.10 |  12.80 |            8.06 |            0.054 |                                      0.35 |                                        0.020
+      0.10 |  40.00 |            7.97 |            0.054 |                                      1.07 |                                        0.190
+      0.30 |   5.12 |           24.20 |            0.163 |                                      0.42 |                                        0.009
+      0.30 |  12.80 |           24.17 |            0.163 |                                      1.04 |                                        0.059
+      0.30 |  40.00 |           23.91 |            0.161 |                                      3.21 |                                        0.571
+      1.00 |   5.12 |           80.66 |            0.544 |                                      1.39 |                                        0.031
+      1.00 |  12.80 |           80.58 |            0.544 |                                      3.48 |                                        0.198
+      1.00 |  40.00 |           79.71 |            0.536 |                                     10.71 |                                        1.903
+      3.00 |   5.12 |          241.98 |            1.633 |                                      4.18 |                                        0.094
+      3.00 |  12.80 |          241.72 |            1.630 |                                     10.43 |                                        0.595
+      3.00 |  40.00 |          239.11 |            1.608 |                                     32.14 |                                        5.707
+      10.00 |   5.12 |          806.02 |            5.434 |                                     13.91 |                                        0.311
+      10.00 |  12.80 |          805.17 |            5.427 |                                     34.73 |                                        1.975
+      10.00 |  40.00 |          796.50 |            5.353 |                                    106.96 |                                       18.962
+
+  high: 800 x 1320 km, 98.5 deg (FO-29-like), max elevation 67.5 deg, carrier 145.9 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                4.3 |                       0.00 |                        0.000
+        1.28 |               34.6 |                       0.02 |                        0.000
+        5.12 |              138.5 |                       0.39 |                        0.005
+       10.24 |              276.8 |                       1.57 |                        0.042
+       12.80 |              345.9 |                       2.46 |                        0.083
+       40.00 |             1069.2 |                      23.95 |                        2.549
+      120.00 |             2939.7 |                     198.48 |                       58.993
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            0.54 |            0.004 |                                      0.01 |                                        0.000
+      0.02 |  12.80 |            0.54 |            0.004 |                                      0.02 |                                        0.001
+      0.02 |  40.00 |            0.53 |            0.004 |                                      0.07 |                                        0.013
+      0.10 |   5.12 |            2.70 |            0.018 |                                      0.05 |                                        0.001
+      0.10 |  12.80 |            2.70 |            0.018 |                                      0.12 |                                        0.007
+      0.10 |  40.00 |            2.67 |            0.018 |                                      0.36 |                                        0.064
+      0.30 |   5.12 |            8.11 |            0.055 |                                      0.14 |                                        0.003
+      0.30 |  12.80 |            8.11 |            0.055 |                                      0.35 |                                        0.020
+      0.30 |  40.00 |            8.02 |            0.054 |                                      1.08 |                                        0.191
+      1.00 |   5.12 |           27.05 |            0.183 |                                      0.47 |                                        0.010
+      1.00 |  12.80 |           27.02 |            0.182 |                                      1.17 |                                        0.066
+      1.00 |  40.00 |           26.73 |            0.180 |                                      3.59 |                                        0.638
+      3.00 |   5.12 |           81.14 |            0.547 |                                      1.40 |                                        0.031
+      3.00 |  12.80 |           81.05 |            0.547 |                                      3.50 |                                        0.199
+      3.00 |  40.00 |           80.18 |            0.539 |                                     10.78 |                                        1.914
+      10.00 |   5.12 |          270.28 |            1.822 |                                      4.66 |                                        0.104
+      10.00 |  12.80 |          269.99 |            1.820 |                                     11.64 |                                        0.662
+      10.00 |  40.00 |          267.09 |            1.795 |                                     35.87 |                                        6.358
+
+  mid: 800 x 1320 km, 98.5 deg (FO-29-like), max elevation 30.5 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                5.0 |                       0.00 |                        0.000
+        1.28 |               39.8 |                       0.01 |                        0.000
+        5.12 |              159.3 |                       0.19 |                        0.001
+       10.24 |              318.5 |                       0.77 |                        0.009
+       12.80 |              398.1 |                       1.21 |                        0.017
+       40.00 |             1241.8 |                      11.92 |                        0.530
+      120.00 |             3662.7 |                     105.80 |                       14.003
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            0.62 |            0.002 |                                      0.00 |                                        0.000
+      0.02 |  12.80 |            0.62 |            0.002 |                                      0.01 |                                        0.000
+      0.02 |  40.00 |            0.62 |            0.002 |                                      0.04 |                                        0.003
+      0.10 |   5.12 |            3.11 |            0.009 |                                      0.02 |                                        0.000
+      0.10 |  12.80 |            3.11 |            0.009 |                                      0.06 |                                        0.001
+      0.10 |  40.00 |            3.10 |            0.009 |                                      0.18 |                                        0.013
+      0.30 |   5.12 |            9.33 |            0.027 |                                      0.07 |                                        0.001
+      0.30 |  12.80 |            9.33 |            0.027 |                                      0.17 |                                        0.004
+      0.30 |  40.00 |            9.31 |            0.027 |                                      0.54 |                                        0.040
+      1.00 |   5.12 |           31.11 |            0.090 |                                      0.23 |                                        0.002
+      1.00 |  12.80 |           31.11 |            0.090 |                                      0.58 |                                        0.014
+      1.00 |  40.00 |           31.04 |            0.090 |                                      1.79 |                                        0.134
+      3.00 |   5.12 |           93.33 |            0.270 |                                      0.69 |                                        0.006
+      3.00 |  12.80 |           93.31 |            0.270 |                                      1.73 |                                        0.041
+      3.00 |  40.00 |           93.13 |            0.269 |                                      5.38 |                                        0.400
+      10.00 |   5.12 |          311.07 |            0.899 |                                      2.30 |                                        0.021
+      10.00 |  12.80 |          311.01 |            0.899 |                                      5.75 |                                        0.136
+      10.00 |  40.00 |          310.40 |            0.897 |                                     17.93 |                                        1.334
+
+  low: 800 x 1320 km, 98.5 deg (FO-29-like), max elevation 12.0 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                3.1 |                       0.00 |                        0.000
+        1.28 |               25.1 |                       0.00 |                        0.000
+        5.12 |              100.5 |                       0.08 |                        0.000
+       10.24 |              201.1 |                       0.33 |                        0.002
+       12.80 |              251.3 |                       0.51 |                        0.005
+       40.00 |              784.7 |                       5.04 |                        0.145
+      120.00 |             2336.8 |                      45.13 |                        3.909
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            0.39 |            0.001 |                                      0.00 |                                        0.000
+      0.02 |  12.80 |            0.39 |            0.001 |                                      0.00 |                                        0.000
+      0.02 |  40.00 |            0.39 |            0.001 |                                      0.02 |                                        0.001
+      0.10 |   5.12 |            1.96 |            0.004 |                                      0.01 |                                        0.000
+      0.10 |  12.80 |            1.96 |            0.004 |                                      0.02 |                                        0.000
+      0.10 |  40.00 |            1.96 |            0.004 |                                      0.08 |                                        0.004
+      0.30 |   5.12 |            5.89 |            0.011 |                                      0.03 |                                        0.000
+      0.30 |  12.80 |            5.89 |            0.011 |                                      0.07 |                                        0.001
+      0.30 |  40.00 |            5.89 |            0.011 |                                      0.23 |                                        0.011
+      1.00 |   5.12 |           19.64 |            0.038 |                                      0.10 |                                        0.001
+      1.00 |  12.80 |           19.64 |            0.038 |                                      0.24 |                                        0.004
+      1.00 |  40.00 |           19.62 |            0.038 |                                      0.76 |                                        0.037
+      3.00 |   5.12 |           58.91 |            0.114 |                                      0.29 |                                        0.002
+      3.00 |  12.80 |           58.91 |            0.114 |                                      0.73 |                                        0.011
+      3.00 |  40.00 |           58.86 |            0.114 |                                      2.27 |                                        0.110
+      10.00 |   5.12 |          196.36 |            0.379 |                                      0.97 |                                        0.006
+      10.00 |  12.80 |          196.34 |            0.379 |                                      2.43 |                                        0.037
+      10.00 |  40.00 |          196.17 |            0.379 |                                      7.58 |                                        0.366
+
+  high: 1175 x 1510 km, 82.5 deg (RS-44-like), max elevation 87.1 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                8.5 |                       0.00 |                        0.000
+        1.28 |               67.8 |                       0.03 |                        0.000
+        5.12 |              271.2 |                       0.53 |                        0.005
+       10.24 |              542.2 |                       2.17 |                        0.041
+       12.80 |              677.7 |                       3.41 |                        0.081
+       40.00 |             2106.2 |                      33.37 |                        2.515
+      120.00 |             6035.3 |                     287.95 |                       62.935
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            1.06 |            0.005 |                                      0.01 |                                        0.000
+      0.02 |  12.80 |            1.06 |            0.005 |                                      0.03 |                                        0.001
+      0.02 |  40.00 |            1.05 |            0.005 |                                      0.10 |                                        0.013
+      0.10 |   5.12 |            5.30 |            0.025 |                                      0.06 |                                        0.001
+      0.10 |  12.80 |            5.29 |            0.025 |                                      0.16 |                                        0.006
+      0.10 |  40.00 |            5.27 |            0.025 |                                      0.50 |                                        0.063
+      0.30 |   5.12 |           15.89 |            0.076 |                                      0.19 |                                        0.003
+      0.30 |  12.80 |           15.88 |            0.076 |                                      0.48 |                                        0.019
+      0.30 |  40.00 |           15.80 |            0.075 |                                      1.50 |                                        0.190
+      1.00 |   5.12 |           52.97 |            0.253 |                                      0.65 |                                        0.010
+      1.00 |  12.80 |           52.94 |            0.253 |                                      1.62 |                                        0.065
+      1.00 |  40.00 |           52.65 |            0.251 |                                      5.01 |                                        0.632
+      3.00 |   5.12 |          158.90 |            0.758 |                                      1.94 |                                        0.031
+      3.00 |  12.80 |          158.82 |            0.758 |                                      4.85 |                                        0.195
+      3.00 |  40.00 |          157.95 |            0.753 |                                     15.04 |                                        1.895
+      10.00 |   5.12 |          529.49 |            2.526 |                                      6.47 |                                        0.102
+      10.00 |  12.80 |          529.21 |            2.524 |                                     16.15 |                                        0.649
+      10.00 |  40.00 |          526.34 |            2.507 |                                     50.11 |                                        6.307
+
+  high: 1175 x 1510 km, 82.5 deg (RS-44-like), max elevation 87.1 deg, carrier 145.9 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                2.8 |                       0.00 |                        0.000
+        1.28 |               22.7 |                       0.01 |                        0.000
+        5.12 |               90.9 |                       0.18 |                        0.002
+       10.24 |              181.8 |                       0.73 |                        0.014
+       12.80 |              227.2 |                       1.14 |                        0.027
+       40.00 |              706.3 |                      11.19 |                        0.844
+      120.00 |             2023.8 |                      96.56 |                       21.104
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            0.36 |            0.002 |                                      0.00 |                                        0.000
+      0.02 |  12.80 |            0.36 |            0.002 |                                      0.01 |                                        0.000
+      0.02 |  40.00 |            0.35 |            0.002 |                                      0.03 |                                        0.004
+      0.10 |   5.12 |            1.78 |            0.008 |                                      0.02 |                                        0.000
+      0.10 |  12.80 |            1.78 |            0.008 |                                      0.05 |                                        0.002
+      0.10 |  40.00 |            1.77 |            0.008 |                                      0.17 |                                        0.021
+      0.30 |   5.12 |            5.33 |            0.025 |                                      0.07 |                                        0.001
+      0.30 |  12.80 |            5.33 |            0.025 |                                      0.16 |                                        0.007
+      0.30 |  40.00 |            5.30 |            0.025 |                                      0.50 |                                        0.064
+      1.00 |   5.12 |           17.76 |            0.085 |                                      0.22 |                                        0.003
+      1.00 |  12.80 |           17.75 |            0.085 |                                      0.54 |                                        0.022
+      1.00 |  40.00 |           17.66 |            0.084 |                                      1.68 |                                        0.212
+      3.00 |   5.12 |           53.28 |            0.254 |                                      0.65 |                                        0.010
+      3.00 |  12.80 |           53.26 |            0.254 |                                      1.63 |                                        0.065
+      3.00 |  40.00 |           52.97 |            0.252 |                                      5.04 |                                        0.635
+      10.00 |   5.12 |          177.55 |            0.847 |                                      2.17 |                                        0.034
+      10.00 |  12.80 |          177.46 |            0.846 |                                      5.42 |                                        0.217
+      10.00 |  40.00 |          176.49 |            0.841 |                                     16.80 |                                        2.115
+
+  mid: 1175 x 1510 km, 82.5 deg (RS-44-like), max elevation 30.0 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                3.9 |                       0.00 |                        0.000
+        1.28 |               31.4 |                       0.01 |                        0.000
+        5.12 |              125.4 |                       0.12 |                        0.001
+       10.24 |              250.8 |                       0.50 |                        0.005
+       12.80 |              313.5 |                       0.79 |                        0.009
+       40.00 |              978.5 |                       7.78 |                        0.287
+      120.00 |             2901.2 |                      69.42 |                        7.655
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            0.49 |            0.001 |                                      0.00 |                                        0.000
+      0.02 |  12.80 |            0.49 |            0.001 |                                      0.01 |                                        0.000
+      0.02 |  40.00 |            0.49 |            0.001 |                                      0.02 |                                        0.001
+      0.10 |   5.12 |            2.45 |            0.006 |                                      0.02 |                                        0.000
+      0.10 |  12.80 |            2.45 |            0.006 |                                      0.04 |                                        0.001
+      0.10 |  40.00 |            2.45 |            0.006 |                                      0.12 |                                        0.007
+      0.30 |   5.12 |            7.35 |            0.018 |                                      0.05 |                                        0.000
+      0.30 |  12.80 |            7.35 |            0.018 |                                      0.11 |                                        0.002
+      0.30 |  40.00 |            7.34 |            0.018 |                                      0.35 |                                        0.022
+      1.00 |   5.12 |           24.50 |            0.059 |                                      0.15 |                                        0.001
+      1.00 |  12.80 |           24.49 |            0.059 |                                      0.38 |                                        0.007
+      1.00 |  40.00 |           24.46 |            0.059 |                                      1.17 |                                        0.072
+      3.00 |   5.12 |           73.49 |            0.176 |                                      0.45 |                                        0.003
+      3.00 |  12.80 |           73.48 |            0.176 |                                      1.13 |                                        0.022
+      3.00 |  40.00 |           73.38 |            0.176 |                                      3.51 |                                        0.217
+      10.00 |   5.12 |          244.96 |            0.586 |                                      1.50 |                                        0.012
+      10.00 |  12.80 |          244.92 |            0.586 |                                      3.75 |                                        0.074
+      10.00 |  40.00 |          244.60 |            0.585 |                                     11.71 |                                        0.723
+
+  low: 1175 x 1510 km, 82.5 deg (RS-44-like), max elevation 11.9 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                3.2 |                       0.00 |                        0.000
+        1.28 |               25.9 |                       0.00 |                        0.000
+        5.12 |              103.8 |                       0.09 |                        0.000
+       10.24 |              207.5 |                       0.35 |                        0.003
+       12.80 |              259.4 |                       0.55 |                        0.005
+       40.00 |              810.0 |                       5.37 |                        0.158
+      120.00 |             2411.0 |                      48.09 |                        4.235
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            0.41 |            0.001 |                                      0.00 |                                        0.000
+      0.02 |  12.80 |            0.41 |            0.001 |                                      0.01 |                                        0.000
+      0.02 |  40.00 |            0.40 |            0.001 |                                      0.02 |                                        0.001
+      0.10 |   5.12 |            2.03 |            0.004 |                                      0.01 |                                        0.000
+      0.10 |  12.80 |            2.03 |            0.004 |                                      0.03 |                                        0.000
+      0.10 |  40.00 |            2.02 |            0.004 |                                      0.08 |                                        0.004
+      0.30 |   5.12 |            6.08 |            0.012 |                                      0.03 |                                        0.000
+      0.30 |  12.80 |            6.08 |            0.012 |                                      0.08 |                                        0.001
+      0.30 |  40.00 |            6.07 |            0.012 |                                      0.24 |                                        0.012
+      1.00 |   5.12 |           20.27 |            0.040 |                                      0.10 |                                        0.001
+      1.00 |  12.80 |           20.27 |            0.040 |                                      0.26 |                                        0.004
+      1.00 |  40.00 |           20.25 |            0.040 |                                      0.81 |                                        0.040
+      3.00 |   5.12 |           60.81 |            0.121 |                                      0.31 |                                        0.002
+      3.00 |  12.80 |           60.80 |            0.121 |                                      0.78 |                                        0.012
+      3.00 |  40.00 |           60.75 |            0.121 |                                      2.42 |                                        0.119
+      10.00 |   5.12 |          202.68 |            0.404 |                                      1.04 |                                        0.006
+      10.00 |  12.80 |          202.66 |            0.404 |                                      2.59 |                                        0.040
+      10.00 |  40.00 |          202.48 |            0.404 |                                      8.08 |                                        0.397
+
+  high: 1450 km circular, 101.9 deg (AO-7-like), max elevation 88.3 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                6.9 |                       0.00 |                        0.000
+        1.28 |               55.2 |                       0.02 |                        0.000
+        5.12 |              220.6 |                       0.36 |                        0.003
+       10.24 |              441.1 |                       1.46 |                        0.023
+       12.80 |              551.3 |                       2.29 |                        0.045
+       40.00 |             1716.4 |                      22.48 |                        1.403
+      120.00 |             4987.3 |                     196.63 |                       36.035
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            0.86 |            0.003 |                                      0.01 |                                        0.000
+      0.02 |  12.80 |            0.86 |            0.003 |                                      0.02 |                                        0.001
+      0.02 |  40.00 |            0.86 |            0.003 |                                      0.07 |                                        0.007
+      0.10 |   5.12 |            4.31 |            0.017 |                                      0.04 |                                        0.001
+      0.10 |  12.80 |            4.31 |            0.017 |                                      0.11 |                                        0.004
+      0.10 |  40.00 |            4.29 |            0.017 |                                      0.34 |                                        0.035
+      0.30 |   5.12 |           12.93 |            0.051 |                                      0.13 |                                        0.002
+      0.30 |  12.80 |           12.92 |            0.051 |                                      0.33 |                                        0.011
+      0.30 |  40.00 |           12.87 |            0.051 |                                      1.01 |                                        0.106
+      1.00 |   5.12 |           43.08 |            0.170 |                                      0.44 |                                        0.006
+      1.00 |  12.80 |           43.07 |            0.170 |                                      1.09 |                                        0.036
+      1.00 |  40.00 |           42.91 |            0.169 |                                      3.38 |                                        0.353
+      3.00 |   5.12 |          129.25 |            0.510 |                                      1.31 |                                        0.017
+      3.00 |  12.80 |          129.20 |            0.510 |                                      3.26 |                                        0.108
+      3.00 |  40.00 |          128.72 |            0.507 |                                     10.14 |                                        1.058
+      10.00 |   5.12 |          430.72 |            1.698 |                                      4.35 |                                        0.057
+      10.00 |  12.80 |          430.57 |            1.698 |                                     10.86 |                                        0.361
+      10.00 |  40.00 |          428.96 |            1.690 |                                     33.78 |                                        3.524
+
+  high: 1450 km circular, 101.9 deg (AO-7-like), max elevation 88.3 deg, carrier 145.9 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                2.3 |                       0.00 |                        0.000
+        1.28 |               18.5 |                       0.01 |                        0.000
+        5.12 |               74.0 |                       0.12 |                        0.001
+       10.24 |              147.9 |                       0.49 |                        0.008
+       12.80 |              184.9 |                       0.77 |                        0.015
+       40.00 |              575.5 |                       7.54 |                        0.471
+      120.00 |             1672.4 |                      65.93 |                       12.084
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            0.29 |            0.001 |                                      0.00 |                                        0.000
+      0.02 |  12.80 |            0.29 |            0.001 |                                      0.01 |                                        0.000
+      0.02 |  40.00 |            0.29 |            0.001 |                                      0.02 |                                        0.002
+      0.10 |   5.12 |            1.44 |            0.006 |                                      0.01 |                                        0.000
+      0.10 |  12.80 |            1.44 |            0.006 |                                      0.04 |                                        0.001
+      0.10 |  40.00 |            1.44 |            0.006 |                                      0.11 |                                        0.012
+      0.30 |   5.12 |            4.33 |            0.017 |                                      0.04 |                                        0.001
+      0.30 |  12.80 |            4.33 |            0.017 |                                      0.11 |                                        0.004
+      0.30 |  40.00 |            4.32 |            0.017 |                                      0.34 |                                        0.035
+      1.00 |   5.12 |           14.45 |            0.057 |                                      0.15 |                                        0.002
+      1.00 |  12.80 |           14.44 |            0.057 |                                      0.36 |                                        0.012
+      1.00 |  40.00 |           14.39 |            0.057 |                                      1.13 |                                        0.118
+      3.00 |   5.12 |           43.34 |            0.171 |                                      0.44 |                                        0.006
+      3.00 |  12.80 |           43.32 |            0.171 |                                      1.09 |                                        0.036
+      3.00 |  40.00 |           43.16 |            0.170 |                                      3.40 |                                        0.355
+      10.00 |   5.12 |          144.43 |            0.570 |                                      1.46 |                                        0.019
+      10.00 |  12.80 |          144.38 |            0.569 |                                      3.64 |                                        0.121
+      10.00 |  40.00 |          143.84 |            0.567 |                                     11.33 |                                        1.182
+
+  mid: 1450 km circular, 101.9 deg (AO-7-like), max elevation 29.8 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                4.0 |                       0.00 |                        0.000
+        1.28 |               31.8 |                       0.01 |                        0.000
+        5.12 |              127.1 |                       0.13 |                        0.001
+       10.24 |              254.2 |                       0.52 |                        0.005
+       12.80 |              317.7 |                       0.81 |                        0.009
+       40.00 |              991.6 |                       7.95 |                        0.294
+      120.00 |             2939.7 |                      70.90 |                        7.836
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            0.50 |            0.001 |                                      0.00 |                                        0.000
+      0.02 |  12.80 |            0.50 |            0.001 |                                      0.01 |                                        0.000
+      0.02 |  40.00 |            0.50 |            0.001 |                                      0.02 |                                        0.001
+      0.10 |   5.12 |            2.48 |            0.006 |                                      0.02 |                                        0.000
+      0.10 |  12.80 |            2.48 |            0.006 |                                      0.04 |                                        0.001
+      0.10 |  40.00 |            2.48 |            0.006 |                                      0.12 |                                        0.007
+      0.30 |   5.12 |            7.45 |            0.018 |                                      0.05 |                                        0.000
+      0.30 |  12.80 |            7.45 |            0.018 |                                      0.12 |                                        0.002
+      0.30 |  40.00 |            7.44 |            0.018 |                                      0.36 |                                        0.022
+      1.00 |   5.12 |           24.83 |            0.060 |                                      0.15 |                                        0.001
+      1.00 |  12.80 |           24.82 |            0.060 |                                      0.38 |                                        0.008
+      1.00 |  40.00 |           24.79 |            0.060 |                                      1.20 |                                        0.074
+      3.00 |   5.12 |           74.48 |            0.180 |                                      0.46 |                                        0.004
+      3.00 |  12.80 |           74.47 |            0.180 |                                      1.15 |                                        0.023
+      3.00 |  40.00 |           74.37 |            0.179 |                                      3.59 |                                        0.222
+      10.00 |   5.12 |          248.24 |            0.599 |                                      1.53 |                                        0.012
+      10.00 |  12.80 |          248.21 |            0.599 |                                      3.83 |                                        0.075
+      10.00 |  40.00 |          247.87 |            0.598 |                                     11.96 |                                        0.740
+
+  low: 1450 km circular, 101.9 deg (AO-7-like), max elevation 13.5 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                2.9 |                       0.00 |                        0.000
+        1.28 |               23.4 |                       0.00 |                        0.000
+        5.12 |               93.8 |                       0.07 |                        0.000
+       10.24 |              187.5 |                       0.29 |                        0.002
+       12.80 |              234.4 |                       0.45 |                        0.004
+       40.00 |              732.0 |                       4.44 |                        0.120
+      120.00 |             2181.7 |                      39.87 |                        3.228
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            0.37 |            0.001 |                                      0.00 |                                        0.000
+      0.02 |  12.80 |            0.37 |            0.001 |                                      0.00 |                                        0.000
+      0.02 |  40.00 |            0.37 |            0.001 |                                      0.01 |                                        0.001
+      0.10 |   5.12 |            1.83 |            0.003 |                                      0.01 |                                        0.000
+      0.10 |  12.80 |            1.83 |            0.003 |                                      0.02 |                                        0.000
+      0.10 |  40.00 |            1.83 |            0.003 |                                      0.07 |                                        0.003
+      0.30 |   5.12 |            5.49 |            0.010 |                                      0.03 |                                        0.000
+      0.30 |  12.80 |            5.49 |            0.010 |                                      0.06 |                                        0.001
+      0.30 |  40.00 |            5.49 |            0.010 |                                      0.20 |                                        0.009
+      1.00 |   5.12 |           18.32 |            0.033 |                                      0.09 |                                        0.000
+      1.00 |  12.80 |           18.31 |            0.033 |                                      0.21 |                                        0.003
+      1.00 |  40.00 |           18.30 |            0.033 |                                      0.67 |                                        0.030
+      3.00 |   5.12 |           54.95 |            0.100 |                                      0.26 |                                        0.001
+      3.00 |  12.80 |           54.94 |            0.100 |                                      0.64 |                                        0.009
+      3.00 |  40.00 |           54.90 |            0.100 |                                      2.01 |                                        0.091
+      10.00 |   5.12 |          183.15 |            0.335 |                                      0.86 |                                        0.005
+      10.00 |  12.80 |          183.14 |            0.335 |                                      2.14 |                                        0.031
+      10.00 |  40.00 |          183.00 |            0.335 |                                      6.69 |                                        0.302
+
+  high: 300 x 2000 km, 63.4 deg (low-perigee elliptical example), max elevation 89.2 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |               26.2 |                       0.00 |                        0.000
+        1.28 |              209.5 |                       0.26 |                        0.001
+        5.12 |              837.3 |                       4.52 |                        0.114
+       10.24 |             1670.9 |                      18.32 |                        0.951
+       12.80 |             2085.1 |                      28.67 |                        1.870
+       40.00 |             6266.4 |                     271.69 |                       54.474
+      120.00 |            14545.7 |                    1897.00 |                      900.878
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            3.27 |            0.043 |                                      0.11 |                                        0.005
+      0.02 |  12.80 |            3.26 |            0.042 |                                      0.27 |                                        0.030
+      0.02 |  40.00 |            3.13 |            0.040 |                                      0.81 |                                        0.268
+      0.10 |   5.12 |           16.35 |            0.213 |                                      0.55 |                                        0.024
+      0.10 |  12.80 |           16.29 |            0.212 |                                      1.36 |                                        0.149
+      0.10 |  40.00 |           15.66 |            0.202 |                                      4.04 |                                        1.340
+      0.30 |   5.12 |           49.06 |            0.640 |                                      1.64 |                                        0.071
+      0.30 |  12.80 |           48.86 |            0.637 |                                      4.08 |                                        0.448
+      0.30 |  40.00 |           46.98 |            0.606 |                                     12.12 |                                        4.020
+      1.00 |   5.12 |          163.53 |            2.134 |                                      5.46 |                                        0.237
+      1.00 |  12.80 |          162.88 |            2.124 |                                     13.59 |                                        1.494
+      1.00 |  40.00 |          156.61 |            2.019 |                                     40.39 |                                       13.401
+      3.00 |   5.12 |          490.45 |            6.400 |                                     16.38 |                                        0.709
+      3.00 |  12.80 |          488.52 |            6.368 |                                     40.74 |                                        4.478
+      3.00 |  40.00 |          469.73 |            6.055 |                                    121.12 |                                       40.162
+      10.00 |   5.12 |         1630.64 |           21.216 |                                     54.31 |                                        2.334
+      10.00 |  12.80 |         1624.20 |           21.110 |                                    135.06 |                                       14.737
+      10.00 |  40.00 |         1562.29 |           20.084 |                                    401.65 |                                      132.370
+
+  high: 300 x 2000 km, 63.4 deg (low-perigee elliptical example), max elevation 89.2 deg, carrier 145.9 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                8.8 |                       0.00 |                        0.000
+        1.28 |               70.2 |                       0.09 |                        0.000
+        5.12 |              280.8 |                       1.52 |                        0.038
+       10.24 |              560.3 |                       6.14 |                        0.319
+       12.80 |              699.2 |                       9.61 |                        0.627
+       40.00 |             2101.3 |                      91.10 |                       18.267
+      120.00 |             4877.5 |                     636.11 |                      302.087
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            1.10 |            0.014 |                                      0.04 |                                        0.002
+      0.02 |  12.80 |            1.09 |            0.014 |                                      0.09 |                                        0.010
+      0.02 |  40.00 |            1.05 |            0.014 |                                      0.27 |                                        0.090
+      0.10 |   5.12 |            5.48 |            0.072 |                                      0.18 |                                        0.008
+      0.10 |  12.80 |            5.46 |            0.071 |                                      0.46 |                                        0.050
+      0.10 |  40.00 |            5.25 |            0.068 |                                      1.35 |                                        0.449
+      0.30 |   5.12 |           16.45 |            0.215 |                                      0.55 |                                        0.024
+      0.30 |  12.80 |           16.38 |            0.214 |                                      1.37 |                                        0.150
+      0.30 |  40.00 |           15.75 |            0.203 |                                      4.06 |                                        1.348
+      1.00 |   5.12 |           54.83 |            0.716 |                                      1.83 |                                        0.079
+      1.00 |  12.80 |           54.62 |            0.712 |                                      4.56 |                                        0.501
+      1.00 |  40.00 |           52.51 |            0.677 |                                     13.54 |                                        4.494
+      3.00 |   5.12 |          164.46 |            2.146 |                                      5.49 |                                        0.238
+      3.00 |  12.80 |          163.81 |            2.135 |                                     13.66 |                                        1.501
+      3.00 |  40.00 |          157.51 |            2.030 |                                     40.61 |                                       13.467
+      10.00 |   5.12 |          546.80 |            7.114 |                                     18.21 |                                        0.783
+      10.00 |  12.80 |          544.63 |            7.079 |                                     45.29 |                                        4.942
+      10.00 |  40.00 |          523.87 |            6.735 |                                    134.68 |                                       44.387
+
+  mid: 300 x 2000 km, 63.4 deg (low-perigee elliptical example), max elevation 29.9 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |               13.2 |                       0.00 |                        0.000
+        1.28 |              105.7 |                       0.07 |                        0.000
+        5.12 |              422.8 |                       1.17 |                        0.015
+       10.24 |              845.0 |                       4.76 |                        0.125
+       12.80 |             1055.8 |                       7.46 |                        0.246
+       40.00 |             3265.0 |                      72.67 |                        7.558
+      120.00 |             8997.6 |                     603.62 |                      175.702
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            1.65 |            0.011 |                                      0.03 |                                        0.001
+      0.02 |  12.80 |            1.65 |            0.011 |                                      0.07 |                                        0.004
+      0.02 |  40.00 |            1.63 |            0.011 |                                      0.22 |                                        0.038
+      0.10 |   5.12 |            8.26 |            0.055 |                                      0.14 |                                        0.003
+      0.10 |  12.80 |            8.25 |            0.055 |                                      0.35 |                                        0.020
+      0.10 |  40.00 |            8.16 |            0.055 |                                      1.09 |                                        0.189
+      0.30 |   5.12 |           24.77 |            0.166 |                                      0.43 |                                        0.009
+      0.30 |  12.80 |           24.74 |            0.166 |                                      1.06 |                                        0.059
+      0.30 |  40.00 |           24.49 |            0.164 |                                      3.27 |                                        0.568
+      1.00 |   5.12 |           82.57 |            0.553 |                                      1.42 |                                        0.031
+      1.00 |  12.80 |           82.48 |            0.553 |                                      3.54 |                                        0.197
+      1.00 |  40.00 |           81.62 |            0.545 |                                     10.90 |                                        1.892
+      3.00 |   5.12 |          247.69 |            1.660 |                                      4.25 |                                        0.093
+      3.00 |  12.80 |          247.43 |            1.658 |                                     10.61 |                                        0.591
+      3.00 |  40.00 |          244.84 |            1.636 |                                     32.70 |                                        5.675
+      10.00 |   5.12 |          825.07 |            5.526 |                                     14.15 |                                        0.309
+      10.00 |  12.80 |          824.23 |            5.519 |                                     35.32 |                                        1.963
+      10.00 |  40.00 |          815.61 |            5.446 |                                    108.84 |                                       18.855
+
+  low: 300 x 2000 km, 63.4 deg (low-perigee elliptical example), max elevation 12.3 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                7.3 |                       0.00 |                        0.000
+        1.28 |               58.2 |                       0.02 |                        0.000
+        5.12 |              232.9 |                       0.37 |                        0.003
+       10.24 |              465.7 |                       1.50 |                        0.022
+       12.80 |              582.1 |                       2.35 |                        0.043
+       40.00 |             1813.0 |                      23.07 |                        1.333
+      120.00 |             5284.5 |                     202.44 |                       34.453
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            0.91 |            0.003 |                                      0.01 |                                        0.000
+      0.02 |  12.80 |            0.91 |            0.003 |                                      0.02 |                                        0.001
+      0.02 |  40.00 |            0.91 |            0.003 |                                      0.07 |                                        0.007
+      0.10 |   5.12 |            4.55 |            0.017 |                                      0.04 |                                        0.001
+      0.10 |  12.80 |            4.55 |            0.017 |                                      0.11 |                                        0.003
+      0.10 |  40.00 |            4.53 |            0.017 |                                      0.35 |                                        0.034
+      0.30 |   5.12 |           13.65 |            0.052 |                                      0.13 |                                        0.002
+      0.30 |  12.80 |           13.64 |            0.052 |                                      0.33 |                                        0.010
+      0.30 |  40.00 |           13.60 |            0.052 |                                      1.04 |                                        0.101
+      1.00 |   5.12 |           45.49 |            0.174 |                                      0.45 |                                        0.005
+      1.00 |  12.80 |           45.48 |            0.174 |                                      1.12 |                                        0.034
+      1.00 |  40.00 |           45.32 |            0.174 |                                      3.47 |                                        0.335
+      3.00 |   5.12 |          136.47 |            0.523 |                                      1.34 |                                        0.016
+      3.00 |  12.80 |          136.43 |            0.523 |                                      3.35 |                                        0.103
+      3.00 |  40.00 |          135.97 |            0.521 |                                     10.41 |                                        1.006
+      10.00 |   5.12 |          454.81 |            1.742 |                                      4.46 |                                        0.054
+      10.00 |  12.80 |          454.66 |            1.742 |                                     11.15 |                                        0.343
+      10.00 |  40.00 |          453.13 |            1.734 |                                     34.67 |                                        3.350
+
+  high: 250 x 6000 km, 63.4 deg (low-perigee elliptical example), max elevation 84.9 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |               20.8 |                       0.00 |                        0.000
+        1.28 |              166.0 |                       0.15 |                        0.001
+        5.12 |              663.7 |                       2.72 |                        0.051
+       10.24 |             1325.8 |                      11.03 |                        0.426
+       12.80 |             1655.7 |                      17.27 |                        0.839
+       40.00 |             5058.9 |                     166.31 |                       25.215
+      120.00 |            12861.1 |                    1275.01 |                      501.283
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            2.59 |            0.026 |                                      0.07 |                                        0.002
+      0.02 |  12.80 |            2.59 |            0.026 |                                      0.16 |                                        0.013
+      0.02 |  40.00 |            2.53 |            0.025 |                                      0.50 |                                        0.125
+      0.10 |   5.12 |           12.96 |            0.128 |                                      0.33 |                                        0.011
+      0.10 |  12.80 |           12.93 |            0.128 |                                      0.82 |                                        0.067
+      0.10 |  40.00 |           12.64 |            0.124 |                                      2.48 |                                        0.627
+      0.30 |   5.12 |           38.89 |            0.385 |                                      0.99 |                                        0.032
+      0.30 |  12.80 |           38.80 |            0.384 |                                      2.46 |                                        0.201
+      0.30 |  40.00 |           37.93 |            0.373 |                                      7.45 |                                        1.880
+      1.00 |   5.12 |          129.63 |            1.283 |                                      3.29 |                                        0.106
+      1.00 |  12.80 |          129.34 |            1.280 |                                      8.19 |                                        0.671
+      1.00 |  40.00 |          126.44 |            1.243 |                                     24.84 |                                        6.266
+      3.00 |   5.12 |          388.84 |            3.849 |                                      9.85 |                                        0.318
+      3.00 |  12.80 |          387.96 |            3.838 |                                     24.56 |                                        2.013
+      3.00 |  40.00 |          379.29 |            3.729 |                                     74.51 |                                       18.787
+      10.00 |   5.12 |         1294.23 |           12.790 |                                     32.74 |                                        1.051
+      10.00 |  12.80 |         1291.35 |           12.753 |                                     81.60 |                                        6.662
+      10.00 |  40.00 |         1262.64 |           12.392 |                                    247.64 |                                       62.199
+
+  high: 250 x 6000 km, 63.4 deg (low-perigee elliptical example), max elevation 84.9 deg, carrier 145.9 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                7.0 |                       0.00 |                        0.000
+        1.28 |               55.7 |                       0.05 |                        0.000
+        5.12 |              222.6 |                       0.91 |                        0.017
+       10.24 |              444.6 |                       3.70 |                        0.143
+       12.80 |              555.2 |                       5.79 |                        0.281
+       40.00 |             1696.4 |                      55.77 |                        8.455
+      120.00 |             4312.7 |                     427.54 |                      168.093
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            0.87 |            0.009 |                                      0.02 |                                        0.001
+      0.02 |  12.80 |            0.87 |            0.009 |                                      0.05 |                                        0.005
+      0.02 |  40.00 |            0.85 |            0.008 |                                      0.17 |                                        0.042
+      0.10 |   5.12 |            4.35 |            0.043 |                                      0.11 |                                        0.004
+      0.10 |  12.80 |            4.34 |            0.043 |                                      0.27 |                                        0.023
+      0.10 |  40.00 |            4.24 |            0.042 |                                      0.83 |                                        0.210
+      0.30 |   5.12 |           13.04 |            0.129 |                                      0.33 |                                        0.011
+      0.30 |  12.80 |           13.01 |            0.129 |                                      0.82 |                                        0.068
+      0.30 |  40.00 |           12.72 |            0.125 |                                      2.50 |                                        0.630
+      1.00 |   5.12 |           43.47 |            0.430 |                                      1.10 |                                        0.036
+      1.00 |  12.80 |           43.37 |            0.429 |                                      2.75 |                                        0.225
+      1.00 |  40.00 |           42.40 |            0.417 |                                      8.33 |                                        2.101
+      3.00 |   5.12 |          130.39 |            1.291 |                                      3.30 |                                        0.107
+      3.00 |  12.80 |          130.09 |            1.287 |                                      8.23 |                                        0.675
+      3.00 |  40.00 |          127.18 |            1.250 |                                     24.99 |                                        6.300
+      10.00 |   5.12 |          433.99 |            4.289 |                                     10.98 |                                        0.352
+      10.00 |  12.80 |          433.02 |            4.277 |                                     27.36 |                                        2.234
+      10.00 |  40.00 |          423.39 |            4.156 |                                     83.04 |                                       20.857
+
+  mid: 250 x 6000 km, 63.4 deg (low-perigee elliptical example), max elevation 29.9 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                9.4 |                       0.00 |                        0.000
+        1.28 |               74.9 |                       0.03 |                        0.000
+        5.12 |              299.6 |                       0.58 |                        0.005
+       10.24 |              599.1 |                       2.36 |                        0.041
+       12.80 |              748.7 |                       3.70 |                        0.081
+       40.00 |             2328.2 |                      36.23 |                        2.525
+      120.00 |             6698.5 |                     313.92 |                       63.675
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            1.17 |            0.005 |                                      0.01 |                                        0.000
+      0.02 |  12.80 |            1.17 |            0.005 |                                      0.04 |                                        0.001
+      0.02 |  40.00 |            1.16 |            0.005 |                                      0.11 |                                        0.013
+      0.10 |   5.12 |            5.85 |            0.027 |                                      0.07 |                                        0.001
+      0.10 |  12.80 |            5.85 |            0.027 |                                      0.18 |                                        0.007
+      0.10 |  40.00 |            5.82 |            0.027 |                                      0.54 |                                        0.063
+      0.30 |   5.12 |           17.56 |            0.082 |                                      0.21 |                                        0.003
+      0.30 |  12.80 |           17.55 |            0.082 |                                      0.53 |                                        0.020
+      0.30 |  40.00 |           17.46 |            0.082 |                                      1.63 |                                        0.190
+      1.00 |   5.12 |           58.52 |            0.274 |                                      0.70 |                                        0.010
+      1.00 |  12.80 |           58.49 |            0.274 |                                      1.75 |                                        0.065
+      1.00 |  40.00 |           58.20 |            0.272 |                                      5.45 |                                        0.634
+      3.00 |   5.12 |          175.55 |            0.823 |                                      2.11 |                                        0.031
+      3.00 |  12.80 |          175.47 |            0.822 |                                      5.26 |                                        0.195
+      3.00 |  40.00 |          174.60 |            0.817 |                                     16.34 |                                        1.903
+      10.00 |   5.12 |          585.00 |            2.741 |                                      7.02 |                                        0.102
+      10.00 |  12.80 |          584.72 |            2.739 |                                     17.53 |                                        0.651
+      10.00 |  40.00 |          581.84 |            2.722 |                                     54.42 |                                        6.333
+
+  low: 250 x 6000 km, 63.4 deg (low-perigee elliptical example), max elevation 12.4 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |                5.2 |                       0.00 |                        0.000
+        1.28 |               41.3 |                       0.01 |                        0.000
+        5.12 |              165.2 |                       0.19 |                        0.001
+       10.24 |              330.4 |                       0.77 |                        0.007
+       12.80 |              412.9 |                       1.20 |                        0.015
+       40.00 |             1288.3 |                      11.83 |                        0.458
+      120.00 |             3810.7 |                     105.35 |                       12.167
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            0.65 |            0.002 |                                      0.00 |                                        0.000
+      0.02 |  12.80 |            0.65 |            0.002 |                                      0.01 |                                        0.000
+      0.02 |  40.00 |            0.64 |            0.002 |                                      0.04 |                                        0.002
+      0.10 |   5.12 |            3.23 |            0.009 |                                      0.02 |                                        0.000
+      0.10 |  12.80 |            3.23 |            0.009 |                                      0.06 |                                        0.001
+      0.10 |  40.00 |            3.22 |            0.009 |                                      0.18 |                                        0.012
+      0.30 |   5.12 |            9.68 |            0.027 |                                      0.07 |                                        0.001
+      0.30 |  12.80 |            9.68 |            0.027 |                                      0.17 |                                        0.004
+      0.30 |  40.00 |            9.66 |            0.027 |                                      0.53 |                                        0.035
+      1.00 |   5.12 |           32.27 |            0.089 |                                      0.23 |                                        0.002
+      1.00 |  12.80 |           32.26 |            0.089 |                                      0.57 |                                        0.012
+      1.00 |  40.00 |           32.21 |            0.089 |                                      1.78 |                                        0.115
+      3.00 |   5.12 |           96.79 |            0.268 |                                      0.69 |                                        0.006
+      3.00 |  12.80 |           96.78 |            0.268 |                                      1.71 |                                        0.035
+      3.00 |  40.00 |           96.62 |            0.267 |                                      5.34 |                                        0.346
+      10.00 |   5.12 |          322.62 |            0.892 |                                      2.28 |                                        0.018
+      10.00 |  12.80 |          322.57 |            0.892 |                                      5.71 |                                        0.118
+      10.00 |  40.00 |          322.04 |            0.890 |                                     17.81 |                                        1.153
+
+  overhead at perigee (Table 2b geometry): 300 x 2000 km, 63.4 deg (low-perigee elliptical example), max elevation 90.0 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |               46.9 |                       0.00 |                        0.000
+        1.28 |              374.9 |                       0.78 |                        0.007
+        5.12 |             1496.5 |                      13.79 |                        0.599
+       10.24 |             2973.6 |                      55.68 |                        4.968
+       12.80 |             3699.1 |                      86.85 |                        9.709
+       40.00 |            10400.5 |                     770.50 |                      249.239
+      120.00 |            18987.4 |                    4104.58 |                     2427.150
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            5.84 |            0.130 |                                      0.33 |                                        0.025
+      0.02 |  12.80 |            5.78 |            0.128 |                                      0.82 |                                        0.154
+      0.02 |  40.00 |            5.20 |            0.112 |                                      2.26 |                                        1.180
+      0.10 |   5.12 |           29.22 |            0.651 |                                      1.67 |                                        0.125
+      0.10 |  12.80 |           28.89 |            0.642 |                                      4.10 |                                        0.772
+      0.10 |  40.00 |           25.98 |            0.559 |                                     11.31 |                                        5.898
+      0.30 |   5.12 |           87.68 |            1.953 |                                      5.00 |                                        0.374
+      0.30 |  12.80 |           86.66 |            1.925 |                                     12.31 |                                        2.316
+      0.30 |  40.00 |           77.93 |            1.677 |                                     33.92 |                                       17.694
+      1.00 |   5.12 |          292.25 |            6.511 |                                     16.66 |                                        1.245
+      1.00 |  12.80 |          288.88 |            6.414 |                                     41.02 |                                        7.715
+      1.00 |  40.00 |          259.79 |            5.590 |                                    113.02 |                                       58.956
+      3.00 |   5.12 |          876.11 |           19.504 |                                     49.92 |                                        3.723
+      3.00 |  12.80 |          866.09 |           19.213 |                                    122.90 |                                       23.073
+      3.00 |  40.00 |          779.03 |           16.748 |                                    338.69 |                                      176.464
+      10.00 |   5.12 |         2898.55 |           63.980 |                                    163.76 |                                       11.952
+      10.00 |  12.80 |         2865.92 |           63.044 |                                    403.28 |                                       74.183
+      10.00 |  40.00 |         2584.30 |           55.115 |                                   1113.70 |                                      572.995
+
+  overhead at perigee (Table 2b geometry): 250 x 6000 km, 63.4 deg (low-perigee elliptical example), max elevation 90.0 deg, carrier 435.1 MHz (one way)
+    Uncompensated signal inside one word (worst word position in the pass):
+      word s | total excursion Hz | max dev. from best line Hz | max dev. from best parabola Hz
+        0.16 |               67.4 |                       0.00 |                        0.000
+        1.28 |              539.3 |                       1.47 |                        0.017
+        5.12 |             2149.8 |                      26.02 |                        1.481
+       10.24 |             4251.6 |                     104.56 |                       12.195
+       12.80 |             5270.7 |                     162.54 |                       23.681
+       40.00 |            13928.5 |                    1355.76 |                      538.519
+      120.00 |            22194.1 |                    6055.13 |                     3747.652
+    After open-loop prediction with a timing error dt (prediction evaluated dt late):
+      dt s | word s | max |offset| Hz | max |drift| Hz/s | max dev. if only an offset is searched Hz | max dev. if offset and drift are searched Hz
+      0.02 |   5.12 |            8.40 |            0.245 |                                      0.63 |                                        0.062
+      0.02 |  12.80 |            8.23 |            0.239 |                                      1.53 |                                        0.375
+      0.02 |  40.00 |            6.96 |            0.192 |                                      3.95 |                                        2.465
+      0.10 |   5.12 |           41.98 |            1.228 |                                      3.14 |                                        0.308
+      0.10 |  12.80 |           41.16 |            1.197 |                                      7.66 |                                        1.872
+      0.10 |  40.00 |           34.78 |            0.961 |                                     19.77 |                                       12.323
+      0.30 |   5.12 |          125.93 |            3.683 |                                      9.43 |                                        0.924
+      0.30 |  12.80 |          123.47 |            3.592 |                                     22.97 |                                        5.615
+      0.30 |  40.00 |          104.33 |            2.882 |                                     59.32 |                                       36.971
+      1.00 |   5.12 |          419.66 |           12.276 |                                     31.42 |                                        3.079
+      1.00 |  12.80 |          411.44 |           11.965 |                                     76.55 |                                       18.717
+      1.00 |  40.00 |          347.73 |            9.603 |                                    197.64 |                                      123.136
+      3.00 |   5.12 |         1257.73 |           36.730 |                                     94.01 |                                        9.182
+      3.00 |  12.80 |         1233.08 |           35.812 |                                    229.13 |                                       55.849
+      3.00 |  40.00 |         1042.64 |           28.758 |                                    591.84 |                                      368.249
+      10.00 |   5.12 |         4138.92 |          119.159 |                                    304.98 |                                       28.708
+      10.00 |  12.80 |         4062.25 |          116.258 |                                    743.75 |                                      175.116
+      10.00 |  40.00 |         3454.44 |           94.024 |                                   1930.19 |                                     1183.481
+
+====================================================================================================
+TABLE 4. Largest change of the predicted one-way Doppler curve at 435.1 MHz for unit errors (Hz).
+Observer 40 N. Scale linearly for other carriers and (for small errors) other error sizes.
+'High' = the pass with the largest range acceleration in the ensemble, as in Table 3.
+====================================================================================================
+
+400 km circular, 51.6 deg (space-station-like)
+  high pass (74.5 deg): clock/along-track 1 s: 178.8; station 1 km north: 15.5; station 1 km east: 21.0; orbit 1 km higher: 10.9; node moved 1 km: 16.1
+  mid  pass (30.7 deg): clock/along-track 1 s: 100.7; station 1 km north: 9.1; station 1 km east: 13.4; orbit 1 km higher: 4.8; node moved 1 km: 10.3
+  low  pass (12.1 deg): clock/along-track 1 s: 54.0; station 1 km north: 3.8; station 1 km east: 8.0; orbit 1 km higher: 2.8; node moved 1 km: 6.2
+
+500 km circular, 97.4 deg (low CubeSat)
+  high pass (88.2 deg): clock/along-track 1 s: 159.1; station 1 km north: 21.8; station 1 km east: 4.9; orbit 1 km higher: 9.8; node moved 1 km: 3.7
+  mid  pass (28.4 deg): clock/along-track 1 s: 82.8; station 1 km north: 11.8; station 1 km east: 4.7; orbit 1 km higher: 4.1; node moved 1 km: 3.6
+  low  pass (12.2 deg): clock/along-track 1 s: 50.8; station 1 km north: 6.7; station 1 km east: 4.4; orbit 1 km higher: 2.7; node moved 1 km: 3.3
+
+600 km circular, 97.8 deg (CubeSat)
+  high pass (80.2 deg): clock/along-track 1 s: 127.1; station 1 km north: 17.8; station 1 km east: 4.3; orbit 1 km higher: 8.1; node moved 1 km: 3.3
+  mid  pass (30.0 deg): clock/along-track 1 s: 70.6; station 1 km north: 10.3; station 1 km east: 4.1; orbit 1 km higher: 3.8; node moved 1 km: 3.1
+  low  pass (11.9 deg): clock/along-track 1 s: 40.7; station 1 km north: 6.1; station 1 km east: 2.5; orbit 1 km higher: 2.5; node moved 1 km: 1.9
+
+800 km circular, 98.6 deg
+  high pass (89.1 deg): clock/along-track 1 s: 91.7; station 1 km north: 13.3; station 1 km east: 3.4; orbit 1 km higher: 6.3; node moved 1 km: 2.6
+  mid  pass (30.0 deg): clock/along-track 1 s: 51.1; station 1 km north: 7.8; station 1 km east: 3.1; orbit 1 km higher: 3.2; node moved 1 km: 2.4
+  low  pass (12.0 deg): clock/along-track 1 s: 30.6; station 1 km north: 4.9; station 1 km east: 2.0; orbit 1 km higher: 2.2; node moved 1 km: 1.5
+
+800 x 1320 km, 98.5 deg (FO-29-like)
+  high pass (67.5 deg): clock/along-track 1 s: 80.7; station 1 km north: 11.8; station 1 km east: 3.4; orbit 1 km higher: 5.5; node moved 1 km: 2.6
+  mid  pass (30.5 deg): clock/along-track 1 s: 31.1; station 1 km north: 4.7; station 1 km east: 3.1; orbit 1 km higher: 2.4; node moved 1 km: 2.3
+  low  pass (12.0 deg): clock/along-track 1 s: 19.6; station 1 km north: 2.9; station 1 km east: 2.5; orbit 1 km higher: 1.8; node moved 1 km: 1.9
+
+1175 x 1510 km, 82.5 deg (RS-44-like)
+  high pass (87.1 deg): clock/along-track 1 s: 53.0; station 1 km north: 8.6; station 1 km east: 0.9; orbit 1 km higher: 4.3; node moved 1 km: 0.7
+  mid  pass (30.0 deg): clock/along-track 1 s: 24.5; station 1 km north: 4.3; station 1 km east: 1.6; orbit 1 km higher: 2.2; node moved 1 km: 1.3
+  low  pass (11.9 deg): clock/along-track 1 s: 20.3; station 1 km north: 3.4; station 1 km east: 1.8; orbit 1 km higher: 1.9; node moved 1 km: 1.4
+
+1450 km circular, 101.9 deg (AO-7-like)
+  high pass (88.3 deg): clock/along-track 1 s: 43.1; station 1 km north: 6.9; station 1 km east: 2.4; orbit 1 km higher: 3.7; node moved 1 km: 1.8
+  mid  pass (29.8 deg): clock/along-track 1 s: 24.8; station 1 km north: 4.4; station 1 km east: 1.8; orbit 1 km higher: 2.2; node moved 1 km: 1.4
+  low  pass (13.5 deg): clock/along-track 1 s: 18.3; station 1 km north: 2.6; station 1 km east: 2.6; orbit 1 km higher: 1.7; node moved 1 km: 2.0
+
+5800 km circular, 70.2 deg (MEO, IO-117-like)
+  high pass (72.8 deg): clock/along-track 1 s: 3.9; station 1 km north: 1.3; station 1 km east: 0.3; orbit 1 km higher: 0.8; node moved 1 km: 0.2
+  mid  pass (28.6 deg): clock/along-track 1 s: 2.7; station 1 km north: 1.0; station 1 km east: 0.5; orbit 1 km higher: 0.6; node moved 1 km: 0.3
+  low  pass (11.0 deg): clock/along-track 1 s: 2.0; station 1 km north: 0.8; station 1 km east: 0.6; orbit 1 km higher: 0.5; node moved 1 km: 0.4
+
+300 x 2000 km, 63.4 deg (low-perigee elliptical example)
+  high pass (89.2 deg): clock/along-track 1 s: 163.7; station 1 km north: 18.9; station 1 km east: 12.5; orbit 1 km higher: 10.8; node moved 1 km: 9.5
+  mid  pass (29.9 deg): clock/along-track 1 s: 82.6; station 1 km north: 10.5; station 1 km east: 6.9; orbit 1 km higher: 4.5; node moved 1 km: 5.3
+  low  pass (12.3 deg): clock/along-track 1 s: 45.5; station 1 km north: 6.2; station 1 km east: 3.6; orbit 1 km higher: 2.7; node moved 1 km: 2.8
+
+250 x 6000 km, 63.4 deg (low-perigee elliptical example)
+  high pass (84.9 deg): clock/along-track 1 s: 129.7; station 1 km north: 14.0; station 1 km east: 9.5; orbit 1 km higher: 9.6; node moved 1 km: 7.2
+  mid  pass (29.9 deg): clock/along-track 1 s: 58.5; station 1 km north: 7.3; station 1 km east: 4.3; orbit 1 km higher: 4.0; node moved 1 km: 3.3
+  low  pass (12.4 deg): clock/along-track 1 s: 32.3; station 1 km north: 4.3; station 1 km east: 2.1; orbit 1 km higher: 2.4; node moved 1 km: 1.6

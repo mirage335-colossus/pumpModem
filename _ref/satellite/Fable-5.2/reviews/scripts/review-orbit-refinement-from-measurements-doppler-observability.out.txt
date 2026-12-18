@@ -1,0 +1,312 @@
+TABLE 1  Pass geometry and Doppler (circular orbit, non-rotating spherical Earth)
+  el_min for AOS/LOS = 5 deg.  f_D = -f * rdot / c.
+  h_km maxEl  rho_TCA  dur_s  |rdot|max  acc_TCA  2-way delay ms   145.95 MHz        435.65 MHz       Hz per 0.1 s bias at TCA
+        deg     km           km/s      m/s^2    TCA    AOS      +-Hz   Hz/s      +-Hz    Hz/s      145.95   435.65
+   500   10     1695    333    4.159      30.8   11.3   13.9     2025   15.0      6044   44.7       1.50    4.47
+   500   30      909    513    6.506      58.8    6.1   13.9     3167   28.6      9454   85.4       2.86    8.54
+   500   60      571    547    6.968      94.2    3.8   13.9     3392   45.9     10126  136.9       4.59   13.69
+   500   85      502    552    7.034     107.2    3.3   13.9     3424   52.2     10221  155.8       5.22   15.58
+   800   10     2366    430    3.574      19.7   15.8   18.6     1740    9.6      5194   28.7       0.96    2.87
+   800   30     1395    694    5.939      34.9    9.3   18.6     2891   17.0      8630   50.7       1.70    5.07
+   800   60      907    754    6.510      54.3    6.1   18.6     3169   26.4      9460   78.9       2.64    7.89
+   800   85      803    763    6.596      61.5    5.4   18.6     3211   29.9      9586   89.4       2.99    8.94
+  1400   10     3479    596    2.828      10.9   23.2   26.2     1377    5.3      4110   15.8       0.53    1.58
+  1400   30     2287   1011    5.045      17.8   15.3   26.2     2456    8.7      7332   25.8       0.87    2.58
+  1400   60     1571   1126    5.730      26.6   10.5   26.2     2790   13.0      8327   38.7       1.30    3.87
+  1400   85     1404   1145    5.846      29.9    9.4   26.2     2846   14.6      8496   43.5       1.46    4.35
+
+TABLE 2  One-pass, one-station beacon Doppler: 1-sigma of the time bias t0 [s]
+  for sigma_f = 1 Hz per independent 1-s sample (scale linearly with sigma_f).
+  Columns are the parameters solved for together with t0:
+    A: t0 only   B: t0,f0   C: t0,f0,x   D: t0,f0,x,f1   E: t0,f0,x,f1,h
+  'need' = sigma_f [Hz] that would give sigma(t0) = 0.1 s in case D.
+  f=145.95 MHz  h= 500 km  max el=15 deg  half-duration= 211 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     422    0.0038    0.0116    0.0116    0.0116    0.0116        8.65
+    AOS .. TCA-60 s       151    0.0077    0.0261    0.0316    0.7966    7.1664        0.13
+    AOS .. TCA            211    0.0053    0.0163    0.0276    0.2109    0.7026        0.47
+    AOS .. TCA+60 s       271    0.0043    0.0141    0.0209    0.0682    0.1010        1.47
+    TCA +-60 s            121    0.0052    0.1244    0.1244    0.1244    0.1244        0.80
+    TCA +-30 s             61    0.0071    0.6410    0.6410    0.6410    0.6410        0.16
+    first 120 s           121    0.0097    0.0383    0.0400    1.7847   28.5592        0.06
+  f=145.95 MHz  h= 500 km  max el=45 deg  half-duration= 269 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     538    0.0025    0.0036    0.0036    0.0036    0.0036       27.77
+    AOS .. TCA-60 s       209    0.0078    0.0120    0.0389    0.0440    1.4217        2.27
+    AOS .. TCA            269    0.0035    0.0051    0.0054    0.0185    0.1214        5.42
+    AOS .. TCA+60 s       329    0.0026    0.0041    0.0044    0.0106    0.0160        9.41
+    TCA +-60 s            121    0.0028    0.0184    0.0184    0.0184    0.0184        5.44
+    TCA +-30 s             61    0.0035    0.0778    0.0778    0.0778    0.0778        1.29
+    first 120 s           121    0.0307    0.0716    0.8125    3.3656   38.7872        0.03
+  f=145.95 MHz  h= 500 km  max el=80 deg  half-duration= 276 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     552    0.0021    0.0028    0.0028    0.0028    0.0028       36.27
+    AOS .. TCA-60 s       216    0.0093    0.0127    0.0521    0.0863    1.0721        1.16
+    AOS .. TCA            276    0.0030    0.0039    0.0045    0.0089    0.0771       11.20
+    AOS .. TCA+60 s       336    0.0022    0.0031    0.0032    0.0062    0.0086       16.05
+    TCA +-60 s            121    0.0023    0.0095    0.0095    0.0095    0.0095       10.54
+    TCA +-30 s             61    0.0027    0.0344    0.0344    0.0344    0.0344        2.90
+    first 120 s           121    0.0555    0.1148    1.6413    7.2635    7.3261        0.01
+  f=145.95 MHz  h= 800 km  max el=15 deg  half-duration= 277 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     554    0.0050    0.0182    0.0182    0.0182    0.0182        5.51
+    AOS .. TCA-60 s       217    0.0089    0.0344    0.0683    1.0391    6.2103        0.10
+    AOS .. TCA            277    0.0071    0.0257    0.0512    0.3761    1.1753        0.27
+    AOS .. TCA+60 s       337    0.0060    0.0226    0.0388    0.1544    0.2705        0.65
+    TCA +-60 s            121    0.0082    0.4303    0.4303    0.4303    0.4303        0.23
+    TCA +-30 s             61    0.0113    2.3089    2.3089    2.3089    2.3089        0.04
+    first 120 s           121    0.0153    0.0874    0.0882    9.3895  196.5743        0.01
+  f=145.95 MHz  h= 800 km  max el=45 deg  half-duration= 369 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     738    0.0034    0.0052    0.0052    0.0052    0.0052       19.08
+    AOS .. TCA-60 s       309    0.0074    0.0118    0.0225    0.0449    0.9758        2.23
+    AOS .. TCA            369    0.0048    0.0074    0.0074    0.0355    0.1925        2.82
+    AOS .. TCA+60 s       429    0.0038    0.0062    0.0068    0.0222    0.0454        4.50
+    TCA +-60 s            121    0.0044    0.0680    0.0680    0.0680    0.0680        1.47
+    TCA +-30 s             61    0.0059    0.3362    0.3362    0.3362    0.3362        0.30
+    first 120 s           121    0.0487    0.1531    2.6143   14.9553  205.4058        0.01
+  f=145.95 MHz  h= 800 km  max el=80 deg  half-duration= 381 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     763    0.0029    0.0039    0.0039    0.0039    0.0039       25.40
+    AOS .. TCA-60 s       322    0.0076    0.0105    0.0274    0.0282    0.6801        3.55
+    AOS .. TCA            382    0.0041    0.0056    0.0060    0.0166    0.1176        6.03
+    AOS .. TCA+60 s       442    0.0031    0.0045    0.0047    0.0122    0.0241        8.19
+    TCA +-60 s            121    0.0034    0.0322    0.0322    0.0322    0.0322        3.10
+    TCA +-30 s             61    0.0045    0.1481    0.1481    0.1481    0.1481        0.68
+    first 120 s           121    0.0918    0.2367    5.5601   33.7136   63.0530        0.00
+  f=145.95 MHz  h=1400 km  max el=15 deg  half-duration= 390 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     781    0.0074    0.0333    0.0333    0.0333    0.0333        3.01
+    AOS .. TCA-60 s       331    0.0120    0.0556    0.1497    1.5956    6.9953        0.06
+    AOS .. TCA            391    0.0105    0.0470    0.1122    0.7788    2.2919        0.13
+    AOS .. TCA+60 s       451    0.0094    0.0427    0.0873    0.4063    0.8202        0.25
+    TCA +-60 s            121    0.0150    2.1348    2.1348    2.1348    2.1348        0.05
+    TCA +-30 s             61    0.0210   11.6981   11.6981   11.6981   11.6981        0.01
+    first 120 s           121    0.0270    0.2471    0.6685   75.7332  1988.6400        0.00
+  f=145.95 MHz  h=1400 km  max el=45 deg  half-duration= 546 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)    1092    0.0050    0.0088    0.0088    0.0088    0.0088       11.38
+    AOS .. TCA-60 s       486    0.0089    0.0155    0.0169    0.1184    0.9692        0.84
+    AOS .. TCA            546    0.0071    0.0124    0.0128    0.0835    0.3660        1.20
+    AOS .. TCA+60 s       606    0.0061    0.0109    0.0127    0.0574    0.1470        1.74
+    TCA +-60 s            121    0.0084    0.4149    0.4149    0.4149    0.4149        0.24
+    TCA +-30 s             61    0.0117    2.2206    2.2206    2.2206    2.2206        0.05
+    first 120 s           121    0.0792    0.3573    9.0978   69.2364  2054.6935        0.00
+  f=145.95 MHz  h=1400 km  max el=80 deg  half-duration= 572 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)    1144    0.0044    0.0064    0.0064    0.0064    0.0064       15.59
+    AOS .. TCA-60 s       512    0.0083    0.0122    0.0185    0.0448    0.6048        2.23
+    AOS .. TCA            572    0.0062    0.0091    0.0092    0.0389    0.2163        2.57
+    AOS .. TCA+60 s       632    0.0051    0.0078    0.0082    0.0298    0.0815        3.36
+    TCA +-60 s            121    0.0065    0.1965    0.1965    0.1965    0.1965        0.51
+    TCA +-30 s             61    0.0090    1.0275    1.0275    1.0275    1.0275        0.10
+    first 120 s           121    0.1567    0.5118   20.3563  177.8250  300.4896        0.00
+  f=435.65 MHz  h= 500 km  max el=15 deg  half-duration= 211 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     422    0.0013    0.0039    0.0039    0.0039    0.0039       25.82
+    AOS .. TCA-60 s       151    0.0026    0.0088    0.0106    0.2669    2.4009        0.37
+    AOS .. TCA            211    0.0018    0.0055    0.0092    0.0707    0.2354        1.42
+    AOS .. TCA+60 s       271    0.0014    0.0047    0.0070    0.0229    0.0338        4.37
+    TCA +-60 s            121    0.0017    0.0417    0.0417    0.0417    0.0417        2.40
+    TCA +-30 s             61    0.0024    0.2148    0.2148    0.2148    0.2148        0.47
+    first 120 s           121    0.0033    0.0128    0.0134    0.5979    9.5678        0.17
+  f=435.65 MHz  h= 500 km  max el=45 deg  half-duration= 269 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     538    0.0008    0.0012    0.0012    0.0012    0.0012       82.89
+    AOS .. TCA-60 s       209    0.0026    0.0040    0.0130    0.0148    0.4763        6.78
+    AOS .. TCA            269    0.0012    0.0017    0.0018    0.0062    0.0407       16.17
+    AOS .. TCA+60 s       329    0.0009    0.0014    0.0015    0.0036    0.0054       28.09
+    TCA +-60 s            121    0.0009    0.0062    0.0062    0.0062    0.0062       16.25
+    TCA +-30 s             61    0.0012    0.0261    0.0261    0.0261    0.0261        3.84
+    first 120 s           121    0.0103    0.0240    0.2722    1.1275   12.9943        0.09
+  f=435.65 MHz  h= 500 km  max el=80 deg  half-duration= 276 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     552    0.0007    0.0009    0.0009    0.0009    0.0009      108.25
+    AOS .. TCA-60 s       216    0.0031    0.0043    0.0175    0.0289    0.3592        3.46
+    AOS .. TCA            276    0.0010    0.0013    0.0015    0.0030    0.0258       33.42
+    AOS .. TCA+60 s       336    0.0007    0.0010    0.0011    0.0021    0.0029       47.91
+    TCA +-60 s            121    0.0008    0.0032    0.0032    0.0032    0.0032       31.45
+    TCA +-30 s             61    0.0009    0.0115    0.0115    0.0115    0.0115        8.66
+    first 120 s           121    0.0186    0.0385    0.5499    2.4334    2.4544        0.04
+  f=435.65 MHz  h= 800 km  max el=15 deg  half-duration= 277 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     554    0.0017    0.0061    0.0061    0.0061    0.0061       16.44
+    AOS .. TCA-60 s       217    0.0030    0.0115    0.0229    0.3481    2.0806        0.29
+    AOS .. TCA            277    0.0024    0.0086    0.0172    0.1260    0.3937        0.79
+    AOS .. TCA+60 s       337    0.0020    0.0076    0.0130    0.0517    0.0906        1.93
+    TCA +-60 s            121    0.0027    0.1442    0.1442    0.1442    0.1442        0.69
+    TCA +-30 s             61    0.0038    0.7735    0.7735    0.7735    0.7735        0.13
+    first 120 s           121    0.0051    0.0293    0.0296    3.1457   65.8554        0.03
+  f=435.65 MHz  h= 800 km  max el=45 deg  half-duration= 369 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     738    0.0011    0.0018    0.0018    0.0018    0.0018       56.95
+    AOS .. TCA-60 s       309    0.0025    0.0040    0.0075    0.0151    0.3269        6.64
+    AOS .. TCA            369    0.0016    0.0025    0.0025    0.0119    0.0645        8.40
+    AOS .. TCA+60 s       429    0.0013    0.0021    0.0023    0.0075    0.0152       13.42
+    TCA +-60 s            121    0.0015    0.0228    0.0228    0.0228    0.0228        4.39
+    TCA +-30 s             61    0.0020    0.1126    0.1126    0.1126    0.1126        0.89
+    first 120 s           121    0.0163    0.0513    0.8758    5.0103   68.8137        0.02
+  f=435.65 MHz  h= 800 km  max el=80 deg  half-duration= 381 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     763    0.0010    0.0013    0.0013    0.0013    0.0013       75.81
+    AOS .. TCA-60 s       322    0.0025    0.0035    0.0092    0.0094    0.2278       10.58
+    AOS .. TCA            382    0.0014    0.0019    0.0020    0.0056    0.0394       18.00
+    AOS .. TCA+60 s       442    0.0011    0.0015    0.0016    0.0041    0.0081       24.44
+    TCA +-60 s            121    0.0012    0.0108    0.0108    0.0108    0.0108        9.26
+    TCA +-30 s             61    0.0015    0.0496    0.0496    0.0496    0.0496        2.02
+    first 120 s           121    0.0308    0.0793    1.8627   11.2946   21.1239        0.01
+  f=435.65 MHz  h=1400 km  max el=15 deg  half-duration= 390 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)     781    0.0025    0.0111    0.0111    0.0111    0.0111        8.97
+    AOS .. TCA-60 s       331    0.0040    0.0186    0.0502    0.5345    2.3435        0.19
+    AOS .. TCA            391    0.0035    0.0157    0.0376    0.2609    0.7678        0.38
+    AOS .. TCA+60 s       451    0.0032    0.0143    0.0292    0.1361    0.2748        0.73
+    TCA +-60 s            121    0.0050    0.7152    0.7152    0.7152    0.7152        0.14
+    TCA +-30 s             61    0.0070    3.9190    3.9190    3.9190    3.9190        0.03
+    first 120 s           121    0.0090    0.0828    0.2239   25.3719  666.2282        0.00
+  f=435.65 MHz  h=1400 km  max el=45 deg  half-duration= 546 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)    1092    0.0017    0.0029    0.0029    0.0029    0.0029       33.98
+    AOS .. TCA-60 s       486    0.0030    0.0052    0.0057    0.0397    0.3247        2.52
+    AOS .. TCA            546    0.0024    0.0042    0.0043    0.0280    0.1226        3.58
+    AOS .. TCA+60 s       606    0.0021    0.0037    0.0043    0.0192    0.0493        5.20
+    TCA +-60 s            121    0.0028    0.1390    0.1390    0.1390    0.1390        0.72
+    TCA +-30 s             61    0.0039    0.7439    0.7439    0.7439    0.7439        0.13
+    first 120 s           121    0.0265    0.1197    3.0479   23.1953  688.4101        0.00
+  f=435.65 MHz  h=1400 km  max el=80 deg  half-duration= 572 s
+    window                 n      A         B         C         D         E       need(D) Hz
+    whole pass (el>5)    1144    0.0015    0.0021    0.0021    0.0021    0.0021       46.54
+    AOS .. TCA-60 s       512    0.0028    0.0041    0.0062    0.0150    0.2026        6.67
+    AOS .. TCA            572    0.0021    0.0030    0.0031    0.0130    0.0725        7.68
+    AOS .. TCA+60 s       632    0.0017    0.0026    0.0027    0.0100    0.0273       10.03
+    TCA +-60 s            121    0.0022    0.0658    0.0658    0.0658    0.0658        1.52
+    TCA +-30 s             61    0.0030    0.3442    0.3442    0.3442    0.3442        0.29
+    first 120 s           121    0.0525    0.1715    6.8197   59.5743  100.6465        0.00
+
+TABLE 2b  Correlation structure, whole pass, set E (t0,f0,x,f1,h), 435.65 MHz, h=800 km
+  max el=15: sigma t0=0.0061 s  f0=0.155 Hz  x=9.302 km  f1=0.02032 Hz/s  h=10.156 km  (per 1 Hz noise)
+            corr(t0,f0)=-0.962 corr(t0,x)=-0.004 corr(x,f1)=+0.998 corr(x,h)=-1.000 corr(f1,h)=-0.998 corr(f0,x)=+0.005
+  max el=45: sigma t0=0.0018 s  f0=0.057 Hz  x=0.927 km  f1=0.00185 Hz/s  h=0.631 km  (per 1 Hz noise)
+            corr(t0,f0)=-0.766 corr(t0,x)=-0.000 corr(x,f1)=+0.985 corr(x,h)=-0.999 corr(f1,h)=-0.989 corr(f0,x)=+0.001
+  max el=80: sigma t0=0.0013 s  f0=0.049 Hz  x=2.459 km  f1=0.00117 Hz/s  h=0.352 km  (per 1 Hz noise)
+            corr(t0,f0)=-0.675 corr(t0,x)=-0.001 corr(x,f1)=+0.978 corr(x,h)=-0.999 corr(f1,h)=-0.983 corr(f0,x)=+0.002
+
+TABLE 2c  1-sigma of the cross-track offset x [km] per 1 Hz noise, whole pass, by what else is free
+  (h fixed means the height / mean motion is taken from the prediction)
+  f MHz    h_km maxEl   t0,f0,x    t0,f0,x,f1   t0,f0,x,f1,h   and sigma(f1) Hz/s in the 4-parameter fit
+  145.95   500   15      0.060      0.203       14.523        0.00135
+  145.95   500   45      0.045      0.063        1.929        0.00038
+  145.95   500   80      0.157      0.190        5.683        0.00032
+  145.95   800   15      0.078      0.326       27.766        0.00112
+  145.95   800   45      0.058      0.090        2.768        0.00027
+  145.95   800   80      0.202      0.264        7.339        0.00021
+  145.95  1400   15      0.104      0.582       63.876        0.00089
+  145.95  1400   45      0.077      0.144        4.867        0.00018
+  145.95  1400   80      0.273      0.406       11.280        0.00013
+  435.65   500   15      0.020      0.068        4.865        0.00135
+  435.65   500   45      0.015      0.021        0.646        0.00038
+  435.65   500   80      0.053      0.064        1.904        0.00032
+  435.65   800   15      0.026      0.109        9.302        0.00112
+  435.65   800   45      0.019      0.030        0.927        0.00027
+  435.65   800   80      0.068      0.088        2.459        0.00021
+  435.65  1400   15      0.035      0.195       21.399        0.00089
+  435.65  1400   45      0.026      0.048        1.631        0.00018
+  435.65  1400   80      0.091      0.136        3.779        0.00013
+
+TABLE 3  Single-tone frequency Cramer-Rao bound, continuous observation of length T:
+  sigma_f = sqrt( 3 / (2 pi^2 (C/N0) T^3) )   [Hz]   (unknown amplitude, phase, frequency)
+  '*' marks C/N0*T below 10 dB, where a real estimator is not expected to reach the bound
+  (reviewer's conservative flag, not a sourced threshold).
+  C/N0 dBHz    T=0.1      T=0.25     T=0.5      T=1        T=2        T=5        T=10    
+    15        2.1923*   0.5546*   0.1961    0.0693    0.0245    0.0062    0.0022 
+    20        1.2328    0.3119    0.1103    0.0390    0.0138    0.0035    0.0012 
+    25        0.6933    0.1754    0.0620    0.0219    0.0078    0.0020    0.0007 
+    30        0.3898    0.0986    0.0349    0.0123    0.0044    0.0011    0.0004 
+    35        0.2192    0.0555    0.0196    0.0069    0.0025    0.0006    0.0002 
+    40        0.1233    0.0312    0.0110    0.0039    0.0014    0.0003    0.0001 
+    45        0.0693    0.0175    0.0062    0.0022    0.0008    0.0002    0.0001 
+    50        0.0390    0.0099    0.0035    0.0012    0.0004    0.0001    0.0000 
+  Longest coherent time before an uncompensated Doppler rate R smears one FFT bin: T < 1/sqrt(R)
+    R =     1 Hz/s  ->  T < 1.000 s
+    R =     5 Hz/s  ->  T < 0.447 s
+    R =    20 Hz/s  ->  T < 0.224 s
+    R =    60 Hz/s  ->  T < 0.129 s
+    R =   170 Hz/s  ->  T < 0.077 s
+
+TABLE 4  Tone ranging thermal error, DSN 810-005 module 214 eq. (85) with A_c = R_1 = 1:
+  sigma_rho = c / ( f_RC * sqrt(32 pi^2 T P_R/N0) )   one-way range, metres
+  f_RC Hz  P/N0 dBHz   T=1 s     T=10 s    T=60 s
+     300    20         5623.1    1778.2     725.9
+     300    30         1778.2     562.3     229.6
+     300    40          562.3     177.8      72.6
+    1000    20         1686.9     533.5     217.8
+    1000    30          533.5     168.7      68.9
+    1000    40          168.7      53.3      21.8
+    2400    20          702.9     222.3      90.7
+    2400    30          222.3      70.3      28.7
+    2400    40           70.3      22.2       9.1
+  Timing calibration needed in the loop (TX audio -> RF -> RX audio): one-way range error = c*dt/2
+    dt =       1.0 us  ->       0.15 km
+    dt =      20.8 us  ->       3.12 km
+    dt =     100.0 us  ->      14.99 km
+    dt =    1000.0 us  ->     149.90 km
+    dt =   10000.0 us  ->    1498.96 km
+  Time bias from ONE range measurement of accuracy sigma_rho: sigma_t = sigma_rho / |rdot|
+  h_km maxEl   el at meas   |rdot| km/s   sigma_t for sigma_rho = 1 km   5 km   20 km
+   500   15   AOS(5 deg)  5.0 deg   5.305         0.189 s    0.943 s    3.770 s
+   500   15   mid-rise   11.5 deg   3.463         0.289 s    1.444 s    5.775 s
+   500   45   AOS(5 deg)  5.0 deg   6.841         0.146 s    0.731 s    2.924 s
+   500   45   mid-rise   19.9 deg   6.000         0.167 s    0.833 s    3.333 s
+   500   80   AOS(5 deg)  5.0 deg   7.029         0.142 s    0.711 s    2.845 s
+   500   80   mid-rise   21.8 deg   6.535         0.153 s    0.765 s    3.060 s
+   800   15   AOS(5 deg)  5.0 deg   4.659         0.215 s    1.073 s    4.293 s
+   800   15   mid-rise   11.7 deg   2.918         0.343 s    1.714 s    6.855 s
+   800   45   AOS(5 deg)  5.0 deg   6.346         0.158 s    0.788 s    3.152 s
+   800   45   mid-rise   22.0 deg   5.359         0.187 s    0.933 s    3.732 s
+   800   80   AOS(5 deg)  5.0 deg   6.590         0.152 s    0.759 s    3.035 s
+   800   80   mid-rise   24.9 deg   5.979         0.167 s    0.836 s    3.345 s
+  1400   15   AOS(5 deg)  5.0 deg   3.773         0.265 s    1.325 s    5.301 s
+  1400   15   mid-rise   11.9 deg   2.265         0.442 s    2.208 s    8.830 s
+  1400   45   AOS(5 deg)  5.0 deg   5.521         0.181 s    0.906 s    3.622 s
+  1400   45   mid-rise   24.5 deg   4.423         0.226 s    1.130 s    4.522 s
+  1400   80   AOS(5 deg)  5.0 deg   5.838         0.171 s    0.856 s    3.426 s
+  1400   80   mid-rise   29.0 deg   5.099         0.196 s    0.980 s    3.922 s
+
+TABLE 5  Net Doppler of one's own signal returned by a translating transponder
+  inverting:      f_rx - f_d0 = -(rdot/c) * (f_d0 - f_u) + dF*(1 - rdot/c)
+  non-inverting:  f_rx - f_d0 = -(rdot/c) * (f_d0 + f_u) + dF*(1 - rdot/c)
+  (same station up and down, first order in rdot/c; dF = translation-oscillator error)
+  case                         f_u MHz   f_d MHz   equivalent one-way carrier MHz   loop/beacon leverage
+  U/v inverting (AO-73 mid-band)  435.140    145.960     -289.180                      -1.981
+  V/u inverting (RS-44 mid-band)  145.965    435.640     +289.675                      +0.665
+  V/a non-inv. (AO-7 mode A)      145.900     29.450     +175.350                      +5.954
+  S/X non-inv. (QO-100 NB)       2400.250  10489.750   +12890.000                      +1.229
+  Example, |rdot| = 6.5 km/s (low-elevation LEO):
+    U/v inverting (AO-73 mid-band) beacon-like downlink    -3165 Hz, loop    +6270 Hz
+    V/u inverting (RS-44 mid-band) beacon-like downlink    -9445 Hz, loop    -6281 Hz
+    V/a non-inv. (AO-7 mode A)     beacon-like downlink     -639 Hz, loop    -3802 Hz
+  Two probe tones df apart through the same transponder: differential Doppler = -(rdot/c)*df
+    df =  1000 Hz, |rdot| = 6.5 km/s -> 0.0217 Hz (far too small to use; the pair measures group delay instead)
+    df =  2400 Hz, |rdot| = 6.5 km/s -> 0.0520 Hz (far too small to use; the pair measures group delay instead)
+
+TABLE 6  Time bias of laser-ranging predictions, transcribed from Kim et al. (2015), Table 3
+  (STSAT-2C, 300 x 1500 km orbit, 52 passes in 2015; KAI = TLE-based predictions,
+   KAS = predictions from laser-ranging orbit determination).  Values in ms.
+  KAI: n=52  min=-1954  max=1898  median|TB|=192  90th pct|TB|=960  count |TB|>100 ms: 40  >1000 ms: 5
+  KAS: n=52  min=-11780  max=3246  median|TB|=398  90th pct|TB|=2026  count |TB|>100 ms: 43  >1000 ms: 12
+  Along-track equivalent at 7.5 km/s: 100 ms = 0.75 km, 1000 ms = 7.5 km
+
+TABLE 7  Order of magnitude of ionospheric range-rate on a pass (from the delay figures in
+  Miller G3RUH, 'Phase III Ranging System': 145 MHz zenith delay 0.4 km night, 2 km day,
+  about three times that at the horizon; delay scales as 1/f^2)
+  night f=145.95 MHz  delay 1.184 -> 0.395 km over 200 s: 3.95 m/s  = 1.92 Hz
+  night f=145.95 MHz  delay 1.184 -> 0.395 km over 400 s: 1.97 m/s  = 0.96 Hz
+  night f=435.65 MHz  delay 0.133 -> 0.044 km over 200 s: 0.44 m/s  = 0.64 Hz
+  night f=435.65 MHz  delay 0.133 -> 0.044 km over 400 s: 0.22 m/s  = 0.32 Hz
+  day   f=145.95 MHz  delay 5.922 -> 1.974 km over 200 s: 19.74 m/s  = 9.61 Hz
+  day   f=145.95 MHz  delay 5.922 -> 1.974 km over 400 s: 9.87 m/s  = 4.81 Hz
+  day   f=435.65 MHz  delay 0.665 -> 0.222 km over 200 s: 2.22 m/s  = 3.22 Hz
+  day   f=435.65 MHz  delay 0.665 -> 0.222 km over 400 s: 1.11 m/s  = 1.61 Hz
+  (magnitude only; the phase path changes with the opposite sign to the group delay, and the
+   effect is antisymmetric about closest approach, like a cross-track or drift error)
+

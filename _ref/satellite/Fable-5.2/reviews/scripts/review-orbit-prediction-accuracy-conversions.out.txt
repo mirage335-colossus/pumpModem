@@ -1,0 +1,192 @@
+==============================================================================
+1. Along-track distance <-> time, circular orbits
+   v = sqrt(mu/r); time shift = along-track error / v
+==============================================================================
+ alt km   v km/s  period min  ground km/s  s per km  km per s
+    300    7.726       90.52        7.379    0.1294     7.726
+    400    7.669       92.56        7.216    0.1304     7.669
+    500    7.613       94.62        7.059    0.1314     7.613
+    600    7.558       96.69        6.908    0.1323     7.558
+    800    7.452      100.87        6.621    0.1342     7.452
+   1000    7.350      105.12        6.354    0.1361     7.350
+   1200    7.252      109.42        6.104    0.1379     7.252
+   1450    7.136      114.88        5.814    0.1401     7.136
+   1500    7.113      115.98        5.759    0.1406     7.113
+
+   Along-track error (km) -> time-of-closest-approach shift (s)
+   alt km |     0.5       1       2       5      10      20      30      50      70     100     200     500    1000
+      400 |    0.07    0.13    0.26    0.65    1.30    2.61    3.91    6.52    9.13   13.04   26.08   65.20  130.40
+      500 |    0.07    0.13    0.26    0.66    1.31    2.63    3.94    6.57    9.20   13.14   26.27   65.68  131.36
+      800 |    0.07    0.13    0.27    0.67    1.34    2.68    4.03    6.71    9.39   13.42   26.84   67.10  134.20
+     1450 |    0.07    0.14    0.28    0.70    1.40    2.80    4.20    7.01    9.81   14.01   28.03   70.07  140.14
+
+==============================================================================
+2. Peak one-way Doppler rate at closest approach (Hz/s) and the frequency
+   error caused by a pure time shift of the whole curve
+   rate_max = f*RE*r*n^2*cos(gamma)/(c*d0)
+==============================================================================
+   145.9 MHz: rows = altitude, columns = maximum elevation of the pass
+   alt km |     90d     60d     45d     30d     20d     10d      5d   (Hz/s)
+      400 |    67.3    58.8    48.9    36.3    27.1    18.3    14.4
+      500 |    52.3    45.8    38.2    28.6    21.6    15.0    12.0
+      800 |    30.0    26.4    22.2    17.0    13.2     9.6     8.0
+     1200 |    18.0    15.9    13.5    10.5     8.4     6.3     5.3
+     1450 |    13.9    12.4    10.5     8.3     6.6     5.1     4.3
+
+   435.6 MHz: rows = altitude, columns = maximum elevation of the pass
+   alt km |     90d     60d     45d     30d     20d     10d      5d   (Hz/s)
+      400 |   201.0   175.7   146.0   108.3    80.9    54.6    43.0
+      500 |   156.2   136.7   114.0    85.3    64.6    44.7    35.8
+      800 |    89.6    78.9    66.4    50.7    39.4    28.6    23.8
+     1200 |    53.6    47.4    40.3    31.3    24.9    18.8    15.9
+     1450 |    41.6    36.9    31.5    24.7    19.8    15.1    12.9
+
+   Largest frequency error over a pass for a time shift dt (direct search),
+   500 km altitude, columns = max elevation 90/45/20/10 deg
+   145.9 MHz
+     dt=  0.02 s ->      1.0      0.8      0.4      0.3  Hz
+     dt=  0.05 s ->      2.6      1.9      1.1      0.7  Hz
+     dt=  0.13 s ->      6.8      5.0      2.8      1.9  Hz
+     dt=  0.50 s ->     26.2     19.1     10.8      7.5  Hz
+     dt=  1.00 s ->     52.3     38.2     21.6     15.0  Hz
+     dt=  2.00 s ->    104.6     76.4     43.3     29.9  Hz
+     dt=  5.00 s ->    261.4    190.9    108.1     74.8  Hz
+     dt= 10.00 s ->    521.7    381.4    216.2    149.6  Hz
+     dt= 30.00 s ->   1532.5   1131.2    646.1    448.1  Hz
+   435.6 MHz
+     dt=  0.02 s ->      3.1      2.3      1.3      0.9  Hz
+     dt=  0.05 s ->      7.8      5.7      3.2      2.2  Hz
+     dt=  0.13 s ->     20.3     14.8      8.4      5.8  Hz
+     dt=  0.50 s ->     78.1     57.0     32.3     22.3  Hz
+     dt=  1.00 s ->    156.2    114.0     64.6     44.7  Hz
+     dt=  2.00 s ->    312.3    228.0    129.2     89.4  Hz
+     dt=  5.00 s ->    780.3    569.9    322.8    223.4  Hz
+     dt= 10.00 s ->   1557.5   1138.6    645.5    446.8  Hz
+     dt= 30.00 s ->   4575.4   3377.3   1929.1   1337.8  Hz
+
+   Peak Doppler itself (500 km, overhead), for scale:
+     145.9 MHz: +/-3350 Hz at the horizon side (t=-600 s)
+     435.6 MHz: +/-10003 Hz at the horizon side (t=-600 s)
+
+   Along-track error that keeps the peak one-way error under a target,
+   overhead pass: ds = target / rate_max * v
+     145.9 MHz  500 km: 3.125 Hz:    60 ms =  0.45 km; 6.25 Hz:   119 ms =  0.91 km; 15.625 Hz:   299 ms =  2.27 km; 31.25 Hz:   597 ms =  4.55 km; 62.5 Hz:  1195 ms =  9.10 km
+     145.9 MHz  800 km: 3.125 Hz:   104 ms =  0.78 km; 6.25 Hz:   208 ms =  1.55 km; 15.625 Hz:   521 ms =  3.88 km; 31.25 Hz:  1041 ms =  7.76 km; 62.5 Hz:  2082 ms = 15.52 km
+     145.9 MHz 1450 km: 3.125 Hz:   224 ms =  1.60 km; 6.25 Hz:   449 ms =  3.20 km; 15.625 Hz:  1122 ms =  8.01 km; 31.25 Hz:  2244 ms = 16.01 km; 62.5 Hz:  4488 ms = 32.03 km
+     435.6 MHz  500 km: 3.125 Hz:    20 ms =  0.15 km; 6.25 Hz:    40 ms =  0.30 km; 15.625 Hz:   100 ms =  0.76 km; 31.25 Hz:   200 ms =  1.52 km; 62.5 Hz:   400 ms =  3.05 km
+     435.6 MHz  800 km: 3.125 Hz:    35 ms =  0.26 km; 6.25 Hz:    70 ms =  0.52 km; 15.625 Hz:   174 ms =  1.30 km; 31.25 Hz:   349 ms =  2.60 km; 62.5 Hz:   697 ms =  5.20 km
+     435.6 MHz 1450 km: 3.125 Hz:    75 ms =  0.54 km; 6.25 Hz:   150 ms =  1.07 km; 15.625 Hz:   376 ms =  2.68 km; 31.25 Hz:   752 ms =  5.36 km; 62.5 Hz:  1503 ms = 10.73 km
+
+==============================================================================
+3. Observer position and clock
+==============================================================================
+   A station displacement ds along the ground track is equivalent to a time
+   shift ds / (RE*n) (speed of the sub-satellite point).
+      400 km: sub-satellite speed 7.216 km/s -> 1 km = 139 ms
+      500 km: sub-satellite speed 7.059 km/s -> 1 km = 142 ms
+      800 km: sub-satellite speed 6.621 km/s -> 1 km = 151 ms
+     1450 km: sub-satellite speed 5.814 km/s -> 1 km = 172 ms
+
+   Maidenhead cell sizes and worst-case error when the cell centre is used
+   (6 char: 5' lon x 2.5' lat; 8 char: 30" x 15"; 10 char: 1.25" x 0.625")
+   (time equivalents use the 500 km sub-satellite speed 7.06 km/s; Hz values are the
+    overhead-pass peak rates 52.3 Hz/s at 145.9 MHz and 156.2 Hz/s at 435.6 MHz)
+     6-char  lat  0: cell   9.277 x  4.638 km, worst  5.186 km, rms  2.994 km -> worst   734.6 ms =  38.42 / 114.72 Hz
+     6-char  lat 30: cell   8.034 x  4.638 km, worst  4.638 km, rms  2.678 km -> worst   657.1 ms =  34.37 / 102.61 Hz
+     6-char  lat 45: cell   6.560 x  4.638 km, worst  4.017 km, rms  2.319 km -> worst   569.0 ms =  29.76 /  88.86 Hz
+     6-char  lat 60: cell   4.638 x  4.638 km, worst  3.280 km, rms  1.894 km -> worst   464.6 ms =  24.30 /  72.56 Hz
+     8-char  lat  0: cell   0.928 x  0.464 km, worst  0.519 km, rms  0.299 km -> worst    73.5 ms =   3.84 /  11.47 Hz
+     8-char  lat 30: cell   0.803 x  0.464 km, worst  0.464 km, rms  0.268 km -> worst    65.7 ms =   3.44 /  10.26 Hz
+     8-char  lat 45: cell   0.656 x  0.464 km, worst  0.402 km, rms  0.232 km -> worst    56.9 ms =   2.98 /   8.89 Hz
+     8-char  lat 60: cell   0.464 x  0.464 km, worst  0.328 km, rms  0.189 km -> worst    46.5 ms =   2.43 /   7.26 Hz
+     10-char lat  0: cell   0.039 x  0.019 km, worst  0.022 km, rms  0.012 km -> worst     3.1 ms =   0.16 /   0.48 Hz
+     10-char lat 30: cell   0.033 x  0.019 km, worst  0.019 km, rms  0.011 km -> worst     2.7 ms =   0.14 /   0.43 Hz
+     10-char lat 45: cell   0.027 x  0.019 km, worst  0.017 km, rms  0.010 km -> worst     2.4 ms =   0.12 /   0.37 Hz
+     10-char lat 60: cell   0.019 x  0.019 km, worst  0.014 km, rms  0.008 km -> worst     1.9 ms =   0.10 /   0.30 Hz
+
+   Other position sources (assumed error -> equivalent time, 500 km):
+     GNSS fix, 5 m           :     0.71 ms =   0.111 Hz at 435.6 MHz overhead
+     GNSS fix, 10 m          :     1.42 ms =   0.221 Hz at 435.6 MHz overhead
+     phone/map click, 50 m   :     7.08 ms =   1.106 Hz at 435.6 MHz overhead
+     town centre, 5 km       :   708.29 ms = 110.612 Hz at 435.6 MHz overhead
+
+   Clock error is a time shift one-for-one.  Free-running quartz at X ppm:
+       1 ppm ->  0.086 s/day ->   0.60 s/week
+      10 ppm ->  0.864 s/day ->   6.05 s/week
+      20 ppm ->  1.728 s/day ->  12.10 s/week
+      50 ppm ->  4.320 s/day ->  30.24 s/week
+
+==============================================================================
+4. Frames and Earth orientation
+==============================================================================
+   general precession 50.288"/yr x 26.96 yr = 1356" = 0.377 deg
+   RA part ~46.14"/yr -> 0.346 deg ; Dec part ~20.00"/yr -> 0.150 deg
+     treating TEME as J2000/GCRF: up to  41.5 km displacement for satellite at 500 km
+     treating TEME as J2000/GCRF: up to  38.5 km displacement for ground station (equator)
+     as a time shift if fully along-track: up to 5.4 s
+   check against a 2021 data set (J2000 -> 2021.6): 0.277 deg -> 33.3 km at 520 km altitude, equator
+   equation of the equinoxes: up to ~15.8" -> 488 m on the ground -> 69 ms (GAST used in place of GMST)
+   UT1-UTC = 0.1 s ignored:    47 m at the equator -> up to   6.6 ms -> up to  1.03 Hz at 435.6 MHz overhead
+   UT1-UTC = 0.5 s ignored:   233 m at the equator -> up to  32.9 ms -> up to  5.14 Hz at 435.6 MHz overhead
+   UT1-UTC = 0.9 s ignored:   419 m at the equator -> up to  59.3 ms -> up to  9.26 Hz at 435.6 MHz overhead
+   polar motion 0.1" ignored:  3.1 m -> 0.44 ms
+   polar motion 0.3" ignored:  9.3 m -> 1.31 ms
+   polar motion 0.5" ignored: 15.5 m -> 2.19 ms
+   one mishandled leap second: 1 s = 7.61 km along-track at 500 km
+   TLE field quantisation (500 km):
+     epoch 1e-8 day = 0.864 ms -> 6.6 m
+     angles 1e-4 deg -> 12.0 m
+     mean motion 1e-8 rev/day -> 0.43 m/day along-track
+
+==============================================================================
+5. Drag: along-track displacement from a decay rate, and from an unmodelled change
+   ds = (3/4) * (adot/a) * v * t^2   (adot = decay of mean altitude, t since epoch)
+   after the disturbance ends the accumulated da leaves a drift (3/2)*(da/a)*v
+==============================================================================
+   510 km, decay     38 m/day: ds =    2.72 km x t_days^2 -> 1 d     2.7 km, 3 d     24.5 km, 7 d     133.3 km
+   510 km, decay    180 m/day: ds =   12.88 km x t_days^2 -> 1 d    12.9 km, 3 d    115.9 km, 7 d     631.2 km
+   400 km, decay    100 m/day: ds =    7.33 km x t_days^2 -> 1 d     7.3 km, 3 d     66.0 km, 7 d     359.2 km
+   400 km, decay    500 m/day: ds =   36.66 km x t_days^2 -> 1 d    36.7 km, 3 d    329.9 km, 7 d    1796.2 km
+   300 km, decay   2000 m/day: ds =  149.93 km x t_days^2 -> 1 d   149.9 km, 3 d   1349.4 km, 7 d    7346.6 km
+
+   Storm example (decay 38 -> 180 m/day, one satellite, Parker & Linares 2024; 510 km assumed):
+     unmodelled part after 0.5 d of storm:    2.5 km =  0.33 s
+     unmodelled part after 1.0 d of storm:   10.2 km =  1.34 s
+     unmodelled part after 1.5 d of storm:   22.9 km =  3.01 s
+     unmodelled part after 2.0 d of storm:   40.6 km =  5.34 s
+     after a 2-day storm: da = 284 m -> continuing drift 40.6 km/day = 5.3 s/day
+
+   Fractional density error eps over the prediction span scales the drag term:
+   error = eps * (ndot/2 [rev/day^2]) * 2*pi*a * t^2
+     417 km, ndot/2 = 1.0e-4      drag term   4.27 km/day^2 | eps=0.15: 0.6/5.8/31.4/125.5 | eps=0.50: 2.1/19.2/104.6/418.4 | eps=1.00: 4.3/38.4/209.2/836.8  km at 1/3/7/14 d
+     450 km, 3.0e-4               drag term  12.87 km/day^2 | eps=0.15: 1.9/17.4/94.6/378.4 | eps=0.50: 6.4/57.9/315.3/1261.3 | eps=1.00: 12.9/115.8/630.7/2522.7  km at 1/3/7/14 d
+     550 km, 5.0e-5               drag term   2.18 km/day^2 | eps=0.15: 0.3/2.9/16.0/64.0 | eps=0.50: 1.1/9.8/53.3/213.3 | eps=1.00: 2.2/19.6/106.7/426.6  km at 1/3/7/14 d
+     800 km, 3.0e-6               drag term   0.14 km/day^2 | eps=0.15: 0.0/0.2/1.0/4.0 | eps=0.50: 0.1/0.6/3.3/13.3 | eps=1.00: 0.1/1.2/6.6/26.5  km at 1/3/7/14 d
+     1450 km, 4.0e-7              drag term   0.02 km/day^2 | eps=0.15: 0.0/0.0/0.1/0.6 | eps=0.50: 0.0/0.1/0.5/1.9 | eps=1.00: 0.0/0.2/1.0/3.9  km at 1/3/7/14 d
+
+==============================================================================
+6. Manoeuvres: along-track drift after an in-track velocity change dv
+   drift = 3 * dv * t  (secular term of the Clohessy-Wiltshire solution)
+==============================================================================
+   dv = 0.001 m/s ->     0.26 km/day =    0.03 s/day (400 km)
+   dv = 0.010 m/s ->     2.59 km/day =    0.34 s/day (400 km)
+   dv = 0.100 m/s ->    25.92 km/day =    3.38 s/day (400 km)
+   dv = 0.500 m/s ->   129.60 km/day =   16.92 s/day (400 km)
+   dv = 1.000 m/s ->   259.20 km/day =   33.84 s/day (400 km)
+   dv = 2.000 m/s ->   518.40 km/day =   67.68 s/day (400 km)
+
+==============================================================================
+7. Geostationary (QO-100 / Es'hail-2): range-rate scale from small e and i
+   radial velocity amplitude ~ e*a*n ; N-S velocity amplitude ~ i*a*n,
+   projected on the line of sight by ~ RE*sin(lat)/range
+==============================================================================
+   e = 0.0002: radial +/-0.61 m/s ->   4.9 Hz up,  21.5 Hz down,  26.4 Hz both legs
+   e = 0.0005: radial +/-1.54 m/s ->  12.3 Hz up,  53.8 Hz down,  66.1 Hz both legs
+   e = 0.0008: radial +/-2.46 m/s ->  19.7 Hz up,  86.1 Hz down, 105.8 Hz both legs
+   i = 0.02 deg: N-S +/- 1.07 m/s, line of sight at 50 deg lat +/-0.14 m/s ->   5.9 Hz both legs
+   i = 0.10 deg: N-S +/- 5.37 m/s, line of sight at 50 deg lat +/-0.68 m/s ->  29.3 Hz both legs
+   i = 0.33 deg: N-S +/-17.71 m/s, line of sight at 50 deg lat +/-2.25 m/s ->  96.6 Hz both legs
+   element error giving a    5 km diurnal position oscillation -> ~0.36 m/s ->  15.7 Hz both legs (upper bound: full projection on the line of sight)
+   element error giving a   20 km diurnal position oscillation -> ~1.46 m/s ->  62.7 Hz both legs (upper bound: full projection on the line of sight)
+   element error giving a   50 km diurnal position oscillation -> ~3.65 m/s -> 156.8 Hz both legs (upper bound: full projection on the line of sight)
+   peak diurnal Doppler rate for a 100 Hz amplitude: 0.0073 Hz/s

@@ -1,0 +1,477 @@
+
+====================================================================================================
+1. Free-space path loss relative to zenith, and time above elevation (overhead pass)
+====================================================================================================
+h_sat  period  v_orb   pass>0deg  pass>10deg | extra FSPL vs zenith at el = 0, 5, 10, 20, 30, 45 deg
+  420   92.8m   7.66    10.4 min     6.4 min |  15.0  12.9  11.0   7.8   5.3   2.8 dB
+  500   94.5m   7.62    11.5 min     7.4 min |  14.2  12.4  10.6   7.6   5.2   2.7 dB
+  800  100.7m   7.46    15.3 min    10.6 min |  12.3  10.8   9.4   6.9   4.8   2.6 dB
+ 1000  105.0m   7.35    17.6 min    12.6 min |  11.4  10.1   8.8   6.5   4.6   2.5 dB
+ 1340  112.3m   7.19    21.4 min    15.9 min |  10.2   9.1   8.0   6.0   4.3   2.3 dB
+ 1450  114.7m   7.14    22.6 min    17.0 min |   9.9   8.8   7.8   5.9   4.2   2.3 dB
+
+====================================================================================================
+2. Pierce-point scan speed, Fresnel scale and corner frequency (thin shell 350 km)
+====================================================================================================
+Check against Crane (1974): 1000 km satellite, el 18 deg, shell 300 km in his case:
+  he quotes ray speed ~1.0 km/s perpendicular to the line of sight, Fresnel zone 0.7 km
+  (400 MHz) and 1.1 km (150 MHz), spectra flattening at 1.5 Hz and 0.9 Hz.
+
+h_sat  el  side | v_ipp  v_perp  z1    z2    z_eff | f_MHz: Fresnel sqrt(lam*z) [m] / corner freq v_perp/sqrt(lam*z) [Hz]
+  500  10  S   |  6.66   2.39   1303   391   301 | 29.5:  1749 m /  1.37 Hz ; 145.9:   786 m /  3.04 Hz ; 435.6:   455 m /  5.25 Hz ; 1269:   267 m /  8.96 Hz ; 2400:   194 m / 12.32 Hz ; 10450:    93 m / 25.70 Hz
+  500  20  S   |  6.04   2.74    875   317   233 | 29.5:  1538 m /  1.78 Hz ; 145.9:   692 m /  3.97 Hz ; 435.6:   400 m /  6.85 Hz ; 1269:   235 m / 11.70 Hz ; 2400:   171 m / 16.09 Hz ; 10450:    82 m / 33.57 Hz
+  500  45  S   |  5.48   4.06    483   200   142 | 29.5:  1200 m /  3.39 Hz ; 145.9:   539 m /  7.53 Hz ; 435.6:   312 m / 13.01 Hz ; 1269:   183 m / 22.21 Hz ; 2400:   133 m / 30.54 Hz ; 10450:    64 m / 63.73 Hz
+  500  85  S   |  5.33   5.31    351   151   105 | 29.5:  1035 m /  5.14 Hz ; 145.9:   465 m / 11.42 Hz ; 435.6:   269 m / 19.74 Hz ; 1269:   158 m / 33.68 Hz ; 2400:   115 m / 46.32 Hz ; 10450:    55 m / 96.66 Hz
+
+  800  10  S   |  5.55   1.99   1304  1063   586 | 29.5:  2439 m /  0.82 Hz ; 145.9:  1097 m /  1.81 Hz ; 435.6:   635 m /  3.13 Hz ; 1269:   372 m /  5.35 Hz ; 2400:   270 m /  7.35 Hz ; 10450:   130 m / 15.34 Hz
+  800  20  S   |  4.47   2.03    875   893   442 | 29.5:  2119 m /  0.96 Hz ; 145.9:   953 m /  2.13 Hz ; 435.6:   552 m /  3.68 Hz ; 1269:   323 m /  6.29 Hz ; 2400:   235 m /  8.65 Hz ; 10450:   113 m / 18.04 Hz
+  800  45  S   |  3.51   2.61    483   592   266 | 29.5:  1644 m /  1.59 Hz ; 145.9:   739 m /  3.53 Hz ; 435.6:   428 m /  6.09 Hz ; 1269:   251 m / 10.40 Hz ; 2400:   182 m / 14.30 Hz ; 10450:    87 m / 29.83 Hz
+  800  85  S   |  3.26   3.25    351   451   198 | 29.5:  1417 m /  2.30 Hz ; 145.9:   637 m /  5.11 Hz ; 435.6:   369 m /  8.82 Hz ; 1269:   216 m / 15.06 Hz ; 2400:   157 m / 20.71 Hz ; 10450:    75 m / 43.21 Hz
+
+ 1000  10  S   |  5.08   1.82   1304  1459   689 | 29.5:  2645 m /  0.69 Hz ; 145.9:  1189 m /  1.53 Hz ; 435.6:   688 m /  2.65 Hz ; 1269:   403 m /  4.52 Hz ; 2400:   293 m /  6.21 Hz ; 10450:   141 m / 12.96 Hz
+ 1000  20  S   |  3.90   1.77    876  1245   514 | 29.5:  2286 m /  0.77 Hz ; 145.9:  1028 m /  1.72 Hz ; 435.6:   595 m /  2.98 Hz ; 1269:   349 m /  5.08 Hz ; 2400:   253 m /  6.99 Hz ; 10450:   121 m / 14.58 Hz
+ 1000  45  S   |  2.85   2.11    483   847   307 | 29.5:  1768 m /  1.20 Hz ; 145.9:   795 m /  2.66 Hz ; 435.6:   460 m /  4.59 Hz ; 1269:   270 m /  7.84 Hz ; 2400:   196 m / 10.78 Hz ; 10450:    94 m / 22.50 Hz
+ 1000  85  S   |  2.58   2.57    351   652   228 | 29.5:  1523 m /  1.69 Hz ; 145.9:   685 m /  3.75 Hz ; 435.6:   396 m /  6.48 Hz ; 1269:   232 m / 11.05 Hz ; 2400:   169 m / 15.20 Hz ; 10450:    81 m / 31.72 Hz
+
+ 1340  10  S   |  4.50   1.61   1303  2073   800 | 29.5:  2851 m /  0.57 Hz ; 145.9:  1282 m /  1.26 Hz ; 435.6:   742 m /  2.17 Hz ; 1269:   435 m /  3.71 Hz ; 2400:   316 m /  5.10 Hz ; 10450:   151 m / 10.65 Hz
+ 1340  20  S   |  3.26   1.48    875  1805   589 | 29.5:  2447 m /  0.60 Hz ; 145.9:  1100 m /  1.34 Hz ; 435.6:   637 m /  2.32 Hz ; 1269:   373 m /  3.97 Hz ; 2400:   271 m /  5.45 Hz ; 10450:   130 m / 11.38 Hz
+ 1340  45  S   |  2.16   1.61    483  1270   350 | 29.5:  1885 m /  0.85 Hz ; 145.9:   848 m /  1.90 Hz ; 435.6:   491 m /  3.28 Hz ; 1269:   287 m /  5.59 Hz ; 2400:   209 m /  7.69 Hz ; 10450:   100 m / 16.04 Hz
+ 1340  85  S   |  1.88   1.87    351   993   259 | 29.5:  1624 m /  1.15 Hz ; 145.9:   730 m /  2.57 Hz ; 435.6:   423 m /  4.43 Hz ; 1269:   248 m /  7.57 Hz ; 2400:   180 m / 10.41 Hz ; 10450:    86 m / 21.72 Hz
+
+ 1450  10  S   |  4.35   1.56   1303  2260   826 | 29.5:  2898 m /  0.54 Hz ; 145.9:  1303 m /  1.20 Hz ; 435.6:   754 m /  2.07 Hz ; 1269:   442 m /  3.53 Hz ; 2400:   321 m /  4.85 Hz ; 10450:   154 m / 10.12 Hz
+ 1450  20  S   |  3.10   1.41    875  1978   607 | 29.5:  2483 m /  0.57 Hz ; 145.9:  1117 m /  1.26 Hz ; 435.6:   646 m /  2.18 Hz ; 1269:   379 m /  3.72 Hz ; 2400:   275 m /  5.12 Hz ; 10450:   132 m / 10.68 Hz
+ 1450  45  S   |  2.01   1.49    483  1405   359 | 29.5:  1911 m /  0.78 Hz ; 145.9:   859 m /  1.74 Hz ; 435.6:   497 m /  3.00 Hz ; 1269:   291 m /  5.12 Hz ; 2400:   212 m /  7.04 Hz ; 10450:   102 m / 14.70 Hz
+ 1450  85  S   |  1.73   1.72    351  1103   266 | 29.5:  1646 m /  1.05 Hz ; 145.9:   740 m /  2.32 Hz ; 435.6:   428 m /  4.02 Hz ; 1269:   251 m /  6.85 Hz ; 2400:   182 m /  9.43 Hz ; 10450:    87 m / 19.67 Hz
+
+Side pass at closest approach (satellite velocity entirely across the line of sight):
+  v_perp = v_orb * z1 / range (similar triangles, apex at the receiver)
+h_sat  max el | v_perp  z_eff | corner freq [Hz] at 29.5 / 145.9 / 435.6 / 1269 / 2400 / 10450 MHz
+  500     10  |  5.86    301 |  3.35 /  7.45 / 12.87 / 21.97 / 30.21 / 63.04
+  500     20  |  5.59    233 |  3.63 /  8.08 / 13.97 / 23.84 / 32.78 / 68.40
+  500     45  |  5.38    142 |  4.49 /  9.98 / 17.24 / 29.43 / 40.47 / 84.45
+  800     10  |  4.11    585 |  1.68 /  3.74 /  6.47 / 11.04 / 15.19 / 31.69
+  800     20  |  3.69    442 |  1.74 /  3.87 /  6.69 / 11.42 / 15.71 / 32.78
+  800     45  |  3.35    266 |  2.04 /  4.53 /  7.83 / 13.37 / 18.38 / 38.36
+ 1000     10  |  3.47    688 |  1.31 /  2.92 /  5.04 /  8.60 / 11.83 / 24.69
+ 1000     20  |  3.04    514 |  1.33 /  2.95 /  5.10 /  8.71 / 11.98 / 25.00
+ 1000     45  |  2.67    307 |  1.51 /  3.36 /  5.81 /  9.91 / 13.63 / 28.44
+ 1340     10  |  2.78    800 |  0.97 /  2.16 /  3.74 /  6.38 /  8.78 / 18.32
+ 1340     20  |  2.35    590 |  0.96 /  2.13 /  3.69 /  6.29 /  8.65 / 18.05
+ 1340     45  |  1.98    350 |  1.05 /  2.33 /  4.03 /  6.89 /  9.47 / 19.76
+ 1450     10  |  2.61    827 |  0.90 /  2.00 /  3.46 /  5.91 /  8.13 / 16.96
+ 1450     20  |  2.19    607 |  0.88 /  1.96 /  3.39 /  5.78 /  7.96 / 16.60
+ 1450     45  |  1.83    359 |  0.96 /  2.12 /  3.67 /  6.26 /  8.61 / 17.98
+
+Note: v_perp is the full geometric scan speed across the line of sight. Field-aligned
+irregularities scanned along the field (meridian passes at low magnetic latitude) give a
+much lower EFFECTIVE velocity; Rogers et al. (2009) found v_eff 200-1630 m/s, mean 730 m/s,
+for a 767 km satellite over Kwajalein. Scale the corner frequencies by v_eff/v_perp.
+
+====================================================================================================
+3. Faraday rotation: total turns, polarisation nulls per pass, fastest null period
+====================================================================================================
+theta = 2.36e-14 * B_L * N_T / f_GHz^2 (P.531-16 eq. 4). Slant N_T = vTEC * obliquity (thin shell).
+Nulls counted as sum(|d theta|)/pi while elevation > 5 deg (linear antenna at both ends, no spin).
+
+--- station: mid-latitude, magnetic latitude 50 N; satellite 1340 km (RS-44-like) and 800 km ---
+ h=1340 km: obliquity*B_L ranges   13.0 ..   92.9 uT; at max elevation   40.7 uT; pass>5deg 18.5 min
+   vTEC   f_MHz | turns at max el | max turns in pass | nulls in pass | shortest null spacing
+      5    29.5 |       8.79      |      20.06        |     35.3      |     20.7 s
+      5   145.9 |       0.36      |       0.82        |      1.4      |    506.3 s
+      5   435.6 |       0.04      |       0.09        |      0.2      |   4513.1 s
+      5  1269.0 |       0.00      |       0.01        |      0.0      |    >5000 s
+     20    29.5 |      35.15      |      80.23        |    141.1      |      5.2 s
+     20   145.9 |       1.44      |       3.28        |      5.8      |    126.6 s
+     20   435.6 |       0.16      |       0.37        |      0.6      |   1128.3 s
+     20  1269.0 |       0.02      |       0.04        |      0.1      |    >5000 s
+     50    29.5 |      87.88      |     200.58        |    352.6      |      2.1 s
+     50   145.9 |       3.59      |       8.20        |     14.4      |     50.6 s
+     50   435.6 |       0.40      |       0.92        |      1.6      |    451.3 s
+     50  1269.0 |       0.05      |       0.11        |      0.2      |   3830.2 s
+    100    29.5 |     175.75      |     401.15        |    705.3      |      1.0 s
+    100   145.9 |       7.19      |      16.40        |     28.8      |     25.3 s
+    100   435.6 |       0.81      |       1.84        |      3.2      |    225.7 s
+    100  1269.0 |       0.09      |       0.22        |      0.4      |   1915.1 s
+ h=800 km: obliquity*B_L ranges   13.0 ..   92.9 uT; at max elevation   40.7 uT; pass>5deg 12.7 min
+   vTEC   f_MHz | turns at max el | max turns in pass | nulls in pass | shortest null spacing
+      5    29.5 |       8.78      |      20.06        |     35.3      |     14.7 s
+      5   145.9 |       0.36      |       0.82        |      1.4      |    360.5 s
+      5   435.6 |       0.04      |       0.09        |      0.2      |   3213.6 s
+      5  1269.0 |       0.00      |       0.01        |      0.0      |    >5000 s
+     20    29.5 |      35.14      |      80.23        |    141.1      |      3.7 s
+     20   145.9 |       1.44      |       3.28        |      5.8      |     90.1 s
+     20   435.6 |       0.16      |       0.37        |      0.6      |    803.4 s
+     20  1269.0 |       0.02      |       0.04        |      0.1      |    >5000 s
+     50    29.5 |      87.84      |     200.58        |    352.6      |      1.5 s
+     50   145.9 |       3.59      |       8.20        |     14.4      |     36.1 s
+     50   435.6 |       0.40      |       0.92        |      1.6      |    321.4 s
+     50  1269.0 |       0.05      |       0.11        |      0.2      |   2727.3 s
+    100    29.5 |     175.68      |     401.15        |    705.3      |      0.7 s
+    100   145.9 |       7.18      |      16.40        |     28.8      |     18.0 s
+    100   435.6 |       0.81      |       1.84        |      3.2      |    160.7 s
+    100  1269.0 |       0.09      |       0.22        |      0.4      |   1363.7 s
+
+--- station: auroral, magnetic latitude 65 N; satellite 1340 km (RS-44-like) and 800 km ---
+ h=1340 km: obliquity*B_L ranges   34.0 ..   89.4 uT; at max elevation   48.2 uT; pass>5deg 18.5 min
+   vTEC   f_MHz | turns at max el | max turns in pass | nulls in pass | shortest null spacing
+      5    29.5 |      10.40      |      19.29        |     25.6      |     25.1 s
+      5   145.9 |       0.43      |       0.79        |      1.0      |    614.2 s
+      5   435.6 |       0.05      |       0.09        |      0.1      |    >5000 s
+      5  1269.0 |       0.01      |       0.01        |      0.0      |    >5000 s
+     20    29.5 |      41.58      |      77.16        |    102.3      |      6.3 s
+     20   145.9 |       1.70      |       3.15        |      4.2      |    153.6 s
+     20   435.6 |       0.19      |       0.35        |      0.5      |   1368.7 s
+     20  1269.0 |       0.02      |       0.04        |      0.1      |    >5000 s
+     50    29.5 |     103.96      |     192.91        |    255.7      |      2.5 s
+     50   145.9 |       4.25      |       7.89        |     10.5      |     61.4 s
+     50   435.6 |       0.48      |       0.88        |      1.2      |    547.5 s
+     50  1269.0 |       0.06      |       0.10        |      0.1      |   4646.5 s
+    100    29.5 |     207.92      |     385.81        |    511.4      |      1.3 s
+    100   145.9 |       8.50      |      15.77        |     20.9      |     30.7 s
+    100   435.6 |       0.95      |       1.77        |      2.3      |    273.7 s
+    100  1269.0 |       0.11      |       0.21        |      0.3      |   2323.2 s
+ h=800 km: obliquity*B_L ranges   34.0 ..   89.4 uT; at max elevation   48.2 uT; pass>5deg 12.7 min
+   vTEC   f_MHz | turns at max el | max turns in pass | nulls in pass | shortest null spacing
+      5    29.5 |      10.39      |      19.29        |     25.6      |     18.7 s
+      5   145.9 |       0.42      |       0.79        |      1.0      |    458.5 s
+      5   435.6 |       0.05      |       0.09        |      0.1      |   4087.2 s
+      5  1269.0 |       0.01      |       0.01        |      0.0      |    >5000 s
+     20    29.5 |      41.57      |      77.16        |    102.3      |      4.7 s
+     20   145.9 |       1.70      |       3.15        |      4.2      |    114.6 s
+     20   435.6 |       0.19      |       0.35        |      0.5      |   1021.8 s
+     20  1269.0 |       0.02      |       0.04        |      0.1      |    >5000 s
+     50    29.5 |     103.94      |     192.91        |    255.7      |      1.9 s
+     50   145.9 |       4.25      |       7.89        |     10.5      |     45.9 s
+     50   435.6 |       0.48      |       0.88        |      1.2      |    408.7 s
+     50  1269.0 |       0.06      |       0.10        |      0.1      |   3468.7 s
+    100    29.5 |     207.87      |     385.81        |    511.4      |      0.9 s
+    100   145.9 |       8.50      |      15.77        |     20.9      |     22.9 s
+    100   435.6 |       0.95      |       1.77        |      2.3      |    204.4 s
+    100  1269.0 |       0.11      |       0.21        |      0.3      |   1734.4 s
+
+--- station: low latitude / anomaly crest, magnetic latitude 15 N; satellite 1340 km (RS-44-like) and 800 km ---
+ h=1340 km: obliquity*B_L ranges  -40.7 ..   77.0 uT; at max elevation   13.8 uT; pass>5deg 18.5 min
+   vTEC   f_MHz | turns at max el | max turns in pass | nulls in pass | shortest null spacing
+      5    29.5 |       2.97      |      16.62        |     50.8      |     17.1 s
+      5   145.9 |       0.12      |       0.68        |      2.1      |    419.4 s
+      5   435.6 |       0.01      |       0.08        |      0.2      |   3738.3 s
+      5  1269.0 |       0.00      |       0.01        |      0.0      |    >5000 s
+     20    29.5 |      11.88      |      66.46        |    203.2      |      4.3 s
+     20   145.9 |       0.49      |       2.72        |      8.3      |    104.8 s
+     20   435.6 |       0.05      |       0.30        |      0.9      |    934.6 s
+     20  1269.0 |       0.01      |       0.04        |      0.1      |    >5000 s
+     50    29.5 |      29.70      |     166.15        |    508.1      |      1.7 s
+     50   145.9 |       1.21      |       6.79        |     20.8      |     41.9 s
+     50   435.6 |       0.14      |       0.76        |      2.3      |    373.8 s
+     50  1269.0 |       0.02      |       0.09        |      0.3      |   3172.7 s
+    100    29.5 |      59.41      |     332.30        |   1016.2      |      0.9 s
+    100   145.9 |       2.43      |      13.59        |     41.5      |     21.0 s
+    100   435.6 |       0.27      |       1.52        |      4.7      |    186.9 s
+    100  1269.0 |       0.03      |       0.18        |      0.5      |   1586.3 s
+ h=800 km: obliquity*B_L ranges  -40.7 ..   77.0 uT; at max elevation   13.7 uT; pass>5deg 12.7 min
+   vTEC   f_MHz | turns at max el | max turns in pass | nulls in pass | shortest null spacing
+      5    29.5 |       2.96      |      16.62        |     50.8      |     11.3 s
+      5   145.9 |       0.12      |       0.68        |      2.1      |    275.6 s
+      5   435.6 |       0.01      |       0.08        |      0.2      |   2457.1 s
+      5  1269.0 |       0.00      |       0.01        |      0.0      |    >5000 s
+     20    29.5 |      11.86      |      66.46        |    203.2      |      2.8 s
+     20   145.9 |       0.48      |       2.72        |      8.3      |     68.9 s
+     20   435.6 |       0.05      |       0.30        |      0.9      |    614.3 s
+     20  1269.0 |       0.01      |       0.04        |      0.1      |    >5000 s
+     50    29.5 |      29.65      |     166.15        |    508.1      |      1.1 s
+     50   145.9 |       1.21      |       6.79        |     20.8      |     27.6 s
+     50   435.6 |       0.14      |       0.76        |      2.3      |    245.7 s
+     50  1269.0 |       0.02      |       0.09        |      0.3      |   2085.3 s
+    100    29.5 |      59.30      |     332.30        |   1016.2      |      0.6 s
+    100   145.9 |       2.42      |      13.59        |     41.5      |     13.8 s
+    100   435.6 |       0.27      |       1.52        |      4.7      |    122.9 s
+    100  1269.0 |       0.03      |       0.18        |      0.5      |   1042.6 s
+
+
+====================================================================================================
+4. Ionospheric (dispersive) Doppler from the changing slant TEC of a smooth ionosphere
+====================================================================================================
+Doppler = 1.345e-7 / f * d(N_slant)/dt ; smooth thin shell, overhead pass. Peak value in pass (el > 5 deg).
+h_sat  vTEC | peak d(obliq)/dt [1/s] | peak ionospheric Doppler [Hz] at 29.5 / 145.9 / 435.6 / 1269 / 2400 MHz
+  500     5 |    0.01043             |   2.378 /   0.481 /   0.161 /   0.055 /   0.029
+  500    20 |    0.01043             |   9.512 /   1.923 /   0.644 /   0.221 /   0.117
+  500    50 |    0.01043             |  23.779 /   4.808 /   1.610 /   0.553 /   0.292
+  500   100 |    0.01043             |  47.558 /   9.616 /   3.221 /   1.106 /   0.585
+  800     5 |    0.00728             |   1.659 /   0.335 /   0.112 /   0.039 /   0.020
+  800    20 |    0.00728             |   6.637 /   1.342 /   0.449 /   0.154 /   0.082
+  800    50 |    0.00728             |  16.592 /   3.355 /   1.124 /   0.386 /   0.204
+  800   100 |    0.00728             |  33.184 /   6.709 /   2.247 /   0.771 /   0.408
+ 1340     5 |    0.00520             |   1.185 /   0.240 /   0.080 /   0.028 /   0.015
+ 1340    20 |    0.00520             |   4.742 /   0.959 /   0.321 /   0.110 /   0.058
+ 1340    50 |    0.00520             |  11.855 /   2.397 /   0.803 /   0.276 /   0.146
+ 1340   100 |    0.00520             |  23.709 /   4.794 /   1.606 /   0.551 /   0.291
+
+Structured ionosphere (illustrative): a TEC gradient of dN [TECU] crossed in dt [s] gives
+    1 TECU in  10 s ->   0.92 Hz at 145.9 MHz,   0.31 Hz at 435.6 MHz
+   10 TECU in  60 s ->   1.54 Hz at 145.9 MHz,   0.51 Hz at 435.6 MHz
+   10 TECU in  10 s ->   9.22 Hz at 145.9 MHz,   3.09 Hz at 435.6 MHz
+   20 TECU in   5 s ->  36.87 Hz at 145.9 MHz,  12.35 Hz at 435.6 MHz
+
+====================================================================================================
+5. Scintillation scaling helpers
+====================================================================================================
+S4 scaling f^-1.5 (weak/moderate only, P.531-16 5.1); sigma_phi scaling 1/f.
+   137.67 ->    145.9 MHz : S4 x   0.917 ; sigma_phi x  0.944 ; Fresnel corner freq x  1.03
+   150.00 ->    145.9 MHz : S4 x   1.042 ; sigma_phi x  1.028 ; Fresnel corner freq x  0.99
+   250.00 ->    145.9 MHz : S4 x   2.243 ; sigma_phi x  1.714 ; Fresnel corner freq x  0.76
+   250.00 ->    435.6 MHz : S4 x   0.435 ; sigma_phi x  0.574 ; Fresnel corner freq x  1.32
+   413.00 ->    435.6 MHz : S4 x   0.923 ; sigma_phi x  0.948 ; Fresnel corner freq x  1.03
+   400.00 ->    435.6 MHz : S4 x   0.880 ; sigma_phi x  0.918 ; Fresnel corner freq x  1.04
+   145.90 ->    435.6 MHz : S4 x   0.194 ; sigma_phi x  0.335 ; Fresnel corner freq x  1.73
+   145.90 ->     29.5 MHz : S4 x  10.999 ; sigma_phi x  4.946 ; Fresnel corner freq x  0.45
+   435.60 ->   1269.0 MHz : S4 x   0.201 ; sigma_phi x  0.343 ; Fresnel corner freq x  1.71
+   435.60 ->   2400.0 MHz : S4 x   0.077 ; sigma_phi x  0.182 ; Fresnel corner freq x  2.35
+   435.60 ->  10450.0 MHz : S4 x   0.009 ; sigma_phi x  0.042 ; Fresnel corner freq x  4.90
+
+P.531-16 eq. (8): Pfluc = 27.5 * S4^1.26 dB (0 <= S4 <= 1)
+  S4 = 0.1 -> peak-to-peak   1.5 dB
+  S4 = 0.2 -> peak-to-peak   3.6 dB
+  S4 = 0.3 -> peak-to-peak   6.0 dB
+  S4 = 0.5 -> peak-to-peak  11.5 dB
+  S4 = 0.6 -> peak-to-peak  14.4 dB
+  S4 = 0.8 -> peak-to-peak  20.8 dB
+  S4 = 1.0 -> peak-to-peak  27.5 dB
+
+Nakagami-m intensity with m = 1/S4^2: fraction of time the signal is more than X dB below its mean
+  S4    m      X=3 dB     6 dB      10 dB     15 dB     20 dB
+  0.2  25.00    0.1231%    0.0000%    0.0000%    0.0000%    0.0000%
+  0.3  11.11    2.4983%    0.0136%    0.0000%    0.0000%    0.0000%
+  0.5   4.00   14.3734%    1.9281%    0.0776%    0.0010%    0.0000%
+  0.6   2.78   20.5576%    4.8691%    0.5089%    0.0239%    0.0010%
+  0.8   1.56   31.0936%   13.1988%    3.5991%    0.6352%    0.1073%
+  1.0   1.00   39.4189%   22.2124%    9.5163%    3.1128%    0.9950%
+
+Mid-latitude fade depths, P.618-14 Table 2 (0.1 and 0.2 GHz columns scale as ~f^-2):
+     1% of time: 100 MHz   5.9 dB, 200 MHz  1.5 dB, 500 MHz 0.2 dB ; log-log interpolation -> 145.9 MHz   2.8 dB (exponent 1.98), 435.6 MHz 0.27 dB (exponent 2.20)
+   0.5% of time: 100 MHz   9.3 dB, 200 MHz  2.3 dB, 500 MHz 0.4 dB ; log-log interpolation -> 145.9 MHz   4.3 dB (exponent 2.02), 435.6 MHz 0.52 dB (exponent 1.91)
+   0.2% of time: 100 MHz  16.6 dB, 200 MHz  4.2 dB, 500 MHz 0.7 dB ; log-log interpolation -> 145.9 MHz   7.8 dB (exponent 1.98), 435.6 MHz 0.92 dB (exponent 1.96)
+   0.1% of time: 100 MHz  25.0 dB, 200 MHz  6.2 dB, 500 MHz 1.0 dB ; log-log interpolation -> 145.9 MHz  11.7 dB (exponent 2.01), 435.6 MHz 1.32 dB (exponent 1.99)
+
+====================================================================================================
+6. Two-ray ground reflection (flat ground, reflection coefficient -1): lobes and fade period
+====================================================================================================
+Nulls where 2*h*sin(el) = n*lambda. Lobes horizon->zenith = 2h/lambda. Fade period from the elevation
+rate of an 800 km and a 1340 km overhead pass (side passes change elevation more slowly, so their
+fade periods are longer).
+--- satellite 800 km, overhead pass: elevation rate deg/s at el 5/10/20/45: 0.071, 0.087, 0.133, 0.309
+ ant h [m]  f_MHz | lobes | first null el | null spacing at el=10 deg | fade period at el 10 (overhead) | at el 30
+     2.0     29.5 |   0.4 |      nan deg  |   147.81 deg              |   1691.4 s                      |  859.9 s
+     2.0    145.9 |   1.9 |     30.9 deg  |    29.89 deg              |    342.0 s                      |  173.9 s
+     2.0    435.6 |   5.8 |      9.9 deg  |    10.01 deg              |    114.5 s                      |   58.2 s
+     5.0     29.5 |   1.0 |      nan deg  |    59.12 deg              |    676.6 s                      |  344.0 s
+     5.0    145.9 |   4.9 |     11.9 deg  |    11.95 deg              |    136.8 s                      |   69.5 s
+     5.0    435.6 |  14.5 |      3.9 deg  |     4.00 deg              |     45.8 s                      |   23.3 s
+    10.0     29.5 |   2.0 |     30.5 deg  |    29.56 deg              |    338.3 s                      |  172.0 s
+    10.0    145.9 |   9.7 |      5.9 deg  |     5.98 deg              |     68.4 s                      |   34.8 s
+    10.0    435.6 |  29.1 |      2.0 deg  |     2.00 deg              |     22.9 s                      |   11.6 s
+    20.0     29.5 |   3.9 |     14.7 deg  |    14.78 deg              |    169.1 s                      |   86.0 s
+    20.0    145.9 |  19.5 |      2.9 deg  |     2.99 deg              |     34.2 s                      |   17.4 s
+    20.0    435.6 |  58.1 |      1.0 deg  |     1.00 deg              |     11.5 s                      |    5.8 s
+--- satellite 1340 km, overhead pass: elevation rate deg/s at el 5/10/20/45: 0.061, 0.071, 0.097, 0.191
+ ant h [m]  f_MHz | lobes | first null el | null spacing at el=10 deg | fade period at el 10 (overhead) | at el 30
+     2.0     29.5 |   0.4 |      nan deg  |   147.81 deg              |   2083.6 s                      | 1285.2 s
+     2.0    145.9 |   1.9 |     30.9 deg  |    29.89 deg              |    421.3 s                      |  259.9 s
+     2.0    435.6 |   5.8 |      9.9 deg  |    10.01 deg              |    141.1 s                      |   87.0 s
+     5.0     29.5 |   1.0 |      nan deg  |    59.12 deg              |    833.4 s                      |  514.1 s
+     5.0    145.9 |   4.9 |     11.9 deg  |    11.95 deg              |    168.5 s                      |  103.9 s
+     5.0    435.6 |  14.5 |      3.9 deg  |     4.00 deg              |     56.4 s                      |   34.8 s
+    10.0     29.5 |   2.0 |     30.5 deg  |    29.56 deg              |    416.7 s                      |  257.0 s
+    10.0    145.9 |   9.7 |      5.9 deg  |     5.98 deg              |     84.3 s                      |   52.0 s
+    10.0    435.6 |  29.1 |      2.0 deg  |     2.00 deg              |     28.2 s                      |   17.4 s
+    20.0     29.5 |   3.9 |     14.7 deg  |    14.78 deg              |    208.4 s                      |  128.5 s
+    20.0    145.9 |  19.5 |      2.9 deg  |     2.99 deg              |     42.1 s                      |   26.0 s
+    20.0    435.6 |  58.1 |      1.0 deg  |     1.00 deg              |     14.1 s                      |    8.7 s
+
+====================================================================================================
+7. Spin/tumble: amplitude-fade period and frequency modulation of a rotating antenna
+====================================================================================================
+Peak Doppler of a phase centre at radius r from the spin axis: f_d = 2*pi*r*f_rot/lambda (axis perpendicular
+to the line of sight). Circular-polarisation phase wind-up adds +/- f_rot for rotation about the line of sight.
+ case                         period [s]  f_rot [Hz]  r [m] | f_d at 145.9 | f_d at 435.6 | fades at 2x rate: period [s]
+ AO-7 Z spin (20.1 min, 2023)    1206.0     0.0008   0.30 |    0.001 Hz  |    0.002 Hz  |    603.0
+ AO-7 Z spin (16 min average)     960.0     0.0010   0.30 |    0.001 Hz  |    0.003 Hz  |    480.0
+ AO-7 at launch (3 min)           180.0     0.0056   0.30 |    0.005 Hz  |    0.015 Hz  |     90.0
+ FO-29 (16.3 s, 1999)              16.3     0.0613   0.30 |    0.056 Hz  |    0.168 Hz  |      8.2
+ FO-29 (10.7 s, 1999)              10.7     0.0935   0.30 |    0.086 Hz  |    0.256 Hz  |      5.3
+ LUME-1 (1 rpm)                    60.0     0.0167   0.15 |    0.008 Hz  |    0.023 Hz  |     30.0
+ AO-73 (5 s tumble, 2022)           5.0     0.2000   0.15 |    0.092 Hz  |    0.274 Hz  |      2.5
+ AO-73 (2 s, ~30 rpm, 2023)         2.0     0.5000   0.15 |    0.229 Hz  |    0.685 Hz  |      1.0
+ RS-44 + stage, assumed 60 s       60.0     0.0167   2.00 |    0.102 Hz  |    0.304 Hz  |     30.0
+ RS-44 + stage, assumed 10 s       10.0     0.1000   2.00 |    0.612 Hz  |    1.826 Hz  |      5.0
+ (The RS-44 rows are illustrative assumptions: no measured tumble period was found.)
+
+====================================================================================================
+8. External noise: Fam = c - d*log10(f_MHz), dB above kT0b, and equivalent temperature
+====================================================================================================
+Constants as quoted in NTIA TR-02-390 for the ITU-R P.372 model (below 200 MHz) and Hagn (above 200 MHz).
+ model                                          |   29.5 MHz        |  145.9 MHz        |  435.6 MHz
+ ITU business    (<200 MHz)                     |  36.1 dB  1177582 K |  16.9 dB    14059 K |       n/a        
+ ITU residential (<200 MHz)                     |  31.8 dB   437513 K |  12.6 dB     5224 K |       n/a        
+ ITU rural       (<200 MHz)                     |  26.5 dB   129119 K |   7.3 dB     1542 K |       n/a        
+ Galactic (c=52, d=23; reproduces NTIA Table 1) |  18.2 dB    19134 K |   2.2 dB      484 K |  -8.7 dB       39 K
+ Hagn business    (>200 MHz)                    |       n/a         |       n/a         |   7.5 dB     1632 K
+ Hagn residential (>200 MHz)                    |       n/a         |       n/a         |   3.5 dB      650 K
+ Hagn rural       (>200 MHz)                    |       n/a         |       n/a         |  -2.4 dB      167 K
+ check, NTIA TR-02-390 Table 1 at 137.5 MHz: business 17.6, residential 13.2, rural 8.0, galactic 2.8 dB:
+  17.6, 13.3, 8.0, 2.8
+ check at 402.5 MHz (Hagn): business 8.1, residential 4.1, rural -1.9, galactic -7.9 dB:
+  8.0, 4.0, -1.9, -7.9
+
+Noise power in a 2.5 kHz SSB bandwidth and in a 6.25 Hz tone bin, for total system Fa+NF (dB over kT0b):
+  F =  2 dB :  -138.0 dBm in 2.5 kHz ;  -164.0 dBm in 6.25 Hz
+  F =  5 dB :  -135.0 dBm in 2.5 kHz ;  -161.0 dBm in 6.25 Hz
+  F = 10 dB :  -130.0 dBm in 2.5 kHz ;  -156.0 dBm in 6.25 Hz
+  F = 13 dB :  -127.0 dBm in 2.5 kHz ;  -153.0 dBm in 6.25 Hz
+  F = 17 dB :  -123.0 dBm in 2.5 kHz ;  -149.0 dBm in 6.25 Hz
+
+====================================================================================================
+9. Doppler spread <-> coherence time conversions used in the review
+====================================================================================================
+Mokole (1991): Gaussian autocorrelation exp(-(tau/tau0)^2) -> one-sigma spectral width 1/(pi*tau0*sqrt(2)).
+  tau0 =     24 ms -> sigma_f =   9.38 Hz
+  tau0 =     50 ms -> sigma_f =   4.50 Hz
+  tau0 =    100 ms -> sigma_f =   2.25 Hz
+  tau0 =    256 ms -> sigma_f =   0.88 Hz
+  tau0 =    500 ms -> sigma_f =   0.45 Hz
+  tau0 =   1000 ms -> sigma_f =   0.23 Hz
+  tau0 =   2000 ms -> sigma_f =   0.11 Hz
+  tau0 =   4500 ms -> sigma_f =   0.05 Hz
+Rogers et al. (2009): CT = 1/Doppler spread (central 68.3 % of power), two-way radar path:
+  two-way S4(422 MHz) = 0.2: CT(158 MHz) =  1.10 s (spread  0.91 Hz), CT(422 MHz) =  1.85 s (spread  0.54 Hz)
+  two-way S4(422 MHz) = 0.5: CT(158 MHz) =  0.73 s (spread  1.38 Hz), CT(422 MHz) =  1.33 s (spread  0.75 Hz)
+  two-way S4(422 MHz) = 1.0: CT(158 MHz) =  0.36 s (spread  2.78 Hz), CT(422 MHz) =  0.77 s (spread  1.30 Hz)
+  two-way S4(422 MHz) = 1.5: CT(158 MHz) =  0.18 s (spread  5.59 Hz), CT(422 MHz) =  0.44 s (spread  2.25 Hz)
+  two-way S4(422 MHz) = 2.2: CT(158 MHz) =  0.07 s (spread 14.90 Hz), CT(422 MHz) =  0.21 s (spread  4.87 Hz)
+
+Planning rule in the brief: tone spacing >= 2 x Doppler width. Largest tolerable width per spacing:
+  spacing   6.250 Hz -> Doppler width <=   3.12 Hz ; tone of 1/spacing =  160.0 ms
+  spacing  15.625 Hz -> Doppler width <=   7.81 Hz ; tone of 1/spacing =   64.0 ms
+  spacing  31.250 Hz -> Doppler width <=  15.62 Hz ; tone of 1/spacing =   32.0 ms
+  spacing  62.500 Hz -> Doppler width <=  31.25 Hz ; tone of 1/spacing =   16.0 ms
+  spacing 125.000 Hz -> Doppler width <=  62.50 Hz ; tone of 1/spacing =    8.0 ms
+
+====================================================================================================
+10. Fixed terminal, off-path scatterer: fringe (fade) rate as the satellite direction changes
+====================================================================================================
+A scatterer at horizontal distance D adds a path that differs by about D*(1-cos(angle)); as the satellite
+direction turns at w rad/s the fringe rate is at most D*w/lambda (scatterer broadside to the motion).
+w = 0.00175 rad/s (0.1 deg/s, low elevation) and 0.0093 rad/s (v/h for 800 km at zenith).
+  D [m] | 145.9 MHz: low el / zenith [Hz] | 435.6 MHz: low el / zenith [Hz]
+      3 |   0.003 /   0.014               |   0.008 /   0.041
+     10 |   0.009 /   0.045               |   0.025 /   0.135
+     30 |   0.026 /   0.136               |   0.076 /   0.405
+    100 |   0.085 /   0.453               |   0.254 /   1.351
+    300 |   0.256 /   1.358               |   0.763 /   4.054
+   1000 |   0.852 /   4.526               |   2.543 /  13.513
+
+====================================================================================================
+11. Where the line of sight pierces the 350 km shell: ground distance from the station
+====================================================================================================
+ elevation | great-circle angle | ground distance
+     0 deg |    18.6 deg        |   2065 km
+     5 deg |    14.2 deg        |   1580 km
+    10 deg |    11.0 deg        |   1224 km
+    20 deg |     7.0 deg        |    782 km
+    30 deg |     4.8 deg        |    536 km
+    45 deg |     2.9 deg        |    324 km
+    60 deg |     1.7 deg        |    190 km
+
+====================================================================================================
+12. Auroral absorption, P.531-16 Table 2 (127 MHz), scaled by 1/f^2 as P.531-16 Table 3 states
+====================================================================================================
+ % time | 127 MHz el 20 / el 5 | 145.9 MHz el 20 / el 5 | 435.6 MHz el 20 / el 5 | 29.5 MHz el 20 / el 5 (formal scaling only)
+   0.1 |  1.5 /  2.9 dB        |   1.14 /   2.20 dB |   0.13 /   0.25 dB |  27.80 /  53.75 dB
+     1 |  0.9 /  1.7 dB        |   0.68 /   1.29 dB |   0.08 /   0.14 dB |  16.68 /  31.51 dB
+     2 |  0.7 /  1.4 dB        |   0.53 /   1.06 dB |   0.06 /   0.12 dB |  12.97 /  25.95 dB
+     5 |  0.6 /  1.1 dB        |   0.45 /   0.83 dB |   0.05 /   0.09 dB |  11.12 /  20.39 dB
+    50 |  0.2 /  0.4 dB        |   0.15 /   0.30 dB |   0.02 /   0.03 dB |   3.71 /   7.41 dB
+
+====================================================================================================
+13. Rms Doppler width implied by Crane (1974) fade durations, assuming Rayleigh fading
+====================================================================================================
+Rice level-crossing theory for a Rayleigh envelope with rms Doppler sigma (Hz):
+  mean fade duration below rho (amplitude / rms amplitude) = (exp(rho^2) - 1) / (2*sqrt(pi)*sigma*rho)
+Crane thresholds are relative to the MEAN LOG power, which for Rayleigh lies 2.51 dB below the mean power
+(Euler constant: 10*log10(e)*0.5772). His records were sampled at 15 Hz (66.7 ms), so durations of
+50-80 ms are at the sampling resolution: the widths below are LOWER BOUNDS.
+  150 MHz, -3 dB threshold, mean fade duration 0.05 s : rho^2 = 0.281 -> sigma >=  3.5 Hz (full 2-sigma width  6.9 Hz)
+  400 MHz, -3 dB threshold, mean fade duration 0.08 s : rho^2 = 0.281 -> sigma >=  2.2 Hz (full 2-sigma width  4.3 Hz)
+  150 MHz, 0 dB threshold, fade rate 9.2 Hz           : rho^2 = 0.561 -> sigma >=  2.6 Hz (full 2-sigma width  5.2 Hz)
+  400 MHz, 0 dB threshold, fade rate 7.2 Hz           : rho^2 = 0.561 -> sigma >=  2.0 Hz (full 2-sigma width  4.1 Hz)
+  150 MHz quiet (noise-affected), fade rate 6.2 Hz    : rho^2 = 0.561 -> sigma >=  1.8 Hz (full 2-sigma width  3.5 Hz)
+  400 MHz quiet (noise-affected), fade rate 3.8 Hz    : rho^2 = 0.561 -> sigma >=  1.1 Hz (full 2-sigma width  2.2 Hz)
+
+====================================================================================================
+14. Small conversions quoted in the review
+====================================================================================================
+(a) Complex decorrelation time implied by the section-13 rms Doppler bounds, tau0 = 1/(pi*sqrt(2)*sigma):
+    sigma = 2.0 Hz -> tau0 =   113 ms
+    sigma = 2.2 Hz -> tau0 =   102 ms
+    sigma = 2.6 Hz -> tau0 =    87 ms
+    sigma = 3.5 Hz -> tau0 =    64 ms
+(b) P.618-14 Table 1 Faraday rotation (slant TEC 1e18 el/m^2, about 30 deg elevation), scaled by f^-2:
+        29.5 MHz:   344.729 rotations (  124102.3 deg)
+       145.9 MHz:    14.093 rotations (    5073.6 deg)
+       435.6 MHz:     1.581 rotations (     569.2 deg)
+      1269.0 MHz:     0.186 rotations (      67.1 deg)
+      2400.0 MHz:     0.052 rotations (      18.8 deg)
+     10450.0 MHz:     0.003 rotations (       1.0 deg)
+(c) Pseudo-Brewster elevation, arctan(1/sqrt(eps_r)), lossless-dielectric approximation:
+    eps_r =   4 ->  26.6 deg
+    eps_r =  13 ->  15.5 deg
+    eps_r =  30 ->  10.3 deg
+    eps_r =  80 ->   6.4 deg
+(d) Log-frequency interpolation of the measured NTIA TR-11-478 Fam (112.5 and 221.5 MHz) to 145.9 MHz:
+    residential (with nearby businesses)  :  14.4 dB (    7959 K); slope  -30.2 dB/decade
+    business (downtown)                   :  23.3 dB (   61503 K); slope  -42.8 dB/decade
+(e) A linear antenna rotating at f_rot about the line of sight, received on a circular antenna, is shifted
+    by +/- f_rot; received on a linear antenna it is amplitude-modulated at 2*f_rot (sidebands at +/- f_rot):
+    AO-7, 20.1 min            : f_rot =  0.0008 Hz ; linear-linear nulls every   603.0 s
+    FO-29, 16.3 s (1999)      : f_rot =  0.0613 Hz ; linear-linear nulls every     8.2 s
+    FO-29, 10.7 s (1999)      : f_rot =  0.0935 Hz ; linear-linear nulls every     5.3 s
+    AO-73, 5 s                : f_rot =  0.2000 Hz ; linear-linear nulls every     2.5 s
+    AO-73, 2 s (about 30 rpm) : f_rot =  0.5000 Hz ; linear-linear nulls every     1.0 s
+    LUME-1, 1 rpm             : f_rot =  0.0167 Hz ; linear-linear nulls every    30.0 s
+(f) Faraday rotation as a frequency shift on a circular antenna = (rotation rate)/(2*pi) = 1/(2*null spacing):
+    null spacing     25 s ->  0.0200 Hz
+    null spacing     51 s ->  0.0098 Hz
+    null spacing    127 s ->  0.0039 Hz
+    null spacing    506 s ->  0.0010 Hz
+(g) Noise power kT0B*F: -174 dBm/Hz + 10log10(B) + F
+    Fa =  3.6 dB ->  -136.4 dBm in 2.5 kHz ;  -162.4 dBm in 6.25 Hz
+    Fa =  7.3 dB ->  -132.7 dBm in 2.5 kHz ;  -158.7 dBm in 6.25 Hz
+    Fa = 12.6 dB ->  -127.4 dBm in 2.5 kHz ;  -153.4 dBm in 6.25 Hz
+    Fa = 14.4 dB ->  -125.6 dBm in 2.5 kHz ;  -151.6 dBm in 6.25 Hz
+    Fa = 16.9 dB ->  -123.1 dBm in 2.5 kHz ;  -149.1 dBm in 6.25 Hz
+    Fa = 23.3 dB ->  -116.7 dBm in 2.5 kHz ;  -142.7 dBm in 6.25 Hz
+(h) Speed of the diffraction pattern over the ground for a satellite overhead: v_orb * z1/(h - z1), thin screen
+    at z1 = 350 km; time for a pattern feature of size L to pass a fixed antenna = L / speed:
+    h =  767 km: pattern speed  6.27 km/s ; 100 m ->    16 ms ; 300 m ->    48 ms ; 10 km ->  1.59 s
+    h = 1000 km: pattern speed  3.96 km/s ; 100 m ->    25 ms ; 300 m ->    76 ms ; 10 km ->  2.53 s
+    h = 1030 km: pattern speed  3.78 km/s ; 100 m ->    26 ms ; 300 m ->    79 ms ; 10 km ->  2.65 s
+    h = 1340 km: pattern speed  2.54 km/s ; 100 m ->    39 ms ; 300 m ->   118 ms ; 10 km ->  3.93 s
+(i) Net smooth-ionosphere Doppler for a loop-back through an inverting 145.9-up / 435.6-down transponder with
+    both legs on the same path: -d_up + d_down, with d proportional to 1/f (section 4 values for 1340 km):
+    vTEC   5: uplink 0.24 Hz, downlink 0.08 Hz -> net magnitude 0.16 Hz ; error if a beacon-measured downlink term is scaled by f_up/f_down: 0.21 Hz
+    vTEC  20: uplink 0.96 Hz, downlink 0.32 Hz -> net magnitude 0.64 Hz ; error if a beacon-measured downlink term is scaled by f_up/f_down: 0.85 Hz
+    vTEC  50: uplink 2.40 Hz, downlink 0.80 Hz -> net magnitude 1.60 Hz ; error if a beacon-measured downlink term is scaled by f_up/f_down: 2.13 Hz
+    vTEC 100: uplink 4.79 Hz, downlink 1.61 Hz -> net magnitude 3.18 Hz ; error if a beacon-measured downlink term is scaled by f_up/f_down: 4.25 Hz
+(j) Vegetation, Rec. ITU-R P.833-10: maximum excess attenuation Am = 1.37 * f_MHz^0.42 (mixed forest, terrestrial
+    paths, St Petersburg) and slant-path fit L = 0.25 * f_MHz^0.39 * d^0.25 * theta^0.05 (pine, Austria;
+    frequency range of that fit is not stated in the Recommendation):
+     145.9 MHz: Am = 11.1 dB ; slant d=10 m, el=10 deg:  3.5 dB ; d=20 m, el=20 deg:  4.3 dB ; d=50 m, el=10 deg:  5.2 dB ; d=50 m, el=30 deg:  5.5 dB
+     435.6 MHz: Am = 17.6 dB ; slant d=10 m, el=10 deg:  5.3 dB ; d=20 m, el=20 deg:  6.6 dB ; d=50 m, el=10 deg:  8.0 dB ; d=50 m, el=30 deg:  8.4 dB
+(k) Share of the time above 10 deg elevation that an overhead pass spends below 45 deg (circular orbit,
+    time proportional to Earth-central angle):
+    h =  500 km: 71.3% below 45 deg
+    h =  800 km: 67.9% below 45 deg
+    h = 1340 km: 63.8% below 45 deg
+    h = 1450 km: 63.1% below 45 deg
+(l) Loop-back through an inverting 145.9-up / 435.6-down transponder: geometric shift = -(f_down - f_up)*v/c,
+    so a frequency bias of 1 Hz reads as a range-rate bias of c/(f_down - f_up):
+    1 Hz <->  1.03 m/s ; the net ionospheric terms of (i) read as 0.17, 0.66, 1.66, 3.29 m/s for vTEC 5, 20, 50, 100

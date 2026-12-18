@@ -1,0 +1,330 @@
+{
+ "arxiv:1002.2277": [
+  "arxiv",
+  "Improved orbit predictions using two-line elements"
+ ],
+ "arxiv:1304.0842": [
+  "arxiv",
+  "Development of a MATLAB/STK TLE Accuracy Assessment Tool, in support of the NASA Ames Space Traffic Management Project"
+ ],
+ "arxiv:1509.03270": [
+  "arxiv",
+  "Orbit Determination and Differential-drag Control of Planet Labs Cubesat Constellations"
+ ],
+ "arxiv:1803.00650": [
+  "arxiv",
+  "Kernel Embedding Approaches to Orbit Determination of Spacecraft Clusters"
+ ],
+ "arxiv:2003.04013": [
+  "arxiv",
+  "A LOFAR Observation of Ionospheric Scintillation from Two Simultaneous Travelling Ionospheric Disturbances"
+ ],
+ "arxiv:2005.03205": [
+  "arxiv",
+  "A Stochastic Geometry Approach to Doppler Characterization in a LEO Satellite Network"
+ ],
+ "arxiv:2010.00491": [
+  "arxiv",
+  "LR-FHSS: Overview and Performance Analysis"
+ ],
+ "arxiv:2010.04906": [
+  "arxiv",
+  "Narrowband Internet of Things for Non-terrestrial Networks"
+ ],
+ "arxiv:2101.08079": [
+  "arxiv",
+  "NB-IoT Random Access for Non-Terrestrial Networks"
+ ],
+ "arxiv:2107.01067": [
+  "arxiv",
+  "NB-IoT via LEO satellites: An efficient resource allocation strategy for uplink data transmission"
+ ],
+ "arxiv:2107.12827": [
+  "arxiv",
+  "Exploring the Interdependencies Between Transmit Waveform Ambiguity Function Shape and Off-Axis Bearing Estimation"
+ ],
+ "arxiv:2108.07757": [
+  "arxiv",
+  "Doppler Shift Estimation in 5G New Radio Non-Terrestrial Networks"
+ ],
+ "arxiv:2305.13779": [
+  "arxiv",
+  "Transceiver Design and Performance Analysis for LR-FHSS-based Direct-to-Satellite IoT"
+ ],
+ "arxiv:2403.06788": [
+  "arxiv",
+  "Efficient dual-scale generalized Radon-Fourier transform detector family for long time coherent integration"
+ ],
+ "arxiv:2403.14154": [
+  "arxiv",
+  "LR-FHSS Transceiver for Direct-to-Satellite IoT Communications: Design, Implementation, and Verification"
+ ],
+ "arxiv:2406.08617": [
+  "arxiv",
+  "Satellite Drag Analysis During the May 2024 Gannon Geomagnetic Storm"
+ ],
+ "arxiv:2408.09954": [
+  "arxiv",
+  "Experiment-based Models for Air Time and Current Consumption of LoRaWAN LR-FHSS"
+ ],
+ "arxiv:2411.01654": [
+  "arxiv",
+  "The 10 October 2024 geomagnetic storm may have caused the premature reentry of a Starlink satellite"
+ ],
+ "arxiv:2412.15793": [
+  "arxiv",
+  "Debiasing of Two-Line Element Sets for Batch Least Squares Pseudo-Orbit Determination in MEO and GEO"
+ ],
+ "arxiv:2502.16179": [
+  "arxiv",
+  "Orthogonality Analysis in LoRa Uplink Satellite Communications Affected by Doppler Effect"
+ ],
+ "arxiv:2506.20858": [
+  "arxiv",
+  "Doppler Estimation and Compensation Techniques in LoRa Direct-to-Satellite Communications"
+ ],
+ "arxiv:2506.23817": [
+  "arxiv",
+  "Statistical Modeling for Accurate Characterization of Doppler Effect in LEO-Terrestrial Networks"
+ ],
+ "arxiv:2603.19499": [
+  "arxiv",
+  "Geometric Performance Analysis of Doppler-Based Positioning with a Single LEO Satellite"
+ ],
+ "arxiv:2604.22685": [
+  "arxiv",
+  "CosmicDancePro -- Measuring LEO satellite's orbital decay and network connectivity implications during solar storms"
+ ],
+ "arxiv:2605.19850": [
+  "arxiv",
+  "How long can you trust a Starlink TLE? An empirical comparison of SGP4 and high-fidelity propagation against operator-updated truth across a megaconstellation"
+ ],
+ "doi:10.1002/navi.438": [
+  "crossref",
+  "Navigation using carrier Doppler shift from a LEO constellation: TRANSIT on steroids | NAVIGATION | 2021"
+ ],
+ "doi:10.1007/s00190-019-01304-3": [
+  "crossref",
+  "Time bias service: analysis and monitoring of satellite orbit prediction quality | Journal of Geodesy | 2019"
+ ],
+ "doi:10.1007/s44195-022-00010-6": [
+  "crossref",
+  "The observations of localize ionospheric scintillation structure by FORMOSAT-7/COSMIC-2 Tri-band Beacon network | Terrestrial, Atmospheric and Oceanic Sciences | 2022"
+ ],
+ "doi:10.1016/j.actaastro.2023.08.010": [
+  "crossref",
+  "Satellite uplink interference measurements in the 437 MHz UHF amateur radio band onboard LUME-1 | Acta Astronautica | 2023"
+ ],
+ "doi:10.1016/j.asr.2008.11.017": [
+  "crossref",
+  "Propagation errors analysis of TLE data | Advances in Space Research | 2009"
+ ],
+ "doi:10.1016/j.asr.2010.10.017": [
+  "crossref",
+  "Improved orbit predictions using two-line elements | Advances in Space Research | 2011"
+ ],
+ "doi:10.1016/j.asr.2017.02.038": [
+  "crossref",
+  "TLE uncertainty estimation using robust weighted differencing | Advances in Space Research | 2017"
+ ],
+ "doi:10.1029/2008RS004035": [
+  "crossref",
+  "Measurements and simulation of ionospheric scattering on VHF and UHF radar signals: Coherence times, coherence bandwidths, and S<sub>4</sub> | Radio Science | 2009"
+ ],
+ "doi:10.1029/2022SW003193": [
+  "crossref",
+  "Space Weather Environment During the SpaceX Starlink Satellite Loss in February 2022 | Space Weather | 2022"
+ ],
+ "doi:10.1029/JZ068i018p05157": [
+  "crossref",
+  "The effect of tropospheric refraction on the Doppler shift of a satellite signal | Journal of Geophysical Research | 1963"
+ ],
+ "doi:10.1088/0026-1394/44/6/007": [
+  "crossref",
+  "An assessment of relativistic effects for low Earth orbiters: the GRACE satellites | Metrologia | 2007"
+ ],
+ "doi:10.1093/imamat/hxt056": [
+  "crossref",
+  "Examination of SGP4 along-track errors for initially circular orbits | IMA Journal of Applied Mathematics | 2014"
+ ],
+ "doi:10.1109/26.380125": [
+  "crossref",
+  "The performance of noncoherent orthogonal M-FSK in the presence of timing and frequency errors | IEEE Transactions on Communications | 1995"
+ ],
+ "doi:10.1109/26.662636": [
+  "crossref",
+  "Doppler characterization for LEO satellites | IEEE Transactions on Communications | 1998"
+ ],
+ "doi:10.1109/29.61538": [
+  "crossref",
+  "Parameter estimation of chirp signals | IEEE Transactions on Acoustics, Speech, and Signal Processing | 1990"
+ ],
+ "doi:10.1109/7.32088": [
+  "crossref",
+  "Frequency estimation techniques for high dynamic trajectories | IEEE Transactions on Aerospace and Electronic Systems | 1989"
+ ],
+ "doi:10.1109/7.745691": [
+  "crossref",
+  "SAR imaging of moving targets | IEEE Transactions on Aerospace and Electronic Systems | 1999"
+ ],
+ "doi:10.1109/78.403349": [
+  "crossref",
+  "The discrete polynomial-phase transform | IEEE Transactions on Signal Processing | 1995"
+ ],
+ "doi:10.1109/78.678501": [
+  "crossref",
+  "Comments on \"The Cramer-Rao lower bounds for signals with constant amplitude and polynomial phase | IEEE Transactions on Signal Processing | 1998"
+ ],
+ "doi:10.1109/78.80864": [
+  "crossref",
+  "The Cramer-Rao lower bound for signals with constant amplitude and polynomial phase | IEEE Transactions on Signal Processing | 1991"
+ ],
+ "doi:10.1109/78.875469": [
+  "crossref",
+  "Discrete chirp-Fourier transform and its application to chirp rate estimation | IEEE Transactions on Signal Processing | 2000"
+ ],
+ "doi:10.1109/ACCESS.2019.2919274": [
+  "crossref",
+  "Experimental Study of LoRa Modulation Immunity to Doppler Effect in CubeSat Radio Communications | IEEE Access | 2019"
+ ],
+ "doi:10.1109/ACCESS.2022.3207762": [
+  "crossref",
+  "First Flight-Testing of LoRa Modulation in Satellite Radio Communications in Low-Earth Orbit | IEEE Access | 2022"
+ ],
+ "doi:10.1109/AERO.2012.6187098": [
+  "crossref",
+  "Spacecraft-to-earth communications for Juno and Mars Science Laboratory critical events | 2012 IEEE Aerospace Conference | 2012"
+ ],
+ "doi:10.1109/AERO.2013.6496816": [
+  "crossref",
+  "Direct-to-Earth communications with Mars Science Laboratory during Entry, Descent, and Landing | 2013 IEEE Aerospace Conference | 2013"
+ ],
+ "doi:10.1109/AERO47225.2020.9172616": [
+  "crossref",
+  "Detecting Juno's \u2018Heartbeat\u2019: Communications Support during Critical Events of the Juno Mission | 2020 IEEE Aerospace Conference | 2020"
+ ],
+ "doi:10.1109/AERO53065.2022.9843672": [
+  "crossref",
+  "Direct to Earth Communications Using MFSK Tones during M2020 Entry, Descent, and Landing | 2022 IEEE Aerospace Conference (AERO) | 2022"
+ ],
+ "doi:10.1109/FCS.2015.7138909": [
+  "crossref",
+  "Practical limitations of NTP time transfer | 2015 Joint Conference of the IEEE International Frequency Control Symposium &amp; the European Frequency and Time Forum | 2015"
+ ],
+ "doi:10.1109/ICCW.2017.7962769": [
+  "crossref",
+  "Satellite-enabled LTE systems in LEO constellations | 2017 IEEE International Conference on Communications Workshops (ICC Workshops) | 2017"
+ ],
+ "doi:10.1109/IEEECONF60004.2024.10943109": [
+  "crossref",
+  "An Algorithm for Harsh Doppler Shift Estimation for Satellite Communications | 2024 58th Asilomar Conference on Signals, Systems, and Computers | 2024"
+ ],
+ "doi:10.1109/MCOMSTD.001.2000004": [
+  "crossref",
+  "Narrowband Internet of Things for Non-Terrestrial Networks | IEEE Communications Standards Magazine | 2020"
+ ],
+ "doi:10.1109/OJCOMS.2023.3337004": [
+  "crossref",
+  "Understanding the Limits of LoRa Direct-to-Satellite: The Doppler Perspectives | IEEE Open Journal of the Communications Society | 2024"
+ ],
+ "doi:10.1109/TAES.1986.310805": [
+  "crossref",
+  "Fast Maximnurm Likelihood Joint Estimation of Frequency and Frequency Rate | IEEE Transactions on Aerospace and Electronic Systems | 1986"
+ ],
+ "doi:10.1109/TAES.1987.310876": [
+  "crossref",
+  "High Dynamic GPS Receiver Using Maximum Likelihood Estimationand Frequency Tracking | IEEE Transactions on Aerospace and Electronic Systems | 1987"
+ ],
+ "doi:10.1109/TAES.2011.5751251": [
+  "crossref",
+  "Radon-Fourier Transform for Radar Target Detection, I: Generalized Doppler Filter Bank | IEEE Transactions on Aerospace and Electronic Systems | 2011"
+ ],
+ "doi:10.1109/TAES.2023.3325797": [
+  "crossref",
+  "Ephemeris Tracking and Error Propagation Analysis of LEO Satellites With Application to Opportunistic Navigation | IEEE Transactions on Aerospace and Electronic Systems | 2024"
+ ],
+ "doi:10.1109/TCOM.1970.1090433": [
+  "crossref",
+  "The Design of a Low Data Rate MFSK Communication System | IEEE Transactions on Communications | 1970"
+ ],
+ "doi:10.1109/TGRS.2013.2284293": [
+  "crossref",
+  "Improving Argos Doppler Location Using Multiple-Model Kalman Filtering | IEEE Transactions on Geoscience and Remote Sensing | 2014"
+ ],
+ "doi:10.1109/TIT.1974.1055282": [
+  "crossref",
+  "Single tone parameter estimation from discrete-time observations | IEEE Transactions on Information Theory | 1974"
+ ],
+ "doi:10.1109/TSP.2003.821097": [
+  "crossref",
+  "A Fast Algorithm for Estimating the Parameters of a Quadratic FM Signal | IEEE Transactions on Signal Processing | 2004"
+ ],
+ "doi:10.1109/TSP.2007.916144": [
+  "crossref",
+  "Generalized High-Order Phase Function for Parameter Estimation of Polynomial Phase Signal | IEEE Transactions on Signal Processing | 2008"
+ ],
+ "doi:10.1109/TSP.2009.2034939": [
+  "crossref",
+  "Performance of Instantaneous Frequency Rate Estimation Using High-Order Phase Function | IEEE Transactions on Signal Processing | 2010"
+ ],
+ "doi:10.1186/BF03353137": [
+  "crossref",
+  "Digital beacon receiver for ionospheric TEC measurement developed with GNU Radio | Earth, Planets and Space | 2008"
+ ],
+ "doi:10.1186/s40317-015-0073-4": [
+  "crossref",
+  "Improving Argos Doppler location using multiple-model smoothing | Animal Biotelemetry | 2015"
+ ],
+ "doi:10.1186/s40623-023-01877-6": [
+  "crossref",
+  "Simultaneous equatorial plasma bubble observation using amplitude scintillations from GNSS and LEO satellites in low-latitude region | Earth, Planets and Space | 2023"
+ ],
+ "doi:10.12942/lrr-2003-1": [
+  "crossref",
+  "Relativity in the Global Positioning System | Living Reviews in Relativity | 2003"
+ ],
+ "doi:10.2322/stj.7.33": [
+  "crossref",
+  "A Correction Method of Orbit Elements Using Amateur Radio Facilities for Nano-Satellites | SPACE TECHNOLOGY JAPAN, THE JAPAN SOCIETY FOR AERONAUTICAL AND SPACE SCIENCES | 2008"
+ ],
+ "doi:10.2514/1.55843": [
+  "crossref",
+  "Accuracy of Two-Line-Element Data for Geostationary and High-Eccentricity Orbits | Journal of Guidance, Control, and Dynamics | 2012"
+ ],
+ "doi:10.2514/1.A32352": [
+  "crossref",
+  "Estimation and Analysis of Two-Line Elements for Small Satellites | Journal of Spacecraft and Rockets | 2013"
+ ],
+ "doi:10.2514/1.A36164": [
+  "crossref",
+  "Satellite Drag Analysis During the May 2024 Gannon Geomagnetic Storm | Journal of Spacecraft and Rockets | 2024"
+ ],
+ "doi:10.2514/6.2018-5241": [
+  "crossref",
+  "High-Integrity TLE Error Models for MEO and GEO Satellites | 2018 AIAA SPACE and Astronautics Forum and Exposition | 2018"
+ ],
+ "doi:10.3389/fspas.2023.1091340": [
+  "crossref",
+  "Ground-based infrastructure for monitoring and characterizing intermediate-scale ionospheric irregularities at mid-latitudes | Frontiers in Astronomy and Space Sciences | 2023"
+ ],
+ "doi:10.3389/fspas.2023.1091340/full": [
+  "NOT FOUND",
+  "doi.org HTTP 404"
+ ],
+ "doi:10.3390/rs13163252": [
+  "crossref",
+  "In-Orbit Measurements and Analysis of Radio Interference in the UHF Amateur Radio Band from the LUME-1 Satellite | Remote Sensing | 2021"
+ ],
+ "doi:10.3390/rs13173367": [
+  "crossref",
+  "Generalized Dechirp-Keystone Transform for Radar High-Speed Maneuvering Target Detection and Localization | Remote Sensing | 2021"
+ ],
+ "doi:10.3390/rs16050912": [
+  "crossref",
+  "Non-Cooperative LEO Satellite Orbit Determination Using Single Station for Space-Based Opportunistic Positioning | Remote Sensing | 2024"
+ ],
+ "doi:10.3390/s22082902": [
+  "crossref",
+  "Study of the Two-Line Element Accuracy by 1U CubeSat with a GPS Receiver | Sensors | 2022"
+ ]
+}

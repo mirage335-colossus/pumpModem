@@ -1,0 +1,364 @@
+review-doppler-estimation-signal-processing-bounds.py  (THEORETICAL values)
+==============================================================================
+A. CRAMER-RAO BOUNDS (THEORETICAL)
+   Model: z(t) = A exp(j phi(t)) + w(t), complex white noise N0,
+   C/N0 = A^2/N0, E/N0 = (C/N0) T, phi = 2pi(f0 t + r t^2/2 + j t^3/6) + phase,
+   t in [-T/2, T/2] (f0 is the frequency at mid-interval).
+   Bounds hold only above the estimator threshold (section B).
+------------------------------------------------------------------------------
+   Normalised constants: sigma * T^k * sqrt(E/N0)
+   unknowns in the model       sigma_f*T   sigma_r*T^2   sigma_j*T^3
+   phase, f                      0.3898             -             -
+   phase, f, r                   0.3898        3.0198             -
+   phase, f, r, j                0.9746        3.0198        35.730
+   (closed forms: sqrt(6)/2pi = 0.3898, sqrt(90)/pi = 3.0198, 3 sqrt(1400)/pi = 35.730,
+    sqrt(37.5)/2pi = 0.9746 when jerk is also unknown)
+
+   Table A1. 1-sigma bounds, model with phase, f and r unknown
+   C/N0   T      E/N0    sigma_f      sigma_r       note
+   dB-Hz  s      dB      Hz           Hz/s
+   10     0.16     2.0   1.926        93.25         below ~15 dB: bound not attained (B)
+   10     1       10.0   0.1233       0.9549        below ~15 dB: bound not attained (B)
+   10     5       17.0   0.01103      0.01708       
+   10     13      21.1   0.00263      0.001567      
+   10     60      27.8   0.0002653    3.424e-05     
+   14     0.16     6.0   1.215        58.84         below ~15 dB: bound not attained (B)
+   14     1       14.0   0.07778      0.6025        below ~15 dB: bound not attained (B)
+   14     5       21.0   0.006957     0.01078       
+   14     13      25.1   0.00166      0.0009888     
+   14     60      31.8   0.0001674    2.161e-05     
+   17     0.16     9.0   0.8604       41.66         below ~15 dB: bound not attained (B)
+   17     1       17.0   0.05507      0.4266        
+   17     5       24.0   0.004925     0.00763       
+   17     13      28.1   0.001175     0.0007        
+   17     60      34.8   0.0001185    1.53e-05      
+   20     0.16    12.0   0.6091       29.49         below ~15 dB: bound not attained (B)
+   20     1       20.0   0.03898      0.302         
+   20     5       27.0   0.003487     0.005402      
+   20     13      31.1   0.0008317    0.0004956     
+   20     60      37.8   8.388e-05    1.083e-05     
+   25     0.16    17.0   0.3425       16.58         
+   25     1       25.0   0.02192      0.1698        
+   25     5       32.0   0.001961     0.003038      
+   25     13      36.1   0.0004677    0.0002787     
+   25     60      42.8   4.717e-05    6.09e-06      
+   30     0.16    22.0   0.1926       9.325         
+   30     1       30.0   0.01233      0.09549       
+   30     5       37.0   0.001103     0.001708      
+   30     13      41.1   0.000263     0.0001567     
+   30     60      47.8   2.653e-05    3.424e-06     
+
+   Table A2. Same, jerk also unknown (sigma_f inflates by 2.50x)
+   C/N0   T      sigma_f      sigma_r      sigma_j
+   dB-Hz  s      Hz           Hz/s         Hz/s^2
+   14     1      0.1945       0.6025       7.129      
+   14     5      0.01739      0.01078      0.02551    
+   14     13     0.004149     0.0009888    0.0009     
+   14     60     0.0004184    2.161e-05    4.261e-06  
+   20     1      0.09746      0.302        3.573      
+   20     5      0.008717     0.005402     0.01278    
+   20     13     0.002079     0.0004956    0.0004511  
+   20     60     0.0002097    1.083e-05    2.136e-06  
+   30     1      0.03082      0.09549      1.13       
+   30     5      0.002757     0.001708     0.004042   
+   30     13     0.0006575    0.0001567    0.0001426  
+   30     60     6.631e-05    3.424e-06    6.753e-07  
+
+==============================================================================
+B. OUTLIER PROBABILITY AND SEARCH THRESHOLD (THEORETICAL)
+   Peak-pick over N independent cells; signal in exactly one cell; no
+   straddling or mismatch loss; K = number of non-coherently summed
+   complex cells; E/N0 = total signal energy in the K cells over N0.
+------------------------------------------------------------------------------
+   Check 1 (IPN PR 42-153, Fig. 6 text): K=10, T=1 s, CNR=15.5 dB-Hz,
+     N=570000 cells, no threshold -> paper: about 7 percent missed.
+     this script: 7.3 percent
+   Check 2 (same report, Fig. 9 text): 256 tones, Tsym=10 s, 10 Hz bins
+     folded (K=200), mod index 48 deg, PRNR=13 dB-Hz -> paper: about 99
+     percent tone detectability.  this script: 99.08 percent
+
+   Table B1. E/N0 (dB) needed in ONE coherent cell (K=1) for the stated
+   probability that a noise cell wins
+   N cells     P=0.5    P=0.1    P=0.01   P=0.001
+   2              n/a     5.08     8.93    10.94
+   16            4.26     8.57    10.99    12.43
+   64            6.15     9.65    11.75    13.03
+   256           7.43    10.47    12.36    13.53
+   1000          8.39    11.13    12.87    13.96
+   10000         9.65    12.03    13.59    14.58
+   100000       10.62    12.76    14.19    15.10
+   1000000      11.42    13.37    14.70    15.56
+   10000000     12.08    13.90    15.15    15.96
+   100000000    12.66    14.37    15.55    16.33
+
+   Table B2. Total E/N0 (dB) needed for P(noise wins)=0.01 when the same
+   energy is split over K non-coherently summed cells (combining loss)
+   K        N=256    N=1e4    N=1e6
+   1         12.36    13.59    14.70   (loss vs K=1:  0.0 /  0.0 /  0.0 dB)
+   2         12.92    14.07    15.11   (loss vs K=1:  0.6 /  0.5 /  0.4 dB)
+   4         13.60    14.67    15.64   (loss vs K=1:  1.2 /  1.1 /  0.9 dB)
+   10        14.67    15.65    16.54   (loss vs K=1:  2.3 /  2.1 /  1.8 dB)
+   20        15.62    16.54    17.37   (loss vs K=1:  3.3 /  3.0 /  2.7 dB)
+   50        17.04    17.90    18.67   (loss vs K=1:  4.7 /  4.3 /  4.0 dB)
+   100       18.22    19.04    19.78   (loss vs K=1:  5.9 /  5.5 /  5.1 dB)
+   200       19.48    20.27    20.98   (loss vs K=1:  7.1 /  6.7 /  6.3 dB)
+
+==============================================================================
+C. COHERENT-INTEGRATION LOSS FROM MISMATCH (THEORETICAL)
+   Rectangular window of length T, signal centred in the window.
+   x = df*T (frequency error in bins); beta = dr*T^2 (frequency sweep
+   across the window, in bins); gamma = dj*T^3.
+------------------------------------------------------------------------------
+   Table C1. loss in dB
+   x or beta or gamma:   0.25   0.5    1      1.5    2      3      4      6
+   frequency  sinc^2(x):   0.91   3.92    inf  13.46    inf    inf    inf    inf
+   rate (beta):            0.01   0.06   0.24   0.54   0.97   2.22   4.04   9.08
+   jerk, f fixed:          0.00   0.00   0.01   0.02   0.04   0.10   0.17   0.38
+   jerk, f re-centred:     0.00   0.00   0.00   0.00   0.01   0.02   0.03   0.06
+   small-beta rule: loss_dB ~ 0.238*beta^2 (from 1-(pi*beta)^2/180)
+
+   Table C2. Mismatch giving a stated loss, and grid step = 2 x mismatch
+   loss dB   x=df*T   step_f*T   beta=dr*T^2   step_r*T^2
+   0.1        0.084    0.167      0.647         1.295
+   0.5        0.186    0.372      1.443         2.886
+   1          0.262    0.523      2.033         4.066
+   3          0.442    0.884      3.470         6.940
+
+   Table C3. Grid steps for <= 1 dB worst-case loss per dimension and the
+   number of (f, r) cells for a +-3 kHz, +-300 Hz/s search (per window)
+   T (s)     step_f (Hz)   step_r (Hz/s)   cells       E/N0 dB for P=0.01
+   0.016     32.69         1.588e+04       184          12.2 (+ up to 2 dB grid loss)
+   0.16      3.269         158.8           7.34e+03     13.5 (+ up to 2 dB grid loss)
+   1         0.523         4.066           1.7e+06      14.8 (+ up to 2 dB grid loss)
+   2         0.2615        1.016           1.36e+07     15.2 (+ up to 2 dB grid loss)
+   5         0.1046        0.1626          2.12e+08     15.7 (+ up to 2 dB grid loss)
+   13        0.04023       0.02406         3.72e+09     16.1 (+ up to 2 dB grid loss)
+   60        0.008717      0.001129        3.66e+11     16.7 (+ up to 2 dB grid loss)
+
+==============================================================================
+D. NON-COHERENT ORTHOGONAL M-FSK WITH FREQUENCY ERROR (THEORETICAL)
+   Rectangular matched filters, perfect symbol timing, uncoded hard
+   symbol decision, interior tone (both neighbours occupied), AWGN.
+   rho = offset*T (fraction of 1/T); spacing s = (tone spacing)*T;
+   beta = (frequency sweep inside one symbol)*T.  Target Ps = 1e-2.
+   Offset model: Hinedi, Simon & Raphaeli (1995) eq. 7-16.  Drift model:
+   same detector with a linear-FM symbol (extension made for this review).
+------------------------------------------------------------------------------
+   M=16, spacing 1/T: Es/N0 for Ps=1e-2 with no error = 11.02 dB
+     rho     own-cell loss dB   total degradation dB
+     0.05      0.04               0.05
+     0.1       0.14               0.22
+     0.15      0.32               0.50
+     0.2       0.58               0.96
+     0.25      0.91               1.67
+     0.3       1.33               2.88
+     0.4       2.42               8.33
+     0.5       3.92               not reachable (error floor)
+     beta    own-cell loss dB   total degradation dB   (rho = 0)
+     0.25      0.01               0.02
+     0.5       0.06               0.09
+     1         0.24               0.40
+     1.5       0.54               0.99
+     2         0.97               2.02
+     3         2.22               6.05
+     4         4.04              14.29
+
+   M=16, spacing 2/T: Es/N0 for Ps=1e-2 with no error = 11.02 dB
+     rho     own-cell loss dB   total degradation dB
+     0.05      0.04               0.04
+     0.1       0.14               0.16
+     0.15      0.32               0.36
+     0.2       0.58               0.65
+     0.25      0.91               1.03
+     0.3       1.33               1.51
+     0.4       2.42               2.80
+     0.5       3.92               4.68
+     beta    own-cell loss dB   total degradation dB   (rho = 0)
+     0.25      0.01               0.02
+     0.5       0.06               0.06
+     1         0.24               0.25
+     1.5       0.54               0.57
+     2         0.97               1.02
+     3         2.22               2.47
+     4         4.04               5.28
+
+   M=64, spacing 1/T: Es/N0 for Ps=1e-2 with no error = 11.77 dB
+     rho     own-cell loss dB   total degradation dB
+     0.05      0.04               0.04
+     0.1       0.14               0.17
+     0.15      0.32               0.38
+     0.2       0.58               0.72
+     0.25      0.91               1.26
+     0.3       1.33               2.24
+     0.4       2.42               7.58
+     0.5       3.92               not reachable (error floor)
+     beta    own-cell loss dB   total degradation dB   (rho = 0)
+     0.25      0.01               0.02
+     0.5       0.06               0.07
+     1         0.24               0.29
+     1.5       0.54               0.72
+     2         0.97               1.51
+     3         2.22               5.30
+     4         4.04              13.53
+
+   M=64, spacing 2/T: Es/N0 for Ps=1e-2 with no error = 11.77 dB
+     rho     own-cell loss dB   total degradation dB
+     0.05      0.04               0.04
+     0.1       0.14               0.15
+     0.15      0.32               0.34
+     0.2       0.58               0.60
+     0.25      0.91               0.95
+     0.3       1.33               1.39
+     0.4       2.42               2.57
+     0.5       3.92               4.27
+     beta    own-cell loss dB   total degradation dB   (rho = 0)
+     0.25      0.01               0.02
+     0.5       0.06               0.06
+     1         0.24               0.24
+     1.5       0.54               0.55
+     2         0.97               0.98
+     3         2.22               2.31
+     4         4.04               4.71
+
+==============================================================================
+E. LEO PASS DYNAMICS, RESIDUAL MODEL AND TIME-SCALE (THEORETICAL)
+   Circular orbit, spherical NON-rotating Earth (Earth rotation changes
+   the figures by a few percent), ONE-WAY path, horizon = 0 deg.
+   A linear transponder adds the uplink and downlink legs (with sign
+   for an inverting transponder); scale by the carrier as needed.
+------------------------------------------------------------------------------
+   Table E1. One-way dynamics
+   h km  maxEl  f MHz   pass s  |fD|max Hz  |rate|max Hz/s  |2nd der|max Hz/s^2  delay swing ms  max delay rate us/s
+   400   90     145.9   610     3513        67.4            1.08                  6.31            24.1
+   400   90     435.5   610     10487       201.2           3.22                  6.31            24.1
+   400   30     145.9   587     3374        36.3            0.31                  5.18            23.1
+   400   30     435.5   587     10070       108.3           0.94                  5.18            23.1
+   400   10     145.9   486     2761        18.3            0.08                  2.85            18.9
+   400   10     435.5   486     8243        54.7            0.24                  2.85            18.9
+   500   90     145.9   692     3437        52.4            0.66                  6.91            23.6
+   500   90     435.5   692     10259       156.3           1.97                  6.91            23.6
+   500   30     145.9   662     3272        28.6            0.20                  5.55            22.4
+   500   30     435.5   662     9767        85.4            0.59                  5.55            22.4
+   500   10     145.9   538     2616        15.0            0.06                  2.93            17.9
+   500   10     435.5   538     7809        44.7            0.17                  2.93            17.9
+   800   90     145.9   917     3224        30.0            0.23                  8.31            22.1
+   800   90     435.5   917     9622        89.7            0.68                  8.31            22.1
+   800   30     145.9   862     2999        17.0            0.07                  6.33            20.6
+   800   30     435.5   862     8951        50.7            0.22                  6.33            20.6
+   800   10     145.9   673     2277        9.6             0.02                  3.09            15.6
+   800   10     435.5   673     6796        28.7            0.07                  3.09            15.6
+   1200  90     145.9   1191    2972        18.0            0.09                  9.64            20.4
+   1200  90     435.5   1191    8870        53.6            0.26                  9.64            20.4
+   1200  30     145.9   1099    2692        10.5            0.03                  6.98            18.5
+   1200  30     435.5   1099    8036        31.3            0.09                  6.98            18.5
+   1200  10     145.9   833     1952        6.3             0.01                  3.20            13.4
+   1200  10     435.5   833     5828        18.8            0.04                  3.20            13.4
+
+   Table E2. Residual after subtracting a prediction that is late/early by dt
+   (pure along-track error): residual(t) = fD(t+dt) - fD(t) ~ dt * rate(t+dt/2).
+   435.5 MHz one-way; along-track km = dt * orbital speed.  'in 13 s' is the
+   largest change of the residual inside any 13 s word.
+   h km  maxEl  dt s    ~km     peak residual Hz  peak resid. rate Hz/s  max change in 13 s Hz  linear-model error Hz
+   500   90     0.02    0.15    3.13              0.039                  0.51                   0.0000
+   500   90     0.05    0.38    7.81              0.099                  1.27                   0.0000
+   500   90     0.13    0.99    20.32             0.256                  3.30                   0.0000
+   500   90     0.4     3.05    62.51             0.789                  10.16                  0.0003
+   500   90     1       7.62    156.28            1.972                  25.39                  0.0042
+   500   90     3       22.85   468.73            5.913                  76.14                  0.1137
+   500   30     0.02    0.15    1.71              0.012                  0.15                   0.0000
+   500   30     0.05    0.38    4.27              0.030                  0.38                   0.0000
+   500   30     0.13    0.99    11.10             0.077                  1.00                   0.0000
+   500   30     0.4     3.05    34.14             0.237                  3.07                   0.0000
+   500   30     1       7.62    85.36             0.593                  7.69                   0.0007
+   500   30     3       22.85   256.05            1.779                  23.06                  0.0187
+   500   10     0.02    0.15    0.89              0.003                  0.04                   0.0000
+   500   10     0.05    0.38    2.24              0.008                  0.11                   0.0000
+   500   10     0.13    0.99    5.82              0.022                  0.28                   0.0000
+   500   10     0.4     3.05    17.89             0.067                  0.87                   0.0000
+   500   10     1       7.62    44.73             0.168                  2.18                   0.0001
+   500   10     3       22.85   134.19            0.503                  6.53                   0.0028
+   800   90     0.02    0.15    1.79              0.014                  0.18                   0.0000
+   800   90     0.05    0.37    4.48              0.034                  0.44                   0.0000
+   800   90     0.13    0.97    11.66             0.088                  1.14                   0.0000
+   800   90     0.4     2.98    35.87             0.272                  3.52                   0.0001
+   800   90     1       7.46    89.67             0.680                  8.81                   0.0009
+   800   90     3       22.37   269.00            2.039                  26.41                  0.0235
+   800   30     0.02    0.15    1.01              0.004                  0.06                   0.0000
+   800   30     0.05    0.37    2.53              0.011                  0.14                   0.0000
+   800   30     0.13    0.97    6.59              0.029                  0.37                   0.0000
+   800   30     0.4     2.98    20.28             0.088                  1.15                   0.0000
+   800   30     1       7.46    50.69             0.221                  2.87                   0.0002
+   800   30     3       22.37   152.07            0.663                  8.61                   0.0043
+   800   10     0.02    0.15    0.57              0.001                  0.02                   0.0000
+   800   10     0.05    0.37    1.43              0.004                  0.05                   0.0000
+   800   10     0.13    0.97    3.73              0.010                  0.13                   0.0000
+   800   10     0.4     2.98    11.47             0.030                  0.39                   0.0000
+   800   10     1       7.46    28.67             0.074                  0.97                   0.0000
+   800   10     3       22.37   86.02             0.223                  2.90                   0.0008
+
+   Table E3. Bound on estimating dt and a constant offset f0 from the
+   Doppler curve.  Phase model phi = 2pi(dt*fD(t) + f0*t) + phase, known
+   unmodulated carrier, coherent over the arc (OPTIMISTIC: a data-bearing
+   M-FSK signal with unknown tones does not give this).  500 km, 435.5 MHz,
+   one-way, arc centred on closest approach.
+   maxEl  arc s    C/N0 dB-Hz   sigma_dt ms    sigma_f0 Hz    corr(dt,f0)
+   90     13       14           8.854          1.38           +1.0000
+   90     13       20           4.437          0.6916         +1.0000
+   90     60       14           0.04886        0.007233       +0.9997
+   90     60       20           0.02449        0.003625       +0.9997
+   90     120      14           0.006168       0.0008043      +0.9973
+   90     120      20           0.003091       0.0004031      +0.9973
+   90     240      14           0.001252       0.0001218      +0.9851
+   90     240      20           0.0006276      6.104e-05      +0.9851
+   90     600      14           0.000325       1.655e-05      +0.9475
+   90     600      20           0.0001629      8.294e-06      +0.9475
+   30     13       14           53.46          4.559          +1.0000
+   30     13       20           26.79          2.285          +1.0000
+   30     60       14           0.2676         0.02245        +1.0000
+   30     60       20           0.1341         0.01125        +1.0000
+   30     120      14           0.02699        0.00216        +0.9996
+   30     120      20           0.01353        0.001083       +0.9996
+   30     240      14           0.003581       0.0002478      +0.9964
+   30     240      20           0.001795       0.0001242      +0.9964
+   30     600      14           0.0005346      2.327e-05      +0.9738
+   30     600      20           0.0002679      1.166e-05      +0.9738
+
+   Table E4. Same question with per-word frequency estimates only
+   (one estimate per 13 s word, each with error sigma_w, fitted to
+   f_i = dt*rate(t_i) + f0).  500 km overhead, 435.5 MHz, one-way.
+   arc s   words   sigma_w Hz   sigma_dt ms   sigma_f0 Hz
+   60      4       0.1          5.59          0.817     
+   60      4       0.5          28            4.09      
+   60      4       2            112           16.3      
+   120     9       0.1          1.19          0.145     
+   120     9       0.5          5.93          0.723     
+   120     9       2            23.7          2.89      
+   240     18      0.1          0.514         0.0468    
+   240     18      0.5          2.57          0.234     
+   240     18      2            10.3          0.935     
+   600     46      0.1          0.322         0.0184    
+   600     46      0.5          1.61          0.0921    
+   600     46      2            6.44          0.368     
+
+   Table E5. Time-scale (delay slip).  a = (range rate)/c, one-way.
+   h=400 km overhead: a_max = 2.41e-05 (24.1 us/s); delay swing horizon->TCA = 6.31 ms
+     slip over 16 ms tone  =    0.385 us  (0.0000 of a 160 ms tone, 0.0000 of a 16 ms tone)
+     slip over 160 ms tone =    3.853 us  (0.0000 of a 160 ms tone, 0.0002 of a 16 ms tone)
+     slip over 5 s word    =  120.406 us  (0.0008 of a 160 ms tone, 0.0075 of a 16 ms tone)
+     slip over 13 s word   =  313.054 us  (0.0020 of a 160 ms tone, 0.0196 of a 16 ms tone)
+     slip over 60 s hold   = 1444.867 us  (0.0090 of a 160 ms tone, 0.0903 of a 16 ms tone)
+     differential Doppler across   6.25 Hz of audio = 0.00015 Hz; a*B*T for T=13 s = 0.0020
+     differential Doppler across    100 Hz of audio = 0.00241 Hz; a*B*T for T=13 s = 0.0313
+     differential Doppler across    600 Hz of audio = 0.01445 Hz; a*B*T for T=13 s = 0.1878
+     differential Doppler across   2500 Hz of audio = 0.06020 Hz; a*B*T for T=13 s = 0.7826
+   h=800 km overhead: a_max = 2.21e-05 (22.1 us/s); delay swing horizon->TCA = 8.31 ms
+     slip over 16 ms tone  =    0.354 us  (0.0000 of a 160 ms tone, 0.0000 of a 16 ms tone)
+     slip over 160 ms tone =    3.535 us  (0.0000 of a 160 ms tone, 0.0002 of a 16 ms tone)
+     slip over 5 s word    =  110.473 us  (0.0007 of a 160 ms tone, 0.0069 of a 16 ms tone)
+     slip over 13 s word   =  287.230 us  (0.0018 of a 160 ms tone, 0.0180 of a 16 ms tone)
+     slip over 60 s hold   = 1325.676 us  (0.0083 of a 160 ms tone, 0.0829 of a 16 ms tone)
+     differential Doppler across   6.25 Hz of audio = 0.00014 Hz; a*B*T for T=13 s = 0.0018
+     differential Doppler across    100 Hz of audio = 0.00221 Hz; a*B*T for T=13 s = 0.0287
+     differential Doppler across    600 Hz of audio = 0.01326 Hz; a*B*T for T=13 s = 0.1723
+     differential Doppler across   2500 Hz of audio = 0.05524 Hz; a*B*T for T=13 s = 0.7181
+
