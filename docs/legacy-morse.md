@@ -1,11 +1,14 @@
 # Legacy Morse reception
 
 The native Morse receiver measures the selected audio carrier in overlapping
-10 ms Hann windows every 5 ms. Neighboring frequencies supply a local noise
-comparison. The operator should tune the carrier to the received tone.
-An audible tone 60 Hz away from the selected carrier failed the focused
-tuned-receiver check. The spectrum browser discovers and selects carriers
-separately.
+10 ms Hann windows every 5 ms. Three phase-aligned observations also give
+a more selective 20 ms measurement. This adds 5 ms of lookahead for edge
+timing. Neighboring frequencies supply a local noise comparison. Tune the
+carrier to the received tone. One earlier 60 Hz mismatch prevented copy.
+In independent timing fixtures at 8, 20, 35 and 50 WPM the current
+receiver copied the test phrase at 0, ±10, ±20, ±30 and ±45 Hz error
+and missed it at ±65 Hz. This does not imply a fixed passband. The
+spectrum browser discovers and selects carriers separately.
 
 ## Acoustic timing
 
@@ -92,10 +95,169 @@ This is a useful starting level on this laptop. The application's general
 100% default was left unchanged. Full-volume speaker playback was not
 tested because the quieter setting had already reached full scale.
 
-The expanded native Morse test passed in 0.328 seconds wall time and 0.327
-seconds user CPU time in one local optimized run. This small test is not a
+The earlier acoustic-only Morse regression passed in 0.328 seconds wall time
+and 0.327 seconds user CPU time in one local optimized run, before the
+independent multi-station recording was added. This small test is not a
 complete multi-modem capacity measurement. The three physical transmissions
 establish this local correction on that occasion. Different rooms, echoes
 that erase a full gap, clipping, microphone processing, frequency error and
 competing stations can still prevent correct copy. The fixed room regressions
 and these observations do not establish universal Morse compatibility.
+
+## Separating received transmissions
+
+Ordinary Morse word spacing remains a space. A new mark after at least one
+second and twelve fitted dots of quiet starts a new received row. The pause
+is measured from the previous mark's end, with the fitted edge correction.
+The newline appears before the next received word. Trailing quiet alone
+does not add a speculative empty row. The separation survives a long idle
+interval that causes clock reacquisition. The clock is fitted afresh for
+the next transmission, allowing a different sender speed.
+
+Data Pump ends a Morse transmission with a quiet gap of at least 1.2 seconds
+and fourteen dots. This includes a guard for detector timing and room tails,
+so two immediately consecutive local sends remain distinguishable. Ordinary
+word spacing inside the draft remains seven dots. Trailing whitespace does
+not remove the final transmission gap. The tests concatenate two complete
+transmissions, including after a 40 ms echo and at different capture offsets.
+
+A live two-process check on 18 December used consecutive `CQ TEST` and
+`HELLO WORLD` sends with no operator pause. The built-in speakers and
+internal microphone remained at 50% and 32%. Data Pump used 10% transmit
+gain, a 1500 Hz carrier and Normal squelch. The tuned receiver and the
+simultaneous spectrum monitor each returned exactly 19 bytes, including
+one LF between the messages and none at the end. Sampled capture peak was
+0.559143 with the short-window receiver. Repeating the same two sends after
+adding selective reception gave identical text on both paths and peak
+0.476776. Neither run reported monitor loss. The test used two native
+Session processes and the receiving process's Monitor. It saved no audio. This measures
+one acoustic path, independently of the GUI text rendering tests.
+
+This is an observed pause rule. Morse has no universal message-length field,
+and very deliberate pauses or unusually slow spacing can also start a new
+row. Tests distinguish normal seven-dot word gaps at 8, 20 and 50 WPM from
+two- and twelve-second pauses between separate native transmissions. Paired
+8-to-40 and 40-to-8 WPM transmissions check reacquisition after the pause.
+
+## Independent recording and overlapping stations
+
+The full [Wikimedia 40 m CW recording](https://commons.wikimedia.org/wiki/File:2022-11-06_0204_40_Meter_CW.ogg)
+by Dr vulpes is retained as a derived 8000 Hz mono fixture under CC BY-SA 4.0.
+Its [attribution, license and conversion record](../tests/fixtures/legacy/WIKIMEDIA.md)
+accompanies the file. The 245,145 samples cover 30.643125 seconds without a
+selected-signal crop. There is no independently verified complete transcript.
+Tuned native reception at approximately 1607 Hz contains repeated fragments
+`K9JM 228 U`, `K5TQ` and `69 NM`. Reception at approximately 1999 Hz contains
+`NR 308 A K7NT` and `EWA`. Those are literal decoder observations. Remaining
+characters include errors, and the regression checks partial reception.
+
+Without hints about carrier or text, the automatic browser found the
+fragments `K9JM 228 U` around 1607 Hz and `K7NT` and `EWA` around 1999 Hz.
+At 1513 Hz a nearby signal produced ambiguous characters. The recording
+cannot establish a count of correctly identified stations. The browser
+rejects short-lived tone hops before starting a CW decoder. On each
+512 ms observation it mixes 64 successive 8 ms intervals to baseband.
+For complex interval sums z, it requires `abs(sum(z)) > 0.85*sum(abs(z))`
+and `sum(abs(z))^2 > 16*sum(abs(z)^2)`. A 0.82 phase threshold retained
+a false label on a 64-tone Contestia recording. At 0.90 some weaker
+CW detections disappeared. None of these observations guarantee reception
+of unstable carriers, arbitrarily short calls or a changing keyer phase.
+
+A separate controllable mixture combines the actual 20 WPM transmitter
+sending `WEAK SIGNAL 73` at 1500 Hz with an independent 35 WPM timing fixture
+sending `SOS TEST 73` at a higher carrier. Each source is normalized to unit
+peak before applying amplitude 0.5 to the fast station and either 0.5 or
+0.25 to the slow station. In the initial test their first marks were aligned, retaining a common
+1096-sample lead. The receivers know only their selected carrier. The initial investigation used the original short-window detector and no added noise.
+
+| Carrier spacing | Equal peak amplitudes | Slow station 6 dB weaker |
+| --- | --- | --- |
+| 95 Hz | Neither complete message recovered | Fast message exact, slow message failed |
+| 200 Hz | Both messages exact | Fast message exact, slow message failed |
+| 350 Hz | Both messages exact | Both messages exact |
+
+With the original detector, a slower source beginning 0.7 seconds after
+the faster source could lose its initial timing even at 350 Hz spacing.
+
+The [finite-window calculation](../_ref/decoder-Morse_code/Astra-6.3/12-window-selectivity.md)
+quantifies the selectivity and noise-correlation trade-off. A 20 ms coherent
+window improved some literal recording fragments but introduced noise-only
+output or slow-start errors. Raising its noise ratio and ignoring short
+startup pulses did not retain all existing checks. A faster peak decay also
+corrupted a previously recovered Q into Z. Those variants were rejected.
+
+Further bounded comparisons used four farther noise bins, correctly
+normalized robust order statistics and a 100 ms noise estimate. An aligned
+20 ms admission window with 10 ms edge measurements recovered both messages
+in one delayed-onset 200/350 Hz geometry, where the original detector missed
+the slower station. It also lost previously recovered primary-station fields
+in the independent recording. Taking the lower median avoided two strong
+reference-bin outliers and restored the recording's partial checks, while
+again failing the delayed 200 Hz source. An original-length-window variant
+with robust reference powers and reacquisition after a large power increase
+also retained controls but failed to remove spurious initial text and changed
+the recording's Q into Z. Those trials were rejected.
+
+### Selective reception with a nearby station
+
+The selected detector combines three consecutive complex Hann measurements
+with weights 1/4, 1/2 and 1/4 after rotating them to the middle timestamp.
+Combining powers instead would lose the cancellation. This filter places
+a double zero at 100 Hz offset. The [calculation](../_ref/decoder-Morse_code/Astra-6.3/12-window-selectivity.md)
+gives about 49.46 dB of rejection at 95 Hz for a steady complex sinusoid.
+A keyed neighbor still leaks during transitions. The filter is also less
+selective at 150 Hz than a single 20 ms Hann window.
+
+The receiver measures background with the middle two of six reference
+powers at offsets of ±250, ±350 and ±450 Hz. An asymmetric, energetic
+neighbor at ±100 Hz engages the selective measurement for half a second
+after the last trigger. A decaying neighbor peak raises the initial gate
+to reject keying edges before timing locks. Elsewhere the original 10 ms
+edge measurements preserve short marks. A selective carrier observation
+opens the timing gate for 1.2 seconds, including ordinary word gaps. These
+empirical settings balance weak marks, neighboring traffic and noise.
+At Normal squelch the adjacent-energy condition alone requires center
+power above 10% of the recent neighbor peak during acquisition and 4.8%
+after lock. Other gates still apply. These ratios describe the detector
+outputs, not a link budget or an input S/N guarantee.
+
+The expanded native regression uses 95, 200 and 350 Hz spacing, equal
+peaks or a 6 dB weaker slow station, aligned starts or a 0.7 second later
+slow start, plus Gaussian noise with standard deviation 0.001 and seed 571.
+Both messages were exact in all 12 mixtures. A single 20 ms path used
+everywhere and a noise floor applied directly to every short edge both
+lost required fragments of the recorded exchange. The selected detector
+retains those fragments. Unchecked characters still vary by detector and
+carrier, including apparent errors around 1512 and 2908 Hz.
+
+A separate check put the fast station **below** the 1500 Hz slow station,
+changed slow text to `CQ DX K1ABC 73`, and delayed it by 137, 2777 or 5600
+samples beyond aligned starts. With both gain settings, Gaussian noise
+of standard deviation 0.002 and seed 61003 plus the delay in samples,
+the number of pairs with both messages exact was as follows.
+
+| Spacing, Hz | Original detector | Selective detector |
+| ---: | ---: | ---: |
+| 70 | 0/6 | 0/6 |
+| 90 | 0/6 | 6/6 |
+| 110 | 0/6 | 6/6 |
+| 135 | 0/6 | 6/6 |
+| 200 | 1/6 | 4/6 |
+| 350 | 2/6 | 6/6 |
+
+At 70 Hz the number of individual exact messages dropped from five to
+one. At 200 Hz two fast messages still failed. These are tuned tests.
+The browser must also find each carrier without operator guidance.
+
+On 24 twelve-second white-noise cases at Normal squelch the original
+detector emitted 111 characters in 19 cases. The selective detector
+emitted none. These development cases used standard deviation 0.014,
+seeds 1307+i and carrier 1304+19i Hz for i from 0 through 23. A separate
+32-case check at 0.03, seeds 4541+i and 600+73i Hz produced 154 characters
+in 24 cases before the change and none after. The deterministic generator
+was GCC 14 libstdc++ `mt19937` with `normal_distribution<float>`.
+A single-station control sent `CQ TEST 73` at 1500 Hz with noise of standard
+deviation 0.1 and seeds 801–808. Both receivers missed exact copy in all
+cases with waveform multipliers 0.01, 0.02, 0.05 and 0.1. At 0.2, exact
+copy went from seven of eight to eight of eight. None of these counts
+establish general sensitivity or a field false-alarm probability.

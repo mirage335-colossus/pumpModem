@@ -22,7 +22,14 @@ struct Settings {
     audio::CaptureMonitor observer;
     SignedTransmission signing;
 };
-struct TextEvent {std::uint64_t serial=0;bool transmitted=false;std::string text;std::string key;};
+struct TextEvent {
+    std::uint64_t serial=0;
+    bool transmitted=false;
+    std::string text,key;
+    // A local receive record can be observed incrementally while other
+    // carriers are also active. Zero denotes ordinary chronological text.
+    std::uint64_t record=0;
+};
 struct Snapshot {
     bool active=false,listening=false,transmitting=false;
     std::uint64_t revision=0,transmission=0,audio_revision=0;
@@ -33,8 +40,8 @@ struct Snapshot {
     std::size_t sent_bytes=0;
     std::string status="Legacy modem ready",error;
     // Chronological, independently numbered events; oldest text is dropped at
-    // 64 KiB. A serial gap also indicates interrupted input. Plain TX echoes
-    // generated text, signed TX echoes only after successful playback.
+    // 64 KiB. A serial gap also indicates interrupted input. All TX echoes
+    // generated characters. Only a drained signed send adds a keyed summary.
     std::vector<TextEvent> events;
     std::vector<float> recent_samples;
 };
@@ -50,6 +57,9 @@ public:
     void transmit_text(const std::string&);
     void cancel();
     Snapshot poll() const;
+    // Single interactive consumer. Transfer accumulated text events once,
+    // preserving the current status, audio samples and event serial sequence.
+    Snapshot take_snapshot();
     bool active() const;
     void close();
     bool ready_to_close() const;

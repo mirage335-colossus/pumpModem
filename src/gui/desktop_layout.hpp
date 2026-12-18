@@ -101,7 +101,7 @@ enum class Slot {
     legacy_not_filter, legacy_check_all, legacy_uncheck_all, legacy_quarantine_all,
     legacy_key_list, legacy_key_notice, legacy_approve_key, legacy_reject_key,
     legacy_map_ft, legacy_map_psk, legacy_map_olivia, legacy_map_morse, legacy_map_clear,
-    legacy_map, legacy_map_list, legacy_map_detail,
+    legacy_map, legacy_map_list, legacy_map_detail, legacy_map_contestia,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -725,8 +725,8 @@ struct DesktopLayout {
             for(const auto& [slot,w]:items) {out[slot]={x,y,w,field_height};x+=w+legacy_gap;}
         };
         const int extra_width=std::clamp(width-legacy_min_width,0,150);
-        legacy_row(112,{{Slot::legacy_profile,145+extra_width/2},{Slot::legacy_carrier,130+extra_width/4},
-                        {Slot::legacy_mono,145+extra_width/4}});
+        legacy_row(112,{{Slot::legacy_profile,185+extra_width/2},{Slot::legacy_carrier,110+extra_width/4},
+                        {Slot::legacy_mono,125+extra_width/4}});
         out[Slot::legacy_send_key]={width-margin-390,111,230,action_height};
         out[Slot::legacy_transmit]={width-margin-150,111,150,action_height};
         legacy_row(162,{{Slot::legacy_callsign,190},{Slot::legacy_signature,108},
@@ -767,8 +767,9 @@ struct DesktopLayout {
         out[Slot::legacy_reject_key]={margin+170,height-80,160,action_height};
         // Keep the world projection at its natural 2:1 aspect. The reports
         // and selected report share the remaining space below the map.
-        legacy_row(112,{{Slot::legacy_map_ft,145},{Slot::legacy_map_psk,135},
-            {Slot::legacy_map_olivia,145},{Slot::legacy_map_morse,140},{Slot::legacy_map_clear,120}});
+        legacy_row(112,{{Slot::legacy_map_ft,140},{Slot::legacy_map_psk,112},
+            {Slot::legacy_map_olivia,118},{Slot::legacy_map_contestia,130},
+            {Slot::legacy_map_morse,120},{Slot::legacy_map_clear,120}});
         out[Slot::legacy_map_clear].h=action_height;
         constexpr int map_y=157;
         const int map_h=std::max(1,std::min({(height-map_y)*60/100,(legacy_width/2),height-map_y-145}));

@@ -1,3 +1,4 @@
+#include "datapump/received_text.hpp"
 #include "legacy/controller.hpp"
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/auth.hpp"
@@ -156,11 +157,37 @@ void signed_live() {
     controller.edit(F::legacy_cipher,"other cipher");
     check(controller.field(F::legacy_cipher).text==legacy::auth::scheme,"Legacy cipher field was editable");
     controller.toggle(F::legacy_signature,true);
+    controller.select(F::legacy_profile,"contestia8-250");
+    controller.edit(F::legacy_text,"Signed only");
+    controller.transmit();
+    check(controller.field(F::legacy_signature).checked&&!controller.enabled(C::legacy_send_key)&&
+          controller.command_label()=="Transmit"&&controller.field(F::legacy_text).text=="Signed only"&&
+          recorded_output().empty(),"Contestia silently downgraded a signing request");
+    controller.select(F::legacy_profile,"olivia8-250");
+    check(controller.enabled(C::legacy_send_key),"New Olivia profile cannot announce a signed key");
+    controller.select(F::legacy_profile,"bpsk125");
+    fixture::accelerated=false;
+    const std::string interrupted="CQ cancelled";
+    controller.edit(F::legacy_text,interrupted);controller.transmit();
+    until(controller,"showing a signed wire prefix",[&] {
+        return controller.field(F::legacy_transcript).text.find("DPF1.-signature-.")!=std::string::npos;
+    });
+    controller.activate(C::legacy_transmit);
+    until(controller,"cancelling signed playback",[&]{return fixture::inputs==1&&controller.command_label()=="Transmit";});
+    const auto& partial=controller.field(F::legacy_transcript);
+    check(controller.field(F::legacy_text).text==interrupted&&partial.text.find("-signature-")!=partial.text.npos&&
+          std::ranges::none_of(partial.spans,[](const auto& span){return !span.key.empty();}),
+          "Cancelled signed playback lost its prefix, cleared the draft or claimed verified completion");
+    const auto start=partial.text.size();
+    fixture::accelerated=true;clear_output();
     const std::string signed_text="CQ signed 42";
     controller.edit(F::legacy_text,signed_text);controller.transmit();
     until(controller,"sending signed chat",[&] {
         return controller.field(F::legacy_text).text.empty()&&fixture::inputs==1&&controller.command_label()=="Transmit";
     },60s);
+    const auto sent=controller.field(F::legacy_transcript).text.substr(start);
+    check(sent.find("-signed- SQIsign\n"+signed_text+"\nDPF1.-signature-.")!=sent.npos&&
+          sent.find("-signature-")!=sent.rfind("-signature-"),"Encoded chat signature was hidden on transmit");
     auto pcm=recorded_output();
     check(!pcm.empty(),"Signed chat produced no audio");
     auto verified=remote.receive(recover_frame(pcm,{legacy::Mode::bpsk125,1500},signed_text,"-signature-"),false);
@@ -175,6 +202,9 @@ void signed_live() {
         return fixture::capture_starts>starts&&fixture::inputs==1&&!recorded_output().empty();
     },60s);
     check(controller.field(F::legacy_text).text=="unrelated draft","Sending a key erased an unrelated draft");
+    const auto keys_sent=controller.field(F::legacy_transcript).text;
+    check(keys_sent.find("-pubkey- "+own.filename+"\nDPF1.-pubkey-.")!=keys_sent.npos&&
+          keys_sent.rfind("-pubkey-")>keys_sent.find("DPF1.-pubkey-")+5,"Encoded public key was hidden on transmit");
     auto announcement=remote.receive(recover_frame(recorded_output(),{legacy::Mode::bpsk125,1500},own.filename,"-pubkey-"),true);
     check(announcement.protocol&&announcement.authenticated&&announcement.offer&&announcement.offer->id==own.id,
           "Actual transmitted public-key announcement did not verify");
@@ -182,13 +212,18 @@ void signed_live() {
     // Feed a real signed PSK signal far from the selected carrier. The
     // session's single mock capture owner passes the same PCM to the browser.
     const legacy::Config off{legacy::Mode::bpsk125,2731.4};
-    auto incoming=waveform(off,"\n\n\n"+legacy::auth::on_air(remote.sign_text(peer.id,"CQ remote signed 73 QTH FN42"))+"\n");
+    const auto received_wire=legacy::auth::on_air(remote.sign_text(peer.id,"CQ remote signed 73 QTH FN42"));
+    auto incoming=waveform(off,"\n\n\n"+received_wire+"\n");
     incoming.resize(incoming.size()+8000);
     replace_input(std::move(incoming));
     until(controller,"decoding off-tuned signed PSK",[&] {
         const auto& transcript=controller.field(F::legacy_transcript);
         return std::ranges::any_of(transcript.spans,[&](const auto& span){return span.key==peer.id&&!span.transmitted;});
     },90s);
+    const auto& received=controller.field(F::legacy_transcript).text;
+    const auto filtered=received_text(received_wire);
+    check(received.find(filtered)!=received.npos&&received.find(filtered)==received.rfind(filtered),
+          "Off-tuned labelled attachment was hidden or duplicated");
     check(controller.field(F::legacy_transcript).text.find("CQ remote signed 73")!=std::string::npos,
           "Off-tuned signed text was not authenticated in chat");
     check(controller.field(F::legacy_map_list).records.size()==1&&
@@ -369,6 +404,18 @@ int main() {
         check(fixture::channels==audio::ChannelMode::stereo,"Legacy stereo selection did not reach playback");
         controller.activate(C::legacy_transmit);
         until(controller,"closing stereo playback",[&]{return fixture::outputs==0&&controller.command_label()=="Transmit";});
+        const auto prior=fixture::capture_starts.load();
+        fixture::accelerated=true;
+        controller.select(F::legacy_profile,"morse");
+        until(controller,"opening Morse receiver",[&]{return fixture::capture_starts>prior&&fixture::inputs==1;});
+        const legacy::Config cw{legacy::Mode::morse,1500};
+        auto messages=waveform(cw,"CQ TEST");
+        const auto second=waveform(cw,"DE K1ABC");
+        messages.insert(messages.end(),second.begin(),second.end());
+        replace_input(std::move(messages));
+        until(controller,"separating consecutive CW sends in the transcript",[&]{
+            return controller.field(F::legacy_transcript).text.find("CQ TEST\nDE K1ABC")!=std::string::npos;
+        });
         controller.selected(false);until(controller,"leaving Legacy",[&]{return !controller.active();});
         check(!fixture::inputs&&!fixture::outputs,"Leaving Legacy did not close audio");
         controller.close();until(controller,"closing the controller",[&]{return controller.ready_to_close();});

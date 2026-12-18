@@ -14,9 +14,14 @@ using F=ui::Field;using C=ui::Command;
 namespace {
 using Mode=legacy::Mode;
 struct Profile {Mode mode;const char* id;};
-constexpr Profile profiles[]={{Mode::olivia4_2000,"olivia4-2000"},{Mode::bpsk31,"bpsk31"},
-    {Mode::qpsk31,"qpsk31"},
-    {Mode::bpsk63,"bpsk63"},{Mode::bpsk125,"bpsk125"},{Mode::ft8,"ft8"},{Mode::ft4,"ft4"},{Mode::morse,"morse"}};
+constexpr Profile profiles[]={
+    {Mode::bpsk31,"bpsk31"},{Mode::qpsk31,"qpsk31"},{Mode::bpsk63,"bpsk63"},{Mode::bpsk125,"bpsk125"},
+    {Mode::olivia4_2000,"olivia4-2000"},{Mode::olivia8_250,"olivia8-250"},
+    {Mode::olivia16_1000,"olivia16-1000"},{Mode::olivia32_1000,"olivia32-1000"},
+    {Mode::contestia4_125,"contestia4-125"},{Mode::contestia8_250,"contestia8-250"},
+    {Mode::contestia16_500,"contestia16-500"},{Mode::contestia32_1000,"contestia32-1000"},
+    {Mode::contestia64_2000,"contestia64-2000"},
+    {Mode::ft8,"ft8"},{Mode::ft4,"ft4"},{Mode::morse,"morse"}};
 }
 struct Controller::Impl {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
@@ -80,7 +85,7 @@ struct Controller::Impl {
         failed=false;reconfigure=true;session.cancel();++revision;
     }
     void observe() {
-        auto next=session.poll();
+        auto next=session.take_snapshot();
         traffic.consume(next,listening);
         if(next.revision!=snapshot.revision) {
             if(!next.error.empty()) {failed=true;f(F::legacy_status).text=next.error;}
@@ -142,7 +147,7 @@ void Controller::poll() {
     if(audio_active||p.snapshot.active)p.observe();
     if(!p.closing&&(p.selected||p.detached)) {
         auto observed=p.monitor.poll();
-        p.traffic.consume(observed,p.settings.config);
+        p.traffic.consume(observed,p.settings.config,p.snapshot.listening);
         if(!p.selected&&p.waterfall.update(observed.recent_samples,observed.audio_revision,observed.active,false))++p.revision;
         p.monitor_loss=observed.loss;
         if(observed.status!=p.monitor_status) {p.monitor_status=std::move(observed.status);++p.revision;}

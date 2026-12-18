@@ -176,6 +176,12 @@ private:
     unsigned squelch_=1;
     bool qpsk_=false;
     void observe(Complex value) {
+        // Samples a sixteenth of a symbol apart should have positive
+        // in-phase correlation within the BPSK passband. A distant tone
+        // leaking through the rectangular window can reverse at the
+        // symbol clock yet rotate rapidly between those decisions.
+        correlation_+=.02*((value*std::conj(adjacent_)).real()-correlation_);
+        adjacent_=value;
         const auto phase=static_cast<unsigned>(ticks_%16);
         auto& candidate=clocks_[phase];
         const double power=std::norm(value);
@@ -204,7 +210,7 @@ private:
             const auto changes=std::popcount(candidate.transitions);
             const bool ongoing=candidate.coherent_symbols>=24&&changes>=2&&changes<=22&&
                 minimum<.9*candidate.power;
-            if(phase==best&&(candidate.reversals>=16||ongoing)) {
+            if(phase==best&&(candidate.reversals>=16||ongoing)&&(qpsk_||correlation_>0)) {
                 locked_=true;previous_=value;next_tick_=ticks_+16;weak_symbols_=0;steady_symbols_=0;
                 word_=0;bits_=0;zero_=false;overlong_=false;
                 character_sync_=candidate.reversals>=16;
@@ -302,7 +308,8 @@ private:
     std::size_t period_,decimation_,window_,position_=0;
     std::array<Complex,128> history_{};
     std::array<ClockCandidate,16> clocks_{};
-    Complex sum_{},previous_{};
+    Complex sum_{},previous_{},adjacent_{};
+    double correlation_=0;
     double step_,phase_=0;
     std::uint64_t samples_=0,ticks_=0,next_tick_=0;
     unsigned weak_symbols_=0,steady_symbols_=0,track_symbols_=0,word_=0,bits_=0;

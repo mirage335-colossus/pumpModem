@@ -19,7 +19,7 @@ public:
     void reset_tuned();
     void reset_reports(std::optional<ui::Field> source={});
     void consume(const legacy::Snapshot&,legacy::Config);
-    void consume(const legacy::MonitorSnapshot&,legacy::Config);
+    void consume(const legacy::MonitorSnapshot&,legacy::Config,bool tuned_active=true);
     bool present(ui::FieldState& transcript,ui::FieldState& draft,ui::FieldState& status,bool receive_keys);
     void refresh_trust(ui::FieldState& transcript);
     void set_shellcode(bool enabled,ui::FieldState& transcript);
@@ -32,12 +32,14 @@ private:
     struct Line {
         std::string bytes;
         std::string report;
+        std::string preview; // Bounded off-channel prefix awaiting its attachment.
         legacy::Config config;
         std::chrono::steady_clock::time_point last_byte{};
         bool plain=false,discard=false;
+        std::uint64_t relay=0;
         unsigned breaks=0;
         std::size_t tail=0;
-        std::uint64_t last=0;
+        std::uint64_t last=0,annotation=0;
     };
     struct Packet {
         legacy::Config config;
@@ -45,19 +47,18 @@ private:
         std::shared_ptr<legacy::auth::Keyring> ring;
     };
     struct Result {legacy::Config config;std::shared_ptr<legacy::auth::Keyring> ring;legacy::auth::ReceiveResult received;};
-    void push(Line&,legacy::Config,std::string_view,bool tuned);
-    void chat(std::string_view text,bool tx=false,const std::string& key={});
-    void tuned_chat(legacy::Config,std::string_view);
-    bool withdraw_preview(legacy::Config,std::string_view);
-    void plot(legacy::Config,std::string_view,const std::string& key={},bool partial=false);
+    void push(Line&,legacy::Config,std::string_view,bool tuned,bool off_channel=false);
+    void chat(std::string_view text,bool tx=false,const std::string& key={},std::uint64_t record=0);
+    void plot(legacy::Config,std::string_view,const std::string& key={},std::uint64_t* active=nullptr);
     void queue(legacy::Config,std::string);
     Keys& keys_;
     Stations& stations_;
     std::uint64_t event_=0,serial_=0,segment_=0,sequence_=0,annotation_serial_=0;
+    std::uint64_t record_serial_=0,tuned_record_=0;
+    bool label_tuned_=false;
     legacy::Snapshot pending_;
     Line tuned_;
-    std::string tuned_tail_;
-    legacy::Config tail_config_;
+    bool separate_cw_=false;
     std::map<std::pair<legacy::Mode,double>,Line> tracks_;
     std::deque<Annotation> messages_;
     std::deque<Packet> queue_;

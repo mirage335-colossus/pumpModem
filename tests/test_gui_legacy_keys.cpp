@@ -171,18 +171,104 @@ void readable_attachment() {
         check(!transcript.spans.empty()&&transcript.spans.back().key==signer&&
             transcript.text.substr(transcript.spans.back().begin)==std::string(message)+"\n",
             "Authentication did not come from the recovered canonical message");
-        if(changed)check(transcript.spans.size()==2&&transcript.spans.front().key.empty()&&transcript.text.starts_with(preview),
-            "A modified unsigned preview disappeared or acquired the signer's identity");
-        else check(transcript.text==std::string(message)+"\n","Exact plaintext preview was duplicated");
+        const auto observation=received_text(preview+frame.substr(at)+"\n\n\n");
+        check(transcript.spans.size()==2&&transcript.spans.front().key.empty()&&
+            transcript.spans.front().end==observation.size()&&transcript.text.starts_with(observation),
+            "Received preview or signature data disappeared, changed or acquired the signer's identity");
         const auto labels=traffic.annotations(false);
-        check(labels.size()==(changed?2:1)&&labels.front().key==signer&&labels.front().text==message&&
-              (!changed||(labels.back().key.empty()&&labels.back().text.find("JO21")!=std::string::npos)),
-              "Waterfall merged a differing preview or kept a duplicate after verification");
+        check(labels.size()==3&&labels.front().key==signer&&labels.front().text==message&&
+              labels[1].key.empty()&&labels[1].text.find(changed?"JO21":"FN42")!=std::string::npos&&
+              labels.back().key.empty()&&labels.back().text.starts_with("-signed-"),
+              "Waterfall removed or relabelled an earlier unsigned observation");
         traffic.block_unsigned(true,transcript);stations.publish();
         check(transcript.text==std::string(message)+"\n"&&field(fields,F::legacy_map_list).records.size()==1&&
             field(fields,F::legacy_map_detail).text.find("FN42")!=std::string::npos,
             "Invalid location survived authenticated-only filtering");
     }
+}
+
+void interrupted_observations() {
+    legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+    ui::FieldState transcript,draft,status;
+    const legacy::Config tuned{legacy::Mode::bpsk125,1500};
+    const legacy::Config near{legacy::Mode::bpsk125,1510};
+    const std::string partial="-signed- SQIsign\nCQ TEST\nDPF1.-signature-.ab+Cd/01234";
+    legacy::Snapshot local;
+    local.events={{1,false,partial,{}}};
+    traffic.consume(local,tuned);
+    legacy::MonitorSnapshot monitor;
+    monitor.detections={{near,partial}};
+    traffic.consume(monitor,tuned);
+    traffic.present(transcript,draft,status,false);
+    check(transcript.text==received_text(partial),"Small carrier estimation error duplicated tuned wire data");
+    ++monitor.segment;
+    for(const auto& piece:{partial.substr(0,29),partial.substr(29)}) {
+        monitor.detections={{near,piece}};traffic.consume(monitor,tuned,false);
+    }
+    ++monitor.segment;monitor.detections.clear();traffic.consume(monitor,tuned,false);
+    traffic.present(transcript,draft,status,false);
+    check(transcript.text==received_text(partial+"\nBPSK125 1510 Hz\n"+partial)&&
+        transcript.spans.size()==1&&transcript.spans.front().key.empty(),
+        "Interrupted detached attachment was hidden, duplicated or treated as signed");
+    traffic.block_unsigned(true,transcript);
+    check(transcript.text.empty(),"Unsigned filter leaked a partial signature record");
+}
+
+void simultaneous_records() {
+    legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+    ui::FieldState transcript,draft,status;
+    const legacy::Config tuned{legacy::Mode::bpsk125,1500},off{legacy::Mode::bpsk125,2731.4};
+    legacy::MonitorSnapshot monitor;legacy::Snapshot local;
+    const auto other=[&](std::string part) {
+        monitor.detections={{off,std::move(part)}};traffic.consume(monitor,tuned);
+        traffic.present(transcript,draft,status,false);
+    };
+    const auto selected=[&](std::uint64_t serial,std::string part) {
+        local.events={{serial,false,std::move(part),{}}};traffic.consume(local,tuned);
+        traffic.present(transcript,draft,status,false);
+    };
+    other("-signed- SQIsign\nCQ OFF CHANNEL\nDPF1.-signature-.ab");
+    selected(1,"CQ ON ");
+    other("cD+.x");
+    selected(2,"CHANNEL\n");
+    other("yZ");
+    const auto expected="\nBPSK125 2731 Hz\n-signed- SQIsign\nCQ OFF CHANNEL\nDPF1.-signature-.abcD+.xyZ"
+                        "\nBPSK125 1500 Hz\nCQ ON CHANNEL\n";
+    check(transcript.text==received_text(expected),"Concurrent tuned text spliced into a monitor record");
+    traffic.block_unsigned(true,transcript);
+    check(transcript.text.empty(),"Unsigned filtering leaked a simultaneous record");
+    traffic.block_unsigned(false,transcript);traffic.set_shellcode(true,transcript);
+    check(transcript.text==expected,"Changing the received-text filter reordered channel fragments");
+}
+
+void observation_history() {
+    legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+    legacy::MonitorSnapshot monitor;
+    const legacy::Config cw{legacy::Mode::morse,900};
+    ui::FieldState transcript,draft,status;
+    legacy::Snapshot audio;
+    audio.events={{1,false,"FIRST",{}},{3,false,"SECOND",{}}};
+    traffic.consume(audio,cw);traffic.reset_tuned();traffic.present(transcript,draft,status,false);
+    check(transcript.text=="FIRST\nSECOND","A capture gap merged two CW rows or added a trailing empty row");
+    audio.events={{4,false,"THIRD",{}}};traffic.consume(audio,cw);traffic.reset_tuned();traffic.reset_tuned();
+    audio.events={{5,false,"\nFOURTH",{}}};traffic.consume(audio,cw);traffic.present(transcript,draft,status,false);
+    check(transcript.text=="FIRST\nSECOND\nTHIRD\nFOURTH","CW restart lost or duplicated a newline");
+    const auto receive=[&](std::string text) {
+        monitor.detections={{cw,std::move(text)}};
+        traffic.consume(monitor,cw);return traffic.annotations(false);
+    };
+    const auto first=receive("CQ");
+    const auto next=receive(" TEST\nCQ");
+    const auto both=receive(" TEST\n");
+    check(first.size()==1&&next.size()==2&&both.size()==2&&first[0].serial==both[1].serial&&
+        next[0].serial==both[0].serial&&both[0].serial!=both[1].serial&&
+        both[0].text=="CQ TEST"&&both[1].text==both[0].text,
+        "Repeated same-channel CW erased history or duplicated a partial label");
+    for(int i=0;i<80;++i)receive("DE TEST\n");
+    check(traffic.annotations(false).size()==64,"Waterfall history exceeded its bound");
 }
 
 void ui_workflow() {
@@ -310,6 +396,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {ui_workflow();corrected_framing();readable_attachment();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {ui_workflow();corrected_framing();readable_attachment();interrupted_observations();simultaneous_records();observation_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

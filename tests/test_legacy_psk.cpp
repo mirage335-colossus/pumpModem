@@ -203,7 +203,24 @@ void qpsk() {
 }
 }
 
+// A clean off-channel attachment could open the tuned BPSK125 decoder
+// and interleave a spurious 'e' or spaces with the monitor's copy.
+static void distant_attachment() {
+    constexpr Config station{Mode::bpsk125,2731.4},tuned{Mode::bpsk125,1500};
+    constexpr std::string_view alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for(unsigned record:{11u,17u}) {
+        std::mt19937 random(49531);random.discard(720*record);
+        std::string wire="\n\n\n-signed- SQIsign\nCQ remote signed 73 QTH FN42\nDPF1.-signature-.";
+        for(unsigned i=0;i<720;++i)wire+=alphabet[random()%alphabet.size()];
+        wire+='\n';
+        const auto pcm=transmit(station,wire);
+        require(receive(station,pcm,400)==wire,"Tuned PSK125 lost a printable attachment");
+        require(receive(tuned,pcm,400).empty(),"Distant PSK125 leaked into the selected channel");
+    }
+}
+
 int main() {try {
+    distant_attachment();
     qpsk();
     vectors({Mode::bpsk63,1500});
     long_noise_rejection({Mode::bpsk63,1500});

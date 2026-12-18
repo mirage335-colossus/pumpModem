@@ -236,9 +236,11 @@ fingerprint, random 128-bit nonce and the message or offered name and key.
 The text, callsign and public key are readable on air. The FEC checksum,
 carrier and date provide no proof of identity or physical origin.
 The human-readable prefix and periodic labels can be forged independently.
-Only the canonical record recovered from the attachment is verified. A
-modified chat preview stays unsigned even if a different valid record
-follows. A signature does not prove a map position or the truth of a QTH.
+Only the canonical record recovered from the attachment is verified.
+The transcript retains the filtered preview, labels and printable coded
+bytes as unverified observations. Neither an exact match nor successful
+error correction confers trust on them. A separate verified copy carries
+the trusted identity. A signature does not prove a map position or the truth of a QTH.
 
 A key's SHA-256 fingerprint identifies it across public aliases. A valid
 self-signature shows possession of the signing key. It does not establish

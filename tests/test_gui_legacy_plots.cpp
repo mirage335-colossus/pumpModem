@@ -87,6 +87,16 @@ void run() {
     scrolling.overlay(1600,{hidden});
     scrolling.overlay(1600,{signed_message});
     check(!scrolling.hit(145,12,400,320),"Showing messages made an expired label look live");
+    auto growing=signed_message;growing.text+=" 73";++growing.updates;
+    scrolling.overlay(1600,{growing});
+    check(scrolling.hit(145,12,400,320).has_value(),"An active label did not follow newly decoded text");
+    Waterfall crowded;
+    crowded.overlay(1500,{{{},std::string(80,'A'),"",3},{{},std::string(70,'B'),"id",2},{{},"LAST","",1}});
+    for(unsigned height:{80U,153U,320U}) {
+        bool seen[4]{};
+        for(unsigned y=9;y<height;++y)if(auto hit=crowded.hit(145,y,400,height))seen[hit->serial]=true;
+        check(seen[1]&&seen[2]&&seen[3],"A long same-frequency message covered an earlier click target");
+    }
     auto next=signed_message;++next.serial;
     scrolling.overlay(1600,{next});
     check(scrolling.hit(145,12,400,320).has_value(),"New reception of identical text inherited an expired label's age");

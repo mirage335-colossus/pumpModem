@@ -19,7 +19,11 @@ The Modem menu also offers Matrix Modem and Legacy Modem.
 Each modem keeps its own settings.
 Use compatible waveform, coding and key settings at both stations.
 .SS Legacy Modem
-Legacy supports BPSK31, QPSK31, BPSK63, BPSK125, Olivia-4/2k, Morse, FT8 and FT4.
+Legacy supports BPSK31, QPSK31, BPSK63, BPSK125, Morse, FT8 and FT4.
+Olivia offers 4/2k, 8/250, 16/1000 and 32/1000 (tones/bandwidth).
+Contestia offers 125/4, 250/8, 500/16, 1000/32 and 2000/64
+(bandwidth/tones) and sends letters in uppercase.
+After a long Morse pause, the next message starts on a new line.
 Click the waterfall to tune the red marker or select a decoded message to
 set both mode and frequency. Open the Legacy monitor window to keep listening
 to available input while using another modem.
@@ -29,10 +33,12 @@ signed text and public keys using the operator's amateur callsign.
 The native application refreshes the key directory automatically.
 Signatures provide authentication only. Chat is sent as readable text
 followed by a labelled, error-corrected signature record.
+The transcript retains the encoded text and shows a verified copy separately.
+Block Unsigned hides unverified received text, including these records.
 .PP
 World map plots received grid locators and QTH coordinates offline.
-Select a marker or list entry for details. The FT8/FT4, PSK, Olivia
-and Morse checkboxes control which reports are collected and shown.
+Select a marker or list entry for details. The FT8/FT4, PSK, Olivia,
+Contestia and Morse checkboxes control which reports are collected and shown.
 .SS Matrix Modem
 Matrix uses frequency-shift keying (FSK) and scheduled ten-bit DATA words.
 The Console applies valid link settings automatically. The status shows the

@@ -8,7 +8,8 @@
 namespace datapump::gui::legacy_ui {
 namespace {
 using F=ui::Field;
-constexpr std::array sources{F::legacy_map_ft,F::legacy_map_psk,F::legacy_map_olivia,F::legacy_map_morse};
+constexpr std::array sources{F::legacy_map_ft,F::legacy_map_psk,F::legacy_map_olivia,
+    F::legacy_map_morse,F::legacy_map_contestia};
 std::string utc_now() {
     using namespace std::chrono;
     const auto now=floor<seconds>(system_clock::now());
@@ -28,7 +29,8 @@ std::string position(const Qth& qth) {
 F Stations::source(legacy::Mode mode) {
     if(legacy::is_ft(mode))return F::legacy_map_ft;
     if(mode==legacy::Mode::morse)return F::legacy_map_morse;
-    if(mode==legacy::Mode::olivia4_2000)return F::legacy_map_olivia;
+    if(legacy::is_olivia(mode))return F::legacy_map_olivia;
+    if(legacy::is_contestia(mode))return F::legacy_map_contestia;
     return F::legacy_map_psk;
 }
 Stations::Stations(Fields& fields):fields_(fields) {
@@ -84,7 +86,7 @@ bool Stations::click(unsigned x,unsigned y,unsigned width,unsigned height,std::u
     return index&&*index<list.records.size()&&select(list.records[*index].id);
 }
 std::string Stations::caption() const {
-    if(blocked_&&points_.empty())return "Block Unsigned is on. FT and Morse reports are hidden.";
+    if(blocked_&&points_.empty())return "Block Unsigned is on. FT, Contestia and Morse reports are hidden.";
     if(points_.empty())return "Listening for FT grid squares and QTH reports";
     return std::to_string(points_.size())+(points_.size()==1?" report":" reports")+
         "  ·  Signed in blue with white outline  ·  Unsigned in orange";

@@ -60,6 +60,106 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Additional Legacy profiles, wire display and overlapping CW on 18 December 2026
+
+The local 12-thread Ryzen 5 PRO 5650U ran the native C++ application and
+sampled receivers on Linux with approximately 15 GiB of RAM. This extension
+used local CPU checks, private virtual-device recordings and a two-process
+speaker-to-microphone run. No rented instance or GPU was needed.
+
+* [Eight independent FLDigi 4.2.06 recordings](../tests/fixtures/legacy/mfsk-fixtures.md)
+  exercise all three added Olivia and five Contestia profiles. Native tuned
+  reception recovers their complete test text. Two external receivers copied
+  the transmitted bodies. Contestia had trailing characters in those external
+  receivers, including independent self-controls. The [profile report](legacy-mfsk.md)
+  records that limit, alphabet conversions and a bounded weak-signal comparison.
+* An early signal-browser trial filled all 48 tracks and falsely reported
+  4-tone Contestia at a BPSK31 to QPSK31 change. Both PSK bodies were intact.
+  Raising the threshold relative to total audio power also lost part of a
+  genuine weak signal. The [matched near–far checks](legacy-mfsk.md#separating-psk-leakage-from-contestia)
+  instead exercise local soft evidence and confirmation across consecutive
+  code blocks. The original PSK switch test remains in the suite.
+  A later short Olivia-4/2k check exposed duplicate output from speculative
+  tracks. Both it and the two directions of the shared Olivia/Contestia
+  tone-grid switch now pass. The automatic search copied each of the eight
+  recordings once, with no extra labels, and recovered both messages
+  in each of six fixtures with a later, weaker BPSK31 station.
+* The [Wikimedia audio notice](../tests/fixtures/legacy/WIKIMEDIA.md) records
+  authorship, CC BY-SA 4.0 terms, edits and hashes for both recordings.
+  The full 30.643125-second 40 m recording has no independent transcript.
+  [Morse observations and controls](legacy-morse.md#independent-recording-and-overlapping-stations)
+  distinguish repeatable fragments from exact controlled copy. The selective
+  receiver copied both messages in all 12 controlled 95/200/350 Hz
+  mixtures, including a weaker, delayed station. A separate lower-side
+  interferer check improved from 3/36 to 28/36 exact pairs. Both receivers
+  missed all six 70 Hz pairs. Some individual messages there regressed.
+  Neither the clip nor the controlled cases establish general separation.
+  The [window calculation](../_ref/decoder-Morse_code/Astra-6.3/12-window-selectivity.md)
+  and its compiled C++ reproducer show why overlapping measurements cannot
+  be counted as independent confirmations.
+* On the laptop speakers and internal microphone both the tuned receiver
+  and the simultaneous monitor copied `CQ TEST` and `HELLO WORLD` exactly
+  with a single intervening newline at 10% app volume. Two consecutive
+  native CW waveforms also produce separate GUI chat rows. Tests
+  also cover a 40 ms echo, received-event gaps, restart, a change of sender
+  speed, unchanged ordinary word spacing and no extra terminal newline.
+  Repeated and overlapping labels keep separate click targets. Deliberate
+  scrolling and bounded history expiry still apply.
+  The initial track-retirement check started one message at sample zero.
+  Different FFT lead-ins produced two distinct estimates at 1702.61 and
+  1702.69 Hz, each with one message. Equal silent lead-ins and hop alignment
+  exercise actual reuse of the same estimate. That case now returns
+  `CQ TEST\nCQ TEST` after a gap exceeding seven seconds.
+* Clean signed text survived all eight PSK and Olivia profiles. The mock
+  playback/capture controller exposes the labelled wire text for signed
+  chat, key announcements, cancellation and off-channel reception. The
+  interrupted prefix remains unverified. An altered preview retained its
+  original display alongside the separately authenticated body. Quarantine
+  and unsigned blocking also ran on the shared GUI state.
+  One live test contained an extra `e` in a verified station's raw record.
+  The original random signature was not retained, so the precise source
+  remains uncertain. A [separate controlled reproduction](legacy-psk.md#distant-carrier-leakage)
+  established spurious BPSK125 characters on a distant tuned channel.
+  All 48 matched messages were exact and distant channels silent after the
+  phase check. Independently, the controller now keeps each record together
+  across polls even when a second genuine station emits text in the middle.
+* A synthetic 16-station BPSK31 traffic check initially copied seven complete
+  messages. A comparison using the earlier browser and PSK sources from
+  `39747e3d` linked to the current dependencies gave four plus two false CW
+  outputs. Checking [simultaneous idle pairs](legacy-psk.md#simultaneous-psk-preambles)
+  recovered all 16. Additional checks cover varying input levels, 18 and
+  20 stations, quantization and CW carriers spaced like a PSK preamble.
+
+One native Release timing pass used Normal squelch at 8000 Hz with 2048
+samples per push (256 ms, shorter at EOF). The measurement covers the
+automatic PSK/CW/MFSK browser, including its text callback. It excludes
+file reads, final flush, GUI, FT receivers and any other modem. Sanitizer
+and WebAssembly checks were running concurrently.
+
+| Source | Wall seconds per audio second | 95th percentile push, ms | Longest push, ms | Peak tracks |
+| --- | ---: | ---: | ---: | ---: |
+| Wikimedia 40 m CW | 0.151 | 104.8 | 162.0 | 44 |
+| Eight FLDigi recordings, one at a time | 0.058–0.136 | 36.1–106.7 | 141.8 | 39 |
+| 16 simultaneous BPSK31 stations | 0.019 | 14.0 | 17.2 | 45 |
+
+No track-overload flag appeared in these ten runs. A separate instrumented
+pass counted 1,671 new Olivia and Contestia receivers over 677 spectral
+observations, at most 13 in a single observation. Each can replay up to
+six seconds. The count includes speculative receivers. This small workload
+does not qualify sustained service with another modem or a busier band.
+
+The native desktop and WebAssembly applications built. The final
+`./build.sh test legacy --web-worker` run passed 21/21 in 80.02 seconds.
+The contract group passed 26/26 during development. Five native layout
+and adapter checks passed, as did four focused GUI tests and two web
+checks after the transcript change. Five WebAssembly checks passed on
+the final build. The separate Fast-only `wasm_live` run was outside this
+change. Focused AddressSanitizer and UndefinedBehaviorSanitizer runs
+covered Morse, PSK, Olivia/Contestia, automatic discovery, session, key
+display and plots, using instrumented changed sources linked to Release
+dependencies, with leak detection disabled. Both Wikimedia and all eight
+new FLDigi fixture hashes matched the accompanying notices.
+
 ### Acoustic, key-directory and map follow-up on 18 December 2026
 
 On the local Linux Ryzen 5 PRO 5650U (12 logical CPUs, about 15 GiB RAM),

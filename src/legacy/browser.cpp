@@ -12,9 +12,13 @@
 namespace datapump::legacy {
 namespace {
 using Complex=std::complex<double>;
-constexpr std::size_t fft_size=4096,hop=2048,history_limit=16000;
+constexpr unsigned profile_limit=4;
+constexpr std::size_t fft_size=4096,hop=2048,history_limit=6*sample_rate;
 constexpr double bin_hz=static_cast<double>(sample_rate)/fft_size;
 constexpr double tau=2*std::numbers::pi;
+using Spectrum=std::array<double,fft_size/2>;
+constexpr Mode mfsk_modes[]={Mode::olivia4_2000,Mode::olivia8_250,Mode::olivia16_1000,Mode::olivia32_1000,
+    Mode::contestia4_125,Mode::contestia8_250,Mode::contestia16_500,Mode::contestia32_1000,Mode::contestia64_2000};
 void fft(std::array<Complex,fft_size>& data) {
     for(std::size_t i=1,j=0;i<fft_size;++i) {
         std::size_t bit=fft_size/2;
@@ -50,14 +54,19 @@ struct SignalBrowser::Impl {
         Config config;
         std::unique_ptr<Receiver> receiver;
         std::string pending;
-        std::uint64_t last_text=0,last_energy=0;
-        bool admitted=false,suppressed=false,preamble=false,spectral=true,seen_spectrum=false;
+        std::uint64_t last_text=0,last_energy=0,replay_until=0;
+        bool admitted=false,suppressed=false,preamble=false,spectral=true;
+        bool line_open=false;
     };
     unsigned squelch;
     Callback callback;
     std::deque<float> history;
     std::vector<std::unique_ptr<Track>> tracks;
     std::array<double,fft_size/2> power{},square_power{},fourth_power{};
+    // A track can retire before another message arrives. Remember only
+    // open CW rows and insert a separator on the next decoded mark.
+    std::deque<double> retired_cw;
+    std::deque<Spectrum> spectra;
     std::uint64_t samples=0,analysed=0;
     bool overflow=false;
     explicit Impl(unsigned level,Callback out):squelch(level),callback(std::move(out)) {
@@ -67,14 +76,20 @@ struct SignalBrowser::Impl {
         if(&source==&other)return false;
         if(psk(source.config.mode)&&psk(other.config.mode))
             return std::abs(source.config.carrier_hz-other.config.carrier_hz)<8.;
+        if(is_mfsk(source.config.mode)&&is_mfsk(other.config.mode)) {
+            if(mfsk_tones(source.config.mode)!=mfsk_tones(other.config.mode)||
+               mfsk_bandwidth(source.config.mode)!=mfsk_bandwidth(other.config.mode))return false;
+            const double spacing=static_cast<double>(mfsk_bandwidth(source.config.mode))/mfsk_tones(source.config.mode);
+            return std::abs(source.config.carrier_hz-other.config.carrier_hz)<spacing/2;
+        }
         if(source.config.mode!=other.config.mode)return false;
-        const double radius=source.config.mode==Mode::olivia4_2000?450:source.config.mode==Mode::morse?12:8;
+        const double radius=source.config.mode==Mode::morse?12:8;
         return std::abs(source.config.carrier_hz-other.config.carrier_hz)<radius;
     }
     void publish(Track& track,bool tail=false) {
-        if(track.pending.empty()||track.suppressed||(!track.spectral&&!track.admitted&&!(tail&&track.seen_spectrum)))return;
+        if(track.pending.empty()||track.suppressed||(!track.spectral&&!track.admitted&&!tail))return;
         if(!track.admitted) {
-            const std::size_t minimum=track.config.mode==Mode::olivia4_2000?1u:track.config.mode==Mode::morse?3u:6u;
+            const std::size_t minimum=is_mfsk(track.config.mode)?1u:track.config.mode==Mode::morse?3u:6u;
             unsigned letters=0;for(unsigned char c:track.pending)if(c>32&&c<127)++letters;
             const bool short_tail=tail&&(track.preamble||(track.config.mode==Mode::morse&&letters>=2));
             if(track.pending.size()<minimum&&!short_tail)return;
@@ -84,21 +99,34 @@ struct SignalBrowser::Impl {
             for(const auto& other:tracks)if(other->admitted&&!other->suppressed&&rival(track,*other)) {
                 track.suppressed=true;track.pending.clear();return;
             }
+            if(track.config.mode==Mode::morse&&std::erase(retired_cw,track.config.carrier_hz)&&
+               track.pending.front()!='\n')track.pending.insert(track.pending.begin(),'\n');
             track.admitted=true;
             for(const auto& other:tracks)if(rival(track,*other)) {
                 other->suppressed=true;other->pending.clear();
             }
         }
         if(callback)callback(track.config,track.pending);
+        track.line_open=track.pending.back()!='\n';
         track.pending.clear();
     }
     void text(Track& track,std::string_view piece) {
+        const auto observed=track.replay_until?track.replay_until:samples;
+        if(is_mfsk(track.config.mode)&&!track.admitted) {
+            // A new alphabet can share the old carrier and tone geometry.
+            // Its native discovery receiver has already confirmed two full
+            // Walsh blocks. Rearm it after the old alphabet stopped emitting.
+            for(auto& other:tracks)if(other->admitted&&rival(track,*other)) {
+                if(other->config.mode==track.config.mode||observed<other->last_text+2*sample_rate)return;
+                other->admitted=false;other->suppressed=true;other->pending.clear();
+            }
+            track.suppressed=false;
+        }
         if(track.suppressed)return;
-        if(((psk(track.config.mode)&&(track.config.mode!=Mode::qpsk31||!track.admitted))||
-            (!track.admitted&&track.config.mode==Mode::olivia4_2000))&&!track.spectral) {
+        if(psk(track.config.mode)&&(track.config.mode!=Mode::qpsk31||!track.admitted)&&!track.spectral) {
             track.pending.clear();return;
         }
-        track.last_text=samples;
+        track.last_text=observed;
         if(piece.size()>1024)piece=piece.substr(0,1024);
         if(track.pending.size()+piece.size()>1024)track.pending.clear();
         track.pending+=piece;publish(track);
@@ -108,15 +136,16 @@ struct SignalBrowser::Impl {
             if(track->config.mode==mode&&std::abs(track->config.carrier_hz-carrier)<radius)return track.get();
         return nullptr;
     }
-    void add(Mode mode,double carrier,bool preamble=false) {
+    bool add(Mode mode,double carrier,bool preamble=false) {
         Config config{mode,carrier,squelch};
-        try {validate(config);}catch(const std::exception&) {return;}
+        try {validate(config);}catch(const std::exception&) {return false;}
+        if(psk(mode)&&mode!=Mode::qpsk31&&!binary_phase(carrier,mode))return false;
         if(psk(mode)&&preamble) {
             // A coded postamble can resemble a different baud's idle pair.
             // Keep a decoder that is still emitting its delayed valid text.
             for(const auto& track:tracks)
                 if(psk(track->config.mode)&&track->admitted&&samples-track->last_text<sample_rate/2&&
-                   std::abs(track->config.carrier_hz-carrier)<8.)return;
+                   std::abs(track->config.carrier_hz-carrier)<8.)return true;
             // The two 31-baud alphabets share their idle. When idle returns
             // after the admitted decoder stopped producing text, rearm both
             // candidates, including a previously suppressed trellis. Replay
@@ -143,20 +172,60 @@ struct SignalBrowser::Impl {
                 else ++it;
             }
         }
-        const double radius=mode==Mode::olivia4_2000?90:mode==Mode::morse?12:mode==Mode::qpsk31?2:8;
-        if(auto* found=existing(mode,carrier,radius)) {found->last_energy=samples;found->preamble=found->preamble||preamble;return;}
+        const double radius=is_mfsk(mode)?static_cast<double>(mfsk_bandwidth(mode))/mfsk_tones(mode)/4:mode==Mode::morse?12:mode==Mode::qpsk31?2:8;
+        if(auto* found=existing(mode,carrier,radius)) {found->last_energy=samples;found->preamble=found->preamble||preamble;return true;}
         if(psk(mode))for(const auto& track:tracks)
-            if(track->admitted&&psk(track->config.mode)&&std::abs(track->config.carrier_hz-carrier)<8.)return;
-        if(tracks.size()>=SignalBrowser::track_limit) {overflow=true;return;}
+            if(track->admitted&&psk(track->config.mode)&&std::abs(track->config.carrier_hz-carrier)<8.)return true;
+        if(is_mfsk(mode)) {
+            // Don't start another decoder near one already copying the same
+            // alphabet. A rival in the other alphabet must still be tried.
+            for(const auto& track:tracks)if(track->admitted&&track->config.mode==mode&&
+                std::abs(track->config.carrier_hz-carrier)<2*radius)return true;
+            unsigned speculative=0;
+            auto oldest=tracks.end();
+            for(auto it=tracks.begin();it!=tracks.end();++it)if((*it)->config.mode==mode&&!(*it)->admitted) {
+                ++speculative;
+                if(oldest==tracks.end()||(*it)->last_energy<(*oldest)->last_energy)oldest=it;
+            }
+            // Honor the per-profile proposal beam across time as well as in
+            // one FFT frame. Stale, unconfirmed frequency guesses cannot
+            // accumulate and starve a later PSK preamble or a new CW station.
+            if(speculative>=profile_limit&&oldest!=tracks.end()) {
+                if(samples-(*oldest)->last_energy<3*hop)return false;
+                tracks.erase(oldest);
+            }
+        }
+        if(tracks.size()>=SignalBrowser::track_limit) {
+            auto oldest=tracks.end();
+            for(auto it=tracks.begin();it!=tracks.end();++it)if(!(*it)->admitted&&
+                (is_mfsk((*it)->config.mode)||(!(*it)->preamble&&(*it)->pending.empty()&&samples-(*it)->last_text>sample_rate/2))) {
+                if(oldest==tracks.end()||(*it)->last_energy<(*oldest)->last_energy)oldest=it;
+            }
+            overflow=true;
+            if(oldest!=tracks.end())tracks.erase(oldest);
+            else return false;
+        }
         auto track=std::make_unique<Track>();track->config=config;track->last_text=track->last_energy=samples;track->preamble=preamble;
-        track->seen_spectrum=track->spectral=mode!=Mode::olivia4_2000;
         auto* identity=track.get();
-        track->receiver=std::make_unique<Receiver>(config,[this,identity](std::string_view value){text(*identity,value);});
+        track->receiver=std::make_unique<Receiver>(config,[this,identity](std::string_view value){text(*identity,value);},Acquisition::discovery);
         tracks.push_back(std::move(track));
         // Acquisition sees the real preceding waveform, including a preamble
         // that was in flight while the spectral proposal was being prepared.
-        std::vector<float> replay(history.begin(),history.end());
-        identity->receiver->push(replay);
+        const auto replay_count=is_mfsk(mode)?history.size():std::min(history.size(),std::size_t{2*sample_rate});
+        std::vector<float> replay(history.end()-static_cast<std::ptrdiff_t>(replay_count),history.end());
+        if(is_mfsk(mode)) {
+            // Replayed text belongs to its original observation. A delayed
+            // proposal must never evict a newer live alphabet on that basis.
+            auto remaining=std::span<const float>(replay);
+            while(!remaining.empty()) {
+                const auto part=remaining.first(std::min<std::size_t>(256,remaining.size()));
+                remaining=remaining.subspan(part.size());
+                identity->replay_until=samples-remaining.size();
+                identity->receiver->push(part);
+            }
+            identity->replay_until=0;
+        } else identity->receiver->push(replay);
+        return true;
     }
     double band(double center,double half_width) const {
         const auto first=static_cast<std::size_t>(std::max(1.,std::floor((center-half_width)/bin_hz)));
@@ -177,6 +246,162 @@ struct SignalBrowser::Impl {
         const auto last=static_cast<std::size_t>(std::clamp(std::ceil((center+half_width)/bin_hz),1.,static_cast<double>(power.size()-1)));
         if(first>last||first>=power.size())return 0;
         return band(center,half_width)*(last-first+1);
+    }
+    bool binary_phase(double carrier,Mode mode) const {
+        const unsigned width=static_cast<unsigned>(sample_rate/(2*baud(mode)));
+        const auto omega=std::polar(1.,-tau*carrier/sample_rate);
+        Complex phase=1.,second{};double energy=0;
+        for(unsigned i=0;i<fft_size;i+=width) {
+            Complex value{};
+            for(unsigned j=0;j<width;++j) {
+                value+=phase*static_cast<double>(history[history.size()-fft_size+i+j]);phase*=omega;
+            }
+            second+=value*value;energy+=std::norm(value);
+        }
+        // MFSK's quarter-turn symbol phases can alias differential BPSK at
+        // whole-symbol boundaries. Half-symbol observations retain their
+        // changing quadrature, while a BPSK envelope stays on one axis.
+        return energy>1e-20&&std::abs(second)>.55*energy;
+    }
+    void discover_mfsk() {
+        // Arithmetic-progression prefix sums share a tone lattice across all
+        // bandwidths and both Walsh alphabets. Work is linear in FFT bins per
+        // geometry, rather than in bins multiplied by the number of tones.
+        if(spectra.size()<4)return;
+        Spectrum average{};
+        // Recompute this small sum. Sliding subtraction leaves numerical
+        // residue after a loud station has fallen completely out of history.
+        for(const auto& values:spectra)
+            for(std::size_t i=0;i<average.size();++i)average[i]+=values[i];
+        for(auto& value:average)value/=spectra.size();
+        struct Proposal {Mode mode;double carrier,score;};
+        std::vector<Proposal> proposals;
+        for(const Spectrum* observation:{&power,&average}) {
+            auto ordered=*observation;
+            std::nth_element(ordered.begin()+1,ordered.begin()+ordered.size()/2,ordered.end());
+            const double noise=std::max(ordered[ordered.size()/2],1e-18);
+            struct Peak {double frequency,power;};
+            std::vector<Peak> peaks;
+            for(std::size_t i=2;i+2<observation->size();++i)
+                if((*observation)[i]>(*observation)[i-1]&&(*observation)[i]>=(*observation)[i+1]&&(*observation)[i]>6*noise)
+                    peaks.push_back({interpolated(*observation,i)*bin_hz,(*observation)[i]});
+            Spectrum linear{};
+            for(std::size_t i=0;i<linear.size();++i)linear[i]=std::max(0.,(*observation)[i])+(i?linear[i-1]:0.);
+            const auto band_mean=[&](int first,int last) {
+                first=std::max(0,first);last=std::min(static_cast<int>(linear.size())-1,last);
+                if(first>last)return -1.;
+                return (linear[static_cast<unsigned>(last)]-(first?linear[static_cast<unsigned>(first)-1]:0.))/(last-first+1);
+            };
+            for(const unsigned step:{16u,32u,256u}) {
+                Spectrum total{};
+                std::array<unsigned,fft_size/2> count{};
+                std::array<Complex,fft_size/2> circular{};
+                std::array<Complex,256> phase{};
+                for(unsigned i=0;i<step;++i)phase[i]=std::polar(1.,tau*i/step);
+                const unsigned half=step/2;
+                for(std::size_t i=0;i<total.size();++i) {
+                    total[i]=(*observation)[i]+(i>=step?total[i-step]:0.);
+                    const double beside=.5*((*observation)[i>=half?i-half:0]+
+                        (*observation)[std::min(i+half,observation->size()-1)]);
+                    const bool occupied=(*observation)[i]>3*noise&&(*observation)[i]>1.15*beside;
+                    count[i]=static_cast<unsigned>(occupied)+(i>=step?count[i-step]:0u);
+                    circular[i]=(*observation)[i]*phase[i%step]+(i?circular[i-1]:Complex{});
+                }
+                const auto sum=[&](unsigned first,unsigned last) {
+                    return total[last]-(first>=step?total[first-step]:0.);
+                };
+                for(const auto mode:mfsk_modes) {
+                    const auto tones=mfsk_tones(mode),bandwidth=mfsk_bandwidth(mode);
+                    if(bandwidth*fft_size!=step*tones*sample_rate)continue;
+                    const unsigned offset=(tones-1)*step/2,quarter=std::max(1u,tones/4);
+                    const auto first_center=static_cast<unsigned>(std::ceil((bandwidth/2.)/bin_hz));
+                    const auto last_center=static_cast<unsigned>(std::floor((3900.-bandwidth/2.)/bin_hz));
+                    Spectrum scores{};
+                    Spectrum refined{};
+                    std::array<bool,fft_size/2> eligible{};
+                    for(unsigned center=first_center;center<=last_center;++center) {
+                        const unsigned first=center-offset,last=first+(tones-1)*step;
+                        const double signal=sum(first,last);
+                        const double beside=.5*(sum(first-half,last-half)+sum(first+half,last+half));
+                        const unsigned active=count[last]-(first>=step?count[first-step]:0u);
+                        const unsigned required=tones==64?20u:(tones*55+99)/100;
+                        const double contrast=(signal-beside)/(signal+beside+tones*noise);
+                        const int lower=static_cast<int>(center)-static_cast<int>(tones*step/2);
+                        const int upper=static_cast<int>(center)+static_cast<int>(tones*step/2)-1;
+                        const double in_band=band_mean(lower,upper);
+                        const double left=band_mean(lower-static_cast<int>(tones*step/4),lower-1);
+                        const double right=band_mean(upper+1,upper+static_cast<int>(tones*step/4));
+                        const double guard=left<0?right:right<0?left:std::min(left,right);
+                        const auto moment=circular[static_cast<unsigned>(upper)]-(lower?circular[static_cast<unsigned>(lower)-1]:Complex{});
+                        const double coherence=std::abs(moment)/(in_band*(upper-lower+1)+1e-30);
+                        const double fractional=std::arg(moment)*step/tau+offset;
+                        refined[center]=(center+std::remainder(fractional-center,static_cast<double>(step)))*bin_hz;
+                        // The 64-tone Contestia idle visits only 21 tones. Both
+                        // outer quarters distinguish its full band from a
+                        // smaller signal embedded inside a larger hypothesis.
+                        const bool edges=sum(first,first+(quarter-1)*step)>.04*signal&&
+                            sum(last-(quarter-1)*step,last)>.04*signal;
+                        scores[center]=std::max(0.,in_band-std::max(guard,noise))*bandwidth;
+                        eligible[center]=active>=required&&signal>tones*noise*3&&contrast>.10&&edges&&
+                            in_band>3*std::max(guard,noise)&&coherence>.04;
+                    }
+                    const double spacing=static_cast<double>(bandwidth)/tones;
+                    for(unsigned center=std::max(first_center,1u);center<=last_center&&center+1<scores.size();++center)
+                        if(eligible[center]&&scores[center]>=scores[center-1]&&scores[center]>scores[center+1]) {
+                            for(int shift=-2;shift<=2;++shift) {
+                                const int cell=static_cast<int>(center)+shift*static_cast<int>(step);
+                                if(cell<static_cast<int>(first_center)||cell>static_cast<int>(last_center)||!eligible[static_cast<unsigned>(cell)])continue;
+                                const double carrier=refined[static_cast<unsigned>(cell)];
+                                const double first=carrier-(tones-1)*spacing/2;
+                                double energy=0;
+                                for(const auto& peak:peaks) {
+                                    const double tone=std::round((peak.frequency-first)/spacing);
+                                    if(tone>=0&&tone<tones&&std::abs(peak.frequency-(first+tone*spacing))<.2*spacing)energy+=peak.power;
+                                }
+                                if(energy>0)proposals.push_back({mode,carrier,energy});
+                            }
+                        }
+                }
+            }
+        }
+        std::sort(proposals.begin(),proposals.end(),[](const auto& a,const auto& b) {
+            return a.score!=b.score?a.score>b.score:a.carrier<b.carrier;
+        });
+        std::vector<Proposal> admitted;
+        for(const auto& candidate:proposals) {
+            unsigned same_mode=0,nearby=0;bool duplicate=false;
+            const double spacing=static_cast<double>(mfsk_bandwidth(candidate.mode))/mfsk_tones(candidate.mode);
+            for(const auto& prior:admitted)if(prior.mode==candidate.mode) {
+                ++same_mode;
+                if(std::abs(prior.carrier-candidate.carrier)<3)duplicate=true;
+                if(std::abs(prior.carrier-candidate.carrier)<mfsk_bandwidth(candidate.mode)/2.)++nearby;
+            }
+            if(duplicate||same_mode>=profile_limit||nearby>=2)continue;
+            // A valid live decoder keeps its carrier fixed. Neighboring tone
+            // shifts remain candidates until native Walsh checks distinguish
+            // them, so idle spectra need no assumed text or callsign.
+            add(candidate.mode,candidate.carrier);
+            if(auto* track=existing(candidate.mode,candidate.carrier,spacing/4)) {
+                track->last_energy=samples;
+            }
+            admitted.push_back(candidate);
+            if(admitted.size()==32) {overflow=true;break;}
+        }
+    }
+    bool stationary(double carrier) const {
+        const auto omega=std::polar(1.,-tau*carrier/sample_rate);
+        Complex phase=1.,sum=0.;double magnitude=0,power_sum=0;
+        for(unsigned i=0;i<fft_size;i+=64) {
+            Complex value{};
+            for(unsigned j=0;j<64;++j) {
+                value+=phase*static_cast<double>(history[history.size()-fft_size+i+j]);
+                phase*=omega;
+            }
+            sum+=value;magnitude+=std::abs(value);power_sum+=std::norm(value);
+        }
+        // A hopping tone can resemble individual CW marks. Require a stable
+        // carrier across separated short observations before admitting it.
+        return std::abs(sum)>.85*magnitude&&magnitude*magnitude>16*power_sum;
     }
     void analyse() {
         if(history.size()<fft_size)return;
@@ -216,9 +441,8 @@ struct SignalBrowser::Impl {
         std::array<double,fft_size/2> ordered=power;
         std::nth_element(ordered.begin()+1,ordered.begin()+ordered.size()/2,ordered.end());
         const double noise=std::max(ordered[ordered.size()/2],1e-18);
-        // Preserve the fixed exploratory Olivia coverage when narrowband
-        // proposal admission reaches the shared decoder limit.
-        for(double center=1000;center<=2900;center+=100)if(!existing(Mode::olivia4_2000,center,1))add(Mode::olivia4_2000,center);
+        if(spectra.size()==16)spectra.pop_front();
+        spectra.push_back(power);
         double qmean=0;for(std::size_t i=4;i<square_power.size();++i)qmean+=square_power[i];
         qmean/=square_power.size()-4;
         unsigned proposals=0;
@@ -244,26 +468,31 @@ struct SignalBrowser::Impl {
                 const auto plausible=[&](Mode mode) {
                     const double r=baud(mode);
                     const double signal=band(carrier,r);
-                    const double adjacent=.5*(band(carrier-2*r,r/2)+band(carrier+2*r,r/2));
+                    const double adjacent=std::max(band(carrier-2*r,r/2),band(carrier+2*r,r/2));
                     return signal>3*std::max(noise,adjacent)&&centered(carrier,r);
                 };
                 const double rate=baud(best);
                 const bool preamble=(sum_band(carrier-rate/2,3)+sum_band(carrier+rate/2,3))>.65*sum_band(carrier,2*rate);
+                bool qualified=false;
                 if(best_pair>noise*12&&plausible(best)) {
-                    add(best,carrier,preamble);
+                    qualified=add(best,carrier,preamble);
                     // BPSK31 and coded QPSK31 share the phase-reversal idle.
                     // Their native symbol and trellis checks disambiguate data.
-                    if(best==Mode::bpsk31)add(Mode::qpsk31,carrier,preamble);
+                    if(best==Mode::bpsk31&&qualified)add(Mode::qpsk31,carrier,preamble);
                 }
-                else for(const auto mode:{Mode::bpsk31,Mode::bpsk63,Mode::bpsk125})if(plausible(mode))add(mode,carrier);
-                ++proposals;
+                else for(const auto mode:{Mode::bpsk31,Mode::bpsk63,Mode::bpsk125})if(plausible(mode))qualified=add(mode,carrier)||qualified;
+                if(qualified)++proposals;
             }
             if(proposals>=12) {overflow=true;break;}
         }
-        // Resolve the square-law fold singularity near 2 kHz using standard
-        // idle sideband pairs. Elsewhere the square-law line remains required
-        // so quantization harmonics cannot create distant duplicate tracks.
+        // Multiple simultaneous stations produce cross terms in the squared
+        // signal. A strong, balanced idle pair in the original spectrum can
+        // locate a carrier even when its doubled line is obscured. Restrict
+        // this extra route to concentrated peaks above the harmonic floor.
+        // Keep the separate 2 kHz fold search available at every baud.
+        const double peak_power=*std::max_element(power.begin(),power.end());
         unsigned pairs=0;
+        std::vector<std::pair<Mode,double>> idle_pairs;
         for(const auto mode:{Mode::bpsk31,Mode::bpsk63,Mode::bpsk125}) {
             const double r=baud(mode);
             for(std::size_t left=4;left+static_cast<std::size_t>(r/bin_hz)+4<power.size();++left) {
@@ -276,15 +505,29 @@ struct SignalBrowser::Impl {
                 const double carrier=.5*(a+b);
                 const auto doubled_bin=static_cast<std::size_t>(std::lround(std::min(2*carrier,8000-2*carrier)/bin_hz));
                 const double line=doubled_bin>=square_power.size()?square_nyquist:square_power[doubled_bin];
-                if(std::abs(carrier-2000)<8&&std::abs(b-a-r)<1.5&&centered(carrier,r)&&
-                   sum_band(a,3)+sum_band(b,3)>.65*sum_band(carrier,2*r)&&line>qmean*16) {
-                    add(mode,carrier,true);
-                    if(mode==Mode::bpsk31)add(Mode::qpsk31,carrier,true);
-                    if(++pairs>=16) {overflow=true;break;}
-                }
+                const bool folded=std::abs(carrier-2000)<8&&line>qmean*16;
+                if(std::abs(b-a-r)>=(folded?1.5:.35)||!centered(carrier,r))continue;
+                const double weaker=std::min(power[left],power[right]);
+                if(!folded&&weaker<=std::max(.005*peak_power,.5*std::max(power[left],power[right])))continue;
+                if(sum_band(a,3)+sum_band(b,3)<=(folded?.65:.90)*sum_band(carrier,2*r))continue;
+                if(!folded) {idle_pairs.emplace_back(mode,carrier);continue;}
+                add(mode,carrier,true);
+                if(mode==Mode::bpsk31)add(Mode::qpsk31,carrier,true);
+                if(++pairs>=16) {overflow=true;break;}
             }
             if(pairs>=16)break;
         }
+        // A 31-baud idle may need two decoders. Rotate oversubscribed
+        // observations so recurring lower tones cannot monopolize the list.
+        constexpr std::size_t pair_limit=SignalBrowser::track_limit/2;
+        if(idle_pairs.size()>pair_limit) {
+            overflow=true;
+            const auto offset=(samples/hop*pair_limit)%idle_pairs.size();
+            std::rotate(idle_pairs.begin(),idle_pairs.begin()+static_cast<std::ptrdiff_t>(offset),idle_pairs.end());
+            idle_pairs.resize(pair_limit);
+        }
+        for(const auto& [mode,carrier]:idle_pairs)
+            if(add(mode,carrier,true)&&mode==Mode::bpsk31)add(Mode::qpsk31,carrier,true);
         ranked.clear();
         double fourth_mean=0;
         for(std::size_t i=4;i+4<fourth_power.size();++i) {
@@ -317,29 +560,6 @@ struct SignalBrowser::Impl {
             const double adjacent=.5*(band(carrier-2*r,r/2)+band(carrier+2*r,r/2));
             if(centered(carrier,r)&&band(carrier,r)>3*std::max(noise,adjacent))add(Mode::qpsk31,carrier);
         }
-        // Olivia's 2 kHz spectrum can be below individual peak thresholds.
-        // Explore its entire legal center interval independently of peak
-        // ranking, with overlapping 100 Hz centers and codec confidence gates.
-        std::array<double,20> olivia_score{};
-        for(std::size_t c=0;c<olivia_score.size();++c) {
-            const double center=1000+100*c;
-            double total=0,minimum=1e300;
-            for(int tone=0;tone<4;++tone) {
-                const auto energy=band(center-750+500*tone,80);
-                total+=energy;minimum=std::min(minimum,energy);
-            }
-            olivia_score[c]=minimum>noise*3&&minimum*12>total?total:0;
-        }
-        for(std::size_t c=0;c<olivia_score.size();++c) {
-            bool best=olivia_score[c]>0;
-            for(std::size_t other=c>3?c-3:0;other<std::min(olivia_score.size(),c+4);++other)
-                if(olivia_score[other]>olivia_score[c]||(other<c&&olivia_score[other]==olivia_score[c]))best=false;
-            if(auto* track=existing(Mode::olivia4_2000,1000+100*c,1)) {
-                track->spectral=best;
-                track->seen_spectrum=track->seen_spectrum||best;
-                if(olivia_score[c]>0)track->last_energy=samples;
-            }
-        }
         unsigned cw=0;
         std::vector<std::size_t> peaks;
         for(std::size_t i=32;i+2<power.size()-32;++i)
@@ -351,21 +571,29 @@ struct SignalBrowser::Impl {
             const auto square_bin=static_cast<std::size_t>(std::clamp(std::lround(doubled/bin_hz),0l,static_cast<long>(square_power.size()-1)));
             bool modulated=false;
             for(const auto& track:tracks)if(psk(track->config.mode)&&(track->preamble||track->admitted)&&std::abs(track->config.carrier_hz-carrier)<baud(track->config.mode)) {modulated=true;break;}
-            if(!modulated&&band(carrier,6)>3*band(carrier,60)&&square_power[square_bin]>qmean*8)add(Mode::morse,carrier);
+            if(!modulated&&band(carrier,6)>3*band(carrier,60)&&square_power[square_bin]>qmean*8&&stationary(carrier))add(Mode::morse,carrier);
             if(++cw==8)break;
         }
+        // PSK/CW have the shorter replay horizon. Admit their fresh evidence
+        // before the slower Walsh trials, whose six-second history preserves
+        // complete blocks while the common decoder budget changes owners.
+        discover_mfsk();
         for(auto& track:tracks) {
             if(psk(track->config.mode))track->spectral=centered(track->config.carrier_hz,baud(track->config.mode))&&band(track->config.carrier_hz,baud(track->config.mode))>noise*3;
             if(track->config.mode==Mode::morse&&band(track->config.carrier_hz,8)>noise*3)track->last_energy=samples;
         }
         for(auto it=tracks.begin();it!=tracks.end();) {
             auto& track=**it;
-            if(samples-std::max(track.last_energy,track.last_text)>sample_rate*4) {
+            const bool tentative=psk(track.config.mode)&&!track.preamble&&!track.admitted&&track.pending.empty();
+            const auto lifetime=is_mfsk(track.config.mode)?history_limit:tentative?sample_rate*3/2:sample_rate*4;
+            if(samples-std::max(track.last_energy,track.last_text)>lifetime) {
                 publish(track,true);
-                if(track.config.mode==Mode::olivia4_2000) {
-                    track.receiver->reset();track.pending.clear();track.admitted=track.suppressed=track.seen_spectrum=false;track.last_energy=samples;++it;
-                }else it=tracks.erase(it);
-            }else if(track.config.mode!=Mode::olivia4_2000&&!track.admitted&&samples-track.last_text>sample_rate*12) {
+                if(track.config.mode==Mode::morse&&track.admitted&&track.line_open) {
+                    retired_cw.push_back(track.config.carrier_hz);
+                    if(retired_cw.size()>SignalBrowser::track_limit)retired_cw.pop_front();
+                }
+                it=tracks.erase(it);
+            }else if(!is_mfsk(track.config.mode)&&!track.admitted&&samples-track.last_text>sample_rate*12) {
                 it=tracks.erase(it);
             }else ++it;
         }
@@ -390,6 +618,7 @@ void SignalBrowser::push(std::span<const float> input) {impl_->push(input);}
 void SignalBrowser::flush() {for(auto& track:impl_->tracks)impl_->publish(*track,true);}
 void SignalBrowser::reset() {
     impl_->tracks.clear();impl_->history.clear();impl_->samples=impl_->analysed=0;impl_->overflow=false;
+    impl_->spectra.clear();impl_->retired_cw.clear();
 }
 std::size_t SignalBrowser::track_count() const {return impl_->tracks.size();}
 bool SignalBrowser::overloaded() const {return impl_->overflow;}

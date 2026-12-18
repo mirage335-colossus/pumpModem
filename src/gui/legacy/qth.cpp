@@ -139,7 +139,7 @@ std::optional<Qth> parse_qth(legacy::Mode mode,std::string_view line) {
     }
     if(legacy::is_ft(mode))return ft(tokens);
     if(mode!=legacy::Mode::bpsk31&&mode!=legacy::Mode::bpsk63&&mode!=legacy::Mode::bpsk125&&
-       mode!=legacy::Mode::olivia4_2000&&mode!=legacy::Mode::morse&&
+       !legacy::is_mfsk(mode)&&mode!=legacy::Mode::morse&&
        mode!=legacy::Mode::qpsk31)return {};
     std::string sender;
     for(std::size_t marker=0;marker<tokens.size();++marker) {

@@ -47,8 +47,10 @@ class MorseTransmitter final:public WaveTransmitter {
 public:
     MorseTransmitter(Config c,std::string text,TextCallback sent)
         :text_(std::move(text)),sent_(std::move(sent)),step_(2*pi*c.carrier_hz/sample_rate) {
-        for(char ch:text_)if(!space(ch)&&!code(ch))
-            throw std::invalid_argument("Unsupported character in Morse text");
+        for(std::size_t i=0;i<text_.size();++i)if(!space(text_[i])) {
+            if(!code(text_[i]))throw std::invalid_argument("Unsupported character in Morse text");
+            last_letter_=i;
+        }
     }
     std::size_t read(std::span<float> out) override {
         std::size_t n=0;
@@ -87,13 +89,15 @@ private:
         } else {
             mark_=false;
             const bool word_end=index_+1==text_.size()||space(text_[index_+1]);
-            length_=(word_end?7:3)*dot_samples;
+            // The local application needs an observable transmission gap.
+            // Keep ordinary word spacing inside the draft at seven dots.
+            length_=index_==last_letter_?std::max(14*dot_samples,sample_rate*12/10):(word_end?7:3)*dot_samples;
             covered_space_=index_+1<text_.size()&&space(text_[index_+1]);
             element_=0;gap_=false;finish_=true;
         }
     }
     std::string text_;TextCallback sent_;
-    std::size_t index_=0,element_=0;
+    std::size_t index_=0,element_=0,last_letter_=std::string::npos;
     unsigned position_=0,length_=0;
     double phase_=0,step_;
     bool mark_=false,gap_=false,finish_=false,covered_space_=false;
@@ -132,6 +136,10 @@ public:
     void refit(){fit(true);}
     std::uint64_t ready_at()const{return ready_at_;}
     bool full()const{return count_==edges_.size();}
+    bool long_pause()const {
+        return active_&&!mark_&&!pending_&&have_mark_&&
+            static_cast<double>(tick_-edge_)>=std::max(12*unit_-bias_,200.);
+    }
     void activate(TextCallback callback) {
         callback_=std::move(callback);active_=true;
         const bool current=mark_;mark_=false;
@@ -190,7 +198,13 @@ private:
             if(have_mark_) {
                 const auto gap=static_cast<double>(at-edge_);
                 if(!emitted_&&gap>=2*unit_-bias_){emit_letter();emitted_=true;}
-                if(gap>=5*unit_-bias_&&emitted_&&have_letter_&&callback_)callback_(" ");
+                if(gap>=5*unit_-bias_&&emitted_&&have_letter_&&callback_) {
+                    // CW has no message-length header. An observed pause
+                    // longer than ordinary word spacing starts a new row.
+                    // Publish it when another mark arrives, so the final
+                    // word does not acquire a speculative trailing newline.
+                    callback_(gap>=std::max(12*unit_-bias_,200.)?"\n":" ");
+                }
             }
             edge_=at;emitted_=false;
         } else {
@@ -221,20 +235,26 @@ private:
     bool mark_=false,have_mark_=false,emitted_=false,have_letter_=false,ready_=false,active_=false;
 };
 
-// Ten-millisecond coherent measurements, stepped by five milliseconds.
-// Both envelope decisions share these measurements. A high gate rejects room
-// tails, while a lower gate preserves a tone weakened by phase cancellation.
-// Timing consistency selects one interpretation before text is published.
+// Reuse overlapping 10 ms carrier measurements for edge timing and
+// interference rejection. A stronger gate rejects room tails while the
+// lower gate preserves marks weakened by phase cancellation.
 class MorseReceiver final:public WaveReceiver {
     static constexpr unsigned frame=80,hop=40;
     using Complex=std::complex<double>;
+    // Center, adjacent carriers, six noise references, ordinary edge bands.
+    static constexpr std::array offsets{0.,-100.,100.,-250.,250.,-350.,350.,-450.,450.,-150.,150.};
+    struct Bin {
+        std::array<Complex,frame> kernel{};
+        Complex advance{},older{},previous{};
+    };
 public:
     MorseReceiver(Config c,TextCallback callback):callback_(std::move(callback)),squelch_(c.squelch) {
-        for(unsigned i=0;i<frame;++i) {
-            const double w=.5-.5*std::cos(2*pi*i/(frame-1));
-            for(unsigned b=0;b<3;++b) {
-                const double hz=c.carrier_hz+(static_cast<int>(b)-1)*150.;
-                kernels_[b][i]=w*std::polar(1.,-2*pi*hz*i/sample_rate);
+        for(std::size_t b=0;b<bins_.size();++b) {
+            const double omega=2*pi*(c.carrier_hz+offsets[b])/sample_rate;
+            bins_[b].advance=std::polar(1.,omega*hop);
+            for(unsigned i=0;i<frame;++i) {
+                const double w=.5-.5*std::cos(2*pi*i/(frame-1));
+                bins_[b].kernel[i]=w*std::polar(1.,-omega*i)/static_cast<double>(frame);
             }
         }
     }
@@ -247,16 +267,44 @@ public:
     }
 private:
     void observe() {
-        double power[3]{};
-        for(unsigned b=0;b<3;++b) {
+        std::array<double,9> narrow{};
+        const auto edge_signal=std::norm(bins_[0].previous);
+        const auto edge_noise=.5*(std::norm(bins_[9].previous)+std::norm(bins_[10].previous));
+        for(std::size_t b=0;b<bins_.size();++b) {
+            auto& bin=bins_[b];
             Complex z{};
-            for(unsigned i=0;i<frame;++i)z+=static_cast<double>(samples_[(cursor_+i)%frame])*kernels_[b][i];
-            power[b]=std::norm(z)/(frame*frame);
+            for(unsigned i=0;i<frame;++i)z+=static_cast<double>(samples_[(cursor_+i)%frame])*bin.kernel[i];
+            // Rotate the two adjoining observations to the middle timestamp.
+            // The 1:2:1 weights put a double zero at +/-100 Hz. Take power
+            // only after summation, or a neighboring carrier cannot cancel.
+            if(b<narrow.size())
+                narrow[b]=std::norm((bin.older*bin.advance+2.*bin.previous+z*std::conj(bin.advance))*.25);
+            bin.older=bin.previous;bin.previous=z;
         }
-        const double signal=power[1],noise=(power[0]+power[2])*.5;
+        if(count_<frame+2*hop)return;
+        const double center=narrow[0];
+        const double neighbor=std::max(narrow[1],narrow[2]),opposite=std::min(narrow[1],narrow[2]);
+        // Middle two of six exponential powers have mean sum 94/60
+        // times the noise mean. Add 50% margin for correlated observations.
+        std::sort(narrow.begin()+3,narrow.end());
+        const double background=(narrow[5]+narrow[6])*(90./94.);
+        noise_estimate_=tick_?.9*noise_estimate_+.1*background:background;
+        neighbor_peak_=std::max(neighbor,.7*neighbor_peak_);
+        if(neighbor>std::max({1e-9,10*background,.1*center,8*opposite}))selective_=100;
+        double signal=edge_signal,noise=edge_noise;
+        if(selective_) {
+            // Hold through short gaps in the other station. Before acquiring
+            // our own timing, reject residual energy from its keying edges.
+            --selective_;signal=center;
+            noise=std::max({background,noise_estimate_,(selected_<0?.025:.012)*neighbor_peak_});
+        }
         peak_=std::max(signal,peak_*.995);
         const double ratio=squelch_==0?2.5:squelch_==1?4.:7.;
-        const bool coherent=signal>1e-9&&signal>ratio*noise;
+        // Confirm the carrier before accepting short-window edge evidence.
+        // A 1.2 s hold spans ordinary slow word spaces and room cancellations.
+        if(center>2*ratio*noise_estimate_)carrier_hold_=240;
+        const bool coherent=carrier_hold_&&signal>1e-9&&signal>ratio*noise;
+        if(carrier_hold_)--carrier_hold_;
         ++tick_;
         const bool high=coherent&&signal>peak_*.30,low=coherent&&signal>peak_*.03;
         if(low)last_tone_=tick_;
@@ -265,10 +313,11 @@ private:
             if(timing_[0].ready()&&timing_[1].ready())select();
             else for(unsigned i=0;i<2;++i)
                 if(timing_[i].ready()&&(timing_[i].full()||tick_-timing_[i].ready_at()>800)){selected_=static_cast<int>(i);break;}
-            if(selected_>=0)timing_[static_cast<unsigned>(selected_)].activate(callback_);
+            if(selected_>=0)timing_[static_cast<unsigned>(selected_)].activate([this](std::string_view text){emit(text);});
         } else timing_[static_cast<unsigned>(selected_)].observe(selected_?low:high,tick_);
-        if(last_tone_&&tick_-last_tone_>2000) {
-            timing_={};selected_=-1;last_tone_=0;
+        if((selected_>=0&&timing_[static_cast<unsigned>(selected_)].long_pause())||
+           (last_tone_&&tick_-last_tone_>2000)) {
+            timing_={};selected_=-1;last_tone_=0;separator_after_reset_=have_text_;
         }
     }
     void select() {
@@ -277,14 +326,25 @@ private:
         // equally well. It avoids stretching gaps with reverberant energy.
         selected_=timing_[1].score()+.00005<timing_[0].score()?1:0;
     }
+    void emit(std::string_view text) {
+        if(text.empty())return;
+        if(separator_after_reset_) {
+            if(callback_)callback_("\n");
+            separator_after_reset_=false;
+        }
+        if(callback_)callback_(text);
+        have_text_=true;
+    }
     TextCallback callback_;unsigned squelch_;
     std::array<float,frame> samples_{};
-    std::array<std::array<Complex,frame>,3> kernels_{};
+    std::array<Bin,offsets.size()> bins_{};
     std::array<Timing,2> timing_{};
     unsigned cursor_=0;
     std::uint64_t count_=0,tick_=0,last_tone_=0;
-    double peak_=0;
+    double peak_=0,noise_estimate_=0,neighbor_peak_=0;
+    unsigned selective_=0,carrier_hold_=0;
     int selected_=-1;
+    bool have_text_=false,separator_after_reset_=false;
 };
 }
 std::unique_ptr<WaveTransmitter> morse_transmitter(Config c,std::string text,TextCallback callback) {

@@ -801,6 +801,15 @@ void fast_mode_visibility() {
             require(app.application.field(device_field).selected=="default"&&app.application.field(device_field).text=="default",
                 "Native device dropdown did not restore the system default");
             if(device_field==ui::Field::legacy_device) {
+                auto* mode=native_field.template operator()<NativeChoice>(ui::Field::legacy_profile);
+                require(mode&&mode->active_r()&&mode->size()==17,"Native Legacy modulation menu is incomplete");
+                const auto& profiles=app.application.field(ui::Field::legacy_profile).options;
+                const auto widest=std::ranges::find(profiles,"contestia64-2000",&ui::Option::id);
+                require(widest!=profiles.end(),"Missing wide Contestia profile");
+                mode->picked(mode->menu()+std::distance(profiles.begin(),widest));refresh();
+                require(mode->mvalue()&&std::string(mode->mvalue()->label())=="Contestia 2000/64"&&
+                    app.application.field(ui::Field::legacy_profile).selected=="contestia64-2000",
+                    "Native modulation menu split or changed the slash-delimited label");
                 auto* squelch=native_field.template operator()<NativeChoice>(ui::Field::legacy_squelch);
                 const auto waterfall=ui::DesktopLayout(window->w(),window->h())[ui::Slot::legacy_waterfall];
                 require(squelch&&squelch->active_r()&&device->x()==ui::margin&&device->y()==squelch->y()&&
@@ -1355,6 +1364,8 @@ void fast_mode_visibility() {
         require(map&&map->visible_r(),"Legacy World map tab is missing");
         map->do_callback();refresh();
         auto* clear_map=find_button(*window,"Clear map");
+        auto* contestia=find_button(*window,"Contestia");
+        require(contestia&&contestia->visible_r()&&contestia->value(),"Native map lost the enabled Contestia filter");
         require(app.application.page()==ui::Page::legacy_map&&clear_map&&clear_map->visible_r(),
             "World map controls are unavailable");
         capture_fast_layout(*window,"legacy-map");

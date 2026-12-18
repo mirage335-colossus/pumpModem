@@ -2,11 +2,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include "legacy_recordings.hpp"
 #include <iostream>
 #include <numbers>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -123,8 +125,10 @@ void transmitter_timing() {
     }
     check(sent=="A E","Morse TX callbacks lost original text");
     constexpr unsigned u=480;
-    // A is dot, one unit gap, dash, seven units gap, E, seven units gap.
-    check(audio.size()==20*u,"Morse TX ITU duration mismatch");
+    // A is dot, one unit gap, dash, seven units gap, E, and the local
+    // application's observable transmission gap, including its guard.
+    constexpr unsigned final_gap=sample_rate*12/10;
+    check(audio.size()==13*u+final_gap,"Morse TX duration or final transmission gap mismatch");
     const auto energy=[&](unsigned begin,unsigned end) {
         double e=0;
         for(unsigned i=begin;i<end;++i)e+=audio[i]*audio[i];
@@ -132,7 +136,7 @@ void transmitter_timing() {
     };
     check(energy(50,u-50)>.2&&energy(u,2*u)<1e-10&&
           energy(2*u+50,5*u-50)>.2&&energy(5*u,12*u)<1e-10&&
-          energy(12*u+50,13*u-50)>.2&&energy(13*u,20*u)<1e-10,
+          energy(12*u+50,13*u-50)>.2&&energy(13*u,13*u+final_gap)<1e-10,
           "Morse TX mark and space durations mismatch");
     check(decode(audio)=="A E","Morse TX/RX round trip mismatch");
     bool rejected=false;
@@ -150,14 +154,85 @@ void receiver_reference() {
         const auto text=decode(reference(speed,1512,true,dash_first));
         if(text!="TOM E")throw std::runtime_error("Morse dash-first fixture at "+std::to_string(speed)+" WPM: "+text);
     }
-    std::mt19937 rng(105);
-    std::normal_distribution<float> noise(0,.05f);
-    std::vector<float> audio(sample_rate*12);
-    for(auto& s:audio)s=noise(rng);
-    check(decode(audio).empty(),"Morse RX emitted text from noise alone");
+    for(unsigned i=0;i<9;++i) {
+        std::mt19937 rng(i?4540+i:105);
+        std::normal_distribution<float> noise(0,i?.03f:.05f);
+        std::vector<float> audio(sample_rate*12);
+        for(auto& s:audio)s=noise(rng);
+        check(decode(audio,i?600.+73*(i-1):1500.).empty(),"Morse RX emitted text from noise alone");
+    }
+}
+void message_separation() {
+    for(const auto tail:{"FIRST MESSAGE","FIRST MESSAGE  \n"}) {
+        auto audio=transmit(tail);
+        const auto next=transmit("SECOND MESSAGE");
+        audio.insert(audio.end(),next.begin(),next.end());
+        check(decode(audio)=="FIRST MESSAGE\nSECOND MESSAGE","Morse back-to-back transmissions did not start a new row");
+    }
+    constexpr Echo ringing[]{{320,.8}};
+    for(unsigned offset:{0u,17u,39u}) {
+        std::vector<float> audio(offset,0);
+        const auto first=transmit("FIRST MESSAGE"),next=transmit("SECOND MESSAGE");
+        audio.insert(audio.end(),first.begin(),first.end());
+        audio.insert(audio.end(),next.begin(),next.end());
+        const auto received=acoustic(audio,ringing,.1);
+        check(decode(received)=="FIRST MESSAGE\nSECOND MESSAGE","Morse reflected back-to-back transmissions lost their boundary");
+    }
+    for(const auto pause:{2u,12u}) {
+        auto audio=transmit("FIRST MESSAGE");
+        audio.resize(audio.size()+pause*sample_rate);
+        const auto next=transmit("SECOND MESSAGE");
+        audio.insert(audio.end(),next.begin(),next.end());
+        check(decode(audio)=="FIRST MESSAGE\nSECOND MESSAGE","Morse separate transmissions did not start a new row");
+    }
+    // An ordinary seven-dot word gap remains a space. Even the 8 WPM
+    // fixture has a word gap longer than one second.
+    for(double speed:{8.,20.,50.})
+        check(decode(reference(speed,1500,false))=="SOS TEST 73","Morse ordinary word spacing created a new message");
+    for(const auto& speeds:{std::pair{8.,40.},std::pair{40.,8.}}) {
+        auto audio=reference(speeds.first,1500,false);
+        audio.resize(audio.size()+2*sample_rate);
+        const auto next=reference(speeds.second,1500,false);
+        audio.insert(audio.end(),next.begin(),next.end());
+        check(decode(audio)=="SOS TEST 73\nSOS TEST 73","Morse new transmission retained the previous sender's speed");
+    }
+}
+void wikipedia_stress() {
+    // Full independent multi-station recording. Its attribution and the
+    // CC BY-SA terms live beside the derived fixture. These are partial
+    // decoder observations, not an oracle transcript for the entire clip.
+    auto audio=legacy_test::wikipedia_cw();
+    audio.resize(audio.size()+sample_rate);
+    const auto primary=decode(audio,1607.4),secondary=decode(audio,1999.);
+    check(primary.find("K9JM 228 U")!=std::string::npos&&primary.find("69 NM")!=std::string::npos&&
+        primary.find("K5TQ")!=std::string::npos,"Independent Wikipedia Morse primary partial reception regressed");
+    check(secondary.find("NR 308 A K7NT")!=std::string::npos&&secondary.find("EWA")!=std::string::npos,
+        "Independent Wikipedia Morse secondary partial reception regressed");
+    check(primary.size()<1024&&secondary.size()<1024,"Independent Morse recording caused excessive decoded output");
+}
+void simultaneous_stations() {
+    // Independent 35 WPM source and the actual 20 WPM transmitter. First
+    // marks coincide or the slower station joins an ongoing transmission.
+    // Neither receiver is supplied a message, speed or onset time.
+    for(double spacing:{95.,200.,350.})for(double gain:{.5,.25})for(unsigned delay:{0u,5600u}) {
+        auto slow=transmit("WEAK SIGNAL 73",1500),fast=reference(35.,1500+spacing,false);
+        const auto normalize=[](std::vector<float>& pcm) {
+            float peak=0;for(float value:pcm)peak=std::max(peak,std::abs(value));
+            for(auto& value:pcm)value/=peak;
+        };
+        normalize(slow);normalize(fast);
+        const unsigned lead=4*274+delay; // Four 35 WPM dots, as reference().
+        std::vector<float> mixed(std::max(slow.size()+lead,fast.size())+sample_rate);
+        std::mt19937 rng(571);std::normal_distribution<float> noise(0,.001f);
+        for(auto& value:mixed)value=noise(rng);
+        for(std::size_t i=0;i<fast.size();++i)mixed[i]+=.5f*fast[i];
+        for(std::size_t i=0;i<slow.size();++i)mixed[i+lead]+=static_cast<float>(gain)*slow[i];
+        check(decode(mixed,1500)=="WEAK SIGNAL 73","Controlled simultaneous slow Morse message changed");
+        check(decode(mixed,1500+spacing)=="SOS TEST 73","Controlled simultaneous fast Morse message changed");
+    }
 }
 }
 int main() {
-    try {transmitter_timing();receiver_reference();acoustic_paths();std::cout<<"Morse timing, acoustic paths and receive checks passed\n";}
+    try {transmitter_timing();receiver_reference();acoustic_paths();message_separation();wikipedia_stress();simultaneous_stations();std::cout<<"Morse timing, acoustic paths, independent recording and receive checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

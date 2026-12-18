@@ -55,7 +55,12 @@ void presentation_and_isolation() {
     const auto& transcript=control(F::legacy_transcript);
     check(transcript.read_only&&app.control(transcript).enabled,"Transcript must remain selectable while read-only");
     app.edit(transcript,"must not modify transcript");check(app.field(F::legacy_transcript).text.empty(),"Read-only transcript accepted an edit");
-    check(app.field(F::legacy_carrier).text=="1500"&&app.field(F::legacy_profile).options.size()>=8,"Legacy frequency or modes are incorrect");
+    check(app.field(F::legacy_carrier).text=="1500"&&app.field(F::legacy_profile).options.size()==16,"Legacy frequency or modes are incorrect");
+    for(const auto& id:{"olivia8-250","olivia16-1000","olivia32-1000","contestia4-125","contestia8-250",
+                        "contestia16-500","contestia32-1000","contestia64-2000"}) {
+        app.select(F::legacy_profile,id);
+        check(app.field(F::legacy_profile).selected==id,"New MFSK profile unavailable at the default carrier");
+    }
     app.select(F::legacy_profile,"qpsk31");
     check(app.field(F::legacy_profile).selected=="qpsk31","No QPSK31 profile");
     check(!app.enabled(C::legacy_transmit),"Empty Legacy draft enabled TX");
@@ -86,7 +91,7 @@ void presentation_and_isolation() {
     app.select_page(ui::Page::legacy_map);
     check(app.page()==ui::Page::legacy_map&&control(F::legacy_map_detail).read_only&&
           control(F::legacy_map_list).kind==ui::Kind::list,"World map presentation is missing");
-    for(auto field:{F::legacy_map_ft,F::legacy_map_psk,F::legacy_map_olivia,F::legacy_map_morse}) {
+    for(auto field:{F::legacy_map_ft,F::legacy_map_psk,F::legacy_map_olivia,F::legacy_map_contestia,F::legacy_map_morse}) {
         check(app.field(field).checked,"World map sources should default on");
         app.toggle(field,false);check(!app.field(field).checked,"Map source could not be disabled");
         app.toggle(field,true);

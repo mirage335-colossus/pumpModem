@@ -25,20 +25,35 @@ std::vector<Label> label_layout(const std::vector<Annotation>& messages,
     std::vector<Label> labels;
     if(width<glyph_h+2*padding||height<marker_height+glyph_w+2*padding)return labels;
     const unsigned w=glyph_h+2*padding;
+    const auto label_x=[&](const Annotation& message) {
+        const unsigned center=frequency_x(message.config.carrier_hz,width);
+        return std::min(center>w/2?center-w/2:0,width-w);
+    };
     for(std::size_t i=0;i<messages.size();++i) {
         const auto& message=messages[i];
         if(!message.visible||message.text.empty()||!std::isfinite(message.config.carrier_hz)||
            message.config.carrier_hz<0||message.config.carrier_hz>4000)continue;
         const auto age=current_row-rows[i];
         if(age>=Waterfall::history_capacity)continue;
-        const auto count=static_cast<unsigned>(std::min<std::size_t>(64,message.text.size()));
-        const unsigned center=frequency_x(message.config.carrier_hz,width);
-        const unsigned x=std::min(center>w/2?center-w/2:0,width-w);
+        auto count=static_cast<unsigned>(std::min<std::size_t>(64,message.text.size()));
+        const unsigned x=label_x(message);
+        // A long new line must leave room for recent observations sharing
+        // its frequency. Isolated messages can use the full plot height.
+        unsigned sharing=1;
+        for(std::size_t j=i+1;j<messages.size()&&sharing<3;++j) {
+            const auto& older=messages[j];
+            if(!older.visible||older.text.empty()||current_row-rows[j]>=Waterfall::history_capacity||
+               !std::isfinite(older.config.carrier_hz)||older.config.carrier_hz<0||older.config.carrier_hz>4000)continue;
+            const auto other=label_x(older);
+            if(x<other+w+1&&other<x+w+1)++sharing;
+        }
         unsigned y=std::max(marker_height,static_cast<unsigned>(age*height/Waterfall::history_capacity));
         unsigned characters=0,h=0;
         for(;;) {
             if(y>=height||height-y<2*padding+glyph_w)break;
-            characters=std::min(count,(height-y-2*padding)/glyph_w);
+            const auto lane_height=(height-y+2)/sharing;
+            const unsigned budget=lane_height>2*padding+2?(lane_height-2*padding-2)/glyph_w:0;
+            characters=std::min(count,std::max(1U,budget));
             h=characters*glyph_w+2*padding;
             unsigned next=y;
             for(const auto& previous:labels) {
@@ -48,7 +63,7 @@ std::vector<Label> label_layout(const std::vector<Annotation>& messages,
             }
             if(next==y)break;
             y=next;
-            if(y>height||h>height-y) {characters=0;break;}
+            characters=0; // Recompute the remaining space after each collision.
         }
         if(characters&&y<=height&&h<=height-y)labels.push_back({x,y,w,h,characters,i});
     }
@@ -86,7 +101,7 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages) {
     const auto same=[](const Annotation& a,const Annotation& b) {
         return a.config.mode==b.config.mode&&a.config.carrier_hz==b.config.carrier_hz&&
             a.config.squelch==b.config.squelch&&a.config.historical_search==b.config.historical_search&&
-            a.text==b.text&&a.key==b.key&&a.serial==b.serial&&a.visible==b.visible;
+            a.text==b.text&&a.key==b.key&&a.serial==b.serial&&a.visible==b.visible&&a.updates==b.updates;
     };
     if(carrier_hz==frame_->carrier_hz&&messages.size()==frame_->messages.size()&&
        std::equal(messages.begin(),messages.end(),frame_->messages.begin(),same))return;
@@ -99,7 +114,8 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages) {
         // observation appear live again when its visibility changes.
         for(std::size_t i=0;i<frame_->messages.size();++i)if(!used[i]&&
             (message.serial?message.serial==frame_->messages[i].serial:same(message,frame_->messages[i]))) {
-            row=frame_->message_rows[i];used[i]=true;break;
+            if(message.updates==frame_->messages[i].updates)row=frame_->message_rows[i];
+            used[i]=true;break;
         }
         next->message_rows.push_back(row);
     }
@@ -207,8 +223,9 @@ BitmapSource Waterfall::source() const {
                         unsigned coverage=0;
                         if(dx>=padding&&dx<padding+glyph_h&&dy>=padding&&dy<label.h-padding) {
                             const unsigned offset=dy-padding,index=offset/glyph_w;
-                            coverage=glyph_coverage(static_cast<unsigned char>(annotation.text[index]),
-                                dx-padding,offset%glyph_w);
+                            const bool clipped=label.characters<annotation.text.size()&&label.characters>=4;
+                            const auto ch=clipped&&index+2>=label.characters?'.':annotation.text[index];
+                            coverage=glyph_coverage(static_cast<unsigned char>(ch),dx-padding,offset%glyph_w);
                         }
                         const auto blend=[coverage](unsigned char component) {
                             return static_cast<unsigned char>((component*coverage+127)/255);

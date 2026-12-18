@@ -10,20 +10,25 @@ FT8/FT4 grids and location reports such as `DE K1ABC QTH FN42` or
 
 The red marker starts at 1500 Hz. Click the waterfall to set the audio
 frequency or click a vertical message to select its mode and frequency together.
-These are estimates. Olivia discovery uses a 100 Hz grid, so refine the
-frequency in the Carrier field if needed.
-The Carrier field also accepts a typed value. Keep the signal within the
-0–3900 Hz usable range and the physical device passband. FT8 and FT4 use the
+Each new line gets a separate label, even at the same frequency. As more
+characters arrive, only the current line changes. Labels share vertical
+space, scroll with the audio and expire after 96 displayed audio rows.
+Two dots at the end indicate a shortened label. At most 64 labels are
+retained. Crowded or very small plots may have too little room to show all
+of them. Refine an estimated frequency by typing in the Carrier field.
+Keep the signal within the 0–3900 Hz usable range and the physical device passband. FT8 and FT4 use the
 lowest tone as their reference. Other modes use the carrier center.
 
-**Transmit** or **Ctrl+Enter** sends the draft once. Plain PSK and Olivia
-send three leading line feeds and a trailing line feed. Enter and Shift+Enter
+**Transmit** or **Ctrl+Enter** sends the draft once. PSK, Olivia and Contestia
+send three leading line breaks and a trailing line break. Enter and Shift+Enter
 insert line breaks. Morse uses keyed spacing. Each FT transmission carries
 one standard message. **Cancel** stops playback and keeps the draft.
 Repeated Ctrl+Enter during playback has no effect. Successful playback removes
-the submitted draft prefix, preserving appended text. Plain text echoes as
-audio is generated. Signed text echoes once playback completes. Sending keys
-leaves the draft alone. Playback success does not confirm remote reception.
+the submitted draft prefix, preserving appended text. The transcript echoes
+each character as its audio is generated, including the labelled signature or key. Cancelling leaves that
+prefix visible. A separate signed completion appears only after playback
+drains. Sending keys leaves the draft alone. Playback success does not
+confirm remote reception.
 
 **Hide Messages** hides the labels while leaving the spectrum visible.
 **Block Unsigned** hides unverified received chat, map reports and labels, including FT and
@@ -56,9 +61,10 @@ does not get host filesystem access for Legacy keys.
    directory and requests the platform folder viewer. It infers the callsign
    when exactly one eligible private file is present. With several private
    keys, select a **Local signing key**. The cipher field is read-only.
-2. Pick BPSK31, QPSK31, BPSK63, BPSK125 or Olivia-4/2k on Console. Check **Signature**
+2. Pick any PSK or Olivia profile on Console. Check **Signature**
    to sign chat. A missing or mismatched callsign blocks a requested signature.
-   Clear the checkbox explicitly to send unsigned. FT8, FT4 and Morse retain
+   Clear the checkbox explicitly to send unsigned. Contestia cannot preserve
+   case-sensitive signatures. FT8, FT4 and Morse retain
    their standard alphabets and framing. A Legacy signature cannot fit in one
    standard FT message.
 3. **Transmit Signed Public Key** announces your own key. On the trust page
@@ -113,11 +119,19 @@ decisions.
 An ordinary PSK or Olivia receiver can read the chat before the signature
 arrives. The transmission starts with `-signed- SQIsign`, followed by the
 text and an error-corrected record labelled `-signature-` at intervals.
-Key announcements show the public filename and repeat `-pubkey-`. Labels
-are informational. Treat orange plaintext as unverified. If the on-air
-preview differs from the signed text, the original stays orange and the
-receiver displays the recovered text separately. A trusted signature on
-that recovered text is what gives it the blue and white style.
+Key announcements show the public filename and repeat `-pubkey-`. The
+transcript keeps the plaintext, those labels and the random-looking data.
+The browser also identifies off-channel attachments by mode and frequency.
+If a tuned message arrives while an attachment is being displayed, the
+two records grow on separate rows. A heading identifies the return to the
+tuned channel. The order of the rows follows the start of each record.
+The [received-text filter](security.md) still applies, so a received `+`
+in the printable encoding appears as `_` under the normal policy.
+
+Treat the orange text and its labels as unverified. The receiver appends
+the independently recovered message, even if it matches the preview.
+Only a verified message from a trusted key gets the blue and white style.
+**Block Unsigned** hides received wire text while keeping that verified copy.
 
 Signed chat is limited to 8192 bytes, ordinary drafts to 32768 bytes and the
 transcript to 65536 bytes. A signature is 200 bytes before error correction
@@ -144,11 +158,19 @@ Logical audio is 8000 Hz. The audio service converts hardware rates as needed.
   750, 1250, 1750 and 2250 Hz. In FLDigi use custom Olivia with four tones and
   2000 Hz bandwidth. The extended-byte escape is supported. ASCII 0–7 and DEL
   are reserved. Matching endpoint encodings are needed for non-ASCII text.
+* **Olivia 8/250, 16/1000 and 32/1000** list tones first and bandwidth in
+  hertz second. **Contestia 125/4, 250/8, 500/16, 1000/32 and 2000/64** list
+  bandwidth first and tones second. Contestia uppercases letters and supports
+  spaces, line breaks, digits and punctuation from ASCII `!` through `@`.
+  Unsupported characters stop transmission and leave the draft intact.
+  See [timings and interoperability](legacy-mfsk.md).
 * **Morse** sends 20 WPM with a 60 ms dot. Reception estimates timing from
   keying and gaps and [compensates for room echoes](legacy-morse.md).
   For two instances sharing a laptop speaker and microphone, start with
   **TX volume 10%**, **Normal** squelch and matching **1500 Hz** carriers.
   Adjust for your devices. Excess speaker level can overload the microphone.
+  The next message starts on a new row after at least a second and twelve
+  fitted dots of quiet. A normal seven-dot gap separates words on one row.
   Isolated dots and dashes, uneven hand sending, fading and
   interfering carriers can make timing or character boundaries ambiguous.
   Following the [timing study](../_ref/decoder-Morse_code/Astra-6.3/07-implementation-options.md),
@@ -178,8 +200,8 @@ FLDigi. Specifications and interoperability references include the
 
 ## Spectrum search and its limits
 
-One bounded native worker consumes shared capture samples. PSK, Olivia and
-Morse discovery share 4096-point spectral observations every 2048 samples,
+One bounded native worker consumes shared capture samples. PSK, Olivia, Contestia
+and Morse discovery share 4096-point spectral observations every 2048 samples,
 including a square-law view for phase-reversing carriers and a shared
 fourth-power search for QPSK31. Recent PCM allows
 a new decoder to revisit the start of a signal. Up to 48 tracks are admitted.
@@ -189,6 +211,28 @@ a second full-band search. Full-band discovery is best effort. In particular,
 [squaring loss at low SNR](https://tmo.jpl.nasa.gov/progress_report/42-139/139I.pdf),
 overlap, close spacing and admission limits can hide an otherwise decodable
 station. A tuned decoder remains available for the ordinary text modes.
+
+The browser compares each new spectrum and a rolling average of up to
+16 spectra against plausible tone spacings. A shared sum over equally
+spaced bins, power near both band edges and a circular frequency estimate
+propose centers. New Olivia and Contestia receivers can revisit six
+seconds of PCM. The [native code-block checks](legacy-mfsk.md#separating-psk-leakage-from-contestia)
+then distinguish paths with identical tone counts and bandwidth. The
+browser limits simultaneous guesses so speculative receivers leave room
+for other stations. A mode change, overlap or a late start can still lose
+part of a message.
+
+Morse discovery checks for a stable carrier across 64 short observations
+within the half-second spectrum window. This keeps the individual tones
+of a hopping signal from becoming Morse labels. The check favors stable
+phase and can miss short, drifting or phase-reset marks. It applies to
+discovery. The [tuned detector](legacy-morse.md) works from mark timing
+and local spectral measurements independently.
+
+Quarter-turn phase changes in a hopping signal can resemble BPSK when
+sampled only once per symbol. The browser checks the phase of half-symbol
+observations before proposing a BPSK decoder. See the
+[PSK observation limits](legacy-psk.md#rejecting-hopping-tones).
 
 **FT8 / FT4 historical search** revisits the retained audio window. It fits
 and subtracts up to two successfully decoded standard waveforms, recomputes
@@ -251,8 +295,8 @@ and Fast suites remain necessary to verify isolation. See
 
 The dropdown below the waterfall offers Low, Normal and High.
 Normal preserves the previous thresholds: PSK differential confidence 0.55 and
-Olivia block confidence 0.72. Low uses 0.35/0.60; High uses 0.80/0.85. Acquisition
-and the signal-presence floor remain active at every setting. Olivia also
-requires a 0.15 best-to-runner-up margin to reject partial Walsh blocks
+Olivia and Contestia block confidence 0.72. Low uses 0.35/0.60; High uses 0.80/0.85. Acquisition
+and the signal-presence floor remain active at every setting. Both MFSK families also
+require a 0.15 best-to-runner-up margin to reject partial Walsh blocks
 whose high normalized peak can be shared by several characters. Changing squelch
 restarts idle reception; the draft and transcript remain in memory.

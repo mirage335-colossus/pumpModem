@@ -125,7 +125,8 @@ void authenticated_roundtrip() {
     // before a Legacy receiver interprets any of the attachment.
     using namespace datapump::legacy;
     const auto air=on_air(signed_text);
-    for(auto mode:{Mode::bpsk31,Mode::bpsk63,Mode::bpsk125,Mode::qpsk31,Mode::olivia4_2000}) {
+    for(auto mode:{Mode::bpsk31,Mode::bpsk63,Mode::bpsk125,Mode::qpsk31,Mode::olivia4_2000,
+                   Mode::olivia8_250,Mode::olivia16_1000,Mode::olivia32_1000}) {
         const Config config{mode,1500,1};
         std::string copy;
         Receiver rx(config,[&](std::string_view piece){copy+=piece;});

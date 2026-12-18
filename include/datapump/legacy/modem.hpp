@@ -7,7 +7,11 @@
 #include <string_view>
 #include <vector>
 namespace datapump::legacy {
-enum class Mode { olivia4_2000, bpsk31, bpsk125, bpsk63, morse, ft8, ft4, qpsk31 };
+enum class Mode {
+    olivia4_2000, bpsk31, bpsk125, bpsk63, morse, ft8, ft4, qpsk31,
+    olivia8_250, olivia16_1000, olivia32_1000,
+    contestia4_125, contestia8_250, contestia16_500, contestia32_1000, contestia64_2000
+};
 struct Config { Mode mode=Mode::bpsk31; double carrier_hz=1500; unsigned squelch=1; bool historical_search=false; };
 inline constexpr std::uint32_t sample_rate=8000;
 inline constexpr std::size_t text_byte_limit=32768;
@@ -15,8 +19,33 @@ inline constexpr std::size_t text_byte_limit=32768;
 // This codec-only allowance does not increase the submitted draft limit.
 inline constexpr std::size_t encoded_text_byte_limit=text_byte_limit+4;
 constexpr bool is_ft(Mode mode) {return mode==Mode::ft8||mode==Mode::ft4;}
+constexpr bool is_olivia(Mode mode) {
+    return mode==Mode::olivia4_2000||mode==Mode::olivia8_250||
+           mode==Mode::olivia16_1000||mode==Mode::olivia32_1000;
+}
+constexpr bool is_contestia(Mode mode) {
+    return mode==Mode::contestia4_125||mode==Mode::contestia8_250||
+           mode==Mode::contestia16_500||mode==Mode::contestia32_1000||mode==Mode::contestia64_2000;
+}
+constexpr bool is_mfsk(Mode mode) {return is_olivia(mode)||is_contestia(mode);}
+constexpr unsigned mfsk_tones(Mode mode) {
+    switch(mode) {
+    case Mode::olivia4_2000:case Mode::contestia4_125:return 4;
+    case Mode::olivia8_250:case Mode::contestia8_250:return 8;
+    case Mode::olivia16_1000:case Mode::contestia16_500:return 16;
+    case Mode::olivia32_1000:case Mode::contestia32_1000:return 32;
+    case Mode::contestia64_2000:return 64;
+    default:return 0;
+    }
+}
+constexpr unsigned mfsk_bandwidth(Mode mode) {
+    if(is_contestia(mode))return mfsk_tones(mode)*125/4;
+    if(mode==Mode::olivia4_2000)return 2000;
+    if(mode==Mode::olivia8_250)return 250;
+    return is_olivia(mode)?1000:0;
+}
 constexpr bool carries_signed_text(Mode mode) {
-    return mode==Mode::olivia4_2000||mode==Mode::bpsk31||mode==Mode::qpsk31||mode==Mode::bpsk63||mode==Mode::bpsk125;
+    return is_olivia(mode)||mode==Mode::bpsk31||mode==Mode::qpsk31||mode==Mode::bpsk63||mode==Mode::bpsk125;
 }
 double upper_edge_hz(const Config&);
 void validate(const Config&);
@@ -32,9 +61,12 @@ public:
     std::size_t read(std::span<float>);
 private: struct Impl;std::unique_ptr<Impl> impl_;
 };
+// Blind MFSK discovery confirms a second consecutive Walsh block before
+// publishing the first. Shorter Contestia blocks need this even when tuned.
+enum class Acquisition { tuned, discovery };
 class Receiver {
 public:
-    Receiver(Config,TextCallback);
+    Receiver(Config,TextCallback,Acquisition=Acquisition::tuned);
     ~Receiver();
     Receiver(const Receiver&)=delete;
     Receiver& operator=(const Receiver&)=delete;
@@ -52,6 +84,6 @@ std::unique_ptr<WaveReceiver> ftx_receiver(Config,TextCallback);
 std::unique_ptr<WaveTransmitter> psk_transmitter(Config,std::string,TextCallback);
 std::unique_ptr<WaveReceiver> psk_receiver(Config,TextCallback);
 std::unique_ptr<WaveTransmitter> olivia_transmitter(Config,std::string,TextCallback);
-std::unique_ptr<WaveReceiver> olivia_receiver(Config,TextCallback);
+std::unique_ptr<WaveReceiver> olivia_receiver(Config,TextCallback,Acquisition=Acquisition::tuned);
 }
 }

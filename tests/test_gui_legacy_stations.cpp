@@ -75,8 +75,26 @@ void streams() {
     check(list.records.size()==4&&list.records.front().cells.front().text.find("IO99")!=std::string::npos,
         "Source toggle retained a partial report or reset a different source");
 }
+void mfsk_sources() {
+    Stations::Fields fields;
+    Stations map(fields);
+    auto& list=fields[static_cast<std::size_t>(F::legacy_map_list)];
+    check(fields[static_cast<std::size_t>(F::legacy_map_contestia)].checked,
+        "Contestia map source should be enabled by default");
+    map.receive({M::olivia8_250,1000},"QTH FN42");
+    map.receive({M::contestia8_250,1200},"QTH IO91");
+    map.publish();check(list.records.size()==2,"New MFSK modes did not reach the map");
+    check(map.toggle(F::legacy_map_contestia,false),"Contestia toggle unavailable");
+    map.receive({M::contestia64_2000,1700},"QTH EM12");
+    map.publish();check(list.records.size()==1,"Contestia toggle also hid Olivia");
+    map.toggle(F::legacy_map_contestia,true);map.publish();
+    check(list.records.size()==2,"Disabled Contestia source collected reports or lost history");
+    map.toggle(F::legacy_map_olivia,false);map.publish();
+    check(list.records.size()==1&&list.records.front().cells.front().text.find("Contestia")!=std::string::npos,
+        "Olivia toggle also hid Contestia");
+}
 }
 int main() {
-    try {reports();streams();std::cout<<"Legacy station map and live reports passed\n";}
+    try {reports();streams();mfsk_sources();std::cout<<"Legacy station map and live reports passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

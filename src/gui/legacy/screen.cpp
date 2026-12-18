@@ -20,7 +20,7 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_map_detail);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_map_contestia);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
@@ -28,7 +28,9 @@ bool owns(Command command) {
 }
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
-        placed(Kind::choice,Field::legacy_profile,"Modulation",Slot::legacy_profile),
+        placed(Kind::choice,Field::legacy_profile,"Modulation",Slot::legacy_profile,Page::console,
+            "Olivia names use tones/bandwidth in Hz. Contestia names use bandwidth in Hz/tones. "
+            "Contestia converts letters to uppercase and sends ASCII 32–90 and line breaks. Signed transport requires PSK or Olivia."),
         [] {auto c=placed(Kind::text,Field::legacy_carrier,"Carrier (Hz)",Slot::legacy_carrier);c.byte_limit=32;return c;}(),
         placed(Kind::choice,Field::legacy_mono,"Audio channels",Slot::legacy_mono,Page::console,
             "Choose the output channel. Mono devices use their sole channel."),
@@ -37,7 +39,7 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::text,Field::legacy_callsign,"Amateur Radio Callsign",Slot::legacy_callsign,
             Page::console,"Required for Legacy key generation and signed transmissions.");c.byte_limit=32;return c;}(),
         placed(Kind::toggle,Field::legacy_signature,"Signature",Slot::legacy_signature,Page::console,
-            "Sign text with the selected Legacy private key. FT8 and FT4 retain their standard unsigned format."),
+            "Sign PSK or Olivia text with the selected Legacy private key. Contestia, Morse, FT8 and FT4 remain unsigned."),
         placed(Kind::toggle,Field::legacy_receive_keys,"Receive Signed Public Keys",Slot::legacy_receive_keys,Page::console,
             "Allow verified Legacy key announcements and endorsements to be considered for import."),
         placed(Kind::toggle,Field::legacy_historical_search,"FT8 / FT4 historical search",Slot::legacy_historical_search,Page::console,
@@ -51,7 +53,7 @@ const std::vector<Control>& screen() {
         action(Command::legacy_send_selected,"Transmit Signed Selected Public Keys",Slot::legacy_send_selected),
         [] {auto c=placed(Kind::text,Field::legacy_transcript,"Received and transmitted text",Slot::legacy_transcript);
             c.multiline=true;c.read_only=true;c.styled_text=true;c.font_size=16;c.byte_limit=65536;
-            c.help="Accepted signatures are blue with a white outline. Unsigned messages are orange. Hover over an authenticated message to identify its public key.";return c;}(),
+            c.help="The labelled signature or key data stays visible. Only the verified copy is blue with a white outline. Hover over it to identify its public key.";return c;}(),
         [] {auto c=placed(Kind::text,Field::legacy_text,"Text to transmit",Slot::legacy_text);
             c.multiline=true;c.tab_navigation=true;c.follow_tail=true;c.font_size=16;c.byte_limit=32768;
             c.submit=Command::legacy_transmit;
@@ -99,7 +101,9 @@ const std::vector<Control>& screen() {
         placed(Kind::toggle,Field::legacy_map_psk,"PSK",Slot::legacy_map_psk,Page::legacy_map,
             "Show received PSK location reports."),
         placed(Kind::toggle,Field::legacy_map_olivia,"Olivia",Slot::legacy_map_olivia,Page::legacy_map,
-            "Show received Olivia location reports."),
+            "Show received location reports from all Olivia modes."),
+        placed(Kind::toggle,Field::legacy_map_contestia,"Contestia",Slot::legacy_map_contestia,Page::legacy_map,
+            "Show received location reports from all Contestia modes."),
         placed(Kind::toggle,Field::legacy_map_morse,"Morse",Slot::legacy_map_morse,Page::legacy_map,
             "Show received Morse location reports."),
         action(Command::legacy_map_clear,"Clear map",Slot::legacy_map_clear,Page::legacy_map,

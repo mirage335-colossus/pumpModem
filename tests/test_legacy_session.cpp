@@ -73,8 +73,8 @@ void line_breaks(datapump::legacy::Mode mode) {
     Session session;session.configure({config,"fixture",true});
     fixture::clear_pcm();
     const std::string first="one\n",second="two";
-    const std::string first_wire="\n\n\n"+first+'\n';
-    const std::string second_wire="\n\n\n"+second+'\n';
+    const std::string first_wire=is_contestia(mode)?"\n\n\nONE\n\n":"\n\n\n"+first+'\n';
+    const std::string second_wire=is_contestia(mode)?"\n\n\nTWO\n":"\n\n\n"+second+'\n';
     session.transmit_text(first);wait([&]{return !session.active();});
     auto state=session.poll();
     check(state.error.empty()&&state.sent_bytes==first.size(),"First send counted line breaks as draft bytes");
@@ -118,6 +118,22 @@ int main() {
         }
         bool reserved=false;try{Transmitter tx({Mode::olivia4_2000,1500},std::string(1,'\x7f'));}catch(const std::exception&){reserved=true;}
         check(reserved,"Olivia silently accepted a reserved control as text");
+        for(const auto input:{"[","~","\t","Polish ść"}) {
+            bool invalid=false;
+            try {Transmitter tx({Mode::contestia8_250},input);}catch(const std::invalid_argument&){invalid=true;}
+            check(invalid,"Contestia silently mapped an unrepresentable character");
+        }
+        for(auto mode:{Mode::contestia4_125,Mode::contestia8_250,Mode::contestia16_500,
+                       Mode::contestia32_1000,Mode::contestia64_2000,Mode::olivia8_250,
+                       Mode::olivia16_1000,Mode::olivia32_1000}) {
+            const double margin=mfsk_bandwidth(mode)/2.;
+            validate({mode,margin});validate({mode,3900-margin});
+            for(auto hz:{margin-.1,3900-margin+.1}) {
+                bool invalid=false;try{validate({mode,hz});}catch(const std::invalid_argument&){invalid=true;}
+                check(invalid,"MFSK passband escaped carrier limits");
+            }
+            check(carries_signed_text(mode)==is_olivia(mode),"Signature transport lost alphabet fidelity");
+        }
         std::atomic<unsigned> starts=0;
         Settings monitored{{Mode::bpsk125,1500},"fixture",true};
         monitored.observer=[&](std::span<const float> pcm,std::uint32_t rate){
@@ -144,6 +160,10 @@ int main() {
         for(const auto& e:p.events){check(e.serial>serial,"Unstable text event sequence");serial=e.serial;if(e.transmitted)sent+=e.text;}
         check(p.error.empty()&&p.sent_bytes==text.size()&&sent=="\n\n\n"+text+'\n',"Sent transcript differs from exact LF-wrapped text");
         check(incremental&&p.audio_revision>1&&fixture::samples>0,"No incremental sampled TX progress");
+        const auto batch=s.take_snapshot(),again=s.take_snapshot();
+        check(transcript(batch)==sent&&again.events.empty()&&again.sent_bytes==p.sent_bytes&&
+              again.audio_revision==p.audio_revision&&again.recent_samples==p.recent_samples,
+              "Consuming text duplicated events or removed playback state");
         check(!fixture::overlap,"Input and output devices overlapped");
         Settings audio_settings{{Mode::bpsk125,1500},"fixture",true};
         audio_settings.transmit_gain=1.75;audio_settings.exclusive=datapump::audio::exclusive_supported();
@@ -158,7 +178,7 @@ int main() {
         check(fixture::last_gain==audio_settings.transmit_gain&&!fixture::last_exclusive,"Legacy capture lost selected audio options");
         s.close();wait([&]{return s.ready_to_close();});
         check(fixture::inputs==0&&!fixture::outputs,"Close leaked an audio operation");
-        for(const auto mode:{Mode::bpsk31,Mode::bpsk125,Mode::olivia4_2000})line_breaks(mode);
+        for(const auto mode:{Mode::bpsk31,Mode::bpsk125,Mode::olivia4_2000,Mode::contestia8_250,Mode::olivia8_250})line_breaks(mode);
         check(!fixture::overlap,"LF-wrapped transmission violated simplex audio isolation");
         std::cout<<"Legacy session incremental text, simplex and close checks passed\n";
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}

@@ -12,6 +12,7 @@ struct Annotation {
     std::string text,key; // Empty key means unauthenticated.
     std::uint64_t serial=0;
     bool visible=true;
+    std::uint64_t updates=0; // New decoded text only, independent of filtering or trust.
 };
 class Waterfall {
 public:

@@ -5,7 +5,7 @@ tabs. The map uses decoded input from the tuned receiver and the signal
 browser. It does not plot the transmit draft, request your position, send
 reports to a server or download map tiles.
 
-* The **FT8 / FT4**, **PSK**, **Olivia** and **Morse** boxes start checked.
+* The **FT8 / FT4**, **PSK**, **Olivia**, **Contestia** and **Morse** boxes start checked.
   Uncheck a family to hide its retained reports and stop collecting new ones.
   Re-enable it to see earlier observations. **Clear map** removes the
   session's history, including hidden observations.
@@ -13,7 +13,7 @@ reports to a server or download map tiles.
   the reported callsign when available, local reception time in UTC, mode,
   audio frequency, location and signature status. The list is useful when
   several markers overlap. A grid's coordinates refer to the cell center.
-* **Block Unsigned** on Console applies here too. Standard FT and Morse
+* **Block Unsigned** on Console applies here too. Standard FT, Contestia and Morse
   transmissions have no Legacy signature, so this option hides them.
   A trusted signature authenticates a statement by the key holder. Neither a
   callsign in the statement nor a claimed location is independently verified.

@@ -21,9 +21,13 @@ Preview lines beginning with `DPL1.`, `DPF1.`, `-signed-`, `-signature-` or
 This follows the general quoting idea in
 [RFC 9580 §7](https://datatracker.ietf.org/doc/html/rfc9580#section-7).
 Legacy uses its own exact-byte signature format. Quoting never changes
-the original signed bytes. Only a matching contiguous chat preview can be
-removed when the independent record arrives. A mismatch leaves the original
-orange. The receiver displays the recovered message under its own trust status.
+the original signed bytes. The transcript keeps both the readable preview
+and the labelled coded data. Each received byte goes through the standard
+[display filter](security.md). For example, a plus in the six-bit alphabet
+displays as an underscore by default. Correction and verification use the
+original bytes. The receiver appends the recovered message under its own
+trust status, regardless of whether it matches the preview. An incomplete
+attachment can therefore remain visible without a verified copy.
 
 ## Attachment coding
 

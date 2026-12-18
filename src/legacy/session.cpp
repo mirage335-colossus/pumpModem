@@ -133,16 +133,17 @@ struct Session::Impl {
                     s.signing.ring->sign_text(s.signing.signer,text);
                 body=auth::on_air(canonical);
             }
-            if(carries_signed_text(s.config.mode))body="\n\n\n"+body+(signing?"\n\n\n":"\n");
+            const bool lines=carries_signed_text(s.config.mode)||is_contestia(s.config.mode);
+            if(lines)body="\n\n\n"+body+(signing?"\n\n\n":"\n");
             const auto wire_size=body.size();
             std::size_t encoded=0,previous_percent=0;
             const std::string action=announce?"Signed key "+std::to_string(part+1)+" of "+std::to_string(count):
                 signing?"Signed text":"Transmitting · simplex";
             Transmitter transmitter(s.config,std::move(body),[&](std::string_view sent){
-                if(!signing) {append(sent,true);return;}
-                // A signed line can take minutes on a slow carrier. Show
-                // coding progress without echoing wire armor or clearing
-                // any draft bytes until playback actually drains.
+                // Echo the actual encoded characters, including the labelled
+                // signature/key data. Only drained playback commits a draft.
+                append(sent,true);
+                if(!signing)return;
                 encoded+=sent.size();
                 const auto percent=encoded*100/wire_size;
                 if(percent!=previous_percent) {
@@ -174,7 +175,7 @@ struct Session::Impl {
             },stop,[&](const auto& format){check_format(s,format);},audio::output_channels(s.mono,s.channel_mode),options_for(s));
             if(!stop.stop_requested()&&signing)
                 append(announce?"Signed public key sent\n":text+'\n',true,s.signing.signer);
-            else if(!stop.stop_requested()&&!carries_signed_text(s.config.mode))append("\n",true);
+            else if(!stop.stop_requested()&&!lines)append("\n",true);
         }
         if(!stop.stop_requested()&&!announce)update([&](auto& out){out.sent_bytes=text.size();});
     }
@@ -214,6 +215,17 @@ void Session::listen(){impl_->launch(false);}
 void Session::transmit_text(const std::string& text){impl_->launch(true,text);}
 void Session::cancel(){impl_->worker.request_stop();}
 Snapshot Session::poll()const{std::lock_guard lock(impl_->mutex);return impl_->current;}
+Snapshot Session::take_snapshot() {
+    std::lock_guard lock(impl_->mutex);
+    // A long signature can otherwise copy thousands of old single-character
+    // events under the audio mutex on every UI poll.
+    std::vector<TextEvent> events;
+    events.swap(impl_->current.events);
+    impl_->retained_text=0;
+    auto snapshot=impl_->current;
+    snapshot.events=std::move(events);
+    return snapshot;
+}
 bool Session::active()const{std::lock_guard lock(impl_->mutex);return impl_->current.active;}
 void Session::close(){std::lock_guard lock(impl_->mutex);impl_->closing=true;impl_->worker.request_stop();}
 bool Session::ready_to_close()const{return !active();}

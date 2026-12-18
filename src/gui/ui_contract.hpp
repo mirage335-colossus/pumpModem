@@ -75,7 +75,7 @@ enum class Field {
     legacy_key_list, legacy_filter, legacy_not_filter, legacy_filter_text, legacy_hovered_key,
     legacy_historical_search, legacy_key_notice, legacy_identity,
     legacy_map_ft, legacy_map_psk, legacy_map_olivia, legacy_map_morse,
-    legacy_map_list, legacy_map_detail, count
+    legacy_map_list, legacy_map_detail, legacy_map_contestia, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

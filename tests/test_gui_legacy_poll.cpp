@@ -44,6 +44,9 @@ void Session::cancel() {
     s.active=s.listening=s.transmitting=false;s.status="Legacy audio stopped";++s.revision;
 }
 Snapshot Session::poll()const {return impl_->snapshot;}
+Snapshot Session::take_snapshot() {
+    auto next=poll();impl_->snapshot.events.clear();return next;
+}
 bool Session::active()const {
     auto& s=impl_->snapshot;
     if(fixture::completion!=fixture::Completion::none&&++fixture::active_reads==2) {

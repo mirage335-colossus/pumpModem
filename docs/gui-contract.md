@@ -19,6 +19,10 @@ starting a session with a different key. Robust Modem is retired. See the
 Legacy has **Console**, **Web of trust** and **World map** tabs. Frequency, callsign,
 signing identity, draft, receive policy and trust handling belong to the shared
 controller. The [Legacy guide](legacy-modem.md) describes the visible behavior.
+On-air signature and key data remains visible in the bounded transcript.
+Received wire text uses the ordinary display filter and never carries a
+signer identity. The verified copy has its own span. Each completed line
+keeps its own waterfall label, even when a later line repeats it.
 Spectrum hits refer to the same immutable revision and sample extent that
 the adapter painted. Text hits carry a byte offset into a specific filtered
 transcript revision. Stale hits cannot select a replacement signer. A verified

@@ -97,7 +97,8 @@ void legacy_compact_geometry() {
                              Slot::legacy_check_all,Slot::legacy_uncheck_all,Slot::legacy_quarantine_all,
                              Slot::legacy_key_list,Slot::legacy_key_notice,Slot::legacy_approve_key,Slot::legacy_reject_key,
                              Slot::legacy_map_ft,Slot::legacy_map_psk,Slot::legacy_map_olivia,Slot::legacy_map_morse,
-                             Slot::legacy_map_clear,Slot::legacy_map,Slot::legacy_map_list,Slot::legacy_map_detail})
+                             Slot::legacy_map_clear,Slot::legacy_map,Slot::legacy_map_list,Slot::legacy_map_detail,
+                             Slot::legacy_map_contestia})
             check(contains(size,layout[slot])&&layout[slot].w>0&&layout[slot].h>0,
                   "Legacy control falls outside its compact, default, or maximized window");
         const auto list=layout[Slot::legacy_key_list],notice=layout[Slot::legacy_key_notice];
@@ -113,6 +114,15 @@ void legacy_compact_geometry() {
               reports.x+reports.w<detail.x&&reports.h>=100&&detail.h==reports.h&&
               detail.x+detail.w==size.w-margin,
               "Legacy map must preserve world aspect and readable, separate report controls");
+        const auto contestia=layout[Slot::legacy_map_contestia];
+        check(contestia.x>=layout[Slot::legacy_map_olivia].x+layout[Slot::legacy_map_olivia].w&&
+              contestia.x+contestia.w<=layout[Slot::legacy_map_morse].x,
+              "Legacy map source controls overlap");
+        const auto profile=layout[Slot::legacy_profile],carrier=layout[Slot::legacy_carrier],
+            mono=layout[Slot::legacy_mono],send=layout[Slot::legacy_send_key];
+        check(profile.w>=185&&profile.x+profile.w<carrier.x&&carrier.x+carrier.w<mono.x&&
+              mono.x+mono.w<send.x,
+              "Legacy modulation selector must fit Contestia 2000/64 without overlapping audio or send controls");
     }
 }
 void fast_responsive_geometry() {

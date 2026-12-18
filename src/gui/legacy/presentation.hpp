@@ -26,19 +26,6 @@ public:
     void block_unsigned(bool value,ui::FieldState& transcript) {
         block_unsigned_=value;render(transcript);
     }
-    // Only remove an exact, contiguous unsigned preview. The caller appends
-    // a new event made from the independently verified canonical bytes.
-    bool withdraw_preview(std::string_view preview) {
-        if(preview.empty()||spans_.empty())return false;
-        auto& last=spans_.back();
-        if(last.transmitted||!last.key.empty()||last.end-last.begin<preview.size()||
-           !restricted_transcript_.ends_with(received_text(preview))||
-           !shellcode_transcript_.ends_with(received_text(preview,true)))return false;
-        last.end-=preview.size();
-        restricted_transcript_.resize(last.end);shellcode_transcript_.resize(last.end);
-        if(last.begin==last.end)spans_.pop_back();
-        return true;
-    }
     template<class Trusted>void refresh_trust(Trusted trusted,ui::FieldState& transcript) {
         bool changed=false;
         for(auto& span:spans_)if(!span.key.empty()&&!trusted(span.key)) {
@@ -54,7 +41,10 @@ public:
                 // Received bytes never enter the UTF-8 decoder or a native
                 // editor. Keep only the two bounded ASCII presentations.
                 if(!pending_.empty()) {append_transmitted("\xEF\xBF\xBD");pending_.clear();}
-                span(false,event.key,event.text.size());
+                if(event.record&&event.key.empty()&&continue_record(event.record,event.text)) {
+                    changed=true;continue;
+                }
+                span(false,event.key,event.text.size(),event.record);
                 restricted_transcript_+=received_text(event.text);
                 shellcode_transcript_+=received_text(event.text,true);
                 changed=true;
@@ -105,21 +95,42 @@ public:
         return changed;
     }
 private:
-    std::uint64_t event_=0,transmission_=0;
+    std::uint64_t event_=0,transmission_=0,latest_record_=0;
     std::size_t sent_=0;
     bool clear_prefix_=true;
     bool shellcode_mode_=false;
     std::string submitted_,pending_;
     std::string restricted_transcript_,shellcode_transcript_;
     std::string pending_key_;
-    std::vector<ui::TextSpan> spans_;
+    struct Segment {
+        std::size_t begin,end;
+        std::string key;
+        bool transmitted;
+        std::uint64_t record;
+    };
+    std::vector<Segment> spans_;
     bool block_unsigned_=false;
-    void span(bool sent,const std::string& key,std::size_t count) {
+    bool continue_record(std::uint64_t record,std::string_view text) {
+        // Record numbers come from the local GUI in increasing order.
+        // A new line never needs to search the retained transcript.
+        if(record>latest_record_) {latest_record_=record;return false;}
+        if(spans_.empty()||spans_.back().record==record)return false;
+        // Keep a wire record contiguous across polls. Offsets in both safe
+        // representations agree because filtering preserves byte counts.
+        auto at=std::find_if(spans_.rbegin(),spans_.rend(),[&](const auto& s){return s.record==record;});
+        if(at==spans_.rend()||at->transmitted||!at->key.empty())return false;
+        restricted_transcript_.insert(at->end,received_text(text));
+        shellcode_transcript_.insert(at->end,received_text(text,true));
+        at->end+=text.size();
+        for(auto it=at.base();it!=spans_.end();++it) {it->begin+=text.size();it->end+=text.size();}
+        return true;
+    }
+    void span(bool sent,const std::string& key,std::size_t count,std::uint64_t record=0) {
         if(!count)return;
         const auto start=restricted_transcript_.size();
-        if(!spans_.empty()&&spans_.back().key==key&&spans_.back().transmitted==sent)
+        if(!spans_.empty()&&spans_.back().key==key&&spans_.back().transmitted==sent&&spans_.back().record==record)
             spans_.back().end+=count;
-        else spans_.push_back({start,start+count,key,sent});
+        else spans_.push_back({start,start+count,key,sent,record});
     }
     void render(ui::FieldState& transcript) {
         const auto& source=shellcode_mode_?shellcode_transcript_:restricted_transcript_;
@@ -128,7 +139,10 @@ private:
             if(block_unsigned_&&!item.transmitted&&item.key.empty())continue;
             const auto begin=transcript.text.size();
             transcript.text.append(source,item.begin,item.end-item.begin);
-            transcript.spans.push_back({begin,transcript.text.size(),item.key,item.transmitted});
+            if(!transcript.spans.empty()&&transcript.spans.back().key==item.key&&
+               transcript.spans.back().transmitted==item.transmitted)
+                transcript.spans.back().end=transcript.text.size();
+            else transcript.spans.push_back({begin,transcript.text.size(),item.key,item.transmitted});
         }
         ++transcript.text_cursor_end_revision;
     }
