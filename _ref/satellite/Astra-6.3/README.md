@@ -2,6 +2,8 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+**[Using Gpredict, TLE and OMM with Data Pump](satellite-integration.md)** — A guide from orbit import and pass prediction to the moving radio dial and the Matrix sample clock. For an offline check, start with the [annotated RS-44 element set](tle-and-omm.md#one-record-all-the-way-through) and [compare the Gpredict and Vallado results](tracking-comparison.md).
+
 **[Worldwide list of working SSB transponder satellites](operational-ssb-satellites.md)** — Six spacecraft and seven reported linear modes in the December 2026 survey. The catalog gives frequency pairs, sidebands, tracking IDs, availability conditions, recent reports and the evidence for disputed or retired entries.
 
 Could a small station with a fixed, broadly covering antenna and an IC-7100 send a weak page through an amateur SSB satellite without causing noticeable interference? **The predictable part of Doppler is a promising starting point. Dependable delivery and low impact remain separate, unproven hypotheses.** A useful service may be possible for selected paths and scheduled windows. The evidence here does not support a blanket claim of reliable anytime paging, a particular radiated power or a guaranteed number of days between orbit updates.
@@ -53,6 +55,12 @@ These routes can complement each other. Start by asking whether the forecast and
 | Are the intended traffic, identification, automation and emission permitted? | [Operating boundaries and examples from the US and UK](operating-boundaries.md) |
 | How do errors combine, and how could useful reliability be demonstrated? | [Scenarios, uncertainty budgets and evidence design](scenarios-and-evidence.md) |
 | What could a satellite selector, map and editable correction workflow look like? | [Possible interface, radio and native implementation options](satellite-tab.md) |
+| What might a native Data Pump implementation consume and produce? | [Integration choices, numerical libraries, coordinate frames, timing and tests](satellite-integration.md) |
+| Which parts of Gpredict can an operator or developer use? | [Gpredict versions, controls, file formats and limits](gpredict-reference.md) |
+| Where do fresh elements, transmitter information and reports come from? | [Orbit providers, access policies, caching and provenance](orbit-data-sources.md) |
+| How do fixed columns, modern IDs and OMM fields map to SGP4? | [TLE, Alpha-5, OMM and a worked numeric record](tle-and-omm.md) |
+| How closely do two calculation paths agree on archived inputs? | [Compiled Gpredict comparison for LEO and near-equatorial synchronous orbits](tracking-comparison.md) |
+| How could Gpredict, Hamlib and the radio share a station with Data Pump? | [Control protocol, ownership and verified dummy exchanges](station-control.md) |
 
 ## What a first implementation might prioritize
 
@@ -70,8 +78,9 @@ This is a targeted narrative review and a set of reproducible calculations. Sour
 
 The [earlier Fable-5.2 study](../Fable-5.2/README.md) remains available with its evidence reviews and theoretical calculations. This collection tests the transfer of a time correction across sites and later passes, quantifies its dependence on unknown clocks, evaluates coincident access and receiver filter travel, and relates local noise to the proposed low impact. The earlier [altitude and age ranges](../Fable-5.2/20-orbit-prediction-and-timing-error.md) are useful hypotheses for stress cases. The comparisons here do not justify treating them as limits or assuming every element error reduces to an along-track shift. Different geometries and rotation conventions also change nominal overhead rates.
 
-The source review refers to repository revision `d6995d1ff8e3bf7feec297b8a3396d671162a418`. No user site, jurisdiction, antenna installation, traffic profile or delivery objective was inferred. The historical examples specify their own assumed inputs.
+The original source review refers to repository revision `d6995d1ff8e3bf7feec297b8a3396d671162a418`. The Gpredict and Data Pump integration supplement used `641714b3a6b4861546bc489c7155b9acd4cd47cc`. No user site, jurisdiction, antenna installation, traffic profile or delivery objective was inferred. The historical examples specify their own assumed inputs.
 
 * [Theoretical calculations](calculations/limits.py) and [values](calculations/limits.txt) use the Python standard library for geometry, error propagation, aperture loss, frequency placement, link arithmetic and simple reliability examples.
 * [Historical geometry](calculations/historical_geometry.py), [tabulated output](calculations/historical_geometry.txt) and [plot generator](calculations/pass_figure.py) use five archived element pairs and the pinned SGP4 package. See [reproduction instructions and limitations](historical-replay.md#reproduce-and-challenge-the-calculation).
+* [Tracking comparison](calculations/tracking_comparison.py), [Gpredict calculation driver](calculations/gpredict_point.c), [input CSV](calculations/rs44-mean-elements.csv) and [output](calculations/tracking_comparison.txt) record a separate numerical comparison. See the [build and reproduction steps](tracking-comparison.md#reproduce-offline). The [local Hamlib check](station-control.md#local-dummy-checks) used the dummy backend without a physical device.
 * These programs reproduce research numbers only. They contain no operating receiver, on-air control, network fetch or alternative Matrix implementation. No decoder, actual station, transmitter, interference or delivery qualification is claimed.
