@@ -111,8 +111,9 @@ struct Session::Impl {
     bool dirty=true,help=false,content_clip=false;
     bool monitor_hidden=false;
     int monitor_focus=0;
+    std::optional<int> monitor_grab;
     std::uint64_t expanded_revision=0;
-    ui::Rect monitor_plot{},monitor_return{},monitor_close{},monitor_quarantine{},monitor_show{};
+    ui::Rect monitor_plot{},monitor_scroll{},monitor_return{},monitor_close{},monitor_quarantine{},monitor_show{};
     struct Presented {ui::Rect bounds;std::uint64_t revision;};
     std::map<Identity,Presented> drawing_pointers,presented_pointers;
     Presented drawing_monitor{},presented_monitor{};
@@ -526,17 +527,26 @@ struct Session::Impl {
         dirty=false;scene={viewport.width,viewport.height,{},{}};items.clear();hits.clear();pages.clear();page_names.clear();
         drawing_pointers.clear();
         const auto monitor=app.detached_monitor();
-        if(!monitor){monitor_hidden=false;monitor_focus=0;}
+        if(!monitor){monitor_hidden=false;monitor_focus=0;monitor_grab.reset();}
         if(monitor&&!monitor_hidden&&dialogs.empty()&&!host_wait) {
             const int w=columns(),h=rows();
-            monitor_plot={0,1,w,std::max(1,h-4)};
+            const int track_width=w>=4?1:0;
+            monitor_plot={0,1,std::max(1,w-track_width),std::max(1,h-4)};
+            monitor_scroll={monitor_plot.w,1,track_width,monitor_plot.h};
             monitor_return={0,std::max(0,h-1),std::max(1,w/3),1};
             monitor_close={w/3,std::max(0,h-1),std::max(1,w/3),1};
             monitor_quarantine={2*w/3,std::max(0,h-1),std::max(1,w-2*w/3),1};
             text({0,0,w,1},monitor->title,Tone::accent);
-            const auto plot=app.bitmap(monitor->plot,static_cast<unsigned>(std::max(1,w*viewport.metrics.cell_width)));
+            const auto plot=app.bitmap(monitor->plot,static_cast<unsigned>(std::max(1,monitor_plot.w*viewport.metrics.cell_width)));
             drawing_monitor={monitor_plot,plot.revision};
             primitive(Primitive::Kind::bitmap,monitor_plot,{},Tone::normal,false,false,true,false,plot.source);
+            if(track_width) {
+                const auto thumb=ui::scrollbar_layout(monitor_scroll.h,1,monitor->history);
+                for(int i=0;i<monitor_scroll.h;++i)
+                    text({monitor_scroll.x,monitor_scroll.y+i,track_width,1},"|",Tone::muted,monitor_focus==3);
+                fill({monitor_scroll.x,monitor_scroll.y+thumb.offset,track_width,thumb.length},
+                     Tone::accent,true,monitor_focus==3);
+            }
             text({0,std::max(0,h-3),w,2},monitor->readout_label+" "+app.field(monitor->readout).text,Tone::normal);
             text(monitor_return,"[ Return to modem ]",Tone::accent,monitor_focus==0);
             text(monitor_close,"[ Stop monitor ]",Tone::accent,monitor_focus==1);
@@ -793,30 +803,59 @@ struct Session::Impl {
         // Refresh from the authoritative presentation before applying an edit.
         // A policy revocation cannot be overwritten by cached editor bytes.
         app.tick();services();rebuild();notice.clear();
+        if(event.type==Event::Type::pointer_up||event.type==Event::Type::focus_lost)monitor_grab.reset();
         if(const auto monitor=app.detached_monitor();monitor&&monitor_hidden&&dialogs.empty()&&!host_wait&&
            event.type==Event::Type::pointer&&contains(monitor_show,event.x/viewport.metrics.cell_width,event.y/viewport.metrics.line_height)) {
             monitor_hidden=false;monitor_focus=0;dirty=true;return;
         }
         if(const auto monitor=app.detached_monitor();monitor&&!monitor_hidden&&dialogs.empty()&&!host_wait) {
+            const auto state=monitor->history;
+            const auto thumb=ui::scrollbar_layout(monitor_scroll.h,1,state);
+            const auto seek=[&](int position) {
+                app.seek_detached_monitor(std::clamp(position,0,state.maximum));dirty=true;
+            };
             if(event.type==Event::Type::key) {
                 if(event.key==Key::escape){monitor_hidden=true;dirty=true;}
                 else if(event.key==Key::tab||event.key==Key::left||event.key==Key::right) {
-                    monitor_focus=(monitor_focus+(event.key==Key::left||event.shift?2:1))%3;dirty=true;
+                    monitor_focus=(monitor_focus+(event.key==Key::left||event.shift?3:1))%4;dirty=true;
+                } else if(monitor_focus==3) {
+                    switch(event.key) {
+                    case Key::up:seek(state.position-1);break;
+                    case Key::down:seek(state.position+1);break;
+                    case Key::page_up:seek(state.position-state.page);break;
+                    case Key::page_down:seek(state.position+state.page);break;
+                    case Key::home:seek(0);break;
+                    case Key::end:seek(state.maximum);break;
+                    default:break;
+                    }
                 } else if(event.key==Key::enter||event.key==Key::space) {
                     if(monitor_focus==0)monitor_hidden=true;
                     else if(monitor_focus==1)app.close_detached_monitor();
                     else if(monitor->quarantine_enabled)app.detached_monitor_quarantine();
                     dirty=true;
                 }
+            } else if(event.type==Event::Type::wheel) {
+                const int x=event.x/viewport.metrics.cell_width,y=event.y/viewport.metrics.line_height;
+                if(contains(monitor_plot,x,y)||contains(monitor_scroll,x,y)) {
+                    app.scroll_detached_monitor(event.wheel);dirty=true;
+                }
             } else if(event.type==Event::Type::pointer||event.type==Event::Type::pointer_move) {
                 const int x=event.x/viewport.metrics.cell_width,y=event.y/viewport.metrics.line_height;
                 const bool click=event.type==Event::Type::pointer;
-                if(contains(monitor_plot,x,y)&&presented_monitor.bounds==monitor_plot) {
+                if(click&&contains(monitor_scroll,x,y)) {
+                    monitor_focus=3;
+                    const int offset=y-monitor_scroll.y-thumb.offset;
+                    const bool on_thumb=offset>=0&&offset<thumb.length;
+                    monitor_grab=on_thumb?offset:thumb.length/2;
+                    seek(on_thumb?state.position:thumb.position_at(y-monitor_scroll.y-*monitor_grab,state.maximum));
+                } else if(!click&&monitor_grab) {
+                    seek(thumb.position_at(y-monitor_scroll.y-*monitor_grab,state.maximum));
+                } else if(contains(monitor_plot,x,y)&&presented_monitor.bounds==monitor_plot) {
                     const auto r=pixels(monitor_plot);
                     app.bitmap_pointer(monitor->plot,static_cast<unsigned>(event.x-r.x),static_cast<unsigned>(event.y-r.y),
                         static_cast<unsigned>(r.w),static_cast<unsigned>(r.h),click,presented_monitor.revision,true);
-                } else if(click&&contains(monitor_return,x,y)){monitor_hidden=true;dirty=true;}
-                else if(click&&contains(monitor_close,x,y)){app.close_detached_monitor();dirty=true;}
+                } else if(click&&contains(monitor_return,x,y)){monitor_hidden=true;monitor_grab.reset();dirty=true;}
+                else if(click&&contains(monitor_close,x,y)){app.close_detached_monitor();monitor_grab.reset();dirty=true;}
                 else if(click&&monitor->quarantine_enabled&&contains(monitor_quarantine,x,y))
                     {app.detached_monitor_quarantine();dirty=true;}
             }

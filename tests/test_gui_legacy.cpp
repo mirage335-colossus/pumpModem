@@ -56,7 +56,20 @@ void presentation_and_isolation() {
     const auto& transcript=control(F::legacy_transcript);
     check(transcript.read_only&&app.control(transcript).enabled,"Transcript must remain selectable while read-only");
     app.edit(transcript,"must not modify transcript");check(app.field(F::legacy_transcript).text.empty(),"Read-only transcript accepted an edit");
-    check(app.field(F::legacy_carrier).text=="1500"&&app.field(F::legacy_profile).options.size()==18,"Legacy frequency or modes are incorrect");
+    const auto& modes=app.field(F::legacy_profile).options;
+    check(app.field(F::legacy_carrier).text=="1500"&&
+          std::ranges::count_if(modes,[](const auto& option){return option.enabled;})==18,
+          "Legacy frequency or modes are incorrect");
+    constexpr std::array<std::string_view,10> first_modes={
+        "group-bpsk31","bpsk31","bpsk63","bpsk125","group-qpsk31","qpsk31","qpsk63","qpsk125",
+        "group-olivia4-2000","olivia4-2000"};
+    check(modes.size()==23,"Legacy modulation groups are missing");
+    for(std::size_t i=0;i<first_modes.size();++i) {
+        check(modes[i].id==first_modes[i],"PSK families must appear in order");
+        check(modes[i].enabled==!modes[i].id.starts_with("group-"),"A modulation heading is selectable");
+    }
+    app.select(F::legacy_profile,"group-qpsk31");
+    check(app.field(F::legacy_profile).selected=="bpsk31","A heading was selected as a profile");
     for(const auto& id:{"qpsk63","qpsk125","olivia8-250","olivia16-1000","olivia32-1000","contestia4-125","contestia8-250",
                         "contestia16-500","contestia32-1000","contestia64-2000"}) {
         app.select(F::legacy_profile,id);
@@ -129,17 +142,50 @@ void radio_and_keying() {
     check(slow.starts_with("Est. TX")&&slow!=app.field(F::legacy_duration).text&&
           app.field(F::legacy_duration).text.ends_with("s"),"Draft airtime did not follow modulation");
     app.edit(F::legacy_carrier,"1000");
+    const auto& console_dial=control(F::legacy_dial);
+    check(console_dial.page==P::console&&!console_dial.read_only&&app.control(console_dial).enabled,
+          "Console is missing its editable RF Shift");
+    app.edit(console_dial,"14070001");
+    check(app.field(F::legacy_shift_oscillator).selected=="custom"&&
+          app.field(F::legacy_rf_detail).text.find("14.071001 MHz")!=std::string::npos,
+          "Console shift did not set a custom dial and update the RF display");
     app.select_page(P::legacy_radio);
-    check(app.page()==P::legacy_radio&&app.control(control(F::legacy_dial)).visible,"Radio tab is unreachable");
+    const auto& declarations=ui::console_screen();
+    const auto radio_dial=std::ranges::find_if(declarations,[](const auto& c) {
+        return c.field==F::legacy_dial&&c.page==P::legacy_radio;
+    });
+    check(radio_dial!=declarations.end()&&app.control(*radio_dial).enabled&&app.control(*radio_dial).visible&&
+          app.control(*radio_dial).state.text=="14070001","Radio tab did not share the Console RF Shift");
+    const auto& shifts=app.field(F::legacy_shift_oscillator).options;
+    const auto shift=[&](std::string_view id)->const ui::Option& {
+        const auto found=std::ranges::find(shifts,id,&ui::Option::id);
+        if(found==shifts.end())throw std::runtime_error("Missing Legacy shift oscillator preset");
+        return *found;
+    };
+    check(shift("30000000").label=="30 MHz · HF"&&
+          shift("144000000").label=="144 MHz · VHF"&&
+          shift("67500").label=="0.0675 MHz · BPC"&&
+          shift("14071500").label.find("Olivia")!=std::string::npos&&
+          shift("5000000").label.find("WWV")!=std::string::npos&&
+          shift("5000000").label.find("HLA")!=std::string::npos&&
+          shift("custom").enabled&&shift("0").enabled,
+          "Shift oscillator names or shared frequency labels are missing");
+    check(std::ranges::count(shifts,std::string("5000000"),&ui::Option::id)==1,
+          "Shared shift oscillator frequency has duplicate IDs");
     app.select(F::legacy_shift_oscillator,"30000000");
     check(app.field(F::legacy_dial).text=="30000000"&&app.field(F::legacy_rf_detail).text.find("30.001000 MHz")!=std::string::npos,
           "USB did not add the carrier to the shift oscillator");
     app.select(F::legacy_sideband,"LSB");
     check(app.field(F::legacy_rf_detail).text.find("29.999000 MHz")!=std::string::npos,
           "LSB did not subtract the carrier from the shift oscillator");
-    app.edit(F::legacy_dial,"14074001");
+    app.edit(*radio_dial,"14074001");
     check(app.field(F::legacy_shift_oscillator).selected=="custom"&&
           app.field(F::legacy_rf_detail).text.find("14.073001 MHz")!=std::string::npos,"Custom shift was ignored");
+    app.select_page(P::console);
+    check(app.control(console_dial).state.text=="14074001","Frequencies edit did not reach the Console");
+    app.edit(console_dial,"30000000");
+    check(app.field(F::legacy_shift_oscillator).selected=="30000000","Known Console dial did not select its preset");
+    app.select_page(P::legacy_radio);
     app.select(F::legacy_frequency_group,"Time");
     const auto& rows=app.field(F::legacy_frequencies).records;
     check(rows.size()>=15,"Time preset group incomplete");
@@ -159,6 +205,10 @@ void radio_and_keying() {
     app.select_page(P::legacy_map);
     check(control(F::legacy_time_review).read_only&&!app.enabled(C::legacy_hold_time)&&
           !app.enabled(C::legacy_sync_clock),"Clock controls admitted a missing fix");
+    check(!app.page_visible(P::legacy_practice),"Practice visible outside Developer mode");
+    app.select_page(P::legacy_practice);
+    check(app.page()==P::legacy_map,"Hidden practice page was accessible");
+    app.toggle(F::developer_mode,true);
     app.select_page(P::legacy_practice);
     check(app.page()==P::legacy_practice&&!app.enabled(C::legacy_transmit)&&
           !app.field(F::legacy_practice_audio).checked,"Practice opened a transmit or sidetone path");
@@ -170,7 +220,8 @@ void radio_and_keying() {
     app.press(*key,false);app.activate(C::legacy_practice_clear);
     app.activate(C::legacy_practice_dot);app.activate(C::legacy_practice_dash);
     check(app.field(F::legacy_practice_marks).text==".-","Dot/dash input lost");
-    app.press(*key,true);app.select_page(P::console);
+    app.press(*key,true);app.toggle(F::developer_mode,false);
+    check(app.page()==P::console&&!app.page_visible(P::legacy_practice),"Practice remained visible after Developer mode was disabled");
     check(app.field(F::legacy_practice_status).text.starts_with("Key up")&&app.field(F::legacy_text).text=="CQ TEST"&&
           app.enabled(C::legacy_transmit),"Leaving practice left the key engaged or modified chat");
 }

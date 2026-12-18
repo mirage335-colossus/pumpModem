@@ -50,6 +50,7 @@ private:
     void push(Line&,legacy::Config,std::string_view,bool tuned,bool off_channel=false);
     void chat(std::string_view text,bool tx=false,const std::string& key={},std::uint64_t record=0);
     void plot(legacy::Config,std::string_view,const std::string& key={},std::uint64_t* active=nullptr);
+    void trim_annotations();
     void queue(legacy::Config,std::string);
     Keys& keys_;
     Stations& stations_;
@@ -61,6 +62,7 @@ private:
     bool separate_cw_=false;
     std::map<std::pair<legacy::Mode,double>,Line> tracks_;
     std::deque<Annotation> messages_;
+    std::size_t annotation_bytes_=0;
     std::deque<Packet> queue_;
     mutable execution::Mutex mutex_;
     std::optional<Result> result_;

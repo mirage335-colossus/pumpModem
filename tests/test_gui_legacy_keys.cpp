@@ -147,8 +147,9 @@ void readable_attachment() {
     keys.edit(F::legacy_keys_directory,text_path(scratch.directory));
     keys.edit(F::legacy_callsign,"W1MAP");keys.activate(C::legacy_generate_keys);settled(keys);
     const auto signer=keys.signer();
-    constexpr std::string_view message="DE W1MAP QTH FN42";
     for(bool changed:{false,true}) {
+        std::string message="DE W1MAP QTH FN42";
+        if(changed)message+="\n"+std::string(414,'Z')+" END";
         legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
         ui::FieldState transcript,draft,status;
         const auto frame=legacy::auth::on_air(keys.ring()->sign_text(signer,message));
@@ -176,8 +177,9 @@ void readable_attachment() {
             transcript.spans.front().end==observation.size()&&transcript.text.starts_with(observation),
             "Received preview or signature data disappeared, changed or acquired the signer's identity");
         const auto labels=traffic.annotations(false);
-        check(labels.size()==3&&labels.front().key==signer&&labels.front().text==message&&
-              labels[1].key.empty()&&labels[1].text.find(changed?"JO21":"FN42")!=std::string::npos&&
+        check(labels.size()==(changed?4:3)&&labels.front().key==signer&&labels.front().text==received_row_text(message)&&
+              labels[1].key.empty()&&labels[labels.size()-2].key.empty()&&
+              labels[labels.size()-2].text.find(changed?"JO21":"FN42")!=std::string::npos&&
               labels.back().key.empty()&&labels.back().text.starts_with("-signed-"),
               "Waterfall removed or relabelled an earlier unsigned observation");
         traffic.block_unsigned(true,transcript);stations.publish();

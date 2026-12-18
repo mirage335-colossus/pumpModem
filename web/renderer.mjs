@@ -260,11 +260,8 @@ export class Renderer {
             this.paint(view.input,c.bitmap,c.wideBitmap===true);view.caption.textContent=c.caption||'';
         }
         else if(c.kind==='scrollbar') {
-            const {maximum,page,position}=c.scroll??{};
-            if(![maximum,page,position].every(Number.isSafeInteger)||maximum<0||page<1||position<0||position>maximum)
-                throw new RangeError('Invalid scrollbar range');
-            if(!enabled||BigInt(view.pending)<=BigInt(this.lastSnapshot.ack))view.scrollPosition=position;
-            view.scrollPosition=Math.min(view.scrollPosition,maximum);
+            this.updateScrollbar(view,c.scroll,enabled);
+            const {maximum,page}=c.scroll;
             const widget=c.geometry?.widget;
             const arrowSize=c.click&&widget&&widget.w>0&&widget.h>=3*widget.w?widget.w:0;
             const trackHeight=widget?widget.h-arrowSize:0;
@@ -274,12 +271,7 @@ export class Renderer {
             }
             view.scrollEnd.hidden=!arrowSize;
             view.scrollEnd.disabled=!enabled;
-            view.thumbFraction=Math.min(1,Math.max(page/(maximum+page),14/(trackHeight||1)));
-            view.input.setAttribute('aria-label',c.label||'Scroll position');
-            view.input.setAttribute('aria-valuemax',String(maximum));
-            view.input.setAttribute('aria-disabled',String(!enabled||maximum===0));
-            view.input.tabIndex=enabled&&maximum>0?0:-1;
-            this.paintScrollbar(view);
+            this.paintScrollbarRange(view,maximum,page,trackHeight,c.label,enabled);
         }
         else if(c.kind==='list') {
             if(view.input.isConnected&&view.input.scrollWidth>0) {
@@ -543,6 +535,7 @@ export class Renderer {
         text(view.readoutLabel,data.readoutLabel||'');
         if(view.readout.value!==data.readout)view.readout.value=data.readout||'';
         text(view.quarantine,data.quarantineLabel);view.quarantine.disabled=!data.quarantineEnabled;
+        this.updateMonitorScrollbar(view,data);
         this.paint(view.input,data.bitmap);
         if(state.window&&!state.window.closed)state.window.document.title=data.title;
     }
@@ -556,8 +549,23 @@ export class Renderer {
         Object.assign(canvas.style,{width:'100%',minHeight:'200px',flex:'1 1 auto',imageRendering:'auto',touchAction:'none'});
         Object.assign(readout.style,{display:'block',width:'100%',boxSizing:'border-box'});
         const label=element(doc,'span');readoutLabel.insertBefore(label,readout);
-        panel.append(heading,canvas,caption,readoutLabel,quarantine,close);
+        const plotRow=element(doc,'div'),track=element(doc,'div');
+        Object.assign(plotRow.style,{display:'flex',flexDirection:'row',gap:'6px',flex:'1 1 auto',minHeight:'200px'});
+        Object.assign(canvas.style,{width:'0',minWidth:'0',minHeight:'200px',flex:'1 1 0'});
+        Object.assign(track.style,{position:'relative',width:'18px',flex:'0 0 18px'});
+        plotRow.append(canvas,track);
+        panel.append(heading,plotRow,caption,readoutLabel,quarantine,close);
         const view={panel,heading,input:canvas,caption,readoutLabel:label,readout,quarantine,enabled:true,detached:state,data:{}};
+        const scrollbar={node:plotRow,input:track,enabled:true,detached:state,data:{},pending:'0',scrollPosition:0};
+        view.scrollbar=scrollbar;
+        this.makeScrollbar(scrollbar,track);
+        // A separately opened monitor has its own document without the
+        // application's stylesheet.
+        Object.assign(track.style,{background:'color-mix(in srgb, CanvasText 8%, Canvas)',
+            boxShadow:'inset 0 0 0 1px GrayText',touchAction:'none'});
+        Object.assign(scrollbar.thumb.style,{position:'absolute',insetInline:'2px',
+            background:'GrayText',borderRadius:'3px',cursor:'grab'});
+        scrollbar.scrollEnd.hidden=true;
         canvas.addEventListener('pointerdown',event=>{
             if(!('button' in event)||event.button===0) {this.bitmapPointer(view,event,true);canvas.setPointerCapture?.(event.pointerId);}
         });
@@ -596,15 +604,45 @@ export class Renderer {
         view.thumb.style.height=`${100*view.thumbFraction}%`;
         view.input.setAttribute('aria-valuenow',String(view.scrollPosition));
     }
+    updateScrollbar(view,range,enabled) {
+        const {maximum,page,position}=range??{};
+        if(![maximum,page,position].every(Number.isSafeInteger)||maximum<0||page<1||position<0||position>maximum)
+            throw new RangeError('Invalid scrollbar range');
+        if(!enabled||BigInt(view.pending)<=BigInt(this.lastSnapshot.ack))view.scrollPosition=position;
+        view.scrollPosition=Math.min(view.scrollPosition,maximum);
+    }
+    paintScrollbarRange(view,maximum,page,height,label,enabled) {
+        view.thumbFraction=Math.min(1,Math.max(page/(maximum+page),14/(height||1)));
+        view.input.setAttribute('aria-label',label||'Scroll position');
+        view.input.setAttribute('aria-valuemax',String(maximum));
+        view.input.setAttribute('aria-disabled',String(!enabled||maximum===0));
+        view.input.tabIndex=enabled&&maximum>0?0:-1;
+        this.paintScrollbar(view);
+    }
+    updateMonitorScrollbar(view,data) {
+        const scroll=view.scrollbar;
+        if(!data.history) {
+            scroll.enabled=false;scroll.input.tabIndex=-1;
+            scroll.input.setAttribute('aria-disabled','true');scroll.thumb.style.height='100%';return;
+        }
+        scroll.enabled=true;
+        scroll.data={id:data.id,scroll:data.history,click:false};
+        this.updateScrollbar(scroll,data.history,true);
+        // The detached track fills its flex row. Use the plotted height as a
+        // conservative minimum-thumb estimate until the browser lays it out.
+        const height=scroll.input.getBoundingClientRect().height||320;
+        this.paintScrollbarRange(scroll,data.history.maximum,data.history.page,height,'Waterfall history',true);
+    }
     makeScrollbar(view,track) {
         track.className='dp-scroll-track';
         track.setAttribute('role','slider');
         track.setAttribute('aria-orientation','vertical');
         track.setAttribute('aria-valuemin','0');
-        view.thumb=element(this.doc,'div');
+        const doc=track.ownerDocument;
+        view.thumb=element(doc,'div');
         view.thumb.className='dp-scroll-thumb';
         track.append(view.thumb);
-        view.scrollEnd=element(this.doc,'button','▼');
+        view.scrollEnd=element(doc,'button','▼');
         view.scrollEnd.type='button';
         view.scrollEnd.className='dp-scroll-end';
         view.scrollEnd.setAttribute('aria-label','Follow newest observation');
@@ -616,14 +654,21 @@ export class Renderer {
             view.scrollPosition=position;
             this.paintScrollbar(view);
         };
+        const sendEvent=(kind,extra={})=>{
+            if(view.detached) {
+                if(this.monitorState!==view.detached||!view.input.isConnected||!view.enabled)return '0';
+                return this.event(kind,view.data.id,extra);
+            }
+            return this.controlEvent(view,kind,view.data.id,extra);
+        };
         const sendPosition=(value,dragging)=>{
             const position=Math.min(view.data.scroll.maximum,Math.max(0,value));
-            showPosition(this.controlEvent(view,'scroll',view.data.id,{amount:position,checked:dragging}),position);
+            showPosition(sendEvent('scroll',{amount:position,checked:dragging}),position);
         };
         view.scrollEnd.addEventListener('click',()=>{
             if(view.scrollEnd.hidden||!view.data.click)return;
             view.drag=null;
-            showPosition(this.controlEvent(view,'click',view.data.id),view.data.scroll.maximum);
+            showPosition(sendEvent('click'),view.data.scroll.maximum);
         });
         const pointerFraction=event=>{
             const {top,height}=track.getBoundingClientRect();

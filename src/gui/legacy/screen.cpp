@@ -8,10 +8,16 @@ Control placed(Kind kind,Field field,const char* label,Slot slot,Page page=Page:
     c.slot=slot;c.scope=ScreenScope::legacy;c.help=help;
     c.purpose=slot==Slot::legacy_transmit?ControlPurpose::operation:
         kind==Kind::text||kind==Kind::list?ControlPurpose::content:ControlPurpose::setup;
-    if(slot==Slot::legacy_profile||slot==Slot::legacy_carrier||slot==Slot::legacy_squelch||slot==Slot::legacy_volume)
+    if(slot==Slot::legacy_profile||slot==Slot::legacy_carrier||slot==Slot::legacy_squelch||slot==Slot::legacy_volume||
+       slot==Slot::legacy_console_dial||slot==Slot::legacy_dial)
         c.purpose=ControlPurpose::operating_parameter;
     c.open_upward=slot==Slot::legacy_device||slot==Slot::legacy_squelch||slot==Slot::legacy_volume;
     return c;
+}
+Control dial(Slot slot,Page page) {
+    auto c=placed(Kind::text,Field::legacy_dial,"RF Shift (Hz)",slot,page,
+        "External radio dial in whole Hz. USB adds the audio carrier and LSB subtracts it. Zero shows audio only.");
+    c.byte_limit=20;return c;
 }
 Control action(Command command,const char* label,Slot slot,Page page=Page::console,const char* help="") {
     auto c=placed(Kind::action,Field::count,label,slot,page,help);
@@ -20,7 +26,7 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_practice_status);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_history_scroll);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
@@ -32,6 +38,7 @@ const std::vector<Control>& screen() {
             "Olivia names use tones/bandwidth in Hz. Contestia names use bandwidth in Hz/tones. "
             "Contestia converts letters to uppercase and sends ASCII 32–90 and line breaks. Signed transport requires PSK or Olivia."),
         [] {auto c=placed(Kind::text,Field::legacy_carrier,"Carrier (Hz)",Slot::legacy_carrier);c.byte_limit=32;return c;}(),
+        dial(Slot::legacy_console_dial,Page::console),
         placed(Kind::choice,Field::legacy_mono,"Audio channels",Slot::legacy_mono,Page::console,
             "Choose the output channel. Mono devices use their sole channel."),
         action(Command::legacy_send_key,"Transmit Signed Public Key",Slot::legacy_send_key),
@@ -62,6 +69,10 @@ const std::vector<Control>& screen() {
             c.pointer_coordinates=true;
             c.wheel_up=Command::legacy_older;c.wheel_down=Command::legacy_newer;
             c.help="Scroll through ten pages of audio history. Click a chat message to tune. Time, beacon and squelch labels are receive-only.";return c;}(),
+        [] {auto c=placed(Kind::scrollbar,Field::legacy_history_scroll,"Waterfall history",Slot::legacy_history_scroll,
+                Page::console,"Drag up to review older audio. Drag to the bottom to follow live audio.");
+            c.hide_label=true;c.purpose=ControlPurpose::presentation;
+            c.wheel_up=Command::legacy_older;c.wheel_down=Command::legacy_newer;c.click=Command::legacy_live;return c;}(),
         action(Command::legacy_older,"Older",Slot::legacy_older),
         action(Command::legacy_newer,"Newer",Slot::legacy_newer),
         action(Command::legacy_live,"Live",Slot::legacy_live),
@@ -133,8 +144,7 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::legacy_frequency_group,"Show stations",Slot::legacy_frequency_group,Page::legacy_radio),
         placed(Kind::choice,Field::legacy_shift_oscillator,"Shift oscillator · IC-7100 dial",Slot::legacy_shift_oscillator,Page::legacy_radio,
             "Select a radio dial frequency or enter a custom value in Hz. The app does not control the radio."),
-        [] {auto c=placed(Kind::text,Field::legacy_dial,"Custom dial (Hz)",Slot::legacy_dial,Page::legacy_radio);
-            c.byte_limit=20;return c;}(),
+        dial(Slot::legacy_dial,Page::legacy_radio),
         placed(Kind::choice,Field::legacy_sideband,"Radio mode",Slot::legacy_sideband,Page::legacy_radio),
         placed(Kind::list,Field::legacy_frequencies,"Calling and reference frequencies · select a row to load its settings",Slot::legacy_frequencies,
             Page::legacy_radio,"Dial and audio frequencies are distinct. Confirm local band plans and listen before transmitting."),

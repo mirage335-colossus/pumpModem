@@ -19,8 +19,8 @@ namespace {
 using Mode=legacy::Mode;
 struct Profile {Mode mode;const char* id;};
 constexpr Profile profiles[]={
-    {Mode::bpsk31,"bpsk31"},{Mode::qpsk31,"qpsk31"},{Mode::bpsk63,"bpsk63"},{Mode::qpsk63,"qpsk63"},
-    {Mode::bpsk125,"bpsk125"},{Mode::qpsk125,"qpsk125"},
+    {Mode::bpsk31,"bpsk31"},{Mode::bpsk63,"bpsk63"},{Mode::bpsk125,"bpsk125"},
+    {Mode::qpsk31,"qpsk31"},{Mode::qpsk63,"qpsk63"},{Mode::qpsk125,"qpsk125"},
     {Mode::olivia4_2000,"olivia4-2000"},{Mode::olivia8_250,"olivia8-250"},
     {Mode::olivia16_1000,"olivia16-1000"},{Mode::olivia32_1000,"olivia32-1000"},
     {Mode::contestia4_125,"contestia4-125"},{Mode::contestia8_250,"contestia8-250"},
@@ -67,8 +67,16 @@ struct Controller::Impl {
     ui::FieldState& f(F field) {return fields.at(static_cast<std::size_t>(field));}
     const ui::FieldState& f(F field) const {return fields.at(static_cast<std::size_t>(field));}
     Impl(std::function<bool()> acquire,ClockSetter set_clock):clock(std::move(set_clock)),acquire_audio(std::move(acquire)) {
-        for(const auto& profile:profiles)
-            f(F::legacy_profile).options.push_back({profile.id,std::string(legacy::mode_name(profile.mode))});
+        auto& modes=f(F::legacy_profile).options;
+        for(const auto& profile:profiles) {
+            // Disabled headings make the modulation families visible in every
+            // frontend. Only profile IDs below them can be selected.
+            const char* heading=profile.mode==Mode::bpsk31?"BPSK":
+                profile.mode==Mode::qpsk31?"QPSK":profile.mode==Mode::olivia4_2000?"Olivia":
+                profile.mode==Mode::contestia4_125?"Contestia":profile.mode==Mode::ft8?"Other modes":nullptr;
+            if(heading)modes.push_back({std::string("group-")+profile.id,heading,false});
+            modes.push_back({profile.id,std::string(legacy::mode_name(profile.mode))});
+        }
         settings.observer=monitor.observer();
         settings.timed_observer=monitor.timed_observer();
         f(F::legacy_profile).selected="bpsk31";f(F::legacy_carrier).text="1500";
@@ -158,7 +166,13 @@ struct Controller::Impl {
         if(out!=next) {out=std::move(next);++revision;}
         clock_update=Waterfall::Clock::now()+std::chrono::milliseconds(500);
     }
+    void history_state() {
+        auto& bar=f(F::legacy_history_scroll);
+        bar.scroll={waterfall.position(),waterfall.maximum(),int(Waterfall::history_capacity)};
+        bar.enabled=!closing&&bar.scroll.maximum>0;
+    }
     void refresh() {
+        history_state();
         const bool edit=!closing&&!snapshot.transmitting&&!pending_tx&&!cancelling;
         f(F::legacy_profile).enabled=edit;f(F::legacy_carrier).enabled=edit;f(F::legacy_squelch).enabled=edit;f(F::legacy_mono).enabled=edit;
         f(F::legacy_device).enabled=edit;f(F::legacy_volume).enabled=edit;
@@ -174,7 +188,7 @@ struct Controller::Impl {
     void overlay() {
         const auto old=waterfall.revision();
         waterfall.overlay(settings.config.carrier_hz,traffic.annotations(hidden));
-        if(old!=waterfall.revision())++revision;
+        if(old!=waterfall.revision()) {history_state();++revision;}
     }
     void configure_monitor() {
         monitor.configure(!closing&&(selected||detached),settings.config.squelch,settings.config.historical_search);
@@ -227,7 +241,11 @@ void Controller::practice_page(bool active) {
 }
 void Controller::scroll_history(int pages) {
     auto& p=*impl_;
-    if(!p.closing&&(p.selected||p.detached)&&p.waterfall.scroll(pages))++p.revision;
+    if(!p.closing&&(p.selected||p.detached)&&p.waterfall.scroll(pages)) {p.history_state();++p.revision;}
+}
+void Controller::seek_history(int position) {
+    auto& p=*impl_;
+    if(!p.closing&&(p.selected||p.detached)&&p.waterfall.seek(position)) {p.history_state();++p.revision;}
 }
 audio::CaptureMonitor Controller::observer() const {return impl_->monitor.observer();}
 bool Controller::monitor_open() const {return impl_->detached&&!impl_->closing;}
@@ -277,7 +295,9 @@ void Controller::poll() {
         }
         if(Waterfall::Clock::now()>=p.clock_update)p.time_readout();
         p.traffic.consume(observed,p.settings.config,p.snapshot.listening);
-        if(!p.selected&&p.waterfall.update(observed.recent_samples,observed.audio_revision,observed.active,false))++p.revision;
+        if(!p.selected&&p.waterfall.update(observed.recent_samples,observed.audio_revision,observed.active,false)) {
+            p.history_state();++p.revision;
+        }
         p.monitor_loss=observed.loss;
         if(observed.status!=p.monitor_status) {p.monitor_status=std::move(observed.status);++p.revision;}
     }
@@ -447,7 +467,7 @@ void Controller::activate(C command) {
     auto& p=*impl_;
     try {
         if(command==C::legacy_older||command==C::legacy_newer) {scroll_history(command==C::legacy_older?1:-1);return;}
-        if(command==C::legacy_live) {if(p.waterfall.live())++p.revision;return;}
+        if(command==C::legacy_live) {seek_history(p.waterfall.maximum());return;}
         if(command==C::legacy_hold_time||command==C::legacy_sync_clock) {
             if(command==C::legacy_sync_clock)p.clock.sync();
             else if(p.clock.held())p.clock.release();

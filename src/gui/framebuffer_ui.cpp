@@ -154,7 +154,8 @@ struct Session::Impl {
     bool dirty=true,help=false,restore_overlay_focus=true;
     bool monitor_hidden=false;
     int monitor_focus=0;
-    ui::Rect monitor_plot{},monitor_return{},monitor_close{},monitor_quarantine{},monitor_show{};
+    std::optional<int> monitor_grab;
+    ui::Rect monitor_plot{},monitor_scroll{},monitor_return{},monitor_close{},monitor_quarantine{},monitor_show{};
     struct Presented {ui::Rect bounds;std::uint64_t revision;};
     std::map<Identity,Presented> drawing_pointers,presented_pointers;
     Presented drawing_monitor{},presented_monitor{};
@@ -760,12 +761,14 @@ struct Session::Impl {
         dirty=false;scene={viewport.width,viewport.height,{},{}};items.clear();hits.clear();pages.clear();paint_clip.reset();document_height=0;
         drawing_pointers.clear();
         const auto monitor=app.detached_monitor();
-        if(!monitor){monitor_hidden=false;monitor_focus=0;}
+        if(!monitor){monitor_hidden=false;monitor_focus=0;monitor_grab.reset();}
         if(monitor&&!monitor_hidden&&!dialog&&!host_wait) {
             mfd_keys.clear();
             const int w=viewport.width,h=viewport.height;
             const int bar=std::min(std::max(28,2*lh()),std::max(1,h/4));
-            monitor_plot={4,bar,std::max(1,w-8),std::max(1,h-3*bar-4)};
+            const int track_width=std::min(18,std::max(1,w/8));
+            monitor_plot={4,bar,std::max(1,w-12-track_width),std::max(1,h-3*bar-4)};
+            monitor_scroll={monitor_plot.x+monitor_plot.w+4,bar,track_width,monitor_plot.h};
             monitor_return={4,h-bar,std::max(1,w/4-6),bar-2};
             monitor_close={w/4,h-bar,std::max(1,w/4-6),bar-2};
             monitor_quarantine={w/2,h-bar,std::max(1,w-w/2-4),bar-2};
@@ -774,6 +777,10 @@ struct Session::Impl {
             const auto plot=app.bitmap(monitor->plot,static_cast<unsigned>(monitor_plot.w));
             drawing_monitor={monitor_plot,plot.revision};
             primitive(Primitive::Kind::bitmap,monitor_plot,{},Tone::normal,false,false,true,false,plot.source);
+            const auto thumb=ui::scrollbar_layout(monitor_scroll.h,12,monitor->history);
+            fill(monitor_scroll,false,monitor_focus==3,true,true,Fill::canvas);
+            fill({monitor_scroll.x+2,monitor_scroll.y+thumb.offset,std::max(1,monitor_scroll.w-4),thumb.length},
+                 true,monitor_focus==3,true);
             const auto& readout=app.field(monitor->readout).text;
             text({8,h-2*bar,std::max(1,w-16),bar},monitor->readout_label+" "+readout,Tone::normal);
             fill(monitor_return,false,monitor_focus==0,true);text(monitor_return,"Return to modem",Tone::normal);
@@ -1072,42 +1079,69 @@ struct Session::Impl {
         // revision until tick() presents the new scene.
         presented_revision=previous_presentation;
         if(event.type==Event::Type::focus_lost) {
-            release_action();drag.reset();finish_scrollbar_drag();return;
+            release_action();drag.reset();monitor_grab.reset();finish_scrollbar_drag();return;
         }
         if(event.type==Event::Type::pointer_up) {
             if(held_action&&!held_action->keyboard)release_action();
-            drag.reset();finish_scrollbar_drag();return;
+            drag.reset();monitor_grab.reset();finish_scrollbar_drag();return;
         }
         if(event.type==Event::Type::key_up) {
             if(event.key==Key::space&&held_action&&held_action->keyboard)release_action();
             return;
         }
         if(const auto monitor=app.detached_monitor();monitor&&monitor_hidden&&!dialog&&!host_wait&&
-           event.type==Event::Type::pointer&&contains(monitor_show,event.x,event.y)) {
+           event.type==Event::Type::pointer&&contains(monitor_show,event.x-(mfd?interior.x:0),
+                                                    event.y-(mfd?interior.y:0))) {
             monitor_hidden=false;monitor_focus=0;dirty=true;return;
         }
         if(const auto monitor=app.detached_monitor();monitor&&!monitor_hidden&&!dialog&&!host_wait) {
+            // Detached view coordinates are relative to the same canvas used
+            // for painting, including when the display has an MFD bezel.
+            const int x=event.x-(mfd?interior.x:0),y=event.y-(mfd?interior.y:0);
+            const auto state=monitor->history;
+            const auto thumb=ui::scrollbar_layout(monitor_scroll.h,12,state);
+            const auto seek=[&](int position) {
+                app.seek_detached_monitor(std::clamp(position,0,state.maximum));dirty=true;
+            };
             if(event.type==Event::Type::key) {
                 if(event.key==Key::escape){monitor_hidden=true;dirty=true;}
                 else if(event.key==Key::tab||event.key==Key::left||event.key==Key::right) {
-                    monitor_focus=(monitor_focus+(event.key==Key::left||event.shift?2:1))%3;dirty=true;
+                    monitor_focus=(monitor_focus+(event.key==Key::left||event.shift?3:1))%4;dirty=true;
+                } else if(monitor_focus==3) {
+                    switch(event.key) {
+                    case Key::up:seek(state.position-1);break;
+                    case Key::down:seek(state.position+1);break;
+                    case Key::page_up:seek(state.position-state.page);break;
+                    case Key::page_down:seek(state.position+state.page);break;
+                    case Key::home:seek(0);break;
+                    case Key::end:seek(state.maximum);break;
+                    default:break;
+                    }
                 } else if(event.key==Key::enter||event.key==Key::space) {
                     if(monitor_focus==0)monitor_hidden=true;
                     else if(monitor_focus==1)app.close_detached_monitor();
                     else if(monitor->quarantine_enabled)app.detached_monitor_quarantine();
                     dirty=true;
                 }
-            } else if(event.type==Event::Type::wheel&&contains(monitor_plot,event.x,event.y)) {
+            } else if(event.type==Event::Type::wheel&&(contains(monitor_plot,x,y)||contains(monitor_scroll,x,y))) {
                 app.scroll_detached_monitor(event.wheel);
             } else if(event.type==Event::Type::pointer||event.type==Event::Type::pointer_move) {
                 const bool click=event.type==Event::Type::pointer;
-                if(contains(monitor_plot,event.x,event.y)&&presented_monitor.bounds==monitor_plot)
-                    app.bitmap_pointer(monitor->plot,static_cast<unsigned>(event.x-monitor_plot.x),
-                        static_cast<unsigned>(event.y-monitor_plot.y),static_cast<unsigned>(monitor_plot.w),
+                if(click&&contains(monitor_scroll,x,y)) {
+                    monitor_focus=3;
+                    const int offset=y-monitor_scroll.y-thumb.offset;
+                    const bool on_thumb=offset>=0&&offset<thumb.length;
+                    monitor_grab=on_thumb?offset:thumb.length/2;
+                    seek(on_thumb?state.position:thumb.position_at(y-monitor_scroll.y-*monitor_grab,state.maximum));
+                } else if(!click&&monitor_grab) {
+                    seek(thumb.position_at(y-monitor_scroll.y-*monitor_grab,state.maximum));
+                } else if(contains(monitor_plot,x,y)&&presented_monitor.bounds==monitor_plot)
+                    app.bitmap_pointer(monitor->plot,static_cast<unsigned>(x-monitor_plot.x),
+                        static_cast<unsigned>(y-monitor_plot.y),static_cast<unsigned>(monitor_plot.w),
                         static_cast<unsigned>(monitor_plot.h),click,presented_monitor.revision,true);
-                else if(click&&contains(monitor_return,event.x,event.y)) {monitor_hidden=true;dirty=true;}
-                else if(click&&contains(monitor_close,event.x,event.y)) {app.close_detached_monitor();dirty=true;}
-                else if(click&&monitor->quarantine_enabled&&contains(monitor_quarantine,event.x,event.y))
+                else if(click&&contains(monitor_return,x,y)) {monitor_hidden=true;monitor_grab.reset();dirty=true;}
+                else if(click&&contains(monitor_close,x,y)) {app.close_detached_monitor();monitor_grab.reset();dirty=true;}
+                else if(click&&monitor->quarantine_enabled&&contains(monitor_quarantine,x,y))
                     {app.detached_monitor_quarantine();dirty=true;}
             }
             return;

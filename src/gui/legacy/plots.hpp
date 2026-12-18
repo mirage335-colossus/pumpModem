@@ -1,5 +1,6 @@
 #pragma once
 #include "../bitmap.hpp"
+#include "datapump/legacy/auth.hpp"
 #include "datapump/legacy/modem.hpp"
 #include <chrono>
 #include <memory>
@@ -22,6 +23,8 @@ public:
     static constexpr std::size_t scrollback_pages=10;
     static constexpr std::size_t retained_rows=history_capacity*(scrollback_pages+1);
     static constexpr std::size_t annotation_capacity=640;
+    static constexpr std::size_t message_limit=legacy::auth::signed_text_limit;
+    static constexpr std::size_t text_budget=256*1024;
     Waterfall();
     bool update(std::span<const float>,std::uint64_t audio_revision,bool active,bool transmitting,Clock::time_point now=Clock::now());
     // Display text must already have passed the received-content policy.
@@ -32,6 +35,10 @@ public:
     // Positive pages move toward older audio. Scrolled views stay anchored
     // while new audio arrives. Return true if the view changed.
     bool scroll(int pages);
+    // Absolute scrollbar values increase from the oldest retained row to Live.
+    bool seek(int position);
+    int maximum() const;
+    int position() const;
     bool live();
     void clear();
     std::size_t pages_back() const;

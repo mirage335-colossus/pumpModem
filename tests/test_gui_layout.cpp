@@ -74,12 +74,16 @@ void legacy_compact_geometry() {
               draft.h>=70&&draft.h<=150&&draft.y+draft.h==size.h-104,
               "Legacy text panes must share a compact left column with a clear title gap");
         const auto hovered=layout[Slot::legacy_hovered_key],quarantine=layout[Slot::legacy_quarantine_key];
+        const auto history=layout[Slot::legacy_history_scroll];
         check(waterfall.x==transcript.x+transcript.w+10&&waterfall.y==transcript.y&&
-              waterfall.x+waterfall.w==size.w-margin&&waterfall.y+waterfall.h+26<=hovered.y&&
+              waterfall.x+waterfall.w<history.x&&history.x+history.w==size.w-margin&&
+              history.y==waterfall.y&&history.h==waterfall.h&&history.w>=16&&waterfall.y+waterfall.h+26<=hovered.y&&
               hovered.y+hovered.h==size.h-104&&hovered.x+hovered.w<quarantine.x&&
               quarantine.x+quarantine.w==size.w-margin,
               "Legacy waterfall must use the right column and grow with the window");
-        check(device.x==margin&&device.y==size.h-80&&device.x+device.w+18==squelch.x&&
+        const auto mono=layout[Slot::legacy_mono];
+        check(device.x==margin&&device.y==size.h-80&&device.x+device.w<mono.x&&mono.x+mono.w<squelch.x&&
+              mono.y==device.y&&mono.y==squelch.y&&mono.w>=125&&
               squelch.x+squelch.w==size.w-margin&&waterfall.y+waterfall.h<device.y-label_height&&
               device.y+device.h<volume.y-label_height,
               "Legacy audio device and squelch must stay reachable below the waterfall");
@@ -128,10 +132,10 @@ void legacy_compact_geometry() {
               contestia.x+contestia.w<=layout[Slot::legacy_map_morse].x,
               "Legacy map source controls overlap");
         const auto profile=layout[Slot::legacy_profile],carrier=layout[Slot::legacy_carrier],
-            mono=layout[Slot::legacy_mono],send=layout[Slot::legacy_send_key];
-        check(profile.w>=185&&profile.x+profile.w<carrier.x&&carrier.x+carrier.w<mono.x&&
-              mono.x+mono.w<send.x,
-              "Legacy modulation selector must fit Contestia 2000/64 without overlapping audio or send controls");
+            shift=layout[Slot::legacy_console_dial],send=layout[Slot::legacy_send_key];
+        check(profile.w>=185&&profile.x+profile.w<carrier.x&&carrier.x+carrier.w<shift.x&&
+              shift.y==carrier.y&&shift.w>=125&&shift.x+shift.w<send.x,
+              "Legacy modulation, carrier, RF shift and send controls overlap");
     }
 }
 void fast_responsive_geometry() {

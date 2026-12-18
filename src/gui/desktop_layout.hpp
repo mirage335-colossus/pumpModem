@@ -108,6 +108,7 @@ enum class Slot {
     legacy_practice_wpm, legacy_practice_pitch, legacy_practice_device, legacy_practice_audio,
     legacy_practice_key, legacy_practice_dot, legacy_practice_dash, legacy_practice_clear,
     legacy_practice_marks, legacy_practice_text, legacy_practice_status, legacy_practice_help,
+    legacy_console_dial, legacy_history_scroll,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -732,7 +733,7 @@ struct DesktopLayout {
         };
         const int extra_width=std::clamp(width-legacy_min_width,0,150);
         legacy_row(112,{{Slot::legacy_profile,185+extra_width/2},{Slot::legacy_carrier,110+extra_width/4},
-                        {Slot::legacy_mono,125+extra_width/4}});
+                        {Slot::legacy_console_dial,130+extra_width/4}});
         out[Slot::legacy_send_key]={width-margin-390,111,230,action_height};
         out[Slot::legacy_transmit]={width-margin-150,111,150,action_height};
         legacy_row(162,{{Slot::legacy_callsign,190},{Slot::legacy_signature,108},
@@ -746,11 +747,14 @@ struct DesktopLayout {
         const int legacy_plot_width=width-margin-legacy_plot_x;
         const int legacy_draft_height=std::clamp((legacy_body_bottom-legacy_body_y)/4,70,150);
         const int legacy_draft_y=legacy_body_bottom-legacy_draft_height;
-        out[Slot::legacy_device]={margin,height-80,legacy_width-258,field_height};
-        out[Slot::legacy_squelch]={width-margin-240,height-80,240,field_height};
+        legacy_row(height-80,{{Slot::legacy_device,legacy_width-350},
+                   {Slot::legacy_mono,140},{Slot::legacy_squelch,190}});
         out[Slot::legacy_transcript]={margin,legacy_body_y,legacy_text_width,legacy_draft_y-draft_label_gap-legacy_body_y};
         out[Slot::legacy_text]={margin,legacy_draft_y,legacy_text_width,legacy_draft_height};
-        out[Slot::legacy_waterfall]={legacy_plot_x,legacy_body_y,legacy_plot_width,legacy_body_bottom-legacy_body_y-88};
+        constexpr int history_bar_width=18;
+        out[Slot::legacy_waterfall]={legacy_plot_x,legacy_body_y,legacy_plot_width-history_bar_width-2,legacy_body_bottom-legacy_body_y-88};
+        out[Slot::legacy_history_scroll]={width-margin-history_bar_width,legacy_body_y,
+            history_bar_width,out[Slot::legacy_waterfall].h};
         const int history_y=legacy_body_bottom-85;
         const int history_w=(legacy_plot_width-2*legacy_gap)/3;
         out[Slot::legacy_older]={legacy_plot_x,history_y,history_w,action_height};

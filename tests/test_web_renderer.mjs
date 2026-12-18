@@ -150,14 +150,21 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
 {
     const events=[],r=new Renderer(doc.root,e=>events.push(e));
     const monitor={id:'51',title:'Monitor',readoutLabel:'Public key',readout:'N0CALL-2026-12-18.pub',quarantineLabel:'Quarantine public key',
-        quarantineEnabled:true,pointerRevision:'3',bitmap:{revision:'1',width:2,height:1,rgb:btoa('\0'.repeat(6))}};
+        quarantineEnabled:true,pointerRevision:'3',history:{position:60,maximum:60,page:20},
+        bitmap:{revision:'1',width:2,height:1,rgb:btoa('\0'.repeat(6))}};
     r.apply({...snapshot,controls:[],detachedMonitor:monitor});const state=r.monitorState;
     assert.match(state.notice.textContent,/blocked/);assert.equal(state.view.readout.readOnly,true);
     assert.equal(state.view.readout.value,monitor.readout);
     state.view.quarantine.dispatch('click');assert.equal(events[0].kind,eventKinds.monitor_quarantine);
+    const track=state.view.scrollbar.input;
+    assert.equal(track.attributes['aria-label'],'Waterfall history');
+    assert.equal(track.attributes['aria-valuenow'],'60');
+    assert.equal(track.dispatch('keydown',{key:'Home'}).prevented,true);
+    assert.deepEqual([events[1].kind,events[1].target,events[1].amount,events[1].checked],[eventKinds.scroll,'51',0,false]);
     r.apply({...snapshot,controls:[control],detachedMonitor:monitor});assert.equal(r.monitorState,state);
     const old=state.view.quarantine;r.apply({...snapshot,detachedMonitor:null});old.dispatch('click');
-    assert.equal(events.length,1,'A closed monitor retained key actions');r.destroy();
+    track.dispatch('keydown',{key:'End'});
+    assert.equal(events.length,2,'A closed monitor retained key or scrollbar actions');r.destroy();
 }
 {
     const events=[],popupDoc={createElement(tag){return new Node(this,tag);}};
@@ -166,6 +173,7 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
     const main={createElement(tag){return new Node(this,tag);},defaultView:{open(){return popup;}}};main.root=new Node(main,'root');
     const r=new Renderer(main.root,e=>events.push(e));
     const monitor={id:'52',title:'Independent monitor',readout:'',quarantineEnabled:false,pointerRevision:'4',
+        history:{position:60,maximum:60,page:20},
         bitmap:{revision:'1',width:2,height:1,rgb:btoa('\0'.repeat(6))}};
     r.apply({...snapshot,controls:[],detachedMonitor:monitor});
     assert.equal(popupDoc.body.children[0],r.monitorState.view.panel);assert.equal(r.monitorState.fallback.hidden,true);
@@ -177,8 +185,23 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
     assert.deepEqual([events[1].kind,events[1].target,events[1].amount],[eventKinds.monitor_wheel,'52',1]);
     canvas.dispatch('wheel',{deltaY:12});
     assert.deepEqual([events[2].kind,events[2].amount],[eventKinds.monitor_wheel,-1]);
+    const track=r.monitorState.view.scrollbar.input;
+    track.getBoundingClientRect=()=>({top:0,height:160});
+    track.setPointerCapture=id=>{track.captured=id;};
+    track.dispatch('pointerdown',{button:0,pointerId:9,clientY:140});
+    assert.equal(track.captured,9);
+    track.dispatch('pointermove',{pointerId:9,clientY:80});
+    assert.deepEqual([events.at(-1).kind,events.at(-1).target,events.at(-1).amount,events.at(-1).checked],
+        [eventKinds.scroll,'52',30,true]);
+    r.apply({...snapshot,controls:[],detachedMonitor:monitor});
+    assert.equal(track.attributes['aria-valuenow'],'30','A pending detached drag was overwritten');
+    track.dispatch('pointerup',{pointerId:9});
+    assert.deepEqual([events.at(-1).kind,events.at(-1).amount,events.at(-1).checked],[eventKinds.scroll,30,false]);
+    track.dispatch('keydown',{key:'End'});
+    assert.deepEqual([events.at(-1).kind,events.at(-1).amount],[eventKinds.scroll,60]);
     r.apply({...snapshot,controls:[control],detachedMonitor:monitor});assert.equal(r.monitorState.window,popup);
-    r.destroy();assert.equal(popup.closed,true);assert.equal(events.length,3,'Programmatic popup disposal emitted a stale close');
+    const count=events.length;
+    r.destroy();assert.equal(popup.closed,true);assert.equal(events.length,count,'Programmatic popup disposal emitted a stale close');
 }
 renderer=new Renderer(doc.root,event=>sent.push(event));renderer.apply(snapshot);const input=renderer.views.get('1').input;
 assert.equal(input.value,control.text);assert.equal(renderer.views.get('1').label.textContent,'Generic extension');

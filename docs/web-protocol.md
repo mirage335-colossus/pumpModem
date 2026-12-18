@@ -57,7 +57,7 @@ An `Event` payload is:
 | --- | --- |
 | Version | `u32`, currently 1 |
 | UI generation, sequence, opaque target | Three `u64` values |
-| Primitive kind | `u32`: edit=1, select=2, toggle=3, activate=4, preset=5, submit=6, record=7, click=8, double click=9, wheel=10, navigate=11, key=12, service=13, close=14, measure=15 |
+| Primitive kind | `u32`: edit=1, select=2, toggle=3, activate=4, preset=5, submit=6, record=7, click=8, double click=9, wheel=10, navigate=11, key=12, service=13, close=14, measure=15, scroll=16, pointer=17, text hover=18, monitor close=19, monitor quarantine=20, press=21, monitor wheel=22 |
 | Flags | `u32`: checked=1, cancelled=2, Ctrl=4, Shift=8, Alt=16; other bits rejected |
 | Amount | Signed 32-bit integer encoded as its bits |
 | Value, error | Two counted strings; ordinary values at most 1 MiB and errors 4096 bytes. Edit-frame allocation permits up to 4 MiB, then the bridge enforces the published control limit; currently only the regular Message control declares that larger escaped-text limit. Its decoded payload stays at most 1 MiB. |
@@ -83,6 +83,14 @@ unknown, stale or malformed entries reject the entire batch before cache updates
 The shared C++ document engine owns placement and clipping; the browser supplies
 only glyph measurement. Snapshot geometry and measurement requests are generic
 presentation metadata used by both native-worker and Wasm compositions.
+
+An open Legacy monitor publishes `history` with integer `position`,
+`maximum` and `page` values in rows. The monitor and Console share this
+position. For an absolute seek, send kind 16 to the monitor's current
+opaque target with the desired position in Amount. The bridge accepts
+values from zero (oldest) through the current maximum (live), inclusive.
+Kind 22 on the same target moves one page older (+1) or newer (−1).
+These controls work in both the popup and the inline monitor view.
 
 ## Incoming frames
 
@@ -194,7 +202,7 @@ the audio generation. Capture batches retain the first device-frame position and
 every sample; an unstarted input graph is not mistaken for an established-stream
 gap, and no samples are invented during startup.
 
-Local Morse practice requests interactive feedback with epoch −1 on the
+The Developer mode Morse practice tab requests interactive feedback with epoch −1 on the
 type 102 playback start event. Only this case accepts an unscheduled first
 PCM packet with epoch zero. The producer rejects an attempt to schedule that
 stream. It requests 5 ms blocks and limits unacknowledged audio to 20 ms

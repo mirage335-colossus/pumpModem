@@ -907,6 +907,7 @@ class DetachedMonitor final : public Rev::Window {
     Application& application;
     DetachedMonitorPresentation presentation;
     BitmapView* plot=nullptr;
+    ScrollbarView* history=nullptr;
     re::Text* heading=nullptr;
     re::Text* caption=nullptr;
     Editor* readout=nullptr;
@@ -930,6 +931,9 @@ public:
         quarantine->tabStop=true;
         quarantine->onClick([this](re::Event&){application.detached_monitor_quarantine();});
         plot=new BitmapView(this,color,[this]{return details.scale;});
+        history=new ScrollbarView(this,false);
+        history->input_allowed=[this]{return !application.closing()&&application.detached_monitor().has_value();};
+        history->changed=[this](int position,bool){application.seek_detached_monitor(position);};
         plot->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
             application.bitmap_pointer(presentation.plot,x,y,width,height,click,revision,true);
         };
@@ -950,12 +954,16 @@ public:
         place(readout,{margin,margin+label,width-3*margin-button,field});
         place(quarantine,{width-margin-button,margin+label,button,field});
         const int top=margin+label+field+gap;
-        place(plot,{margin,top,width-2*margin,std::max(1,height-top-label-margin)});
+        const int plot_height=std::max(1,height-top-label-margin);
+        place(plot,{margin,top,std::max(1,width-2*margin-ui::page_scrollbar_width-gap),plot_height});
+        place(history,{width-margin-ui::page_scrollbar_width,top,ui::page_scrollbar_width,plot_height});
+        history->resize_track(ui::page_scrollbar_width,plot_height);
         place(caption,{margin,height-label-margin,width-2*margin,label});
         shared->layoutDirty=true;
     }
     void apply(const DetachedMonitorPresentation& descriptor) {
         presentation=descriptor;setTitle(presentation.title);
+        history->apply(presentation.history);
         heading->content=presentation.readout_label;
         quarantine->labelText->content=presentation.quarantine_label;
         quarantine->setDisabled(!presentation.quarantine_enabled||application.closing());

@@ -1037,6 +1037,7 @@ private:
     std::unique_ptr<NativeWindow> monitor_window;
     std::optional<DetachedMonitorPresentation> monitor_presentation;
     NativeBitmap* monitor_bitmap=nullptr;
+    NativeScrollbar* monitor_scrollbar=nullptr;
     NativeLiteralText *monitor_heading=nullptr,*monitor_caption=nullptr,*monitor_readout_label=nullptr;
     NativeInput* monitor_readout=nullptr;
     Fl_Button* monitor_quarantine=nullptr;
@@ -1492,8 +1493,10 @@ private:
         const int footer=height-margin-ui::field_height;
         const int button_width=std::min(248,std::max(160,(width-3*margin)/3));
         place(monitor_heading,{margin,margin,width-2*margin,ui::label_height});
-        place(monitor_bitmap,{margin,margin+ui::label_height+8,width-2*margin,
-            std::max(1,footer-ui::label_height-32-(margin+ui::label_height+8))});
+        const int plot_y=margin+ui::label_height+8;
+        const int plot_h=std::max(1,footer-ui::label_height-32-plot_y);
+        place(monitor_bitmap,{margin,plot_y,std::max(1,width-2*margin-ui::page_scrollbar_width-4),plot_h});
+        place(monitor_scrollbar,{width-margin-ui::page_scrollbar_width,plot_y,ui::page_scrollbar_width,plot_h});
         place(monitor_caption,{margin,footer-ui::label_height-25,width-2*margin,ui::label_height});
         place(monitor_readout_label,{margin,footer-ui::label_height,width-button_width-3*margin,ui::label_height});
         place(monitor_readout,{margin,footer,width-button_width-3*margin,ui::field_height});
@@ -1506,7 +1509,7 @@ private:
             if(monitor_window)monitor_window->hide();
             // Destruction happens on presentation, outside native callbacks.
             monitor_window.reset();monitor_presentation.reset();
-            monitor_bitmap=nullptr;monitor_bitmap_revision=0;return;
+            monitor_bitmap=nullptr;monitor_scrollbar=nullptr;monitor_bitmap_revision=0;return;
         }
         const bool opening=!monitor_window;
         monitor_presentation=next;
@@ -1516,6 +1519,14 @@ private:
             monitor_window->begin();
             monitor_heading=new NativeLiteralText;
             monitor_bitmap=new NativeBitmap;
+            monitor_scrollbar=new NativeScrollbar;
+            monitor_scrollbar->changed=[this](int position,bool) {
+                if(monitor_presentation&&!application.closing())application.seek_detached_monitor(position);
+            };
+            monitor_scrollbar->callback([](Fl_Widget* widget,void*) {
+                auto& bar=*static_cast<NativeScrollbar*>(widget);
+                bar.changed(bar.value(),bar.dragging());
+            });
             monitor_caption=new NativeLiteralText;
             monitor_readout_label=new NativeLiteralText;
             monitor_readout=new NativeInput;monitor_readout->readonly(true);
@@ -1536,7 +1547,7 @@ private:
             monitor_bitmap->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
                 if(monitor_presentation)application.bitmap_pointer(monitor_presentation->plot,x,y,width,height,click,revision,true);
             };
-            monitor_bitmap->wheel=[this](int dy) {application.scroll_detached_monitor(dy>0?1:-1);};
+            monitor_bitmap->wheel=[this](int dy) {application.scroll_detached_monitor(dy<0?1:-1);};
             monitor_quarantine->callback([](Fl_Widget*,void* context) {
                 auto& self=*static_cast<NativeApp*>(context);
                 if(self.monitor_presentation&&self.monitor_presentation->quarantine_enabled)
@@ -1546,6 +1557,7 @@ private:
             layout_monitor();Fl_Group::current(previous_group);
         }
         monitor_window->copy_label(next->title.c_str());
+        monitor_scrollbar->apply(next->history);
         const auto view=application.bitmap(next->plot,static_cast<unsigned>(std::max(1,monitor_bitmap->w())));
         if(opening||monitor_bitmap_revision!=view.revision) {
             monitor_bitmap_revision=view.revision;monitor_bitmap->set(view.source,view.revision);

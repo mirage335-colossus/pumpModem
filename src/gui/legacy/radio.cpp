@@ -3,7 +3,8 @@
 #include <charconv>
 #include <cmath>
 #include <cstdio>
-#include <set>
+#include <map>
+#include <vector>
 
 namespace datapump::gui::legacy_ui {
 namespace {
@@ -12,6 +13,29 @@ std::string mhz(double hz) {
     char text[48];
     std::snprintf(text,sizeof text,"%.6f",hz*1e-6);
     return std::string(text)+" MHz";
+}
+std::string dial_label(std::uint64_t hz) {
+    auto fraction=std::to_string(1000000+hz%1000000).substr(1);
+    while(!fraction.empty()&&fraction.back()=='0')fraction.pop_back();
+    return std::to_string(hz/1000000)+(fraction.empty()?"":"."+fraction)+" MHz";
+}
+std::string station_name(const legacy::Frequency& entry) {
+    // The dial is shown separately. Station labels often include the RF
+    // carrier, which can differ from the dial by the USB audio offset.
+    std::string name(entry.label);
+    for(const std::string_view unit:{" MHz"," kHz"}) {
+        const auto at=name.find(unit);
+        if(at==std::string::npos)continue;
+        auto first=at;
+        while(first>0&&((name[first-1]>='0'&&name[first-1]<='9')||name[first-1]=='.'))--first;
+        if(first==at)continue;
+        if(first>0&&name[first-1]==' ')--first;
+        name.erase(first,at+unit.size()-first);
+        if(!name.empty()&&name.front()==' ')name.erase(0,1);
+        break;
+    }
+    if(name=="activity")name=std::string(entry.group)+" activity";
+    return name;
 }
 std::optional<std::uint64_t> value(std::string_view s) {
     std::uint64_t hz=0;
@@ -33,9 +57,24 @@ RadioPanel::RadioPanel(Fields& fields):fields_(fields) {
     auto& shift=field(F::legacy_shift_oscillator);
     shift.options={{"0","Off · audio only"},{"custom","Custom dial"}};
     shift.selected="0";field(F::legacy_dial).text="0";
-    std::set<std::uint64_t> dials={30000000,50000000,144000000,430000000};
-    for(auto& entry:legacy::frequencies())if(in_range(entry.dial_hz))dials.insert(entry.dial_hz);
-    for(auto hz:dials)shift.options.push_back({std::to_string(hz),mhz(hz)});
+    // A dial can serve several modes or stations. Keep one selectable
+    // numeric value while retaining the names that explain the frequency.
+    std::map<std::uint64_t,std::vector<std::string>> dials{
+        {30000000,{"HF"}},{50000000,{"VHF"}},
+        {144000000,{"VHF"}},{430000000,{"UHF"}}};
+    for(const auto& entry:legacy::frequencies())if(in_range(entry.dial_hz)) {
+        auto& names=dials[entry.dial_hz];
+        auto name=station_name(entry);
+        if(std::ranges::find(names,name)==names.end())names.push_back(std::move(name));
+    }
+    for(const auto& [hz,names]:dials) {
+        std::string label;
+        for(const auto& name:names) {
+            if(!label.empty())label+=" / ";
+            label+=name;
+        }
+        shift.options.push_back({std::to_string(hz),dial_label(hz)+" · "+label});
+    }
     list();describe(1500);
 }
 void RadioPanel::list() {

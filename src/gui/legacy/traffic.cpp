@@ -44,10 +44,16 @@ void Traffic::chat(std::string_view text,bool tx,const std::string& key,std::uin
         pending_.events.back().text+=text;
     else pending_.events.push_back({++serial_,tx,std::string(text),key,record});
 }
+void Traffic::trim_annotations() {
+    while(messages_.size()>Waterfall::annotation_capacity||annotation_bytes_>Waterfall::text_budget) {
+        annotation_bytes_-=messages_.back().text.size();
+        messages_.pop_back();
+    }
+}
 void Traffic::plot(Config config,std::string_view text,const std::string& key,std::uint64_t* active) {
     if(text.empty())return;
-    // Retain only the permitted display preview, never the raw wire bytes.
-    const auto preview=received_row_text(text.size()<=256?text:text.substr(text.size()-256),shellcode_);
+    // Keep the entire filtered signed body. Wire bytes never gain trust.
+    const auto preview=received_row_text(text.substr(0,Waterfall::message_limit),shellcode_);
     if(preview.find_first_not_of(' ')==std::string::npos)return;
     // A carrier may carry many messages. Only the unfinished line owns
     // a mutable label, even when consecutive messages have identical text.
@@ -55,14 +61,17 @@ void Traffic::plot(Config config,std::string_view text,const std::string& key,st
         const auto item=std::ranges::find(messages_,*active,&Annotation::serial);
         if(item!=messages_.end()) {
             if(item->text==preview)return;
-            item->text=preview;++item->updates;
+            annotation_bytes_-=item->text.size();
+            item->text=preview;annotation_bytes_+=item->text.size();++item->updates;
             std::rotate(messages_.begin(),item,std::next(item));
+            trim_annotations();
             return;
         }
     }
     messages_.push_front({config,preview,key,++annotation_serial_});
+    annotation_bytes_+=preview.size();
     if(active)*active=annotation_serial_;
-    if(messages_.size()>Waterfall::annotation_capacity)messages_.pop_back();
+    trim_annotations();
 }
 void Traffic::queue(Config config,std::string wire) {
     if(queue_.size()>=8) {notice_="Legacy verification backlog full. Signed frame dropped.";return;}
@@ -119,9 +128,13 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
             line={};continue;
         }
         if(line.discard)continue;
+        if(line.plain&&line.bytes.size()>=Waterfall::message_limit) {
+            // Split an unbroken stream without restarting its packet parser.
+            if(!tuned)plot(config,line.bytes,{},&line.annotation);
+            line.bytes.clear();line.annotation=0;
+        }
         if(line.bytes.size()>=auth::protected_wire_limit) {
-            if(!line.plain) {line.bytes.clear();line.discard=true;continue;}
-            line.bytes.erase(0,line.bytes.size()-128);
+            line.bytes.clear();line.discard=true;continue;
         }
         line.bytes+=c;
         if(line.breaks) {
@@ -148,7 +161,6 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
             if(config.mode==Mode::morse&&c==' '&&parse_qth(config.mode,line.report)) {
                 stations_.receive(config,line.report);line.report.clear();
             }
-            if(line.bytes.size()>256&&line.preview.empty())line.bytes.erase(0,128);
         }
     }
     line.last=++sequence_;
@@ -175,7 +187,7 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
             const auto label=received_row_text(std::string_view(detection.text).substr(0,256));
             if(!label.empty()) {
                 messages_.push_front({config,label,{},++annotation_serial_,true,0,true});
-                if(messages_.size()>Waterfall::annotation_capacity)messages_.pop_back();
+                annotation_bytes_+=label.size();trim_annotations();
             }
             continue;
         }

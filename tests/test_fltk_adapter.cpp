@@ -72,9 +72,28 @@ void disabled_editor_presentation() {
 }
 void NativeApp::verify_detached_monitor() {
     application.select(ui::Field::fast_mode,"legacy");
+    application.edit(ui::Field::legacy_device,""); // No host capture during a presentation check.
     application.activate(ui::Command::legacy_monitor);apply();
     require(monitor_window&&monitor_window->shown()&&monitor_bitmap&&monitor_bitmap->pointer,
         "Detached monitor did not open a native window with pointer events");
+    require(monitor_scrollbar&&monitor_scrollbar->changed&&
+        monitor_bitmap->x()+monitor_bitmap->w()<=monitor_scrollbar->x()&&
+        monitor_scrollbar->h()==monitor_bitmap->h(),
+        "Detached history scrollbar must have its own full-height hit area");
+    // A change between initial press and release must reach the controller,
+    // including changes made with the keyboard when there is no drag.
+    auto forward=monitor_scrollbar->changed;
+    int reported=-1;
+    monitor_scrollbar->changed=[&](int position,bool dragging) {
+        reported=position;forward(position,dragging);
+    };
+    monitor_scrollbar->apply({5,10,96});
+    monitor_scrollbar->do_callback();
+    require(reported==5,"Detached scrollbar did not report a native change");
+    monitor_scrollbar->changed=forward;
+    apply();
+    require(monitor_scrollbar->value()==monitor_presentation->history.position,
+        "Detached scrollbar did not follow the shared history position");
     require(monitor_readout&&monitor_readout->readonly()&&!monitor_readout->paste("received key"),
         "Detached monitor key readout accepted edits");
     application.select(ui::Field::fast_mode,"fast");apply();
@@ -604,6 +623,11 @@ void practice_key_presentation() {
     Launch launch;launch.simulation=true;
     NativeApp app(launch);
     app.application.select(ui::Field::fast_mode,"legacy");
+    app.application.edit(ui::Field::legacy_device,"");
+    require(!app.application.page_visible(ui::Page::legacy_practice),"Practice exposed outside Developer mode");
+    app.application.select_page(ui::Page::legacy_practice);
+    require(app.application.page()!=ui::Page::legacy_practice,"Hidden practice page was accessible");
+    app.application.toggle(ui::Field::developer_mode,true);
     app.application.select_page(ui::Page::legacy_practice);
     const auto refresh=[] {
         const auto end=Clock::now()+std::chrono::milliseconds(100);
@@ -628,6 +652,16 @@ void practice_key_presentation() {
     Fl::e_state=0;Fl::e_x=key->x()+key->w()+10;key->handle(FL_RELEASE);refresh();
     require(status().find("Key up")!=std::string::npos||status().find("Ready")!=std::string::npos,
         "Practice pointer release outside did not reach application");
+    Fl::e_state=FL_BUTTON1;Fl::e_x=key->x()+key->w()/2;
+    key->handle(FL_PUSH);refresh();
+    require(status().find("Key down")!=std::string::npos,"Practice pointer press did not reach application");
+    app.application.toggle(ui::Field::developer_mode,false);refresh();
+    require(app.application.page()==ui::Page::console&&!app.application.page_visible(ui::Page::legacy_practice)&&
+        !app.application.field(ui::Field::legacy_practice_audio).checked&&
+        status().find("Key down")==std::string::npos,"Disabling Developer mode left practice active");
+    app.application.select_page(ui::Page::legacy_practice);
+    require(app.application.page()==ui::Page::console,"Hidden practice page was accessible");
+    Fl::e_state=0;refresh();
     Fl::e_keysym=saved_key;Fl::e_state=saved_state;Fl::e_x=saved_x;Fl::e_y=saved_y;
     app.application.close();while(!app.application.finished())Fl::wait(.005);
 }

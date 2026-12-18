@@ -2,6 +2,12 @@
 
 The frequency selector is an operating aid. It does not control the radio.
 Select a row, then set the indicated dial frequency and mode on the radio.
+For a dial change alone, choose a named **Shift oscillator** preset or
+type the dial in whole Hz into **RF Shift (Hz)** on **Console** or
+**Frequencies**. Both tabs show the same value. Enter `0` for audio only.
+Shared dial frequencies have one dropdown entry. Use the station list
+to load a specific station's radio mode and related settings.
+
 A chat row also sets the modem and audio carrier. Time and LowFER rows
 leave the chat controls unchanged. The time decoders use the listed audio
 frequencies independently of the red chat marker. For USB, RF center equals dial plus audio

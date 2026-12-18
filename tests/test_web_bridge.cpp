@@ -80,6 +80,29 @@ void option_presentation() {
         "Ordinary web option inherited the discouraged selected foreground");
     state=saved;app.close();
 }
+void detached_monitor_history() {
+    Application app({});
+    app.select(ui::Field::fast_mode,"legacy");
+    app.edit(ui::Field::legacy_device,""); // No host capture during a presentation check.
+    app.activate(ui::Command::legacy_monitor);
+    web::Bridge bridge(app);
+    const auto snapshot=bridge.snapshot();
+    std::smatch id_match;
+    check(std::regex_search(snapshot,id_match,std::regex(R"regex("detachedMonitor":\{"id":"([0-9]+)")regex"))&&
+          snapshot.find("\"history\":{\"position\":0,\"maximum\":0,\"page\":96}")!=std::string::npos,
+          "Detached monitor did not expose its bounded history");
+    const auto monitor=std::stoull(id_match[1].str());
+    auto scroll=event(bridge,web::EventKind::scroll,monitor,1);
+    check(bridge.accept(scroll).accepted,"Valid detached history position rejected");
+    scroll.sequence=2;scroll.amount=-1;
+    check(!bridge.accept(scroll).accepted,"Negative detached history position accepted");
+    scroll.sequence=3;scroll.amount=1;
+    check(!bridge.accept(scroll).accepted,"Out-of-range detached history position accepted");
+    app.close_detached_monitor();bridge.snapshot();
+    scroll.sequence=4;scroll.amount=0;
+    check(!bridge.accept(scroll).accepted,"Closed monitor accepted a stale history position");
+    app.close();
+}
 void bitmap_history() {
     // The HTML backend must preserve the native producer's startup time
     // window. Fitting a partially filled history stretches its first rows.
@@ -425,7 +448,7 @@ void measured_document_geometry() {
 int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string(argv[1])=="--snapshot") {Application app({});web::Bridge bridge(app);std::cout<<bridge.snapshot(360,640);app.close();return 0;}
-        pixel_runs();bitmap_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();momentary_actions();navigation_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
+        pixel_runs();bitmap_history();detached_monitor_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();momentary_actions();navigation_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
         std::cout<<"web bridge envelopes, literal text, declarations, generations, layers and services passed\n";return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

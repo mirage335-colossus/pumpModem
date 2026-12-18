@@ -344,8 +344,9 @@ void Application::toggle(const ui::Control& declaration,bool value) {
     if(declaration.kind==ui::Kind::toggle&&accepts_input(declaration))toggle(declaration.field,value);
 }
 void Application::scroll(const ui::Control& declaration,int position,bool dragging) {
-    if(declaration.kind==ui::Kind::scrollbar&&declaration.field==ui::Field::matrix_history_scroll&&
-       accepts_input(declaration))impl_->matrix_controller.scroll_history(position,dragging);
+    if(declaration.kind!=ui::Kind::scrollbar||!accepts_input(declaration))return;
+    if(declaration.field==ui::Field::matrix_history_scroll)impl_->matrix_controller.scroll_history(position,dragging);
+    else if(declaration.field==ui::Field::legacy_history_scroll)impl_->legacy_controller.seek_history(position);
 }
 void Application::activate(ui::Command command) {
     if(closing())return;
@@ -396,6 +397,9 @@ void Application::press(const ui::Control& declaration,bool down) {
 void Application::scroll_detached_monitor(int pages) {
     if(accepts_surface(0)&&impl_->legacy_controller.monitor_open())impl_->legacy_controller.scroll_history(pages);
 }
+void Application::seek_detached_monitor(int position) {
+    if(accepts_surface(0)&&impl_->legacy_controller.monitor_open())impl_->legacy_controller.seek_history(position);
+}
 void Application::gesture(const ui::Control& declaration,ui::Command command) {
     if(command==ui::Command::none)return;
     if(command!=declaration.click&&command!=declaration.right_click&&command!=declaration.double_click&&
@@ -428,7 +432,8 @@ std::optional<DetachedMonitorPresentation> Application::detached_monitor() const
             "Legacy monitor · "+impl_->legacy_controller.bitmap_title(),"Last hovered public key",
             impl_->legacy_controller.command_label(ui::Command::legacy_quarantine_key).empty()?"Quarantine Public Key":
                 impl_->legacy_controller.command_label(ui::Command::legacy_quarantine_key),
-            accepts_surface(0)&&impl_->legacy_controller.enabled(ui::Command::legacy_quarantine_key)};
+            accepts_surface(0)&&impl_->legacy_controller.enabled(ui::Command::legacy_quarantine_key),
+            impl_->legacy_controller.field(ui::Field::legacy_history_scroll).scroll};
     }
     return {};
 }
@@ -530,8 +535,8 @@ bool Application::page_visible(ui::Page page) const {
         if(launch.simulation_only&&page==ui::Page::matrix_transmission)return false;
         if(page==ui::Page::matrix_fhss)return field(ui::Field::matrix_fhss).selected=="fake-list";
     } else if(impl_->legacy_selected()) {
-        return page==ui::Page::console||page==ui::Page::legacy_trust||page==ui::Page::legacy_map||
-            page==ui::Page::legacy_radio||page==ui::Page::legacy_practice;
+        if(page!=ui::Page::console&&page!=ui::Page::legacy_trust&&page!=ui::Page::legacy_map&&
+           page!=ui::Page::legacy_radio&&page!=ui::Page::legacy_practice)return false;
     } else return false;
     const auto& definitions=ui::pages();
     const auto found=std::find_if(definitions.begin(),definitions.end(),[&](const auto& item){return item.id==page;});

@@ -5,20 +5,41 @@ reception on the selected audio device. **Web of trust** manages independent
 Legacy signing keys. **[World map](legacy-world-map.md)** plots received
 FT8/FT4 grids and location reports such as `DE K1ABC QTH FN42` or
 `QTH 42.5N 71.2W`. Use **Frequencies** for calling and reference
-stations and **Morse practice** to key locally. Changing tabs keeps the draft.
+stations. Enable **Developer mode** to reveal **Morse practice** for
+local keying. Changing tabs keeps the draft.
 
 ## Tune and send
 
+**Modulation** lists **BPSK** first and **QPSK** second. Each group offers
+31, 63 and 125 in order. Match the other station's modulation and rate.
 The red marker starts at 1500 Hz. Click the waterfall to set the audio
-frequency or click a vertical message to select its mode and frequency together.
-Each new line gets a separate label, even at the same frequency. As more
-characters arrive, only the current line changes. Labels share vertical
-space and scroll with the audio. Use the mouse wheel or **Older** and
-**Newer** to review up to ten previous pages. **Live** returns to the
-newest page. A scrolled view stays on the same rows until they age out.
-The ring holds 1056 displayed rows, including the 96 live rows, and up to
-640 labels. Two dots indicate a shortened label. Crowded or very small plots may have too little room to show all
-of them. Refine an estimated frequency by typing in the Carrier field.
+frequency or click a vertical chat message to select its mode and frequency
+together. Read each label downward, starting with the first character at
+the top. Each new line gets a separate label, even at the same frequency.
+Long messages wrap into adjacent vertical strips. The first strip sits
+at the carrier. The next strips run toward the side with more room,
+skipping occupied frequencies. Read each from the top down. Click or
+hover over a continuation the same way as the start of the message.
+
+Drag the scrollbar up for older rows or down to the bottom to follow live
+audio. The Console and monitor share the same position. The mouse wheel
+and the Console's **Older** and **Newer** buttons move a page at a time.
+**Live** returns to the newest page and reveals messages received while
+you were reading history. A scrolled view stays on the same rows until
+they age out. The ring holds ten previous pages of audio plus 96 live
+rows (1056 rows in total).
+
+Each message shows up to 96 characters at a time. Three dots along a
+strip's bottom edge mean more text follows. Once the start of
+the message reaches the top, each step toward older rows advances the
+text by one character. When messages overlap, keep scrolling to bring
+each one to the front at its own carrier. Use the scrollbar for small
+steps or enlarge the monitor to see more at once. Message text can
+continue beyond the oldest audio. The plot retains up to 8192 filtered bytes per label,
+640 labels and 256 KiB of text in total. The horizontal transcript
+keeps received chat and on-air signature data separate from the plot.
+
+Refine an estimated frequency by typing in **Carrier (Hz)**.
 Keep the signal within the 0–3900 Hz usable range and the physical device passband. FT8 and FT4 use the
 lowest tone as their reference. Other modes use the carrier center.
 
@@ -61,8 +82,10 @@ the annotations before transmitting. Unlabelled spectrum can contain traffic.
 
 FLTK and Rev provide a detached window. Web views use a popup or a separate
 view in the original page if popups are blocked. Single-surface terminal and
-framebuffer adapters use a monitor view with a return action. The browser
-does not get host filesystem access for Legacy keys.
+framebuffer adapters use a monitor view with a return action. In these
+two views, Tab to the scrollbar and use Up/Down for individual rows,
+Page Up/Page Down for pages, Home for the oldest view and End for live.
+The browser does not get host filesystem access for Legacy keys.
 
 ## Calling frequencies and receive-only signals
 
@@ -72,8 +95,10 @@ and suggested audio frequency. Chat presets change the modulation and
 carrier. Time and LowFER presets leave the chat transmitter configured
 as before. Check the actual radio and band plan before sending.
 
-**Shift oscillator** is the external radio dial frequency. Choose a
-preset or type a custom dial in whole Hz. A 30,000,000 Hz dial and a
+**Shift oscillator** lists the external radio dial frequencies by station,
+mode or band. Choose a preset on **Frequencies** or edit **RF Shift (Hz)**
+on either **Console** or **Frequencies**. Both fields show the same dial
+in whole Hz. Enter `0` for audio only. A 30,000,000 Hz dial and a
 1000 Hz tone place the signal at 30.001000 MHz on USB and 29.999000 MHz
 on LSB. AM and FM show the dial as the RF carrier. The app displays RF
 and audio tuning separately. Set the IC-7100 manually. No CAT or CI-V
@@ -111,7 +136,8 @@ stream. Click a receive-only label to inspect it without retuning chat.
 
 ## Morse practice
 
-Open **Morse practice**. Press and hold the on-screen straight key, or
+Enable **Developer mode** and open **Morse practice**. Press and hold
+the on-screen straight key, or
 focus it and hold **Space**. Release to end the mark. The speed sets
 the dot and dash timing shown beside the key. Watch the current dots
 and dashes, then pause to see the decoded character. **Dot** and **Dash**
@@ -123,6 +149,7 @@ and enable **Local sidetone** to hear the key. Keep the output away from
 the radio input and disable VOX. A computer's default playback device can
 be a radio. Practice never submits the draft, keys PTT or sends a chat
 message. Leaving this page stops the sidetone and releases the key.
+Turning off **Developer mode** during practice also returns to **Console**.
 A three-second watchdog limits a stuck key. Practice requests short playback
 buffers. Actual key-to-speaker delay also depends on the audio driver, mixer
 and output device. For ordinary Morse chat,

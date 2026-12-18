@@ -14,6 +14,7 @@ public:
     void selected(bool);
     void practice_page(bool);
     void scroll_history(int pages);
+    void seek_history(int position);
     audio::CaptureMonitor observer() const;
     bool monitor_open() const;
     void close_monitor();

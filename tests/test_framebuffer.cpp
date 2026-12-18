@@ -241,9 +241,18 @@ void pixel_interaction() {
     app.edit(edit.field,"restricted");select_all(session);input(session,"current");require(app.field(edit.field).text=="current","authoritative editor refresh failed");
     app.close();
 }
+// These are presentation tests. Reject capture at session validation so
+// switching modems never opens a real microphone or a host sound server.
+void select_legacy_without_audio(Application& app) {
+    app.select(ui::Field::fast_mode,"legacy");
+    app.edit(ui::Field::legacy_device,"");
+}
 void momentary_action() {
     Launch launch;launch.smoke=true;Application app(launch);
-    app.select(ui::Field::fast_mode,"legacy");app.navigate(ui::Page::legacy_practice);
+    select_legacy_without_audio(app);
+    app.toggle(ui::Field::developer_mode,false);
+    require(!app.page_visible(ui::Page::legacy_practice),"Practice visible outside Developer mode");
+    app.toggle(ui::Field::developer_mode,true);app.navigate(ui::Page::legacy_practice);
     framebuffer::Session session(app);session.resize({1600,1200,{6,18}});session.tick();
     const auto key_label=std::find_if(session.scene().primitives.begin(),session.scene().primitives.end(),[](const auto& p) {
         return p.kind==surface::Primitive::Kind::text&&p.text=="Straight key · hold Space";
@@ -256,11 +265,45 @@ void momentary_action() {
     key(session,surface::Key::space);require(status("Key down"),"Space did not hold practice key");
     surface::Event repeat;repeat.key=surface::Key::space;repeat.repeat=true;send(session,repeat);
     require(status("Key down"),"repeated Space changed held key");
+    app.toggle(ui::Field::developer_mode,false);
+    require(app.page()==ui::Page::console&&!app.page_visible(ui::Page::legacy_practice)&&status("Key up"),
+        "Disabling Developer mode left the practice key held");
+    app.toggle(ui::Field::developer_mode,true);app.navigate(ui::Page::legacy_practice);session.tick();
+    key(session,surface::Key::space);
     surface::Event lost;lost.type=surface::Event::Type::focus_lost;send(session,lost);
     require(status("Key up"),"focus loss stuck practice key");
     key(session,surface::Key::space);
     surface::Event up;up.type=surface::Event::Type::key_up;up.key=surface::Key::space;send(session,up);
     require(status("Key up"),"Space release stuck practice key");
+    app.close();
+}
+void detached_monitor_scrollbar() {
+    Launch launch;launch.smoke=true;Application app(launch);
+    select_legacy_without_audio(app);
+    app.activate(ui::Command::legacy_monitor);
+    require(app.detached_monitor().has_value(),"detached monitor did not open");
+    framebuffer::Session session(app,false);session.resize({1200,1048,{6,18}});session.tick();
+    const auto& primitives=session.scene().primitives;
+    const auto plot=std::find_if(primitives.begin(),primitives.end(),[](const auto& p) {
+        return p.kind==surface::Primitive::Kind::bitmap;
+    });
+    require(plot!=primitives.end(),"detached plot missing");
+    const auto bounds=plot->bounds;
+    const int track_x=bounds.x+bounds.w+4;
+    const auto before=app.field(ui::Field::legacy_carrier).text;
+    const auto track=std::find_if(primitives.begin(),primitives.end(),[&](const auto& p) {
+        return p.kind==surface::Primitive::Kind::fill&&p.bounds.x==track_x&&
+               p.bounds.y==bounds.y&&p.bounds.h==bounds.h;
+    });
+    require(track!=primitives.end(),"detached scrollbar missing");
+    click(session,track_x+2,bounds.y+bounds.h/2);
+    surface::Event move;move.type=surface::Event::Type::pointer_move;
+    move.x=bounds.x+10;move.y=bounds.y+10;send(session,move);
+    click(session,move.x,move.y,surface::Event::Type::pointer_up);
+    key(session,surface::Key::home);key(session,surface::Key::end);
+    require(app.field(ui::Field::legacy_carrier).text==before,
+        "dragging the detached scrollbar retuned the modem");
+    require(app.detached_monitor().has_value(),"scrollbar closed the detached monitor");
     app.close();
 }
 void pixel_presets() {
@@ -450,7 +493,8 @@ void mfd_choose(framebuffer::Session& session,std::string_view bank,std::string_
 }
 void mfd_tuning_and_pages() {
     require(framebuffer::Config{}.mfd&&framebuffer::Config{}.color&&framebuffer::Config{}.mfd_buttons==5,"MFD/color defaults");
-    Launch launch;launch.smoke=true;Application app(launch);app.select(ui::Field::fast_mode,"fast");
+    Launch launch;launch.smoke=true;Application app(launch);
+    select_legacy_without_audio(app);app.select(ui::Field::fast_mode,"fast");
     framebuffer::Session session(app);session.resize({1480,1220,{8,18}});session.tick();
     const auto page=app.page();
     require(mfd_status(session).find("Fast Mdm")!=std::string::npos,"MFD selected modem");
@@ -561,7 +605,7 @@ void mfd_input_and_modality() {
     app.close();
 }
 void mfd_three_buttons() {
-    Launch launch;launch.smoke=true;Application app(launch);app.select(ui::Field::fast_mode,"legacy");
+    Launch launch;launch.smoke=true;Application app(launch);select_legacy_without_audio(app);
     framebuffer::Session session(app,true,3);session.resize({1480,1220,{8,18}});session.tick();
     bezel(session,2);require(app.field(ui::Field::fast_mode).selected=="fast","3-key decrement");
     bezel(session,3);require(app.field(ui::Field::fast_mode).selected=="legacy","3-key increment");
@@ -586,7 +630,9 @@ void mfd_operating_subset() {
     };
     for(bool developer:{false,true})for(const auto& inventory:inventories) {
         const auto* modem=inventory.modem;
-        app.select(ui::Field::fast_mode,modem);app.toggle(ui::Field::developer_mode,developer);session.tick();
+        if(std::string_view(modem)=="legacy")select_legacy_without_audio(app);
+        else app.select(ui::Field::fast_mode,modem);
+        app.toggle(ui::Field::developer_mode,developer);session.tick();
         for(const auto* bank:{"TUNE","ACTIONS"}) {
             for(int n=0;n<2&&!mfd_status(session).starts_with(bank);++n)bezel(session,1);
             auto expected=std::string_view(bank)=="TUNE"?inventory.tune:inventory.actions;
@@ -633,6 +679,6 @@ void mfd_operating_subset() {
 
 }
 int main() {
-    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();momentary_action();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
+    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();momentary_action();detached_monitor_scrollbar();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

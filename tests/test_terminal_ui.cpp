@@ -292,6 +292,27 @@ void document_resize_scroll() {
     app.close();
 }
 
+void detached_waterfall() {
+    Launch launch;launch.smoke=true;
+    Application app(launch);app.select(ui::Field::fast_mode,"legacy");
+    app.edit(ui::Field::legacy_device,""); // No host capture during a presentation check.
+    app.activate(ui::Command::legacy_monitor);
+    terminal::Session session(app);session.resize({80,32,{1,1}});session.tick();
+    const auto track=find(session,"|").bounds;
+    check(track.x==79&&track.w==1,"Detached history has no dedicated terminal column");
+    const auto carrier=app.field(ui::Field::legacy_carrier).text;
+    click(session,track.x,track.y);
+    terminal::Event move;move.type=terminal::Event::Type::pointer_move;
+    move.x=20;move.y=10;session.input(move);
+    move.type=terminal::Event::Type::pointer_up;session.input(move);
+    session.input(key(terminal::Key::home));session.input(key(terminal::Key::end));
+    check(app.detached_monitor()&&app.field(ui::Field::legacy_carrier).text==carrier,
+          "Scrollbar input retuned or closed the terminal monitor");
+    session.input(key(terminal::Key::tab));session.input(key(terminal::Key::enter));
+    check(app.detached_monitor().has_value(),"Tab after the history track skipped Return to modem");
+    find(session,"Modulation");
+    app.close();
+}
 void draft_submit_shortcuts() {
     for(bool legacy:{false,true}) {
         Launch launch;launch.simulation=true;launch.smoke=true; // Suppress asynchronous device discovery; never start smoke.
@@ -480,6 +501,6 @@ void path_dialog_policy() {
 }
 }
 int main() {
-    try {styled_text_presentation();shared_record_layout();record_scrolling();shared_layout_changes();disabled_editor_presentation();option_presentation();editing_and_security();editable_presets();focus_choices_and_scroll();focus_boundaries();incremental_page_scroll();document_resize_scroll();draft_submit_shortcuts();path_dialog_policy();plot_expansion();overlay_focus_policy();popup_binding_identity();empty_record_placeholder();std::cout<<"Terminal UI interaction checks passed\n";return 0;}
+    try {styled_text_presentation();shared_record_layout();record_scrolling();shared_layout_changes();disabled_editor_presentation();option_presentation();editing_and_security();editable_presets();focus_choices_and_scroll();focus_boundaries();incremental_page_scroll();document_resize_scroll();detached_waterfall();draft_submit_shortcuts();path_dialog_policy();plot_expansion();overlay_focus_policy();popup_binding_identity();empty_record_placeholder();std::cout<<"Terminal UI interaction checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

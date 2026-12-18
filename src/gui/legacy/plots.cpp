@@ -6,68 +6,125 @@
 #include <complex>
 #include <deque>
 #include <numbers>
+#include <ranges>
 #include <unordered_map>
 namespace datapump::gui::legacy_ui {
 namespace {
-// The label reads from top to bottom, with each glyph rotated clockwise.
-// Labels stay on their frequency and move down only when another label
-// occupies the same space. The newest entries should be supplied first.
-struct Label {
-    unsigned x,y,w,h,characters;
-    std::size_t annotation;
+// Each strip reads downward. Reserve the carrier positions first, then
+// wrap the rest into free neighbouring strips. When a message's anchor
+// passes above the viewport, one more history row advances its first
+// visible character by one. Even a crowded strip can reveal its entire text.
+constexpr int glyph_w=8,glyph_h=18,padding=2,marker_height=9;
+constexpr int strip_width=glyph_h+2*padding;
+constexpr int page_rows=Waterfall::history_capacity;
+constexpr int page_chars=page_rows;
+struct Segment {
+    std::uint64_t row;
+    int first,end;
+    // Hold the visible prefix during inspection. Filters and key revocation
+    // still apply immediately, even when a message has stopped growing.
+    int inspected_end=0,order=0,delay=0;
+    int visible_end(int offset) const {return offset?std::min(end,inspected_end):end;}
 };
-constexpr unsigned glyph_w=8,glyph_h=18,padding=2,marker_height=9;
+using Anchors=std::vector<std::vector<Segment>>;
+struct Label {
+    int x,y,h;
+    std::size_t annotation;
+    int first;
+    bool overflow=false;
+};
 unsigned frequency_x(double hz,unsigned width) {
     if(width<2||!std::isfinite(hz))return 0;
     return static_cast<unsigned>(std::lround(std::clamp(hz,0.,4000.)*(width-1)/4000.));
 }
+bool displayable(const Annotation& message,std::uint64_t age) {
+    return message.visible&&!message.text.empty()&&age<Waterfall::retained_rows&&
+        message.config.carrier_hz>=0&&message.config.carrier_hz<=4000;
+}
 std::vector<Label> label_layout(const std::vector<Annotation>& messages,
-                               const std::vector<std::uint64_t>& rows,std::uint64_t current_row,
-                               unsigned width,unsigned height) {
+                               const Anchors& anchors,std::uint64_t current_row,
+                               int offset,int width,int height) {
     std::vector<Label> labels;
-    if(width<glyph_h+2*padding||height<marker_height+glyph_w+2*padding)return labels;
-    const unsigned w=glyph_h+2*padding;
-    const auto label_x=[&](const Annotation& message) {
-        const unsigned center=frequency_x(message.config.carrier_hz,width);
-        return std::min(center>w/2?center-w/2:0,width-w);
+    const int usable=height-marker_height;
+    if(width<strip_width||usable<glyph_w+2*padding)return labels;
+    struct Chunk {
+        int x,y,first,end;
+        std::size_t annotation;
+        bool continues;
+        int order;
+        std::size_t last_label=std::string::npos;
     };
+    std::vector<Chunk> chunks;
     for(std::size_t i=0;i<messages.size();++i) {
         const auto& message=messages[i];
-        if(!message.visible||message.text.empty()||!std::isfinite(message.config.carrier_hz)||
-           message.config.carrier_hz<0||message.config.carrier_hz>4000||rows[i]>current_row)continue;
-        const auto age=current_row-rows[i];
-        if(age>=Waterfall::history_capacity)continue;
-        auto count=static_cast<unsigned>(std::min<std::size_t>(64,message.text.size()));
-        const unsigned x=label_x(message);
-        // A long new line must leave room for recent observations sharing
-        // its frequency. Isolated messages can use the full plot height.
-        unsigned sharing=1;
-        for(std::size_t j=i+1;j<messages.size()&&sharing<3;++j) {
-            const auto& older=messages[j];
-            if(!older.visible||older.text.empty()||rows[j]>current_row||current_row-rows[j]>=Waterfall::history_capacity||
-               !std::isfinite(older.config.carrier_hz)||older.config.carrier_hz<0||older.config.carrier_hz>4000)continue;
-            const auto other=label_x(older);
-            if(x<other+w+1&&other<x+w+1)++sharing;
+        for(const auto& segment:std::views::reverse(anchors[i])) {
+            const auto age=current_row-segment.row;
+            if(!displayable(message,age))continue;
+            const int x=std::clamp(int(frequency_x(message.config.carrier_hz,width))-strip_width/2,0,width-strip_width);
+            const int end=segment.visible_end(offset);
+            // Keep ordinary labels with their audio. Every segment also
+            // gets an interval with first claim on its own carrier. This
+            // makes a completely covered message reachable by scrolling.
+            const int reading=offset-int(age)-segment.delay;
+            const bool priority=reading>=0&&reading<end-segment.first;
+            const int relative=priority?-reading:int(age)-offset;
+            const int first=segment.first+std::max(0,-relative);
+            if(first>=end||relative>=page_rows)continue;
+            const int y=std::max(marker_height,relative*height/page_rows);
+            chunks.push_back({x,y,first,std::min(end,first+page_chars),i,end>first+page_chars,
+                              priority?-1:segment.order});
         }
-        unsigned y=std::max(marker_height,static_cast<unsigned>(age*height/Waterfall::history_capacity));
-        unsigned characters=0,h=0;
-        for(;;) {
-            if(y>=height||height-y<2*padding+glyph_w)break;
-            const auto lane_height=(height-y+2)/sharing;
-            const unsigned budget=lane_height>2*padding+2?(lane_height-2*padding-2)/glyph_w:0;
-            characters=std::min(count,std::max(1U,budget));
-            h=characters*glyph_w+2*padding;
-            unsigned next=y;
+    }
+    std::ranges::sort(chunks,{},&Chunk::order);
+    const auto overlaps=[](int x,int other){return std::abs(x-other)<strip_width+1;};
+    const auto place=[&](Chunk& chunk,int x,int y,int count) {
+        const int h=count*glyph_w+2*padding;
+        chunk.last_label=labels.size();
+        labels.push_back({x,y,h,chunk.annotation,chunk.first});
+        chunk.first+=count;
+    };
+    const int max_strips=usable/(glyph_w+2*padding+2);
+    for(std::size_t index=0;index<chunks.size();++index) {
+        auto& chunk=chunks[index];
+        // Keep recent receptions at the same carrier independently selectable.
+        int sharing=1;
+        for(std::size_t j=index+1;j<chunks.size()&&sharing<max_strips;++j)
+            if(overlaps(chunk.x,chunks[j].x)&&std::abs(chunk.y-chunks[j].y)<usable)++sharing;
+        int y=chunk.y;
+        const int end=chunk.y+usable;
+        while(y+glyph_w+2*padding<=end&&y<height) {
+            const int count=std::min(chunk.end-chunk.first,std::max(1,((end-y+2)/sharing-2*padding-2)/glyph_w));
+            int next=y;
+            // Skip a whole run of occupied strips in one pass. Recheck
+            // the fit if the remaining space or label order changed.
             for(const auto& previous:labels) {
-                if(x<previous.x+previous.w+1&&previous.x<x+w+1&&
-                   y<previous.y+previous.h+1&&previous.y<y+h+1)
+                if(overlaps(chunk.x,previous.x)&&next<previous.y+previous.h+1&&
+                   previous.y<next+count*glyph_w+2*padding+1)
                     next=std::max(next,previous.y+previous.h+2);
             }
-            if(next==y)break;
+            if(next==y) {place(chunk,chunk.x,y,count);break;}
             y=next;
-            characters=0; // Recompute the remaining space after each collision.
         }
-        if(characters&&y<=height&&h<=height-y)labels.push_back({x,y,w,h,characters,i});
+    }
+    // Prefer one consistent direction, moving into the larger free side.
+    // Occupied strips, including other stations' primary labels, take priority.
+    for(auto& chunk:chunks) {
+        const int direction=chunk.x<(width-strip_width)/2?1:-1;
+        const int capacity=(usable-2*padding)/glyph_w;
+        for(int side:{direction,-direction}) {
+            const int step=side*(strip_width+2);
+            for(int x=chunk.x+step;chunk.first<chunk.end&&x>=0&&x+strip_width<=width;x+=step) {
+                const int count=std::min(capacity,chunk.end-chunk.first);
+                const int bottom=chunk.y+count*glyph_w+2*padding;
+                if(std::ranges::any_of(labels,[&](const auto& prior) {
+                    return overlaps(x,prior.x)&&chunk.y<prior.y+prior.h+1&&prior.y<bottom+1;
+                }))continue;
+                place(chunk,x,chunk.y,count);
+            }
+        }
+        // Mark a continuation without replacing any received characters.
+        if((chunk.continues||chunk.first<chunk.end)&&chunk.last_label!=std::string::npos)
+            labels[chunk.last_label].overflow=true;
     }
     return labels;
 }
@@ -85,9 +142,44 @@ unsigned glyph_coverage(unsigned char ch,unsigned x,unsigned y) {
 struct Waterfall::Frame {
     std::deque<std::array<float,256>> rows;
     std::vector<Annotation> messages;
-    std::vector<std::uint64_t> message_rows;
+    Anchors anchors;
     std::uint64_t current_row=0;
-    std::size_t offset=0;
+    int offset=0;
+    void arrange() {
+        // A message may be taller than the separation between signals.
+        // Assign non-overlapping reading intervals in capture order. Keep
+        // the tie-break order when a growing line moves to the front of
+        // live traffic. Delay is measured from the original audio row.
+        std::vector<Segment*> segments;
+        int order=0;
+        for(std::size_t i=0;i<messages.size();++i)for(auto& s:std::views::reverse(anchors[i])) {
+            if(!offset)s.order=order++;
+            if(displayable(messages[i],current_row-s.row)&&s.visible_end(offset)>s.first)
+                segments.push_back(&s);
+        }
+        std::ranges::sort(segments,[](const Segment* a,const Segment* b) {
+            return a->row==b->row?a->order<b->order:a->row>b->row;
+        });
+        int next=0;
+        for(auto* segment:segments) {
+            const int age=int(current_row-segment->row);
+            next=std::max(next,age);
+            segment->delay=next-age;
+            next+=segment->visible_end(offset)-segment->first;
+        }
+    }
+    int maximum() const {
+        int limit=std::max(0,int(rows.size())-page_rows);
+        for(std::size_t i=0;i<messages.size();++i)for(const auto& segment:anchors[i]) {
+            const auto age=current_row-segment.row;
+            if(!displayable(messages[i],age))continue;
+            // A strip may only fit a single character on one of the two
+            // displays. Let the thumb reach the last character directly.
+            const int length=segment.visible_end(offset)-segment.first;
+            if(length>0)limit=std::max(limit,int(age)+segment.delay+length-1);
+        }
+        return limit;
+    }
     double carrier_hz=1500;
     bool active=false,transmitting=false;
 };
@@ -95,8 +187,11 @@ Waterfall::Waterfall():frame_(std::make_shared<Frame>()) {}
 void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages) {
     // Bound retained display data even if a producer presents a large batch.
     if(messages.size()>annotation_capacity)messages.resize(annotation_capacity);
+    std::size_t remaining=text_budget;
     for(auto& message:messages) {
-        if(message.text.size()>256)message.text.resize(256);
+        const auto limit=std::min(message_limit,remaining);
+        if(message.text.size()>limit)message.text.resize(limit);
+        remaining-=message.text.size();
         if(message.key.size()>256)message.key.resize(256);
     }
     if(!std::isfinite(carrier_hz))carrier_hz=1500;
@@ -110,17 +205,32 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages) {
     if(carrier_hz==frame_->carrier_hz&&messages.size()==frame_->messages.size()&&
        std::equal(messages.begin(),messages.end(),frame_->messages.begin(),same))return;
     auto next=std::make_shared<Frame>(*frame_);
-    next->message_rows.clear();
+    next->anchors.clear();
     std::vector<bool> used(frame_->messages.size());
     std::unordered_map<std::uint64_t,std::size_t> prior;
     for(std::size_t i=0;i<frame_->messages.size();++i)
         if(frame_->messages[i].serial)prior.emplace(frame_->messages[i].serial,i);
     for(const auto& message:messages) {
-        auto row=frame_->current_row;
+        const auto row=frame_->current_row;
+        auto& anchors=next->anchors.emplace_back();
+        const auto end=int(message.text.size());
         // Hiding, blocking or downgrading a label must not make an old
         // observation appear live again when its visibility changes.
         const auto retain=[&](std::size_t i) {
-            if(message.updates==frame_->messages[i].updates)row=frame_->message_rows[i];
+            const auto& previous=frame_->messages[i];
+            if(message.updates==previous.updates||message.text.starts_with(previous.text)) {
+                anchors=frame_->anchors[i];
+                if(message.updates!=previous.updates&&row-anchors.back().row>=history_capacity) {
+                    // The earlier part of this stream has moved off Live.
+                    // Give only the arriving suffix a fresh anchor and keep
+                    // the prior text in place for as long as its audio lasts.
+                    std::erase_if(anchors,[&](const Segment& s){return row-s.row>=retained_rows;});
+                    anchors.push_back({row,int(previous.text.size()),end});
+                } else {
+                    while(anchors.size()>1&&anchors.back().first>=end)anchors.pop_back();
+                    anchors.back().end=end;
+                }
+            }
             used[i]=true;
         };
         if(message.serial) {
@@ -131,15 +241,20 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages) {
                 retain(i);break;
             }
         }
-        next->message_rows.push_back(row);
+        if(anchors.empty())anchors.push_back({row,0,end});
     }
     next->carrier_hz=carrier_hz;next->messages=std::move(messages);
+    next->arrange();
+    if(next->offset) {
+        next->offset=std::min(next->offset,next->maximum());
+        if(!next->offset)next->arrange();
+    }
     frame_=std::move(next);++revision_;
 }
 std::optional<Annotation> Waterfall::hit(unsigned x,unsigned y,unsigned width,unsigned height) const {
     if(x>=width||y>=height||width>16384||height>16384)return {};
-    for(const auto& label:label_layout(frame_->messages,frame_->message_rows,frame_->current_row-frame_->offset,width,height))
-        if(x>=label.x&&x<label.x+label.w&&y>=label.y&&y<label.y+label.h)
+    for(const auto& label:label_layout(frame_->messages,frame_->anchors,frame_->current_row,frame_->offset,width,height))
+        if(int(x)>=label.x&&int(x)<label.x+strip_width&&int(y)>=label.y&&int(y)<label.y+label.h)
             return frame_->messages[label.annotation];
     return {};
 }
@@ -172,22 +287,30 @@ bool Waterfall::update(std::span<const float> samples,std::uint64_t audio_revisi
         next->rows.push_back(bins);++next->current_row;audio_revision_=audio_revision;have_audio_revision_=true;last_update_=now;
         // A historical view remains on the same samples as live audio arrives.
         // Once the oldest retained page expires, keep the nearest available page.
-        if(next->offset)next->offset=std::min(next->offset+1,
-            next->rows.size()>history_capacity?next->rows.size()-history_capacity:0);
+        if(next->offset)next->offset=std::min(next->offset+1,next->maximum());
     }
     frame_=std::move(next);++revision_;return true;
 }
 std::size_t Waterfall::history_size() const {return frame_->rows.size();}
 bool Waterfall::scroll(int pages) {
-    const auto limit=frame_->rows.size()>history_capacity?frame_->rows.size()-history_capacity:0;
-    const auto next=static_cast<std::size_t>(std::clamp(
-        static_cast<std::int64_t>(frame_->offset)+static_cast<std::int64_t>(pages)*static_cast<std::int64_t>(history_capacity),
-        std::int64_t{0},static_cast<std::int64_t>(limit)));
+    const int limit=(maximum()+page_rows-1)/page_rows;
+    const int delta=std::clamp(pages,-limit,limit)*page_rows;
+    return seek(position()-delta);
+}
+int Waterfall::maximum() const {return frame_->maximum();}
+int Waterfall::position() const {return maximum()-frame_->offset;}
+bool Waterfall::seek(int position) {
+    const int limit=maximum(),next=limit-std::clamp(position,0,limit);
     if(next==frame_->offset)return false;
     auto updated=std::make_shared<Frame>(*frame_);
-    updated->offset=next;frame_=std::move(updated);++revision_;return true;
+    if(!frame_->offset&&next) {
+        for(auto& line:updated->anchors)for(auto& segment:line)segment.inspected_end=segment.end;
+    }
+    updated->offset=next;
+    if(!next)updated->arrange();
+    frame_=std::move(updated);++revision_;return true;
 }
-bool Waterfall::live() {return scroll(-static_cast<int>(scrollback_pages+1));}
+bool Waterfall::live() {return seek(maximum());}
 void Waterfall::clear() {
     auto next=std::make_shared<Frame>();
     next->carrier_hz=frame_->carrier_hz;
@@ -200,8 +323,9 @@ void Waterfall::clear() {
     ++revision_;
 }
 std::size_t Waterfall::pages_back() const {return (frame_->offset+history_capacity-1)/history_capacity;}
-bool Waterfall::can_scroll_back() const {return frame_->rows.size()>history_capacity&&frame_->offset<frame_->rows.size()-history_capacity;}
+bool Waterfall::can_scroll_back() const {return position()>0;}
 std::string Waterfall::caption() const {
+    if(frame_->offset&&frame_->offset>=int(frame_->rows.size()))return "Message continuation · no older audio";
     if(frame_->rows.empty())return "Waiting for audio · 0–4 kHz";
     if(frame_->offset)return "0–4 kHz · History · "+std::to_string(pages_back())+" page(s) back";
     return "0–4 kHz · −120…0 dBFS · newest at top";
@@ -218,7 +342,7 @@ BitmapSource Waterfall::source() const {
         const auto format=r.monochrome?PixelFormat::mono1:color?PixelFormat::rgb24:PixelFormat::gray8;
         const auto width=std::min(r.damage.width,r.width-r.damage.x),height=std::min(r.damage.height,r.height-r.damage.y);
         std::vector<unsigned char> row(pixel_row_bytes(width,format));
-        const auto labels=label_layout(frame->messages,frame->message_rows,frame->current_row-frame->offset,r.width,r.height);
+        const auto labels=label_layout(frame->messages,frame->anchors,frame->current_row,frame->offset,r.width,r.height);
         const auto marker=frequency_x(frame->carrier_hz,r.width);
         constexpr unsigned bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
         for(unsigned y=r.damage.y;y<r.damage.y+height;++y) {
@@ -259,20 +383,21 @@ BitmapSource Waterfall::source() const {
                 }
             }
             for(const auto& label:labels) {
-                if(y<label.y||y>=label.y+label.h)continue;
+                if(int(y)<label.y||int(y)>=label.y+label.h)continue;
                 const auto& annotation=frame->messages[label.annotation];
                 const bool authenticated=!annotation.key.empty();
                 const auto text=authenticated?theme::auth_text:theme::unsigned_text;
-                for(unsigned x=label.x;x<label.x+label.w;++x) {
-                    const auto dx=x-label.x,dy=y-label.y;
-                    if(authenticated&&(dx==0||dy==0||dx+1==label.w||dy+1==label.h)) {
+                for(int x=label.x;x<label.x+strip_width;++x) {
+                    const int dx=x-label.x,dy=int(y)-label.y;
+                    if(label.overflow&&dy==label.h-2&&(dx==5||dx==10||dx==15)) {
+                        ink(x,text,255);
+                    } else if(authenticated&&(dx==0||dy==0||dx+1==strip_width||dy+1==label.h)) {
                         ink(x,theme::auth_outline,255);
                     } else {
                         unsigned coverage=0;
                         if(dx>=padding&&dx<padding+glyph_h&&dy>=padding&&dy<label.h-padding) {
-                            const unsigned offset=dy-padding,index=offset/glyph_w;
-                            const bool clipped=label.characters<annotation.text.size()&&label.characters>=4;
-                            const auto ch=clipped&&index+2>=label.characters?'.':annotation.text[index];
+                            const int offset=dy-padding;
+                            const auto ch=annotation.text[label.first+offset/glyph_w];
                             coverage=glyph_coverage(static_cast<unsigned char>(ch),dx-padding,offset%glyph_w);
                         }
                         const auto blend=[coverage](unsigned char component) {

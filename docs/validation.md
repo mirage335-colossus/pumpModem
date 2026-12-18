@@ -60,6 +60,44 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Legacy controls and waterfall scrollback on 18 December 2026
+
+The [Legacy controls](legacy-modem.md#tune-and-send) were checked on
+Linux with local native builds. Checks cover shared dial edits, named
+presets with multiple stations, unselectable modulation headings and
+releasing a held key when Developer mode is switched off. The signed
+BPSK125 playback fixture exercised row-level seeking and return to Live
+before hover and tuning. The signature test also used a multiline body
+longer than the old 256-byte cutoff and a conflicting unsigned preview.
+
+The initial layout could show only 39 of 96 characters in the third
+co-channel message at 365 × 150. The ten-page audio limit
+also hid the tail of a message anchored 1000 rows back. The scroll range
+now includes the last character of each retained segment. Pixel and hit
+tests checked all 96 positions for each of three co-channel messages at
+365 × 150 and seven at 400 × 320. Advancing all messages together still
+left only 18 characters reachable on the eleventh strip at 365 × 150.
+Each retained segment now gets priority at its carrier in turn. Checks
+covered every character and signer in both the 11- and 16-message cases,
+new and growing messages during inspection, an anchor 1000 rows back
+and selected glyphs through byte 8192 of a synthetic signed label.
+This tests display capacity.
+The wire framing limit still applies to actual messages.
+
+One framebuffer run stalled in the ALSA PulseAudio plugin while an MFD
+presentation fixture opened the default capture device. The affected
+fixtures now leave the device empty so validation rejects capture before
+it opens. Both framebuffer and terminal UI passed five consecutive runs.
+This does not establish physical microphone or speaker behavior.
+
+The full Legacy group (37) and shared contract group (26) passed during
+development. After the final layout changes the affected native plot,
+signed playback, key, layout, framebuffer, terminal and web tests passed.
+Both FLTK virtual-display checks passed. The Rev build and three Rev
+component tests passed without an interactive Rev session. The rebuilt
+browser application passed five WebAssembly checks. The separate
+Fast-only `wasm_live` check was outside this Legacy UI change.
+
 ### Legacy radio monitoring and practice on 18 December 2026
 
 The local Linux checks used native C++ on a Ryzen 5 PRO 5650U with about

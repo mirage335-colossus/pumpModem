@@ -533,6 +533,8 @@ std::string Bridge::snapshot(int width,int height) {
             <<",\"quarantineLabel\":"<<json_string(monitor->quarantine_label)
             <<",\"quarantineEnabled\":"<<(monitor->quarantine_enabled?"true":"false")
             <<",\"caption\":"<<json_string(picture.caption)
+            <<",\"history\":{\"position\":"<<monitor->history.position
+            <<",\"maximum\":"<<monitor->history.maximum<<",\"page\":"<<monitor->history.page<<'}'
             <<",\"wheel\":{\"up\":"<<(monitor->plot.wheel_up!=ui::Command::none?"true":"false")
             <<",\"down\":"<<(monitor->plot.wheel_down!=ui::Command::none?"true":"false")<<'}'
             <<",\"pointerRevision\":"<<identifier(picture.revision)<<",\"bitmap\":";
@@ -662,6 +664,10 @@ Result Bridge::accept(const Event& e) {
                (e.amount>0?monitor->plot.wheel_up:monitor->plot.wheel_down)==ui::Command::none)
                 return reject("Invalid monitor wheel amount");
             s.app.scroll_detached_monitor(e.amount);return {true,{}};
+        }
+        if(e.kind==EventKind::scroll) {
+            if(e.amount<0||e.amount>monitor->history.maximum)return reject("Invalid monitor history position");
+            s.app.seek_detached_monitor(e.amount);return {true,{}};
         }
         if(e.kind!=EventKind::pointer)return reject("Input kind does not match monitor");
         const auto position=pointer(e.value);

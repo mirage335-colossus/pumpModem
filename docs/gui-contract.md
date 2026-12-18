@@ -16,13 +16,26 @@ settings. Mode changes and pending key loads preserve active intent without
 starting a session with a different key. Robust Modem is retired. See the
 [retirement record](robust-retirement.md).
 
-Legacy has **Console**, **Web of trust**, **World map**, **Frequencies** and **Morse practice** tabs. Frequency, callsign,
-signing identity, draft, receive policy and trust handling belong to the shared
-controller. The [Legacy guide](legacy-modem.md) describes the visible behavior.
+Legacy has **Console**, **Web of trust**, **World map** and **Frequencies**
+tabs. **Developer mode** adds **Morse practice**. Turning it off during
+practice releases the key, stops the sidetone and returns to **Console**.
+**Modulation** starts with separate BPSK and QPSK groups, each ordered
+31, 63, 125. Group headings cannot be selected. **RF Shift (Hz)** on
+**Console** and **Frequencies** edits one shared external dial. Each named
+shift oscillator preset identifies one dial even when several stations
+share it. Frequency, callsign, signing identity, draft, receive policy and
+trust handling belong to the shared controller. The
+[Legacy guide](legacy-modem.md) describes the visible behavior.
 On-air signature and key data remains visible in the bounded transcript.
 Received wire text uses the ordinary display filter and never carries a
 signer identity. The verified copy has its own span. Each completed line
-keeps its own waterfall label, even when a later line repeats it.
+keeps its own waterfall label, even when a later line repeats it. Text
+reads downward from the first character at the top. A continuation refers
+to the same message for tuning and signer lookup. The waterfall rotates
+the shared glyphs clockwise and keeps the ordinary horizontal transcript.
+[Yu et al. (2010)](https://pubmed.ncbi.nlm.nih.gov/20462322/) found that
+horizontal English was faster to read than rotated or vertically stacked
+letters in their reading tasks. The study did not test radio displays.
 Spectrum hits refer to the same immutable revision and sample extent that
 the adapter painted. Text hits carry a byte offset into a specific filtered
 transcript revision. Stale hits cannot select a replacement signer. A verified
@@ -30,6 +43,13 @@ message carries a trusted fingerprint, while display filenames are obtained
 locally. Revocation removes the style and hover target from retained messages.
 Receive-only signal annotations have no chat tuning target. The main and
 detached waterfalls share a bounded history and one scroll position.
+Both scrollbars seek by row, with the oldest view at the top and live
+reception at the bottom. Once the first character reaches the top, one
+row advances the label by one character. The range includes the last
+character of each retained segment, including continuations past the end
+of recorded audio. Incoming rows preserve a historical view until its
+contents expire. New text waits for Live. Visibility and trust changes
+apply immediately.
 Momentary controls declare separate press and release commands. Adapters
 suppress repeated key-down events and release on focus loss, cancellation
 or withdrawal. The straight key is scoped to the practice page. Its audio

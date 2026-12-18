@@ -306,6 +306,16 @@ void signed_live() {
           controller.field(F::legacy_map_detail).text.find("FN42")!=std::string::npos&&
           controller.field(F::legacy_map_detail).text.find(peer.filename)!=std::string::npos,
           "Off-tuned signed coordinates were missing, duplicated or attributed to the wrong key");
+    const auto history=controller.field(F::legacy_history_scroll).scroll;
+    check(history.maximum>=5&&history.position==history.maximum&&history.page==96,
+          "Received audio did not advance the live history thumb");
+    controller.seek_history(history.maximum-5);
+    check(controller.field(F::legacy_history_scroll).scroll.position==history.maximum-5&&
+          controller.enabled(C::legacy_live)&&controller.bitmap_title().starts_with("History"),
+          "A row-level history seek was rounded to a page");
+    controller.activate(C::legacy_live);
+    check(controller.field(F::legacy_history_scroll).scroll.position==history.maximum&&!controller.enabled(C::legacy_live),
+          "Live did not restore the scrollbar position");
     // The plotted annotation must carry the discovered physical frequency,
     // and clicking it must select that mode and carrier.
     controller.bitmap();

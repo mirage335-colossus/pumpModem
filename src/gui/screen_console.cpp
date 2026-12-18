@@ -29,7 +29,8 @@ const std::vector<PageDefinition>& pages() {
         {Page::legacy_trust,"legacy-trust","Web of trust",false,125},
         {Page::legacy_map,"legacy-map","World map",false,108},
         {Page::legacy_radio,"legacy-radio","Frequencies",false,124},
-        {Page::legacy_practice,"legacy-practice","Morse practice",false,142}
+        {.id=Page::legacy_practice,.name="legacy-practice",.title="Morse practice",
+         .tab_width=142,.developer_only=true}
     };
     return definitions;
 }

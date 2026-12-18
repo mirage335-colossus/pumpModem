@@ -39,6 +39,7 @@ struct DetachedMonitorPresentation {
     ui::Field readout=ui::Field::count;
     std::string title,readout_label,quarantine_label;
     bool quarantine_enabled=false;
+    ui::ScrollPosition history;
 };
 struct ControlPresentation {
     const ui::FieldState& state;
@@ -78,6 +79,7 @@ public:
     void activate(const ui::Control& control);
     void press(const ui::Control& control,bool down);
     void scroll_detached_monitor(int pages);
+    void seek_detached_monitor(int position);
     void gesture(const ui::Control& control,ui::Command command);
     void bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
         bool click,std::uint64_t revision,bool detached=false);
