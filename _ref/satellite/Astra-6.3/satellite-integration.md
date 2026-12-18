@@ -10,6 +10,7 @@
 | Obtain the latest data, including new catalog numbers | [Provider choices and access rules](orbit-data-sources.md) | Identifiable, validated orbit revision available offline |
 | Build a paste reader | [TLE column map, Alpha-5, OMM profiles and worked CSV](tle-and-omm.md) | Same numeric elements, epoch and identity from both test forms |
 | Estimate elements from reception | [Measurement records](passive-measurements.md), [passive fitting and export](passive-orbit-estimation.md) and [later-pass replay](passive-replay.md) | Station corrections kept separate from new mean elements, with issue times and evidence for each |
+| Recover offline with one radio | [FT4 search](ft4-search.md) and [single-radio recovery](single-radio-recovery.md) | Actual coverage, alternative associations, a frozen later-pass test and a separate rendezvous plan |
 | Compare an orbit implementation | [Reproducible Gpredict and Vallado calculations](tracking-comparison.md) | State, site geometry and signed shift compared separately in two orbital regimes |
 | Select a payload | [Working SSB inventory](operational-ssb-satellites.md) and [spacecraft evidence](spacecraft.md) | Named mode and schedule, verified mapping, separate decision about permitted emissions |
 | Connect or emulate a radio | [Hamlib command paths and dummy test](station-control.md) and [IC-7100](ic-7100.md) | One tuning owner, tested sidebands and latency, no implicit transmit action |

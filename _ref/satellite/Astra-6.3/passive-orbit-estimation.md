@@ -14,6 +14,8 @@ Here **passive** means receiving signals already present. Everything below can b
 
 Four companion chapters supply the [measurement recipe and record format](passive-measurements.md), [operator instructions with STRF](passive-tools.md), [observational literature and its limits](passive-evidence.md) and [three reproducible calculations](passive-replay.md). The calculations include a restricted example **without an input TLE** and a measured one-station VHF replay. The methods here are options for testing. No live Matrix or IC-7100 orbit acquisition has been demonstrated.
 
+For the preceding discovery problem, follow [one-radio recovery after days or weeks without observations](single-radio-recovery.md). It covers ordinary SSB audio, unknown FT4 callers, bounded scan coverage and the distinction between a portable orbit and an improved local reception forecast.
+
 ## Start at the receiver
 
 1. **Choose an observable.** Find a direct beacon, transmitted pilot or repeatable modulation feature. Record why it belongs to this spacecraft, how often it appears, how stable it is within each burst, and whether the beacon has its own frequency reference. Decoded identification or an independently observed pass can help. Record competing objects, including co-launched ones. A transmitter database entry supplies a nominal frequency.

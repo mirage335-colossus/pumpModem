@@ -1,0 +1,67 @@
+gap 3 d, injected dn +0.000370 rev/day, 9 common arcs
+  available per 30 s phase 224 225 228 226 peak old error 660.0 Hz
+  raw52    5 3 8 5
+  raw52R   4 6 6 4
+  track40  0 22 0 0
+  track40R 6 5 5 7
+  narrow7  33 31 32 32
+  park     224 225 228 226
+gap 7 d, injected dn +0.000370 rev/day, 9 common arcs
+  available per 30 s phase 228 226 226 226 peak old error 1086.3 Hz
+  raw52    7 5 5 9
+  raw52R   7 5 5 3
+  track40  2 25 0 0
+  track40R 9 6 6 5
+  narrow7  35 36 35 35
+  park     225 223 224 223
+gap 21 d, injected dn +0.000370 rev/day, 9 common arcs
+  available per 30 s phase 227 227 228 227 peak old error 2328.8 Hz
+  raw52    4 4 7 6
+  raw52R   6 4 7 6
+  track40  16 16 0 0
+  track40R 7 10 10 7
+  narrow7  40 42 46 42
+  park     146 144 149 147
+  phase zero train, full frames by arc, ideal holding sender vs fixed ground
+  raw52    0/1/0/0/2/0/0/1/0 0/0/0/0/1/0/0/1/1
+  raw52R   0/0/1/1/1/2/1/0/0 0/0/0/1/0/0/0/2/0
+  track40  1/2/2/1/2/2/2/2/2 0/2/1/2/1/2/2/2/1
+  track40R 1/1/1/0/0/2/1/1/0 0/0/0/0/1/2/0/1/0
+  narrow7  0/5/5/4/5/5/6/4/6 0/5/5/4/7/6/4/8/4
+  park     3/17/19/11/18/20/22/18/18 3/7/6/7/6/6/8/4/8
+  next two days common slots 864 arcs 9
+  future geometric RMS Hz at B and A, old 1160.84 1164.65
+  held kept 40 of 227 first mid UTC 2020-05-22T00:52:02.972000+00:00
+    insufficient for trial at hour 6 0
+    h 12 N 10 legs 1 interior du_deg -0.05133 dn_rev_d 0.00037648 bias 80.58 train 3.09 future 2.21 2.21
+      later training interval opportunity count 166 park on update 166 park on old 107 unchanged search 30
+    h 48 N 40 legs 1 interior du_deg -0.01336 dn_rev_d 0.00037187 bias 81.52 train 3.00 future 1.14 1.14
+      peak 2.35 Hz, abs p95 2.00
+      peak 2.87 Hz, abs p95 2.21
+      A to B geometric residual RMS 0.77 peak 1.65 Hz
+      within-burst differences only, future 88.75 88.81
+  ground kept 43 of 227 first mid UTC 2020-05-22T00:51:02.972000+00:00
+    insufficient for trial at hour 6 0
+    h 12 N 10 legs 1 REJECT du_deg 1.00000 dn_rev_d -0.00129124 bias -3506.80 train 806.03 future 4581.16 4647.12
+    h 12 N 10 legs 2 interior du_deg -0.02116 dn_rev_d 0.00037097 bias 77.11 train 2.08 future 4.47 4.47
+    h 48 N 43 legs 1 REJECT du_deg -1.00000 dn_rev_d -0.00067533 bias -2684.54 train 1484.85 future 3518.73 3553.58
+    h 48 N 43 legs 2 interior du_deg -0.07593 dn_rev_d 0.00037908 bias 79.95 train 3.58 future 1.72 1.72
+  A/B opening on next day, solution, reference, old, first full UTC slot
+    2020-05-23T23:47:07.500000+00:00
+    2020-05-23T23:47:07.500000+00:00
+    2020-05-23T23:48:00+00:00
+gap 21 d, injected dn +0.003500 rev/day, 8 common arcs
+  available per 30 s phase 225 223 223 226 peak old error 13996.0 Hz
+  raw52    7 3 5 7
+  raw52R   5 3 6 4
+  track40  11 2 2 2
+  track40R 3 5 3 5
+  narrow7  17 16 20 17
+  park     21 20 22 22
+  wider motion search, phase-zero schedule, held channel N 17
+    old future RMS 8159.12 Hz
+    old future RMS 8532.73 Hz
+    dn bound 0.002500 coarse 168 winner 0.0025000 refined 0.002500000 train RMS 836.44 boundary
+    future B/A RMS Hz 3067.24 3096.58
+    dn bound 0.006000 coarse 401 winner 0.0035100 refined 0.003499960 train RMS 2.94 interior
+    future B/A RMS Hz 0.13 0.13
