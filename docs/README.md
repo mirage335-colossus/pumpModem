@@ -13,6 +13,12 @@ citations, conclusions and significant
 [theoretical calculations](development.md#theoretical-calculations); remove it
 only at the user's explicit request.
 
+## Link planning
+
+The [Matrix and Fast Modem link planning guide](../Modem-Link-Planning.md)
+is a standalone operator and AI reference. It covers Console and command-line
+settings, Auto selection, airtime, channel limits and worked radio examples.
+
 ## Matrix Modem
 
 The [Matrix Modem guide](matrix-modem.md) describes the experimental native
