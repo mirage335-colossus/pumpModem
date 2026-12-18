@@ -1,6 +1,13 @@
 
-Matrix Modem FSK vs Fast Modem APSK/QAM and OFDM APSK/QAM and OFDM FSK
+# Other files: Modem-Link-Planning
 
+Please see the files on this list (which includes this file itself), and provide to your AI assistant for expert advice using Data Pump for communications.
+
+- ASSISTANT.md
+- Modem-Link-Planning.md
+
+
+# Matrix Modem FSK vs Fast Modem APSK/QAM and OFDM APSK/QAM and OFDM FSK
 
 Fundamentally, waterfall searched FSK (used by Matrix Modem) and servo locked APSK/QAM (used by Fast Modem) represent both of the only two techniques relevant in real-world communications.
 
@@ -14,7 +21,7 @@ Such FSK communications are often slow enough such that, with the highest possib
 **Matrix Modem does all this.** Under the worst conditions, Matrix Modem can approach ~220dB path loss, ~2mW transmit power required, resulting in days-long, but effective transmissions. Under the best conditions, Matrix Modem is computationally able to achieve a bitrate throughput that approaches what the other type of modem can do.
 
 
-APSK/QAM modulates both the amplitude and phase (time between cycles) of a sine wave. As phase modulation implies, the carrier sine wave will be bounced back to a different time between cycles, before having stayed on a frequency. An APSK symbol is a combination of both an amplitude and a phase state, and the carrier usually has a frequency that is approximately the same as the rate of these changes - the modulation is as fast as the center frequency itself.
+APSK/QAM modulates both the amplitude and phase (time between cycles) of a sine wave. As phase modulation implies, the carrier sine wave will be bounced back to a different time between cycles, before having stayed on a frequency. An APSK symbol is a combination of both an amplitude and a phase state, and the carrier usually has a frequency that is approximately the same as the rate of these changes - the modulation is as fast as the frequency of the sine wave would be if it were 'direct conversion' shifted to 0Hz.
 
 APSK sounds like noise. If the time between Amplitude/Phase symbols is *longer* duration than any frequency spread (aka. doppler spread) 'over the air', such as due to atmospheric vibration, but which can happen for reasons unrelated to the ionosphere familiar to shortwave radio, then the phase will have changed randomly - this is a minimum symbol rate. If the time between Amplitude/Phase symbols is *shorter* duration than the delay spread, then a previous symbol transmitted will be received at the same time as the present symbol, preventing the symbol from carrying information (know as inter-symbol-interference).
 
