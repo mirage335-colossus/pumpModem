@@ -2,6 +2,8 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+**[Worldwide list of working SSB transponder satellites](operational-ssb-satellites.md)** — Six spacecraft and seven reported linear modes in the December 2026 survey. The catalog gives frequency pairs, sidebands, tracking IDs, availability conditions, recent reports and the evidence for disputed or retired entries.
+
 Could a small station with a fixed, broadly covering antenna and an IC-7100 send a weak page through an amateur SSB satellite without causing noticeable interference? **The predictable part of Doppler is a promising starting point. Dependable delivery and low impact remain separate, unproven hypotheses.** A useful service may be possible for selected paths and scheduled windows. The evidence here does not support a blanket claim of reliable anytime paging, a particular radiated power or a guaranteed number of days between orbit updates.
 
 This collection studies a transparent linear frequency converter in space. Two stations need a common, usable pass. A signal goes up at one frequency and comes back down at another, possibly with its spectrum inverted. It shares spacecraft power, filter bandwidth and noise with other signals. We consider HF, VHF and UHF where applicable, concentrating on the technically revealing VHF/UHF case. A packet mailbox, a terrestrial repeater and a geostationary microwave transponder have different service conditions.
@@ -42,6 +44,7 @@ These routes can complement each other. Start by asking whether the forecast and
 | What can an observation reveal about motion, clocks or the converter? | [Estimating and sharing corrections](observations.md) |
 | When do ionospheric delay, Faraday rotation, scintillation or HF penetration dominate? | [Plasma, irregularities and measured disturbances](ionosphere.md) |
 | What can “omnidirectional” actually cover at a fixed or moving station? | [Antenna patterns, ground, obstructions, noise and diversity](antennas-and-local-channel.md) |
+| Which amateur SSB transponders have recent evidence of operation? | [Worldwide inventory and frequency plans](operational-ssb-satellites.md) |
 | How do real transponders differ, and what can drift, overload or turn off? | [Spacecraft studies and mode restrictions](spacecraft.md) |
 | When does a weak signal matter to other users? | [Two-leg link budget, shared loading and interference](link-and-coexistence.md) |
 | How do sample rate, station UTC, RF reference and command time differ? | [Clock stability and measurement](clocks-and-stability.md) |
