@@ -1,0 +1,52 @@
+CORA DATA3383 v2, FM118, 137737500 Hz, first archived orbit ID 2
+  seed 0.0924 14.58763996 47.0058 24.7293 0.0003130756664 3.384726128e-05
+  2026-03-28 19:35:19.233853+00:00 to 2026-03-29 22:11:10.233853+00:00 N=288
+  pass:count [(1, 47), (2, 70), (3, 48), (4, 1), (5, 11), (6, 15), (7, 17), (8, 40), (9, 39)] TLE IDs ['2', '16']
+  2026-03-30 12:29:14.233853+00:00 to 2026-03-31 20:12:40.233853+00:00 N=633
+  pass:count [(10, 11), (11, 49), (12, 65), (13, 61), (14, 58), (15, 67), (16, 13), (17, 49), (18, 68), (19, 72), (20, 48), (21, 72)] TLE IDs ['20', '24', '33', '39']
+  raw seed train RMS 24.746 Hz
+  frozen seed: test RMS 23.812 median-abs 22.372 p95-abs 35.704 peak 40.127 Hz
+  pass RMS 10:21.97 11:18.63 12:25.06 13:23.34 14:23.51 15:26.65 16:22.82 17:17.48 18:24.99 19:25.33 20:19.09 21:27.64
+bias
+  train RMS 11.038 Hz fitted offset +22.148 Hz
+  bias: test RMS 13.775 median-abs 8.615 p95-abs 30.232 peak 41.389 Hz
+  pass RMS 10:1.66 11:7.24 12:16.21 13:12.49 14:13.41 15:13.46 16:3.58 17:6.71 18:16.14 19:15.63 20:14.48 21:16.93
+phase+bias
+  data singular values 28.16 Jacobian step check 1.3e-07
+  train RMS 2.375 Hz fitted offset +36.385 Hz
+  phase+bias: test RMS 6.096 median-abs 4.267 p95-abs 12.306 peak 20.306 Hz
+  pass RMS 10:5.66 11:6.06 12:5.66 13:4.83 14:4.34 15:3.22 16:2.70 17:9.55 18:6.96 19:7.19 20:7.07 21:5.40
+phase+motion+bias
+  data singular values 46.02 12.82 Jacobian step check 1.2e-07
+  train RMS 2.256 Hz fitted offset +36.324 Hz
+  phase+motion+bias: test RMS 3.984 median-abs 2.433 p95-abs 7.346 peak 18.824 Hz
+  pass RMS 10:4.72 11:4.88 12:3.91 13:3.11 14:2.53 15:1.83 16:2.79 17:7.92 18:4.02 19:4.24 20:3.38 21:2.21
+six+bias
+  data singular values 48.08 14.46 10.88 4.412 2.02 1.518 Jacobian step check 1.8e-07
+  train RMS 1.914 Hz fitted offset +35.993 Hz
+  six+bias: test RMS 3.481 median-abs 2.110 p95-abs 6.563 peak 17.490 Hz
+  pass RMS 10:3.94 11:3.70 12:2.87 13:2.52 14:2.39 15:2.22 16:2.53 17:7.08 18:3.10 19:3.79 20:3.23 21:2.69
+  LOCAL RESEARCH ONLY, unchanged epoch and metadata, do not load for operations
+  1 41183U 15081E   26087.18513910  .00000853  00000-0  21716-3 0  9999
+  2 41183  47.0002  24.7406 0003481 351.5555   8.6014 14.58765094545901
+  serialization-only held-out peak 0.02801 Hz
+  internal u_deg n_rev/day i_deg node_deg e*cos(w) e*sin(w) 0.156892477927 14.5876509407 47.0002357125 24.7405857012 0.000344282222157 -5.11124766057e-05
+  printed six+bias: test RMS 3.475 median-abs 2.110 p95-abs 6.556 peak 17.483 Hz
+  pass RMS 10:3.94 11:3.69 12:2.87 13:2.52 14:2.39 15:2.22 16:2.53 17:7.07 18:3.09 19:3.78 20:3.22 21:2.68
+  printed six alone: test RMS 34.042 median-abs 34.144 p95-abs 37.819 peak 41.147 Hz
+  pass RMS 10:32.53 11:33.59 12:34.04 13:34.59 14:34.44 15:35.29 16:35.83 17:31.45 18:33.98 19:33.88 20:33.31 21:34.65
+time+bias s [s/day] +1.400238 bias +36.409 Hz train RMS 2.385 Hz
+  time+bias: test RMS 6.122 median-abs 4.295 p95-abs 12.442 peak 20.472 Hz
+  pass RMS 10:5.49 11:6.08 12:5.66 13:4.91 14:4.43 15:3.16 16:2.62 17:9.56 18:6.96 19:7.25 20:7.19 21:5.40
+time+rate+bias s [s/day] +1.398497 +0.123328 bias +36.347 Hz train RMS 2.269 Hz
+  time+rate+bias: test RMS 4.069 median-abs 2.472 p95-abs 7.550 peak 19.058 Hz
+  pass RMS 10:4.56 11:4.97 12:3.95 13:3.22 14:2.65 15:1.79 16:2.79 17:8.01 18:4.12 19:4.37 20:3.61 21:2.27
+  assigned snapshots training offset +22.705 Hz
+  later assigned snapshots + bias: test RMS 10.970 median-abs 8.111 p95-abs 21.355 peak 32.581 Hz
+  pass RMS 10:1.73 11:5.78 12:13.90 13:10.47 14:10.96 15:11.51 16:4.25 17:4.91 18:12.61 19:12.15 20:9.76 21:12.92
+Transfer of FM118 time+rate, own intercepts, RMS Hz (before, after)
+  ORBCOMM FM108 137712500 Hz ID 8 N 154/280 16.010 4.264
+  ORBCOMM FM110 137737500 Hz ID 1 N 285/629 14.362 4.735
+  ORBCOMM FM112 137800000 Hz ID 17 N 5/178 15.615 3.214
+  ORBCOMM FM116 137800000 Hz ID 14 N 82/541 11.716 3.407
+  ORBCOMM FM117 137712500 Hz ID 9 N 227/358 12.812 2.581

@@ -2,6 +2,8 @@
 
 This chapter considers the beacon, a returned signal and other users as sources of information. It separates the ability to predict a frequency at one station from the ability to recover a satellite orbit that predicts for other stations and later passes. Those are different claims. The equations below are first-order engineering models, and the numerical examples are calculations unless identified as measurements. No satellite observation or transmission was performed for this study.
 
+For a receive-only path from frequency measurements to candidate orbital elements, see [passive orbit estimation](passive-orbit-estimation.md). The [measured replay](passive-replay.md#measured-vhf-replay) uses published observations collected by another team.
+
 ## Measurement model
 
 Let $c=299\,792\,458\ \mathrm{m/s}$, let $\rho_j$ be the geometric distance from station $j$ to the satellite, and let $\dot\rho_j>0$ mean recession. The one-way geometric frequency change at frequency $f$ is approximately $-f\dot\rho_j/c$. In a common frame, $\dot\rho_j=\hat{\boldsymbol\rho}_j\cdot(\mathbf v_s-\mathbf v_j)$. A rotating ground station has nonzero inertial velocity. Use consistent epochs and light-time conventions when the required precision warrants it.

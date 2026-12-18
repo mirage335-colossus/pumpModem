@@ -2,6 +2,8 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+**[Determining new orbital elements by passive listening](passive-orbit-estimation.md)** — Start with a known receiving site, UTC-tagged frequencies and an identifiable signal. Follow the [operator procedure](passive-tools.md) or [reproduce the calculations](passive-replay.md), including a simulation without an input TLE. In the recorded VHF case a timing adjustment also helped on five other spacecraft at the same station. Check the receiver clock before distributing an apparent orbital correction.
+
 **[Using Gpredict, TLE and OMM with Data Pump](satellite-integration.md)** — A guide from orbit import and pass prediction to the moving radio dial and the Matrix sample clock. For an offline check, start with the [annotated RS-44 element set](tle-and-omm.md#one-record-all-the-way-through) and [compare the Gpredict and Vallado results](tracking-comparison.md).
 
 **[Worldwide list of working SSB transponder satellites](operational-ssb-satellites.md)** — Six spacecraft and seven reported linear modes in the December 2026 survey. The catalog gives frequency pairs, sidebands, tracking IDs, availability conditions, recent reports and the evidence for disputed or retired entries.
@@ -44,6 +46,11 @@ These routes can complement each other. Start by asking whether the forecast and
 | What do independent orbit comparisons actually show at different forecast ages? | [Orbit prediction, drag, storms and validation](orbit-forecasts.md) |
 | What happens when published element sets are propagated through specific passes? | [FO-29, LilacSat-1 and RS-44 replay](historical-replay.md) |
 | What can an observation reveal about motion, clocks or the converter? | [Estimating and sharing corrections](observations.md) |
+| How can we refine stale elements or search without an input TLE? | [Passive orbit determination, spreadsheet check, algorithms and export](passive-orbit-estimation.md) |
+| How do audio, IQ, receiver logs or simultaneous observations become fit inputs? | [Measurement equations, time tags, uncertainties and example record](passive-measurements.md) |
+| How can an operator try this with existing software? | [STRF instructions, SatNOGS tracks and Orekit](passive-tools.md) |
+| What has actually been recovered from passive reception? | [Published experiments, comparison orbits and data limitations](passive-evidence.md) |
+| What happens on later passes with and without a new TLE? | [Two synthetic tests and a measured six-spacecraft VHF comparison](passive-replay.md) |
 | When do ionospheric delay, Faraday rotation, scintillation or HF penetration dominate? | [Plasma, irregularities and measured disturbances](ionosphere.md) |
 | What can “omnidirectional” actually cover at a fixed or moving station? | [Antenna patterns, ground, obstructions, noise and diversity](antennas-and-local-channel.md) |
 | Which amateur SSB transponders have recent evidence of operation? | [Worldwide inventory and frequency plans](operational-ssb-satellites.md) |
@@ -83,4 +90,5 @@ The original source review refers to repository revision `d6995d1ff8e3bf7feec297
 * [Theoretical calculations](calculations/limits.py) and [values](calculations/limits.txt) use the Python standard library for geometry, error propagation, aperture loss, frequency placement, link arithmetic and simple reliability examples.
 * [Historical geometry](calculations/historical_geometry.py), [tabulated output](calculations/historical_geometry.txt) and [plot generator](calculations/pass_figure.py) use five archived element pairs and the pinned SGP4 package. See [reproduction instructions and limitations](historical-replay.md#reproduce-and-challenge-the-calculation).
 * [Tracking comparison](calculations/tracking_comparison.py), [Gpredict calculation driver](calculations/gpredict_point.c), [input CSV](calculations/rs44-mean-elements.csv) and [output](calculations/tracking_comparison.txt) record a separate numerical comparison. See the [build and reproduction steps](tracking-comparison.md#reproduce-offline). The [local Hamlib check](station-control.md#local-dummy-checks) used the dummy backend without a physical device.
+* The passive-orbit supplement builds on repository revision `8fa3ca8bbc10e3e830d05e35d3129c93b76a5a3b`. The [prior update and archive replay](calculations/passive_fit.py) and [initial orbit search](calculations/passive_initial.py) have [reproduction instructions](passive-replay.md#reproduce-offline) and retained [simulated update](calculations/passive_synthetic.txt), [initial search](calculations/passive_initial.txt) and [measured VHF](calculations/passive_measured.txt) results.
 * These programs reproduce research numbers only. They contain no operating receiver, on-air control, network fetch or alternative Matrix implementation. No decoder, actual station, transmitter, interference or delivery qualification is claimed.

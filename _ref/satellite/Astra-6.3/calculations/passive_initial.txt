@@ -1,0 +1,19 @@
+coarse trials 19026 best sparse RMS 225.818 Hz
+best coarse u,n,i,node,h,k 40.40849 14.73 99 30.24665 0.0001 0
+  local train RMS 212.530 interior, converged, visible False
+  local train RMS 792.867 interior, converged, visible False
+  local train RMS 1.251 interior, converged, visible True
+  local train RMS 1.251 interior, converged, visible True
+  local train RMS 1144.536 interior, converged, visible False
+  local train RMS 1284.681 interior, converged, visible False
+  local train RMS 1294.745 interior, converged, visible False
+  local train RMS 1468.948 interior, converged, visible False
+  local train RMS 1.251 interior, converged, visible True
+  local train RMS 284.113 interior, converged, visible False
+  local train RMS 284.113 interior, converged, visible False
+  local train RMS 372.254 interior, converged, visible False
+selected using train only, RMS 1.251 Hz
+fitted offsets Hz 130.448 151.890 122.054 158.519
+fitted u,n,i,node,h,k 40.9512128 14.73279156 97.62929654 30.69998289 -0.00120751139 -0.000609203431
+injected u,n,i,node,h,k 40.95 14.7328 97.63 30.7 -0.0012 -0.00061
+held-out geometry RMS 3.403 peak 5.334 Hz
