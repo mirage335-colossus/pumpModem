@@ -1,4 +1,5 @@
 #include "datapump/legacy/browser.hpp"
+#include "legacy_psk_fixture.hpp"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -150,8 +151,51 @@ void adjacent_station_and_mode_changes() {
         require(found_a==a&&found_b==b,"Station or mode change lost prefix, repeated text, or kept a stale carrier");
     }
 }
+void qpsk31() {
+    const auto wikipedia=legacy_test::wikipedia_psk();
+    constexpr std::string_view sentence="Welcome to Wikipedia, the free encyclopedia that anyone can edit.";
+    const auto full=browse(wikipedia,137);
+    require(full.size()==1&&find(full,Mode::qpsk31,1006.6).text==sentence,
+        "Wikipedia QPSK31 was missed, misclassified or truncated in the spectrum browser");
+    const auto joined=browse(std::span<const float>(wikipedia).subspan(5*sample_rate+117),509);
+    require(joined.size()==1&&sentence.ends_with(find(joined,Mode::qpsk31,1006.6).text)&&
+        find(joined,Mode::qpsk31,1006.6).text.ends_with("that anyone can edit."),
+        "Fourth-harmonic QPSK discovery failed while joining an ongoing message");
+    for(const double carrier:{512.3,1512.,2000.,2800.}) {
+        const Config config{Mode::qpsk31,carrier};
+        const std::string text="CQ QPSK31 de N0CALL 123\n";
+        auto pcm=wave(config,text);pcm.resize(pcm.size()+sample_rate*2);
+        const auto result=browse(pcm);
+        require(result.size()==1&&find(result,config.mode,config.carrier_hz).text==text,
+            "Off-grid QPSK discovery lost text or manufactured another mode");
+    }
+}
+void same_baud_alphabet_changes() {
+    const std::string a="CQ FIRST STATION 123\n",b="CQ SECOND STATION 456\n";
+    for(const auto mode:{Mode::bpsk31,Mode::qpsk31})for(const auto gap:{0u,2000u,8000u}) {
+        const Config first{mode,1512},second{mode==Mode::bpsk31?Mode::qpsk31:Mode::bpsk31,1512};
+        auto pcm=wave(first,a);const auto next=wave(second,b);
+        pcm.resize(pcm.size()+gap);pcm.insert(pcm.end(),next.begin(),next.end());pcm.resize(pcm.size()+sample_rate*2);
+        const auto result=browse(pcm);
+        require(result.size()==2&&find(result,first.mode,1512).text==a&&find(result,second.mode,1512).text==b,
+            "BPSK31/QPSK31 switch kept a stale decoder, lost text or repeated a prior tail");
+    }
+}
+void qpsk_fold_joins() {
+    const std::string text="CQ DE N0CALL 123 TEST QPSK31 the quick brown fox jumps over the lazy dog.\n";
+    for(const double carrier:{1000.,1500.,2000.,3000.}) {
+        const Config config{Mode::qpsk31,carrier};
+        auto pcm=wave(config,text);pcm.resize(pcm.size()+sample_rate*2);
+        // Begin inside text. There is no idle pair from which to discover the
+        // carrier. Three cases put the fourth harmonic at Nyquist or DC.
+        const auto result=browse(std::span<const float>(pcm).subspan(8192+5*256+117));
+        const auto& found=find(result,config.mode,carrier).text;
+        require(result.size()==1&&text.ends_with(found)&&found.ends_with("the quick brown fox jumps over the lazy dog.\n"),
+            "Late QPSK discovery failed at a fourth-harmonic fold or rejected a concentrated spectrum");
+    }
+}
 }
 int main() {
-    try {psk_mixture();independent();olivia();silence_noise_and_reset();psk63_center_and_long_line();morse();olivia_reacquisition();short_messages();adjacent_station_and_mode_changes();std::cout<<"Legacy continuous spectrum browser checks passed\n";return 0;}
+    try {same_baud_alphabet_changes();qpsk_fold_joins();qpsk31();psk_mixture();independent();olivia();silence_noise_and_reset();psk63_center_and_long_line();morse();olivia_reacquisition();short_messages();adjacent_station_and_mode_changes();std::cout<<"Legacy continuous spectrum browser checks passed\n";return 0;}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

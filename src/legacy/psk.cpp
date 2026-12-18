@@ -5,6 +5,8 @@
 #include <bit>
 #include <cmath>
 #include <complex>
+#include <deque>
+#include <limits>
 #include <numbers>
 #include <utility>
 
@@ -45,11 +47,50 @@ constexpr auto varicode=[] {
 
 std::size_t symbol_samples(Mode mode) {return mode==Mode::bpsk125?64:mode==Mode::bpsk63?128:256;}
 
+// ITU-R M.2034 / Martinez PSK31 K=5, rate-1/2 convolutional code.
+// Both parity outputs select a differential quarter-turn, rather than two
+// independently sent BPSK symbols. Zero input idles at phase reversal.
+unsigned qpsk_rotation(unsigned word) {
+    const auto a=std::popcount(word&0x17u)&1u,b=std::popcount(word&0x19u)&1u;
+    return b?(a?1u:0u):(a?3u:2u);
+}
+Complex quarter_turn(unsigned rotation) {
+    constexpr std::array<Complex,4> turns{Complex{1,0},Complex{0,1},Complex{-1,0},Complex{0,-1}};
+    return turns[rotation];
+}
+
+class QpskViterbi {
+public:
+    void reset() {metrics_.fill(0);paths_.fill(0);symbols_=0;loss_=0;}
+    bool push(Complex difference,bool& bit) {
+        std::array<double,16> next;next.fill(std::numeric_limits<double>::infinity());
+        std::array<std::uint64_t,16> paths{};
+        for(unsigned state=0;state<16;++state)for(unsigned input=0;input<2;++input) {
+            const unsigned word=(state<<1)|input,target=word&15;
+            const auto score=metrics_[state]+1-(difference*std::conj(quarter_turn(qpsk_rotation(word)))).real();
+            if(score<next[target]) {next[target]=score;paths[target]=(paths_[state]<<1)|input;}
+        }
+        const auto best=static_cast<unsigned>(std::min_element(next.begin(),next.end())-next.begin());
+        const double cost=next[best];loss_+=.04*(cost-loss_);
+        for(auto& value:next)value-=cost;
+        metrics_=next;paths_=paths;
+        if(++symbols_<traceback)return false;
+        bit=((paths_[best]>>(traceback-1))&1u)!=0;return true;
+    }
+    double loss()const{return loss_;}
+private:
+    static constexpr unsigned traceback=32;
+    std::array<double,16> metrics_{};
+    std::array<std::uint64_t,16> paths_{};
+    unsigned symbols_=0;
+    double loss_=0;
+};
+
 class PskTransmitter final:public WaveTransmitter {
 public:
     PskTransmitter(Config config,std::string text,TextCallback sent)
         :text_(std::move(text)),sent_(std::move(sent)),period_(symbol_samples(config.mode)),
-         idle_symbols_(8192/period_),sample_(period_),step_(2*pi*config.carrier_hz/sample_rate) {}
+        idle_symbols_(8192/period_),sample_(period_),qpsk_(config.mode==Mode::qpsk31),step_(2*pi*config.carrier_hz/sample_rate) {}
     std::size_t read(std::span<float> out) override {
         std::size_t written=0;
         while(written<out.size()) {
@@ -61,11 +102,11 @@ public:
                 if(!next_symbol())break;
                 sample_=0;
             }
-            double envelope=previous_+(target_-previous_)*(.5-.5*std::cos(pi*sample_/period_));
+            Complex envelope=previous_+(target_-previous_)*(.5-.5*std::cos(pi*sample_/period_));
             // A raised-cosine edge prevents keying clicks at the start and end.
             if(symbol_==1)envelope*=.5-.5*std::cos(pi*sample_/period_);
             if(last_symbol_)envelope*=.5+.5*std::cos(pi*sample_/period_);
-            out[written++]=static_cast<float>(.8*envelope*std::cos(phase_));
+            out[written++]=static_cast<float>(.8*(envelope*Complex(std::cos(phase_),std::sin(phase_))).real());
             phase_+=step_;if(phase_>=2*pi)phase_-=2*pi;
             ++sample_;
             if(sample_==period_&&character_finished_) {
@@ -87,23 +128,31 @@ private:
             bit=bit_position_<code_length_&&((word_>>(code_length_-1-bit_position_))&1u);
             if(++bit_position_==code_length_+2) {bit_position_=0;character_finished_=true;}
         } else {
-            if(trailer_==idle_symbols_)return false;
-            bit=true;last_symbol_=++trailer_==idle_symbols_;
+            const auto tail=idle_symbols_+(qpsk_?16:0);
+            if(trailer_==tail)return false;
+            // Coded zeros drain the trellis and keep the last character's
+            // delimiter observable through the Viterbi traceback delay.
+            bit=!qpsk_;last_symbol_=++trailer_==tail;
         }
-        previous_=target_;if(!bit)target_=-target_;++symbol_;
+        previous_=target_;
+        if(qpsk_) {code_state_=((code_state_<<1)|static_cast<unsigned>(bit))&31u;target_*=quarter_turn(qpsk_rotation(code_state_));}
+        else if(!bit)target_=-target_;
+        ++symbol_;
         return true;
     }
     std::string text_;TextCallback sent_;
     std::size_t period_,idle_symbols_,sample_,symbol_=0,character_=0,trailer_=0;
     unsigned word_=0,code_length_=0,bit_position_=0;
-    double step_,phase_=0,previous_=1,target_=1;
+    bool qpsk_=false;unsigned code_state_=0;
+    double step_,phase_=0;
+    Complex previous_=1,target_=1;
     bool character_finished_=false,last_symbol_=false;
 };
 
 class PskReceiver final:public WaveReceiver {
 public:
     PskReceiver(Config config,TextCallback callback)
-        :squelch_(config.squelch),callback_(std::move(callback)),period_(symbol_samples(config.mode)),
+        :squelch_(config.squelch),qpsk_(config.mode==Mode::qpsk31),callback_(std::move(callback)),period_(symbol_samples(config.mode)),
          decimation_(period_/16),window_(period_/2),step_(2*pi*config.carrier_hz/sample_rate) {}
     void push(std::span<const float> pcm) override {
         for(const auto sample:pcm) {
@@ -125,6 +174,7 @@ private:
         std::uint32_t transitions=0;
     };
     unsigned squelch_=1;
+    bool qpsk_=false;
     void observe(Complex value) {
         const auto phase=static_cast<unsigned>(ticks_%16);
         auto& candidate=clocks_[phase];
@@ -135,7 +185,8 @@ private:
         const double confidence=scale>1e-18?difference.real()/scale:0;
         candidate.power+=.08*(power-candidate.power);
         candidate.reversals=(confidence<-.7&&power>1e-12)?std::min(32u,candidate.reversals+1):0;
-        candidate.coherent_symbols=(std::abs(confidence)>.9&&power>1e-12)?
+        const double axis=scale>1e-18?std::max(std::abs(difference.real()),std::abs(difference.imag()))/scale:0;
+        candidate.coherent_symbols=((qpsk_?axis:std::abs(confidence))>.9&&power>1e-12)?
             std::min(24u,candidate.coherent_symbols+1):0;
         candidate.transitions=((candidate.transitions<<1)|static_cast<unsigned>(confidence<0))&0xffffffu;
         candidate.previous=value;
@@ -157,23 +208,31 @@ private:
                 locked_=true;previous_=value;next_tick_=ticks_+16;weak_symbols_=0;steady_symbols_=0;
                 word_=0;bits_=0;zero_=false;overlong_=false;
                 character_sync_=candidate.reversals>=16;
+                if(qpsk_) {for(auto& decoder:viterbi_)decoder.reset();for(auto& bits:qpsk_bits_)bits.clear();qpsk_selected_=-1;quarter_symbols_=0;}
             }
         } else if(locked_&&ticks_==next_tick_) {
             const double previous_power=std::norm(previous_);
             const double norm=std::sqrt(power*previous_power);
             const double decision=norm>1e-18?(value*std::conj(previous_)).real()/norm:0;
-            const bool present=power>1e-12&&std::abs(decision)>(squelch_==0?.35:squelch_==1?.55:.8);
+            const auto differential=norm>1e-18?value*std::conj(previous_)/norm:Complex{};
+            const bool present=power>1e-12&&(qpsk_?std::max(std::abs(differential.real()),std::abs(differential.imag())):std::abs(decision))>(squelch_==0?.35:squelch_==1?.55:.8);
             previous_=value;next_tick_+=16;
             if(!present) {
                 word_=0;bits_=0;zero_=false;overlong_=false;character_sync_=false;
+                // Preserve the code's symbol calendar through an erasure.
+                // A zero likelihood supplies no preferred phase or bit.
+                if(qpsk_)decode_qpsk({});
                 weak_symbols_+=2;
                 if(weak_symbols_>=12)locked_=false;
             } else {
                 if(weak_symbols_)--weak_symbols_;
-                steady_symbols_=decision>0?steady_symbols_+1:0;
-                // Standard PSK postamble is a steady carrier. No valid 8-bit
-                // varicode word can contain this many uninterrupted one bits.
+                // For BPSK a steady carrier represents consecutive ones.
+                // In QPSK a quarter-turn is also a valid data symbol, even
+                // when pulse shaping gives it a small positive projection.
+                const bool steady=qpsk_?decision>std::abs(differential.imag()):decision>0;
+                steady_symbols_=steady?steady_symbols_+1:0;
                 if(steady_symbols_>=24)locked_=false;
+                else if(qpsk_)decode_qpsk(differential);
                 else decode(decision>0);
             }
             // Very slow phase tracking follows ordinary sound-card clock error.
@@ -192,6 +251,27 @@ private:
             }
         }
         ++ticks_;
+    }
+    void decode_qpsk(Complex difference) {
+        if(std::abs(difference.imag())>.85)++quarter_symbols_;
+        for(unsigned polarity=0;polarity<2;++polarity) {
+            bool bit=false;
+            if(viterbi_[polarity].push(polarity?std::conj(difference):difference,bit)) {
+                auto& pending=qpsk_bits_[polarity];pending.push_back(bit);
+                if(pending.size()>256)pending.pop_front();
+            }
+        }
+        if(qpsk_selected_<0&&quarter_symbols_>=4&&qpsk_bits_[0].size()>=16) {
+            const auto best=viterbi_[0].loss()<viterbi_[1].loss()?0:1;
+            if(viterbi_[best].loss()<(squelch_==0?.2:squelch_==1?.12:.07)&&
+               viterbi_[best].loss()+.04<viterbi_[1-best].loss())qpsk_selected_=best;
+        }
+        if(qpsk_selected_<0)return;
+        auto& pending=qpsk_bits_[static_cast<unsigned>(qpsk_selected_)];
+        if(viterbi_[static_cast<unsigned>(qpsk_selected_)].loss()>.3) {
+            character_sync_=false;word_=0;bits_=0;zero_=false;
+        } else for(const bool bit:pending)decode(bit);
+        for(auto& bits:qpsk_bits_)bits.clear();
     }
     void decode(bool bit) {
         if(!character_sync_) {
@@ -227,6 +307,10 @@ private:
     std::uint64_t samples_=0,ticks_=0,next_tick_=0;
     unsigned weak_symbols_=0,steady_symbols_=0,track_symbols_=0,word_=0,bits_=0;
     bool locked_=false,zero_=false,overlong_=false,character_sync_=false;
+    std::array<QpskViterbi,2> viterbi_{};
+    std::array<std::deque<bool>,2> qpsk_bits_{};
+    int qpsk_selected_=-1;
+    unsigned quarter_symbols_=0;
 };
 }
 

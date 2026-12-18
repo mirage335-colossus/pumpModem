@@ -1,9 +1,31 @@
 # Legacy signed transport error correction
 
-Signed chat and signed public-key exchange use a bounded printable `DPF1`
-envelope around the canonical `DPL1` authentication message. The receiver
-corrects the envelope and then verifies the original SQIsign signature.
-Correction and CRC checks never confer authenticated status.
+Signed chat sends readable plaintext followed by a printable `DPF1` attachment.
+The attachment includes the complete canonical `DPL1` authentication
+message, so damage to the readable copy need not prevent verified reception.
+The receiver corrects the attachment and then verifies the original SQIsign
+signature. Correction, labels and CRC checks never confer authenticated status.
+
+## What an ordinary receiver prints
+
+A chat starts with `-signed- SQIsign` and the operator's text on the next
+line. A key transmission starts with `-pubkey-` and the public filename.
+The next record starts with `DPF1.-signature-.` or `DPF1.-pubkey-.` and
+repeats that label every four coded groups. The labels are separate
+dot-delimited tokens outside the code. Missing labels do not use parity.
+The data provide authentication and forward error correction only.
+There is no encryption.
+
+Preview lines beginning with `DPL1.`, `DPF1.`, `-signed-`, `-signature-` or
+`-pubkey-` gain one leading space so that quoted records are ordinary text.
+This follows the general quoting idea in
+[RFC 9580 §7](https://datatracker.ietf.org/doc/html/rfc9580#section-7).
+Legacy uses its own exact-byte signature format. Quoting never changes
+the original signed bytes. Only a matching contiguous chat preview can be
+removed when the independent record arrives. A mismatch leaves the original
+orange. The receiver displays the recovered message under its own trust status.
+
+## Attachment coding
 
 The native implementation reuses the shared shortened GF(256)
 Reed–Solomon codec. Each word has at most 255 bytes and 48 parity bytes.
@@ -27,8 +49,8 @@ three leading and three trailing line feeds. The receiver tries correction at
 the first delimiter and retains up to two isolated CR or LF errors for retries.
 Consecutive delimiters resynchronize the parser. An audio gap, loss of the
 literal prefix or all closing delimiters, or consecutive interior line breaks
-can still prevent delivery. The waveform measurements below exclude the
-session's framing line feeds.
+can still prevent delivery. The original comparisons below exclude the
+session's framing line feeds. The readable comparison includes them.
 The initial literal prefix and the outer line delimiter are outside the
 Reed–Solomon code. Losing either can prevent frame delivery even when the
 remaining byte damage would fit the parity budget.
@@ -153,3 +175,32 @@ preserves explicit trust approval and verifies corrected signed text through
 the actual Keyring. The optimized build and a separate AddressSanitizer plus
 UndefinedBehaviorSanitizer build passed. The host cannot run LeakSanitizer
 under its ptrace environment, so leak detection is explicitly unavailable.
+
+## Readable format comparison on 18 December 2026
+
+The same two modes, 1500 Hz carrier, normal squelch, text, offset, seeds,
+three noise levels and three-second tail were used with one fresh signature.
+The public fixture SHA-256 was
+`041c5d446925b272c7bee15489c384e76771e340b38f272febe1f61e632519cb`.
+The three controls omit session framing. The readable format includes
+the preview, periodic labels and all six outer line feeds. These 48
+deterministic trials used the local Ryzen 5 PRO 5650U CPU. The first run
+took 10.68 seconds and a repeat with an independent preview check took
+7.23 seconds. Both gave identical canonical recovery and airtime.
+
+| Format | Characters | BPSK125 seconds | Verified at 0 dB | Olivia-4/2k seconds | Verified at 0 dB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DPL1 hex | 562 | 44.880 | 0/2 | 38.018 | 2/2 |
+| Compact uncoded | 377 | 29.576 | 0/2 | 26.242 | 2/2 |
+| Bare DPF1 | 664 | 50.048 | 1/2 | 44.546 | 2/2 |
+| Readable plus labelled DPF1 | 776 | 56.360 | 2/2 | 51.714 | 2/2 |
+
+At +20 dB every format verified twice in each mode. At −5 dB none did.
+The ordinary readable prefix was byte-exact in both trials per mode at
++20 and 0 dB and neither at −5 dB. The measurement tries only the first
+attachment delimiter. The GUI can retry isolated spurious line breaks.
+The preview and labels shift the coded symbols against the same noise
+sequence. Two successes cannot establish a gain from those labels, a
+power reduction or a probability of delivery. The new framing costs 6.312
+seconds in BPSK125 and 7.168 seconds in Olivia over the bare coded record
+for this text. Other signatures, varicode contents and lengths change airtime.

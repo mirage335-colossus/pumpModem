@@ -1,4 +1,5 @@
 #include "datapump/legacy/modem.hpp"
+#include "legacy_psk_fixture.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -154,9 +155,56 @@ void long_noise_rejection(Config c) {
         carrier[i]=static_cast<float>(.2*std::cos(2*std::numbers::pi*c.carrier_hz*i/sample_rate));
     require(receive(c,carrier).empty(),"steady carrier manufactured PSK text");
 }
+void qpsk() {
+    Config c{Mode::qpsk31,1500};
+    const std::string message="CQ de N0CALL Test 123 % Z p\nThe quick brown fox jumps over the lazy dog.";
+    require(receive(c,transmit(c,message))==message,"Coded QPSK31 lost text or its last character");
+    // This printable group has 24 successive positive real projections
+    // including quarter-turns. Treating them as a steady carrier cost five
+    // consecutive characters on an otherwise noiseless channel.
+    const std::string labelled="CQ DE K1ABC 2Ylc79MZG94Hrt4yTz7HhDkudDBgkaKcwc ABC123 hello.";
+    require(receive(c,transmit(c,labelled))==labelled,"QPSK data mistaken for a steady postamble");
+    // Independent differential-phase table from the published five-bit code,
+    // driven by wire bits for 'e aZp'. Test both receiver sideband polarities.
+    constexpr unsigned rotations[]{2,1,3,0,3,0,2,1,0,3,1,2,1,2,0,3,1,2,0,3,0,3,1,2,3,0,2,1,2,1,3,0};
+    const auto bits=std::string(48,'0')+"110010010110010101011010011111100"+std::string(64,'0');
+    for(const auto polarity:{-1,1}) {
+        std::vector<float> pcm(117);
+        double phase=.73,previous=0;
+        unsigned state=0;
+        for(const char bit:bits) {
+            state=((state<<1)|static_cast<unsigned>(bit=='1'))&31;
+            const double target=previous+polarity*rotations[state]*std::numbers::pi/2;
+            for(std::size_t i=0;i<256;++i) {
+                const double blend=.5-.5*std::cos(std::numbers::pi*i/256);
+                // Interpolate the two I/Q endpoints independently, as an
+                // independent cosine-shaped reference modem would do.
+                pcm.push_back(static_cast<float>(.24*((1-blend)*std::cos(phase+previous)+blend*std::cos(phase+target))));
+                phase+=2*std::numbers::pi*c.carrier_hz/sample_rate;
+            }
+            previous=target;
+        }
+        require(receive(c,pcm,1)=="e aZp","Independent QPSK phase table or sideband polarity differs");
+        for(const double mismatch:{-.75,1.25}) {
+            auto detuned=c;detuned.carrier_hz+=mismatch;
+            require(receive(detuned,pcm,509)=="e aZp","QPSK31 failed a small receiver tuning error");
+        }
+    }
+    const auto wikipedia=legacy_test::wikipedia_psk();
+    c.carrier_hz=1006.6;
+    constexpr std::string_view expected="Welcome to Wikipedia, the free encyclopedia that anyone can edit.";
+    require(receive(c,wikipedia,137)==expected,"Wikipedia QPSK31 audio did not decode after native 44.1 kHz conversion");
+    require(legacy_test::wikipedia_psk(317)==wikipedia,"QPSK fixture capture conversion depends on input chunks");
+    require(receive(c,std::span<const float>(wikipedia).subspan(5*sample_rate+117)).ends_with("that anyone can edit."),
+        "QPSK receiver could not join the independent recording during text");
+    long_noise_rejection(c);
+    c.mode=Mode::bpsk31;
+    require(receive(c,wikipedia).empty(),"QPSK sample was misidentified as BPSK31");
+}
 }
 
 int main() {try {
+    qpsk();
     vectors({Mode::bpsk63,1500});
     long_noise_rejection({Mode::bpsk63,1500});
     for(const auto mode:{Mode::bpsk31,Mode::bpsk125}) {

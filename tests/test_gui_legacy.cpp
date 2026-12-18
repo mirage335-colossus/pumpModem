@@ -49,13 +49,15 @@ void presentation_and_isolation() {
         }
     }
     check(actions==7&&editors==2&&plots==1,"Legacy console is missing its message, monitor or key actions");
-    check(app.page_visible(ui::Page::console)&&app.page_visible(ui::Page::legacy_trust)&&
+    check(app.page_visible(ui::Page::console)&&app.page_visible(ui::Page::legacy_trust)&&app.page_visible(ui::Page::legacy_map)&&
           !app.page_visible(ui::Page::fast_modem)&&!app.page_visible(ui::Page::matrix_setup),
-          "Legacy must expose Console and Web of trust without other modem tabs");
+          "Legacy must expose Console, Web of trust and World map without other modem tabs");
     const auto& transcript=control(F::legacy_transcript);
     check(transcript.read_only&&app.control(transcript).enabled,"Transcript must remain selectable while read-only");
     app.edit(transcript,"must not modify transcript");check(app.field(F::legacy_transcript).text.empty(),"Read-only transcript accepted an edit");
-    check(app.field(F::legacy_carrier).text=="1500"&&app.field(F::legacy_profile).options.size()>=7,"Legacy frequency or modes are incorrect");
+    check(app.field(F::legacy_carrier).text=="1500"&&app.field(F::legacy_profile).options.size()>=8,"Legacy frequency or modes are incorrect");
+    app.select(F::legacy_profile,"qpsk31");
+    check(app.field(F::legacy_profile).selected=="qpsk31","No QPSK31 profile");
     check(!app.enabled(C::legacy_transmit),"Empty Legacy draft enabled TX");
     check(app.field(F::legacy_squelch).selected=="normal","Legacy squelch default changed");
     check(control(F::legacy_mono).kind==ui::Kind::choice&&app.field(F::legacy_mono).selected=="left"&&
@@ -81,6 +83,16 @@ void presentation_and_isolation() {
           "Legacy trust controls are missing");
     check(!app.field(F::legacy_filter).checked&&app.field(F::legacy_filter_text).text=="party-*",
           "Legacy trust filter must default to unchecked with the party pattern");
+    app.select_page(ui::Page::legacy_map);
+    check(app.page()==ui::Page::legacy_map&&control(F::legacy_map_detail).read_only&&
+          control(F::legacy_map_list).kind==ui::Kind::list,"World map presentation is missing");
+    for(auto field:{F::legacy_map_ft,F::legacy_map_psk,F::legacy_map_olivia,F::legacy_map_morse}) {
+        check(app.field(field).checked,"World map sources should default on");
+        app.toggle(field,false);check(!app.field(field).checked,"Map source could not be disabled");
+        app.toggle(field,true);
+    }
+    check(!app.enabled(C::legacy_map_clear)&&app.field(F::legacy_text).text=="CQ TEST\n",
+          "Empty map has reports or discarded the draft");
     app.select_page(ui::Page::console);
     app.edit(F::matrix_message_bits,"111");app.select(F::fast_encryption,"amateur_zeros");app.edit(F::fast_text,"stale fast");
     app.select(F::fast_mode,"matrix");

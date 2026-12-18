@@ -1,4 +1,5 @@
 #include "datapump/legacy/fec.hpp"
+#include "datapump/legacy/auth.hpp"
 #include "datapump/stream_codec.hpp"
 #include <algorithm>
 #include <array>
@@ -140,6 +141,42 @@ std::string protect(std::string_view canonical) {
         }
     }
     if(result.size()>protected_wire_limit)invalid();
+    return result;
+}
+
+std::string readable_text(std::string_view text) {
+    if(text.empty()||text.size()>signed_text_limit||text.find('\0')!=text.npos)invalid();
+    std::string result="-signed- SQIsign\n";
+    // Do not let a quoted protocol record become an independent attachment.
+    // Keep all ordinary text, line endings and trailing spaces on the air.
+    for(bool start=true;!text.empty();text.remove_prefix(1)) {
+        if(start&&(text.starts_with("DPF1.")||text.starts_with("DPL1.")||
+                   text.starts_with("-signed-")||text.starts_with("-signature-")||text.starts_with("-pubkey-")))
+            result+=' ';
+        const auto ch=text.front();result+=ch;start=ch=='\r'||ch=='\n';
+    }
+    result+='\n';return result;
+}
+std::string on_air(std::string_view canonical) {
+    const auto coded=protect(canonical);
+    const auto parts=fields(canonical);
+    const auto value=unhex(parts[4]);
+    const std::string_view content(reinterpret_cast<const char*>(value.data()),value.size());
+    const bool key=parts[1]=="K";
+    if(key&&content.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-%_.")!=content.npos)
+        invalid();
+    std::string result=key?"-pubkey- "+std::string(content)+"\n":readable_text(content);
+    result+="DPF1";
+    // Dot-delimited labels are outside the armor alphabet. Receivers skip
+    // these tokens without charging them to the Reed-Solomon erasure budget.
+    unsigned group=0;
+    for(std::size_t at=4;at<coded.size();) {
+        if(group++%4==0)result+=key?".-pubkey-":".-signature-";
+        const auto end=coded.find('.',at+1);
+        result.append(coded,at,end==coded.npos?coded.npos:end-at);
+        at=end;
+    }
+    if(result.size()+6>protected_wire_limit)invalid();
     return result;
 }
 

@@ -6,7 +6,7 @@ namespace {
 double lower_margin(Mode mode) {
     switch(mode) {
     case Mode::olivia4_2000:return 1000;
-    case Mode::bpsk31:return 62.5;
+    case Mode::bpsk31:case Mode::qpsk31:return 62.5;
     case Mode::bpsk63:return 125;
     case Mode::bpsk125:return 250;
     case Mode::morse:return 150;
@@ -28,6 +28,7 @@ std::string_view mode_name(Mode mode) {
     switch(mode) {
     case Mode::olivia4_2000:return "Olivia-4/2k";
     case Mode::bpsk31:return "BPSK31";
+    case Mode::qpsk31:return "QPSK31";
     case Mode::bpsk125:return "BPSK125";
     case Mode::bpsk63:return "BPSK63";
     case Mode::morse:return "Morse";

@@ -95,7 +95,9 @@ void legacy_compact_geometry() {
                              Slot::legacy_trust_callsign,Slot::legacy_generate_keys,Slot::legacy_cipher,
                              Slot::legacy_filter,Slot::legacy_filter_text,Slot::legacy_not_filter,
                              Slot::legacy_check_all,Slot::legacy_uncheck_all,Slot::legacy_quarantine_all,
-                             Slot::legacy_key_list,Slot::legacy_key_notice,Slot::legacy_approve_key,Slot::legacy_reject_key})
+                             Slot::legacy_key_list,Slot::legacy_key_notice,Slot::legacy_approve_key,Slot::legacy_reject_key,
+                             Slot::legacy_map_ft,Slot::legacy_map_psk,Slot::legacy_map_olivia,Slot::legacy_map_morse,
+                             Slot::legacy_map_clear,Slot::legacy_map,Slot::legacy_map_list,Slot::legacy_map_detail})
             check(contains(size,layout[slot])&&layout[slot].w>0&&layout[slot].h>0,
                   "Legacy control falls outside its compact, default, or maximized window");
         const auto list=layout[Slot::legacy_key_list],notice=layout[Slot::legacy_key_notice];
@@ -104,6 +106,13 @@ void legacy_compact_geometry() {
               layout[Slot::legacy_filter_text].label_above().y>=
                   layout[Slot::legacy_identity].y+layout[Slot::legacy_identity].h,
               "Legacy trust controls must preserve list, notice, and confirmation space");
+        const auto map=layout[Slot::legacy_map],reports=layout[Slot::legacy_map_list],
+            detail=layout[Slot::legacy_map_detail],clear=layout[Slot::legacy_map_clear];
+        check(map.w==2*map.h&&map.y>=clear.y+clear.h+label_height&&
+              map.y+map.h<=reports.label_above().y&&reports.y==detail.y&&
+              reports.x+reports.w<detail.x&&reports.h>=100&&detail.h==reports.h&&
+              detail.x+detail.w==size.w-margin,
+              "Legacy map must preserve world aspect and readable, separate report controls");
     }
 }
 void fast_responsive_geometry() {

@@ -100,6 +100,8 @@ enum class Slot {
     legacy_identity, legacy_trust_callsign, legacy_generate_keys, legacy_cipher, legacy_filter, legacy_filter_text,
     legacy_not_filter, legacy_check_all, legacy_uncheck_all, legacy_quarantine_all,
     legacy_key_list, legacy_key_notice, legacy_approve_key, legacy_reject_key,
+    legacy_map_ft, legacy_map_psk, legacy_map_olivia, legacy_map_morse, legacy_map_clear,
+    legacy_map, legacy_map_list, legacy_map_detail,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -763,6 +765,21 @@ struct DesktopLayout {
         out[Slot::legacy_key_notice]={margin,height-139,legacy_width-12,49};
         out[Slot::legacy_approve_key]={margin,height-80,160,action_height};
         out[Slot::legacy_reject_key]={margin+170,height-80,160,action_height};
+        // Keep the world projection at its natural 2:1 aspect. The reports
+        // and selected report share the remaining space below the map.
+        legacy_row(112,{{Slot::legacy_map_ft,145},{Slot::legacy_map_psk,135},
+            {Slot::legacy_map_olivia,145},{Slot::legacy_map_morse,140},{Slot::legacy_map_clear,120}});
+        out[Slot::legacy_map_clear].h=action_height;
+        constexpr int map_y=157;
+        const int map_h=std::max(1,std::min({(height-map_y)*60/100,(legacy_width/2),height-map_y-145}));
+        const int map_w=map_h*2;
+        out[Slot::legacy_map]={(width-map_w)/2,map_y,map_w,map_h};
+        const int report_y=map_y+map_h+label_height+10;
+        const int report_h=std::max(1,height-margin-report_y);
+        const int list_w=(legacy_width-legacy_gap)*52/100;
+        out[Slot::legacy_map_list]={margin,report_y,list_w,report_h};
+        out[Slot::legacy_map_detail]={margin+list_w+legacy_gap,report_y,
+            legacy_width-list_w-legacy_gap,report_h};
         // Generic document/fixture fallback. Modem applications pass their
         // own page viewport without changing the surviving slotted controls.
         out[Slot::tabs] = {margin, tabs_y, width - 2 * margin, std::max(0,page_bottom-tabs_y)};

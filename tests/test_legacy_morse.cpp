@@ -53,6 +53,63 @@ std::string decode(const std::vector<float>& audio,double frequency=1500) {
     }
     return text;
 }
+std::vector<float> transmit(std::string text,double frequency=1500) {
+    Config config;config.mode=Mode::morse;config.carrier_hz=frequency;
+    Transmitter transmitter(config,std::move(text));
+    std::vector<float> result;std::array<float,137> block{};
+    while(const auto count=transmitter.read(block))
+        result.insert(result.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
+    return result;
+}
+struct Echo {unsigned delay;double gain;};
+std::vector<float> acoustic(std::span<const float> dry,std::span<const Echo> echoes,double gain=1) {
+    // A deterministic test channel, not a calibrated room or RF model.
+    // Include the entire delayed tail and continuous noise after the final
+    // letter. This must not depend on EOF to complete the last character.
+    std::vector<float> result(dry.size()+sample_rate);
+    std::mt19937 rng(7423);std::normal_distribution<float> noise(0,.001f);
+    for(std::size_t n=0;n<result.size();++n) {
+        double value=n<dry.size()?dry[n]:0;
+        for(const auto echo:echoes)if(n>=echo.delay&&n-echo.delay<dry.size())
+            value+=echo.gain*dry[n-echo.delay];
+        result[n]=static_cast<float>(gain*value)+noise(rng);
+    }
+    return result;
+}
+void acoustic_paths() {
+    constexpr Echo delayed[]{{320,.8}};
+    constexpr Echo cancelling[]{{163,.8}};
+    std::array<Echo,8> room{};
+    for(unsigned i=0;i<room.size();++i)room[i]={128*(i+1),std::pow(.72,i+1)};
+    for(const auto text:{"HELLO WORLD","CQ CQ DE K1ABC K","SOS TEST 73",
+                         "E","T","EEE","TTT","AAAAAAAA",
+                         "THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789"}) {
+        const auto dry=transmit(text);
+        for(const auto echoes:{std::span<const Echo>{},std::span<const Echo>{delayed},
+                              std::span<const Echo>{cancelling},std::span<const Echo>{room}}) {
+            const auto actual=decode(acoustic(dry,echoes,.1));
+            if(actual!=text)throw std::runtime_error("Morse acoustic path changed "+std::string(text)+" to "+actual);
+        }
+    }
+    auto audio=transmit("HELLO CQ DE K1ABC 73");
+    for(std::size_t n=0;n<audio.size();++n) {
+        const double gain=.825+.175*std::sin(2*pi*n/(sample_rate*3.7));
+        audio[n]=static_cast<float>(gain*audio[n]+.04*std::sin(2*pi*1650*n/sample_rate));
+    }
+    audio.resize(audio.size()+sample_rate);
+    check(decode(audio)=="HELLO CQ DE K1ABC 73","Morse lost text under mild gain change and an adjacent tone");
+    audio.assign(12*sample_rate,0);
+    std::mt19937 rng(105);std::normal_distribution<float> noise(0,.001f);
+    for(auto& value:audio)value=noise(rng);
+    const auto dry=transmit("TEST FINAL E");
+    auto received=acoustic(dry,delayed,.1);
+    audio.insert(audio.end(),received.begin(),received.end());
+    check(decode(audio)=="TEST FINAL E","Morse room noise poisoned acquisition or lost the final letter");
+    std::vector<float> neighboring(12*sample_rate);
+    for(std::size_t n=0;n<neighboring.size();++n)
+        neighboring[n]=static_cast<float>(.15*std::sin(2*pi*1750*n/sample_rate));
+    check(decode(neighboring).empty(),"An adjacent unkeyed tone produced Morse text");
+}
 void transmitter_timing() {
     Config config;config.mode=Mode::morse;config.carrier_hz=1500;
     std::string sent;
@@ -101,6 +158,6 @@ void receiver_reference() {
 }
 }
 int main() {
-    try {transmitter_timing();receiver_reference();std::cout<<"Morse timing and receive checks passed\n";}
+    try {transmitter_timing();receiver_reference();acoustic_paths();std::cout<<"Morse timing, acoustic paths and receive checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -396,7 +396,12 @@ void Application::set_local_key_files_available(bool available) {
 }
 void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
         bool click,std::uint64_t revision,bool detached) {
-    if(control.bitmap!=ui::Bitmap::legacy_waterfall||!accepts_surface(0))return;
+    if(!accepts_surface(0))return;
+    if(control.bitmap==ui::Bitmap::legacy_map) {
+        if(!detached&&click&&accepts_input(control))impl_->legacy_controller.map_click(x,y,width,height,revision);
+        return;
+    }
+    if(control.bitmap!=ui::Bitmap::legacy_waterfall)return;
     if(detached?!impl_->legacy_controller.monitor_open():!accepts_input(control))return;
     impl_->legacy_controller.pointer(x,y,width,height,click,revision);
 }
@@ -513,7 +518,7 @@ bool Application::page_visible(ui::Page page) const {
         if(launch.simulation_only&&page==ui::Page::matrix_transmission)return false;
         if(page==ui::Page::matrix_fhss)return field(ui::Field::matrix_fhss).selected=="fake-list";
     } else if(impl_->legacy_selected()) {
-        return page==ui::Page::console||page==ui::Page::legacy_trust;
+        return page==ui::Page::console||page==ui::Page::legacy_trust||page==ui::Page::legacy_map;
     } else return false;
     const auto& definitions=ui::pages();
     const auto found=std::find_if(definitions.begin(),definitions.end(),[&](const auto& item){return item.id==page;});
@@ -833,6 +838,11 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         return view;
     }
     if(control.scope==ui::ScreenScope::legacy) {
+        if(control.bitmap==ui::Bitmap::legacy_map) {
+            BitmapPresentation view;view.source=impl_->legacy_controller.map_bitmap();
+            view.revision=impl_->legacy_controller.map_revision();
+            view.title=control.label;view.caption=impl_->legacy_controller.map_caption();return view;
+        }
         BitmapPresentation view;view.source=impl_->legacy_controller.bitmap();view.revision=impl_->legacy_controller.bitmap_revision();
         view.title=impl_->legacy_controller.bitmap_title();view.caption=impl_->legacy_controller.bitmap_caption();return view;
     }

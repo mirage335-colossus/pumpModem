@@ -37,6 +37,10 @@ public:
     void report_error(std::string);
     std::uint64_t revision() const;
     BitmapSource bitmap() const;
+    BitmapSource map_bitmap() const;
+    std::uint64_t map_revision() const;
+    std::string map_caption() const;
+    void map_click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision);
     std::uint64_t bitmap_revision() const;
     std::string bitmap_caption() const;
     std::string bitmap_title() const;

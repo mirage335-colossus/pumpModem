@@ -1,0 +1,19 @@
+#pragma once
+#include "../bitmap.hpp"
+#include <cstddef>
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace datapump::gui::legacy_ui {
+struct MapPoint {
+    double latitude=0,longitude=0;
+    bool authenticated=false,selected=false;
+};
+
+// A bounded, immutable map snapshot. Coordinates are decimal degrees.
+BitmapSource world_map(std::vector<MapPoint> points);
+// Uses the same pixel layout and marker radius as world_map.
+std::optional<std::size_t> map_hit(std::span<const MapPoint> points,
+    unsigned x,unsigned y,unsigned width,unsigned height);
+}

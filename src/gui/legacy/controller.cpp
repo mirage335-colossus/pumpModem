@@ -15,6 +15,7 @@ namespace {
 using Mode=legacy::Mode;
 struct Profile {Mode mode;const char* id;};
 constexpr Profile profiles[]={{Mode::olivia4_2000,"olivia4-2000"},{Mode::bpsk31,"bpsk31"},
+    {Mode::qpsk31,"qpsk31"},
     {Mode::bpsk63,"bpsk63"},{Mode::bpsk125,"bpsk125"},{Mode::ft8,"ft8"},{Mode::ft4,"ft4"},{Mode::morse,"morse"}};
 }
 struct Controller::Impl {
@@ -23,7 +24,8 @@ struct Controller::Impl {
     legacy::Settings settings;
     legacy::Snapshot snapshot;
     Keys keys{fields};
-    Traffic traffic{keys};
+    Stations stations{fields};
+    Traffic traffic{keys,stations};
     legacy::Monitor monitor;
     legacy::Config listening;
     std::string monitor_status;
@@ -36,7 +38,7 @@ struct Controller::Impl {
     Waterfall waterfall;
     std::function<bool()> acquire_audio;
     std::optional<Submission> pending_tx;
-    bool selected=false,closing=false,valid=true,failed=false,reconfigure=false,cancelling=false;
+    bool selected=false,watch_keys=false,closing=false,valid=true,failed=false,reconfigure=false,cancelling=false;
     std::uint64_t revision=1;
     ui::FieldState& f(F field) {return fields.at(static_cast<std::size_t>(field));}
     const ui::FieldState& f(F field) const {return fields.at(static_cast<std::size_t>(field));}
@@ -99,7 +101,7 @@ Controller::Controller(std::function<bool()> acquire):impl_(std::make_unique<Imp
 Controller::~Controller()=default;
 void Controller::selected(bool value) {
     auto& p=*impl_;if(p.closing||p.selected==value)return;
-    p.selected=value;p.background=false;++p.revision;
+    p.selected=value;p.watch_keys|=value;p.background=false;++p.revision;
     if(!value) {p.pending_tx.reset();p.session.cancel();}
     else {p.failed=false;p.f(F::legacy_status).text="Waiting for audio…";}
     p.configure_monitor();p.refresh();
@@ -133,7 +135,7 @@ void Controller::set_shellcode_mode(bool enabled) {
 }
 void Controller::poll() {
     auto& p=*impl_;
-    if(p.keys.poll()) {
+    if(p.keys.poll(p.watch_keys)) {
         p.traffic.refresh_trust(p.f(F::legacy_transcript));p.presented.clear();++p.revision;
     }
     const bool audio_active=p.session.active();
@@ -147,6 +149,7 @@ void Controller::poll() {
     }
     if(p.traffic.present(p.f(F::legacy_transcript),p.f(F::legacy_text),p.f(F::legacy_status),
                          p.f(F::legacy_receive_keys).checked))++p.revision;
+    if(p.stations.publish())++p.revision;
     p.overlay();
     if(p.closing||(!p.selected&&!p.detached)||!p.valid||p.session.active())return;
     if(!p.selected&&Waterfall::Clock::now()<p.yield_until)return;
@@ -188,7 +191,13 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
 }
 void Controller::edit(F field,std::string value) {
     auto& p=*impl_;if(p.closing||!p.f(field).enabled||p.f(field).text==value)return;
-    if(p.keys.edit(field,value)) {++p.revision;return;}
+    if(p.keys.edit(field,value)) {
+        if(field==F::legacy_keys_directory) {
+            p.traffic.refresh_trust(p.f(F::legacy_transcript));
+            p.stations.publish();p.presented.clear();p.overlay();
+        }
+        ++p.revision;return;
+    }
     if(field==F::legacy_text) {
         if(const auto error=ui::edit_error(value,true,legacy::text_byte_limit);!error.empty()) {report_error(error);return;}
         p.traffic.presentation.edited(value);p.f(field).text=std::move(value);++p.revision;
@@ -214,6 +223,10 @@ void Controller::edit(F field,std::string value) {
 }
 void Controller::select(F field,std::string value) {
     auto& p=*impl_;if(p.keys.select(field,value)) {++p.revision;return;}
+    if(field==F::legacy_map_list) {
+        if(!p.closing&&p.stations.select(value)&&p.stations.publish())++p.revision;
+        return;
+    }
     if((field!=F::legacy_profile&&field!=F::legacy_squelch&&field!=F::legacy_mono&&field!=F::legacy_device&&field!=F::legacy_volume)||p.closing||!p.f(field).enabled||value==p.f(field).selected)return;
     const auto& options=p.f(field).options;
     if(std::none_of(options.begin(),options.end(),[&](const auto& option){return option.id==value&&option.enabled;}))return;
@@ -250,6 +263,9 @@ void Controller::toggle(F field,bool value) {
     auto& p=*impl_;
     if(p.closing||!p.f(field).enabled||p.f(field).checked==value)return;
     if(p.keys.toggle(field,value)) {++p.revision;return;}
+    if(p.stations.toggle(field,value)) {
+        p.traffic.reset_reports(field);p.stations.publish();++p.revision;return;
+    }
     if(field==F::legacy_historical_search) {
         p.settings.config.historical_search=value;p.f(field).checked=value;p.configure_monitor();++p.revision;return;
     }
@@ -260,6 +276,9 @@ void Controller::activate(C command) {
     if(!enabled(command))return;
     auto& p=*impl_;
     try {
+        if(command==C::legacy_map_clear) {
+            p.traffic.reset_reports();p.stations.clear();p.stations.publish();++p.revision;return;
+        }
         if(p.keys.activate(command)) {++p.revision;return;}
         if(command==C::legacy_monitor) {
             if(p.detached)close_monitor();
@@ -268,7 +287,7 @@ void Controller::activate(C command) {
         }
         if(command==C::legacy_hide_messages||command==C::legacy_block_unsigned) {
             if(command==C::legacy_hide_messages)p.hidden=!p.hidden;
-            else {p.blocked=!p.blocked;p.traffic.block_unsigned(p.blocked,p.f(F::legacy_transcript));}
+            else {p.blocked=!p.blocked;p.traffic.block_unsigned(p.blocked,p.f(F::legacy_transcript));p.stations.publish();}
             p.presented.clear();p.overlay();++p.revision;return;
         }
         if(command==C::legacy_send_key||command==C::legacy_send_selected) {
@@ -306,6 +325,7 @@ bool Controller::enabled(C command) const {
     if(p.closing)return false;
     if(command==C::legacy_quarantine_key)return (p.detached||p.selected)&&p.keys.enabled(command);
     if(!p.selected)return false;
+    if(command==C::legacy_map_clear)return !p.stations.empty();
     if(command==C::legacy_monitor||command==C::legacy_hide_messages||command==C::legacy_block_unsigned)return true;
     if(command==C::legacy_transmit)
         return !p.cancelling&&(p.pending_tx||p.snapshot.transmitting||(p.valid&&!p.f(F::legacy_text).text.empty()));
@@ -351,6 +371,13 @@ void Controller::text_hover(std::size_t offset,std::uint64_t revision) {
 const ui::FieldState& Controller::field(F field) const {return impl_->f(field);}
 void Controller::report_error(std::string error) {impl_->f(F::legacy_status).text=std::move(error);++impl_->revision;}
 std::uint64_t Controller::revision() const {return impl_->revision;}
+BitmapSource Controller::map_bitmap() const {return impl_->stations.bitmap();}
+std::uint64_t Controller::map_revision() const {return impl_->stations.revision();}
+std::string Controller::map_caption() const {return impl_->stations.caption();}
+void Controller::map_click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision) {
+    auto& p=*impl_;
+    if(!p.closing&&p.selected&&p.stations.click(x,y,width,height,revision)&&p.stations.publish())++p.revision;
+}
 BitmapSource Controller::bitmap() const {
     auto& p=*impl_;
     if(p.presented.empty()||p.presented.back().revision()!=p.waterfall.revision()) {

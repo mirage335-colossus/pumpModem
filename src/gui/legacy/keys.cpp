@@ -3,6 +3,7 @@
 #include "datapump/execution.hpp"
 #include "datapump/received_text.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
@@ -78,6 +79,9 @@ struct Keys::Impl {
     std::deque<legacy::auth::KeyOffer> offers;
     std::string hovered,signature_issue;
     bool available=true,allow_mutation=true,can_sign=true,closing=false,working=false,dirty=false,verifying=false;
+    bool scanning=false;
+    std::chrono::steady_clock::time_point next_scan=std::chrono::steady_clock::now()+std::chrono::milliseconds(200);
+    std::uint64_t mutation=0;
     struct Confirmation {C command;std::vector<std::string> ids;};
     std::optional<Confirmation> confirmation;
     struct Result {
@@ -89,8 +93,11 @@ struct Keys::Impl {
         std::optional<std::filesystem::path> folder;
     };
     execution::Task worker;
+    execution::Task scanner;
     mutable execution::Mutex mutex;
     std::optional<Result> result;
+    struct ScanResult {Result result;std::uint64_t mutation=0;};
+    std::optional<ScanResult> scanned;
     std::vector<ui::ServiceRequest> services;
     std::set<std::uint64_t> pending_services;
     std::uint64_t next_service=0;
@@ -105,7 +112,10 @@ struct Keys::Impl {
         notice("Open a Legacy keys directory or generate a key pair. Signatures require your amateur callsign.");
         rebuild();refresh();
     }
-    ~Impl() {worker.request_stop();if(worker.joinable())worker.join();}
+    ~Impl() {
+        worker.request_stop();scanner.request_stop();
+        if(worker.joinable())worker.join();if(scanner.joinable())scanner.join();
+    }
     void notice(std::string text) {f(F::legacy_key_notice).text=std::move(text);}
     void cancel_confirmation() {
         if(!confirmation)return;
@@ -168,6 +178,7 @@ struct Keys::Impl {
         const bool edit=available&&!closing&&!working&&allow_mutation;
         for(const auto field:{F::legacy_callsign,F::legacy_keys_directory,F::legacy_identity,
                               F::legacy_key_list,F::legacy_filter,F::legacy_not_filter})f(field).enabled=edit;
+        f(F::legacy_keys_directory).enabled=edit&&!verifying;
         f(F::legacy_filter_text).enabled=edit&&f(F::legacy_filter).checked;
         f(F::legacy_receive_keys).enabled=available&&!closing&&!working&&!verifying;
         // An invalidated signing configuration must still let the operator
@@ -191,6 +202,7 @@ struct Keys::Impl {
     }
     void launch(std::string notice_text,std::function<void(Result&,std::stop_token)> action) {
         if(working||closing)return;
+        ++mutation;
         confirmation.reset();working=true;notice(std::move(notice_text));refresh();
         if(worker.joinable())worker.join();
         try {
@@ -205,6 +217,38 @@ struct Keys::Impl {
     }
     static void snapshot(Result& out,const std::shared_ptr<legacy::auth::Keyring>& source) {
         out.ring=source;out.keys=source->keys();out.inferred=source->inferred_callsign();out.directory=source->directory();
+    }
+    void scan() {
+        if(scanning||working||closing||verifying||!available)return;
+        const auto now=std::chrono::steady_clock::now();
+        if(now<next_scan)return;
+        next_scan=now+std::chrono::seconds(1);
+        const auto source=ring;const auto stamp=mutation;
+        const auto candidate=directory.empty()?path_from_text(f(F::legacy_keys_directory).text):directory;
+        const bool unopened=directory.empty();
+        if(candidate.empty())return;
+        if(scanner.joinable())scanner.join();
+        scanning=true;
+        try {
+            scanner=execution::Task([this,source,stamp,candidate,unopened](std::stop_token stop) {
+                ScanResult out;out.mutation=stamp;
+                try {
+                    if(!stop.stop_requested()) {
+                        if(unopened) {
+                            // Automatic startup discovers an existing store. It
+                            // never creates a directory or opens a folder viewer.
+                            if(auto opened=legacy::auth::Keyring::discover(candidate))snapshot(out.result,opened);
+                        } else {
+                            source->rescan();snapshot(out.result,source);
+                        }
+                    }
+                } catch(const std::exception&) {
+                    // Partially copied files and transient directory changes
+                    // leave the last complete view intact and retry next time.
+                }
+                std::lock_guard lock(mutex);scanned=std::move(out);
+            });
+        } catch(...) {scanning=false;throw;}
     }
     std::vector<std::string> candidates() const {
         std::vector<std::string> out;
@@ -240,6 +284,19 @@ bool Keys::edit(F field,std::string value) {
     const auto limit=field==F::legacy_callsign?32u:field==F::legacy_filter_text?180u:4096u;
     if(auto error=ui::edit_error(value,false,limit);!error.empty()) {p.notice(std::move(error));return true;}
     p.cancel_confirmation();p.f(field).text=std::move(value);
+    if(field==F::legacy_keys_directory) {
+        ++p.mutation;
+        p.next_scan=std::chrono::steady_clock::now()+std::chrono::milliseconds(300);
+        // Never display a new path while signing, receiving keys or reviewing
+        // an offer under the previous directory's trust policy.
+        if(!p.directory.empty()) {
+            p.directory.clear();p.keys.clear();p.ring=std::make_shared<legacy::auth::Keyring>();
+            p.checked.clear();p.hovered.clear();p.offers.clear();p.dirty=false;
+            p.f(F::legacy_hovered_key).text.clear();p.f(F::legacy_receive_keys).checked=false;
+            p.rebuild();
+        }
+        p.notice("Looking for Legacy keys. Use Open Keys Directory to create or check this folder.");
+    }
     if(field==F::legacy_filter_text)p.rebuild();
     p.refresh();return true;
 }
@@ -347,9 +404,10 @@ void Keys::set_available(bool available) {
     if(!available)p.notice("Legacy keyfiles require a host with local filesystem access.");
     p.refresh();
 }
-bool Keys::poll() {
+bool Keys::poll(bool watch_directory) {
     auto& p=*impl_;std::optional<Impl::Result> completed;
-    {std::lock_guard lock(p.mutex);completed.swap(p.result);}
+    std::optional<Impl::ScanResult> scanned;
+    {std::lock_guard lock(p.mutex);completed.swap(p.result);scanned.swap(p.scanned);}
     bool changed=false;
     if(completed) {
         if(p.worker.joinable())p.worker.join();
@@ -387,15 +445,41 @@ bool Keys::poll() {
         });
         changed=true;
     }
+    if(scanned) {
+        if(p.scanner.joinable())p.scanner.join();p.scanning=false;
+        auto& update=scanned->result;
+        if(!p.closing&&p.available&&!p.working&&!p.verifying&&scanned->mutation==p.mutation&&update.ring&&
+            (p.directory.empty()||update.ring==p.ring)) {
+            const bool different=p.directory!=update.directory||p.keys.size()!=update.keys.size()||
+                !std::equal(p.keys.begin(),p.keys.end(),update.keys.begin(),[](const auto& a,const auto& b) {
+                    return a.id==b.id&&a.filename==b.filename&&a.callsign==b.callsign&&
+                        a.has_private==b.has_private&&a.trusted==b.trusted;
+                });
+            if(different) {
+                const bool initially_opened=p.directory.empty();
+                p.cancel_confirmation();p.ring=std::move(update.ring);p.keys=std::move(update.keys);
+                p.directory=std::move(update.directory);p.rebuild();changed=true;
+                if(p.f(F::legacy_callsign).text.empty()&&!update.inferred.empty()) {
+                    p.f(F::legacy_callsign).text=update.inferred;
+                    for(const auto& key:p.keys)if(key.has_private&&key.callsign==update.inferred) {
+                        p.f(F::legacy_identity).selected=key.id;break;
+                    }
+                }
+                if(initially_opened&&p.offers.empty())p.notice("Loaded "+std::to_string(p.keys.size())+
+                    " Legacy public keys. Directory changes are picked up automatically.");
+            }
+        }
+    }
+    if(watch_directory)p.scan();
     if(changed)p.refresh();
     return changed;
 }
 bool Keys::busy() const {return impl_->working;}
-void Keys::set_verifying(bool value) {impl_->verifying=value;impl_->refresh();}
-void Keys::close() {auto& p=*impl_;p.closing=true;p.worker.request_stop();p.services.clear();p.offers.clear();p.confirmation.reset();p.refresh();}
+void Keys::set_verifying(bool value) {if(value)++impl_->mutation;impl_->verifying=value;impl_->refresh();}
+void Keys::close() {auto& p=*impl_;p.closing=true;p.worker.request_stop();p.scanner.request_stop();p.services.clear();p.offers.clear();p.confirmation.reset();p.refresh();}
 bool Keys::ready_to_close() const {
-    const auto& p=*impl_;if(!p.working)return true;
-    std::lock_guard lock(p.mutex);return p.result.has_value();
+    const auto& p=*impl_;std::lock_guard lock(p.mutex);
+    return (!p.working||p.result.has_value())&&(!p.scanning||p.scanned.has_value());
 }
 void Keys::hover(std::string_view id) {
     auto& p=*impl_;const auto* key=p.find(id);if(!key||!key->trusted)return;

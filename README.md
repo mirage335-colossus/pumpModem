@@ -36,9 +36,10 @@ See the [Fast documentation index](docs/indexes/fast.md) for current settings an
 measured limits. General audio/radio qualification remains bounded by the linked
 evidence.
 
-**Legacy Modem** monitors BPSK31/63/125, Olivia-4/2k, Morse, FT8 and FT4.
-Select a decoded signal on the live waterfall to tune. PSK and Olivia also
-support optional signed chat and public-key exchange. See the
+**Legacy Modem** monitors BPSK31/63/125, QPSK31, Olivia-4/2k, Morse, FT8 and FT4.
+Select a decoded signal on the live waterfall to tune. The offline
+[World map](docs/legacy-world-map.md) plots received grids and QTH reports.
+PSK and Olivia support readable signed chat and public-key exchange. See the
 [Legacy reference](docs/legacy-modem.md).
 
 ## Build and run

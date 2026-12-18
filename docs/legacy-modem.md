@@ -2,8 +2,9 @@
 
 Choose **Legacy Modem** in the Modem dropdown. **Console** starts simplex
 reception on the selected audio device. **Web of trust** manages independent
-Legacy signing keys. Both pages share one callsign and one receiver. Changing
-pages leaves the draft and audio session intact.
+Legacy signing keys. **[World map](legacy-world-map.md)** plots received
+FT8/FT4 grids and location reports such as `DE K1ABC QTH FN42` or
+`QTH 42.5N 71.2W`. Changing pages leaves the draft and audio session intact.
 
 ## Tune and send
 
@@ -25,7 +26,7 @@ audio is generated. Signed text echoes once playback completes. Sending keys
 leaves the draft alone. Playback success does not confirm remote reception.
 
 **Hide Messages** hides the labels while leaving the spectrum visible.
-**Block Unsigned** hides unverified received chat and labels, including FT and
+**Block Unsigned** hides unverified received chat, map reports and labels, including FT and
 Morse. It preserves your outgoing text and the underlying receiver work.
 Turning the option off restores retained text. Accepted signatures use blue
 `#0072B2` on black with a white outline. Other messages use orange `#D55E00`
@@ -55,7 +56,7 @@ does not get host filesystem access for Legacy keys.
    directory and requests the platform folder viewer. It infers the callsign
    when exactly one eligible private file is present. With several private
    keys, select a **Local signing key**. The cipher field is read-only.
-2. Pick BPSK31, BPSK63, BPSK125 or Olivia-4/2k on Console. Check **Signature**
+2. Pick BPSK31, QPSK31, BPSK63, BPSK125 or Olivia-4/2k on Console. Check **Signature**
    to sign chat. A missing or mismatched callsign blocks a requested signature.
    Clear the checkbox explicitly to send unsigned. FT8, FT4 and Morse retain
    their standard alphabets and framing. A Legacy signature cannot fit in one
@@ -97,10 +98,31 @@ share only public files. A manually installed original public file is a local
 trust decision. Keep the directory and its `.legacy-trust-v1` state together.
 Other modems' credentials are incompatible even if renamed.
 
+Running native instances check the selected directory about once a second
+after Legacy is selected. A new valid key appears without reopening the
+folder. Editing the directory releases the previous signing identity,
+checked rows and pending offers and turns off key reception. Automatic
+discovery waits for a complete Legacy key. Use **Open Keys Directory** to
+create or check an empty store. An empty callsign field can be filled from a single private key.
+An existing operator choice is preserved. Each instance can select its own
+signer. A partially copied file is ignored while the other keys remain
+available for display. Wait for both halves of a new pair to finish copying
+before signing. Apps sharing the directory also share trust and quarantine
+decisions.
+
+An ordinary PSK or Olivia receiver can read the chat before the signature
+arrives. The transmission starts with `-signed- SQIsign`, followed by the
+text and an error-corrected record labelled `-signature-` at intervals.
+Key announcements show the public filename and repeat `-pubkey-`. Labels
+are informational. Treat orange plaintext as unverified. If the on-air
+preview differs from the signed text, the original stays orange and the
+receiver displays the recovered text separately. A trusted signature on
+that recovered text is what gives it the blue and white style.
+
 Signed chat is limited to 8192 bytes, ordinary drafts to 32768 bytes and the
 transcript to 65536 bytes. A signature is 200 bytes before error correction
-and printable encoding. A short signed BPSK125 message can occupy about
-51 seconds before session line feeds. BPSK31 can take several minutes.
+and printable encoding. A measured short signed BPSK125 message occupied
+56.36 seconds including line feeds. BPSK31 can take several minutes.
 The progress percentage tracks encoded wire characters. The remaining
 waveform and the playback buffer can still be draining at 100%.
 See [the measured FEC tradeoffs](legacy-fec.md) and
@@ -114,13 +136,20 @@ Logical audio is 8000 Hz. The audio service converts hardware rates as needed.
 * **BPSK31**, **BPSK63** and **BPSK125** use 31.25, 62.5 and 125 symbols per
   second respectively, differential phase shifts, cosine transitions, PSK
   varicode and two-zero character delimiters.
+* **QPSK31** uses four differential phases and convolutional coding at
+  31.25 symbols per second. For the [Wikipedia sample](legacy-psk.md),
+  select QPSK31 near **1007 Hz** or click the QPSK31 waterfall label.
 * **Olivia-4/2k** uses four tones at 500 symbols/second, Gray mapping and two
   interleaved scrambled 64-symbol Walsh lanes. At 1500 Hz the tone centers are
   750, 1250, 1750 and 2250 Hz. In FLDigi use custom Olivia with four tones and
   2000 Hz bandwidth. The extended-byte escape is supported. ASCII 0–7 and DEL
   are reserved. Matching endpoint encodings are needed for non-ASCII text.
 * **Morse** sends 20 WPM with a 60 ms dot. Reception estimates timing from
-  keying and gaps. Isolated dots and dashes, uneven hand sending, fading and
+  keying and gaps and [compensates for room echoes](legacy-morse.md).
+  For two instances sharing a laptop speaker and microphone, start with
+  **TX volume 10%**, **Normal** squelch and matching **1500 Hz** carriers.
+  Adjust for your devices. Excess speaker level can overload the microphone.
+  Isolated dots and dashes, uneven hand sending, fading and
   interfering carriers can make timing or character boundaries ambiguous.
   Following the [timing study](../_ref/decoder-Morse_code/Astra-6.3/07-implementation-options.md),
   the receiver does not use [example messages](../_appraisal/decoder-Morse_code/exampleMessageList/README.md)
@@ -151,7 +180,8 @@ FLDigi. Specifications and interoperability references include the
 
 One bounded native worker consumes shared capture samples. PSK, Olivia and
 Morse discovery share 4096-point spectral observations every 2048 samples,
-including a square-law view for phase-reversing carriers. Recent PCM allows
+including a square-law view for phase-reversing carriers and a shared
+fourth-power search for QPSK31. Recent PCM allows
 a new decoder to revisit the start of a signal. Up to 48 tracks are admitted.
 Each FT mode reuses its own rolling symbol-matched spectra across carrier and
 timing hypotheses. Selecting an FT mode routes those results to chat without

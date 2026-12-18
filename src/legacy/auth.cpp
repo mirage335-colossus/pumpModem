@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -11,6 +12,7 @@
 #include <span>
 #include <stdexcept>
 #include <system_error>
+#include <tuple>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -19,6 +21,9 @@
 #include <sddl.h>
 #else
 #include <fcntl.h>
+#ifndef __EMSCRIPTEN__
+#include <sys/file.h>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -30,6 +35,9 @@ constexpr std::size_t key_limit=512,edge_limit=4096,replay_limit=1024;
 constexpr std::string_view suffix=".SQIsign-I--v3.0_2026";
 constexpr std::string_view domain="DataPump Legacy authentication SQIsign-I--v3.0_2026\n";
 constexpr std::string_view state_name=".legacy-trust-v1";
+#ifndef __EMSCRIPTEN__
+constexpr std::string_view lock_name=".legacy-lock-v1";
+#endif
 [[noreturn]] void fail(std::string_view text) {throw std::runtime_error(std::string(text));}
 bool letter(char c) {return (c>='A'&&c<='Z')||(c>='a'&&c<='z');}
 bool digit(char c) {return c>='0'&&c<='9';}
@@ -138,7 +146,7 @@ std::string read(const fs::path& path,std::size_t limit) {
     if(!ReadFile(handle,out.data(),static_cast<DWORD>(out.size()),&count,nullptr)||count!=out.size())fail("Cannot read Legacy key or trust record");
     return out;
 #else
-    const int fd=::open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+    const int fd=::open(path.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
     if(fd<0)fail("Cannot open Legacy key or trust record");
     struct Close {int fd;~Close(){::close(fd);}} close{fd};
     struct stat info{};
@@ -178,6 +186,55 @@ void replace(const fs::path& from,const fs::path& to) {
     fs::rename(from,to);
 #endif
 }
+// The lock inode stays in place. OS ownership releases on close or process
+// exit, so a crashed instance cannot leave a persistent busy condition.
+class DirectoryLock {
+public:
+    explicit DirectoryLock(const fs::path& directory) {
+#ifdef _WIN32
+        handle_=CreateFileW((directory/lock_name).c_str(),GENERIC_READ|GENERIC_WRITE,
+            FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_ALWAYS,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        BY_HANDLE_FILE_INFORMATION info{};
+        if(handle_==INVALID_HANDLE_VALUE||!GetFileInformationByHandle(handle_,&info)||
+           (info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))) {
+            if(handle_!=INVALID_HANDLE_VALUE)CloseHandle(handle_);
+            handle_=INVALID_HANDLE_VALUE;fail("Cannot lock the Legacy keys directory");
+        }
+        OVERLAPPED overlap{};
+        if(!LockFileEx(handle_,LOCKFILE_EXCLUSIVE_LOCK,0,1,0,&overlap)) {
+            CloseHandle(handle_);handle_=INVALID_HANDLE_VALUE;fail("Cannot lock the Legacy keys directory");
+        }
+#elif !defined(__EMSCRIPTEN__)
+        descriptor_=::open((directory/lock_name).c_str(),O_RDWR|O_CREAT|O_CLOEXEC|O_NOFOLLOW,0600);
+        struct stat info{};
+        if(descriptor_<0||::fstat(descriptor_,&info)||!S_ISREG(info.st_mode)) {
+            if(descriptor_>=0)::close(descriptor_);
+            descriptor_=-1;fail("Cannot lock the Legacy keys directory");
+        }
+        while(::flock(descriptor_,LOCK_EX)) {
+            if(errno==EINTR)continue;
+            ::close(descriptor_);descriptor_=-1;fail("Cannot lock the Legacy keys directory");
+        }
+#else
+        (void)directory;
+#endif
+    }
+    ~DirectoryLock() {
+#ifdef _WIN32
+        if(handle_!=INVALID_HANDLE_VALUE)CloseHandle(handle_);
+#elif !defined(__EMSCRIPTEN__)
+        if(descriptor_>=0)::close(descriptor_);
+#endif
+    }
+    DirectoryLock(const DirectoryLock&)=delete;
+    DirectoryLock& operator=(const DirectoryLock&)=delete;
+private:
+#ifdef _WIN32
+    HANDLE handle_=INVALID_HANDLE_VALUE;
+#elif !defined(__EMSCRIPTEN__)
+    int descriptor_=-1;
+#endif
+};
 struct File {
     Name name;sqi::Public key{};std::optional<sqi::Seed> seed;bool received=false;
     ~File(){if(seed)sqi::erase(*seed);}
@@ -251,6 +308,13 @@ struct Keyring::Impl {
     std::set<std::string> roots,revoked,accepted;
     std::vector<std::string> endorsements;
     std::deque<std::string> replays;
+    // Persisted replay IDs are shared. Presentation history belongs to this
+    // receiver, seeded once when the directory opens.
+    std::deque<std::string> presented_replays;
+    using Stamp=std::tuple<std::string,fs::file_type,std::uintmax_t,fs::file_time_type>;
+    std::vector<Stamp> inventory;
+    std::optional<std::string> state_snapshot;
+    bool incomplete_files=false;
     bool opened=false;
     void require_open() const {if(!opened)fail("Open the Legacy keys directory first");}
     const Entry& entry(std::string_view handle) const {
@@ -312,17 +376,57 @@ struct Keyring::Impl {
         create(temporary,text);
         try {replace(temporary,dir/state_name);}
         catch(...) {std::error_code ec;fs::remove(temporary,ec);throw;}
+        state_snapshot=std::move(text);
+        // Only this state file was written. A non-cooperating manual copy
+        // may have added a key since load(), so leave other stamps untouched.
+        Stamp stamp{std::string(state_name),fs::file_type::regular,fs::file_size(dir/state_name),fs::last_write_time(dir/state_name)};
+        const auto old=std::find_if(inventory.begin(),inventory.end(),[](const auto& item){return std::get<0>(item)==state_name;});
+        if(old==inventory.end()) {inventory.push_back(std::move(stamp));std::sort(inventory.begin(),inventory.end());}
+        else *old=std::move(stamp);
     }
-    void load() {
+    std::vector<Stamp> scan() const {
+        std::vector<Stamp> result;
+        for(const auto& item:fs::directory_iterator(dir)) {
+            const auto name=item.path().filename().string();
+            if(name!=state_name&&!std::string_view(name).ends_with(std::string(suffix)+".pub")&&
+                !std::string_view(name).ends_with(std::string(suffix)+".key"))continue;
+            if(result.size()==key_limit*2+1)fail("Legacy keys directory exceeds 512 public/private key pairs");
+            const auto status=fs::symlink_status(item.path());
+            const bool regular=fs::is_regular_file(status);
+            result.emplace_back(name,status.type(),regular?fs::file_size(item.path()):0,
+                regular?fs::last_write_time(item.path()):fs::file_time_type{});
+        }
+        std::sort(result.begin(),result.end());return result;
+    }
+    std::optional<std::string> current_state() const {
+        if(path_exists(dir/state_name))return read(dir/state_name,8*1024*1024);
+        return std::nullopt;
+    }
+    bool changed() const {
+        // State replacement can retain a coarse filesystem timestamp and size.
+        // Compare its exact bounded contents before reusing parsed trust state.
+        return scan()!=inventory||current_state()!=state_snapshot;
+    }
+    void load_current(bool tolerate_incomplete=false) {
+        if((!tolerate_incomplete&&incomplete_files)||changed())load(tolerate_incomplete);
+    }
+    void load(bool tolerate_incomplete=false) {
         require_open();std::vector<Entry> next;std::map<std::string,std::string> privates;
         std::set<std::string> new_roots,new_revoked;std::vector<std::string> new_endorsements;std::deque<std::string> new_replays;
+        const auto current_inventory=scan();
+        bool skipped=false;
         std::size_t eligible=0;
         for(const auto& item:fs::directory_iterator(dir)) {
             const auto name=item.path().filename().string();
             if(!std::string_view(name).ends_with(std::string(suffix)+".pub")&&!std::string_view(name).ends_with(std::string(suffix)+".key"))continue;
             if(++eligible>key_limit*2)fail("Legacy keys directory exceeds 512 public/private key pairs");
-            FileText contents{read(item.path(),4096)};
-            const auto file=parse_file(contents.value,name);const auto id=sqi::fingerprint(file.key);
+            std::optional<File> parsed;
+            try {
+                FileText contents{read(item.path(),4096)};
+                parsed.emplace(parse_file(contents.value,name));
+            } catch(const std::exception&) {if(!tolerate_incomplete)throw;skipped=true;}
+            if(!parsed)continue;
+            const auto& file=*parsed;const auto id=sqi::fingerprint(file.key);
             if(file.name.private_key) {
                 if(privates.contains(id))fail("Duplicate Legacy private-key aliases require operator cleanup");
                 privates[id]=name;
@@ -333,8 +437,9 @@ struct Keyring::Impl {
         }
         std::sort(next.begin(),next.end(),[](const auto& a,const auto& b){return a.info.filename<b.info.filename;});
         if(next.size()>key_limit)fail("Legacy keys directory exceeds 512 public key files");
-        if(path_exists(dir/state_name)) {
-            const auto content=read(dir/state_name,8*1024*1024);const auto lines=split(content,'\n',edge_limit+key_limit*4+replay_limit+2);
+        const auto content=current_state();
+        if(content) {
+            const auto lines=split(*content,'\n',edge_limit+key_limit*4+replay_limit+2);
             if(lines.empty()||lines.front()!="DPLTRUST1"||!lines.back().empty())fail("Invalid Legacy trust state");
             for(std::size_t n=1;n+1<lines.size();++n) {
                 const auto line=lines[n];
@@ -347,6 +452,7 @@ struct Keyring::Impl {
             }
         }
         entries=std::move(next);private_files=std::move(privates);roots=std::move(new_roots);revoked=std::move(new_revoked);endorsements=std::move(new_endorsements);replays=std::move(new_replays);refresh();
+        inventory=current_inventory;state_snapshot=content;incomplete_files=skipped;
     }
     sqi::Seed signing_seed(std::string_view signer) const {
         const auto& e=entry(signer);const auto at=private_files.find(e.info.id);
@@ -456,9 +562,37 @@ void Keyring::open(const fs::path& directory) {
     if(!fs::is_directory(fs::symlink_status(directory)))fail("Legacy keys directory must be a real directory, never a symlink");
     const auto path=fs::canonical(directory);const auto previous=impl_->dir;const auto was_open=impl_->opened;
     impl_->dir=path;impl_->opened=true;
-    try {impl_->load();}catch(...) {impl_->dir=previous;impl_->opened=was_open;throw;}
+    try {DirectoryLock transaction(impl_->dir);impl_->load();impl_->presented_replays=impl_->replays;}catch(...) {impl_->dir=previous;impl_->opened=was_open;throw;}
 }
-void Keyring::reload() {std::lock_guard lock(impl_->mutex);impl_->load();}
+std::shared_ptr<Keyring> Keyring::discover(const fs::path& directory) {
+    if(directory.empty()||!fs::is_directory(fs::symlink_status(directory)))return {};
+    auto store=std::make_shared<Keyring>();
+    auto& p=*store->impl_;
+    p.dir=fs::canonical(directory);p.opened=true;
+    // The field may still be edited. Keep this first view private and
+    // read-only so a parent directory never acquires a lock file by accident.
+    p.load(true);
+    if(p.entries.empty()&&p.private_files.empty())return {};
+    DirectoryLock transaction(p.dir);
+    p.load_current(true);
+    if(p.entries.empty()&&p.private_files.empty())return {};
+    p.presented_replays=p.replays;
+    return store;
+}
+void Keyring::reload() {
+    std::lock_guard lock(impl_->mutex);impl_->require_open();DirectoryLock transaction(impl_->dir);impl_->load();
+}
+bool Keyring::rescan() {
+    std::lock_guard lock(impl_->mutex);auto& p=*impl_;p.require_open();DirectoryLock transaction(p.dir);
+    if(!p.changed())return false;
+    const auto previous=p.entries;const auto privates=p.private_files;
+    p.load(true);
+    return privates!=p.private_files||previous.size()!=p.entries.size()||
+        !std::equal(previous.begin(),previous.end(),p.entries.begin(),[](const auto& a,const auto& b) {
+            return a.info.id==b.info.id&&a.info.filename==b.info.filename&&
+                a.info.callsign==b.info.callsign&&a.info.has_private==b.info.has_private&&a.info.trusted==b.info.trusted;
+        });
+}
 fs::path Keyring::directory() const {std::lock_guard lock(impl_->mutex);return impl_->dir;}
 std::vector<KeyInfo> Keyring::keys() const {std::lock_guard lock(impl_->mutex);std::vector<KeyInfo> out;for(const auto& e:impl_->entries)out.push_back(e.info);return out;}
 std::string Keyring::inferred_callsign() const {
@@ -466,7 +600,7 @@ std::string Keyring::inferred_callsign() const {
     return parse_name(impl_->private_files.begin()->second).callsign;
 }
 KeyInfo Keyring::generate(std::string_view callsign,std::string_view date) {
-    std::lock_guard lock(impl_->mutex);auto& p=*impl_;p.require_open();p.load();
+    std::lock_guard lock(impl_->mutex);auto& p=*impl_;p.require_open();DirectoryLock transaction(p.dir);p.load();
     const auto day=date.empty()?today():std::string(date);const auto pub=public_filename(callsign,day);auto priv=pub;priv.replace(priv.size()-3,3,"key");
     if(path_exists(p.dir/pub)||path_exists(p.dir/priv))fail("Legacy keys already exist for this callsign and date; existing keys will be retained");
     if(p.entries.size()==key_limit)fail("Legacy public-key file limit reached");
@@ -479,12 +613,12 @@ KeyInfo Keyring::generate(std::string_view callsign,std::string_view date) {
     p.load();return p.entry(pub).info;
 }
 std::string Keyring::sign_text(std::string_view signer,std::string_view text) {
-    std::lock_guard lock(impl_->mutex);
+    std::lock_guard lock(impl_->mutex);impl_->require_open();DirectoryLock transaction(impl_->dir);impl_->load();
     if(text.empty()||text.size()>signed_text_limit||text.find('\0')!=std::string_view::npos)fail("Signed Legacy text must contain 1 to 8192 non-NUL bytes");
     return impl_->sign(signer,'T',hex(text));
 }
 std::string Keyring::sign_public_key(std::string_view signer,std::string_view target) {
-    std::lock_guard lock(impl_->mutex);const auto& e=impl_->entry(target);
+    std::lock_guard lock(impl_->mutex);impl_->require_open();DirectoryLock transaction(impl_->dir);impl_->load();const auto& e=impl_->entry(target);
     return impl_->sign(signer,'K',hex(e.info.filename)+"."+hex(e.key));
 }
 ReceiveResult Keyring::receive(std::string_view line,bool receive_keys) {
@@ -497,6 +631,10 @@ ReceiveResult Keyring::receive(std::string_view line,bool receive_keys) {
             out.notice="Legacy signed public-key reception is disabled";
             return out;
         }
+        // Every transaction starts from the shared directory's latest state.
+        // In particular a second process must see quarantines and replay IDs.
+        std::optional<DirectoryLock> transaction;
+        if(p.opened) {transaction.emplace(p.dir);p.load_current(w.kind=='T');}
         if(w.kind=='K')p.require_open();
         const auto replay=w.signer+"."+w.nonce;
         const bool seen=std::find(p.replays.begin(),p.replays.end(),replay)!=p.replays.end();
@@ -511,7 +649,8 @@ ReceiveResult Keyring::receive(std::string_view line,bool receive_keys) {
         }
         const auto* signer=p.find(w.signer);out.key_id=w.signer;out.key_filename=signer?signer->info.filename:std::string{};
         out.authenticated=p.accepted.contains(w.signer)&&!p.revoked.contains(w.signer);
-        if(seen) {out.duplicate=true;out.notice="Repeated Legacy signed transmission";return out;}
+        const bool presented=std::find(p.presented_replays.begin(),p.presented_replays.end(),replay)!=p.presented_replays.end();
+        if(w.kind=='K'?seen:presented) {out.duplicate=true;out.notice="Repeated Legacy signed transmission";return out;}
         if(w.kind=='T') {out.text=w.text;if(!out.authenticated)out.notice="Valid signature from an unaccepted Legacy key";}
         else if(receive_keys) {
             auto offered=p.offer(w,line);
@@ -526,27 +665,28 @@ ReceiveResult Keyring::receive(std::string_view line,bool receive_keys) {
         }
         // Persist canonical signer/nonce identities, never randomized signature
         // bytes. SQIsign does not claim strong unforgeability.
-        p.replays.push_back(replay);if(p.replays.size()>replay_limit)p.replays.pop_front();p.save();
+        if(!seen) {p.replays.push_back(replay);if(p.replays.size()>replay_limit)p.replays.pop_front();p.save();}
+        p.presented_replays.push_back(replay);if(p.presented_replays.size()>replay_limit)p.presented_replays.pop_front();
     } catch(const std::exception& e) {out.authenticated=false;out.notice=e.what();}
     return out;
 }
 KeyInfo Keyring::approve(const KeyOffer& offer,bool allow_overwrite,bool trust_root) {
-    std::lock_guard lock(impl_->mutex);auto& p=*impl_;p.require_open();p.load();const auto w=parse_wire(offer.wire);
+    std::lock_guard lock(impl_->mutex);auto& p=*impl_;p.require_open();DirectoryLock transaction(p.dir);p.load();const auto w=parse_wire(offer.wire);
     if(w.kind!='K'||!w.key||!p.verifies(w)||sqi::fingerprint(*w.key)!=offer.id||w.filename!=offer.filename||w.signer!=offer.signer_id)fail("Legacy key offer changed or its signature is no longer valid");
     return p.import(w,offer.wire,allow_overwrite,trust_root);
 }
 void Keyring::trust(std::string_view handle) {
-    std::lock_guard lock(impl_->mutex);auto& p=*impl_;p.require_open();p.load();const auto id=p.entry(handle).info.id;
+    std::lock_guard lock(impl_->mutex);auto& p=*impl_;p.require_open();DirectoryLock transaction(p.dir);p.load();const auto id=p.entry(handle).info.id;
     if(p.revoked.contains(id))fail("Restore the quarantined Legacy public key before trusting it");
     const auto roots=p.roots;p.roots.insert(id);try {p.save();p.refresh();}catch(...) {p.roots=roots;throw;}
 }
 std::vector<std::string> Keyring::quarantine(std::string_view handle) {
-    std::lock_guard lock(impl_->mutex);auto& p=*impl_;p.require_open();p.load();return p.quarantine_ids({p.entry(handle).info.id});
+    std::lock_guard lock(impl_->mutex);auto& p=*impl_;p.require_open();DirectoryLock transaction(p.dir);p.load();return p.quarantine_ids({p.entry(handle).info.id});
 }
 std::vector<std::string> Keyring::quarantine_selected(const std::vector<std::string>& fingerprints) {
     if(fingerprints.empty())return {};
     if(fingerprints.size()>key_limit)fail("Too many public keys selected");
-    std::lock_guard lock(impl_->mutex);auto& p=*impl_;p.require_open();p.load();
+    std::lock_guard lock(impl_->mutex);auto& p=*impl_;p.require_open();DirectoryLock transaction(p.dir);p.load();
     std::set<std::string> ids;
     for(const auto& id:fingerprints) {
         if(!fingerprint_ok(id)||!p.find(id))fail("The key selection changed. Reload and confirm again.");
@@ -556,7 +696,7 @@ std::vector<std::string> Keyring::quarantine_selected(const std::vector<std::str
 }
 std::vector<std::string> Keyring::quarantine_matching(std::string_view glob,bool negate) {
     if(glob.size()>180||glob.find('\0')!=std::string_view::npos)fail("Legacy key filter is too long or contains NUL");
-    std::lock_guard lock(impl_->mutex);auto& p=*impl_;p.require_open();p.load();std::set<std::string> ids;
+    std::lock_guard lock(impl_->mutex);auto& p=*impl_;p.require_open();DirectoryLock transaction(p.dir);p.load();std::set<std::string> ids;
     for(const auto& e:p.entries)if(!e.info.has_private&&(matches_filter(e.info.filename,glob)!=negate))ids.insert(e.info.id);
     if(ids.empty())return {};
     return p.quarantine_ids(std::move(ids));

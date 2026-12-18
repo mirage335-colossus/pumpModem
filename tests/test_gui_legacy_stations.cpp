@@ -1,0 +1,82 @@
+#include "../src/gui/legacy/stations.hpp"
+#include "../src/gui/legacy/traffic.hpp"
+#include <iostream>
+#include <stdexcept>
+
+using namespace datapump;
+using namespace datapump::gui;
+using namespace datapump::gui::legacy_ui;
+namespace {
+using F=ui::Field;
+using M=legacy::Mode;
+void check(bool value,const char* reason) {if(!value)throw std::runtime_error(reason);}
+void reports() {
+    Stations::Fields fields;
+    Stations map(fields);
+    auto& list=fields[static_cast<std::size_t>(F::legacy_map_list)];
+    const auto& detail=fields[static_cast<std::size_t>(F::legacy_map_detail)].text;
+    map.receive({M::ft8,1000},"K1ABC W9XYZ R FN42");
+    map.receive({M::ft4,1200},"K1ABC W9XYZ RR73");
+    map.receive({M::ft8,1000},"K1ABC W9XYZ R FN42");
+    check(map.publish()&&list.records.size()==1&&detail.find("W9XYZ")!=std::string::npos,"FT sender attribution or duplicate suppression failed");
+    auto previous=map.revision();
+    const auto id=list.selected;
+    map.receive({M::bpsk31,1275},"DE N0CALL QTH IS IO91 73");
+    map.receive({M::olivia4_2000,1500},"LOC EM12");
+    map.receive({M::morse,800},"QTH 0 0");
+    map.publish();
+    check(list.records.size()==4&&detail.find("Morse")!=std::string::npos,"Text reports did not reach map");
+    check(!map.click(400,200,800,400,previous),"Out-of-date map click was accepted");
+    check(map.select(id)&&map.publish()&&detail.find("FN42")!=std::string::npos,"Report selection failed");
+    check(map.click(400,200,800,400,map.revision())&&map.publish()&&detail.find("Morse")!=std::string::npos,"Marker hit did not select report");
+    check(map.toggle(F::legacy_map_ft,false),"Could not disable FT");
+    map.receive({M::ft4,600},"CQ K1SSB FN43");
+    map.publish();
+    check(list.records.size()==3&&!map.select(id),"Hidden station still reachable");
+    map.toggle(F::legacy_map_ft,true);map.publish();
+    check(list.records.size()==4,"Disabled source accumulated reports or lost earlier history");
+    map.receive({M::bpsk31,1275},"DE N0CALL QTH IS IO91 73","id","N0CALL.pub");map.publish();
+    check(list.records.size()==4,"Verified report duplicated preview");
+    map.receive({M::bpsk31,1277},"DE N0CALL QTH IS IO91 73");
+    map.receive({M::bpsk31,1275},"DE N0CALL QTH IS IO91 73","id","N0CALL.pub");map.publish();
+    check(list.records.size()==4,"Late monitor copy duplicated a signed location");
+    map.block_unsigned(true);map.publish();
+    check(list.records.size()==1&&detail.find("N0CALL.pub")!=std::string::npos,"Signature-only map included unverified station or lost signer");
+    map.refresh_trust([](const auto&){return false;});map.publish();
+    check(list.records.empty(),"Quarantined signer remained on filtered map");
+    map.block_unsigned(false);
+    for(int i=0;i<300;++i)map.receive({M::bpsk63,1100},"QTH 1 "+std::to_string(i-150));
+    map.publish();check(list.records.size()==256,"Map history not bounded");
+    map.clear();map.publish();check(list.records.empty()&&map.empty()&&list.selected.empty(),"Clear left stale markers");
+    map.receive({M::qpsk31,1010},std::string(130,'\n')+"QTH FN42","a","a.pub");
+    map.receive({M::qpsk31,1010},"QTH FN42","b","b.pub");map.publish();
+    check(list.records.size()==2,"A valid late line or distinct signer disappeared");
+}
+void streams() {
+    Stations::Fields fields;
+    Stations stations(fields);Keys keys(fields);Traffic traffic(keys,stations);
+    auto& list=fields[static_cast<std::size_t>(F::legacy_map_list)];
+    legacy::Snapshot tuned;tuned.events={{1,true,"QTH FN42\n",{}},{2,false,"QTH J",{}},{4,false,"O21\n",{}}};
+    traffic.consume(tuned,{M::bpsk125,1111});
+    stations.publish();check(list.records.empty(),"TX or discontinuous RX created a station");
+    legacy::MonitorSnapshot stream;
+    stream.segment=1;
+    stream.detections={{{M::ft8,800},"CQ RU N9OY EN43"},{{M::morse,700},"DE K1ABC QTH FN"},{{M::morse,700},"42 "},
+        {{M::olivia4_2000,1500},"QTH IO91\n"},{{M::bpsk31,1000},"QTH FM"}};
+    traffic.consume(stream,{M::ft4,1500});
+    stream.segment=2;stream.detections={{{M::bpsk31,1000},"19\n"}};
+    traffic.consume(stream,{M::ft4,1500});
+    stations.publish();check(list.records.size()==3,"Wideband carrier separation, gap, CW or FT reports failed");
+    stream.detections={{{M::qpsk31,1210},"QTH "},{{M::olivia4_2000,1500},"QTH "}};
+    traffic.consume(stream,{});
+    traffic.reset_reports(F::legacy_map_psk);
+    stream.detections={{{M::qpsk31,1210},"FN45\n"},{{M::olivia4_2000,1500},"IO99\n"}};
+    traffic.consume(stream,{});stations.publish();
+    check(list.records.size()==4&&list.records.front().cells.front().text.find("IO99")!=std::string::npos,
+        "Source toggle retained a partial report or reset a different source");
+}
+}
+int main() {
+    try {reports();streams();std::cout<<"Legacy station map and live reports passed\n";}
+    catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
+}

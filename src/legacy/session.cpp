@@ -131,7 +131,7 @@ struct Session::Impl {
                 const auto canonical=announce?
                     s.signing.ring->sign_public_key(s.signing.signer,s.signing.public_keys[part]):
                     s.signing.ring->sign_text(s.signing.signer,text);
-                body=auth::protect(canonical);
+                body=auth::on_air(canonical);
             }
             if(carries_signed_text(s.config.mode))body="\n\n\n"+body+(signing?"\n\n\n":"\n");
             const auto wire_size=body.size();

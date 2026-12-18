@@ -80,13 +80,17 @@ std::vector<float> waveform(datapump::legacy::Config config,const std::string& t
     while(const auto n=tx.read(block))result.insert(result.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));
     return result;
 }
-std::string recover_frame(const std::vector<float>& pcm,datapump::legacy::Config config) {
+std::string recover_frame(const std::vector<float>& pcm,datapump::legacy::Config config,
+                          std::string_view plaintext,std::string_view label) {
     std::string decoded;
     datapump::legacy::Receiver rx(config,[&](std::string_view text){decoded+=text;});
     for(std::size_t at=0;at<pcm.size();at+=400)
         rx.push(std::span(pcm).subspan(at,std::min<std::size_t>(400,pcm.size()-at)));
     const auto begin=decoded.find("DPF1.");
     check(begin!=std::string::npos,"Transmitted audio did not decode to a protected frame");
+    const auto first=decoded.find(label,begin);
+    check(decoded.substr(0,begin).find(plaintext)!=std::string::npos&&first!=decoded.npos&&
+          decoded.find(label,first+label.size())!=decoded.npos,"Conventional RX lost the plaintext or periodic labels");
     const auto end=decoded.find('\n',begin);
     check(end!=std::string::npos,"Transmitted protected frame lacks its delimiter");
     return datapump::legacy::auth::recover(std::string_view(decoded).substr(begin,end-begin));
@@ -159,7 +163,7 @@ void signed_live() {
     },60s);
     auto pcm=recorded_output();
     check(!pcm.empty(),"Signed chat produced no audio");
-    auto verified=remote.receive(recover_frame(pcm,{legacy::Mode::bpsk125,1500}),false);
+    auto verified=remote.receive(recover_frame(pcm,{legacy::Mode::bpsk125,1500},signed_text,"-signature-"),false);
     check(verified.authenticated&&verified.key_id==own.id&&verified.text==signed_text,
           "Actual transmitted signed chat did not verify");
     clear_output();
@@ -171,14 +175,14 @@ void signed_live() {
         return fixture::capture_starts>starts&&fixture::inputs==1&&!recorded_output().empty();
     },60s);
     check(controller.field(F::legacy_text).text=="unrelated draft","Sending a key erased an unrelated draft");
-    auto announcement=remote.receive(recover_frame(recorded_output(),{legacy::Mode::bpsk125,1500}),true);
+    auto announcement=remote.receive(recover_frame(recorded_output(),{legacy::Mode::bpsk125,1500},own.filename,"-pubkey-"),true);
     check(announcement.protocol&&announcement.authenticated&&announcement.offer&&announcement.offer->id==own.id,
           "Actual transmitted public-key announcement did not verify");
 
     // Feed a real signed PSK signal far from the selected carrier. The
     // session's single mock capture owner passes the same PCM to the browser.
     const legacy::Config off{legacy::Mode::bpsk125,2731.4};
-    auto incoming=waveform(off,"\n\n\n"+legacy::auth::protect(remote.sign_text(peer.id,"CQ remote signed 73"))+"\n");
+    auto incoming=waveform(off,"\n\n\n"+legacy::auth::on_air(remote.sign_text(peer.id,"CQ remote signed 73 QTH FN42"))+"\n");
     incoming.resize(incoming.size()+8000);
     replace_input(std::move(incoming));
     until(controller,"decoding off-tuned signed PSK",[&] {
@@ -187,6 +191,10 @@ void signed_live() {
     },90s);
     check(controller.field(F::legacy_transcript).text.find("CQ remote signed 73")!=std::string::npos,
           "Off-tuned signed text was not authenticated in chat");
+    check(controller.field(F::legacy_map_list).records.size()==1&&
+          controller.field(F::legacy_map_detail).text.find("FN42")!=std::string::npos&&
+          controller.field(F::legacy_map_detail).text.find(peer.filename)!=std::string::npos,
+          "Off-tuned signed coordinates were missing, duplicated or attributed to the wrong key");
     // The plotted annotation must carry the discovered physical frequency,
     // and clicking it must select that mode and carrier.
     controller.bitmap();
@@ -249,6 +257,8 @@ void signed_live() {
     check(std::filesystem::exists(local_dir/own.filename)&&
           controller.field(F::legacy_transcript).text.find("CQ remote signed 73")!=std::string::npos,
           "Quarantine removed the local key or lost the downgraded message");
+    check(controller.field(F::legacy_map_detail).text.find("Unsigned")!=std::string::npos,
+          "Map report still trusted a quarantined sender");
 
     controller.activate(C::legacy_monitor);
     check(controller.monitor_open(),"Detached monitor did not open");

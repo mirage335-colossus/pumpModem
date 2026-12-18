@@ -5,6 +5,7 @@
 #include <complex>
 #include <deque>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -39,8 +40,8 @@ double interpolated(const std::array<double,fft_size/2>& power,std::size_t bin) 
     const double divisor=a-2*b+c;
     return static_cast<double>(bin)+(std::abs(divisor)>1e-15?std::clamp(.5*(a-c)/divisor,-.5,.5):0.);
 }
-double baud(Mode mode) {return mode==Mode::bpsk31?31.25:mode==Mode::bpsk63?62.5:125.;}
-bool psk(Mode mode) {return mode==Mode::bpsk31||mode==Mode::bpsk63||mode==Mode::bpsk125;}
+double baud(Mode mode) {return mode==Mode::bpsk31||mode==Mode::qpsk31?31.25:mode==Mode::bpsk63?62.5:125.;}
+bool psk(Mode mode) {return mode==Mode::bpsk31||mode==Mode::bpsk63||mode==Mode::bpsk125||mode==Mode::qpsk31;}
 bool printable(unsigned char value) {return value>=32||value=='\n'||value=='\r';}
 }
 
@@ -56,7 +57,7 @@ struct SignalBrowser::Impl {
     Callback callback;
     std::deque<float> history;
     std::vector<std::unique_ptr<Track>> tracks;
-    std::array<double,fft_size/2> power{},square_power{};
+    std::array<double,fft_size/2> power{},square_power{},fourth_power{};
     std::uint64_t samples=0,analysed=0;
     bool overflow=false;
     explicit Impl(unsigned level,Callback out):squelch(level),callback(std::move(out)) {
@@ -93,7 +94,8 @@ struct SignalBrowser::Impl {
     }
     void text(Track& track,std::string_view piece) {
         if(track.suppressed)return;
-        if((psk(track.config.mode)||(!track.admitted&&track.config.mode==Mode::olivia4_2000))&&!track.spectral) {
+        if(((psk(track.config.mode)&&(track.config.mode!=Mode::qpsk31||!track.admitted))||
+            (!track.admitted&&track.config.mode==Mode::olivia4_2000))&&!track.spectral) {
             track.pending.clear();return;
         }
         track.last_text=samples;
@@ -110,12 +112,38 @@ struct SignalBrowser::Impl {
         Config config{mode,carrier,squelch};
         try {validate(config);}catch(const std::exception&) {return;}
         if(psk(mode)&&preamble) {
+            // A coded postamble can resemble a different baud's idle pair.
+            // Keep a decoder that is still emitting its delayed valid text.
+            for(const auto& track:tracks)
+                if(psk(track->config.mode)&&track->admitted&&samples-track->last_text<sample_rate/2&&
+                   std::abs(track->config.carrier_hz-carrier)<8.)return;
+            // The two 31-baud alphabets share their idle. When idle returns
+            // after the admitted decoder stopped producing text, rearm both
+            // candidates, including a previously suppressed trellis. Replay
+            // only observations after the last published text so it cannot
+            // be emitted twice when the new alphabet acquires its clock.
+            std::optional<std::uint64_t> restart;
+            for(const auto& track:tracks)
+                if(psk(track->config.mode)&&track->admitted&&track->config.mode!=mode&&
+                   baud(track->config.mode)==baud(mode)&&std::abs(track->config.carrier_hz-carrier)<8.)
+                    restart=std::max(restart.value_or(0),track->last_text);
+            if(restart) {
+                const auto retained=samples-static_cast<std::uint64_t>(history.size());
+                const auto offset=static_cast<std::size_t>(std::max(*restart,retained)-retained);
+                const std::vector<float> replay(history.begin()+static_cast<std::ptrdiff_t>(offset),history.end());
+                for(auto& track:tracks)if(psk(track->config.mode)&&baud(track->config.mode)==baud(mode)&&
+                    std::abs(track->config.carrier_hz-carrier)<8.) {
+                    track->receiver->reset();track->pending.clear();track->admitted=track->suppressed=false;
+                    track->preamble=true;track->last_text=track->last_energy=samples;
+                    track->receiver->push(replay);
+                }
+            }
             for(auto it=tracks.begin();it!=tracks.end();) {
-                if(psk((*it)->config.mode)&&(*it)->config.mode!=mode&&std::abs((*it)->config.carrier_hz-carrier)<8.)it=tracks.erase(it);
+                if(psk((*it)->config.mode)&&baud((*it)->config.mode)!=baud(mode)&&std::abs((*it)->config.carrier_hz-carrier)<8.)it=tracks.erase(it);
                 else ++it;
             }
         }
-        const double radius=mode==Mode::olivia4_2000?90:mode==Mode::morse?12:8;
+        const double radius=mode==Mode::olivia4_2000?90:mode==Mode::morse?12:mode==Mode::qpsk31?2:8;
         if(auto* found=existing(mode,carrier,radius)) {found->last_energy=samples;found->preamble=found->preamble||preamble;return;}
         if(psk(mode))for(const auto& track:tracks)
             if(track->admitted&&psk(track->config.mode)&&std::abs(track->config.carrier_hz-carrier)<8.)return;
@@ -164,6 +192,20 @@ struct SignalBrowser::Impl {
         fft(spectrum);fft(squared);
         const double square_nyquist=std::norm(squared[fft_size/2]);
         for(std::size_t i=0;i<power.size();++i) {power[i]=std::norm(spectrum[i]);square_power[i]=std::norm(squared[i]);}
+        // QPSK data does not retain BPSK's doubled carrier line. Its fourth
+        // harmonic does. Reuse the same workspace and observation window for
+        // every QPSK frequency hypothesis, including a mid-transmission join.
+        double fourth_average=0;
+        for(std::size_t i=0;i<fft_size;++i) {
+            const double value=history[start+i];fourth_average+=value*value*value*value;
+        }
+        fourth_average/=fft_size;
+        for(std::size_t i=0;i<fft_size;++i) {
+            const double value=history[start+i],window=.5-.5*std::cos(tau*i/(fft_size-1));
+            squared[i]=(value*value*value*value-fourth_average)*window;
+        }
+        fft(squared);
+        for(std::size_t i=0;i<fourth_power.size();++i)fourth_power[i]=std::norm(squared[i]);
         // A square-law BPSK carrier line supplies sub-bin carrier refinement.
         // Real PCM folds 2*f about Nyquist, so both possibilities are tested
         // against the original spectrum. This is shared across every baud.
@@ -207,7 +249,12 @@ struct SignalBrowser::Impl {
                 };
                 const double rate=baud(best);
                 const bool preamble=(sum_band(carrier-rate/2,3)+sum_band(carrier+rate/2,3))>.65*sum_band(carrier,2*rate);
-                if(best_pair>noise*12&&plausible(best))add(best,carrier,preamble);
+                if(best_pair>noise*12&&plausible(best)) {
+                    add(best,carrier,preamble);
+                    // BPSK31 and coded QPSK31 share the phase-reversal idle.
+                    // Their native symbol and trellis checks disambiguate data.
+                    if(best==Mode::bpsk31)add(Mode::qpsk31,carrier,preamble);
+                }
                 else for(const auto mode:{Mode::bpsk31,Mode::bpsk63,Mode::bpsk125})if(plausible(mode))add(mode,carrier);
                 ++proposals;
             }
@@ -232,10 +279,43 @@ struct SignalBrowser::Impl {
                 if(std::abs(carrier-2000)<8&&std::abs(b-a-r)<1.5&&centered(carrier,r)&&
                    sum_band(a,3)+sum_band(b,3)>.65*sum_band(carrier,2*r)&&line>qmean*16) {
                     add(mode,carrier,true);
+                    if(mode==Mode::bpsk31)add(Mode::qpsk31,carrier,true);
                     if(++pairs>=16) {overflow=true;break;}
                 }
             }
             if(pairs>=16)break;
+        }
+        ranked.clear();
+        double fourth_mean=0;
+        for(std::size_t i=4;i+4<fourth_power.size();++i) {
+            fourth_mean+=fourth_power[i];
+            if(fourth_power[i]>fourth_power[i-1]&&fourth_power[i]>=fourth_power[i+1])ranked.push_back(static_cast<double>(i));
+        }
+        fourth_mean/=fourth_power.size()-8;
+        std::sort(ranked.begin(),ranked.end(),[&](double a,double b){return fourth_power[static_cast<std::size_t>(a)]>fourth_power[static_cast<std::size_t>(b)];});
+        unsigned qpsk_proposals=0;
+        for(double index:ranked) {
+            if(fourth_power[static_cast<std::size_t>(index)]<std::max(1e-20,fourth_mean*(squelch==0?10:20)))break;
+            const double folded=interpolated(fourth_power,static_cast<std::size_t>(index))*bin_hz/4;
+            for(const double carrier:{folded,2000-folded,2000+folded,4000-folded}) {
+                constexpr double r=31.25;
+                if(carrier<62.5||carrier>3837.5||!centered(carrier,r))continue;
+                const double adjacent=.5*(band(carrier-2*r,r/2)+band(carrier+2*r,r/2));
+                // QPSK text can concentrate power at the carrier. Its
+                // quarter-turn and convolutional-code checks reject CW.
+                if(band(carrier,r)<=3*std::max(noise,adjacent))continue;
+                add(Mode::qpsk31,carrier);
+                if(++qpsk_proposals>=4)break;
+            }
+            if(qpsk_proposals>=4)break;
+        }
+        // At exact 1, 2 and 3 kHz, the fourth harmonic lands on Nyquist or
+        // removed DC. Test only those three narrowband singularities using
+        // the shared linear spectrum, then require the native coded decoder.
+        for(const double carrier:{1000.,2000.,3000.}) {
+            constexpr double r=31.25;
+            const double adjacent=.5*(band(carrier-2*r,r/2)+band(carrier+2*r,r/2));
+            if(centered(carrier,r)&&band(carrier,r)>3*std::max(noise,adjacent))add(Mode::qpsk31,carrier);
         }
         // Olivia's 2 kHz spectrum can be below individual peak thresholds.
         // Explore its entire legal center interval independently of peak

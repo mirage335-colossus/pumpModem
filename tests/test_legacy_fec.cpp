@@ -94,11 +94,48 @@ void authenticated_roundtrip() {
     Keyring sender(temporary.directory/"sender"),receiver(temporary.directory/"receiver");
     const auto key=sender.generate("N0FEC","2026-12-18");
     const auto announcement=sender.sign_public_key(key.id,key.id);
+    const auto check_air=[](const std::string& record,std::string_view label) {
+        const auto wire=on_air(record);
+        const auto delimiter=wire.find("\nDPF1.");
+        check(delimiter!=wire.npos&&wire.size()+6<=protected_wire_limit,"Missing readable attachment boundary");
+        const auto attachment=wire.substr(delimiter+1);
+        unsigned gap=0,markers=0;
+        for(const auto& token:groups(attachment)) {
+            if(token==label) {gap=0;++markers;}
+            else check(markers&&++gap<=4,"Too many unlabelled armor groups");
+        }
+        check(markers>=2&&recover(attachment)==record,"Labelled attachment corrupted the signed record");
+        return wire.substr(0,delimiter);
+    };
+    check(check_air(announcement,"-pubkey-")=="-pubkey- "+key.filename,"Key announcement hid its public filename");
+    const std::string multiline="CQ N0FEC  \nDPF1.literal\n-signature-\rDPL1.literal\nQTH FN42";
+    check(check_air(sender.sign_text(key.id,multiline),"-signature-")==
+        "-signed- SQIsign\nCQ N0FEC  \n DPF1.literal\n -signature-\r DPL1.literal\nQTH FN42",
+        "Conventional text lost whitespace or presented an embedded record as a new attachment");
+    std::string longest;
+    while(longest.size()<signed_text_limit)longest+="DPF1.\n";
+    longest.resize(signed_text_limit);
+    check_air(sender.sign_text(key.id,longest),"-signature-");
     auto damaged=groups(protect(announcement));damaged[2].erase(10,1);damaged[4].insert(12,"a");
     auto offer=receiver.receive(recover(assemble(damaged)),true);
     check(offer.offer.has_value()&&!offer.authenticated,"Corrected key skipped explicit trust approval");
     receiver.approve(*offer.offer);
     const auto signed_text=sender.sign_text(key.id,"CQ N0FEC corrected signed text");
+    // A plain station can copy the message and see the periodic labels
+    // before a Legacy receiver interprets any of the attachment.
+    using namespace datapump::legacy;
+    const auto air=on_air(signed_text);
+    for(auto mode:{Mode::bpsk31,Mode::bpsk63,Mode::bpsk125,Mode::qpsk31,Mode::olivia4_2000}) {
+        const Config config{mode,1500,1};
+        std::string copy;
+        Receiver rx(config,[&](std::string_view piece){copy+=piece;});
+        Transmitter tx(config,"\n\n\n"+air+"\n\n\n");
+        std::array<float,583> block{};
+        while(const auto n=tx.read(block))rx.push(std::span(block).first(n));
+        rx.push(std::vector<float>(sample_rate*3));
+        if(copy.find(air+"\n")==copy.npos)
+            throw std::runtime_error(std::string(mode_name(mode))+" failed to carry the complete readable signed record");
+    }
     damaged=groups(protect(signed_text));damaged[1].erase(8,1);damaged[3][14]='!';
     const auto received=receiver.receive(recover(assemble(damaged)),false);
     check(received.authenticated&&received.text=="CQ N0FEC corrected signed text"&&received.key_id==key.id,
@@ -148,11 +185,13 @@ void measure(const char* fixture=nullptr) {
     const std::string body="DataPump Legacy authentication SQIsign-I--v3.0_2026\n"+original.substr(0,original.rfind('.'));
     check(sqi::verify(pub,body,signature),"FEC measurement signature did not verify");
     const auto protected_text=protect(original),compact=compact_reference(original);
-    std::cout<<"mode,snr_db,seed,transport,characters,airtime_seconds,exact,verified,cpu_wall_seconds\n";
+    const auto readable="\n\n\n"+on_air(original)+"\n\n\n";
+    const auto preview=std::string_view(readable).substr(3,readable.find("\nDPF1.")+1-3);
+    std::cout<<"mode,snr_db,seed,transport,characters,airtime_seconds,exact,verified,preview_exact,cpu_wall_seconds\n";
     for(const auto mode:{Mode::bpsk125,Mode::olivia4_2000}) {
         Config config{mode,1500,1};
-        for(const auto snr:{20.,0.,-5.})for(const auto noise_seed:{173u,409u})for(const auto transport:{0,1,2}) {
-            const auto begin=std::chrono::steady_clock::now();const auto& text=transport==2?protected_text:transport==1?compact:original;
+        for(const auto snr:{20.,0.,-5.})for(const auto noise_seed:{173u,409u})for(const auto transport:{0,1,2,3}) {
+            const auto begin=std::chrono::steady_clock::now();const auto& text=transport==3?readable:transport==2?protected_text:transport==1?compact:original;
             auto tx=mode==Mode::bpsk125?detail::psk_transmitter(config,text,{}):detail::olivia_transmitter(config,text,{});
             std::vector<float> pcm;std::array<float,317> block{};
             for(auto n=tx->read(block);n;n=tx->read(block))pcm.insert(pcm.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));
@@ -170,10 +209,16 @@ void measure(const char* fixture=nullptr) {
                 rx->push(std::span(block).first(count));
             }
             bool exact=false;
-            try {exact=transport==1?received==compact:(transport==2?recover(received):received)==original;}catch(const std::exception&) {}
+            try {
+                if(transport==3) {
+                    const auto start=received.find("\nDPF1."),end=start==received.npos?received.npos:received.find_first_of("\r\n",start+1);
+                    exact=end!=received.npos&&recover(std::string_view(received).substr(start+1,end-start-1))==original;
+                } else exact=transport==1?received==compact:(transport==2?recover(received):received)==original;
+            }catch(const std::exception&) {}
             const bool verified=exact&&sqi::verify(pub,body,signature);
-            std::cout<<(mode==Mode::bpsk125?"BPSK125":"Olivia-4/2k")<<','<<snr<<','<<noise_seed<<','<<(transport==2?"DPF1":transport==1?"DPU1-control":"DPL1")<<','<<text.size()<<','
+            std::cout<<(mode==Mode::bpsk125?"BPSK125":"Olivia-4/2k")<<','<<snr<<','<<noise_seed<<','<<(transport==3?"readable":transport==2?"DPF1":transport==1?"DPU1-control":"DPL1")<<','<<text.size()<<','
                 <<static_cast<double>(pcm.size())/sample_rate<<','<<exact<<','<<verified<<','
+                <<(transport==3?(received.find(preview)!=received.npos?"1":"0"):"")<<','
                 <<std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count()<<'\n';
         }
     }

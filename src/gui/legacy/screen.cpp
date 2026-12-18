@@ -20,11 +20,11 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_identity);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_map_detail);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
-        (command>=Command::legacy_open_keys&&command<=Command::legacy_monitor);
+        (command>=Command::legacy_open_keys&&command<=Command::legacy_map_clear);
 }
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
@@ -93,7 +93,24 @@ const std::vector<Control>& screen() {
             c.read_only=true;c.multiline=true;c.byte_limit=4096;return c;}(),
         action(Command::legacy_approve_key,"Accept Received Key",Slot::legacy_approve_key,Page::legacy_trust),
         action(Command::legacy_reject_key,"Reject Received Key",Slot::legacy_reject_key,Page::legacy_trust),
-        placed(Kind::label,Field::legacy_status,"",Slot::legacy_status,Page::legacy_trust)
+        placed(Kind::label,Field::legacy_status,"",Slot::legacy_status,Page::legacy_trust),
+        placed(Kind::toggle,Field::legacy_map_ft,"FT8 / FT4",Slot::legacy_map_ft,Page::legacy_map,
+            "Show received FT8 and FT4 location reports."),
+        placed(Kind::toggle,Field::legacy_map_psk,"PSK",Slot::legacy_map_psk,Page::legacy_map,
+            "Show received PSK location reports."),
+        placed(Kind::toggle,Field::legacy_map_olivia,"Olivia",Slot::legacy_map_olivia,Page::legacy_map,
+            "Show received Olivia location reports."),
+        placed(Kind::toggle,Field::legacy_map_morse,"Morse",Slot::legacy_map_morse,Page::legacy_map,
+            "Show received Morse location reports."),
+        action(Command::legacy_map_clear,"Clear map",Slot::legacy_map_clear,Page::legacy_map,
+            "Clear the received location reports."),
+        [] {auto c=placed(Kind::bitmap,Field::count,"Received QTH locations",Slot::legacy_map,Page::legacy_map);
+            c.bitmap=Bitmap::legacy_map;c.pointer_coordinates=true;c.wide_bitmap=true;
+            c.help="Select a location marker to inspect its received report. Locations are self-reported.";return c;}(),
+        placed(Kind::list,Field::legacy_map_list,"Received location reports",Slot::legacy_map_list,Page::legacy_map,
+            "Select a report to highlight its location on the map."),
+        [] {auto c=placed(Kind::text,Field::legacy_map_detail,"Selected report",Slot::legacy_map_detail,Page::legacy_map);
+            c.read_only=true;c.multiline=true;c.byte_limit=4096;return c;}()
     };
     return controls;
 }

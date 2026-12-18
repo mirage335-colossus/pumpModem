@@ -1351,6 +1351,13 @@ void fast_mode_visibility() {
         require(app.application.page()==ui::Page::legacy_trust&&generate&&generate->visible_r()&&
             quarantine&&quarantine->visible_r(),"Legacy trust controls are unavailable");
         capture_fast_layout(*window,"legacy-trust");
+        auto* map=find_button(*window,"World map");
+        require(map&&map->visible_r(),"Legacy World map tab is missing");
+        map->do_callback();refresh();
+        auto* clear_map=find_button(*window,"Clear map");
+        require(app.application.page()==ui::Page::legacy_map&&clear_map&&clear_map->visible_r(),
+            "World map controls are unavailable");
+        capture_fast_layout(*window,"legacy-map");
         app.application.select_page(ui::Page::console);refresh();
     }
     const int legacy_below_minimum_height=legacy_size.min_height-24;

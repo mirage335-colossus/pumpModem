@@ -16,7 +16,7 @@ settings. Mode changes and pending key loads preserve active intent without
 starting a session with a different key. Robust Modem is retired. See the
 [retirement record](robust-retirement.md).
 
-Legacy has **Console** and **Web of trust** tabs. Frequency, callsign,
+Legacy has **Console**, **Web of trust** and **World map** tabs. Frequency, callsign,
 signing identity, draft, receive policy and trust handling belong to the shared
 controller. The [Legacy guide](legacy-modem.md) describes the visible behavior.
 Spectrum hits refer to the same immutable revision and sample extent that
@@ -26,6 +26,10 @@ message carries a trusted fingerprint, while display filenames are obtained
 locally. Revocation removes the style and hover target from retained messages.
 The detached monitor uses the same controller and one capture observer.
 Its presence must not reserve hardware against a foreground live modem.
+The [World map](legacy-world-map.md) shares one received-report history,
+filter state and selection across adapters. A marker click refers to the
+painted map revision. The report list also reaches overlapping markers.
+No adapter needs a map tile service or access to the user's location.
 
 zLab Simulation uses the shared modem selector in the native package worker.
 Fast and Matrix expose their simulated channels there. Legacy requires live

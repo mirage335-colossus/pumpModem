@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 namespace datapump::legacy {
-enum class Mode { olivia4_2000, bpsk31, bpsk125, bpsk63, morse, ft8, ft4 };
+enum class Mode { olivia4_2000, bpsk31, bpsk125, bpsk63, morse, ft8, ft4, qpsk31 };
 struct Config { Mode mode=Mode::bpsk31; double carrier_hz=1500; unsigned squelch=1; bool historical_search=false; };
 inline constexpr std::uint32_t sample_rate=8000;
 inline constexpr std::size_t text_byte_limit=32768;
@@ -16,7 +16,7 @@ inline constexpr std::size_t text_byte_limit=32768;
 inline constexpr std::size_t encoded_text_byte_limit=text_byte_limit+4;
 constexpr bool is_ft(Mode mode) {return mode==Mode::ft8||mode==Mode::ft4;}
 constexpr bool carries_signed_text(Mode mode) {
-    return mode==Mode::olivia4_2000||mode==Mode::bpsk31||mode==Mode::bpsk63||mode==Mode::bpsk125;
+    return mode==Mode::olivia4_2000||mode==Mode::bpsk31||mode==Mode::qpsk31||mode==Mode::bpsk63||mode==Mode::bpsk125;
 }
 double upper_edge_hz(const Config&);
 void validate(const Config&);

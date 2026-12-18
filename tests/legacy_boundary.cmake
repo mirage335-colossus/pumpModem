@@ -12,7 +12,7 @@ foreach(source IN LISTS legacy_sources)
     # Shared mathematical primitives and native file APIs are restricted to
     # their adapters. No Fast or Matrix headers or key parsers are permitted.
     if((source MATCHES "/legacy/sqi[.]cpp$" AND dependency MATCHES "^([.][.]/signatures/sqisign_i[.]h|openssl/(crypto|evp|rand)[.]h)$")
-       OR (source MATCHES "/legacy/auth[.]cpp$" AND dependency MATCHES "^(windows|sddl|fcntl|sys/stat|unistd)[.]h$")
+       OR (source MATCHES "/legacy/auth[.]cpp$" AND dependency MATCHES "^(windows|sddl|fcntl|sys/file|sys/stat|unistd)[.]h$")
        OR (source MATCHES "/legacy/ftx[.]cpp$" AND dependency MATCHES "^(ft8/(decode|encode|message)|fft/kiss_fftr)[.]h$")
        OR (source MATCHES "/legacy/fec[.]cpp$" AND dependency STREQUAL "datapump/stream_codec.hpp")
        OR (source MATCHES "/legacy/monitor[.]cpp$" AND dependency STREQUAL "datapump/resampler.hpp"))

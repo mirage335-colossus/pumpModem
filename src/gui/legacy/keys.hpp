@@ -26,7 +26,7 @@ public:
     void refresh(bool allow_mutation,bool can_sign);
     void set_available(bool);
     void set_verifying(bool);
-    bool poll();
+    bool poll(bool watch_directory=true);
     bool busy() const;
     void close();
     bool ready_to_close() const;

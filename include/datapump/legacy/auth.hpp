@@ -44,7 +44,13 @@ public:
     Keyring(const Keyring&)=delete;
     Keyring& operator=(const Keyring&)=delete;
     void open(const std::filesystem::path& directory);
+    // Probe an existing store without creating anything in an intermediate
+    // path. Require a complete Legacy key before attaching to the directory.
+    static std::shared_ptr<Keyring> discover(const std::filesystem::path& directory);
     void reload();
+    // Polling callers use a bounded metadata scan. Invalid or incomplete new
+    // containers are ignored until a later change. Returns visible changes.
+    bool rescan();
     std::filesystem::path directory() const;
     std::vector<KeyInfo> keys() const;
     // Empty unless exactly one eligible private key file is present.

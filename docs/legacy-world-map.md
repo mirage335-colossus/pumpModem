@@ -1,0 +1,84 @@
+# Legacy world map
+
+Choose **Legacy Modem → World map**. Reception continues on all three Legacy
+tabs. The map uses decoded input from the tuned receiver and the signal
+browser. It does not plot the transmit draft, request your position, send
+reports to a server or download map tiles.
+
+* The **FT8 / FT4**, **PSK**, **Olivia** and **Morse** boxes start checked.
+  Uncheck a family to hide its retained reports and stop collecting new ones.
+  Re-enable it to see earlier observations. **Clear map** removes the
+  session's history, including hidden observations.
+* Click a marker or select a row in the time-ordered list. The details show
+  the reported callsign when available, local reception time in UTC, mode,
+  audio frequency, location and signature status. The list is useful when
+  several markers overlap. A grid's coordinates refer to the cell center.
+* **Block Unsigned** on Console applies here too. Standard FT and Morse
+  transmissions have no Legacy signature, so this option hides them.
+  A trusted signature authenticates a statement by the key holder. Neither a
+  callsign in the statement nor a claimed location is independently verified.
+  Quarantine withdraws the corresponding authenticated presentation.
+
+The map keeps at most 256 recent reports in memory. Compatible duplicates
+from the tuned and wideband decoders share a row. A later unsigned copy
+cannot change a signed observation. Reports from different signers remain
+separate. The history ends when the application closes.
+
+## Recognized reports
+
+| Received text | What is plotted |
+| --- | --- |
+| `CQ DX K1ABC FN42` in FT8 | K1ABC at the center of FN42 |
+| `K1ABC W9XYZ R EN37` in FT4 | W9XYZ at the center of EN37 |
+| `DE K1ABC QTH IS FN42 73` in Morse | K1ABC at the center of FN42 |
+| `GRID JO21AB` in PSK | The center of JO21AB |
+| `QTH 40.7N 74.0W` or `QTH 40.7,-74.0` in Olivia | 40.7° N, 74° W |
+
+The [FT4 and FT8 protocol](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf)
+and [WSJT-X guide](https://wsjtx.github.io/wsjtx/guide-full.html) describe
+the order of callsigns in standard exchanges. The parser uses the sending
+station's field and a four-character grid. It excludes acknowledgements
+such as `RR73`, numeric signal reports and unsupported message formats.
+Even a valid-looking grid in an erroneously decoded message can be wrong.
+
+Other modes accept an explicit `QTH`, `GRID`, `LOC`, `LOCATOR` or
+`MAIDENHEAD` followed by a 4, 6, 8 or 10 character
+[Maidenhead locator](https://mysarl.org.za/wp-content/uploads/2024/12/The-Maidenhead-Locator-System.pdf)
+or decimal coordinates. Use latitude then longitude, with south and west
+negative, or include compass letters. A four-character square spans 2° of
+longitude and 1° of latitude. Extra pairs refine the cell. For exchange
+conventions see the [ADIF specification](https://www.adif.org/316/ADIF_316_annotated.htm).
+Only the first valid report per short line is used. Text reception can
+require a line ending, a word boundary in Morse or three seconds of idle.
+Plain conversation, city names and callsign prefixes alone do not supply
+coordinates.
+
+As in the project's [station observation review](../_ref/satellite/Astra-6.3/ft4-satellite-evidence.md),
+the mode and observation source matter. Reported grids alone do not identify
+a propagation mechanism. See also the [signal strength and path limitations](legacy-modem.md#spectrum-search-and-its-limits).
+
+## Rendering and provenance
+
+The map uses an equirectangular projection centered on the Greenwich meridian.
+Longitude increases to the right and latitude increases upward. All coordinates
+are decimal degrees, and the map includes the poles. The projection is useful
+for locating reported grid cells. Distances and areas become distorted near
+the poles. The map shows reported locations and does not establish the
+physical position of a transmitter.
+
+The offline coastline geometry is derived from
+[Natural Earth 1:110m land](https://www.naturalearthdata.com/downloads/110m-physical-vectors/110m-land/)
+under its [public-domain terms](https://www.naturalearthdata.com/about/terms-of-use/).
+The source was the
+[v5.1.2 GeoJSON](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_110m_land.geojson),
+SHA-256 `9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9`.
+The retained `src/gui/legacy/world_land.inc` contains polygon rings in source
+order, with longitude and latitude rounded to tenths of a degree. Consecutive
+duplicate coordinates were removed. A sentinel separates rings, and holes use
+the even-odd fill rule. The source GeoJSON is not needed at runtime.
+
+The map renders a small graticule, land, water and station markers. Authenticated
+markers use blue with a white outline. Other markers use orange. A cyan ring
+identifies the selected observation. Click detection uses the same projection
+and pixel geometry as rendering. The map is a bounded view of the observations
+provided by the application, with a maximum of 1,024 rendered markers.

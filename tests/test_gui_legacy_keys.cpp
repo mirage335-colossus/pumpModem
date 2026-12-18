@@ -4,7 +4,9 @@
 #include "datapump/execution.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -32,6 +34,80 @@ void settled(legacy_ui::Keys& keys) {
     }
 }
 std::string text_path(const std::filesystem::path& path) {auto value=path.u8string();return {value.begin(),value.end()};}
+template<class Predicate>void observed(legacy_ui::Keys& keys,Predicate predicate) {
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(8);
+    while(!predicate()) {
+        execution::pump();keys.poll();
+        check(std::chrono::steady_clock::now()<deadline,"Running Legacy instance did not pick up a directory change");
+        execution::sleep_for(std::chrono::milliseconds(2));
+    }
+}
+
+void live_directory() {
+    Scratch scratch;legacy::auth::Keyring owner(scratch.directory/"shared");
+    const auto local=owner.generate("K1WATCH");
+    legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    keys.edit(F::legacy_keys_directory,text_path(owner.directory()));
+    observed(keys,[&]{return field(fields,F::legacy_identity).options.size()==1;});
+    check(field(fields,F::legacy_callsign).text=="K1WATCH"&&keys.signer()==local.id&&keys.take_services().empty(),
+        "Automatic directory discovery did not infer one private identity or opened a folder viewer");
+    keys.select(F::legacy_key_list,local.filename);keys.edit(F::legacy_callsign,"W9MANUAL");
+    const auto second=owner.generate("N2WATCH");
+    observed(keys,[&]{return field(fields,F::legacy_identity).options.size()==2;});
+    check(field(fields,F::legacy_callsign).text=="W9MANUAL"&&
+        field(fields,F::legacy_identity).selected==local.id&&keys.targets()==std::vector<std::string>{local.id},
+        "Background key discovery replaced an edited callsign, signing identity or checked rows");
+    legacy::auth::Keyring other(scratch.directory/"remote");const auto remote=other.generate("W3WATCH");
+    const auto incoming=owner.directory()/remote.filename;
+    {std::ofstream partial(incoming);partial<<"DPLKEY1\n";}
+    execution::sleep_for(std::chrono::milliseconds(1100));keys.poll();
+    observed(keys,[&]{return !keys.busy();});
+    check(field(fields,F::legacy_key_list).records.size()==2,"Incomplete copied public key became visible");
+    std::filesystem::copy_file(other.directory()/remote.filename,incoming,std::filesystem::copy_options::overwrite_existing);
+    observed(keys,[&]{return keys.trusted(remote.id);});
+    check(field(fields,F::legacy_key_list).records.size()==3,"Completed public key was not added to the list");
+    owner.quarantine(remote.id);
+    observed(keys,[&]{return !keys.trusted(remote.id);});
+    check(field(fields,F::legacy_key_list).records.size()==2,"External quarantine retained a trusted visible key");
+    keys.toggle(F::legacy_receive_keys,true);
+    // Start an old-directory scan and deliberately edit before consuming its
+    // result. A new path must not silently keep the former signer or trust.
+    execution::sleep_for(std::chrono::milliseconds(1100));keys.poll();
+    const auto parent=scratch.directory/"other";std::filesystem::create_directory(parent);
+    keys.edit(F::legacy_keys_directory,text_path(parent));
+    check(!keys.trusted(local.id)&&field(fields,F::legacy_key_list).records.empty()&&
+          field(fields,F::legacy_identity).selected.empty()&&keys.targets().empty()&&
+          !field(fields,F::legacy_receive_keys).checked&&!keys.enabled(C::legacy_send_key),
+          "Editing the store retained the old signer, receiving policy or trust");
+    {std::ofstream partial(parent/remote.filename);partial<<"DPLKEY1\n";}
+    const auto pause=std::chrono::steady_clock::now()+std::chrono::milliseconds(650);
+    while(std::chrono::steady_clock::now()<pause) {
+        execution::pump();keys.poll();execution::sleep_for(std::chrono::milliseconds(2));
+    }
+    check(!std::filesystem::exists(parent/".legacy-lock-v1")&&keys.ring()->directory().empty()&&
+          field(fields,F::legacy_key_list).records.empty()&&!keys.trusted(local.id),
+          "Incomplete intermediate store acquired a lock or stale metadata");
+    keys.edit(F::legacy_callsign,"");keys.edit(F::legacy_keys_directory,text_path(other.directory()));
+    observed(keys,[&]{return keys.trusted(remote.id);});
+    check(keys.signer()==remote.id&&field(fields,F::legacy_key_list).records.size()==1&&
+          !keys.trusted(local.id)&&keys.take_services().empty(),"New directory did not replace the old trust view");
+    keys.close();observed(keys,[&]{return keys.ready_to_close();});
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+    const auto* original=std::getenv("XDG_DATA_HOME");const std::optional<std::string> saved=original?std::optional<std::string>(original):std::nullopt;
+    struct Restore {
+        std::optional<std::string> value;
+        ~Restore(){if(value)::setenv("XDG_DATA_HOME",value->c_str(),1);else ::unsetenv("XDG_DATA_HOME");}
+    } restore{saved};
+    const auto base=scratch.directory/"data";::setenv("XDG_DATA_HOME",text_path(base).c_str(),1);
+    legacy::auth::Keyring defaults(base/"datapump"/"legacy-keys");const auto single=defaults.generate("N4DEFAULT");
+    legacy_ui::Keys::Fields defaults_fields;legacy_ui::Keys default_keys(defaults_fields);
+    observed(default_keys,[&]{return default_keys.trusted(single.id);});
+    check(default_keys.signer()==single.id&&field(defaults_fields,F::legacy_callsign).text=="N4DEFAULT",
+        "Existing default directory did not load automatically");
+    default_keys.close();observed(default_keys,[&]{return default_keys.ready_to_close();});
+#endif
+}
 
 void corrected_framing() {
     Scratch scratch;legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
@@ -40,7 +116,7 @@ void corrected_framing() {
     const auto signer=keys.signer();
     keys.toggle(F::legacy_receive_keys,true);
     for(const char replacement:{'\r','\n'}) {
-        legacy_ui::Traffic traffic(keys);
+        legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
         ui::FieldState transcript,draft,status;
         auto wire=legacy::auth::protect(keys.ring()->sign_text(signer,"CQ repaired"));
         wire.at(20)=replacement;
@@ -63,6 +139,49 @@ void corrected_framing() {
         check(std::ranges::any_of(transcript.spans,[&](const auto& span) {
             return span.key==signer&&transcript.text.substr(span.begin,span.end-span.begin)=="CQ repaired\n";
         }),"A false internal line break destroyed a correctable signed message");
+    }
+}
+
+void readable_attachment() {
+    Scratch scratch;legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    keys.edit(F::legacy_keys_directory,text_path(scratch.directory));
+    keys.edit(F::legacy_callsign,"W1MAP");keys.activate(C::legacy_generate_keys);settled(keys);
+    const auto signer=keys.signer();
+    constexpr std::string_view message="DE W1MAP QTH FN42";
+    for(bool changed:{false,true}) {
+        legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+        ui::FieldState transcript,draft,status;
+        const auto frame=legacy::auth::on_air(keys.ring()->sign_text(signer,message));
+        const auto at=frame.find("DPF1.");
+        auto preview=frame.substr(0,at);
+        if(changed)preview.replace(preview.find("FN42"),4,"JO21");
+        legacy::Snapshot audio;audio.events={{1,false,preview,{}}};
+        legacy::MonitorSnapshot monitor;monitor.detections={{{},preview}};
+        traffic.consume(monitor,{});
+        traffic.consume(audio,{});traffic.present(transcript,draft,status,false);
+        check(transcript.text==preview&&transcript.spans.size()==1&&transcript.spans.front().key.empty(),
+            "Ordinary received plaintext was hidden or authenticated before its signature");
+        audio.events.push_back({2,false,frame.substr(at)+"\n\n\n",{}});
+        traffic.consume(audio,{});
+        const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+        while((transcript.spans.empty()||transcript.spans.back().key.empty())&&std::chrono::steady_clock::now()<end) {
+            execution::pump();traffic.present(transcript,draft,status,false);
+            execution::sleep_for(std::chrono::milliseconds(1));
+        }
+        check(!transcript.spans.empty()&&transcript.spans.back().key==signer&&
+            transcript.text.substr(transcript.spans.back().begin)==std::string(message)+"\n",
+            "Authentication did not come from the recovered canonical message");
+        if(changed)check(transcript.spans.size()==2&&transcript.spans.front().key.empty()&&transcript.text.starts_with(preview),
+            "A modified unsigned preview disappeared or acquired the signer's identity");
+        else check(transcript.text==std::string(message)+"\n","Exact plaintext preview was duplicated");
+        const auto labels=traffic.annotations(false);
+        check(labels.size()==(changed?2:1)&&labels.front().key==signer&&labels.front().text==message&&
+              (!changed||(labels.back().key.empty()&&labels.back().text.find("JO21")!=std::string::npos)),
+              "Waterfall merged a differing preview or kept a duplicate after verification");
+        traffic.block_unsigned(true,transcript);stations.publish();
+        check(transcript.text==std::string(message)+"\n"&&field(fields,F::legacy_map_list).records.size()==1&&
+            field(fields,F::legacy_map_detail).text.find("FN42")!=std::string::npos,
+            "Invalid location survived authenticated-only filtering");
     }
 }
 
@@ -191,6 +310,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {ui_workflow();corrected_framing();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {ui_workflow();corrected_framing();readable_attachment();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

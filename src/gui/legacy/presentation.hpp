@@ -26,6 +26,19 @@ public:
     void block_unsigned(bool value,ui::FieldState& transcript) {
         block_unsigned_=value;render(transcript);
     }
+    // Only remove an exact, contiguous unsigned preview. The caller appends
+    // a new event made from the independently verified canonical bytes.
+    bool withdraw_preview(std::string_view preview) {
+        if(preview.empty()||spans_.empty())return false;
+        auto& last=spans_.back();
+        if(last.transmitted||!last.key.empty()||last.end-last.begin<preview.size()||
+           !restricted_transcript_.ends_with(received_text(preview))||
+           !shellcode_transcript_.ends_with(received_text(preview,true)))return false;
+        last.end-=preview.size();
+        restricted_transcript_.resize(last.end);shellcode_transcript_.resize(last.end);
+        if(last.begin==last.end)spans_.pop_back();
+        return true;
+    }
     template<class Trusted>void refresh_trust(Trusted trusted,ui::FieldState& transcript) {
         bool changed=false;
         for(auto& span:spans_)if(!span.key.empty()&&!trusted(span.key)) {

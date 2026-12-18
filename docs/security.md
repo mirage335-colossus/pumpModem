@@ -235,6 +235,10 @@ The 200-byte signature covers the Legacy domain, record type, signer
 fingerprint, random 128-bit nonce and the message or offered name and key.
 The text, callsign and public key are readable on air. The FEC checksum,
 carrier and date provide no proof of identity or physical origin.
+The human-readable prefix and periodic labels can be forged independently.
+Only the canonical record recovered from the attachment is verified. A
+modified chat preview stays unsigned even if a different valid record
+follows. A signature does not prove a map position or the truth of a QTH.
 
 A key's SHA-256 fingerprint identifies it across public aliases. A valid
 self-signature shows possession of the signing key. It does not establish
@@ -257,6 +261,15 @@ last 1024 verified signer and nonce pairs. Record identity is independent
 of signature bytes because [SQIsign v3](https://sqisign.org/spec/sqisign-20260901.pdf)
 does not claim strong unforgeability. Replay after eviction, state rollback
 or state loss remains possible. There is no guarantee of freshness.
+
+Native instances watching one directory serialize key and trust transactions
+through the local `.legacy-lock-v1` file and recheck the shared state during
+admission. Leave this file in place. Automatic discovery applies the same
+local trust policy to manually added keys, so only trusted users should be
+able to write there. A new instance seeds its replay history from disk.
+Already open instances may each display a new signed text once. Key reception
+and duplicate key admission use the shared replay state. This protects
+cooperating local instances and assumes a filesystem with working locks.
 
 Only verified text from a currently trusted key receives the blue and white
 presentation. Well-formed text with an unknown, untrusted or failing signer

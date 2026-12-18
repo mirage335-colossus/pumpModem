@@ -99,10 +99,132 @@ private:
     bool mark_=false,gap_=false,finish_=false,covered_space_=false;
 };
 
+// Mark and gap measurements share their edges. A ringing audio path can
+// lengthen marks and shorten the following gaps by the same fixed amount.
+// Fit that offset with the dot clock, before committing the startup text.
+class Timing {
+public:
+    void observe(bool present,std::uint64_t tick) {
+        tick_=tick;
+        if(present==mark_)pending_=0;
+        else {
+            if(!pending_)pending_at_=tick;
+            if(++pending_>=2) {
+                pending_=0;
+                if(active_)transition(present,pending_at_);
+                else if(count_<edges_.size()) {
+                    edges_[count_++]={present,pending_at_};
+                    if(count_==12)fit();
+                }
+                mark_=present;
+            }
+        }
+        if(!ready_&&!mark_&&count_&&tick-edges_[count_-1].at>80)fit();
+        if(active_)advance(tick);
+    }
+    bool ready()const{return ready_;}
+    double score()const{
+        // Prefer the nominal 20 WPM clock when two envelope thresholds
+        // explain different, equally regular rhythms. This prior selects
+        // between detectors. It never replaces measured mark/gap timing.
+        return score_+.07*std::pow(std::log(unit_/12.),2);
+    }
+    void refit(){fit(true);}
+    std::uint64_t ready_at()const{return ready_at_;}
+    bool full()const{return count_==edges_.size();}
+    void activate(TextCallback callback) {
+        callback_=std::move(callback);active_=true;
+        const bool current=mark_;mark_=false;
+        for(unsigned i=0;i<count_;++i) {
+            const auto e=edges_[i];
+            if(e.on&&i)advance(e.at);
+            transition(e.on,e.at);mark_=e.on;
+        }
+        count_=0;mark_=current;advance(tick_);
+    }
+private:
+    struct Edge {bool on;std::uint64_t at;};
+    void fit(bool force=false) {
+        if(ready_&&!force)return;
+        double best=std::numeric_limits<double>::infinity();
+        for(unsigned tenth=40;tenth<=400;++tenth) {
+            const double u=tenth/10.;
+            const int extent=static_cast<int>(1.7*u);
+            // Filtering can shorten a mark by up to 10 ms in this model.
+            // Positive ringing can extend it by up to 85% of one dot.
+            for(int bi=-4;bi<=extent;++bi) {
+                const double bias=bi*.5;
+                double cost=.005*std::pow(std::log(u/12.),2)+.002*std::pow(bias/u,2);
+                for(unsigned i=1;i<count_;++i) {
+                    const double duration=static_cast<double>(edges_[i].at-edges_[i-1].at);
+                    const bool mark=edges_[i-1].on;
+                    double error=std::numeric_limits<double>::infinity();
+                    for(double multiple:{1.,3.,7.}) {
+                        if(mark&&multiple==7.)continue;
+                        const double expected=multiple*u+(mark?bias:-bias);
+                        error=std::min(error,std::abs(duration-expected)/expected);
+                    }
+                    cost+=error*error;
+                }
+                if(count_&&!edges_[count_-1].on) {
+                    // A censored startup gap is a lower bound, never an
+                    // observed character/word duration. This breaks some
+                    // slow-dot versus fast-dash ambiguities before replay.
+                    const double elapsed=static_cast<double>(tick_-edges_[count_-1].at);
+                    const double longest=7*u-bias;
+                    if(elapsed>longest)cost+=std::pow(elapsed/longest-1,2);
+                }
+                if(cost<best){best=cost;unit_=u;bias_=bias;}
+            }
+        }
+        score_=best/std::max(1u,count_-1);ready_=true;ready_at_=tick_;
+    }
+    void advance(std::uint64_t at) {
+        if(!mark_&&!pending_&&have_mark_) {
+            const auto gap=static_cast<double>(at-edge_);
+            if(gap>=2*unit_-bias_&&!emitted_){emit_letter();emitted_=true;}
+        }
+    }
+    void transition(bool on,std::uint64_t at) {
+        if(on) {
+            if(have_mark_) {
+                const auto gap=static_cast<double>(at-edge_);
+                if(!emitted_&&gap>=2*unit_-bias_){emit_letter();emitted_=true;}
+                if(gap>=5*unit_-bias_&&emitted_&&have_letter_&&callback_)callback_(" ");
+            }
+            edge_=at;emitted_=false;
+        } else {
+            if(!edge_||at<=edge_){edge_=at;return;}
+            const double duration=static_cast<double>(at-edge_)-bias_;
+            if(at-edge_<3||duration<std::max(3.,.25*unit_)||duration>5.5*unit_)sequence_.clear();
+            else {
+                const bool dash=duration>std::sqrt(3.)*unit_;
+                const double estimate=duration/(dash?3.:1.);
+                unit_=std::clamp(.8*unit_+.2*estimate,std::max(4.,bias_/.85),40.);
+                if(sequence_.size()<8)sequence_+=dash?'-':'.';else sequence_="?";
+            }
+            edge_=at;have_mark_=true;
+        }
+    }
+    void emit_letter() {
+        if(sequence_.empty())return;
+        const char ch=letter(sequence_);
+        if(callback_)callback_(std::string_view(&ch,1));
+        sequence_.clear();have_letter_=true;
+    }
+    TextCallback callback_;
+    std::array<Edge,128> edges_{};
+    unsigned count_=0,pending_=0;
+    std::uint64_t tick_=0,pending_at_=0,edge_=0,ready_at_=0;
+    double unit_=12,bias_=0,score_=0;
+    std::string sequence_;
+    bool mark_=false,have_mark_=false,emitted_=false,have_letter_=false,ready_=false,active_=false;
+};
+
 // Ten-millisecond coherent measurements, stepped by five milliseconds.
-// Neighboring bins estimate noise and reject broadband energy. Their samples
-// overlap, so observations are used as envelope estimates, not independent
-// likelihoods. No language model fills in missing marks.
+// Both envelope decisions share these measurements. A high gate rejects room
+// tails, while a lower gate preserves a tone weakened by phase cancellation.
+// Timing consistency selects one interpretation before text is published.
 class MorseReceiver final:public WaveReceiver {
     static constexpr unsigned frame=80,hop=40;
     using Complex=std::complex<double>;
@@ -134,119 +256,35 @@ private:
         const double signal=power[1],noise=(power[0]+power[2])*.5;
         peak_=std::max(signal,peak_*.995);
         const double ratio=squelch_==0?2.5:squelch_==1?4.:7.;
-        const bool present=signal>1e-9&&signal>ratio*noise&&signal>peak_*.09;
+        const bool coherent=signal>1e-9&&signal>ratio*noise;
         ++tick_;
-        if(present==mark_) {pending_=0;}
-        else {
-            if(!pending_)pending_at_=tick_;
-            if(++pending_>=2) {
-                pending_=0;
-                if(calibrated_)transition(present,pending_at_);
-                else {
-                    startup_[startup_count_++]={present,pending_at_};
-                    if(startup_count_==startup_.size())calibrate();
-                }
-                mark_=present;
-            }
-        }
-        if(!calibrated_) {
-            // A single short word may be followed by a long pause. Resolve
-            // the available evidence after a bounded delay in that case.
-            if(!mark_&&startup_count_&&tick_-startup_[startup_count_-1].at>80)
-                calibrate();
-            else return;
-        }
-        advance(tick_);
-    }
-    void advance(std::uint64_t at) {
-        if(!mark_&&!pending_&&have_mark_) {
-            const auto gap=at-edge_;
-            if(gap>=2.0*unit_&&!emitted_) {emit_letter();emitted_=true;}
-            if(gap>2000) {
-                have_mark_=false;sequence_.clear();
-                calibrated_=false;startup_count_=0;
-            }
+        const bool high=coherent&&signal>peak_*.30,low=coherent&&signal>peak_*.03;
+        if(low)last_tone_=tick_;
+        if(selected_<0) {
+            timing_[0].observe(high,tick_);timing_[1].observe(low,tick_);
+            if(timing_[0].ready()&&timing_[1].ready())select();
+            else for(unsigned i=0;i<2;++i)
+                if(timing_[i].ready()&&(timing_[i].full()||tick_-timing_[i].ready_at()>800)){selected_=static_cast<int>(i);break;}
+            if(selected_>=0)timing_[static_cast<unsigned>(selected_)].activate(callback_);
+        } else timing_[static_cast<unsigned>(selected_)].observe(selected_?low:high,tick_);
+        if(last_tone_&&tick_-last_tone_>2000) {
+            timing_={};selected_=-1;last_tone_=0;
         }
     }
-    struct Edge {bool on;std::uint64_t at;};
-    void calibrate() {
-        // Compare plausible dot clocks using completed marks and gaps.
-        // The unfinished final gap supplies no exact duration.
-        double best=std::numeric_limits<double>::infinity(),chosen=12.;
-        for(unsigned tenth=40;tenth<=400;++tenth) {
-            const double u=tenth/10.;
-            double score=.005*std::pow(std::log(u/12.),2);
-            for(unsigned i=1;i<startup_count_;++i) {
-                const double duration=static_cast<double>(startup_[i].at-startup_[i-1].at);
-                if(duration<=0)continue;
-                const bool mark=startup_[i-1].on;
-                double error=std::numeric_limits<double>::infinity();
-                for(double multiple:{1.,3.,7.}) {
-                    if(mark&&multiple==7.)continue;
-                    error=std::min(error,std::abs(std::log(duration/(u*multiple))));
-                }
-                score+=error*error;
-            }
-            if(startup_count_&&!startup_[startup_count_-1].on) {
-                // A still-open gap is a lower bound. Very long pauses may
-                // exceed a word gap, so use this only during acquisition.
-                const double elapsed=static_cast<double>(tick_-startup_[startup_count_-1].at);
-                if(elapsed>7.*u)score+=std::pow(std::log(elapsed/(7.*u)),2);
-            }
-            if(score<best) {best=score;chosen=u;}
-        }
-        unit_=chosen;calibrated_=true;
-        for(unsigned i=0;i<startup_count_;++i) {
-            const auto e=startup_[i];
-            if(e.on&&i)advance(e.at);
-            transition(e.on,e.at);
-            mark_=e.on;
-        }
-        startup_count_=0;
-    }
-    void transition(bool on,std::uint64_t at) {
-        if(on) {
-            if(have_mark_) {
-                const auto gap=at-edge_;
-                if(!emitted_) {
-                    if(gap>=2.0*unit_) {emit_letter();emitted_=true;}
-                }
-                if(gap>=5.*unit_&&emitted_&&have_letter_&&callback_)callback_(" ");
-            }
-            edge_=at;emitted_=false;
-        } else {
-            if(!edge_||at<=edge_) {edge_=at;return;}
-            const double duration=static_cast<double>(at-edge_);
-            if(duration<std::max(3.,.25*unit_)||duration>5.5*unit_) {
-                sequence_.clear();
-            } else {
-                const bool dash=duration>std::sqrt(3.)*unit_;
-                const double estimate=duration/(dash?3.:1.);
-                // Bounded adaptation handles steady keying while limiting
-                // single damaged elements' influence on the clock.
-                unit_=std::clamp(.50*unit_+.50*estimate,4.,40.);
-                if(sequence_.size()<8)sequence_+=dash?'-':'.';
-                else sequence_="?";
-            }
-            edge_=at;have_mark_=true;
-        }
-    }
-    void emit_letter() {
-        if(sequence_.empty())return;
-        const char ch=letter(sequence_);
-        if(callback_)callback_(std::string_view(&ch,1));
-        sequence_.clear();have_letter_=true;
+    void select() {
+        timing_[0].refit();timing_[1].refit();
+        // Prefer the higher gate when both explanations fit essentially
+        // equally well. It avoids stretching gaps with reverberant energy.
+        selected_=timing_[1].score()+.00005<timing_[0].score()?1:0;
     }
     TextCallback callback_;unsigned squelch_;
     std::array<float,frame> samples_{};
     std::array<std::array<Complex,frame>,3> kernels_{};
-    std::array<Edge,8> startup_{};
-    unsigned startup_count_=0;
-    unsigned cursor_=0,pending_=0;
-    std::uint64_t count_=0,tick_=0,edge_=0,pending_at_=0;
-    double unit_=12.,peak_=0; // 60 ms / 5 ms
-    std::string sequence_;
-    bool mark_=false,have_mark_=false,emitted_=false,have_letter_=false,calibrated_=false;
+    std::array<Timing,2> timing_{};
+    unsigned cursor_=0;
+    std::uint64_t count_=0,tick_=0,last_tone_=0;
+    double peak_=0;
+    int selected_=-1;
 };
 }
 std::unique_ptr<WaveTransmitter> morse_transmitter(Config c,std::string text,TextCallback callback) {

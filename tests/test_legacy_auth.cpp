@@ -5,6 +5,10 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#ifndef _WIN32
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 using namespace datapump::legacy;
 namespace {
 namespace fs=std::filesystem;
@@ -167,8 +171,92 @@ void web_of_trust() {
     fs::remove(state_loss.directory()/".legacy-trust-v1");state_loss.reload();
     check(!info(state_loss,ka.id).trusted&&!info(state_loss,kb.id).trusted,"Missing trust state promoted received keys to roots");
 }
+void shared_directory() {
+    Temporary tmp;auth::Keyring sender(tmp.path/"sender"),second_sender(tmp.path/"second");
+    const auto root=sender.generate("K1SHARED","2026-12-18");
+    const auto child=second_sender.generate("W2CHILD","2026-12-18");
+    auth::Keyring first(tmp.path/"shared"),second(first.directory());
+    check(first.keys().empty()&&second.keys().empty(),"Shared store was not initially empty");
+    add_public(sender,root,first);
+    check(second.rescan()&&info(second,root.id).trusted&&!second.rescan(),
+        "A running keyring missed a new manual public key or reported an unchanged directory");
+    add_public(second_sender,child,sender);
+    const auto endorsement=sender.sign_public_key(root.id,child.id);
+    check(first.receive(endorsement,true).key_imported,"Shared endorsement was not admitted");
+    check(second.rescan()&&info(second,child.id).trusted,"Second instance did not discover endorsed trust");
+    auth::Keyring orphaned(tmp.path/"orphaned");
+    fs::copy_file(first.directory()/child.filename,orphaned.directory()/child.filename);
+    check(orphaned.rescan()&&!info(orphaned,child.id).trusted,
+        "Discovery promoted a received public container without its endorsement provenance");
+    first.quarantine(root.id);
+    check(second.rescan()&&!has(second,root.id)&&!has(second,child.id),
+        "Another instance's quarantine did not remove exclusively endorsed descendants");
+    check(second.receive(sender.sign_text(root.id,"after quarantine"),false).key_id.empty(),
+        "A stale receiver retained a quarantined signer");
+
+    auth::Keyring a(tmp.path/"replays"),b(a.directory()),bad_copy(a.directory());add_public(sender,root,a);b.reload();
+    const auto one=sender.sign_text(root.id,"one"),two=sender.sign_text(root.id,"two");
+    check(a.receive(one,false).authenticated,"First shared receiver failed signed text");
+    const auto parallel=b.receive(one,false);
+    check(parallel.authenticated&&!parallel.duplicate&&parallel.text=="one",
+        "A peer's replay record suppressed this already-open receiver's first presentation");
+    check(a.receive(one,false).duplicate&&b.receive(one,false).duplicate,
+        "Per-instance presentation accepted a repeated signed text");
+    auto bad=one;bad.back()=bad.back()=='0'?'1':'0';const auto rejected=bad_copy.receive(bad,false);
+    check(rejected.duplicate&&!rejected.authenticated&&rejected.text.empty(),
+        "A globally seen frame with a failed signature gained a fresh local presentation");
+    check(b.receive(two,false).authenticated,"Second shared receiver failed independent signed text");
+    a.rescan();a.reload();const auto after_reload=a.receive(two,false);
+    check(after_reload.authenticated&&!after_reload.duplicate&&after_reload.text=="two",
+        "A metadata reload incorrectly consumed this instance's unseen signed text");
+    auth::Keyring persisted(a.directory());
+    check(persisted.receive(one,false).duplicate&&persisted.receive(two,false).duplicate,
+        "A second instance overwrote another instance's replay record");
+    const auto damaged=a.directory()/child.filename;
+    const auto pending=tmp.path/"pending directory";
+    check(!auth::Keyring::discover(pending)&&!fs::exists(pending),"Automatic key discovery created a directory");
+    fs::create_directory(pending);
+    check(!auth::Keyring::discover(pending)&&fs::is_empty(pending),"Empty directory acquired state during discovery");
+    std::ofstream(pending/child.filename)<<"DPLKEY1\n";
+    check(!auth::Keyring::discover(pending)&&!fs::exists(pending/".legacy-lock-v1"),
+        "An incomplete first copy attached the directory");
+    fs::copy_file(second_sender.directory()/child.filename,pending/child.filename,fs::copy_options::overwrite_existing);
+    const auto discovered=auth::Keyring::discover(pending);
+    check(discovered&&has(*discovered,child.id),"A complete first key did not enable automatic discovery");
+    std::ofstream(damaged)<<"DPLKEY1\n";
+    check(!a.rescan()&&has(a,root.id)&&!has(a,child.id),"Incomplete copied key prevented a complete store view");
+    fs::copy_file(second_sender.directory()/child.filename,damaged,fs::copy_options::overwrite_existing);
+    check(a.rescan()&&has(a,child.id),"Completed key copy was not discovered");
+
+#ifndef _WIN32
+    const auto three=sender.sign_text(root.id,"three"),four=sender.sign_text(root.id,"four");
+    int gate[2];check(::pipe(gate)==0,"Cannot create shared-store process gate");
+    std::vector<pid_t> children;
+    for(const auto& wire:{three,four}) {
+        const auto child_pid=::fork();check(child_pid>=0,"Cannot start shared-store process");
+        if(child_pid==0) {
+            ::close(gate[1]);char value;
+            try {
+                auth::Keyring peer(a.directory());
+                if(::read(gate[0],&value,1)!=1)::_exit(2);
+                const auto received=peer.receive(wire,false);
+                ::_exit(received.authenticated&&!received.duplicate?0:3);
+            }catch(...) {::_exit(4);}
+        }
+        children.push_back(child_pid);
+    }
+    ::close(gate[0]);check(::write(gate[1],"xx",2)==2,"Cannot release shared-store processes");::close(gate[1]);
+    for(const auto child_pid:children) {
+        int status=0;check(::waitpid(child_pid,&status,0)==child_pid&&WIFEXITED(status)&&WEXITSTATUS(status)==0,
+            "A shared-store receiving process failed");
+    }
+    auth::Keyring after_processes(a.directory());
+    for(const auto& wire:{one,two,three,four})check(after_processes.receive(wire,false).duplicate,
+        "Concurrent processes lost a canonical replay identity");
+#endif
+}
 }
 int main() {
-    try {public_validation();filenames_and_containers();messages_and_private_collisions();web_of_trust();std::cout<<"Legacy authentication and trust checks passed\n";}
+    try {public_validation();filenames_and_containers();messages_and_private_collisions();web_of_trust();shared_directory();std::cout<<"Legacy authentication and trust checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

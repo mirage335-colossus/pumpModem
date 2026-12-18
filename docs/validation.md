@@ -60,6 +60,65 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Acoustic, key-directory and map follow-up on 18 December 2026
+
+On the local Linux Ryzen 5 PRO 5650U (12 logical CPUs, about 15 GiB RAM),
+`./build.sh test legacy --web-worker` passed all 20 tests in 33.35 seconds
+on the native Release profile. The desktop GUI was rebuilt. The contract
+group passed 26/26. The broader `./build.sh test gui` run passed 40/40 in
+980.98 seconds, including Fast loopback and Matrix duplex. That run began
+before the final key discovery and QPSK changes. The separate 20-test
+Legacy run covers those changes together. These checks used the local CPU
+and no cloud instance.
+
+* Two native Legacy Session processes exercised the laptop's speaker and
+  internal microphone. A first revision still returned `E ?TMG MM` for
+  `HELLO WORLD`. With the final timing model the tuned and wideband paths
+  copied the entire phrase, including a repeat at the selectable 10% TX
+  setting. A separate comparison fed the identical microphone input to
+  the original and corrected receivers. Only the corrected one succeeded
+  on that `HELLO WORLD` capture. No microphone audio was stored.
+  See the [matched results and contrary room model](legacy-morse.md).
+* The [Wikipedia PSK31 sample](legacy-psk.md) produced no text under
+  BPSK31. QPSK31 recovered all 65 bytes from the original-rate fixture
+  and in an independent speaker-to-microphone run. After that playback,
+  tests exposed additional failures on same-frequency mode changes,
+  fourth-harmonic folds and long coded text. The final sampled suite
+  includes those corrections and the original Wikipedia fixture.
+* The GUI key watcher initially delayed shutdown when scheduled before
+  Legacy selection. Startup now waits for selection. Tests cover completed
+  and partial copies, directory changes during scanning, private identity
+  selection, concurrent processes, shared quarantine and per-instance
+  display of newly verified text. The native isolation check permits the
+  POSIX file-lock header only for the Legacy key store.
+* A [readable signed message](legacy-fec.md#readable-format-comparison-on-18-december-2026)
+  survived clean audio through all five eligible modes. Altering the
+  preview left it unsigned. Only recovered verified text received the
+  trusted style. A live mock-device replay of an off-frequency signed QTH
+  added one [map report](legacy-world-map.md) with the expected key,
+  then withdrew authentication after quarantine. Tests also cover FT
+  sender attribution, locator bounds, separate carriers, loss of samples,
+  mode filters, selection, duplicate reports and bounded history.
+* The FLTK adapter ran under Xvfb. The map tab and controls were checked
+  at 880×600 and 1040×760. Focused layout, terminal and framebuffer tests
+  passed, as did the native web bridge and renderer. All six WebAssembly
+  checks passed in 531.45 seconds on an intermediate build, including
+  the simulated 44.1/48 kHz Fast audio check. The five non-live checks
+  passed again on the final build in 63.11 seconds.
+* A separate GCC 14.2.0 run instrumented the changed PSK, Morse, browser,
+  authentication, coding, key UI, traffic, QTH and map translation units
+  and seven test drivers with AddressSanitizer and UndefinedBehaviorSanitizer
+  at `-O1`. The key GUI, station history, authentication, PSK, Morse, FEC
+  and browser tests passed. Other linked libraries used their normal
+  Release objects. Leak checking was disabled on this ptraced host.
+
+These are local interoperability and functional checks. They do not
+establish over-the-air sensitivity, unclipped playback at arbitrary gain,
+other rooms or devices, simultaneous heavy-modem capacity, Windows lock
+behavior or a security certification.
+
+### Initial integration on 18 December 2026
+
 On 18 December 2026 the local Linux Release build on a Ryzen 5 PRO 5650U
 (12 logical CPUs, about 15 GiB RAM) passed the 17-test Legacy group and the
 26-test shared contract group. These are CPU and mock-device checks.
