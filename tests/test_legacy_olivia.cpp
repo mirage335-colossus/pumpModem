@@ -55,12 +55,21 @@ int main() {try {
         const auto tones=detail::olivia::encode(characters);
         for(std::size_t i=0;i<64;++i) require(tones[i]==expected[i]-'0',"independent Olivia wire vector changed");
     }
+    // One observed symbol matches many Walsh rows exactly. Peak divided by
+    // observed magnitude alone reports confidence one for this erasure case.
+    std::array<std::array<double,2>,64> incomplete{};incomplete[17]={1.,-1.};
+    const auto ambiguous=detail::olivia::decode(incomplete);
+    require(ambiguous.confidence>.99&&ambiguous.separation==0,"Partial Walsh block ambiguity was hidden");
     auto independent=fixture();
     const std::string expected="CQ CQ TEST 123 Hello world\n";
     for(const std::size_t chunk:{1U,17U,513U})
         require(decode(independent,chunk)==expected,"upstream FLDigi PCM failed to decode");
+    auto complete_quiet=independent;complete_quiet.resize(complete_quiet.size()+sample_rate*5);
+    require(decode(complete_quiet,193)==expected,"Physical silence after independent Olivia manufactured a character");
     const std::string message="CQ de TEST 123\nUTF-8: \xc3\xa9 \xe2\x98\x83\n";
     auto pcm=encode(message,1);
+    auto quiet=pcm;quiet.resize(quiet.size()+sample_rate*5);
+    require(decode(quiet,193)==message,"Physical silence after native Olivia manufactured a character");
     require(pcm==encode(message,3079),"Olivia transmit waveform depends on read chunk");
     for(unsigned offset=0;offset<16;++offset) {
         auto delayed=pcm;delayed.insert(delayed.begin(),offset,0);

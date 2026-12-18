@@ -1,0 +1,31 @@
+#pragma once
+#include "datapump/legacy/modem.hpp"
+
+namespace datapump::legacy {
+// Standard FT carriers name the lowest FSK tone. The caller schedules FT8 at
+// UTC slot+0.5 s (15 s slots). FT4's leading R begins at slot+0.452 s (7.5 s
+// slots), placing the first full sync symbol at the standard slot+0.5 s.
+// Reception uses a rolling sample clock and does not require aligned capture.
+struct FtxStatistics {
+    std::uint64_t windows=0,candidates=0,decoded=0;
+    std::uint64_t subtractions=0,historical_decoded=0;
+};
+class FtxBrowser {
+public:
+    // In a detection, historical_search identifies a result added by
+    // the second pass. The caller retains its own search preference.
+    using Callback=std::function<void(Config,std::string_view)>;
+    FtxBrowser(bool historical_search,Callback);
+    ~FtxBrowser();
+    FtxBrowser(const FtxBrowser&)=delete;
+    FtxBrowser& operator=(const FtxBrowser&)=delete;
+    // Call on one DSP owner, outside the capture callback. Work, samples and
+    // duplicate history are bounded independently of input or message lengths.
+    void push(std::span<const float>);
+    void reset();
+    FtxStatistics statistics() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+}

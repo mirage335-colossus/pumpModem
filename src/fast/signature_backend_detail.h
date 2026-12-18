@@ -16,4 +16,3 @@ extern const struct datapump_fast_signature_backend datapump_fast_sqisign_i;
 extern const struct datapump_fast_signature_backend datapump_fast_sqisign_v;
 
 int datapump_fast_signature_random(uint8_t* output, size_t length);
-int datapump_fast_sqisign_random(unsigned char* output, unsigned long long length);

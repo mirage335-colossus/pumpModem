@@ -34,6 +34,12 @@ struct BitmapPresentation {
     std::string title,caption;
     ui::TextTone caption_tone=ui::TextTone::muted;
 };
+struct DetachedMonitorPresentation {
+    ui::Control plot;
+    ui::Field readout=ui::Field::count;
+    std::string title,readout_label,quarantine_label;
+    bool quarantine_enabled=false;
+};
 struct ControlPresentation {
     const ui::FieldState& state;
     std::string label;
@@ -71,6 +77,13 @@ public:
     void activate(ui::Command command);
     void activate(const ui::Control& control);
     void gesture(const ui::Control& control,ui::Command command);
+    void bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
+        bool click,std::uint64_t revision,bool detached=false);
+    void text_hover(const ui::Control& control,std::size_t byte_offset,std::uint64_t text_revision);
+    std::optional<DetachedMonitorPresentation> detached_monitor() const;
+    void close_detached_monitor();
+    void detached_monitor_quarantine();
+    void set_local_key_files_available(bool);
     std::shared_ptr<const ui::OverlayDefinition> overlay() const;
     void show_overlay(ui::OverlayDefinition definition);
     void dismiss_overlay();

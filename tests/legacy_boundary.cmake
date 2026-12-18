@@ -9,6 +9,15 @@ foreach(source IN LISTS legacy_sources)
     if(dependency MATCHES "^[A-Za-z_]+$")
       continue() # Standard-library headers have no path or extension.
     endif()
+    # Shared mathematical primitives and native file APIs are restricted to
+    # their adapters. No Fast or Matrix headers or key parsers are permitted.
+    if((source MATCHES "/legacy/sqi[.]cpp$" AND dependency MATCHES "^([.][.]/signatures/sqisign_i[.]h|openssl/(crypto|evp|rand)[.]h)$")
+       OR (source MATCHES "/legacy/auth[.]cpp$" AND dependency MATCHES "^(windows|sddl|fcntl|sys/stat|unistd)[.]h$")
+       OR (source MATCHES "/legacy/ftx[.]cpp$" AND dependency MATCHES "^(ft8/(decode|encode|message)|fft/kiss_fftr)[.]h$")
+       OR (source MATCHES "/legacy/fec[.]cpp$" AND dependency STREQUAL "datapump/stream_codec.hpp")
+       OR (source MATCHES "/legacy/monitor[.]cpp$" AND dependency STREQUAL "datapump/resampler.hpp"))
+      continue()
+    endif()
     if(NOT dependency MATCHES "^datapump/legacy/[A-Za-z_]+\\.hpp$"
        AND NOT dependency STREQUAL "datapump/audio.hpp"
        AND NOT dependency STREQUAL "datapump/execution.hpp"

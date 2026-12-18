@@ -317,9 +317,13 @@ void capture(std::uint32_t logical_rate, const std::string& device,
         if (streaming_capture) {
             const auto pcm = std::span(storage).first(count);
             streaming_capture->fill(pcm, cursor);
+            if(options.capture_monitor)options.capture_monitor(pcm,format.hardware_rate);
             if (!on_chunk(pcm)) return;
         } else {
-            if (!on_chunk(std::span(captured).subspan(cursor, count))) return;
+            const auto pcm=std::span(captured).subspan(cursor, count);
+            if(device=="observer-gap-fixture"&&cursor==chunk_size)options.capture_discontinuity();
+            if(options.capture_monitor)options.capture_monitor(pcm,format.hardware_rate);
+            if (!on_chunk(pcm)) return;
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         cursor += count;
@@ -328,6 +332,36 @@ void capture(std::uint32_t logical_rate, const std::string& device,
 }
 
 namespace {
+void require_passive_capture_observer() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const auto key=Crypto::amateur();
+    Search search;search.compute=Compute::cpu;search.workers=1;
+    search.keep_detector=false;search.spread=false;
+    captured.assign(rate/5,.0125f);
+    for(const bool gap:{false,true}) {
+        std::vector<std::pair<std::size_t,std::uint32_t>> events;
+        std::vector<float> pcm;
+        listen(Profile{},key,search,gap?"observer-gap-fixture":"fixture",{}, {}, {}, {},
+            [&](std::span<const float> block,std::uint32_t hz) {
+                events.emplace_back(block.size(),hz);pcm.insert(pcm.end(),block.begin(),block.end());
+                if(!block.empty())throw Error("passive observer fixture failure");
+            });
+        if(events.empty()||events.front()!=std::pair<std::size_t,std::uint32_t>{0,rate}||
+            events.back()!=std::pair<std::size_t,std::uint32_t>{0,0}||pcm!=captured||
+            std::count(events.begin(),events.end(),std::pair<std::size_t,std::uint32_t>{0,rate})!=(gap?2:1))
+            throw Error("Matrix passive capture observer lost PCM, a gap, or a stream boundary");
+    }
+    std::vector<std::uint32_t> boundaries;
+    bool overflow=false;
+    try {
+        listen(Profile{},key,search,"provider-overrun-fixture",{}, {}, {}, {},
+            [&](std::span<const float> block,std::uint32_t hz){if(block.empty())boundaries.push_back(hz);});
+    }catch(const CaptureOverflow&){overflow=true;}
+    if(!overflow||boundaries!=std::vector<std::uint32_t>{rate,0})
+        throw Error("Matrix passive observer changed capture-overflow failure or missed closure");
+    captured.clear();
+}
 void require_capture_overflow_report() {
     using namespace datapump::matrix;
     const auto key = datapump::Crypto::amateur();
@@ -2276,6 +2310,11 @@ int main(int argc, char* argv[]) {
     using namespace datapump;
     using namespace datapump::matrix;
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--capture-observer") {
+            require_passive_capture_observer();
+            std::cout << "Matrix passive capture observer passed.\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--hf-fsk-spectrum") {
             require_hf_fsk_spectrum();
             std::cout << "Matrix HF FSK emitted spectrum and chunk transitions passed.\n";
@@ -2361,6 +2400,7 @@ int main(int argc, char* argv[]) {
             "Usage: test_matrix_audio [--hf-fsk-spectrum|--coded-audio|--wide-long|--wide-if|--eme-wide|--eme-train|--uhf-audio|--vhf-cb-audio|"
             "--vhf-aurora-audio|--sub9-audio|--noise]");
         require_hf_fsk_spectrum();
+        require_passive_capture_observer();
         require_capture_overflow_report();
         require_wide_if_conversion();
         require_wide_long_audio_capture(LongAudioCapture::uhf, -449.);

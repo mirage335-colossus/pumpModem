@@ -4,6 +4,7 @@
 #include "backend_ncurses.hpp"
 #include "terminal_ui.hpp"
 #include "terminal_bitmap.hpp"
+#include "theme.hpp"
 #define NCURSES_NOMACROS 1
 #include <ncurses.h>
 #include <algorithm>
@@ -171,7 +172,11 @@ public:
             // A zero click interval loses queued mouse events in ncurses 6.6.
             // One millisecond keeps clicks responsive without its zero path.
             mouseinterval(1);
+#ifdef REPORT_MOUSE_POSITION
+            mousemask(ALL_MOUSE_EVENTS|REPORT_MOUSE_POSITION,nullptr);
+#else
             mousemask(ALL_MOUSE_EVENTS,nullptr);
+#endif
             define_key("\033[200~",paste_begin);
             define_key("\033[1;2Z",KEY_BTAB);
             constexpr char suffixes[]="ABCDHF";
@@ -194,6 +199,12 @@ public:
                 start_color();use_default_colors();
                 init_pair(1,COLOR_WHITE,-1);init_pair(2,COLOR_CYAN,-1);
                 init_pair(3,COLOR_GREEN,-1);init_pair(4,COLOR_YELLOW,-1);init_pair(5,COLOR_RED,-1);
+                if(COLOR_PAIRS>7) {
+                    const unsigned count=COLORS>=256?256:COLORS>=16?16:8;
+                    const auto auth=theme::auth_text,plain=theme::unsigned_text;
+                    init_pair(6,static_cast<short>(terminal::nearest_terminal_color({auth.red,auth.green,auth.blue},count)),COLOR_BLACK);
+                    init_pair(7,static_cast<short>(terminal::nearest_terminal_color({plain.red,plain.green,plain.blue},count)),COLOR_BLACK);
+                }
                 plot_colors_=COLORS>=256&&COLOR_PAIRS>272?256:COLORS>=8&&COLOR_PAIRS>32?16:0;
                 for(unsigned color_index=0;color_index<plot_colors_;++color_index)
                     init_pair(static_cast<short>(16+color_index),static_cast<short>(COLORS>=16?color_index:color_index%8),COLOR_BLACK);
@@ -572,6 +583,7 @@ private:
             ((primitive.focused||primitive.selected)&&primitive.tone!=Tone::discouraged)?A_REVERSE:A_NORMAL;
         if(!primitive.enabled||primitive.tone==Tone::muted||primitive.tone==Tone::discouraged)result|=A_DIM;
         if((primitive.focused||primitive.bold||primitive.tone==Tone::alert)&&primitive.tone!=Tone::discouraged)result|=A_BOLD;
+        if(primitive.tone==Tone::authenticated)result|=A_UNDERLINE;
         if(colors_) {
             int pair=1;
             if(primitive.tone==Tone::accent||primitive.tone==Tone::data)pair=2;
@@ -579,6 +591,8 @@ private:
             if(primitive.tone==Tone::caution)pair=4;
             if(primitive.tone==Tone::negative||primitive.tone==Tone::alert)pair=5;
             if(primitive.tone==Tone::discouraged&&primitive.enabled)pair=5;
+            if(COLOR_PAIRS>7&&primitive.tone==Tone::authenticated)pair=6;
+            if(COLOR_PAIRS>7&&primitive.tone==Tone::unsigned_message)pair=7;
             result|=COLOR_PAIR(pair);
         }
         return result;
@@ -618,7 +632,11 @@ private:
 #endif
         else if(native.bstate&(BUTTON1_PRESSED|BUTTON1_CLICKED|BUTTON1_DOUBLE_CLICKED)) {
             event.type=Event::Type::pointer;event.double_click=(native.bstate&BUTTON1_DOUBLE_CLICKED)!=0;
-        } else return;
+        }
+#ifdef REPORT_MOUSE_POSITION
+        else if(native.bstate&REPORT_MOUSE_POSITION)event.type=Event::Type::pointer_move;
+#endif
+        else return;
         send(event);
     }
 };

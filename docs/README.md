@@ -217,7 +217,7 @@ the [GPU-assisted procedure](triad-performance.md#runpod-gpu-assisted-manual-cap
 | Simulation channels | [Doppler, delay spread, selective amplitude and FHSS tails](channel-models.md) |
 | GPU hardware and precision | [GPU selection contract](triad-performance.md#gpu-selection-for-accelerated-development): prefer a full RTX PRO 6000 Blackwell or a demonstrably more suitable modern accelerator; [representative receiver targets](triad-performance.md#representative-receiver-hardware) and [precision guidance](gpu-precision-controls.md) define qualification; the [strategy playbook](gpu-strategy-playbook.md) says what to try next and how to test it; the [GPU performance guide](triad-gpu-optimization.md) holds current limits, levers and method |
 | Fast Modem | [Fast topic index](indexes/fast.md) |
-| Legacy Modem | [Legacy reference](legacy-modem.md) and retained interoperability fixtures |
+| Legacy Modem | [Operating guide, signal browser and trust](legacy-modem.md), [signed transport and FEC measurements](legacy-fec.md) and [independent FT recordings](../tests/fixtures/legacy/ft-fixtures.md) |
 | GUI and frontends | [Interfaces index](indexes/interfaces.md), [GUI contract](gui-contract.md), [frontend interfaces](frontend-interfaces.md) |
 | Security | [Security index](indexes/security.md) and [receive processing hardening](receive-processing-hardening.md) |
 | Current validation | [Validation record](validation.md) and [evidence index](indexes/evidence.md) |

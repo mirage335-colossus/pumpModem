@@ -1,0 +1,169 @@
+#include "datapump/legacy/ftx.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <numbers>
+#include <random>
+#include <set>
+#include <stdexcept>
+
+using namespace datapump::legacy;
+namespace {
+void check(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
+std::vector<float> transmit(Mode mode,double frequency,std::string text) {
+    Config config;config.mode=mode;config.carrier_hz=frequency;
+    std::string echo;
+    auto transmitter=detail::ftx_transmitter(config,std::move(text),[&](std::string_view part){echo+=part;});
+    std::vector<float> result,block(733);
+    while(const auto count=transmitter->read(block))result.insert(result.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(count));
+    check(!echo.empty(),"FT transmitter failed to acknowledge emitted text");
+    check(result.size()==(mode==Mode::ft8?101120u:40320u),"FT waveform has the wrong physical duration");
+    check(std::all_of(result.begin(),result.end(),[](float value){return std::isfinite(value)&&std::abs(value)<=.80001f;}),"Invalid FT waveform sample");
+    check(std::abs(result.front())<1e-5&&std::abs(result.back())<1e-4,"FT waveform lacks its standard endpoint ramps");
+    return result;
+}
+struct Results {std::set<std::string> text,additional;FtxStatistics stats;};
+void physical_envelopes() {
+    // QEX 2020 p.10 and WSJT-X gen_ft4wave/gen_ft8wave define different
+    // physical tapers. The FT4 leading R and its next Costas tone are both 0.
+    // FT8 starts with tone 3. Choose base frequencies that put each leading
+    // ramp at 1000 Hz, independently of the modem's demodulator or FFT.
+    for(const auto mode:{Mode::ft8,Mode::ft4}) {
+        const auto pcm=transmit(mode,mode==Mode::ft8?981.25:1000.,"CQ K1ABC FN42");
+        const std::size_t ramp=mode==Mode::ft8?160:384;
+        for(std::size_t n=2;n<ramp;n+=8) {
+            // At 1000 Hz these indices are positive carrier peaks. The
+            // expected scalar samples therefore directly measure envelope.
+            const double expected=.8*(.5-.5*std::cos(std::numbers::pi*n/ramp));
+            check(std::abs(pcm[n]-expected)<2e-5,mode==Mode::ft8?
+                "FT8 physical ramp differs from its standard 20 ms raised cosine":
+                "FT4 physical ramp differs from its standard 48 ms raised cosine");
+        }
+        double trailing_energy=0;
+        for(std::size_t n=pcm.size()-ramp;n<pcm.size();++n)trailing_energy+=pcm[n]*pcm[n];
+        // Mean squared raised cosine is 3/8 and the real carrier contributes
+        // 1/2. A few-percent allowance covers its finite-cycle phase term.
+        const double expected_energy=.8*.8*ramp*3/16;
+        check(std::abs(trailing_energy-expected_energy)<.05*expected_energy,"FT trailing ramp does not span the standard physical interval");
+    }
+}
+Results receive(std::span<const float> pcm,bool historical) {
+    Results result;
+    FtxBrowser browser(historical,[&](Config config,std::string_view text) {
+        check(config.mode==Mode::ft8||config.mode==Mode::ft4,"FT browser reported another mode");
+        check(config.carrier_hz>=0&&config.carrier_hz<3900,"FT browser reported an invalid carrier");
+        result.text.emplace(text);
+        if(config.historical_search)result.additional.emplace(text);
+    });
+    // Irregular blocks exercise persistent FFT preparation and symbol assembly.
+    for(std::size_t offset=0;offset<pcm.size();offset+=733)
+        browser.push(pcm.subspan(offset,std::min<std::size_t>(733,pcm.size()-offset)));
+    result.stats=browser.statistics();return result;
+}
+std::vector<float> fixture(const char* filename) {
+    const auto path=std::filesystem::path(__FILE__).parent_path()/"fixtures"/"legacy"/filename;
+    std::ifstream input(path,std::ios::binary);
+    check(static_cast<bool>(input),"Cannot open independent FT capture");
+    std::vector<float> result;
+    char pair[2];
+    while(input.read(pair,2)) {
+        const auto value=static_cast<std::uint16_t>(static_cast<unsigned char>(pair[0]))|
+            static_cast<std::uint16_t>(static_cast<unsigned char>(pair[1]))<<8;
+        result.push_back(static_cast<std::int16_t>(value)/32768.f);
+    }
+    result.resize(result.size()+3*sample_rate);
+    return result;
+}
+void independent_audio() {
+    const auto ft8=receive(fixture("ft8-wsjtx-210703_133430.s16le"),false);
+    check(ft8.text.contains("W1FC F5BZB -08")&&ft8.text.contains("CQ F5RXL IN94")&&
+        ft8.text.contains("K1JT HA0DU KN07"),"Independent WSJT-X FT8 capture did not decode");
+    const auto ft4=receive(fixture("ft4-wsjtx-000000_000002.s16le"),false);
+    check(ft4.text.contains("CQ RU N9OY EN43")&&ft4.text.contains("K4SQC VE3RX RR73")&&
+        ft4.text.contains("CQ RU W1QA FN32"),"Independent WSJT-X FT4 capture did not decode");
+    check(ft4.text.contains("NI6G W7DRW 569 AZ")&&ft4.text.contains("HB9BUN KG4W R 549 VA")&&
+        ft4.text.contains("K1JT WB4HXE 559 GA"),"FT Roundup exchanges were lost or incorrectly unpacked");
+    check(ft4.stats.decoded==ft4.text.size(),"Overlapping windows duplicated one FT4 transmission");
+}
+void unsupported_format() {
+    // Synthetic i3=0, n3=3 Field Day codeword. The pinned FT4 encoder
+    // produced these tones from 0c2830887395111100c0. Use continuous-phase
+    // FSK here to check the receive path without adding a transmit format.
+    constexpr std::string_view symbols=
+        "001321013121332310220200201221330110230103223233213121300323002131223103002323201000312202000123302032010";
+    static_assert(symbols.size()==105);
+    std::vector<float> pcm(sample_rate/2);
+    double phase=0;
+    for(char symbol:symbols)for(int i=0;i<384;++i) {
+        pcm.push_back(static_cast<float>(.65*std::sin(phase)));
+        phase+=2*std::numbers::pi*(1250./sample_rate+(symbol-'0')/384.);
+    }
+    pcm.resize(pcm.size()+3*sample_rate);
+    unsigned observations=0;
+    FtxBrowser browser(true,[&](Config config,std::string_view text) {
+        check(config.mode==Mode::ft4&&std::abs(config.carrier_hz-1250)<11&&text=="[unsupported format]",
+            "Unsupported FT carrier lost its location or invented text");
+        ++observations;
+    });
+    browser.push(pcm);
+    check(observations==1,"Unsupported FT carrier was hidden or duplicated");
+}
+void historical_near_far(Mode mode,double separation,double weak_gain,double noise) {
+    auto strong=transmit(mode,1234.5,"CQ K1ABC FN42");
+    const auto weak=transmit(mode,1234.5+separation,"CQ W9XYZ EN37");
+    std::mt19937 random(1976);std::normal_distribution<float> normal(0,static_cast<float>(noise));
+    std::vector<float> pcm(static_cast<std::size_t>(.7*sample_rate),0);
+    for(std::size_t n=0;n<strong.size();++n)pcm.push_back(strong[n]+static_cast<float>(weak_gain)*weak[n]+normal(random));
+    pcm.resize(pcm.size()+3*sample_rate);
+    const auto standard=receive(pcm,false),historical=receive(pcm,true);
+    check(standard.text.contains("CQ K1ABC FN42"),"Near/far strong FT signal was missed");
+    check(!standard.text.contains("CQ W9XYZ EN37"),"Near/far fixture no longer distinguishes historical work");
+    check(historical.text.contains("CQ K1ABC FN42")&&historical.text.contains("CQ W9XYZ EN37"),"Retained FT subtraction failed to recover the weak overlapping signal");
+    check(historical.stats.subtractions>0&&historical.stats.historical_decoded>0,"Historical result did not execute retained-waveform subtraction");
+    check(standard.additional.empty()&&historical.additional.contains("CQ W9XYZ EN37")&&
+        !historical.additional.contains("CQ K1ABC FN42"),"Ordinary and second-pass FT decodes were not distinguished");
+}
+void broad_mixed_search() {
+    const auto ft8=transmit(Mode::ft8,567.8,"CQ K1ABC FN42"),ft4=transmit(Mode::ft4,2789.4,"CQ W9XYZ EN37");
+    std::vector<float> pcm(21*sample_rate);
+    // Reception begins without UTC alignment. One FT4 transmission crosses a
+    // later rolling search boundary while the independent FT8 signal continues.
+    const std::size_t ft8_start=3291,ft4_start=71459;
+    for(std::size_t n=0;n<ft8.size();++n)pcm[ft8_start+n]+=.5f*ft8[n];
+    for(std::size_t n=0;n<ft4.size();++n)pcm[ft4_start+n]+=.5f*ft4[n];
+    const auto result=receive(pcm,false);
+    check(result.text.contains("CQ K1ABC FN42")&&result.text.contains("CQ W9XYZ EN37"),"Mixed off-grid FT signals were missed");
+    check(result.stats.decoded==2,"Rolling FT search duplicated the mixed transmissions");
+}
+void quiet_and_noise() {
+    std::vector<float> pcm(24*sample_rate);
+    check(receive(pcm,true).text.empty(),"Quiet PCM produced a false FT message");
+    std::mt19937 random(48321);std::normal_distribution<float> noise(0,.15f);
+    for(auto& value:pcm)value=noise(random);
+    pcm[12]=std::numeric_limits<float>::quiet_NaN();pcm[500]=std::numeric_limits<float>::infinity();
+    check(receive(pcm,true).text.empty(),"Noise-only PCM produced a false FT message");
+}
+void packing() {
+    transmit(Mode::ft8,1500,"hello world");
+    transmit(Mode::ft4,1500,"K1ABC W9XYZ R FN42");
+    transmit(Mode::ft4,1500,"K1ABC W9XYZ R-50");
+    transmit(Mode::ft8,1500,"K1ABC W9XYZ +50");
+    for(const auto text:{"CQ K1ABC BAD!","this is much too long for free text","CQ K1ABC FN42\n"}) {
+        bool rejected=false;
+        try {transmit(Mode::ft4,1500,text);}catch(const std::invalid_argument&){rejected=true;}
+        check(rejected,"FT packing silently changed unsupported text");
+    }
+}
+}
+int main() {
+    try {
+        packing();physical_envelopes();independent_audio();unsupported_format();broad_mixed_search();quiet_and_noise();
+        historical_near_far(Mode::ft8,3,.1,.01);
+        historical_near_far(Mode::ft4,5,.08,.02);
+        std::cout<<"Native FT8/FT4 standard captures, broad search, quiet/noise and historical subtraction passed\n";
+    }catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
+}

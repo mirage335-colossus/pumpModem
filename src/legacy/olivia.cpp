@@ -142,7 +142,10 @@ class OliviaReceiver final:public WaveReceiver {
         const auto decoded=olivia::decode(ordered);
         // Two independent, scrambled Walsh lanes must both agree. No source
         // syntax or packet metadata participates in symbol/block acquisition.
-        if(decoded.confidence<squelch_) return;
+        // A partial onset/tail can have peak/energy confidence one while many
+        // Walsh rows tie. Require separated hypotheses as well, so one real
+        // symbol followed by physical silence cannot manufacture a character.
+        if(decoded.confidence<squelch_||decoded.separation<.15) return;
         if(!candidate_ || decoded.confidence>candidate_->decoded.confidence)
             candidate_=Candidate{decoded,total_};
     }

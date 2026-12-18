@@ -21,9 +21,14 @@ public:
     void set_developer_mode(bool enabled);
     void set_shellcode_mode(bool enabled);
     void set_devices(const std::vector<audio::Device>& devices);
+    // Passive native-rate live input; see fast::Session's segment events.
+    void set_capture_observer(audio::CaptureMonitor observer);
     void close();
     bool ready_to_close() const;
     bool active() const;
+    // Physical audio ownership or a queued live-audio reservation, including
+    // capture shutdown and short key-entropy capture. Simulations return false.
+    bool using_device() const;
     ui::SimulationStartup simulation_startup() const;
     void edit(ui::Field,std::string);
     void select(ui::Field,std::string);

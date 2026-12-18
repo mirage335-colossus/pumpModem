@@ -79,10 +79,75 @@ for(const count of [1,255,256,257,640*320]) {
     r.apply({...base,controls:[{...choice,foreground:'',options:choice.options.map(o=>({...o,foreground:''}))}]});
     assert.equal(select.style.color,'');assert.equal(select.children[1].style.color,'CanvasText');r.destroy();
 }
-const sent=[];const renderer=new Renderer(doc.root,event=>sent.push(event));
+const sent=[];let renderer;
 const control={id:'1',kind:'text',label:'Generic extension',help:'<img src=x>',enabled:true,stretch:1,multiline:true,readOnly:false,byteLimit:128,history:'0',cursorEnd:'0',text:'<script>literal</script>',options:[],submitEnter:false,submitCtrlEnter:true};
 const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],controls:[control],overlay:[],document:null,service:null,layers:{showBackground:true,enableBackground:true,showOverlay:false,enableOverlay:false}};
-renderer.apply(snapshot);const input=renderer.views.get('1').input;
+// Pointer coordinates use the displayed raster extent and its source revision.
+// Browser scaling and pointer capture must not change the tuned frequency.
+{
+    const events=[],r=new Renderer(doc.root,e=>events.push(e));
+    const plot={id:'41',kind:'bitmap',label:'Signal browser',enabled:true,pointerCoordinates:true,pointerRevision:'17',
+        bitmap:{revision:'2',width:4,height:2,rgb:btoa('\0'.repeat(24))}};
+    r.apply({...snapshot,controls:[plot]});const canvas=r.views.get(plot.id).input;
+    canvas.getBoundingClientRect=()=>({left:100,top:50,width:200,height:100});
+    canvas.dispatch('pointerdown',{clientX:250,clientY:75,button:0,pointerId:1});
+    assert.deepEqual([events[0].kind,events[0].value,events[0].checked],[eventKinds.pointer,'17 3 0 4 2',true]);
+    canvas.dispatch('pointermove',{clientX:150,clientY:125,buttons:0});
+    assert.deepEqual([events[1].value,events[1].checked],['17 1 1 4 2',false]);
+    canvas.dispatch('pointermove',{clientX:150,clientY:125,buttons:0});
+    canvas.dispatch('pointermove',{clientX:300,clientY:125,buttons:0});
+    assert.equal(events.length,2,'Duplicate or out-of-bounds hover emitted input');
+    r.apply({...snapshot,controls:[]});canvas.dispatch('pointerdown',{clientX:125,clientY:75,button:0});
+    assert.equal(events.length,2,'A withdrawn bitmap emitted coordinates');r.destroy();
+}
+// Signed-text ranges use UTF-8 bytes. Literal rendering, selection and hover
+// never reinterpret received content as markup or expose a key identity.
+{
+    const events=[],r=new Renderer(doc.root,e=>events.push(e));
+    const styled={...control,text:'éCQ<script>',readOnly:true,styledText:true,cursorEnd:'7',
+        textPalette:{authenticated:'rgb(0,114,178)',unsigned:'rgb(213,94,0)',background:'rgb(0,0,0)',outline:'rgb(255,255,255)'},
+        spans:[{begin:0,end:2,transmitted:true},{begin:2,end:4,authenticated:true},{begin:4,end:12,authenticated:false}]};
+    r.apply({...snapshot,controls:[styled]});const view=r.views.get('1'),parts=view.input.children;
+    assert.equal(parts[0].style.color,'rgb(213,94,0)');
+    assert.equal(parts.map(part=>part.textContent).join(''),styled.text);
+    assert.equal(parts[1].style.color,'rgb(0,114,178)');assert.match(parts[1].style.textShadow,/rgb\(255,255,255\)/);
+    assert.equal(parts[2].style.color,'rgb(213,94,0)');assert.equal(parts[2].style.textShadow,undefined);
+    parts[1].dispatch('pointerenter');assert.deepEqual([events[0].kind,events[0].amount,events[0].value],[eventKinds.text_hover,2,'7']);
+    const old=parts[1];r.apply({...snapshot,controls:[{...styled,text:'new',cursorEnd:'8',spans:[]}]});
+    old.dispatch('pointerenter');assert.equal(events.length,1,'A withdrawn signed range hovered a different key');
+    assert.throws(()=>r.apply({...snapshot,controls:[{...styled,spans:[{begin:1,end:3}]}]}));r.destroy();
+}
+// A blocked popup leaves a functional independent monitor in the current
+// page. Its controls keep their opaque identity while modem controls change.
+{
+    const events=[],r=new Renderer(doc.root,e=>events.push(e));
+    const monitor={id:'51',title:'Monitor',readoutLabel:'Public key',readout:'N0CALL-2026-12-18.pub',quarantineLabel:'Quarantine public key',
+        quarantineEnabled:true,pointerRevision:'3',bitmap:{revision:'1',width:2,height:1,rgb:btoa('\0'.repeat(6))}};
+    r.apply({...snapshot,controls:[],detachedMonitor:monitor});const state=r.monitorState;
+    assert.match(state.notice.textContent,/blocked/);assert.equal(state.view.readout.readOnly,true);
+    assert.equal(state.view.readout.value,monitor.readout);
+    state.view.quarantine.dispatch('click');assert.equal(events[0].kind,eventKinds.monitor_quarantine);
+    r.apply({...snapshot,controls:[control],detachedMonitor:monitor});assert.equal(r.monitorState,state);
+    const old=state.view.quarantine;r.apply({...snapshot,detachedMonitor:null});old.dispatch('click');
+    assert.equal(events.length,1,'A closed monitor retained key actions');r.destroy();
+}
+{
+    const events=[],popupDoc={createElement(tag){return new Node(this,tag);}};
+    popupDoc.body=popupDoc.root=new Node(popupDoc,'body');
+    const listeners={},popup={document:popupDoc,closed:false,addEventListener(type,callback){listeners[type]=callback;},close(){this.closed=true;listeners.pagehide?.();}};
+    const main={createElement(tag){return new Node(this,tag);},defaultView:{open(){return popup;}}};main.root=new Node(main,'root');
+    const r=new Renderer(main.root,e=>events.push(e));
+    const monitor={id:'52',title:'Independent monitor',readout:'',quarantineEnabled:false,pointerRevision:'4',
+        bitmap:{revision:'1',width:2,height:1,rgb:btoa('\0'.repeat(6))}};
+    r.apply({...snapshot,controls:[],detachedMonitor:monitor});
+    assert.equal(popupDoc.body.children[0],r.monitorState.view.panel);assert.equal(r.monitorState.fallback.hidden,true);
+    const canvas=r.monitorState.view.input;canvas.getBoundingClientRect=()=>({left:0,top:0,width:200,height:100});
+    canvas.dispatch('pointerdown',{clientX:150,clientY:50,button:0});
+    assert.deepEqual([events[0].kind,events[0].value,events[0].checked],[eventKinds.pointer,'4 1 0 2 1',true]);
+    r.apply({...snapshot,controls:[control],detachedMonitor:monitor});assert.equal(r.monitorState.window,popup);
+    r.destroy();assert.equal(popup.closed,true);assert.equal(events.length,1,'Programmatic popup disposal emitted a stale close');
+}
+renderer=new Renderer(doc.root,event=>sent.push(event));renderer.apply(snapshot);const input=renderer.views.get('1').input;
 assert.equal(input.value,control.text);assert.equal(renderer.views.get('1').label.textContent,'Generic extension');
 input.dispatch('compositionstart');input.value='入力';input.dispatch('input',{isComposing:true});assert.equal(sent.length,0);
 input.dispatch('keydown',{key:'Enter',isComposing:true,ctrlKey:true});assert.equal(sent.length,0);

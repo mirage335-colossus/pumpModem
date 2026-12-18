@@ -52,6 +52,7 @@ bool playback_active=false;
 std::chrono::milliseconds block_period=50ms;
 std::optional<long double> capture_utc_origin;
 std::atomic<bool> fail_playback=false;
+std::atomic<bool> capture_gap=false;
 void reset(std::vector<float> samples={},bool pause=false,bool record_output=false,bool loop=false,bool fail=false,bool paced=false,
            std::chrono::milliseconds period=50ms) {
     std::lock_guard lock(mutex);
@@ -63,6 +64,7 @@ void reset(std::vector<float> samples={},bool pause=false,bool record_output=fal
     capture_device.clear();playback_device.clear();
     capture_utc_origin.reset();
     block_period=period;fail_playback=fail;output.clear();
+    capture_gap=false;
     input_ready.notify_all();
 }
 void link_live_pcm() {
@@ -171,6 +173,8 @@ void capture_fixture(std::uint32_t rate,const std::string& device,const CaptureC
             }
             fixture::clipped_capture_samples.fetch_add(clipped);
         }
+        if(fixture::capture_gap.exchange(false)&&options.capture_discontinuity)
+            options.capture_discontinuity();
         if(options.capture_monitor&&!block.empty())options.capture_monitor(block,rate);
         if(!block.empty()) {
             if(utc_origin&&options.capture_timing)
@@ -266,6 +270,55 @@ void fast_cancel() {
     session.close();
     await([&]{return session.ready_to_close();},"fast shutdown blocked");
     result=session.poll();check(!result.complete&&!result.physical_complete&&!result.file,"capture cancellation manufactured completion");
+}
+void passive_capture_observer() {
+    fast::Settings settings;settings.device="fixture";settings.key=fast_test::key(Bytes(32,0x62));
+    settings.exclusive=audio::exclusive_supported();
+    const auto block_size=settings.profile.sample_rate/20;
+    for(const bool gap:{false,true}) {
+        fixture::reset(std::vector<float>(block_size,.0125f),true);
+        std::mutex mutex;
+        std::vector<std::pair<std::size_t,std::uint32_t>> events;
+        std::vector<float> observed;
+        fast::Session session;session.configure(settings);
+        session.set_capture_observer([&](std::span<const float> pcm,std::uint32_t rate) {
+            std::lock_guard lock(mutex);
+            events.emplace_back(pcm.size(),rate);
+            observed.insert(observed.end(),pcm.begin(),pcm.end());
+        });
+        session.listen();
+        await([&]{std::lock_guard lock(mutex);return observed.size()==block_size;},"Passive Fast observer missed native capture PCM");
+        if(gap) {
+            fixture::capture_gap=true;
+            await([&]{return !session.active();},"Fast capture gap did not stop the foreground receiver");
+            const auto result=session.poll();
+            check(!result.complete&&!result.physical_complete&&result.error.find("discontinuity")!=std::string::npos,
+                "Passive Fast observer changed foreground discontinuity failure");
+        } else {
+            std::atomic<unsigned> replacement_starts=0,replacement_samples=0,replacement_ends=0;
+            session.set_capture_observer([&](std::span<const float> pcm,std::uint32_t rate) {
+                if(!rate)++replacement_ends;
+                else if(pcm.empty())++replacement_starts;
+                else replacement_samples.fetch_add(pcm.size());
+                throw Error("passive observer fixture failure");
+            });
+            {
+                std::lock_guard lock(fixture::mutex);
+                fixture::input.insert(fixture::input.end(),block_size,.025f);
+            }
+            await([&]{return replacement_samples==block_size;},"Fast observer could not attach during an active capture");
+            check(session.active(),"Passive observer exception stopped Fast capture");
+            session.cancel();await([&]{return !session.active();},"Fast observer capture did not cancel");
+            check(replacement_starts==1&&replacement_ends==1,"Replaced Fast observer lost capture boundary events");
+        }
+        std::lock_guard lock(mutex);
+        check(!events.empty()&&events.front()==std::pair<std::size_t,std::uint32_t>{0,settings.profile.sample_rate}&&
+            events.back()==std::pair<std::size_t,std::uint32_t>{0,0},"Passive Fast observer lost stream boundary events");
+        check(std::count(events.begin(),events.end(),std::pair<std::size_t,std::uint32_t>{0,settings.profile.sample_rate})==(gap?2:1),
+            "Passive Fast observer lost or invented a capture gap");
+        check(observed==std::vector<float>(block_size,.0125f),"Passive Fast observer changed borrowed PCM");
+        check(!settings.exclusive||fixture::capture_gain_requested,"Passive Fast observer displaced exclusive gain control");
+    }
 }
 void text_audio_roundtrip() {
     const auto text=std::string("Fast text: café\nline two")+std::string(1,'\0')+" tail";
@@ -1517,6 +1570,7 @@ void receive_time_reference() {
 }
 int main(int argc,char** argv) try {
     if(argc==1) {
+        passive_capture_observer();
         receive_time_reference();
         simulation_file_size_limit();
         fast_cancel();
@@ -1525,7 +1579,8 @@ int main(int argc,char** argv) try {
         std::this_thread::sleep_for(std::chrono::floor<std::chrono::seconds>(now)+1s-now);
         text_audio_roundtrip();tape_replay_epoch();damaged_cycle_continues();
         cable_test();
-    } else if(argc==2&&std::string_view(argv[1])=="--tape-replay")tape_replay_epoch();
+    } else if(argc==2&&std::string_view(argv[1])=="--capture-observer")passive_capture_observer();
+    else if(argc==2&&std::string_view(argv[1])=="--tape-replay")tape_replay_epoch();
     else if(argc==2&&std::string_view(argv[1])=="--marked-tape")marked_tape_replay();
     else if(argc==2&&std::string_view(argv[1])=="--cable")cable_test();
     else if(argc==2&&std::string_view(argv[1])=="--radio-cable-admission")radio_cable_admission();

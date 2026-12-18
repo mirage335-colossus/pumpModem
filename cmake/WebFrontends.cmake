@@ -39,6 +39,8 @@ if(DATAPUMP_BUILD_WASM)
     "${CMAKE_SOURCE_DIR}/third_party/botan/LICENSE"
     "${CMAKE_SOURCE_DIR}/third_party/ldpc/LICENSE" "${CMAKE_SOURCE_DIR}/third_party/ldpc/WIFI-LICENSE"
     "${CMAKE_SOURCE_DIR}/third_party/sqisign/LICENSE" "${CMAKE_SOURCE_DIR}/third_party/sqisign/NOTICE"
+    "${CMAKE_SOURCE_DIR}/third_party/ft8_lib/LICENSE"
+    "${CMAKE_SOURCE_DIR}/third_party/ft8_lib/fft/COPYING" "${CMAKE_SOURCE_DIR}/third_party/ft8_lib/fft/LICENSE"
     "${CMAKE_SOURCE_DIR}/third_party/fast-signatures/falcon1024/LICENSE"
     "${CMAKE_SOURCE_DIR}/third_party/fast-signatures/ml-dsa/LICENSE")
   add_custom_command(OUTPUT "${_wasm_page}"

@@ -51,6 +51,28 @@ void wait_for(datapump::gui::matrix_ui::Controller& controller, Predicate predic
     }
     throw std::runtime_error(message);
 }
+void device_ownership() {
+    const auto key=datapump::Crypto::amateur();
+    const auto before=capture_opens.load();
+    datapump::gui::matrix_ui::Controller pending([]{return false;},[key]{return key;});
+    require(!pending.using_device(),"Idle Matrix controller reserved physical audio");
+    pending.selected(true);
+    require(pending.using_device(),"Pending Matrix live input did not reserve physical audio");
+    pending.activate(C::matrix_run_acoustic_suite);
+    require(pending.active()&&!pending.using_device(),"Matrix simulation suite retained an idle live audio reservation");
+    pending.activate(C::matrix_cancel_suite);
+    pending.select(F::matrix_source,"simulation");
+    require(!pending.using_device(),"Idle Matrix simulation reserved physical audio");
+    pending.toggle(F::matrix_gpu,false);
+    pending.select(F::matrix_link_preset,"acoustic");
+    pending.edit(F::matrix_message_text,"e");
+    require(pending.enabled(C::matrix_start),"Matrix ownership simulation fixture is unavailable");
+    pending.activate(C::matrix_start);
+    require(pending.active()&&!pending.using_device(),"Running Matrix simulation reserved physical audio");
+    pending.close();
+    require(pending.ready_to_close()&&!pending.using_device()&&capture_opens==before,
+        "Matrix simulation ownership fixture opened or retained physical audio");
+}
 }
 
 namespace datapump::audio {
@@ -113,6 +135,7 @@ void capture(std::uint32_t rate, const std::string&, const CaptureCallback& chun
         const auto seconds = std::chrono::duration<long double>(capture_start.time_since_epoch()).count() +
                              static_cast<long double>(cursor) / rate;
         options.capture_timing({seconds, .0005, 1. / rate, TimingQuality::bounded});
+        if(options.capture_monitor)options.capture_monitor(samples,rate);
         if (!chunk(samples)) return;
         cursor += count;
     }
@@ -121,8 +144,14 @@ void capture(std::uint32_t rate, const std::string&, const CaptureCallback& chun
 }
 }
 
-int main() {
+int main(int argc,char** argv) {
     try {
+        device_ownership();
+        if(argc==2&&std::string_view(argv[1])=="--device-ownership") {
+            std::cout<<"Matrix physical device ownership distinguishes live and simulation work\n";
+            return 0;
+        }
+        require(argc==1,"Unknown Matrix duplex test selector");
         using namespace matrix;
         const auto key = datapump::Crypto::amateur();
         const Profile base{.address_mode = AddressMode::utc};
@@ -143,6 +172,15 @@ int main() {
         capture_length = peer_offset + peer_wave->size_samples() * 3 + 48000 * 14;
 
         datapump::gui::matrix_ui::Controller controller([] { return true; }, [key] { return key; });
+        std::atomic<std::uint64_t> observer_samples{};
+        std::atomic<unsigned> observer_segments{},observer_ends{};
+        std::atomic<bool> observer_bad_rate{};
+        controller.set_capture_observer([&](std::span<const float> pcm,std::uint32_t rate) {
+            if(!rate)++observer_ends;
+            else if(rate!=48000)observer_bad_rate=true;
+            else if(pcm.empty())++observer_segments;
+            else observer_samples.fetch_add(pcm.size());
+        });
         require(controller.field(F::matrix_source).selected == "live", "default source changed");
         controller.toggle(F::matrix_gpu, false);
         controller.selected(true);
@@ -150,6 +188,7 @@ int main() {
         controller.select(F::matrix_source, "duplex");
         controller.edit(F::matrix_message_text, "e");
         wait_for(controller, [&] { return controller.listening(); }, "duplex capture did not start");
+        require(controller.using_device(),"Matrix duplex capture was omitted from physical device ownership");
         require(capture_opens == 1, "capture opened more than once before TX");
 
         fail_output = true;
@@ -255,6 +294,9 @@ int main() {
         }, "peer word was not decoded during local TX", 40s);
         require(controller.processing().scored_through > 0, "receiver made no scoring progress");
         require(controller.listening() && output_open && capture_opens == duplex_capture, "RX/TX overlap lost");
+        require(controller.using_device(),"Matrix RX/TX overlap was omitted from device ownership");
+        require(observer_samples>0&&!observer_bad_rate,
+                "Matrix did not share native capture with its passive observer during TX");
         {
             std::lock_guard lock(fixture_mutex);
             feed_peer = false;
@@ -284,6 +326,9 @@ int main() {
             return controller.ready_to_close() && !output_open && capture_active == 0;
         }, "duplex shutdown did not release both audio owners");
         require(!capture_overlap, "capture owners overlapped");
+        require(!controller.using_device(),"Closed Matrix duplex retained physical device ownership");
+        require(observer_segments==capture_opens&&observer_ends==observer_segments,
+                "Matrix passive observer lost a capture boundary during duplex handoff");
         std::cout << "Matrix duplex capture, peer decode, output failure and cancellation passed\n";
     } catch (const std::exception& e) {
         std::cerr << "Matrix duplex fixture: " << e.what() << '\n';

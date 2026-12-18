@@ -2,44 +2,98 @@
 namespace datapump::gui::legacy_ui {
 using namespace ui;
 namespace {
-Control placed(Kind kind,Field field,const char* label,Slot slot) {
-    Control c{kind,field,Command::none,Bitmap::none,Page::console,0,label};
-    c.slot=slot;c.persistent=true;c.scope=ScreenScope::legacy;
-    switch(slot) {
-    case Slot::legacy_profile:case Slot::legacy_carrier:case Slot::legacy_squelch:case Slot::legacy_volume:
-        c.purpose=ControlPurpose::operating_parameter;break;
-    case Slot::legacy_transmit:c.purpose=ControlPurpose::operation;break;
-    case Slot::legacy_device:case Slot::legacy_mono:case Slot::legacy_exclusive:
-        c.purpose=ControlPurpose::setup;break;
-    case Slot::legacy_text:case Slot::legacy_transcript:c.purpose=ControlPurpose::content;break;
-    default:break;
-    }
-    c.open_upward=slot==Slot::legacy_device||slot==Slot::legacy_squelch||slot==Slot::legacy_volume;return c;
+Control placed(Kind kind,Field field,const char* label,Slot slot,Page page=Page::console,
+               const char* help="") {
+    Control c{kind,field,Command::none,Bitmap::none,page,0,label};
+    c.slot=slot;c.scope=ScreenScope::legacy;c.help=help;
+    c.purpose=slot==Slot::legacy_transmit?ControlPurpose::operation:
+        kind==Kind::text||kind==Kind::list?ControlPurpose::content:ControlPurpose::setup;
+    if(slot==Slot::legacy_profile||slot==Slot::legacy_carrier||slot==Slot::legacy_squelch||slot==Slot::legacy_volume)
+        c.purpose=ControlPurpose::operating_parameter;
+    c.open_upward=slot==Slot::legacy_device||slot==Slot::legacy_squelch||slot==Slot::legacy_volume;
+    return c;
+}
+Control action(Command command,const char* label,Slot slot,Page page=Page::console,const char* help="") {
+    auto c=placed(Kind::action,Field::count,label,slot,page,help);
+    c.command=command;return c;
 }
 }
-bool owns(Field field) {return field>=Field::legacy_profile&&field<=Field::legacy_mono;}
-bool owns(Command command) {return command==Command::legacy_transmit;}
+bool owns(Field field) {
+    return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
+        (field>=Field::legacy_callsign&&field<=Field::legacy_identity);
+}
+bool owns(Command command) {
+    return command==Command::legacy_transmit||
+        (command>=Command::legacy_open_keys&&command<=Command::legacy_monitor);
+}
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
         placed(Kind::choice,Field::legacy_profile,"Modulation",Slot::legacy_profile),
         [] {auto c=placed(Kind::text,Field::legacy_carrier,"Carrier (Hz)",Slot::legacy_carrier);c.byte_limit=32;return c;}(),
+        placed(Kind::choice,Field::legacy_mono,"Audio channels",Slot::legacy_mono,Page::console,
+            "Choose the output channel. Mono devices use their sole channel."),
+        action(Command::legacy_send_key,"Transmit Signed Public Key",Slot::legacy_send_key),
+        action(Command::legacy_transmit,"Transmit",Slot::legacy_transmit),
+        [] {auto c=placed(Kind::text,Field::legacy_callsign,"Amateur Radio Callsign",Slot::legacy_callsign,
+            Page::console,"Required for Legacy key generation and signed transmissions.");c.byte_limit=32;return c;}(),
+        placed(Kind::toggle,Field::legacy_signature,"Signature",Slot::legacy_signature,Page::console,
+            "Sign text with the selected Legacy private key. FT8 and FT4 retain their standard unsigned format."),
+        placed(Kind::toggle,Field::legacy_receive_keys,"Receive Signed Public Keys",Slot::legacy_receive_keys,Page::console,
+            "Allow verified Legacy key announcements and endorsements to be considered for import."),
+        placed(Kind::toggle,Field::legacy_historical_search,"FT8 / FT4 historical search",Slot::legacy_historical_search,Page::console,
+            "Re-examine retained observations for weaker standard signals. Deep searches can increase false decodes."),
+        action(Command::legacy_hide_messages,"Hide Messages",Slot::legacy_hide_messages,Page::console,
+            "Hide decoded text overlays while keeping the spectrum visible."),
+        action(Command::legacy_block_unsigned,"Block Unsigned",Slot::legacy_block_unsigned,Page::console,
+            "Hide messages without an accepted Legacy signature. The spectrum remains visible."),
+        action(Command::legacy_monitor,"Open Legacy Monitor Window",Slot::legacy_monitor,Page::console,
+            "Keep monitoring available while another modem is selected."),
+        action(Command::legacy_send_selected,"Transmit Signed Selected Public Keys",Slot::legacy_send_selected),
         [] {auto c=placed(Kind::text,Field::legacy_transcript,"Received and transmitted text",Slot::legacy_transcript);
-            c.multiline=true;c.read_only=true;c.font_size=16;c.byte_limit=65536;
-            c.help="Received bytes outside the restricted ASCII set appear as underscores. Newlines are allowed in both modes. Developer Shellcode mode permits additional printable ASCII. Locally transmitted text is unchanged.";return c;}(),
+            c.multiline=true;c.read_only=true;c.styled_text=true;c.font_size=16;c.byte_limit=65536;
+            c.help="Accepted signatures are blue with a white outline. Unsigned messages are orange. Hover over an authenticated message to identify its public key.";return c;}(),
         [] {auto c=placed(Kind::text,Field::legacy_text,"Text to transmit",Slot::legacy_text);
             c.multiline=true;c.tab_navigation=true;c.follow_tail=true;c.font_size=16;c.byte_limit=32768;
             c.submit=Command::legacy_transmit;
-            c.help="Ctrl+Enter transmits; Enter inserts a newline. Three line breaks precede your text and one follows it. Sent text clears after successful playback; cancellation keeps the draft.";return c;}(),
-        [] {auto c=placed(Kind::action,Field::count,"Transmit",Slot::legacy_transmit);c.command=Command::legacy_transmit;return c;}(),
+            c.help="Ctrl+Enter transmits. Enter inserts a newline. Cancellation keeps the draft.";return c;}(),
         [] {auto c=placed(Kind::bitmap,Field::count,"Waterfall",Slot::legacy_waterfall);c.bitmap=Bitmap::legacy_waterfall;
-            c.help="Live audio from 0 to 4 kHz; newest row at the top. Reception pauses during transmission.";return c;}(),
+            c.pointer_coordinates=true;
+            c.help="Live audio from 0 to 4 kHz. Click the red carrier marker or a decoded message to tune.";return c;}(),
+        [] {auto c=placed(Kind::text,Field::legacy_hovered_key,"Last hovered public key",Slot::legacy_hovered_key);
+            c.read_only=true;c.byte_limit=256;return c;}(),
+        action(Command::legacy_quarantine_key,"Quarantine Public Key",Slot::legacy_quarantine_key,Page::console,
+            "Move the displayed public key and keys trusted exclusively through it into .quarantine. Keys with private counterparts are protected."),
         placed(Kind::choice,Field::legacy_device,"Audio device",Slot::legacy_device),
         placed(Kind::choice,Field::legacy_squelch,"Squelch",Slot::legacy_squelch),
         [] {auto c=placed(Kind::choice,Field::legacy_volume,"TX volume",Slot::legacy_volume);c.help=transmit_volume_help;return c;}(),
         [] {auto c=placed(Kind::toggle,Field::legacy_exclusive,"Exclusive",Slot::legacy_exclusive);c.help=exclusive_audio_help;return c;}(),
-        [] {auto c=placed(Kind::choice,Field::legacy_mono,"Audio channels",Slot::legacy_mono);
-            c.help="Transmit on the left, right, or both stereo channels. Mono devices use their sole channel.";return c;}(),
-        placed(Kind::label,Field::legacy_status,"",Slot::legacy_status)
+        placed(Kind::label,Field::legacy_status,"",Slot::legacy_status),
+        [] {auto c=placed(Kind::text,Field::legacy_keys_directory,"Legacy keys directory",Slot::legacy_keys_directory,
+            Page::legacy_trust,"Choose the directory containing Legacy SQIsign keyfiles.");c.byte_limit=4096;return c;}(),
+        action(Command::legacy_open_keys,"Open Keys Directory",Slot::legacy_open_keys,Page::legacy_trust),
+        [] {auto c=placed(Kind::text,Field::legacy_callsign,"Amateur Radio Callsign",Slot::legacy_trust_callsign,
+            Page::legacy_trust,"Required for Legacy key generation and signing.");c.byte_limit=32;return c;}(),
+        placed(Kind::choice,Field::legacy_identity,"Local signing key",Slot::legacy_identity,Page::legacy_trust,
+            "Choose the local private key to sign with."),
+        [] {auto c=placed(Kind::text,Field::legacy_cipher,"Authentication cipher",Slot::legacy_cipher,Page::legacy_trust);
+            c.read_only=true;return c;}(),
+        action(Command::legacy_generate_keys,"Generate Legacy Keyfiles",Slot::legacy_generate_keys,Page::legacy_trust),
+        placed(Kind::toggle,Field::legacy_filter,"Filter",Slot::legacy_filter,Page::legacy_trust),
+        [] {auto c=placed(Kind::text,Field::legacy_filter_text,"Filename pattern",Slot::legacy_filter_text,
+            Page::legacy_trust,"Match public key filenames with a glob such as party-*.");c.byte_limit=180;return c;}(),
+        placed(Kind::toggle,Field::legacy_not_filter,"!NOT Filter",Slot::legacy_not_filter,Page::legacy_trust,
+            "Quarantine public-only keys outside the current filter when enabled."),
+        action(Command::legacy_check_all,"Check All",Slot::legacy_check_all,Page::legacy_trust),
+        action(Command::legacy_uncheck_all,"Uncheck All",Slot::legacy_uncheck_all,Page::legacy_trust),
+        action(Command::legacy_quarantine_all,"Quarantine All",Slot::legacy_quarantine_all,Page::legacy_trust,
+            "Review and confirm the matching public-only keys before moving them to .quarantine."),
+        placed(Kind::list,Field::legacy_key_list,"Public keyfiles",Slot::legacy_key_list,Page::legacy_trust,
+            "Select public keys to endorse. Use the check buttons to change the selection."),
+        [] {auto c=placed(Kind::text,Field::legacy_key_notice,"Received key / trust status",Slot::legacy_key_notice,Page::legacy_trust);
+            c.read_only=true;c.multiline=true;c.byte_limit=4096;return c;}(),
+        action(Command::legacy_approve_key,"Accept Received Key",Slot::legacy_approve_key,Page::legacy_trust),
+        action(Command::legacy_reject_key,"Reject Received Key",Slot::legacy_reject_key,Page::legacy_trust),
+        placed(Kind::label,Field::legacy_status,"",Slot::legacy_status,Page::legacy_trust)
     };
     return controls;
 }

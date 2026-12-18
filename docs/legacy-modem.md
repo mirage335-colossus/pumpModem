@@ -1,60 +1,182 @@
 # Legacy Modem
 
-Choose **Legacy Modem** in the top-left Modem dropdown. This is a separate
-simplex radio-text console with BPSK31, BPSK125 and Olivia-4/2k. The carrier
-frequency defaults to 1500 Hz. Reception starts when Legacy obtains the audio
-device. The upper text area shows received characters and characters sent by
-this station as they become available. The lower area holds text to transmit;
-**Transmit** or **Ctrl+Enter** in the draft sends three line breaks, the current
-draft, and one final line break. These are transmitted LF characters and appear
-in the transcript as their audio is generated. The button becomes **Cancel**
-while a send is queued or transmitting. Cancel stops playback, retains the draft
-and resumes reception after the audio device closes; it does not finish sending
-the remaining text. Repeated Ctrl+Enter during a send leaves it running. Plain
-Enter and Shift+Enter insert line breaks in the draft.
+Choose **Legacy Modem** in the Modem dropdown. **Console** starts simplex
+reception on the selected audio device. **Web of trust** manages independent
+Legacy signing keys. Both pages share one callsign and one receiver. Changing
+pages leaves the draft and audio session intact.
 
-Successful playback clears the submitted draft text, excluding the added line
-breaks. TX text echoes into the transcript as audio is generated;
-a playback error retains the draft because the hardware API cannot acknowledge
-individual characters. Text appended while transmitting remains for the next transmission.
-A waveform's standard startup and trailing idle symbols take additional time.
-Reception resumes after playback closes. The waterfall uses actual audio.
+## Tune and send
 
-Legacy uses the default audio device and the existing right-channel/mono audio
-routing. Leaving Legacy closes its audio operation before another modem can
-acquire the device. Its draft, selected modulation, frequency and transcript
-are independent of Matrix and Fast settings. The console accepts text only;
-it has no file, packet, regular-interval, encryption, link-planner or simulation
-controls. The 32,768-byte draft and bounded transcript are local storage limits,
-not wire lengths. Olivia's intrinsic Walsh coding and PSK's standard varicode
-are parts of those radio formats, not the existing Data Pump transport.
+The red marker starts at 1500 Hz. Click the waterfall to set the audio
+frequency or click a vertical message to select its mode and frequency together.
+These are estimates. Olivia discovery uses a 100 Hz grid, so refine the
+frequency in the Carrier field if needed.
+The Carrier field also accepts a typed value. Keep the signal within the
+0–3900 Hz usable range and the physical device passband. FT8 and FT4 use the
+lowest tone as their reference. Other modes use the carrier center.
+
+**Transmit** or **Ctrl+Enter** sends the draft once. Plain PSK and Olivia
+send three leading line feeds and a trailing line feed. Enter and Shift+Enter
+insert line breaks. Morse uses keyed spacing. Each FT transmission carries
+one standard message. **Cancel** stops playback and keeps the draft.
+Repeated Ctrl+Enter during playback has no effect. Successful playback removes
+the submitted draft prefix, preserving appended text. Plain text echoes as
+audio is generated. Signed text echoes once playback completes. Sending keys
+leaves the draft alone. Playback success does not confirm remote reception.
+
+**Hide Messages** hides the labels while leaving the spectrum visible.
+**Block Unsigned** hides unverified received chat and labels, including FT and
+Morse. It preserves your outgoing text and the underlying receiver work.
+Turning the option off restores retained text. Accepted signatures use blue
+`#0072B2` on black with a white outline. Other messages use orange `#D55E00`
+on black with no outline. The terminal uses an additional underline cue where
+glyph outlines are unavailable. Hover over authenticated chat or a waterfall
+label to read and copy its public key's short filename. The last identified
+key stays visible until replaced or removed.
+
+**Open Legacy Monitor Window** keeps the browser running when switching to
+Fast or Matrix. The monitor observes the current input stream and uses the
+Legacy device when no foreground modem owns audio. It yields to live audio
+and entropy capture. It never monitors key-generation entropy. A simplex
+transmission, a device change, unavailable input or a queue overrun can leave
+a gap. A gap invalidates partial decodes. Inspect the spectrum as well as
+the annotations before transmitting. Unlabelled spectrum can contain traffic.
+
+FLTK and Rev provide a detached window. Web views use a popup or a separate
+view in the original page if popups are blocked. Single-surface terminal and
+framebuffer adapters use a monitor view with a return action. The browser
+does not get host filesystem access for Legacy keys.
+
+## Sign text and exchange public keys
+
+1. In **Web of trust**, check the Legacy keys directory and enter an amateur
+   callsign. **Generate Legacy Keyfiles** creates a private seed and matching
+   public key in this directory. **Open Keys Directory** creates or scans the
+   directory and requests the platform folder viewer. It infers the callsign
+   when exactly one eligible private file is present. With several private
+   keys, select a **Local signing key**. The cipher field is read-only.
+2. Pick BPSK31, BPSK63, BPSK125 or Olivia-4/2k on Console. Check **Signature**
+   to sign chat. A missing or mismatched callsign blocks a requested signature.
+   Clear the checkbox explicitly to send unsigned. FT8, FT4 and Morse retain
+   their standard alphabets and framing. A Legacy signature cannot fit in one
+   standard FT message.
+3. **Transmit Signed Public Key** announces your own key. On the trust page
+   click public-file rows to mark endorsements. **Check All** and **Uncheck
+   All** affect the visible list. Aliases share one selection by fingerprint.
+   Return to Console and choose **Transmit Signed Selected Public Keys** to
+   sign and send the checked identities, one at a time. Endorse only public
+   keys that you have independently checked.
+4. **Receive Signed Public Keys** is off by default. Enable it after opening
+   the desired directory. Self-announcements and conflicts appear on **Web of
+   trust** for review. Verify the displayed fingerprint independently before
+   accepting a new trust root. A verified endorsement by an already trusted
+   key can admit a new public key automatically. A different existing public
+   file requires explicit replacement approval. A private-key identity can
+   never be replaced by a received announcement. The receive setting is held
+   through each admitted verification and disk transaction.
+5. To organize a local group, prefix selected public filenames with
+   `party-`. **Filter** starts off with the disabled pattern `party-*`.
+   Enable it to edit the case-sensitive glob. `*` matches any sequence and
+   `?` matches one character. **!NOT Filter** inverts the match. The prefix
+   is an organizational aid and supplies no proof of identity. Received names
+   with a group prefix require explicit review even from a trusted endorser.
+6. **Quarantine All** uses the current pattern and inversion even while the
+   full list is displayed. **Quarantine Public Key** targets the last hovered
+   signer. Review the proposed operation and confirm with the same button.
+   Public aliases and keys whose only remaining trust paths use a removed
+   signer move under `.quarantine`. A second independent trusted path
+   preserves a key. Private-key identities are protected. Quarantine also
+   withdraws the affected messages' authenticated styling.
+
+New filenames have the exact forms
+`CALLSIGN-YYYY-MM-DD.SQIsign-I--v3.0_2026.key` and
+`CALLSIGN-YYYY-MM-DD.SQIsign-I--v3.0_2026.pub`. The date is UTC. A portable
+callsign slash becomes `%2F` within the short name. The private file contains
+secret material **without encryption**. Restrict access to the directory and
+share only public files. A manually installed original public file is a local
+trust decision. Keep the directory and its `.legacy-trust-v1` state together.
+Other modems' credentials are incompatible even if renamed.
+
+Signed chat is limited to 8192 bytes, ordinary drafts to 32768 bytes and the
+transcript to 65536 bytes. A signature is 200 bytes before error correction
+and printable encoding. A short signed BPSK125 message can occupy about
+51 seconds before session line feeds. BPSK31 can take several minutes.
+The progress percentage tracks encoded wire characters. The remaining
+waveform and the playback buffer can still be draining at 100%.
+See [the measured FEC tradeoffs](legacy-fec.md) and
+[authentication boundaries](security.md#legacy-signatures-and-key-admission).
+This feature provides authentication only. Traffic remains readable.
 
 ## Radio formats
 
-The implementation uses 8000 Hz logical PCM, with the unchanged hardware audio
-layer performing sample-rate conversion if necessary.
+Logical audio is 8000 Hz. The audio service converts hardware rates as needed.
 
-* **BPSK31:** 31.25 symbols/second, differential binary phase shifts, cosine
-  transition shaping, standard PSK varicode and two-zero character delimiters.
-* **BPSK125:** the same alphabet and differential signaling at 125 symbols/second.
-* **Olivia-4/2k:** four tones at 500 symbols/second, Gray mapping, two interleaved
-  scrambled 64-symbol Walsh lanes, with the standard overlap-shaped tones.
-  At 1500 Hz the tone centers are 750, 1250, 1750 and 2250 Hz. In FLDigi select
-  custom Olivia with four tones and 2000 Hz bandwidth.
+* **BPSK31**, **BPSK63** and **BPSK125** use 31.25, 62.5 and 125 symbols per
+  second respectively, differential phase shifts, cosine transitions, PSK
+  varicode and two-zero character delimiters.
+* **Olivia-4/2k** uses four tones at 500 symbols/second, Gray mapping and two
+  interleaved scrambled 64-symbol Walsh lanes. At 1500 Hz the tone centers are
+  750, 1250, 1750 and 2250 Hz. In FLDigi use custom Olivia with four tones and
+  2000 Hz bandwidth. The extended-byte escape is supported. ASCII 0–7 and DEL
+  are reserved. Matching endpoint encodings are needed for non-ASCII text.
+* **Morse** sends 20 WPM with a 60 ms dot. Reception estimates timing from
+  keying and gaps. Isolated dots and dashes, uneven hand sending, fading and
+  interfering carriers can make timing or character boundaries ambiguous.
+  Following the [timing study](../_ref/decoder-Morse_code/Astra-6.3/07-implementation-options.md),
+  the receiver does not use [example messages](../_appraisal/decoder-Morse_code/exampleMessageList/README.md)
+  or a callsign list to invent missing characters.
+* **FT8** uses 15 s UTC slots and **FT4** uses 7.5 s slots. The first sync
+  symbol targets slot + 0.5 s. FT4 begins a 48 ms ramp at +0.452 s. Keep the
+  computer clock accurate and allow for device startup latency. Use a standard
+  callsign, grid or report exchange, or up to 13 free-text characters in the
+  supported alphabet. The encoder checks round-trip text after uppercasing
+  and trimming. ARRL RTTY Roundup exchanges are receive-only.
+  Unsupported transmissions are rejected. Some contest,
+  expedition and hashed callsign formats are unavailable. On reception a
+  recognized but unsupported format that passes LDPC and CRC checks gets
+  a clickable, unsigned `[unsupported format]` label. Reception does not
+  require starting capture at a slot boundary.
 
-The codecs are independent implementations of the published signal formats.
-They do not load or embed FLDigi code. The on-air text alphabets are byte based;
-matching endpoint text encodings are required for non-ASCII text. FLDigi's
-Olivia extended-byte escape is supported; its reserved ASCII 0–7 and DEL
-control values cannot be submitted as text. This is continuous radio text, so
-received characters are not authenticated and noisy text can contain errors.
+The implementation uses native codecs and a
+[pinned FT8/FT4 core](../third_party/ft8_lib/README.datapump.md). It does not embed
+FLDigi. Specifications and interoperability references include the
+[ARRL PSK31 specification](https://www.arrl.org/psk31-spec),
+[FLDigi PSK documentation](https://www.w1hkj.org/FldigiHelp/psk_page.html),
+[FLDigi Olivia documentation](https://www.w1hkj.org/FldigiHelp/olivia_page.html),
+[FLDigi source reference](https://github.com/w1hkj/fldigi),
+[ITU-R M.1677-1](https://www.itu.int/rec/R-REC-M.1677-1-200910-I/en) and
+[Franke, Somerville and Taylor, QEX 2020](https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf).
 
-Primary references:
+## Spectrum search and its limits
 
-* [ARRL PSK31 specification](https://www.arrl.org/psk31-spec)
-* [FLDigi PSK documentation](https://www.w1hkj.org/FldigiHelp/psk_page.html)
-* [FLDigi Olivia documentation](https://www.w1hkj.org/FldigiHelp/olivia_page.html)
-* [FLDigi source reference](https://github.com/w1hkj/fldigi)
+One bounded native worker consumes shared capture samples. PSK, Olivia and
+Morse discovery share 4096-point spectral observations every 2048 samples,
+including a square-law view for phase-reversing carriers. Recent PCM allows
+a new decoder to revisit the start of a signal. Up to 48 tracks are admitted.
+Each FT mode reuses its own rolling symbol-matched spectra across carrier and
+timing hypotheses. Selecting an FT mode routes those results to chat without
+a second full-band search. Full-band discovery is best effort. In particular,
+[squaring loss at low SNR](https://tmo.jpl.nasa.gov/progress_report/42-139/139I.pdf),
+overlap, close spacing and admission limits can hide an otherwise decodable
+station. A tuned decoder remains available for the ordinary text modes.
+
+**FT8 / FT4 historical search** revisits the retained audio window. It fits
+and subtracts up to two successfully decoded standard waveforms, recomputes
+the residual spectra and increases the belief-propagation iteration budget.
+With no suitable subtraction it revisits surviving synchronization candidates.
+The ordinary results remain available. **FT8 deep** and **FT4 deep** identify
+observations recovered by the additional pass. This adapts the retained-history idea
+from [Matrix research](../_ref/algorithms-matrixModem/Sol-6.2/received-history-design.md)
+to unmodified FT transmitters. It uses neither Matrix's keyed signal geometry
+nor guessed callsigns. The [FT8/Q65 review](../_ref/algorithms-matrixModem/Fable-5.2/reviews/review-ft8-q65-design.md)
+and [WSJT-X decoding guide](https://wsjtx.github.io/wsjtx/guide-full.html#_ap_decoding)
+explain why code checks, search breadth and false decodes must be considered
+together. A CRC is not station authentication. A weak signal alone cannot
+identify a distant path. A [2026 HF propagation study](https://doi.org/10.1029/2025SW004917)
+also identifies transmit power, antennas and receiver chains as biases in
+reported signal strength. Its WSPR observations are a warning about interpreting
+path evidence, not a calibration for FT8. See
+[independent recordings and overlap limits](../tests/fixtures/legacy/ft-fixtures.md).
 
 ## Regression-only channel
 
@@ -77,13 +199,11 @@ power, path-loss, oscillator, weak-signal probability or LPI model is used.
 
 ## Isolation and checks
 
-Production code lives in `include/datapump/legacy` and `src/legacy`, with its
-own library, settings, receiver, transmitter and audio session. Existing modem,
-transport, compression, key, crypto, physical-completion and pending-bit code
-is unchanged. A build-time `legacy_boundary` check rejects imports between
-Legacy and the existing modem implementations. The only shared runtime
-facility is the unchanged audio hardware API. GUI mode hosting and generic
-read-only text presentation are shared by the native adapters.
+Production DSP lives in `include/datapump/legacy` and `src/legacy`. A build-time
+`legacy_boundary` check rejects cross-imports with Fast and Matrix. Shared
+facilities include audio, bounded native tasks, the existing Reed–Solomon
+codec and a narrow level-I signing primitive. Keys, wire domains and trust
+decisions remain specific to Legacy.
 
 Run the focused tests with:
 
@@ -99,8 +219,10 @@ and Fast suites remain necessary to verify isolation. See
 
 ### Receive squelch
 
-The dropdown immediately above the waterfall offers Low, Normal and High.
+The dropdown below the waterfall offers Low, Normal and High.
 Normal preserves the previous thresholds: PSK differential confidence 0.55 and
 Olivia block confidence 0.72. Low uses 0.35/0.60; High uses 0.80/0.85. Acquisition
-and the signal-presence floor remain active at every setting. Changing squelch
+and the signal-presence floor remain active at every setting. Olivia also
+requires a 0.15 best-to-runner-up margin to reject partial Walsh blocks
+whose high normalized peak can be shared by several characters. Changing squelch
 restarts idle reception; the draft and transcript remain in memory.

@@ -20,9 +20,18 @@ public:
     bool set_shellcode_mode(bool enabled,ui::FieldState& transcript) {
         if(shellcode_mode_==enabled)return false;
         shellcode_mode_=enabled;
-        transcript.text=enabled?shellcode_transcript_:restricted_transcript_;
-        ++transcript.text_cursor_end_revision;
+        render(transcript);
         return true;
+    }
+    void block_unsigned(bool value,ui::FieldState& transcript) {
+        block_unsigned_=value;render(transcript);
+    }
+    template<class Trusted>void refresh_trust(Trusted trusted,ui::FieldState& transcript) {
+        bool changed=false;
+        for(auto& span:spans_)if(!span.key.empty()&&!trusted(span.key)) {
+            span.key.clear();changed=true;
+        }
+        if(changed)render(transcript);
     }
     bool update(const legacy::Snapshot& snapshot,ui::FieldState& transcript,ui::FieldState& draft) {
         bool changed=false;
@@ -32,6 +41,7 @@ public:
                 // Received bytes never enter the UTF-8 decoder or a native
                 // editor. Keep only the two bounded ASCII presentations.
                 if(!pending_.empty()) {append_transmitted("\xEF\xBF\xBD");pending_.clear();}
+                span(false,event.key,event.text.size());
                 restricted_transcript_+=received_text(event.text);
                 shellcode_transcript_+=received_text(event.text,true);
                 changed=true;
@@ -39,7 +49,7 @@ public:
             }
             // Locally typed TX text may arrive one UTF-8 byte at a time. Keep
             // incomplete sequences only for that trusted echo path.
-            pending_+=event.text;
+            pending_key_=event.key;pending_+=event.text;
             std::size_t consumed=0;
             while(consumed<pending_.size()) {
                 const auto first=static_cast<unsigned char>(pending_[consumed]);
@@ -63,11 +73,10 @@ public:
             auto remove=restricted_transcript_.size()-transcript_limit;
             while(remove<restricted_transcript_.size()&&(static_cast<unsigned char>(restricted_transcript_[remove])&0xc0)==0x80)++remove;
             restricted_transcript_.erase(0,remove);shellcode_transcript_.erase(0,remove);
+            std::erase_if(spans_,[&](const auto& item){return item.end<=remove;});
+            for(auto& item:spans_) {item.begin=std::max(item.begin,remove)-remove;item.end-=remove;}
         }
-        if(changed) {
-            transcript.text=shellcode_mode_?shellcode_transcript_:restricted_transcript_;
-            ++transcript.text_cursor_end_revision;
-        }
+        if(changed)render(transcript);
         if(snapshot.transmission==transmission_) {
             auto next=std::min(snapshot.sent_bytes,submitted_.size());
             // A progress callback can split a UTF-8 sequence; never install an
@@ -89,7 +98,29 @@ private:
     bool shellcode_mode_=false;
     std::string submitted_,pending_;
     std::string restricted_transcript_,shellcode_transcript_;
+    std::string pending_key_;
+    std::vector<ui::TextSpan> spans_;
+    bool block_unsigned_=false;
+    void span(bool sent,const std::string& key,std::size_t count) {
+        if(!count)return;
+        const auto start=restricted_transcript_.size();
+        if(!spans_.empty()&&spans_.back().key==key&&spans_.back().transmitted==sent)
+            spans_.back().end+=count;
+        else spans_.push_back({start,start+count,key,sent});
+    }
+    void render(ui::FieldState& transcript) {
+        const auto& source=shellcode_mode_?shellcode_transcript_:restricted_transcript_;
+        transcript.text.clear();transcript.spans.clear();
+        for(const auto& item:spans_) {
+            if(block_unsigned_&&!item.transmitted&&item.key.empty())continue;
+            const auto begin=transcript.text.size();
+            transcript.text.append(source,item.begin,item.end-item.begin);
+            transcript.spans.push_back({begin,transcript.text.size(),item.key,item.transmitted});
+        }
+        ++transcript.text_cursor_end_revision;
+    }
     void append_transmitted(std::string_view text) {
+        span(true,pending_key_,text.size());
         restricted_transcript_+=text;shellcode_transcript_+=text;
     }
 };

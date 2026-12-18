@@ -7,6 +7,7 @@
 #include "datapump/matrix/observation.hpp"
 #include "datapump/matrix/ssb_filter.hpp"
 #include "datapump/types.hpp"
+#include "datapump/audio.hpp"
 
 #include <array>
 #include <chrono>
@@ -288,8 +289,12 @@ Processing simulate(const Profile&, const Crypto&, const Search&, std::span<cons
                     const Simulation&, const Update&, std::stop_token = {}, const Observe& = {},
                     const ObserveTone& = {}, const Observe& = {});
 // Blocking session calls, intended for a native background worker.
+// The last observer borrows selected mono native-rate capture PCM. Empty PCM
+// with a positive rate starts or resets a continuous segment; rate zero ends
+// capture. Keep it bounded. Observer exceptions leave reception running.
 void listen(const Profile&, const Crypto&, const Search&, std::string_view device,
-            const Update&, const AudioReady& = {}, std::stop_token = {}, const Observe& = {});
+            const Update&, const AudioReady& = {}, std::stop_token = {}, const Observe& = {},
+            const audio::CaptureMonitor& = {});
 // Consecutive Matrix words form one scheduled audio transmission. Payloads
 // are 10-bit values. A wide EME train may also pass quiet_transmit_slot for
 // exactly inter_message_quiet_slots between bursts. UTC and PCM progress

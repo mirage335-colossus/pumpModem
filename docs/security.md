@@ -1,8 +1,10 @@
 # Security boundaries
 
-Data Pump does not execute received data or use it to choose a file path,
-network endpoint, or command. Saving original received bytes requires an
-explicit local path. Current format, authentication, and completion guarantees
+Data Pump does not execute received data or use it to choose a network
+endpoint or command. Saving original received bytes requires an explicit
+local path. The [Legacy key store](#legacy-signatures-and-key-admission)
+can admit validated short names within a locally chosen directory under
+an explicit receive policy. Format, authentication, and completion guarantees
 are specific to each maintained service. See [Matrix](#matrix-messages),
 [Fast](fast-mode.md), [Legacy](legacy-modem.md) and [cryptography](crypto.md).
 Robust Modem has been retired. Its historical security limits are recorded
@@ -222,6 +224,50 @@ method, as described in [NIST SP 800-88 Rev. 2](https://csrc.nist.gov/pubs/sp/80
 Received content remains untrusted input. Fast does
 not execute attachments, and cryptoshredding does not make a recovered file
 immune to malware.
+
+## Legacy signatures and key admission
+
+Legacy accepts only its own `DPLKEY1` containers and versioned short filenames.
+It shares the pinned SQIsign level-I implementation with Fast. Credentials,
+signature input domains and key admission are separate. The 48-byte seed is
+stored locally without encryption. The public representation is 83 bytes.
+The 200-byte signature covers the Legacy domain, record type, signer
+fingerprint, random 128-bit nonce and the message or offered name and key.
+The text, callsign and public key are readable on air. The FEC checksum,
+carrier and date provide no proof of identity or physical origin.
+
+A key's SHA-256 fingerprint identifies it across public aliases. A valid
+self-signature shows possession of the signing key. It does not establish
+control of a callsign. Verify a new root independently. Inclusion through
+an endorsed path extends the operator's trust to that signer. Compromise
+of any accepted signer can admit further identities while key reception is
+enabled. A filename filter does not restrict this authority. Quarantining
+an identity recomputes reachability from the surviving roots, so cycles
+without a root cannot preserve trust. Keep the local directory under the
+operator's control. Someone able to modify its keys or state can alter trust.
+
+Reception of keys is opt-in. A verified endorsement can create a public
+file only under the configured directory. The parser checks the entire
+short name, version, normalized callsign, calendar date and public encoding.
+It does not honor received paths. Replacing a different public file requires
+operator approval and preserves the displaced file in quarantine. Private
+identities remain protected, including public aliases. The store accepts
+up to 512 public files and 4096 distinct endorsement edges. It retains the
+last 1024 verified signer and nonce pairs. Record identity is independent
+of signature bytes because [SQIsign v3](https://sqisign.org/spec/sqisign-20260901.pdf)
+does not claim strong unforgeability. Replay after eviction, state rollback
+or state loss remains possible. There is no guarantee of freshness.
+
+Only verified text from a currently trusted key receives the blue and white
+presentation. Well-formed text with an unknown, untrusted or failing signer
+is unauthenticated. Text always passes the usual received-content policy.
+No key is admitted from a failed verification. The [signed FEC layer](legacy-fec.md)
+corrects errors before authentication. The pinned signer is not qualified
+for constant-time operation or physical side-channel resistance. The
+[published leakage work](https://eprint.iacr.org/2026/2508) is relevant to
+systems where local or physical observation is possible. These functional
+checks are not a security certification.
+
 ## Historical Robust security limits
 
 The following describes the retired Robust protocol. It does not apply to
@@ -230,7 +276,7 @@ Matrix, Fast or Legacy. See the service-specific contracts above.
 Private-key authenticated Robust messages have the same default
 clipboard and file-save policy. In public Robust mode the same 128-byte limit
 applies to exported ASCII raw bits, and saving requires private authentication.
-Legacy has no receive export interface in the current GUI.
+Legacy has no general received-file export interface.
 See [Fast integrity and physical completion](fast-mode.md#integrity-physical-completion-and-bounded-storage),
 the [GUI contract](gui-contract.md#received-content-and-drafts), the
 [Legacy reference](legacy-modem.md), and [cryptographic constructions](crypto.md).

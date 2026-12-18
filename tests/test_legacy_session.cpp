@@ -14,6 +14,7 @@ std::atomic<bool> overlap=false,fail_after_generation=false;
 std::atomic<std::size_t> samples=0;
 std::atomic<double> last_gain=1.0;
 std::atomic<bool> last_exclusive=false;
+std::atomic<bool> signal_gap=false;
 std::mutex pcm_mutex;
 std::vector<float> pcm;
 void clear_pcm(){std::lock_guard lock(pcm_mutex);pcm.clear();}
@@ -41,6 +42,7 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
 }
 void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format,Options options) {
     fixture::last_gain=options.transmit_gain;fixture::last_exclusive=options.exclusive;
+    if(fixture::signal_gap.exchange(false)&&options.capture_discontinuity)options.capture_discontinuity();
     capture(rate,device,consume,stop,std::move(format));
 }
 void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& source,std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options options) {
@@ -116,8 +118,14 @@ int main() {
         }
         bool reserved=false;try{Transmitter tx({Mode::olivia4_2000,1500},std::string(1,'\x7f'));}catch(const std::exception&){reserved=true;}
         check(reserved,"Olivia silently accepted a reserved control as text");
-        Session s;s.configure({{Mode::bpsk125,1500},"fixture",true});s.listen();
-        wait([]{return fixture::inputs.load()==1;});
+        std::atomic<unsigned> starts=0;
+        Settings monitored{{Mode::bpsk125,1500},"fixture",true};
+        monitored.observer=[&](std::span<const float> pcm,std::uint32_t rate){
+            if(pcm.empty()&&rate==sample_rate)++starts;
+        };
+        fixture::signal_gap=true;
+        Session s;s.configure(monitored);s.listen();
+        wait([&]{return fixture::inputs.load()==1&&starts==2;});
         check(fixture::last_gain==1.0&&!fixture::last_exclusive,"Legacy default changed volume or required exclusive audio");
         bool rejected=false;try{s.transmit_text("busy");}catch(const std::exception&){rejected=true;}
         check(rejected,"TX started while RX was open");

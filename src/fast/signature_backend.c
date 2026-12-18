@@ -64,12 +64,6 @@ int datapump_fast_signature_random(uint8_t* output, size_t length)
     return RAND_priv_bytes_ex(NULL, output, length, 256) == 1 ? 0 : -1;
 }
 
-int datapump_fast_sqisign_random(unsigned char* output, unsigned long long length)
-{
-    if (length > SIZE_MAX) return -1;
-    return datapump_fast_signature_random(output, (size_t)length);
-}
-
 int datapump_fast_signature_get_sizes(enum datapump_fast_signature_id id,
                                      struct datapump_fast_signature_sizes* sizes)
 {

@@ -16,6 +16,17 @@ settings. Mode changes and pending key loads preserve active intent without
 starting a session with a different key. Robust Modem is retired. See the
 [retirement record](robust-retirement.md).
 
+Legacy has **Console** and **Web of trust** tabs. Frequency, callsign,
+signing identity, draft, receive policy and trust handling belong to the shared
+controller. The [Legacy guide](legacy-modem.md) describes the visible behavior.
+Spectrum hits refer to the same immutable revision and sample extent that
+the adapter painted. Text hits carry a byte offset into a specific filtered
+transcript revision. Stale hits cannot select a replacement signer. A verified
+message carries a trusted fingerprint, while display filenames are obtained
+locally. Revocation removes the style and hover target from retained messages.
+The detached monitor uses the same controller and one capture observer.
+Its presence must not reserve hardware against a foreground live modem.
+
 zLab Simulation uses the shared modem selector in the native package worker.
 Fast and Matrix expose their simulated channels there. Legacy requires live
 audio. Matrix offers an experimental ten-bit HF simulation, detector replay

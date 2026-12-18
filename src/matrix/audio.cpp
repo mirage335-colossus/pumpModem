@@ -1015,7 +1015,7 @@ private:
 
 void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::string_view device, const Update& update, const AudioReady& ready,
-            std::stop_token stop, const Observe& observe) {
+            std::stop_token stop, const Observe& observe, const audio::CaptureMonitor& capture_observer) {
     profile.validate();
     auto search = requested;
     search.validate(profile.iq_rate());
@@ -1187,8 +1187,13 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     });
     // The OS callback copies only bounded PCM chunks. Translation/resampling,
     // live observation and receiver scoring run on separate native workers.
+    std::uint32_t observer_rate=0;
+    const auto observe_capture=[&](std::span<const float> pcm,std::uint32_t rate) noexcept {
+        if(capture_observer)try {capture_observer(pcm,rate);}catch(...) {}
+    };
     try {
         audio::Options capture_options;
+        capture_options.capture_monitor=observe_capture;
         if (profile.wide_eme_capture) capture_options.resampling_band = audio::ResamplingBand::wide_audio;
         const bool use_utc = profile.address_mode == AddressMode::utc;
         std::optional<audio::TimePrediction> next_timing;
@@ -1201,6 +1206,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
             capture_options.capture_timing = [&](const auto& timing) { next_timing = timing; };
         }
         capture_options.capture_discontinuity = [&] {
+            observe_capture({},observer_rate);
             next_timing.reset();
             dating.reset();
             queue.discontinuity(capture_may_block.load(), stop);
@@ -1234,12 +1240,17 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
                     throw Error("Selected audio device cannot pass both Matrix band edges and the configured search guard");
                 capture_may_block.store(format.capture_callback_may_block);
                 configured.store(true, std::memory_order_release);
+                observer_rate=format.hardware_rate;
+                observe_capture({},observer_rate);
                 if (ready) ready();
             }, capture_options);
+        if(observer_rate)observe_capture({},0);
+        observer_rate=0;
         ended.store(true, std::memory_order_release);
         queue.close();
     } catch (...) {
         const auto capture_failure = std::current_exception();
+        if(observer_rate)observe_capture({},0);
         queue.close();
         if (converter_worker.joinable()) converter_worker.join();
         iq_queue.close();

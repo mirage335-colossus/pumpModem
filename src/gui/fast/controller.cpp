@@ -426,6 +426,7 @@ struct Controller::Impl {
     std::string private_key_display,amateur_key_display;
     std::uint64_t revision=0,service_id=0,history_id=0;
     bool closing=false,key_loading=false;
+    std::atomic_bool entropy_device_reserved=false;
     bool tape_time_valid=true,show_transmit_tape_time=false;
     C pending_start=C::none;
     std::chrono::steady_clock::time_point acquire_deadline;
@@ -2382,7 +2383,12 @@ struct Controller::Impl {
         auto input_device=effective_audio_device();
         if(input_device.empty())input_device="default";
         const bool exclusive=settings.exclusive;
-        worker=execution::Task([this,path=std::move(path),generate,completion_id,input_device,exclusive,amateur](std::stop_token stop) {
+        entropy_device_reserved.store(generate&&!amateur,std::memory_order_release);
+        try {worker=execution::Task([this,path=std::move(path),generate,completion_id,input_device,exclusive,amateur](std::stop_token stop) {
+            struct ReleaseEntropyReservation {
+                std::atomic_bool& reserved;
+                ~ReleaseEntropyReservation(){reserved.store(false,std::memory_order_release);}
+            } release_entropy{entropy_device_reserved};
             Loaded result;result.path=path;result.completion_id=completion_id;result.generated=generate;result.amateur=amateur;
             try {
                 if(stop.stop_requested())throw Error("Operation cancelled");
@@ -2397,7 +2403,11 @@ struct Controller::Impl {
                 } else {
                     if(generate) {
                         KeyfileGenerationOptions generation;
-                        generation.audio=audio::keyfile_audio_source(input_device,exclusive);
+                        generation.audio=[this,source=audio::keyfile_audio_source(input_device,exclusive)]
+                            (AudioEntropySink& sink,std::stop_token token) {
+                            ReleaseEntropyReservation release{entropy_device_reserved};
+                            source(sink,token);
+                        };
                         generation.stop=stop;
                         generation.allow_audio_fallback=true;
                         generation.progress=[this](std::string_view stage) {
@@ -2415,7 +2425,10 @@ struct Controller::Impl {
             }
             catch(const std::exception& e) {result.error=e.what();}
             std::lock_guard lock(mutex);loaded=std::move(result);
-        });
+        });}catch(...) {
+            entropy_device_reserved.store(false,std::memory_order_release);key_loading=false;
+            throw;
+        }
     }
 };
 Controller::Controller(std::function<bool()> acquire,bool simulation_only,std::optional<ClockControl> clock_control)
@@ -2889,12 +2902,21 @@ bool Controller::active() const {
     return impl_->suite||impl_->session.active()||impl_->pending_start!=C::none||impl_->loopback_preflighting||
         impl_->clock_worker.joinable();
 }
+bool Controller::using_device() const {
+    const auto& p=*impl_;
+    if(p.session.using_device()||p.entropy_device_reserved.load(std::memory_order_acquire))return true;
+    return !p.closing&&p.live_audio_mode()&&(p.pending_start!=C::none||
+        (p.suite&&!p.suite->simulations&&!p.suite->cancelled));
+}
 ui::SimulationStartup Controller::simulation_startup() const {
     const auto& error=impl_->declaration_error.empty()?impl_->simulation_validation_error:impl_->declaration_error;
     return {!impl_->live_audio_mode()&&error.empty(),error};
 }
 void Controller::set_devices(const std::vector<audio::Device>& devices) {
     auto& p=*impl_;p.audio_devices=devices;p.refresh_audio_device_options();++p.revision;
+}
+void Controller::set_capture_observer(audio::CaptureMonitor observer) {
+    impl_->session.set_capture_observer(std::move(observer));
 }
 void Controller::edit(F field,std::string text) {
     auto& p=*impl_;if(!owns(field)||!p.f(field).enabled||!p.f(field).visible)return;

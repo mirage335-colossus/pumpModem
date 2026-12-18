@@ -39,10 +39,16 @@ public:
     bool transmitting() const;
     ui::SimulationStartup simulation_startup() const;
     void set_devices(const std::vector<audio::Device>&);
+    // Passive native-rate live input. Empty PCM starts/resets a segment;
+    // rate zero ends it. May be replaced while a live capture is running.
+    void set_capture_observer(audio::CaptureMonitor observer);
     void poll();
     void close();
     bool ready_to_close() const;
     bool active() const;
+    // Physical capture/playback or an imminent live-audio reservation. Native
+    // simulations, previews and simulation suites leave the device available.
+    bool using_device() const;
     void edit(ui::Field, std::string);
     void preset_transmit_power(std::string);
     void suggest_fec_channel();

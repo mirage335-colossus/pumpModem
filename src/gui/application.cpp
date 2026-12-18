@@ -47,12 +47,14 @@ constexpr WindowSizing matrix_window_sizing{
 struct Application::Impl {
     explicit Impl(const Launch& launch):controller(!launch.smoke),
         fast_controller([this] {
-            return !legacy_controller.active()&&!matrix_controller.active()&&controller.can_start_audio();
+            return legacy_controller.release_audio()&&!matrix_controller.active()&&controller.can_start_audio();
         },launch.simulation_only),legacy_controller([this] {
-            return !fast_controller.active()&&!matrix_controller.active()&&controller.can_start_audio();
+            return !fast_controller.using_device()&&!matrix_controller.using_device()&&controller.can_start_audio();
         }),matrix_controller([this] {
-            return !fast_controller.active()&&!legacy_controller.active()&&controller.can_start_audio();
+            return !fast_controller.active()&&legacy_controller.release_audio()&&controller.can_start_audio();
         },[this] {return controller.selected_matrix_key();},launch.simulation_only,[this] {return resources.history();}) {
+        fast_controller.set_capture_observer(legacy_controller.observer());
+        matrix_controller.set_capture_observer(legacy_controller.observer());
         if(launch.simulation||launch.smoke)matrix_controller.select(ui::Field::matrix_source,"simulation");
         if(launch.matrix_link)matrix_controller.load_link_settings(*launch.matrix_link);
         if(controller.matrix_key_ready())matrix_key_selection={controller.field(ui::Field::key).selected,
@@ -113,7 +115,7 @@ struct Application::Impl {
         ui::SimulationStartup (*simulation_startup)(const Impl&);
     };
     static const Modem modems[];
-    bool auxiliary_active() const {return fast_controller.active()||legacy_controller.active()||matrix_controller.active();}
+    bool auxiliary_active() const {return fast_controller.active()||legacy_controller.using_device()||matrix_controller.active();}
     bool matrix_key_controls_available() const {
         return matrix_selected()&&!fast_controller.active()&&!legacy_controller.active()&&
             !matrix_controller.transmitting()&&(!matrix_controller.active()||matrix_controller.listening());
@@ -205,6 +207,7 @@ bool Application::tick() {
         impl_->next=now+std::chrono::milliseconds(40);
         if(impl_->started_session&&impl_->matrix_selected()&&!closing())impl_->resources.start();
         // Key generation may use the microphone only after all modem workers release it.
+        if(!impl_->controller.can_start_audio()&&!impl_->legacy_selected())impl_->legacy_controller.release_audio();
         impl_->controller.poll(!impl_->auxiliary_active());
         const auto& devices=impl_->controller.audio_devices();
         if(impl_->device_count!=devices.size()) {
@@ -388,6 +391,35 @@ void Application::gesture(const ui::Control& declaration,ui::Command command) {
        command!=declaration.ctrl_wheel_up&&command!=declaration.ctrl_wheel_down)return;
     if(accepts_input(declaration)&&enabled(command))activate(command);
 }
+void Application::set_local_key_files_available(bool available) {
+    impl_->legacy_controller.set_local_key_files_available(available);
+}
+void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
+        bool click,std::uint64_t revision,bool detached) {
+    if(control.bitmap!=ui::Bitmap::legacy_waterfall||!accepts_surface(0))return;
+    if(detached?!impl_->legacy_controller.monitor_open():!accepts_input(control))return;
+    impl_->legacy_controller.pointer(x,y,width,height,click,revision);
+}
+void Application::text_hover(const ui::Control& control,std::size_t offset,std::uint64_t revision) {
+    if(control.field==ui::Field::legacy_transcript&&accepts_input(control))
+        impl_->legacy_controller.text_hover(offset,revision);
+}
+std::optional<DetachedMonitorPresentation> Application::detached_monitor() const {
+    if(closing()||!impl_->legacy_controller.monitor_open())return {};
+    for(const auto& plot:legacy_ui::screen())if(plot.bitmap==ui::Bitmap::legacy_waterfall) {
+        return DetachedMonitorPresentation{plot,ui::Field::legacy_hovered_key,
+            "Legacy monitor · "+impl_->legacy_controller.bitmap_title(),"Last hovered public key",
+            impl_->legacy_controller.command_label(ui::Command::legacy_quarantine_key).empty()?"Quarantine Public Key":
+                impl_->legacy_controller.command_label(ui::Command::legacy_quarantine_key),
+            accepts_surface(0)&&impl_->legacy_controller.enabled(ui::Command::legacy_quarantine_key)};
+    }
+    return {};
+}
+void Application::close_detached_monitor() {impl_->legacy_controller.close_monitor();}
+void Application::detached_monitor_quarantine() {
+    if(accepts_surface(0)&&impl_->legacy_controller.monitor_open())
+        impl_->legacy_controller.activate(ui::Command::legacy_quarantine_key);
+}
 std::shared_ptr<const ui::OverlayDefinition> Application::overlay() const {return impl_->overlay;}
 void Application::show_overlay(ui::OverlayDefinition definition) {
     if(closing()||impl_->legacy_selected())return;
@@ -428,12 +460,13 @@ ui::ControlLayout Application::control_layout(const ui::Control& declaration,int
                               page_bounds(width,height),impl_->matrix_selected()&&impl_->developer_mode.checked);
 }
 ui::Rect Application::page_bounds(int width,int height) const {
+    if(impl_->legacy_selected())return {ui::margin,ui::fast_page_top,width-2*ui::margin,height-ui::fast_page_top};
     if(impl_->fast_selected())return ui::fast_page_rect(width,height);
     if(impl_->matrix_selected())return ui::matrix_page_rect(width,height);
     return ui::page_rect(width,height);
 }
 ui::Rect Application::tabs_bounds(int width,int height) const {
-    if(impl_->fast_selected()||impl_->matrix_selected())
+    if(impl_->fast_selected()||impl_->matrix_selected()||impl_->legacy_selected())
         return {ui::margin,ui::fast_page_top-28,width-2*ui::margin,28};
     return ui::tabs_rect(width,height);
 }
@@ -446,7 +479,7 @@ std::vector<ui::TabLayout> Application::tab_layout(int width,int height) const {
         if(suite!=result.end())std::rotate(suite,suite+1,result.end());
     }
     const auto bounds=tabs_bounds(width,height);
-    if(impl_->fast_selected()||matrix) {
+    if(impl_->fast_selected()||matrix||impl_->legacy_selected()) {
         int total_width=0;
         for(const auto& tab:result)if(tab.visible)total_width+=tab.frame.w;
         int available=total_width;
@@ -479,7 +512,9 @@ bool Application::page_visible(ui::Page page) const {
         if(page!=ui::Page::console&&!matrix_page)return false;
         if(launch.simulation_only&&page==ui::Page::matrix_transmission)return false;
         if(page==ui::Page::matrix_fhss)return field(ui::Field::matrix_fhss).selected=="fake-list";
-    } else return false; // Legacy has no tab pages.
+    } else if(impl_->legacy_selected()) {
+        return page==ui::Page::console||page==ui::Page::legacy_trust;
+    } else return false;
     const auto& definitions=ui::pages();
     const auto found=std::find_if(definitions.begin(),definitions.end(),[&](const auto& item){return item.id==page;});
     return found!=definitions.end()&&(!found->developer_only||impl_->developer_mode.checked);
@@ -636,7 +671,7 @@ bool Application::enabled(ui::Command command) const {
     return false;
 }
 std::string Application::command_label(ui::Command command) const {
-    if(legacy_ui::owns(command))return impl_->legacy_controller.command_label();
+    if(legacy_ui::owns(command))return impl_->legacy_controller.command_label(command);
     if(matrix_ui::owns(command))return impl_->matrix_controller.command_label(command);
     return fast_ui::owns(command)?impl_->fast_controller.command_label(command):impl_->controller.command_label(command);
 }
@@ -645,12 +680,14 @@ void Application::complete_service(ui::ServiceResult result) {
     if(found==impl_->service_routes.end())return;
     const auto global=result.id;
     const auto route=found->second;impl_->service_routes.erase(found);result.id=route.original;
-    const bool active_mode=route.source==ui::ScreenScope::fast?impl_->fast_selected():impl_->matrix_selected();
+    const bool active_mode=route.source==ui::ScreenScope::fast?impl_->fast_selected():
+        route.source==ui::ScreenScope::legacy?impl_->legacy_selected():impl_->matrix_selected();
     if(route.generation!=impl_->mode_generation||!active_mode)result.cancelled=true;
     result.track_completion=result.track_completion&&impl_->service_completions_enabled&&
         route.kind==ui::ServiceKind::save_file&&!result.cancelled;
     if(result.track_completion)impl_->service_completion_routes[{route.source,route.original}]=global;
     if(route.source==ui::ScreenScope::fast)impl_->fast_controller.complete_service(std::move(result));
+    else if(route.source==ui::ScreenScope::legacy)impl_->legacy_controller.complete_service(std::move(result));
     else if(route.source==ui::ScreenScope::matrix)impl_->matrix_controller.complete_service(std::move(result));
     else {impl_->controller.complete_service(std::move(result));impl_->sync_matrix_key();}
 }
@@ -679,9 +716,11 @@ std::vector<ui::ServiceRequest> Application::take_services() {
     const auto collect=[&](std::vector<ui::ServiceRequest> incoming,ui::ScreenScope source) {
         for(auto& request:incoming) {
             const bool fast=source==ui::ScreenScope::fast,matrix_owned=source==ui::ScreenScope::matrix;
-            if(!(fast?impl_->fast_selected():impl_->matrix_selected())) {
+            const bool legacy=source==ui::ScreenScope::legacy;
+            if(!(fast?impl_->fast_selected():legacy?impl_->legacy_selected():impl_->matrix_selected())) {
                 ui::ServiceResult cancelled{request.id,true,{},{}};
                 if(fast)impl_->fast_controller.complete_service(std::move(cancelled));
+                else if(legacy)impl_->legacy_controller.complete_service(std::move(cancelled));
                 else if(matrix_owned)impl_->matrix_controller.complete_service(std::move(cancelled));
                 else impl_->controller.complete_service(std::move(cancelled));
                 continue;
@@ -695,6 +734,7 @@ std::vector<ui::ServiceRequest> Application::take_services() {
     };
     collect(impl_->controller.take_services(),ui::ScreenScope::regular);collect(impl_->fast_controller.take_services(),ui::ScreenScope::fast);
     collect(impl_->matrix_controller.take_services(),ui::ScreenScope::matrix);
+    collect(impl_->legacy_controller.take_services(),ui::ScreenScope::legacy);
     return result;
 }
 void Application::report_error(std::string message) {

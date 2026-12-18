@@ -58,6 +58,58 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Legacy signal browser and authenticated text
+
+On 18 December 2026 the local Linux Release build on a Ryzen 5 PRO 5650U
+(12 logical CPUs, about 15 GiB RAM) passed the 17-test Legacy group and the
+26-test shared contract group. These are CPU and mock-device checks.
+They exercise native modulation, sampled reception, the shared GUI and real
+SQIsign verification. No radio, physical sound card, GPU or cloud host was
+used for this result.
+
+* The [independent WSJT-X recordings](../tests/fixtures/legacy/ft-fixtures.md)
+  yielded eight FT8 and 14 FT4 messages in normal search after adding
+  receive-only decoding of seven previously skipped Roundup exchanges.
+  Reprocessing recovered two additional FT4 messages and the weaker station
+  in each of two controlled overlap cases. Ordinary decoding alone did not catch a short
+  FT4 ramp. A sample-envelope test now checks the full 48 ms ramp.
+  These cases do not establish WSJT-X feature parity, sensitivity, distance
+  or a long-run false-decode rate.
+* Mixed-signal and FLDigi fixtures exercise shared discovery and tuning.
+  Close PSK tracks could initially keep the wrong carrier, and a partial
+  Olivia block could emit a spurious character after silence. The receiver
+  now checks track association and the Walsh peak margin. See the
+  [admission and overlap limits](legacy-modem.md#spectrum-search-and-its-limits).
+* The signed audio loopback checks key review, signature verification,
+  transcript and waterfall identity, unsigned blocking, tuning and quarantine.
+  Capture at 25 times real time, and a 6.25-times replay with a 25-times
+  silence tail under concurrent builds, could overrun the bounded monitor.
+  The regression now feeds the signed sequence and tail uniformly at 2.5
+  times real time. Interruptions invalidate partial decodes and raise a
+  warning. The passing fixture does not qualify sustained receiver capacity.
+  The [coding comparison](legacy-fec.md#measured-results-on-18-december-2026)
+  records both the conditional PSK recovery improvement and the airtime cost.
+* Focused Fast and Matrix checks exercise passive capture, live and simulated
+  device ownership, entropy exclusion, audio reconfiguration and duplex
+  operation. A framebuffer navigation regression was corrected and retested.
+  FLTK under Xvfb covered minimum-size layout, color and outline, copy-only
+  transcript, detached window lifecycle and click coordinates at 1× and
+  1.5×. The latter checks physical bitmap coordinates after a completed
+  paint. Native web bridge and browser renderer tests passed. An initial
+  WebAssembly build lacked atomic shared-pointer support. The capture
+  observer now accounts for the single-threaded fiber runtime. An interrupted
+  first live run exited 143. A new run passed all six WebAssembly tests,
+  including sustained audio at 48 and 44.1 kHz, before the Roundup change.
+  After that change, the native application and browser page rebuilt,
+  all five non-live WebAssembly checks and both native web bridge and
+  renderer checks passed, and the native Legacy and contract groups passed
+  again. The browser has no host key-directory access.
+  Windows runtime, on-air operation and
+  simultaneous heavy modem capacity remain unqualified.
+
+These focused checks supplement the named groups. They do not certify a
+release or cover every Fast or Matrix configuration.
+
 ## Matrix and Fast attachment names
 
 The [filename policy](security.md#received-attachment-names) checks passed

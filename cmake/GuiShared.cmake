@@ -11,7 +11,7 @@ if(NOT TARGET datapump_gui_application)
     src/gui/screen_console.cpp src/gui/plot_render.cpp src/gui/resource_monitor.cpp src/gui/state.cpp
     src/gui/fast/controller.cpp src/gui/fast/screen.cpp src/gui/fast/plots.cpp
     src/gui/fast/clock_control.cpp src/gui/fast/clock_command.cpp
-    src/gui/legacy/controller.cpp src/gui/legacy/screen.cpp src/gui/legacy/plots.cpp
+    src/gui/legacy/controller.cpp src/gui/legacy/keys.cpp src/gui/legacy/traffic.cpp src/gui/legacy/screen.cpp src/gui/legacy/plots.cpp
     src/gui/matrix/controller.cpp src/gui/matrix/screen.cpp src/gui/matrix/tone_scope.cpp src/gui/matrix/waterfall.cpp)
   add_dependencies(datapump_gui_application datapump_gui_boundary)
   target_include_directories(datapump_gui_application PUBLIC src/gui)

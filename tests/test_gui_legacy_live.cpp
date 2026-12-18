@@ -1,9 +1,14 @@
 #include "legacy/controller.hpp"
 #include "datapump/legacy/modem.hpp"
+#include "datapump/legacy/auth.hpp"
+#include "datapump/legacy/fec.hpp"
 #include "datapump/audio.hpp"
 #include <atomic>
 #include <chrono>
 #include <iostream>
+#include <filesystem>
+#include <algorithm>
+#include <cmath>
 #include <mutex>
 #include <sstream>
 #include <thread>
@@ -18,6 +23,7 @@ std::atomic<bool> overlap=false;
 std::atomic<datapump::audio::ChannelMode> channels=datapump::audio::ChannelMode::stereo;
 std::atomic<double> gain=1.0;
 std::atomic<bool> exclusive=false;
+std::atomic<bool> accelerated=false;
 std::string device;
 }
 namespace datapump::audio {
@@ -30,7 +36,10 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
             block.assign(fixture::input.begin()+static_cast<std::ptrdiff_t>(fixture::position),fixture::input.begin()+static_cast<std::ptrdiff_t>(fixture::position+count));fixture::position+=count;}
         if(block.empty())block.resize(400);
         if(!consume(block))break;
-        std::this_thread::sleep_for(2ms);
+        // Feed 50 ms blocks at 2.5x for the signed test, including silence.
+        // Accelerating the trailing silence to 25x can evict the last
+        // message samples before the browser reaches the line delimiter.
+        std::this_thread::sleep_for(fixture::accelerated?20ms:2ms);
     }
     --fixture::inputs;
 }
@@ -41,7 +50,7 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
     while(!stop.stop_requested()) {
         const auto n=source(block);if(!n)break;
         {std::lock_guard lock(fixture::mutex);fixture::output.insert(fixture::output.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));}
-        std::this_thread::sleep_for(1ms);
+        if(!fixture::accelerated)std::this_thread::sleep_for(1ms);
     }
     --fixture::outputs;
 }
@@ -59,8 +68,42 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
 }
 }
 void check(bool value,const char* why){if(!value)throw std::runtime_error(why);}
-template<class F> void until(datapump::gui::legacy_ui::Controller& controller,const char* stage,F done) {
-    const auto deadline=std::chrono::steady_clock::now()+10s;
+struct TemporaryKeys {
+    std::filesystem::path path=std::filesystem::temp_directory_path()/
+        ("datapump-legacy-live-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    TemporaryKeys() {check(std::filesystem::create_directory(path),"Could not create temporary key directory");}
+    ~TemporaryKeys() {std::error_code ignored;std::filesystem::remove_all(path,ignored);}
+};
+std::vector<float> waveform(datapump::legacy::Config config,const std::string& text) {
+    datapump::legacy::Transmitter tx(config,text);
+    std::vector<float> result,block(400);
+    while(const auto n=tx.read(block))result.insert(result.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));
+    return result;
+}
+std::string recover_frame(const std::vector<float>& pcm,datapump::legacy::Config config) {
+    std::string decoded;
+    datapump::legacy::Receiver rx(config,[&](std::string_view text){decoded+=text;});
+    for(std::size_t at=0;at<pcm.size();at+=400)
+        rx.push(std::span(pcm).subspan(at,std::min<std::size_t>(400,pcm.size()-at)));
+    const auto begin=decoded.find("DPF1.");
+    check(begin!=std::string::npos,"Transmitted audio did not decode to a protected frame");
+    const auto end=decoded.find('\n',begin);
+    check(end!=std::string::npos,"Transmitted protected frame lacks its delimiter");
+    return datapump::legacy::auth::recover(std::string_view(decoded).substr(begin,end-begin));
+}
+void replace_input(std::vector<float> pcm) {
+    std::lock_guard lock(fixture::mutex);
+    fixture::input=std::move(pcm);fixture::position=0;
+}
+std::vector<float> recorded_output() {
+    std::lock_guard lock(fixture::mutex);return fixture::output;
+}
+void clear_output() {
+    std::lock_guard lock(fixture::mutex);fixture::output.clear();
+}
+template<class F> void until(datapump::gui::legacy_ui::Controller& controller,const char* stage,F done,
+                            std::chrono::seconds timeout=10s) {
+    const auto deadline=std::chrono::steady_clock::now()+timeout;
     while(!done()) {
         controller.poll();
         if(std::chrono::steady_clock::now()>deadline) {
@@ -73,12 +116,173 @@ template<class F> void until(datapump::gui::legacy_ui::Controller& controller,co
                    <<"; active capture="<<fixture::inputs.load()
                    <<"; active playback="<<fixture::outputs.load()
                    <<"; button="<<controller.command_label()
-                   <<"; status="<<controller.field(datapump::gui::ui::Field::legacy_status).text;
+                   <<"; status="<<controller.field(datapump::gui::ui::Field::legacy_status).text
+                   <<"; keys="<<controller.field(datapump::gui::ui::Field::legacy_key_notice).text
+                   <<"; monitor="<<controller.bitmap_caption();
             throw std::runtime_error(message.str());
         }
         std::this_thread::sleep_for(2ms);
     }
     controller.poll();
+}
+void signed_live() {
+    using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+    TemporaryKeys temporary;
+    const auto local_dir=temporary.path/"local",remote_dir=temporary.path/"remote";
+    legacy::auth::Keyring local(local_dir),remote(remote_dir);
+    const auto own=local.generate("K1LOCAL","2026-12-18");
+    const auto peer=remote.generate("W2REMOTE","2026-12-18");
+    // A manually installed, independently generated public file is a local
+    // trust root. No private material crosses between the two stations.
+    std::filesystem::copy_file(remote_dir/peer.filename,local_dir/peer.filename);
+    remote.reload();
+    std::filesystem::copy_file(local_dir/own.filename,remote_dir/own.filename);
+    remote.reload();
+    replace_input({});clear_output();fixture::accelerated=true;
+    bool acquire=true;
+    legacy_ui::Controller controller([&]{return acquire;});
+    controller.select(F::legacy_profile,"bpsk125");
+    controller.edit(F::legacy_keys_directory,local_dir.string());
+    controller.selected(true);controller.activate(C::legacy_open_keys);
+    until(controller,"opening ephemeral Legacy keys",[&] {
+        return controller.field(F::legacy_identity).selected==own.id&&fixture::inputs==1;
+    },60s);
+    check(controller.field(F::legacy_callsign).text==own.callsign,"Private key did not infer the callsign");
+    check(controller.field(F::legacy_cipher).text==legacy::auth::scheme,"Loaded key cipher was not shown");
+    controller.edit(F::legacy_cipher,"other cipher");
+    check(controller.field(F::legacy_cipher).text==legacy::auth::scheme,"Legacy cipher field was editable");
+    controller.toggle(F::legacy_signature,true);
+    const std::string signed_text="CQ signed 42";
+    controller.edit(F::legacy_text,signed_text);controller.transmit();
+    until(controller,"sending signed chat",[&] {
+        return controller.field(F::legacy_text).text.empty()&&fixture::inputs==1&&controller.command_label()=="Transmit";
+    },60s);
+    auto pcm=recorded_output();
+    check(!pcm.empty(),"Signed chat produced no audio");
+    auto verified=remote.receive(recover_frame(pcm,{legacy::Mode::bpsk125,1500}),false);
+    check(verified.authenticated&&verified.key_id==own.id&&verified.text==signed_text,
+          "Actual transmitted signed chat did not verify");
+    clear_output();
+    controller.edit(F::legacy_text,"unrelated draft");
+    check(controller.enabled(C::legacy_send_key),"Signed public-key send was unavailable");
+    const auto starts=fixture::capture_starts.load();
+    controller.activate(C::legacy_send_key);
+    until(controller,"sending signed public key",[&] {
+        return fixture::capture_starts>starts&&fixture::inputs==1&&!recorded_output().empty();
+    },60s);
+    check(controller.field(F::legacy_text).text=="unrelated draft","Sending a key erased an unrelated draft");
+    auto announcement=remote.receive(recover_frame(recorded_output(),{legacy::Mode::bpsk125,1500}),true);
+    check(announcement.protocol&&announcement.authenticated&&announcement.offer&&announcement.offer->id==own.id,
+          "Actual transmitted public-key announcement did not verify");
+
+    // Feed a real signed PSK signal far from the selected carrier. The
+    // session's single mock capture owner passes the same PCM to the browser.
+    const legacy::Config off{legacy::Mode::bpsk125,2731.4};
+    auto incoming=waveform(off,"\n\n\n"+legacy::auth::protect(remote.sign_text(peer.id,"CQ remote signed 73"))+"\n");
+    incoming.resize(incoming.size()+8000);
+    replace_input(std::move(incoming));
+    until(controller,"decoding off-tuned signed PSK",[&] {
+        const auto& transcript=controller.field(F::legacy_transcript);
+        return std::ranges::any_of(transcript.spans,[&](const auto& span){return span.key==peer.id&&!span.transmitted;});
+    },90s);
+    check(controller.field(F::legacy_transcript).text.find("CQ remote signed 73")!=std::string::npos,
+          "Off-tuned signed text was not authenticated in chat");
+    // The plotted annotation must carry the discovered physical frequency,
+    // and clicking it must select that mode and carrier.
+    controller.bitmap();
+    const auto revision=controller.bitmap_revision();
+    constexpr unsigned width=1024,height=1024;
+    const unsigned x=static_cast<unsigned>(std::lround(off.carrier_hz*(width-1)/4000));
+    bool found=false;
+    for(unsigned y=9;y<height&&!found;++y) {
+        controller.pointer(x,y,width,height,false,revision);
+        if(controller.field(F::legacy_hovered_key).text==peer.filename) {
+            controller.pointer(x,y,width,height,true,revision);found=true;
+        }
+    }
+    check(found,"Authenticated waterfall label was not hoverable");
+    check(controller.field(F::legacy_profile).selected=="bpsk125"&&
+          std::abs(std::stod(controller.field(F::legacy_carrier).text)-off.carrier_hz)<5,
+          "Clicking the signed label did not tune its physical carrier");
+    const auto& transcript=controller.field(F::legacy_transcript);
+    const auto span=std::ranges::find(transcript.spans,peer.id,&ui::TextSpan::key);
+    check(span!=transcript.spans.end(),"Signed chat lost its key span");
+    controller.text_hover(span->begin,transcript.text_cursor_end_revision);
+    check(controller.field(F::legacy_hovered_key).text==peer.filename,"Chat hover did not expose the public filename");
+
+    until(controller,"resuming tuned capture",[&]{return fixture::inputs==1;},60s);
+    const double tuned=std::stod(controller.field(F::legacy_carrier).text);
+    auto unsigned_pcm=waveform({legacy::Mode::bpsk125,tuned},"CQ unsigned 42\n");
+    unsigned_pcm.resize(unsigned_pcm.size()+4000);
+    replace_input(std::move(unsigned_pcm));
+    until(controller,"receiving unsigned chat",[&] {
+        return controller.field(F::legacy_transcript).text.find("CQ unsigned 42")!=std::string::npos;
+    },60s);
+    {
+        const auto& value=controller.field(F::legacy_transcript);
+        const auto offset=value.text.find("CQ unsigned 42");
+        check(std::ranges::any_of(value.spans,[&](const auto& item) {
+            return item.begin<=offset&&offset<item.end&&item.key.empty()&&!item.transmitted;
+        }),"Unsigned chat was presented as authenticated");
+    }
+    controller.activate(C::legacy_block_unsigned);
+    check(controller.field(F::legacy_transcript).text.find("CQ unsigned 42")==std::string::npos&&
+          controller.field(F::legacy_transcript).text.find("CQ remote signed 73")!=std::string::npos,
+          "Blocking unsigned chat hid authenticated text or retained unsigned text");
+    controller.activate(C::legacy_block_unsigned);
+    check(controller.field(F::legacy_transcript).text.find("CQ unsigned 42")!=std::string::npos,
+          "Allowing unsigned chat did not restore its presentation");
+
+    const auto& before=controller.field(F::legacy_transcript);
+    const auto signed_span=std::ranges::find(before.spans,peer.id,&ui::TextSpan::key);
+    check(signed_span!=before.spans.end(),"Signed span disappeared before quarantine");
+    controller.text_hover(signed_span->begin,before.text_cursor_end_revision);
+    check(controller.enabled(C::legacy_quarantine_key),"Remote key cannot be quarantined");
+    controller.activate(C::legacy_quarantine_key);
+    check(std::filesystem::exists(local_dir/peer.filename),"Quarantine bypassed confirmation");
+    controller.activate(C::legacy_quarantine_key);
+    until(controller,"quarantining remote key",[&] {
+        const auto& value=controller.field(F::legacy_transcript);
+        return std::filesystem::exists(local_dir/".quarantine"/peer.filename)&&
+            std::none_of(value.spans.begin(),value.spans.end(),[&](const auto& item){return item.key==peer.id;});
+    },60s);
+    check(std::filesystem::exists(local_dir/own.filename)&&
+          controller.field(F::legacy_transcript).text.find("CQ remote signed 73")!=std::string::npos,
+          "Quarantine removed the local key or lost the downgraded message");
+
+    controller.activate(C::legacy_monitor);
+    check(controller.monitor_open(),"Detached monitor did not open");
+    acquire=false;controller.selected(false);
+    until(controller,"releasing the sole capture owner",[&]{return !controller.using_device()&&fixture::inputs==0;},60s);
+    const auto capture_count=fixture::capture_starts.load();
+    auto observer=controller.observer();
+    observer({},legacy::sample_rate);
+    auto detached=waveform({legacy::Mode::bpsk63,832.5},"CQ detached signal 123\n");
+    for(std::size_t at=0;at<detached.size();at+=400) {
+        observer(std::span(detached).subspan(at,std::min<std::size_t>(400,detached.size()-at)),legacy::sample_rate);
+        if(at%3200==0)controller.poll();
+        std::this_thread::sleep_for(20ms);
+    }
+    // The detached browser plots an off-tuned signal. Find its label and
+    // select it without allowing Legacy to open another audio device.
+    bool tuned_detached=false;
+    const auto deadline=std::chrono::steady_clock::now()+10s;
+    while(!tuned_detached&&std::chrono::steady_clock::now()<deadline) {
+        controller.poll();controller.bitmap();
+        const auto view=controller.bitmap_revision();
+        constexpr unsigned detached_x=static_cast<unsigned>(832.5*(width-1)/4000);
+        for(unsigned y=9;y<height;y+=8) {
+            controller.pointer(detached_x,y,width,height,true,view);
+            if(controller.field(F::legacy_profile).selected=="bpsk63") {tuned_detached=true;break;}
+        }
+        if(!tuned_detached)std::this_thread::sleep_for(10ms);
+    }
+    check(tuned_detached,"Detached monitor did not decode the externally supplied PSK signal");
+    check(fixture::capture_starts==capture_count&&fixture::inputs==0,"Detached monitor opened a second audio device");
+    observer({},0);controller.close_monitor();controller.close();
+    until(controller,"closing signed Legacy controller",[&]{return controller.ready_to_close();},60s);
+    check(!fixture::overlap,"Signed Legacy traffic overlapped capture and playback");
+    fixture::accelerated=false;
 }
 int main() {
     try {
@@ -158,6 +362,7 @@ int main() {
         controller.selected(false);until(controller,"leaving Legacy",[&]{return !controller.active();});
         check(!fixture::inputs&&!fixture::outputs,"Leaving Legacy did not close audio");
         controller.close();until(controller,"closing the controller",[&]{return controller.ready_to_close();});
-        std::cout<<"Legacy GUI real-time RX/TX, UTF-8 draft, waterfall and simplex checks passed\n";
+        signed_live();
+        std::cout<<"Legacy GUI RX/TX, signed traffic, trust, waterfall and detached monitor checks passed\n";
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -10,7 +10,7 @@
 namespace datapump::gui::ui {
 // Numeric identities are stable across frontends. Retired names reserve their
 // existing values and have no page or control declarations.
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,
@@ -70,7 +70,10 @@ enum class Field {
     matrix_carrier_callsign, matrix_aux_only, matrix_carrier_status,
     matrix_suite_carrier_1, matrix_suite_carrier_2, matrix_suite_carrier_3,
     matrix_suite_carrier_4, matrix_suite_carrier_5, matrix_suite_carrier_6, matrix_suite_carrier_7,
-    matrix_suite_fhss_7, matrix_suite_dwell_7, matrix_suite_loss_7, matrix_suite_ssb_filter, count
+    matrix_suite_fhss_7, matrix_suite_dwell_7, matrix_suite_loss_7, matrix_suite_ssb_filter,
+    legacy_callsign, legacy_keys_directory, legacy_cipher, legacy_signature, legacy_receive_keys,
+    legacy_key_list, legacy_filter, legacy_not_filter, legacy_filter_text, legacy_hovered_key,
+    legacy_historical_search, legacy_key_notice, legacy_identity, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -108,7 +111,10 @@ enum class Command {
     matrix_run_false_acoustic, matrix_run_false_vhf_cb, matrix_run_false_vhf_ic, matrix_run_false_vhf_gpsdo,
     matrix_run_false_uhf_ic, matrix_run_false_uhf_gpsdo, matrix_run_false_all_suites,
     matrix_transmit_noise, matrix_fhss_apply, matrix_run_clock_suite, matrix_attach_file, matrix_save_file,
-    matrix_previous_text_page, matrix_next_text_page, matrix_toggle_signal_text, matrix_file_draft
+    matrix_previous_text_page, matrix_next_text_page, matrix_toggle_signal_text, matrix_file_draft,
+    legacy_open_keys, legacy_generate_keys, legacy_send_key, legacy_send_selected, legacy_check_all,
+    legacy_uncheck_all, legacy_quarantine_all, legacy_quarantine_key, legacy_approve_key,
+    legacy_reject_key, legacy_hide_messages, legacy_block_unsigned, legacy_monitor
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
@@ -209,6 +215,8 @@ struct Control {
     bool appends_text = false; // The model can append while the editor has pending input.
     bool hide_label = false; // Retain the control's name without drawing a separate label.
     bool wide_bitmap = false; // Allow more raster columns within the presentation's existing pixel budget.
+    bool styled_text = false; // TextSpan ranges carry presentation and signer identity.
+    bool pointer_coordinates = false; // Deliver normalized pointer positions for this bitmap.
 };
 inline bool panel_frame(const Control& c) {return c.panel!=Slot::none&&c.panel==c.slot;}
 const std::vector<Control>& console_screen();
@@ -239,6 +247,12 @@ struct ScrollPosition {
     int position = 0, maximum = 0, page = 1;
     bool operator==(const ScrollPosition&) const = default;
 };
+struct TextSpan {
+    std::size_t begin=0,end=0;
+    std::string key;
+    bool transmitted=false;
+    bool operator==(const TextSpan&) const = default;
+};
 struct FieldState {
     std::string text;
     std::string display_text; // Optional effective-value label; does not replace the saved selection.
@@ -261,6 +275,7 @@ struct FieldState {
     ScrollPosition scroll;
     // Temporary readout in an unfocused editor. Editing and presets use text.
     std::string transient_text;
+    std::vector<TextSpan> spans;
 };
 inline TextTone choice_text_tone(const FieldState& state) {
     if(state.display_text.empty())

@@ -221,6 +221,7 @@ public:
                interactions_.right_pointer(control_).dispatch(dispatch))return 1;
             if(event==FL_PUSH&&Fl::event_button()==FL_LEFT_MOUSE&&Fl::event_inside(this)&&
                control_.kind!=ui::Kind::scrollbar&&
+               !control_.pointer_coordinates&&
                (control_.click!=ui::Command::none||control_.double_click!=ui::Command::none)) {
                 if(interactions_.pointer(control_,static_cast<float>(Fl::event_x()),static_cast<float>(Fl::event_y())).dispatch(dispatch))return 1;
             }
@@ -247,13 +248,15 @@ public:
         add_key_binding(FL_Insert,FL_SHIFT,request_paste);
         buffer_.add_modify_callback([](int,int inserted,int deleted,int,const char*,void* context) {
             auto& self=*static_cast<NativeEditor*>(context);
+            if(inserted||deleted)self.invalidate_hover();
             if(!self.applying_&&(inserted||deleted)&&self.changed)self.changed(buffer_text(self.buffer_));
         },this);
     }
-    ~NativeEditor() override {buffer(nullptr);}
+    ~NativeEditor() override {highlight_data(nullptr,nullptr,0,0,nullptr,nullptr);buffer(nullptr);}
     std::function<void(std::string)> changed;
     std::function<void()> synchronize;
     std::function<bool(bool,bool)> submit;
+    std::function<void(std::size_t,std::uint64_t)> hovered;
     std::size_t byte_limit=1024*1024;
     bool read_only=false;
     std::function<void(std::string)> error;
@@ -264,10 +267,15 @@ public:
         const std::string inserted(text);buffer_.replace(edit.start,edit.end,inserted.c_str(),static_cast<int>(inserted.size()));
         buffer_.unselect();insert_position(edit.cursor);show_insert_position();return true;
     }
+    void resize(int left,int top,int width,int height) override {
+        if(left!=x()||top!=y()||width!=w()||height!=h())invalidate_hover();
+        Fl_Text_Editor::resize(left,top,width,height);
+    }
     void apply(const std::string& text,std::uint64_t cursor_end_revision=0,std::uint64_t history_revision=0) {
         const bool clear_history=history_revision&&history_revision!=history_revision_;
         if(clear_history)history_revision_=history_revision;
         if(clear_history||buffer_text(buffer_)!=text) {
+            invalidate_hover();
             const auto cursor=insert_position(),top=mTopLineNum,horizontal=mHorizOffset;
             int start=0,end=0;const bool selected=buffer_.selection_position(&start,&end)!=0;
             // Fl_Text_Buffer::text also clears its undo and redo stacks. An
@@ -279,12 +287,58 @@ public:
             scroll(top,horizontal);applying_=false;
         }
         if(cursor_end_revision&&cursor_end_revision!=cursor_end_revision_) {
+            invalidate_hover();
             cursor_end_revision_=cursor_end_revision;
             buffer_.unselect();insert_position(static_cast<int>(text.size()));show_insert_position();
         }
     }
+    void apply_styles(bool enabled,const std::vector<ui::TextSpan>& spans) {
+        if(!enabled&&!styled_)return;
+        const bool size_changed=style_size_!=textsize();
+        if(styled_==enabled&&spans_==spans&&!size_changed&&style_buffer_.length()==buffer_.length())return;
+        invalidate_hover();
+        styled_=enabled;spans_=spans;style_size_=textsize();
+        if(!styled_) {
+            highlight_data(nullptr,nullptr,0,0,nullptr,nullptr);style_buffer_.text("");redraw();return;
+        }
+        std::string styles(static_cast<std::size_t>(buffer_.length()),'A');
+        for(const auto& span:spans_) {
+            const auto begin=std::min(span.begin,styles.size()),end=std::min(span.end,styles.size());
+            if(begin>=end)continue;
+            std::fill(styles.begin()+static_cast<std::ptrdiff_t>(begin),styles.begin()+static_cast<std::ptrdiff_t>(end),span.key.empty()?'B':'C');
+        }
+        style_table_[0]={theme::fltk_color(theme::WidgetRole::data),textfont(),textsize(),0,theme::fltk_color(theme::auth_background)};
+        style_table_[1]={theme::fltk_color(theme::unsigned_text),textfont(),textsize(),Fl_Text_Display::ATTR_BGCOLOR,theme::fltk_color(theme::auth_background)};
+        style_table_[2]={theme::fltk_color(theme::auth_text),textfont(),textsize(),Fl_Text_Display::ATTR_BGCOLOR,theme::fltk_color(theme::auth_background)};
+        // Install matching lengths before FLTK measures wrapping or requests
+        // style bytes while redisplaying the new transcript.
+        style_buffer_.text(styles.c_str());
+        highlight_data(&style_buffer_,style_table_.data(),static_cast<int>(style_table_.size()),0,nullptr,nullptr);
+        redraw();
+    }
     int handle(int event) override {
         if(synchronize&&(event==FL_KEYDOWN||event==FL_PASTE||event==FL_SHORTCUT||event==FL_PUSH))synchronize();
+        if(hovered&&active_r()&&hover_painted_&&painted_text_revision_==cursor_end_revision_&&
+           painted_text_bounds_==std::array{x(),y(),w(),h()}&&
+           painted_text_font_==std::array<int,2>{textfont(),textsize()}&&
+           painted_view_==std::array{mFirstChar,mLastChar,mHorizOffset,mTopLineNum,mHorizOffsetHint,mTopLineNumHint}&&
+           (event==FL_MOVE||event==FL_ENTER)) {
+            const int px=Fl::event_x(),py=Fl::event_y();
+            if(px>=text_area.x&&py>=text_area.y&&px<text_area.x+text_area.w&&py<text_area.y+text_area.h) {
+                const int position=xy_to_position(px,py,CHARACTER_POS);
+                if(position>=0&&position<buffer_.length()&&buffer_.byte_at(position)!='\n') {
+                    int left=0,top=0;
+                    if(position_to_xy(position,&left,&top)) {
+                        const int end=buffer_.next_char(position);
+                        std::unique_ptr<char,decltype(&std::free)> glyph(buffer_.text_range(position,end),std::free);
+                        fl_font(textfont(),textsize());
+                        const int width=static_cast<int>(std::ceil(fl_width(glyph.get(),end-position)));
+                        if(px>=left&&px<left+width&&py>=top&&py<top+mMaxsize)
+                            hovered(static_cast<std::size_t>(position),painted_text_revision_);
+                    }
+                }
+            }
+        }
         if(read_only) {
             if(event==FL_PASTE)return 1;
             if(event==FL_KEYDOWN&&(Fl::event_state()&(FL_CTRL|FL_COMMAND))) {
@@ -310,8 +364,55 @@ public:
         return Fl_Text_Editor::handle(event);
     }
 private:
-    void draw() override {theme::DrawStyle style(*this);Fl_Text_Editor::draw();}
+    void draw() override {
+        hover_painted_=false;
+        const auto generation=hover_generation_,revision=cursor_end_revision_;
+        const std::array bounds{x(),y(),w(),h()};
+        theme::DrawStyle style(*this);Fl_Text_Editor::draw();
+        if(styled_&&active_r()) {
+            fl_push_clip(text_area.x,text_area.y,text_area.w,text_area.h);
+            fl_font(textfont(),textsize());
+            for(const auto& span:spans_) {
+                if(span.key.empty())continue;
+                const int begin=std::max(mFirstChar,static_cast<int>(std::min(span.begin,static_cast<std::size_t>(buffer_.length()))));
+                const int end=std::min(mLastChar+1,static_cast<int>(std::min(span.end,static_cast<std::size_t>(buffer_.length()))));
+                for(int position=begin;position<end;) {
+                    const int next=buffer_.next_char(position);
+                    if(next<=position)break;
+                    int left=0,top=0;
+                    if(buffer_.byte_at(position)!='\n'&&buffer_.byte_at(position)!='\t'&&position_to_xy(position,&left,&top)) {
+                        std::unique_ptr<char,decltype(&std::free)> glyph(buffer_.text_range(position,next),std::free);
+                        const int baseline=top+mMaxsize-fl_descent();
+                        fl_color(theme::fltk_color(theme::auth_outline));
+                        for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx)
+                            if(dx||dy)fl_draw(glyph.get(),next-position,left+dx,baseline+dy);
+                        fl_color(theme::fltk_color(theme::auth_text));
+                        fl_draw(glyph.get(),next-position,left,baseline);
+                    }
+                    position=next;
+                }
+            }
+            fl_pop_clip();
+        }
+        if(generation==hover_generation_&&bounds==std::array{x(),y(),w(),h()}) {
+            painted_text_revision_=revision;painted_text_bounds_=bounds;
+            painted_text_font_={textfont(),textsize()};
+            painted_view_={mFirstChar,mLastChar,mHorizOffset,mTopLineNum,mHorizOffsetHint,mTopLineNumHint};
+            hover_painted_=true;
+        }
+    }
     Fl_Text_Buffer buffer_;
+    Fl_Text_Buffer style_buffer_;
+    std::array<Fl_Text_Display::Style_Table_Entry,3> style_table_{};
+    std::vector<ui::TextSpan> spans_;
+    bool styled_=false;
+    int style_size_=0;
+    bool hover_painted_=false;
+    std::uint64_t hover_generation_=0,painted_text_revision_=0;
+    std::array<int,4> painted_text_bounds_{};
+    std::array<int,2> painted_text_font_{};
+    std::array<int,6> painted_view_{};
+    void invalidate_hover() {hover_painted_=false;++hover_generation_;}
     bool applying_=false;
     std::uint64_t cursor_end_revision_=0;
     std::uint64_t history_revision_=0;
@@ -395,10 +496,53 @@ private:
 class NativeBitmap : public Fl_Widget {
 public:
     NativeBitmap():Fl_Widget(0,0,1,1) {}
-    void set(BitmapSource source) {source_=std::move(source);redraw();}
+    std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t)> pointer;
+    void set(BitmapSource source,std::uint64_t revision=0) {
+        display_ready_=false;++generation_;source_=std::move(source);revision_=revision;redraw();
+    }
+    void resize(int left,int top,int width,int height) override {
+        if(left!=x()||top!=y()||width!=w()||height!=h()) {display_ready_=false;++generation_;}
+        Fl_Widget::resize(left,top,width,height);
+    }
+    int handle(int event) override {
+        if(pointer&&active_r()&&display_ready_&&displayed_bounds_==std::array{x(),y(),w(),h()}&&w()>0&&h()>0) {
+            const bool click=event==FL_PUSH&&Fl::event_button()==FL_LEFT_MOUSE;
+            const bool drag=event==FL_DRAG&&(Fl::event_state()&FL_BUTTON1);
+            if(event==FL_MOVE||event==FL_ENTER||click||drag) {
+                if(Fl::event_inside(this)) {
+                    // Label boxes are laid out on the physical bitmap grid.
+                    // Use the scale and pixel origin of the completed paint.
+                    const auto sample=[&](int origin,int extent) {
+                        return static_cast<unsigned>(widgets::bitmap_sample_extent(origin,extent,displayed_scale_));
+                    };
+                    pointer(sample(x(),Fl::event_x()-x()),sample(y(),Fl::event_y()-y()),
+                        sample(x(),w()),sample(y(),h()),click||drag,displayed_revision_);
+                    return 1;
+                }
+            }
+            if(event==FL_RELEASE&&Fl::event_button()==FL_LEFT_MOUSE)return 1;
+        }
+        return Fl_Widget::handle(event);
+    }
 private:
     BitmapSource source_;
-    void draw() override {widgets::draw_bitmap(source_,x(),y(),w(),h());}
+    std::uint64_t revision_=0,generation_=0,displayed_revision_=0;
+    std::array<int,4> displayed_bounds_{};
+    float displayed_scale_=1;
+    bool display_ready_=false;
+    void draw() override {
+        display_ready_=false;
+        const auto source=source_;const auto revision=revision_,generation=generation_;
+        const std::array bounds{x(),y(),w(),h()};
+        if(bounds[2]<=0||bounds[3]<=0)return;
+        const float scale=fl_graphics_driver->scale();
+        widgets::draw_bitmap(source,bounds[0],bounds[1],bounds[2],bounds[3]);
+        // Native input must describe the completed paint. A newly queued
+        // source or geometry change is unavailable until it has been drawn.
+        if(generation==generation_&&bounds==std::array{x(),y(),w(),h()}) {
+            displayed_revision_=revision;displayed_bounds_=bounds;displayed_scale_=scale;display_ready_=true;
+        }
+    }
 };
 
 class NativeScrollbar : public theme::Widget<Fl_Scrollbar> {
@@ -819,15 +963,17 @@ public:
         layout();show_page();application.start();apply();window->show();
         Fl::add_timeout(.004,timer_callback,this);
     }
-    ~NativeApp() {Fl::remove_timeout(timer_callback,this);services.cancel();application.close();window->overlay=nullptr;overlay_surface.reset();window.reset();}
+    ~NativeApp() {Fl::remove_timeout(timer_callback,this);services.cancel();application.close();monitor_window.reset();window->overlay=nullptr;overlay_surface.reset();window.reset();}
     Application application;
 #ifdef DATAPUMP_FLTK_ADAPTER_TEST
     void verify_disabled_editor_presentation();
+    void verify_detached_monitor();
 #endif
     int run() {
         while(!application.finished()) {
             Fl::wait(.004);
         }
+        if(monitor_window)monitor_window->hide();
         window->hide();if(failure_)std::rethrow_exception(failure_);return application.result();
     }
 private:
@@ -842,6 +988,13 @@ private:
         int document_scroll=0;
     };
     std::unique_ptr<NativeWindow> window;
+    std::unique_ptr<NativeWindow> monitor_window;
+    std::optional<DetachedMonitorPresentation> monitor_presentation;
+    NativeBitmap* monitor_bitmap=nullptr;
+    NativeLiteralText *monitor_heading=nullptr,*monitor_caption=nullptr,*monitor_readout_label=nullptr;
+    NativeInput* monitor_readout=nullptr;
+    Fl_Button* monitor_quarantine=nullptr;
+    std::uint64_t monitor_bitmap_revision=0;
     Fl_Group* background=nullptr;
     std::unique_ptr<NativeOverlay> overlay_surface;
     std::shared_ptr<const ui::OverlayDefinition> overlay_definition;
@@ -922,6 +1075,10 @@ private:
                     b.editor->synchronize=[this,c=&control,widget=b.editor] {
                         const auto view=application.control(*c);const auto& state=view.state;
                         widget->apply(ui::editor_text(state,view.enabled),state.text_cursor_end_revision,state.text_history_revision);
+                        widget->apply_styles(c->styled_text,state.spans);
+                    };
+                    if(control.styled_text)b.editor->hovered=[this,c=&control](std::size_t byte,std::uint64_t revision) {
+                        application.text_hover(*c,byte,revision);
                     };
                     b.editor->submit=[this,c=&control,widget=b.editor](bool ctrl,bool shift){return widget->visible_r()&&widget->active_r()&&application.submit(*c,ctrl,shift);};
                     b.editor->byte_limit=control.byte_limit;
@@ -955,6 +1112,9 @@ private:
                 b.records->activated=[this,c=&control](std::string id){application.activate_record(*c,id);};break;
             case ui::Kind::bitmap:
                 b.bitmap=new NativeBitmap;b.caption=new NativeLiteralText;b.caption->labelsize(ui::bitmap_caption_font_size);b.caption->align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE|FL_ALIGN_CLIP);
+                if(control.pointer_coordinates)b.bitmap->pointer=[this,c=&control](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
+                    application.bitmap_pointer(*c,x,y,width,height,click,revision);
+                };
                 break;
             case ui::Kind::scrollbar:
                 b.scrollbar=new NativeScrollbar;
@@ -1067,7 +1227,7 @@ private:
         }
         if(b.input){b.input->byte_limit=c.byte_limit;b.input->readonly(c.read_only);b.input->apply(ui::editor_text(state,view.enabled),state.text_cursor_end_revision,state.text_history_revision);
             b.input->apply_transient(view.enabled&&!c.read_only?state.transient_text:std::string{});}
-        if(b.editor){b.editor->byte_limit=c.byte_limit;b.editor->read_only=c.read_only;if(b.editor->tab_nav()!=c.tab_navigation)b.editor->tab_nav(c.tab_navigation);b.editor->apply(ui::editor_text(state,view.enabled),state.text_cursor_end_revision,state.text_history_revision);}
+        if(b.editor){b.editor->byte_limit=c.byte_limit;b.editor->read_only=c.read_only;if(b.editor->tab_nav()!=c.tab_navigation)b.editor->tab_nav(c.tab_navigation);b.editor->apply(ui::editor_text(state,view.enabled),state.text_cursor_end_revision,state.text_history_revision);b.editor->apply_styles(c.styled_text,state.spans);}
         if(b.presentation.update_options(view.options,Fl::grab()!=nullptr)) {
             for(auto* menu:std::initializer_list<Fl_Menu_*>{b.choice,b.suggestions,b.menu})
                 if(menu)populate(*menu,b.presentation.options());
@@ -1190,7 +1350,7 @@ private:
             apply_binding(b,view);
         }
         if(relayout)layout();else update_documents();
-        update_bitmaps();show_page();apply_layers();apply_focus();Fl_Group::current(previous_group);
+        update_bitmaps();update_monitor();show_page();apply_layers();apply_focus();Fl_Group::current(previous_group);
     }
     void apply_window_sizing() {
         const auto sizing=application.window_sizing();
@@ -1251,6 +1411,7 @@ private:
     void apply_layers() {
         const auto layers=application.overlay_layers(services.active());
         visible(background,layers.show_background);enabled(background,layers.enable_background);
+        if(monitor_window)enabled(monitor_window.get(),layers.enable_background);
         window->show_background=layers.show_background;
         if(overlay_surface) {
             visible(overlay_surface.get(),layers.show_overlay);enabled(overlay_surface.get(),layers.enable_overlay);
@@ -1263,11 +1424,84 @@ private:
             auto& b=*item;const auto& c=*b.control;
             if(b.bitmap&&b.bitmap->w()>0&&b.bitmap->h()>0) {
                 const auto presentation=application.bitmap(c,static_cast<unsigned>(std::max(1,widgets::bitmap_sample_extent(b.bitmap->x(),b.bitmap->w(),Fl::screen_scale(window->screen_num())))));
-                if(b.presentation.update_bitmap(c.bitmap,presentation.revision))b.bitmap->set(presentation.source);
+                if(b.presentation.update_bitmap(c.bitmap,presentation.revision))b.bitmap->set(presentation.source,presentation.revision);
                 label(b.label,presentation.title);label(b.caption,presentation.caption);b.caption->labelcolor(text_color(presentation.caption_tone,b.group->active_r()));
                 visible(b.caption,!presentation.caption.empty()&&b.caption->w()>0&&b.caption->h()>0);
             }
         }
+    }
+    void layout_monitor() {
+        if(!monitor_window)return;
+        const int margin=ui::margin,width=monitor_window->w(),height=monitor_window->h();
+        const int footer=height-margin-ui::field_height;
+        const int button_width=std::min(248,std::max(160,(width-3*margin)/3));
+        place(monitor_heading,{margin,margin,width-2*margin,ui::label_height});
+        place(monitor_bitmap,{margin,margin+ui::label_height+8,width-2*margin,
+            std::max(1,footer-ui::label_height-32-(margin+ui::label_height+8))});
+        place(monitor_caption,{margin,footer-ui::label_height-25,width-2*margin,ui::label_height});
+        place(monitor_readout_label,{margin,footer-ui::label_height,width-button_width-3*margin,ui::label_height});
+        place(monitor_readout,{margin,footer,width-button_width-3*margin,ui::field_height});
+        place(monitor_quarantine,{width-margin-button_width,footer,button_width,ui::field_height});
+        monitor_window->redraw();
+    }
+    void update_monitor() {
+        const auto next=application.closing()?std::optional<DetachedMonitorPresentation>{}:application.detached_monitor();
+        if(!next) {
+            if(monitor_window)monitor_window->hide();
+            // Destruction happens on presentation, outside native callbacks.
+            monitor_window.reset();monitor_presentation.reset();
+            monitor_bitmap=nullptr;monitor_bitmap_revision=0;return;
+        }
+        const bool opening=!monitor_window;
+        monitor_presentation=next;
+        if(opening) {
+            auto* previous_group=Fl_Group::current();Fl_Group::current(nullptr);
+            monitor_window=std::make_unique<NativeWindow>(760,520);monitor_window->size_range(520,320);
+            monitor_window->begin();
+            monitor_heading=new NativeLiteralText;
+            monitor_bitmap=new NativeBitmap;
+            monitor_caption=new NativeLiteralText;
+            monitor_readout_label=new NativeLiteralText;
+            monitor_readout=new NativeInput;monitor_readout->readonly(true);
+            monitor_quarantine=new theme::Widget<Fl_Button>(0,0,1,1);
+            monitor_window->end();
+            for(auto* label_widget:{monitor_heading,monitor_caption,monitor_readout_label}) {
+                label_widget->align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE|FL_ALIGN_CLIP);
+                label_widget->labeltype(literal_label_type());label_widget->labelsize(ui::chrome_font_size);
+            }
+            monitor_quarantine->labeltype(literal_label_type());
+            monitor_quarantine->labelsize(ui::chrome_font_size);
+            monitor_readout->textsize(ui::chrome_font_size);
+            monitor_window->callback([](Fl_Widget*,void* context) {
+                auto& self=*static_cast<NativeApp*>(context);self.application.close_detached_monitor();
+                if(self.monitor_window)self.monitor_window->hide();
+            },this);
+            monitor_window->resized=[this] {layout_monitor();};
+            monitor_bitmap->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
+                if(monitor_presentation)application.bitmap_pointer(monitor_presentation->plot,x,y,width,height,click,revision,true);
+            };
+            monitor_quarantine->callback([](Fl_Widget*,void* context) {
+                auto& self=*static_cast<NativeApp*>(context);
+                if(self.monitor_presentation&&self.monitor_presentation->quarantine_enabled)
+                    self.application.detached_monitor_quarantine();
+            },this);
+            theme::apply_widgets(*monitor_window);
+            layout_monitor();Fl_Group::current(previous_group);
+        }
+        monitor_window->copy_label(next->title.c_str());
+        const auto view=application.bitmap(next->plot,static_cast<unsigned>(std::max(1,monitor_bitmap->w())));
+        if(opening||monitor_bitmap_revision!=view.revision) {
+            monitor_bitmap_revision=view.revision;monitor_bitmap->set(view.source,view.revision);
+        }
+        label(monitor_heading,view.title);label(monitor_caption,view.caption);
+        monitor_caption->labelcolor(text_color(view.caption_tone));
+        label(monitor_readout_label,next->readout_label);label(monitor_quarantine,next->quarantine_label);
+        enabled(monitor_quarantine,next->quarantine_enabled);
+        if(next->readout!=ui::Field::count) {
+            const auto& field=application.field(next->readout);
+            monitor_readout->apply(field.text,0,field.text_history_revision);
+        }
+        if(opening)monitor_window->show();
     }
     void scroll_to(double fraction) {
         auto& page=pages.at(shown_page);

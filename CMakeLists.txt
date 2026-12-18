@@ -146,11 +146,14 @@ if(NOT MSVC)
   # do not imply a requirement to modify vendored, independently tested code.
   set_source_files_properties(third_party/qrcodegen/qrcodegen.cpp PROPERTIES COMPILE_OPTIONS "-Wno-conversion")
 endif()
-# Independent legacy radio-text DSP. Only the unchanged hardware API is shared.
+# Independent Legacy codecs, key formats and trust graph. The raw level-I
+# primitive, Reed-Solomon arithmetic and audio API are shared facilities.
+include(cmake/LegacyFT.cmake)
 add_library(datapump_legacy STATIC EXCLUDE_FROM_ALL src/legacy/modem.cpp src/legacy/psk.cpp
-  src/legacy/olivia.cpp src/legacy/session.cpp)
+  src/legacy/olivia.cpp src/legacy/session.cpp src/legacy/morse.cpp src/legacy/ftx.cpp
+  src/legacy/auth.cpp src/legacy/fec.cpp src/legacy/browser.cpp src/legacy/monitor.cpp)
 target_include_directories(datapump_legacy PUBLIC include)
-target_link_libraries(datapump_legacy PRIVATE datapump)
+target_link_libraries(datapump_legacy PRIVATE datapump datapump_legacy_sqi datapump_legacy_ftx)
 add_custom_target(datapump_legacy_boundary
   COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/legacy_boundary.cmake
@@ -385,16 +388,26 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     target_link_options(test_speculation PRIVATE -fsanitize=address,undefined)
   endif()
   add_test(NAME speculation COMMAND test_speculation)
-  foreach(component psk olivia session simulation)
+  foreach(component psk olivia session simulation morse browser fec auth ftx monitor)
     add_executable(test_legacy_${component} tests/test_legacy_${component}.cpp)
     target_link_libraries(test_legacy_${component} PRIVATE datapump_legacy)
     add_test(NAME legacy_${component} COMMAND test_legacy_${component})
   endforeach()
+  add_executable(test_legacy_monitor_native tests/test_legacy_monitor.cpp)
+  target_compile_definitions(test_legacy_monitor_native PRIVATE DATAPUMP_LEGACY_MONITOR_NATIVE=1)
+  target_link_libraries(test_legacy_monitor_native PRIVATE datapump_legacy)
+  add_test(NAME legacy_monitor_native COMMAND test_legacy_monitor_native)
   add_test(NAME legacy_boundary COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}
     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/legacy_boundary.cmake)
   add_executable(test_gui_legacy tests/test_gui_legacy.cpp)
   target_link_libraries(test_gui_legacy PRIVATE datapump_gui_application datapump_legacy datapump)
   add_test(NAME gui_legacy COMMAND test_gui_legacy)
+  foreach(component plots keys)
+    add_executable(test_gui_legacy_${component} tests/test_gui_legacy_${component}.cpp)
+    target_link_libraries(test_gui_legacy_${component} PRIVATE datapump_gui_application datapump_legacy datapump)
+    add_test(NAME gui_legacy_${component} COMMAND test_gui_legacy_${component})
+    set_tests_properties(gui_legacy_${component} PROPERTIES LABELS "gui")
+  endforeach()
   add_executable(test_gui_matrix tests/test_gui_matrix.cpp)
   target_link_libraries(test_gui_matrix PRIVATE datapump_gui_application datapump_matrix datapump)
   add_test(NAME gui_matrix COMMAND test_gui_matrix)
@@ -409,11 +422,9 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   set_tests_properties(gui_legacy_live PROPERTIES LABELS "gui")
   # The scripted Session replaces only worker scheduling; use the production
   # controller, plots and codecs without also linking the real Session object.
-  add_executable(test_gui_legacy_poll tests/test_gui_legacy_poll.cpp
-    src/gui/legacy/controller.cpp src/gui/legacy/plots.cpp
-    src/legacy/modem.cpp src/legacy/psk.cpp src/legacy/olivia.cpp)
+  add_executable(test_gui_legacy_poll tests/test_gui_legacy_poll.cpp)
   target_include_directories(test_gui_legacy_poll PRIVATE src/gui include)
-  target_link_libraries(test_gui_legacy_poll PRIVATE Threads::Threads)
+  target_link_libraries(test_gui_legacy_poll PRIVATE datapump_gui_application datapump_legacy Threads::Threads)
   add_dependencies(test_gui_legacy_poll datapump_gui_boundary datapump_legacy_boundary)
   if(DATAPUMP_SANITIZERS AND NOT MSVC)
     target_compile_options(test_gui_legacy_poll PRIVATE -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
@@ -1066,6 +1077,9 @@ install(FILES third_party/xz/README.datapump.md DESTINATION share/doc/datapump R
 install(FILES third_party/ldpc/LICENSE DESTINATION share/doc/datapump RENAME LDPC-LICENSE)
 install(FILES third_party/ldpc/WIFI-LICENSE DESTINATION share/doc/datapump RENAME LDPC-WIFI-LICENSE)
 install(FILES third_party/botan/LICENSE DESTINATION share/doc/datapump RENAME BOTAN-LICENSE)
+install(FILES third_party/ft8_lib/LICENSE DESTINATION share/doc/datapump RENAME FT8-LICENSE)
+install(FILES third_party/ft8_lib/fft/LICENSE DESTINATION share/doc/datapump RENAME KISS-FFT-LICENSE)
+install(FILES third_party/ft8_lib/fft/COPYING DESTINATION share/doc/datapump RENAME KISS-FFT-COPYING)
 install(FILES third_party/sqisign/LICENSE DESTINATION share/doc/datapump RENAME SQISIGN-LICENSE)
 install(FILES third_party/sqisign/NOTICE DESTINATION share/doc/datapump RENAME SQISIGN-NOTICE)
 install(FILES third_party/fast-signatures/falcon1024/LICENSE DESTINATION share/doc/datapump RENAME FALCON-LICENSE)

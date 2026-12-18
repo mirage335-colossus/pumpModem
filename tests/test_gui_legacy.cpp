@@ -35,9 +35,9 @@ void presentation_and_isolation() {
     for(const auto& c:ui::console_screen()) {
         const auto view=app.control(c);
         if(c.scope==ui::ScreenScope::matrix||c.scope==ui::ScreenScope::fast)check(!view.visible,"Another modem's controls leaked into Legacy");
-        if(c.scope==ui::ScreenScope::legacy) {
+        if(c.scope==ui::ScreenScope::legacy&&c.page==ui::Page::console) {
             check(view.visible,"Legacy control is hidden");
-            if(c.kind==ui::Kind::action) {++actions;check(c.command==C::legacy_transmit,"Legacy exposes an extra action");}
+            if(c.kind==ui::Kind::action)++actions;
             if(c.kind==ui::Kind::text&&c.multiline)++editors;
             if(c.kind==ui::Kind::bitmap)++plots;
             for(const auto size:{ui::Rect{0,0,ui::legacy_min_width,ui::legacy_min_height},
@@ -48,12 +48,14 @@ void presentation_and_isolation() {
             }
         }
     }
-    check(actions==1&&editors==2&&plots==1,"Legacy must expose two text boxes, a waterfall and one Transmit button");
-    for(const auto& tab:app.tab_layout(ui::legacy_default_width,ui::legacy_default_height))check(!tab.visible,"Regular tabs leaked into Legacy");
+    check(actions==7&&editors==2&&plots==1,"Legacy console is missing its message, monitor or key actions");
+    check(app.page_visible(ui::Page::console)&&app.page_visible(ui::Page::legacy_trust)&&
+          !app.page_visible(ui::Page::fast_modem)&&!app.page_visible(ui::Page::matrix_setup),
+          "Legacy must expose Console and Web of trust without other modem tabs");
     const auto& transcript=control(F::legacy_transcript);
     check(transcript.read_only&&app.control(transcript).enabled,"Transcript must remain selectable while read-only");
     app.edit(transcript,"must not modify transcript");check(app.field(F::legacy_transcript).text.empty(),"Read-only transcript accepted an edit");
-    check(app.field(F::legacy_carrier).text=="1500"&&app.field(F::legacy_profile).options.size()==3,"Legacy frequency or modes are incorrect");
+    check(app.field(F::legacy_carrier).text=="1500"&&app.field(F::legacy_profile).options.size()>=7,"Legacy frequency or modes are incorrect");
     check(!app.enabled(C::legacy_transmit),"Empty Legacy draft enabled TX");
     check(app.field(F::legacy_squelch).selected=="normal","Legacy squelch default changed");
     check(control(F::legacy_mono).kind==ui::Kind::choice&&app.field(F::legacy_mono).selected=="left"&&
@@ -67,6 +69,19 @@ void presentation_and_isolation() {
     app.select(F::legacy_squelch,"normal");
     app.edit(F::legacy_text,"CQ TEST\n");app.edit(F::legacy_carrier,"1700");app.select(F::legacy_profile,"bpsk125");
     check(app.enabled(C::legacy_transmit),"Legacy text draft did not enable TX");
+    check(transcript.styled_text&&control(F::legacy_hovered_key).read_only&&
+          control(F::legacy_signature).kind==ui::Kind::toggle&&
+          control(F::legacy_receive_keys).kind==ui::Kind::toggle&&
+          control(F::legacy_historical_search).kind==ui::Kind::toggle,
+          "Legacy authentication and monitoring controls are missing");
+    app.select_page(ui::Page::legacy_trust);
+    check(app.page()==ui::Page::legacy_trust&&control(F::legacy_key_list).kind==ui::Kind::list&&
+          control(F::legacy_cipher).read_only&&control(F::legacy_identity).kind==ui::Kind::choice&&
+          control(F::legacy_filter).kind==ui::Kind::toggle&&control(F::legacy_not_filter).kind==ui::Kind::toggle,
+          "Legacy trust controls are missing");
+    check(!app.field(F::legacy_filter).checked&&app.field(F::legacy_filter_text).text=="party-*",
+          "Legacy trust filter must default to unchecked with the party pattern");
+    app.select_page(ui::Page::console);
     app.edit(F::matrix_message_bits,"111");app.select(F::fast_encryption,"amateur_zeros");app.edit(F::fast_text,"stale fast");
     app.select(F::fast_mode,"matrix");
     check(app.field(F::matrix_message_bits).text=="00101011 0"&&

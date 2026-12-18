@@ -1,0 +1,59 @@
+#pragma once
+#include "datapump/audio.hpp"
+#include "datapump/legacy/modem.hpp"
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace datapump::legacy {
+struct Detection {
+    Config config;
+    std::string text;
+};
+struct MonitorSnapshot {
+    // Fresh incremental text only. Each poll consumes one segment's events.
+    // Already decoded text is delivered before a later capture gap. A changed
+    // segment invalidates any incomplete text assembled by the caller.
+    std::vector<Detection> detections;
+    std::vector<float> recent_samples;
+    std::uint64_t audio_revision=0,segment=0;
+    bool active=false;
+    // Latched after lost PCM, lost text or decoder failure. Ordinary polls and
+    // successful audio do not clear it. An explicit capture start or changed
+    // monitor settings clears it. The status also retains the loss reason.
+    bool loss=false;
+    std::string status="Legacy monitor disabled";
+};
+// Observes an existing capture owner. It never opens or controls an audio
+// device. The observer copies a bounded block and never waits for DSP work.
+// Configure, poll and close belong to one application owner. Capture callbacks
+// may run on an independent provider thread. Exactly one capture owner may
+// call the observer at a time, including its start/end notifications.
+class Monitor {
+public:
+    Monitor();
+    ~Monitor();
+    Monitor(const Monitor&)=delete;
+    Monitor& operator=(const Monitor&)=delete;
+    // Empty PCM with nonzero rate starts a new continuity segment. During an
+    // already open capture it reports lost input and latches a warning. Empty
+    // PCM with rate zero ends the stream after admitted PCM has been decoded.
+    // A changed PCM rate also resets continuity. Actual loss revokes queued
+    // and in-flight old work immediately.
+    // The callback is safe after Monitor destruction and may be installed once.
+    audio::CaptureMonitor observer() const;
+    void configure(bool enabled,unsigned squelch,bool historical_search);
+    MonitorSnapshot poll();
+    void close();
+    bool ready_to_close() const;
+    // Queued PCM is bounded by both two native-rate seconds and this cap.
+    // One worker-owned block (at most 65536 floats), display history and each
+    // decoder's independently bounded workspace are additional allocations.
+    static constexpr std::size_t sample_queue_limit=524288;
+    static constexpr std::size_t text_queue_limit=65536;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+}

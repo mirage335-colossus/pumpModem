@@ -3,7 +3,8 @@
 export const protocolVersion = 1;
 export const eventKinds = Object.freeze({edit:1, select:2, toggle:3, activate:4,
     preset:5, submit:6, record:7, click:8, double_click:9, wheel:10,
-    navigate:11, key:12, service:13, close:14, measure:15, scroll:16});
+    navigate:11, key:12, service:13, close:14, measure:15, scroll:16,
+    pointer:17, text_hover:18, monitor_close:19, monitor_quarantine:20});
 const decimal = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value);
 const utf8 = new TextEncoder();
 const documentExtent=16*1024*1024;
@@ -46,9 +47,10 @@ export class Renderer {
         this.overlay.className='dp-overlay'; this.overlay.setAttribute('role','dialog');
         this.services=element(this.doc,'section'); this.services.setAttribute('role','dialog');
         this.services.className='dp-service'; this.status=element(this.doc,'p');
+        this.monitorHost=element(this.doc,'section');this.monitorHost.className='dp-monitor-host';
         this.status.setAttribute('role','status'); this.status.className='dp-status';
         this.background.append(this.tabs,this.controls,this.document);
-        root.classList.add('datapump'); root.replaceChildren(this.background,this.overlay,this.services,this.status);
+        root.classList.add('datapump'); root.replaceChildren(this.background,this.overlay,this.services,this.monitorHost,this.status);
         this.onKey=e=>{
             if(e.isComposing||e.keyCode===229||!this.lastSnapshot?.layers.showOverlay)return;
             const names=['','Escape','Enter',' ','Tab','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Backspace','Delete'];
@@ -143,6 +145,7 @@ export class Renderer {
         this.overlay.hidden=!snapshot.layers.showOverlay;
         this.overlay.inert=!snapshot.layers.enableOverlay;
         this.renderService(snapshot.service);
+        this.renderMonitor(snapshot.detachedMonitor);
         this.layoutLists();
         this.measureQueue=[...this.measurements];this.measureCursor=0;++this.measurePass;
         this.measureDocument();
@@ -178,7 +181,8 @@ export class Renderer {
         if(!decimal(c.id)||typeof c.kind!=='string')throw new TypeError('Invalid control declaration');
         used.add(c.id);
         let view=this.views.get(c.id);
-        if(view&&(view.kind!==c.kind||view.history!==c.history||view.invalidate)) {
+        if(view&&(view.kind!==c.kind||view.history!==c.history||view.invalidate||
+            view.styled!==Boolean(c.styledText&&c.readOnly))) {
             const input=view.kind===c.kind?view.input:null;
             const focused=input&&this.doc.activeElement===input;
             const selection=focused&&typeof input.selectionStart==='number'?
@@ -209,7 +213,9 @@ export class Renderer {
         view.enabled=enabled;
         if(view.input)view.input.disabled=!enabled;
         if(!enabled&&this.doc.activeElement===view.input)view.input.blur?.();
-        if(c.kind==='text') {
+        if(c.kind==='text'&&view.styled) {
+            this.renderStyledText(view,c);
+        } else if(c.kind==='text') {
             view.input.readOnly=Boolean(c.readOnly);
             const pending=BigInt(view.pending||'0')>BigInt(this.lastSnapshot.ack);
             const overridden=!enabled&&Boolean(c.disabledText);
@@ -335,10 +341,16 @@ export class Renderer {
         }
     }
     makeControl(c) {
-        const view={kind:c.kind,data:c,node:element(this.doc,'div'),label:element(this.doc,'label'),pending:'0',composing:false};
+        const view={kind:c.kind,data:c,node:element(this.doc,'div'),label:element(this.doc,'label'),pending:'0',composing:false,
+            styled:Boolean(c.styledText&&c.readOnly)};
         view.node.append(view.label);view.label.htmlFor=`dp-${c.id}`;
         const input=(tag,type)=>{const item=element(this.doc,tag);if(type)item.type=type;item.id=`dp-${c.id}`;view.input=item;view.node.append(item);return item;};
-        if(c.kind==='text') {
+        if(c.kind==='text'&&view.styled) {
+            const readout=input('div');readout.className='dp-styled-text';readout.tabIndex=0;
+            readout.setAttribute('role','textbox');readout.setAttribute('aria-readonly','true');
+            readout.setAttribute('aria-multiline',String(Boolean(c.multiline)));
+            readout.setAttribute('aria-label',c.label);
+        } else if(c.kind==='text') {
             const edit=input(c.multiline?'textarea':'input',c.multiline?null:'text');edit.spellcheck=false;edit.autocomplete='off';
             const commit=()=>{
                 const d=view.data;
@@ -393,7 +405,13 @@ export class Renderer {
         else if(c.kind==='bitmap') {
             const canvas=input('canvas');canvas.setAttribute('role','img');
             view.caption=element(this.doc,'p');view.node.append(view.caption);
-            canvas.addEventListener('click',event=>{if(view.data.click&&event.detail===1)this.controlEvent(view,'click',view.data.id);});
+            canvas.addEventListener('click',event=>{if(!view.data.pointerCoordinates&&view.data.click&&event.detail===1)this.controlEvent(view,'click',view.data.id);});
+            canvas.addEventListener('pointerdown',event=>{
+                if(view.data.pointerCoordinates&&(!('button' in event)||event.button===0)) {
+                    this.bitmapPointer(view,event,true);canvas.setPointerCapture?.(event.pointerId);
+                }
+            });
+            canvas.addEventListener('pointermove',event=>{if(view.data.pointerCoordinates)this.bitmapPointer(view,event,Boolean(event.buttons&1));});
             canvas.addEventListener('dblclick',()=>{if(view.data.doubleClick)this.controlEvent(view,'double_click',view.data.id);});
             canvas.addEventListener('wheel',event=>{
                 const ctrl=Boolean(event.ctrlKey),up=event.deltaY<0,d=view.data;
@@ -403,6 +421,128 @@ export class Renderer {
             },{passive:false});
         } else throw new TypeError('Unknown presentation primitive');
         return view;
+    }
+    renderStyledText(view,c) {
+        const key=JSON.stringify([c.text,c.spans,c.textPalette,c.cursorEnd]);
+        if(view.styledKey===key)return;
+        const bytes=utf8.encode(c.text||''),decoder=new TextDecoder('utf-8',{fatal:true});
+        const spans=c.spans||[],palette=c.textPalette||{};
+        if(!Array.isArray(spans)||spans.length>65536)throw new RangeError('Invalid styled text ranges');
+        const nodes=[];let at=0;
+        const piece=(begin,end,span={})=>{
+            if(begin===end)return;
+            const node=element(this.doc,'span',decoder.decode(bytes.subarray(begin,end)));
+            node.className=span.authenticated?'dp-authenticated':'dp-unsigned';
+            node.style.color=span.authenticated?palette.authenticated||'':palette.unsigned||'';
+            if(span.authenticated) {
+                node.style.textShadow=`-.4px 0 ${palette.outline}, .4px 0 ${palette.outline}, 0 -.4px ${palette.outline}, 0 .4px ${palette.outline}`;
+                const hover=()=>{
+                    if(node.isConnected&&view.styledKey===key)
+                        this.controlEvent(view,'text_hover',view.data.id,{amount:begin,value:c.cursorEnd||'0'});
+                };
+                node.addEventListener('pointerenter',hover);node.addEventListener('focus',hover);
+            }
+            nodes.push(node);
+        };
+        for(const span of spans) {
+            if(!Number.isSafeInteger(span.begin)||!Number.isSafeInteger(span.end)||span.begin<at||span.end<span.begin||span.end>bytes.length)
+                throw new RangeError('Invalid styled text range');
+            piece(at,span.begin);piece(span.begin,span.end,span);at=span.end;
+        }
+        piece(at,bytes.length);
+        const scroll=view.input.scrollTop;
+        const follow=scroll+view.input.clientHeight>=view.input.scrollHeight-3;
+        children(view.input,nodes);view.input.style.backgroundColor=palette.background||'';
+        view.input.scrollTop=follow?view.input.scrollHeight:scroll;
+        view.styledKey=key;
+    }
+    bitmapPointer(view,event,click) {
+        const c=view.data,picture=c.bitmap;
+        if(!view.enabled||!picture||!decimal(c.pointerRevision))return;
+        const rect=view.input.getBoundingClientRect();
+        if(!Number.isFinite(rect.width)||!Number.isFinite(rect.height)||rect.width<=0||rect.height<=0)return;
+        const x=Math.floor((event.clientX-rect.left)*picture.width/rect.width);
+        const y=Math.floor((event.clientY-rect.top)*picture.height/rect.height);
+        if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>=picture.width||y>=picture.height)return;
+        const value=`${c.pointerRevision} ${x} ${y} ${picture.width} ${picture.height}`;
+        const signature=`${click}:${value}`;
+        if(view.lastPointer===signature)return;
+        view.lastPointer=signature;
+        if(view.detached) {
+            if(this.monitorState!==view.detached||!view.input.isConnected)return;
+            this.event('pointer',c.id,{value,checked:click});
+        } else this.controlEvent(view,'pointer',c.id,{value,checked:click});
+    }
+    closeMonitorView() {
+        const old=this.monitorState;this.monitorState=null;
+        if(old?.window&&!old.window.closed)old.window.close();
+        this.monitorHost.replaceChildren();
+    }
+    renderMonitor(data) {
+        if(!data) {this.closeMonitorView();return;}
+        if(!decimal(data.id)||!decimal(data.pointerRevision))throw new TypeError('Invalid detached monitor');
+        let state=this.monitorState;
+        if(!state) {
+            state={data,window:null};this.monitorState=state;
+            const fallback=element(this.doc,'div');fallback.className='dp-detached-monitor';
+            state.fallback=fallback;
+            state.notice=element(this.doc,'p','Open the monitor in a separate window to keep it beside the modem.');
+            state.open=element(this.doc,'button','Open separate window');state.open.type='button';
+            state.open.addEventListener('click',()=>{if(this.monitorState===state)this.openMonitorWindow(state);});
+            fallback.append(state.notice,state.open);
+            state.view=this.makeMonitorView(this.doc,state);fallback.append(state.view.panel);
+            this.monitorHost.replaceChildren(fallback);
+            // Browsers may allow this while the command's user activation is
+            // still current. The explicit button remains available otherwise.
+            this.openMonitorWindow(state);
+        }
+        state.data=data;
+        const view=state.view;
+        view.data={...data,pointerCoordinates:true};view.enabled=true;
+        text(view.heading,data.title);text(view.caption,data.caption||'');
+        text(view.readoutLabel,data.readoutLabel||'');
+        if(view.readout.value!==data.readout)view.readout.value=data.readout||'';
+        text(view.quarantine,data.quarantineLabel);view.quarantine.disabled=!data.quarantineEnabled;
+        this.paint(view.input,data.bitmap);
+        if(state.window&&!state.window.closed)state.window.document.title=data.title;
+    }
+    makeMonitorView(doc,state) {
+        const panel=element(doc,'section');panel.className='dp-monitor';
+        Object.assign(panel.style,{display:'flex',flexDirection:'column',gap:'8px',padding:'12px',height:'100%',boxSizing:'border-box',background:'Canvas',color:'CanvasText',font:'13px system-ui,sans-serif'});
+        const heading=element(doc,'h2'),canvas=element(doc,'canvas'),caption=element(doc,'p');
+        const readoutLabel=element(doc,'label'),readout=element(doc,'input'),quarantine=element(doc,'button');
+        readout.type='text';readout.readOnly=true;readoutLabel.append(readout);
+        const close=element(doc,'button','Close monitor');close.type=quarantine.type='button';
+        Object.assign(canvas.style,{width:'100%',minHeight:'200px',flex:'1 1 auto',imageRendering:'auto',touchAction:'none'});
+        Object.assign(readout.style,{display:'block',width:'100%',boxSizing:'border-box'});
+        const label=element(doc,'span');readoutLabel.insertBefore(label,readout);
+        panel.append(heading,canvas,caption,readoutLabel,quarantine,close);
+        const view={panel,heading,input:canvas,caption,readoutLabel:label,readout,quarantine,enabled:true,detached:state,data:{}};
+        canvas.addEventListener('pointerdown',event=>{
+            if(!('button' in event)||event.button===0) {this.bitmapPointer(view,event,true);canvas.setPointerCapture?.(event.pointerId);}
+        });
+        canvas.addEventListener('pointermove',event=>this.bitmapPointer(view,event,Boolean(event.buttons&1)));
+        close.addEventListener('click',()=>{if(this.monitorState===state)this.event('monitor_close',state.data.id);});
+        quarantine.addEventListener('click',()=>{if(this.monitorState===state&&state.data.quarantineEnabled)this.event('monitor_quarantine',state.data.id);});
+        return view;
+    }
+    openMonitorWindow(state) {
+        if(this.monitorState!==state||state.window&&!state.window.closed)return;
+        let popup;
+        try {popup=this.doc.defaultView?.open?.('','', 'popup,width=900,height=680');}catch {}
+        if(!popup||popup.closed) {
+            text(state.notice,'The browser blocked the monitor window. Select Open separate window, or use the monitor here.');
+            return;
+        }
+        state.window=popup;
+        const old=state.view;state.view=this.makeMonitorView(popup.document,state);
+        popup.document.body.replaceChildren(state.view.panel);
+        Object.assign(popup.document.body.style,{margin:'0',height:'100vh'});
+        state.fallback.hidden=true;old.panel.remove();
+        popup.addEventListener?.('pagehide',()=>{
+            if(this.monitorState===state) {this.event('monitor_close',state.data.id);state.window=null;}
+        });
+        if(this.lastSnapshot?.detachedMonitor)this.renderMonitor(this.lastSnapshot.detachedMonitor);
     }
     paintScrollbar(view) {
         const {maximum}=view.data.scroll;
@@ -604,5 +744,5 @@ export class Renderer {
         }
         this.services.append(cancel);
     }
-    destroy() {++this.measurePass;this.cancelService();this.observer?.disconnect();this.doc.fonts?.removeEventListener?.('loadingdone',this.onFonts);this.root.removeEventListener('keydown',this.onKey);this.root.replaceChildren();this.views.clear();this.tabViews.clear();this.documentViews.clear();this.measured.clear();}
+    destroy() {++this.measurePass;this.closeMonitorView();this.cancelService();this.observer?.disconnect();this.doc.fonts?.removeEventListener?.('loadingdone',this.onFonts);this.root.removeEventListener('keydown',this.onKey);this.root.replaceChildren();this.views.clear();this.tabViews.clear();this.documentViews.clear();this.measured.clear();}
 }

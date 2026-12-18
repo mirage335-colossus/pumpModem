@@ -24,7 +24,7 @@ inline Tones encode(std::array<unsigned char,2> characters) {
     }
     return tones;
 }
-struct Decoded {std::array<unsigned char,2> characters{};double confidence=1;};
+struct Decoded {std::array<unsigned char,2> characters{};double confidence=1,separation=1;};
 inline Decoded decode(const std::array<std::array<double,2>,64>& bits) {
     Decoded result;
     for (unsigned lane=0;lane<2;++lane) {
@@ -49,9 +49,12 @@ inline Decoded decode(const std::array<std::array<double,2>,64>& bits) {
         unsigned strongest=0;
         for (unsigned i=1;i<64;++i)
             if (std::abs(coefficients[i])>std::abs(coefficients[strongest])) strongest=i;
+        double runner_up=0;
+        for(unsigned i=0;i<64;++i)if(i!=strongest)runner_up=std::max(runner_up,std::abs(coefficients[i]));
         const double signed_peak=(std::popcount(strongest)&1)?-coefficients[strongest]:coefficients[strongest];
         result.characters[lane]=static_cast<unsigned char>(strongest+(signed_peak<0?64:0));
         result.confidence=std::min(result.confidence,std::abs(signed_peak)/(magnitude+1e-30));
+        result.separation=std::min(result.separation,(std::abs(signed_peak)-runner_up)/(magnitude+1e-30));
     }
     return result;
 }

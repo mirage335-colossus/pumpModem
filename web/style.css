@@ -25,6 +25,16 @@ body.dp-page { margin:0; height:100dvh; display:flex; flex-direction:column; ove
 .dp-control label { display:block; line-height:16px; overflow:hidden; white-space:nowrap; }
 .dp-control label:empty { display:none; }
 .dp-control textarea { resize:none; white-space:pre-wrap; }
+.dp-styled-text { overflow:auto; padding:3px 5px; border:1px solid GrayText; border-radius:2px; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; line-height:1.45; }
+.dp-styled-text:focus-visible { outline:2px solid Highlight; outline-offset:-2px; }
+.dp-styled-text span { white-space:pre-wrap; }
+.dp-styled-text .dp-authenticated { paint-order:stroke fill; }
+.dp-bitmap canvas { touch-action:none; }
+.dp-monitor-host:empty { display:none; }
+.dp-detached-monitor { position:fixed; z-index:9; right:1rem; top:1rem; width:min(800px,calc(100vw - 2rem)); height:min(650px,calc(100dvh - 2rem)); display:flex; flex-direction:column; padding:8px; border:2px solid GrayText; background:Canvas; box-shadow:0 4px 18px #0008; overflow:auto; }
+.dp-detached-monitor>p { margin:0 0 6px; }
+.dp-detached-monitor>.dp-monitor { min-height:0; flex:1 1 auto; }
+.dp-monitor h2,.dp-monitor p { margin:0; }
 .dp-control pre { margin:0; white-space:pre-wrap; overflow:hidden; user-select:text; font:inherit; }
 .dp-action label,.dp-menu label { display:none; }
 .dp-toggle input[type=checkbox] { width:18px!important; padding:0; }

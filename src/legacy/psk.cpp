@@ -43,7 +43,7 @@ constexpr auto varicode=[] {
     return result;
 }();
 
-std::size_t symbol_samples(Mode mode) {return mode==Mode::bpsk125?64:256;}
+std::size_t symbol_samples(Mode mode) {return mode==Mode::bpsk125?64:mode==Mode::bpsk63?128:256;}
 
 class PskTransmitter final:public WaveTransmitter {
 public:

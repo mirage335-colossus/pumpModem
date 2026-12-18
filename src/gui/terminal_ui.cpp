@@ -7,6 +7,7 @@
 #include "document_presentation.hpp"
 #include "service_queue.hpp"
 #include "text_policy.hpp"
+#include "styled_text.hpp"
 #include <algorithm>
 #include <deque>
 #include <map>
@@ -108,6 +109,14 @@ struct Session::Impl {
     int popup=-1,popup_selected=0,popup_scroll=0;
     std::vector<ui::Option> options;
     bool dirty=true,help=false,content_clip=false;
+    bool monitor_hidden=false;
+    int monitor_focus=0;
+    std::uint64_t expanded_revision=0;
+    ui::Rect monitor_plot{},monitor_return{},monitor_close{},monitor_quarantine{},monitor_show{};
+    struct Presented {ui::Rect bounds;std::uint64_t revision;};
+    std::map<Identity,Presented> drawing_pointers,presented_pointers;
+    Presented drawing_monitor{},presented_monitor{};
+    void present_pointers() {presented_pointers=drawing_pointers;presented_monitor=drawing_monitor;}
     std::optional<ui::Rect> document_clip;
     std::string notice;
     std::deque<ui::ServiceRequest> dialogs;
@@ -298,6 +307,61 @@ struct Session::Impl {
             if(caret.y>=header_height&&caret.y<rows()-1&&(!document_clip||contains(*document_clip,caret.x,caret.y)))scene.caret=pixels(caret);
         }
     }
+    void render_styled_editor(Editor& e,ui::Rect r,bool focused,bool enabled,const ui::FieldState& state) {
+        const auto start=scene.primitives.size();
+        render_editor(e,r,focused,enabled,Tone::normal);
+        scene.primitives.erase(std::remove_if(scene.primitives.begin()+static_cast<std::ptrdiff_t>(start),
+            scene.primitives.end(),[](const auto& p){return p.kind==Primitive::Kind::text;}),scene.primitives.end());
+        const auto wrapped=lines(e.text,r.w);
+        const int lo=std::min(e.selection.anchor,e.selection.end),hi=std::max(e.selection.anchor,e.selection.end);
+        for(int n=e.first_line;n<std::min(static_cast<int>(wrapped.size()),e.first_line+r.h);++n) {
+            const auto& line=wrapped[n];const int y=r.y+n-e.first_line;
+            surface::styled_segments(state,line.begin,line.end,[&](std::size_t begin,std::size_t end,Tone tone) {
+                const int column=glyphs(std::string_view(e.text).substr(line.begin,begin-line.begin));
+                text({r.x+column,y,r.w-column,1},std::string_view(e.text).substr(begin,end-begin),
+                    tone,false,false,enabled,tone==Tone::authenticated);
+            });
+            if(hi>lo&&line.end>lo&&line.begin<hi) {
+                const int begin=std::max(lo,line.begin),end=std::min(hi,line.end);
+                const int column=glyphs(std::string_view(e.text).substr(line.begin,begin-line.begin));
+                text({r.x+column,y,r.w-column,1},std::string_view(e.text).substr(begin,end-begin),Tone::inverse,focused,true,enabled);
+            }
+        }
+    }
+    ui::Rect content_rect(const Item& item) const {
+        auto r=item.bounds;r.y-=scroll;
+        const auto& c=item.control;
+        const bool label=!c.hide_label&&c.kind!=ui::Kind::label&&c.kind!=ui::Kind::toggle&&
+            c.kind!=ui::Kind::action&&!item.label.empty();
+        if(label) {
+            const int height=std::min(std::max(0,r.h-1),static_cast<int>(lines(item.label,r.w).size()));
+            r.y+=height;r.h-=height;
+        }
+        return r;
+    }
+    void hover_text(const Item& item,int x,int y) {
+        if(!item.control.styled_text)return;
+        const auto shown=presented_pointers.find(ui::document_control_identity(item.control));
+        if(shown==presented_pointers.end()||shown->second.bounds!=content_rect(item)||
+            shown->second.revision!=app.control(item.control).state.text_cursor_end_revision)return;
+        const auto r=content_rect(item);
+        if(!contains(r,x,y))return;
+        auto& e=editor(item);const auto wrapped=lines(e.text,r.w);
+        const int row=std::clamp(y-r.y+e.first_line,0,static_cast<int>(wrapped.size())-1);
+        const int at=wrapped[row].begin+glyph_offset(wrapped[row].text,std::max(0,x-r.x));
+        app.text_hover(item.control,static_cast<std::size_t>(at),shown->second.revision);
+    }
+    void pointer_bitmap(const Item& item,int x,int y,bool click) {
+        const auto r=content_rect(item);
+        if(!item.control.pointer_coordinates||!contains({r.x,r.y,r.w,std::max(1,r.h-1)},x,y))return;
+        const unsigned cw=static_cast<unsigned>(std::max(1,viewport.metrics.cell_width));
+        const unsigned lh=static_cast<unsigned>(std::max(1,viewport.metrics.line_height));
+        const auto shown=presented_pointers.find(ui::document_control_identity(item.control));
+        if(shown==presented_pointers.end()||shown->second.bounds!=r)return;
+        app.bitmap_pointer(item.control,static_cast<unsigned>(x-r.x)*cw+cw/2,
+            static_cast<unsigned>(y-r.y)*lh+lh/2,static_cast<unsigned>(r.w)*cw,
+            static_cast<unsigned>(std::max(1,r.h-1))*lh,click,shown->second.revision);
+    }
     void render_item(int index) {
         auto& item=items[index];const auto& c=item.control;const auto view=app.control(c);const auto& state=view.state;
         const bool selected=focus&&*focus==ui::document_control_identity(c);auto r=item.bounds;r.y-=scroll;
@@ -316,6 +380,8 @@ struct Session::Impl {
         const bool label=!c.hide_label&&c.kind!=ui::Kind::label&&c.kind!=ui::Kind::toggle&&c.kind!=ui::Kind::action&&!label_text.empty();
         if(label){const int height=std::min(std::max(0,r.h-1),static_cast<int>(lines(label_text,r.w).size()));
             text({r.x,r.y,r.w,height},label_text,Tone::muted,selected,false,item.enabled);r.y+=height;r.h-=height;}
+        if(c.pointer_coordinates&&bitmap)drawing_pointers[ui::document_control_identity(c)]={r,bitmap->revision};
+        if(c.styled_text)drawing_pointers[ui::document_control_identity(c)]={r,state.text_cursor_end_revision};
         if(!item.menu.empty()) {text(r,"[ "+item.label+" v ]",Tone::accent,selected,false,item.enabled);return;}
         switch(c.kind) {
         case ui::Kind::label:text(r,item.label,tone(state.text_tone),false,false,item.enabled);break;
@@ -333,7 +399,8 @@ struct Session::Impl {
             if(transient) {
                 Editor display;display.text=state.transient_text;
                 render_editor(display,r,false,true,tone(state.text_tone));
-            } else render_editor(e,r,selected,item.enabled,tone(state.text_tone));
+            } else if(c.styled_text)render_styled_editor(e,r,selected,item.enabled,state);
+            else render_editor(e,r,selected,item.enabled,tone(state.text_tone));
             if(!transient&&e.text.empty()&&c.empty_text[0])text(r,c.empty_text,Tone::muted,false,false,item.enabled);
             break;
         }
@@ -457,6 +524,25 @@ struct Session::Impl {
     }
     void rebuild() {
         dirty=false;scene={viewport.width,viewport.height,{},{}};items.clear();hits.clear();pages.clear();page_names.clear();
+        drawing_pointers.clear();
+        const auto monitor=app.detached_monitor();
+        if(!monitor){monitor_hidden=false;monitor_focus=0;}
+        if(monitor&&!monitor_hidden&&dialogs.empty()&&!host_wait) {
+            const int w=columns(),h=rows();
+            monitor_plot={0,1,w,std::max(1,h-4)};
+            monitor_return={0,std::max(0,h-1),std::max(1,w/3),1};
+            monitor_close={w/3,std::max(0,h-1),std::max(1,w/3),1};
+            monitor_quarantine={2*w/3,std::max(0,h-1),std::max(1,w-2*w/3),1};
+            text({0,0,w,1},monitor->title,Tone::accent);
+            const auto plot=app.bitmap(monitor->plot,static_cast<unsigned>(std::max(1,w*viewport.metrics.cell_width)));
+            drawing_monitor={monitor_plot,plot.revision};
+            primitive(Primitive::Kind::bitmap,monitor_plot,{},Tone::normal,false,false,true,false,plot.source);
+            text({0,std::max(0,h-3),w,2},monitor->readout_label+" "+app.field(monitor->readout).text,Tone::normal);
+            text(monitor_return,"[ Return to modem ]",Tone::accent,monitor_focus==0);
+            text(monitor_close,"[ Stop monitor ]",Tone::accent,monitor_focus==1);
+            text(monitor_quarantine,"[ "+monitor->quarantine_label+" ]",Tone::accent,monitor_focus==2,false,monitor->quarantine_enabled);
+            return;
+        }
         const auto overlay=app.overlay();const auto generation=overlay?overlay->generation:0;
         if(generation!=overlay_generation) {
             if(generation) {
@@ -530,6 +616,7 @@ struct Session::Impl {
             if(found!=items.end()) {
                 fill({0,header_height,columns(),std::max(1,rows()-header_height-1)});
                 const auto plot=app.bitmap(found->control,static_cast<unsigned>(std::max(1,viewport.width)));
+                expanded_revision=plot.revision;
                 text({0,header_height,columns(),1},plot.title,Tone::muted);
                 primitive(Primitive::Kind::bitmap,{0,header_height+1,columns(),std::max(1,rows()-header_height-3)},{},Tone::normal,false,false,true,false,plot.source);
                 text({0,rows()-2,columns(),1},plot.caption,tone(plot.caption_tone));
@@ -546,6 +633,11 @@ struct Session::Impl {
         std::string footer=notice.empty()?"Tab focus  Alt+Up/Down presets  PgUp/PgDn scroll  F1 help":notice;
         const int selected=focused();if(notice.empty()&&selected>=0&&items[selected].control.help[0])footer=items[selected].control.help;
         text({0,rows()-1,columns(),1},footer,notice.empty()?Tone::muted:Tone::negative);
+        if(monitor&&monitor_hidden&&dialogs.empty()&&!host_wait) {
+            monitor_show={std::max(0,columns()-16),rows()-1,std::min(16,columns()),1};
+            fill(monitor_show,Tone::inverse);
+            text(monitor_show,"[ Show monitor ]",Tone::accent);
+        }
         render_popup();
         if(help) {
             fill({0,header_height,columns(),std::max(1,rows()-header_height-1)},Tone::inverse);
@@ -701,6 +793,35 @@ struct Session::Impl {
         // Refresh from the authoritative presentation before applying an edit.
         // A policy revocation cannot be overwritten by cached editor bytes.
         app.tick();services();rebuild();notice.clear();
+        if(const auto monitor=app.detached_monitor();monitor&&monitor_hidden&&dialogs.empty()&&!host_wait&&
+           event.type==Event::Type::pointer&&contains(monitor_show,event.x/viewport.metrics.cell_width,event.y/viewport.metrics.line_height)) {
+            monitor_hidden=false;monitor_focus=0;dirty=true;return;
+        }
+        if(const auto monitor=app.detached_monitor();monitor&&!monitor_hidden&&dialogs.empty()&&!host_wait) {
+            if(event.type==Event::Type::key) {
+                if(event.key==Key::escape){monitor_hidden=true;dirty=true;}
+                else if(event.key==Key::tab||event.key==Key::left||event.key==Key::right) {
+                    monitor_focus=(monitor_focus+(event.key==Key::left||event.shift?2:1))%3;dirty=true;
+                } else if(event.key==Key::enter||event.key==Key::space) {
+                    if(monitor_focus==0)monitor_hidden=true;
+                    else if(monitor_focus==1)app.close_detached_monitor();
+                    else if(monitor->quarantine_enabled)app.detached_monitor_quarantine();
+                    dirty=true;
+                }
+            } else if(event.type==Event::Type::pointer||event.type==Event::Type::pointer_move) {
+                const int x=event.x/viewport.metrics.cell_width,y=event.y/viewport.metrics.line_height;
+                const bool click=event.type==Event::Type::pointer;
+                if(contains(monitor_plot,x,y)&&presented_monitor.bounds==monitor_plot) {
+                    const auto r=pixels(monitor_plot);
+                    app.bitmap_pointer(monitor->plot,static_cast<unsigned>(event.x-r.x),static_cast<unsigned>(event.y-r.y),
+                        static_cast<unsigned>(r.w),static_cast<unsigned>(r.h),click,presented_monitor.revision,true);
+                } else if(click&&contains(monitor_return,x,y)){monitor_hidden=true;dirty=true;}
+                else if(click&&contains(monitor_close,x,y)){app.close_detached_monitor();dirty=true;}
+                else if(click&&monitor->quarantine_enabled&&contains(monitor_quarantine,x,y))
+                    {app.detached_monitor_quarantine();dirty=true;}
+            }
+            return;
+        }
         if(event.type==Event::Type::input_rejected){notice=event.text;dirty=true;return;}
         if(!dialogs.empty()) {
             if(event.type==Event::Type::pointer) {
@@ -741,7 +862,27 @@ struct Session::Impl {
         if(event.type==Event::Type::key&&app.overlay_key({overlay_key(event.key),event.ctrl,event.shift,event.alt})){dirty=true;return;}
         if(expanded) {
             if(event.type==Event::Type::key&&(event.key==Key::escape||event.key==Key::space)){expanded.reset();dirty=true;return;}
+            if(event.type==Event::Type::pointer||event.type==Event::Type::pointer_move) {
+                const auto found=std::find_if(items.begin(),items.end(),[&](const auto& item){
+                    return ui::document_control_identity(item.control)==*expanded;
+                });
+                const auto r=pixels({0,header_height+1,columns(),std::max(1,rows()-header_height-3)});
+                if(found!=items.end()&&found->control.pointer_coordinates&&contains(r,event.x,event.y))
+                    app.bitmap_pointer(found->control,static_cast<unsigned>(event.x-r.x),static_cast<unsigned>(event.y-r.y),
+                        static_cast<unsigned>(r.w),static_cast<unsigned>(r.h),event.type==Event::Type::pointer,expanded_revision);
+                return;
+            }
             if(event.type!=Event::Type::wheel)return;
+        }
+        if(event.type==Event::Type::pointer_move) {
+            const int x=event.x/viewport.metrics.cell_width,y=event.y/viewport.metrics.line_height;
+            for(auto hit=hits.rbegin();hit!=hits.rend();++hit)if(hit->kind==Hit::Kind::item&&contains(hit->bounds,x,y)) {
+                const auto& item=items[hit->index];
+                if(item.enabled&&item.control.kind==ui::Kind::text)hover_text(item,x,y);
+                else if(item.enabled&&item.control.kind==ui::Kind::bitmap)pointer_bitmap(item,x,y,false);
+                break;
+            }
+            return;
         }
         if(event.type==Event::Type::key) {
             if(event.key==Key::tab){move_focus(event.shift?-1:1);return;}
@@ -802,6 +943,9 @@ struct Session::Impl {
             if(index<0||!focusable(items[index]))return;
             focus=ui::document_control_identity(items[index].control);focus_tab=-1;
             const auto& item=items[index];const auto& c=item.control;const auto& state=app.control(c).state;
+            if(c.kind==ui::Kind::bitmap&&c.pointer_coordinates) {
+                pointer_bitmap(item,x,y,true);dirty=true;return;
+            }
             int top=item.bounds.y-scroll;const bool label=c.kind!=ui::Kind::action&&c.kind!=ui::Kind::toggle&&!item.label.empty();if(label)top+=std::min(std::max(0,item.bounds.h-1),static_cast<int>(lines(item.label,item.bounds.w).size()));
             if(c.kind==ui::Kind::text) {
                 if(!state.options.empty()&&x>=item.bounds.x+item.bounds.w-3){open_popup(index);return;}
@@ -866,19 +1010,19 @@ struct Session::Impl {
         if(event.key==Key::enter||event.key==Key::space)activate(index);
     }
 };
-Session::Session(Application& app):impl_(std::make_unique<Impl>(app)) {impl_->rebuild();}
+Session::Session(Application& app):impl_(std::make_unique<Impl>(app)) {impl_->rebuild();impl_->present_pointers();}
 Session::~Session()=default;
 void Session::resize(Viewport viewport) {
     viewport.width=std::clamp(viewport.width,1,32768);viewport.height=std::clamp(viewport.height,1,32768);
     viewport.metrics.cell_width=std::clamp(viewport.metrics.cell_width,1,256);viewport.metrics.line_height=std::clamp(viewport.metrics.line_height,1,256);
-    impl_->viewport=viewport;impl_->dirty=true;impl_->rebuild();
+    impl_->viewport=viewport;impl_->dirty=true;impl_->rebuild();impl_->present_pointers();
 }
 bool Session::tick() {
     const bool changed=impl_->app.tick();impl_->services();
     const auto revision=impl_->app.revision();
-    if(changed||impl_->dirty||revision!=impl_->application_revision){impl_->rebuild();impl_->application_revision=revision;return true;}return false;
+    if(changed||impl_->dirty||revision!=impl_->application_revision){impl_->rebuild();impl_->present_pointers();impl_->application_revision=revision;return true;}return false;
 }
-void Session::input(const Event& event) {impl_->input(event);if(impl_->dirty)impl_->rebuild();}
+void Session::input(const Event& event) {impl_->input(event);if(impl_->dirty){impl_->rebuild();impl_->present_pointers();}}
 const Scene& Session::scene() const {return impl_->scene;}
 std::vector<ui::ServiceRequest> Session::take_host_services() {return std::exchange(impl_->host_services,{});}
 void Session::complete_host_service(ui::ServiceResult result) {

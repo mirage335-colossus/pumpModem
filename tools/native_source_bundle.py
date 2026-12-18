@@ -28,6 +28,18 @@ _NATIVE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx",
 _XZ_INVENTORY = "third_party/xz/UPSTREAM.sha256"
 _VKFFT_INVENTORY = "third_party/vkfft/UPSTREAM.sha256"
 _SIGNATURE_SOURCES = ("third_party/sqisign", "third_party/fast-signatures")
+_FT_SOURCES = ("third_party/ft8_lib/ft8", "third_party/ft8_lib/fft")
+_FT_METADATA = (
+    "third_party/ft8_lib/LICENSE", "third_party/ft8_lib/README.datapump.md",
+    "third_party/ft8_lib/fft/COPYING", "third_party/ft8_lib/fft/LICENSE",
+)
+_FT_BUILD_FILES = (
+    *(f"third_party/ft8_lib/ft8/{name}" for name in (
+        "constants.c", "constants.h", "crc.c", "crc.h", "debug.h", "decode.c", "decode.h",
+        "encode.c", "encode.h", "ldpc.c", "ldpc.h", "message.c", "message.h", "text.c", "text.h")),
+    *(f"third_party/ft8_lib/fft/{name}" for name in (
+        "_kiss_fft_guts.h", "kiss_fft.c", "kiss_fft.h", "kiss_fftr.c", "kiss_fftr.h")),
+)
 _SIGNATURE_METADATA = (
     "third_party/sqisign/LICENSE", "third_party/sqisign/NOTICE",
     "third_party/fast-signatures/README.datapump.md",
@@ -48,7 +60,7 @@ _TEST_SOURCES = (
     "tests/test_helper_carrier.cpp", "tests/test_helper_metadata.cpp",
     "tests/test_continuous_clock.cpp", "tests/test_stream_codec.cpp", "tests/fixture_crypto.hpp",
 )
-_EXACT_FILES = (*_TOP_FILES, *_SIGNATURE_METADATA, "src/pump.manifest", "tools/build_capacity.py",
+_EXACT_FILES = (*_TOP_FILES, *_SIGNATURE_METADATA, *_FT_METADATA, "src/pump.manifest", "tools/build_capacity.py",
                 *("tools/" + name for name in _PROBE_TOOLS),
                 *_TEST_SOURCES,
                 "third_party/xz/README.datapump.md", "third_party/vkfft/README.datapump.md",
@@ -163,7 +175,7 @@ def _collect(root_fd: int) -> list[tuple[str, os.stat_result, str | None]]:
     selected = {rel: (_inventory_file(root_fd, rel), None) for rel in _EXACT_FILES}
     for rel_dir, suffixes in (
         ("src", _NATIVE_SUFFIXES), ("include", _NATIVE_SUFFIXES), ("cmake", {".cmake"}),
-        *((directory, _NATIVE_SUFFIXES) for directory in _SIGNATURE_SOURCES),
+        *((directory, _NATIVE_SUFFIXES) for directory in (*_SIGNATURE_SOURCES, *_FT_SOURCES)),
     ):
         with _open_directory(PurePosixPath(rel_dir), dir_fd=root_fd) as directory:
             selected.update((rel, (info, None)) for rel, info in _walk_sources(directory, rel_dir, suffixes))
@@ -197,7 +209,7 @@ def _collect(root_fd: int) -> list[tuple[str, os.stat_result, str | None]]:
             raise BundleError(f"invalid or disallowed VkFFT inventory entry: {path!r}")
         selected[rel] = (_inventory_file(root_fd, rel), digest)
 
-    required = {"cmake/VendoredLzma.cmake", "cmake/XzReceiveHardening.cmake",
+    required = {*_FT_BUILD_FILES, "cmake/LegacyFT.cmake", "cmake/VendoredLzma.cmake", "cmake/XzReceiveHardening.cmake",
                 "cmake/TriadVulkan.cmake", "cmake/MatrixVulkan.cmake", "third_party/xz/CMakeLists.txt",
                 "third_party/vkfft/vkFFT/vkFFT.h", "third_party/vkfft/LICENSE",
                 "src/matrix/scoring_vulkan.cpp", "include/datapump/matrix/modem.hpp"}

@@ -6,6 +6,7 @@
 #include "service_queue.hpp"
 #include "text_policy.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <deque>
@@ -109,16 +110,39 @@ ui::Key key(int value) {
     if(value<static_cast<int>(ui::Key::other)||value>static_cast<int>(ui::Key::del))return ui::Key::other;
     return static_cast<ui::Key>(value);
 }
+struct Pointer {
+    std::uint64_t revision=0;
+    unsigned x=0,y=0,width=0,height=0;
+};
+std::optional<Pointer> pointer(std::string_view value) {
+    if(value.size()>100)return {};
+    std::array<std::uint64_t,5> fields{};
+    for(std::size_t i=0;i<fields.size();++i) {
+        const auto parsed=std::from_chars(value.data(),value.data()+value.size(),fields[i]);
+        if(parsed.ec!=std::errc{})return {};
+        value.remove_prefix(static_cast<std::size_t>(parsed.ptr-value.data()));
+        if(i+1<fields.size()) {
+            if(value.empty()||value.front()!=' ')return {};
+            value.remove_prefix(1);
+        }
+    }
+    if(!value.empty()||!fields[3]||!fields[4]||fields[3]>16384||fields[4]>16384||
+       fields[1]>=fields[3]||fields[2]>=fields[4])return {};
+    return Pointer{fields[0],static_cast<unsigned>(fields[1]),static_cast<unsigned>(fields[2]),
+        static_cast<unsigned>(fields[3]),static_cast<unsigned>(fields[4])};
+}
 }
 struct Bridge::Impl {
     explicit Impl(Application& value):app(value) {}
     struct Target {
-        enum class Type {control,page,action};
+        enum class Type {control,page,action,detached};
         Type type=Type::control;
         ui::Control control{};
         ui::Page page=ui::Page::count;
         ui::Command action=ui::Command::none;
         bool enabled=true;
+        std::uint64_t pointer_revision=0;
+        unsigned pointer_width=0,pointer_height=0;
         std::string document_key;
         std::optional<ui::DocumentActionIdentity> document_action;
     };
@@ -219,6 +243,7 @@ struct Bridge::Impl {
            <<",\"overlay\":"<<(overlay?"true":"false")<<",\"row\":"<<c.row
            <<",\"stretch\":"<<c.stretch<<",\"multiline\":"<<(c.multiline?"true":"false")
            <<",\"readOnly\":"<<(c.read_only?"true":"false")<<",\"byteLimit\":"<<c.byte_limit
+           <<",\"styledText\":"<<(c.styled_text?"true":"false")
            <<",\"followTail\":"<<(c.follow_tail?"true":"false")<<",\"activateOnSelect\":"<<(c.activate_on_select?"true":"false")
            <<",\"submit\":"<<(c.submit!=ui::Command::none?"true":"false")
            <<",\"submitEnter\":"<<(app.submit_gesture(c,false,false)?"true":"false")
@@ -234,6 +259,22 @@ struct Bridge::Impl {
            <<",\"fontSize\":"<<c.font_size<<",\"rowHeight\":"<<c.list_row_height
            <<",\"emptyText\":"<<json_string(c.empty_text)<<",\"geometry\":";
         geometry(out,layout);
+        if(c.styled_text) {
+            out<<",\"textPalette\":{\"authenticated\":"<<json_string(css_rgb(theme::auth_text))
+               <<",\"unsigned\":"<<json_string(css_rgb(theme::unsigned_text))
+               <<",\"background\":"<<json_string(css_rgb(theme::auth_background))
+               <<",\"outline\":"<<json_string(css_rgb(theme::auth_outline))<<"},\"spans\":[";
+            bool first_span=true;
+            for(const auto& span:s.spans) {
+                if(span.begin>span.end||span.end>s.text.size())continue;
+                if(!first_span)out<<',';
+                first_span=false;
+                out<<"{\"begin\":"<<span.begin<<",\"end\":"<<span.end
+                   <<",\"authenticated\":"<<(!span.key.empty()?"true":"false")
+                   <<",\"transmitted\":"<<(span.transmitted?"true":"false")<<'}';
+            }
+            out<<']';
+        }
         if(c.appends_text)out<<",\"appendOnlyText\":true";
         if(c.reveal_selection)out<<",\"revealSelection\":true";
         if(c.kind==ui::Kind::scrollbar)
@@ -279,6 +320,12 @@ struct Bridge::Impl {
             out<<",\"caption\":"<<json_string(picture.caption)<<",\"bitmap\":";
             this->picture(out,"control:"+std::to_string(id),picture.source,picture.revision,
                 layout.widget.w,layout.widget.h,c.wide_bitmap);
+            if(c.pointer_coordinates) {
+                const auto [w,h]=detail::bounded_bitmap_extent(layout.widget.w,layout.widget.h,c.wide_bitmap);
+                auto& target=targets.at(id);target.pointer_revision=picture.revision;
+                target.pointer_width=static_cast<unsigned>(w);target.pointer_height=static_cast<unsigned>(h);
+                out<<",\"pointerCoordinates\":true,\"pointerRevision\":"<<identifier(picture.revision);
+            }
             out<<",\"click\":"<<(c.click!=ui::Command::none?"true":"false")
                <<",\"doubleClick\":"<<(c.double_click!=ui::Command::none?"true":"false")
                <<",\"wheel\":"<<((c.wheel_up!=ui::Command::none||c.wheel_down!=ui::Command::none)?"true":"false");
@@ -396,7 +443,9 @@ struct Bridge::Impl {
         out<<"]}";
     }
 };
-Bridge::Bridge(Application& application):impl_(std::make_unique<Impl>(application)) {application.enable_service_completions(true);}
+Bridge::Bridge(Application& application):impl_(std::make_unique<Impl>(application)) {
+    application.enable_service_completions(true);application.set_local_key_files_available(false);
+}
 Bridge::~Bridge() {impl_->app.enable_service_completions(false);}
 std::uint64_t Bridge::generation() const {return impl_->epoch;}
 std::uint64_t Bridge::last_sequence() const {return impl_->sequence;}
@@ -460,7 +509,23 @@ std::string Bridge::snapshot(int width,int height) {
         if(!first)body<<',';
         first=false;s.control(body,c,false,{},true,group.menu_items);
     }
-    body<<"],\"document\":";
+    body<<"],\"detachedMonitor\":";
+    if(const auto monitor=s.app.detached_monitor()) {
+        const auto picture=s.app.bitmap(monitor->plot,640);
+        Impl::Target target;target.type=Impl::Target::Type::detached;target.control=monitor->plot;
+        target.pointer_revision=picture.revision;target.pointer_width=640;target.pointer_height=320;
+        const auto id=s.target("detached-monitor:"+identity(monitor->plot),target);
+        body<<"{\"id\":"<<identifier(id)<<",\"title\":"<<json_string(monitor->title)
+            <<",\"readoutLabel\":"<<json_string(monitor->readout_label)
+            <<",\"readout\":"<<json_string(monitor->readout==ui::Field::count?std::string{}:s.app.field(monitor->readout).text)
+            <<",\"quarantineLabel\":"<<json_string(monitor->quarantine_label)
+            <<",\"quarantineEnabled\":"<<(monitor->quarantine_enabled?"true":"false")
+            <<",\"caption\":"<<json_string(picture.caption)
+            <<",\"pointerRevision\":"<<identifier(picture.revision)<<",\"bitmap\":";
+        s.picture(body,"detached:"+std::to_string(id),picture.source,picture.revision,640,320);
+        body<<'}';
+    } else body<<"null";
+    body<<",\"document\":";
     if(page!=ui::pages().end()&&page->document) {
         const auto document=s.app.document(s.app.page(),s.document_width());
         if(document!=s.document_source){s.document_source=document;++s.document_revision;}
@@ -550,6 +615,21 @@ Result Bridge::accept(const Event& e) {
         target=*current;
     }
     if(s.service_id)return reject("A platform service is active");
+    if(target.type==Impl::Target::Type::detached) {
+        const auto monitor=s.app.detached_monitor();
+        if(!monitor||identity(monitor->plot)!=identity(target.control))return reject("Monitor is no longer open");
+        if(e.kind==EventKind::monitor_close) {s.app.close_detached_monitor();return {true,{}};}
+        if(e.kind==EventKind::monitor_quarantine) {
+            if(!monitor->quarantine_enabled)return reject("Monitor key is unavailable");
+            s.app.detached_monitor_quarantine();return {true,{}};
+        }
+        if(e.kind!=EventKind::pointer)return reject("Input kind does not match monitor");
+        const auto position=pointer(e.value);
+        if(!position||position->revision!=target.pointer_revision||position->width!=target.pointer_width||
+           position->height!=target.pointer_height)return reject("Stale or invalid monitor coordinates");
+        s.app.bitmap_pointer(monitor->plot,position->x,position->y,position->width,position->height,
+            e.checked,position->revision,true);return {true,{}};
+    }
     if(target.type==Impl::Target::Type::page) {
         if(e.kind!=EventKind::navigate)return reject("Input kind does not match navigation");
         if(!s.app.page_visible(target.page))return reject("Web page is no longer available");
@@ -568,6 +648,22 @@ Result Bridge::accept(const Event& e) {
     if(!p.enabled||!p.visible||(c.surface?!layers.enable_overlay:!layers.enable_background))return reject("Web control is unavailable");
     const auto option=[&]{return std::any_of(state.options.begin(),state.options.end(),[&](const auto& v){return v.id==e.value&&v.enabled;});};
     switch(e.kind) {
+    case EventKind::pointer: {
+        const auto position=pointer(e.value);
+        if(c.kind!=ui::Kind::bitmap||!c.pointer_coordinates||!position||
+           position->revision!=target.pointer_revision||position->width!=target.pointer_width||
+           position->height!=target.pointer_height)return reject("Stale or invalid bitmap coordinates");
+        s.app.bitmap_pointer(c,position->x,position->y,position->width,position->height,e.checked,position->revision);break;
+    }
+    case EventKind::text_hover: {
+        std::uint64_t revision=0;
+        const auto parsed=std::from_chars(e.value.data(),e.value.data()+e.value.size(),revision);
+        if(c.kind!=ui::Kind::text||!c.read_only||!c.styled_text||e.amount<0||
+           static_cast<std::size_t>(e.amount)>=state.text.size()||parsed.ec!=std::errc{}||
+           parsed.ptr!=e.value.data()+e.value.size()||revision!=state.text_cursor_end_revision)
+            return reject("Stale or invalid text hover");
+        s.app.text_hover(c,static_cast<std::size_t>(e.amount),revision);break;
+    }
     case EventKind::edit: {
         if(c.kind!=ui::Kind::text||c.read_only)return reject("Control does not accept text edits");
         auto text=e.value;

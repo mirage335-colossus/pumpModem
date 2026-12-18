@@ -55,6 +55,7 @@ import Rev.Core.Rect;
 import Rev.Core.Observable;
 import Rev.Primitive.Video;
 import Rev.Primitive.Lines;
+import Rev.Primitive.Text;
 import Rev.Graphics.Texture;
 import Rev.Graphics.Canvas;
 
@@ -173,6 +174,11 @@ struct Editor : theme::RevText {
     std::uint64_t cursor_end_revision=0;
     std::uint64_t history_revision=0;
     std::string transient_text;
+    bool styled_text=false;
+    std::vector<ui::TextSpan> spans;
+    std::array<std::unique_ptr<Rev::Primitives::Text>,4> styled_glyphs;
+    std::function<void(std::size_t,std::uint64_t)> hovered;
+    std::uint64_t styled_revision=0;
     RevPlatform& platform;
     std::function<void(std::string)> changed;
     std::function<void()> submit;
@@ -206,7 +212,10 @@ struct Editor : theme::RevText {
         }
     }
     void computePrimitives(re::Event& event) override {
+        const bool selection_only=read_only;
+        if(selection_only)editable=true;
         re::Text::computePrimitives(event);
+        if(selection_only)editable=false;
         if(showing_transient()&&!line->lines.empty()) {
             // A readout has no caret or selection. Preserve both internally.
             line->lines.clear();line->compute();
@@ -252,6 +261,79 @@ struct Editor : theme::RevText {
                 caret?1.0f:theme::text_selection_opacity);
         }
         if(!line->lines.empty())line->compute();
+        if(styled_text) {compute_styled_glyphs();styled_revision=cursor_end_revision;}
+    }
+    void apply_spans(bool enabled,const std::vector<ui::TextSpan>& value) {
+        if(styled_text==enabled&&spans==value)return;
+        styled_text=enabled;spans=value;
+        style->background.color=theme::rev_color(enabled?theme::auth_background:theme::widget_rgb(theme::WidgetRole::canvas,theme::rev_color_enabled));
+        dirty.style=true;
+    }
+    void compute_styled_glyphs() {
+        if(!font)return;
+        for(auto& glyphs:styled_glyphs) {
+            if(!glyphs)glyphs=std::make_unique<Rev::Primitives::Text>(shared->canvas);
+            glyphs->fontResource=text->fontResource;glyphs->fontSize=text->fontSize;
+            glyphs->data->opacity=resolved.opacity;glyphs->lines.clear();
+        }
+        const auto rgba=[](theme::Rgb rgb) {
+            return Rev::Primitives::Text::Data::Color{rgb.red/255.0f,rgb.green/255.0f,rgb.blue/255.0f,1};
+        };
+        styled_glyphs[0]->data->color=text->data->color;
+        styled_glyphs[1]->data->color=rgba(theme::unsigned_text);
+        styled_glyphs[2]->data->color=rgba(theme::auth_text);
+        styled_glyphs[3]->data->color=rgba(theme::auth_outline);
+        const auto saved_cursor=cursor;
+        const float outline=1.0f/std::max(.25f,shared->canvas->details.scale);
+        for(const auto& row:text->lines) {
+            if(row.content.empty()||row.rect.y+row.rect.h<rect.y||row.rect.y>rect.y+rect.h)continue;
+            const auto row_end=row.start+row.content.size();
+            std::size_t at=row.start;
+            while(at<row_end) {
+                std::size_t end=row_end,group=0;
+                for(const auto& span:spans) {
+                    if(span.end<=at||span.begin>=row_end||span.begin>=span.end)continue;
+                    if(span.begin>at) {end=std::min(end,span.begin);continue;}
+                    end=std::min(end,span.end);
+                    group=span.key.empty()?1:2;break;
+                }
+                end=static_cast<std::size_t>(ui::text_boundary(content.get(),static_cast<int>(end)));
+                if(end<=at)break;
+                cursor=static_cast<int>(at);const float x=cursorOffsetOnLine(row);
+                cursor=static_cast<int>(end);const float width=cursorOffsetOnLine(row)-x;
+                Rev::Primitives::Text::Line piece{row.content.substr(at-row.start,end-at),at,end-1,
+                    {row.rect.x+x,row.rect.y,width,row.rect.h}};
+                styled_glyphs[group]->lines.push_back(piece);
+                if(group==2)for(const auto offset:std::array<std::pair<int,int>,8>{{{-1,-1},{0,-1},{1,-1},{-1,0},{1,0},{-1,1},{0,1},{1,1}}}) {
+                    auto edge=piece;edge.rect.x+=offset.first*outline;edge.rect.y+=offset.second*outline;
+                    styled_glyphs[3]->lines.push_back(std::move(edge));
+                }
+                at=end;
+            }
+        }
+        cursor=saved_cursor;
+        for(auto& glyphs:styled_glyphs)glyphs->compute();
+    }
+    void draw(re::Event& event) override {
+        if(!styled_text||!styled_glyphs[0]) {
+            if(!read_only)return theme::RevText::draw(event);
+            re::Box::draw(event);text->draw();if(targetFlags.focus)line->draw();return;
+        }
+        re::Box::draw(event);
+        styled_glyphs[3]->draw();
+        for(std::size_t i=0;i<3;++i)styled_glyphs[i]->draw();
+        if(targetFlags.focus)line->draw();
+    }
+    void mouseMove(re::Event& event) override {
+        theme::RevText::mouseMove(event);
+        if(!styled_text||!hovered||targetFlags.disabled||!font||styled_revision!=cursor_end_revision||content.get()!=strContent)return;
+        for(auto& row:text->lines)if(event.mouse.pos.y>=row.rect.y&&event.mouse.pos.y<row.rect.y+row.rect.h&&
+                event.mouse.pos.x>=row.rect.x&&event.mouse.pos.x<row.rect.x+row.rect.w) {
+            auto position=std::clamp(getCursorPosOnLine(row,event.mouse.pos.x),0,static_cast<int>(content.get().size()));
+            const auto saved=cursor;cursor=position;
+            if(row.rect.x+cursorOffsetOnLine(row)>event.mouse.pos.x)position=boundary(content.get(),position-1);
+            cursor=saved;hovered(static_cast<std::size_t>(position),styled_revision);return;
+        }
     }
     static int boundary(const std::string& value,int position) {
         return ui::text_boundary(value,position);
@@ -371,11 +453,30 @@ struct BitmapView : theme::RevBox {
     BitmapSource snapshot;
     bool color,needs_upload=true;
     unsigned width=0,height=0;
+    std::uint64_t revision=0;
     std::function<float()> scale;
+    std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t)> pointer;
     BitmapView(re::Element* parent,bool colored,std::function<float()> dpi)
         :theme::RevBox(parent),video(new Rev::Primitives::Video(shared->canvas)),color(colored),scale(std::move(dpi)) {}
     ~BitmapView() override {delete video;}
-    void set(BitmapSource value) {snapshot=std::move(value);needs_upload=true;}
+    void set(BitmapSource value,std::uint64_t generation=0) {snapshot=std::move(value);revision=generation;needs_upload=true;}
+    bool send_pointer(re::Event& event,bool click) {
+        if(!pointer||targetFlags.disabled||needs_upload)return false;
+        const auto area=pixel_rect();const float dpi=scale();
+        const double x=event.mouse.pos.x*dpi-area.x,y=event.mouse.pos.y*dpi-area.y;
+        if(!std::isfinite(x)||!std::isfinite(y)||x<0||y<0||x>=area.w||y>=area.h||area.w<=0||area.h<=0)return false;
+        if(area.w!=static_cast<float>(width)||area.h!=static_cast<float>(height))return false;
+        pointer(static_cast<unsigned>(x),static_cast<unsigned>(y),static_cast<unsigned>(area.w),static_cast<unsigned>(area.h),click,revision);
+        return true;
+    }
+    void mouseDown(re::Event& event) override {
+        if(event.mouse.lb&&send_pointer(event,true)) {event.propagate=false;return;}
+        theme::RevBox::mouseDown(event);
+    }
+    void mouseMove(re::Event& event) override {
+        theme::RevBox::mouseMove(event);
+        if(send_pointer(event,event.mouse.lb))event.propagate=false;
+    }
     Rev::Core::Rect drawing_rect() const {
         return {rect.x+resolved.pad.l.val,rect.y+resolved.pad.t.val,
             std::max(0.0f,rect.w-resolved.pad.l.val-resolved.pad.r.val),
@@ -802,6 +903,71 @@ struct OverlayView {
     ~OverlayView() {*alive=false;}
 };
 
+class DetachedMonitor final : public Rev::Window {
+    Application& application;
+    DetachedMonitorPresentation presentation;
+    BitmapView* plot=nullptr;
+    re::Text* heading=nullptr;
+    re::Text* caption=nullptr;
+    Editor* readout=nullptr;
+    re::Button* quarantine=nullptr;
+public:
+    DetachedMonitor(std::vector<void*>& windows,Application& app,RevPlatform& platform,
+            DetachedMonitorPresentation descriptor,bool color)
+        :Rev::Window(windows,{.name=descriptor.title,.size={720,560,{440,320},{0,0}}}),
+         application(app),presentation(std::move(descriptor)) {
+        if(details.scale!=1) {
+            window->setSize(static_cast<int>(std::ceil(720*details.scale)),static_cast<int>(std::ceil(560*details.scale)));
+            Rev::Window::onResize(window->size.w,window->size.h);
+        }
+        setMinimumSize(440,320);
+        style->background.color=theme::rev_color(theme::WidgetRole::canvas);
+        heading=new theme::RevText(this,presentation.readout_label,{&plainText});
+        readout=new Editor(this,false,4096,platform);
+        readout->editable=false;readout->read_only=true;
+        readout->error=[this](std::string error){application.report_error(std::move(error));};
+        quarantine=new theme::RevButton(this,re::Button::Params::Secondary(presentation.quarantine_label));
+        quarantine->tabStop=true;
+        quarantine->onClick([this](re::Event&){application.detached_monitor_quarantine();});
+        plot=new BitmapView(this,color,[this]{return details.scale;});
+        plot->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
+            application.bitmap_pointer(presentation.plot,x,y,width,height,click,revision,true);
+        };
+        caption=new theme::RevText(this,"",{&smallText});
+        layout_monitor();apply(presentation);show();refresh(event);
+    }
+    void layout_monitor() {
+        if(!plot)return;
+        constexpr int margin=12,gap=8,field=30,label=22;
+        const int width=details.size.width,height=details.size.height,button=std::min(210,(width-3*margin)/2);
+        place(heading,{margin,margin,width-2*margin,label});
+        place(readout,{margin,margin+label,width-3*margin-button,field});
+        place(quarantine,{width-margin-button,margin+label,button,field});
+        const int top=margin+label+field+gap;
+        place(plot,{margin,top,width-2*margin,std::max(1,height-top-label-margin)});
+        place(caption,{margin,height-label-margin,width-2*margin,label});
+        shared->layoutDirty=true;
+    }
+    void apply(const DetachedMonitorPresentation& descriptor) {
+        presentation=descriptor;setTitle(presentation.title);
+        heading->content=presentation.readout_label;
+        quarantine->labelText->content=presentation.quarantine_label;
+        quarantine->setDisabled(!presentation.quarantine_enabled||application.closing());
+        if(presentation.readout!=ui::Field::count) {
+            const auto& state=application.field(presentation.readout);
+            readout->apply(state.text,state.text_cursor_end_revision,state.text_history_revision);
+        }
+        const auto next=application.bitmap(presentation.plot,plot->sample_width());
+        if(next.revision!=plot->revision)plot->set(next.source,next.revision);
+        caption->content=next.caption;
+        caption->style->text.color=theme::rev_color(theme::text_rgb(next.caption_tone,theme::rev_color_enabled,true));
+        refresh(event);
+    }
+    void onResize(int width,int height) override {Rev::Window::onResize(width,height);layout_monitor();}
+    void onScale(float scale) override {Rev::Window::onScale(scale);setMinimumSize(440,320);layout_monitor();}
+    void onClose(bool& reject) override {reject=true;application.close_detached_monitor();}
+};
+
 class RevApp : public Rev::Window {
 public:
     Application application;
@@ -929,6 +1095,7 @@ public:
         }
     };
     std::vector<void*>* group;
+    std::unique_ptr<DetachedMonitor> monitor;
     ui::ServiceQueue services;
     re::Box* dialog=nullptr;
     re::Box* modal=nullptr;
@@ -999,7 +1166,7 @@ public:
         create_controls(declarations,bindings);
         select_page(launch.page);application.start();apply();layout_desktop();show();refresh(event);
     }
-    ~RevApp() override {*document_registry_alive=false;application.close();}
+    ~RevApp() override {*document_registry_alive=false;monitor.reset();window->tryMakeContextCurrent();application.close();}
     void draw(re::Event& e) override {
         if(!native_callback_depth&&!retired_overlays.empty()) {
             retired_overlays.clear();shared->layoutDirty=true;
@@ -1259,6 +1426,7 @@ public:
                 case ui::Kind::label:break;
                 case ui::Kind::text:
                     b.editor=new Editor(container,c.multiline,c.byte_limit,platform,c.document_only&&c.multiline);
+                    b.editor->hovered=callback(lifetime,alive,[this,control=&c](std::size_t offset,std::uint64_t revision){application.text_hover(*control,offset,revision);});
                     b.editor->changed=callback(lifetime,alive,[this,control=&c](std::string text){application.edit(*control,std::move(text));});
                     b.editor->error=callback(lifetime,alive,[this](std::string error){application.report_error(std::move(error));});
                     b.editor->submit_event=callback(lifetime,alive,[this,control=&c](re::Event& event){return application.submit(*control,event.keyboard.ctrl,event.keyboard.shift);});
@@ -1287,6 +1455,9 @@ public:
                     break;
                 case ui::Kind::bitmap:
                     b.bitmap=new BitmapView(container,launch.color,callback(lifetime,alive,[this]{return details.scale;}));
+                    if(c.pointer_coordinates)b.bitmap->pointer=callback(lifetime,alive,[this,control=&c,container](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
+                        if(allows_input(container))application.bitmap_pointer(*control,x,y,width,height,click,revision);
+                    });
                     if(geometry.has_caption)b.caption=new theme::RevText(container,"",{&smallText});break;
                 case ui::Kind::scrollbar:
                     b.scrollbar=new ScrollbarView(container,c.click!=ui::Command::none);
@@ -1471,7 +1642,17 @@ public:
         if(overlay_view)relayout=apply_controls(overlay_view->bindings,overlay_view->definition->controls)||relayout;
         if(relayout)layout_desktop();
         update_plots();update_documents();services.synchronize(application.take_services(),application.closing());process_services();
+        update_monitor();
         application.set_service_active(dialog!=nullptr);apply_layers();refresh(event);
+    }
+    void update_monitor() {
+        const auto descriptor=application.detached_monitor();
+        if(!descriptor||application.closing()) {monitor.reset();window->tryMakeContextCurrent();return;}
+        if(!monitor)monitor=std::make_unique<DetachedMonitor>(*group,application,platform,*descriptor,launch.color);
+        else monitor->apply(*descriptor);
+        // Native windows use separate drawing contexts, even though glyph and
+        // texture resources are shared. Resume the main window explicitly.
+        window->tryMakeContextCurrent();
     }
     void apply_window_sizing() {
         const auto sizing=application.window_sizing();
@@ -1539,6 +1720,7 @@ public:
                 else help_text->content=b.control.help;
             }
             if(b.editor){b.editor->limit=b.control.byte_limit;b.editor->read_only=b.control.read_only;
+                b.editor->apply_spans(b.control.styled_text,value.spans);
                 b.editor->scroll_content=b.control.multiline&&(b.control.document_only||b.control.read_only||
                     b.control.follow_tail||b.control.scrollable);
                 b.editor->apply(ui::editor_text(value,view.enabled),value.text_cursor_end_revision,
@@ -1581,7 +1763,7 @@ public:
             const auto geometry=application.control_layout(binding.control,details.size.width,details.size.height,controls);
             if(!ui::drawable(geometry.widget))continue;
             const auto presentation=application.bitmap(binding.control,binding.bitmap->sample_width());
-            if(binding.presentation.update_bitmap(binding.control.bitmap,presentation.revision))binding.bitmap->set(presentation.source);
+            if(binding.presentation.update_bitmap(binding.control.bitmap,presentation.revision))binding.bitmap->set(presentation.source,presentation.revision);
             if(binding.label)binding.label->content=presentation.title;
             if(binding.caption) {
                 binding.caption->content=presentation.caption;

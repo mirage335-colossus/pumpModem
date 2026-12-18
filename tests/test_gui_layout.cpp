@@ -70,12 +70,14 @@ void legacy_compact_geometry() {
         const auto squelch=layout[Slot::legacy_squelch];
         const auto volume=layout[Slot::legacy_volume];
         check(transcript.x==margin&&draft.x==margin&&transcript.w==draft.w&&
-              transcript.y==112&&draft.y==transcript.y+transcript.h+24&&
-              draft.h>=78&&draft.h<=150&&draft.y+draft.h==size.h-104,
+              transcript.y==258&&draft.y==transcript.y+transcript.h+24&&
+              draft.h>=70&&draft.h<=150&&draft.y+draft.h==size.h-104,
               "Legacy text panes must share a compact left column with a clear title gap");
-        check(waterfall.x==transcript.x+transcript.w+18&&waterfall.y==112&&
-              waterfall.x+waterfall.w==size.w-margin&&waterfall.y+waterfall.h==size.h-104&&
-              waterfall.h>=size.h-216,
+        const auto hovered=layout[Slot::legacy_hovered_key],quarantine=layout[Slot::legacy_quarantine_key];
+        check(waterfall.x==transcript.x+transcript.w+10&&waterfall.y==transcript.y&&
+              waterfall.x+waterfall.w==size.w-margin&&waterfall.y+waterfall.h+26<=hovered.y&&
+              hovered.y+hovered.h==size.h-104&&hovered.x+hovered.w<quarantine.x&&
+              quarantine.x+quarantine.w==size.w-margin,
               "Legacy waterfall must use the right column and grow with the window");
         check(device.x==margin&&device.y==size.h-80&&device.x+device.w+18==squelch.x&&
               squelch.x+squelch.w==size.w-margin&&waterfall.y+waterfall.h<device.y-label_height&&
@@ -84,9 +86,24 @@ void legacy_compact_geometry() {
         for(const auto slot:{Slot::legacy_profile,Slot::legacy_carrier,Slot::legacy_mono,
                              Slot::legacy_transmit,Slot::legacy_transcript,Slot::legacy_text,
                              Slot::legacy_waterfall,Slot::legacy_device,Slot::legacy_squelch,
-                             Slot::legacy_status,Slot::legacy_volume,Slot::legacy_exclusive})
+                             Slot::legacy_status,Slot::legacy_volume,Slot::legacy_exclusive,
+                             Slot::legacy_callsign,Slot::legacy_signature,Slot::legacy_receive_keys,
+                             Slot::legacy_historical_search,Slot::legacy_send_key,Slot::legacy_send_selected,
+                             Slot::legacy_hide_messages,Slot::legacy_block_unsigned,Slot::legacy_monitor,
+                             Slot::legacy_hovered_key,Slot::legacy_quarantine_key,
+                             Slot::legacy_keys_directory,Slot::legacy_open_keys,Slot::legacy_identity,
+                             Slot::legacy_trust_callsign,Slot::legacy_generate_keys,Slot::legacy_cipher,
+                             Slot::legacy_filter,Slot::legacy_filter_text,Slot::legacy_not_filter,
+                             Slot::legacy_check_all,Slot::legacy_uncheck_all,Slot::legacy_quarantine_all,
+                             Slot::legacy_key_list,Slot::legacy_key_notice,Slot::legacy_approve_key,Slot::legacy_reject_key})
             check(contains(size,layout[slot])&&layout[slot].w>0&&layout[slot].h>0,
                   "Legacy control falls outside its compact, default, or maximized window");
+        const auto list=layout[Slot::legacy_key_list],notice=layout[Slot::legacy_key_notice];
+        check(list.h>=170&&list.y+list.h<=notice.label_above().y&&
+              notice.y+notice.h<layout[Slot::legacy_approve_key].y&&
+              layout[Slot::legacy_filter_text].label_above().y>=
+                  layout[Slot::legacy_identity].y+layout[Slot::legacy_identity].h,
+              "Legacy trust controls must preserve list, notice, and confirmation space");
     }
 }
 void fast_responsive_geometry() {

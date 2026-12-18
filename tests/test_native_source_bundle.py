@@ -36,6 +36,7 @@ class NativeSourceBundleTests(unittest.TestCase):
             "cmake/XzReceiveHardening.cmake": "# overlay\n",
             "cmake/TriadVulkan.cmake": "# native Vulkan accelerator\n",
             "cmake/MatrixVulkan.cmake": "# Matrix accelerator\n",
+            "cmake/LegacyFT.cmake": "# Legacy FT\n",
             **{"tools/" + name: "" for name in bundle._PROBE_TOOLS},
             **{name: "" for name in bundle._TEST_SOURCES},
             "tools/build_capacity.py": "def usable_cpus(): return 1\n",
@@ -58,6 +59,7 @@ class NativeSourceBundleTests(unittest.TestCase):
             "third_party/qrcodegen/qrcodegen.cpp": "// vendored\n",
             "third_party/qrcodegen/qrcodegen.hpp": "#pragma once\n",
             **{name: "Fixture license\n" for name in bundle._SIGNATURE_METADATA},
+            **{name: "Fixture FT dependency\n" for name in (*bundle._FT_METADATA, *bundle._FT_BUILD_FILES)},
             "third_party/sqisign/src/sqisign.c": "int fixture(void) { return 0; }\n",
             "third_party/sqisign/src/signature/ref/lvlx/encode_secret.c": "/* vendored implementation */\n",
             "third_party/fast-signatures/ml-dsa/mldsa/mldsa_native.c": "int fixture(void) { return 0; }\n",
@@ -163,6 +165,15 @@ class NativeSourceBundleTests(unittest.TestCase):
         self.assertIn("third_party/vkfft/vkFFT/vkFFT.h", names)
         self.assertIn("third_party/vkfft/LICENSE", names)
         self.assertIn("src/matrix/scoring_vulkan.cpp", names)
+        self.assertIn("cmake/LegacyFT.cmake", names)
+        for source in (*bundle._FT_METADATA, *bundle._FT_BUILD_FILES):
+            self.assertIn(source, names)
+
+    def test_rejects_incomplete_ft_dependency(self):
+        missing = self.root / "third_party/ft8_lib/ft8/decode.c"
+        missing.unlink()
+        with self.assertRaisesRegex(bundle.BundleError, "ft8_lib/ft8/decode.c"):
+            bundle.create_bundle(self.root, self.base / "missing-ft.tar.gz")
 
     def test_rejects_modified_or_disallowed_vkfft_inventory(self):
         header = self.root / "third_party/vkfft/vkFFT/vkFFT.h"
@@ -194,6 +205,18 @@ class NativeSourceBundleTests(unittest.TestCase):
                     shipped = next((path for path in candidates if path in names), None)
                     self.assertIsNotNone(shipped, f"Bundle omits {header!r} included by {source}")
                     pending.append(shipped)
+
+    def test_ft_dependency_has_quoted_header_closure(self):
+        out = self.base / "ft-project.tar.gz"
+        bundle.create_bundle(MODULE.parents[1], out)
+        with tarfile.open(out, "r:gz") as tar:
+            names = set(tar.getnames())
+            for source in bundle._FT_BUILD_FILES:
+                with tar.extractfile(source) as member:
+                    includes = re.findall(rb'^\s*#\s*include\s*"([^"\r\n]+)"', member.read(), re.MULTILINE)
+                for header in includes:
+                    path = posixpath.normpath(posixpath.join(posixpath.dirname(source), header.decode("ascii")))
+                    self.assertIn(path, names, f"Bundle omits {header!r} included by {source}")
 
     def test_rejects_replacement_after_inventory(self):
         outside = self.base / "outside.cpp"

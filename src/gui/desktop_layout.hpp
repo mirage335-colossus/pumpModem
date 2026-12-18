@@ -94,6 +94,12 @@ enum class Slot {
     matrix_suite_carrier_4, matrix_suite_carrier_5, matrix_suite_carrier_6, matrix_suite_carrier_7,
     matrix_suite_fhss_7, matrix_suite_dwell_7, matrix_suite_loss_7, matrix_suite_ssb_filter,
     matrix_attach_file, matrix_save_file, matrix_previous_text_page, matrix_next_text_page, matrix_toggle_signal_text, matrix_file_draft,
+    legacy_callsign, legacy_signature, legacy_receive_keys, legacy_historical_search,
+    legacy_send_key, legacy_send_selected, legacy_hide_messages, legacy_block_unsigned, legacy_monitor,
+    legacy_hovered_key, legacy_quarantine_key, legacy_keys_directory, legacy_open_keys,
+    legacy_identity, legacy_trust_callsign, legacy_generate_keys, legacy_cipher, legacy_filter, legacy_filter_text,
+    legacy_not_filter, legacy_check_all, legacy_uncheck_all, legacy_quarantine_all,
+    legacy_key_list, legacy_key_notice, legacy_approve_key, legacy_reject_key,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -708,26 +714,55 @@ struct DesktopLayout {
         out[Slot::fast_suite_channels]={suite_x,suite_actions_y+action_height+suite_gap,suite_width,action_height};
         constexpr int suite_log_y=suite_actions_y+2*action_height+2*suite_gap+label_height;
         out[Slot::fast_suite_log]={suite_x,suite_log_y,suite_width,std::max(0,suite_bottom-suite_inset-suite_log_y)};
-        // Keep the waterfall beside the text terminal. Extra height is more
-        // valuable for monitoring and transcript history than for the draft.
-        out[Slot::legacy_profile]={margin,60,240,field_height};
-        out[Slot::legacy_carrier]={276,60,170,field_height};
-        out[Slot::legacy_mono]={464,60,156,field_height};
-        out[Slot::legacy_transmit]={width-margin-150,59,150,action_height};
-        constexpr int legacy_body_y=112,legacy_gap=18,draft_label_gap=24;
+        // Legacy controls are below the tabs. The transcript and spectrum grow
+        // together, while key management has its own page and scrollable list.
+        constexpr int legacy_gap=10,draft_label_gap=24;
+        const int legacy_width=width-2*margin;
+        const auto legacy_row=[&](int y,std::initializer_list<std::pair<Slot,int>> items) {
+            int x=margin;
+            for(const auto& [slot,w]:items) {out[slot]={x,y,w,field_height};x+=w+legacy_gap;}
+        };
+        const int extra_width=std::clamp(width-legacy_min_width,0,150);
+        legacy_row(112,{{Slot::legacy_profile,145+extra_width/2},{Slot::legacy_carrier,130+extra_width/4},
+                        {Slot::legacy_mono,145+extra_width/4}});
+        out[Slot::legacy_send_key]={width-margin-390,111,230,action_height};
+        out[Slot::legacy_transmit]={width-margin-150,111,150,action_height};
+        legacy_row(162,{{Slot::legacy_callsign,190},{Slot::legacy_signature,108},
+            {Slot::legacy_receive_keys,240},{Slot::legacy_historical_search,250}});
+        legacy_row(203,{{Slot::legacy_hide_messages,126},{Slot::legacy_block_unsigned,146},
+            {Slot::legacy_monitor,232},{Slot::legacy_send_selected,310}});
+        constexpr int legacy_body_y=258;
         const int legacy_body_bottom=height-104;
-        const int legacy_text_width=(fast_width-legacy_gap)*3/5;
+        const int legacy_text_width=(legacy_width-legacy_gap)*54/100;
         const int legacy_plot_x=margin+legacy_text_width+legacy_gap;
-        const int legacy_draft_height=std::clamp((legacy_body_bottom-legacy_body_y)/4,78,150);
+        const int legacy_plot_width=width-margin-legacy_plot_x;
+        const int legacy_draft_height=std::clamp((legacy_body_bottom-legacy_body_y)/4,70,150);
         const int legacy_draft_y=legacy_body_bottom-legacy_draft_height;
-        out[Slot::legacy_device]={margin,height-80,fast_width-258,field_height};
+        out[Slot::legacy_device]={margin,height-80,legacy_width-258,field_height};
         out[Slot::legacy_squelch]={width-margin-240,height-80,240,field_height};
         out[Slot::legacy_transcript]={margin,legacy_body_y,legacy_text_width,legacy_draft_y-draft_label_gap-legacy_body_y};
         out[Slot::legacy_text]={margin,legacy_draft_y,legacy_text_width,legacy_draft_height};
-        out[Slot::legacy_waterfall]={legacy_plot_x,legacy_body_y,width-margin-legacy_plot_x,legacy_body_bottom-legacy_body_y};
-        out[Slot::legacy_status]={margin,height-31,volume_x-audio_gap-margin,24};
+        out[Slot::legacy_waterfall]={legacy_plot_x,legacy_body_y,legacy_plot_width,legacy_body_bottom-legacy_body_y-53};
+        const int legacy_quarantine_width=std::min(186,legacy_plot_width/2);
+        out[Slot::legacy_hovered_key]={legacy_plot_x,legacy_body_bottom-field_height,
+            legacy_plot_width-legacy_quarantine_width-legacy_gap,field_height};
+        out[Slot::legacy_quarantine_key]={width-margin-legacy_quarantine_width,legacy_body_bottom-action_height,
+            legacy_quarantine_width,action_height};
         out[Slot::legacy_volume]={volume_x,height-31,volume_width,field_height};
         out[Slot::legacy_exclusive]={exclusive_x,height-31,exclusive_width,field_height};
+        out[Slot::legacy_status]={margin,height-31,volume_x-audio_gap-margin,24};
+
+        out[Slot::legacy_keys_directory]={margin,112,legacy_width-200,field_height};
+        out[Slot::legacy_open_keys]={width-margin-190,111,190,action_height};
+        legacy_row(162,{{Slot::legacy_trust_callsign,190},{Slot::legacy_identity,185+extra_width},
+            {Slot::legacy_cipher,210},{Slot::legacy_generate_keys,210}});
+        out[Slot::legacy_generate_keys].h=action_height;
+        legacy_row(211,{{Slot::legacy_filter,80},{Slot::legacy_filter_text,175},{Slot::legacy_not_filter,122},
+            {Slot::legacy_check_all,102},{Slot::legacy_uncheck_all,112},{Slot::legacy_quarantine_all,164}});
+        out[Slot::legacy_key_list]={margin,265,legacy_width,std::max(55,height-430)};
+        out[Slot::legacy_key_notice]={margin,height-139,legacy_width-12,49};
+        out[Slot::legacy_approve_key]={margin,height-80,160,action_height};
+        out[Slot::legacy_reject_key]={margin+170,height-80,160,action_height};
         // Generic document/fixture fallback. Modem applications pass their
         // own page viewport without changing the surviving slotted controls.
         out[Slot::tabs] = {margin, tabs_y, width - 2 * margin, std::max(0,page_bottom-tabs_y)};

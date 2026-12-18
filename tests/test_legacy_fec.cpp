@@ -1,0 +1,189 @@
+#include "datapump/legacy/auth.hpp"
+#include "datapump/legacy/fec.hpp"
+#include "datapump/legacy/modem.hpp"
+#include "datapump/legacy/sqi.hpp"
+#include "legacy_simulation.hpp"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <fstream>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace datapump::legacy::auth;
+void check(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
+template<class F> void rejects(F action,const char* message) {
+    try {action();}catch(const std::exception&) {return;}
+    throw std::runtime_error(message);
+}
+std::string random_hex(std::size_t bytes,std::uint32_t& state) {
+    constexpr char digits[]="0123456789abcdef";std::string result;
+    for(std::size_t i=0;i<bytes;++i) {state^=state<<13;state^=state>>17;state^=state<<5;const auto byte=state&255;result+=digits[byte>>4];result+=digits[byte&15];}
+    return result;
+}
+std::string canonical(std::size_t length,bool key=false) {
+    std::uint32_t state=0x475f2331;
+    const auto signer=random_hex(32,state),nonce=random_hex(16,state),body=random_hex(length,state),pub=random_hex(83,state),signature=random_hex(200,state);
+    return std::string(key?"DPL1.K.":"DPL1.T.")+signer+'.'+nonce+'.'+body+(key?'.'+pub:"")+'.'+signature;
+}
+std::vector<std::string> groups(std::string_view wire) {
+    std::vector<std::string> result;
+    for(std::size_t begin=5;begin<=wire.size();) {
+        const auto dot=wire.find('.',begin);result.emplace_back(wire.substr(begin,dot==wire.npos?dot:dot-begin));
+        if(dot==wire.npos)break;
+        begin=dot+1;
+    }
+    return result;
+}
+std::string assemble(const std::vector<std::string>& groups) {
+    std::string wire="DPF1";for(const auto& group:groups)wire+='.'+group;return wire;
+}
+void vectors() {
+    for(const auto size:{1u,23u,147u,198u,199u,1000u,8192u}) {
+        const auto original=canonical(size),wire=protect(original);
+        check(wire.starts_with("DPF1.")&&wire.size()<=protected_wire_limit,"FEC wire framing or bound changed");
+        check(wire.find('\n')==wire.npos&&wire.find('\r')==wire.npos,"FEC emitted a line delimiter");
+        check(recover(wire)==original,"FEC canonical text round trip failed");
+    }
+    const auto original=canonical(64,true);
+    check(recover(protect(original))==original,"FEC canonical public-key round trip failed");
+    rejects([]{protect("DPL1.T.00");},"FEC accepted malformed DPL1");
+    rejects([]{recover(std::string(protected_wire_limit+1,'a'));},"FEC accepted overlong wire");
+    rejects([]{recover("DPF1.");},"FEC accepted no codeword");
+    auto uppercase=canonical(2);uppercase[7]='F';
+    rejects([&]{protect(uppercase);},"FEC accepted noncanonical uppercase hex");
+}
+void disturbances() {
+    const auto original=canonical(350),wire=protect(original);const auto pristine=groups(wire);
+    // Two independently damaged 24-byte groups use the full 48 erasures.
+    for(const auto first:{0u,3u,9u}) {
+        auto damaged=pristine;damaged[first][8]='!';damaged[first+1][13]='!';
+        check(recover(assemble(damaged))==original,"FEC failed two substituted groups");
+        damaged=pristine;damaged[first].erase(8,1);damaged[first+1].insert(12,"a");
+        check(recover(assemble(damaged))==original,"FEC failed a character deletion and insertion");
+    }
+    auto damaged=pristine;damaged.erase(damaged.begin()+3,damaged.begin()+5);
+    check(recover(assemble(damaged))==original,"FEC failed two completely missing groups");
+    damaged=pristine;damaged[3]+=damaged[4];damaged.erase(damaged.begin()+4);
+    check(recover(assemble(damaged))==original,"FEC failed one lost separator");
+    damaged=pristine;damaged[3].insert(12,".");
+    check(recover(assemble(damaged))==original,"FEC failed one inserted separator");
+    damaged=pristine;damaged.push_back(pristine[3]);
+    check(recover(assemble(damaged))==original,"FEC duplicated valid group changed content");
+    std::reverse(damaged.begin(),damaged.end());
+    check(recover(assemble(damaged))==original,"FEC reordered independent groups failed");
+    damaged=pristine;damaged[1]="!";damaged[2]="!";damaged[3]="!";
+    rejects([&]{recover(assemble(damaged));},"FEC accepted 72 erasures beyond its parity");
+    damaged=pristine;damaged.resize(11);
+    rejects([&]{recover(assemble(damaged));},"FEC accepted a truncated whole block");
+    damaged=pristine;const auto other=groups(protect(canonical(351)));damaged[3]=other[3];
+    check(recover(assemble(damaged))==original,"FEC failed a stale independently checksummed group");
+}
+void authenticated_roundtrip() {
+    namespace fs=std::filesystem;
+    struct Temporary {
+        fs::path directory=fs::temp_directory_path()/("pump-legacy-fec-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        Temporary() {check(fs::create_directory(directory),"FEC test directory already exists");}
+        ~Temporary() {std::error_code error;fs::remove_all(directory,error);}
+    } temporary;
+    Keyring sender(temporary.directory/"sender"),receiver(temporary.directory/"receiver");
+    const auto key=sender.generate("N0FEC","2026-12-18");
+    const auto announcement=sender.sign_public_key(key.id,key.id);
+    auto damaged=groups(protect(announcement));damaged[2].erase(10,1);damaged[4].insert(12,"a");
+    auto offer=receiver.receive(recover(assemble(damaged)),true);
+    check(offer.offer.has_value()&&!offer.authenticated,"Corrected key skipped explicit trust approval");
+    receiver.approve(*offer.offer);
+    const auto signed_text=sender.sign_text(key.id,"CQ N0FEC corrected signed text");
+    damaged=groups(protect(signed_text));damaged[1].erase(8,1);damaged[3][14]='!';
+    const auto received=receiver.receive(recover(assemble(damaged)),false);
+    check(received.authenticated&&received.text=="CQ N0FEC corrected signed text"&&received.key_id==key.id,
+        "Corrected signed text failed actual keyring signature verification");
+}
+std::string bytes_hex(std::span<const unsigned char> bytes) {
+    constexpr char digits[]="0123456789abcdef";std::string text;
+    for(auto b:bytes) {text+=digits[b>>4];text+=digits[b&15];}return text;
+}
+std::string compact_reference(std::string_view canonical) {
+    // Measurement-only uncoded control using the identical field packing and
+    // six-bit alphabet. It is not an advertised receive protocol.
+    std::vector<std::string_view> parts;
+    while(true) {const auto dot=canonical.find('.');parts.push_back(canonical.substr(0,dot));if(dot==canonical.npos)break;canonical.remove_prefix(dot+1);}
+    std::vector<unsigned char> bytes{static_cast<unsigned char>(parts[1][0]),
+        static_cast<unsigned char>(parts[4].size()/2/256),static_cast<unsigned char>(parts[4].size()/2)};
+    const auto digit=[](char c){return static_cast<unsigned>(c<='9'?c-'0':c-'a'+10);};
+    for(std::size_t part=2;part<parts.size();++part)for(std::size_t i=0;i<parts[part].size();i+=2)
+        bytes.push_back(static_cast<unsigned char>((digit(parts[part][i])<<4)|digit(parts[part][i+1])));
+    constexpr std::string_view alphabet="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/";
+    std::string out="DPU1.";unsigned accumulator=0,bits=0;
+    for(auto b:bytes) {accumulator=(accumulator<<8)|b;bits+=8;while(bits>=6) {bits-=6;out+=alphabet[(accumulator>>bits)&63];}}
+    if(bits)out+=alphabet[(accumulator<<(6-bits))&63];
+    return out;
+}
+void measure(const char* fixture=nullptr) {
+    using namespace datapump::legacy;
+    const auto started=std::chrono::steady_clock::now();
+    const std::string message="CQ N0CALL signed radio check";
+    sqi::Public pub{};sqi::Signature signature{};std::string original;
+    std::ifstream saved;if(fixture)saved.open(fixture);
+    if(saved) {
+        std::string public_hex;std::getline(saved,public_hex);std::getline(saved,original);
+        check(public_hex.size()==166&&original.starts_with("DPL1.T."),"invalid measurement fixture");
+        const auto digit=[](char c){return static_cast<unsigned>(c<='9'?c-'0':c-'a'+10);};
+        for(std::size_t i=0;i<pub.size();++i)pub[i]=static_cast<unsigned char>((digit(public_hex[2*i])<<4)|digit(public_hex[2*i+1]));
+        const auto sig=std::string_view(original).substr(original.rfind('.')+1);check(sig.size()==400,"invalid signature fixture");
+        for(std::size_t i=0;i<signature.size();++i)signature[i]=static_cast<unsigned char>((digit(sig[2*i])<<4)|digit(sig[2*i+1]));
+    } else {
+        auto seed=sqi::generate();pub=sqi::derive(seed);
+        const std::string prefix="DPL1.T."+sqi::fingerprint(pub)+'.'+std::string(32,'0')+'.'+
+            bytes_hex({reinterpret_cast<const unsigned char*>(message.data()),message.size()});
+        signature=sqi::sign(seed,"DataPump Legacy authentication SQIsign-I--v3.0_2026\n"+prefix);sqi::erase(seed);
+        original=prefix+'.'+bytes_hex(signature);
+        if(fixture) {std::ofstream output(fixture);output<<bytes_hex(pub)<<'\n'<<original<<'\n';check(bool(output),"failed to save public measurement fixture");}
+    }
+    const std::string body="DataPump Legacy authentication SQIsign-I--v3.0_2026\n"+original.substr(0,original.rfind('.'));
+    check(sqi::verify(pub,body,signature),"FEC measurement signature did not verify");
+    const auto protected_text=protect(original),compact=compact_reference(original);
+    std::cout<<"mode,snr_db,seed,transport,characters,airtime_seconds,exact,verified,cpu_wall_seconds\n";
+    for(const auto mode:{Mode::bpsk125,Mode::olivia4_2000}) {
+        Config config{mode,1500,1};
+        for(const auto snr:{20.,0.,-5.})for(const auto noise_seed:{173u,409u})for(const auto transport:{0,1,2}) {
+            const auto begin=std::chrono::steady_clock::now();const auto& text=transport==2?protected_text:transport==1?compact:original;
+            auto tx=mode==Mode::bpsk125?detail::psk_transmitter(config,text,{}):detail::olivia_transmitter(config,text,{});
+            std::vector<float> pcm;std::array<float,317> block{};
+            for(auto n=tx->read(block);n;n=tx->read(block))pcm.insert(pcm.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));
+            double power=0;for(auto sample:pcm)power+=sample*sample;power/=static_cast<double>(pcm.size());
+            const auto sigma=legacy_regression::noise_sigma(power,snr);legacy_regression::AudioNoise noise(noise_seed);
+            std::string received;
+            const auto callback=[&](std::string_view piece){received+=piece;};
+            auto rx=mode==Mode::bpsk125?detail::psk_receiver(config,callback):detail::olivia_receiver(config,callback);
+            const auto total=137+pcm.size()+3*sample_rate;
+            for(std::size_t first=0;first<total;first+=block.size()) {
+                const auto count=std::min(block.size(),total-first);
+                for(std::size_t i=0;i<count;++i) {
+                    const auto at=first+i;block[i]=static_cast<float>((at>=137&&at-137<pcm.size()?pcm[at-137]:0)+sigma*noise.next());
+                }
+                rx->push(std::span(block).first(count));
+            }
+            bool exact=false;
+            try {exact=transport==1?received==compact:(transport==2?recover(received):received)==original;}catch(const std::exception&) {}
+            const bool verified=exact&&sqi::verify(pub,body,signature);
+            std::cout<<(mode==Mode::bpsk125?"BPSK125":"Olivia-4/2k")<<','<<snr<<','<<noise_seed<<','<<(transport==2?"DPF1":transport==1?"DPU1-control":"DPL1")<<','<<text.size()<<','
+                <<static_cast<double>(pcm.size())/sample_rate<<','<<exact<<','<<verified<<','
+                <<std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count()<<'\n';
+        }
+    }
+    std::cerr<<"FEC paired waveform matrix completed in "<<std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count()<<" s\n";
+}
+}
+int main(int argc,char** argv) {
+    try {
+        if((argc==2||argc==3)&&std::string_view(argv[1])=="--measure")measure(argc==3?argv[2]:nullptr);
+        else {vectors();disturbances();authenticated_roundtrip();std::cout<<"Legacy signed FEC framing and correction passed\n";}
+    }
+    catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
+}

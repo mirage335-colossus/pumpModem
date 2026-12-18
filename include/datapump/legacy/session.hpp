@@ -2,7 +2,14 @@
 #include "datapump/audio.hpp"
 #include "datapump/legacy/modem.hpp"
 #include <memory>
+#include "datapump/legacy/auth.hpp"
 namespace datapump::legacy {
+struct SignedTransmission {
+    std::shared_ptr<auth::Keyring> ring;
+    std::string signer;
+    // Empty for chat, otherwise one independently signed announcement per key.
+    std::vector<std::string> public_keys;
+};
 struct Settings {
     Config config;
     std::string device="default";
@@ -10,25 +17,30 @@ struct Settings {
     audio::ChannelMode channel_mode=audio::ChannelMode::left_mono;
     double transmit_gain=1.0;
     bool exclusive=false;
+    // Configured only by the interactive host. The observer borrows logical
+    // PCM, including capture segment boundaries, never TX or entropy audio.
+    audio::CaptureMonitor observer;
+    SignedTransmission signing;
 };
-struct TextEvent {std::uint64_t serial=0;bool transmitted=false;std::string text;};
+struct TextEvent {std::uint64_t serial=0;bool transmitted=false;std::string text;std::string key;};
 struct Snapshot {
     bool active=false,listening=false,transmitting=false;
     std::uint64_t revision=0,transmission=0,audio_revision=0;
-    // Original draft bytes only; the on-air three leading LF and one trailing
-    // LF never count toward draft removal. Committed after successful playback/drain.
+    // Only original draft bytes count toward removal, never framing or FEC.
+    // Committed after successful playback/drain.
     // The hardware API does not acknowledge individual characters; failures
     // retain the entire draft.
     std::size_t sent_bytes=0;
     std::string status="Legacy modem ready",error;
     // Chronological, independently numbered events; oldest text is dropped at
-    // 64 KiB. TX events echo generated audio in real time; sent_bytes commits playback.
+    // 64 KiB. A serial gap also indicates interrupted input. Plain TX echoes
+    // generated text, signed TX echoes only after successful playback.
     std::vector<TextEvent> events;
     std::vector<float> recent_samples;
 };
 // Exclusive simplex audio. Changing direction cancels and joins capture before
 // opening playback; callers initiate the next operation after active() is false.
-// No link-model, simulation, encryption, framing, or file-transfer settings.
+// Signed chat and key announcements remain public. There is no encryption.
 class Session {
 public:
     Session();~Session();

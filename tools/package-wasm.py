@@ -23,6 +23,9 @@ PROJECT_NOTICES = {'DataPump-LICENSE': 'LICENSE', 'QR-LICENSE': 'third_party/qrc
                    'LDPC-WIFI-LICENSE': 'third_party/ldpc/WIFI-LICENSE',
                    'SQIsign-LICENSE': 'third_party/sqisign/LICENSE',
                    'SQIsign-NOTICE': 'third_party/sqisign/NOTICE',
+                   'FT8-LICENSE': 'third_party/ft8_lib/LICENSE',
+                   'KISS-FFT-COPYING': 'third_party/ft8_lib/fft/COPYING',
+                   'KISS-FFT-LICENSE': 'third_party/ft8_lib/fft/LICENSE',
                    'Falcon-LICENSE': 'third_party/fast-signatures/falcon1024/LICENSE',
                    'ML-DSA-LICENSE': 'third_party/fast-signatures/ml-dsa/LICENSE'}
 FORBIDDEN_IMPORT = re.compile(r'socket|sock_|connect|listen|accept|sendto|recvfrom|fetch|http|websocket|pthread|proxy', re.I)

@@ -49,6 +49,8 @@ theme::Rgb foreground(surface::Tone tone,bool color,bool enabled) {
     case surface::Tone::negative:return color?theme::negative_tint:theme::text_rgb(false);
     case surface::Tone::alert:return color?theme::alert_tint:theme::text_rgb(false);
     case surface::Tone::discouraged:return theme::discouraged_rgb(color);
+    case surface::Tone::authenticated:return color?theme::auth_text:theme::grayscale(theme::text);
+    case surface::Tone::unsigned_message:return color?theme::unsigned_text:theme::grayscale(theme::muted);
     case surface::Tone::inverse:return theme::grayscale(theme::background);
     case surface::Tone::normal:return theme::text_rgb(color);
     }
@@ -84,6 +86,7 @@ void text(Frame& frame,const surface::Primitive& primitive,unsigned scale,bool c
     if(!clip.w||!clip.h)return;
     const auto ink=foreground(primitive.tone,color,primitive.enabled);
     const auto size=font::sizes[scale-1];
+    const auto draw=[&](bool outline) {
     long long x=primitive.bounds.x,y=primitive.bounds.y;
     for(std::size_t i=0;i<primitive.text.size();) {
         auto c=static_cast<unsigned char>(primitive.text[i++]);
@@ -96,16 +99,25 @@ void text(Frame& frame,const surface::Primitive& primitive,unsigned scale,bool c
         const auto start=size.offset+static_cast<std::size_t>(c-32)*size.width*size.height;
         for(int row=0;row<size.height;++row)for(int col=0;col<size.width;++col) {
             const auto px=x+size.left+col,py=y+row;
-            if(px<clip.x||px>=clip.x+clip.w||py<clip.y||py>=clip.y+clip.h)continue;
             const auto index=start+static_cast<std::size_t>(row*size.width+col);
             const auto packed=font::pixels[index/2];
             const unsigned coverage=((index%2)?(packed&15):(packed>>4))*17U;
-            if(coverage)blend(frame,static_cast<int>(px),static_cast<int>(py),ink,coverage);
+            if(!coverage)continue;
+            if(outline) {
+                for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx) {
+                    const auto xx=px+dx,yy=py+dy;
+                    if(xx>=clip.x&&xx<clip.x+clip.w&&yy>=clip.y&&yy<clip.y+clip.h)
+                        blend(frame,static_cast<int>(xx),static_cast<int>(yy),theme::auth_outline,coverage);
+                }
+            } else if(px>=clip.x&&px<clip.x+clip.w&&py>=clip.y&&py<clip.y+clip.h)
+                blend(frame,static_cast<int>(px),static_cast<int>(py),ink,coverage);
         }
         x+=size.advance;
         // Session has already wrapped text; avoid scanning oversized hidden tails.
         if(x>=clip.x+clip.w)break;
-    }
+    }};
+    if(primitive.tone==surface::Tone::authenticated&&primitive.enabled)draw(true);
+    draw(false);
 }
 void icon(Frame& frame,const surface::Primitive& primitive,bool color) {
     const auto area=clipped(clip_to(primitive.bounds,primitive.clip),frame.width,frame.height);

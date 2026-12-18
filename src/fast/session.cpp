@@ -1,4 +1,5 @@
 #include "datapump/fast/session.hpp"
+#include "datapump/capture_observer.hpp"
 #include "cable_loopback.hpp"
 #include "capture_gain.hpp"
 #include "datapump/execution.hpp"
@@ -414,6 +415,7 @@ LoopbackBudget loopback_budget(const Profile& p,const SimulationSettings& effect
 }
 struct Session::Impl {
     mutable execution::Mutex mutex;
+    audio::CaptureObserver capture_observer;
     Settings settings;
     Snapshot current;
     execution::Task worker;
@@ -540,6 +542,12 @@ struct Session::Impl {
         bool capture_finished=false;
         std::string setup_error;
         execution::Task capture([&](std::stop_token capture_stop) {
+            const auto observe_capture=capture_observer.stream();
+            struct EndObservation {
+                const decltype(observe_capture)& observe;
+                ~EndObservation(){observe({},0);}
+            } end_observation{observe_capture};
+            std::uint32_t native_rate=0;
             try {
                 audio::Options options;
                 options.transmit_gain=s.transmit_gain;
@@ -551,10 +559,11 @@ struct Session::Impl {
                 }
                 if(s.exclusive) {
                     options.request_capture_gain=true;
-                    options.capture_monitor=[&](std::span<const float> samples,std::uint32_t hardware_rate) {
-                        if(capture_gain)capture_gain->record_input(samples,hardware_rate);
-                    };
                 }
+                options.capture_monitor=[&](std::span<const float> samples,std::uint32_t hardware_rate) {
+                    if(capture_gain)capture_gain->record_input(samples,hardware_rate);
+                    observe_capture(samples,hardware_rate);
+                };
                 options.resampling_band=detail::wire_resampling_band(s.profile);
                 if(options.resampling_band==audio::ResamplingBand::wide_audio)
                     options.minimum_hardware_rate=detail::wide_cable_minimum_audio_rate;
@@ -566,7 +575,8 @@ struct Session::Impl {
                         options.maximum_hardware_rate=ceiling;
                     options.capture_rate_mode=audio::CaptureRateMode::native;
                 }
-                options.capture_discontinuity=[&queue] {
+                options.capture_discontinuity=[&] {
+                    observe_capture({},native_rate);
                     constexpr auto reason="Fast capture discontinuity: missing sample time; transfer incomplete";
                     if(queue)queue->close(reason);
                     throw Error(reason);
@@ -629,6 +639,8 @@ struct Session::Impl {
                             out.capture_sample_rate=format.logical_rate;
                             out.capture_hardware_sample_rate=format.hardware_rate;
                         });
+                        native_rate=format.hardware_rate;
+                        observe_capture({},native_rate);
                         setup_ready.notify_all();
                     } catch(const std::exception& error) {
                         if(queue)queue->close(error.what());
@@ -1396,6 +1408,9 @@ struct Session::Impl {
 };
 Session::Session():impl_(std::make_unique<Impl>()){}
 Session::~Session()=default;
+void Session::set_capture_observer(audio::CaptureMonitor observer) {
+    impl_->capture_observer.set(std::move(observer));
+}
 void Session::configure(const Settings& s) {
     auto configured=s;
     if(configured.exclusive) {
@@ -1467,6 +1482,9 @@ void Session::save(const std::filesystem::path& destination) const {
 }
 void Session::clear_received(){std::lock_guard lock(impl_->mutex);impl_->current.file.reset();impl_->current.sent_file.reset();}
 bool Session::active() const {std::lock_guard lock(impl_->mutex);return impl_->current.active;}
+bool Session::using_device() const {
+    std::lock_guard lock(impl_->mutex);return impl_->current.active&&!impl_->current.simulated;
+}
 void Session::close(){std::lock_guard lock(impl_->mutex);impl_->closing=true;impl_->worker.request_stop();}
 bool Session::ready_to_close() const{return !active();}
 }

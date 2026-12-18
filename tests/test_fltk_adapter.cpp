@@ -70,6 +70,22 @@ void NativeApp::verify_disabled_editor_presentation() {
 void disabled_editor_presentation() {
     Launch launch;launch.simulation=true;NativeApp app(launch);app.verify_disabled_editor_presentation();
 }
+void NativeApp::verify_detached_monitor() {
+    application.select(ui::Field::fast_mode,"legacy");
+    application.activate(ui::Command::legacy_monitor);apply();
+    require(monitor_window&&monitor_window->shown()&&monitor_bitmap&&monitor_bitmap->pointer,
+        "Detached monitor did not open a native window with pointer events");
+    require(monitor_readout&&monitor_readout->readonly()&&!monitor_readout->paste("received key"),
+        "Detached monitor key readout accepted edits");
+    application.select(ui::Field::fast_mode,"fast");apply();
+    require(monitor_window&&monitor_window->shown()&&application.detached_monitor(),
+        "Switching modem closed the detached monitor");
+    application.close_detached_monitor();apply();
+    require(!monitor_window&&!application.detached_monitor(),"Detached monitor close retained native or application state");
+}
+void detached_monitor_lifecycle() {
+    Launch launch;launch.simulation=true;NativeApp app(launch);app.verify_detached_monitor();
+}
 NativeWindow* application_window() {
     // first_window() is event ordered, not the application's main window. A
     // tooltip or other native surface can become first during Fl::check().
@@ -255,6 +271,94 @@ void editor_cursor_requests() {
     input->apply(greeting+"!",2);
     require(input->insert_position()==static_cast<int>(greeting.size()+1)&&input->mark()==input->insert_position()&&Fl::focus()==editor,
         "New single-line cursor request ignored unchanged text or changed focus");
+}
+void styled_transcript_and_pointer() {
+    theme::apply_palette(true);
+    Fl_Double_Window window(480,180,"Authentication presentation");
+    auto* editor=new NativeEditor;editor->resize(10,10,450,140);editor->textsize(20);editor->read_only=true;
+    window.end();theme::apply_widgets(window);editor->apply("AUTH\nUNSIGNED",12);
+    editor->apply_styles(true,{{0,4,"signer",false},{5,13,"",false}});
+    window.show();Fl::check();
+    Fl_Image_Surface surface(window.w(),window.h());Fl_Surface_Device::push_current(&surface);
+    surface.draw(&window);Fl_Surface_Device::pop_current();std::unique_ptr<Fl_RGB_Image> image(surface.image());
+    unsigned blue=0,orange=0,outline=0,unsigned_outline=0;
+    int unsigned_left=0,unsigned_top=0;editor->position_to_xy(5,&unsigned_left,&unsigned_top);
+    for(int y=10;y<150;++y)for(int x=10;x<460;++x) {
+        const auto* pixel=image->array+(y*image->data_w()+x)*image->d();
+        const theme::Rgb color{pixel[0],pixel[1],pixel[2]};
+        blue+=color==theme::auth_text;orange+=color==theme::unsigned_text;outline+=color==theme::auth_outline;
+        if(y>=unsigned_top&&x>=unsigned_left)unsigned_outline+=color==theme::auth_outline;
+    }
+    require(blue&&orange&&outline&&!unsigned_outline,
+        "Authenticated and unsigned transcript colors or white outline are incorrect");
+    require(buffer_text(*editor->buffer())=="AUTH\nUNSIGNED"&&!editor->paste("bad"),
+        "Styled read-only transcript altered its copy source or accepted an edit");
+    std::size_t hovered=99;std::uint64_t revision=0;unsigned hover_calls=0;
+    editor->hovered=[&](auto byte,auto value){hovered=byte;revision=value;++hover_calls;};
+    const auto saved_x=Fl::e_x,saved_y=Fl::e_y,saved_key=Fl::e_keysym,saved_state=Fl::e_state;
+    int left=0,top=0;editor->position_to_xy(1,&left,&top);
+    Fl::e_x=left+1;Fl::e_y=top+2;editor->handle(FL_MOVE);
+    require(hovered==1&&revision==12,"Transcript hover lost displayed byte or revision");
+    Fl::e_x=400;editor->handle(FL_MOVE);
+    require(hovered==1,"Blank transcript area changed the most recently hovered text");
+    const auto paint_widget=[](Fl_Widget& widget,float scale=1) {
+        Fl_Image_Surface frame(480,200);Fl_Surface_Device::push_current(&frame);
+        const auto previous=fl_graphics_driver->scale();fl_graphics_driver->scale(scale);
+        try {frame.draw(&widget);}
+        catch(...) {fl_graphics_driver->scale(previous);Fl_Surface_Device::pop_current();throw;}
+        fl_graphics_driver->scale(previous);
+        Fl_Surface_Device::pop_current();
+    };
+    editor->apply("CHANGED\nUNSIGNED",13);editor->apply_styles(true,{{0,7,"signer",false},{8,16,"",false}});
+    Fl::e_x=left+1;editor->handle(FL_MOVE);
+    require(hover_calls==1&&revision==12,"Unpainted transcript exposed its new hover revision");
+    paint_widget(*editor);editor->position_to_xy(1,&left,&top);Fl::e_x=left+1;Fl::e_y=top+2;editor->handle(FL_MOVE);
+    require(hover_calls==2&&revision==13,"Painted transcript did not publish its hover revision");
+    editor->resize(10,10,440,140);editor->handle(FL_MOVE);
+    require(hover_calls==2,"Unpainted transcript resize dispatched hover input");
+    paint_widget(*editor);editor->position_to_xy(1,&left,&top);Fl::e_x=left+1;Fl::e_y=top+2;editor->handle(FL_MOVE);
+    require(hover_calls==3&&revision==13,"Painted transcript resize did not restore hover input");
+    NativeBitmap bitmap;bitmap.resize(20,30,200,100);bitmap.set({},42);unsigned calls=0;
+    unsigned expected_width=200,expected_height=100;std::uint64_t expected_revision=42;
+    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision) {
+        require(x==70&&y==30&&width==expected_width&&height==expected_height&&click&&source_revision==expected_revision,
+            "Bitmap pointer lost coordinates or source revision");++calls;
+    };
+    Fl::e_x=90;Fl::e_y=60;Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;bitmap.handle(FL_PUSH);
+    require(calls==0,"Unpainted bitmap dispatched pointer input");
+    paint_widget(bitmap);bitmap.handle(FL_PUSH);
+    Fl::e_state|=FL_BUTTON1;bitmap.handle(FL_DRAG);
+    require(calls==2,"Bitmap click or drag did not reach shared pointer handling");
+    bitmap.set({},43);bitmap.handle(FL_PUSH);bitmap.handle(FL_MOVE);
+    require(calls==2,"Pending bitmap source exposed its new revision before paint");
+    expected_revision=43;paint_widget(bitmap);bitmap.handle(FL_PUSH);
+    require(calls==3,"Completed bitmap paint did not publish its revision");
+    bitmap.resize(20,30,220,110);bitmap.handle(FL_PUSH);
+    require(calls==3,"Unpainted bitmap resize dispatched pointer input");
+    expected_width=220;expected_height=110;paint_widget(bitmap);bitmap.handle(FL_PUSH);
+    require(calls==4,"Painted bitmap resize did not publish displayed dimensions");
+    bitmap.set(BitmapSource([](const BitmapRequest&,const BitmapSink&,bool) {
+        throw std::runtime_error("Intentional bitmap paint failure");
+    }),44);
+    bool failed=false;try {paint_widget(bitmap);}catch(const std::runtime_error&) {failed=true;}
+    require(failed,"Bitmap failure fixture did not execute");bitmap.handle(FL_PUSH);
+    require(calls==4,"Failed bitmap paint enabled pointer input");
+    bitmap.set({},45);expected_revision=45;paint_widget(bitmap);bitmap.handle(FL_PUSH);
+    require(calls==5,"A successful replacement paint did not restore pointer input");
+    bitmap.resize(21,31,220,110);
+    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision) {
+        require(x==104&&y==44&&width==330&&height==165&&click&&source_revision==45,
+            "Scaled bitmap input did not use its displayed backing grid");++calls;
+    };
+    paint_widget(bitmap,1.5f);bitmap.handle(FL_PUSH);
+    require(calls==6,"Scaled bitmap did not deliver a click");
+    bitmap.deactivate();bitmap.handle(FL_PUSH);
+    require(calls==6,"Disabled bitmap dispatched pointer input");
+    Fl::e_x=saved_x;Fl::e_y=saved_y;Fl::e_keysym=saved_key;Fl::e_state=saved_state;
+    editor->apply("RX",13);editor->apply_styles(true,{{0,2,"",false}});
+    require(editor->style_buffer()&&editor->style_buffer()->length()==2,
+        "Shorter transcript retained stale authentication style bytes");
+    theme::apply_palette();
 }
 void editor_history_requests() {
     Fl_Double_Window window(600,200,"FLTK text history invalidation");
@@ -1227,6 +1331,7 @@ void fast_mode_visibility() {
         choose->do_callback();require(app.application.take_services().empty(),"Hidden fast native callback opened a file chooser");
     }
     selector->picked(selector->menu()+1);refresh();
+    theme::apply_palette(true);
     const auto legacy_size=app.application.window_sizing();
     int legacy_min_width=0,legacy_min_height=0;
     window->get_size_range(&legacy_min_width,&legacy_min_height);
@@ -1237,6 +1342,16 @@ void fast_mode_visibility() {
                          std::pair{legacy_size.min_width,legacy_size.min_height}}) {
         window->size(size.first,size.second);refresh();
         verify_audio(ui::Field::legacy_volume,ui::Field::legacy_exclusive,ui::Field::legacy_device);
+        capture_fast_layout(*window,"legacy-console");
+        auto* trust=find_button(*window,"Web of trust");
+        require(trust&&trust->visible_r(),"Legacy Web of trust tab is missing");
+        trust->do_callback();refresh();
+        auto* generate=find_button(*window,"Generate Legacy Keyfiles");
+        auto* quarantine=find_button(*window,"Quarantine All");
+        require(app.application.page()==ui::Page::legacy_trust&&generate&&generate->visible_r()&&
+            quarantine&&quarantine->visible_r(),"Legacy trust controls are unavailable");
+        capture_fast_layout(*window,"legacy-trust");
+        app.application.select_page(ui::Page::console);refresh();
     }
     const int legacy_below_minimum_height=legacy_size.min_height-24;
     window->resize(window->x(),window->y(),window->w(),legacy_below_minimum_height);
@@ -3455,6 +3570,9 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--disabled-text") {
             theme::apply_palette();disabled_editor_presentation();return 0;
         }
+        if(argc==2&&std::string_view(argv[1])=="--legacy-presentation") {
+            styled_transcript_and_pointer();detached_monitor_lifecycle();return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--layout-lifecycle") {
             theme::apply_palette();layout_lifecycle();return 0;
         }
@@ -3487,6 +3605,8 @@ int main(int argc,char** argv) {
             Probe{"menus",menus},Probe{"generic_gestures_and_bitmaps",generic_gestures_and_bitmaps},
             Probe{"editor_cursor_requests",editor_cursor_requests},Probe{"editor_history_requests",editor_history_requests},
             Probe{"disabled_editor_presentation",disabled_editor_presentation},
+            Probe{"styled_transcript_and_pointer",styled_transcript_and_pointer},
+            Probe{"detached_monitor_lifecycle",detached_monitor_lifecycle},
             Probe{"editors_and_records",editors_and_records},Probe{"clipboard",clipboard},
             Probe{"clipboard_shortcuts",clipboard_shortcuts},Probe{"prompts",prompts},
             Probe{"fast_mode_visibility",fast_mode_visibility},Probe{"fast_receive_time_layout",fast_receive_time_layout},

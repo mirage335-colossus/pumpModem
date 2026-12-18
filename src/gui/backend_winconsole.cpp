@@ -258,11 +258,16 @@ private:
             if(primitive.tone==Tone::caution)color=11;
             if(primitive.tone==Tone::negative||primitive.tone==Tone::alert)color=9;
             if(primitive.tone==Tone::discouraged)color=1;
+            if(primitive.tone==Tone::authenticated)color=9;
+            if(primitive.tone==Tone::unsigned_message)color=6;
         }
         if(!primitive.enabled||primitive.tone==Tone::muted)color=8;
         if(!colors_&&primitive.tone==Tone::discouraged)color=8;
         if((primitive.focused||primitive.bold)&&primitive.tone!=Tone::discouraged)color|=8;
         auto result=color_attribute(color);
+#ifdef COMMON_LVB_UNDERSCORE
+        if(primitive.tone==Tone::authenticated)result|=COMMON_LVB_UNDERSCORE;
+#endif
         if(primitive.tone==Tone::inverse||
            ((primitive.focused||primitive.selected)&&primitive.tone!=Tone::discouraged))result=reverse_attribute(result);
         return result;

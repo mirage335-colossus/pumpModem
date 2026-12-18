@@ -1,16 +1,28 @@
 #pragma once
 #include "../bitmap.hpp"
+#include "datapump/legacy/modem.hpp"
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 namespace datapump::gui::legacy_ui {
+struct Annotation {
+    legacy::Config config;
+    std::string text,key; // Empty key means unauthenticated.
+    std::uint64_t serial=0;
+    bool visible=true;
+};
 class Waterfall {
 public:
     using Clock=std::chrono::steady_clock;
     static constexpr std::size_t history_capacity=96;
     Waterfall();
     bool update(std::span<const float>,std::uint64_t audio_revision,bool active,bool transmitting,Clock::time_point now=Clock::now());
+    // Display text must already have passed the received-content policy.
+    void overlay(double carrier_hz,std::vector<Annotation> messages);
+    // Coordinates are relative to the same bitmap extent used for painting.
+    std::optional<Annotation> hit(unsigned x,unsigned y,unsigned width,unsigned height) const;
     BitmapSource source() const;
     std::uint64_t revision() const {return revision_;}
     std::size_t history_size() const;

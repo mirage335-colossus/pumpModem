@@ -43,6 +43,23 @@ void show_overlay(Application& app,ui::OverlayDefinition overlay) {
     }
     app.show_overlay(std::move(overlay));
 }
+void styled_text_presentation() {
+    Application app({});
+    auto control=declaration(ui::Field::fast_text);
+    control.label="Styled text";control.styled_text=true;control.read_only=true;
+    control.placement={0,0,0,0,600,90};
+    ui::OverlayDefinition overlay;overlay.controls={control};app.show_overlay(overlay);
+    auto& state=const_cast<ui::FieldState&>(app.field(control.field));
+    state.text="plain signed unsigned";
+    state.spans={{6,12,"public-id",false},{13,21,"",false}};
+    terminal::Session session(app);session.resize({100,40,{1,1}});
+    check(find(session,"plain ").tone==terminal::Tone::normal,"Unmarked text acquired a signature");
+    const auto& signed_text=find(session,"signed");
+    check(signed_text.tone==terminal::Tone::authenticated&&signed_text.bold,"Authenticated text lost its presentation");
+    check(find(session," ").tone==terminal::Tone::normal,"Span separator changed presentation");
+    check(find(session,"unsigned").tone==terminal::Tone::unsigned_message,"Unsigned text acquired authentication");
+    app.close();
+}
 void disabled_editor_presentation() {
     Application app({});auto control=declaration(ui::Field::matrix_link_carrier);
     // This stable shared fixture is not overwritten by receiver polling.
@@ -463,6 +480,6 @@ void path_dialog_policy() {
 }
 }
 int main() {
-    try {shared_record_layout();record_scrolling();shared_layout_changes();disabled_editor_presentation();option_presentation();editing_and_security();editable_presets();focus_choices_and_scroll();focus_boundaries();incremental_page_scroll();document_resize_scroll();draft_submit_shortcuts();path_dialog_policy();plot_expansion();overlay_focus_policy();popup_binding_identity();empty_record_placeholder();std::cout<<"Terminal UI interaction checks passed\n";return 0;}
+    try {styled_text_presentation();shared_record_layout();record_scrolling();shared_layout_changes();disabled_editor_presentation();option_presentation();editing_and_security();editable_presets();focus_choices_and_scroll();focus_boundaries();incremental_page_scroll();document_resize_scroll();draft_submit_shortcuts();path_dialog_policy();plot_expansion();overlay_focus_policy();popup_binding_identity();empty_record_placeholder();std::cout<<"Terminal UI interaction checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

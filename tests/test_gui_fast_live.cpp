@@ -293,6 +293,73 @@ struct LiveAudioLink {
         fixture::input_ready.notify_all();
     }
 };
+std::string path_text(const std::filesystem::path&);
+void device_ownership() {
+    using F=ui::Field;using C=ui::Command;
+    const auto wait=[](fast_ui::Controller& controller,const auto& predicate,const char* reason) {
+        const auto deadline=std::chrono::steady_clock::now()+10s;
+        while(!predicate()) {
+            controller.poll();check(std::chrono::steady_clock::now()<deadline,reason);
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+    const auto capture_before=fixture::capture_opens.load(),playback_before=fixture::playback_opens.load();
+    for(const bool suite:{false,true}) {
+        fast_ui::Controller simulation([] {throw Error("Simulation requested physical audio");return false;},true);
+        simulation.select(F::fast_profile,"acoustic-short");select_clean_tested(simulation,"22");
+        simulation.edit(F::fast_text,"device ownership probe");simulation.set_selected(true);
+        check(!simulation.using_device(),"Idle Fast simulation reserved a physical device");
+        const auto command=suite?C::fast_suite_spreads:C::fast_transmit;
+        check(simulation.enabled(command),"Fast device ownership simulation fixture is unavailable");
+        simulation.activate(command);
+        check(simulation.active()&&!simulation.using_device(),"Fast simulation or simulation suite reserved physical audio");
+        simulation.close();
+        wait(simulation,[&]{return simulation.ready_to_close();},"Fast simulation ownership fixture did not close");
+        check(!simulation.using_device(),"Closed Fast simulation retained physical audio");
+    }
+    {
+        fast_ui::Controller pending([] {return false;});
+        pending.edit(F::fast_device,"fixture");pending.set_selected(true);pending.poll();
+        check(pending.active()&&pending.using_device(),"Pending Fast live reception did not reserve its device");
+        pending.select(F::fast_simulation,"simulation");
+        check(!pending.using_device(),"Switching an unopened Fast request to simulation retained its audio reservation");
+        pending.close();
+    }
+    check(fixture::capture_opens==capture_before&&fixture::playback_opens==playback_before,
+        "Fast simulation ownership fixtures opened physical audio");
+    {
+        fast_ui::Controller live([] {return true;});
+        struct ReleaseCapture {~ReleaseCapture(){fixture::hold_capture_close=false;}} release;
+        live.edit(F::fast_device,"fixture");live.set_selected(true);
+        wait(live,[&]{return fixture::capture_active==1;},"Fast ownership fixture did not open live input");
+        check(live.using_device(),"Fast live capture was omitted from device ownership");
+        fixture::hold_capture_close=true;
+        live.select(F::fast_simulation,"simulation");
+        check(live.using_device(),"Switching to Fast simulation hid a closing live capture");
+        live.close();
+        check(live.using_device(),"Closing Fast released its reservation before the device closed");
+        fixture::hold_capture_close=false;
+        wait(live,[&]{return live.ready_to_close();},"Fast live ownership fixture did not release input");
+        check(!live.using_device()&&fixture::capture_active==0,"Closed Fast capture retained its device reservation");
+    }
+    {
+        const auto path=std::filesystem::temp_directory_path()/
+            ("datapump-fast-entropy-ownership-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".key");
+        struct Cleanup {std::filesystem::path path;~Cleanup(){std::error_code error;std::filesystem::remove(path,error);
+            path.replace_extension(".pub");std::filesystem::remove(path,error);fixture::keygen_samples=0;}} cleanup{path};
+        fast_ui::Controller entropy([] {return true;});
+        entropy.edit(F::fast_device,"fixture");entropy.toggle(F::fast_encryption,true);
+        fixture::keygen_samples=1;
+        entropy.activate(C::fast_generate_key);const auto requests=entropy.take_services();
+        check(requests.size()==1,"Fast entropy ownership fixture cannot request a keyfile");
+        entropy.complete_service({requests.front().id,false,path_text(path),{}});
+        check(entropy.using_device(),"Fast key-entropy capture did not reserve physical input");
+        entropy.close();
+        wait(entropy,[&]{return entropy.ready_to_close();},"Fast entropy ownership fixture did not cancel");
+        check(!entropy.using_device()&&fixture::capture_active==0,"Cancelled Fast entropy capture retained its reservation");
+    }
+    std::cout<<"Fast physical device ownership distinguishes live, simulation, suites and entropy\n";
+}
 
 void communications_waveform() {
     using F=ui::Field;using C=ui::Command;
@@ -2334,6 +2401,7 @@ void completion_between_polls() {
 }
 int main(int argc,char** argv) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--device-ownership") {device_ownership();return 0;}
         if(argc==2&&std::string_view(argv[1])=="--audio-reconfiguration") {
             audio_reconfiguration();exclusive_output_recovery();return 0;
         }
@@ -2373,7 +2441,7 @@ int main(int argc,char** argv) {
         }
         if(argc==2&&std::string_view(argv[1])=="--communications-waveform") {communications_waveform();return 0;}
         check(argc==1,"Unknown Fast GUI live test selector");
-        audio_reconfiguration();exclusive_output_recovery();deselect_during_fsk_preflight_stops_monitor();continuous_console();completion_between_polls();
+        device_ownership();audio_reconfiguration();exclusive_output_recovery();deselect_during_fsk_preflight_stops_monitor();continuous_console();completion_between_polls();
         incomplete_history_reason();communications_waveform();
         independent_public_live_noise();independent_live_noise();receiver_shellcode_live_noise();
         // Exercise the ordinary controller/session path for cable and both

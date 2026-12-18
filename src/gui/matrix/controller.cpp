@@ -1,4 +1,5 @@
 #include "controller.hpp"
+#include "datapump/capture_observer.hpp"
 
 #include "../audio_controls.hpp"
 #include "../fhss_profile.hpp"
@@ -761,6 +762,7 @@ struct Controller::Impl {
     std::string applied_simulation_description;
     std::vector<audio::Device> devices;
     mutable datapump::execution::Mutex mutex;
+    audio::CaptureObserver capture_observer;
     datapump::execution::Task worker;
     // Live playback owns only the output. Its completion must never end a
     // capture, acknowledge a quiet slot or reset the receiver's sample clock.
@@ -3761,6 +3763,9 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
     const auto found=std::find_if(state.options.begin(),state.options.end(),[&](const auto& option){return option.id==selected;});
     state.selected=found==state.options.end()?std::string{}:selected;
 }
+void Controller::set_capture_observer(audio::CaptureMonitor observer) {
+    impl_->capture_observer.set(std::move(observer));
+}
 void Controller::poll() {
     std::unique_lock lock(impl_->mutex);
     if(std::exchange(impl_->pending_receive_overflow,false))impl_->receive_overflow=true;
@@ -4104,6 +4109,12 @@ void Controller::close() {
 }
 bool Controller::ready_to_close() const { return !impl_->running&&!impl_->transmit_worker; }
 bool Controller::active() const { return impl_->running||transmitting()||impl_->requested_suite.has_value(); }
+bool Controller::using_device() const {
+    const auto& p=*impl_;
+    return p.transmit_worker||p.queued_transmit.has_value()||
+        (p.live_listener&&(p.running||p.worker.joinable()))||
+        (!p.closing&&p.selected&&p.live_selected()&&p.live_start_pending&&!p.suite_active());
+}
 ui::SimulationStartup Controller::simulation_startup() const {
     if(active())return {};
     return {true,{}};
@@ -5273,7 +5284,7 @@ void Controller::activate(Command command) {
                         state->pending_capture.front().gap_before=true;
                     }
                     state->pending_capture.push_back(std::move(row));
-                });
+                },state->capture_observer.stream());
             }
             std::lock_guard lock(state->mutex);
             if(transmit)state->pending_playback=Impl::PlaybackResult{stop.stop_requested(),{}};

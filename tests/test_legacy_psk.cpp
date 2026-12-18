@@ -12,7 +12,7 @@
 using namespace datapump::legacy;
 namespace {
 void require(bool condition,const char* message) {if(!condition)throw std::runtime_error(message);}
-std::size_t period(Config c) {return c.mode==Mode::bpsk125?64:256;}
+std::size_t period(Config c) {return c.mode==Mode::bpsk125?64:c.mode==Mode::bpsk63?128:256;}
 std::vector<float> transmit(Config c,const std::string& text,std::size_t chunk=173) {
     std::string sent;
     auto tx=detail::psk_transmitter(c,text,[&](std::string_view s){sent+=s;});
@@ -157,6 +157,8 @@ void long_noise_rejection(Config c) {
 }
 
 int main() {try {
+    vectors({Mode::bpsk63,1500});
+    long_noise_rejection({Mode::bpsk63,1500});
     for(const auto mode:{Mode::bpsk31,Mode::bpsk125}) {
         Config c{mode,1500};vectors(c);
         // Captured from the installed FLDigi binary through a fake audio sink.

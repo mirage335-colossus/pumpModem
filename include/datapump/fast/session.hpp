@@ -150,6 +150,12 @@ public:
     Session(const Session&)=delete;
     Session& operator=(const Session&)=delete;
     void configure(const Settings& settings);
+    // Passive ordinary-live-capture observer. Native-rate selected mono PCM
+    // is borrowed until return. Empty PCM with a positive rate starts a new
+    // continuous segment; empty PCM with rate zero ends capture. Keep this
+    // callback bounded. Exceptions do not interrupt the foreground receiver.
+    // Replacing an observer while receiving ends its previous subscription.
+    void set_capture_observer(audio::CaptureMonitor observer);
     void transmit(const std::filesystem::path& source);
     // Exact UTF-8 bytes use the same source stream as files, with no type header.
     void transmit_text(const std::string& text);
@@ -173,6 +179,7 @@ public:
     // Release the session's completed file handle; history may own other copies.
     void clear_received();
     bool active() const;
+    bool using_device() const;
     void close();
     bool ready_to_close() const;
 private:

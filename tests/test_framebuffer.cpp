@@ -11,6 +11,29 @@
 using namespace datapump::gui;
 namespace {
 void require(bool value,const char* message){if(!value)throw std::runtime_error(message);}
+std::array<unsigned,4> at(const framebuffer::Frame& frame,unsigned x,unsigned y);
+void authenticated_text_colors() {
+    framebuffer::Renderer renderer({160,40,2,true});
+    surface::Scene scene;scene.width=160;scene.height=40;
+    surface::Primitive label;label.bounds={2,2,150,32};label.text="CQ";
+    label.tone=surface::Tone::authenticated;scene.primitives.push_back(label);
+    auto frame=renderer.render(scene);
+    unsigned blue=0,white=0;
+    for(unsigned y=0;y<frame->height;++y)for(unsigned x=0;x<frame->width;++x) {
+        const auto p=at(*frame,x,y);
+        if(p==std::array<unsigned,4>{0,114,178,255})++blue;
+        if(p==std::array<unsigned,4>{255,255,255,255})++white;
+    }
+    require(blue&&white,"authenticated text lacks blue fill or white outline");
+    scene.primitives[0].tone=surface::Tone::unsigned_message;
+    frame=renderer.render(scene);unsigned orange=0;white=0;
+    for(unsigned y=0;y<frame->height;++y)for(unsigned x=0;x<frame->width;++x) {
+        const auto p=at(*frame,x,y);
+        if(p==std::array<unsigned,4>{213,94,0,255})++orange;
+        if(p==std::array<unsigned,4>{255,255,255,255})++white;
+    }
+    require(orange&&!white,"unsigned text acquired an authentication outline");
+}
 template<class Callable>void rejects(Callable callable,const char* message) {
     bool rejected=false;try{callable();}catch(const std::exception&){rejected=true;}require(rejected,message);
 }
@@ -588,6 +611,6 @@ void mfd_operating_subset() {
 
 }
 int main() {
-    try{render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
+    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

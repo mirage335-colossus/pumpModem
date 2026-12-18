@@ -1,4 +1,6 @@
 #include "datapump/legacy/session.hpp"
+#include "datapump/legacy/fec.hpp"
+#include <chrono>
 #include "datapump/execution.hpp"
 #include "datapump/audio.hpp"
 #include <algorithm>
@@ -9,13 +11,19 @@
 #include <thread>
 namespace datapump::legacy {
 namespace {
+audio::Options options_for(const Settings& s) {
+    audio::Options options;options.transmit_gain=s.transmit_gain;options.exclusive=s.exclusive;
+    return options;
+}
 void check(const Settings& s) {
-    validate(s.config);audio::validate_options({s.transmit_gain,s.exclusive});
+    validate(s.config);audio::validate_options(options_for(s));
+    if((s.signing.ring||!s.signing.signer.empty()||!s.signing.public_keys.empty())&&
+       (!s.signing.ring||s.signing.signer.empty()||!carries_signed_text(s.config.mode)))
+        throw std::invalid_argument("Choose a local Legacy signing key and a PSK or Olivia mode");
     if(s.device.empty())throw std::invalid_argument("Select a Legacy audio device");
 }
 void check_format(const Settings& s,const audio::StreamFormat& f) {
-    const double half=s.config.mode==Mode::olivia4_2000?1000:(s.config.mode==Mode::bpsk125?250:62.5);
-    if(s.config.carrier_hz+half>f.usable_passband_hz)throw std::runtime_error("Legacy signal exceeds the audio device passband");
+    if(upper_edge_hz(s.config)>f.usable_passband_hz)throw std::runtime_error("Legacy signal exceeds the audio device passband");
 }
 }
 struct Session::Impl {
@@ -28,10 +36,10 @@ struct Session::Impl {
     std::size_t retained_text=0;
     ~Impl(){worker.request_stop();if(worker.joinable())worker.join();}
     template<class Action>void update(Action action) {std::lock_guard lock(mutex);action(current);++current.revision;}
-    void append(std::string_view text,bool tx) {
+    void append(std::string_view text,bool tx,std::string key={}) {
         if(text.empty())return;
         update([&](auto& out) {
-            out.events.push_back({++event_serial,tx,std::string(text)});retained_text+=text.size();
+            out.events.push_back({++event_serial,tx,std::string(text),std::move(key)});retained_text+=text.size();
             while(retained_text>65536&&!out.events.empty()) {
                 retained_text-=out.events.front().text.size();out.events.erase(out.events.begin());
             }
@@ -50,18 +58,34 @@ struct Session::Impl {
         });
     }
     void receive(std::stop_token stop,const Settings& s) {
-        Receiver receiver(s.config,[&](std::string_view text){append(text,false);});
+        // The full-band FT decoder also provides the tuned channel. Do not
+        // run an identical LDPC search again for the selected carrier.
+        std::unique_ptr<Receiver> receiver;
+        if(!s.observer||!is_ft(s.config.mode))
+            receiver=std::make_unique<Receiver>(s.config,[&](std::string_view text){append(text,false);});
+        struct Segment {
+            const audio::CaptureMonitor& observer;
+            ~Segment(){if(observer)observer({},0);}
+        } segment{s.observer};
+        if(s.observer)s.observer({},sample_rate);
         execution::Mutex queue_mutex;execution::StopCondition changed;
         std::deque<std::vector<float>> queue;std::size_t queued_samples=0;
         bool done=false,overrun=false;std::string capture_error;
         execution::Task capture([&](std::stop_token capture_stop) {
             try {
+                auto options=options_for(s);
+                options.capture_discontinuity=[&] {
+                    std::lock_guard lock(queue_mutex);
+                    if(queue.empty()||!queue.back().empty())queue.emplace_back();
+                    changed.notify_all();
+                };
                 audio::capture(sample_rate,s.device,[&](std::span<const float> block) {
+                    if(block.empty())return !stop.stop_requested();
                     std::lock_guard lock(queue_mutex);
                     if(block.size()>sample_rate-queued_samples) {overrun=true;changed.notify_all();return false;}
                     queue.emplace_back(block.begin(),block.end());queued_samples+=block.size();changed.notify_all();
                     return !stop.stop_requested();
-                },capture_stop,[&](const auto& format){check_format(s,format);},{s.transmit_gain,s.exclusive});
+                },capture_stop,[&](const auto& format){check_format(s,format);},std::move(options));
             }catch(const std::exception& e) {
                 std::lock_guard lock(queue_mutex);if(!capture_stop.stop_requested()&&!stop.stop_requested())capture_error=e.what();
             }
@@ -83,19 +107,76 @@ struct Session::Impl {
                 }
                 block=std::move(queue.front());queue.pop_front();queued_samples-=block.size();
             }
-            receiver.push(block);samples(block);
+            if(s.observer)s.observer(block,sample_rate);
+            if(block.empty()) {
+                // A serial gap invalidates any incomplete line in the UI.
+                // Never demodulate or authenticate across missing samples.
+                if(receiver)receiver->reset();
+                ++event_serial;
+                update([](auto& out){out.recent_samples.clear();out.status="Input interrupted · listening resumed";});
+                continue;
+            }
+            if(receiver)receiver->push(block);
+            samples(block);
         }
         capture.request_stop();capture.join();
     }
     void send(std::stop_token stop,const Settings& s,const std::string& text) {
-        // These are ordinary on-air text characters. Route them through the
-        // same encoder and emitted-character callback as the submitted draft.
-        Transmitter transmitter(s.config,"\n\n\n"+text+'\n',[&](std::string_view sent){append(sent,true);});
-        audio::playback(sample_rate,s.device,[&](std::span<float> out) {
-            if(stop.stop_requested())return std::size_t{};
-            const auto count=transmitter.read(out);if(count)samples(out.first(count));return count;
-        },stop,[&](const auto& format){check_format(s,format);},audio::output_channels(s.mono,s.channel_mode),{s.transmit_gain,s.exclusive});
-        if(!stop.stop_requested())update([&](auto& out){out.sent_bytes=text.size();});
+        const bool signing=bool(s.signing.ring),announce=!s.signing.public_keys.empty();
+        const auto count=announce?s.signing.public_keys.size():1;
+        for(std::size_t part=0;part<count&&!stop.stop_requested();++part) {
+            std::string body=text;
+            if(signing) {
+                update([&](auto& out){out.status="Signing "+std::to_string(part+1)+" of "+std::to_string(count);});
+                const auto canonical=announce?
+                    s.signing.ring->sign_public_key(s.signing.signer,s.signing.public_keys[part]):
+                    s.signing.ring->sign_text(s.signing.signer,text);
+                body=auth::protect(canonical);
+            }
+            if(carries_signed_text(s.config.mode))body="\n\n\n"+body+(signing?"\n\n\n":"\n");
+            const auto wire_size=body.size();
+            std::size_t encoded=0,previous_percent=0;
+            const std::string action=announce?"Signed key "+std::to_string(part+1)+" of "+std::to_string(count):
+                signing?"Signed text":"Transmitting · simplex";
+            Transmitter transmitter(s.config,std::move(body),[&](std::string_view sent){
+                if(!signing) {append(sent,true);return;}
+                // A signed line can take minutes on a slow carrier. Show
+                // coding progress without echoing wire armor or clearing
+                // any draft bytes until playback actually drains.
+                encoded+=sent.size();
+                const auto percent=encoded*100/wire_size;
+                if(percent!=previous_percent) {
+                    previous_percent=percent;
+                    update([&](auto& out){out.status=action+" · "+std::to_string(percent)+"% encoded";});
+                }
+            });
+            if(is_ft(s.config.mode)) {
+                // Slot timing is public UTC. Stay cancellable while waiting,
+                // and never prepend chat framing to a standard FT message.
+                using namespace std::chrono;
+                const auto slot=s.config.mode==Mode::ft8?milliseconds(15000):milliseconds(7500);
+                const auto now=system_clock::now();
+                const auto start=floor<milliseconds>(now).time_since_epoch();
+                // FT4's leading ramp occupies a full 48 ms before the
+                // first sync symbol at slot + 0.5 s.
+                const auto offset=s.config.mode==Mode::ft4?milliseconds(452):milliseconds(500);
+                const auto due=system_clock::time_point{(start/slot)*slot+offset};
+                const auto target=due<now?due+slot:due;
+                update([](auto& out){out.status="Waiting for UTC transmit slot…";});
+                while(!stop.stop_requested()&&system_clock::now()<target)
+                    execution::sleep_for(milliseconds(2));
+            }
+            if(stop.stop_requested())return;
+            update([&](auto& out){out.status=signing?action+" · 0% encoded":action;});
+            audio::playback(sample_rate,s.device,[&](std::span<float> out) {
+                if(stop.stop_requested())return std::size_t{};
+                const auto n=transmitter.read(out);if(n)samples(out.first(n));return n;
+            },stop,[&](const auto& format){check_format(s,format);},audio::output_channels(s.mono,s.channel_mode),options_for(s));
+            if(!stop.stop_requested()&&signing)
+                append(announce?"Signed public key sent\n":text+'\n',true,s.signing.signer);
+            else if(!stop.stop_requested()&&!carries_signed_text(s.config.mode))append("\n",true);
+        }
+        if(!stop.stop_requested()&&!announce)update([&](auto& out){out.sent_bytes=text.size();});
     }
     void launch(bool tx,std::string text={}) {
         Settings s;

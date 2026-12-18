@@ -142,6 +142,36 @@ void envelopes_and_edits() {
     const auto old=event(bridge,web::EventKind::edit,message,7);bridge.reconnect();bridge.snapshot();
     check(!bridge.accept(old).accepted,"Reconnect accepted old callback");app.close();
 }
+void bitmap_pointer_and_styled_text() {
+    Application app({});app.select(ui::Field::fast_mode,"legacy");web::Bridge bridge(app);
+    auto& transcript=const_cast<ui::FieldState&>(app.field(ui::Field::legacy_transcript));
+    transcript.text="CQ TEST";transcript.spans={{0,7,"a-local-stable-key-id",false}};
+    transcript.text_cursor_end_revision=7;
+    auto snapshot=bridge.snapshot();
+    check(snapshot.find("\"styledText\":true")!=std::string::npos&&
+          snapshot.find("\"begin\":0,\"end\":7,\"authenticated\":true,\"transmitted\":false")!=std::string::npos,
+          "Web transcript lost authentication ranges");
+    check(snapshot.find("a-local-stable-key-id")==std::string::npos,"Web presentation leaked internal signer handles");
+    const auto hover_target=id(snapshot,"Received and transmitted text");
+    auto hover=event(bridge,web::EventKind::text_hover,hover_target,1);hover.amount=2;hover.value="7";
+    check(bridge.accept(hover).accepted,"Current bounded text hover rejected");
+    hover.sequence=2;hover.value="6";check(!bridge.accept(hover).accepted,"Stale text hover accepted");
+    hover.sequence=3;hover.value="7";hover.amount=7;check(!bridge.accept(hover).accepted,"Out-of-range text hover accepted");
+    snapshot=bridge.snapshot();const auto plot_target=id(snapshot,"Waterfall");
+    const auto label=snapshot.find("\"label\":\"Waterfall\"");check(label!=std::string::npos,"Waterfall missing");
+    const auto object=snapshot.substr(label);std::smatch raster,revision;
+    check(std::regex_search(object,raster,std::regex("\\\"bitmap\\\":\\{\\\"revision\\\":\\\"[0-9]+\\\",\\\"width\\\":([0-9]+),\\\"height\\\":([0-9]+)"))&&
+          std::regex_search(object,revision,std::regex("\\\"pointerRevision\\\":\\\"([0-9]+)\\\"")),
+          "Web bitmap lost source coordinates or revision");
+    auto pointer=event(bridge,web::EventKind::pointer,plot_target,4);
+    pointer.value=revision[1].str()+" 0 0 "+raster[1].str()+" "+raster[2].str();
+    check(bridge.accept(pointer).accepted,"Current bounded bitmap hover rejected");
+    pointer.sequence=5;pointer.value=revision[1].str()+" 0 0 16385 1";
+    check(!bridge.accept(pointer).accepted,"Oversized bitmap coordinate extent accepted");
+    pointer.sequence=6;pointer.value=revision[1].str()+" 0 0 "+raster[1].str()+" "+raster[2].str()+" trailing";
+    check(!bridge.accept(pointer).accepted,"Trailing bitmap coordinate data accepted");
+    app.close();
+}
 void suite_log_edits_keep_unseen_rows() {
     using F=ui::Field;
     Application app({.simulation=true});app.select(F::fast_mode,"fast");
@@ -367,7 +397,7 @@ void measured_document_geometry() {
 int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string(argv[1])=="--snapshot") {Application app({});web::Bridge bridge(app);std::cout<<bridge.snapshot(360,640);app.close();return 0;}
-        pixel_runs();bitmap_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();navigation_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
+        pixel_runs();bitmap_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();navigation_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
         std::cout<<"web bridge envelopes, literal text, declarations, generations, layers and services passed\n";return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }
