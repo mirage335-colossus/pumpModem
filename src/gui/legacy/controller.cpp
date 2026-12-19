@@ -129,12 +129,13 @@ struct Controller::Impl {
         f(F::legacy_volume).options=audio_controls::volume_options();
         f(F::legacy_volume).selected="100";
         auto& speed=f(F::legacy_practice_wpm);
+        speed.options.push_back({"auto","Auto"});
         for(auto wpm:{5,8,10,12,15,18,20,22,25,30,35,40,45,50,60})
             speed.options.push_back({std::to_string(wpm),std::to_string(wpm)+" WPM"});
-        speed.selected="15";
+        speed.selected="auto";
         auto& pitch=f(F::legacy_practice_pitch);
         for(int hz=300;hz<=1200;hz+=50)pitch.options.push_back({std::to_string(hz),std::to_string(hz)+" Hz"});
-        pitch.selected="700";practice.configure(15,700);
+        pitch.selected="700";practice.configure_auto(700);
         f(F::legacy_practice_device).selected="default";
         f(F::legacy_practice_device).options={{"default","Default audio device"}};
         f(F::legacy_practice_status).text="Ready · silent practice";
@@ -211,8 +212,15 @@ struct Controller::Impl {
         const auto error=practice.error();
         std::string status=practice.down()?"Key down":"Key up";
         status+=sound.checked?" · local sidetone":" · silent practice";
-        const auto unit=1200/std::stoi(f(F::legacy_practice_wpm).selected);
-        status+=" · dot "+std::to_string(unit)+" ms · dash "+std::to_string(3*unit)+" ms";
+        const auto& speed=f(F::legacy_practice_wpm).selected;
+        if(speed=="auto") {
+            const auto measured=practice.estimated_wpm();
+            if(measured>0)status+=" · Auto "+std::to_string(std::lround(measured))+" WPM";
+            else status+=" · Auto · learning · elements 15 WPM";
+        } else {
+            const auto unit=1200./std::stoi(speed);
+            status+=" · dot "+std::to_string(std::lround(unit))+" ms · dash "+std::to_string(std::lround(3*unit))+" ms";
+        }
         if(!error.empty())status+=" · "+error;
         set(F::legacy_practice_status,std::move(status));
     }
@@ -305,6 +313,7 @@ void Controller::practice_page(bool active) {
         p.practice.observe(p.exercise.monitor.timed_observer());
     } else {
         p.exercise.plot.seek(p.exercise.plot.position(),false);
+        p.practice.cancel_key();
         p.practice.stop_audio();p.f(F::legacy_practice_audio).checked=false;
         p.practice.observe({});
         p.exercise.stop();
@@ -492,7 +501,9 @@ void Controller::select(F field,std::string value) {
         if(choice.selected==value)return;
         choice.selected=value;
         const double pitch=std::stod(p.f(F::legacy_practice_pitch).selected);
-        p.practice.configure(std::stoul(p.f(F::legacy_practice_wpm).selected),pitch);
+        const auto& speed=p.f(F::legacy_practice_wpm).selected;
+        if(speed=="auto")p.practice.configure_auto(pitch);
+        else p.practice.configure(std::stoul(speed),pitch);
         if(field!=F::legacy_practice_device)p.exercise.tune(pitch);
         p.update_practice();++p.revision;return;
     }

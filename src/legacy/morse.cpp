@@ -1,4 +1,5 @@
 #include "datapump/legacy/modem.hpp"
+#include "morse_timing.hpp"
 
 #include <algorithm>
 #include <array>
@@ -6,6 +7,7 @@
 #include <complex>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -108,6 +110,9 @@ private:
 // Fit that offset with the dot clock, before committing the startup text.
 class Timing {
 public:
+    // A tick is 5 ms. Below 5 WPM a coarser grid keeps the long-mark
+    // search bounded. The same limits apply to Auto straight-key events.
+    static constexpr double max_unit=120; // 600 ms per dot at 2 WPM
     void observe(bool present,std::uint64_t tick) {
         tick_=tick;
         if(present==mark_)pending_=0;
@@ -115,17 +120,43 @@ public:
             if(!pending_)pending_at_=tick;
             if(++pending_>=2) {
                 pending_=0;
-                if(active_)transition(present,pending_at_);
-                else if(count_<edges_.size()) {
-                    edges_[count_++]={present,pending_at_};
-                    if(count_==12)fit();
-                }
-                mark_=present;
+                edge(present,pending_at_);
             }
         }
-        if(!ready_&&!mark_&&count_&&tick-edges_[count_-1].at>80)fit();
-        if(active_)advance(tick);
+        poll(tick);
     }
+    // Key events already have definite edges, without acoustic delay or
+    // the two-frame debounce used by the audio detector.
+    void contact(bool down,std::uint64_t tick) {
+        direct_=true;
+        if(mark_!=down)edge(down,tick);
+    }
+    void poll(std::uint64_t tick) {
+        tick_=tick;
+        if(active_) {advance(tick);return;}
+        if(ready_||mark_||pending_||!count_)return;
+        const auto quiet=tick-edges_[count_-1].at;
+        if(quiet>=80&&fitted_!=count_)fit();
+        // A dot and a dash three times faster are identical in isolation.
+        // Allow another mark to arrive even across a slow word space.
+        // Do not count this open-ended silence as a seven-unit observation.
+        // A pair of unlike marks can already fix the dot clock, but
+        // cannot establish whether an unusually long gap is repeated.
+        const double wait=count_==4&&supported_?3*unit_:7.25*std::min(max_unit,longest_);
+        if(!ready_&&quiet>=std::max(80.,wait)) {
+            ready_=true;ready_at_=tick_;
+        }
+    }
+    // Only a local change of input method supplies an explicit boundary.
+    void finish_character(TextCallback output) {
+        if(mark_)return;
+        if(!active_&&count_) {fit(true);activate(std::move(output));}
+        if(active_&&!emitted_)emit_letter();
+    }
+    const std::string& marks() const {return sequence_;}
+    double wpm() const {return active_&&learned_?240./unit_:0;}
+    bool supported() const {return supported_;}
+    std::uint64_t mark_end() const {return edge_;}
     bool ready()const{return ready_;}
     double score()const{
         // Prefer the nominal 20 WPM clock when two envelope thresholds
@@ -133,12 +164,20 @@ public:
         // between detectors. It never replaces measured mark/gap timing.
         return score_+.07*std::pow(std::log(unit_/12.),2);
     }
-    void refit(){fit(true);}
+    bool agrees_with(const Timing& other) const {
+        if(count_!=other.count_)return false;
+        for(unsigned i=0;i<count_;++i) {
+            const auto a=edges_[i].at,b=other.edges_[i].at;
+            if(std::max(a,b)-std::min(a,b)>2)return false;
+        }
+        return true;
+    }
+    void refit(bool agree) {if(!agree||fitted_!=count_)fit(true,agree);}
     std::uint64_t ready_at()const{return ready_at_;}
     bool full()const{return count_==edges_.size();}
     bool long_pause()const {
         return active_&&!mark_&&!pending_&&have_mark_&&
-            static_cast<double>(tick_-edge_)>=std::max(12*unit_-bias_,200.);
+            static_cast<double>(tick_-edge_)>=pause();
     }
     void activate(TextCallback callback) {
         callback_=std::move(callback);active_=true;
@@ -152,58 +191,247 @@ public:
     }
 private:
     struct Edge {bool on;std::uint64_t at;};
-    void fit(bool force=false) {
-        if(ready_&&!force)return;
+    void edge(bool present,std::uint64_t at) {
+        if(active_)transition(present,at);
+        else if(count_<edges_.size()) {
+            // A beacon may hold an unkeyed tone for several seconds
+            // before sending its ID. Do not fit it as a very long dash.
+            if(!present&&count_==1&&at-edges_[0].at>4*max_unit) {
+                count_=0;mark_=false;return;
+            }
+            if(!present&&count_)longest_=std::max(longest_,double(at-edges_[count_-1].at));
+            edges_[count_++]={present,at};
+            // Reconsider an ambiguous prefix at bounded intervals, rather
+            // than running the fit at the audio hop rate.
+            if(!present&&!ready_&&count_>=12&&count_%6==0)fit(count_>=24);
+        }
+        mark_=present;
+    }
+    void fit(bool force=false,bool agree=true) {
+        if(!count_)return;
+        fitted_=count_;
         double best=std::numeric_limits<double>::infinity();
-        for(unsigned tenth=40;tenth<=400;++tenth) {
+        double alternate=best;
+        // Two bits for each completed interval, including the case in
+        // which one gate collects more edges while waiting for its rival.
+        using Reading=std::array<std::uint64_t,4>;
+        Reading pattern{};
+        bool mixed=false,short_gap=false;
+        const auto limit=std::clamp(10*(longest_+2),480.,10*max_unit);
+        for(unsigned tenth=40;tenth<=limit;tenth+=tenth<480?1:5) {
             const double u=tenth/10.;
-            const int extent=static_cast<int>(1.7*u);
+            const double clock_cost=.005*std::pow(std::log(u/12.),2);
+            const int extent=direct_?0:static_cast<int>(1.7*std::min(u,48.));
             // Filtering can shorten a mark by up to 10 ms in this model.
             // Positive ringing can extend it by up to 85% of one dot.
-            for(int bi=-4;bi<=extent;++bi) {
+            for(int bi=direct_?0:-4;bi<=extent;++bi) {
                 const double bias=bi*.5;
-                double cost=.005*std::pow(std::log(u/12.),2)+.002*std::pow(bias/u,2);
+                double cost=clock_cost+.002*std::pow(bias/u,2);
+                bool dot=false,dash=false,inner=false;
+                Reading path{};
                 for(unsigned i=1;i<count_;++i) {
                     const double duration=static_cast<double>(edges_[i].at-edges_[i-1].at);
                     const bool mark=edges_[i-1].on;
                     double error=std::numeric_limits<double>::infinity();
-                    for(double multiple:{1.,3.,7.}) {
-                        if(mark&&multiple==7.)continue;
+                    unsigned kind=0;
+                    for(unsigned multiple:{1u,3u,7u}) {
+                        if(mark&&multiple==7)continue;
                         const double expected=multiple*u+(mark?bias:-bias);
-                        error=std::min(error,std::abs(duration-expected)/expected);
+                        const double miss=std::abs(duration-expected)/expected;
+                        if(miss<error) {error=miss;kind=multiple;}
                     }
+                    if(mark) {dot|=kind==1;dash|=kind==3;}
+                    else {
+                        inner|=kind==1;
+                        // A stretched boundary supplies little information
+                        // about mark speed. Keep the short gaps informative.
+                        if(duration+bias>4.5*u)error=std::min(error,.24);
+                    }
+                    auto& group=path[i/32];
+                    group=(group<<2)|(kind==1?0u:kind==3?1u:2u);
                     cost+=error*error;
+                    if(cost>=alternate)break;
                 }
-                if(count_&&!edges_[count_-1].on) {
-                    // A censored startup gap is a lower bound, never an
-                    // observed character/word duration. This breaks some
-                    // slow-dot versus fast-dash ambiguities before replay.
-                    const double elapsed=static_cast<double>(tick_-edges_[count_-1].at);
-                    const double longest=7*u-bias;
-                    if(elapsed>longest)cost+=std::pow(elapsed/longest-1,2);
+                // Compare different readings, not adjacent grid points
+                // which classify every mark and gap the same way.
+                if(cost<best) {
+                    if(path!=pattern)alternate=best;
+                    best=cost;unit_=u;bias_=bias;pattern=path;
+                    mixed=dot&&dash;short_gap=inner;
+                } else if(path!=pattern) {
+                    alternate=std::min(alternate,cost);
                 }
-                if(cost<best){best=cost;unit_=u;bias_=bias;}
             }
         }
-        score_=best/std::max(1u,count_-1);ready_=true;ready_at_=tick_;
+        score_=best/std::max(1u,count_-1);
+        bool distinct=alternate>best+.025;
+        letter_gap_=2;
+        // The ordinary fit assumes standard 1:3:7 spaces. In particular
+        // a slow hand can produce several 2-dot gaps inside one letter.
+        // Compare a clock measured from marks alone before committing
+        // the prefix to a string of separate characters.
+        const bool grouped=agree&&hand_spacing(mixed,short_gap);
+        if(grouped)distinct=true;
+        // A single long gap might be a word boundary or the first
+        // Farnsworth character space. Wait for a second boundary where
+        // possible, before publishing spaces in the buffered prefix.
+        double shortest=std::numeric_limits<double>::infinity();
+        unsigned boundaries=0;
+        for(unsigned i=2;i<count_;i+=2) {
+            const double gap=(double(edges_[i].at-edges_[i-1].at)+bias_)/unit_;
+            if(gap<letter_gap_)continue;
+            shortest=std::min(shortest,gap);
+            ++boundaries;
+        }
+        // Ordinary hand spacing can approach the five-unit midpoint.
+        // Allow modest jitter around five dots, with two boundaries.
+        const bool stretched=shortest>4.7&&shortest<6.5;
+        spacing_=stretched&&boundaries>=2?shortest/3:1;
+        word_gap_=(3*spacing_+7)/2;
+        track_spacing_=mixed&&short_gap&&!grouped&&spacing_==1;
+        if(mixed&&!short_gap&&shortest>=2.8)letter_gap_=2.55;
+        // Repeated dots with three-unit spaces support a keyed carrier
+        // even if a competing echo fit would add spaces between the Es.
+        // Equal marks and gaps (H vs four faster Ts) lack this evidence.
+        const bool repeated_dots=count_>=6&&boundaries==count_/2-1&&
+            shortest>=2.5&&shortest<=3.5&&longest_-bias_<1.6*unit_;
+        const bool single_run=count_>=6&&boundaries==0&&longest_-bias_<1.6*unit_;
+        supported_=((mixed&&short_gap&&distinct)||repeated_dots||single_run||grouped)&&score_<.045;
+        learned_=distinct&&count_>=4;
+        ready_=force||(distinct&&count_>=6&&((mixed&&short_gap)||count_>=12)&&!(stretched&&boundaries==1));
+        if(ready_)ready_at_=tick_;
     }
+    bool hand_spacing(bool& mixed,bool& inner) {
+        const unsigned marks=count_/2;
+        if(marks<3)return false;
+        std::array<double,64> lengths{};
+        for(unsigned i=0;i<marks;++i)
+            lengths[i]=double(edges_[2*i+1].at-edges_[2*i].at);
+        std::sort(lengths.begin(),lengths.begin()+marks);
+        // Split only at a clear length discontinuity. With both classes
+        // present D=3u+b and d=u+b constrain the acoustic offset without
+        // needing to guess how long the operator paused between marks.
+        unsigned split=marks;
+        double ratio=1.75;
+        for(unsigned i=1;i<marks;++i)if(lengths[i]>ratio*lengths[i-1]) {
+            ratio=lengths[i]/lengths[i-1];split=i;
+        }
+        const auto median=[&](unsigned from,unsigned to){
+            return .5*(lengths[(from+to-1)/2]+lengths[(from+to)/2]);
+        };
+        const double dot=median(0,split);
+        const bool both=split<marks;
+        const double dash=both?median(split,marks):3*dot;
+        // With just one mark class the echo and clock are inseparable.
+        // Allow one hop of edge loss from the windowed tone measurement.
+        const double offset=direct_?0:both?std::clamp((3*dot-dash)/2,-2.,.35*dot):-1.;
+        const double unit=std::clamp(both?.5*(dot-offset+(dash-offset)/3):dot-offset,4.,max_unit);
+        double cost=0;
+        for(unsigned i=0;i<marks;++i) {
+            const double expected=unit*(i<split?1:3)+offset;
+            const double residual=(lengths[i]-expected)/expected;
+            if(lengths[i]<3||std::abs(residual)>.4)return false;
+            cost+=residual*residual;
+        }
+        // Seek a repeatable inner rhythm with room for a distinct longer
+        // gap. A lone long interval is insufficient evidence of a new
+        // rhythm. Preserve ordinary three-dot E E E and word spacing.
+        double longest_inner=0,shortest_outer=std::numeric_limits<double>::infinity();
+        unsigned inside=0,prolonged=0;
+        for(unsigned i=1;i<marks;++i) {
+            const double gap=(double(edges_[2*i].at-edges_[2*i-1].at)+offset)/unit;
+            if(gap<.5)return false;
+            if(gap<2.55) {
+                longest_inner=std::max(longest_inner,gap);
+                if(gap>=1.45)++prolonged;
+                ++inside;
+            } else shortest_outer=std::min(shortest_outer,gap);
+        }
+        const bool spaced=prolonged>=2&&2*prolonged>inside&&shortest_outer-longest_inner>=.35;
+        // With no mark variety a shorter clock with a large echo delay
+        // can fit three-dot gaps as word breaks. Prefer the unshifted
+        // explanation when repeated gaps already match letter spacing.
+        const bool separate=!both&&!inside&&shortest_outer<=3.5;
+        // An isolated short group can have just one hesitation. Every
+        // interval must still fit inside one character. For equal marks
+        // and gaps only the practice key favours one group over a run
+        // of three-times-faster dashes. Wait for more input until timeout.
+        const bool one_group=!both&&inside+1==marks;
+        if(one_group&&marks>5)return false;
+        const bool isolated=one_group&&(direct_||longest_inner>1.25);
+        if(!spaced&&!separate&&!isolated)return false;
+        unit_=unit;bias_=offset;score_=cost/marks;
+        if(inside)letter_gap_=std::max(2.,.5*(longest_inner+std::min(shortest_outer,3.)));
+        mixed=both;inner=inside>0;
+        return true;
+    }
+    // After a mixed prefix, a hand sender may run letters and words
+    // together without changing mark speed. Use completed silences only.
+    // Keep the conventional boundaries until both short and medium gaps
+    // recur. Median lengths limit the effect of isolated hesitations.
+    void observe_gap(double units) {
+        gaps_[next_gap_]=units;
+        next_gap_=(next_gap_+1)%gaps_.size();
+        auto sorted=gaps_;
+        std::sort(sorted.begin(),sorted.end());
+        auto cut=[&](double limit){return std::lower_bound(sorted.begin(),sorted.end(),limit);};
+        const auto elements=cut(.5),letters=cut(1.55),words=cut(3.35),end=cut(4.8);
+        if(letters-elements<3||letters==words)return;
+        const auto median=[](auto first,auto last) {
+            return .5*(first[(last-first-1)/2]+first[(last-first)/2]);
+        };
+        const double inner=median(elements,letters),outer=median(letters,words);
+        // Two well-separated letters, or a letter and a word boundary,
+        // establish room for hesitation. Do not let the first such
+        // pause teach shorter letter spacing and split the remaining
+        // dots. Once established, judge continued support by the clear
+        // boundaries. Repeated hesitant elements can outnumber the
+        // letters and pull the unclassified median into the wrong group.
+        const bool word=units>=6&&units<=8;
+        const bool ordinary_word=word&&outer>=2.75;
+        const bool ordinary_letters=words-letters>=2&&*letters>=2.75;
+        if(inner<1.3&&(ordinary_word||ordinary_letters)) {
+            letter_gap_=2.55;
+            return;
+        }
+        if(letter_gap_>2) {
+            const auto longer=cut(6.);
+            const bool recent_word=longer!=sorted.end()&&*longer<=8;
+            if(word||(units<word_gap_&&(cut(2.75)!=words||recent_word)))return;
+            letter_gap_=2;
+        }
+        // Even the first short word may have only one letter boundary.
+        // Require a clear third group before treating it as a word.
+        if(words-letters==1) {
+            if(outer<2.55&&inner<1.3&&words!=end&&end==sorted.end()&&*words>1.6*outer)
+                word_gap_=std::max(3.25,.5*(outer+*words));
+            return;
+        }
+        if(outer<2.8&&inner<1.3) {
+            letter_gap_=std::clamp(std::sqrt(inner*outer),1.55,2.);
+            if(end-words>=2)word_gap_=std::max(3.25,.5*(outer+median(words,end)));
+        } else {letter_gap_=2;word_gap_=5;}
+    }
+    double pause() const {return std::max(12*spacing_*unit_-bias_,200.);}
     void advance(std::uint64_t at) {
         if(!mark_&&!pending_&&have_mark_) {
             const auto gap=static_cast<double>(at-edge_);
-            if(gap>=2*unit_-bias_&&!emitted_){emit_letter();emitted_=true;}
+            if(gap>=letter_gap_*unit_-bias_&&!emitted_){emit_letter();emitted_=true;}
         }
     }
     void transition(bool on,std::uint64_t at) {
         if(on) {
             if(have_mark_) {
                 const auto gap=static_cast<double>(at-edge_);
-                if(!emitted_&&gap>=2*unit_-bias_){emit_letter();emitted_=true;}
-                if(gap>=5*unit_-bias_&&emitted_&&have_letter_&&callback_) {
+                if(!emitted_&&gap>=letter_gap_*unit_-bias_){emit_letter();emitted_=true;}
+                const double units=(gap+bias_)/unit_;
+                if(track_spacing_)observe_gap(units);
+                if(units>=word_gap_&&emitted_&&have_letter_&&callback_) {
                     // CW has no message-length header. An observed pause
                     // longer than ordinary word spacing starts a new row.
-                    // Publish it when another mark arrives, so the final
-                    // word does not acquire a speculative trailing newline.
-                    callback_(gap>=std::max(12*unit_-bias_,200.)?"\n":" ");
+                    // Wait for a real following character. A return to
+                    // continuous tone after a beacon ID is not a word.
+                    separator_=gap>=pause()?"\n":" ";
                 }
             }
             edge_=at;emitted_=false;
@@ -214,7 +442,9 @@ private:
             else {
                 const bool dash=duration>std::sqrt(3.)*unit_;
                 const double estimate=duration/(dash?3.:1.);
-                unit_=std::clamp(.8*unit_+.2*estimate,std::max(4.,bias_/.85),40.);
+                // Preserve a measured clock exactly when the next mark
+                // agrees. A one-ulp drift can erase a five-unit word gap.
+                unit_=std::clamp(unit_+.2*(estimate-unit_),std::max(4.,bias_/.85),max_unit);
                 if(sequence_.size()<8)sequence_+=dash?'-':'.';else sequence_="?";
             }
             edge_=at;have_mark_=true;
@@ -223,15 +453,25 @@ private:
     void emit_letter() {
         if(sequence_.empty())return;
         const char ch=letter(sequence_);
-        if(callback_)callback_(std::string_view(&ch,1));
+        if(callback_) {
+            if(!separator_.empty())callback_(separator_);
+            callback_(std::string_view(&ch,1));
+        }
+        separator_={};
         sequence_.clear();have_letter_=true;
     }
     TextCallback callback_;
     std::array<Edge,128> edges_{};
-    unsigned count_=0,pending_=0;
+    unsigned count_=0,pending_=0,fitted_=0;
     std::uint64_t tick_=0,pending_at_=0,edge_=0,ready_at_=0;
     double unit_=12,bias_=0,score_=0;
+    double longest_=0,spacing_=1,letter_gap_=2,word_gap_=5;
+    std::array<double,64> gaps_{};
+    std::size_t next_gap_=0;
+    bool track_spacing_=false;
+    bool supported_=false,learned_=false,direct_=false;
     std::string sequence_;
+    std::string_view separator_;
     bool mark_=false,have_mark_=false,emitted_=false,have_letter_=false,ready_=false,active_=false;
 };
 
@@ -262,9 +502,10 @@ public:
         for(float sample:pcm) {
             samples_[cursor_]=std::isfinite(sample)?sample:0;
             cursor_=(cursor_+1)%frame;
-            if(++count_%hop==0&&count_>=frame)observe();
+            if(++count_%hop==0)observe();
         }
     }
+    MorseObservation morse_observation() const override {return observation_;}
 private:
     void observe() {
         std::array<double,9> narrow{};
@@ -281,7 +522,10 @@ private:
                 narrow[b]=std::norm((bin.older*bin.advance+2.*bin.previous+z*std::conj(bin.advance))*.25);
             bin.older=bin.previous;bin.previous=z;
         }
-        if(count_<frame+2*hop)return;
+        // The zero-initialized ring supplies the missing left half-window
+        // at sample zero. Waiting another hop would cut a 60 WPM initial
+        // dot below the three-tick minimum when capture starts on key-down.
+        if(count_<frame+hop)return;
         const double center=narrow[0];
         const double neighbor=std::max(narrow[1],narrow[2]),opposite=std::min(narrow[1],narrow[2]);
         // Middle two of six exponential powers have mean sum 94/60
@@ -321,13 +565,21 @@ private:
         }
     }
     void select() {
-        timing_[0].refit();timing_[1].refit();
+        // A low gate can bridge a cancellation or include a long echo
+        // tail. Keep both echo fits if the two gates disagree by more
+        // than the 10 ms edge window, even with equal mark counts.
+        const bool agree=timing_[0].agrees_with(timing_[1]);
+        for(auto& clock:timing_)clock.refit(agree);
         // Prefer the higher gate when both explanations fit essentially
         // equally well. It avoids stretching gaps with reverberant energy.
         selected_=timing_[1].score()+.00005<timing_[0].score()?1:0;
     }
     void emit(std::string_view text) {
         if(text.empty())return;
+        const auto& clock=timing_[static_cast<unsigned>(selected_)];
+        // The first full window is centred at sample 40. A delayed
+        // acquisition replays the original edge.
+        observation_={clock.mark_end()*hop,clock.supported()};
         if(separator_after_reset_) {
             if(callback_)callback_("\n");
             separator_after_reset_=false;
@@ -336,6 +588,7 @@ private:
         have_text_=true;
     }
     TextCallback callback_;unsigned squelch_;
+    MorseObservation observation_;
     std::array<float,frame> samples_{};
     std::array<Bin,offsets.size()> bins_{};
     std::array<Timing,2> timing_{};
@@ -347,6 +600,50 @@ private:
     bool have_text_=false,separator_after_reset_=false;
 };
 }
+struct MorseKeyTiming::Impl {
+    explicit Impl(TextCallback out):output(std::move(out)) {}
+    TextCallback output;
+    Timing timing;
+    std::optional<Time> origin;
+    bool active=false,separate=false;
+    std::uint64_t ticks(Time now) {
+        if(!origin)origin=now;
+        const auto elapsed=std::max(0.,std::chrono::duration<double>(now-*origin).count());
+        return 1+static_cast<std::uint64_t>(std::llround(200*elapsed));
+    }
+    void poll(Time now) {
+        timing.poll(ticks(now));
+        if(!active&&timing.ready()) {
+            active=true;
+            timing.activate([this](std::string_view value) {
+                if(separate) {output(" ");separate=false;}
+                output(value);
+            });
+        }
+    }
+};
+MorseKeyTiming::MorseKeyTiming(TextCallback output):impl_(std::make_unique<Impl>(std::move(output))) {}
+MorseKeyTiming::~MorseKeyTiming()=default;
+void MorseKeyTiming::key(bool down,Time now) {
+    auto& p=*impl_;
+    p.poll(now);
+    // A single delayed poll can both resolve a short exercise and see
+    // its final pause. Leave the measured speed available to the UI
+    // until the next exercise actually starts.
+    if(down&&p.timing.long_pause()) {
+        p.timing=Timing{};p.active=false;p.separate=true;
+    }
+    p.timing.contact(down,p.ticks(now));
+    p.poll(now);
+}
+void MorseKeyTiming::tick(Time now) {impl_->poll(now);}
+void MorseKeyTiming::finish_character() {impl_->timing.finish_character(impl_->output);}
+void MorseKeyTiming::reset() {
+    impl_->timing=Timing{};impl_->origin.reset();
+    impl_->active=impl_->separate=false;
+}
+double MorseKeyTiming::wpm() const {return impl_->timing.wpm();}
+std::string MorseKeyTiming::marks() const {return impl_->timing.marks();}
 char morse_letter(std::string_view marks) {return letter(marks);}
 std::uint64_t morse_samples(Config,std::string_view text) {
     // Mirror MorseTransmitter::next(), including the final transmission

@@ -1,5 +1,6 @@
 #include "datapump/legacy/browser.hpp"
 #include "legacy_psk_fixture.hpp"
+#include "legacy_morse_fixture.hpp"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -141,6 +142,58 @@ void morse() {
         require(find(found,Mode::morse,1512).text=="SOS","Blind Morse discovery failed independent operator timing");
         require(found.size()==1,"Independent Morse manufactured another mode's text");
     }
+}
+void morse_cold_start() {
+    // Independent keyed PCM. Record the end of each character's last mark
+    // so that a delayed decoder can be checked against the original audio.
+    const auto check=[](std::string_view message,double wpm,morse_fixture::Keying options={}) {
+        const auto [pcm,ends]=morse_fixture::key(message,wpm,options);
+        Results ordinary,timed;
+        std::size_t supplied=0;
+        std::vector<std::uint64_t> stamps;
+        SignalBrowser browser(1,[&](auto c,auto text){receive(ordinary,c,text);},
+            [&](Config c,std::string_view text,std::uint64_t end) {
+                require(end>0&&end<=supplied,"Morse timestamp outside supplied input");
+                receive(timed,c,text);
+                if(c.mode==Mode::morse&&std::abs(c.carrier_hz-options.carrier)<30)for(char ch:text)
+                    if(ch>='A'&&ch<='Z')stamps.push_back(end);
+            });
+        while(supplied<pcm.size()) {
+            const auto count=std::min<std::size_t>(317,pcm.size()-supplied);
+            const auto at=supplied;supplied+=count;
+            browser.push(std::span<const float>(pcm).subspan(at,count));
+        }
+        // No flush. The live waterfall must show a short message while
+        // capture is still running.
+        if(ordinary.size()!=1||find(ordinary,Mode::morse,options.carrier).text!=message) {
+            std::cerr<<wpm<<" WPM "<<message<<"\n";
+            for(const auto& entry:ordinary)std::cerr<<mode_name(entry.config.mode)<<" "<<entry.config.carrier_hz<<" ["<<entry.text<<"]\n";
+            throw std::runtime_error("Cold Morse browser lost or added text");
+        }
+        require(timed.size()==1&&find(timed,Mode::morse,options.carrier).text==message&&stamps.size()==ends.size(),
+                "Cold Morse timed output differed");
+        for(std::size_t i=0;i<ends.size();++i)
+            require(std::abs(static_cast<double>(stamps[i])-ends[i])<=sample_rate*.035,
+                    "Morse timestamp lost the original mark ending");
+    };
+    for(double wpm:{5.,8.,15.,30.,45.,60.})
+        for(auto message:{"A","K","CQ","SOS","TTT SOS","EEEE"})check(message,wpm);
+    check("S",8,{.inner_gap=1.8});
+    check("EEE",8);
+    check("SOS",3);
+    check("S EEE",2,{.inner_gap=2.1});
+    // Capture starts on the first dot. A keyer that restarts its oscillator
+    // can also put more spectral energy into sidelobes than the carrier.
+    check("A",60,{.carrier=701.5,.lead=0});
+    check("SOS",60,{.carrier=1512,.lead=4803,.reset_phase=true});
+    std::vector<float> carrier(5*sample_rate);
+    for(std::size_t i=0;i<carrier.size();++i)carrier[i]=static_cast<float>(.7*std::sin(2*3.141592653589793*700*i/sample_rate));
+    require(browse(carrier).empty(),"Unkeyed carrier produced Morse text");
+    const Config phase{Mode::bpsk31,700};
+    auto modulated=wave(phase,"CQ TEST\n");modulated.resize(modulated.size()+2*sample_rate);
+    const auto result=browse(modulated);
+    require(result.size()==1&&find(result,phase.mode,phase.carrier_hz).text=="CQ TEST\n",
+            "Phase-modulated signal produced an extra Morse label");
 }
 void olivia_reacquisition() {
     const Config first{Mode::olivia4_2000,1317.5},second{Mode::olivia4_2000,2242.5};
@@ -297,6 +350,6 @@ void qpsk_fold_joins() {
 }
 }
 int main() {
-    try {weaker_psk_rate();signed_rate_aliases();qpsk_independent_profiles();same_baud_alphabet_changes();qpsk_fold_joins();qpsk31();psk_mixture();independent();olivia();sample_coordinates();silence_noise_and_reset();psk63_center_and_long_line();morse();olivia_reacquisition();short_messages();adjacent_station_and_mode_changes();std::cout<<"Legacy continuous spectrum browser checks passed\n";return 0;}
+    try {weaker_psk_rate();signed_rate_aliases();qpsk_independent_profiles();same_baud_alphabet_changes();qpsk_fold_joins();qpsk31();psk_mixture();independent();olivia();sample_coordinates();silence_noise_and_reset();psk63_center_and_long_line();morse();morse_cold_start();olivia_reacquisition();short_messages();adjacent_station_and_mode_changes();std::cout<<"Legacy continuous spectrum browser checks passed\n";return 0;}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

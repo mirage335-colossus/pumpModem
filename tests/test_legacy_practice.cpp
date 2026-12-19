@@ -7,6 +7,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 using datapump::legacy::MorsePractice;
@@ -93,6 +95,108 @@ void fast_keying() {
     practice.tick(start+171ms);
     require(practice.text()=="E"&&!practice.down(),"Fresh key after clear");
 }
+void automatic_keying() {
+    // Use the straight key, with independent ITU timings, at both ends
+    // of the practice range. The first character starts with a dash.
+    constexpr std::pair<char,std::string_view> letters[]={
+        {'C',"-.-."},{'Q',"--.-"},{'T',"-"},{'E',"."},{'S',"..."},{'O',"---"}};
+    for(unsigned speed:{2u,3u,5u,8u,20u,45u,60u}) {
+        MorsePractice practice;
+        practice.configure_auto(700);
+        const auto start=MorsePractice::Clock::time_point{1s};
+        const auto unit=std::chrono::microseconds(1200000/speed);
+        auto at=start;
+        for(char c:std::string_view("CQ TEST")) {
+            if(c==' ')continue;
+            const auto found=std::ranges::find(letters,c,&std::pair<char,std::string_view>::first);
+            require(found!=std::end(letters),"Unknown test letter");
+            const auto code=found->second;
+            for(std::size_t i=0;i<code.size();++i) {
+                practice.key(true,at);
+                at+=unit*(code[i]=='-'?3:1);
+                practice.key(false,at);
+                if(i+1<code.size())at+=unit;
+            }
+            at+=unit*(c=='Q'?7:3);
+        }
+        practice.tick(at+unit*10+1s);
+        if(practice.text()!="CQ TEST")
+            throw std::runtime_error("Automatic practice at "+std::to_string(speed)+" WPM: "+practice.text());
+        require(std::abs(practice.estimated_wpm()-speed)<=2,"Automatic speed missed the keyed rate");
+        practice.clear();
+        require(practice.text().empty()&&practice.marks().empty()&&!practice.down()&&practice.estimated_wpm()==0,
+                "Clear retained automatic timing");
+        practice.key(true,at+20s);
+        practice.tick(at+24s);
+        require(!practice.down()&&practice.text().empty(),"Watchdog emitted a phantom character");
+    }
+    MorsePractice practice;
+    bool rejected=false;
+    try {practice.configure_auto(0);}catch(const std::invalid_argument&) {rejected=true;}
+    require(rejected,"Invalid automatic tone accepted");
+    practice.configure_auto(700);
+    const auto start=MorsePractice::Clock::time_point{1s};
+    practice.element(false,start);
+    practice.element(true,start+80ms);
+    require(practice.marks()==".-"&&practice.estimated_wpm()==0,"Generated elements changed the learned speed");
+    practice.tick(start+400ms);
+    require(practice.text()=="A","Generated elements failed in automatic mode");
+    practice.key(true,start+500ms);
+    practice.cancel_key();
+    practice.key(false,start+600ms);
+    practice.tick(start+2s);
+    require(!practice.down()&&practice.text()=="A"&&practice.marks().empty(),
+            "Cancelling practice emitted an unfinished character");
+    practice.key(true,start+3s);
+    practice.configure(30,700);
+    require(!practice.down()&&practice.marks().empty(),"Changing speed left the key held");
+}
+void hesitant_dots() {
+    // With perfectly equal marks and spaces an isolated group of three
+    // dots could also be three much faster Ts. Auto favours a single
+    // practice character and keeps the speed after a late poll.
+    for(auto dot:{60ms,150ms,400ms,600ms}) {
+        MorsePractice practice;
+        practice.configure_auto(700);
+        auto at=MorsePractice::Clock::time_point{1s};
+        for(unsigned i=0;i<3;++i) {
+            practice.key(true,at);practice.key(false,at+dot);at+=2*dot;
+        }
+        practice.tick(at+20*dot);
+        require(practice.text()=="S"&&std::abs(practice.estimated_wpm()-1200./dot.count())<.1,
+                "Auto lost an isolated dot exercise or its speed");
+    }
+    // Keep ticking while the key is up, just like the practice tab.
+    // Classify the contacts and independently listen to their sidetone.
+    struct Exercise {std::chrono::milliseconds first,second;std::string_view expected;};
+    for(const auto& [first,second,expected]:{
+            Exercise{175ms,215ms,"S"},Exercise{100ms,210ms,"S"},
+            Exercise{300ms,300ms,"EEE"},Exercise{100ms,300ms,"IE"},Exercise{300ms,100ms,"EI"}}) {
+        MorsePractice practice;
+        practice.configure_auto(700);
+        std::string heard;
+        datapump::legacy::Receiver receiver({datapump::legacy::Mode::morse,700},
+            [&](std::string_view text){heard+=text;});
+        auto at=MorsePractice::Clock::time_point{1s};
+        practice.observe([&](std::span<const float> samples,std::uint32_t,auto) {
+            if(!samples.empty())receiver.push(samples);
+        },at);
+        const auto wait=[&](auto interval){
+            const auto end=at+interval;
+            while(at<end) {at=std::min(at+10ms,end);practice.tick(at);}
+        };
+        wait(500ms);
+        for(auto mark:{100ms,90ms,110ms}) {
+            practice.key(true,at);wait(mark);practice.key(false,at);
+            if(mark!=110ms)wait(mark==100ms?first:second);
+        }
+        require(practice.text().empty(),"Uncertain dots published before a final pause");
+        wait(1500ms);
+        if(practice.text()!=expected||heard!=expected)
+            throw std::runtime_error("Expected "+std::string(expected)+", keyed "+practice.text()+", heard "+heard);
+        require(std::abs(practice.estimated_wpm()-12)<2,"Hesitant dots lost the mark speed");
+    }
+}
 void observed_pcm() {
     MorsePractice practice;
     practice.configure(20,700);
@@ -165,7 +269,7 @@ void observation_resets() {
 }
 }
 int main() {
-    try {straight_key();explicit_elements();safety();fast_keying();observed_pcm();observation_resets();}
+    try {straight_key();explicit_elements();safety();fast_keying();automatic_keying();hesitant_dots();observed_pcm();observation_resets();}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Legacy Morse practice checks passed\n";
 }

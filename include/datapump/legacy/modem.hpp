@@ -78,6 +78,13 @@ private: struct Impl;std::unique_ptr<Impl> impl_;
 // Blind MFSK discovery confirms a second consecutive Walsh block before
 // publishing the first. Shorter Contestia blocks need this even when tuned.
 enum class Acquisition { tuned, discovery };
+struct MorseObservation {
+    // Original end of the mark, in input samples since construction/reset.
+    // Supported indicates corroborated mark and gap timing. An
+    // isolated tone cannot establish dot versus dash without a speed prior.
+    std::uint64_t sample_end=0;
+    bool supported=false;
+};
 class Receiver {
 public:
     Receiver(Config,TextCallback,Acquisition=Acquisition::tuned);
@@ -85,6 +92,8 @@ public:
     Receiver(const Receiver&)=delete;
     Receiver& operator=(const Receiver&)=delete;
     void push(std::span<const float>);
+    // Available during a Morse text callback. Empty for other modes.
+    MorseObservation morse_observation() const;
     void reset();
 private: struct Impl;std::unique_ptr<Impl> impl_;
 };
@@ -92,7 +101,12 @@ namespace detail {
 char morse_letter(std::string_view);
 std::uint64_t psk_samples(Config,std::string_view);
 class WaveTransmitter {public:virtual ~WaveTransmitter()=default;virtual std::size_t read(std::span<float>)=0;};
-class WaveReceiver {public:virtual ~WaveReceiver()=default;virtual void push(std::span<const float>)=0;};
+class WaveReceiver {
+public:
+    virtual ~WaveReceiver()=default;
+    virtual void push(std::span<const float>)=0;
+    virtual MorseObservation morse_observation() const {return {};}
+};
 std::unique_ptr<WaveTransmitter> morse_transmitter(Config,std::string,TextCallback);
 std::unique_ptr<WaveReceiver> morse_receiver(Config,TextCallback);
 std::unique_ptr<WaveTransmitter> ftx_transmitter(Config,std::string,TextCallback);

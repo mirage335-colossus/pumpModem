@@ -226,6 +226,14 @@ void radio_and_keying() {
     app.select_page(P::legacy_practice);
     check(app.page()==P::legacy_practice&&!app.enabled(C::legacy_transmit)&&
           !app.field(F::legacy_practice_audio).checked,"Practice opened a transmit or sidetone path");
+    const auto& speeds=app.field(F::legacy_practice_wpm);
+    check(speeds.selected=="auto"&&!speeds.options.empty()&&speeds.options.front().id=="auto"&&
+          app.field(F::legacy_practice_status).text.find("Auto")!=std::string::npos,
+          "Practice did not default to automatic timing");
+    app.select(F::legacy_practice_wpm,"30");
+    check(app.field(F::legacy_practice_status).text.find("40 ms")!=std::string::npos,
+          "Fixed practice speed did not show its dot length");
+    app.select(F::legacy_practice_wpm,"auto");
     const auto& controls=ui::console_screen();
     const auto plot=std::ranges::find(controls,ui::Bitmap::legacy_practice_waterfall,&ui::Control::bitmap);
     check(plot!=controls.end()&&app.control(*plot).visible&&plot->wheel_up==C::legacy_practice_wheel_newer&&

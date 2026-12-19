@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include "legacy_recordings.hpp"
+#include "legacy_morse_fixture.hpp"
 #include <iostream>
 #include <numbers>
 #include <random>
@@ -162,6 +163,54 @@ void receiver_reference() {
         check(decode(audio,i?600.+73*(i-1):1500.).empty(),"Morse RX emitted text from noise alone");
     }
 }
+void cold_start() {
+    for(double speed:{2.,3.,5.,8.,20.}) {
+        for(std::string_view message:{"S","EEE","S EEE","SOS","K"}) {
+            for(double inner:{1.8,2.1}) {
+                const auto audio=morse_fixture::key(message,speed,{.inner_gap=inner}).pcm;
+                const auto text=decode(audio,700);
+                if(text!=message)throw std::runtime_error("Slow or hesitant Morse "+std::string(message)+
+                    " at "+std::to_string(speed)+" WPM decoded as "+text);
+            }
+        }
+    }
+    // Short character and word pauses need the opposite adjustment.
+    // Give the clock a run of ordinary element gaps to learn from.
+    const auto close=morse_fixture::key("CQ CQ TEST SOS",18,{2.3,4.1}).pcm;
+    check(decode(close,700)=="CQ CQ TEST SOS","Compressed Morse letter or word spacing lost");
+    for(double speed:{5.,8.,45.,60.}) {
+        for(std::string_view message:{"A","K","CQ","SOS","TTT SOS"}) {
+            const auto text=decode(morse_fixture::key(message,speed).pcm,700);
+            if(text!=message)throw std::runtime_error("Cold Morse "+std::string(message)+
+                " at "+std::to_string(speed)+" WPM decoded as "+text);
+        }
+    }
+    // Equal marks alone can support several clocks. No incompatible
+    // character should be committed before the distinguishing suffix.
+    for(double speed:{5.,60.}) {
+        const auto audio=morse_fixture::key("TTT SOS",speed).pcm;
+        const auto before=static_cast<std::size_t>((.5+18*1.2/speed)*sample_rate);
+        const std::vector<float> prefix(audio.begin(),audio.begin()+static_cast<std::ptrdiff_t>(before));
+        const auto decoded=decode(prefix,700);
+        check(std::string_view("TTT").starts_with(decoded),
+              "Morse committed an incompatible character before the timing became clear");
+    }
+    std::vector<float> carrier(3*sample_rate);
+    for(std::size_t i=0;i<carrier.size();++i)
+        carrier[i]=static_cast<float>(.7*std::sin(2*pi*700*i/sample_rate));
+    check(decode(carrier,700).empty(),"An unkeyed carrier produced Morse text");
+    // Moderately slow letter spacing still needs an ordinary word space.
+    for(std::string_view text:{"GM OM","PSE K"})
+        check(decode(morse_fixture::key(text,48,{4.2,7,true}).pcm,700)==text,
+              "Morse joined words after an irregular character gap");
+    // Long character and word gaps may be stretched independently of the
+    // mark clock. A later transmission can have a different mark speed.
+    auto stretched=morse_fixture::key("CQ SOS",20,{6,14,true}).pcm;
+    check(decode(stretched,700)=="CQ SOS","Morse lost independently stretched hand spacing");
+    auto next=morse_fixture::key("K A",45,{3,7,true}).pcm;
+    stretched.insert(stretched.end(),next.begin(),next.end());
+    check(decode(stretched,700)=="CQ SOS\nK A","Morse failed to reacquire after a pause and speed change");
+}
 void message_separation() {
     for(const auto tail:{"FIRST MESSAGE","FIRST MESSAGE  \n"}) {
         auto audio=transmit(tail);
@@ -233,6 +282,6 @@ void simultaneous_stations() {
 }
 }
 int main() {
-    try {transmitter_timing();receiver_reference();acoustic_paths();message_separation();wikipedia_stress();simultaneous_stations();std::cout<<"Morse timing, acoustic paths, independent recording and receive checks passed\n";}
+    try {transmitter_timing();receiver_reference();cold_start();acoustic_paths();message_separation();wikipedia_stress();simultaneous_stations();std::cout<<"Morse timing, acoustic paths, independent recording and receive checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

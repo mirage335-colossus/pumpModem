@@ -1,5 +1,6 @@
 #include "datapump/legacy/practice.hpp"
 #include "datapump/legacy/modem.hpp"
+#include "morse_timing.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/execution.hpp"
 
@@ -41,17 +42,38 @@ struct MorsePractice::Impl {
     std::array<Event,capacity> events{};
     std::atomic<std::uint64_t> read{0},write{0},generation{0};
     unsigned wpm=20;
+    bool automatic=false,straight_auto=false;
+    double learned_wpm=0;
     double tone=700;
     bool held=false,have_release=false,word_pending=false,overflow=false,clock_seen=false;
     Clock::time_point released{},pressed{},latest{};
     std::string decoded,sequence;
+    detail::MorseKeyTiming timing{[this](std::string_view text) {
+        decoded.append(text);
+        if(decoded.size()>text_limit)decoded.erase(0,decoded.size()-text_limit);
+    }};
     std::atomic<double> frequency{700};
     std::atomic<bool> playing{false};
     mutable std::mutex error_mutex;
     std::string failure;
     execution::Task playback;
 
-    double unit() const {return 1.2/wpm;}
+    double unit() const {return 1.2/(automatic?(learned_wpm>0?learned_wpm:15.):wpm);}
+    void update_estimate() {
+        const double estimate=timing.wpm();
+        if(estimate>0)learned_wpm=estimate;
+    }
+    void reset_timing() {
+        timing.reset();straight_auto=false;learned_wpm=0;
+    }
+    // Explicit elements have known lengths. Complete an outstanding straight
+    // key character before switching input methods, then start a fresh clock.
+    void finish_straight() {
+        if(!straight_auto)return;
+        timing.finish_character();
+        update_estimate();
+        timing.reset();straight_auto=false;
+    }
     Clock::time_point ordered(Clock::time_point now) {
         if(clock_seen&&now<latest)return latest;
         clock_seen=true;latest=now;return now;
@@ -233,15 +255,29 @@ struct MorsePractice::Impl {
         if(!held)return;
         held=false;event(Edge::release,now);
         const auto seconds=std::chrono::duration<double>(now-pressed).count();
-        if(!timed_out&&seconds>=unit()*.2)add(seconds<unit()*2?'.':'-');
+        if(automatic&&straight_auto) {
+            if(timed_out)reset_timing();
+            else {timing.key(false,now);update_estimate();}
+        } else if(!timed_out&&seconds>=unit()*.2)add(seconds<unit()*2?'.':'-');
         released=now;have_release=true;
     }
     void advance(Clock::time_point now) {
         if(held&&now-pressed>=watchdog)release(now,true);
+        if(automatic&&straight_auto) {timing.tick(now);update_estimate();return;}
         if(held||!have_release)return;
         const auto seconds=std::chrono::duration<double>(now-released).count();
         if(seconds>=unit()*2.5)commit();
         if(seconds>=unit()*6&&!decoded.empty())word_pending=true;
+    }
+    void reset_input() {
+        if(!playing.load(std::memory_order_acquire)) {
+            if(playback.joinable())playback.join();
+            end_silent();
+            read.store(write.load(std::memory_order_acquire),std::memory_order_release);
+        }
+        held=false;silence();sequence.clear();overflow=false;
+        have_release=word_pending=clock_seen=false;
+        reset_timing();
     }
     void set_error(std::string value) {
         std::lock_guard lock(error_mutex);failure=std::move(value);
@@ -254,16 +290,19 @@ void MorsePractice::configure(unsigned wpm,double tone_hz) {
     if(wpm<5||wpm>60||!std::isfinite(tone_hz)||tone_hz<300||tone_hz>1200)
         throw std::invalid_argument("Practice speed must be 5–60 WPM and tone 300–1200 Hz");
     auto& p=*impl_;
-    if(p.wpm==wpm&&p.tone==tone_hz)return;
-    if(!p.playing.load(std::memory_order_acquire)) {
-        if(p.playback.joinable())p.playback.join();
-        p.end_silent();
-        p.read.store(p.write.load(std::memory_order_acquire),std::memory_order_release);
-    }
-    p.held=false;p.silence();p.sequence.clear();p.overflow=false;
-    p.have_release=false;p.word_pending=false;p.clock_seen=false;
+    if(!p.automatic&&p.wpm==wpm&&p.tone==tone_hz)return;
+    p.reset_input();p.automatic=false;
     p.wpm=wpm;p.tone=tone_hz;p.frequency.store(tone_hz,std::memory_order_release);
 }
+void MorsePractice::configure_auto(double tone_hz) {
+    if(!std::isfinite(tone_hz)||tone_hz<300||tone_hz>1200)
+        throw std::invalid_argument("Practice tone must be 300–1200 Hz");
+    auto& p=*impl_;
+    if(p.automatic&&p.tone==tone_hz)return;
+    p.reset_input();p.automatic=true;
+    p.tone=tone_hz;p.frequency.store(tone_hz,std::memory_order_release);
+}
+double MorsePractice::estimated_wpm() const {return impl_->automatic?impl_->learned_wpm:0;}
 void MorsePractice::key(bool down,Clock::time_point now) {
     auto& p=*impl_;now=p.ordered(now);p.observe_until(now);
     p.advance(now);
@@ -271,6 +310,12 @@ void MorsePractice::key(bool down,Clock::time_point now) {
     if(down) {
         p.held=true;p.pressed=now;p.have_release=false;
         p.event(Impl::Edge::press,now);
+        if(p.automatic) {
+            // Finish generated elements before starting a manually timed key.
+            if(!p.sequence.empty()||p.overflow)p.commit();
+            p.straight_auto=true;
+            p.timing.key(true,now);
+        }
     } else p.release(now);
 }
 void MorsePractice::tick(Clock::time_point now) {
@@ -279,18 +324,14 @@ void MorsePractice::tick(Clock::time_point now) {
 void MorsePractice::element(bool dash,Clock::time_point now) {
     auto& p=*impl_;now=p.ordered(now);p.observe_until(now);p.advance(now);
     if(p.held)return;
+    if(p.automatic)p.finish_straight();
     p.add(dash?'-':'.');p.released=now;p.have_release=true;
     p.event(Impl::Edge::pulse,now,p.dot_samples()*(dash?3:1));
 }
+void MorsePractice::cancel_key() {impl_->reset_input();}
 void MorsePractice::clear() {
-    auto& p=*impl_;
-    if(!p.playing.load(std::memory_order_acquire)) {
-        if(p.playback.joinable())p.playback.join();
-        p.end_silent();
-        p.read.store(p.write.load(std::memory_order_acquire),std::memory_order_release);
-    }
-    p.held=false;p.silence();p.sequence.clear();p.decoded.clear();
-    p.overflow=p.have_release=p.word_pending=p.clock_seen=false;
+    impl_->reset_input();
+    impl_->decoded.clear();
 }
 void MorsePractice::observe(Observer observer,Clock::time_point now) {
     auto& p=*impl_;
@@ -303,7 +344,10 @@ void MorsePractice::observe(Observer observer,Clock::time_point now) {
     p.begin_silent(now);
 }
 std::string MorsePractice::text() const {return impl_->decoded;}
-std::string MorsePractice::marks() const {return impl_->sequence+(impl_->overflow?"…":"");}
+std::string MorsePractice::marks() const {
+    if(impl_->automatic&&impl_->straight_auto)return impl_->timing.marks();
+    return impl_->sequence+(impl_->overflow?"…":"");
+}
 bool MorsePractice::down() const {return impl_->held;}
 bool MorsePractice::audio_active() const {return impl_->playing.load(std::memory_order_acquire);}
 std::string MorsePractice::error() const {

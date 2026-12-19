@@ -60,6 +60,214 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Slow and irregular Morse, 19 December 2026
+
+The operator reported a straight-key `S` appearing as `EEE`. No recorded
+contact times were available. These local native CPU checks compare the
+preceding Auto implementation on top of `497288b2` with the
+[revised timing model](legacy-morse.md#hand-key-spacing). They test
+specific rhythms and recordings, without claiming a field error rate.
+
+* In the complete [Winnipeg WG clip](../tests/fixtures/legacy/WIKIMEDIA.md#nondirectional-beacon-wgs16le)
+  the preceding tuned decoder gave `I` and a trailing space, with no
+  browser result. Skipping the first 6.3 seconds gave two browser copies,
+  near 412 and 824 Hz. Retaining all 97,141 samples now gives exactly
+  `WG` tuned at 400 or 412 Hz and a single browser result at 411.76 Hz.
+  The two marks end at samples 63,400 and 75,840. A separate simultaneous
+  700/1400 Hz test kept both messages with a 300 ms offset and 0.3 upper
+  amplitude relative to the lower. See [harmonic limits](legacy-morse.md#beacon-identification).
+* The [hand-sending lesson excerpt](../tests/fixtures/legacy/README.md#hand-sending-practice-excerpt)
+  gave `WE DO` tuned at 780 Hz and on one browser track near 780.18 Hz.
+  Both recording checks succeeded in 317-sample blocks with no flush
+  or appended silence. Regression tests also continue with six seconds
+  of silence to catch late extras.
+* The GUI test keys a nominal 8 WPM `S` with gaps of 1.8 and 2.1 dots.
+  It checks the key readout, independently decoded sidetone, painted
+  waterfall and label position. Separate key and audio checks vary the
+  marks from 90 to 110 ms and include one hesitation, two hesitations,
+  `IE`, `EI` and `EEE`. Auto keying also copies `CQ TEST` at 2 and 3 WPM.
+
+For a separate development sweep, send `S`, `EEE`, `SOS`, `S EEE`, `CQ`,
+`K5TQ`, `ESE` and `TEST` at 2, 3, 4, 5, 8 and 20 WPM. Vary the inner
+gap as shown below, with three-dot character and seven-dot word gaps.
+Use either straight-key events or independent 700 Hz PCM at 8 kHz,
+amplitude 0.7 with 3 ms ramps, 500 ms lead and at least 15 dots or
+three seconds of final quiet, whichever is longer. Score exact text
+including spaces. Browser scoring joins CW text within 30 Hz and checks
+other outputs separately. Each cell shows earlier → revised counts.
+
+| Inner gap in dots | Auto key / 48 | Tuned / 48 | Browser CW / 48 |
+| --- | ---: | ---: | ---: |
+| 1 | 26 → 48 | 23 → 43 | 22 → 43 |
+| 1.8 | 15 → 48 | 5 → 48 | 5 → 48 |
+| 2.1 | 3 → 48 | 3 → 48 | 3 → 48 |
+| 2.4 | 3 → 48 | 3 → 48 | 3 → 48 |
+
+Five isolated equal-gap `S` cases at 2–8 WPM still sound like `TTT`
+at triple speed to both audio receivers. With a five-dot character
+gap instead, the corresponding totals across all four inner gaps were
+123/192 for Auto and 120/192 for each audio path. Five dots is also
+the conventional decision boundary for a word. Both before and after,
+the 8 WPM `K5TQ` with a 2.4-dot inner gap produced an additional
+Contestia 250/8 result near 372 Hz for both character gaps. A broader
+veto could also hide a real station in that separate band.
+
+In a second exercise, vary the marks as 1, 0.9 and 1.1 times a 60, 100,
+150 or 300 ms dot. Cross first gaps of 1, 1.2, 1.5, 1.7, 2 or 2.3 dots
+with second gaps of 1, 1.5, 1.8, 2.1 or 2.4. Poll every 10 ms. Auto
+gave `S` in 120/120 and tuned sidetone in 116/120. At 2.7 dots for
+both gaps the audio path still joined three intended letters at 60 and
+100 ms. Both paths gave `EEE` with three-dot gaps at all four speeds.
+
+A review of continued practice found a further split after acquisition.
+Using one continuous exercise, first key ordinary `CQ`. Vary only the
+inner spacing of later `S` characters in `CQ S EEE`, `CQ TEST S`,
+`CQ SSS EEE` and `CQ EEE S`. Use 3, 8, 12 and 20 WPM, 1, 1.8, 2.1
+and 2.4 dots inside the `S`, three dots between letters, seven dots
+between words and 10 ms polling. The startup fix alone gave 24/64 exact
+on each of the three paths. Reassessing the gap boundary on a well
+separated word and holding through the next word gave 64/64 on the
+contacts, tuned sidetone and browser Morse output. Using the shortest
+recent gap instead of the median still split the last `S` of `CQ TEST S`.
+Both versions also produced a spurious Contestia 250/8 track near 159 Hz
+in the 12 WPM `CQ SSS EEE` case with 2.1-dot inner gaps. The practice
+display takes only Morse results.
+
+Repeating the four exercises without spaces exposed the same failure
+inside one word. The word-boundary rule alone gave 28/64 on each path.
+Accepting two well-separated character gaps as timing evidence too
+gave 64/64 on each path, preserving the 64 spaced cases. The GUI regression
+now includes `CQ S EEE`, `CQ TEST S` and `CQSSSEEE` at 12 WPM with
+unequal pauses of 1.8 and 2.1 dots inside each `S`. All three check the
+original mark positions after delayed publication.
+
+Repeating the hesitant letter over several words could pull down the
+median sufficiently to revoke an established boundary. Checking for
+continued support from clear pauses restored `CQ SSS EEE SSS`,
+`CQ S S S S S`, `CQ SSS SSS SSS` and `CQ S EEE S EEE` on all three Morse
+paths at 12 WPM with 2.1-dot inner gaps for `S`. The two examples
+containing `SSS` still produced the separate 159 Hz Contestia artefact.
+The first exercise also runs through the GUI at 15 WPM with unequal gaps.
+
+The longer [NW6V hand-key recording](https://archive.org/details/sending_morse_code_sound_recordings)
+and [published Vail text](https://groups.google.com/g/radio-officers/c/ccZ8aXi4sfI/m/olJ8QNxtDwAJ)
+exposed compressed spacing. For `nw6v_handkey_Vail_3June1844.mp3` (SHA-256
+`3af73b8efc948beb621011f0c7004bb8cb7277ee83fc17c700cfd50b3f3165a5`),
+FFmpeg 7.1.6 converted the full audio to 8 kHz mono signed 16-bit PCM
+for local testing only. The collection carries CC BY-NC-ND 4.0. No
+audio from it is distributed. Compare the body after the call-up line
+against the entire 349-character quotation, upper case, single spaces,
+straight apostrophe, punctuation retained. Use the minimum Levenshtein
+distance over decoded prefix endpoints to exclude the closing attribution.
+Distance fell from 190 to 87 tuned at 711 Hz and 133 to 63 on the
+automatically acquired 709.96 Hz track. The tuned receiver also produced
+a stray initial `E` outside the scored passage. This is a development
+comparison against the published prose. The operator may have departed
+from that text and some close letters and words still merge.
+
+Inferring a slower inner rhythm from one long gap in a mixed prefix
+made the long recording worse. Requiring repeated support there and
+tracking shorter gaps separately improved it. Assuming equal edge counts
+meant equal timing also broke a reverberant `EEE`. Checking the edge
+times restored that case. Earlier trials missed a compressed first word,
+lost 60 WPM `EEEE` on the waterfall and retired a slow track during
+acquisition. The revised cases pass alongside the existing noisy,
+multi-station and echo checks. No physical key, microphone or radio
+was measured in this follow-up.
+
+The local Ryzen 5 PRO 5650U release builds passed the Legacy group with
+the web worker (37/37), the five focused native receiver and GUI checks,
+shared contracts (26/26) and Rev components (3/3). One intermediate
+WebAssembly run during parallel builds missed the Matrix suite progress
+deadline at `tests/test_wasm_runtime.mjs` line 694. A serial run on the
+final build passed all five WebAssembly checks outside the separate Fast
+live suite with the same test and deadline. The cause of the earlier
+timeout was not established.
+
+### Automatic Morse timing, 19 December 2026
+
+The reported waterfall crop has no corresponding PCM, time scale or known
+transcript. The following local CPU checks compare compiled receivers
+against independent keying. They cannot identify what was in that crop.
+The original at `497288b2` buffered up to six marks before fitting, yet
+400 ms of quiet could also commit a single mark. Its slowest fit was
+6 WPM. The browser could then withhold a correctly decoded short call.
+See [the timing model and research limits](legacy-morse.md#deciding-when-to-publish-the-first-letters).
+
+| Exact whole string, no end-of-stream flush | Original tuned | Revised tuned | Original browser | Revised browser |
+| --- | ---: | ---: | ---: | ---: |
+| 51 startup cases | 39 | 49 | 22 | 49 |
+| 16 irregular practice messages | 15 | 16 | 12 | 16 |
+
+The native comparison used 8 kHz mono PCM, a 700 Hz tone at amplitude
+0.7 with 3 ms ramps, 500 ms leading quiet and 400-sample input blocks.
+It compared tuned copy with all browser CW output within 30 Hz, including
+duplicates. At 5, 8, 15, 30, 45 and 60 WPM it sent `A`, `K`, `CQ`, `SOS`,
+`CQ TEST`, `TTT SOS`, `EEEE` and `TTTT`. Three further `CQ TEST` runs
+at 8, 30 and 60 WPM varied mark lengths by up to 12% and inner gaps by
+15%, using 4.2-dot character and seven-dot word spaces. The same variation
+at 8 and 48 WPM used lines 2, 8, 19, 20, 21, 23, 24 and 26 of the
+[fictional practice list](../_appraisal/decoder-Morse_code/exampleMessageList/README.md).
+These are deterministic development comparisons. Neither the messages
+nor the conditions form a random sample of radio traffic.
+
+At 5 WPM the earlier receiver read `SOS` as `TTT  TTT`. At 60 WPM it read
+both `A` and `K` as `E`. These now pass. The two remaining `TTTT` cases
+at 45 and 60 WPM yield `H` on the tuned receiver and no browser text.
+The same waveform encodes `H` at 15 or 20 WPM. In `TTT SOS`, subsequent
+mixed marks resolve the opening ambiguity. Delayed letters in the browser
+regression must each retain their original key-up within 35 ms.
+
+Early trials with a single coherent 24 ms interval put false Morse on
+an independent Olivia 8/250 recording. Requiring an internal drop in
+audio power and corroborating timing resolved the recording failure.
+Three adjacent 8 ms measurements could also miss a whole 60 WPM dot.
+Relaxing occupancy alone doubled `EEEE` through a second spectral peak.
+Estimating the frequency from pairs within keyed marks removed that
+duplicate. Initializing the first half-window from silence recovered the
+first dot when input started exactly on key-down. A separate 48-case
+check varied `A`, `K`, `CQ` and `SOS` at 5, 28 and 60 WPM across four
+settings (701.5 Hz with 0 or 1000 leading samples, 1512 Hz with 2222 or
+4803). The second setting at each frequency restarted phase at each mark.
+Tuned and browser exact counts rose from 46 and 45 during development to
+48 each. Several of these cases are now permanent regressions.
+
+Inferring stretched spacing from one long gap joined words in `GM OM`
+and `PSE K`. Requiring two boundaries and checking the shortest restored
+the spaces while preserving the tested 6/14 stretch. An existing `A CQ`
+check caught a rounding error at exactly five units. Updating by a
+fraction of the clock difference keeps a matching clock unchanged.
+The Legacy isolation check initially rejected the private timing header.
+Only the Morse and practice translation units can now include it.
+
+The practice tab starts in Auto. Native tests exercise straight-key
+`CQ TEST` at 5, 8, 20, 45 and 60 WPM. The live GUI fixture checks the
+actual rendered tone, monitor and waterfall for 12 WPM `CQ` and 40 WPM
+`SOS`. Its first attempt skipped over two seconds in one poll, triggering
+the intended discontinuity reset. The test now supplies continuous time
+in 100 ms steps and checks both the label and the painted characters.
+
+On the desktop under Xvfb, scripted presses of the silent practice key
+copied `CQ TEST` on both readouts at nominal 12 and 48 WPM. During
+concurrent builds one 48 WPM run estimated 43 WPM and returned `CQ TERT`
+on the audio side only. Its precise press times were unavailable. Three
+instrumented repeats all copied the phrase on both sides (47–48 WPM).
+A native check at 48 WPM delayed the release of the middle dot of `S`
+by 0, 5, 10, 12, 15, 17, 19, 20, 25 and 30 ms at three start offsets
+(0, 2, 4 ms). All three paths agreed through 15 ms. At +17 ms one
+offset reproduced the disagreement. With at least 20 ms added to the
+25 ms dot, all read it as a dash. The two clocks quantize edges
+independently. This demonstrates a possible cause and the sensitivity
+to irregular keying. No actual speaker, microphone or radio path was
+tested in these checks.
+
+The final Legacy group including the web worker passed 37/37, shared
+contracts 26/26, the five focused native GUI and Morse checks 5/5, both
+FLTK presentation and lifecycle runs, Rev components 3/3 and WebAssembly
+checks excluding the separate Fast live suite 5/5. The maintained
+Wikimedia overlapping-station test checks fragments only. These local
+checks establish neither field accuracy nor a receiver capacity bound.
+
 ### Verified waterfall replay, 19 December 2026
 
 The receiver advances one display clock regardless of the number of open

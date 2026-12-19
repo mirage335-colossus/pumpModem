@@ -147,12 +147,19 @@ readable alongside warnings when inspecting history.
 
 Momentary controls declare separate press and release commands. Adapters
 suppress repeated key-down events and release on focus loss, cancellation
-or withdrawal. The straight key is scoped to the practice page. Its speaker
+or withdrawal. The straight key is scoped to the practice page.
+The speed selector defaults to **Auto**. Learn speed only from straight-key
+events. Show the acquisition state or estimated WPM and preserve the manual
+5–60 WPM choices. Generated elements in Auto start at 15 WPM and use the
+last learned speed when available. Clear discards that estimate. The speaker
 output is opt-in and separate from chat playback. Silent practice renders
 elapsed audio from the same key events. With sidetone enabled the observer
 receives the actual playback buffers. One producer at a time feeds a
 separate Legacy monitor, with its own waterfall and scroll position. Its
-CW detections feed only the practice page. Leaving stops that monitor.
+CW detections feed only the practice page. The browser receives no speed
+or decoded letters from the key controls. Use the original end of each
+mark to place delayed characters in both practice and Live RX. Leaving
+practice releases the key and stops its monitor.
 The radio clock controls accept
 only decoded observations. A user must hold one before requesting a write
 through the shared dated platform service.

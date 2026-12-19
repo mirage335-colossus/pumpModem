@@ -1,7 +1,8 @@
 # Legacy Morse reception
 
 The [practice page](legacy-modem.md#morse-practice) gives two independent
-readouts. One classifies key events at the selected nominal speed. The
+readouts. The first learns straight-key timing in **Auto** (the default)
+or classifies key events at a chosen speed. The
 other uses the ordinary signal browser on the rendered 8 kHz audio,
 including inter-element gaps and the quiet tail. It receives no answer
 from the key-event classifier. The [ITU timing convention](https://www.itu.int/rec/R-REC-M.1677/en)
@@ -35,18 +36,98 @@ measurements. The higher threshold rejects room tails. The lower threshold
 can preserve a carrier weakened by destructive interference. Startup fitting
 uses mark lengths of one or three dots and gap lengths of one, three or
 seven dots. A shared edge offset extends marks and shortens gaps. The
-offset ranges from a 10 ms shortening to an extension of 85 percent of a dot.
-The selected timing model runs alone after acquisition. Each candidate holds
-at most 128 transitions. An incomplete startup gap supplies a lower bound,
-and startup waiting is bounded. No expected words or callsigns enter decoding.
+offset ranges from a 10 ms shortening to an extension of 85 percent of a dot
+with a 202.5 ms cap.
+The selected timing model runs alone after acquisition. Auto uses the
+same duration fit with zero acoustic offset for direct key events.
 
-A nominal 20 WPM preference resolves some competing envelope interpretations.
-It can matter for short or repetitive material whose speed is ambiguous.
-Independent ideal fixtures cover 8–50 WPM, including dash-first starts.
-That coverage does not establish every hand-sent rhythm. The
-[2026 TEMPO study](https://doi.org/10.1088/2634-4386/ae84f7) measures substantial
-variation in off-air recordings. Its event benchmark does not qualify this
-acoustic detector or make fixed 1-to-3 mark timing universal.
+### Deciding when to publish the first letters
+
+The [review of Bell's experiments](../_ref/decoder-Morse_code/Astra-6.3/06-machine-evidence.md#bells-successive-studies)
+describes a reason to delay decisions. A duration that is ambiguous in
+isolation may be clear in context. The native receiver uses a bounded
+comparison of timing fits. No expected words or callsigns enter decoding.
+
+* Keep up to 128 edges per detector. Search dot lengths from 20 to 600 ms
+  (60 to 2 WPM) with a coarser grid beyond 240 ms, limited by the
+  longest mark seen. Score completed marks and gaps. A long open silence can
+  prompt a decision but has no known length in dots.
+* Compare the best fit with the best **different reading** of the prefix.
+  Several nearby speeds that give the same dots, dashes and spaces count
+  as one reading. Try after six, nine and twelve marks, or after 400 ms
+  of quiet. A clear mixed pattern such as `K` can finish before six marks.
+  A single tap followed by 400 ms of quiet cannot establish a slow speed.
+* Bound the wait for ambiguous evidence at twelve marks or 400–4350 ms
+  of quiet, scaled to the longest mark. Two unlike marks with a convincing
+  internal gap can finish after three dots or 400 ms, whichever is longer.
+  The two audio thresholds can
+  require up to another four seconds to agree on readiness. Replay the
+  saved edges once. Timestamp each letter at its measured last key-up,
+  so a batch of delayed letters still follows its original audio.
+
+Scores and margins are heuristics. A weak preference for 20 WPM can
+decide a tie. Four dashes separated by three-unit letter gaps at 60 WPM
+give exactly the same keying as the four dots of `H` at 20 WPM. A fixed
+practice speed or a later mixed pattern can supply missing context.
+Auto straight-key practice favours a single exercise character in a short
+isolated group of equal marks and gaps. Audio has no practice-specific
+answer or speed hint and can choose the faster reading.
+
+The [timing audit](../_ref/decoder-Morse_code/Astra-6.3/10-timing-audit.md#ratios-and-spread-within-groups)
+found similar median dash/dot ratios in two differently selected samples
+(2.947 and 3.033), yet their 90th percentiles were 3.290 and 5.011.
+The [2026 TEMPO study](https://doi.org/10.1088/2634-4386/ae84f7) and the
+[decoder design comparison](../_ref/decoder-Morse_code/Opus-5.5/01-decoding-approaches-and-implementation-options.md)
+motivate testing variable mark lengths and spacing separately. Timing
+annotations alone cannot validate a detector working from microphone audio.
+
+[Farnsworth practice](https://www.arrl.org/files/file/Technology/x9004008.pdf)
+can lengthen character and word spacing while preserving the element
+clock. Limit the influence of long gaps on that clock. When there are
+at least two boundaries and the shortest is between 4.7 and 6.5 dots,
+place the word boundary halfway from that gap to seven dots, and scale
+the message threshold by that shortest gap divided by three. This
+covers the tested six-dot letter and fourteen-dot word gaps.
+It cannot infer every spacing style from a short prefix.
+
+### Hand-key spacing
+
+The [gap audit](../_ref/decoder-Morse_code/Astra-6.3/10-timing-audit.md#gap-evidence-with-privileged-timing-information)
+found an inner-gap 99th percentile of 1.547 dots and a character-gap
+first percentile of 2.052 in a filtered sample with known boundaries.
+Their tails overlap. A fixed two-dot cutoff can split a hesitant `S`.
+Moving that cutoff later for everyone also joins close letters. The
+[optical Morse clustering study](https://www.mdpi.com/2076-3417/10/4/1227)
+supports considering separate duration groups. Its optical detector and
+distribution assumptions do not establish thresholds for radio audio.
+
+* At startup compare the conventional fit with a clock estimated from
+  median mark lengths. With both dots and dashes, their difference gives
+  an estimate of two dot lengths even with a common edge delay. Apply
+  this alternative to audio only when both thresholds agree on the
+  edges within 10 ms. Otherwise a long echo can look like hand spacing.
+* Repeated unusually long inner gaps can move the boundary toward the
+  next longer group. A short isolated group of similar marks can contain
+  a single hesitation. The candidate inner gaps must be under 2.55 dots.
+  This is a heuristic. Shortened letter gaps can cross the same boundary.
+* For mixed keying with ordinary inner gaps, use the last 64 completed
+  pauses to follow compressed spacing. Measure short and medium medians
+  independently, then use their geometric mean to separate elements
+  from letters when the letter spacing contracts. Look for a longer group
+  before lowering the word threshold. An individual long pause cannot
+  change the speed of the marks.
+* Two well-separated character gaps or one character gap followed by a
+  six- to eight-dot word gap can establish ordinary spacing. In that
+  case allow up to 2.55 dots before committing a character. Otherwise
+  a single hesitation after a clean `CQ` can immediately teach the
+  decoder shorter letter spacing, splitting the rest of the dots.
+  Once established, look for continuing evidence from clear letter
+  or word gaps. Hesitations can become numerous enough to pull down
+  the median without changing the actual letter or word spacing.
+  No transcript or dictionary enters the fit.
+
+See the [straight-key and recording checks](validation.md#slow-and-irregular-morse-19-december-2026)
+for the limits of these choices.
 
 Merely raising the old gate from 9 to 30 percent of recent peak power fixed
 selected ringing cases but failed strongly cancelling echoes. A low gate
@@ -118,7 +199,8 @@ and these observations do not establish universal Morse compatibility.
 ## Separating received transmissions
 
 Ordinary Morse word spacing remains a space. A new mark after at least one
-second and twelve fitted dots of quiet starts a new received row. The pause
+second and twelve fitted dots of quiet starts a new received row. With
+stretched spacing the twelve-dot threshold scales as described above. The pause
 is measured from the previous mark's end, with the fitted edge correction.
 The newline appears before the next received word. Trailing quiet alone
 does not add a speculative empty row. The separation survives a long idle
@@ -150,6 +232,28 @@ row. Tests distinguish normal seven-dot word gaps at 8, 20 and 50 WPM from
 two- and twelve-second pauses between separate native transmissions. Paired
 8-to-40 and 40-to-8 WPM transmissions check reacquisition after the pause.
 
+## Beacon identification
+
+The [Winnipeg WG recording](../tests/fixtures/legacy/WIKIMEDIA.md#nondirectional-beacon-wgs16le)
+starts with about 5.8 seconds of continuous tone. A first mark longer
+than 2.4 seconds lies beyond the supported slow dash plus the modelled
+echo. Discard it before fitting the identifier. Defer the word separator
+until a real letter follows, since the tone can resume after the ID.
+At 2 WPM a seven-dot word gap spans 4.2 seconds. The browser allows a
+five-second gap in energy and up to 30 seconds of active acquisition
+before retiring a silent or unproductive Morse candidate. The shared
+track limit still applies.
+
+The recording also has a strong second harmonic. At first publication
+the browser checks for a stronger fundamental at one half, one third or
+one quarter of the candidate frequency. Only plausible pairs need the
+extra projections over at most two seconds of 32 ms blocks. Require
+phase coupling, correlated amplitude envelopes and at least four shared
+keying transitions before discarding the weaker copy. Recheck later
+text so a different sender can use that frequency. Independent stations
+with different keying can survive even at an exact octave. Coherent,
+synchronously keyed sources may be indistinguishable from distortion.
+
 ## Independent recording and overlapping stations
 
 The full [Wikimedia 40 m CW recording](https://commons.wikimedia.org/wiki/File:2022-11-06_0204_40_Meter_CW.ogg)
@@ -165,14 +269,34 @@ characters include errors, and the regression checks partial reception.
 Without hints about carrier or text, the automatic browser found the
 fragments `K9JM 228 U` around 1607 Hz and `K7NT` and `EWA` around 1999 Hz.
 At 1513 Hz a nearby signal produced ambiguous characters. The recording
-cannot establish a count of correctly identified stations. The browser
-rejects short-lived tone hops before starting a CW decoder. On each
-512 ms observation it mixes 64 successive 8 ms intervals to baseband.
-For complex interval sums z, it requires `abs(sum(z)) > 0.85*sum(abs(z))`
+cannot establish a count of correctly identified stations.
+
+On each 512 ms observation the browser examines at most eight peaks.
+It mixes 64 successive 8 ms intervals to baseband for each candidate.
+For complex interval sums z, the ordinary narrow-carrier route requires
+`abs(sum(z)) > 0.85*sum(abs(z))`
 and `sum(abs(z))^2 > 16*sum(abs(z)^2)`. A 0.82 phase threshold retained
 a false label on a 64-tone Contestia recording. At 0.90 some weaker
 CW detections disappeared. None of these observations guarantee reception
 of unstable carriers, arbitrarily short calls or a changing keyer phase.
+
+A short call can occupy too little of that window. In particular a 60 WPM
+dot lasts only 20 ms. A second route measures the average phase rotation
+within marks using at least two adjacent pairs of strong blocks. The pairs
+can come from different marks. This refines the carrier without assuming
+that the keyer maintains oscillator phase through silence. It also prevents
+some keying sidelobes from starting duplicate decoders.
+
+The short route checks frequency concentration and requires mean audio
+power during marks to exceed 1.8 times the mean in internal gaps. Silence
+before or after the transmission does not count. An Olivia tone can sound
+like a dot in isolation while the transmitter keeps sending on other
+frequencies. Conversely, another station can fill a real gap and prevent
+short-call discovery. Two tentative short tracks share the existing
+decoder budget. They need corroborating mark and gap timing before text
+is displayed. This can release a single mixed letter, such as `A` or `K`,
+without accepting every isolated beep. See the
+[cold-start checks](validation.md#automatic-morse-timing-19-december-2026).
 
 A separate controllable mixture combines the actual 20 WPM transmitter
 sending `WEAK SIGNAL 73` at 1500 Hz with an independent 35 WPM timing fixture

@@ -164,7 +164,8 @@ const std::vector<Control>& screen() {
             Page::legacy_radio,"Dial and audio frequencies are distinct. Confirm local band plans and listen before transmitting."),
         [] {auto c=placed(Kind::text,Field::legacy_rf_detail,"Radio tuning · set the physical dial manually",Slot::legacy_rf_detail,Page::legacy_radio);
             c.multiline=true;c.read_only=true;c.byte_limit=2048;return c;}(),
-        placed(Kind::choice,Field::legacy_practice_wpm,"Speed (WPM)",Slot::legacy_practice_wpm,Page::legacy_practice),
+        placed(Kind::choice,Field::legacy_practice_wpm,"Speed (WPM)",Slot::legacy_practice_wpm,Page::legacy_practice,
+            "Auto learns straight-key timing. Dot and Dash buttons use 15 WPM until a speed is learned."),
         placed(Kind::choice,Field::legacy_practice_pitch,"Pitch (Hz)",Slot::legacy_practice_pitch,Page::legacy_practice),
         placed(Kind::choice,Field::legacy_practice_device,"Practice output · speakers or headphones only",Slot::legacy_practice_device,Page::legacy_practice),
         placed(Kind::toggle,Field::legacy_practice_audio,"Local sidetone",Slot::legacy_practice_audio,Page::legacy_practice,
@@ -180,7 +181,7 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::text,Field::legacy_practice_text,"From key timing",Slot::legacy_practice_text,Page::legacy_practice);
             c.read_only=true;c.multiline=true;c.follow_tail=true;c.font_size=18;c.byte_limit=4096;return c;}(),
         [] {auto c=placed(Kind::text,Field::legacy_practice_decoded,"Decoded from audio",Slot::legacy_practice_decoded,Page::legacy_practice,
-                "The live signal browser listens to your generated tone even in silent practice. It needs several characters to identify Morse.");
+                "The live signal browser listens to your generated tone even in silent practice. It may wait for more marks to estimate speed.");
             c.read_only=true;c.multiline=true;c.follow_tail=true;c.font_size=18;c.byte_limit=4096;return c;}(),
         [] {auto c=placed(Kind::bitmap,Field::count,"Practice waterfall",Slot::legacy_practice_waterfall,Page::legacy_practice,
                 "Generated practice audio only. The red marker shows the pitch. Scroll down for older signals and up to return to live practice.");

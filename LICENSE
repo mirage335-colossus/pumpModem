@@ -14,6 +14,9 @@ CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/):
   "Qpsk31wiki.wav" by Whateverowo
   https://commons.wikimedia.org/wiki/File:Qpsk31wiki.wav
   Stereo converted to mono signed 16-bit PCM.
+  "NonDirectional Beacon WG.ogg" by Wtshymanski
+  https://commons.wikimedia.org/wiki/File:NonDirectional_Beacon_WG.ogg
+  Full audio mixed to mono and resampled to 8 kHz signed 16-bit PCM.
 See tests/fixtures/legacy/WIKIMEDIA.md for provenance and conversion details.
 
 https://creativecommons.org/publicdomain/zero/1.0/

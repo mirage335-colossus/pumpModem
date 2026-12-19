@@ -178,24 +178,37 @@ stream. Click a receive-only label to inspect it without retuning chat.
 
 ## Morse practice
 
-Enable **Developer mode** and open **Morse practice**. Press and hold
-the on-screen straight key, or
-focus it and hold **Space**. Release to end the mark. The speed sets
-the dot and dash timing shown beside the key. Watch the current dots
-and dashes, then pause to see the decoded character. **Dot** and **Dash**
-also work on terminals that cannot deliver key-up events.
+Enable **Developer mode** and open **Morse practice**. Hold the on-screen
+straight key or focus it and hold **Space**. Release to end the mark.
+Practice starts silent at 700 Hz with **Speed (WPM)** set to **Auto**.
+Send a few characters with both dots and dashes, such as `CQ TEST`.
+The status line shows **learning** until it can estimate your speed.
+The first letters can appear together once the rhythm becomes clear.
+
+Auto listens for speeds from 2 to 60 WPM. While learning, it can wait
+up to 4.35 seconds after a slow mark. Try three short taps for `S`, then
+try the same taps with about three tap lengths of silence between them
+for `EEE`. The key readout favours a single character in an isolated
+drill with equal marks and gaps. On the waterfall, that rhythm can also
+sound like three faster `T`s. Sending `SOS` gives both readouts more evidence.
+
+Select a fixed speed from 5 to 60 WPM to practise a particular rhythm
+or to interpret isolated taps at a known speed. **Dot** and **Dash** also
+work on terminals that cannot deliver key-up events. In Auto, these buttons
+start at 15 WPM and follow the measured speed once you have used the
+straight key. Button-generated marks do not teach Auto your speed.
 
 Compare **From key timing** with **Decoded from audio**. The first readout
-uses the key presses and chosen speed. The practice waterfall passes the
-generated audio through the same signal browser used by Live RX, even
+uses your key presses and the estimated or chosen speed. The practice
+waterfall passes audio through the same signal browser used by Live RX, even
 with the speakers off. The red marker follows the chosen pitch. Key a
 few letters such as `SOS` and leave a pause for acquisition. A single
 mark may only appear in the timing readout. Uneven spacing can give
 different results in the two readouts. Scroll down for earlier practice
 audio and return to the top to follow the key. **Clear practice** resets
-the local text, labels and history without changing the Console.
+the speed estimate, local text, labels and history without changing the Console.
 
-Practice starts silent at 15 WPM and 700 Hz. Select speakers or headphones
+Select speakers or headphones
 and enable **Local sidetone** to hear the key. Keep the output away from
 the radio input and disable VOX. A computer's default playback device can
 be a radio. Practice never submits the draft, keys PTT or sends a chat
@@ -328,11 +341,14 @@ Logical audio is 8000 Hz. The audio service converts hardware rates as needed.
   See [timings and interoperability](legacy-mfsk.md).
 * **Morse** sends 20 WPM with a 60 ms dot. Reception estimates timing from
   keying and gaps and [compensates for room echoes](legacy-morse.md).
+  It can hold the first few characters while comparing speeds. The letters
+  then appear at their original marks in the waterfall history.
   For two instances sharing a laptop speaker and microphone, start with
   **TX volume 10%**, **Normal** squelch and matching **1500 Hz** carriers.
   Adjust for your devices. Excess speaker level can overload the microphone.
   The next message starts on a new row after at least a second and twelve
-  fitted dots of quiet. A normal seven-dot gap separates words on one row.
+  fitted dots of quiet, longer when it detects stretched spacing.
+  A normal seven-dot gap separates words on one row.
   Isolated dots and dashes, uneven hand sending, fading and
   interfering carriers can make timing or character boundaries ambiguous.
   Following the [timing study](../_ref/decoder-Morse_code/Astra-6.3/07-implementation-options.md),
@@ -384,12 +400,18 @@ browser limits simultaneous guesses so speculative receivers leave room
 for other stations. A mode change, overlap or a late start can still lose
 part of a message.
 
-Morse discovery checks for a stable carrier across 64 short observations
-within the half-second spectrum window. This keeps the individual tones
-of a hopping signal from becoming Morse labels. The check favors stable
-phase and can miss short, drifting or phase-reset marks. It applies to
-discovery. The [tuned detector](legacy-morse.md) works from mark timing
-and local spectral measurements independently.
+Morse discovery checks carrier stability across 64 short observations
+within each half-second spectrum window. For short calls it also looks
+for stable tone frequency within marks and a drop in audio power between
+them. This helps distinguish Morse from a transmitter hopping between
+tones. Another station can fill the gaps and hide a short call. The
+[tuned detector](legacy-morse.md) works from mark timing and local
+spectral measurements independently.
+
+Some radios produce a second copy of a keyed tone at a multiple of its
+frequency. The browser checks the relative phases and keying envelopes
+before hiding a likely harmonic. Independently keyed stations an octave
+apart can still appear together. See the [beacon recording and limits](legacy-morse.md#beacon-identification).
 
 Quarter-turn phase changes in a hopping signal can resemble BPSK when
 sampled only once per symbol. The browser checks the phase of half-symbol

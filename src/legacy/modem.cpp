@@ -75,5 +75,6 @@ Receiver::Receiver(Config c,TextCallback text,Acquisition acquisition):impl_(std
 }
 Receiver::~Receiver()=default;
 void Receiver::push(std::span<const float> samples){impl_->wave->push(samples);}
+MorseObservation Receiver::morse_observation() const {return impl_->wave->morse_observation();}
 void Receiver::reset(){impl_->reset();}
 }

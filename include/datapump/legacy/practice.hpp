@@ -23,10 +23,17 @@ public:
     MorsePractice& operator=(const MorsePractice&)=delete;
     // 5–60 WPM and 300–1200 Hz. Changing settings releases an active key.
     void configure(unsigned wpm,double tone_hz);
+    // Learn straight-key timing from the operator. Generated elements start
+    // at 15 WPM until a speed has been learned.
+    void configure_auto(double tone_hz);
+    // Returns zero while acquiring timing or when a fixed speed is selected.
+    double estimated_wpm() const;
     void key(bool down,Clock::time_point now=Clock::now());
     void tick(Clock::time_point now=Clock::now());
     // Enter one explicit element, useful for dot/dash keyboard buttons.
     void element(bool dash,Clock::time_point now=Clock::now());
+    // Cancel an unfinished character without erasing completed practice text.
+    void cancel_key();
     void clear();
     // Set or remove the observer while playback is stopped. Silent practice
     // advances on key/element/tick calls, and includes the gaps between marks.

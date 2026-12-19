@@ -55,9 +55,12 @@ struct SignalBrowser::Impl {
         Config config;
         std::unique_ptr<Receiver> receiver;
         std::string pending;
-        std::uint64_t last_text=0,last_energy=0,replay_until=0;
+        struct Stamp {std::size_t end;std::uint64_t sample;};
+        std::vector<Stamp> stamps;
+        std::uint64_t last_text=0,last_energy=0,replay_until=0,origin=0;
         bool admitted=false,suppressed=false,preamble=false,spectral=true;
-        bool line_open=false;
+        bool line_open=false,cw_supported=false,needs_cw_support=false;
+        void clear_pending() {pending.clear();stamps.clear();cw_supported=false;}
     };
     unsigned squelch;
     Callback callback;
@@ -89,30 +92,103 @@ struct SignalBrowser::Impl {
         const double radius=source.config.mode==Mode::morse?12:8;
         return std::abs(source.config.carrier_hz-other.config.carrier_hz)<radius;
     }
+    bool harmonic(double carrier) const {
+        // A distorted keyed tone can produce a second or higher harmonic
+        // with its own convincing Morse envelope. Require the lower tone
+        // to be stronger, its phase to predict the harmonic phase, and
+        // both envelopes to follow several of the same key transitions.
+        constexpr unsigned block=256;
+        const auto count=std::min(history.size(),std::size_t{2*sample_rate})/block;
+        if(count<12)return false;
+        static const auto window=[] {
+            std::array<double,block> w{};
+            for(unsigned i=0;i<block;++i)w[i]=.5-.5*std::cos(tau*i/(block-1));
+            return w;
+        }();
+        for(unsigned order=2;order<=4;++order) {
+            const double lower=carrier/order;
+            if(lower<200||band(lower,4)<4*band(carrier,4))continue;
+            const auto step=std::polar(1.,-tau*lower/sample_rate);
+            const auto high=std::polar(1.,-tau*carrier/sample_rate);
+            std::array<double,2*sample_rate/block> a{},b{};
+            Complex coupling{};
+            double weight=0,peak_a=0,peak_b=0;
+            const auto start=history.size()-count*block;
+            for(std::size_t k=0;k<count;++k) {
+                Complex x{},y{},p=1.,q=1.;
+                for(unsigned i=0;i<block;++i) {
+                    const double v=history[start+k*block+i]*window[i];
+                    x+=v*p;y+=v*q;p*=step;q*=high;
+                }
+                a[k]=std::abs(x);b[k]=std::abs(y);
+                peak_a=std::max(peak_a,a[k]);peak_b=std::max(peak_b,b[k]);
+                Complex phase=std::conj(x);
+                for(unsigned i=1;i<order;++i)phase*=std::conj(x);
+                const Complex value=y*phase;
+                coupling+=value;weight+=std::abs(value);
+            }
+            if(peak_b<1e-6||peak_a<2*peak_b||weight<1e-16||
+               std::abs(coupling)<.985*weight)continue;
+            double sa=0,sb=0,saa=0,sbb=0,sab=0;
+            unsigned changes=0;int state=-1;
+            for(std::size_t k=0;k<count;++k) {
+                const double x=a[k]/peak_a,y=b[k]/peak_b;
+                sa+=x;sb+=y;saa+=x*x;sbb+=y*y;sab+=x*y;
+                const int next=x>.4?1:x<.15?0:-1;
+                if(next>=0&&next!=state) {
+                    if(state>=0)++changes;
+                    state=next;
+                }
+            }
+            const double cov=sab-sa*sb/count;
+            const double variance=(saa-sa*sa/count)*(sbb-sb*sb/count);
+            if(changes>=4&&variance>0&&cov>.97*std::sqrt(variance))return true;
+        }
+        return false;
+    }
     void publish(Track& track,bool tail=false) {
         if(track.pending.empty()||track.suppressed||(!track.spectral&&!track.admitted&&!tail))return;
         if(!track.admitted) {
             const std::size_t minimum=is_mfsk(track.config.mode)?1u:track.config.mode==Mode::morse?3u:6u;
             unsigned letters=0;for(unsigned char c:track.pending)if(c>32&&c<127)++letters;
             const bool short_tail=tail&&(track.preamble||(track.config.mode==Mode::morse&&letters>=2));
-            if(track.pending.size()<minimum&&!short_tail)return;
+            const bool supported=track.config.mode==Mode::morse&&track.cw_supported;
+            if(track.needs_cw_support&&!supported)return;
+            if(track.pending.size()<minimum&&!short_tail&&!supported)return;
+            if(track.config.mode==Mode::morse&&harmonic(track.config.carrier_hz)) {
+                // Reevaluate later text. Another station may subsequently
+                // transmit on this frequency independently of the tone.
+                track.clear_pending();return;
+            }
             std::size_t permitted=0;
             for(unsigned char c:track.pending)permitted+=printable(c);
-            if(permitted*5<track.pending.size()*4) {track.pending.clear();return;}
+            if(permitted*5<track.pending.size()*4) {track.clear_pending();return;}
             for(const auto& other:tracks)if(other->admitted&&!other->suppressed&&rival(track,*other)) {
-                track.suppressed=true;track.pending.clear();return;
+                track.suppressed=true;track.clear_pending();return;
             }
             if(track.config.mode==Mode::morse&&std::erase(retired_cw,track.config.carrier_hz)&&
-               track.pending.front()!='\n')track.pending.insert(track.pending.begin(),'\n');
+               track.pending.front()!='\n') {
+                track.pending.insert(track.pending.begin(),'\n');
+                for(auto& stamp:track.stamps)++stamp.end;
+            }
             track.admitted=true;
             for(const auto& other:tracks)if(rival(track,*other)) {
-                other->suppressed=true;other->pending.clear();
+                other->suppressed=true;other->clear_pending();
             }
         }
         if(callback)callback(track.config,track.pending);
-        if(timed_callback)timed_callback(track.config,track.pending,track.last_text);
+        if(timed_callback) {
+            if(track.config.mode==Mode::morse&&!track.stamps.empty()) {
+                std::size_t begin=0;
+                for(const auto& stamp:track.stamps) {
+                    if(stamp.end>begin)timed_callback(track.config,
+                        std::string_view(track.pending).substr(begin,stamp.end-begin),stamp.sample);
+                    begin=stamp.end;
+                }
+            } else timed_callback(track.config,track.pending,track.last_text);
+        }
         track.line_open=track.pending.back()!='\n';
-        track.pending.clear();
+        track.clear_pending();
     }
     void text(Track& track,std::string_view piece) {
         const auto observed=track.replay_until?track.replay_until:samples;
@@ -122,18 +198,27 @@ struct SignalBrowser::Impl {
             // Walsh blocks. Rearm it after the old alphabet stopped emitting.
             for(auto& other:tracks)if(other->admitted&&rival(track,*other)) {
                 if(other->config.mode==track.config.mode||observed<other->last_text+2*sample_rate)return;
-                other->admitted=false;other->suppressed=true;other->pending.clear();
+                other->admitted=false;other->suppressed=true;other->clear_pending();
             }
             track.suppressed=false;
         }
         if(track.suppressed)return;
         if(psk(track.config.mode)&&(!is_qpsk(track.config.mode)||!track.admitted)&&!track.spectral) {
-            track.pending.clear();return;
+            track.clear_pending();return;
         }
         track.last_text=observed;
         if(piece.size()>1024)piece=piece.substr(0,1024);
-        if(track.pending.size()+piece.size()>1024)track.pending.clear();
-        track.pending+=piece;publish(track);
+        if(track.pending.size()+piece.size()>1024)track.clear_pending();
+        track.pending+=piece;
+        if(track.config.mode==Mode::morse) {
+            const auto observation=track.receiver->morse_observation();
+            track.cw_supported=track.cw_supported||observation.supported;
+            const auto sample=observation.sample_end?track.origin+observation.sample_end:observed;
+            if(!track.stamps.empty()&&track.stamps.back().sample==sample)
+                track.stamps.back().end=track.pending.size();
+            else track.stamps.push_back({track.pending.size(),sample});
+        }
+        publish(track);
     }
     Track* existing(Mode mode,double carrier,double radius) {
         for(auto& track:tracks)
@@ -151,7 +236,7 @@ struct SignalBrowser::Impl {
         }
         track.replay_until=0;
     }
-    bool add(Mode mode,double carrier,bool preamble=false) {
+    bool add(Mode mode,double carrier,bool preamble=false,bool needs_cw_support=false) {
         Config config{mode,carrier,squelch};
         try {validate(config);}catch(const std::exception&) {return false;}
         if(psk(mode)&&!is_qpsk(mode)&&!binary_phase(carrier,mode))return false;
@@ -189,6 +274,10 @@ struct SignalBrowser::Impl {
         }
         const double radius=is_mfsk(mode)?static_cast<double>(mfsk_bandwidth(mode))/mfsk_tones(mode)/4:mode==Mode::morse?12:is_qpsk(mode)?2:8;
         if(auto* found=existing(mode,carrier,radius)) {
+            if(mode==Mode::morse&&!needs_cw_support&&found->needs_cw_support) {
+                found->needs_cw_support=false;
+                publish(*found);
+            }
             // A retiring coded alphabet can leave a space in its BPSK rival.
             // Do not attach that old, unadmitted whitespace to text following
             // a later idle. Ordinary leading line breaks arrive continuously.
@@ -228,13 +317,14 @@ struct SignalBrowser::Impl {
             if(oldest!=tracks.end())tracks.erase(oldest);
             else return false;
         }
+        const auto replay_count=is_mfsk(mode)?history.size():std::min(history.size(),std::size_t{2*sample_rate});
         auto track=std::make_unique<Track>();track->config=config;track->last_text=track->last_energy=samples;track->preamble=preamble;
+        track->origin=samples-replay_count;track->needs_cw_support=needs_cw_support;
         auto* identity=track.get();
         track->receiver=std::make_unique<Receiver>(config,[this,identity](std::string_view value){text(*identity,value);},Acquisition::discovery);
         tracks.push_back(std::move(track));
         // Acquisition sees the real preceding waveform, including a preamble
         // that was in flight while the spectral proposal was being prepared.
-        const auto replay_count=is_mfsk(mode)?history.size():std::min(history.size(),std::size_t{2*sample_rate});
         std::vector<float> replay(history.end()-static_cast<std::ptrdiff_t>(replay_count),history.end());
         this->replay(*identity,replay);
         return true;
@@ -400,20 +490,58 @@ struct SignalBrowser::Impl {
             if(admitted.size()==32) {overflow=true;break;}
         }
     }
-    bool stationary(double carrier) const {
+    struct CwEvidence {double carrier;bool needs_timing;};
+    std::optional<CwEvidence> cw_evidence(double carrier,bool narrow) const {
+        // A short high-speed letter may occupy only a small fraction of
+        // the 512 ms discovery window. Reuse the 8 ms tone measurements
+        // to check for coherent marks and internal gaps.
         const auto omega=std::polar(1.,-tau*carrier/sample_rate);
-        Complex phase=1.,sum=0.;double magnitude=0,power_sum=0;
-        for(unsigned i=0;i<fft_size;i+=64) {
+        Complex phase=1.;
+        std::array<Complex,fft_size/64> blocks{};
+        std::array<double,fft_size/64> raw{};
+        Complex total{};double magnitude=0,power_sum=0;
+        for(std::size_t i=0;i<fft_size;i+=64) {
             Complex value{};
             for(unsigned j=0;j<64;++j) {
-                value+=phase*static_cast<double>(history[history.size()-fft_size+i+j]);
+                const double sample=history[history.size()-fft_size+i+j];
+                value+=phase*sample;
+                raw[i/64]+=sample*sample;
                 phase*=omega;
             }
-            sum+=value;magnitude+=std::abs(value);power_sum+=std::norm(value);
+            blocks[i/64]=value;
+            total+=value;magnitude+=std::abs(value);power_sum+=std::norm(value);
         }
         // A hopping tone can resemble individual CW marks. Require a stable
-        // carrier across separated short observations before admitting it.
-        return std::abs(sum)>.85*magnitude&&magnitude*magnitude>16*power_sum;
+        // carrier across separated observations for the ordinary proposal.
+        const bool coherent_carrier=std::abs(total)>.85*magnitude;
+        if(narrow&&coherent_carrier&&magnitude*magnitude>16*power_sum)
+            return CwEvidence{carrier,false};
+        // Estimate the carrier from phase rotation *within* each mark.
+        // The phase can restart on key-down. At 60 WPM a dot lasts just
+        // 20 ms, so two good pairs can belong to two different dots.
+        // Refining even a coherent peak avoids decoding its sidelobes.
+        double peak=0;
+        for(const auto& block:blocks)peak=std::max(peak,std::norm(block));
+        std::size_t first=blocks.size(),last=0;
+        Complex rotation{};
+        double weight=0,on=0,off=0;
+        unsigned pairs=0,ons=0,offs=0;
+        for(std::size_t i=0;i<blocks.size();++i)if(std::norm(blocks[i])>.45*peak) {
+            if(ons&&last+1==i) {
+                const auto z=blocks[i]*std::conj(blocks[last]);
+                rotation+=z;weight+=std::abs(z);++pairs;
+            }
+            first=std::min(first,i);last=i;on+=raw[i];++ons;
+        }
+        if(pairs<2||std::abs(rotation)<.94*weight||std::abs(std::arg(rotation))>.8)return {};
+        // MFSK can move to another tone while the candidate is off.
+        // Require an energy drop inside the keyed signal. Excluding
+        // leading/trailing silence prevents a lone tone passing this test.
+        for(std::size_t i=first;i<last;++i)if(std::norm(blocks[i])<.15*peak) {
+            off+=raw[i];++offs;
+        }
+        if(!offs||on*offs<=1.8*off*ons)return {};
+        return CwEvidence{carrier+std::arg(rotation)*sample_rate/(tau*64),true};
     }
     void analyse() {
         if(history.size()<fft_size)return;
@@ -584,17 +712,36 @@ struct SignalBrowser::Impl {
             if(power[i]>noise*30&&power[i]>power[i-1]&&power[i]>=power[i+1])peaks.push_back(i);
         std::sort(peaks.begin(),peaks.end(),[&](auto a,auto b){return power[a]>power[b];});
         for(auto index:peaks) {
+            if(++cw>8)break;
             const double carrier=interpolated(power,index)*bin_hz;
             const double doubled=std::min(2*carrier,8000-2*carrier);
             const auto square_bin=static_cast<std::size_t>(std::clamp(std::lround(doubled/bin_hz),0l,static_cast<long>(square_power.size()-1)));
             bool modulated=false;
             for(const auto& track:tracks)if(psk(track->config.mode)&&(track->preamble||track->admitted)&&std::abs(track->config.carrier_hz-carrier)<baud(track->config.mode)) {modulated=true;break;}
-            if(!modulated&&band(carrier,6)>3*band(carrier,60)&&square_power[square_bin]>qmean*8&&stationary(carrier))add(Mode::morse,carrier);
-            if(++cw==8)break;
+            if(!modulated&&square_power[square_bin]>qmean*8) {
+                const bool narrow=band(carrier,6)>3*band(carrier,60);
+                if(const auto evidence=cw_evidence(carrier,narrow)) {
+                    bool permitted=true;
+                    if(evidence->needs_timing) {
+                        // A short dwell of a hopping MFSK signal is coherent
+                        // too. Its energy is distributed across a wider band
+                        // over this window. Leave those bins to the Walsh
+                        // search and bound tentative CW work across hops.
+                        if(sum_band(evidence->carrier,40)<.85*sum_band(evidence->carrier,200))permitted=false;
+                        unsigned tentative=0;
+                        for(const auto& track:tracks)
+                            tentative+=track->needs_cw_support&&!track->admitted;
+                        if(tentative>=2)permitted=false;
+                        for(const auto& track:tracks)if(is_mfsk(track->config.mode)&&
+                            std::abs(evidence->carrier-track->config.carrier_hz)<
+                                mfsk_bandwidth(track->config.mode)/2.+30)permitted=false;
+                    }
+                    if(permitted)add(Mode::morse,evidence->carrier,false,evidence->needs_timing);
+                }
+            }
         }
-        // PSK/CW have the shorter replay horizon. Admit their fresh evidence
-        // before the slower Walsh trials, whose six-second history preserves
-        // complete blocks while the common decoder budget changes owners.
+        // Give PSK/CW their shorter replay horizon before the six-second
+        // Walsh trials acquire any remaining decoder capacity.
         discover_mfsk();
         for(auto& track:tracks) {
             if(psk(track->config.mode))track->spectral=centered(track->config.carrier_hz,baud(track->config.mode))&&band(track->config.carrier_hz,baud(track->config.mode))>noise*3;
@@ -603,7 +750,10 @@ struct SignalBrowser::Impl {
         for(auto it=tracks.begin();it!=tracks.end();) {
             auto& track=**it;
             const bool tentative=psk(track.config.mode)&&!track.preamble&&!track.admitted&&track.pending.empty();
-            const auto lifetime=is_mfsk(track.config.mode)?history_limit:tentative?sample_rate*3/2:sample_rate*4;
+            // At 2 WPM a word lasts 4.2 s in silence and the initial
+            // timing decision can need 4.35 s after the last mark.
+            const bool cw=track.config.mode==Mode::morse;
+            const auto lifetime=is_mfsk(track.config.mode)?history_limit:tentative?sample_rate*3/2:sample_rate*(cw?5:4);
             if(samples-std::max(track.last_energy,track.last_text)>lifetime) {
                 publish(track,true);
                 if(track.config.mode==Mode::morse&&track.admitted&&track.line_open) {
@@ -611,7 +761,7 @@ struct SignalBrowser::Impl {
                     if(retired_cw.size()>SignalBrowser::track_limit)retired_cw.pop_front();
                 }
                 it=tracks.erase(it);
-            }else if(!is_mfsk(track.config.mode)&&!track.admitted&&samples-track.last_text>sample_rate*12) {
+            }else if(!is_mfsk(track.config.mode)&&!track.admitted&&samples-track.last_text>sample_rate*(cw?30:12)) {
                 it=tracks.erase(it);
             }else ++it;
         }

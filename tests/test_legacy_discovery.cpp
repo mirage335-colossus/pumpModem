@@ -5,6 +5,7 @@
 #include <iostream>
 #include <map>
 #include <stdexcept>
+#include <tuple>
 
 using namespace datapump::legacy;
 namespace {
@@ -85,6 +86,62 @@ void cw_at_idle_spacing() {
        found(tracks,Mode::morse,1572.65,3.)!="CQ BRAVO 42")
         throw std::runtime_error("Two CW stations mistaken for a BPSK125 idle pair");
 }
+void recorded_cw() {
+    // These recordings contain an unkeyed beacon lead-in and a teaching
+    // demonstration respectively. Keep the original audio, including the
+    // lead-in, in both the tuned and blind paths.
+    for(const auto& [filename,carrier,expected,size]:{
+            std::tuple{"NonDirectional-Beacon-WG.s16le",412.,"WG",97141u},
+            std::tuple{"hand-sending-we-do.s16le",780.,"WE DO",28800u}}) {
+        auto audio=legacy_test::fixture(filename,32768.);
+        if(audio.size()!=size)throw std::runtime_error("Recorded CW fixture length changed");
+        // Continue capture after the excerpt, so the last character can
+        // finish on observed silence without an end-of-stream flush.
+        audio.resize(audio.size()+6*sample_rate);
+        std::string tuned;
+        Receiver receiver({Mode::morse,carrier},[&](std::string_view s){tuned+=s;});
+        for(std::size_t at=0;at<audio.size();at+=317)
+            receiver.push(std::span(audio).subspan(at,std::min<std::size_t>(317,audio.size()-at)));
+        if(tuned!=expected)throw std::runtime_error(std::string(filename)+" tuned CW: "+tuned);
+
+        Tracks tracks;
+        std::vector<std::uint64_t> stamps;
+        std::size_t supplied=0;
+        SignalBrowser browser(1,[&](Config c,std::string_view s){tracks[{c.mode,c.carrier_hz}]+=s;},
+            [&](Config c,std::string_view s,std::uint64_t end) {
+                if(!end||end>supplied)throw std::runtime_error("Recorded CW timestamp outside capture");
+                if(c.mode==Mode::morse&&std::abs(c.carrier_hz-carrier)<5)
+                    for(char ch:s)if(ch>='A'&&ch<='Z')stamps.push_back(end);
+            });
+        while(supplied<audio.size()) {
+            const auto count=std::min<std::size_t>(317,audio.size()-supplied);
+            const auto at=supplied;supplied+=count;
+            browser.push(std::span(audio).subspan(at,count));
+        }
+        if(tracks.size()!=1||found(tracks,Mode::morse,carrier,5.)!=expected)
+            throw std::runtime_error(std::string(filename)+" blind CW differed or duplicated");
+        if(std::string_view(expected)=="WG") {
+            constexpr std::uint64_t ends[]{63400,75840};
+            if(stamps.size()!=2)throw std::runtime_error("Beacon CW timestamps missing");
+            for(unsigned i=0;i<2;++i)
+                if(std::abs(double(stamps[i])-double(ends[i]))>sample_rate*.035)
+                    throw std::runtime_error("Beacon CW timestamp lost its audio position");
+        }
+    }
+}
+void harmonic_cw() {
+    // Two independent stations an octave apart must survive harmonic
+    // rejection when their keying differs. The upper station is weaker.
+    auto mix=waveform({Mode::morse,700},"CQ ALPHA 73");
+    const auto upper=waveform({Mode::morse,1400},"CQ BRAVO 42");
+    constexpr std::size_t delay=sample_rate*3/10;
+    mix.resize(std::max(mix.size(),delay+upper.size())+6*sample_rate);
+    for(std::size_t i=0;i<upper.size();++i)mix[delay+i]+=.3f*upper[i];
+    const auto tracks=browse(mix);
+    if(tracks.size()!=2||found(tracks,Mode::morse,700,3.)!="CQ ALPHA 73"||
+       found(tracks,Mode::morse,1400,3.)!="CQ BRAVO 42")
+        throw std::runtime_error("Independent octave-separated CW stations were suppressed or duplicated");
+}
 void alphabet_changes() {
     // Identical tone grids, different codebooks. Both directions must
     // retain the initial character without replaying the old track.
@@ -130,7 +187,7 @@ void repeated_cw() {
 int main() {
     try {
         crowded_psk(16);crowded_psk(20);cw_at_idle_spacing();repeated_cw();
-        alphabet_changes();independent();mixed_stations();overlapping_cw();
+        alphabet_changes();independent();mixed_stations();overlapping_cw();recorded_cw();harmonic_cw();
         std::cout<<"Legacy automatic discovery, independent recordings and mixed stations passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

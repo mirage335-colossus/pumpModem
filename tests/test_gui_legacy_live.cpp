@@ -1,5 +1,6 @@
 #include "datapump/received_text.hpp"
 #include "legacy/controller.hpp"
+#include "legacy/practice_display.hpp"
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/practice.hpp"
 #include "datapump/legacy/auth.hpp"
@@ -242,6 +243,108 @@ void buffered_practice(datapump::gui::legacy_ui::Controller& controller) {
     }
     fixture::sidetone_frames=40;clear_output();
 }
+void automatic_practice_display() {
+    using namespace datapump::gui;
+    using datapump::legacy::MorsePractice;
+    struct Symbol {char letter;std::string_view marks;};
+    constexpr Symbol alphabet[]={{'C',"-.-."},{'Q',"--.-"},{'S',"..."},{'O',"---"},{'E',"."},{'T',"-"}};
+    struct Exercise {std::string_view message;int wpm;bool hesitant=false;};
+    for(const auto& [message,wpm,hesitant]:{Exercise{"CQ",12},Exercise{"SOS",40},
+            Exercise{"S",8,true},Exercise{"CQ S EEE",12,true},Exercise{"CQ TEST S",12,true},
+            Exercise{"CQSSSEEE",12,true},Exercise{"CQ SSS EEE SSS",15,true}}) {
+        // Render real straight-key events on a virtual clock. Feed the
+        // resulting PCM to the same monitor and waterfall used by practice.
+        MorsePractice key;key.configure_auto(700);
+        const auto start=MorsePractice::Clock::time_point{1s};
+        const auto dot=std::chrono::microseconds(1200000/wpm);
+        std::vector<float> pcm;
+        std::vector<std::size_t> ends;
+        key.observe([&](std::span<const float> block,std::uint32_t rate,auto) {
+            if(block.empty())return;
+            check(rate==8000,"Practice generated an unexpected sample rate");
+            pcm.insert(pcm.end(),block.begin(),block.end());
+        },start);
+        auto at=start+500ms;
+        const auto wait=[&](auto duration) {
+            const auto end=at+duration;
+            while(at<end) {at=std::min(at+10ms,end);key.tick(at);}
+        };
+        for(char ch:message) {
+            if(ch==' ') {wait(4*dot);continue;} // Three dots already elapsed.
+            const auto symbol=std::ranges::find(alphabet,ch,&Symbol::letter);
+            check(symbol!=std::end(alphabet),"Unknown practice test symbol");
+            for(std::size_t i=0;i<symbol->marks.size();++i) {
+                key.key(true,at);
+                wait(dot*(symbol->marks[i]=='-'?3:1));
+                key.key(false,at);
+                // Only the S is hesitant. Test both a cold start and
+                // continuous practice after the clock has learned CQ.
+                if(i+1<symbol->marks.size())wait(hesitant&&ch=='S'?dot*(i?21:18)/10:dot);
+            }
+            ends.push_back(static_cast<std::size_t>(
+                std::chrono::duration_cast<std::chrono::microseconds>(at-start).count()*8000/1000000));
+            wait(3*dot);
+        }
+        // Continuous silent practice renders every poll. One call after
+        // a stall of more than two seconds intentionally resets the audio.
+        for(int i=0;i<=20;++i)key.tick(at+i*100ms);
+        check(key.text()==message,"Automatic practice lost straight-key text");
+        check(key.estimated_wpm()>0&&std::abs(key.estimated_wpm()-wpm)<2,
+              "Automatic practice failed to learn the operator speed");
+
+        legacy_ui::PracticeDisplay display;
+        display.start(700,1);
+        display.plot.viewport(384);
+        const auto send=display.monitor.timed_observer();
+        send({},8000,start);
+        constexpr std::size_t block_size=400;
+        const auto deadline=std::chrono::steady_clock::now()+20s;
+        for(std::size_t pos=0;pos<pcm.size();) {
+            const auto count=std::min(block_size,pcm.size()-pos);
+            pos+=count;
+            send(std::span(pcm).subspan(pos-count,count),8000,start+std::chrono::microseconds(pos*125));
+            // Keep the virtual producer within half a second of the native
+            // worker so a busy test host cannot overflow its capture queue.
+            while(display.plot.history_size()*legacy_ui::Waterfall::row_samples+4000<pos) {
+                display.poll();
+                check(std::chrono::steady_clock::now()<deadline,"Practice monitor failed to drain");
+                std::this_thread::sleep_for(1ms);
+            }
+            display.poll();
+        }
+        while(display.decoded!=message||display.plot.history_size()*legacy_ui::Waterfall::row_samples+512<pcm.size()) {
+            display.poll();
+            check(std::chrono::steady_clock::now()<deadline,"Practice waterfall missed the short message");
+            std::this_thread::sleep_for(1ms);
+        }
+        constexpr unsigned width=800,height=384;
+        BitmapImage image(width,height);
+        display.plot.source().paint(full_bitmap_request(width,height,false,true),
+            [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+        // Each decoded character is attached to its original mark end.
+        // Allow a few spectrum hops for the detector's edge estimate.
+        for(const auto end:ends) {
+            const int expected=9+int((pcm.size()-end)/legacy_ui::Waterfall::row_samples);
+            bool found=false;
+            for(int y=std::max(9,expected-16);y<std::min(int(height),expected+17)&&!found;++y)
+                for(unsigned x=130;x<=152&&!found;++x) {
+                    const auto hit=display.plot.hit(x,y,width,height);
+                    if(!hit||hit->text!=message||hit->config.mode!=datapump::legacy::Mode::morse)continue;
+                    const auto& pixels=image.pixels();
+                    // The hit can be on the black backing between glyphs.
+                    // Check the nearby strip for the actual orange lettering.
+                    for(unsigned yy=std::max(9,y-12);yy<std::min(height,unsigned(y+13))&&!found;++yy)
+                        for(unsigned xx=130;xx<=152&&!found;++xx) {
+                            const auto p=3*(std::size_t(yy)*width+xx);
+                            found=pixels[p]==213&&pixels[p+1]==94&&pixels[p+2]==0;
+                        }
+                }
+            check(found,"Practice label was missing from its original audio");
+        }
+        send({},0,start+std::chrono::microseconds(pcm.size()*125));
+        display.stop();
+    }
+}
 void sidetone_device() {
     using namespace datapump::gui;
     using F=ui::Field;using C=ui::Command;
@@ -249,7 +352,12 @@ void sidetone_device() {
     // The mock capture lease is unavailable. Practice uses only the local
     // playback route that the operator explicitly selects.
     legacy_ui::Controller controller([]{return false;});
-    controller.selected(true);buffered_practice(controller);controller.practice_page(true);
+    controller.selected(true);buffered_practice(controller);
+    const auto& speeds=controller.field(F::legacy_practice_wpm);
+    check(speeds.selected=="auto"&&!speeds.options.empty()&&speeds.options.front().id=="auto",
+          "Morse practice did not default to Auto");
+    automatic_practice_display();
+    controller.practice_page(true);
     controller.set_devices({{"speakers","Practice speakers"}});
     controller.select(F::legacy_practice_device,"speakers");
     controller.select(F::legacy_practice_pitch,"800");

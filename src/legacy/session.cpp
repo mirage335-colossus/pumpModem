@@ -64,7 +64,10 @@ struct Session::Impl {
         std::uint64_t decoded_end=0;
         std::unique_ptr<Receiver> receiver;
         if(!s.observer||!is_ft(s.config.mode))
-            receiver=std::make_unique<Receiver>(s.config,[&](std::string_view text){append(text,false,{},decoded_end);});
+            receiver=std::make_unique<Receiver>(s.config,[&](std::string_view text) {
+                const auto mark=s.config.mode==Mode::morse?receiver->morse_observation().sample_end:0;
+                append(text,false,{},mark?mark:decoded_end);
+            });
         struct Segment {
             const audio::CaptureMonitor& observer;
             ~Segment(){if(observer)observer({},0);}

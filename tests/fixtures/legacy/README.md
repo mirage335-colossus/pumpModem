@@ -1,8 +1,34 @@
 # Legacy audio fixtures
 
-[Wikimedia attribution and licenses](WIKIMEDIA.md) cover both the QPSK31
-and multi-station Morse recordings. See also [Olivia and Contestia recordings](mfsk-fixtures.md),
+[Wikimedia attribution and licenses](WIKIMEDIA.md) cover the QPSK31,
+multi-station Morse and Winnipeg WG beacon recordings.
+See also [Olivia and Contestia recordings](mfsk-fixtures.md),
 [PSK fixtures](PSK-fixtures.md) and [FT recordings](ft-fixtures.md).
+
+## Hand-sending practice excerpt
+
+`hand-sending-we-do.s16le` contains 28,800 mono signed 16-bit little-endian
+samples at 8,000 Hz. It is an audio-only excerpt of the US Department of
+Defense teaching film [Technique of Hand Sending](https://archive.org/details/gov.dod.dimoc.23735),
+PIN 23735 (1944), uploaded by Public.Resource.Org. The
+[Internet Archive metadata](https://archive.org/metadata/gov.dod.dimoc.23735)
+identifies the license as CC0 1.0. The excerpt contains approximately 780 Hz
+keying. Independent inspection of its tone envelope gives `.-- . / -.. ---`
+for `WE DO`. The recording demonstrates hand sending, though the key
+hardware for this specific segment has not been independently established.
+
+The source `gov.dod.dimoc.23735.ogv` has SHA-256
+`9e0a850c6e8deb91ac1ab0f022b7c95ddb0a590bf897958f635806fc0ff2bac2`.
+FFmpeg 7.1.6 and `dd` produced the excerpt as follows.
+
+```sh
+ffmpeg -i gov.dod.dimoc.23735.ogv -map 0:a:0 -vn -ac 1 -ar 8000 -c:a pcm_s16le -f s16le hand.s16le
+dd if=hand.s16le of=hand-sending-we-do.s16le bs=1600 skip=1577 count=36
+```
+
+The excerpt covers [157.700, 161.300) seconds of the converted audio.
+Its SHA-256 is
+`3ffad33c4b53228c5843c2ad00eafe8922d136d3c1233c6e1a4faea52de3ec61`.
 
 ## Independent Olivia interoperability fixture
 
