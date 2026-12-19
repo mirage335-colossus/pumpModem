@@ -481,6 +481,13 @@ bool Keys::ready_to_close() const {
     const auto& p=*impl_;std::lock_guard lock(p.mutex);
     return (!p.working||p.result.has_value())&&(!p.scanning||p.scanned.has_value());
 }
+void Keys::clear_hover() {
+    auto& p=*impl_;
+    if(p.confirmation&&p.confirmation->command==C::legacy_quarantine_key)p.cancel_confirmation();
+    p.hovered.clear();
+    p.f(F::legacy_hovered_key).text.clear();
+    p.refresh();
+}
 void Keys::hover(std::string_view id) {
     auto& p=*impl_;const auto* key=p.find(id);if(!key||!key->trusted)return;
     if(p.hovered==id)return;

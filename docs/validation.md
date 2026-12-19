@@ -60,6 +60,49 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Legacy desktop reception and moving labels on 18 December 2026
+
+The earlier static reading-order checks missed three visible defects.
+Appending to a single anchor moved new letters away from the newest
+signal, the layout allocated a full plot height below a partly aged
+anchor, and the native theme made the scrollbar difficult to distinguish
+from the plot. At 880 × 600 the actual raster is only 358 × 120 pixels.
+The application now stamps each arriving batch and fits whole glyphs in
+the space below its row. Counterclockwise text puts earlier letters below
+later ones. Packet completion supplies the verified copy's anchor, so
+verification latency does not reset the age of the signal.
+
+The native plot test checks glyph pixels against the horizontal font
+atlas, with A moving down before B arrives, a two-letter batch, inspection
+during reception, delayed verification, the minimum raster over 96 ages
+and the crowded and long-message cases below. FLTK virtual-display checks
+cover the Console at minimum and normal sizes, empty and populated
+scrollbar contrast, upward thumb drag, Clear received and the detached
+monitor. Synthetic captures also showed why merely recoloring the active
+thumb was insufficient when the control group was disabled.
+
+Scripted playback received fresh Morse after clearing without reopening
+capture. Checks cover queued monitor events, stale plot clicks, partial
+TX and late verification. An initial test incorrectly expected the map to
+be empty after clearing chat. The unsigned location had already been
+published, so the regression compares reports and trust before and after
+the late result. These checks use local fixtures. They establish display
+and input behavior, not RF propagation or exact character sample times.
+
+A close-spacing test exposed a four-pixel upward jump when the next
+letter arrived. Excluding box padding alone still allowed a third letter
+to collapse an earlier gap. Comparing adjacent arrivals before rounding
+passed gaps of 1–13 rows followed by a one-row gap at 358 × 120 and
+400 × 297. A separate four-letter probe with gaps of 4, 3 and 1 rows
+also preserved the first letter's downward motion at both sizes.
+
+The 37 Legacy checks, 26 shared contract checks and two web checks passed
+with the packet timestamps. After the close-spacing fix, the plot, key,
+scripted playback, native FLTK presentation and layout, web bridge and
+renderer, three Rev component checks and five WebAssembly checks passed.
+The Rev build ran no interactive session. The separate Fast-only
+`wasm_live` test was outside the scope of this Legacy change.
+
 ### Legacy controls and waterfall scrollback on 18 December 2026
 
 The [Legacy controls](legacy-modem.md#tune-and-send) were checked on

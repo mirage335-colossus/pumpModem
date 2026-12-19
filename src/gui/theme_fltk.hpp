@@ -93,6 +93,13 @@ inline void focus_box(Fl_Boxtype,int x,int y,int w,int h,Fl_Color,Fl_Color) {
     fl_color(fltk_color(WidgetRole::focus));fl_focus_rect(x+1,y+1,std::max(0,w-2),std::max(0,h-2));
 }
 inline constexpr Fl_Boxtype dialog_box=FL_FREE_BOXTYPE;
+inline constexpr auto history_thumb=static_cast<Fl_Boxtype>(FL_FREE_BOXTYPE+1);
+// The ordinary disabled box merges with a dark plot. Keep the history
+// thumb and both arrow buttons identifiable while the first page fills.
+inline void draw_history_thumb(int x,int y,int w,int h,Fl_Color) {
+    fl_rectf(x,y,w,h,fltk_color(Fl::draw_box_active()?WidgetRole::secondary_text:WidgetRole::disabled_text));
+    fl_color(fltk_color(WidgetRole::surface_fill));fl_rect(x,y,w,h);
+}
 inline void draw_dialog_box(int x,int y,int w,int h,Fl_Color) {
     fl_color(fltk_color(WidgetRole::dialog));fl_rectf(x,y,w,h);
     fl_color(fltk_color(WidgetRole::dialog_border));fl_rect(x,y,w,h);
@@ -111,6 +118,7 @@ inline void apply_palette(bool use_color = false) {
     for (auto box : {FL_UP_BOX, FL_DOWN_BOX, FL_THIN_UP_BOX, FL_THIN_DOWN_BOX})
         Fl::set_boxtype(box,border_box,1,1,2,2,focus_box);
     Fl::set_boxtype(dialog_box,draw_dialog_box,1,1,2,2);
+    Fl::set_boxtype(history_thumb,draw_history_thumb,1,1,2,2);
     Fl_Tooltip::color(fltk_color(WidgetRole::surface_fill));
     Fl_Tooltip::textcolor(fltk_color(WidgetRole::foreground));
     Fl_Tooltip::font(font);

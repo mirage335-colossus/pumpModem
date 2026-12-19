@@ -112,6 +112,25 @@ void published_text_survives_gap() {
     check(after_gap.detections.empty(),"Old decoded text crossed into the new capture segment");
     close(monitor);
 }
+void clear_deliveries() {
+    fixture::reset();Monitor monitor;monitor.configure(true,1,false);const auto observer=monitor.observer();
+    const std::vector<float> block(400,.1f);
+    observer(block,8000);monitor.poll();
+    until([]{return fixture::ft_pushes.load()==1;});
+    // Leave one event pending across a change of input, plus one in the
+    // current delivery. Clear both, with the new decoder still running.
+    observer({},0);observer({},8000);observer(block,8000);
+    until([]{return fixture::ft_pushes.load()==2;});
+    monitor.discard_detections();
+    const auto cleared=monitor.poll();
+    check(cleared.detections.empty()&&monitor.poll().detections.empty(),"Clear replayed a pending decoder event");
+    observer(block,8000);
+    until([]{return fixture::ft_pushes.load()==3;});
+    const auto resumed=monitor.poll();
+    check(resumed.detections.size()==1&&resumed.segment==cleared.segment&&!resumed.loss,
+          "Clear interrupted monitor reception or replayed a cleared segment");
+    close(monitor);
+}
 void clean_end_drains_admitted_pcm() {
     fixture::reset();Monitor monitor;monitor.configure(true,1,false);const auto observer=monitor.observer();
     std::vector<float> block(400,.2f);observer({},8000);observer(block,8000);observer({},0);
@@ -314,6 +333,7 @@ int main() {
         run("idle close",configured_without_audio_closes_immediately);
         run("lifecycle",lifecycle_and_drain);
         run("gap deliveries",published_text_survives_gap);
+        run("clear deliveries",clear_deliveries);
         run("clean end drain",clean_end_drains_admitted_pcm);
         run("resampling",resampled_audio);
         run("broadcast time",broadcast_times);

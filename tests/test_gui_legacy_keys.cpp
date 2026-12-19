@@ -163,7 +163,9 @@ void readable_attachment() {
         check(transcript.text==preview&&transcript.spans.size()==1&&transcript.spans.front().key.empty(),
             "Ordinary received plaintext was hidden or authenticated before its signature");
         audio.events.push_back({2,false,frame.substr(at)+"\n\n\n",{}});
+        const auto before_packet=legacy_ui::Waterfall::Clock::now();
         traffic.consume(audio,{});
+        const auto after_packet=legacy_ui::Waterfall::Clock::now();
         const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(10);
         while((transcript.spans.empty()||transcript.spans.back().key.empty())&&std::chrono::steady_clock::now()<end) {
             execution::pump();traffic.present(transcript,draft,status,false);
@@ -177,6 +179,8 @@ void readable_attachment() {
             transcript.spans.front().end==observation.size()&&transcript.text.starts_with(observation),
             "Received preview or signature data disappeared, changed or acquired the signer's identity");
         const auto labels=traffic.annotations(false);
+        check(!labels.empty()&&labels.front().received_at>=before_packet&&labels.front().received_at<=after_packet,
+              "The verified copy lost its packet observation time");
         check(labels.size()==(changed?4:3)&&labels.front().key==signer&&labels.front().text==received_row_text(message)&&
               labels[1].key.empty()&&labels[labels.size()-2].key.empty()&&
               labels[labels.size()-2].text.find(changed?"JO21":"FN42")!=std::string::npos&&
@@ -187,6 +191,65 @@ void readable_attachment() {
             field(fields,F::legacy_map_detail).text.find("FN42")!=std::string::npos,
             "Invalid location survived authenticated-only filtering");
     }
+}
+
+void clear_received() {
+    Scratch scratch;legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    keys.edit(F::legacy_keys_directory,text_path(scratch.directory));
+    keys.edit(F::legacy_callsign,"W1CLEAR");keys.activate(C::legacy_generate_keys);settled(keys);
+    const auto signer=keys.signer();
+    legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+    ui::FieldState transcript,draft,status;
+    const legacy::Config config{legacy::Mode::bpsk125,1500};
+    traffic.presentation.submitted("ABC",7);
+    draft.text="ABC";
+    legacy::Snapshot audio;audio.transmission=7;audio.sent_bytes=1;
+    audio.events={{1,false,"OLD RX\n",{}},{2,true,"A",{}}};
+    traffic.consume(audio,config);traffic.present(transcript,draft,status,false);
+    check(transcript.text=="OLD RX\nA"&&draft.text=="BC","Initial mixed traffic fixture failed");
+
+    // Pending receive and transmit events must be handled independently.
+    audio.sent_bytes=2;
+    audio.events={{3,false,"QUEUED RX\n",{}},{4,true,"B",{}}};
+    traffic.consume(audio,config);
+    legacy::MonitorSnapshot monitor;
+    monitor.detections={{{legacy::Mode::bpsk125,2700},"unfinished"}};
+    traffic.consume(monitor,config,false);
+    traffic.clear_received(transcript);
+    check(transcript.text=="A"&&traffic.annotations(false).empty(),"Clear retained received text or plot labels");
+    traffic.present(transcript,draft,status,false);
+    check(transcript.text=="AB"&&draft.text=="C","Clear discarded queued TX or its draft progress");
+    traffic.set_shellcode(true,transcript);traffic.set_shellcode(false,transcript);
+    traffic.block_unsigned(true,transcript);traffic.block_unsigned(false,transcript);
+    check(transcript.text=="AB","Clear left hidden received buffers behind");
+
+    // An admitted verification may finish after clearing. It must still
+    // release the keyring lock without restoring old chat, map or labels.
+    const auto frame=legacy::auth::on_air(keys.ring()->sign_text(signer,"DE W1CLEAR QTH FN42"));
+    audio.events={{5,false,frame+"\n\n\n",{}}};traffic.consume(audio,config);
+    traffic.present(transcript,draft,status,false);
+    check(!field(fields,F::legacy_receive_keys).enabled,"Verification did not start");
+    // The readable on-air preview already supplied an unsigned location.
+    // Clearing received text preserves that independently observed map history.
+    stations.publish();
+    const auto map_before=field(fields,F::legacy_map_list).records;
+    const auto detail_before=field(fields,F::legacy_map_detail).text;
+    check(map_before.size()==1,"The unsigned preview did not establish map history");
+    traffic.clear_received(transcript);
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+    while(!field(fields,F::legacy_receive_keys).enabled&&std::chrono::steady_clock::now()<deadline) {
+        execution::pump();traffic.present(transcript,draft,status,false);
+        execution::sleep_for(std::chrono::milliseconds(1));
+    }
+    stations.publish();
+    check(field(fields,F::legacy_receive_keys).enabled&&transcript.text=="AB"&&
+          traffic.annotations(false).empty()&&field(fields,F::legacy_map_list).records==map_before&&
+          field(fields,F::legacy_map_detail).text==detail_before&&keys.trusted(signer),
+          "A pre-clear verification restored received content");
+    audio.events={{6,false,"NEW RX\n",{}},{7,true,"C",{}}};audio.sent_bytes=3;
+    traffic.consume(audio,config);traffic.present(transcript,draft,status,false);
+    check(transcript.text=="ABNEW RX\nC"&&draft.text.empty(),"Reception or TX progress did not resume after clear");
+    traffic.close();
 }
 
 void interrupted_observations() {
@@ -415,6 +478,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {ui_workflow();corrected_framing();readable_attachment();interrupted_observations();simultaneous_records();observation_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {ui_workflow();corrected_framing();readable_attachment();clear_received();interrupted_observations();simultaneous_records();observation_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

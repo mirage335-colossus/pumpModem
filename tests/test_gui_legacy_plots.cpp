@@ -1,4 +1,5 @@
 #include "../src/gui/legacy/plots.hpp"
+#include "../src/gui/framebuffer_font.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,6 +21,106 @@ bool pixel(const BitmapImage& image,unsigned x,unsigned y,unsigned r,unsigned g,
     const auto i=(static_cast<std::size_t>(y)*image.width()+x)*3;
     const auto& p=image.pixels();
     return p[i]==r&&p[i+1]==g&&p[i+2]==b;
+}
+// Sample the horizontal atlas directly. Each original column in a
+// counterclockwise glyph maps to a row, rightmost at the top.
+bool match(const BitmapImage& image,unsigned left,unsigned top,char ch) {
+    const auto size=framebuffer::font::sizes[1];
+    for(int row=0;row<size.height;++row)for(int col=0;col<size.width;++col) {
+        const auto at=size.offset+((ch-32)*size.height+row)*size.width+col;
+        const auto bits=framebuffer::font::pixels[at/2];
+        const unsigned alpha=((at%2)?bits&15:bits>>4)*17;
+        if(!pixel(image,left+row,top+size.width-1-col,0,(114*alpha+127)/255,(178*alpha+127)/255))return false;
+    }
+    return true;
+}
+void close_arrivals() {
+    // Straddle one glyph of separation on either side of the merge
+    // boundary. A third letter can be much closer than the first two.
+    for(const auto [width,height,left]:{std::array{358,120,125},std::array{400,297,141}}) {
+        for(int gap=1;gap<=13;++gap) {
+            Waterfall plot;
+            Annotation line{{},"A","signer",1};
+            unsigned row=0;
+            const std::vector<float> samples(512);
+            auto tick=[&] {
+                ++row;
+                plot.update(samples,row,true,false,Waterfall::Clock::time_point{}+std::chrono::milliseconds(100*row));
+            };
+            const auto position=[&](char ch) {
+                const auto frame=paint(plot.source(),width,height);
+                for(int y=11;y+8<=height;++y)if(match(frame,left,y,ch))return y;
+                throw std::runtime_error("An incremental letter disappeared from the carrier");
+            };
+            plot.overlay(1500,{line});
+            for(int i=0;i<gap;++i)tick();
+            const auto a=position('A');
+            line.text+="B";++line.updates;plot.overlay(1500,{line});
+            check(position('A')>=a&&position('B')==11,"An append moved the earlier glyph up");
+            tick();
+            const auto b=position('B'),older=position('A');
+            line.text+="C";++line.updates;plot.overlay(1500,{line});
+            check(position('C')==11&&position('B')>=b&&position('A')>=older,
+                  "A later burst collapsed a pause between two earlier letters");
+        }
+    }
+}
+void falling_letters() {
+    Waterfall plot;
+    Annotation line{{},"A","signer",27};
+    unsigned row=0;
+    const std::vector<float> silence(512);
+    auto advance=[&](unsigned rows) {
+        while(rows--) {
+            ++row;
+            plot.update(silence,row,true,false,Waterfall::Clock::time_point{}+std::chrono::milliseconds(row*100));
+        }
+    };
+    advance(200);
+    plot.overlay(1500,{line});
+    check(match(paint(plot.source(),400,297),141,11,'A'),"The first letter did not start at the top");
+    advance(8);
+    const auto down=paint(plot.source(),400,297);
+    check(!plot.hit(150,12,400,297)&&match(down,141,35,'A'),"Audio did not carry the first letter down");
+    line.text+="B";++line.updates;plot.overlay(1500,{line});
+    const auto pair=paint(plot.source(),400,297);
+    check(match(pair,141,11,'B')&&match(pair,141,35,'A'),"An append pulled the older letter away from its audio");
+    advance(8);
+    line.text+="CD";++line.updates;plot.overlay(1500,{line});
+    const auto live=paint(plot.source(),400,297);
+    check(match(live,141,11,'D')&&match(live,141,19,'C')&&match(live,141,35,'B')&&match(live,141,59,'A'),
+          "Arrival order or spacing changed across a batched decode");
+    check(plot.seek(plot.maximum()-8)&&paint(plot.source(),400,297).pixels()==pair.pixels(),
+          "Looking back did not recover the letters at their original audio rows");
+    advance(4);line.text+="E";++line.updates;plot.overlay(1500,{line});
+    check(paint(plot.source(),400,297).pixels()==pair.pixels(),"Newly arriving text disturbed inspection");
+    plot.live();
+    check(match(paint(plot.source(),400,297),141,11,'E'),"Live did not show the newest letter");
+    // A four-row gap is 12 pixels at this height. Padding belongs to
+    // the box, so merging it must never pull D back toward newer audio.
+    const auto resumed=paint(plot.source(),400,297);
+    check(match(resumed,141,23,'D')||match(resumed,141,24,'D')||match(resumed,141,25,'D'),
+          "The next letter pulled the previous reception up by its box padding");
+    // In a narrow, short desktop plot, all four sides of every visible
+    // authenticated box must fit, even after the anchor has drifted down.
+    line.text=std::string(96,'X');++line.serial;plot.overlay(1500,{line});
+    for(unsigned age=0;age<96;++age) {
+        const auto frame=paint(plot.source(),358,120);
+        const unsigned y=std::min(108U,9+age*111/96);
+        check(match(frame,125,y+2,'X'),"The last complete letter left the plot before the audio");
+        for(unsigned x=0;x<358;++x) {
+            if(plot.hit(x,119,358,120))
+                check(pixel(frame,x,119,255,255,255),"The bottom edge clipped a signed box");
+        }
+        advance(1);
+    }
+    check(plot.scroll(1)&&match(paint(plot.source(),358,120),125,11,'X'),"An aged message was lost from history");
+    plot.live();
+    line.text="V";++line.serial;
+    line.received_at=Waterfall::Clock::time_point{}+std::chrono::milliseconds(row*100);
+    advance(12);plot.overlay(1500,{line});
+    check(!plot.hit(150,11,400,297)&&match(paint(plot.source(),400,297),141,47,'V'),
+          "Verification delay made a signed message appear to come from newer audio");
 }
 void run() {
     Waterfall plot;
@@ -77,10 +178,10 @@ void run() {
     std::vector<float> silence(512);
     for(unsigned i=1;i<=15;++i)
         scrolling.update(silence,i,true,false,Waterfall::Clock::time_point{}+std::chrono::milliseconds(i*100));
-    check(!scrolling.hit(145,12,400,320)&&scrolling.hit(145,55,400,320),
+    check(!scrolling.hit(145,12,400,320)&&scrolling.hit(145,60,400,320),
         "Label did not scroll with its associated audio");
     scrolling.overlay(1600,{signed_message});
-    check(!scrolling.hit(145,12,400,320)&&scrolling.hit(145,55,400,320),
+    check(!scrolling.hit(145,12,400,320)&&scrolling.hit(145,60,400,320),
         "Changing the carrier reset an existing label's age");
     for(unsigned i=16;i<=100;++i)
         scrolling.update(silence,i,true,false,Waterfall::Clock::time_point{}+std::chrono::milliseconds(i*100));
@@ -93,7 +194,7 @@ void run() {
     scrolling.overlay(1600,{growing});
     check(scrolling.hit(145,12,400,320).has_value(),"An active label did not follow newly decoded text");
     check(!scrolling.hit(145,52,400,320),"The old prefix jumped back to the live view with the suffix");
-    check(scrolling.scroll(1)&&scrolling.hit(145,55,400,320)&&scrolling.live(),
+    check(scrolling.scroll(1)&&scrolling.hit(145,60,400,320)&&scrolling.live(),
           "Continuing a stream erased its original history anchor");
     Waterfall crowded;
     crowded.overlay(1500,{{{},std::string(80,'A'),"",3},{{},std::string(70,'B'),"id",2},{{},"LAST","",1}});
@@ -111,21 +212,9 @@ void long_messages() {
     Annotation message{{},std::string(Waterfall::message_limit,' '),"signer",1};
     // Compare actual glyph pixels, not just the string returned by hit testing.
     // Each probe differs from the spaces on either side of it.
-    message.text[0]='A';message.text[1]='B';
+    message.text[0]='A';message.text[1]='B';message.text[8190]='B';
     for(unsigned at:{64U,256U,4096U,8191U})message.text[at]='Z';
     plot.overlay(1500,{message});
-    Waterfall reference;
-    reference.overlay(1500,{{{},"ABZ","signer"}});
-    const auto expected=paint(reference.source(),400,800);
-    auto match=[&](const BitmapImage& image,unsigned left,unsigned top,unsigned glyph) {
-        for(unsigned dy=0;dy<8;++dy)for(unsigned dx=0;dx<18;++dx) {
-            auto src=(std::size_t(11+8*glyph+dy)*400+141+dx)*3;
-            auto dest=(std::size_t(top+dy)*image.width()+left+dx)*3;
-            for(int channel=0;channel<3;++channel)
-                if(image.pixels()[dest+channel]!=expected.pixels()[src+channel])return false;
-        }
-        return true;
-    };
     // At each scroll step sample the first glyph of every co-channel
     // message. Even a strip which only fits a few letters can be read fully.
     for(const auto [width,height,count]:{std::array{365,150,3},std::array{400,320,7}}) {
@@ -147,7 +236,7 @@ void long_messages() {
             for(int y=9;y+11<height;++y) {
                 if(!pixel(image,x,y,255,255,255))continue;
                 const auto target=compact_plot.hit(x,y,width,height);
-                check(n<count&&target&&target->key==lines[n].key&&match(image,x-9,y+2,(offset+n)%3),
+                check(n<count&&target&&target->key==lines[n].key&&match(image,x-9,y+2,"ABZ"[(95-offset+n)%3]),
                       "Scrollback skipped a crowded message character or selected the wrong signer");
                 ++n;
                 while(y+1<height&&!pixel(image,x,y+1,255,255,255))++y;
@@ -183,53 +272,55 @@ void long_messages() {
         for(int i=0;i<count;++i)for(int j=0;j<96;++j) {
             busy.seek(busy.maximum()-i*96-j);
             const auto target=busy.hit(137,12,365,150);
-            check(target&&target->key==lines[i].key&&match(paint(busy.source(),365,150),128,11,(j+i)%3),
+            check(target&&target->key==lines[i].key&&match(paint(busy.source(),365,150),128,11,"ABZ"[(95-j+i)%3]),
                   "A completely occluded message was not fully recoverable by scrolling");
         }
     }
     const auto first=paint(plot.source(),400,800);
-    check(match(first,141,11,0)&&match(first,141,19,1)&&!match(first,141,11,1),
-        "The first character must be at the top and the next one below it");
+    check(match(first,141,11,'Z')&&match(first,141,19,'B')&&!match(first,141,11,'A'),
+        "The newest character must enter above earlier letters");
     const int range=plot.maximum();
     check(range>0&&plot.position()==range,"Long signed text did not create scrollback");
     for(unsigned at:{64U,256U,4096U,8191U}) {
-        plot.seek(range-int(at/96)*96);
+        const unsigned age=8191-at;
+        plot.seek(range-int(age/96)*96);
         const auto image=paint(plot.source(),400,800);
-        const unsigned top=11+8*(at%96);
-        check(match(image,141,top,2),"A continuation glyph was clipped, replaced or reordered");
+        const unsigned top=11+8*(age%96);
+        check(match(image,141,top,'Z'),"A continuation glyph was clipped, replaced or reordered");
         const auto hit=plot.hit(145,top,400,800);
         check(hit&&hit->key==message.key&&hit->text==message.text&&hit->serial==message.serial,
             "A continuation lost the original message or signer");
     }
-    check(plot.seek(0)&&match(paint(plot.source(),400,800),141,11,2)&&
+    check(plot.seek(0)&&match(paint(plot.source(),400,800),141,11,'A')&&
           plot.position()==0&&plot.caption().find("no older audio")!=std::string::npos,
           "Message-only history presented as recorded audio");
     const auto last=plot.source();
     message.visible=false;plot.overlay(1500,{message});
     check(!plot.maximum()&&!plot.position()&&!plot.hit(145,12,400,800),"Hidden continuation remained interactive");
-    check(match(paint(last,400,800),141,11,2),"History changes mutated a presented continuation");
+    check(match(paint(last,400,800),141,11,'A'),"History changes mutated a presented continuation");
     // At this height the first strip fits 38 glyphs and the next begins
     // 24 pixels to its right. Later letters remain selectable after resize.
-    message.visible=true;message.text[38]='Z';plot.overlay(1500,{message});
+    message.visible=true;message.text[8191-38]='Z';plot.overlay(1500,{message});
     const auto compact=paint(plot.source(),400,320);
     const auto wrapped=plot.hit(166,12,400,320);
-    check(match(compact,165,11,2)&&wrapped&&wrapped->key=="signer","Reflow lost the next downward strip");
+    check(match(compact,165,11,'Z')&&wrapped&&wrapped->key=="signer","Reflow lost the next strip");
     const auto narrow=paint(plot.source(),22,320);
     const auto last_strip=plot.hit(10,315,22,320);
     check(pixel(narrow,10,315,0,114,178)&&last_strip&&last_strip->text==message.text,
           "A crowded plot silently cut off a signed message or lost the overflow target");
-    check(plot.seek(range-38)&&match(paint(plot.source(),22,320),2,11,2),
+    check(plot.seek(range-38)&&match(paint(plot.source(),22,320),2,11,'Z'),
           "A single-strip viewport lost the first character beyond its capacity");
     check(plot.seek(range-1)&&plot.position()==range-1,"Scrollbar ignored a one-row step");
     const auto scrolled=paint(plot.source(),400,800);
-    check(match(scrolled,141,11,1),"A one-row scroll lost the portion beginning above the viewport");
+    check(match(scrolled,141,11,'B'),"A one-row scroll lost the portion beginning above the viewport");
     plot.live();
     std::vector<float> samples(512);
     for(unsigned i=1;i<=10;++i)plot.update(samples,i,true,false,Waterfall::Clock::time_point{}+std::chrono::milliseconds(100*i));
     message.text.pop_back();message.serial=2;plot.overlay(1500,{message});
     for(unsigned i=11;i<=20;++i)plot.update(samples,i,true,false,Waterfall::Clock::time_point{}+std::chrono::milliseconds(100*i));
     message.text+='Z';++message.updates;plot.overlay(1500,{message});
-    check(!plot.hit(145,12,400,320)&&plot.hit(145,40,400,320),"Appending text pulled the first letter back up to Live");
+    check(match(paint(plot.source(),400,320),141,11,'Z')&&plot.hit(145,47,400,320),
+          "Appending text failed to show both the live suffix and the older batch");
 }
 void history() {
     Waterfall plot;
@@ -297,6 +388,6 @@ void history() {
 }
 }
 int main() {
-    try {run();long_messages();history();std::cout<<"Legacy waterfall overlays and history passed\n";}
+    try {run();falling_letters();close_arrivals();long_messages();history();std::cout<<"Legacy waterfall overlays and history passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

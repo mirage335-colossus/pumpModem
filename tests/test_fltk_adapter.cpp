@@ -73,10 +73,73 @@ void disabled_editor_presentation() {
 void NativeApp::verify_detached_monitor() {
     application.select(ui::Field::fast_mode,"legacy");
     application.edit(ui::Field::legacy_device,""); // No host capture during a presentation check.
+    apply();
+    const auto sizing=application.window_sizing();
+    for(const auto size:{std::pair{sizing.width,sizing.height},std::pair{sizing.min_width,sizing.min_height}}) {
+        window->size(size.first,size.second);layout();apply();
+        const auto history=std::find_if(bindings.begin(),bindings.end(),[](const auto& b) {
+            return b->control->field==ui::Field::legacy_history_scroll;
+        });
+        const auto waterfall=std::find_if(bindings.begin(),bindings.end(),[](const auto& b) {
+            return b->control->bitmap==ui::Bitmap::legacy_waterfall;
+        });
+        const auto clear=std::find_if(bindings.begin(),bindings.end(),[](const auto& b) {
+            return b->control->command==ui::Command::legacy_clear_received;
+        });
+        require(history!=bindings.end()&&(*history)->scrollbar&&(*history)->scrollbar->prominent()&&
+            (*history)->scrollbar->visible_r()&&waterfall!=bindings.end()&&(*waterfall)->bitmap,
+            "Legacy console needs a visible native history scrollbar and waterfall");
+        auto* bar=(*history)->scrollbar;
+        auto* plot=(*waterfall)->bitmap;
+        require(bar->w()>=16&&bar->y()<=plot->y()&&bar->y()+bar->h()>=plot->y()+plot->h()&&
+            bar->x()>=plot->x()+plot->w()&&bar->x()-plot->x()-plot->w()<12&&
+            bar->x()+bar->w()<=window->w()&&bar->y()+bar->h()<=window->h(),
+            "Legacy history scrollbar must remain beside the plot at every window size");
+        require(clear!=bindings.end()&&(*clear)->button&&(*clear)->button->visible_r()&&
+            (*clear)->button->active_r(),"Legacy Clear received button is unavailable");
+        const auto saved_scroll=application.field(ui::Field::legacy_history_scroll).scroll;
+        // Sample the interior of the track. A thin outer frame alone
+        // must not satisfy the contrast test.
+        const auto contrast=[&] {
+            Fl_Image_Surface surface(window->w(),window->h());
+            Fl_Surface_Device::push_current(&surface);
+            surface.draw(window.get());
+            Fl_Surface_Device::pop_current();
+            std::unique_ptr<Fl_RGB_Image> image(surface.image());
+            require(image&&image->data()&&image->d()>=3&&image->data_w()==window->w()&&image->data_h()==window->h(),
+                    "Could not render desktop history");
+            const auto* pixels=reinterpret_cast<const unsigned char*>(image->data()[0]);
+            const int stride=image->ld()?image->ld():image->data_w()*image->d();
+            int darkest=255,brightest=0;
+            for(int y=bar->y()+1;y<bar->y()+bar->h()-1;++y) {
+                const int value=pixels[y*stride+(bar->x()+bar->w()/2)*image->d()];
+                darkest=std::min(darkest,value);brightest=std::max(brightest,value);
+            }
+            return brightest-darkest;
+        };
+        require(!bar->active_r()&&contrast()>=60,"Empty history lacks visible arrows and thumb");
+        auto* group=(*history)->group;
+        group->activate();
+        bar->apply({480,960,96});
+        require(bar->active_r()&&contrast()>=120,"Live history lacks contrast");
+        const int old_key=Fl::e_keysym,old_state=Fl::e_state,old_x=Fl::e_x,old_y=Fl::e_y;
+        const auto changed=bar->changed;
+        int reported=-1;
+        bar->changed=[&](int position,bool dragging){reported=position;changed(position,dragging);};
+        Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;Fl::e_state=FL_BUTTON1;
+        Fl::e_x=bar->x()+bar->w()/2;Fl::e_y=bar->y()+bar->h()/2;
+        bar->handle(FL_PUSH);Fl::e_y-=bar->h()/5;bar->handle(FL_DRAG);
+        Fl::e_state=0;bar->handle(FL_RELEASE);
+        Fl::e_keysym=old_key;Fl::e_state=old_state;Fl::e_x=old_x;Fl::e_y=old_y;
+        require(reported>=0&&reported<480&&!bar->dragging(),"Dragging the history thumb up did not seek older rows");
+        bar->changed=changed;
+        group->deactivate();
+        bar->apply(saved_scroll);
+    }
     application.activate(ui::Command::legacy_monitor);apply();
     require(monitor_window&&monitor_window->shown()&&monitor_bitmap&&monitor_bitmap->pointer,
         "Detached monitor did not open a native window with pointer events");
-    require(monitor_scrollbar&&monitor_scrollbar->changed&&
+    require(monitor_scrollbar&&monitor_scrollbar->prominent()&&monitor_scrollbar->visible_r()&&monitor_scrollbar->changed&&
         monitor_bitmap->x()+monitor_bitmap->w()<=monitor_scrollbar->x()&&
         monitor_scrollbar->h()==monitor_bitmap->h(),
         "Detached history scrollbar must have its own full-height hit area");

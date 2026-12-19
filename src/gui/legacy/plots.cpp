@@ -1,6 +1,7 @@
 #include "plots.hpp"
 #include "../theme.hpp"
 #include "../framebuffer_font.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -10,10 +11,9 @@
 #include <unordered_map>
 namespace datapump::gui::legacy_ui {
 namespace {
-// Each strip reads downward. Reserve the carrier positions first, then
-// wrap the rest into free neighbouring strips. When a message's anchor
-// passes above the viewport, one more history row advances its first
-// visible character by one. Even a crowded strip can reveal its entire text.
+// Each run records the suffix first decoded on one spectrum row. New
+// letters enter at the top. A counterclockwise line reads in arrival
+// order, from older (lower) audio toward newer (higher) audio.
 constexpr int glyph_w=8,glyph_h=18,padding=2,marker_height=9;
 constexpr int strip_width=glyph_h+2*padding;
 constexpr int page_rows=Waterfall::history_capacity;
@@ -30,7 +30,7 @@ using Anchors=std::vector<std::vector<Segment>>;
 struct Label {
     int x,y,h;
     std::size_t annotation;
-    int first;
+    int newest;
     bool overflow=false;
 };
 unsigned frequency_x(double hz,unsigned width) {
@@ -48,7 +48,7 @@ std::vector<Label> label_layout(const std::vector<Annotation>& messages,
     const int usable=height-marker_height;
     if(width<strip_width||usable<glyph_w+2*padding)return labels;
     struct Chunk {
-        int x,y,first,end;
+        int x,y,join_until,first,end;
         std::size_t annotation;
         bool continues;
         int order;
@@ -68,61 +68,82 @@ std::vector<Label> label_layout(const std::vector<Annotation>& messages,
             const int reading=offset-int(age)-segment.delay;
             const bool priority=reading>=0&&reading<end-segment.first;
             const int relative=priority?-reading:int(age)-offset;
-            const int first=segment.first+std::max(0,-relative);
-            if(first>=end||relative>=page_rows)continue;
-            const int y=std::max(marker_height,relative*height/page_rows);
-            chunks.push_back({x,y,first,std::min(end,first+page_chars),i,end>first+page_chars,
+            const int last=end+std::min(0,relative);
+            if(last<=segment.first||relative>=page_rows)continue;
+            const int row=std::max(0,relative);
+            const int y=std::min(height-glyph_w-2*padding,marker_height+row*usable/page_rows);
+            // Compare adjacent arrivals before rounding to pixels. A
+            // short burst must not close an earlier pause. The time span
+            // of a batch excludes box padding and uses 1/page_rows pixels.
+            const int start=row*usable;
+            const int join_until=start+(last-segment.first)*glyph_w*page_rows;
+            if(!chunks.empty()&&chunks.back().annotation==i&&!priority) {
+                auto& prior=chunks.back();
+                if(prior.first==last&&start<=prior.join_until) {
+                    prior.join_until=join_until;
+                    prior.first=std::max(segment.first,prior.end-page_chars);
+                    prior.continues|=prior.first>segment.first;
+                    continue;
+                }
+            }
+            chunks.push_back({x,y,join_until,std::max(segment.first,last-page_chars),last,i,last-segment.first>page_chars,
                               priority?-1:segment.order});
         }
     }
-    std::ranges::sort(chunks,{},&Chunk::order);
+    std::ranges::sort(chunks,[](const Chunk& a,const Chunk& b) {
+        return a.y==b.y?a.order<b.order:a.y<b.y;
+    });
     const auto overlaps=[](int x,int other){return std::abs(x-other)<strip_width+1;};
     const auto place=[&](Chunk& chunk,int x,int y,int count) {
         const int h=count*glyph_w+2*padding;
         chunk.last_label=labels.size();
-        labels.push_back({x,y,h,chunk.annotation,chunk.first});
-        chunk.first+=count;
+        labels.push_back({x,y,h,chunk.annotation,chunk.end-1});
+        chunk.end-=count;
     };
-    const int max_strips=usable/(glyph_w+2*padding+2);
+    // Reserve the carrier for each signal before placing continuations.
+    // Track the bottom of occupied columns to avoid quadratic collision
+    // searches when many carriers report small batches at the same time.
+    std::vector<int> free_y(width,marker_height);
     for(std::size_t index=0;index<chunks.size();++index) {
         auto& chunk=chunks[index];
-        // Keep recent receptions at the same carrier independently selectable.
+        const int y=std::max(chunk.y,free_y[chunk.x]);
+        const int room=height-y;
+        if(room<glyph_w+2*padding)continue;
         int sharing=1;
-        for(std::size_t j=index+1;j<chunks.size()&&sharing<max_strips;++j)
-            if(overlaps(chunk.x,chunks[j].x)&&std::abs(chunk.y-chunks[j].y)<usable)++sharing;
-        int y=chunk.y;
-        const int end=chunk.y+usable;
-        while(y+glyph_w+2*padding<=end&&y<height) {
-            const int count=std::min(chunk.end-chunk.first,std::max(1,((end-y+2)/sharing-2*padding-2)/glyph_w));
-            int next=y;
-            // Skip a whole run of occupied strips in one pass. Recheck
-            // the fit if the remaining space or label order changed.
-            for(const auto& previous:labels) {
-                if(overlaps(chunk.x,previous.x)&&next<previous.y+previous.h+1&&
-                   previous.y<next+count*glyph_w+2*padding+1)
-                    next=std::max(next,previous.y+previous.h+2);
-            }
-            if(next==y) {place(chunk,chunk.x,y,count);break;}
-            y=next;
+        const int max_strips=(room+2)/(glyph_w+2*padding+2);
+        for(std::size_t j=index+1;j<chunks.size()&&sharing<max_strips;++j) {
+            if(chunks[j].y>=y+(chunk.end-chunk.first)*glyph_w+2*padding+2)break;
+            if(overlaps(chunk.x,chunks[j].x))++sharing;
         }
+        const int count=std::min(chunk.end-chunk.first,((room+2)/sharing-2*padding-2)/glyph_w);
+        place(chunk,chunk.x,y,count);
+        const int bottom=y+labels.back().h+2;
+        for(int x=std::max(0,chunk.x-strip_width);x<=std::min(width-1,chunk.x+strip_width);++x)
+            free_y[x]=std::max(free_y[x],bottom);
     }
-    // Prefer one consistent direction, moving into the larger free side.
-    // Occupied strips, including other stations' primary labels, take priority.
+    // Fit whole glyphs below the actual anchor. Keep the wrap points
+    // stable on descent so an old signal never fans out across the band
+    // just because it is near the lower edge.
     for(auto& chunk:chunks) {
         const int direction=chunk.x<(width-strip_width)/2?1:-1;
         const int capacity=(usable-2*padding)/glyph_w;
+        const int fits=(height-chunk.y-2*padding)/glyph_w;
+        int columns=(chunk.end-chunk.first+capacity-1)/capacity;
+        if(chunk.last_label!=std::string::npos&&fits<capacity&&
+           labels[chunk.last_label].h==fits*glyph_w+2*padding)
+            columns=(chunk.end-chunk.first+fits-1)/capacity;
         for(int side:{direction,-direction}) {
             const int step=side*(strip_width+2);
-            for(int x=chunk.x+step;chunk.first<chunk.end&&x>=0&&x+strip_width<=width;x+=step) {
-                const int count=std::min(capacity,chunk.end-chunk.first);
+            for(int x=chunk.x+step;columns>0&&chunk.first<chunk.end&&x>=0&&x+strip_width<=width;x+=step) {
+                const int count=std::min(fits,chunk.end-chunk.first);
                 const int bottom=chunk.y+count*glyph_w+2*padding;
                 if(std::ranges::any_of(labels,[&](const auto& prior) {
                     return overlaps(x,prior.x)&&chunk.y<prior.y+prior.h+1&&prior.y<bottom+1;
                 }))continue;
                 place(chunk,x,chunk.y,count);
+                --columns;
             }
         }
-        // Mark a continuation without replacing any received characters.
         if((chunk.continues||chunk.first<chunk.end)&&chunk.last_label!=std::string::npos)
             labels[chunk.last_label].overflow=true;
     }
@@ -132,7 +153,7 @@ unsigned glyph_coverage(unsigned char ch,unsigned x,unsigned y) {
     // x/y address the rotated glyph. Reuse the shared DejaVu Sans Mono atlas.
     if(ch<32||ch>126)ch='?';
     const auto size=framebuffer::font::sizes[1];
-    const unsigned row=glyph_h-1-x,col=y;
+    const unsigned row=x,col=glyph_w-1-y;
     const auto index=size.offset+static_cast<std::size_t>(ch-32)*size.width*size.height+
         static_cast<std::size_t>(row*size.width+col);
     const auto packed=framebuffer::font::pixels[index/2];
@@ -140,7 +161,8 @@ unsigned glyph_coverage(unsigned char ch,unsigned x,unsigned y) {
 }
 }
 struct Waterfall::Frame {
-    std::deque<std::array<float,256>> rows;
+    struct Row {Clock::time_point observed;std::array<float,256> bins;};
+    std::deque<Row> rows;
     std::vector<Annotation> messages;
     Anchors anchors;
     std::uint64_t current_row=0;
@@ -200,7 +222,7 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages) {
         return a.config.mode==b.config.mode&&a.config.carrier_hz==b.config.carrier_hz&&
             a.config.squelch==b.config.squelch&&a.config.historical_search==b.config.historical_search&&
             a.text==b.text&&a.key==b.key&&a.serial==b.serial&&a.visible==b.visible&&a.updates==b.updates&&
-            a.observation==b.observation;
+            a.observation==b.observation&&a.received_at==b.received_at;
     };
     if(carrier_hz==frame_->carrier_hz&&messages.size()==frame_->messages.size()&&
        std::equal(messages.begin(),messages.end(),frame_->messages.begin(),same))return;
@@ -220,10 +242,9 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages) {
             const auto& previous=frame_->messages[i];
             if(message.updates==previous.updates||message.text.starts_with(previous.text)) {
                 anchors=frame_->anchors[i];
-                if(message.updates!=previous.updates&&row-anchors.back().row>=history_capacity) {
-                    // The earlier part of this stream has moved off Live.
-                    // Give only the arriving suffix a fresh anchor and keep
-                    // the prior text in place for as long as its audio lasts.
+                if(end>int(previous.text.size())&&row!=anchors.back().row) {
+                    // Decoder batches have no individual sample timestamps.
+                    // Stamp only the added bytes at their first display row.
                     std::erase_if(anchors,[&](const Segment& s){return row-s.row>=retained_rows;});
                     anchors.push_back({row,int(previous.text.size()),end});
                 } else {
@@ -241,7 +262,16 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages) {
                 retain(i);break;
             }
         }
-        if(anchors.empty())anchors.push_back({row,0,end});
+        if(anchors.empty()) {
+            auto arrival=row;
+            if(message.received_at) {
+                // Signature verification cannot change the age of a packet
+                // or promote a conflicting, unverified preview to trusted.
+                const auto after=std::ranges::upper_bound(frame_->rows,*message.received_at,{},&Frame::Row::observed);
+                arrival-=static_cast<std::uint64_t>(frame_->rows.end()-after);
+            }
+            anchors.push_back({arrival,0,end});
+        }
     }
     next->carrier_hz=carrier_hz;next->messages=std::move(messages);
     next->arrange();
@@ -284,7 +314,7 @@ bool Waterfall::update(std::span<const float> samples,std::uint64_t audio_revisi
         std::array<float,256> bins{};
         for(std::size_t i=0;i<bins.size();++i)bins[i]=static_cast<float>(20*std::log10(std::max(1e-6,std::abs(fft[i])/128.)));
         if(next->rows.size()==retained_rows)next->rows.pop_front();
-        next->rows.push_back(bins);++next->current_row;audio_revision_=audio_revision;have_audio_revision_=true;last_update_=now;
+        next->rows.push_back({now,bins});++next->current_row;audio_revision_=audio_revision;have_audio_revision_=true;last_update_=now;
         // A historical view remains on the same samples as live audio arrives.
         // Once the oldest retained page expires, keep the nearest available page.
         if(next->offset)next->offset=std::min(next->offset+1,next->maximum());
@@ -362,7 +392,7 @@ BitmapSource Waterfall::source() const {
                 const auto x=r.damage.x+i,age=static_cast<unsigned>(y*history_capacity/r.height+frame->offset);
                 unsigned char level=theme::background;
                 if(age<frame->rows.size()) {
-                    const auto& bins=frame->rows[frame->rows.size()-1-age];
+                    const auto& bins=frame->rows[frame->rows.size()-1-age].bins;
                     const auto first=static_cast<std::size_t>(x)*bins.size()/r.width;
                     const auto last=std::min(bins.size(),std::max(first+1,static_cast<std::size_t>(x+1)*bins.size()/r.width));
                     float peak=-120;for(auto bin=first;bin<last;++bin)peak=std::max(peak,bins[bin]);
@@ -397,7 +427,7 @@ BitmapSource Waterfall::source() const {
                         unsigned coverage=0;
                         if(dx>=padding&&dx<padding+glyph_h&&dy>=padding&&dy<label.h-padding) {
                             const int offset=dy-padding;
-                            const auto ch=annotation.text[label.first+offset/glyph_w];
+                            const auto ch=annotation.text[label.newest-offset/glyph_w];
                             coverage=glyph_coverage(static_cast<unsigned char>(ch),dx-padding,offset%glyph_w);
                         }
                         const auto blend=[coverage](unsigned char component) {

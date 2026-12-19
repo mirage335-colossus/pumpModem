@@ -26,6 +26,22 @@ public:
     void block_unsigned(bool value,ui::FieldState& transcript) {
         block_unsigned_=value;render(transcript);
     }
+    // Preserve local TX text and any incomplete UTF-8 TX character. Keep
+    // event and record counters monotonic so old RX cannot be replayed.
+    void clear_received(ui::FieldState& transcript) {
+        std::string restricted,shellcode;
+        std::vector<Segment> retained;
+        for(const auto& span:spans_)if(span.transmitted) {
+            const auto begin=restricted.size(),count=span.end-span.begin;
+            restricted.append(restricted_transcript_,span.begin,count);
+            shellcode.append(shellcode_transcript_,span.begin,count);
+            retained.push_back({begin,begin+count,span.key,true,span.record});
+        }
+        restricted_transcript_=std::move(restricted);
+        shellcode_transcript_=std::move(shellcode);
+        spans_=std::move(retained);
+        render(transcript);
+    }
     template<class Trusted>void refresh_trust(Trusted trusted,ui::FieldState& transcript) {
         bool changed=false;
         for(auto& span:spans_)if(!span.key.empty()&&!trusted(span.key)) {

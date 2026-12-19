@@ -49,7 +49,7 @@ void presentation_and_isolation() {
             }
         }
     }
-    check(actions==10&&editors==2&&plots==1,"Legacy console is missing its history, message, monitor or key actions");
+    check(actions==11&&editors==2&&plots==1&&app.enabled(C::legacy_clear_received),"Legacy console is missing its history, message, monitor or key actions");
     check(app.page_visible(ui::Page::console)&&app.page_visible(ui::Page::legacy_trust)&&app.page_visible(ui::Page::legacy_map)&&
           !app.page_visible(ui::Page::fast_modem)&&!app.page_visible(ui::Page::matrix_setup),
           "Legacy must expose Console, Web of trust and World map without other modem tabs");

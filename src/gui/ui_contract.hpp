@@ -123,7 +123,7 @@ enum class Command {
     legacy_reject_key, legacy_hide_messages, legacy_block_unsigned, legacy_monitor, legacy_map_clear,
     legacy_older, legacy_newer, legacy_live, legacy_hold_time, legacy_sync_clock,
     legacy_practice_key, legacy_practice_release, legacy_practice_dot, legacy_practice_dash,
-    legacy_practice_clear
+    legacy_practice_clear, legacy_clear_received
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
@@ -223,6 +223,7 @@ struct Control {
     bool scrollable = false; // Multiline editors can scroll independently of the page.
     bool appends_text = false; // The model can append while the editor has pending input.
     bool hide_label = false; // Retain the control's name without drawing a separate label.
+    bool prominent_scrollbar = false; // Keep a high-contrast track beside dark plots.
     bool wide_bitmap = false; // Allow more raster columns within the presentation's existing pixel budget.
     bool styled_text = false; // TextSpan ranges carry presentation and signer identity.
     bool pointer_coordinates = false; // Deliver normalized pointer positions for this bitmap.

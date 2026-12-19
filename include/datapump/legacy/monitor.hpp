@@ -58,6 +58,8 @@ public:
     TimedObserver timed_observer() const;
     // The dial or mode changed without the audio device being reopened.
     void retune(TimePreset preset=TimePreset::automatic);
+    // Drop unpublished display events without resetting capture or demodulators.
+    void discard_detections();
     void configure(bool enabled,unsigned squelch,bool historical_search);
     MonitorSnapshot poll();
     void close();

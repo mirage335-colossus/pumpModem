@@ -6,7 +6,8 @@ Control placed(Kind kind,Field field,const char* label,Slot slot,Page page=Page:
                const char* help="") {
     Control c{kind,field,Command::none,Bitmap::none,page,0,label};
     c.slot=slot;c.scope=ScreenScope::legacy;c.help=help;
-    c.purpose=slot==Slot::legacy_transmit?ControlPurpose::operation:
+    c.persistent=slot==Slot::clear;
+    c.purpose=(slot==Slot::legacy_transmit||slot==Slot::clear)?ControlPurpose::operation:
         kind==Kind::text||kind==Kind::list?ControlPurpose::content:ControlPurpose::setup;
     if(slot==Slot::legacy_profile||slot==Slot::legacy_carrier||slot==Slot::legacy_squelch||slot==Slot::legacy_volume||
        slot==Slot::legacy_console_dial||slot==Slot::legacy_dial)
@@ -30,10 +31,12 @@ bool owns(Field field) {
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
-        (command>=Command::legacy_open_keys&&command<=Command::legacy_practice_clear);
+        (command>=Command::legacy_open_keys&&command<=Command::legacy_clear_received);
 }
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
+        action(Command::legacy_clear_received,"Clear received",Slot::clear,Page::console,
+            "Clear received text and waterfall history. Keep transmitted text, drafts, map reports and tuning."),
         placed(Kind::choice,Field::legacy_profile,"Modulation",Slot::legacy_profile,Page::console,
             "Olivia names use tones/bandwidth in Hz. Contestia names use bandwidth in Hz/tones. "
             "Contestia converts letters to uppercase and sends ASCII 32–90 and line breaks. Signed transport requires PSK or Olivia."),
@@ -71,7 +74,7 @@ const std::vector<Control>& screen() {
             c.help="Scroll through ten pages of audio history. Click a chat message to tune. Time, beacon and squelch labels are receive-only.";return c;}(),
         [] {auto c=placed(Kind::scrollbar,Field::legacy_history_scroll,"Waterfall history",Slot::legacy_history_scroll,
                 Page::console,"Drag up to review older audio. Drag to the bottom to follow live audio.");
-            c.hide_label=true;c.purpose=ControlPurpose::presentation;
+            c.hide_label=true;c.prominent_scrollbar=true;c.purpose=ControlPurpose::presentation;
             c.wheel_up=Command::legacy_older;c.wheel_down=Command::legacy_newer;c.click=Command::legacy_live;return c;}(),
         action(Command::legacy_older,"Older",Slot::legacy_older),
         action(Command::legacy_newer,"Newer",Slot::legacy_newer),

@@ -389,6 +389,13 @@ Monitor::TimedObserver Monitor::timed_observer() const {
         if(auto state=weak.lock())state->observe(pcm,rate,end);
     };
 }
+void Monitor::discard_detections() {
+    auto& s=*impl_->state;
+    std::lock_guard lock(s.output_mutex);
+    s.pending.clear();
+    s.output.detections.clear();
+    s.retained_text=s.retained_events=0;
+}
 void Monitor::retune(TimePreset preset) {
     auto& s=*impl_->state;
     s.time_preset.store(preset);

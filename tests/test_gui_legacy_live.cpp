@@ -381,6 +381,20 @@ void signed_live() {
     check(controller.field(F::legacy_map_detail).text.find("Unsigned")!=std::string::npos,
           "Map report still trusted a quarantined sender");
 
+    const auto map_detail=controller.field(F::legacy_map_detail).text;
+    controller.bitmap();
+    const auto previous_plot=controller.bitmap_revision();
+    const auto previous_carrier=controller.field(F::legacy_carrier).text;
+    controller.activate(C::legacy_clear_received);
+    controller.pointer(12,15,width,height,true,previous_plot);
+    check(controller.field(F::legacy_carrier).text==previous_carrier,"A stale plot click retuned after Clear received");
+    const auto& cleared=controller.field(F::legacy_transcript);
+    check(std::ranges::all_of(cleared.spans,[](const auto& span){return span.transmitted;})&&
+          cleared.text.find("CQ remote signed 73")==std::string::npos&&
+          controller.field(F::legacy_hovered_key).text.empty()&&!controller.enabled(C::legacy_quarantine_key)&&
+          controller.field(F::legacy_map_detail).text==map_detail&&!controller.enabled(C::legacy_older),
+          "Clear received retained RX, hover or waterfall history, or changed the station map");
+
     controller.activate(C::legacy_monitor);
     check(controller.monitor_open(),"Detached monitor did not open");
     acquire=false;controller.selected(false);
@@ -502,6 +516,18 @@ int main() {
         until(controller,"separating consecutive CW sends in the transcript",[&]{
             return controller.field(F::legacy_transcript).text.find("CQ TEST\nDE K1ABC")!=std::string::npos;
         });
+        controller.edit(F::legacy_text,"next draft");
+        const auto captures=fixture::capture_starts.load();
+        controller.activate(C::legacy_clear_received);
+        const auto& cleared=controller.field(F::legacy_transcript);
+        check(!cleared.text.empty()&&cleared.text.find("DE K1ABC")==std::string::npos&&
+              controller.field(F::legacy_text).text=="next draft"&&controller.field(F::legacy_profile).selected=="morse",
+              "Clear received lost TX echo, draft or tuning, or retained Morse text");
+        replace_input(waveform(cw,"CQ AGAIN"));
+        until(controller,"receiving after Clear received",[&]{
+            return controller.field(F::legacy_transcript).text.find("CQ AGAIN")!=std::string::npos;
+        });
+        check(fixture::capture_starts==captures&&fixture::inputs==1,"Clear received restarted audio");
         controller.selected(false);until(controller,"leaving Legacy",[&]{return !controller.active();});
         check(!fixture::inputs&&!fixture::outputs,"Leaving Legacy did not close audio");
         controller.close();until(controller,"closing the controller",[&]{return controller.ready_to_close();});

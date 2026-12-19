@@ -466,6 +466,15 @@ void Controller::activate(C command) {
     if(!enabled(command))return;
     auto& p=*impl_;
     try {
+        if(command==C::legacy_clear_received) {
+            if(p.session.active()||p.snapshot.active)p.observe();
+            p.monitor.discard_detections();
+            p.traffic.clear_received(p.f(F::legacy_transcript));
+            p.keys.clear_hover();
+            p.presented.clear();
+            p.waterfall.clear();
+            p.refresh();++p.revision;return;
+        }
         if(command==C::legacy_older||command==C::legacy_newer) {scroll_history(command==C::legacy_older?1:-1);return;}
         if(command==C::legacy_live) {seek_history(p.waterfall.maximum());return;}
         if(command==C::legacy_hold_time||command==C::legacy_sync_clock) {
@@ -529,6 +538,7 @@ bool Controller::enabled(C command) const {
     if(p.closing)return false;
     if(command==C::legacy_quarantine_key)return (p.detached||p.selected)&&p.keys.enabled(command);
     if(!p.selected)return false;
+    if(command==C::legacy_clear_received)return true;
     if(command==C::legacy_older)return p.waterfall.can_scroll_back();
     if(command==C::legacy_newer||command==C::legacy_live)return p.waterfall.pages_back()!=0;
     if(command==C::legacy_hold_time)return !p.clock.busy()&&(p.clock.held()||p.clock.can_hold());

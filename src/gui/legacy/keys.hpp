@@ -31,6 +31,7 @@ public:
     void close();
     bool ready_to_close() const;
     void hover(std::string_view key_id);
+    void clear_hover();
     bool trusted(std::string_view key_id) const;
     void received(const legacy::auth::ReceiveResult&);
     std::string signer() const;

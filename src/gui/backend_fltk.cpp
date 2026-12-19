@@ -593,8 +593,9 @@ private:
 
 class NativeScrollbar : public theme::Widget<Fl_Scrollbar> {
 public:
-    NativeScrollbar():theme::Widget<Fl_Scrollbar>(0,0,1,1) {
+    explicit NativeScrollbar(bool prominent=false):theme::Widget<Fl_Scrollbar>(0,0,1,1),prominent_(prominent) {
         color(theme::fltk_color(theme::WidgetRole::canvas));
+        if(prominent_)slider(theme::history_thumb);
         linesize(1);
         when(FL_WHEN_CHANGED);
     }
@@ -604,6 +605,7 @@ public:
         value(scroll.position,scroll.page,0,scroll.maximum+scroll.page);
     }
     bool dragging() const {return dragging_;}
+    bool prominent() const {return prominent_;}
     int handle(int event) override {
         if(event==FL_SHORTCUT)return 0; // Arrow keys belong to the focused editor or scrollbar.
         if(event==FL_FOCUS||event==FL_UNFOCUS) {
@@ -640,6 +642,17 @@ public:
         return handled;
     }
 private:
+    void draw() override {
+        if(!prominent_) {theme::Widget<Fl_Scrollbar>::draw();return;}
+        // FLTK owns placement, track geometry, dragging and keyboard input.
+        const auto arrows=labelcolor();
+        labelcolor(theme::fltk_color(theme::WidgetRole::canvas));
+        Fl_Scrollbar::draw();
+        labelcolor(arrows);
+        fl_color(theme::fltk_color(Fl::focus()==this?theme::WidgetRole::focus:theme::WidgetRole::border));
+        fl_rect(x(),y(),w(),h());
+    }
+    bool prominent_=false;
     bool dragging_=false,end_pressed_=false;
 };
 
@@ -1171,7 +1184,7 @@ private:
                 };
                 break;
             case ui::Kind::scrollbar:
-                b.scrollbar=new NativeScrollbar;
+                b.scrollbar=new NativeScrollbar(control.prominent_scrollbar);
                 if(control.click!=ui::Command::none)
                     b.scrollbar->end_clicked=[this,c=&control]{application.gesture(*c,c->click);};
                 b.scrollbar->changed=[this,c=&control,widget=b.scrollbar](int position,bool dragging) {
@@ -1519,7 +1532,7 @@ private:
             monitor_window->begin();
             monitor_heading=new NativeLiteralText;
             monitor_bitmap=new NativeBitmap;
-            monitor_scrollbar=new NativeScrollbar;
+            monitor_scrollbar=new NativeScrollbar(true);
             monitor_scrollbar->changed=[this](int position,bool) {
                 if(monitor_presentation&&!application.closing())application.seek_detached_monitor(position);
             };

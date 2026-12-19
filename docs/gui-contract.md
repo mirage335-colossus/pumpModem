@@ -29,13 +29,29 @@ trust handling belong to the shared controller. The
 On-air signature and key data remains visible in the bounded transcript.
 Received wire text uses the ordinary display filter and never carries a
 signer identity. The verified copy has its own span. Each completed line
-keeps its own waterfall label, even when a later line repeats it. Text
-reads downward from the first character at the top. A continuation refers
-to the same message for tuning and signer lookup. The waterfall rotates
-the shared glyphs clockwise and keeps the ordinary horizontal transcript.
-[Yu et al. (2010)](https://pubmed.ncbi.nlm.nih.gov/20462322/) found that
-horizontal English was faster to read than rotated or vertically stacked
-letters in their reading tasks. The study did not test radio displays.
+keeps its own waterfall label, even when a later line repeats it.
+Newly observed suffixes enter at the top and descend with the spectrum.
+The display records the current row for each incremental batch. Decoder
+latency and multiple characters in one batch limit time alignment. The
+independently verified copy uses the packet's completion time recorded
+before verification. The unsigned preview keeps its own history. The
+renderer fits whole counterclockwise glyphs within the remaining plot
+height. All strips of a label share one message and signer for hit testing.
+
+Keep the horizontal transcript available for reading. In English reading
+tasks, [Yu et al. (2010)](https://pubmed.ncbi.nlm.nih.gov/20462322/) found
+faster reading with horizontal text than with rotated or vertically stacked
+letters. A [2025 eye movement study](https://doi.org/10.1080/23273798.2025.2462184)
+also measured longer reading times with clockwise rotation. In a different
+layout, [Özkan et al. (2025)](https://doi.org/10.1007/s00426-025-02154-9)
+arranged upright Spanish words vertically. Reading slowed, but the effect
+of word frequency remained similar. None of these studies tested moving
+radio annotations. The waterfall direction follows the audio timeline.
+
+**Clear received** removes retained and queued receive text, waterfall
+history and stale bitmap and hover targets. Admitted key verification can
+finish without republishing cleared chat. The action preserves capture,
+transmitted text, pending sends, drafts, map reports and trust decisions.
 Spectrum hits refer to the same immutable revision and sample extent that
 the adapter painted. Text hits carry a byte offset into a specific filtered
 transcript revision. Stale hits cannot select a replacement signer. A verified
@@ -44,10 +60,9 @@ locally. Revocation removes the style and hover target from retained messages.
 Receive-only signal annotations have no chat tuning target. The main and
 detached waterfalls share a bounded history and one scroll position.
 Both scrollbars seek by row, with the oldest view at the top and live
-reception at the bottom. Once the first character reaches the top, one
-row advances the label by one character. The range includes the last
-character of each retained segment, including continuations past the end
-of recorded audio. Incoming rows preserve a historical view until its
+reception at the bottom. Each retained batch has a scroll interval that
+brings each character to its carrier in turn, including continuations past
+the end of recorded audio. Incoming rows preserve a historical view until its
 contents expire. New text waits for Live. Visibility and trust changes
 apply immediately.
 Momentary controls declare separate press and release commands. Adapters

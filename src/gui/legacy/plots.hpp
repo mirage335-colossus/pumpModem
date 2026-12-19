@@ -15,6 +15,8 @@ struct Annotation {
     bool visible=true;
     std::uint64_t updates=0; // New decoded text only, independent of filtering or trust.
     bool observation=false; // Receive observation without a chat tuning target.
+    // A separately verified copy can arrive long after its packet completed.
+    std::optional<std::chrono::steady_clock::time_point> received_at{};
 };
 class Waterfall {
 public:

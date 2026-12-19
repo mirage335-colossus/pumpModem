@@ -626,7 +626,7 @@ void mfd_operating_subset() {
     const Inventory inventories[]{
         {"fast",{"Fast Mdm","Chan profile","Expected","TX vol","Baseband oscillator","Shift oscillator",
             "Doppler / delay"},{"Clear RX","TX text","Cancel","TX noise"}},
-        {"legacy",{"Legacy Mdm","Modulation","Squelch","TX vol"},{"TX"}}
+        {"legacy",{"Legacy Mdm","Modulation","Squelch","TX vol"},{"Clear RX","TX"}}
     };
     for(bool developer:{false,true})for(const auto& inventory:inventories) {
         const auto* modem=inventory.modem;

@@ -14,12 +14,20 @@ local keying. Changing tabs keeps the draft.
 31, 63 and 125 in order. Match the other station's modulation and rate.
 The red marker starts at 1500 Hz. Click the waterfall to set the audio
 frequency or click a vertical chat message to select its mode and frequency
-together. Read each label downward, starting with the first character at
-the top. Each new line gets a separate label, even at the same frequency.
-Long messages wrap into adjacent vertical strips. The first strip sits
-at the carrier. The next strips run toward the side with more room,
-skipping occupied frequencies. Read each from the top down. Click or
-hover over a continuation the same way as the start of the message.
+together. New letters enter at the top of the plot at the decoded
+frequency and travel down with the signal. For example, when you receive ABC, A appears first and
+moves down. B appears above A, then C above B. Read the vertical text
+from bottom to top, or read the horizontal transcript. Decoders sometimes
+deliver several letters together, so their timing is approximate.
+
+Each new line gets a separate label, even at the same frequency. A long
+batch can occupy adjacent strips. Its newest letters sit at the carrier.
+Earlier letters continue toward the side with more room, skipping occupied
+signals. Click or hover over any strip to select the same message.
+
+**Clear received** in the upper right clears incoming text, the hovered
+key and the shared waterfall history. Reception continues. Sent text,
+your draft, tuning, keys and World map reports stay in place.
 
 Drag the scrollbar up for older rows or down to the bottom to follow live
 audio. The Console and monitor share the same position. The mouse wheel
@@ -29,10 +37,9 @@ you were reading history. A scrolled view stays on the same rows until
 they age out. The ring holds ten previous pages of audio plus 96 live
 rows (1056 rows in total).
 
-Each message shows up to 96 characters at a time. Three dots along a
-strip's bottom edge mean more text follows. Once the start of
-the message reaches the top, each step toward older rows advances the
-text by one character. When messages overlap, keep scrolling to bring
+A strip's lower edge shows three dots when there is earlier text to
+inspect. Once a batch reaches the top, each step toward older rows
+reveals one earlier character. When messages overlap, keep scrolling to bring
 each one to the front at its own carrier. Use the scrollbar for small
 steps or enlarge the monitor to see more at once. Message text can
 continue beyond the oldest audio. The plot retains up to 8192 filtered bytes per label,

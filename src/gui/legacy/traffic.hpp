@@ -20,6 +20,9 @@ public:
     void reset_reports(std::optional<ui::Field> source={});
     void consume(const legacy::Snapshot&,legacy::Config);
     void consume(const legacy::MonitorSnapshot&,legacy::Config,bool tuned_active=true);
+    // Clear received presentation and partial records without interrupting TX
+    // or discarding an admitted key-verification operation.
+    void clear_received(ui::FieldState& transcript);
     bool present(ui::FieldState& transcript,ui::FieldState& draft,ui::FieldState& status,bool receive_keys);
     void refresh_trust(ui::FieldState& transcript);
     void set_shellcode(bool enabled,ui::FieldState& transcript);
@@ -45,11 +48,18 @@ private:
         legacy::Config config;
         std::string wire;
         std::shared_ptr<legacy::auth::Keyring> ring;
+        Waterfall::Clock::time_point received_at;
     };
-    struct Result {legacy::Config config;std::shared_ptr<legacy::auth::Keyring> ring;legacy::auth::ReceiveResult received;};
+    struct Result {
+        legacy::Config config;
+        std::shared_ptr<legacy::auth::Keyring> ring;
+        Waterfall::Clock::time_point received_at;
+        legacy::auth::ReceiveResult received;
+    };
     void push(Line&,legacy::Config,std::string_view,bool tuned,bool off_channel=false);
     void chat(std::string_view text,bool tx=false,const std::string& key={},std::uint64_t record=0);
-    void plot(legacy::Config,std::string_view,const std::string& key={},std::uint64_t* active=nullptr);
+    void plot(legacy::Config,std::string_view,const std::string& key={},std::uint64_t* active=nullptr,
+              std::optional<Waterfall::Clock::time_point> received_at={});
     void trim_annotations();
     void queue(legacy::Config,std::string);
     Keys& keys_;
@@ -67,7 +77,7 @@ private:
     mutable execution::Mutex mutex_;
     std::optional<Result> result_;
     execution::Task worker_;
-    bool busy_=false,closing_=false,blocked_=false,shellcode_=false;
+    bool busy_=false,closing_=false,blocked_=false,shellcode_=false,hide_completion_=false;
     std::string notice_;
 };
 }

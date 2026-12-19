@@ -36,6 +36,16 @@ void Traffic::reset_reports(std::optional<ui::Field> source) {
     reset(tuned_);
     for(auto& [id,line]:tracks_)reset(line);
 }
+void Traffic::clear_received(ui::FieldState& transcript) {
+    std::erase_if(pending_.events,[](const auto& event){return !event.transmitted;});
+    presentation.clear_received(transcript);
+    tuned_={};tracks_.clear();tuned_record_=0;separate_cw_=false;label_tuned_=false;
+    messages_.clear();annotation_bytes_=0;
+    queue_.clear();
+    // A verification can already be running or waiting in result_. Let
+    // admitted key handling finish, but keep its old text out of the view.
+    if(busy_)hide_completion_=true;
+}
 void Traffic::chat(std::string_view text,bool tx,const std::string& key,std::uint64_t record) {
     if(text.empty())return;
     if(std::exchange(separate_cw_,false)&&text.front()!='\n')chat("\n");
@@ -50,7 +60,8 @@ void Traffic::trim_annotations() {
         messages_.pop_back();
     }
 }
-void Traffic::plot(Config config,std::string_view text,const std::string& key,std::uint64_t* active) {
+void Traffic::plot(Config config,std::string_view text,const std::string& key,std::uint64_t* active,
+                   std::optional<Waterfall::Clock::time_point> received_at) {
     if(text.empty())return;
     // Keep the entire filtered signed body. Wire bytes never gain trust.
     const auto preview=received_row_text(text.substr(0,Waterfall::message_limit),shellcode_);
@@ -68,7 +79,7 @@ void Traffic::plot(Config config,std::string_view text,const std::string& key,st
             return;
         }
     }
-    messages_.push_front({config,preview,key,++annotation_serial_});
+    messages_.push_front({config,preview,key,++annotation_serial_,true,0,false,received_at});
     annotation_bytes_+=preview.size();
     if(active)*active=annotation_serial_;
     trim_annotations();
@@ -76,7 +87,7 @@ void Traffic::plot(Config config,std::string_view text,const std::string& key,st
 void Traffic::queue(Config config,std::string wire) {
     if(queue_.size()>=8) {notice_="Legacy verification backlog full. Signed frame dropped.";return;}
     if(std::ranges::any_of(queue_,[&](const auto& packet){return packet.wire==wire;}))return;
-    queue_.push_back({config,std::move(wire),keys_.ring()});
+    queue_.push_back({config,std::move(wire),keys_.ring(),Waterfall::Clock::now()});
 }
 void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bool off_channel) {
     // Wire observations never inherit a verified identity. TextPresentation
@@ -227,18 +238,19 @@ bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::Field
     }
     if(completed) {
         worker_.join();busy_=false;keys_.set_verifying(false);changed=true;
+        const bool hide=std::exchange(hide_completion_,false);
         const auto& result=completed->received;
         if(!closing_&&completed->ring==keys_.ring()&&!result.duplicate) {
             keys_.received(result);changed=true;
             if(result.offer)notice_="Received public key. Open Web of trust to review.";
             else if(!result.notice.empty())notice_=received_row_text(result.notice);
-            if(!result.text.empty()) {
+            if(!hide&&!result.text.empty()) {
                 const auto key=result.authenticated&&keys_.trusted(result.key_id)?result.key_id:std::string{};
                 // Always retain the wire observation separately. Only this
                 // independently recovered copy may carry the signer's key.
                 stations_.receive(completed->config,result.text,key,result.key_filename);
                 chat(result.text,false,key);chat("\n",false,key);
-                plot(completed->config,result.text,key);
+                plot(completed->config,result.text,key,nullptr,completed->received_at);
             }
         }
     }
@@ -246,7 +258,7 @@ bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::Field
         auto packet=std::move(queue_.front());queue_.pop_front();
         if(packet.ring==keys_.ring()) {
             worker_=execution::Task([this,packet=std::move(packet),receive_keys](std::stop_token stop) {
-                Result result{packet.config,packet.ring,{}};
+                Result result{packet.config,packet.ring,packet.received_at,{}};
                 try {
                     const auto line=packet.wire.starts_with(coded)?auth::recover(packet.wire):packet.wire;
                     if(!stop.stop_requested())result.received=packet.ring->receive(line,receive_keys);
