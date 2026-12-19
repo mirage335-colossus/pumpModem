@@ -30,31 +30,43 @@ On-air signature and key data remains visible in the bounded transcript.
 Received wire text uses the ordinary display filter and never carries a
 signer identity. The verified copy has its own span. A separate read-only
 field keeps the latest signature result visible across audio status changes.
+Before the first result it can show unverified signature or key progress.
 Verification publishes the worker's public inventory before attributing
 chat, labels and map reports. This handles a shared directory changing
 between the previous scan and receipt of a signed message. Each completed line
 keeps its own waterfall label, even when a later line repeats it.
 Newly observed suffixes enter at the top and descend with the spectrum.
 The tuned receiver and signal browser report the end of each decoded
-batch on their 8 kHz input clocks. The waterfall draws a row every
-800 samples from the available PCM. Acquisition replay uses historical
+batch on their 8 kHz input clocks. The waterfall uses 512-sample windows
+with a 256-sample hop (32 ms). Acquisition replay uses historical
 sample positions. A background Legacy listener uses the same session
 clock as the Console. A monitor borrowing another modem's input has an
 independent capture clock. Both the tuned PSK or Olivia decoder and the
 browser can start a label. Match nearby copies once by mode, frequency,
-time and common text prefix. Keep divergent observations separate. After
+time and common text prefix. For MFSK, consider estimates up to half a
+tone spacing apart for comparison. Suppression of a second off-channel
+packet echo requires matching raw bytes and timing. Compare the retained
+prefix as well as the recent suffix. Keep divergent observations separate.
+Allow a leading browser up to three seconds to resolve an uncertain tail. After
 a browser overrun the two time origins can differ, so use the current
 display row for browser batches with uncertain timing. The display reflects decoder
 observations. [QPSK traceback](legacy-psk.md#qpsk63-and-qpsk125) and
 [Olivia block decoding](legacy-mfsk.md) limit exact alignment. A verified
 copy keeps its packet completion time, independent of verification delay.
 
-Lay out short strips in retained audio coordinates before clipping the
-viewport. Every strip keeps the decoded frequency, mode and signer for hit
-testing. Signature and key material stays unverified. Give the verified copy
-first use of the carrier. **Read labels** displays a frozen, filtered snapshot
+Keep each growing line in a single column. Place it in retained audio
+coordinates before clipping the viewport. The live plot starts at one
+pixel per row and can increase to two for PSK63 or four for PSK125 and
+Olivia-4/2k. At four pixels per row, the
+[two characters per 128 ms Olivia block](legacy-mfsk.md) fit exactly
+at eight pixels per character. PSK character durations vary. Hold the
+scale through pauses and history inspection until the next clear.
+Each column keeps the decoded frequency, mode and signer for hit testing.
+Signature and key material stays unverified. Give the verified copy
+first use of the carrier and at most one adjacent continuation.
+**Read labels** displays a frozen, filtered snapshot
 in a separate read-only field while the live transcript continues to update.
-The snapshot includes complete retained text even when only part of a strip
+The snapshot includes complete retained text even when only part of a line
 fits on screen. Close and erase it on visibility policy changes or loss of
 a displayed signer's trust.
 
@@ -73,8 +85,10 @@ letters. A [2025 eye movement study](https://doi.org/10.1080/23273798.2025.24621
 also measured longer reading times with clockwise rotation. In a different
 layout, [Özkan et al. (2025)](https://doi.org/10.1007/s00426-025-02154-9)
 arranged upright Spanish words vertically. Reading slowed, but the effect
-of word frequency remained similar. None of these studies tested moving
-radio annotations. The waterfall direction follows the audio timeline.
+of word frequency remained similar. [Harvey and Walker (2018)](https://pubmed.ncbi.nlm.nih.gov/28766371/)
+found that horizontal scrolling preserved much literal comprehension but
+made inference harder. None of these studies tested moving radio annotations.
+Use the waterfall to locate signals and keep a stationary reading option.
 
 **Clear received** removes both directions of retained and queued chat,
 the label snapshot, waterfall history and stale bitmap and hover targets.
@@ -90,8 +104,9 @@ Receive-only signal annotations have no chat tuning target. The main and
 detached waterfalls share a bounded history and one scroll position.
 Both scrollbars follow the spectrum. Live is at the top, position zero.
 Scrolling down moves into older audio. The scrollbar range depends only
-on retained spectrum rows. Wheel steps move three rows and the page buttons
-move 96. A thumb drag retains the starting range and time origin through
+on retained spectrum rows (up to 3300) and the visible page size. Wheel
+steps move three rows. Page buttons use the Console plot height, or the
+detached plot when another modem is selected. A thumb drag retains the starting range and time origin through
 release. Incoming rows preserve the selected content until it expires.
 New text waits for Live. Visibility and trust changes apply immediately.
 

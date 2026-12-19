@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <span>
 #include <stdexcept>
 
 using namespace datapump::gui;
@@ -79,24 +80,24 @@ void falling_letters() {
     advance(200);
     plot.overlay(1500,{line});
     check(match(paint(plot.source(),400,297),141,11,'A'),"The first letter did not start at the top");
-    advance(8);
+    advance(24);
     const auto down=paint(plot.source(),400,297);
     check(!plot.hit(150,12,400,297)&&match(down,141,35,'A'),"Audio did not carry the first letter down");
     line.text+="B";++line.updates;plot.overlay(1500,{line});
     const auto pair=paint(plot.source(),400,297);
     check(match(pair,141,11,'B')&&match(pair,141,35,'A'),"An append pulled the older letter away from its audio");
-    advance(8);
+    advance(24);
     line.text+="CD";++line.updates;plot.overlay(1500,{line});
     const auto live=paint(plot.source(),400,297);
     check(match(live,141,11,'D')&&match(live,141,19,'C')&&match(live,141,35,'B')&&match(live,141,59,'A'),
           "Arrival order or spacing changed across a batched decode");
-    check(plot.seek(8)&&paint(plot.source(),400,297).pixels()==pair.pixels(),
+    check(plot.seek(24)&&paint(plot.source(),400,297).pixels()==pair.pixels(),
           "Looking back did not recover the letters at their original audio rows");
-    advance(4);line.text+="E";++line.updates;plot.overlay(1500,{line});
+    advance(12);line.text+="E";++line.updates;plot.overlay(1500,{line});
     check(paint(plot.source(),400,297).pixels()==pair.pixels(),"Newly arriving text disturbed inspection");
     plot.live();
     check(match(paint(plot.source(),400,297),141,11,'E'),"Live did not show the newest letter");
-    // A four-row gap is 12 pixels at this height. Padding belongs to
+    // A twelve-row gap is 12 pixels. Padding belongs to
     // the box, so merging it must never pull D back toward newer audio.
     const auto resumed=paint(plot.source(),400,297);
     check(match(resumed,141,23,'D')||match(resumed,141,24,'D')||match(resumed,141,25,'D'),
@@ -105,7 +106,7 @@ void falling_letters() {
     line.text=std::string(96,'X');++line.serial;plot.overlay(1500,{line});
     for(unsigned age=0;age<96;++age) {
         const auto frame=paint(plot.source(),358,120);
-        const unsigned y=9+age*111/96;
+        const unsigned y=9+age;
         if(y+10<=120)check(match(frame,125,y+2,'X'),"The letter left its audio row near the edge");
         check(plot.hit(130,y,358,120)&&pixel(frame,123,y,255,255,255),"The visible box lost its hit target");
         advance(1);
@@ -115,7 +116,7 @@ void falling_letters() {
     line.text="V";++line.serial;
     line.received_at=Waterfall::Clock::time_point{}+std::chrono::milliseconds(row*100);
     advance(12);plot.overlay(1500,{line});
-    check(!plot.hit(150,11,400,297)&&match(paint(plot.source(),400,297),141,47,'V'),
+    check(!plot.hit(150,11,400,297)&&match(paint(plot.source(),400,297),141,23,'V'),
           "Verification delay made a signed message appear to come from newer audio");
 }
 void run() {
@@ -176,10 +177,10 @@ void run() {
     scrolling.overlay(1500,{signed_message});
     for(unsigned i=1;i<=15;++i)
         scrolling.update(silence,i,true,false,Waterfall::Clock::time_point{}+std::chrono::milliseconds(i*100));
-    check(!scrolling.hit(145,12,400,320)&&scrolling.hit(145,60,400,320),
+    check(!scrolling.hit(145,12,400,320)&&scrolling.hit(145,25,400,320),
         "Label did not scroll with its associated audio");
     scrolling.overlay(1600,{signed_message});
-    check(!scrolling.hit(145,12,400,320)&&scrolling.hit(145,60,400,320),
+    check(!scrolling.hit(145,12,400,320)&&scrolling.hit(145,25,400,320),
         "Changing the carrier reset an existing label's age");
     for(unsigned i=16;i<=100;++i)
         scrolling.update(silence,i,true,false,Waterfall::Clock::time_point{}+std::chrono::milliseconds(i*100));
@@ -191,8 +192,8 @@ void run() {
     auto growing=signed_message;growing.text+=" 73";++growing.updates;
     scrolling.overlay(1600,{growing});
     check(scrolling.hit(145,12,400,320).has_value(),"An active label did not follow newly decoded text");
-    check(!scrolling.hit(145,52,400,320),"The old prefix jumped back to the live view with the suffix");
-    check(scrolling.scroll(1)&&scrolling.hit(145,60,400,320)&&scrolling.live(),
+    check(!scrolling.hit(145,105,400,320),"The old prefix jumped back to the live view with the suffix");
+    check(scrolling.scroll(1)&&scrolling.hit(145,25,400,320)&&scrolling.live(),
           "Continuing a stream erased its original history anchor");
     Waterfall crowded;
     crowded.overlay(1500,{{{},std::string(80,'A'),"",3},{{},std::string(70,'B'),"id",2},{{},"LAST","",1}});
@@ -215,7 +216,7 @@ void long_messages() {
     const auto first=paint(plot.source(),400,800);
     check(match(first,141,11,'Z')&&match(first,141,19,'B')&&!match(first,141,11,'A'),
         "The newest character must enter above earlier letters");
-    // A full strip wraps sideways at fixed positions independent of scrolling.
+    // A verified body delivered all at once gets one adjacent continuation.
     message.text[8191-38]='Z';plot.overlay(1500,{message});
     const auto compact=paint(plot.source(),400,320);
     const auto wrapped=plot.hit(166,12,400,320);
@@ -226,6 +227,13 @@ void long_messages() {
           "A crowded plot silently cut off a signed message or lost the overflow target");
     const auto all=plot.retained_labels();
     check(all.size()==1&&all[0].key=="signer"&&all[0].text==message.text,"Full label snapshot lost text past the raster");
+    Waterfall verified;
+    verified.overlay(1500,{{{},"the quick brown fox jumps over the lazy dog","signer",1}});
+    const auto balanced=paint(verified.source(),530,322);
+    check(match(balanced,189,19,'x')&&match(balanced,213,11,'g')&&
+          verified.hit(198,160,530,322)&&verified.hit(222,160,530,322)&&
+          !verified.hit(198,202,530,322)&&!verified.hit(222,202,530,322),
+          "A verified sentence left a dangling fragment or split a word across columns");
     const auto saved=plot.source();
     message.visible=false;plot.overlay(1500,{message});
     check(plot.retained_labels().empty()&&!plot.hit(145,12,400,800),"Hidden continuation remained interactive");
@@ -261,39 +269,65 @@ void long_messages() {
     }
 }
 void continuous_stream() {
-    // Olivia 4/2k emits character pairs, while QPSK63 commonly delivers a
-    // single character after one or two spectrum rows. Exercise many pages,
-    // not only a short line that happens to fit a single column.
-    for(const int batch:{1,2})for(const auto [width,height]:{std::array{358,120},std::array{400,297}}) {
-        Waterfall plot;
-        using datapump::legacy::Mode;
-        Annotation message{{batch==1?Mode::qpsk63:Mode::olivia4_2000,1500},"","",1};
-        std::vector<float> pcm(800);
-        for(unsigned row=1;row<=840;++row) {
-            plot.update(pcm,row,true,false,Waterfall::Clock::time_point{}+std::chrono::milliseconds(row*100),4,row*800);
-            if(row%3==0&&batch==1)continue;
-            if(row%5==0&&batch==2)continue;
-            message.text+=std::string(batch,"ABZ"[row%3]);++message.updates;
-            message.arrivals={{message.text.size(),4,row*800}};
-            plot.overlay(1500,{message});
-            check(plot.maximum()==std::max(0,int(row)-96),"Radio text expanded a live scroll range");
+    // The screenshot's 530 x 322 plot used to scatter a single attachment
+    // across most of the band. Require a single, ordered, carrier-width
+    // ribbon throughout reception and at arbitrary history offsets.
+    using datapump::legacy::Mode;
+    for(const int batch:{1,2})for(const auto [width,height]:{std::array{358,120},std::array{530,322},std::array{760,516}}) {
+        Waterfall plot;plot.viewport(height);
+        const auto mode=batch==1?Mode::qpsk63:Mode::olivia4_2000;
+        Annotation message{{mode,1500},"","",1};
+        const int pitch=batch*2,center=int(std::lround(1500.*(width-1)/4000));
+        const int page=(height-9)/pitch;
+        plot.overlay(1500,{},mode);
+        check(plot.page_size()==page,"The scrollbar did not match the visible duration");
+        std::vector<float> pcm(4096);
+        constexpr unsigned rows=2600;
+        const auto stamp=[](unsigned row){return (row+1)*Waterfall::row_samples;};
+        const std::string alphabet="DPF1.-signature-.aab/123ABC987xy";
+        for(unsigned row=1;row<=rows;row+=4) {
+            const auto last=row+3;
+            const auto end=stamp(last);
+            plot.update(std::span(pcm).first(std::min(pcm.size(),end)),last,true,false,
+                        Waterfall::Clock::time_point{}+std::chrono::milliseconds(last*32),4,end);
+            for(int n=0;n<batch;++n)message.text+=alphabet[message.text.size()%alphabet.size()];
+            ++message.updates;
+            message.arrivals={{message.text.size(),4,end}};
+            plot.overlay(1500,{message},mode);
+            check(plot.maximum()==std::max(0,int(last)-page),"Radio text expanded the scroll range");
         }
-        check(plot.history_size()==840&&plot.maximum()==744,"Long signal lost PCM history");
-        // Compare the actual glyph raster as each row crosses a burst
-        // boundary. Every label must move exactly with the spectrum.
-        for(int offset:{3,61,170,470,708}) {
-            plot.seek(offset);
-            auto a=paint(plot.source(),width,height);
+        check(plot.history_size()==rows&&plot.maximum()==int(rows)-page,"Long signal lost PCM history");
+        // Validate the complete glyphs, in sequence, right under the carrier.
+        // Each four spectrum rows contain one PSK or two Olivia letters.
+        const auto verify=[&](int offset) {
+            const auto image=paint(plot.source(),width,height);
+            const int first=(offset*pitch+7)/8;
+            for(int cell=first;11+8*cell-offset*pitch+8<=height;++cell) {
+                const int y=11+8*cell-offset*pitch;
+                const auto ch=message.text[message.text.size()-1-cell];
+                const auto size=framebuffer::font::sizes[1];
+                for(int r=0;r<size.height;++r)for(int c=0;c<size.width;++c) {
+                    const auto at=size.offset+((ch-32)*size.height+r)*size.width+c;
+                    const auto bits=framebuffer::font::pixels[at/2];
+                    const unsigned alpha=((at%2)?bits&15:bits>>4)*17;
+                    check(pixel(image,center-9+r,y+size.width-1-c,(213*alpha+127)/255,(94*alpha+127)/255,0),
+                          "Carrier ribbon lost the reading order or a character");
+                }
+            }
+            return image;
+        };
+        verify(0);
+        for(int offset:{3,61,170,470,708,2190}) {
+            plot.seek(offset);auto a=verify(offset);
             for(int step=1;step<=8;++step) {
                 plot.seek(offset+step);
-                const auto b=paint(plot.source(),width,height);
-                const int down=(height-9)/96,up=(height-9+95)/96;
+                const auto b=verify(offset+step);
                 unsigned ink=0;
-                for(int y=9;y+up<height;++y)for(int x=0;x<width;++x) {
+                for(int y=9;y+pitch<height;++y)for(int x=0;x<width;++x) {
                     if(!pixel(b,x,y,213,94,0))continue;
                     ++ink;
-                    check(pixel(a,x,y+down,213,94,0)||pixel(a,x,y+up,213,94,0),
-                          "A one-row move reflowed the text or replaced a glyph");
+                    check(std::abs(x-center)<=11&&pixel(a,x,y+pitch,213,94,0),
+                          "A single signal scattered across the band or reflowed on a one-row move");
                 }
                 check(ink>=8,"A long transmission left an empty page between its start and end");
                 a=b;
@@ -302,7 +336,7 @@ void continuous_stream() {
         const auto before=paint(plot.source(),width,height);
         const auto inspection=plot.retained_labels();
         message.text+="NEW";++message.updates;message.arrivals.clear();
-        plot.overlay(1500,{{{.carrier_hz=2450},"Another signal","",2},message});
+        plot.overlay(1500,{{{.carrier_hz=2450},"Another signal","",2},message},mode);
         check(before.pixels()==paint(plot.source(),width,height).pixels()&&
               plot.retained_labels().size()==1&&plot.retained_labels().front().text==inspection.front().text,
               "New arrivals changed a historical display");
@@ -311,49 +345,109 @@ void continuous_stream() {
               "Live lost a suffix received during inspection");
     }
 }
+void adjacent_lines() {
+    // A line break and the first byte(s) of the next line can be
+    // delivered a callback apart. Their box padding must not displace
+    // the rest of a long transmission, even after the body scrolls out.
+    using datapump::legacy::Mode;
+    for(unsigned gap:{1,2,3,4}) {
+        Waterfall plot;
+        plot.viewport(322);
+        Annotation body{{Mode::olivia4_2000,1500},"CQ TEST 73","",1};
+        Annotation wire{body.config,"DP","",2};
+        // Include a preamble so the oldest page can show the whole body.
+        const std::vector<float> pcm(101*Waterfall::row_samples);
+        auto update=[&](unsigned row) {
+            const auto end=(row+1)*Waterfall::row_samples;
+            plot.update(pcm,row,true,false,Waterfall::Clock::time_point{},3,end);
+            return end;
+        };
+        body.arrivals={{body.text.size(),3,update(100)}};
+        plot.overlay(1500,{body},body.config.mode);
+        body.arrivals.clear();
+        for(unsigned n=0;n<100;++n) {
+            if(n) {wire.text+="XY";++wire.updates;}
+            wire.arrivals={{wire.text.size(),3,update(100+gap+n*4)}};
+            plot.overlay(1500,{wire,body},body.config.mode);
+            const auto hit=plot.hit(198,14,530,322);
+            check(hit&&hit->serial==wire.serial,"Previous line pushed the rest of the attachment off carrier");
+        }
+        plot.seek(390);
+        const auto older=plot.hit(198,70,530,322);
+        check(older&&older->serial==body.serial,"Keeping the wire on carrier erased its plaintext");
+    }
+}
+void simultaneous_streams() {
+    using datapump::legacy::Mode;
+    Waterfall plot;
+    plot.viewport(322);
+    Annotation wide{{Mode::olivia4_2000,1500},"","",1};
+    Annotation narrow{{Mode::qpsk63,3100},"","",2};
+    const std::vector<float> pcm(1280);
+    for(unsigned n=1;n<=128;++n) {
+        const auto end=256+n*1024;
+        plot.update(pcm,n,true,false,Waterfall::Clock::time_point{},1,end);
+        wide.text+="AB";narrow.text+="Q";
+        for(auto* a:{&wide,&narrow}) {
+            ++a->updates;a->arrivals={{a->text.size(),1,end}};
+        }
+        plot.overlay(1500,{narrow,wide},wide.config.mode);
+    }
+    for(int offset:{0,1,72,401}) {
+        plot.seek(offset);
+        for(int y:{14,97,223,302}) {
+            const auto a=plot.hit(198,y,530,322),b=plot.hit(410,y,530,322);
+            check(a&&a->text==wide.text&&a->config.mode==wide.config.mode&&a->config.carrier_hz==1500&&
+                  b&&b->text==narrow.text&&b->config.mode==narrow.config.mode&&b->config.carrier_hz==3100,
+                  "Concurrent signals lost independent tuning targets in live or historical audio");
+            check(!plot.hit(304,y,530,322),"A real second signal caused a stray label between carriers");
+        }
+    }
+}
 void capture_and_drag() {
     Waterfall plot;
-    const std::vector<float> pcm(3200);
+    const std::vector<float> pcm(1280);
+    const auto stamp=[](unsigned n){return 256+1024*n;};
     const auto time=Waterfall::Clock::time_point{};
     for(unsigned i=1;i<=50;++i)
-        plot.update(pcm,i,true,false,time,5,i*3200);
+        plot.update(pcm,i,true,false,time,5,stamp(i));
     check(plot.history_size()==200&&plot.maximum()==104,"A batched poll lost audio rows");
-    check(!plot.update(pcm,51,true,false,time,5,50*3200),"The same samples scrolled twice");
+    check(!plot.update(pcm,51,true,false,time,5,stamp(50)),"The same samples scrolled twice");
     Annotation replay{{},"AB","signer",1};
-    replay.arrivals={{1,5,180*800},{2,5,194*800}};
+    replay.arrivals={{1,5,181*256},{2,5,195*256}};
     plot.overlay(1500,{replay});
     const auto live=paint(plot.source(),400,297);
-    check(match(live,141,71,'A')&&match(live,141,29,'B'),"A discovery replay collapsed several observations into now");
+    check(match(live,141,31,'A')&&match(live,141,17,'B'),"A discovery replay collapsed several observations into now");
     check(plot.scroll_rows(Waterfall::wheel_rows)&&plot.position()==3,"Wheel failed to move exactly three rows");
     check(plot.seek(10,true),"Could not begin thumb gesture");
     const auto initial=paint(plot.source(),400,297);
-    for(unsigned i=51;i<=55;++i)plot.update(pcm,i,true,false,time,5,i*3200);
+    for(unsigned i=51;i<=55;++i)plot.update(pcm,i,true,false,time,5,stamp(i));
     plot.seek(10,true);
     check(plot.position()==10&&plot.maximum()==104&&initial.pixels()==paint(plot.source(),400,297).pixels(),
           "New PCM moved the thumb or the selected audio under a stationary pointer");
     plot.seek(11,true);
-    check(match(paint(plot.source(),400,297),141,38,'A'),"Gesture forgot its original audio row");
+    check(match(paint(plot.source(),400,297),141,20,'A'),"Gesture forgot its original audio row");
     check(plot.seek(11,false)&&plot.position()==31&&plot.maximum()==124&&
-          match(paint(plot.source(),400,297),141,38,'A'),"Release changed the selected sample");
-    plot.seek(5,true);plot.update(pcm,56,true,false,time,5,56*3200);plot.seek(0,false);
+          match(paint(plot.source(),400,297),141,20,'A'),"Release changed the selected sample");
+    plot.seek(5,true);plot.update(pcm,56,true,false,time,5,stamp(56));plot.seek(0,false);
     check(!plot.position()&&plot.maximum()==128,"Moving the thumb to zero failed to follow live audio");
     plot.clear();
-    check(!plot.update(pcm,56,true,false,time,5,56*3200)&&!plot.history_size(),"Clear replayed previously sampled rows");
-    check(plot.update(pcm,57,true,false,time,5,56*3200+800)&&plot.history_size()==1,"Clear dropped new PCM or repeated old windows");
+    check(!plot.update(pcm,56,true,false,time,5,stamp(56))&&!plot.history_size(),"Clear replayed previously sampled rows");
+    check(plot.update(pcm,57,true,false,time,5,stamp(56)+256)&&plot.history_size()==1,"Clear dropped new PCM or repeated old windows");
     // Borrow an independent external capture with the same numeric
     // counter, then return to a short local segment with the same number.
-    check(plot.update(pcm,1,true,false,time,{5,true},3200)&&plot.history_size()==5,
+    check(plot.update(pcm,1,true,false,time,{5,true},1280)&&plot.history_size()==5,
           "Session sample position froze an independent monitor clock");
     Annotation borrowed{{},"A","signer",2};
-    borrowed.arrivals={{1,{5,true},800}};
+    borrowed.arrivals={{1,{5,true},512}};
     plot.overlay(1500,{borrowed});
-    check(match(paint(plot.source(),400,297),141,20,'A'),"External label attached to an older Session row");
-    check(plot.update(pcm,2,true,false,time,5,3200)&&plot.history_size()==9,
+    check(match(paint(plot.source(),400,297),141,14,'A'),"External label attached to an older Session row");
+    check(plot.update(pcm,2,true,false,time,5,1280)&&plot.history_size()==9,
           "Returning from the monitor lost the first Session rows");
     Annotation returned{{},"B","signer",3};
-    returned.arrivals={{1,5,800}};
+    returned.arrivals={{1,5,512}};
     plot.overlay(1500,{returned});
-    check(match(paint(plot.source(),400,297),141,20,'B'),"Session label crossed a producer change");
+    check(match(paint(plot.source(),400,297),141,14,'B'),"Session label crossed a producer change");
 }
 void history() {
     Waterfall plot;
@@ -371,41 +465,41 @@ void history() {
     plot.overlay(1500,{old});
     push(101,200);
     check(plot.position()==0&&plot.can_scroll_back()&&plot.scroll(1)&&plot.position()==96&&plot.pages_back()==1,"Could not scroll one page");
-    check(plot.caption().find("History")!=std::string::npos,"History state is not visible");
-    auto hit=plot.hit(145,25,400,320);
+    check(plot.caption().find("History · 3.07 s back")!=std::string::npos,"History did not show the actual audio offset");
+    auto hit=plot.hit(145,18,400,320);
     check(hit&&hit->key=="signer","Historical signer hit failed");
     const auto snapshot=paint(plot.source(),400,320).pixels();
     const auto revision=plot.revision();
     push(201,205);
     check(plot.position()==101&&plot.pages_back()==2&&plot.revision()>revision,"Historical view did not remain anchored");
     check(snapshot==paint(plot.source(),400,320).pixels(),"Incoming audio moved the historical viewport");
-    hit=plot.hit(145,25,400,320);
+    hit=plot.hit(145,18,400,320);
     check(hit&&hit->key=="signer","Historical hit moved after new audio");
     auto hidden=old;hidden.visible=false;
     plot.overlay(1500,{hidden});
-    check(!plot.hit(145,25,400,320),"Hidden historical label remains selectable");
+    check(!plot.hit(145,18,400,320),"Hidden historical label remains selectable");
     auto revoked=old;revoked.key.clear();
     Annotation fresh{{}, "LIVE", "",2};fresh.updates=1;
     plot.overlay(1500,{fresh,revoked});
-    hit=plot.hit(145,25,400,320);
+    hit=plot.hit(145,18,400,320);
     check(hit&&hit->key.empty()&&hit->text=="OLDER","Historical trust update moved the label");
     check(!plot.hit(145,12,400,320),"New label appeared in old viewport");
     check(plot.live()&&plot.pages_back()==0,"Return to live failed");
     check(plot.hit(145,12,400,320)->text=="LIVE","Live label not restored");
     auto oldest=fresh;oldest.serial=3;oldest.text=std::string(96,'X');oldest.key="oldest signer";
     plot.overlay(1500,{oldest});
-    push(206,1205);
+    push(206,3405);
     check(plot.history_size()==Waterfall::retained_rows,"History retention bound incorrect");
-    check(plot.maximum()==960,"A long message extended the scrollbar past the audio boundary");
-    plot.seek(960);
-    const auto label=plot.hit(145,145,400,320);
+    check(plot.maximum()==3204,"A long message extended the scrollbar past the audio boundary");
+    plot.seek(3204);
+    const auto label=plot.hit(145,12,400,320);
     check(label&&label->key==oldest.key&&plot.retained_labels().front().text==oldest.text,
           "Oldest annotation was cut off at the audio boundary");
     check(plot.live(),"Oldest annotation was stuck in history");
     plot.overlay(1500,{});
-    check(plot.scroll(100)&&plot.pages_back()==Waterfall::scrollback_pages&&!plot.can_scroll_back(),
+    check(plot.scroll(100)&&plot.pages_back()==34&&!plot.can_scroll_back(),
         "Oldest retained page was not reachable");
-    check(!plot.scroll(1)&&plot.scroll(-1)&&plot.pages_back()==Waterfall::scrollback_pages-1,
+    check(!plot.scroll(1)&&plot.scroll(-1)&&plot.pages_back()==33,
         "History page limits or forward scroll failed");
     check(plot.live()&&plot.pages_back()==0,"Live did not reset full scrollback");
     const auto retained=plot.source();
@@ -419,6 +513,6 @@ void history() {
 }
 }
 int main() {
-    try {run();falling_letters();close_arrivals();long_messages();history();continuous_stream();capture_and_drag();std::cout<<"Legacy waterfall overlays and history passed\n";}
+    try {run();falling_letters();close_arrivals();long_messages();history();continuous_stream();adjacent_lines();simultaneous_streams();capture_and_drag();std::cout<<"Legacy waterfall overlays and history passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

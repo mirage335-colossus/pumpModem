@@ -60,6 +60,63 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### A single signed transmission on the receiving Console, 18 December 2026
+
+The earlier scrolling checks below passed even though one operator's
+Olivia-4/2k transmission filled most of a 530 × 322 waterfall with short
+fragments. The operator confirmed one transmission. A native desktop
+replay reproduced the scatter. The former 96-row view at 100 ms per
+row provided about 33 pixels/s at that height. At eight pixels per
+character, [Olivia-4/2k](legacy-mfsk.md) needs 125 pixels/s. The new
+32 ms hop with four pixels per row accommodates that rate in a single
+column. The history still covers 105.6 seconds. QPSK63 uses two pixels
+per row and has variable character durations.
+
+The operator also saw the signature repeated at 1638 Hz with the receiver
+tuned to 1500 Hz. In a separate clean native probe, both the tuned path
+and browser recovered all 219 bytes of a single 1637.5 Hz signal. The
+browser estimated 1646.43 Hz. This demonstrates overlapping reception
+outside the earlier 125 Hz comparison range. It does not establish the
+operator's actual transmit frequency. The 1500/1638 Hz event replay
+duplicated the packet before the fix. Checks now cover different text
+with a long common suffix, different final signature bytes, a later repeat,
+a distant station, an incomplete browser copy and an attachment longer
+than 12 KiB. An interrupted monitor could also start a second label partway
+through the wire. Its provisional label is retired on matching evidence.
+The comparison changes presentation only. Verification still uses each
+decoder's own complete candidate.
+
+One accelerated live run caught off-carrier text after the initial fix.
+The run did not identify the competing label. A separate deterministic
+test reproduced displacement from a few pixels of overlap with the previous
+line. Publishing PCM before the corresponding decoder callbacks and fitting
+short line-boundary overlaps vertically kept the attachment centered for
+one- through four-row gaps. A separate check keeps both 1500 and 3100 Hz
+targets selectable during reception and history inspection.
+
+The raster checks exercise 2600 rows per stream for both rates at
+358 × 120, 530 × 322 and 760 × 516. They compare glyphs in order and
+follow orange pixels through 48 one-row moves per stream. They also
+check new arrivals during inspection, verified continuation at a word
+boundary and retention of complete labels in the stationary reader.
+The desktop check uses FLTK in a 1244 × 800 virtual display window,
+generated signed audio and a temporary trusted sender key. In the isolated
+Olivia-4/2k replay at normal cadence (400 samples every 50 ms), the
+monitor reported no overrun. One 752-character signature appeared in the
+transcript. The label reader held the header, plaintext preview, signature
+and verified 43-character body. The same setup reported a monitor overrun
+under simultaneous build and test load, although the tuned receiver
+still verified the message. The display changes do not guarantee full
+monitor throughput under contention. The operator's speaker, microphone
+and room were not measured.
+
+The final checks passed all 37 Legacy tests and 26 contract tests,
+six focused native tests, the FLTK presentation and layout lifecycle
+checks, two web bridge and renderer checks, three Rev component checks
+and five WebAssembly checks. The web bridge now checks the displayed
+page height, including the first frame after switching to another modem.
+Interactive Rev and the Fast-only `wasm_live` test were outside this run.
+
 ### Long Legacy transmissions and scrollback on 18 December 2026
 
 **Clear received** now empties the entire **Received and transmitted text**

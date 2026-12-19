@@ -493,6 +493,159 @@ void simultaneous_records() {
     check(transcript.text==expected,"Changing the received-text filter reordered channel fragments");
 }
 
+void olivia_browser_alias() {
+    // A single Olivia-4/2k waveform may decode at both 1500 Hz and a
+    // browser estimate at 1638 Hz. The old 125 Hz rule displayed the
+    // whole attachment twice. Frequency alone must not merge two stations.
+    const legacy::Config tuned{legacy::Mode::olivia4_2000,1500},alias{legacy::Mode::olivia4_2000,1638};
+    const std::string prefix="-signed- SQIsign\nthe quick brown fox jumps over the lazy dog\nDPF1.-signature-.";
+    const std::string payload="aaD/01bCde23fGH45ijK67lmN89opQrsTuVwxYz-signature-.0123456789abcdefghijkLMNOPQRSTUVWXYZ";
+    const auto wire=prefix+payload;
+    const auto run=[&](std::string other,std::uint64_t delay,legacy::Config detected,
+                      std::string reference={},std::size_t chunk=8) {
+        if(reference.empty())reference=wire;
+        legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+        legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+        ui::FieldState transcript,draft,status;
+        legacy::Snapshot audio;audio.audio_segment=7;
+        legacy::MonitorSnapshot monitor;monitor.segment=3;
+        std::uint64_t serial=0;
+        const auto browser=[&](std::size_t at,std::size_t length) {
+            const auto end=12000+(at+length)*512+delay;
+            monitor.detections={{detected,other.substr(at,length),false,{},end}};
+            traffic.consume(monitor,tuned,true,audio.audio_segment);
+        };
+        std::size_t seen=0;
+        for(std::size_t at=0;at<reference.size();at+=chunk) {
+            const auto n=std::min(chunk,reference.size()-at);
+            audio.events={{++serial,false,reference.substr(at,n),{},0,12000+(at+n)*512}};
+            traffic.consume(audio,tuned);
+            if(at>=chunk&&seen<other.size()) {
+                const auto count=std::min(chunk,other.size()-seen);
+                browser(seen,count);seen+=count;
+            }
+            traffic.present(transcript,draft,status,false);
+        }
+        while(seen<other.size()) {
+            const auto count=std::min(chunk,other.size()-seen);
+            browser(seen,count);seen+=count;
+            traffic.present(transcript,draft,status,false);
+        }
+        auto labels=traffic.annotations(false);
+        check(std::ranges::all_of(labels,[](const auto& label){return label.key.empty();}),
+              "A raw Olivia alias gained an authenticated identity");
+        return std::pair{transcript.text,std::move(labels)};
+    };
+    const auto duplicate=run(wire,0,alias);
+    check(duplicate.first==received_text(wire),"One Olivia transmission duplicated its signed wire in chat");
+    check(duplicate.second.size()==3&&std::ranges::count(duplicate.second,received_row_text("DPF1.-signature-."+payload),
+          &legacy_ui::Annotation::text)==1,"One Olivia transmission produced two sets of waterfall labels");
+
+    auto different=wire;
+    different.replace(different.find("quick"),5,"other");
+    const auto other=run(different,0,alias);
+    check(other.first==received_text(wire+"\nOlivia-4/2k 1638 Hz\n"+different),
+          "A different nearby Olivia message was hidden as an alias");
+    // A shared suffix longer than the lookup window is not enough.
+    const auto common=std::string(96,'c');
+    auto longer=wire;longer.insert(longer.find("dog"),common);
+    auto earlier=longer;earlier.replace(earlier.find("quick"),5,"other");
+    const auto shared_tail=run(earlier,0,alias,longer);
+    check(shared_tail.first==received_text(longer+"\nOlivia-4/2k 1638 Hz\n"+earlier)&&
+          std::ranges::any_of(shared_tail.second,[](const auto& a){return a.text.starts_with("the other brown");}),
+          "A shared end of a long message erased distinct earlier text");
+    auto changed=wire;changed.replace(changed.find("0123456789"),10,"9876543210");
+    const auto divergent=run(changed,0,alias);
+    check(divergent.first==received_text(wire+"\nOlivia-4/2k 1638 Hz\n"+changed),
+          "Matching Olivia plaintext hid a divergent signature observation");
+    const auto later=run(wire,5*legacy::sample_rate,alias);
+    check(later.first==received_text(wire+"\nOlivia-4/2k 1638 Hz\n"+wire),
+          "A later identical transmission was merged with old tuned text");
+    const auto distant=run(wire,0,{tuned.mode,2300});
+    check(distant.first==received_text(wire+"\nOlivia-4/2k 2300 Hz\n"+wire),
+          "A distinct carrier with matching text was hidden as an alias");
+    std::string long_wire=prefix;
+    for(int i=0;i<150;++i)long_wire+=payload;
+    const auto long_copy=run(long_wire,0,alias,long_wire,1);
+    check(long_copy.first==received_text(long_wire),"A long signed attachment escaped bounded duplicate correlation");
+
+    // Reacquisition can start in the middle of the signature, with sample
+    // dates unavailable after an overrun. A filtered prefix comparison
+    // cannot recognize this suffix as the same received byte sequence.
+    legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+    legacy::Snapshot audio;audio.audio_segment=7;audio.events={{1,false,wire,{},0,15000}};
+    traffic.consume(audio,tuned);
+    const auto original=traffic.annotations(false);
+    legacy::MonitorSnapshot monitor;monitor.loss=true;monitor.segment=8;
+    const auto suffix=wire.substr(prefix.size()+17);
+    for(std::size_t at=0;at<suffix.size();at+=8) {
+        monitor.detections={{alias,suffix.substr(at,8)}};
+        traffic.consume(monitor,tuned,true,audio.audio_segment);
+    }
+    auto recovered=traffic.annotations(false);
+    check(recovered.size()==original.size(),"Mid-attachment reacquisition left a duplicate waterfall suffix");
+    monitor.detections={{alias," DIVERGENT"}};traffic.consume(monitor,tuned,true,audio.audio_segment);
+    recovered=traffic.annotations(false);
+    check(recovered.size()==original.size()+1&&recovered.front().config.carrier_hz==alias.carrier_hz&&
+          recovered.front().text==received_row_text(suffix+" DIVERGENT"),
+          "A diverging reacquired observation lost its earlier bytes");
+
+    for(int scenario:{0,1,2,3}) {
+        legacy_ui::Keys::Fields f;legacy_ui::Keys k(f);legacy_ui::Stations s(f);legacy_ui::Traffic t(k,s);
+        ui::FieldState transcript,draft,status;
+        legacy::Snapshot selected;selected.audio_segment=7;
+        const auto split=wire.size()-8;
+        selected.events={{1,false,wire.substr(0,split),{},0,10000}};t.consume(selected,tuned);
+        legacy::MonitorSnapshot ahead;ahead.segment=3;
+        auto other=wire;
+        if(scenario==1)other.replace(split,8,"different");
+        ahead.detections={{alias,other+(scenario==3?"":"\n\n"),false,{},10100}};
+        t.consume(ahead,tuned,true,selected.audio_segment);t.present(transcript,draft,status,false);
+        check(transcript.text==received_text(wire.substr(0,split)),
+              "A marginally leading browser duplicated or prematurely discarded its uncertain tail");
+        if(scenario==3) {
+            t.present(transcript,draft,status,false,legacy_ui::Waterfall::Clock::now()+std::chrono::seconds(4));
+            check(transcript.text.find(received_text("\nOlivia-4/2k 1638 Hz\n"+other))!=std::string::npos,
+                  "An unterminated leading browser observation stayed hidden indefinitely");
+            t.close();continue;
+        }
+        if(scenario==2) {
+            t.clear_received(transcript);
+            check(t.receiving_status().empty(),"Clear retained in-flight signature progress");
+        }
+        selected.events={{2,false,wire.substr(split)+"\n\n",{},0,10100}};
+        t.consume(selected,tuned);t.present(transcript,draft,status,false);
+        if(scenario==0)check(transcript.text==received_text(wire+"\n\n"),
+            "A leading browser copy reappeared after tuned reception caught up");
+        if(scenario==1)check(transcript.text.find(received_text("\nOlivia-4/2k 1638 Hz\n"+other+"\n"))!=std::string::npos,
+            "A divergent leading signature lost its held bytes at completion");
+        if(scenario==2)check(transcript.text==received_text(wire.substr(split)+"\n\n"),
+            "A cleared pending browser copy reappeared");
+        t.close();
+    }
+}
+
+void receiving_signature_status() {
+    legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+    legacy::Snapshot audio;ui::FieldState transcript;
+    const std::string wire="DPF1.-signature-.aBcdEf012345";
+    audio.events={{1,false,wire,{}}};traffic.consume(audio,{});
+    check(traffic.receiving_status()=="Receiving signature · "+std::to_string(wire.size())+" characters · unverified",
+          "An incomplete signature lacked conservative receive progress");
+    traffic.clear_received(transcript);
+    check(traffic.receiving_status().empty(),"Clear retained an incomplete signature status");
+    legacy::MonitorSnapshot monitor;
+    const std::string key="DPF1.-pubkey-.AbCdEf012345";
+    monitor.detections={{{legacy::Mode::bpsk125,2700},key}};
+    traffic.consume(monitor,{},false);
+    check(traffic.receiving_status()=="Receiving public key · "+std::to_string(key.size())+" characters · unverified",
+          "A monitor public key lacked unverified receive progress");
+    traffic.clear_received(transcript);
+    check(traffic.receiving_status().empty(),"Clear retained a monitor public key status");
+}
+
 void observation_history() {
     legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
     legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
@@ -663,6 +816,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();clear_received();interrupted_observations();nearby_qpsk_labels();simultaneous_records();observation_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();clear_received();interrupted_observations();nearby_qpsk_labels();simultaneous_records();olivia_browser_alias();receiving_signature_status();observation_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

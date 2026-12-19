@@ -809,7 +809,7 @@ void Application::activate_record(const ui::Control& control,const std::string& 
     select(control.field,id);
     if(field(control.field).selected==id&&enabled(control.activate_record))activate(control.activate_record);
 }
-BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width) const {
+BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width,unsigned height,bool detached) const {
     const bool suite_activity=control.bitmap==ui::Bitmap::matrix_suite_cpu_activity ||
         control.bitmap==ui::Bitmap::matrix_suite_gpu_activity;
     if(suite_activity || control.bitmap==ui::Bitmap::matrix_cpu_activity || control.bitmap==ui::Bitmap::matrix_gpu_activity) {
@@ -865,7 +865,7 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
     }
     if(control.scope==ui::ScreenScope::legacy) {
         if(control.bitmap==ui::Bitmap::legacy_practice_waterfall) {
-            BitmapPresentation view;view.source=impl_->legacy_controller.practice_bitmap();
+            BitmapPresentation view;view.source=impl_->legacy_controller.practice_bitmap(height);
             view.revision=impl_->legacy_controller.practice_revision();
             view.title=control.label;view.caption=impl_->legacy_controller.practice_caption();return view;
         }
@@ -874,7 +874,7 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
             view.revision=impl_->legacy_controller.map_revision();
             view.title=control.label;view.caption=impl_->legacy_controller.map_caption();return view;
         }
-        BitmapPresentation view;view.source=impl_->legacy_controller.bitmap();view.revision=impl_->legacy_controller.bitmap_revision();
+        BitmapPresentation view;view.source=impl_->legacy_controller.bitmap(height,detached);view.revision=impl_->legacy_controller.bitmap_revision();
         view.title=impl_->legacy_controller.bitmap_title();view.caption=impl_->legacy_controller.bitmap_caption();return view;
     }
     if(control.scope==ui::ScreenScope::fast) {

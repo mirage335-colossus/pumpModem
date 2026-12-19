@@ -127,7 +127,8 @@ public:
     bool submit_gesture(const ui::Control& control,bool ctrl,bool shift) const;
     bool submit(const ui::Control& control,bool ctrl,bool shift);
     void activate_record(const ui::Control& control,const std::string& id);
-    BitmapPresentation bitmap(const ui::Control& control,unsigned pixel_width=640) const;
+    BitmapPresentation bitmap(const ui::Control& control,unsigned pixel_width=640,
+                              unsigned pixel_height=0,bool detached=false) const;
     std::shared_ptr<const ui::DocumentNode> document(ui::Page page,int width);
 private:
     bool accepts_surface(std::uint64_t surface) const;

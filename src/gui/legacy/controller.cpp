@@ -145,7 +145,10 @@ struct Controller::Impl {
     }
     void verification_status() {
         auto& text=f(F::legacy_verification).text;
-        text=traffic.verification().empty()?"Last signature check · none yet":traffic.verification();
+        auto next=traffic.verification();
+        if(next.empty()&&!blocked)next=traffic.receiving_status();
+        if(next.empty())next="Last signature check · none yet";
+        if(next!=text) {text=std::move(next);++revision;}
     }
     void key_estimate() {
         auto& text=f(F::legacy_key_duration).text;
@@ -221,7 +224,7 @@ struct Controller::Impl {
     void history_state() {
         const auto update=[&](F field,const Waterfall& plot) {
             auto& bar=f(field);
-            bar.scroll={plot.position(),plot.maximum(),int(Waterfall::history_capacity)};
+            bar.scroll={plot.position(),plot.maximum(),plot.page_size()};
             bar.enabled=!closing&&bar.scroll.maximum>0;
         };
         update(F::legacy_history_scroll,waterfall);
@@ -243,7 +246,7 @@ struct Controller::Impl {
     }
     void overlay() {
         const auto old=waterfall.revision();
-        waterfall.overlay(settings.config.carrier_hz,traffic.annotations(hidden));
+        waterfall.overlay(settings.config.carrier_hz,traffic.annotations(hidden),settings.config.mode);
         if(old!=waterfall.revision()) {history_state();++revision;}
     }
     void configure_monitor() {
@@ -383,7 +386,8 @@ void Controller::poll() {
     }
     const auto before=p.f(F::legacy_text).text.size();
     if(p.traffic.present(p.f(F::legacy_transcript),p.f(F::legacy_text),p.f(F::legacy_status),
-                         p.f(F::legacy_receive_keys).checked)) {p.verification_status();++p.revision;}
+                         p.f(F::legacy_receive_keys).checked))++p.revision;
+    p.verification_status();
     p.validate_labels();
     if(before!=p.f(F::legacy_text).text.size())p.estimate();
     if(p.stations.publish())++p.revision;
@@ -609,7 +613,7 @@ void Controller::activate(C command) {
             p.close_labels();
             if(command==C::legacy_hide_messages)p.hidden=!p.hidden;
             else {p.blocked=!p.blocked;p.traffic.block_unsigned(p.blocked,p.f(F::legacy_transcript));p.stations.publish();}
-            p.presented.clear();p.overlay();++p.revision;return;
+            p.presented.clear();p.verification_status();p.overlay();++p.revision;return;
         }
         if(command==C::legacy_send_key||command==C::legacy_send_selected) {
             const auto signer=p.keys.signer();
@@ -712,7 +716,11 @@ void Controller::text_hover(std::size_t offset,std::uint64_t revision,F field) {
 const ui::FieldState& Controller::field(F field) const {return impl_->f(field);}
 void Controller::report_error(std::string error) {impl_->f(F::legacy_status).text=std::move(error);++impl_->revision;}
 std::uint64_t Controller::revision() const {return impl_->revision;}
-BitmapSource Controller::practice_bitmap() const {return impl_->exercise.plot.source();}
+BitmapSource Controller::practice_bitmap(unsigned height) const {
+    auto& p=*impl_;
+    if(p.exercise.plot.viewport(height)) {p.history_state();++p.revision;}
+    return p.exercise.plot.source();
+}
 std::uint64_t Controller::practice_revision() const {return impl_->exercise.plot.revision();}
 std::string Controller::practice_caption() const {return impl_->exercise.caption();}
 BitmapSource Controller::map_bitmap() const {return impl_->stations.bitmap();}
@@ -722,8 +730,9 @@ void Controller::map_click(unsigned x,unsigned y,unsigned width,unsigned height,
     auto& p=*impl_;
     if(!p.closing&&p.selected&&p.stations.click(x,y,width,height,revision)&&p.stations.publish())++p.revision;
 }
-BitmapSource Controller::bitmap() const {
+BitmapSource Controller::bitmap(unsigned height,bool detached) const {
     auto& p=*impl_;
+    if((!detached||!p.selected)&&p.waterfall.viewport(height)) {p.history_state();++p.revision;}
     if(p.presented.empty()||p.presented.back().revision()!=p.waterfall.revision()) {
         p.presented.push_back(p.waterfall);if(p.presented.size()>6)p.presented.pop_front();
     }

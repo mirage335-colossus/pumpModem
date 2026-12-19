@@ -404,7 +404,7 @@ void waterfall() {
     for(std::uint64_t i=111;i<=legacy_ui::Waterfall::retained_rows+10;++i)
         plot.update(samples,i,true,true,start+std::chrono::milliseconds(i*100));
     check(plot.history_size()==legacy_ui::Waterfall::retained_rows&&plot.scroll(10)&&
-          plot.pages_back()==10&&!plot.can_scroll_back()&&plot.live(),"Waterfall scrollback bound is incorrect");
+          plot.pages_back()==10&&plot.can_scroll_back()&&plot.scroll(100)&&!plot.can_scroll_back()&&plot.live(),"Waterfall scrollback bound is incorrect");
     check(paint(source,full_bitmap_request(256,96)).pixels()==before.pixels(),"New PCM mutated a retained bitmap");
     for(const bool mono:{false,true}) {
         auto request=full_bitmap_request(177,91,mono,true);const auto full=paint(source,request);BitmapImage split(177,91);

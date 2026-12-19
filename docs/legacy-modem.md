@@ -20,11 +20,14 @@ moves down. B appears above A, then C above B. Read the vertical text
 from bottom to top, or read the horizontal transcript. Decoders sometimes
 deliver several letters together, so their timing is approximate.
 
-Each line gets its own label. Fast text wraps into short strips near
-the carrier. Click any strip to tune to the original frequency. The
-orange signature or public-key data appears as it arrives, including
-the repeated labels on the air. A verified message gets its own blue
-copy with a white border when the packet completes.
+Each line travels in one column at its carrier. Concurrent messages can
+use adjacent columns. Click the text to tune to its original frequency.
+When the tuned receiver and the signal browser copy the same transmission,
+you should see the signature or public-key data once, in orange, including
+the repeated markers sent over the air. Before the first signature check,
+the status field shows how much unverified data has arrived. A verified
+message gets a separate blue copy with a white border. A long verified
+copy can use a second column.
 
 Choose **Read labels** to see a stationary, copyable list in place of
 the chat pane. It includes the complete retained labels, even for
@@ -42,14 +45,16 @@ map reports intact. Reception and any transmission in progress continue.
 
 Drag the scrollbar down for older rows or back to the top to follow
 live audio. The Console and monitor share the same position. Each wheel
-step moves three rows. Scroll down for older audio and up for newer
-audio. **Older** and **Newer** move one 96-row page. **Live** returns
+step moves three rows (96 ms). Scroll down for older audio and up for newer
+audio. **Older** and **Newer** move one visible page. **Live** returns
 to the newest page and reveals text received during inspection.
 The selected audio stays in place as new samples arrive, until it ages
-out of the ten previous pages. Each row represents about 100 ms.
-The ring holds 1056 rows including the live page. The plot retains up
+out of the 105.6 seconds of history (3300 rows including the live page).
+For PSK63, PSK125 and Olivia-4/2k, the live plot can spread the same audio
+over more pixels to make room for the letters. This scale stays fixed
+while you scroll. **Clear received** resets it. The plot retains up
 to 8192 filtered bytes per label, 640 labels and 256 KiB of text in total.
-Three dots at the end of a crowded strip indicate more text in **Read labels**.
+Three dots on a crowded verified message indicate more text in **Read labels**.
 
 Refine an estimated frequency by typing in **Carrier (Hz)**.
 Keep the signal within the 0–3900 Hz usable range and the physical device passband. FT8 and FT4 use the

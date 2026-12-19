@@ -145,8 +145,10 @@ struct Session::Impl {
                 continue;
             }
             decoded_end+=block.size();
-            if(receiver)receiver->push(block);
+            // Receiver callbacks publish text immediately. A snapshot with
+            // those bytes must already contain their corresponding PCM.
             samples(block);
+            if(receiver)receiver->push(block);
         }
         capture.request_stop();capture.join();
     }

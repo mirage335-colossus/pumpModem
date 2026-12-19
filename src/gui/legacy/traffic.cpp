@@ -18,8 +18,22 @@ bool same_channel(Config detected,Config tuned) {
         is_psk(tuned.mode)?psk_baud(tuned.mode):31.25;
     return std::abs(detected.carrier_hz-tuned.carrier_hz)<=spacing/4;
 }
+// MFSK discovery estimates can differ from a successfully tuned decoder by
+// more than a quarter tone. This only admits a text comparison. It does
+// not establish that the two decoders heard the same transmission.
+bool comparable_channel(Config detected,Config tuned) {
+    if(detected.mode!=tuned.mode)return false;
+    if(!is_mfsk(tuned.mode))return same_channel(detected,tuned);
+    const double spacing=double(mfsk_bandwidth(tuned.mode))/mfsk_tones(tuned.mode);
+    return std::abs(detected.carrier_hz-tuned.carrier_hz)<=spacing/2;
+}
 bool possible_packet(std::string_view line) {
     return coded.starts_with(line)||canonical.starts_with(line)||line.starts_with(coded)||line.starts_with(canonical);
+}
+std::string recent_wire(std::string_view preview,std::string_view bytes) {
+    if(bytes.size()>=64)return std::string(bytes.substr(bytes.size()-64));
+    preview=preview.substr(preview.size()-std::min(preview.size(),64-bytes.size()));
+    return std::string(preview)+std::string(bytes);
 }
 }
 Traffic::~Traffic() {close();if(worker_.joinable())worker_.join();}
@@ -27,7 +41,14 @@ void Traffic::reset_tuned() {
     // Capture gaps and direction changes discard the Morse timing context.
     // Keep an unfinished row separate without appending an empty last row.
     if(tuned_.config.mode==Mode::morse&&!tuned_.bytes.empty())separate_cw_=true;
-    tuned_={};tuned_record_=0;unpaired_.clear();
+    for(const auto& copy:pending_copies_) {
+        if(duplicate_tuned(copy.config,copy.wire,copy.arrival)==Copy::matching)continue;
+        const auto record=++record_serial_;label_tuned_=true;
+        chat(heading(copy.config),false,{},record);chat(copy.wire,false,{},record);
+    }
+    pending_copies_.clear();
+    tuned_={};tuned_record_=0;unpaired_.clear();tuned_wire_.clear();tuned_batches_.clear();
+    tuned_offset_=tuned_minimum_=0;
 }
 void Traffic::reset_reports(std::optional<ui::Field> source) {
     const auto reset=[&](Line& line) {
@@ -40,7 +61,9 @@ void Traffic::clear_received(ui::FieldState& transcript) {
     pending_.events.clear();
     presentation.clear_received(transcript);
     tuned_={};tracks_.clear();tuned_record_=0;separate_cw_=false;label_tuned_=false;
-    messages_.clear();unpaired_.clear();annotation_bytes_=0;
+    messages_.clear();unpaired_.clear();annotation_bytes_=0;tuned_wire_.clear();tuned_batches_.clear();
+    tuned_offset_=tuned_minimum_=0;
+    pending_copies_.clear();
     queue_.clear();notice_.clear();verification_.clear();verification_key_.clear();
     // A verification can already be running or waiting in result_. Let
     // admitted key handling finish, but keep its old text out of the view.
@@ -86,7 +109,7 @@ void Traffic::plot(Config config,std::string_view text,const std::string& key,st
                 if(first.segment!=arrival.segment||b-a>3*sample_rate)continue;
             } else if(now-it->seen>std::chrono::seconds(3))continue;
             const auto item=std::ranges::find(messages_,it->serial,&Annotation::serial);
-            if(item==messages_.end()||!same_channel(item->config,config))continue;
+            if(item==messages_.end()||!comparable_channel(item->config,config))continue;
             if(!item->text.starts_with(preview)&&!preview.starts_with(item->text))continue;
             *active=item->serial;
             unpaired_.erase(it);
@@ -122,10 +145,83 @@ void Traffic::queue(Config config,std::string wire,std::optional<Waterfall::Cloc
     queue_.push_back({config,std::move(wire),keys_.ring(),unterminated_at.value_or(Waterfall::Clock::now()),
                       unterminated_at.has_value()});
 }
-void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bool off_channel,Annotation::Arrival arrival) {
+void Traffic::remember_tuned(Config config,std::string_view bytes,Annotation::Arrival arrival) {
+    if(bytes.empty())return;
+    if(!comparable_channel(config,tuned_config_)||(!tuned_batches_.empty()&&
+       arrival.segment!=tuned_batches_.back().arrival.segment)) {
+        tuned_wire_.clear();tuned_batches_.clear();tuned_offset_=tuned_minimum_=0;
+    }
+    tuned_config_=config;tuned_seen_=Waterfall::Clock::now();
+    tuned_wire_+=bytes;tuned_batches_.push_back({tuned_offset_+tuned_wire_.size(),arrival});
+    constexpr std::size_t limit=65536;
+    if(tuned_wire_.size()>limit) {
+        // Drop a block at a time, preserving a useful suffix without
+        // reindexing every timestamp on each incoming character.
+        const auto remove=tuned_wire_.size()-limit/2;
+        tuned_wire_.erase(0,remove);
+        tuned_offset_+=remove;
+        while(!tuned_batches_.empty()&&tuned_batches_.front().end<=tuned_offset_)tuned_batches_.pop_front();
+    }
+    while(tuned_batches_.size()>4096) {
+        tuned_minimum_=tuned_batches_.front().end;
+        tuned_batches_.pop_front();
+    }
+}
+Traffic::Copy Traffic::duplicate_tuned(Config config,std::string_view bytes,Annotation::Arrival arrival,
+                                       std::string_view preview) const {
+    // Compare original received bytes. The display filter maps many wire
+    // characters to underscores and cannot establish duplicate reception.
+    constexpr std::size_t minimum=16;
+    if(preview.size()+bytes.size()<minimum||!comparable_channel(config,tuned_config_))return Copy::different;
+    // Locate the candidate with a short suffix, then compare the earlier
+    // bytes still in the ring. A common tail must not erase a different
+    // message. No allocation proportional to a growing key announcement.
+    const auto suffix=recent_wire(preview,bytes);
+    const std::string_view wire=suffix;
+    const auto omitted=preview.size()+bytes.size()-wire.size();
+    const auto begin=std::max(tuned_offset_,tuned_minimum_)-tuned_offset_;
+    for(auto at=tuned_wire_.find(wire.substr(0,minimum),begin);at!=std::string::npos;
+        at=tuned_wire_.find(wire.substr(0,minimum),at+1)) {
+        const auto available=std::min(wire.size(),tuned_wire_.size()-at);
+        if(std::string_view(tuned_wire_).substr(at,available)!=wire.substr(0,available))continue;
+        const auto earlier=std::min(omitted,at);
+        if(earlier<omitted&&!tuned_offset_)continue;
+        const auto start=omitted-earlier;
+        const auto preceding=std::string_view(tuned_wire_).substr(at-earlier,earlier);
+        const auto head=start<preview.size()?preview.substr(start,earlier):std::string_view{};
+        const auto body_start=start>preview.size()?start-preview.size():0;
+        if(!preceding.starts_with(head)||preceding.substr(head.size())!=bytes.substr(body_start,earlier-head.size()))continue;
+        const auto batch=std::ranges::lower_bound(tuned_batches_,tuned_offset_+at+available,{},&TunedBatch::end);
+        if(batch==tuned_batches_.end())continue;
+        const auto& observed=batch->arrival;
+        if(arrival.sample_end&&observed.sample_end) {
+            const auto [first,last]=std::minmax(arrival.sample_end,observed.sample_end);
+            if(arrival.segment!=observed.segment||last-first>3*sample_rate)continue;
+        } else if(Waterfall::Clock::now()-tuned_seen_>std::chrono::seconds(3))continue;
+        if(available==wire.size())return Copy::matching;
+        if(Waterfall::Clock::now()-tuned_seen_<std::chrono::seconds(3))return Copy::pending;
+    }
+    return Copy::different;
+}
+void Traffic::finish_copy(Line& line,Config config,Annotation::Arrival arrival,bool force) {
+    line.copy_pending=false;
+    if(line.relay||line.bytes.empty())return;
+    auto wire=line.preview+line.bytes;
+    const auto copy=duplicate_tuned(config,wire,arrival);
+    if(copy==Copy::matching)return;
+    if(copy==Copy::pending&&!force&&pending_copies_.size()<8) {
+        pending_copies_.push_back({config,std::move(wire),arrival,Waterfall::Clock::now()});
+        return;
+    }
+    line.relay=++record_serial_;label_tuned_=true;
+    chat(heading(config),false,{},line.relay);chat(wire,false,{},line.relay);
+}
+void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bool off_channel,Annotation::Arrival arrival,
+                   bool compare_tuned) {
     // Wire observations never inherit a verified identity. TextPresentation
     // applies the received-byte policy even to damaged or incomplete records.
     if(tuned&&!bytes.empty()) {
+        if(carries_signed_text(config.mode))remember_tuned(config,bytes,arrival);
         if(!tuned_record_) {
             tuned_record_=++record_serial_;
             if(std::exchange(label_tuned_,false))chat(heading(config),false,{},tuned_record_);
@@ -138,8 +234,19 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
     const auto show=[&] {
         if(line.discard)return;
         if(tuned&&!carries_signed_text(config.mode))return;
-        const auto source=tuned?Source::tuned:
-            !off_channel&&carries_signed_text(config.mode)?Source::browser:Source::independent;
+        if(!tuned&&compare_tuned&&duplicate_tuned(config,line.bytes,arrival,line.preview)==Copy::matching) {
+            // Discovery can join in the middle of a long attachment after
+            // a replay or an input overrun. Retire only a provisional label
+            // owned by this browser, never a shared or verified label.
+            const auto pending=std::ranges::find(unpaired_,line.annotation,&Unpaired::serial);
+            if(pending!=unpaired_.end()&&pending->source==Source::browser) {
+                const auto message=std::ranges::find(messages_,line.annotation,&Annotation::serial);
+                if(message!=messages_.end()) {annotation_bytes_-=message->text.size();messages_.erase(message);}
+                unpaired_.erase(pending);line.annotation=0;
+            }
+            return;
+        }
+        const auto source=tuned?Source::tuned:compare_tuned?Source::browser:Source::independent;
         const auto part=std::string_view(line.bytes).substr(line.plotted_from);
         plot(config,part,{},&line.annotation,{},arrival,source);
     };
@@ -157,7 +264,10 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
                     // correctable group. Try the current candidate off-thread
                     // and keep at most two isolated breaks for a later retry.
                     // Consecutive breaks finish or resynchronize the record.
-                    if(line.breaks&&line.tail==line.bytes.size()) {line={};continue;}
+                    if(line.breaks&&line.tail==line.bytes.size()) {
+                        if(off_channel&&compare_tuned)finish_copy(line,config,arrival);
+                        line={};continue;
+                    }
                     if(line.probed_bytes!=line.bytes.size())queue(config,line.bytes);
                     if(line.breaks<2&&line.bytes.size()<auth::protected_wire_limit) {
                         line.bytes+=c;line.tail=line.bytes.size();++line.breaks;
@@ -165,6 +275,7 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
                     }
                 }
                 else if(!line.plain&&line.bytes.starts_with(canonical)) {
+                    if(off_channel&&compare_tuned)finish_copy(line,config,arrival);
                     queue(config,std::move(line.bytes));
                 } else {
                     if(off_channel&&carries_signed_text(config.mode)) {
@@ -199,11 +310,16 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
                 line.probed_bytes=0;line.idle_probes=0;
             }
         }
-        if(off_channel&&!line.plain&&!line.relay&&(line.bytes==coded||line.bytes==canonical)) {
-            line.relay=++record_serial_;label_tuned_=true;
-            chat(heading(config),false,{},line.relay);
-            chat(line.preview,false,{},line.relay);line.preview.clear();
-            chat(line.bytes,false,{},line.relay);
+        if(off_channel&&!line.plain&&!line.relay&&(line.bytes.starts_with(coded)||line.bytes.starts_with(canonical))&&
+           (!compare_tuned||line.preview.size()+line.bytes.size()>=16)) {
+            const auto copy=compare_tuned?duplicate_tuned(config,line.bytes,arrival,line.preview):Copy::different;
+            line.copy_pending=copy==Copy::pending;
+            if(copy==Copy::different) {
+                line.relay=++record_serial_;label_tuned_=true;
+                chat(heading(config),false,{},line.relay);
+                chat(line.preview,false,{},line.relay);line.preview.clear();
+                chat(line.bytes,false,{},line.relay);
+            }
         }
         const bool first_plain=!line.plain&&(!carries_signed_text(config.mode)||!possible_packet(line.bytes));
         if(first_plain)line.plain=true;
@@ -218,7 +334,7 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
             }
         }
     }
-    if(!bytes.empty()) {line.config=config;line.last_byte=Waterfall::Clock::now();}
+    if(!bytes.empty()) {line.config=config;line.last_byte=Waterfall::Clock::now();line.arrival=arrival;}
     line.last=++sequence_;
     show();
 }
@@ -268,14 +384,25 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
         // After a monitor overrun their segment origins may differ.
         const auto end=session_segment&&snapshot.loss?0:detection.sample_end;
         const AudioSegment segment=session_segment?AudioSegment{*session_segment}:AudioSegment{snapshot.segment,true};
-        push(tracks_[id],config,detection.text,false,off_channel,{0,segment,end});
+        push(tracks_[id],config,detection.text,false,off_channel,{0,segment,end},
+             tuned_active&&comparable_channel(config,tuned));
     }
 }
 bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::FieldState& status,bool receive_keys,
                       Waterfall::Clock::time_point now) {
     bool changed=false;
+    for(auto it=pending_copies_.begin();it!=pending_copies_.end();) {
+        const auto copy=duplicate_tuned(it->config,it->wire,it->arrival);
+        if(copy==Copy::pending&&now-it->seen<std::chrono::seconds(3)) {++it;continue;}
+        if(copy!=Copy::matching) {
+            const auto record=++record_serial_;label_tuned_=true;
+            chat(heading(it->config),false,{},record);chat(it->wire,false,{},record);
+        }
+        it=pending_copies_.erase(it);
+    }
     auto check_idle=[&](Line& line) {
         if(now-line.last_byte<std::chrono::seconds(3))return;
+        if(line.copy_pending)finish_copy(line,line.config,line.arrival,true);
         if(!line.report.empty()) {
             stations_.receive(line.config,line.report);
             line.report.clear();
@@ -376,6 +503,25 @@ void Traffic::set_shellcode(bool value,ui::FieldState& transcript) {
 }
 void Traffic::block_unsigned(bool value,ui::FieldState& transcript) {
     blocked_=value;presentation.block_unsigned(value,transcript);stations_.block_unsigned(value);
+}
+std::string Traffic::receiving_status() const {
+    if(!verification_.empty()||hide_completion_)return {};
+    const auto progress=[](const Line& line) {
+        const auto prefix=line.bytes.starts_with("DPF1.-signature-.")?"signature":
+            line.bytes.starts_with("DPF1.-pubkey-.")?"public key":nullptr;
+        if(!prefix||line.discard)return std::string{};
+        const auto age=Waterfall::Clock::now()-line.last_byte;
+        return std::string(age<std::chrono::seconds(3)?"Receiving ":"Incomplete ")+prefix+" · "+
+            std::to_string(line.bytes.size())+" characters · unverified";
+    };
+    if(auto text=progress(tuned_);!text.empty())return text;
+    for(const auto& [id,line]:tracks_) {
+        auto text=progress(line);
+        if(text.empty())continue;
+        if(duplicate_tuned(line.config,line.bytes,line.arrival,line.preview)!=Copy::different)continue;
+        return text;
+    }
+    return busy_||!queue_.empty()?"Checking received signature or key · unverified":std::string{};
 }
 std::vector<Annotation> Traffic::annotations(bool hidden) {
     std::vector<Annotation> result(messages_.begin(),messages_.end());

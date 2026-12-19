@@ -381,6 +381,11 @@ struct Session::Impl {
         const bool label=!c.hide_label&&c.kind!=ui::Kind::label&&c.kind!=ui::Kind::toggle&&c.kind!=ui::Kind::action&&!label_text.empty();
         if(label){const int height=std::min(std::max(0,r.h-1),static_cast<int>(lines(label_text,r.w).size()));
             text({r.x,r.y,r.w,height},label_text,Tone::muted,selected,false,item.enabled);r.y+=height;r.h-=height;}
+        // Continuous terminal plots render a two-by-two sample grid per
+        // cell, after the title and caption have been removed.
+        if(bitmap&&c.wheel_down!=ui::Command::none&&!expanded)
+            bitmap=app.bitmap(c,static_cast<unsigned>(std::max(1,r.w*viewport.metrics.cell_width)),
+                static_cast<unsigned>(std::max(1,r.h-1)*2));
         if(c.pointer_coordinates&&bitmap)drawing_pointers[ui::document_control_identity(c)]={r,bitmap->revision};
         if(c.styled_text)drawing_pointers[ui::document_control_identity(c)]={r,state.text_cursor_end_revision};
         if(!item.menu.empty()) {text(r,"[ "+item.label+" v ]",Tone::accent,selected,false,item.enabled);return;}
@@ -537,7 +542,8 @@ struct Session::Impl {
             monitor_close={w/3,std::max(0,h-1),std::max(1,w/3),1};
             monitor_quarantine={2*w/3,std::max(0,h-1),std::max(1,w-2*w/3),1};
             text({0,0,w,1},monitor->title,Tone::accent);
-            const auto plot=app.bitmap(monitor->plot,static_cast<unsigned>(std::max(1,monitor_plot.w*viewport.metrics.cell_width)));
+            const auto plot=app.bitmap(monitor->plot,static_cast<unsigned>(std::max(1,monitor_plot.w*viewport.metrics.cell_width)),
+                static_cast<unsigned>(monitor_plot.h*2),true);
             drawing_monitor={monitor_plot,plot.revision};
             primitive(Primitive::Kind::bitmap,monitor_plot,{},Tone::normal,false,false,true,false,plot.source);
             if(track_width) {
@@ -625,7 +631,8 @@ struct Session::Impl {
             const auto found=std::find_if(items.begin(),items.end(),[&](const auto& item){return ui::document_control_identity(item.control)==*expanded;});
             if(found!=items.end()) {
                 fill({0,header_height,columns(),std::max(1,rows()-header_height-1)});
-                const auto plot=app.bitmap(found->control,static_cast<unsigned>(std::max(1,viewport.width)));
+                const auto plot=app.bitmap(found->control,static_cast<unsigned>(std::max(1,viewport.width)),
+                    static_cast<unsigned>(std::max(1,rows()-header_height-3)*2));
                 expanded_revision=plot.revision;
                 text({0,header_height,columns(),1},plot.title,Tone::muted);
                 primitive(Primitive::Kind::bitmap,{0,header_height+1,columns(),std::max(1,rows()-header_height-3)},{},Tone::normal,false,false,true,false,plot.source);

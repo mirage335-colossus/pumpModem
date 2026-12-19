@@ -77,7 +77,7 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::bitmap,Field::count,"Waterfall",Slot::legacy_waterfall);c.bitmap=Bitmap::legacy_waterfall;
             c.pointer_coordinates=true;
             c.wheel_up=Command::legacy_wheel_newer;c.wheel_down=Command::legacy_wheel_older;
-            c.help="Scroll through ten pages of audio history. Click a chat message to tune. Time, beacon and squelch labels are receive-only.";return c;}(),
+            c.help="Scroll through up to 105.6 seconds of audio history. Click a chat message to tune. Time, beacon and squelch labels are receive-only.";return c;}(),
         [] {auto c=placed(Kind::scrollbar,Field::legacy_history_scroll,"Waterfall history",Slot::legacy_history_scroll,
                 Page::console,"Drag down for older audio. Return to the top to follow live audio.");
             c.hide_label=true;c.prominent_scrollbar=true;c.purpose=ControlPurpose::presentation;

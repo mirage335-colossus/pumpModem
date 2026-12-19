@@ -501,6 +501,9 @@ struct BitmapView : theme::RevBox {
     unsigned sample_width() const {
         return static_cast<unsigned>(pixel_rect().w);
     }
+    unsigned sample_height() const {
+        return static_cast<unsigned>(pixel_rect().h);
+    }
     void computePrimitives(re::Event& e) override {
         re::Box::computePrimitives(e);
         const float dpi=scale();
@@ -980,7 +983,7 @@ public:
             const auto& state=application.field(presentation.readout);
             readout->apply(state.text,state.text_cursor_end_revision,state.text_history_revision);
         }
-        const auto next=application.bitmap(presentation.plot,plot->sample_width());
+        const auto next=application.bitmap(presentation.plot,plot->sample_width(),plot->sample_height(),true);
         if(next.revision!=plot->revision)plot->set(next.source,next.revision);
         caption->content=next.caption;
         caption->style->text.color=theme::rev_color(theme::text_rgb(next.caption_tone,theme::rev_color_enabled,true));
@@ -1825,7 +1828,7 @@ public:
         for(auto& binding:target)if(binding.bitmap) {
             const auto geometry=application.control_layout(binding.control,details.size.width,details.size.height,controls);
             if(!ui::drawable(geometry.widget))continue;
-            const auto presentation=application.bitmap(binding.control,binding.bitmap->sample_width());
+            const auto presentation=application.bitmap(binding.control,binding.bitmap->sample_width(),binding.bitmap->sample_height());
             if(binding.presentation.update_bitmap(binding.control.bitmap,presentation.revision))binding.bitmap->set(presentation.source,presentation.revision);
             if(binding.label)binding.label->content=presentation.title;
             if(binding.caption) {

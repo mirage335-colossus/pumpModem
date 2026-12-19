@@ -402,7 +402,8 @@ struct Session::Impl {
     }
     void render_item(int index) {
         auto& item=items[index];const auto& c=item.control;const auto view=app.control(c);const auto& state=view.state;const auto& geometry=item.geometry;
-        const auto plot=c.kind==ui::Kind::bitmap?std::optional{app.bitmap(c,static_cast<unsigned>(std::max(1,geometry.widget.w)))}:std::nullopt;
+        const auto plot=c.kind==ui::Kind::bitmap?std::optional{app.bitmap(c,
+            static_cast<unsigned>(std::max(1,geometry.widget.w)),static_cast<unsigned>(std::max(1,geometry.widget.h)))}:std::nullopt;
         if(c.pointer_coordinates&&plot)drawing_pointers[identity(item)]={geometry.widget,plot->revision};
         if(c.styled_text)drawing_pointers[identity(item)]={geometry.widget,state.text_cursor_end_revision};
         const auto& label=plot&&!plot->title.empty()?plot->title:item.label;
@@ -774,7 +775,7 @@ struct Session::Impl {
             monitor_quarantine={w/2,h-bar,std::max(1,w-w/2-4),bar-2};
             fill({0,0,w,h},false,false,false,true,Fill::canvas);
             text({8,2,std::max(1,w-16),bar},monitor->title,Tone::accent);
-            const auto plot=app.bitmap(monitor->plot,static_cast<unsigned>(monitor_plot.w));
+            const auto plot=app.bitmap(monitor->plot,static_cast<unsigned>(monitor_plot.w),static_cast<unsigned>(monitor_plot.h),true);
             drawing_monitor={monitor_plot,plot.revision};
             primitive(Primitive::Kind::bitmap,monitor_plot,{},Tone::normal,false,false,true,false,plot.source);
             const auto thumb=ui::scrollbar_layout(monitor_scroll.h,12,monitor->history);

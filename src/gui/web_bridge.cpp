@@ -324,13 +324,13 @@ struct Bridge::Impl {
         }
         out<<']';
         if(c.kind==ui::Kind::bitmap) {
-            const auto picture=app.bitmap(c,static_cast<unsigned>(std::clamp(layout.caption.w,1,640)));
+            const auto [w,h]=detail::bounded_bitmap_extent(layout.widget.w,layout.widget.h,c.wide_bitmap);
+            const auto picture=app.bitmap(c,static_cast<unsigned>(std::clamp(layout.caption.w,1,640)),static_cast<unsigned>(h));
             if(c.wide_bitmap)out<<",\"wideBitmap\":true";
             out<<",\"caption\":"<<json_string(picture.caption)<<",\"bitmap\":";
             this->picture(out,"control:"+std::to_string(id),picture.source,picture.revision,
                 layout.widget.w,layout.widget.h,c.wide_bitmap);
             if(c.pointer_coordinates) {
-                const auto [w,h]=detail::bounded_bitmap_extent(layout.widget.w,layout.widget.h,c.wide_bitmap);
                 auto& target=targets.at(id);target.pointer_revision=picture.revision;
                 target.pointer_width=static_cast<unsigned>(w);target.pointer_height=static_cast<unsigned>(h);
                 out<<",\"pointerCoordinates\":true,\"pointerRevision\":"<<identifier(picture.revision);
@@ -524,7 +524,10 @@ std::string Bridge::snapshot(int width,int height) {
     }
     body<<"],\"detachedMonitor\":";
     if(const auto monitor=s.app.detached_monitor()) {
-        const auto picture=s.app.bitmap(monitor->plot,640);
+        const auto picture=s.app.bitmap(monitor->plot,640,320,true);
+        // If the main plot is inactive this bitmap establishes the page
+        // height. Serialize the resulting range in this same snapshot.
+        const auto history=s.app.detached_monitor()->history;
         Impl::Target target;target.type=Impl::Target::Type::detached;target.control=monitor->plot;
         target.pointer_revision=picture.revision;target.pointer_width=640;target.pointer_height=320;
         const auto id=s.target("detached-monitor:"+identity(monitor->plot),target);
@@ -534,8 +537,8 @@ std::string Bridge::snapshot(int width,int height) {
             <<",\"quarantineLabel\":"<<json_string(monitor->quarantine_label)
             <<",\"quarantineEnabled\":"<<(monitor->quarantine_enabled?"true":"false")
             <<",\"caption\":"<<json_string(picture.caption)
-            <<",\"history\":{\"position\":"<<monitor->history.position
-            <<",\"maximum\":"<<monitor->history.maximum<<",\"page\":"<<monitor->history.page<<'}'
+            <<",\"history\":{\"position\":"<<history.position
+            <<",\"maximum\":"<<history.maximum<<",\"page\":"<<history.page<<'}'
             <<",\"wheelStep\":"<<ui::legacy_waterfall_wheel_rows
             <<",\"wheel\":{\"up\":"<<(monitor->plot.wheel_up!=ui::Command::none?"true":"false")
             <<",\"down\":"<<(monitor->plot.wheel_down!=ui::Command::none?"true":"false")<<'}'

@@ -1505,7 +1505,10 @@ private:
         for(auto* item:current_bindings()) {
             auto& b=*item;const auto& c=*b.control;
             if(b.bitmap&&b.bitmap->w()>0&&b.bitmap->h()>0) {
-                const auto presentation=application.bitmap(c,static_cast<unsigned>(std::max(1,widgets::bitmap_sample_extent(b.bitmap->x(),b.bitmap->w(),Fl::screen_scale(window->screen_num())))));
+                const auto scale=Fl::screen_scale(window->screen_num());
+                const auto presentation=application.bitmap(c,
+                    static_cast<unsigned>(std::max(1,widgets::bitmap_sample_extent(b.bitmap->x(),b.bitmap->w(),scale))),
+                    static_cast<unsigned>(std::max(1,widgets::bitmap_sample_extent(b.bitmap->y(),b.bitmap->h(),scale))));
                 if(b.presentation.update_bitmap(c.bitmap,presentation.revision))b.bitmap->set(presentation.source,presentation.revision);
                 label(b.label,presentation.title);label(b.caption,presentation.caption);b.caption->labelcolor(text_color(presentation.caption_tone,b.group->active_r()));
                 visible(b.caption,!presentation.caption.empty()&&b.caption->w()>0&&b.caption->h()>0);
@@ -1584,7 +1587,10 @@ private:
         }
         monitor_window->copy_label(next->title.c_str());
         monitor_scrollbar->apply(next->history);
-        const auto view=application.bitmap(next->plot,static_cast<unsigned>(std::max(1,monitor_bitmap->w())));
+        const auto scale=Fl::screen_scale(monitor_window->screen_num());
+        const auto view=application.bitmap(next->plot,
+            static_cast<unsigned>(std::max(1,widgets::bitmap_sample_extent(monitor_bitmap->x(),monitor_bitmap->w(),scale))),
+            static_cast<unsigned>(std::max(1,widgets::bitmap_sample_extent(monitor_bitmap->y(),monitor_bitmap->h(),scale))),true);
         if(opening||monitor_bitmap_revision!=view.revision) {
             monitor_bitmap_revision=view.revision;monitor_bitmap->set(view.source,view.revision);
         }

@@ -617,6 +617,8 @@ void signed_mode_roundtrips() {
         replace_input({});fixture::accelerated=false;
         legacy_ui::Controller rx([]{return true;});
         rx.select(F::legacy_profile,profile);
+        constexpr unsigned width=530,height=322;
+        rx.bitmap(height);
         rx.edit(F::legacy_keys_directory,receiver_dir.string());
         rx.selected(true);rx.activate(C::legacy_open_keys);
         until(rx,"loading receiver trust root",[&]{
@@ -628,12 +630,14 @@ void signed_mode_roundtrips() {
         replace_input(std::move(pcm));
         const auto deadline=std::chrono::steady_clock::now()+120s;
         std::optional<std::chrono::steady_clock::time_point> drained;
-        bool verified=false,complete_wire=false;
+        bool verified=false,complete_wire=false,saw_progress=false,checked_ribbon=false;
         std::size_t plotted=0,checks=0;
         auto next_check=std::chrono::steady_clock::now();
         while(std::chrono::steady_clock::now()<deadline) {
             rx.poll();
             const auto& transcript=rx.field(F::legacy_transcript);
+            const auto& progress=rx.field(F::legacy_verification).text;
+            saw_progress|=progress.starts_with("Receiving signature")&&progress.ends_with("unverified");
             verified=std::ranges::any_of(transcript.spans,[&](const auto& span) {
                 return !span.transmitted&&span.key==sender.id&&
                     transcript.text.substr(span.begin,span.end-span.begin).find(body)!=std::string::npos;
@@ -651,6 +655,24 @@ void signed_mode_roundtrips() {
                     }
                 }
                 rx.activate(C::legacy_read_labels);
+                if(!checked_ribbon&&plotted>150&&plotted+64<wire.size()) {
+                    // Exercise the actual Console-size receiving bitmap, not
+                    // just the list of retained messages.
+                    BitmapImage image(width,height);
+                    rx.bitmap(height).paint(full_bitmap_request(width,height,false,true),
+                        [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+                    const int carrier=int(std::lround(1500.*(width-1)/4000));
+                    std::array<bool,4> occupied{};
+                    for(unsigned y=9;y<height;++y)for(unsigned x=0;x<width;++x) {
+                        const auto* p=image.pixels().data()+3*(y*width+x);
+                        if(p[0]!=213||p[1]!=94||p[2])continue;
+                        check(std::abs(int(x)-carrier)<=11,"One live wire spread across several waterfall lanes");
+                        occupied[y*4/height]=true;
+                    }
+                    check(std::ranges::all_of(occupied,[](bool b){return b;}),
+                          "The receiving waterfall did not follow the long transmission");
+                    checked_ribbon=true;
+                }
             }
             if(verified&&complete_wire)break;
             bool done;
@@ -667,9 +689,12 @@ void signed_mode_roundtrips() {
             return !span.transmitted&&span.key.empty()&&
                 transcript.text.substr(span.begin,span.end-span.begin).find(body)!=std::string::npos;
         });
-        if(!verified||!preview||!complete_wire||checks<4) {
+        const auto header_at=transcript.text.find("DPF1.-signature-.");
+        const bool single=header_at!=transcript.text.npos&&header_at==transcript.text.rfind("DPF1.-signature-.");
+        if(!verified||!preview||!complete_wire||checks<4||!single||!saw_progress||!checked_ribbon) {
             std::ostringstream out;
             out<<profile<<" waterfall bytes="<<plotted<<'/'<<wire.size()<<" updates="<<checks<<" verified="<<verified<<" unsigned_preview="<<preview
+               <<" one_wire="<<single<<" receiving="<<saw_progress<<" single_lane="<<checked_ribbon
                <<" attachment="<<(transcript.text.find("DPF1.-signature-.")!=std::string::npos)
                <<" delimiter="<<(transcript.text.find('\n',transcript.text.find("DPF1."))!=std::string::npos)
                <<" status="<<rx.field(F::legacy_status).text

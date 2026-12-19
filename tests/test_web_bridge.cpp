@@ -87,9 +87,12 @@ void detached_monitor_history() {
     app.activate(ui::Command::legacy_monitor);
     web::Bridge bridge(app);
     const auto snapshot=bridge.snapshot();
+    const auto plot=app.detached_monitor()->plot;
+    const auto bounds=app.control_layout(plot,1000,760).widget;
+    const auto h=web::detail::bounded_bitmap_extent(bounds.w,bounds.h,plot.wide_bitmap).second;
     std::smatch id_match;
     check(std::regex_search(snapshot,id_match,std::regex(R"regex("detachedMonitor":\{"id":"([0-9]+)")regex"))&&
-          snapshot.find("\"history\":{\"position\":0,\"maximum\":0,\"page\":96}")!=std::string::npos,
+          snapshot.find("\"history\":{\"position\":0,\"maximum\":0,\"page\":"+std::to_string(h-9)+"}")!=std::string::npos,
           "Detached monitor did not expose its bounded history");
     const auto monitor=std::stoull(id_match[1].str());
     auto scroll=event(bridge,web::EventKind::scroll,monitor,1);
@@ -98,6 +101,9 @@ void detached_monitor_history() {
     check(!bridge.accept(scroll).accepted,"Negative detached history position accepted");
     scroll.sequence=3;scroll.amount=1;
     check(!bridge.accept(scroll).accepted,"Out-of-range detached history position accepted");
+    app.select(ui::Field::fast_mode,"fast");
+    check(bridge.snapshot().find("\"history\":{\"position\":0,\"maximum\":0,\"page\":311}")!=std::string::npos,
+          "Detached plot did not immediately size its page to its own 320-pixel viewport");
     app.close_detached_monitor();bridge.snapshot();
     scroll.sequence=4;scroll.amount=0;
     check(!bridge.accept(scroll).accepted,"Closed monitor accepted a stale history position");

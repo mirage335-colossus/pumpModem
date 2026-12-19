@@ -27,6 +27,7 @@ public:
     bool present(ui::FieldState& transcript,ui::FieldState& draft,ui::FieldState& status,bool receive_keys,
                  Waterfall::Clock::time_point now=Waterfall::Clock::now());
     const std::string& verification() const {return verification_;}
+    std::string receiving_status() const;
     void refresh_trust(ui::FieldState& transcript);
     void set_shellcode(bool enabled,ui::FieldState& transcript);
     void block_unsigned(bool enabled,ui::FieldState& transcript);
@@ -42,7 +43,8 @@ private:
         std::string preview; // Bounded off-channel prefix awaiting its attachment.
         legacy::Config config;
         std::chrono::steady_clock::time_point last_byte{};
-        bool plain=false,discard=false;
+        Annotation::Arrival arrival{};
+        bool plain=false,discard=false,copy_pending=false;
         std::uint64_t relay=0;
         unsigned breaks=0;
         std::size_t tail=0,plotted_from=0;
@@ -72,7 +74,22 @@ private:
         Annotation::Arrival first;
         Waterfall::Clock::time_point seen;
     };
-    void push(Line&,legacy::Config,std::string_view,bool tuned,bool off_channel=false,Annotation::Arrival arrival={});
+    struct TunedBatch {
+        std::uint64_t end;
+        Annotation::Arrival arrival;
+    };
+    enum class Copy {different,matching,pending};
+    struct PendingCopy {
+        legacy::Config config;
+        std::string wire;
+        Annotation::Arrival arrival;
+        Waterfall::Clock::time_point seen;
+    };
+    Copy duplicate_tuned(legacy::Config,std::string_view bytes,Annotation::Arrival,std::string_view preview={}) const;
+    void remember_tuned(legacy::Config,std::string_view,Annotation::Arrival);
+    void finish_copy(Line&,legacy::Config,Annotation::Arrival,bool force=false);
+    void push(Line&,legacy::Config,std::string_view,bool tuned,bool off_channel=false,Annotation::Arrival arrival={},
+              bool compare_tuned=false);
     void chat(std::string_view text,bool tx=false,const std::string& key={},std::uint64_t record=0);
     void plot(legacy::Config,std::string_view,const std::string& key={},std::uint64_t* active=nullptr,
               std::optional<Waterfall::Clock::time_point> received_at={},Annotation::Arrival arrival={},
@@ -90,6 +107,12 @@ private:
     std::map<std::pair<legacy::Mode,double>,Line> tracks_;
     std::deque<Annotation> messages_;
     std::deque<Unpaired> unpaired_;
+    std::string tuned_wire_;
+    std::uint64_t tuned_offset_=0,tuned_minimum_=0;
+    legacy::Config tuned_config_;
+    std::deque<TunedBatch> tuned_batches_;
+    std::deque<PendingCopy> pending_copies_;
+    Waterfall::Clock::time_point tuned_seen_{};
     std::size_t annotation_bytes_=0;
     std::deque<Packet> queue_;
     mutable execution::Mutex mutex_;

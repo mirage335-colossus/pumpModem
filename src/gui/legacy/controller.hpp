@@ -44,8 +44,8 @@ public:
     const ui::FieldState& field(ui::Field) const;
     void report_error(std::string);
     std::uint64_t revision() const;
-    BitmapSource bitmap() const;
-    BitmapSource practice_bitmap() const;
+    BitmapSource bitmap(unsigned height=0,bool detached=false) const;
+    BitmapSource practice_bitmap(unsigned height=0) const;
     std::uint64_t practice_revision() const;
     std::string practice_caption() const;
     BitmapSource map_bitmap() const;

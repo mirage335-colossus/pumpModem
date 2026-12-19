@@ -34,9 +34,9 @@ struct Annotation {
 class Waterfall {
 public:
     using Clock=std::chrono::steady_clock;
-    static constexpr std::size_t history_capacity=96;
-    static constexpr std::size_t scrollback_pages=10;
-    static constexpr std::size_t retained_rows=history_capacity*(scrollback_pages+1);
+    static constexpr int history_capacity=96; // Initial page before the first window layout.
+    static constexpr std::size_t row_samples=256;
+    static constexpr std::size_t retained_rows=3300; // 105.6 s at 8 kHz, independent of the visible duration.
     static constexpr std::size_t annotation_capacity=640;
     static constexpr std::size_t message_limit=legacy::auth::signed_text_limit;
     static constexpr std::size_t text_budget=256*1024;
@@ -45,7 +45,9 @@ public:
     bool update(std::span<const float>,std::uint64_t audio_revision,bool active,bool transmitting,Clock::time_point now=Clock::now(),
                 AudioSegment segment={},std::uint64_t sample_end=0);
     // Display text must already have passed the received-content policy.
-    void overlay(double carrier_hz,std::vector<Annotation> messages);
+    void overlay(double carrier_hz,std::vector<Annotation> messages,legacy::Mode mode=legacy::Mode::bpsk31);
+    bool viewport(unsigned height);
+    int page_size() const;
     // Coordinates are relative to the same bitmap extent used for painting.
     std::optional<Annotation> hit(unsigned x,unsigned y,unsigned width,unsigned height) const;
     BitmapSource source() const;
@@ -71,6 +73,7 @@ private:
     std::shared_ptr<const Frame> frame_;
     Clock::time_point last_update_{};
     std::uint64_t revision_=1,audio_revision_=0;
+    unsigned viewport_height_=0;
     bool have_audio_revision_=false;
     struct Drag {std::uint64_t row;int maximum,position;};
     std::optional<Drag> drag_;
