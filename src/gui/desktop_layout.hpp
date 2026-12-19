@@ -110,6 +110,7 @@ enum class Slot {
     legacy_practice_marks, legacy_practice_text, legacy_practice_status, legacy_practice_help,
     legacy_console_dial, legacy_history_scroll,
     legacy_practice_decoded, legacy_practice_waterfall, legacy_practice_scroll, legacy_verification, legacy_read_labels,
+    legacy_find_verified,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -748,27 +749,39 @@ struct DesktopLayout {
         const int legacy_plot_width=width-margin-legacy_plot_x;
         const int legacy_draft_height=std::clamp((legacy_body_bottom-legacy_body_y)/4,70,150);
         const int legacy_draft_y=legacy_body_bottom-legacy_draft_height;
-        legacy_row(height-80,{{Slot::legacy_device,legacy_width-350},
+        // On wider consoles the audio selectors fit under the draft.
+        // Put the signer beside them to give the spectrum another full
+        // row without shrinking the lettering or changing its time scale.
+        const bool share_audio_row=legacy_text_width>=590;
+        const int signer_bottom=share_audio_row?height-80+field_height:legacy_body_bottom;
+        legacy_row(height-80,{{Slot::legacy_device,(share_audio_row?legacy_text_width:legacy_width)-350},
                    {Slot::legacy_mono,140},{Slot::legacy_squelch,190}});
         const int verification_y=legacy_draft_y-draft_label_gap-field_height;
         out[Slot::legacy_transcript]={margin,legacy_body_y,legacy_text_width,verification_y-3-legacy_body_y};
         out[Slot::legacy_verification]={margin,verification_y,legacy_text_width,field_height};
         out[Slot::legacy_text]={margin,legacy_draft_y,legacy_text_width,legacy_draft_height};
         constexpr int history_bar_width=18;
-        out[Slot::legacy_waterfall]={legacy_plot_x,legacy_body_y,legacy_plot_width-history_bar_width-2,legacy_body_bottom-legacy_body_y-88};
+        out[Slot::legacy_waterfall]={legacy_plot_x,legacy_body_y,legacy_plot_width-history_bar_width-2,signer_bottom-legacy_body_y-88};
         out[Slot::legacy_history_scroll]={width-margin-history_bar_width,legacy_body_y,
             history_bar_width,out[Slot::legacy_waterfall].h};
-        const int history_y=legacy_body_bottom-85;
-        const int history_w=(legacy_plot_width-3*legacy_gap)/4;
-        out[Slot::legacy_older]={legacy_plot_x,history_y,history_w,action_height};
-        out[Slot::legacy_newer]={legacy_plot_x+history_w+legacy_gap,history_y,history_w,action_height};
-        out[Slot::legacy_live]={legacy_plot_x+2*(history_w+legacy_gap),history_y,history_w,action_height};
-        out[Slot::legacy_read_labels]={legacy_plot_x+3*(history_w+legacy_gap),history_y,history_w,action_height};
+        const int history_y=signer_bottom-85;
+        // Reserve room for each caption at the minimum window width.
+        constexpr std::array history_slots{Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,
+            Slot::legacy_find_verified,Slot::legacy_read_labels};
+        constexpr std::array history_min_widths{56,56,46,75,100};
+        constexpr int history_min_total=333;
+        const int extra=std::max(0,legacy_plot_width-4*legacy_gap-history_min_total);
+        int history_x=legacy_plot_x;
+        for(std::size_t i=0;i<history_slots.size();++i) {
+            const int w=history_min_widths[i]+extra/5+(int(i)<extra%5?1:0);
+            out[history_slots[i]]={history_x,history_y,w,action_height};
+            history_x+=w+legacy_gap;
+        }
         out[Slot::legacy_duration]={margin+legacy_text_width-225,legacy_draft_y-draft_label_gap,225,22};
         const int legacy_quarantine_width=std::min(186,legacy_plot_width/2);
-        out[Slot::legacy_hovered_key]={legacy_plot_x,legacy_body_bottom-field_height,
+        out[Slot::legacy_hovered_key]={legacy_plot_x,signer_bottom-field_height,
             legacy_plot_width-legacy_quarantine_width-legacy_gap,field_height};
-        out[Slot::legacy_quarantine_key]={width-margin-legacy_quarantine_width,legacy_body_bottom-action_height,
+        out[Slot::legacy_quarantine_key]={width-margin-legacy_quarantine_width,signer_bottom-action_height,
             legacy_quarantine_width,action_height};
         out[Slot::legacy_volume]={volume_x,height-31,volume_width,field_height};
         out[Slot::legacy_exclusive]={exclusive_x,height-31,exclusive_width,field_height};

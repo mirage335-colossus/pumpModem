@@ -37,10 +37,16 @@ public:
     bool ready_to_close() const;
     TextPresentation presentation;
 private:
+    struct Preview {
+        struct Part {std::uint64_t serial;std::size_t first,end;};
+        std::string wire;
+        std::vector<Part> parts;
+    };
     struct Line {
         std::string bytes;
         std::string report;
         std::string preview; // Bounded off-channel prefix awaiting its attachment.
+        Preview readable; // Exact prefix and labels from this decoder assembly.
         legacy::Config config;
         std::chrono::steady_clock::time_point last_byte{};
         Annotation::Arrival arrival{};
@@ -58,6 +64,7 @@ private:
         std::shared_ptr<legacy::auth::Keyring> ring;
         Waterfall::Clock::time_point received_at;
         bool unterminated=false;
+        Preview readable;
     };
     struct Result {
         legacy::Config config;
@@ -66,6 +73,7 @@ private:
         legacy::auth::ReceiveResult received;
         std::optional<std::vector<legacy::auth::KeyInfo>> inventory;
         bool unterminated=false;
+        Preview readable;
     };
     enum class Source {independent,tuned,browser};
     struct Unpaired {
@@ -95,7 +103,8 @@ private:
               std::optional<Waterfall::Clock::time_point> received_at={},Annotation::Arrival arrival={},
               Source source=Source::independent);
     void trim_annotations();
-    void queue(legacy::Config,std::string,std::optional<Waterfall::Clock::time_point> unterminated_at={});
+    void queue(legacy::Config,std::string,std::optional<Waterfall::Clock::time_point> unterminated_at={},const Preview* readable=nullptr);
+    std::vector<Annotation::TimingSource> timing_sources(const Preview&,std::string_view) const;
     Keys& keys_;
     Stations& stations_;
     std::uint64_t event_=0,serial_=0,segment_=0,sequence_=0,annotation_serial_=0;

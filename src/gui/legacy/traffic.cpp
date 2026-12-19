@@ -139,11 +139,37 @@ void Traffic::plot(Config config,std::string_view text,const std::string& key,st
     }
     trim_annotations();
 }
-void Traffic::queue(Config config,std::string wire,std::optional<Waterfall::Clock::time_point> unterminated_at) {
+void Traffic::queue(Config config,std::string wire,std::optional<Waterfall::Clock::time_point> unterminated_at,const Preview* readable) {
     if(queue_.size()>=8) {notice_="Legacy verification backlog full. Signed frame dropped.";return;}
     if(std::ranges::any_of(queue_,[&](const auto& packet){return packet.wire==wire;}))return;
     queue_.push_back({config,std::move(wire),keys_.ring(),unterminated_at.value_or(Waterfall::Clock::now()),
-                      unterminated_at.has_value()});
+                      unterminated_at.has_value(),readable?*readable:Preview{}});
+}
+std::vector<Annotation::TimingSource> Traffic::timing_sources(const Preview& preview,std::string_view body) const {
+    if(body.empty()||body.size()>auth::signed_text_limit||body.find('\0')!=body.npos||
+       preview.wire.empty()||preview.wire!=auth::readable_text(body))return {};
+    std::vector<Annotation::TimingSource> result;
+    std::size_t raw=std::string_view("-signed- SQIsign\n").size(),first=0,part=0;
+    while(first<body.size()) {
+        auto end=body.find_first_of("\r\n",first);
+        if(end==body.npos)end=body.size();
+        const auto raw_end=preview.wire.find_first_of("\r\n",raw);
+        if(raw_end==preview.wire.npos||raw_end-raw<end-first||raw_end-raw>end-first+1)return {};
+        const auto skip=raw_end-raw-(end-first);
+        if(std::string_view(preview.wire).substr(raw+skip,end-first)!=body.substr(first,end-first))return {};
+        if(end>first) {
+            while(part<preview.parts.size()&&preview.parts[part].first<raw)++part;
+            if(part==preview.parts.size())return {};
+            const auto& source=preview.parts[part];
+            if(!source.serial||source.first!=raw||source.end!=raw_end)return {};
+            const auto label=std::ranges::find(messages_,source.serial,&Annotation::serial);
+            if(label==messages_.end()||!label->key.empty()||label->text!=received_row_text(
+                    std::string_view(preview.wire).substr(raw,raw_end-raw),shellcode_))return {};
+            result.push_back({source.serial,first,end,skip});
+        }
+        raw=raw_end+1;first=end+1;
+    }
+    return result;
 }
 void Traffic::remember_tuned(Config config,std::string_view bytes,Annotation::Arrival arrival) {
     if(bytes.empty())return;
@@ -268,7 +294,7 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
                         if(off_channel&&compare_tuned)finish_copy(line,config,arrival);
                         line={};continue;
                     }
-                    if(line.probed_bytes!=line.bytes.size())queue(config,line.bytes);
+                    if(line.probed_bytes!=line.bytes.size())queue(config,line.bytes,{},&line.readable);
                     if(line.breaks<2&&line.bytes.size()<auth::protected_wire_limit) {
                         line.bytes+=c;line.tail=line.bytes.size();++line.breaks;
                         line.plotted_from=line.tail;line.annotation=0;continue;
@@ -276,8 +302,20 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
                 }
                 else if(!line.plain&&line.bytes.starts_with(canonical)) {
                     if(off_channel&&compare_tuned)finish_copy(line,config,arrival);
-                    queue(config,std::move(line.bytes));
+                    queue(config,std::move(line.bytes),{},&line.readable);
                 } else {
+                    auto readable=std::move(line.readable);
+                    if(line.bytes=="-signed- SQIsign") {
+                        readable={};readable.wire=line.bytes+c;
+                    } else if(!readable.wire.empty()) {
+                        if(line.plotted_from||readable.wire.size()+line.bytes.size()+1>2*auth::signed_text_limit+128||
+                           readable.parts.size()>=Waterfall::annotation_capacity)readable={};
+                        else {
+                            const auto first=readable.wire.size();
+                            readable.wire+=line.bytes+c;
+                            readable.parts.push_back({line.annotation,first,first+line.bytes.size()});
+                        }
+                    }
                     if(off_channel&&carries_signed_text(config.mode)) {
                         if(line.bytes=="-signed- SQIsign"||line.bytes.starts_with("-pubkey- "))
                             line.preview=line.bytes+c;
@@ -287,8 +325,9 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
                             else line.preview.clear();
                         }
                         auto prefix=std::move(line.preview);
-                        line={};line.preview=std::move(prefix);continue;
+                        line={};line.preview=std::move(prefix);line.readable=std::move(readable);continue;
                     }
+                    line={};line.readable=std::move(readable);continue;
                 }
             }
             line={};continue;
@@ -307,6 +346,7 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
             const auto suffix=std::string_view(line.bytes).substr(line.tail);
             if(suffix==coded||suffix==canonical) {
                 line.bytes.erase(0,line.tail);line.breaks=0;line.tail=0;line.plotted_from=0;
+                line.readable={};
                 line.probed_bytes=0;line.idle_probes=0;
             }
         }
@@ -413,7 +453,7 @@ bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::Field
         if(!closing_&&!line.plain&&!line.discard&&line.bytes.starts_with(coded)&&
            line.bytes.size()>line.tail&&line.bytes.size()!=line.probed_bytes&&line.idle_probes<2&&
            queue_.size()<8) {
-            queue(line.config,line.bytes,line.last_byte);
+            queue(line.config,line.bytes,line.last_byte,&line.readable);
             ++line.idle_probes;line.probed_bytes=line.bytes.size();
         }
     };
@@ -455,7 +495,10 @@ bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::Field
                 stations_.receive(completed->config,result.text,key,result.key_filename);
                 if(completed->unterminated)chat("\n");
                 chat(result.text,false,key);chat("\n",false,key);
+                const auto prior=annotation_serial_;
                 plot(completed->config,result.text,key,nullptr,completed->received_at);
+                if(!key.empty()&&annotation_serial_!=prior&&!messages_.empty())
+                    messages_.front().timing_sources=timing_sources(completed->readable,result.text);
             }
         }
     }
@@ -463,7 +506,7 @@ bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::Field
         auto packet=std::move(queue_.front());queue_.pop_front();
         if(packet.ring==keys_.ring()) {
             worker_=execution::Task([this,packet=std::move(packet),receive_keys](std::stop_token stop) mutable {
-                Result result{packet.config,packet.ring,packet.received_at,{},{},packet.unterminated};
+                Result result{packet.config,packet.ring,packet.received_at,{},{},packet.unterminated,std::move(packet.readable)};
                 if(packet.wire.starts_with(coded)) {
                     try {packet.wire=auth::recover(packet.wire);}
                     catch(const std::exception&) {result.received.notice="Signature or key data is incomplete or damaged.";}
@@ -494,7 +537,9 @@ void Traffic::refresh_trust(ui::FieldState& transcript) {
     }
     presentation.refresh_trust(trusted,transcript);
     stations_.refresh_trust(trusted);
-    for(auto& message:messages_)if(!message.key.empty()&&!trusted(message.key))message.key.clear();
+    for(auto& message:messages_)if(!message.key.empty()&&!trusted(message.key)) {
+        message.key.clear();message.timing_sources.clear();
+    }
 }
 void Traffic::set_shellcode(bool value,ui::FieldState& transcript) {
     if(shellcode_==value)return;

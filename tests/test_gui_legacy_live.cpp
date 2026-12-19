@@ -412,9 +412,12 @@ void signed_live() {
           "Live did not restore the scrollbar position");
     // The plotted annotation must carry the discovered physical frequency,
     // and clicking it must select that mode and carrier.
-    controller.bitmap();
-    const auto revision=controller.bitmap_revision();
     constexpr unsigned width=1024,height=1024;
+    controller.bitmap(height);
+    check(controller.enabled(C::legacy_find_verified),"Received signed label had no navigation target");
+    controller.activate(C::legacy_find_verified);
+    controller.bitmap(height);
+    const auto revision=controller.bitmap_revision();
     const unsigned x=static_cast<unsigned>(std::lround(off.carrier_hz*(width-1)/4000));
     bool found=false;
     for(unsigned y=9;y<height&&!found;++y) {
@@ -423,10 +426,13 @@ void signed_live() {
             controller.pointer(x,y,width,height,true,revision);found=true;
         }
     }
-    check(found,"Authenticated waterfall label was not hoverable");
+    check(found,"Authenticated waterfall text was not hoverable on the discovered carrier");
     check(controller.field(F::legacy_profile).selected=="bpsk125"&&
           std::abs(std::stod(controller.field(F::legacy_carrier).text)-off.carrier_hz)<5,
           "Clicking the signed label did not tune its physical carrier");
+    controller.activate(C::legacy_live);
+    check(controller.field(F::legacy_history_scroll).scroll.position==0,
+          "Returning from the signed words did not resume live labels");
     const auto& transcript=controller.field(F::legacy_transcript);
     const auto span=std::ranges::find(transcript.spans,peer.id,&ui::TextSpan::key);
     check(span!=transcript.spans.end(),"Signed chat lost its key span");
@@ -691,6 +697,32 @@ void signed_mode_roundtrips() {
         });
         const auto header_at=transcript.text.find("DPF1.-signature-.");
         const bool single=header_at!=transcript.text.npos&&header_at==transcript.text.rfind("DPF1.-signature-.");
+        if(verified&&preview&&complete_wire) {
+            check(rx.enabled(C::legacy_find_verified),"Verified body had no waterfall target");
+            rx.activate(C::legacy_find_verified);
+            // A complete signature took tens of seconds to transmit. A
+            // label placed at packet completion would still be near Live.
+            const int position=rx.field(F::legacy_history_scroll).scroll.position;
+            if(position<800)throw std::runtime_error(std::string(profile)+
+                " did not return to the original signed words, rows back="+std::to_string(position));
+            BitmapImage image(width,height);
+            rx.bitmap(height).paint(full_bitmap_request(width,height,false,true),
+                [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+            const int carrier=int(std::lround(1500.*(width-1)/4000));
+            unsigned blue=0,outline=0;
+            for(unsigned y=9;y<height;++y)for(unsigned x=0;x<width;++x) {
+                const auto* p=image.pixels().data()+3*(y*width+x);
+                if(p[0]==255&&p[1]==255&&p[2]==255&&int(x)==carrier-11)++outline;
+                if(p[0]!=0||p[1]!=114||p[2]!=178)continue;
+                check(std::abs(int(x)-carrier)<=11,"Verified text moved away from its carrier");
+                ++blue;
+            }
+            check(blue>40&&outline>=body.size()*7,"Verified history omitted the signed column");
+            rx.pointer(carrier,height/2,width,height,false,rx.bitmap_revision());
+            check(rx.field(F::legacy_hovered_key).text==sender.filename,"Signed history hover lost the sender");
+            rx.activate(C::legacy_live);
+            check(rx.field(F::legacy_history_scroll).scroll.position==0,"Live failed after finding verified text");
+        }
         if(!verified||!preview||!complete_wire||checks<4||!single||!saw_progress||!checked_ribbon) {
             std::ostringstream out;
             out<<profile<<" waterfall bytes="<<plotted<<'/'<<wire.size()<<" updates="<<checks<<" verified="<<verified<<" unsigned_preview="<<preview

@@ -60,6 +60,62 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Verified words at their original audio time, 18 December 2026
+
+The earlier single-transmission check below caught the scattered wire
+but missed a problem with its verified text. The 43-character sentence
+appeared in two columns at the end of the signature. A replay in the
+1244 × 800 FLTK Console reproduced the split. Even after removing the
+wrap, the 322-pixel plot clipped the last few letters. Placing the signer
+beside the audio selectors where space allows gives that same window a
+373-pixel plot. The full sentence fits in one column. Smaller views
+continue along the same column through scrollback.
+
+The receiver now associates the verified body with the original line
+identifiers only on an exact match to the sender's readable prefix.
+Tests cover repeated and quoted lines, a changed preview, a missing
+prefix, clearing and eviction. If a matched line later leaves the label
+cache it no longer reappears at completion. A separate off-tuned BPSK125
+run found the text 24 pixels to the left of the expected 2731.4 Hz
+carrier. A shared acquisition batch can put the header and first words
+at the same time. The words now take precedence before verification too.
+
+Raster checks compare the letters at their original audio positions
+before and after verification, including a frozen view, a second station,
+the unsigned filter and loss of trust. They check a continuous border,
+the first and last words and the signer's hover target. An early timing
+adjustment displaced a slower QPSK63 signal when Olivia-4/2k set the
+shared time scale. The final adjustment allows up to one character of
+spacing correction only at the signal's own fast scale. Decoder batches
+still limit the precision of this display.
+
+The desktop replays used one signed 1500 Hz signal, temporary trusted
+keys and generated audio delivered in 400-sample blocks every 50 ms.
+**Verified** returned to the words about 49 seconds back for Olivia-4/2k
+and 110 seconds back for QPSK63. The previous 105.6-second buffer could
+lose the start of the QPSK63 message before verification. The new ring
+holds 8192 spectra (262.144 seconds at the 32 ms hop, 8 MiB of bin
+values plus bookkeeping). Longer transmissions can still outlast it.
+One Olivia replay during parallel builds and tests reported an input
+overrun in the monitor while the tuned decoder verified the message.
+The final two desktop replays showed no overrun warning. The jump
+positions were 1524 rows for Olivia and 3427 for QPSK63. Both images
+showed one uninterrupted white outline around all 43 blue characters
+at the 1500 Hz marker, with the signature still orange in chat.
+The checks establish display behavior with these inputs. They do not
+measure the operator's acoustic path or qualify monitor capacity.
+
+An intermediate history assertion expected a white divider between
+two consecutive batches. The replacement checks every pixel with that
+former end cap removed, then checks the frozen image during new input.
+One interrupted suite supplied no pass. The complete rerun passed all
+37 Legacy tests and the separate contract group passed all 26. Six
+focused native checks and the live signed round trips also passed, as
+did the FLTK presentation and lifecycle checks, two web checks, three
+Rev component checks and five WebAssembly checks. The expanded expiry
+and check-mark assertions passed separately in both native builds.
+Interactive Rev and the Fast-only `wasm_live` test were outside this run.
+
 ### A single signed transmission on the receiving Console, 18 December 2026
 
 The earlier scrolling checks below passed even though one operator's

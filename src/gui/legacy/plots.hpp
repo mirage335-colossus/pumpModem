@@ -30,13 +30,22 @@ struct Annotation {
     // several spectrum rows even though it arrived at the GUI all at once.
     struct Arrival {std::size_t end;AudioSegment segment;std::uint64_t sample_end;};
     std::vector<Arrival> arrivals{};
+    // Only an independently verified body can borrow the timing of
+    // its own exact preview. The raw label never inherits a signer.
+    struct TimingSource {
+        std::uint64_t serial;
+        std::size_t first,end; // Half-open byte range in the recovered body.
+        std::size_t skip=0;    // Leading quote space in the on-air line.
+        bool operator==(const TimingSource&) const=default;
+    };
+    std::vector<TimingSource> timing_sources{};
 };
 class Waterfall {
 public:
     using Clock=std::chrono::steady_clock;
     static constexpr int history_capacity=96; // Initial page before the first window layout.
     static constexpr std::size_t row_samples=256;
-    static constexpr std::size_t retained_rows=3300; // 105.6 s at 8 kHz, independent of the visible duration.
+    static constexpr std::size_t retained_rows=8192; // 262.144 s at 8 kHz, including a typical signed QPSK63 exchange.
     static constexpr std::size_t annotation_capacity=640;
     static constexpr std::size_t message_limit=legacy::auth::signed_text_limit;
     static constexpr std::size_t text_budget=256*1024;
@@ -61,6 +70,8 @@ public:
     int maximum() const;
     int position() const;
     bool live();
+    bool has_verified() const;
+    bool find_verified();
     void clear();
     std::size_t pages_back() const;
     bool can_scroll_back() const;

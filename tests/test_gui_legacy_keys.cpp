@@ -311,10 +311,70 @@ void readable_attachment() {
               labels[labels.size()-2].text.find(changed?"JO21":"FN42")!=std::string::npos&&
               labels.back().key.empty()&&labels.back().text.starts_with("-signed-"),
               "Waterfall removed or relabelled an earlier unsigned observation");
+        check(changed?labels.front().timing_sources.empty():
+              labels.front().timing_sources.size()==1&&labels.front().timing_sources.front().serial==labels[2].serial&&
+              labels.front().timing_sources.front().first==0&&labels.front().timing_sources.front().end==message.size(),
+              "Verified waterfall timing was missing or borrowed from a changed preview");
         traffic.block_unsigned(true,transcript);stations.publish();
         check(transcript.text==std::string(message)+"\n"&&field(fields,F::legacy_map_list).records.size()==1&&
             field(fields,F::legacy_map_detail).text.find("FN42")!=std::string::npos,
             "Invalid location survived authenticated-only filtering");
+    }
+}
+
+void preview_timing_association() {
+    Scratch scratch;legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    keys.edit(F::legacy_keys_directory,text_path(scratch.directory));
+    keys.edit(F::legacy_callsign,"W1TIMING");keys.activate(C::legacy_generate_keys);settled(keys);
+    const auto signer=keys.signer();
+    for(const int scenario:{0,1,2,3,4,5}) {
+        const std::string message=scenario==0?"CQ REPEAT\nCQ REPEAT":
+            scenario==1?"-signed- quoted\nDPF1.quoted\nDPL1.quoted\n-pubkey- quoted":
+            scenario==5?"CQ\n\nEND":"CQ ORIGINAL";
+        legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+        ui::FieldState transcript,draft,status;
+        const auto frame=legacy::auth::on_air(keys.ring()->sign_text(signer,message));
+        const auto at=frame.find("\nDPF1.-signature-.")+1;
+        check(at>0,"Timing fixture could not find its attachment");
+        legacy::Snapshot audio;audio.audio_segment=8;
+        if(scenario!=2) {
+            audio.events={{1,false,frame.substr(0,at),{},0,16000}};
+            traffic.consume(audio,{});
+            if(scenario==3)traffic.clear_received(transcript);
+            if(scenario==4) {
+                // Remove all early labels while retaining this assembly.
+                legacy::MonitorSnapshot monitor;monitor.segment=9;
+                for(unsigned n=0;n<legacy_ui::Waterfall::annotation_capacity;++n) {
+                    monitor.detections={{{.carrier_hz=2500},"observation "+std::to_string(n),true}};
+                    traffic.consume(monitor,{},false);
+                }
+            }
+        }
+        audio.events={{scenario==2?1U:2U,false,frame.substr(at)+"\n\n\n",{},0,32000}};
+        traffic.consume(audio,{});
+        const auto deadline=legacy_ui::Waterfall::Clock::now()+std::chrono::seconds(10);
+        while((transcript.spans.empty()||transcript.spans.back().key.empty())&&legacy_ui::Waterfall::Clock::now()<deadline) {
+            execution::pump();traffic.present(transcript,draft,status,false);
+            execution::sleep_for(std::chrono::milliseconds(1));
+        }
+        const auto labels=traffic.annotations(false);
+        check(!labels.empty()&&labels.front().key==signer&&labels.front().text==received_row_text(message),
+              "Timing fixture lost its independently verified body");
+        const auto& sources=labels.front().timing_sources;
+        if(scenario>=2&&scenario<=4) {
+            check(sources.empty(),"A missing, cleared or discarded preview supplied verified timing");
+            continue;
+        }
+        check(sources.size()==(scenario==1?4U:2U),"Multiline body lost a preview timing source");
+        std::uint64_t previous=0;
+        for(const auto& source:sources) {
+            const auto raw=std::ranges::find(labels,source.serial,&legacy_ui::Annotation::serial);
+            check(raw!=labels.end()&&raw->key.empty()&&source.serial!=previous&&source.first<source.end&&
+                  raw->text.substr(source.skip)==received_row_text(std::string_view(message).substr(source.first,source.end-source.first))&&
+                  source.skip==(scenario==1?1U:0U),
+                  "Timing borrowed a different line, authenticated raw text, or lost quoting offsets");
+            previous=source.serial;
+        }
     }
 }
 
@@ -816,6 +876,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();clear_received();interrupted_observations();nearby_qpsk_labels();simultaneous_records();olivia_browser_alias();receiving_signature_status();observation_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();interrupted_observations();nearby_qpsk_labels();simultaneous_records();olivia_browser_alias();receiving_signature_status();observation_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

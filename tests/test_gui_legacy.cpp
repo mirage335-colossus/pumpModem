@@ -6,6 +6,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 using namespace datapump;
 using namespace datapump::gui;
 namespace {
@@ -50,7 +51,8 @@ void presentation_and_isolation() {
             }
         }
     }
-    check(actions==12&&editors==3&&plots==1&&app.enabled(C::legacy_clear_received),"Legacy console is missing its history, message, monitor or key actions");
+    check(actions==13&&editors==3&&plots==1&&app.enabled(C::legacy_clear_received)&&
+          !app.enabled(C::legacy_find_verified),"Legacy console is missing its history, message, monitor or key actions");
     app.activate(C::legacy_read_labels);
     check(app.control(control(F::legacy_labels)).visible&&!app.control(control(F::legacy_transcript)).visible&&
           app.field(F::legacy_labels).text=="No visible waterfall labels.","Label snapshot did not replace the transcript");
@@ -414,8 +416,45 @@ void waterfall() {
         check(full.pixels()==split.pixels(),"Waterfall damage painting differs from full rendering");
     }
 }
+void detached_history_warning() {
+    using C=ui::Command;using F=ui::Field;
+    // Feed the detached monitor directly without opening a physical device.
+    legacy_ui::Controller controller([]{return false;});
+    controller.selected(true);
+    controller.activate(C::legacy_monitor);
+    controller.selected(false);
+    controller.bitmap(20,true);
+    const auto observe=controller.observer();
+    observe({},8000);
+    const std::vector<float> samples(4096);
+    observe(samples,8000);
+    const auto wait=[&](const auto& ready) {
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(5);
+        do {
+            controller.poll();
+            if(ready())return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        } while(std::chrono::steady_clock::now()<deadline);
+        return false;
+    };
+    check(wait([&]{return controller.field(F::legacy_history_scroll).scroll.maximum>=2;}),
+          "Detached monitor did not publish audio history");
+    controller.seek_history(2);
+    observe(samples,1); // Unsupported input rate produces a real monitor warning.
+    check(wait([&] {
+        const auto caption=controller.bitmap_caption();
+        return caption.find("History")!=std::string::npos&&
+               caption.find("0.06 s back")!=std::string::npos&&
+               caption.find("Input rate unavailable")!=std::string::npos;
+    }),"Detached monitor warning obscured the history offset");
+    controller.seek_history(0);
+    check(controller.bitmap_caption().find("input rate unavailable")!=std::string::npos,
+          "Live monitor lost its input warning");
+    controller.close();
+    check(wait([&]{return controller.ready_to_close();}),"Detached monitor did not close");
+}
 }
 int main() {
-    try {radio_and_keying();audio_settings();presentation_and_isolation();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();deferred_ownership();waterfall();std::cout<<"Legacy GUI checks passed\n";}
+    try {radio_and_keying();audio_settings();presentation_and_isolation();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

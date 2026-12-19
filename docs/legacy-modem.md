@@ -25,9 +25,21 @@ use adjacent columns. Click the text to tune to its original frequency.
 When the tuned receiver and the signal browser copy the same transmission,
 you should see the signature or public-key data once, in orange, including
 the repeated markers sent over the air. Before the first signature check,
-the status field shows how much unverified data has arrived. A verified
-message gets a separate blue copy with a white border. A long verified
-copy can use a second column.
+the status field shows how much unverified data has arrived.
+
+When the signature verifies and the original words match exactly, the
+waterfall shows the verified words in blue with a single white border
+where you received them. The line continues in the same column even
+when it is longer than the screen. A small blue check marks the end of
+the signature. The signature data stays orange. Chat and **Read labels**
+keep the unverified reception and the verified copy separate.
+
+Choose **Verified** to go straight to the most recent visible verified
+message. If it fills more than one screen, start at the bottom and scroll
+up toward newer audio to read the rest. **Live** resumes following the
+receiver. Verification alone leaves your scroll position alone. If the
+original words were missing, different or already gone from history when
+the signature arrived, look for the verified words at the end of the packet.
 
 Choose **Read labels** to see a stationary, copyable list in place of
 the chat pane. It includes the complete retained labels, even for
@@ -49,12 +61,11 @@ step moves three rows (96 ms). Scroll down for older audio and up for newer
 audio. **Older** and **Newer** move one visible page. **Live** returns
 to the newest page and reveals text received during inspection.
 The selected audio stays in place as new samples arrive, until it ages
-out of the 105.6 seconds of history (3300 rows including the live page).
+out of about 4 minutes 22 seconds of history (8192 rows including the live page).
 For PSK63, PSK125 and Olivia-4/2k, the live plot can spread the same audio
 over more pixels to make room for the letters. This scale stays fixed
 while you scroll. **Clear received** resets it. The plot retains up
 to 8192 filtered bytes per label, 640 labels and 256 KiB of text in total.
-Three dots on a crowded verified message indicate more text in **Read labels**.
 
 Refine an estimated frequency by typing in **Carrier (Hz)**.
 Keep the signal within the 0–3900 Hz usable range and the physical device passband. FT8 and FT4 use the

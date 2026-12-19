@@ -35,15 +35,20 @@ It preserves drafts, tuning, keys, map reports and any transmission in progress.
 Each letter enters at the top and descends with its signal.
 Later letters appear above it. Read a vertical strip from bottom to top.
 Batch decoding makes the alignment approximate.
-Long messages and signature data use nearby strips.
+Each line stays in one column. If the received words match the signed
+message exactly, the verified words appear over their original audio.
+A check marks the end of the signature. Missing or different previews
+leave the verified copy at packet completion.
+Choose Verified to find the latest verified message. Scroll toward newer
+audio to follow a long line from its beginning.
 Read labels shows a snapshot of the complete retained labels in the
 transcript area. Choose Chat to return to the live transcript.
 The Console and monitor share a scroll position. Drag the scrollbar down
 to review earlier rows or to the top to follow live audio.
 Each wheel step moves three rows (96 ms). Older and Newer move one visible
-page through up to 105.6 seconds of audio. Live returns to the newest rows.
+page through up to 262 seconds of audio. Live returns to the newest rows.
 Faster modes can increase the vertical scale so an incoming signature
-stays in one column. Read labels shows the retained text in a stationary list.
+stays in one column.
 The estimated airtime includes signed framing when enabled. Device buffering
 and waiting for an FT slot take additional time.
 .PP

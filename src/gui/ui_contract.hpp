@@ -126,7 +126,7 @@ enum class Command {
     legacy_practice_key, legacy_practice_release, legacy_practice_dot, legacy_practice_dash,
     legacy_practice_clear, legacy_clear_received, legacy_practice_older, legacy_practice_newer,
     legacy_wheel_older, legacy_wheel_newer, legacy_practice_wheel_older, legacy_practice_wheel_newer,
-    legacy_read_labels
+    legacy_read_labels, legacy_find_verified
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

@@ -32,15 +32,27 @@ struct Label {
     int x,y,h;
     std::size_t annotation;
     int newest,count;
-    bool overflow=false;
+    bool confirmation=false;
+    bool cap_top=true,cap_bottom=true;
+};
+// The raw observation remains in the reader. Only its position is
+// reused on the plot, and all glyphs and hits come from the signed copy.
+struct Placement {
+    std::size_t content;
+    int shift=0;
+    int skip=0;
+    bool confirmation=false;
 };
 unsigned frequency_x(double hz,unsigned width) {
     if(width<2||!std::isfinite(hz))return 0;
     return static_cast<unsigned>(std::lround(std::clamp(hz,0.,4000.)*(width-1)/4000.));
 }
-bool displayable(const Annotation& message,std::uint64_t age) {
-    return message.visible&&!message.text.empty()&&age<Waterfall::retained_rows&&
+bool retained(const Annotation& message,std::uint64_t age) {
+    return !message.text.empty()&&age<Waterfall::retained_rows&&
         message.config.carrier_hz>=0&&message.config.carrier_hz<=4000;
+}
+bool displayable(const Annotation& message,std::uint64_t age) {
+    return message.visible&&retained(message,age);
 }
 // With a 32 ms spectrum hop, four pixels per row are exactly eight
 // pixels per Olivia-4/2k character. PSK varicode lengths vary. Use a
@@ -50,36 +62,45 @@ int text_speed(legacy::Mode mode) {
     if(legacy::psk_baud(mode)==62.5)return 2;
     return 1;
 }
-std::vector<Label> label_layout(const std::vector<Annotation>& messages,
-                               const Anchors& anchors,std::uint64_t current_row,
-                               int offset,int width,int height,int row_pixels) {
-    std::vector<Label> labels;
-    const int usable=height-marker_height;
-    if(width<strip_width||usable<glyph_w+2*padding)return labels;
-    // Keep the whole transmission in a single lane. Reserve its interval
-    // in audio coordinates, before clipping, so a one-row scroll never
-    // moves material sideways. Only simultaneous messages need more lanes.
-    struct Track {
-        std::size_t annotation;
-        int top,bottom;
-        std::vector<Label> parts;
-    };
+struct Track {
+    std::size_t annotation;
+    int top,bottom;
+    std::vector<Label> parts;
+};
+// Keep the whole line in one column. Compute vertical coordinates in
+// retained audio before clipping, so seeking never changes the layout.
+std::vector<Track> arrange(const std::vector<Annotation>& messages,const Anchors& anchors,
+                           const std::vector<Placement>& placement,std::uint64_t current_row,
+                           int offset,int row_pixels) {
     std::vector<Track> tracks;
-    const int capacity=(usable-2*padding)/glyph_w;
+    if(std::ranges::none_of(messages,&Annotation::visible))return tracks;
+
     for(std::size_t i=0;i<messages.size();++i) {
-        const auto& message=messages[i];
-        if(anchors[i].empty()||!displayable(message,current_row-anchors[i].back().row))continue;
+        const auto& use=placement[i];
+        const auto& message=messages[use.content];
+        if(use.confirmation||anchors[i].empty()||!retained(message,current_row-anchors[i].back().row))continue;
         Track track{i,0,0,{}};
+        // Slower signals on a shared, faster time scale have real gaps.
+        int slack=row_pixels>1&&row_pixels==text_speed(message.config.mode)?glyph_w:0;
         for(const auto& segment:std::views::reverse(anchors[i])) {
             const int end=segment.visible_end(offset);
-            if(end<=segment.first)continue;
+            const int first=std::max(segment.first,use.skip);
+            if(end<=first)continue;
             const auto age=current_row-segment.row;
             if(age>=Waterfall::retained_rows)break;
-            const int count=end-segment.first;
+            const int count=end-first;
             int top=int(age)*row_pixels;
+            bool joined=false;
             if(!track.parts.empty()) {
                 auto& newer=track.parts.back();
-                const int next=newer.y+newer.h-2*padding;
+                int next=newer.y+newer.h-2*padding;
+                // A callback can straddle a spectrum hop. Also, the last
+                // Olivia block can contain a letter and a line break.
+                // Allow at most one character of timing slack in total
+                // to close these false spaces without stretching a line.
+                if(track.parts.size()==1&&top>next&&top-next<=slack) {
+                    slack-=top-next;newer.y+=top-next;track.top=newer.y;next=top;
+                }
                 // Pack decoder bursts without overprinting. Small variations
                 // in callback timing should not split a word into boxes.
                 if(top<=next) {
@@ -92,10 +113,13 @@ std::vector<Label> label_layout(const std::vector<Annotation>& messages,
                 if(top<=next+glyph_w*2) {
                     top=std::max(top,newer.y+newer.h);
                     newer.h=top-newer.y;
+                    newer.cap_bottom=false;
+                    joined=true;
                 }
             } else track.top=top;
             const int h=count*glyph_w+2*padding;
-            track.parts.push_back({0,top,h,i,end-1,count});
+            track.parts.push_back({0,top,h,use.content,end-1+use.shift,count});
+            track.parts.back().cap_top=!joined;
             track.bottom=top+h;
         }
         if(!track.parts.empty())tracks.push_back(std::move(track));
@@ -124,6 +148,26 @@ std::vector<Label> label_layout(const std::vector<Annotation>& messages,
         }
         newer=&track;
     }
+    // Filtering the wire must not move the words at its line break.
+    // Hidden lines participate in timing only, never in hits or lane use.
+    std::erase_if(tracks,[&](const Track& track) {
+        return !messages[placement[track.annotation].content].visible;
+    });
+    return tracks;
+}
+std::vector<Label> label_layout(const std::vector<Annotation>& messages,const Anchors& anchors,
+                               const std::vector<Placement>& placement,std::uint64_t current_row,
+                               int offset,int width,int height,int row_pixels) {
+    std::vector<Label> labels;
+    if(width<strip_width||height-marker_height<glyph_w+2*padding)return labels;
+    auto tracks=arrange(messages,anchors,placement,current_row,offset,row_pixels);
+    // Acquisition can deliver the banner and the first words at the
+    // same sample. Give the words the carrier even before verification.
+    // Keep the banner readable beside them if the two overlap.
+    std::ranges::stable_partition(tracks,[&](const Track& track) {
+        const auto& raw=messages[track.annotation];
+        return !raw.key.empty()||raw.text!="-signed- SQIsign";
+    });
     std::vector<std::map<int,int>> occupied(width);
     const auto reserve=[&](int x,int top,int bottom) {
         for(int j=std::max(0,x-strip_width);j<std::min(width,x+strip_width+1);++j) {
@@ -136,10 +180,6 @@ std::vector<Label> label_layout(const std::vector<Annotation>& messages,
     };
     constexpr int pitch=strip_width+2;
     const int origin=marker_height-offset*row_pixels;
-    // A complete, independently verified body can arrive all at once.
-    // Allow one adjacent continuation after assigning all primary lanes.
-    // A streaming attachment never wraps sideways.
-    std::vector<Label> continuations;
     for(auto& track:tracks) {
         const auto& message=messages[track.annotation];
         const int x=std::clamp(int(frequency_x(message.config.carrier_hz,width))-strip_width/2,0,width-strip_width);
@@ -149,47 +189,28 @@ std::vector<Label> label_layout(const std::vector<Annotation>& messages,
             if(column<0||column+strip_width>width||!reserve(column,track.top,track.bottom))continue;
             for(auto part:track.parts) {
                 part.x=column;part.y+=origin;
-                if(track.parts.size()==1&&anchors[track.annotation].size()==1&&
-                   !message.key.empty()&&part.count>capacity) {
-                    auto remainder=part;
-                    if(part.count<=2*capacity) {
-                        // Balance a complete two-column message. Prefer the
-                        // nearest word boundary so a few letters don't hang
-                        // off the side of a full-height column.
-                        const int half=part.count/2;
-                        int split=half,distance=part.count;
-                        for(int i=part.count-capacity;i<=capacity;++i) {
-                            if(message.text[i-1]==' '&&std::abs(i-half)<distance) {
-                                split=i;distance=std::abs(i-half);
-                            }
-                        }
-                        remainder.count-=split;
-                        part.newest=split-1;part.count=split;
-                    } else {
-                        remainder.newest-=capacity;remainder.count=capacity;
-                        remainder.overflow=true;part.count=capacity;
-                    }
-                    remainder.h=remainder.count*glyph_w+2*padding;
-                    continuations.push_back(remainder);
-                    part.h=part.count*glyph_w+2*padding;
-                }
                 if(part.y>=height||part.y+part.h<=marker_height)continue;
                 labels.push_back(part);
             }
             break;
         }
     }
-    for(auto part:continuations) {
-        const auto top=part.y-origin;
-        const int side=part.x<(width-strip_width)/2?pitch:-pitch;
-        bool placed=false;
-        for(int x:{part.x+side,part.x-side}) {
-            if(x<0||x+strip_width>width||!reserve(x,top,top+part.h))continue;
-            part.x=x;
-            if(part.y<height&&part.y+part.h>marker_height)labels.push_back(part);
-            placed=true;break;
+    // A small check at the packet boundary remains hoverable and tunable.
+    // It takes no space from the signature or the original text. Place it
+    // in the clear space above the wire, or beside it on a busy channel.
+    for(std::size_t i=0;i<messages.size();++i) {
+        if(!placement[i].confirmation||anchors[i].empty())continue;
+        const auto& end=anchors[i].back();
+        const auto age=current_row-end.row;
+        if(!end.visible_end(offset)||!displayable(messages[i],age))continue;
+        const int x=std::clamp(int(frequency_x(messages[i].config.carrier_hz,width))-strip_width/2,0,width-strip_width);
+        const int top=int(age)*row_pixels-strip_width;
+        if(top+origin>=height||top+origin+strip_width<=marker_height)continue;
+        for(int at:{x,x+pitch,x-pitch}) {
+            if(at<0||at+strip_width>width||!reserve(at,top,top+strip_width))continue;
+            labels.push_back({at,top+origin,strip_width,i,0,0,true});
+            break;
         }
-        if(!placed)for(auto& label:labels)if(label.annotation==part.annotation)label.overflow=true;
     }
     return labels;
 }
@@ -218,6 +239,51 @@ struct Waterfall::Frame {
     std::uint64_t last_sample=0;
     std::vector<Annotation> messages;
     Anchors anchors;
+    std::vector<Placement> placement;
+    void bind_verified(const Frame& previous,const std::unordered_map<std::uint64_t,std::size_t>& prior) {
+        placement.clear();
+        std::unordered_map<std::uint64_t,std::size_t> index;
+        for(std::size_t i=0;i<messages.size();++i) {
+            placement.push_back({i});
+            if(messages[i].serial)index.emplace(messages[i].serial,i);
+        }
+        for(std::size_t i=0;i<messages.size();++i) {
+            const auto& body=messages[i];
+            if(body.key.empty()||body.timing_sources.empty())continue;
+            // Recheck that the referenced raw labels still exist and
+            // have not grown or changed since packet assembly. Never
+            // associate by searching the band for similar-looking text.
+            const auto available=[&](const Annotation::TimingSource& part) {
+                if(!part.serial||part.first>=part.end||part.end>body.text.size()||part.skip>1)return false;
+                const auto found=index.find(part.serial);
+                if(found==index.end())return false;
+                const auto j=found->second;
+                const auto& raw=messages[j];
+                return raw.key.empty()&&!raw.observation&&raw.config.mode==body.config.mode&&
+                    placement[j].content==j&&!anchors[j].empty()&&
+                    raw.text.size()==part.end-part.first+part.skip&&
+                    body.text.compare(part.first,part.end-part.first,raw.text,part.skip)==0;
+            };
+            if(!std::ranges::all_of(body.timing_sources,available)) {
+                // Once the original words leave the bounded label cache,
+                // do not resurrect them at a different time. Their signed
+                // copy still belongs in the reader and chat.
+                const auto was=prior.find(body.serial);
+                if(was!=prior.end()&&previous.placement[was->second].confirmation&&
+                   std::ranges::any_of(body.timing_sources,[&](const auto& part){return !index.contains(part.serial);}))
+                    placement[i].confirmation=true;
+                continue;
+            }
+            // When the preview had already expired at completion there
+            // are no original coordinates to inspect. Use the known
+            // completion instead, without inventing earlier spectrum.
+            const auto last=index.at(body.timing_sources.back().serial);
+            if(anchors[i].back().row>=anchors[last].back().row+Waterfall::retained_rows)continue;
+            for(const auto& part:body.timing_sources)
+                placement[index.at(part.serial)]={i,int(part.first)-int(part.skip),int(part.skip)};
+            placement[i].confirmation=true;
+        }
+    }
     std::uint64_t current_row=0;
     int offset=0,page_rows=history_capacity,row_pixels=1;
     int maximum() const {return std::max(0,int(rows.size())-page_rows);}
@@ -254,7 +320,7 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages,legac
         return a.config.mode==b.config.mode&&a.config.carrier_hz==b.config.carrier_hz&&
             a.config.squelch==b.config.squelch&&a.config.historical_search==b.config.historical_search&&
             a.text==b.text&&a.key==b.key&&a.serial==b.serial&&a.visible==b.visible&&a.updates==b.updates&&
-            a.observation==b.observation&&a.received_at==b.received_at;
+            a.observation==b.observation&&a.received_at==b.received_at&&a.timing_sources==b.timing_sources;
     };
     // Keep a constant time scale during inspection and through pauses.
     // A newly discovered faster signal can raise it once, never per byte.
@@ -318,6 +384,7 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages,legac
         }
     }
     next->carrier_hz=carrier_hz;next->messages=std::move(messages);
+    next->bind_verified(*frame_,prior);
     frame_=std::move(next);++revision_;
 }
 std::vector<Annotation> Waterfall::retained_labels() const {
@@ -336,7 +403,7 @@ std::vector<Annotation> Waterfall::retained_labels() const {
 }
 std::optional<Annotation> Waterfall::hit(unsigned x,unsigned y,unsigned width,unsigned height) const {
     if(x>=width||y<marker_height||y>=height||width>16384||height>16384)return {};
-    for(const auto& label:label_layout(frame_->messages,frame_->anchors,frame_->current_row,frame_->offset,width,height,frame_->row_pixels))
+    for(const auto& label:label_layout(frame_->messages,frame_->anchors,frame_->placement,frame_->current_row,frame_->offset,width,height,frame_->row_pixels))
         if(int(x)>=label.x&&int(x)<label.x+strip_width&&int(y)>=label.y&&int(y)<label.y+label.h)
             return frame_->messages[label.annotation];
     return {};
@@ -433,6 +500,38 @@ bool Waterfall::seek(int position,bool dragging) {
     frame_=std::move(updated);++revision_;return true;
 }
 bool Waterfall::live() {return seek(0);}
+bool Waterfall::has_verified() const {
+    for(std::size_t i=0;i<frame_->placement.size();++i) {
+        const auto& use=frame_->placement[i];
+        const auto& body=frame_->messages[use.content];
+        if(!use.confirmation&&!body.key.empty()&&
+           displayable(body,frame_->current_row-frame_->anchors[i].back().row))return true;
+    }
+    return false;
+}
+bool Waterfall::find_verified() {
+    const auto& f=*frame_;
+    int top=0,bottom=0;
+    std::optional<std::size_t> latest;
+    for(const auto& track:arrange(f.messages,f.anchors,f.placement,f.current_row,0,f.row_pixels)) {
+        const auto i=f.placement[track.annotation].content;
+        if(f.messages[i].key.empty())continue;
+        if(!latest||f.messages[i].serial>f.messages[*latest].serial) {
+            latest=i;top=track.top;bottom=track.bottom;
+        } else if(i==*latest) {
+            top=std::min(top,track.top);bottom=std::max(bottom,track.bottom);
+        }
+    }
+    if(!latest)return false;
+    // Center a short message. For a long one reveal the beginning near
+    // the bottom, so scrolling toward Live follows it in reading order.
+    const int page=f.page_rows*f.row_pixels;
+    const int y=bottom-top<page?(top+bottom-page)/2:bottom-page+padding;
+    const int position=std::clamp((y+f.row_pixels-1)/f.row_pixels,0,f.maximum());
+    // Explicit navigation also admits messages received during inspection.
+    const bool changed=live();
+    return seek(position)||changed;
+}
 void Waterfall::clear() {
     auto next=std::make_shared<Frame>();
     next->carrier_hz=frame_->carrier_hz;
@@ -472,7 +571,7 @@ BitmapSource Waterfall::source() const {
         const auto format=r.monochrome?PixelFormat::mono1:color?PixelFormat::rgb24:PixelFormat::gray8;
         const auto width=std::min(r.damage.width,r.width-r.damage.x),height=std::min(r.damage.height,r.height-r.damage.y);
         std::vector<unsigned char> row(pixel_row_bytes(width,format));
-        const auto labels=label_layout(frame->messages,frame->anchors,frame->current_row,frame->offset,r.width,r.height,frame->row_pixels);
+        const auto labels=label_layout(frame->messages,frame->anchors,frame->placement,frame->current_row,frame->offset,r.width,r.height,frame->row_pixels);
         const auto marker=frequency_x(frame->carrier_hz,r.width);
         constexpr unsigned bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
         for(unsigned y=r.damage.y;y<r.damage.y+height;++y) {
@@ -519,13 +618,14 @@ BitmapSource Waterfall::source() const {
                 const auto text=authenticated?theme::auth_text:theme::unsigned_text;
                 for(int x=label.x;x<label.x+strip_width;++x) {
                     const int dx=x-label.x,dy=int(y)-label.y;
-                    if(label.overflow&&dy==label.h-2&&(dx==5||dx==10||dx==15)) {
-                        ink(x,text,255);
-                    } else if(authenticated&&(dx==0||dy==0||dx+1==strip_width||dy+1==label.h)) {
+                    if(authenticated&&(dx==0||dx+1==strip_width||
+                       (dy==0&&label.cap_top)||(dy+1==label.h&&label.cap_bottom))) {
                         ink(x,theme::auth_outline,255);
                     } else {
                         unsigned coverage=0;
-                        if(dx>=padding&&dx<padding+glyph_h&&dy>=padding&&dy<padding+label.count*glyph_w) {
+                        if(label.confirmation) {
+                            if(dx>=4&&dx<=17&&std::abs(dy-(15-std::abs(dx-9)))<=1)coverage=255;
+                        } else if(dx>=padding&&dx<padding+glyph_h&&dy>=padding&&dy<padding+label.count*glyph_w) {
                             const int offset=dy-padding;
                             const auto ch=annotation.text[label.newest-offset/glyph_w];
                             coverage=glyph_coverage(static_cast<unsigned char>(ch),dx-padding,offset%glyph_w);

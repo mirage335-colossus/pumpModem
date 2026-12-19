@@ -572,6 +572,10 @@ void Controller::activate(C command) {
             scroll_history_rows(command==C::legacy_wheel_older?Waterfall::wheel_rows:-Waterfall::wheel_rows);return;
         }
         if(command==C::legacy_live) {seek_history(0);return;}
+        if(command==C::legacy_find_verified) {
+            if(p.waterfall.find_verified()) {p.history_state();++p.revision;}
+            return;
+        }
         if(command==C::legacy_read_labels) {
             if(p.f(F::legacy_labels).visible)p.close_labels();else p.open_labels();
             ++p.revision;return;
@@ -652,6 +656,7 @@ bool Controller::enabled(C command) const {
     if(!p.selected)return false;
     if(command==C::legacy_clear_received)return true;
     if(command==C::legacy_read_labels)return true;
+    if(command==C::legacy_find_verified)return p.waterfall.has_verified();
     if(command==C::legacy_practice_wheel_older)return p.practicing&&p.exercise.plot.can_scroll_back();
     if(command==C::legacy_practice_wheel_newer)return p.practicing&&p.exercise.plot.position()>0;
     if(command==C::legacy_wheel_older)return p.waterfall.can_scroll_back();
@@ -741,6 +746,24 @@ BitmapSource Controller::bitmap(unsigned height,bool detached) const {
 std::uint64_t Controller::bitmap_revision() const {return impl_->waterfall.revision();}
 std::string Controller::bitmap_caption() const {
     const auto& p=*impl_;
+    // A warning describes the live monitor even when the user is inspecting
+    // older audio. Keep the history position visible in that case too.
+    if(p.waterfall.position()) {
+        auto caption=p.waterfall.caption();
+        const auto& status=p.monitor_status;
+        std::string warning;
+        if(status.find("input interrupted or overrun")!=std::string::npos)warning="Input interrupted/overrun";
+        else if(status.find("text backlog exceeded")!=std::string::npos)warning="Text backlog exceeded";
+        else if(status.find("input rate unavailable")!=std::string::npos)warning="Input rate unavailable";
+        else if(status.find("decoding failed")!=std::string::npos)warning="Monitor decoding failed";
+        else if(status.find("capacity reached")!=std::string::npos)warning="Search capacity reached";
+        else if(p.detached&&!p.selected&&!status.empty()&&status!="Legacy monitor listening") {
+            constexpr std::string_view prefix="Legacy monitor ";
+            warning=status.starts_with(prefix)?status.substr(prefix.size()):status;
+        }
+        if(!warning.empty())caption+=" · "+warning;
+        return caption;
+    }
     if((p.monitor_loss||(p.detached&&!p.selected))&&!p.monitor_status.empty())return p.monitor_status;
     if(p.monitor_status.find("capacity")!=std::string::npos||p.monitor_status.find("overrun")!=std::string::npos)
         return p.monitor_status;

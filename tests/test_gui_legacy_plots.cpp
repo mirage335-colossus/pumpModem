@@ -58,6 +58,13 @@ void close_arrivals() {
             const auto a=position('A');
             line.text+="B";++line.updates;plot.overlay(1500,{line});
             check(position('A')>=a&&position('B')==11,"An append moved the earlier glyph up");
+            const auto joined=paint(plot.source(),width,height);
+            const int bottom=position('A')+8;
+            for(int y=10;y<=bottom;++y) {
+                check(pixel(joined,left-2,y,255,255,255)&&pixel(joined,left+19,y,255,255,255)&&
+                      !pixel(joined,left-1,y,255,255,255),
+                      "A short decoder gap broke the continuous outline or added an internal border");
+            }
             tick();
             const auto b=position('B'),older=position('A');
             line.text+="C";++line.updates;plot.overlay(1500,{line});
@@ -91,10 +98,16 @@ void falling_letters() {
     const auto live=paint(plot.source(),400,297);
     check(match(live,141,11,'D')&&match(live,141,19,'C')&&match(live,141,35,'B')&&match(live,141,59,'A'),
           "Arrival order or spacing changed across a batched decode");
-    check(plot.seek(24)&&paint(plot.source(),400,297).pixels()==pair.pixels(),
+    check(plot.seek(24),"Could not reach the original audio row");
+    const auto inspected=paint(plot.source(),400,297);
+    // Only the former end cap may differ. B now continues into CD
+    // immediately above the viewport, without a white divider.
+    auto expected=pair.pixels();
+    for(int x=140;x<160;++x)std::fill_n(expected.begin()+3*(9*400+x),3,0);
+    check(inspected.pixels()==expected,
           "Looking back did not recover the letters at their original audio rows");
     advance(12);line.text+="E";++line.updates;plot.overlay(1500,{line});
-    check(paint(plot.source(),400,297).pixels()==pair.pixels(),"Newly arriving text disturbed inspection");
+    check(paint(plot.source(),400,297).pixels()==inspected.pixels(),"Newly arriving text disturbed inspection");
     plot.live();
     check(match(paint(plot.source(),400,297),141,11,'E'),"Live did not show the newest letter");
     // A twelve-row gap is 12 pixels. Padding belongs to
@@ -216,24 +229,16 @@ void long_messages() {
     const auto first=paint(plot.source(),400,800);
     check(match(first,141,11,'Z')&&match(first,141,19,'B')&&!match(first,141,11,'A'),
         "The newest character must enter above earlier letters");
-    // A verified body delivered all at once gets one adjacent continuation.
-    message.text[8191-38]='Z';plot.overlay(1500,{message});
+    // A recovered body with no matching preview has a single known
+    // completion time. Clipping it must never create sideways copies.
     const auto compact=paint(plot.source(),400,320);
-    const auto wrapped=plot.hit(166,12,400,320);
-    check(match(compact,165,11,'Z')&&wrapped&&wrapped->key=="signer","Reflow lost the next strip");
+    check(match(compact,141,11,'Z')&&!plot.hit(166,12,400,320),"Verified fallback wrapped sideways");
     const auto narrow=paint(plot.source(),22,320);
     const auto last_strip=plot.hit(10,315,22,320);
-    check(pixel(narrow,10,315,0,114,178)&&last_strip&&last_strip->text==message.text,
-          "A crowded plot silently cut off a signed message or lost the overflow target");
+    check(pixel(narrow,0,315,255,255,255)&&last_strip&&last_strip->text==message.text,
+          "A narrow view lost the full signed hit target");
     const auto all=plot.retained_labels();
     check(all.size()==1&&all[0].key=="signer"&&all[0].text==message.text,"Full label snapshot lost text past the raster");
-    Waterfall verified;
-    verified.overlay(1500,{{{},"the quick brown fox jumps over the lazy dog","signer",1}});
-    const auto balanced=paint(verified.source(),530,322);
-    check(match(balanced,189,19,'x')&&match(balanced,213,11,'g')&&
-          verified.hit(198,160,530,322)&&verified.hit(222,160,530,322)&&
-          !verified.hit(198,202,530,322)&&!verified.hit(222,202,530,322),
-          "A verified sentence left a dangling fragment or split a word across columns");
     const auto saved=plot.source();
     message.visible=false;plot.overlay(1500,{message});
     check(plot.retained_labels().empty()&&!plot.hit(145,12,400,800),"Hidden continuation remained interactive");
@@ -344,6 +349,146 @@ void continuous_stream() {
         check(plot.retained_labels().size()==2&&plot.retained_labels().back().text.ends_with("NEW"),
               "Live lost a suffix received during inspection");
     }
+}
+void verified_positions() {
+    using datapump::legacy::Mode;
+    constexpr int width=530,height=322,x=198;
+    const std::string body="the quick brown fox jumps over the lazy dog";
+    for(const int batch:{1,2}) {
+        const auto mode=batch==1?Mode::qpsk63:Mode::olivia4_2000;
+        const int pitch=batch*2,delay=batch==1?3750:1536;
+        const int first=150,last=first+4*((int(body.size())-1)/batch);
+        const auto stamp=[](int row){return (row+1)*Waterfall::row_samples;};
+        Waterfall plot;plot.viewport(height);
+        const std::vector<float> pcm(stamp(last+delay));
+        plot.update(pcm,1,true,false,Waterfall::Clock::time_point{},7,pcm.size());
+        Annotation preview{{mode,1500},body,"",10};
+        for(int n=0;n<int(body.size());n+=batch)
+            preview.arrivals.push_back({std::min(body.size(),std::size_t(n+batch)),7,stamp(first+4*n/batch)});
+        // Callback boundaries may divide the last Olivia block's spare
+        // character cell between two adjacent four-pixel gaps.
+        if(batch==2)preview.arrivals[preview.arrivals.size()-2].sample_end+=Waterfall::row_samples;
+        Annotation wire{{mode,1500},"DPF1.-signature-.DATA","",11};
+        wire.arrivals={{wire.text.size(),7,stamp(last+delay-4)}};
+        Annotation other{{mode,3100},"OTHER","",12};
+        other.arrivals={{5,7,stamp(last)}};
+        plot.overlay(1500,{other,wire,preview},mode);
+        preview.arrivals.clear();wire.arrivals.clear();other.arrivals.clear();
+        check(!plot.has_verified()&&plot.seek(delay),"Unverified content enabled history navigation");
+        const auto original=plot.source();
+        const auto before=paint(original,width,height);
+        const auto plain=plot.hit(x,14+(batch-1)*8,width,height);
+        check(plain&&plain->key.empty(),"Plaintext was missing or began with trust");
+        Annotation canonical{{mode,1500},body,"trusted",13};
+        canonical.timing_sources={{10,0,body.size()}};
+        plot.overlay(1500,{canonical,other,wire,preview},mode);
+        const auto now=paint(plot.source(),width,height);
+        const auto neighbour=plot.hit(410,14,width,height);
+        check(plot.has_verified()&&plot.position()==delay&&neighbour&&neighbour->text=="OTHER",
+              "Verification moved the inspected signal or a second station");
+        check(paint(original,width,height).pixels()==before.pixels(),"Verification changed a historical bitmap revision");
+        const auto compare=[&](const BitmapImage& image,int offset) {
+            int seen=0;
+            for(int n=0;n<int(body.size());++n) {
+                const int last_in_batch=(n/batch+1)*batch-1;
+                const int y=11+(last-first-4*(n/batch)-(offset-delay))*pitch+8*(last_in_batch-n);
+                if(y<9||y+8>height)continue;
+                const auto hit=plot.hit(x,y,width,height);
+                check(match(image,x-9,y,body[n])&&hit&&hit->key=="trusted"&&hit->text==body,
+                      "One verified sentence lost its original timing, reading order or signer");
+                check(!plot.hit(x-24,y,width,height)&&!plot.hit(x+24,y,width,height),
+                      "The verified message was repeated or split across columns");
+                ++seen;
+            }
+            check(seen>30,"The sentence was not reachable in this viewport");
+        };
+        compare(now,delay);
+        for(int y=9;y<height;++y)for(int dx=-9;dx<=8;++dx) {
+            if(pixel(before,x+dx,y,213,94,0))
+                check(pixel(now,x+dx,y,0,114,178),"Authentication moved a letter off its original audio pixel");
+        }
+        check(plot.live(),"Live failed after inspection");
+        const auto wire_hit=plot.hit(x,9+4*pitch+3,width,height);
+        check(wire_hit&&wire_hit->key.empty(),"An orange signature byte disappeared or inherited trust");
+        check(!plot.hit(x-24,80,width,height)&&!plot.hit(x+24,80,width,height),
+              "A second sentence was drawn alongside the signature");
+        check(plot.find_verified()&&plot.position()>delay,"Verified did not find the original first word");
+        compare(paint(plot.source(),width,height),plot.position());
+        // The wider 1244 x 800 Console has room to show all 43 letters.
+        constexpr int tall=373;
+        plot.viewport(tall);
+        plot.find_verified();
+        const auto full=paint(plot.source(),width,tall);
+        for(int n=0;n<int(body.size());++n) {
+            const int last_in_batch=(n/batch+1)*batch-1;
+            const int y=11+(last-first-4*(n/batch)-(plot.position()-delay))*pitch+8*(last_in_batch-n);
+            check(y>=11&&y+8<=tall-2&&match(full,x-9,y,body[n]),"Verified clipped the sentence in the desktop view");
+        }
+        plot.viewport(height);plot.find_verified();
+        preview.visible=wire.visible=false;
+        plot.overlay(1500,{canonical,other,wire,preview},mode);
+        compare(paint(plot.source(),width,height),plot.position());
+        canonical.key.clear();canonical.timing_sources.clear();canonical.visible=false;
+        plot.overlay(1500,{canonical,other,wire,preview},mode);
+        check(!plot.has_verified()&&!plot.hit(x,150,width,height),"A revoked key left a trusted hover or jump target");
+        preview.visible=true;plot.overlay(1500,{other,wire,preview},mode);
+        const auto untrusted=plot.hit(x,150,width,height);
+        check(untrusted&&untrusted->key.empty(),"A raw preview disappeared or acquired permanent trust");
+    }
+}
+void verified_line_breaks() {
+    using datapump::legacy::Mode;
+    constexpr int width=530,height=322,x=198;
+    Waterfall plot;plot.viewport(height);
+    const std::vector<float> pcm(200*Waterfall::row_samples);
+    plot.update(pcm,1,true,false,Waterfall::Clock::time_point{},3,pcm.size());
+    Annotation banner{{Mode::olivia4_2000,1500},"-signed- SQIsign","",1};
+    Annotation body{banner.config,"CQ TEST","",2};
+    Annotation wire{banner.config,"DP","",3};
+    Annotation canonical{banner.config,body.text,"trusted",4};
+    canonical.timing_sources={{body.serial,0,body.text.size()}};
+    for(auto* line:{&body,&banner,&wire})line->arrivals={{line->text.size(),3,
+        (line==&wire?161U:160U)*Waterfall::row_samples}};
+    plot.overlay(1500,{wire,body,banner},banner.config.mode);
+    const auto plain=plot.hit(x,195,width,height);
+    check(plain&&plain->text==body.text&&plain->key.empty(),"An acquisition banner displaced the received words");
+    plot.overlay(1500,{canonical,wire,body,banner},banner.config.mode);
+    const auto before=paint(plot.source(),width,height);
+    const auto hit=plot.hit(x,195,width,height);
+    const auto checkmark=plot.hit(x,14,width,height);
+    check(hit&&hit->key=="trusted"&&(!checkmark||checkmark->key.empty()),
+          "The signing header displaced the verified words or verification repainted them at completion");
+    wire.visible=body.visible=banner.visible=false;
+    plot.overlay(1500,{canonical,wire,body,banner},banner.config.mode);
+    const auto blocked=paint(plot.source(),width,height);
+    for(int y=185;y<245;++y)for(int dx=-11;dx<=10;++dx) {
+        const auto i=3*(y*width+x+dx);
+        check(std::equal(before.pixels().begin()+i,before.pixels().begin()+i+3,blocked.pixels().begin()+i),
+              "Blocking the adjacent attachment moved a verified line");
+    }
+    plot.overlay(1500,{canonical,wire},banner.config.mode);
+    check(!plot.hit(x,14,width,height)&&!plot.has_verified(),
+          "Eviction redrew an old sentence at the time of packet completion");
+    const auto labels=plot.retained_labels();
+    check(labels.size()==1&&labels.front().key=="trusted","Eviction erased the independent verified copy");
+    plot.update(pcm,2,true,false,Waterfall::Clock::time_point{},3,pcm.size()+12*Waterfall::row_samples);
+    const auto tick=plot.hit(x,45,width,height);
+    check(tick&&tick->key=="trusted"&&tick->config.carrier_hz==1500&&
+          !plot.hit(x,58,width,height)&&!plot.hit(x,34,width,height),
+          "The small completion check lost its signer, carrier or bounds");
+
+    // If the preview was already older than the ring when the packet
+    // finished, show the verified body exactly once at completion.
+    Waterfall expired;expired.viewport(height);
+    body.visible=true;body.arrivals.clear();
+    expired.overlay(1500,{body},body.config.mode);
+    const std::vector<float> history((Waterfall::retained_rows+1)*Waterfall::row_samples);
+    expired.update(history,1,true,false,Waterfall::Clock::time_point{},4,history.size());
+    expired.overlay(1500,{canonical,body},body.config.mode);
+    const auto fallback=expired.hit(x,14,width,height);
+    check(expired.has_verified()&&fallback&&fallback->text==body.text&&fallback->key=="trusted"&&
+          match(paint(expired.source(),width,height),x-9,11,'T'),
+          "A late verification borrowed expired geometry or lost the recovered message");
 }
 void adjacent_lines() {
     // A line break and the first byte(s) of the next line can be
@@ -488,18 +633,20 @@ void history() {
     check(plot.hit(145,12,400,320)->text=="LIVE","Live label not restored");
     auto oldest=fresh;oldest.serial=3;oldest.text=std::string(96,'X');oldest.key="oldest signer";
     plot.overlay(1500,{oldest});
-    push(206,3405);
+    push(206,205+Waterfall::retained_rows-100);
     check(plot.history_size()==Waterfall::retained_rows,"History retention bound incorrect");
-    check(plot.maximum()==3204,"A long message extended the scrollbar past the audio boundary");
-    plot.seek(3204);
+    const int limit=Waterfall::retained_rows-96;
+    check(plot.maximum()==limit,"A long message extended the scrollbar past the audio boundary");
+    plot.seek(limit);
     const auto label=plot.hit(145,12,400,320);
     check(label&&label->key==oldest.key&&plot.retained_labels().front().text==oldest.text,
           "Oldest annotation was cut off at the audio boundary");
     check(plot.live(),"Oldest annotation was stuck in history");
     plot.overlay(1500,{});
-    check(plot.scroll(100)&&plot.pages_back()==34&&!plot.can_scroll_back(),
+    const auto pages=(limit+95)/96;
+    check(plot.scroll(100)&&plot.pages_back()==pages&&!plot.can_scroll_back(),
         "Oldest retained page was not reachable");
-    check(!plot.scroll(1)&&plot.scroll(-1)&&plot.pages_back()==33,
+    check(!plot.scroll(1)&&plot.scroll(-1)&&plot.pages_back()==pages-1,
         "History page limits or forward scroll failed");
     check(plot.live()&&plot.pages_back()==0,"Live did not reset full scrollback");
     const auto retained=plot.source();
@@ -513,6 +660,6 @@ void history() {
 }
 }
 int main() {
-    try {run();falling_letters();close_arrivals();long_messages();history();continuous_stream();adjacent_lines();simultaneous_streams();capture_and_drag();std::cout<<"Legacy waterfall overlays and history passed\n";}
+    try {run();falling_letters();close_arrivals();long_messages();history();continuous_stream();verified_positions();verified_line_breaks();adjacent_lines();simultaneous_streams();capture_and_drag();std::cout<<"Legacy waterfall overlays and history passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

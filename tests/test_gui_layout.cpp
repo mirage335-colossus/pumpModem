@@ -61,6 +61,7 @@ void legacy_compact_geometry() {
           "Legacy window defaults or minimum size changed");
     for(const auto size:{Rect{0,0,legacy_min_width,legacy_min_height},
                          Rect{0,0,legacy_default_width,legacy_default_height},
+                         Rect{0,0,1244,800},
                          Rect{0,0,1920,1080}}) {
         const DesktopLayout layout(size.w,size.h);
         const auto transcript=layout[Slot::legacy_transcript];
@@ -77,18 +78,34 @@ void legacy_compact_geometry() {
               "Legacy text panes must share a compact left column with a clear title gap");
         const auto hovered=layout[Slot::legacy_hovered_key],quarantine=layout[Slot::legacy_quarantine_key];
         const auto history=layout[Slot::legacy_history_scroll];
+        const std::array history_buttons{layout[Slot::legacy_older],layout[Slot::legacy_newer],
+            layout[Slot::legacy_live],layout[Slot::legacy_find_verified],layout[Slot::legacy_read_labels]};
+        constexpr std::array min_button_widths{56,56,46,75,100};
+        for(std::size_t i=0;i<history_buttons.size();++i) {
+            const auto button=history_buttons[i];
+            check(button.w>=min_button_widths[i]&&button.y>=waterfall.y+waterfall.h&&
+                  button.y+button.h<=hovered.label_above().y&&
+                  (i==0||history_buttons[i-1].x+history_buttons[i-1].w<button.x)&&
+                  button.x+button.w<=size.w-margin,
+                  "Legacy history actions must fit in order with room for their captions");
+        }
         check(waterfall.x==transcript.x+transcript.w+10&&waterfall.y==transcript.y&&
               waterfall.x+waterfall.w<history.x&&history.x+history.w==size.w-margin&&
               history.y==waterfall.y&&history.h==waterfall.h&&history.w>=16&&waterfall.y+waterfall.h+26<=hovered.y&&
-              hovered.y+hovered.h==size.h-104&&hovered.x+hovered.w<quarantine.x&&
+              hovered.y+hovered.h==quarantine.y+quarantine.h&&hovered.x+hovered.w<quarantine.x&&
               quarantine.x+quarantine.w==size.w-margin,
               "Legacy waterfall must use the right column and grow with the window");
         const auto mono=layout[Slot::legacy_mono];
+        const bool shared=hovered.y==device.y;
         check(device.x==margin&&device.y==size.h-80&&device.x+device.w<mono.x&&mono.x+mono.w<squelch.x&&
               mono.y==device.y&&mono.y==squelch.y&&mono.w>=125&&
-              squelch.x+squelch.w==size.w-margin&&waterfall.y+waterfall.h<device.y-label_height&&
+              (shared?(squelch.x+squelch.w==draft.x+draft.w&&device.w>=240&&squelch.x+squelch.w<hovered.x):
+                      (squelch.x+squelch.w==size.w-margin&&hovered.y+hovered.h==size.h-104))&&
+              waterfall.y+waterfall.h<device.y-label_height&&
               device.y+device.h<volume.y-label_height,
               "Legacy audio device and squelch must stay reachable below the waterfall");
+        if(size.w==1244&&size.h==800)
+            check(shared&&waterfall.h-28>=365,"The Console clipped the 43-character Olivia history example");
         for(const auto slot:{Slot::legacy_profile,Slot::legacy_carrier,Slot::legacy_mono,
                              Slot::legacy_transmit,Slot::legacy_transcript,Slot::legacy_text,
                              Slot::legacy_waterfall,Slot::legacy_device,Slot::legacy_squelch,
@@ -104,7 +121,7 @@ void legacy_compact_geometry() {
                              Slot::legacy_key_list,Slot::legacy_key_notice,Slot::legacy_approve_key,Slot::legacy_reject_key,
                              Slot::legacy_map_ft,Slot::legacy_map_psk,Slot::legacy_map_olivia,Slot::legacy_map_morse,
                              Slot::legacy_map_clear,Slot::legacy_map,Slot::legacy_map_list,Slot::legacy_map_detail,
-                             Slot::legacy_map_contestia,Slot::legacy_duration,Slot::legacy_key_duration,Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,Slot::legacy_read_labels,
+                             Slot::legacy_map_contestia,Slot::legacy_duration,Slot::legacy_key_duration,Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,Slot::legacy_find_verified,Slot::legacy_read_labels,
                              Slot::legacy_time_review,Slot::legacy_hold_time,Slot::legacy_sync_clock,
                              Slot::legacy_frequencies,Slot::legacy_frequency_group,Slot::legacy_shift_oscillator,
                              Slot::legacy_dial,Slot::legacy_sideband,Slot::legacy_rf_detail,Slot::legacy_practice_help,

@@ -51,8 +51,18 @@ Allow a leading browser up to three seconds to resolve an uncertain tail. After
 a browser overrun the two time origins can differ, so use the current
 display row for browser batches with uncertain timing. The display reflects decoder
 observations. [QPSK traceback](legacy-psk.md#qpsk63-and-qpsk125) and
-[Olivia block decoding](legacy-mfsk.md) limit exact alignment. A verified
-copy keeps its packet completion time, independent of verification delay.
+[Olivia block decoding](legacy-mfsk.md) limit exact alignment.
+
+Keep the packet completion time independent of verification delay. Carry
+the readable prefix and its line identifiers from the same decoder assembly
+through the verification queue. Reuse a preview's coordinates only when the
+entire prefix equals the on-air rendering of the verified message, including
+quoting and line breaks, and the retained lines still agree. Draw and hit
+test the independently verified text at those coordinates. Leave the
+original observation unsigned in chat and the label reader. Show a small
+check at completion. If the prefix was lost, changed or already expired
+at completion, use one column at packet completion for the verified text.
+Never search other traffic for a similar phrase.
 
 Keep each growing line in a single column. Place it in retained audio
 coordinates before clipping the viewport. The live plot starts at one
@@ -62,8 +72,11 @@ Olivia-4/2k. At four pixels per row, the
 at eight pixels per character. PSK character durations vary. Hold the
 scale through pauses and history inspection until the next clear.
 Each column keeps the decoded frequency, mode and signer for hit testing.
-Signature and key material stays unverified. Give the verified copy
-first use of the carrier and at most one adjacent continuation.
+Signature and key material stays unverified. Keep each verified line in
+one column with a continuous outline across short decoder gaps. **Verified**
+centers the latest visible verified message or brings its beginning into
+view if it exceeds one page. It uses the same coordinates as painting and
+hit testing. Verification never triggers an automatic scroll.
 **Read labels** displays a frozen, filtered snapshot
 in a separate read-only field while the live transcript continues to update.
 The snapshot includes complete retained text even when only part of a line
@@ -104,11 +117,13 @@ Receive-only signal annotations have no chat tuning target. The main and
 detached waterfalls share a bounded history and one scroll position.
 Both scrollbars follow the spectrum. Live is at the top, position zero.
 Scrolling down moves into older audio. The scrollbar range depends only
-on retained spectrum rows (up to 3300) and the visible page size. Wheel
+on retained spectrum rows (up to 8192, or 262.144 seconds) and the visible page size. Wheel
 steps move three rows. Page buttons use the Console plot height, or the
 detached plot when another modem is selected. A thumb drag retains the starting range and time origin through
 release. Incoming rows preserve the selected content until it expires.
-New text waits for Live. Visibility and trust changes apply immediately.
+New text waits for **Live** or explicit navigation with **Verified**.
+Visibility and trust changes apply immediately. Keep the time offset
+readable alongside warnings when inspecting history.
 
 Momentary controls declare separate press and release commands. Adapters
 suppress repeated key-down events and release on focus loss, cancellation
