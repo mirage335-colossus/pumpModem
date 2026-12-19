@@ -5,6 +5,7 @@
 #include "fast/controller.hpp"
 #include "fast/screen.hpp"
 #include "legacy/controller.hpp"
+#include "legacy/plots.hpp"
 #include "legacy/screen.hpp"
 #include "matrix/controller.hpp"
 #include "matrix/activity_window.hpp"
@@ -346,8 +347,8 @@ void Application::toggle(const ui::Control& declaration,bool value) {
 void Application::scroll(const ui::Control& declaration,int position,bool dragging) {
     if(declaration.kind!=ui::Kind::scrollbar||!accepts_input(declaration))return;
     if(declaration.field==ui::Field::matrix_history_scroll)impl_->matrix_controller.scroll_history(position,dragging);
-    else if(declaration.field==ui::Field::legacy_history_scroll)impl_->legacy_controller.seek_history(position);
-    else if(declaration.field==ui::Field::legacy_practice_scroll)impl_->legacy_controller.seek_practice(position);
+    else if(declaration.field==ui::Field::legacy_history_scroll)impl_->legacy_controller.seek_history(position,dragging);
+    else if(declaration.field==ui::Field::legacy_practice_scroll)impl_->legacy_controller.seek_practice(position,dragging);
 }
 void Application::activate(ui::Command command) {
     if(closing())return;
@@ -397,12 +398,12 @@ void Application::press(const ui::Control& declaration,bool down) {
 }
 void Application::scroll_detached_monitor(int wheel) {
     // Adapters report positive wheel motion for up. The newest row is
-    // at the top, so a downward wheel step goes one page into history.
+    // at the top, so a downward wheel step goes into older audio.
     if(wheel&&accepts_surface(0)&&impl_->legacy_controller.monitor_open())
-        impl_->legacy_controller.scroll_history(wheel>0?-1:1);
+        impl_->legacy_controller.scroll_history_rows(-std::clamp(wheel,-4,4)*legacy_ui::Waterfall::wheel_rows);
 }
-void Application::seek_detached_monitor(int position) {
-    if(accepts_surface(0)&&impl_->legacy_controller.monitor_open())impl_->legacy_controller.seek_history(position);
+void Application::seek_detached_monitor(int position,bool dragging) {
+    if(accepts_surface(0)&&impl_->legacy_controller.monitor_open())impl_->legacy_controller.seek_history(position,dragging);
 }
 void Application::gesture(const ui::Control& declaration,ui::Command command) {
     if(command==ui::Command::none)return;
@@ -426,8 +427,8 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
     impl_->legacy_controller.pointer(x,y,width,height,click,revision);
 }
 void Application::text_hover(const ui::Control& control,std::size_t offset,std::uint64_t revision) {
-    if(control.field==ui::Field::legacy_transcript&&accepts_input(control))
-        impl_->legacy_controller.text_hover(offset,revision);
+    if((control.field==ui::Field::legacy_transcript||control.field==ui::Field::legacy_labels)&&accepts_input(control))
+        impl_->legacy_controller.text_hover(offset,revision,control.field);
 }
 std::optional<DetachedMonitorPresentation> Application::detached_monitor() const {
     if(closing()||!impl_->legacy_controller.monitor_open())return {};
@@ -773,6 +774,8 @@ std::uint64_t Application::revision() const { return impl_->controller.revision(
 std::uint64_t Application::poll_count() const { return impl_->poll_count; }
 void Application::select_page(ui::Page page) {
     if(page_visible(page)) {
+        if(impl_->legacy_selected()&&impl_->page==ui::Page::console&&page!=impl_->page)
+            impl_->legacy_controller.seek_history(field(ui::Field::legacy_history_scroll).scroll.position,false);
         if(impl_->page!=page)impl_->legacy_controller.practice_page(page==ui::Page::legacy_practice);
         if(impl_->matrix_selected()&&page!=impl_->page)impl_->matrix_controller.end_history_drag();
         if(impl_->page!=page&&impl_->overlay&&impl_->overlay->policy.dismiss_on_page_change)dismiss_overlay();

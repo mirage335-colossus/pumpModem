@@ -27,7 +27,7 @@ void Traffic::reset_tuned() {
     // Capture gaps and direction changes discard the Morse timing context.
     // Keep an unfinished row separate without appending an empty last row.
     if(tuned_.config.mode==Mode::morse&&!tuned_.bytes.empty())separate_cw_=true;
-    tuned_={};tuned_record_=0;
+    tuned_={};tuned_record_=0;unpaired_.clear();
 }
 void Traffic::reset_reports(std::optional<ui::Field> source) {
     const auto reset=[&](Line& line) {
@@ -37,10 +37,10 @@ void Traffic::reset_reports(std::optional<ui::Field> source) {
     for(auto& [id,line]:tracks_)reset(line);
 }
 void Traffic::clear_received(ui::FieldState& transcript) {
-    std::erase_if(pending_.events,[](const auto& event){return !event.transmitted;});
+    pending_.events.clear();
     presentation.clear_received(transcript);
     tuned_={};tracks_.clear();tuned_record_=0;separate_cw_=false;label_tuned_=false;
-    messages_.clear();annotation_bytes_=0;
+    messages_.clear();unpaired_.clear();annotation_bytes_=0;
     queue_.clear();notice_.clear();verification_.clear();verification_key_.clear();
     // A verification can already be running or waiting in result_. Let
     // admitted key handling finish, but keep its old text out of the view.
@@ -61,27 +61,59 @@ void Traffic::trim_annotations() {
     }
 }
 void Traffic::plot(Config config,std::string_view text,const std::string& key,std::uint64_t* active,
-                   std::optional<Waterfall::Clock::time_point> received_at) {
+                   std::optional<Waterfall::Clock::time_point> received_at,Annotation::Arrival arrival,Source source) {
     if(text.empty())return;
     // Keep the entire filtered signed body. Wire bytes never gain trust.
     const auto preview=received_row_text(text.substr(0,Waterfall::message_limit),shellcode_);
     if(preview.find_first_not_of(' ')==std::string::npos)return;
-    // A carrier may carry many messages. Only the unfinished line owns
-    // a mutable label, even when consecutive messages have identical text.
+    const auto stamp=[&](Annotation& message) {
+        if(!arrival.sample_end)return;
+        auto& arrivals=message.arrivals;
+        if(!arrivals.empty()&&arrivals.back().sample_end==arrival.sample_end)arrivals.back().end=preview.size();
+        else arrivals.push_back({preview.size(),arrival.segment,arrival.sample_end});
+    };
+    // A nearby estimate alone is insufficient. The browser can copy a
+    // signal outside the tuned decoder's capture range. Pair matching
+    // prefixes once, in order, so repeated lines stay distinct. Compare
+    // sample dates where possible, allowing for browser acquisition delay.
+    if(source!=Source::independent&&active&&!*active) {
+        const auto now=Waterfall::Clock::now();
+        for(auto it=unpaired_.begin();it!=unpaired_.end();++it) {
+            if(it->source==source)continue;
+            const auto& first=it->first;
+            if(first.sample_end&&arrival.sample_end) {
+                const auto [a,b]=std::minmax(first.sample_end,arrival.sample_end);
+                if(first.segment!=arrival.segment||b-a>3*sample_rate)continue;
+            } else if(now-it->seen>std::chrono::seconds(3))continue;
+            const auto item=std::ranges::find(messages_,it->serial,&Annotation::serial);
+            if(item==messages_.end()||!same_channel(item->config,config))continue;
+            if(!item->text.starts_with(preview)&&!preview.starts_with(item->text))continue;
+            *active=item->serial;
+            unpaired_.erase(it);
+            break;
+        }
+    }
     if(active&&*active) {
         const auto item=std::ranges::find(messages_,*active,&Annotation::serial);
-        if(item!=messages_.end()) {
-            if(item->text==preview)return;
+        // The slower decoder must never shrink a shared prefix. If the
+        // observations diverge, keep both without changing either's trust.
+        if(item!=messages_.end()&&item->text.starts_with(preview))return;
+        if(item!=messages_.end()&&preview.starts_with(item->text)) {
             annotation_bytes_-=item->text.size();
-            item->text=preview;annotation_bytes_+=item->text.size();++item->updates;
+            item->text=preview;annotation_bytes_+=item->text.size();++item->updates;stamp(*item);
             std::rotate(messages_.begin(),item,std::next(item));
             trim_annotations();
             return;
         }
     }
     messages_.push_front({config,preview,key,++annotation_serial_,true,0,false,received_at});
+    stamp(messages_.front());
     annotation_bytes_+=preview.size();
     if(active)*active=annotation_serial_;
+    if(source!=Source::independent) {
+        if(unpaired_.size()>=64)unpaired_.pop_front();
+        unpaired_.push_back({annotation_serial_,source,arrival,Waterfall::Clock::now()});
+    }
     trim_annotations();
 }
 void Traffic::queue(Config config,std::string wire,std::optional<Waterfall::Clock::time_point> unterminated_at) {
@@ -90,7 +122,7 @@ void Traffic::queue(Config config,std::string wire,std::optional<Waterfall::Cloc
     queue_.push_back({config,std::move(wire),keys_.ring(),unterminated_at.value_or(Waterfall::Clock::now()),
                       unterminated_at.has_value()});
 }
-void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bool off_channel) {
+void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bool off_channel,Annotation::Arrival arrival) {
     // Wire observations never inherit a verified identity. TextPresentation
     // applies the received-byte policy even to damaged or incomplete records.
     if(tuned&&!bytes.empty()) {
@@ -101,11 +133,22 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
         chat(bytes,false,{},tuned_record_);
         if(bytes.back()=='\n'||bytes.back()=='\r')tuned_record_=0;
     }
+    // Either PSK/Olivia decoder can make progress independently.
+    // A packet may span multiple labels and isolated CR/LF recovery probes.
+    const auto show=[&] {
+        if(line.discard)return;
+        if(tuned&&!carries_signed_text(config.mode))return;
+        const auto source=tuned?Source::tuned:
+            !off_channel&&carries_signed_text(config.mode)?Source::browser:Source::independent;
+        const auto part=std::string_view(line.bytes).substr(line.plotted_from);
+        plot(config,part,{},&line.annotation,{},arrival,source);
+    };
     for(const char c:bytes) {
         // Once a monitor record has been recognized, expose its characters
         // as they arrive. FEC retries and discontinuities cannot replay them.
         if(line.relay)chat(std::string_view(&c,1),false,{},line.relay);
         if(c=='\n'||c=='\r') {
+            show();
             if(line.plain&&!line.report.empty())stations_.receive(config,line.report);
             line.report.clear();
             if(!line.discard) {
@@ -117,13 +160,13 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
                     if(line.breaks&&line.tail==line.bytes.size()) {line={};continue;}
                     if(line.probed_bytes!=line.bytes.size())queue(config,line.bytes);
                     if(line.breaks<2&&line.bytes.size()<auth::protected_wire_limit) {
-                        line.bytes+=c;line.tail=line.bytes.size();++line.breaks;continue;
+                        line.bytes+=c;line.tail=line.bytes.size();++line.breaks;
+                        line.plotted_from=line.tail;line.annotation=0;continue;
                     }
                 }
                 else if(!line.plain&&line.bytes.starts_with(canonical)) {
                     queue(config,std::move(line.bytes));
                 } else {
-                    if(!tuned)plot(config,line.bytes,{},&line.annotation);
                     if(off_channel&&carries_signed_text(config.mode)) {
                         if(line.bytes=="-signed- SQIsign"||line.bytes.starts_with("-pubkey- "))
                             line.preview=line.bytes+c;
@@ -140,10 +183,10 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
             line={};continue;
         }
         if(line.discard)continue;
-        if(line.plain&&line.bytes.size()>=Waterfall::message_limit) {
-            // Split an unbroken stream without restarting its packet parser.
-            if(!tuned)plot(config,line.bytes,{},&line.annotation);
-            line.bytes.clear();line.annotation=0;
+        if(line.bytes.size()-line.plotted_from>=Waterfall::message_limit) {
+            show();
+            if(line.plain)line.bytes.clear();
+            line.plotted_from=line.bytes.size();line.annotation=0;
         }
         if(line.bytes.size()>=auth::protected_wire_limit) {
             line.bytes.clear();line.discard=true;continue;
@@ -152,7 +195,7 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
         if(line.breaks) {
             const auto suffix=std::string_view(line.bytes).substr(line.tail);
             if(suffix==coded||suffix==canonical) {
-                line.bytes.erase(0,line.tail);line.breaks=0;line.tail=0;
+                line.bytes.erase(0,line.tail);line.breaks=0;line.tail=0;line.plotted_from=0;
                 line.probed_bytes=0;line.idle_probes=0;
             }
         }
@@ -177,7 +220,7 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
     }
     if(!bytes.empty()) {line.config=config;line.last_byte=Waterfall::Clock::now();}
     line.last=++sequence_;
-    if(!tuned&&line.plain)plot(config,line.bytes,{},&line.annotation);
+    show();
 }
 void Traffic::consume(const Snapshot& snapshot,Config config) {
     pending_.transmission=snapshot.transmission;pending_.sent_bytes=snapshot.sent_bytes;
@@ -188,10 +231,11 @@ void Traffic::consume(const Snapshot& snapshot,Config config) {
             reset_tuned();
             chat(event.text,true,event.key);
         }
-        else push(tuned_,config,event.text,true);
+        else push(tuned_,config,event.text,true,false,{0,snapshot.audio_segment,event.sample_end});
     }
 }
-void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_active) {
+void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_active,
+                      std::optional<std::uint64_t> session_segment) {
     if(snapshot.segment!=segment_) {tracks_.clear();segment_=snapshot.segment;}
     for(const auto& detection:snapshot.detections) {
         const auto config=detection.config;
@@ -220,7 +264,11 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
             tracks_.erase(oldest);
         }
         const bool off_channel=!tuned_active||!same_channel(config,tuned);
-        push(tracks_[id],config,detection.text,false,off_channel);
+        // The shared capture starts both decoders on the same sample.
+        // After a monitor overrun their segment origins may differ.
+        const auto end=session_segment&&snapshot.loss?0:detection.sample_end;
+        const AudioSegment segment=session_segment?AudioSegment{*session_segment}:AudioSegment{snapshot.segment,true};
+        push(tracks_[id],config,detection.text,false,off_channel,{0,segment,end});
     }
 }
 bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::FieldState& status,bool receive_keys,
@@ -329,8 +377,9 @@ void Traffic::set_shellcode(bool value,ui::FieldState& transcript) {
 void Traffic::block_unsigned(bool value,ui::FieldState& transcript) {
     blocked_=value;presentation.block_unsigned(value,transcript);stations_.block_unsigned(value);
 }
-std::vector<Annotation> Traffic::annotations(bool hidden) const {
+std::vector<Annotation> Traffic::annotations(bool hidden) {
     std::vector<Annotation> result(messages_.begin(),messages_.end());
+    for(auto& message:messages_)message.arrivals.clear();
     for(auto& message:result)message.visible=!hidden&&(!blocked_||!message.key.empty());
     return result;
 }

@@ -61,6 +61,7 @@ struct SignalBrowser::Impl {
     };
     unsigned squelch;
     Callback callback;
+    TimedCallback timed_callback;
     std::deque<float> history;
     std::vector<std::unique_ptr<Track>> tracks;
     std::array<double,fft_size/2> power{},square_power{},fourth_power{};
@@ -70,7 +71,8 @@ struct SignalBrowser::Impl {
     std::deque<Spectrum> spectra;
     std::uint64_t samples=0,analysed=0;
     bool overflow=false;
-    explicit Impl(unsigned level,Callback out):squelch(level),callback(std::move(out)) {
+    explicit Impl(unsigned level,Callback out,TimedCallback timed)
+        :squelch(level),callback(std::move(out)),timed_callback(std::move(timed)) {
         if(level>2)throw std::invalid_argument("Unknown Legacy browser squelch");
     }
     bool rival(const Track& source,const Track& other) const {
@@ -108,6 +110,7 @@ struct SignalBrowser::Impl {
             }
         }
         if(callback)callback(track.config,track.pending);
+        if(timed_callback)timed_callback(track.config,track.pending,track.last_text);
         track.line_open=track.pending.back()!='\n';
         track.pending.clear();
     }
@@ -137,6 +140,17 @@ struct SignalBrowser::Impl {
             if(track->config.mode==mode&&std::abs(track->config.carrier_hz-carrier)<radius)return track.get();
         return nullptr;
     }
+    void replay(Track& track,std::span<const float> input) {
+        // Publish replayed text against the samples that produced it. Bound
+        // the timestamp uncertainty without altering the receiver waveform.
+        while(!input.empty()) {
+            const auto part=input.first(std::min<std::size_t>(256,input.size()));
+            input=input.subspan(part.size());
+            track.replay_until=samples-input.size();
+            track.receiver->push(part);
+        }
+        track.replay_until=0;
+    }
     bool add(Mode mode,double carrier,bool preamble=false) {
         Config config{mode,carrier,squelch};
         try {validate(config);}catch(const std::exception&) {return false;}
@@ -165,7 +179,7 @@ struct SignalBrowser::Impl {
                     std::abs(track->config.carrier_hz-carrier)<8.) {
                     track->receiver->reset();track->pending.clear();track->admitted=track->suppressed=false;
                     track->preamble=true;track->last_text=track->last_energy=samples;
-                    track->receiver->push(replay);
+                    this->replay(*track,replay);
                 }
             }
             for(auto it=tracks.begin();it!=tracks.end();) {
@@ -222,18 +236,7 @@ struct SignalBrowser::Impl {
         // that was in flight while the spectral proposal was being prepared.
         const auto replay_count=is_mfsk(mode)?history.size():std::min(history.size(),std::size_t{2*sample_rate});
         std::vector<float> replay(history.end()-static_cast<std::ptrdiff_t>(replay_count),history.end());
-        if(is_mfsk(mode)) {
-            // Replayed text belongs to its original observation. A delayed
-            // proposal must never evict a newer live alphabet on that basis.
-            auto remaining=std::span<const float>(replay);
-            while(!remaining.empty()) {
-                const auto part=remaining.first(std::min<std::size_t>(256,remaining.size()));
-                remaining=remaining.subspan(part.size());
-                identity->replay_until=samples-remaining.size();
-                identity->receiver->push(part);
-            }
-            identity->replay_until=0;
-        } else identity->receiver->push(replay);
+        this->replay(*identity,replay);
         return true;
     }
     double band(double center,double half_width) const {
@@ -627,7 +630,8 @@ struct SignalBrowser::Impl {
         }
     }
 };
-SignalBrowser::SignalBrowser(unsigned squelch,Callback callback):impl_(std::make_unique<Impl>(squelch,std::move(callback))) {}
+SignalBrowser::SignalBrowser(unsigned squelch,Callback callback,TimedCallback timed)
+    :impl_(std::make_unique<Impl>(squelch,std::move(callback),std::move(timed))) {}
 SignalBrowser::~SignalBrowser()=default;
 void SignalBrowser::push(std::span<const float> input) {impl_->push(input);}
 void SignalBrowser::flush() {for(auto& track:impl_->tracks)impl_->publish(*track,true);}

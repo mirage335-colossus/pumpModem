@@ -80,7 +80,7 @@ enum class Field {
     legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_practice_wpm,
     legacy_practice_pitch, legacy_practice_device, legacy_practice_audio, legacy_practice_marks,
     legacy_practice_text, legacy_practice_status, legacy_history_scroll,
-    legacy_practice_decoded, legacy_practice_scroll, legacy_verification, count
+    legacy_practice_decoded, legacy_practice_scroll, legacy_verification, legacy_labels, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -124,7 +124,9 @@ enum class Command {
     legacy_reject_key, legacy_hide_messages, legacy_block_unsigned, legacy_monitor, legacy_map_clear,
     legacy_older, legacy_newer, legacy_live, legacy_hold_time, legacy_sync_clock,
     legacy_practice_key, legacy_practice_release, legacy_practice_dot, legacy_practice_dash,
-    legacy_practice_clear, legacy_clear_received, legacy_practice_older, legacy_practice_newer
+    legacy_practice_clear, legacy_clear_received, legacy_practice_older, legacy_practice_newer,
+    legacy_wheel_older, legacy_wheel_newer, legacy_practice_wheel_older, legacy_practice_wheel_newer,
+    legacy_read_labels
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
@@ -206,6 +208,7 @@ struct Control {
     Command activate_record = Command::none;
     Command click = Command::none, double_click = Command::none;
     Command wheel_up = Command::none, wheel_down = Command::none;
+    int wheel_step = 1;
     Command ctrl_wheel_up = Command::none, ctrl_wheel_down = Command::none;
     unsigned instance=0; // Distinguishes intentional repeated bindings on a page.
     // Zero identifies the desktop; Application stamps an immutable overlay's
@@ -259,6 +262,7 @@ struct ScrollPosition {
     int position = 0, maximum = 0, page = 1;
     bool operator==(const ScrollPosition&) const = default;
 };
+inline constexpr int legacy_waterfall_wheel_rows=3;
 struct TextSpan {
     std::size_t begin=0,end=0;
     std::string key;

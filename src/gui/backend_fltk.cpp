@@ -601,14 +601,25 @@ public:
     }
     std::function<void(int,bool)> changed;
     std::function<void()> end_clicked;
+    int wheel_rows=1;
     void apply(const ui::ScrollPosition& scroll) {
         value(scroll.position,scroll.page,0,scroll.maximum+scroll.page);
     }
     bool dragging() const {return dragging_;}
     bool prominent() const {return prominent_;}
     int handle(int event) override {
+        if(event==FL_MOUSEWHEEL&&wheel_rows>1&&changed&&Fl::event_dy()) {
+            if(dragging_)return 1;
+            value(std::clamp(value()+Fl::event_dy()*wheel_rows,0,static_cast<int>(maximum())));
+            changed(value(),false);
+            return 1;
+        }
         if(event==FL_SHORTCUT)return 0; // Arrow keys belong to the focused editor or scrollbar.
         if(event==FL_FOCUS||event==FL_UNFOCUS) {
+            if(event==FL_UNFOCUS&&dragging_) {
+                dragging_=false;
+                if(changed)changed(value(),false);
+            }
             redraw();
             return 1;
         }
@@ -1185,6 +1196,7 @@ private:
                 break;
             case ui::Kind::scrollbar:
                 b.scrollbar=new NativeScrollbar(control.prominent_scrollbar);
+                b.scrollbar->wheel_rows=control.wheel_step;
                 if(control.click!=ui::Command::none)
                     b.scrollbar->end_clicked=[this,c=&control]{application.gesture(*c,c->click);};
                 b.scrollbar->changed=[this,c=&control,widget=b.scrollbar](int position,bool dragging) {
@@ -1533,8 +1545,9 @@ private:
             monitor_heading=new NativeLiteralText;
             monitor_bitmap=new NativeBitmap;
             monitor_scrollbar=new NativeScrollbar(true);
-            monitor_scrollbar->changed=[this](int position,bool) {
-                if(monitor_presentation&&!application.closing())application.seek_detached_monitor(position);
+            monitor_scrollbar->wheel_rows=ui::legacy_waterfall_wheel_rows;
+            monitor_scrollbar->changed=[this](int position,bool dragging) {
+                if(monitor_presentation&&!application.closing())application.seek_detached_monitor(position,dragging);
             };
             monitor_scrollbar->callback([](Fl_Widget* widget,void*) {
                 auto& bar=*static_cast<NativeScrollbar*>(widget);
@@ -1560,7 +1573,7 @@ private:
             monitor_bitmap->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
                 if(monitor_presentation)application.bitmap_pointer(monitor_presentation->plot,x,y,width,height,click,revision,true);
             };
-            monitor_bitmap->wheel=[this](int dy) {application.scroll_detached_monitor(dy<0?1:-1);};
+            monitor_bitmap->wheel=[this](int dy) {application.scroll_detached_monitor(-dy);};
             monitor_quarantine->callback([](Fl_Widget*,void* context) {
                 auto& self=*static_cast<NativeApp*>(context);
                 if(self.monitor_presentation&&self.monitor_presentation->quarantine_enabled)

@@ -60,6 +60,54 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Long Legacy transmissions and scrollback on 18 December 2026
+
+**Clear received** now empties the entire **Received and transmitted text**
+pane. The checks cover retained and queued traffic in both directions,
+partial character input, a draft and an active send. This supersedes the
+earlier sent-text retention and extra label-only scroll intervals below.
+
+One wheel step previously moved a 96-row page. The range could also grow
+with the text payload. The new checks exercise three-row steps, explicit
+96-row pages and 20 new rows during a stationary drag. The selection stayed
+on the same audio through release. Four 840-row streams combine QPSK63
+or Olivia-4/2k arrival patterns with 358 × 120 and 400 × 297 plots. At
+40 single-row moves per stream, the orange pixels followed their audio
+within raster rounding. Switching to an external monitor clock and back
+with identical segment numbers retained the first four audio rows and
+their glyph positions in both directions. Additional checks cover
+acquisition replay, labels up to 8192 bytes, congested carriers, history
+expiry and a stationary **Read labels** snapshot. A visual check also
+used native modulation and demodulation of estimated attachment text at
+three plot sizes.
+
+With the browser alone supplying annotations, accelerated Olivia-4/2k
+capture verified the chat but displayed 0 of 732 attachment bytes in one
+run. Giving the tuned decoder exclusive use of nearby frequencies then
+hid QPSK63 at 1512 Hz with the receiver tuned to 1500 Hz. The browser
+copied all 71 bytes and the selected receiver copied none. Matching
+nearby prefixes once per decoder pair restored both repeated lines.
+The same test at zero offset and checks with Olivia-4/2k at zero and
+120 Hz offset retained both lines without duplicates. These are clean
+generated signals. Separate tests check delayed prefixes, divergent
+decodes and repetitions five seconds apart. An off-channel check caught
+an unverified label obscuring the verified hover target. The verified
+copy now has priority at its carrier.
+
+Native signed QPSK63 and Olivia-4/2k sends through mock audio each passed
+checks for at least four growing prefixes, the complete filtered attachment
+without a signer and the separately authenticated body. With the Console
+inactive, the detached browser received a 128-byte QPSK63 attachment
+prefix and plotted orange text in all four vertical quarters. These tests
+measure decoder output timing. They cannot establish exact symbol timing,
+legibility of every overlapping signal or acoustic performance.
+
+The final build passed all 37 Legacy checks, seven focused native checks,
+26 contract checks, two web checks, three Rev component checks and five
+WebAssembly checks. The FLTK Legacy presentation and layout lifecycle
+checks passed under Xvfb, including the minimum desktop size. Interactive
+Rev and the Fast-only `wasm_live` check were outside this run.
+
 ### Practice, history and signed reception on 18 December 2026
 
 The practice monitor decoded `SOS` at 20 WPM and 800 Hz from local

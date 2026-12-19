@@ -71,6 +71,34 @@ void olivia() {
     require(find(result,c.mode,c.carrier_hz).text==message,"Off-grid Olivia browser decode differs");
     require(result.size()==1,"Olivia generated duplicate browser tracks");
 }
+void sample_coordinates() {
+    for(const auto mode:{Mode::qpsk63,Mode::olivia4_2000}) {
+        const Config config{mode,1637.5};
+        const std::string message="CQ de N0CALL timing 123\n";
+        auto pcm=wave(config,message);
+        pcm.resize(pcm.size()+sample_rate);
+        Results ordinary,timed;
+        std::size_t supplied=0,events=0;
+        std::uint64_t previous=0;
+        SignalBrowser receiver(1,[&](auto c,auto text){receive(ordinary,c,text);},
+            [&](Config c,std::string_view text,std::uint64_t end) {
+                require(end>0&&end<=supplied,"Browser timestamp outside supplied input");
+                receive(timed,c,text);
+                if(c.mode==mode&&std::abs(c.carrier_hz-config.carrier_hz)<80) {
+                    require(end>=previous,"Browser timestamps moved backward within a track");
+                    previous=end;++events;
+                }
+            });
+        while(supplied<pcm.size()) {
+            const auto count=std::min<std::size_t>(997,pcm.size()-supplied);
+            const auto at=supplied;supplied+=count;
+            receiver.push(std::span<const float>(pcm).subspan(at,count));
+        }
+        receiver.flush();
+        require(events>1&&find(timed,mode,config.carrier_hz).text==find(ordinary,mode,config.carrier_hz).text,
+                "Timed browser changed or failed to publish decoded text");
+    }
+}
 void silence_noise_and_reset() {
     Results result;SignalBrowser receiver(1,[&](auto c,auto text){receive(result,c,text);});
     std::vector<float> block(4093);std::mt19937 random(534);std::normal_distribution<float> noise(0,.05f);
@@ -269,6 +297,6 @@ void qpsk_fold_joins() {
 }
 }
 int main() {
-    try {weaker_psk_rate();signed_rate_aliases();qpsk_independent_profiles();same_baud_alphabet_changes();qpsk_fold_joins();qpsk31();psk_mixture();independent();olivia();silence_noise_and_reset();psk63_center_and_long_line();morse();olivia_reacquisition();short_messages();adjacent_station_and_mode_changes();std::cout<<"Legacy continuous spectrum browser checks passed\n";return 0;}
+    try {weaker_psk_rate();signed_rate_aliases();qpsk_independent_profiles();same_baud_alphabet_changes();qpsk_fold_joins();qpsk31();psk_mixture();independent();olivia();sample_coordinates();silence_noise_and_reset();psk63_center_and_long_line();morse();olivia_reacquisition();short_messages();adjacent_station_and_mode_changes();std::cout<<"Legacy continuous spectrum browser checks passed\n";return 0;}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

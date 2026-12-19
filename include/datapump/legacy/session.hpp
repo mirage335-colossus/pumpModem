@@ -32,6 +32,9 @@ struct TextEvent {
     // A local receive record can be observed incrementally while other
     // carriers are also active. Zero denotes ordinary chronological text.
     std::uint64_t record=0;
+    // End of the block supplied to the tuned decoder, on the same
+    // continuous 8 kHz clock as the spectrum. Zero denotes no sample date.
+    std::uint64_t sample_end=0;
 };
 struct Snapshot {
     bool active=false,listening=false,transmitting=false;
@@ -49,6 +52,7 @@ struct Snapshot {
     // generated characters. Only a drained signed send adds a keyed summary.
     std::vector<TextEvent> events;
     std::vector<float> recent_samples;
+    std::uint64_t audio_segment=0,sample_end=0;
 };
 // Exclusive simplex audio. Changing direction cancels and joins capture before
 // opening playback; callers initiate the next operation after active() is false.

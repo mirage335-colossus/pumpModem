@@ -37,7 +37,8 @@ void presentation_and_isolation() {
         const auto view=app.control(c);
         if(c.scope==ui::ScreenScope::matrix||c.scope==ui::ScreenScope::fast)check(!view.visible,"Another modem's controls leaked into Legacy");
         if(c.scope==ui::ScreenScope::legacy&&c.page==ui::Page::console) {
-            check(view.visible,"Legacy control is hidden");
+            if(c.field==F::legacy_labels)check(!view.visible,"Label snapshot should start hidden");
+            else check(view.visible,"Legacy control is hidden");
             if(c.kind==ui::Kind::action)++actions;
             if(c.kind==ui::Kind::text&&c.multiline)++editors;
             if(c.kind==ui::Kind::bitmap)++plots;
@@ -49,7 +50,13 @@ void presentation_and_isolation() {
             }
         }
     }
-    check(actions==11&&editors==2&&plots==1&&app.enabled(C::legacy_clear_received),"Legacy console is missing its history, message, monitor or key actions");
+    check(actions==12&&editors==3&&plots==1&&app.enabled(C::legacy_clear_received),"Legacy console is missing its history, message, monitor or key actions");
+    app.activate(C::legacy_read_labels);
+    check(app.control(control(F::legacy_labels)).visible&&!app.control(control(F::legacy_transcript)).visible&&
+          app.field(F::legacy_labels).text=="No visible waterfall labels.","Label snapshot did not replace the transcript");
+    app.activate(C::legacy_read_labels);
+    check(!app.control(control(F::legacy_labels)).visible&&app.control(control(F::legacy_transcript)).visible,
+          "Chat did not return after closing the label snapshot");
     check(app.page_visible(ui::Page::console)&&app.page_visible(ui::Page::legacy_trust)&&app.page_visible(ui::Page::legacy_map)&&
           !app.page_visible(ui::Page::fast_modem)&&!app.page_visible(ui::Page::matrix_setup),
           "Legacy must expose Console, Web of trust and World map without other modem tabs");
@@ -58,7 +65,7 @@ void presentation_and_isolation() {
     check(control(F::legacy_verification).read_only&&app.control(control(F::legacy_verification)).visible,
           "Console lacks the read-only signature result");
     const auto& bar=control(F::legacy_history_scroll);
-    check(bar.wheel_up==C::legacy_newer&&bar.wheel_down==C::legacy_older&&bar.click==C::none,
+    check(bar.wheel_up==C::legacy_wheel_newer&&bar.wheel_down==C::legacy_wheel_older&&bar.click==C::none,
           "Live RX history must run from live at the top to older audio below");
     app.edit(transcript,"must not modify transcript");check(app.field(F::legacy_transcript).text.empty(),"Read-only transcript accepted an edit");
     const auto& modes=app.field(F::legacy_profile).options;
@@ -219,8 +226,8 @@ void radio_and_keying() {
           !app.field(F::legacy_practice_audio).checked,"Practice opened a transmit or sidetone path");
     const auto& controls=ui::console_screen();
     const auto plot=std::ranges::find(controls,ui::Bitmap::legacy_practice_waterfall,&ui::Control::bitmap);
-    check(plot!=controls.end()&&app.control(*plot).visible&&plot->wheel_up==C::legacy_practice_newer&&
-          plot->wheel_down==C::legacy_practice_older&&control(F::legacy_practice_decoded).read_only&&
+    check(plot!=controls.end()&&app.control(*plot).visible&&plot->wheel_up==C::legacy_practice_wheel_newer&&
+          plot->wheel_down==C::legacy_practice_wheel_older&&control(F::legacy_practice_decoded).read_only&&
           app.control(control(F::legacy_practice_scroll)).visible,
           "Practice lacks an independent waterfall, history or decoder readout");
     const auto key=std::ranges::find(controls,C::legacy_practice_key,&ui::Control::command);
@@ -261,6 +268,22 @@ void progress_and_bounded_text() {
     check(transcript.text.ends_with('_'),"A received non-ASCII byte was withheld for UTF-8 decoding");
     snapshot.events={{9,true,"CQ"}};presentation.update(snapshot,transcript,draft);
     check(transcript.text.ends_with("_CQ"),"Received bytes entered TX UTF-8 processing");
+}
+void clear_during_utf8_transmission() {
+    legacy_ui::TextPresentation presentation;ui::FieldState transcript,draft;legacy::Snapshot snapshot;
+    presentation.submitted("A\xe2\x82\xac" "B",7);draft.text="A\xe2\x82\xac" "B";
+    snapshot.transmission=7;snapshot.sent_bytes=2;
+    snapshot.events={{1,true,"A\xe2"}};presentation.update(snapshot,transcript,draft);
+    check(transcript.text=="A"&&draft.text=="\xe2\x82\xac" "B","Incomplete TX fixture failed");
+    presentation.clear_received(transcript);
+    check(transcript.text.empty()&&transcript.spans.empty(),"Clear retained TX or its styling");
+    snapshot.sent_bytes=3;snapshot.events={{2,true,"\x82"}};presentation.update(snapshot,transcript,draft);
+    check(transcript.text.empty()&&draft.text=="\xe2\x82\xac" "B","Clear exposed a partial UTF-8 character");
+    snapshot.sent_bytes=5;snapshot.events={{3,true,"\xac" "B"}};presentation.update(snapshot,transcript,draft);
+    check(transcript.text=="B"&&draft.text.empty(),"TX did not resume after clearing a split UTF-8 character");
+    presentation.set_shellcode_mode(true,transcript);presentation.set_shellcode_mode(false,transcript);
+    presentation.update(snapshot,transcript,draft);
+    check(transcript.text=="B","A cleared TX prefix reappeared");
 }
 void received_character_boundary() {
     legacy_ui::TextPresentation presentation;ui::FieldState transcript,draft;legacy::Snapshot snapshot;
@@ -393,6 +416,6 @@ void waterfall() {
 }
 }
 int main() {
-    try {radio_and_keying();audio_settings();presentation_and_isolation();progress_and_bounded_text();received_character_boundary();send_shortcut_and_cancel();deferred_ownership();waterfall();std::cout<<"Legacy GUI checks passed\n";}
+    try {radio_and_keying();audio_settings();presentation_and_isolation();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();deferred_ownership();waterfall();std::cout<<"Legacy GUI checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

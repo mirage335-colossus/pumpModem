@@ -803,7 +803,11 @@ struct Session::Impl {
         // Refresh from the authoritative presentation before applying an edit.
         // A policy revocation cannot be overwritten by cached editor bytes.
         app.tick();services();rebuild();notice.clear();
-        if(event.type==Event::Type::pointer_up||event.type==Event::Type::focus_lost)monitor_grab.reset();
+        if(event.type==Event::Type::pointer_up||event.type==Event::Type::focus_lost) {
+            if(monitor_grab)if(const auto monitor=app.detached_monitor())
+                app.seek_detached_monitor(monitor->history.position,false);
+            monitor_grab.reset();
+        }
         if(const auto monitor=app.detached_monitor();monitor&&monitor_hidden&&dialogs.empty()&&!host_wait&&
            event.type==Event::Type::pointer&&contains(monitor_show,event.x/viewport.metrics.cell_width,event.y/viewport.metrics.line_height)) {
             monitor_hidden=false;monitor_focus=0;dirty=true;return;
@@ -811,8 +815,8 @@ struct Session::Impl {
         if(const auto monitor=app.detached_monitor();monitor&&!monitor_hidden&&dialogs.empty()&&!host_wait) {
             const auto state=monitor->history;
             const auto thumb=ui::scrollbar_layout(monitor_scroll.h,1,state);
-            const auto seek=[&](int position) {
-                app.seek_detached_monitor(std::clamp(position,0,state.maximum));dirty=true;
+            const auto seek=[&](int position,bool dragging=false) {
+                app.seek_detached_monitor(std::clamp(position,0,state.maximum),dragging);dirty=true;
             };
             if(event.type==Event::Type::key) {
                 if(event.key==Key::escape){monitor_hidden=true;dirty=true;}
@@ -847,9 +851,9 @@ struct Session::Impl {
                     const int offset=y-monitor_scroll.y-thumb.offset;
                     const bool on_thumb=offset>=0&&offset<thumb.length;
                     monitor_grab=on_thumb?offset:thumb.length/2;
-                    seek(on_thumb?state.position:thumb.position_at(y-monitor_scroll.y-*monitor_grab,state.maximum));
+                    seek(on_thumb?state.position:thumb.position_at(y-monitor_scroll.y-*monitor_grab,state.maximum),true);
                 } else if(!click&&monitor_grab) {
-                    seek(thumb.position_at(y-monitor_scroll.y-*monitor_grab,state.maximum));
+                    seek(thumb.position_at(y-monitor_scroll.y-*monitor_grab,state.maximum),true);
                 } else if(contains(monitor_plot,x,y)&&presented_monitor.bounds==monitor_plot) {
                     const auto r=pixels(monitor_plot);
                     app.bitmap_pointer(monitor->plot,static_cast<unsigned>(event.x-r.x),static_cast<unsigned>(event.y-r.y),
@@ -963,7 +967,7 @@ struct Session::Impl {
                 if(index>=0&&items[index].control.kind==ui::Kind::scrollbar&&items[index].enabled) {
                     const auto& c=items[index].control;
                     const auto position=app.control(c).state.scroll.position;
-                    app.scroll(c,position-event.wheel,false);dirty=true;return;
+                    app.scroll(c,position-event.wheel*c.wheel_step,false);dirty=true;return;
                 }
                 if(index>=0&&items[index].control.kind==ui::Kind::list&&contains(content_bounds(items[index]),x,y)) {
                     scroll_list(items[index],-event.wheel*3);return;

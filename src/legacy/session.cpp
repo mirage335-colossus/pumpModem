@@ -37,10 +37,10 @@ struct Session::Impl {
     std::size_t retained_text=0;
     ~Impl(){worker.request_stop();if(worker.joinable())worker.join();}
     template<class Action>void update(Action action) {std::lock_guard lock(mutex);action(current);++current.revision;}
-    void append(std::string_view text,bool tx,std::string key={}) {
+    void append(std::string_view text,bool tx,std::string key={},std::uint64_t sample_end=0) {
         if(text.empty())return;
         update([&](auto& out) {
-            out.events.push_back({++event_serial,tx,std::string(text),std::move(key)});retained_text+=text.size();
+            out.events.push_back({++event_serial,tx,std::string(text),std::move(key),0,sample_end});retained_text+=text.size();
             while(retained_text>65536&&!out.events.empty()) {
                 retained_text-=out.events.front().text.size();out.events.erase(out.events.begin());
             }
@@ -48,7 +48,7 @@ struct Session::Impl {
     }
     void samples(std::span<const float> input) {
         update([&](auto& out) {
-            ++out.audio_revision;
+            ++out.audio_revision;out.sample_end+=input.size();
             constexpr std::size_t limit=4096;
             if(input.size()>=limit)out.recent_samples.assign(input.end()-limit,input.end());
             else {
@@ -61,9 +61,10 @@ struct Session::Impl {
     void receive(std::stop_token stop,const Settings& s) {
         // The full-band FT decoder also provides the tuned channel. Do not
         // run an identical LDPC search again for the selected carrier.
+        std::uint64_t decoded_end=0;
         std::unique_ptr<Receiver> receiver;
         if(!s.observer||!is_ft(s.config.mode))
-            receiver=std::make_unique<Receiver>(s.config,[&](std::string_view text){append(text,false);});
+            receiver=std::make_unique<Receiver>(s.config,[&](std::string_view text){append(text,false,{},decoded_end);});
         struct Segment {
             const audio::CaptureMonitor& observer;
             ~Segment(){if(observer)observer({},0);}
@@ -136,10 +137,14 @@ struct Session::Impl {
                 // A serial gap invalidates any incomplete line in the UI.
                 // Never demodulate or authenticate across missing samples.
                 if(receiver)receiver->reset();
-                ++event_serial;
-                update([](auto& out){out.recent_samples.clear();out.status="Input interrupted · listening resumed";});
+                ++event_serial;decoded_end=0;
+                update([](auto& out){
+                    ++out.audio_segment;out.sample_end=0;out.recent_samples.clear();
+                    out.status="Input interrupted · listening resumed";
+                });
                 continue;
             }
+            decoded_end+=block.size();
             if(receiver)receiver->push(block);
             samples(block);
         }
@@ -222,7 +227,7 @@ struct Session::Impl {
             if(tx&&(text.empty()||text.size()>text_byte_limit||text.find('\0')!=std::string::npos))
                 throw std::invalid_argument("Legacy text must contain 1 to 32768 non-NUL bytes");
             s=settings;current.active=true;current.listening=!tx;current.transmitting=tx;current.error.clear();
-            current.recent_samples.clear();
+            ++current.audio_segment;current.sample_end=0;current.recent_samples.clear();
             if(tx){++current.transmission;current.sent_bytes=0;current.tx_samples=current.generated_samples=0;}
             current.status=tx?"Transmitting · simplex":"Listening · simplex";++current.revision;
         }

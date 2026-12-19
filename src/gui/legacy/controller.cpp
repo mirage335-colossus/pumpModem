@@ -15,6 +15,7 @@
 #include <optional>
 #include <stdexcept>
 namespace datapump::gui::legacy_ui {
+static_assert(Waterfall::wheel_rows==ui::legacy_waterfall_wheel_rows);
 using F=ui::Field;using C=ui::Command;
 namespace {
 using Mode=legacy::Mode;
@@ -68,7 +69,43 @@ struct Controller::Impl {
     std::uint64_t revision=1;
     ui::FieldState& f(F field) {return fields.at(static_cast<std::size_t>(field));}
     const ui::FieldState& f(F field) const {return fields.at(static_cast<std::size_t>(field));}
+    void close_labels() {
+        auto& labels=f(F::legacy_labels);
+        if(!labels.visible)return;
+        labels.visible=false;labels.text.clear();labels.spans.clear();
+        ++labels.text_cursor_end_revision;++labels.text_history_revision;
+        f(F::legacy_transcript).visible=true;
+    }
+    void open_labels() {
+        auto& labels=f(F::legacy_labels);
+        labels.text.clear();labels.spans.clear();
+        auto messages=waterfall.retained_labels();
+        for(auto it=messages.rbegin();it!=messages.rend();++it) {
+            const auto& message=*it;
+            const auto filename=message.key.empty()?std::string{}:keys.trusted_filename(message.key);
+            if(blocked&&filename.empty())continue;
+            const auto heading=message.observation?"Receive only":std::string(legacy::mode_name(message.config.mode));
+            const auto prefix=heading+" | "+std::to_string(std::lround(message.config.carrier_hz))+" Hz | "+
+                (filename.empty()?"Unverified":"Verified "+filename)+"\n";
+            constexpr std::size_t limit=512*1024;
+            if(prefix.size()+message.text.size()+2>limit-labels.text.size())break;
+            labels.text+=prefix;
+            const auto begin=labels.text.size();
+            labels.text+=message.text;
+            if(begin<labels.text.size())labels.spans.push_back({begin,labels.text.size(),filename.empty()?std::string{}:message.key,false});
+            labels.text+="\n\n";
+        }
+        if(labels.text.empty())labels.text="No visible waterfall labels.";
+        labels.visible=true;f(F::legacy_transcript).visible=false;
+        ++labels.text_cursor_end_revision;++labels.text_history_revision;
+    }
+    void validate_labels() {
+        if(!f(F::legacy_labels).visible)return;
+        for(const auto& span:f(F::legacy_labels).spans)
+            if(!span.key.empty()&&!keys.trusted(span.key)) {close_labels();return;}
+    }
     Impl(std::function<bool()> acquire,ClockSetter set_clock):clock(std::move(set_clock)),acquire_audio(std::move(acquire)) {
+        f(F::legacy_labels).visible=false;
         auto& modes=f(F::legacy_profile).options;
         for(const auto& profile:profiles) {
             // Disabled headings make the modulation families visible in every
@@ -234,8 +271,9 @@ struct Controller::Impl {
             if(!snapshot.active) {cancelling=false;++revision;}
             else f(F::legacy_status).text="Cancelling transmission…";
         }
-        if((selected||snapshot.transmitting)&&
-           waterfall.update(snapshot.recent_samples,snapshot.audio_revision,snapshot.active,snapshot.transmitting))++revision;
+        if((selected||snapshot.active)&&waterfall.update(snapshot.recent_samples,snapshot.audio_revision,
+                snapshot.active,snapshot.transmitting,Waterfall::Clock::now(),snapshot.audio_segment,snapshot.sample_end))
+            ++revision;
         refresh();
     }
 };
@@ -245,7 +283,10 @@ Controller::~Controller()=default;
 void Controller::selected(bool value) {
     auto& p=*impl_;if(p.closing||p.selected==value)return;
     p.selected=value;p.watch_keys|=value;p.background=false;++p.revision;
-    if(!value) {practice_page(false);p.pending_tx.reset();p.session.cancel();}
+    if(!value) {
+        p.waterfall.seek(p.waterfall.position(),false);
+        practice_page(false);p.pending_tx.reset();p.session.cancel();
+    }
     else {p.failed=false;p.f(F::legacy_status).text="Waiting for audio…";}
     p.configure_monitor();p.refresh();
 }
@@ -257,6 +298,7 @@ void Controller::practice_page(bool active) {
         p.exercise.start(std::stod(p.f(F::legacy_practice_pitch).selected),p.settings.config.squelch);
         p.practice.observe(p.exercise.monitor.timed_observer());
     } else {
+        p.exercise.plot.seek(p.exercise.plot.position(),false);
         p.practice.stop_audio();p.f(F::legacy_practice_audio).checked=false;
         p.practice.observe({});
         p.exercise.stop();
@@ -267,18 +309,23 @@ void Controller::scroll_history(int pages) {
     auto& p=*impl_;
     if(!p.closing&&(p.selected||p.detached)&&p.waterfall.scroll(pages)) {p.history_state();++p.revision;}
 }
-void Controller::seek_history(int position) {
+void Controller::scroll_history_rows(int rows) {
     auto& p=*impl_;
-    if(!p.closing&&(p.selected||p.detached)&&p.waterfall.seek(position)) {p.history_state();++p.revision;}
+    if(!p.closing&&(p.selected||p.detached)&&p.waterfall.scroll_rows(rows)) {p.history_state();++p.revision;}
 }
-void Controller::seek_practice(int position) {
+void Controller::seek_history(int position,bool dragging) {
     auto& p=*impl_;
-    if(!p.closing&&p.practicing&&p.exercise.plot.seek(position)) {p.history_state();++p.revision;}
+    if(!p.closing&&(p.selected||p.detached)&&p.waterfall.seek(position,dragging)) {p.history_state();++p.revision;}
+}
+void Controller::seek_practice(int position,bool dragging) {
+    auto& p=*impl_;
+    if(!p.closing&&p.practicing&&p.exercise.plot.seek(position,dragging)) {p.history_state();++p.revision;}
 }
 audio::CaptureMonitor Controller::observer() const {return impl_->monitor.observer();}
 bool Controller::monitor_open() const {return impl_->detached&&!impl_->closing;}
 void Controller::close_monitor() {
     auto& p=*impl_;if(!p.detached)return;
+    p.waterfall.seek(p.waterfall.position(),false);
     p.detached=false;if(!p.selected)p.session.cancel();
     p.configure_monitor();++p.revision;
 }
@@ -299,7 +346,7 @@ void Controller::complete_service(ui::ServiceResult result) {impl_->keys.complet
 void Controller::set_shellcode_mode(bool enabled) {
     auto& p=*impl_;
     p.traffic.set_shellcode(enabled,p.f(F::legacy_transcript));
-    if(!enabled)p.presented.clear();
+    if(!enabled) {p.presented.clear();p.close_labels();}
     p.overlay();++p.revision;
 }
 void Controller::poll() {
@@ -307,7 +354,7 @@ void Controller::poll() {
     if((p.clock.busy()||Waterfall::Clock::now()>=p.clock_update)&&p.clock.poll())p.time_readout();
     if(p.practicing)p.update_practice();
     if(p.keys.poll(p.watch_keys)) {
-        p.traffic.refresh_trust(p.f(F::legacy_transcript));p.verification_status();p.presented.clear();p.key_estimate();++p.revision;
+        p.traffic.refresh_trust(p.f(F::legacy_transcript));p.validate_labels();p.verification_status();p.presented.clear();p.key_estimate();++p.revision;
     }
     const bool audio_active=p.session.active();
     if(audio_active||p.snapshot.active)p.observe();
@@ -322,8 +369,13 @@ void Controller::poll() {
             p.time_readout();
         }
         if(Waterfall::Clock::now()>=p.clock_update)p.time_readout();
-        p.traffic.consume(observed,p.settings.config,p.snapshot.listening);
-        if(!p.selected&&p.waterfall.update(observed.recent_samples,observed.audio_revision,observed.active,false)) {
+        // A background Legacy listener still owns the input. Switch clocks
+        // only when the detached monitor borrows another modem's capture.
+        const bool external=!p.selected&&!p.snapshot.active;
+        p.traffic.consume(observed,p.settings.config,p.snapshot.listening,
+                          external?std::nullopt:std::optional{p.snapshot.audio_segment});
+        if(external&&p.waterfall.update(observed.recent_samples,observed.audio_revision,
+                observed.active,false,Waterfall::Clock::now(),{observed.segment,true},observed.sample_end)) {
             p.history_state();++p.revision;
         }
         p.monitor_loss=observed.loss;
@@ -332,6 +384,7 @@ void Controller::poll() {
     const auto before=p.f(F::legacy_text).text.size();
     if(p.traffic.present(p.f(F::legacy_transcript),p.f(F::legacy_text),p.f(F::legacy_status),
                          p.f(F::legacy_receive_keys).checked)) {p.verification_status();++p.revision;}
+    p.validate_labels();
     if(before!=p.f(F::legacy_text).text.size())p.estimate();
     if(p.stations.publish())++p.revision;
     p.overlay();
@@ -386,6 +439,7 @@ void Controller::edit(F field,std::string value) {
         p.key_estimate();
         if(field==F::legacy_keys_directory) {
             p.traffic.refresh_trust(p.f(F::legacy_transcript));
+            p.close_labels();
             p.verification_status();
             p.stations.publish();p.presented.clear();p.overlay();
         }
@@ -502,6 +556,7 @@ void Controller::activate(C command) {
             if(p.session.active()||p.snapshot.active)p.observe();
             p.monitor.discard_detections();
             p.traffic.clear_received(p.f(F::legacy_transcript));
+            p.close_labels();
             p.verification_status();
             p.keys.clear_hover();
             p.presented.clear();
@@ -509,7 +564,14 @@ void Controller::activate(C command) {
             p.refresh();++p.revision;return;
         }
         if(command==C::legacy_older||command==C::legacy_newer) {scroll_history(command==C::legacy_older?1:-1);return;}
+        if(command==C::legacy_wheel_older||command==C::legacy_wheel_newer) {
+            scroll_history_rows(command==C::legacy_wheel_older?Waterfall::wheel_rows:-Waterfall::wheel_rows);return;
+        }
         if(command==C::legacy_live) {seek_history(0);return;}
+        if(command==C::legacy_read_labels) {
+            if(p.f(F::legacy_labels).visible)p.close_labels();else p.open_labels();
+            ++p.revision;return;
+        }
         if(command==C::legacy_hold_time||command==C::legacy_sync_clock) {
             if(command==C::legacy_sync_clock)p.clock.sync();
             else if(p.clock.held())p.clock.release();
@@ -518,6 +580,12 @@ void Controller::activate(C command) {
         }
         if(command==C::legacy_practice_older||command==C::legacy_practice_newer) {
             if(p.exercise.plot.scroll(command==C::legacy_practice_older?1:-1)) {p.history_state();++p.revision;}
+            return;
+        }
+        if(command==C::legacy_practice_wheel_older||command==C::legacy_practice_wheel_newer) {
+            if(p.exercise.plot.scroll_rows(command==C::legacy_practice_wheel_older?Waterfall::wheel_rows:-Waterfall::wheel_rows)) {
+                p.history_state();++p.revision;
+            }
             return;
         }
         if(command>=C::legacy_practice_key&&command<=C::legacy_practice_clear) {
@@ -538,6 +606,7 @@ void Controller::activate(C command) {
             return;
         }
         if(command==C::legacy_hide_messages||command==C::legacy_block_unsigned) {
+            p.close_labels();
             if(command==C::legacy_hide_messages)p.hidden=!p.hidden;
             else {p.blocked=!p.blocked;p.traffic.block_unsigned(p.blocked,p.f(F::legacy_transcript));p.stations.publish();}
             p.presented.clear();p.overlay();++p.revision;return;
@@ -578,6 +647,11 @@ bool Controller::enabled(C command) const {
     if(command==C::legacy_quarantine_key)return (p.detached||p.selected)&&p.keys.enabled(command);
     if(!p.selected)return false;
     if(command==C::legacy_clear_received)return true;
+    if(command==C::legacy_read_labels)return true;
+    if(command==C::legacy_practice_wheel_older)return p.practicing&&p.exercise.plot.can_scroll_back();
+    if(command==C::legacy_practice_wheel_newer)return p.practicing&&p.exercise.plot.position()>0;
+    if(command==C::legacy_wheel_older)return p.waterfall.can_scroll_back();
+    if(command==C::legacy_wheel_newer)return p.waterfall.position()>0;
     if(command==C::legacy_practice_older)return p.practicing&&p.exercise.plot.can_scroll_back();
     if(command==C::legacy_practice_newer)return p.practicing&&p.exercise.plot.position()>0;
     if(command==C::legacy_older)return p.waterfall.can_scroll_back();
@@ -602,6 +676,7 @@ std::string Controller::command_label(C command) const {
     if(command==C::legacy_monitor&&p.detached)return "Close Legacy Monitor";
     if(command==C::legacy_hide_messages&&p.hidden)return "Show Messages";
     if(command==C::legacy_block_unsigned&&p.blocked)return "Allow Unsigned";
+    if(command==C::legacy_read_labels&&p.f(F::legacy_labels).visible)return "Chat";
     return p.keys.label(command);
 }
 void Controller::pointer(unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
@@ -626,9 +701,10 @@ void Controller::pointer(unsigned x,unsigned y,unsigned width,unsigned height,bo
     for(const auto& profile:profiles)if(profile.mode==next.mode)p.f(F::legacy_profile).selected=profile.id;
     p.valid=true;p.settings.config=next;p.changed_settings();
 }
-void Controller::text_hover(std::size_t offset,std::uint64_t revision) {
-    auto& p=*impl_;const auto& transcript=p.f(F::legacy_transcript);
-    if(p.closing||revision!=transcript.text_cursor_end_revision||offset>=transcript.text.size())return;
+void Controller::text_hover(std::size_t offset,std::uint64_t revision,F field) {
+    if(field!=F::legacy_transcript&&field!=F::legacy_labels)return;
+    auto& p=*impl_;const auto& transcript=p.f(field);
+    if(p.closing||!transcript.visible||revision!=transcript.text_cursor_end_revision||offset>=transcript.text.size())return;
     for(const auto& span:transcript.spans)if(offset>=span.begin&&offset<span.end&&!span.key.empty()) {
         p.keys.hover(span.key);++p.revision;return;
     }

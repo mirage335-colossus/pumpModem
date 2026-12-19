@@ -33,6 +33,7 @@ public:
     void hover(std::string_view key_id);
     void clear_hover();
     bool trusted(std::string_view key_id) const;
+    std::string trusted_filename(std::string_view key_id) const;
     bool update_inventory(std::vector<legacy::auth::KeyInfo>);
     void received(const legacy::auth::ReceiveResult&);
     std::string signer() const;

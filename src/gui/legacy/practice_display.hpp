@@ -37,9 +37,10 @@ public:
     bool poll() {
         auto data=monitor.poll();
         const auto before=plot.revision();
-        plot.update(data.recent_samples,data.audio_revision,data.active,false);
+        plot.update(data.recent_samples,data.audio_revision,data.active,false,Waterfall::Clock::now(),data.segment,data.sample_end);
         if(segment_!=data.segment) {line_open_=false;segment_=data.segment;}
         if(!data.detections.empty()) {
+            for(auto& label:labels_)label.arrivals.clear();
             for(const auto& detection:data.detections) {
                 // Use the same wideband acquisition and admission as live
                 // reception. Only CW belongs in this exercise's readout.
@@ -58,6 +59,8 @@ public:
                         line_open_=true;
                     }
                     labels_.front().text+=ch;
+                    if(detection.sample_end)
+                        labels_.front().arrivals.push_back({labels_.front().text.size(),data.segment,detection.sample_end});
                     ++labels_.front().updates;
                 }
             }

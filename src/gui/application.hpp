@@ -79,7 +79,7 @@ public:
     void activate(const ui::Control& control);
     void press(const ui::Control& control,bool down);
     void scroll_detached_monitor(int wheel);
-    void seek_detached_monitor(int position);
+    void seek_detached_monitor(int position,bool dragging=false);
     void gesture(const ui::Control& control,ui::Command command);
     void bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
         bool click,std::uint64_t revision,bool detached=false);

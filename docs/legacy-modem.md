@@ -20,32 +20,36 @@ moves down. B appears above A, then C above B. Read the vertical text
 from bottom to top, or read the horizontal transcript. Decoders sometimes
 deliver several letters together, so their timing is approximate.
 
-Each new line gets a separate label, even at the same frequency. A long
-batch can occupy adjacent strips. Its newest letters sit at the carrier.
-Earlier letters continue toward the side with more room, skipping occupied
-signals. Click or hover over any strip to select the same message.
+Each line gets its own label. Fast text wraps into short strips near
+the carrier. Click any strip to tune to the original frequency. The
+orange signature or public-key data appears as it arrives, including
+the repeated labels on the air. A verified message gets its own blue
+copy with a white border when the packet completes.
 
-**Clear received** in the upper right clears incoming text, the hovered
-key and the shared waterfall history. Reception continues. Sent text,
-your draft, tuning, keys and World map reports stay in place.
+Choose **Read labels** to see a stationary, copyable list in place of
+the chat pane. It includes the complete retained labels, even for
+signals away from your chosen frequency or too crowded to fit on the
+plot. Each entry identifies the frequency and, for chat, the mode.
+Verified entries include the local public-key filename. **Chat** returns
+to the transcript, which keeps updating while you read. Open **Read
+labels** again for a fresh snapshot. Hiding messages, changing the
+unsigned filter or losing trust in a displayed signer closes the snapshot.
 
-Drag the scrollbar down for older rows or back to the top to follow live
-audio. The Console and monitor share the same position. The mouse wheel
-and the Console's **Older** and **Newer** buttons move a page at a time.
-Wheel down to see older signals and up for newer ones.
-**Live** returns to the newest page and reveals messages received while
-you were reading history. A scrolled view stays on the same rows until
-they age out. The ring holds ten previous pages of audio plus 96 live
-rows (1056 rows in total).
+**Clear received** empties **Received and transmitted text**, closes
+the label snapshot and clears the hovered key, last signature check and
+shared waterfall history. It leaves your draft, tuning, keys and World
+map reports intact. Reception and any transmission in progress continue.
 
-A strip's lower edge shows three dots when there is earlier text to
-inspect. Once a batch reaches the top, each step toward older rows
-reveals one earlier character. When messages overlap, keep scrolling to bring
-each one to the front at its own carrier. Use the scrollbar for small
-steps or enlarge the monitor to see more at once. Message text can
-continue beyond the oldest audio. The plot retains up to 8192 filtered bytes per label,
-640 labels and 256 KiB of text in total. The horizontal transcript
-keeps received chat and on-air signature data separate from the plot.
+Drag the scrollbar down for older rows or back to the top to follow
+live audio. The Console and monitor share the same position. Each wheel
+step moves three rows. Scroll down for older audio and up for newer
+audio. **Older** and **Newer** move one 96-row page. **Live** returns
+to the newest page and reveals text received during inspection.
+The selected audio stays in place as new samples arrive, until it ages
+out of the ten previous pages. Each row represents about 100 ms.
+The ring holds 1056 rows including the live page. The plot retains up
+to 8192 filtered bytes per label, 640 labels and 256 KiB of text in total.
+Three dots at the end of a crowded strip indicate more text in **Read labels**.
 
 Refine an estimated frequency by typing in **Carrier (Hz)**.
 Keep the signal within the 0–3900 Hz usable range and the physical device passband. FT8 and FT4 use the

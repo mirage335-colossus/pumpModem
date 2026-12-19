@@ -1079,9 +1079,13 @@ struct Session::Impl {
         // revision until tick() presents the new scene.
         presented_revision=previous_presentation;
         if(event.type==Event::Type::focus_lost) {
+            if(monitor_grab)if(const auto monitor=app.detached_monitor())
+                app.seek_detached_monitor(monitor->history.position,false);
             release_action();drag.reset();monitor_grab.reset();finish_scrollbar_drag();return;
         }
         if(event.type==Event::Type::pointer_up) {
+            if(monitor_grab)if(const auto monitor=app.detached_monitor())
+                app.seek_detached_monitor(monitor->history.position,false);
             if(held_action&&!held_action->keyboard)release_action();
             drag.reset();monitor_grab.reset();finish_scrollbar_drag();return;
         }
@@ -1100,8 +1104,8 @@ struct Session::Impl {
             const int x=event.x-(mfd?interior.x:0),y=event.y-(mfd?interior.y:0);
             const auto state=monitor->history;
             const auto thumb=ui::scrollbar_layout(monitor_scroll.h,12,state);
-            const auto seek=[&](int position) {
-                app.seek_detached_monitor(std::clamp(position,0,state.maximum));dirty=true;
+            const auto seek=[&](int position,bool dragging=false) {
+                app.seek_detached_monitor(std::clamp(position,0,state.maximum),dragging);dirty=true;
             };
             if(event.type==Event::Type::key) {
                 if(event.key==Key::escape){monitor_hidden=true;dirty=true;}
@@ -1132,9 +1136,9 @@ struct Session::Impl {
                     const int offset=y-monitor_scroll.y-thumb.offset;
                     const bool on_thumb=offset>=0&&offset<thumb.length;
                     monitor_grab=on_thumb?offset:thumb.length/2;
-                    seek(on_thumb?state.position:thumb.position_at(y-monitor_scroll.y-*monitor_grab,state.maximum));
+                    seek(on_thumb?state.position:thumb.position_at(y-monitor_scroll.y-*monitor_grab,state.maximum),true);
                 } else if(!click&&monitor_grab) {
-                    seek(thumb.position_at(y-monitor_scroll.y-*monitor_grab,state.maximum));
+                    seek(thumb.position_at(y-monitor_scroll.y-*monitor_grab,state.maximum),true);
                 } else if(contains(monitor_plot,x,y)&&presented_monitor.bounds==monitor_plot)
                     app.bitmap_pointer(monitor->plot,static_cast<unsigned>(x-monitor_plot.x),
                         static_cast<unsigned>(y-monitor_plot.y),static_cast<unsigned>(monitor_plot.w),
@@ -1239,7 +1243,7 @@ struct Session::Impl {
                 if(c.kind==ui::Kind::text&&c.scrollable){scroll_editor(item,-event.wheel*3);return;}
                 if(c.kind==ui::Kind::scrollbar) {
                     const auto position=app.control(c).state.scroll.position;
-                    app.scroll(c,position-event.wheel,false);dirty=true;return;
+                    app.scroll(c,position-event.wheel*c.wheel_step,false);dirty=true;return;
                 }
                 const auto commands=ui::ControlInteractions::wheel(c,event.wheel,event.ctrl);
                 if(commands.dispatch([&](auto command){app.gesture(c,command);})){dirty=true;return;}

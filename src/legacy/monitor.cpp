@@ -168,7 +168,7 @@ struct State {
         // old complete lines before revoking any incomplete assembly.
         if(!output.detections.empty())pending.push_back({output.segment,std::move(output.detections)});
         output.segment=epoch;output.detections.clear();
-        output.recent_samples.clear();++output.audio_revision;output.active=false;
+        output.recent_samples.clear();output.sample_end=0;++output.audio_revision;output.active=false;
         output.status=reason_text(reason.load(std::memory_order_relaxed));
         if(reason.load(std::memory_order_relaxed)==Reason::decode_error&&!error.empty())output.status+=" - "+error;
     }
@@ -226,7 +226,8 @@ struct State {
             invalidate(Reason::input_loss);changed.notify_all();
         }
     }
-    void detection(std::uint64_t epoch,Config config,std::string_view text,bool observation=false,std::optional<TimeFix> time={}) {
+    void detection(std::uint64_t epoch,Config config,std::string_view text,bool observation=false,
+                   std::optional<TimeFix> time={},std::uint64_t sample_end=0) {
         if(text.empty()||!valid(epoch))return;
         std::lock_guard lock(output_mutex);
         if(!enabled.load(std::memory_order_acquire)||closing.load(std::memory_order_relaxed)||!valid(epoch))return;
@@ -235,13 +236,14 @@ struct State {
             pending.clear();output.detections.clear();retained_text=retained_events=0;
             invalidate(Reason::text_loss);changed.notify_all();return;
         }
-        output.detections.push_back({config,std::string(text),observation,std::move(time)});retained_text+=text.size();++retained_events;
+        output.detections.push_back({config,std::string(text),observation,std::move(time),sample_end});
+        retained_text+=text.size();++retained_events;
     }
     void audio(std::uint64_t epoch,std::span<const float> pcm,bool overloaded) {
         if(!valid(epoch))return;
         std::lock_guard lock(output_mutex);
         if(!valid(epoch))return;
-        sync_output(epoch);output.active=true;
+        sync_output(epoch);output.active=true;output.sample_end+=pcm.size();
         output.status=overloaded?"Legacy monitor listening; signal search capacity reached":"Legacy monitor listening";
         if(pcm.size()>=display_limit)output.recent_samples.assign(pcm.end()-display_limit,pcm.end());
         else {
@@ -329,7 +331,10 @@ struct Monitor::Impl {
                         if(!browser) {
                             const auto epoch=local_segment;
                             const auto decoded=[s,epoch](Config config,std::string_view text) {s->detection(epoch,config,text);};
-                            browser=std::make_unique<SignalBrowser>(level,decoded);
+                            const auto timed=[s,epoch](Config config,std::string_view text,std::uint64_t sample_end) {
+                                s->detection(epoch,config,text,false,{},sample_end);
+                            };
+                            browser=std::make_unique<SignalBrowser>(level,SignalBrowser::Callback{},timed);
                             ftx=std::make_unique<FtxBrowser>(historical,decoded);
                             radio=std::make_unique<RadioSignals>([s,epoch](double hz,std::string_view label,std::optional<TimeFix> time){
                                 Config location;location.carrier_hz=hz;
@@ -425,11 +430,12 @@ MonitorSnapshot Monitor::poll() {
         if(s.output.segment<floor)s.sync_output(floor);
         if(!s.running.load(std::memory_order_acquire)&&s.queued_samples.load(std::memory_order_acquire)==0)
             s.sync_output(s.segment.load(std::memory_order_acquire));
-        result.audio_revision=s.output.audio_revision;result.segment=s.output.segment;
+        result.audio_revision=s.output.audio_revision;result.segment=s.output.segment;result.sample_end=s.output.sample_end;
         result.active=s.output.active;result.status=s.output.status;result.recent_samples=s.output.recent_samples;
         if(!s.pending.empty()) {
             result.segment=s.pending.front().segment;result.detections=std::move(s.pending.front().detections);s.pending.pop_front();
-            result.active=false;result.recent_samples.clear();result.status="Legacy monitor received before input changed";
+            result.active=false;result.recent_samples.clear();result.sample_end=0;
+            result.status="Legacy monitor received before input changed";
         }else {result.detections=std::move(s.output.detections);s.output.detections.clear();}
         for(const auto& detection:result.detections)s.retained_text-=detection.text.size();
         s.retained_events-=result.detections.size();

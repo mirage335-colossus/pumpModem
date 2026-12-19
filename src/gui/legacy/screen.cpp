@@ -27,16 +27,16 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_verification);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_labels);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
-        (command>=Command::legacy_open_keys&&command<=Command::legacy_practice_newer);
+        (command>=Command::legacy_open_keys&&command<=Command::legacy_read_labels);
 }
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
         action(Command::legacy_clear_received,"Clear received",Slot::clear,Page::console,
-            "Clear received text and waterfall history. Keep transmitted text, drafts, map reports and tuning."),
+            "Clear received and transmitted text and waterfall history. Keep drafts, map reports and tuning."),
         placed(Kind::choice,Field::legacy_profile,"Modulation",Slot::legacy_profile,Page::console,
             "Olivia names use tones/bandwidth in Hz. Contestia names use bandwidth in Hz/tones. "
             "Contestia converts letters to uppercase and sends ASCII 32–90 and line breaks. Signed transport requires PSK or Olivia."),
@@ -64,6 +64,9 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::text,Field::legacy_transcript,"Received and transmitted text",Slot::legacy_transcript);
             c.multiline=true;c.read_only=true;c.styled_text=true;c.font_size=16;c.byte_limit=65536;
             c.help="The labelled signature or key data stays visible. Only the verified copy is blue with a white outline. Hover over it to identify its public key.";return c;}(),
+        [] {auto c=placed(Kind::text,Field::legacy_labels,"Waterfall labels · snapshot",Slot::legacy_transcript);
+            c.multiline=true;c.read_only=true;c.styled_text=true;c.font_size=16;c.byte_limit=512*1024;
+            c.help="Snapshot of retained waterfall messages, including off-channel signals. Return to chat to see live traffic.";return c;}(),
         [] {auto c=placed(Kind::text,Field::legacy_verification,"Last signature check",Slot::legacy_verification,Page::console,
                 "Last received signature check. The orange preview is unverified. Check the signer's public key in Web of trust.");
             c.hide_label=true;c.read_only=true;c.font_size=13;c.byte_limit=1024;return c;}(),
@@ -73,15 +76,18 @@ const std::vector<Control>& screen() {
             c.help="Ctrl+Enter transmits. Enter inserts a newline. Cancellation keeps the draft.";return c;}(),
         [] {auto c=placed(Kind::bitmap,Field::count,"Waterfall",Slot::legacy_waterfall);c.bitmap=Bitmap::legacy_waterfall;
             c.pointer_coordinates=true;
-            c.wheel_up=Command::legacy_newer;c.wheel_down=Command::legacy_older;
+            c.wheel_up=Command::legacy_wheel_newer;c.wheel_down=Command::legacy_wheel_older;
             c.help="Scroll through ten pages of audio history. Click a chat message to tune. Time, beacon and squelch labels are receive-only.";return c;}(),
         [] {auto c=placed(Kind::scrollbar,Field::legacy_history_scroll,"Waterfall history",Slot::legacy_history_scroll,
                 Page::console,"Drag down for older audio. Return to the top to follow live audio.");
             c.hide_label=true;c.prominent_scrollbar=true;c.purpose=ControlPurpose::presentation;
-            c.wheel_up=Command::legacy_newer;c.wheel_down=Command::legacy_older;return c;}(),
+            c.wheel_step=legacy_waterfall_wheel_rows;
+            c.wheel_up=Command::legacy_wheel_newer;c.wheel_down=Command::legacy_wheel_older;return c;}(),
         action(Command::legacy_older,"Older",Slot::legacy_older),
         action(Command::legacy_newer,"Newer",Slot::legacy_newer),
         action(Command::legacy_live,"Live",Slot::legacy_live),
+        action(Command::legacy_read_labels,"Read labels",Slot::legacy_read_labels,Page::console,
+            "Read a snapshot of retained waterfall labels in the transcript area."),
         placed(Kind::label,Field::legacy_duration,"",Slot::legacy_duration,Page::console,
             "Approximate airtime. Signed drafts include estimated signature and error correction. FT slot waiting is additional."),
         [] {auto c=placed(Kind::text,Field::legacy_hovered_key,"Last hovered public key",Slot::legacy_hovered_key);
@@ -177,11 +183,12 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::bitmap,Field::count,"Practice waterfall",Slot::legacy_practice_waterfall,Page::legacy_practice,
                 "Generated practice audio only. The red marker shows the pitch. Scroll down for older signals and up to return to live practice.");
             c.bitmap=Bitmap::legacy_practice_waterfall;
-            c.wheel_up=Command::legacy_practice_newer;c.wheel_down=Command::legacy_practice_older;return c;}(),
+            c.wheel_up=Command::legacy_practice_wheel_newer;c.wheel_down=Command::legacy_practice_wheel_older;return c;}(),
         [] {auto c=placed(Kind::scrollbar,Field::legacy_practice_scroll,"Practice history",Slot::legacy_practice_scroll,Page::legacy_practice,
                 "Drag down for earlier practice. Return to the top for live practice.");
             c.hide_label=true;c.prominent_scrollbar=true;c.purpose=ControlPurpose::presentation;
-            c.wheel_up=Command::legacy_practice_newer;c.wheel_down=Command::legacy_practice_older;return c;}(),
+            c.wheel_step=legacy_waterfall_wheel_rows;
+            c.wheel_up=Command::legacy_practice_wheel_newer;c.wheel_down=Command::legacy_practice_wheel_older;return c;}(),
         placed(Kind::label,Field::legacy_practice_status,"",Slot::legacy_practice_status,Page::legacy_practice)
     };
     return controls;

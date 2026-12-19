@@ -1,13 +1,16 @@
 #include "../src/gui/legacy/keys.hpp"
 #include "../src/gui/legacy/traffic.hpp"
+#include "datapump/legacy/browser.hpp"
 #include "datapump/legacy/fec.hpp"
 #include "datapump/execution.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 
@@ -303,8 +306,8 @@ void readable_attachment() {
         const auto labels=traffic.annotations(false);
         check(!labels.empty()&&labels.front().received_at>=before_packet&&labels.front().received_at<=after_packet,
               "The verified copy lost its packet observation time");
-        check(labels.size()==(changed?4:3)&&labels.front().key==signer&&labels.front().text==received_row_text(message)&&
-              labels[1].key.empty()&&labels[labels.size()-2].key.empty()&&
+        check(labels.size()==(changed?5:4)&&labels.front().key==signer&&labels.front().text==received_row_text(message)&&
+              labels[1].key.empty()&&labels[1].text==received_row_text(frame.substr(at))&&labels[labels.size()-2].key.empty()&&
               labels[labels.size()-2].text.find(changed?"JO21":"FN42")!=std::string::npos&&
               labels.back().key.empty()&&labels.back().text.starts_with("-signed-"),
               "Waterfall removed or relabelled an earlier unsigned observation");
@@ -330,7 +333,7 @@ void clear_received() {
     traffic.consume(audio,config);traffic.present(transcript,draft,status,false);
     check(transcript.text=="OLD RX\nA"&&draft.text=="BC","Initial mixed traffic fixture failed");
 
-    // Pending receive and transmit events must be handled independently.
+    // Clear both displayed and queued traffic while the TX is still active.
     audio.sent_bytes=2;
     audio.events={{3,false,"QUEUED RX\n",{}},{4,true,"B",{}}};
     traffic.consume(audio,config);
@@ -338,12 +341,12 @@ void clear_received() {
     monitor.detections={{{legacy::Mode::bpsk125,2700},"unfinished"}};
     traffic.consume(monitor,config,false);
     traffic.clear_received(transcript);
-    check(transcript.text=="A"&&traffic.annotations(false).empty(),"Clear retained received text or plot labels");
+    check(transcript.text.empty()&&transcript.spans.empty()&&traffic.annotations(false).empty(),"Clear retained chat or plot labels");
     traffic.present(transcript,draft,status,false);
-    check(transcript.text=="AB"&&draft.text=="C","Clear discarded queued TX or its draft progress");
+    check(transcript.text.empty()&&draft.text=="C","Clear replayed queued TX or discarded draft progress");
     traffic.set_shellcode(true,transcript);traffic.set_shellcode(false,transcript);
     traffic.block_unsigned(true,transcript);traffic.block_unsigned(false,transcript);
-    check(transcript.text=="AB","Clear left hidden received buffers behind");
+    check(transcript.text.empty(),"Clear left hidden chat buffers behind");
 
     // An admitted verification may finish after clearing. It must still
     // release the keyring lock without restoring old chat, map or labels.
@@ -364,13 +367,15 @@ void clear_received() {
         execution::sleep_for(std::chrono::milliseconds(1));
     }
     stations.publish();
-    check(field(fields,F::legacy_receive_keys).enabled&&transcript.text=="AB"&&
+    check(field(fields,F::legacy_receive_keys).enabled&&transcript.text.empty()&&
           traffic.annotations(false).empty()&&field(fields,F::legacy_map_list).records==map_before&&
           field(fields,F::legacy_map_detail).text==detail_before&&keys.trusted(signer),
           "A pre-clear verification restored received content");
     audio.events={{6,false,"NEW RX\n",{}},{7,true,"C",{}}};audio.sent_bytes=3;
     traffic.consume(audio,config);traffic.present(transcript,draft,status,false);
-    check(transcript.text=="ABNEW RX\nC"&&draft.text.empty(),"Reception or TX progress did not resume after clear");
+    check(transcript.text=="NEW RX\nC"&&draft.text.empty(),"Reception or TX progress did not resume after clear");
+    traffic.present(transcript,draft,status,false);
+    check(transcript.text=="NEW RX\nC","Post-clear traffic was duplicated");
     traffic.close();
 }
 
@@ -400,6 +405,64 @@ void interrupted_observations() {
         "Interrupted detached attachment was hidden, duplicated or treated as signed");
     traffic.block_unsigned(true,transcript);
     check(transcript.text.empty(),"Unsigned filter leaked a partial signature record");
+}
+
+void nearby_qpsk_labels() {
+    // +12 Hz is inside the old duplicate radius, but the tuned QPSK63
+    // decoder can lose the signal while the browser still copies it.
+    for(double hz:{1500.,1512.}) {
+        legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+        legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+        const legacy::Config tuned{legacy::Mode::qpsk63,1500};
+        const std::string line="CQ TEST QTH FN42 CQ TEST QTH FN42";
+        legacy::Transmitter tx({tuned.mode,hz},"\n\n\n"+line+"\n"+line+"\n");
+        legacy::Snapshot audio;legacy::MonitorSnapshot monitor;
+        std::uint64_t serial=0,end=0;
+        legacy::Receiver receiver(tuned,[&](std::string_view text) {
+            audio.events.push_back({++serial,false,std::string(text),{},0,end});
+        });
+        legacy::SignalBrowser browser(1,{},[&](legacy::Config config,std::string_view text,std::uint64_t stamp) {
+            monitor.detections.push_back({config,std::string(text),false,{},stamp});
+        });
+        const auto poll=[&] {
+            traffic.consume(audio,tuned);audio.events.clear();
+            traffic.consume(monitor,tuned,true,audio.audio_segment);monitor.detections.clear();
+        };
+        std::vector<float> block(400);
+        while(const auto n=tx.read(block)) {
+            end+=n;
+            const auto part=std::span(block).first(n);
+            receiver.push(part);browser.push(part);poll();
+        }
+        browser.push(std::vector<float>(legacy::sample_rate));browser.flush();poll();
+        const auto labels=traffic.annotations(false);
+        check(labels.size()==2&&std::ranges::all_of(labels,[&](const auto& label) {
+            return label.config.mode==tuned.mode&&std::abs(label.config.carrier_hz-hz)<1&&
+                   label.key.empty()&&label.text==line;
+        }),"A nearby browser signal was suppressed, duplicated or assigned to the wrong carrier");
+    }
+    legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+    const legacy::Config tuned{legacy::Mode::qpsk63,1500},near{legacy::Mode::qpsk63,1503};
+    legacy::Snapshot audio;legacy::MonitorSnapshot monitor;
+    const auto browser=[&](std::string text,std::uint64_t end) {
+        monitor.detections={{near,std::move(text),false,{},end}};
+        traffic.consume(monitor,tuned,true,audio.audio_segment);
+    };
+    audio.events={{1,false,"CQ ONE",{},0,9000}};
+    traffic.consume(audio,tuned);
+    browser("CQ ",8800);
+    const auto shared=traffic.annotations(false);
+    check(shared.size()==1&&shared.front().text=="CQ ONE","A delayed decoder shortened an existing label");
+    browser("TWO\n",10000);
+    const auto distinct=traffic.annotations(false);
+    check(distinct.size()==2&&distinct.front().text=="CQ TWO"&&distinct.back().text=="CQ ONE",
+          "Diverging receiver text overwrote an earlier observation");
+    audio.events={{2,false,"\nCQ THREE\n",{},0,11000}};
+    traffic.consume(audio,tuned);
+    browser("CQ THREE\n",51000);
+    check(std::ranges::count(traffic.annotations(false),"CQ THREE",&legacy_ui::Annotation::text)==2,
+          "A later repetition of the same text was treated as a duplicate");
 }
 
 void simultaneous_records() {
@@ -600,6 +663,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();clear_received();interrupted_observations();simultaneous_records();observation_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();clear_received();interrupted_observations();nearby_qpsk_labels();simultaneous_records();observation_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

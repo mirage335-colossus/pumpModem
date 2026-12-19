@@ -626,7 +626,7 @@ export class Renderer {
             scroll.input.setAttribute('aria-disabled','true');scroll.thumb.style.height='100%';return;
         }
         scroll.enabled=true;
-        scroll.data={id:data.id,scroll:data.history,click:false};
+        scroll.data={id:data.id,scroll:data.history,click:false,wheelStep:data.wheelStep||1};
         this.updateScrollbar(scroll,data.history,true);
         // The detached track fills its flex row. Use the plotted height as a
         // conservative minimum-thumb estimate until the browser lays it out.
@@ -703,7 +703,7 @@ export class Renderer {
         track.addEventListener('wheel',event=>{
             if(event.ctrlKey||!available()||view.drag||event.deltaY===0)return;
             event.preventDefault();
-            sendPosition(view.scrollPosition+Math.sign(event.deltaY),false);
+            sendPosition(view.scrollPosition+Math.sign(event.deltaY)*(view.data.wheelStep||1),false);
         },{passive:false});
         track.addEventListener('keydown',event=>{
             if(!available()||view.drag)return;

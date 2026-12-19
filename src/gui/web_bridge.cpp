@@ -288,6 +288,7 @@ struct Bridge::Impl {
         if(c.kind==ui::Kind::scrollbar)
             out<<",\"scroll\":{\"position\":"<<s.scroll.position<<",\"maximum\":"<<s.scroll.maximum
                <<",\"page\":"<<s.scroll.page<<'}'
+               <<",\"wheelStep\":"<<c.wheel_step
                <<",\"click\":"<<(c.click!=ui::Command::none?"true":"false");
         out<<",\"options\":";
         if(menu) {
@@ -535,6 +536,7 @@ std::string Bridge::snapshot(int width,int height) {
             <<",\"caption\":"<<json_string(picture.caption)
             <<",\"history\":{\"position\":"<<monitor->history.position
             <<",\"maximum\":"<<monitor->history.maximum<<",\"page\":"<<monitor->history.page<<'}'
+            <<",\"wheelStep\":"<<ui::legacy_waterfall_wheel_rows
             <<",\"wheel\":{\"up\":"<<(monitor->plot.wheel_up!=ui::Command::none?"true":"false")
             <<",\"down\":"<<(monitor->plot.wheel_down!=ui::Command::none?"true":"false")<<'}'
             <<",\"pointerRevision\":"<<identifier(picture.revision)<<",\"bitmap\":";
@@ -667,7 +669,7 @@ Result Bridge::accept(const Event& e) {
         }
         if(e.kind==EventKind::scroll) {
             if(e.amount<0||e.amount>monitor->history.maximum)return reject("Invalid monitor history position");
-            s.app.seek_detached_monitor(e.amount);return {true,{}};
+            s.app.seek_detached_monitor(e.amount,e.checked);return {true,{}};
         }
         if(e.kind!=EventKind::pointer)return reject("Input kind does not match monitor");
         const auto position=pointer(e.value);

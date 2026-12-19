@@ -104,7 +104,7 @@ void legacy_compact_geometry() {
                              Slot::legacy_key_list,Slot::legacy_key_notice,Slot::legacy_approve_key,Slot::legacy_reject_key,
                              Slot::legacy_map_ft,Slot::legacy_map_psk,Slot::legacy_map_olivia,Slot::legacy_map_morse,
                              Slot::legacy_map_clear,Slot::legacy_map,Slot::legacy_map_list,Slot::legacy_map_detail,
-                             Slot::legacy_map_contestia,Slot::legacy_duration,Slot::legacy_key_duration,Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,
+                             Slot::legacy_map_contestia,Slot::legacy_duration,Slot::legacy_key_duration,Slot::legacy_older,Slot::legacy_newer,Slot::legacy_live,Slot::legacy_read_labels,
                              Slot::legacy_time_review,Slot::legacy_hold_time,Slot::legacy_sync_clock,
                              Slot::legacy_frequencies,Slot::legacy_frequency_group,Slot::legacy_shift_oscillator,
                              Slot::legacy_dial,Slot::legacy_sideband,Slot::legacy_rf_detail,Slot::legacy_practice_help,

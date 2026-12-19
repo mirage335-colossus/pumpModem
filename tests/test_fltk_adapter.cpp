@@ -98,6 +98,23 @@ void NativeApp::verify_detached_monitor() {
             "Legacy history scrollbar must remain beside the plot at every window size");
         require(clear!=bindings.end()&&(*clear)->button&&(*clear)->button->visible_r()&&
             (*clear)->button->active_r(),"Legacy Clear received button is unavailable");
+        const auto editor_visible=[&](ui::Field field) {
+            return std::ranges::any_of(bindings,[&](const auto& b) {
+                return b->control->field==field&&b->editor&&b->editor->visible_r();
+            });
+        };
+        const auto reader=std::find_if(bindings.begin(),bindings.end(),[](const auto& b) {
+            return b->control->command==ui::Command::legacy_read_labels;
+        });
+        require(reader!=bindings.end()&&(*reader)->button&&(*reader)->button->visible_r()&&
+                editor_visible(ui::Field::legacy_transcript)&&!editor_visible(ui::Field::legacy_labels),
+                "Legacy label reader covered live chat at startup");
+        application.activate(ui::Command::legacy_read_labels);apply();
+        require(editor_visible(ui::Field::legacy_labels)&&!editor_visible(ui::Field::legacy_transcript)&&
+                plot->visible_r()&&bar->visible_r(),"Read labels lost the plot or overlapped the live transcript");
+        application.activate(ui::Command::legacy_clear_received);apply();
+        require(editor_visible(ui::Field::legacy_transcript)&&!editor_visible(ui::Field::legacy_labels),
+                "Clear received did not restore chat from the label snapshot");
         const auto saved_scroll=application.field(ui::Field::legacy_history_scroll).scroll;
         // Sample the interior of the track. A thin outer frame alone
         // must not satisfy the contrast test.
@@ -124,6 +141,7 @@ void NativeApp::verify_detached_monitor() {
         bar->apply({480,960,96});
         require(bar->active_r()&&contrast()>=120,"Live history lacks contrast");
         const int old_key=Fl::e_keysym,old_state=Fl::e_state,old_x=Fl::e_x,old_y=Fl::e_y;
+        const int old_dy=Fl::e_dy;
         const auto changed=bar->changed;
         int reported=-1;
         bar->changed=[&](int position,bool dragging){reported=position;changed(position,dragging);};
@@ -141,6 +159,11 @@ void NativeApp::verify_detached_monitor() {
         require(reported==1,"Down arrow did not move one row into history from Live");
         arrow(bar->y()+bar->w()/2);
         require(reported==0,"Up arrow did not return to Live at the top");
+        Fl::e_dy=1;bar->handle(FL_MOUSEWHEEL);
+        require(reported==ui::legacy_waterfall_wheel_rows,"One wheel detent did not move a small number of rows");
+        Fl::e_dy=-1;bar->handle(FL_MOUSEWHEEL);
+        require(reported==0,"Upward wheel did not return to Live");
+        Fl::e_dy=old_dy;
         Fl::e_keysym=old_key;Fl::e_state=old_state;Fl::e_x=old_x;Fl::e_y=old_y;
         bar->changed=changed;
         group->deactivate();

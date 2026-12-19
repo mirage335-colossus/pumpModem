@@ -31,8 +31,9 @@ void reset() {
 }
 }
 namespace datapump::legacy {
-struct SignalBrowser::Impl {Callback callback;};
-SignalBrowser::SignalBrowser(unsigned,Callback callback):impl_(std::make_unique<Impl>(Impl{std::move(callback)})) {++fixture::browsers;}
+struct SignalBrowser::Impl {Callback callback;TimedCallback timed;std::uint64_t samples=0;};
+SignalBrowser::SignalBrowser(unsigned,Callback callback,TimedCallback timed)
+    :impl_(std::make_unique<Impl>(Impl{std::move(callback),std::move(timed)})) {++fixture::browsers;}
 SignalBrowser::~SignalBrowser() {--fixture::browsers;}
 void SignalBrowser::push(std::span<const float> input) {
     {
@@ -40,7 +41,12 @@ void SignalBrowser::push(std::span<const float> input) {
         if(fixture::hold) {fixture::entered=true;fixture::changed.notify_all();fixture::changed.wait(lock,[]{return fixture::release;});}
         if(fixture::fail)throw std::runtime_error("scripted decoder failure");
         fixture::received.insert(fixture::received.end(),input.begin(),input.end());
-        if(fixture::emit)impl_->callback({Mode::bpsk125,1234},fixture::large?std::string(Monitor::text_queue_limit+1,'x'):"DPF1.literal\n");
+        impl_->samples+=input.size();
+        if(fixture::emit) {
+            const auto text=fixture::large?std::string(Monitor::text_queue_limit+1,'x'):"DPF1.literal\n";
+            if(impl_->callback)impl_->callback({Mode::bpsk125,1234},text);
+            if(impl_->timed)impl_->timed({Mode::bpsk125,1234},text,impl_->samples);
+        }
     }
     fixture::samples+=input.size();++fixture::pushes;
 }
@@ -90,11 +96,12 @@ void lifecycle_and_drain() {
     });
     check(state.active&&state.recent_samples.size()==400&&state.recent_samples[0]==.1f,"Monitor lost or changed native-rate PCM");
     check(fixture::ft_pushes==1&&decoded.size()==1&&decoded[0].text=="DPF1.literal\n"&&decoded[0].config.carrier_hz==1234,"Monitor lost text framing or decoder configuration");
+    check(state.sample_end==400&&decoded[0].sample_end==400,"Monitor sample coordinates do not share the capture origin");
     check(state.segment==first_segment&&fixture::dsp_thread!=std::this_thread::get_id(),"Monitor decoded on capture caller or changed a continuous segment");
     check(monitor.poll().detections.empty(),"Polling replayed consumed text events");
     observer({},0);MonitorSnapshot ended;
     until([&]{ended=monitor.poll();return ended.segment>state.segment&&!ended.active;});
-    check(ended.recent_samples.empty(),"Capture end retained live PCM state");
+    check(ended.recent_samples.empty()&&ended.sample_end==0,"Capture end retained live PCM state");
     monitor.configure(false,1,false);observer(block,8000);
     until([]{return fixture::browsers.load()==0&&fixture::fts.load()==0;});
     check(monitor.poll().detections.empty(),"Disabled monitor accepted input");

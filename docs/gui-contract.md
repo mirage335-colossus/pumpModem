@@ -35,12 +35,36 @@ chat, labels and map reports. This handles a shared directory changing
 between the previous scan and receipt of a signed message. Each completed line
 keeps its own waterfall label, even when a later line repeats it.
 Newly observed suffixes enter at the top and descend with the spectrum.
-The display records the current row for each incremental batch. Decoder
-latency and multiple characters in one batch limit time alignment. The
-independently verified copy uses the packet's completion time recorded
-before verification. The unsigned preview keeps its own history. The
-renderer fits whole counterclockwise glyphs within the remaining plot
-height. All strips of a label share one message and signer for hit testing.
+The tuned receiver and signal browser report the end of each decoded
+batch on their 8 kHz input clocks. The waterfall draws a row every
+800 samples from the available PCM. Acquisition replay uses historical
+sample positions. A background Legacy listener uses the same session
+clock as the Console. A monitor borrowing another modem's input has an
+independent capture clock. Both the tuned PSK or Olivia decoder and the
+browser can start a label. Match nearby copies once by mode, frequency,
+time and common text prefix. Keep divergent observations separate. After
+a browser overrun the two time origins can differ, so use the current
+display row for browser batches with uncertain timing. The display reflects decoder
+observations. [QPSK traceback](legacy-psk.md#qpsk63-and-qpsk125) and
+[Olivia block decoding](legacy-mfsk.md) limit exact alignment. A verified
+copy keeps its packet completion time, independent of verification delay.
+
+Lay out short strips in retained audio coordinates before clipping the
+viewport. Every strip keeps the decoded frequency, mode and signer for hit
+testing. Signature and key material stays unverified. Give the verified copy
+first use of the carrier. **Read labels** displays a frozen, filtered snapshot
+in a separate read-only field while the live transcript continues to update.
+The snapshot includes complete retained text even when only part of a strip
+fits on screen. Close and erase it on visibility policy changes or loss of
+a displayed signer's trust.
+
+The [2025 study on consistent dynamic labeling](https://doi.org/10.1109/TVCG.2025.3527582)
+examines how often labels disappear and return as a time window moves.
+Its static map geometry differs from a scrolling radio spectrum. Here
+the practical test is whether one row of scrolling moves the same visible
+letters with the corresponding audio. The [W3C scroll anchoring draft](https://www.w3.org/TR/css-scroll-anchoring/)
+likewise motivates keeping content under inspection stationary during
+updates. The native anchor is a retained audio row.
 
 Keep the horizontal transcript available for reading. In English reading
 tasks, [Yu et al. (2010)](https://pubmed.ncbi.nlm.nih.gov/20462322/) found
@@ -52,10 +76,11 @@ arranged upright Spanish words vertically. Reading slowed, but the effect
 of word frequency remained similar. None of these studies tested moving
 radio annotations. The waterfall direction follows the audio timeline.
 
-**Clear received** removes retained and queued receive text, waterfall
-history and stale bitmap and hover targets. Admitted key verification can
-finish without republishing cleared chat. The action preserves capture,
-transmitted text, pending sends, drafts, map reports and trust decisions.
+**Clear received** removes both directions of retained and queued chat,
+the label snapshot, waterfall history and stale bitmap and hover targets.
+Admitted key verification can finish without republishing cleared chat.
+The action preserves capture, pending sends, draft progress, map reports
+and trust decisions.
 Spectrum hits refer to the same immutable revision and sample extent that
 the adapter painted. Text hits carry a byte offset into a specific filtered
 transcript revision. Stale hits cannot select a replacement signer. A verified
@@ -64,11 +89,12 @@ locally. Revocation removes the style and hover target from retained messages.
 Receive-only signal annotations have no chat tuning target. The main and
 detached waterfalls share a bounded history and one scroll position.
 Both scrollbars follow the spectrum. Live is at the top, position zero.
-Scrolling down moves into older audio. Each retained batch has a scroll interval that
-brings each character to its carrier in turn, including continuations past
-the end of recorded audio. Incoming rows preserve a historical view until its
-contents expire. New text waits for Live. Visibility and trust changes
-apply immediately.
+Scrolling down moves into older audio. The scrollbar range depends only
+on retained spectrum rows. Wheel steps move three rows and the page buttons
+move 96. A thumb drag retains the starting range and time origin through
+release. Incoming rows preserve the selected content until it expires.
+New text waits for Live. Visibility and trust changes apply immediately.
+
 Momentary controls declare separate press and release commands. Adapters
 suppress repeated key-down events and release on focus loss, cancellation
 or withdrawal. The straight key is scoped to the practice page. Its speaker

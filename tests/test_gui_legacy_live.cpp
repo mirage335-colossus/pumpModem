@@ -432,6 +432,16 @@ void signed_live() {
     check(span!=transcript.spans.end(),"Signed chat lost its key span");
     controller.text_hover(span->begin,transcript.text_cursor_end_revision);
     check(controller.field(F::legacy_hovered_key).text==peer.filename,"Chat hover did not expose the public filename");
+    controller.activate(C::legacy_read_labels);
+    const auto label_snapshot=controller.field(F::legacy_labels);
+    check(label_snapshot.visible&&!controller.field(F::legacy_transcript).visible&&
+          label_snapshot.text.find("CQ remote signed 73")!=std::string::npos&&
+          label_snapshot.text.find(peer.filename)!=std::string::npos,
+          "Read labels did not show the retained signed message and its filename");
+    const auto label_span=std::ranges::find(label_snapshot.spans,peer.id,&ui::TextSpan::key);
+    check(label_span!=label_snapshot.spans.end(),"Label snapshot lost the signer");
+    controller.text_hover(label_span->begin,label_snapshot.text_cursor_end_revision,F::legacy_labels);
+    check(controller.field(F::legacy_hovered_key).text==peer.filename,"Label snapshot hover lost the public filename");
 
     until(controller,"resuming tuned capture",[&]{return fixture::inputs==1;},60s);
     const double tuned=std::stod(controller.field(F::legacy_carrier).text);
@@ -441,6 +451,11 @@ void signed_live() {
     until(controller,"receiving unsigned chat",[&] {
         return controller.field(F::legacy_transcript).text.find("CQ unsigned 42")!=std::string::npos;
     },60s);
+    check(controller.field(F::legacy_labels).text==label_snapshot.text,
+          "Incoming traffic changed an open label snapshot");
+    controller.activate(C::legacy_read_labels);
+    check(!controller.field(F::legacy_labels).visible&&controller.field(F::legacy_labels).text.empty()&&
+          controller.field(F::legacy_transcript).visible,"Returning to chat retained the label snapshot");
     {
         const auto& value=controller.field(F::legacy_transcript);
         const auto offset=value.text.find("CQ unsigned 42");
@@ -448,7 +463,17 @@ void signed_live() {
             return item.begin<=offset&&offset<item.end&&item.key.empty()&&!item.transmitted;
         }),"Unsigned chat was presented as authenticated");
     }
+    controller.activate(C::legacy_read_labels);
+    check(controller.field(F::legacy_labels).text.find("CQ unsigned 42")!=std::string::npos,
+          "Refreshing labels omitted the new unsigned message");
     controller.activate(C::legacy_block_unsigned);
+    check(!controller.field(F::legacy_labels).visible&&controller.field(F::legacy_labels).text.empty(),
+          "Blocking unsigned messages left a stale label snapshot");
+    controller.activate(C::legacy_read_labels);
+    check(controller.field(F::legacy_labels).text.find("CQ unsigned 42")==std::string::npos&&
+          controller.field(F::legacy_labels).text.find("CQ remote signed 73")!=std::string::npos,
+          "Filtered label snapshot did not preserve only signed text");
+    controller.activate(C::legacy_read_labels);
     check(controller.field(F::legacy_transcript).text.find("CQ unsigned 42")==std::string::npos&&
           controller.field(F::legacy_transcript).text.find("CQ remote signed 73")!=std::string::npos,
           "Blocking unsigned chat hid authenticated text or retained unsigned text");
@@ -464,6 +489,7 @@ void signed_live() {
     controller.activate(C::legacy_quarantine_key);
     check(std::filesystem::exists(local_dir/peer.filename),"Quarantine bypassed confirmation");
     controller.activate(C::legacy_quarantine_key);
+    controller.activate(C::legacy_read_labels);
     until(controller,"quarantining remote key",[&] {
         const auto& value=controller.field(F::legacy_transcript);
         return std::filesystem::exists(local_dir/".quarantine"/peer.filename)&&
@@ -472,6 +498,8 @@ void signed_live() {
     check(std::filesystem::exists(local_dir/own.filename)&&
           controller.field(F::legacy_transcript).text.find("CQ remote signed 73")!=std::string::npos,
           "Quarantine removed the local key or lost the downgraded message");
+    check(!controller.field(F::legacy_labels).visible&&controller.field(F::legacy_labels).text.empty(),
+          "Quarantine left a stale trusted label snapshot");
     check(controller.field(F::legacy_map_detail).text.find("Unsigned")!=std::string::npos,
           "Map report still trusted a quarantined sender");
 
@@ -479,15 +507,17 @@ void signed_live() {
     controller.bitmap();
     const auto previous_plot=controller.bitmap_revision();
     const auto previous_carrier=controller.field(F::legacy_carrier).text;
+    controller.activate(C::legacy_read_labels);
     controller.activate(C::legacy_clear_received);
+    check(!controller.field(F::legacy_labels).visible&&controller.field(F::legacy_labels).text.empty(),
+          "Clear received retained the label snapshot");
     controller.pointer(12,15,width,height,true,previous_plot);
     check(controller.field(F::legacy_carrier).text==previous_carrier,"A stale plot click retuned after Clear received");
     const auto& cleared=controller.field(F::legacy_transcript);
-    check(std::ranges::all_of(cleared.spans,[](const auto& span){return span.transmitted;})&&
-          cleared.text.find("CQ remote signed 73")==std::string::npos&&
+    check(cleared.text.empty()&&cleared.spans.empty()&&
           controller.field(F::legacy_hovered_key).text.empty()&&!controller.enabled(C::legacy_quarantine_key)&&
           controller.field(F::legacy_map_detail).text==map_detail&&!controller.enabled(C::legacy_older),
-          "Clear received retained RX, hover or waterfall history, or changed the station map");
+          "Clear received retained chat, hover or waterfall history, or changed the station map");
 
     controller.activate(C::legacy_monitor);
     check(controller.monitor_open(),"Detached monitor did not open");
@@ -517,6 +547,32 @@ void signed_live() {
         if(!tuned_detached)std::this_thread::sleep_for(10ms);
     }
     check(tuned_detached,"Detached monitor did not decode the externally supplied PSK signal");
+    observer({},0);
+    // Exercise the browser's own sample clock independently of the tuned
+    // Session. Send only the start of a real attachment so no validated
+    // copy or other traffic can supply these orange pixels.
+    const auto prefix=received_wire.substr(received_wire.find("DPF1."),128);
+    auto fragment=waveform({legacy::Mode::qpsk63,1840},"\n\n\n"+prefix);
+    observer({},legacy::sample_rate);
+    for(std::size_t at=0;at<fragment.size();at+=400) {
+        observer(std::span(fragment).subspan(at,std::min<std::size_t>(400,fragment.size()-at)),legacy::sample_rate);
+        controller.poll();
+        std::this_thread::sleep_for(20ms);
+    }
+    until(controller,"placing a detached QPSK63 attachment",[&] {
+        return controller.field(F::legacy_transcript).text.find(received_text(prefix))!=std::string::npos;
+    });
+    BitmapImage page(800,480);
+    controller.bitmap().paint(full_bitmap_request(800,480,false,true),
+        [&](unsigned px,unsigned py,PixelBlock block){page.blit(px,py,block);});
+    std::array<bool,4> bands{};
+    for(unsigned py=9;py<480;++py)for(unsigned px=270;px<470;++px) {
+        const auto i=(py*800+px)*3;
+        const auto& rgb=page.pixels();
+        if(rgb[i]==213&&rgb[i+1]==94&&rgb[i+2]==0)bands[py/120]=true;
+    }
+    check(std::ranges::all_of(bands,[](bool present){return present;}),
+          "Detached attachment did not follow its audio through all four quarters of the plot");
     check(fixture::capture_starts==capture_count&&fixture::inputs==0,"Detached monitor opened a second audio device");
     observer({},0);controller.close_monitor();controller.close();
     until(controller,"closing signed Legacy controller",[&]{return controller.ready_to_close();},60s);
@@ -549,6 +605,10 @@ void signed_mode_roundtrips() {
         },60s);
         auto pcm=recorded_output();
         check(!pcm.empty(),"Signed mode generated no PCM");
+        const auto& outgoing=tx.field(F::legacy_transcript).text;
+        const auto header=outgoing.find("DPF1.-signature-.");
+        check(header!=outgoing.npos,"TX had no signature attachment");
+        const auto wire=received_row_text(outgoing.substr(header,outgoing.find_first_of("\r\n",header)-header));
         tx.close();until(tx,"closing signed sender",[&]{return tx.ready_to_close();},60s);
 
         // Begin between callback boundaries. Include enough quiet audio for
@@ -568,7 +628,9 @@ void signed_mode_roundtrips() {
         replace_input(std::move(pcm));
         const auto deadline=std::chrono::steady_clock::now()+120s;
         std::optional<std::chrono::steady_clock::time_point> drained;
-        bool verified=false;
+        bool verified=false,complete_wire=false;
+        std::size_t plotted=0,checks=0;
+        auto next_check=std::chrono::steady_clock::now();
         while(std::chrono::steady_clock::now()<deadline) {
             rx.poll();
             const auto& transcript=rx.field(F::legacy_transcript);
@@ -576,7 +638,21 @@ void signed_mode_roundtrips() {
                 return !span.transmitted&&span.key==sender.id&&
                     transcript.text.substr(span.begin,span.end-span.begin).find(body)!=std::string::npos;
             });
-            if(verified)break;
+            if(!complete_wire&&std::chrono::steady_clock::now()>=next_check) {
+                next_check=std::chrono::steady_clock::now()+100ms;
+                rx.activate(C::legacy_read_labels);
+                const auto& labels=rx.field(F::legacy_labels);
+                for(const auto& span:labels.spans) {
+                    const auto line=std::string_view(labels.text).substr(span.begin,span.end-span.begin);
+                    if(!line.starts_with("DPF1.-signature-."))continue;
+                    check(span.key.empty(),"A wire label acquired the verified body's style");
+                    if(line.size()>plotted&&wire.starts_with(line)) {
+                        ++checks;plotted=line.size();complete_wire=line==wire;
+                    }
+                }
+                rx.activate(C::legacy_read_labels);
+            }
+            if(verified&&complete_wire)break;
             bool done;
             {std::lock_guard lock(fixture::mutex);done=fixture::position==fixture::input.size();}
             if(done&&!drained)drained=std::chrono::steady_clock::now();
@@ -591,9 +667,9 @@ void signed_mode_roundtrips() {
             return !span.transmitted&&span.key.empty()&&
                 transcript.text.substr(span.begin,span.end-span.begin).find(body)!=std::string::npos;
         });
-        if(!verified||!preview) {
+        if(!verified||!preview||!complete_wire||checks<4) {
             std::ostringstream out;
-            out<<profile<<" verified="<<verified<<" unsigned_preview="<<preview
+            out<<profile<<" waterfall bytes="<<plotted<<'/'<<wire.size()<<" updates="<<checks<<" verified="<<verified<<" unsigned_preview="<<preview
                <<" attachment="<<(transcript.text.find("DPF1.-signature-.")!=std::string::npos)
                <<" delimiter="<<(transcript.text.find('\n',transcript.text.find("DPF1."))!=std::string::npos)
                <<" status="<<rx.field(F::legacy_status).text
@@ -698,9 +774,9 @@ int main() {
         const auto captures=fixture::capture_starts.load();
         controller.activate(C::legacy_clear_received);
         const auto& cleared=controller.field(F::legacy_transcript);
-        check(!cleared.text.empty()&&cleared.text.find("DE K1ABC")==std::string::npos&&
+        check(cleared.text.empty()&&cleared.spans.empty()&&
               controller.field(F::legacy_text).text=="next draft"&&controller.field(F::legacy_profile).selected=="morse",
-              "Clear received lost TX echo, draft or tuning, or retained Morse text");
+              "Clear received retained chat or lost draft or tuning");
         replace_input(waveform(cw,"CQ AGAIN"));
         until(controller,"receiving after Clear received",[&]{
             return controller.field(F::legacy_transcript).text.find("CQ AGAIN")!=std::string::npos;

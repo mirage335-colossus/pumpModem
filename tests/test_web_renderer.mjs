@@ -484,6 +484,10 @@ const menuInput=layoutRenderer.views.get('5').input;menuInput.value='50';menuInp
     assert.deepEqual([events.at(-1).amount,events.at(-1).checked],[59,false]);
     assert.equal(track.dispatch('wheel',{deltaY:-2,ctrlKey:true}).prevented,undefined);
     assert.equal(events.at(-1).amount,59,'Scrollbar captured browser zoom as ordinary scrolling');
+    r.apply({...state,ack:events.at(-1).sequence,controls:[{...full,scroll:{...full.scroll,position:59},wheelStep:3}]});
+    assert.equal(track.attributes['aria-valuenow'],'59');
+    track.dispatch('wheel',{deltaY:-2});
+    assert.equal(events.at(-1).amount,56,'Legacy wheel did not move three rows');
     track.dispatch('keydown',{key:'Home'});
     const tap={button:0,pointerId:8,clientY:132};
     track.dispatch('pointerdown',tap);

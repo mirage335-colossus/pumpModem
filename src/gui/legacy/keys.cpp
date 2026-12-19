@@ -501,6 +501,9 @@ void Keys::hover(std::string_view id) {
     p.cancel_confirmation();p.hovered=key->id;p.f(F::legacy_hovered_key).text=key->filename;p.refresh();
 }
 bool Keys::trusted(std::string_view id) const {const auto* key=impl_->find(id);return key&&key->trusted;}
+std::string Keys::trusted_filename(std::string_view id) const {
+    const auto* key=impl_->find(id);return key&&key->trusted?key->filename:std::string{};
+}
 bool Keys::update_inventory(std::vector<KeyInfo> current) {
     auto& p=*impl_;
     if(p.closing||p.working||p.directory.empty()||p.same_inventory(current))return false;

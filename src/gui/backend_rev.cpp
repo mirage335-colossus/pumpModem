@@ -779,7 +779,13 @@ public:
         }
         tabStop=true;
         onGainFocus([this](re::Event&){dirty.style=true;});
-        onLoseFocus([this](re::Event&){dirty.style=true;});
+        onLoseFocus([this](re::Event&){
+            dirty.style=true;
+            if(grab_offset_) {
+                grab_offset_.reset();
+                if(changed)changed(state_.position,false);
+            }
+        });
         onMouseDown([this](re::Event& event) {
             if(!event.mouse.lb||!input_allowed())return;
             const double y=static_cast<double>(event.mouse.pos.y)-rect.y;
@@ -802,6 +808,7 @@ public:
     std::function<void(int,bool)> changed;
     std::function<bool()> input_allowed;
     std::function<void()> end_clicked;
+    int wheel_rows=1;
     void resize_track(int width,int height) {
         width_=width;height_=height;
         update_thumb();
@@ -818,7 +825,7 @@ public:
         const float detents=event.mouse.wheel.y/120.0f;
         if(input_allowed()&&detents!=0) {
             const int rows=std::max(1,static_cast<int>(std::lround(std::abs(detents))));
-            send(event,state_.position+(detents<0?rows:-rows),false);
+            send(event,state_.position+(detents<0?rows:-rows)*wheel_rows,false);
         }
     }
     void keyDown(re::Event& event) override {
@@ -933,13 +940,15 @@ public:
         plot=new BitmapView(this,color,[this]{return details.scale;});
         history=new ScrollbarView(this,false);
         history->input_allowed=[this]{return !application.closing()&&application.detached_monitor().has_value();};
-        history->changed=[this](int position,bool){application.seek_detached_monitor(position);};
+        history->wheel_rows=ui::legacy_waterfall_wheel_rows;
+        history->changed=[this](int position,bool dragging){application.seek_detached_monitor(position,dragging);};
         plot->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
             application.bitmap_pointer(presentation.plot,x,y,width,height,click,revision,true);
         };
         plot->onMouseWheel([this](re::Event& event) {
             if(event.mouse.wheel.y) {
-                application.scroll_detached_monitor(event.mouse.wheel.y>0?1:-1);
+                const int detents=std::max(1,static_cast<int>(std::lround(std::abs(event.mouse.wheel.y)/120.0f)));
+                application.scroll_detached_monitor(event.mouse.wheel.y>0?detents:-detents);
                 event.propagate=false;
             }
         });
@@ -1514,6 +1523,7 @@ public:
                     if(geometry.has_caption)b.caption=new theme::RevText(container,"",{&smallText});break;
                 case ui::Kind::scrollbar:
                     b.scrollbar=new ScrollbarView(container,c.click!=ui::Command::none);
+                    b.scrollbar->wheel_rows=c.wheel_step;
                     b.scrollbar->input_allowed=callback(lifetime,alive,[this,scrollbar=b.scrollbar]{return allows_input(scrollbar);});
                     b.scrollbar->changed=callback(lifetime,alive,[this,control=&c](int position,bool dragging){application.scroll(*control,position,dragging);});
                     if(c.click!=ui::Command::none)

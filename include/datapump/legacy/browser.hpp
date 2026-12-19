@@ -1,6 +1,7 @@
 #pragma once
 #include "datapump/legacy/modem.hpp"
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 
@@ -11,7 +12,11 @@ namespace datapump::legacy {
 class SignalBrowser {
 public:
     using Callback=std::function<void(Config,std::string_view)>;
-    SignalBrowser(unsigned squelch,Callback);
+    // End position in the input stream at 8 kHz. Replayed acquisition
+    // samples retain their original position. A batch may contain several
+    // characters, so this is a decoder observation position.
+    using TimedCallback=std::function<void(Config,std::string_view,std::uint64_t)>;
+    SignalBrowser(unsigned squelch,Callback,TimedCallback={});
     ~SignalBrowser();
     SignalBrowser(const SignalBrowser&)=delete;
     SignalBrowser& operator=(const SignalBrowser&)=delete;

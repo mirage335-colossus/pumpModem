@@ -7,7 +7,16 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 namespace datapump::gui::legacy_ui {
+// The Session and a monitor borrowing another modem's input each number
+// their own capture segments. Equal counters need not refer to the same PCM.
+struct AudioSegment {
+    std::uint64_t number;
+    bool external;
+    constexpr AudioSegment(std::uint64_t number=0,bool external=false):number(number),external(external) {}
+    bool operator==(const AudioSegment&) const=default;
+};
 struct Annotation {
     legacy::Config config;
     std::string text,key; // Empty key means unauthenticated.
@@ -17,6 +26,10 @@ struct Annotation {
     bool observation=false; // Receive observation without a chat tuning target.
     // A separately verified copy can arrive long after its packet completed.
     std::optional<std::chrono::steady_clock::time_point> received_at{};
+    // New prefixes decoded in this poll. A discovery replay can span
+    // several spectrum rows even though it arrived at the GUI all at once.
+    struct Arrival {std::size_t end;AudioSegment segment;std::uint64_t sample_end;};
+    std::vector<Arrival> arrivals{};
 };
 class Waterfall {
 public:
@@ -27,18 +40,22 @@ public:
     static constexpr std::size_t annotation_capacity=640;
     static constexpr std::size_t message_limit=legacy::auth::signed_text_limit;
     static constexpr std::size_t text_budget=256*1024;
+    static constexpr int wheel_rows=3;
     Waterfall();
-    bool update(std::span<const float>,std::uint64_t audio_revision,bool active,bool transmitting,Clock::time_point now=Clock::now());
+    bool update(std::span<const float>,std::uint64_t audio_revision,bool active,bool transmitting,Clock::time_point now=Clock::now(),
+                AudioSegment segment={},std::uint64_t sample_end=0);
     // Display text must already have passed the received-content policy.
     void overlay(double carrier_hz,std::vector<Annotation> messages);
     // Coordinates are relative to the same bitmap extent used for painting.
     std::optional<Annotation> hit(unsigned x,unsigned y,unsigned width,unsigned height) const;
     BitmapSource source() const;
+    std::vector<Annotation> retained_labels() const;
     // Positive pages move toward older audio. Scrolled views stay anchored
     // while new audio arrives. Return true if the view changed.
     bool scroll(int pages);
+    bool scroll_rows(int rows);
     // Live is at the top (zero). Increasing positions follow older rows down.
-    bool seek(int position);
+    bool seek(int position,bool dragging=false);
     int maximum() const;
     int position() const;
     bool live();
@@ -55,5 +72,7 @@ private:
     Clock::time_point last_update_{};
     std::uint64_t revision_=1,audio_revision_=0;
     bool have_audio_revision_=false;
+    struct Drag {std::uint64_t row;int maximum,position;};
+    std::optional<Drag> drag_;
 };
 }

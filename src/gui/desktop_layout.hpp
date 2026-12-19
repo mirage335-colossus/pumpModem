@@ -109,7 +109,7 @@ enum class Slot {
     legacy_practice_key, legacy_practice_dot, legacy_practice_dash, legacy_practice_clear,
     legacy_practice_marks, legacy_practice_text, legacy_practice_status, legacy_practice_help,
     legacy_console_dial, legacy_history_scroll,
-    legacy_practice_decoded, legacy_practice_waterfall, legacy_practice_scroll, legacy_verification,
+    legacy_practice_decoded, legacy_practice_waterfall, legacy_practice_scroll, legacy_verification, legacy_read_labels,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -759,10 +759,11 @@ struct DesktopLayout {
         out[Slot::legacy_history_scroll]={width-margin-history_bar_width,legacy_body_y,
             history_bar_width,out[Slot::legacy_waterfall].h};
         const int history_y=legacy_body_bottom-85;
-        const int history_w=(legacy_plot_width-2*legacy_gap)/3;
+        const int history_w=(legacy_plot_width-3*legacy_gap)/4;
         out[Slot::legacy_older]={legacy_plot_x,history_y,history_w,action_height};
         out[Slot::legacy_newer]={legacy_plot_x+history_w+legacy_gap,history_y,history_w,action_height};
         out[Slot::legacy_live]={legacy_plot_x+2*(history_w+legacy_gap),history_y,history_w,action_height};
+        out[Slot::legacy_read_labels]={legacy_plot_x+3*(history_w+legacy_gap),history_y,history_w,action_height};
         out[Slot::legacy_duration]={margin+legacy_text_width-225,legacy_draft_y-draft_label_gap,225,22};
         const int legacy_quarantine_width=std::min(186,legacy_plot_width/2);
         out[Slot::legacy_hovered_key]={legacy_plot_x,legacy_body_bottom-field_height,

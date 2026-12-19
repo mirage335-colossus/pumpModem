@@ -16,6 +16,8 @@ struct Detection {
     // cannot select a modem, enter chat, or provide a verified identity.
     bool observation=false;
     std::optional<TimeFix> time={};
+    // End index on the segment's 8 kHz input clock. Zero means unavailable.
+    std::uint64_t sample_end=0;
 };
 struct MonitorSnapshot {
     // Fresh incremental text only. Each poll consumes one segment's events.
@@ -32,6 +34,9 @@ struct MonitorSnapshot {
     // monitor settings clears it. The status also retains the loss reason.
     bool loss=false;
     std::string status="Legacy monitor disabled";
+    // Number of 8 kHz samples published for this segment. A decoder event
+    // may briefly precede publication of the PCM block containing it.
+    std::uint64_t sample_end=0;
 };
 // Observes an existing capture owner. It never opens or controls an audio
 // device. The observer copies a bounded block and never waits for DSP work.

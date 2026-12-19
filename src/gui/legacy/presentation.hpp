@@ -26,20 +26,11 @@ public:
     void block_unsigned(bool value,ui::FieldState& transcript) {
         block_unsigned_=value;render(transcript);
     }
-    // Preserve local TX text and any incomplete UTF-8 TX character. Keep
-    // event and record counters monotonic so old RX cannot be replayed.
+    // Keep event and record counters and draft progress monotonic. A TX
+    // character may straddle the clear, including bytes still queued by Traffic.
     void clear_received(ui::FieldState& transcript) {
-        std::string restricted,shellcode;
-        std::vector<Segment> retained;
-        for(const auto& span:spans_)if(span.transmitted) {
-            const auto begin=restricted.size(),count=span.end-span.begin;
-            restricted.append(restricted_transcript_,span.begin,count);
-            shellcode.append(shellcode_transcript_,span.begin,count);
-            retained.push_back({begin,begin+count,span.key,true,span.record});
-        }
-        restricted_transcript_=std::move(restricted);
-        shellcode_transcript_=std::move(shellcode);
-        spans_=std::move(retained);
+        restricted_transcript_.clear();shellcode_transcript_.clear();spans_.clear();
+        pending_.clear();pending_key_.clear();discard_continuations_=true;
         render(transcript);
     }
     template<class Trusted>void refresh_trust(Trusted trusted,ui::FieldState& transcript) {
@@ -68,7 +59,13 @@ public:
             }
             // Locally typed TX text may arrive one UTF-8 byte at a time. Keep
             // incomplete sequences only for that trusted echo path.
-            pending_key_=event.key;pending_+=event.text;
+            auto text=std::string_view(event.text);
+            if(discard_continuations_) {
+                while(!text.empty()&&(static_cast<unsigned char>(text.front())&0xc0)==0x80)text.remove_prefix(1);
+                if(text.empty())continue;
+                discard_continuations_=false;
+            }
+            pending_key_=event.key;pending_+=text;
             std::size_t consumed=0;
             while(consumed<pending_.size()) {
                 const auto first=static_cast<unsigned char>(pending_[consumed]);
@@ -114,6 +111,7 @@ private:
     std::uint64_t event_=0,transmission_=0,latest_record_=0;
     std::size_t sent_=0;
     bool clear_prefix_=true;
+    bool discard_continuations_=false;
     bool shellcode_mode_=false;
     std::string submitted_,pending_;
     std::string restricted_transcript_,shellcode_transcript_;
