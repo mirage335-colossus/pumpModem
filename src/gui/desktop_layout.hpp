@@ -111,6 +111,11 @@ enum class Slot {
     legacy_console_dial, legacy_history_scroll,
     legacy_practice_decoded, legacy_practice_waterfall, legacy_practice_scroll, legacy_verification, legacy_read_labels,
     legacy_find_verified,
+    legacy_suite_frame, legacy_suite_title, legacy_suite_help, legacy_suite_pitch, legacy_suite_device,
+    legacy_suite_5, legacy_suite_8, legacy_suite_10, legacy_suite_12, legacy_suite_15,
+    legacy_suite_18, legacy_suite_20, legacy_suite_22, legacy_suite_25, legacy_suite_30,
+    legacy_suite_35, legacy_suite_40, legacy_suite_45, legacy_suite_50, legacy_suite_60,
+    legacy_suite_all, legacy_suite_stop, legacy_suite_status,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -839,6 +844,26 @@ struct DesktopLayout {
         out[Slot::legacy_practice_waterfall]={practice_x,357,width-margin-practice_x-history_bar_width-2,practice_height};
         out[Slot::legacy_practice_scroll]={width-margin-history_bar_width,357,history_bar_width,practice_height};
         out[Slot::legacy_practice_status]={margin,height-42,legacy_width,26};
+        // The suite uses the same output and pitch selections as Morse practice.
+        const int cw_x=margin+12, suite_w=std::max(0,legacy_width-24);
+        out[Slot::legacy_suite_frame]={margin,100,legacy_width,std::max(0,std::min(height-112,410))};
+        out[Slot::legacy_suite_title]={cw_x,108,suite_w,24};
+        out[Slot::legacy_suite_help]={cw_x,136,suite_w,40};
+        const int pitch_w=std::min(160,suite_w/3);
+        out[Slot::legacy_suite_pitch]={cw_x,204,pitch_w,field_height};
+        out[Slot::legacy_suite_device]={cw_x+pitch_w+legacy_gap,204,std::max(0,suite_w-pitch_w-legacy_gap),field_height};
+        constexpr std::array<Slot,15> suite_rates{
+            Slot::legacy_suite_5,Slot::legacy_suite_8,Slot::legacy_suite_10,Slot::legacy_suite_12,Slot::legacy_suite_15,
+            Slot::legacy_suite_18,Slot::legacy_suite_20,Slot::legacy_suite_22,Slot::legacy_suite_25,Slot::legacy_suite_30,
+            Slot::legacy_suite_35,Slot::legacy_suite_40,Slot::legacy_suite_45,Slot::legacy_suite_50,Slot::legacy_suite_60};
+        const int rate_w=std::max(0,(suite_w-4*legacy_gap)/5);
+        for(std::size_t i=0;i<suite_rates.size();++i)
+            out[suite_rates[i]]={cw_x+int(i%5)*(rate_w+legacy_gap),252+int(i/5)*36,rate_w,action_height};
+        out[Slot::legacy_suite_all]={cw_x,364,std::max(0,(suite_w-legacy_gap)*2/3),action_height};
+        out[Slot::legacy_suite_stop]={cw_x+(suite_w-legacy_gap)*2/3+legacy_gap,364,
+            suite_w-(suite_w-legacy_gap)*2/3-legacy_gap,action_height};
+        out[Slot::legacy_suite_status]={cw_x,407,suite_w,48};
+
         // Generic document/fixture fallback. Modem applications pass their
         // own page viewport without changing the surviving slotted controls.
         out[Slot::tabs] = {margin, tabs_y, width - 2 * margin, std::max(0,page_bottom-tabs_y)};

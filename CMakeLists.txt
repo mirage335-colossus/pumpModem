@@ -392,12 +392,15 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     target_link_options(test_speculation PRIVATE -fsanitize=address,undefined)
   endif()
   add_test(NAME speculation COMMAND test_speculation)
-  foreach(component psk olivia session simulation morse browser discovery fec auth ftx monitor
+  foreach(component psk olivia session simulation morse morse_channels browser discovery fec auth ftx monitor
           duration frequencies practice tones lowfer ticks clock wwv lf_time bpc als rbu pcsk wspr opera)
     add_executable(test_legacy_${component} tests/test_legacy_${component}.cpp)
     target_link_libraries(test_legacy_${component} PRIVATE datapump_legacy)
     add_test(NAME legacy_${component} COMMAND test_legacy_${component})
   endforeach()
+  # Only this regression adapter passes practice PCM through the measured
+  # Fast channel. Neither production modem depends on the other.
+  target_link_libraries(test_legacy_morse_channels PRIVATE datapump_fast datapump_fft)
   add_executable(test_legacy_monitor_native tests/test_legacy_monitor.cpp)
   target_compile_definitions(test_legacy_monitor_native PRIVATE DATAPUMP_LEGACY_MONITOR_NATIVE=1)
   target_link_libraries(test_legacy_monitor_native PRIVATE datapump_legacy)
@@ -425,6 +428,8 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
   target_link_libraries(test_gui_legacy_live PRIVATE datapump_gui_application datapump_legacy)
   add_test(NAME gui_legacy_live COMMAND test_gui_legacy_live)
   set_tests_properties(gui_legacy_live PROPERTIES LABELS "gui")
+  add_test(NAME gui_legacy_morse_suite COMMAND test_gui_legacy_live --morse-suite)
+  set_tests_properties(gui_legacy_morse_suite PROPERTIES LABELS "gui;legacy")
   # The scripted Session replaces only worker scheduling; use the production
   # controller, plots and codecs without also linking the real Session object.
   add_executable(test_gui_legacy_poll tests/test_gui_legacy_poll.cpp)

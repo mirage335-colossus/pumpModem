@@ -5,8 +5,8 @@ reception on the selected audio device. **Web of trust** manages independent
 Legacy signing keys. **[World map](legacy-world-map.md)** plots received
 FT8/FT4 grids and location reports such as `DE K1ABC QTH FN42` or
 `QTH 42.5N 71.2W`. Use **Frequencies** for calling and reference
-stations. Enable **Developer mode** to reveal **Morse practice** for
-local keying. Changing tabs keeps the draft.
+stations. Enable **Developer mode** to reveal **Morse practice** and
+**Test suites** for local keying and receiver checks. Changing tabs keeps the draft.
 
 ## Tune and send
 
@@ -218,6 +218,40 @@ A three-second watchdog limits a stuck key. Practice requests short playback
 buffers. Actual key-to-speaker delay also depends on the audio driver, mixer
 and output device. For ordinary Morse chat,
 select Morse on **Console** and send a text draft.
+
+## Test the Morse receiver
+
+1. On the receiving instance, open **Legacy Modem → Console** and choose
+   the microphone. Leave the carrier and modulation alone. Turn off
+   **Hide Messages** and **Block Unsigned** and follow **Live**.
+2. On the sending instance, enable **Developer mode** and open
+   **Test suites**. Check **Practice output** and **Pitch (Hz)**, which
+   are shared with **Morse practice**. Choose local speakers near the
+   receiving microphone and keep radio VOX off. The test enables audible
+   sidetone for the run, even if you usually practise silently.
+3. Select a WPM button to play A through Z once. **Run all Morse tests**
+   plays all 15 speeds from 5 to 60 WPM in about 5 minutes 50 seconds,
+   with quiet between alphabets. **Auto** learns a speed from a straight
+   key and has no fixed sending rate. **Stop**, leaving the page, turning
+   off developer mode or changing modems ends playback.
+4. Look for orange Morse letters at the detected pitch on the receiving
+   waterfall. **Read labels** shows the retained text horizontally. A
+   station away from your selected carrier can appear on the waterfall
+   without entering your chat. The sender's progress and completion
+   describe playback only. Check the letters on the receiver for omissions,
+   extra characters and substitutions.
+
+To watch from one desktop instance, open **Open Legacy Monitor Window**
+on the Console before switching to **Test suites**. If echoes obscure
+short gaps, try a different pitch. On the test laptop, 1000 Hz gave the
+clearest [full run](validation.md#untuned-morse-practice-reception-19-december-2026).
+The best pitch depends on the room and audio hardware.
+
+The suite queues the same dots and dashes as the practice controls.
+There is no radio control, receiver preset, expected-text input to the
+decoder or use of the chat draft. See the [receiver tests](legacy-morse.md)
+for the difference between rendered audio, simulated channels and a
+physical speaker-to-microphone path.
 
 ## Sign text and exchange public keys
 

@@ -10,7 +10,7 @@
 namespace datapump::gui::ui {
 // Numeric identities are stable across frontends. Retired names reserve their
 // existing values and have no page or control declarations.
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,
@@ -80,7 +80,7 @@ enum class Field {
     legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_practice_wpm,
     legacy_practice_pitch, legacy_practice_device, legacy_practice_audio, legacy_practice_marks,
     legacy_practice_text, legacy_practice_status, legacy_history_scroll,
-    legacy_practice_decoded, legacy_practice_scroll, legacy_verification, legacy_labels, count
+    legacy_practice_decoded, legacy_practice_scroll, legacy_verification, legacy_labels, legacy_suite_status, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -126,7 +126,11 @@ enum class Command {
     legacy_practice_key, legacy_practice_release, legacy_practice_dot, legacy_practice_dash,
     legacy_practice_clear, legacy_clear_received, legacy_practice_older, legacy_practice_newer,
     legacy_wheel_older, legacy_wheel_newer, legacy_practice_wheel_older, legacy_practice_wheel_newer,
-    legacy_read_labels, legacy_find_verified
+    legacy_read_labels, legacy_find_verified,
+    legacy_suite_5, legacy_suite_8, legacy_suite_10, legacy_suite_12, legacy_suite_15,
+    legacy_suite_18, legacy_suite_20, legacy_suite_22, legacy_suite_25, legacy_suite_30,
+    legacy_suite_35, legacy_suite_40, legacy_suite_45, legacy_suite_50, legacy_suite_60,
+    legacy_suite_all, legacy_suite_stop
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

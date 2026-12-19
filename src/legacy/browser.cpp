@@ -71,6 +71,8 @@ struct SignalBrowser::Impl {
     // A track can retire before another message arrives. Remember only
     // open CW rows and insert a separator on the next decoded mark.
     std::deque<double> retired_cw;
+    struct NearbyPeak {double hz;std::uint64_t sample;};
+    std::deque<NearbyPeak> nearby_cw;
     std::deque<Spectrum> spectra;
     std::uint64_t samples=0,analysed=0;
     bool overflow=false;
@@ -499,7 +501,7 @@ struct SignalBrowser::Impl {
         Complex phase=1.;
         std::array<Complex,fft_size/64> blocks{};
         std::array<double,fft_size/64> raw{};
-        Complex total{};double magnitude=0,power_sum=0;
+        Complex total{},weighted{};double magnitude=0,power_sum=0;
         for(std::size_t i=0;i<fft_size;i+=64) {
             Complex value{};
             for(unsigned j=0;j<64;++j) {
@@ -509,13 +511,41 @@ struct SignalBrowser::Impl {
                 phase*=omega;
             }
             blocks[i/64]=value;
-            total+=value;magnitude+=std::abs(value);power_sum+=std::norm(value);
+            const double amplitude=std::abs(value);
+            total+=value;weighted+=amplitude*value;
+            magnitude+=amplitude;power_sum+=std::norm(value);
         }
         // A hopping tone can resemble individual CW marks. Require a stable
         // carrier across separated observations for the ordinary proposal.
         const bool coherent_carrier=std::abs(total)>.85*magnitude;
         if(narrow&&coherent_carrier&&magnitude*magnitude>16*power_sum)
             return CwEvidence{carrier,false};
+        // Microphone noise during key-up can dominate the unweighted
+        // phase test. Weight by amplitude and require sustained effective
+        // occupancy. The timing decoder still has to confirm keying.
+        const bool dominant=sum_band(carrier,40)>.5*sum_band(carrier,500);
+        if(narrow&&dominant&&std::abs(weighted)>.72*power_sum&&magnitude*magnitude>16*power_sum)
+            return CwEvidence{carrier,true};
+        // With loud out-of-band interference use the narrower local
+        // neighborhood. Combine adjacent blocks to reject leakage and
+        // check the rotation inside marks. A strong keying sidelobe can
+        // be coherent across gaps while rotating throughout each mark.
+        if(narrow&&!dominant&&sum_band(carrier,40)>.75*sum_band(carrier,250)) {
+            Complex line{},rotation{},previous{};
+            double amplitude=0,energy=0;
+            for(std::size_t i=1;i+1<blocks.size();++i) {
+                const auto value=blocks[i-1]+2.*blocks[i]+blocks[i+1];
+                const auto level=std::abs(value);
+                line+=level*value;amplitude+=level;energy+=level*level;
+                rotation+=value*std::conj(previous);
+                previous=value;
+            }
+            // Smoothing increases apparent dwell. Require at least half
+            // the window in effective blocks to reject brief MFSK visits.
+            if(std::abs(line)>.78*energy&&amplitude*amplitude>.5*(blocks.size()-2)*energy&&
+               std::abs(std::arg(rotation))<.15&&sum_band(carrier,5)>.55*sum_band(carrier,40))
+                return CwEvidence{carrier,true};
+        }
         // Estimate the carrier from phase rotation *within* each mark.
         // The phase can restart on key-down. At 60 WPM a dot lasts just
         // 20 ms, so two good pairs can belong to two different dots.
@@ -542,6 +572,25 @@ struct SignalBrowser::Impl {
         }
         if(!offs||on*offs<=1.8*off*ons)return {};
         return CwEvidence{carrier+std::arg(rotation)*sample_rate/(tau*64),true};
+    }
+    bool corroborated_cw(double hz) {
+        // Two overlapping filters can both recover keying from one
+        // transmitter. If a tentative peak appears beside a station
+        // currently emitting text, require a second spectral observation.
+        // Distinct nearby carriers can still qualify. The ordinary two
+        // seconds of replay include both observations and the first mark.
+        const bool overlapping=std::ranges::any_of(tracks,[&](const auto& t) {
+            if(t->config.mode!=Mode::morse||!t->admitted||samples-t->last_text>fft_size)return false;
+            const auto offset=std::abs(t->config.carrier_hz-hz);
+            return offset>=12&&offset<30;
+        });
+        if(!overlapping)return true;
+        // At most eight proposals per hop, retained for four more hops.
+        while(!nearby_cw.empty()&&samples-nearby_cw.front().sample>4*hop)nearby_cw.pop_front();
+        for(const auto& peak:nearby_cw)
+            if(peak.sample<samples&&std::abs(peak.hz-hz)<3*bin_hz)return true;
+        nearby_cw.push_back({hz,samples});
+        return false;
     }
     void analyse() {
         if(history.size()<fft_size)return;
@@ -718,7 +767,12 @@ struct SignalBrowser::Impl {
             const auto square_bin=static_cast<std::size_t>(std::clamp(std::lround(doubled/bin_hz),0l,static_cast<long>(square_power.size()-1)));
             bool modulated=false;
             for(const auto& track:tracks)if(psk(track->config.mode)&&(track->preamble||track->admitted)&&std::abs(track->config.carrier_hz-carrier)<baud(track->config.mode)) {modulated=true;break;}
-            if(!modulated&&square_power[square_bin]>qmean*8) {
+            // A strong out-of-band signal (often microphone rumble) can
+            // dominate the mean of the squared spectrum. CW also has a
+            // direct line. Test its concentration locally, without
+            // requiring the much weaker second harmonic to clear that mean.
+            const bool local=sum_band(carrier,40)>.70*sum_band(carrier,250);
+            if(!modulated&&(square_power[square_bin]>qmean*8||local)) {
                 const bool narrow=band(carrier,6)>3*band(carrier,60);
                 if(const auto evidence=cw_evidence(carrier,narrow)) {
                     bool permitted=true;
@@ -727,14 +781,18 @@ struct SignalBrowser::Impl {
                         // too. Its energy is distributed across a wider band
                         // over this window. Leave those bins to the Walsh
                         // search and bound tentative CW work across hops.
-                        if(sum_band(evidence->carrier,40)<.85*sum_band(evidence->carrier,200))permitted=false;
+                        if(sum_band(evidence->carrier,40)<.75*sum_band(evidence->carrier,200))permitted=false;
                         unsigned tentative=0;
                         for(const auto& track:tracks)
                             tentative+=track->needs_cw_support&&!track->admitted;
                         if(tentative>=2)permitted=false;
-                        for(const auto& track:tracks)if(is_mfsk(track->config.mode)&&
+                        // A speculative Walsh trial can span most of the
+                        // passband on ordinary microphone noise. Only a
+                        // confirmed decoder owns that bandwidth.
+                        for(const auto& track:tracks)if(track->admitted&&is_mfsk(track->config.mode)&&
                             std::abs(evidence->carrier-track->config.carrier_hz)<
                                 mfsk_bandwidth(track->config.mode)/2.+30)permitted=false;
+                        if(permitted&&!corroborated_cw(evidence->carrier))permitted=false;
                     }
                     if(permitted)add(Mode::morse,evidence->carrier,false,evidence->needs_timing);
                 }
@@ -787,7 +845,7 @@ void SignalBrowser::push(std::span<const float> input) {impl_->push(input);}
 void SignalBrowser::flush() {for(auto& track:impl_->tracks)impl_->publish(*track,true);}
 void SignalBrowser::reset() {
     impl_->tracks.clear();impl_->history.clear();impl_->samples=impl_->analysed=0;impl_->overflow=false;
-    impl_->spectra.clear();impl_->retired_cw.clear();
+    impl_->spectra.clear();impl_->retired_cw.clear();impl_->nearby_cw.clear();
 }
 std::size_t SignalBrowser::track_count() const {return impl_->tracks.size();}
 bool SignalBrowser::overloaded() const {return impl_->overflow;}

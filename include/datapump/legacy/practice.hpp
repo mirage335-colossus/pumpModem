@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -8,8 +9,9 @@
 #include <string>
 
 namespace datapump::legacy {
+inline constexpr std::array<unsigned,15> morse_practice_rates{5,8,10,12,15,18,20,22,25,30,35,40,45,50,60};
 // Local straight-key practice. Call the control methods from one UI owner.
-// Only start_audio opens an output device. No radio control is performed.
+// Audio output is local sidetone. No radio control is performed.
 class MorsePractice {
 public:
     using Clock=std::chrono::steady_clock;
@@ -43,10 +45,16 @@ public:
     std::string marks() const;
     bool down() const;
     void start_audio(std::string device);
+    // Play A–Z through the pulse renderer and local sidetone. Zero runs all
+    // rates in order. The configured pitch is retained. Stop with stop_audio.
+    void start_alphabet(std::string device,unsigned wpm);
+    // Safe to read while playback is running or after it has stopped.
+    std::string alphabet_status() const;
     void stop_audio();
     bool audio_active() const;
     std::string error() const;
 private:
+    void start_playback(std::string device,bool alphabet);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

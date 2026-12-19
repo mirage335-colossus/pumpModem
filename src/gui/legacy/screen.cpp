@@ -1,4 +1,5 @@
 #include "screen.hpp"
+#include <array>
 namespace datapump::gui::legacy_ui {
 using namespace ui;
 namespace {
@@ -27,14 +28,15 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_labels);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_suite_status);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
-        (command>=Command::legacy_open_keys&&command<=Command::legacy_find_verified);
+        (command>=Command::legacy_open_keys&&command<=Command::legacy_suite_stop);
 }
 const std::vector<Control>& screen() {
-    static const std::vector<Control> controls{
+    static const std::vector<Control> controls=[] {
+    std::vector<Control> result{
         action(Command::legacy_clear_received,"Clear received",Slot::clear,Page::console,
             "Clear received and transmitted text and waterfall history. Keep drafts, map reports and tuning."),
         placed(Kind::choice,Field::legacy_profile,"Modulation",Slot::legacy_profile,Page::console,
@@ -194,6 +196,38 @@ const std::vector<Control>& screen() {
             c.wheel_up=Command::legacy_practice_wheel_newer;c.wheel_down=Command::legacy_practice_wheel_older;return c;}(),
         placed(Kind::label,Field::legacy_practice_status,"",Slot::legacy_practice_status,Page::legacy_practice)
     };
+    auto suite=[](Kind kind,Field field,Command command,const char* label,Slot slot,const char* help="") {
+        auto c=placed(kind,field,label,slot,Page::legacy_suites,help);
+        c.command=command;c.panel=Slot::legacy_suite_frame;
+        if(slot==Slot::legacy_suite_frame)c.instance=1;
+        if(slot==Slot::legacy_suite_title)c.instance=2;
+        if(slot==Slot::legacy_suite_help)c.instance=3;
+        c.purpose=kind==Kind::action?ControlPurpose::operation:ControlPurpose::presentation;
+        return c;
+    };
+    result.push_back(suite(Kind::label,Field::count,Command::none,"",Slot::legacy_suite_frame));
+    result.push_back(suite(Kind::label,Field::count,Command::none,"Morse code · acoustic alphabet test",Slot::legacy_suite_title));
+    result.push_back(suite(Kind::label,Field::count,Command::none,
+        "Play A–Z locally. Keep VOX off. Watch Live RX in a second, untuned instance.",
+        Slot::legacy_suite_help,"Select speakers or headphones near the receiving microphone. Keep radio VOX off. No chat or radio transmission is requested."));
+    result.push_back(suite(Kind::choice,Field::legacy_practice_pitch,Command::none,"Pitch (Hz)",Slot::legacy_suite_pitch));
+    result.push_back(suite(Kind::choice,Field::legacy_practice_device,Command::none,"Practice output · speakers or headphones only",Slot::legacy_suite_device));
+    constexpr std::array<Slot,15> slots{
+        Slot::legacy_suite_5,Slot::legacy_suite_8,Slot::legacy_suite_10,Slot::legacy_suite_12,Slot::legacy_suite_15,
+        Slot::legacy_suite_18,Slot::legacy_suite_20,Slot::legacy_suite_22,Slot::legacy_suite_25,Slot::legacy_suite_30,
+        Slot::legacy_suite_35,Slot::legacy_suite_40,Slot::legacy_suite_45,Slot::legacy_suite_50,Slot::legacy_suite_60};
+    constexpr std::array<const char*,15> labels{
+        "5 WPM","8 WPM","10 WPM","12 WPM","15 WPM","18 WPM","20 WPM","22 WPM",
+        "25 WPM","30 WPM","35 WPM","40 WPM","45 WPM","50 WPM","60 WPM"};
+    for(std::size_t i=0;i<slots.size();++i)
+        result.push_back(suite(Kind::action,Field::count,static_cast<Command>(static_cast<int>(Command::legacy_suite_5)+i),
+            labels[i],slots[i],"Play the alphabet at this speed using the local practice sidetone."));
+    result.push_back(suite(Kind::action,Field::count,Command::legacy_suite_all,"Run all Morse tests",Slot::legacy_suite_all));
+    result.push_back(suite(Kind::action,Field::count,Command::legacy_suite_stop,"Stop",Slot::legacy_suite_stop));
+    auto status=suite(Kind::label,Field::legacy_suite_status,Command::none,"",Slot::legacy_suite_status);
+    status.read_only=true;result.push_back(status);
+    return result;
+    }();
     return controls;
 }
 }

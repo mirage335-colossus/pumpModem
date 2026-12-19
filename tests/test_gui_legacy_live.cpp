@@ -33,9 +33,11 @@ std::atomic<double> gain=1.0;
 std::atomic<bool> exclusive=false;
 std::atomic<bool> accelerated=false,interactive=false;
 std::atomic<bool> pause_sidetone=false,sidetone_paused=false;
+std::atomic<bool> suite_fast=false,suite_pause=false,suite_blocked=false;
+std::atomic<bool> suite_capture=false;
 std::atomic<unsigned> sidetone_frames=40;
 std::atomic<bool> signed_modes=false;
-std::string device;
+std::string device,playback_device;
 }
 namespace datapump::audio {
 void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format) {
@@ -45,12 +47,20 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
         std::vector<float> block;
         {std::lock_guard lock(fixture::mutex);const auto count=std::min<std::size_t>(400,fixture::input.size()-fixture::position);
             block.assign(fixture::input.begin()+static_cast<std::ptrdiff_t>(fixture::position),fixture::input.begin()+static_cast<std::ptrdiff_t>(fixture::position+count));fixture::position+=count;}
+        // Hold the final captured position for inspection after the suite
+        // fixture has supplied its real trailing silence.
+        if(block.empty()&&fixture::suite_capture) {
+            std::this_thread::sleep_for(2ms);continue;
+        }
         if(block.empty())block.resize(400);
         if(!consume(block))break;
         // Feed 50 ms blocks at 10x for the signed test, including silence.
         // Accelerating the trailing silence to 25x can evict the last
         // message samples before the browser reaches the line delimiter.
-        std::this_thread::sleep_for(fixture::signed_modes?5ms:fixture::accelerated?20ms:2ms);
+        // The waterfall test checks live capture, including the bounded
+        // monitor queue. Pace its short excerpt at the microphone rate.
+        if(fixture::suite_capture)std::this_thread::sleep_for(std::chrono::duration<double>(double(block.size())/rate));
+        else std::this_thread::sleep_for(fixture::signed_modes?5ms:fixture::accelerated?20ms:2ms);
     }
     --fixture::inputs;
 }
@@ -58,8 +68,14 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
     fixture::channels=channels;
     ++fixture::outputs;if(fixture::inputs)fixture::overlap=true;
     const bool local_key=fixture::interactive;
-    if(format)format({rate,rate,3900,4096});std::vector<float> block(local_key?fixture::sidetone_frames.load():137);
+    if(format)format({rate,rate,3900,4096});std::vector<float> block(fixture::suite_fast?400:local_key?fixture::sidetone_frames.load():137);
     while(!stop.stop_requested()) {
+        if(fixture::suite_pause) {
+            fixture::suite_blocked=true;
+            while(fixture::suite_pause&&!stop.stop_requested())std::this_thread::sleep_for(1ms);
+            fixture::suite_blocked=false;
+            if(stop.stop_requested())break;
+        }
         if(local_key&&fixture::pause_sidetone) {
             fixture::sidetone_paused=true;
             while(fixture::pause_sidetone&&!stop.stop_requested())std::this_thread::sleep_for(1ms);
@@ -67,6 +83,7 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
         }
         const auto n=source(block);if(!n)break;
         {std::lock_guard lock(fixture::mutex);fixture::output.insert(fixture::output.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));}
+        if(fixture::suite_fast)continue;
         if(local_key)std::this_thread::sleep_for(5ms);
         else if(!fixture::accelerated)std::this_thread::sleep_for(1ms);
     }
@@ -82,7 +99,7 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
     validate_options(options);
     fixture::interactive=options.interactive_playback;
     fixture::gain=options.transmit_gain;fixture::exclusive=options.exclusive;
-    {std::lock_guard lock(fixture::mutex);fixture::device=device;}
+    {std::lock_guard lock(fixture::mutex);fixture::device=fixture::playback_device=device;}
     playback(rate,device,source,stop,std::move(format),channels);
     fixture::interactive=false;
 }
@@ -168,6 +185,180 @@ template<class F> void until(datapump::gui::legacy_ui::Controller& controller,co
         std::this_thread::sleep_for(2ms);
     }
     controller.poll();
+}
+// Exercise the actual suite controls and playback device boundary. The
+// browser receives only PCM and no rate, character, or timing hints.
+void morse_suite_live() {
+    using namespace datapump;
+    using F=gui::ui::Field;using C=gui::ui::Command;
+    constexpr std::array commands{C::legacy_suite_5,C::legacy_suite_8,C::legacy_suite_10,
+        C::legacy_suite_12,C::legacy_suite_15,C::legacy_suite_18,C::legacy_suite_20,C::legacy_suite_22,
+        C::legacy_suite_25,C::legacy_suite_30,C::legacy_suite_35,C::legacy_suite_40,
+        C::legacy_suite_45,C::legacy_suite_50,C::legacy_suite_60};
+    gui::legacy_ui::Controller controller([]{return true;});
+    controller.selected(true);
+    controller.set_devices({{"speakers","Practice speakers"}});
+    controller.select(F::legacy_practice_device,"speakers");
+    controller.select(F::legacy_practice_pitch,"800");
+    check(!controller.enabled(C::legacy_suite_5),"A suite started outside its page");
+    controller.suite_page(true);
+    fixture::suite_pause=true;
+    for(std::size_t i=0;i<commands.size();++i) {
+        check(controller.enabled(commands[i])&&!controller.enabled(C::legacy_suite_stop),"Suite controls not ready");
+        controller.activate(commands[i]);
+        until(controller,"opening paused suite playback",[]{return fixture::suite_blocked.load();});
+        const auto status=controller.field(F::legacy_suite_status).text;
+        check(status.starts_with("Running")&&status.find(std::to_string(legacy::morse_practice_rates[i])+" WPM")!=status.npos&&
+              controller.enabled(C::legacy_suite_stop)&&!controller.enabled(C::legacy_suite_all),
+              "Speed button did not start the selected rate or disable other starts");
+        {std::lock_guard lock(fixture::mutex);check(fixture::playback_device=="speakers","Suite ignored selected output device");}
+        controller.activate(C::legacy_suite_stop);
+        check(controller.field(F::legacy_suite_status).text.starts_with("Stopped")&&
+              !controller.enabled(C::legacy_suite_stop)&&!fixture::outputs,"Suite stop did not release playback");
+    }
+    controller.activate(C::legacy_suite_all);
+    until(controller,"pausing all-rate suite",[]{return fixture::suite_blocked.load();});
+    controller.suite_page(false);
+    check(!fixture::outputs&&!controller.enabled(C::legacy_suite_all)&&
+          controller.field(F::legacy_suite_status).text.starts_with("Stopped"),"Leaving suite did not stop playback");
+    controller.suite_page(true);
+    controller.activate(C::legacy_suite_all);
+    until(controller,"pausing suite before modem deselection",[]{return fixture::suite_blocked.load();});
+    controller.selected(false);
+    check(!fixture::outputs&&!controller.enabled(C::legacy_suite_all)&&
+          controller.field(F::legacy_suite_status).text.starts_with("Stopped"),"Leaving Legacy did not stop suite");
+    controller.selected(true);controller.suite_page(true);
+    controller.activate(C::legacy_suite_5);
+    until(controller,"pausing suite before close",[]{return fixture::suite_blocked.load();});
+    controller.close();
+    check(!fixture::outputs,"Closing Legacy did not release suite playback");
+    fixture::suite_pause=false;
+    until(controller,"closing suite controller",[&]{return controller.ready_to_close();});
+
+    gui::legacy_ui::Controller run([]{return true;});
+    run.selected(true);run.select(F::legacy_practice_pitch,"800");run.suite_page(true);
+    clear_output();fixture::suite_fast=true;
+    run.activate(C::legacy_suite_all);
+    until(run,"rendering all Morse practice rates",[&]{
+        return run.field(F::legacy_suite_status).text.starts_with("Completed");
+    },60s);
+    fixture::suite_fast=false;
+    const auto pcm=recorded_output();
+    check(!pcm.empty()&&!fixture::outputs&&run.enabled(C::legacy_suite_all),"All-rate suite did not complete");
+    check(run.field(F::legacy_transcript).text.empty(),"Local sidetone wrote into chat");
+    run.close();until(run,"closing completed suite",[&]{return run.ready_to_close();});
+
+    // Locate physical tone runs from the rendered audio. The independent
+    // Morse table checks timing, letter order and rate changes.
+    constexpr std::array<std::string_view,26> codes{".-","-...","-.-.","-..",".","..-.","--.","....","..",
+        ".---","-.-",".-..","--","-.","---",".--.","--.-",".-.","...","-","..-","...-",".--","-..-","-.--","--.."};
+    struct Run {std::size_t first,last;};
+    std::vector<Run> marks;
+    for(std::size_t i=0;i<pcm.size();++i)if(std::abs(pcm[i])>.01f) {
+        if(marks.empty()||i-marks.back().last>40)marks.push_back({i,i});
+        else marks.back().last=i;
+    }
+    std::size_t mark=0;
+    std::vector<std::array<std::size_t,26>> letter_ends;
+    for(const auto rate:legacy::morse_practice_rates) {
+        const auto dot=static_cast<std::size_t>(std::lround(9600./rate));
+        std::array<std::size_t,26> ends{};
+        for(std::size_t letter=0;letter<codes.size();++letter) {
+            const auto code=codes[letter];
+            for(std::size_t element=0;element<code.size();++element) {
+                check(mark<marks.size(),"Suite omitted a Morse mark");
+                const auto current=marks[mark++];
+                const auto expected=dot*(code[element]=='-'?3:1);
+                check(std::abs(static_cast<long long>(current.last-current.first+1)-static_cast<long long>(expected))<80,
+                      "Suite generated an incorrect dot or dash duration");
+                if(element>0||letter>0) {
+                    const auto gap=current.first-marks[mark-2].last-1;
+                    const auto expected_gap=dot*(element?1:3);
+                    check(std::abs(static_cast<long long>(gap)-static_cast<long long>(expected_gap))<80,
+                          "Suite generated an incorrect element or letter gap");
+                } else if(!letter_ends.empty()) {
+                    check(current.first-marks[mark-2].last>7200,"Suite omitted rate separation");
+                }
+                ends[letter]=current.last;
+            }
+        }
+        letter_ends.push_back(ends);
+    }
+    check(mark==marks.size(),"Suite generated extra marks");
+    struct Decoded {char letter;std::uint64_t sample;double carrier;};
+    std::vector<Decoded> decoded;
+    legacy::SignalBrowser browser(1,{},[&](legacy::Config config,std::string_view text,std::uint64_t sample) {
+        if(config.mode!=legacy::Mode::morse)return;
+        for(char ch:text)if(ch!=' '&&ch!='\n'&&ch!='\r')decoded.push_back({ch,sample,config.carrier_hz});
+    });
+    for(std::size_t at=0;at<pcm.size();at+=400)
+        browser.push(std::span(pcm).subspan(at,std::min<std::size_t>(400,pcm.size()-at)));
+    browser.flush();
+    check(!browser.overloaded(),"Blind Morse suite exhausted signal search capacity");
+    check(decoded.size()==26*letter_ends.size(),"Blind Morse suite lost or duplicated letters");
+    std::size_t n=0;
+    for(const auto& ends:letter_ends)for(std::size_t letter=0;letter<ends.size();++letter,++n) {
+        const auto& got=decoded[n];
+        if(got.letter!=char('A'+letter)||std::abs(got.carrier-800)>15||
+           std::abs(static_cast<long long>(got.sample)-static_cast<long long>(ends[letter]))>400) {
+            std::ostringstream error;
+            error<<"Blind Morse suite rate="<<legacy::morse_practice_rates[n/26]<<" letter="<<char('A'+letter)
+                 <<" got="<<got.letter<<" carrier="<<got.carrier<<" sample="<<got.sample<<" expected="<<ends[letter];
+            throw std::runtime_error(error.str());
+        }
+    }
+    // Feed the final real 60 WPM playback into an independent, untuned
+    // Live RX controller. The input includes the preceding inter-rate
+    // quiet and the final tail. No decoder configuration is passed to RX.
+    const auto begin=letter_ends[letter_ends.size()-2].back()+1;
+    std::vector<float> off_channel(pcm.begin()+static_cast<std::ptrdiff_t>(begin),pcm.end());
+    replace_input({});
+    fixture::suite_capture=true;
+    gui::legacy_ui::Controller rx([]{return true;});
+    rx.select(F::legacy_profile,"bpsk31");
+    const auto profile=rx.field(F::legacy_profile).selected;
+    const auto carrier=rx.field(F::legacy_carrier).text;
+    check(profile=="bpsk31"&&carrier=="1500","Unexpected off-channel receiver tuning");
+    constexpr unsigned width=530,height=322;
+    rx.bitmap(height);rx.selected(true);
+    until(rx,"opening off-channel Live RX",[]{return fixture::inputs==1;});
+    replace_input(std::move(off_channel));
+    bool found=false;
+    auto next_snapshot=std::chrono::steady_clock::now();
+    until(rx,"reading off-channel Morse waterfall labels",[&] {
+        const auto now=std::chrono::steady_clock::now();
+        if(now<next_snapshot)return false;
+        next_snapshot=now+100ms;
+        rx.activate(C::legacy_read_labels);
+        const auto& labels=rx.field(F::legacy_labels);
+        constexpr std::string_view header="Morse | 800 Hz | Unverified\n";
+        for(const auto& span:labels.spans) {
+            if(span.begin<header.size()||span.end>labels.text.size()||
+               std::string_view(labels.text).substr(span.begin-header.size(),header.size())!=header)continue;
+            std::string letters;
+            for(char ch:std::string_view(labels.text).substr(span.begin,span.end-span.begin))
+                if(ch!=' '&&ch!='\n'&&ch!='\r')letters+=ch;
+            if(letters=="ABCDEFGHIJKLMNOPQRSTUVWXYZ")found=true;
+        }
+        rx.activate(C::legacy_read_labels);
+        return found;
+    },60s);
+    check(rx.field(F::legacy_profile).selected==profile&&rx.field(F::legacy_carrier).text==carrier,
+          "Blind off-channel decoding retuned Live RX");
+    gui::BitmapImage image(width,height);
+    rx.bitmap(height).paint(gui::full_bitmap_request(width,height,false,true),
+        [&](unsigned x,unsigned y,gui::PixelBlock block){image.blit(x,y,block);});
+    const auto& pixels=image.pixels();
+    const int x800=int(std::lround(800.*(width-1)/4000));
+    bool orange=false;
+    for(unsigned y=9;y<height&&!orange;++y)for(int x=x800-12;x<=x800+12&&!orange;++x) {
+        const auto p=3*(std::size_t(y)*width+unsigned(x));
+        orange=pixels[p]==213&&pixels[p+1]==94&&pixels[p+2]==0;
+    }
+    check(orange,"Off-channel Morse annotation was absent from the Live RX bitmap");
+    rx.close();until(rx,"closing off-channel receiver",[&]{return rx.ready_to_close();});
+    fixture::suite_capture=false;
+    clear_output();
 }
 void exercise_verified_replay(datapump::gui::legacy_ui::Controller& rx,std::string_view expected_profile) {
     using namespace datapump::gui;
@@ -926,9 +1117,16 @@ void signed_mode_roundtrips() {
     fixture::signed_modes=false;fixture::accelerated=false;
     if(!failures.empty())throw std::runtime_error(failures);
 }
-int main() {
+int main(int argc,char** argv) {
     try {
         using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+        if(argc==2&&std::string_view(argv[1])=="--morse-suite") {
+            replace_input({});fixture::accelerated=true;
+            morse_suite_live();fixture::accelerated=false;
+            std::cout<<"Legacy Morse suite and off-channel waterfall checks passed\n";
+            return 0;
+        }
+        if(argc!=1)throw std::invalid_argument("Unknown Legacy live test argument");
         const std::string received="RX: CQ TEST\n",sent="TX: café 123\n",later="next draft";
         const std::string displayed_received="RX_ CQ TEST\n";
         legacy::Transmitter transmitter({legacy::Mode::bpsk125,1500},received);std::vector<float> block(400);

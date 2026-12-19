@@ -13,6 +13,7 @@ public:
     ~Controller();
     void selected(bool);
     void practice_page(bool);
+    void suite_page(bool);
     void scroll_history(int pages);
     void scroll_history_rows(int rows);
     void seek_history(int position,bool dragging=false);

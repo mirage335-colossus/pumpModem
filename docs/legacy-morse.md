@@ -31,7 +31,7 @@ explains why these paired errors can come from the channel and detector.
 Its [implementation comparison](../_ref/decoder-Morse_code/Astra-6.3/07-implementation-options.md)
 recommends testing additive edge delays alongside clock variation.
 
-The receiver now compares two envelope thresholds using the same coherent
+The receiver compares two envelope thresholds using the same coherent
 measurements. The higher threshold rejects room tails. The lower threshold
 can preserve a carrier weakened by destructive interference. Startup fitting
 uses mark lengths of one or three dots and gap lengths of one, three or
@@ -40,6 +40,38 @@ offset ranges from a 10 ms shortening to an extension of 85 percent of a dot
 with a 202.5 ms cap.
 The selected timing model runs alone after acquisition. Auto uses the
 same duration fit with zero acoustic offset for direct key events.
+
+### Stable tones and room noise
+
+Two more timing candidates reuse the complex carrier measurement. A tone
+that keeps its phase across marks can be separated from some reflections
+whose phase differs, even where their amplitudes look similar. Rotate a
+moving reference by the expected phase advance, project onto that direction
+and use separate switch-on and switch-off thresholds. Also try averaging
+seven phase-aligned 5 ms hops for a less noisy reading of longer marks.
+Subtract the extra three hops of delay when positioning that reading on
+the waterfall. The shorter path retains gaps that can vanish in the average.
+
+The receiver checks alignment and timing support before using either
+projection. When the envelope readings agree and their timing fits better,
+keep that evidence. In particular a keyed oscillator can restart its phase
+at every press. A strong in-phase echo can also survive projection.
+
+If neither envelope reading has a supported rhythm, give the smoothed
+reading up to another 500 ms to finish measuring gaps. Long marks can
+already defer selection for up to four seconds. Only in the absence
+of envelope support can the smoothed reading use 70 percent aligned
+energy instead of 80 percent. It still needs a supported timing fit.
+This recovered the 8 and 35 WPM alphabets in one [microphone
+recording](validation.md#untuned-morse-practice-reception-19-december-2026).
+See
+the [receiver alternatives](../_ref/decoder-Morse_code/Astra-6.3/07-implementation-options.md)
+and the [window analysis](../_ref/decoder-Morse_code/Astra-6.3/12-window-selectivity.md).
+[Fldigi's CW documentation](https://www.w1hkj.org/FldigiHelp/cw_configuration_page.html)
+also describes automatic amplitude thresholds and the dependence of
+filter width on speed. [Prawda's 2025 room study](https://arxiv.org/abs/2501.01206)
+reports sensitivity of measured room responses to environmental changes.
+Neither reference specifies thresholds for this receiver.
 
 ### Deciding when to publish the first letters
 
@@ -60,6 +92,8 @@ comparison of timing fits. No expected words or callsigns enter decoding.
 * Bound the wait for ambiguous evidence at twelve marks or 400–4350 ms
   of quiet, scaled to the longest mark. Two unlike marks with a convincing
   internal gap can finish after three dots or 400 ms, whichever is longer.
+  A supported group of dashes can use the same wait. Allow five dots
+  for a group of equal dots with no letter boundary.
   The two audio thresholds can
   require up to another four seconds to agree on readiness. Replay the
   saved edges once. Timestamp each letter at its measured last key-up,
@@ -133,8 +167,10 @@ Merely raising the old gate from 9 to 30 percent of recent peak power fixed
 selected ringing cases but failed strongly cancelling echoes. A low gate
 with offset fitting recovered cancellation but could merge real gaps in
 decaying room echoes. Comparing both interpretations addresses those
-opposing cases. Pulses shorter than 15 ms cannot become valid dots through
-offset correction. This preserves rejection in the existing noise fixture.
+opposing cases. A cold detector requires 15 ms marks. A supported fast
+clock with a dot below 30 ms can accept 10 ms of measured tone where
+one hop was lost at each edge. Reject very short spikes relative to
+the fitted clock. Accepting all such short marks let noise through.
 
 ## Checks on 18 December 2026
 
@@ -273,12 +309,43 @@ cannot establish a count of correctly identified stations.
 
 On each 512 ms observation the browser examines at most eight peaks.
 It mixes 64 successive 8 ms intervals to baseband for each candidate.
+Alongside the square-law peak test, it can now use energy concentrated
+within 40 Hz of a peak relative to the 500 Hz neighborhood. A strong
+distant sound can dominate the mean of the squared spectrum even
+when the keyed tone is distinct. An unconfirmed Olivia or Contestia
+decoder can cover much of that passband, so only a confirmed one
+can veto a tentative Morse proposal there.
 For complex interval sums z, the ordinary narrow-carrier route requires
 `abs(sum(z)) > 0.85*sum(abs(z))`
 and `sum(abs(z))^2 > 16*sum(abs(z)^2)`. A 0.82 phase threshold retained
 a false label on a 64-tone Contestia recording. At 0.90 some weaker
 CW detections disappeared. None of these observations guarantee reception
 of unstable carriers, arbitrarily short calls or a changing keyer phase.
+
+For noisy gaps the browser also weights phase by amplitude. It requires
+the same effective occupancy, at least half the local 1 kHz energy
+within ±40 Hz, and separate timing confirmation. Relaxing occupancy
+on this path produced a false Morse annotation on the independent
+Contestia 1000/32 recording.
+
+When a louder sound outside the central 500 Hz defeats that test,
+the browser can combine adjacent blocks with weights 1, 2, 1. It
+requires over 75 percent of the 500 Hz energy within ±40 Hz and
+over 55 percent of that within ±5 Hz. The mean phase rotation must
+stay below 0.15 radians per hop in magnitude. This distinguished the
+carrier at 700 Hz from a keying sidelobe near 694 Hz. Smoothing
+raises apparent occupancy. A minimum of 20 effective blocks out of
+62 admitted a false Morse label on Olivia 32/1000. Requiring more
+than half retained the short microphone exercises and rejected that
+case. All tentative routes share two slots. A regular group of marks
+with short gaps can confirm keying whether or not it contains a dot.
+
+When a tentative peak lies 12 to 30 Hz from a Morse station that just
+produced text, require another proposal within three FFT bins in a
+different observation, up to four hops later. Overlapping filters can
+otherwise copy one signal twice. The two-second audio replay covers
+the wait. A very short second station this close to ongoing traffic
+may be missed. Isolated calls have no such requirement.
 
 A short call can occupy too little of that window. In particular a 60 WPM
 dot lasts only 20 ms. A second route measures the average phase rotation

@@ -3,6 +3,8 @@
 #include <chrono>
 
 namespace datapump::legacy::detail {
+// International Morse symbols shared by the transmitter and practice keyer.
+std::string_view morse_code(char letter);
 // Straight-key edges bypass audio detection, but use the same duration
 // hypotheses and delayed decisions as a received carrier. UI thread only.
 class MorseKeyTiming {

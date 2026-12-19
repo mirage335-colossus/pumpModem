@@ -51,7 +51,7 @@ struct Controller::Impl {
     std::uint64_t capture_segment=0;
     PracticeDisplay exercise;
     legacy::MorsePractice practice;
-    bool practicing=false;
+    bool practicing=false,suite=false,suite_running=false;
     std::string draft_time;
     std::chrono::steady_clock::time_point clock_update{};
     legacy::Config listening;
@@ -130,7 +130,7 @@ struct Controller::Impl {
         f(F::legacy_volume).selected="100";
         auto& speed=f(F::legacy_practice_wpm);
         speed.options.push_back({"auto","Auto"});
-        for(auto wpm:{5,8,10,12,15,18,20,22,25,30,35,40,45,50,60})
+        for(auto wpm:legacy::morse_practice_rates)
             speed.options.push_back({std::to_string(wpm),std::to_string(wpm)+" WPM"});
         speed.selected="auto";
         auto& pitch=f(F::legacy_practice_pitch);
@@ -139,6 +139,7 @@ struct Controller::Impl {
         f(F::legacy_practice_device).selected="default";
         f(F::legacy_practice_device).options={{"default","Default audio device"}};
         f(F::legacy_practice_status).text="Ready · silent practice";
+        update_suite();
         f(F::legacy_time_review).text=clock.preview();
         f(F::legacy_status).text="Select Legacy Modem to receive.";
         verification_status();
@@ -224,6 +225,17 @@ struct Controller::Impl {
         if(!error.empty())status+=" · "+error;
         set(F::legacy_practice_status,std::move(status));
     }
+    void update_suite() {
+        if(suite_running&&!practice.audio_active()) {
+            suite_running=false;
+            refresh();++revision;
+        }
+        auto& status=f(F::legacy_suite_status).text;
+        auto next=practice.alphabet_status();
+        if(next=="Ready")next="Ready · choose a speed or run all 15 speeds (about 6 minutes)";
+        if(next=="Completed")next="Completed playback · check the receiving waterfall for A–Z";
+        if(status!=next) {status=std::move(next);++revision;}
+    }
     void time_readout() {
         auto& out=f(F::legacy_time_review).text;
         auto next=clock.preview();
@@ -249,7 +261,8 @@ struct Controller::Impl {
         f(F::legacy_historical_search).enabled=edit;
         for(auto id:{F::legacy_frequencies,F::legacy_dial,F::legacy_sideband,F::legacy_shift_oscillator})
             f(id).enabled=edit;
-        f(F::legacy_practice_device).enabled=edit&&!practice.audio_active();
+        f(F::legacy_practice_device).enabled=edit&&!practice.audio_active()&&!suite_running;
+        f(F::legacy_practice_pitch).enabled=edit&&!suite_running;
         f(F::legacy_practice_audio).enabled=edit&&practicing;
         keys.refresh(edit,legacy::carries_signed_text(settings.config.mode));
     }
@@ -299,7 +312,7 @@ void Controller::selected(bool value) {
     if(!value) {
         p.waterfall.end_drag();
         if(!p.detached&&p.waterfall.replaying())p.waterfall.live();
-        practice_page(false);p.pending_tx.reset();p.session.cancel();
+        suite_page(false);practice_page(false);p.pending_tx.reset();p.session.cancel();
     }
     else {p.failed=false;p.f(F::legacy_status).text="Waiting for audio…";}
     p.configure_monitor();p.refresh();
@@ -319,6 +332,17 @@ void Controller::practice_page(bool active) {
         p.exercise.stop();
     }
     p.refresh();p.update_practice();++p.revision;
+}
+void Controller::suite_page(bool active) {
+    auto& p=*impl_;
+    if(p.suite==active)return;
+    p.suite=active;
+    if(!active&&p.suite_running) {
+        p.practice.stop_audio();
+        p.suite_running=false;
+        p.update_suite();
+    }
+    p.refresh();++p.revision;
 }
 void Controller::scroll_history(int pages) {
     auto& p=*impl_;
@@ -375,6 +399,7 @@ void Controller::poll() {
     auto& p=*impl_;
     if((p.clock.busy()||Waterfall::Clock::now()>=p.clock_update)&&p.clock.poll())p.time_readout();
     if(p.practicing)p.update_practice();
+    if(p.suite_running)p.update_suite();
     if(p.keys.poll(p.watch_keys)) {
         p.traffic.refresh_trust(p.f(F::legacy_transcript));p.validate_labels();p.verification_status();p.presented.clear();p.key_estimate();++p.revision;
     }
@@ -444,7 +469,7 @@ void Controller::poll() {
         p.pending_tx.reset();p.failed=true;report_error(e.what());p.refresh();
     }
 }
-void Controller::close() {auto& p=*impl_;p.closing=true;p.selected=false;practice_page(false);p.pending_tx.reset();p.session.close();p.monitor.close();p.exercise.monitor.close();p.clock.close();p.traffic.close();p.keys.close();p.refresh();++p.revision;}
+void Controller::close() {auto& p=*impl_;p.closing=true;p.selected=false;suite_page(false);practice_page(false);p.pending_tx.reset();p.session.close();p.monitor.close();p.exercise.monitor.close();p.clock.close();p.traffic.close();p.keys.close();p.refresh();++p.revision;}
 bool Controller::ready_to_close() const {return impl_->closing&&impl_->session.ready_to_close()&&impl_->monitor.ready_to_close()&&impl_->exercise.monitor.ready_to_close()&&impl_->clock.ready_to_close()&&impl_->traffic.ready_to_close()&&impl_->keys.ready_to_close();}
 bool Controller::active() const {return !impl_->background&&using_device();}
 void Controller::set_devices(const std::vector<audio::Device>& devices) {
@@ -494,7 +519,7 @@ void Controller::edit(F field,std::string value) {
 }
 void Controller::select(F field,std::string value) {
     auto& p=*impl_;if(p.keys.select(field,value)) {p.key_estimate();++p.revision;return;}
-    if(p.closing||!p.f(field).enabled)return;
+    if(p.closing||p.suite_running||!p.f(field).enabled)return;
     if(field==F::legacy_practice_wpm||field==F::legacy_practice_pitch||field==F::legacy_practice_device) {
         auto& choice=p.f(field);
         if(std::ranges::none_of(choice.options,[&](auto& o){return o.id==value&&o.enabled;}))return;
@@ -578,6 +603,22 @@ void Controller::activate(C command) {
     if(!enabled(command))return;
     auto& p=*impl_;
     try {
+        if(command>=C::legacy_suite_5&&command<=C::legacy_suite_all) {
+            const auto index=static_cast<unsigned>(command)-static_cast<unsigned>(C::legacy_suite_5);
+            const unsigned speed=command==C::legacy_suite_all?0:legacy::morse_practice_rates.at(index);
+            try {
+                p.practice.start_alphabet(p.f(F::legacy_practice_device).selected,speed);
+            } catch(const std::exception& error) {
+                p.f(F::legacy_suite_status).text="Error · "+std::string(error.what());
+                p.refresh();++p.revision;return;
+            }
+            p.suite_running=p.practice.audio_active();
+            p.update_suite();p.refresh();++p.revision;return;
+        }
+        if(command==C::legacy_suite_stop) {
+            p.practice.stop_audio();p.suite_running=false;
+            p.update_suite();p.refresh();++p.revision;return;
+        }
         if(command==C::legacy_clear_received) {
             if(p.session.active()||p.snapshot.active)p.observe();
             p.monitor.discard_detections();
@@ -679,6 +720,9 @@ bool Controller::enabled(C command) const {
     if(p.closing)return false;
     if(command==C::legacy_quarantine_key)return (p.detached||p.selected)&&p.keys.enabled(command);
     if(!p.selected)return false;
+    if(command>=C::legacy_suite_5&&command<=C::legacy_suite_all)
+        return p.suite&&!p.suite_running&&!p.practice.audio_active()&&!p.pending_tx&&!p.snapshot.transmitting&&!p.cancelling;
+    if(command==C::legacy_suite_stop)return p.suite&&p.suite_running;
     if(command==C::legacy_clear_received)return true;
     if(command==C::legacy_read_labels)return true;
     if(command==C::legacy_find_verified)return p.waterfall.has_verified();
@@ -694,7 +738,7 @@ bool Controller::enabled(C command) const {
     if(command==C::legacy_sync_clock)return p.clock.can_sync()&&!p.pending_tx&&!p.snapshot.transmitting;
     if(command>=C::legacy_practice_key&&command<=C::legacy_practice_clear)
         return p.practicing&&!p.pending_tx&&!p.snapshot.transmitting;
-    if((p.practicing||p.clock.busy())&&(command==C::legacy_transmit||command==C::legacy_send_key||command==C::legacy_send_selected))
+    if((p.practicing||p.suite_running||p.clock.busy())&&(command==C::legacy_transmit||command==C::legacy_send_key||command==C::legacy_send_selected))
         return false;
     if(command==C::legacy_map_clear)return !p.stations.empty();
     if(command==C::legacy_monitor||command==C::legacy_hide_messages||command==C::legacy_block_unsigned)return true;

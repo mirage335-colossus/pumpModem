@@ -545,7 +545,7 @@ bool Application::page_visible(ui::Page page) const {
         if(page==ui::Page::matrix_fhss)return field(ui::Field::matrix_fhss).selected=="fake-list";
     } else if(impl_->legacy_selected()) {
         if(page!=ui::Page::console&&page!=ui::Page::legacy_trust&&page!=ui::Page::legacy_map&&
-           page!=ui::Page::legacy_radio&&page!=ui::Page::legacy_practice)return false;
+           page!=ui::Page::legacy_radio&&page!=ui::Page::legacy_practice&&page!=ui::Page::legacy_suites)return false;
     } else return false;
     const auto& definitions=ui::pages();
     const auto found=std::find_if(definitions.begin(),definitions.end(),[&](const auto& item){return item.id==page;});
@@ -780,7 +780,11 @@ void Application::select_page(ui::Page page) {
     if(page_visible(page)) {
         if(impl_->legacy_selected()&&impl_->page==ui::Page::console&&page!=impl_->page)
             impl_->legacy_controller.end_history_drag();
-        if(impl_->page!=page)impl_->legacy_controller.practice_page(page==ui::Page::legacy_practice);
+        if(impl_->page!=page) {
+            if(page!=ui::Page::legacy_suites)impl_->legacy_controller.suite_page(false);
+            impl_->legacy_controller.practice_page(page==ui::Page::legacy_practice);
+            if(page==ui::Page::legacy_suites)impl_->legacy_controller.suite_page(true);
+        }
         if(impl_->matrix_selected()&&page!=impl_->page)impl_->matrix_controller.end_history_drag();
         if(impl_->page!=page&&impl_->overlay&&impl_->overlay->policy.dismiss_on_page_change)dismiss_overlay();
         impl_->page=page;

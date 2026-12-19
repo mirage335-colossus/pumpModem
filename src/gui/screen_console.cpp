@@ -30,7 +30,9 @@ const std::vector<PageDefinition>& pages() {
         {Page::legacy_map,"legacy-map","World map",false,108},
         {Page::legacy_radio,"legacy-radio","Frequencies",false,124},
         {.id=Page::legacy_practice,.name="legacy-practice",.title="Morse practice",
-         .tab_width=142,.developer_only=true}
+         .tab_width=142,.developer_only=true},
+        {.id=Page::legacy_suites,.name="legacy-suites",.title="Test suites",
+         .tab_width=112,.developer_only=true}
     };
     return definitions;
 }

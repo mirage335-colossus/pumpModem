@@ -12,6 +12,7 @@
 #include <mutex>
 #include <numbers>
 #include <stdexcept>
+#include <vector>
 #include <utility>
 
 namespace datapump::legacy {
@@ -54,6 +55,18 @@ struct MorsePractice::Impl {
     }};
     std::atomic<double> frequency{700};
     std::atomic<bool> playing{false};
+    enum class AlphabetState { idle, running, completed, stopped, failed };
+    std::atomic<AlphabetState> alphabet_state{AlphabetState::idle};
+    std::atomic<unsigned> alphabet_rate{0},alphabet_letter{0};
+    std::atomic<std::int64_t> alphabet_elapsed{0},alphabet_total{0};
+    struct AlphabetPlan {
+        struct LetterAt {std::int64_t at;unsigned wpm;char letter;};
+        std::vector<Event> pulses;
+        std::vector<LetterAt> letters;
+        std::int64_t samples=0;
+    };
+    // Prepared on the UI thread and kept unchanged until playback joins.
+    AlphabetPlan alphabet;
     mutable std::mutex error_mutex;
     std::string failure;
     execution::Task playback;
@@ -111,13 +124,16 @@ struct MorsePractice::Impl {
     // always leave at least one dot of space.
     struct Renderer {
         std::int64_t cursor=0,start=0,end=0,original_start=0,last_end=0,original_end=0;
+        std::int64_t origin=0;
+        std::size_t plan_index=0;
         std::uint64_t generation=0;
         bool initialized=false,active=false,waiting_release=false,previous=false,previous_pulse=false,pulse=false;
         double phase=0,envelope=0;
-        void render(Impl& p,std::span<float> out,Clock::time_point at,bool interactive=true) {
+        void render(Impl& p,std::span<float> out,Clock::time_point at,bool interactive=true,
+                    const AlphabetPlan* plan=nullptr) {
             const auto now=audio_time(at);
-            if(!initialized) {cursor=now;initialized=true;}
-            if(cursor<now) {
+            if(!initialized) {origin=cursor=now;initialized=true;}
+            if(!plan&&cursor<now) {
                 // A delayed device callback must not skip the unrendered
                 // portion of a mark.
                 const auto delay=now-cursor;
@@ -135,9 +151,14 @@ struct MorsePractice::Impl {
                 for(;;) {
                     auto r=p.read.load(std::memory_order_relaxed);
                     const auto w=p.write.load(std::memory_order_acquire);
-                    const bool available=r!=w;
+                    const bool available=plan?plan_index<plan->pulses.size():r!=w;
                     if(available) {
-                        const auto item=p.events[r%capacity];
+                        auto item=plan?plan->pulses[plan_index]:p.events[r%capacity];
+                        if(plan) {item.at+=origin;item.generation=generation;}
+                        const auto consume=[&] {
+                            if(plan)++plan_index;
+                            else p.read.store(r+1,std::memory_order_release);
+                        };
                         if(item.generation!=generation) {
                             // A reset may have occurred after the generation
                             // load above. Reload before examining that new
@@ -147,7 +168,7 @@ struct MorsePractice::Impl {
                                 active=waiting_release=previous=false;
                                 continue;
                             }
-                            p.read.store(r+1,std::memory_order_release);continue;
+                            consume();continue;
                         }
                         if(waiting_release&&item.edge==Edge::release) {
                             const auto duration=std::clamp(item.at-original_start,std::int64_t{0},
@@ -161,9 +182,9 @@ struct MorsePractice::Impl {
                             end=live?cursor:start+duration;
                             original_end=item.at;
                             waiting_release=false;
-                            p.read.store(r+1,std::memory_order_release);
+                            consume();
                         } else if(!active) {
-                            p.read.store(r+1,std::memory_order_release);
+                            consume();
                             if(item.edge==Edge::release)continue;
                             pulse=item.edge==Edge::pulse;
                             const auto gap=previous?std::max({std::int64_t{0},item.at-original_end,
@@ -354,18 +375,82 @@ std::string MorsePractice::error() const {
     std::lock_guard lock(impl_->error_mutex);return impl_->failure;
 }
 void MorsePractice::start_audio(std::string device) {
+    start_playback(std::move(device),false);
+}
+void MorsePractice::start_alphabet(std::string device,unsigned wpm) {
     auto& p=*impl_;
     if(p.playing.load(std::memory_order_acquire))return;
     if(p.playback.joinable())p.playback.join();
+    if(wpm&&std::ranges::find(morse_practice_rates,wpm)==morse_practice_rates.end())
+        throw std::invalid_argument("Choose an available Morse practice speed");
+    p.reset_input();
+    Impl::AlphabetPlan plan;
+    std::int64_t at=rate; // One second of quiet before the first mark.
+    constexpr std::string_view letters="ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for(const unsigned speed:morse_practice_rates) {
+        if(wpm&&speed!=wpm)continue;
+        const auto dot=std::llround(1.2*rate/speed);
+        for(char letter:letters) {
+            plan.letters.push_back({at,speed,letter});
+            const auto code=detail::morse_code(letter);
+            for(std::size_t i=0;i<code.size();++i) {
+                const auto duration=dot*(code[i]=='-'?3:1);
+                plan.pulses.push_back({Impl::Edge::pulse,at,duration,dot,0});
+                at+=duration;
+                if(i+1<code.size())at+=dot;
+            }
+            if(letter!='Z')at+=3*dot;
+        }
+        // Quiet lets the receiver complete the last character and acquire
+        // the next rate independently. The final rate gets the same tail.
+        at+=14*dot+rate*12/10;
+    }
+    plan.samples=at;
+    p.alphabet=std::move(plan);
+    p.alphabet_rate.store(wpm?wpm:morse_practice_rates.front(),std::memory_order_relaxed);
+    p.alphabet_letter.store(0,std::memory_order_relaxed);
+    p.alphabet_elapsed.store(0,std::memory_order_relaxed);
+    p.alphabet_total.store(at,std::memory_order_relaxed);
+    start_playback(std::move(device),true);
+}
+std::string MorsePractice::alphabet_status() const {
+    const auto& p=*impl_;
+    using State=Impl::AlphabetState;
+    switch(p.alphabet_state.load(std::memory_order_acquire)) {
+        case State::idle:return "Ready";
+        case State::completed:return "Completed";
+        case State::stopped:return "Stopped";
+        case State::failed:return "Error · "+error();
+        case State::running:break;
+    }
+    const auto letter=p.alphabet_letter.load(std::memory_order_relaxed);
+    const auto elapsed=p.alphabet_elapsed.load(std::memory_order_relaxed);
+    const auto total=p.alphabet_total.load(std::memory_order_relaxed);
+    return "Running · "+std::to_string(p.alphabet_rate.load(std::memory_order_relaxed))+
+        " WPM · "+std::to_string(letter+1)+"/26 · "+char('A'+letter)+
+        " · "+std::to_string(elapsed/rate)+"/"+std::to_string(total/rate)+" s";
+}
+void MorsePractice::start_playback(std::string device,bool alphabet) {
+    auto& p=*impl_;
+    using State=Impl::AlphabetState;
+    if(p.playing.load(std::memory_order_acquire))return;
+    if(p.playback.joinable())p.playback.join();
+    p.alphabet_state.store(alphabet?State::running:State::idle,std::memory_order_release);
     p.set_error({});
-    if(device.empty()) {p.set_error("Select a local practice audio output");return;}
+    if(device.empty()) {
+        p.set_error("Select a local practice audio output");
+        if(alphabet)p.alphabet_state.store(State::failed,std::memory_order_release);
+        return;
+    }
     // Transfer the queue reader and observer to the playback worker.
     if(p.held)key(false);
     p.end_silent();p.silence();
     p.read.store(p.write.load(std::memory_order_acquire),std::memory_order_release);
     p.playing.store(true,std::memory_order_release);
     try {
-        p.playback=execution::Task([&p,device=std::move(device)](std::stop_token stop) {
+        p.playback=execution::Task([&p,device=std::move(device),alphabet](std::stop_token stop) {
+            using State=Impl::AlphabetState;
+            bool finished=false,failed=false;
             try {
                 Impl::Renderer renderer;
                 const auto observer=p.observer;
@@ -376,30 +461,53 @@ void MorsePractice::start_audio(std::string device) {
                     bool& opened;
                     ~End() {if(observer&&opened)try {observer({},0,Clock::now());}catch(...) {}}
                 } end{observer,opened};
-                audio::Options options;options.interactive_playback=true;
+                // Only real-time keying needs the low-latency buffer.
+                // A prepared sequence can use normal dropout protection.
+                audio::Options options;options.interactive_playback=!alphabet;
                 audio::playback(rate,device,[&](std::span<float> out) {
                     if(stop.stop_requested())return std::size_t{};
+                    if(alphabet) {
+                        const auto elapsed=renderer.initialized?renderer.cursor-renderer.origin:0;
+                        if(elapsed>=p.alphabet.samples) {finished=true;return std::size_t{};}
+                        out=out.first(std::min(out.size(),static_cast<std::size_t>(p.alphabet.samples-elapsed)));
+                    }
                     const auto now=Clock::now();
                     const auto generation=p.generation.load(std::memory_order_acquire);
                     if(observer&&(!opened||generation!=observed_generation)) {
                         if(opened)observer({},0,now);
                         observer({},rate,now);opened=true;observed_generation=generation;
                     }
-                    renderer.render(p,out,now);
+                    renderer.render(p,out,now,!alphabet,alphabet?&p.alphabet:nullptr);
+                    if(alphabet) {
+                        const auto elapsed=renderer.cursor-renderer.origin;
+                        finished=elapsed>=p.alphabet.samples;
+                        p.alphabet_elapsed.store(elapsed,std::memory_order_relaxed);
+                        const auto& letters=p.alphabet.letters;
+                        const auto next=std::upper_bound(letters.begin(),letters.end(),elapsed,
+                            [](std::int64_t at,const auto& letter){return at<letter.at;});
+                        const auto& current=next==letters.begin()?letters.front():*(next-1);
+                        p.alphabet_rate.store(current.wpm,std::memory_order_relaxed);
+                        p.alphabet_letter.store(static_cast<unsigned>(current.letter-'A'),std::memory_order_relaxed);
+                    }
                     if(observer&&generation==p.generation.load(std::memory_order_acquire))
                         observer(out,rate,sample_time(renderer.cursor));
                     return out.size();
                 },stop,{},audio::ChannelMode::left_mono,options);
-                if(!stop.stop_requested())p.set_error("Practice audio output stopped");
+                if(!stop.stop_requested()&&(!alphabet||!finished)) {
+                    failed=true;p.set_error("Practice audio output stopped");
+                }
             }catch(const std::exception& e) {
-                if(!stop.stop_requested())p.set_error(e.what());
+                if(!stop.stop_requested()) {failed=true;p.set_error(e.what());}
             }catch(...) {
-                if(!stop.stop_requested())p.set_error("Practice audio output failed");
+                if(!stop.stop_requested()) {failed=true;p.set_error("Practice audio output failed");}
             }
+            if(alphabet)p.alphabet_state.store(failed?State::failed:stop.stop_requested()?State::stopped:
+                finished?State::completed:State::failed,std::memory_order_release);
             p.playing.store(false,std::memory_order_release);
         });
     }catch(const std::exception& e) {
         p.playing.store(false,std::memory_order_release);p.set_error(e.what());
+        if(alphabet)p.alphabet_state.store(State::failed,std::memory_order_release);
     }
 }
 void MorsePractice::stop_audio() {

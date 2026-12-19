@@ -3,6 +3,7 @@
 #include "../src/gui/legacy/presentation.hpp"
 #include "../src/gui/legacy/plots.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -251,6 +252,46 @@ void radio_and_keying() {
     check(app.page()==P::console&&!app.page_visible(P::legacy_practice),"Practice remained visible after Developer mode was disabled");
     check(app.field(F::legacy_practice_status).text.starts_with("Key up")&&app.field(F::legacy_text).text=="CQ TEST"&&
           app.enabled(C::legacy_transmit),"Leaving practice left the key engaged or modified chat");
+    check(!app.page_visible(P::legacy_suites),"Test suites leaked outside Developer mode");
+    app.select_page(P::legacy_suites);
+    check(app.page()==P::console,"Hidden test suite page was accessible");
+    app.toggle(F::developer_mode,true);
+    check(app.page_visible(P::legacy_suites),"Developer mode did not reveal Legacy test suites");
+    app.select_page(P::legacy_suites);
+    const auto suite_control=[](F field)->const ui::Control& {
+        for(const auto& c:ui::console_screen())if(c.page==P::legacy_suites&&c.field==field)return c;
+        throw std::runtime_error("Missing Morse suite control");
+    };
+    check(app.page()==P::legacy_suites&&control(F::legacy_suite_status).read_only&&
+          app.control(control(F::legacy_suite_status)).visible&&
+          app.control(suite_control(F::legacy_practice_pitch)).visible&&
+          app.control(suite_control(F::legacy_practice_device)).visible,
+          "Morse suite status, pitch or output selection is missing");
+    constexpr std::array commands{C::legacy_suite_5,C::legacy_suite_8,C::legacy_suite_10,
+        C::legacy_suite_12,C::legacy_suite_15,C::legacy_suite_18,C::legacy_suite_20,C::legacy_suite_22,
+        C::legacy_suite_25,C::legacy_suite_30,C::legacy_suite_35,C::legacy_suite_40,
+        C::legacy_suite_45,C::legacy_suite_50,C::legacy_suite_60};
+    const auto& rates=app.field(F::legacy_practice_wpm).options;
+    check(rates.size()==commands.size()+1&&rates.front().id=="auto","Practice speed list changed");
+    for(std::size_t i=0;i<commands.size();++i) {
+        const auto action=std::ranges::find(controls,commands[i],&ui::Control::command);
+        check(action!=controls.end()&&action->page==P::legacy_suites&&
+              app.control(*action).visible&&app.enabled(commands[i])&&
+              std::string_view(action->label).find(rates[i+1].id)!=std::string_view::npos,
+              "A Morse suite rate is missing, hidden or mislabeled");
+        for(const auto size:{ui::Rect{0,0,ui::legacy_min_width,ui::legacy_min_height},
+                             ui::Rect{0,0,ui::legacy_default_width,ui::legacy_default_height},
+                             ui::Rect{0,0,1920,1080}}) {
+            const auto r=app.control_layout(*action,size.w,size.h).frame;
+            check(r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.x+r.w<=size.w&&r.y+r.h<=size.h,
+                  "A Morse suite rate button lies outside the window");
+        }
+    }
+    check(app.enabled(C::legacy_suite_all)&&!app.enabled(C::legacy_suite_stop),
+          "Morse suite start or stop enabled in the wrong state");
+    app.toggle(F::developer_mode,false);
+    check(app.page()==P::console&&!app.page_visible(P::legacy_suites)&&
+          !app.enabled(C::legacy_suite_all),"Disabling Developer mode left the suite available");
 }
 void progress_and_bounded_text() {
     legacy_ui::TextPresentation presentation;ui::FieldState transcript,draft;legacy::Snapshot snapshot;

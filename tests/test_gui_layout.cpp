@@ -139,6 +139,34 @@ void legacy_compact_geometry() {
               practice_scroll.y==practice_plot.y&&practice_scroll.x+practice_scroll.w==size.w-margin&&
               practice_scroll.y+practice_scroll.h<layout[Slot::legacy_practice_status].y,
               "Practice readouts, waterfall and history must stay separate");
+        const auto suite_frame=layout[Slot::legacy_suite_frame];
+        constexpr std::array suite_rates{Slot::legacy_suite_5,Slot::legacy_suite_8,Slot::legacy_suite_10,
+            Slot::legacy_suite_12,Slot::legacy_suite_15,Slot::legacy_suite_18,Slot::legacy_suite_20,
+            Slot::legacy_suite_22,Slot::legacy_suite_25,Slot::legacy_suite_30,Slot::legacy_suite_35,
+            Slot::legacy_suite_40,Slot::legacy_suite_45,Slot::legacy_suite_50,Slot::legacy_suite_60};
+        const auto inside=[](Rect outer,Rect inner) {
+            return inner.w>0&&inner.h>0&&inner.x>=outer.x&&inner.y>=outer.y&&
+                inner.x+inner.w<=outer.x+outer.w&&inner.y+inner.h<=outer.y+outer.h;
+        };
+        for(const auto slot:{Slot::legacy_suite_title,Slot::legacy_suite_help,Slot::legacy_suite_pitch,
+                             Slot::legacy_suite_device,Slot::legacy_suite_all,Slot::legacy_suite_stop,
+                             Slot::legacy_suite_status})
+            check(inside(suite_frame,layout[slot]),"Morse suite control falls outside its panel");
+        for(std::size_t i=0;i<suite_rates.size();++i) {
+            const auto r=layout[suite_rates[i]];
+            check(inside(suite_frame,r)&&r.w>=70&&r.y>layout[Slot::legacy_suite_pitch].y+
+                  layout[Slot::legacy_suite_pitch].h&&r.y+r.h<=layout[Slot::legacy_suite_all].y,
+                  "Morse suite speed button is clipped or overlaps another control");
+            for(std::size_t j=0;j<i;++j) {
+                const auto other=layout[suite_rates[j]];
+                check(r.x+r.w<=other.x||other.x+other.w<=r.x||r.y+r.h<=other.y||other.y+other.h<=r.y,
+                      "Morse suite speed buttons overlap");
+            }
+        }
+        const auto suite_all=layout[Slot::legacy_suite_all],suite_stop=layout[Slot::legacy_suite_stop],
+            suite_status=layout[Slot::legacy_suite_status];
+        check(inside({0,0,size.w,size.h},suite_frame)&&suite_all.x+suite_all.w<suite_stop.x&&
+              suite_stop.y+suite_stop.h<suite_status.y,"Morse suite actions or status overlap");
         const auto list=layout[Slot::legacy_key_list],notice=layout[Slot::legacy_key_notice];
         check(list.h>=170&&list.y+list.h<=notice.label_above().y&&
               notice.y+notice.h<layout[Slot::legacy_approve_key].y&&

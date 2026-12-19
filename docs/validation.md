@@ -60,6 +60,99 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Untuned Morse practice reception, 19 December 2026
+
+The [Legacy alphabet suite](legacy-modem.md#test-the-morse-receiver)
+uses the practice pulse renderer, local output device and sidetone pitch.
+Scheduled playback uses the normal device buffer. The interactive key
+keeps the short buffer. The all-rate run has 2,803,856 samples at 8 kHz
+including a one-second lead-in and a quiet interval after each speed.
+The untuned browser receives no rate, carrier, keyed text or pulse plan.
+
+The physical test used the laptop speakers and internal microphone,
+with the system output at 45 percent and input at 32 percent at the
+initial check. A native practice sender played at 0.10 peak. An
+independent native Legacy Session and Monitor in the same process
+listened on the default device, left mono, normal squelch, with the
+Console receiver set to BPSK31 at 1500 Hz. This exercised the live
+capture path and detector. The GUI checks below exercised rendering
+separately.
+
+| Physical input | Untuned result |
+| --- | --- |
+| 1000 Hz, all 15 speeds | 390/390 letters live at 1000.21 Hz. The final build also copied all 15 alphabets on replay of the 353.375 s capture. |
+| 700 Hz, alternating groups of three button taps | Live `S O S O` at 700.014 Hz. The final build copied all four groups in each of three microphone captures, including two earlier failures. |
+| Earlier 700 Hz and 800 Hz all-speed captures | Replay gave 9 and 12 complete alphabets respectively. Other lines included splits, substitutions and extra characters. |
+
+One earlier 700 Hz attempt missed the first group. In another, the
+selected decoder copied the groups while the browser missed all of
+them. The [local carrier tests](legacy-morse.md#stable-tones-and-room-noise)
+address that difference. In the longer runs a 700 Hz dash had about
+60 ms of signal missing and the 800 Hz capture reached positive full
+scale. The runs used different audio and are not a controlled pitch
+comparison. No device gain adjustment or remote hardware was needed.
+
+On the same 800 Hz input, the 8 WPM acquisition originally chose a
+21 ms dot with no supported envelope rhythm. It committed at 77.435 s,
+with 79.9 percent phase alignment. Waiting for the smoother reading
+with the [revised support test](legacy-morse.md#stable-tones-and-room-noise)
+gave a 150 ms dot at about 78.19 s. This and the 35 WPM recovery
+raised the untuned count from 10 to 12 exact alphabets. At 12, 18
+and 60 WPM there were still errors on that recording. The peak sample
+alone does not establish their cause. A single tentative spectral
+proposal at 785.434 Hz during the 35 WPM alphabet also opened a
+second, spurious track. Requiring another observation close to a
+station already producing text removed that track on replay while
+retaining all 12 complete alphabets at 800.119 Hz.
+
+Only the 1.404 s failure excerpt at 343.684 s from the 800 Hz capture
+is retained locally, outside version control, in
+`local-evidence/legacy-cw-mic/800hz-60wpm.f32le`. These are 11,232
+mono 8 kHz little-endian float samples. For the 60 WPM prefix
+`ABCDE`, feeding them to a fresh 800 Hz Morse receiver at normal
+squelch reproduces `ABCTEE` without an end-of-stream flush. This
+isolates the split at D independently of discovery. Remove the excerpt
+once the error is resolved or an independent fixture reproduces it.
+
+* The GUI regression buttons cover every fixed speed and cancellation
+  on Stop, page exit, modem deselection and shutdown. A simulated playback
+  device collects the actual PCM. Independent mark and gap checks precede
+  the untuned browser comparison with all 390 expected letters and their
+  last key-up positions. A second Console at BPSK31, 1500 Hz receives the
+  60 WPM portion on a scripted microphone at real-time speed. Feeding
+  that excerpt at ten times real time overran the monitor queue under
+  competing builds. The Console must retain the complete alphabet in
+  Read labels, paint orange at 800 Hz and keep its tuning.
+* The short exercise regression sends independent groups through the
+  practice buttons against a louder out-of-band tone. A separate 92-case
+  comparison used 23 isolated letters and digits at 5, 15, 30 and 60 WPM
+  with 10 ms UI polling, 317-sample receiver blocks and a 700 Hz tone.
+  Tuned copy improved from 82 to 88 and blind copy from 73 to 88.
+  The remaining four 5 WPM groups (`I S H 5`) also encode faster
+  sequences of `T`. A separate 60-case check with mixed strings,
+  repeated groups and selected 15 Hz offsets stayed at 56 tuned and
+  53 blind. All misses were word-spaced repetitions of one-element
+  letters. Final replays of both sets with the receiver left open
+  gave the same counts. These constructed cases are diagnostic, not
+  population rates.
+* The native channel regression passes independent `CQ7ZM` button
+  timings through signed 16-bit conversion at 48 kHz and the existing
+  [measured front ends](channel-models.md#measured-audio-cable-budget).
+  Checks require exact cable and speaker copy at 15 WPM, 800 Hz and
+  exact measured room copy at 60 WPM, 700 Hz. The calibrated mixer
+  settings are 95/19 and 95/32 percent respectively. The Fast 22 dB
+  setting selects acoustic channel geometry. No Expected SNR noise
+  is imposed on Morse. Both the 2,047-sample room tail and the combined
+  3,729-sample tail with Acoustic worst are included.
+* The additional 0.5 Hz, 35 ms spread uses propagation seed 11884.
+  The 15 WPM, 800 Hz noise-off case requires exact copy. With fresh
+  colored microphone noise, ten development trials on that same
+  fading realization gave nine exact strings and one `CQSZM`. The
+  noisy stress check requires correct frequency and initial `CQ`.
+  At 785.25 Hz a separate 15 WPM trial yielded `CQ7 DM`, and 30 WPM
+  produced no station. These checks do not qualify arbitrary rooms
+  or high rates in severe spread. A 35 ms delay exceeds a 60 WPM dot.
+
 ### Slow and irregular Morse, 19 December 2026
 
 The operator reported a straight-key `S` appearing as `EEE`. No recorded

@@ -142,7 +142,7 @@ public:
         // Do not count this open-ended silence as a seven-unit observation.
         // A pair of unlike marks can already fix the dot clock, but
         // cannot establish whether an unusually long gap is repeated.
-        const double wait=count_==4&&supported_?3*unit_:7.25*std::min(max_unit,longest_);
+        const double wait=group_wait_?group_wait_:7.25*std::min(max_unit,longest_);
         if(!ready_&&quiet>=std::max(80.,wait)) {
             ready_=true;ready_at_=tick_;
         }
@@ -156,6 +156,10 @@ public:
     const std::string& marks() const {return sequence_;}
     double wpm() const {return active_&&learned_?240./unit_:0;}
     bool supported() const {return supported_;}
+    double residual() const {return score_;}
+    bool fast_clock() const {return unit_<8;}
+    bool isolated_group() const {return group_wait_>0;}
+    bool long_marks() const {return longest_>=24;}
     std::uint64_t mark_end() const {return edge_;}
     bool ready()const{return ready_;}
     double score()const{
@@ -226,7 +230,7 @@ private:
             // Positive ringing can extend it by up to 85% of one dot.
             for(int bi=direct_?0:-4;bi<=extent;++bi) {
                 const double bias=bi*.5;
-                double cost=clock_cost+.002*std::pow(bias/u,2);
+                double cost=clock_cost+.035*std::pow(bias/u,2);
                 bool dot=false,dash=false,inner=false;
                 Reading path{};
                 for(unsigned i=1;i<count_;++i) {
@@ -295,8 +299,14 @@ private:
         // Equal marks and gaps (H vs four faster Ts) lack this evidence.
         const bool repeated_dots=count_>=6&&boundaries==count_/2-1&&
             shortest>=2.5&&shortest<=3.5&&longest_-bias_<1.6*unit_;
-        const bool single_run=count_>=6&&boundaries==0&&longest_-bias_<1.6*unit_;
+        // A regular run of marks separated by short gaps is evidence of
+        // keying, even when all the marks have the same length. Do not
+        // require a run to contain a dot to publish a single character.
+        const bool single_run=count_>=4&&boundaries==0;
         supported_=((mixed&&short_gap&&distinct)||repeated_dots||single_run||grouped)&&score_<.045;
+        // Allow an extra two dots for an ambiguous uniform run. A long
+        // pause after a *dash* group need not be 7.25 dash lengths.
+        group_wait_=supported_&&single_run?(mixed||longest_-bias_>2*unit_?3:5)*unit_:0;
         learned_=distinct&&count_>=4;
         ready_=force||(distinct&&count_>=6&&((mixed&&short_gap)||count_>=12)&&!(stretched&&boundaries==1));
         if(ready_)ready_at_=tick_;
@@ -438,7 +448,10 @@ private:
         } else {
             if(!edge_||at<=edge_){edge_=at;return;}
             const double duration=static_cast<double>(at-edge_)-bias_;
-            if(at-edge_<3||duration<std::max(3.,.25*unit_)||duration>5.5*unit_)sequence_.clear();
+            // A 20 ms dot can lose one hop on each edge. Require a
+            // supported fast clock before accepting such a short mark.
+            const double minimum=supported_&&unit_<6?2.:3.;
+            if(at-edge_<minimum||duration<std::max(minimum,.45*unit_)||duration>5.5*unit_)sequence_.clear();
             else {
                 const bool dash=duration>std::sqrt(3.)*unit_;
                 const double estimate=duration/(dash?3.:1.);
@@ -469,6 +482,7 @@ private:
     std::array<double,64> gaps_{};
     std::size_t next_gap_=0;
     bool track_spacing_=false;
+    double group_wait_=0;
     bool supported_=false,learned_=false,direct_=false;
     std::string sequence_;
     std::string_view separator_;
@@ -509,6 +523,7 @@ public:
 private:
     void observe() {
         std::array<double,9> narrow{};
+        Complex carrier{};
         const auto edge_signal=std::norm(bins_[0].previous);
         const auto edge_noise=.5*(std::norm(bins_[9].previous)+std::norm(bins_[10].previous));
         for(std::size_t b=0;b<bins_.size();++b) {
@@ -518,8 +533,11 @@ private:
             // Rotate the two adjoining observations to the middle timestamp.
             // The 1:2:1 weights put a double zero at +/-100 Hz. Take power
             // only after summation, or a neighboring carrier cannot cancel.
-            if(b<narrow.size())
-                narrow[b]=std::norm((bin.older*bin.advance+2.*bin.previous+z*std::conj(bin.advance))*.25);
+            if(b<narrow.size()) {
+                const auto value=(bin.older*bin.advance+2.*bin.previous+z*std::conj(bin.advance))*.25;
+                narrow[b]=std::norm(value);
+                if(b==0)carrier=value;
+            }
             bin.older=bin.previous;bin.previous=z;
         }
         // The zero-initialized ring supplies the missing left half-window
@@ -551,25 +569,101 @@ private:
         if(carrier_hold_)--carrier_hold_;
         ++tick_;
         const bool high=coherent&&signal>peak_*.30,low=coherent&&signal>peak_*.03;
-        if(low)last_tone_=tick_;
+        // A stable carrier gives an additional observation of the edges.
+        // Room tails can have significant amplitude but the wrong phase.
+        // Rotate the reference to this hop and track it over ~120 ms.
+        reference_=.96*reference_*bins_[0].advance+.04*carrier;
+        const auto projection=std::real(carrier*std::conj(reference_));
+        const auto aligned=projection>0?projection*projection/std::max(std::norm(reference_),1e-24):0.;
+        const auto floor=std::max(noise_estimate_,.012*neighbor_peak_);
+        line_peak_=std::max(line_peak_*.998,center>ratio*floor?center:0.);
+        keyed_=carrier_hold_&&aligned>std::max(1e-9,line_peak_*(keyed_?.10:.18))&&
+               center>(keyed_?.25:.75)*ratio*floor;
+        // The shorter edge window can break up one long mark into
+        // numerous apparent dots. Coherently combine seven hops for a
+        // second clock with better rejection of off-frequency sound.
+        // Rebuild the short sum to avoid accumulating roundoff on idle.
+        history_[tick_%history_.size()]=carrier;
+        Complex mean{};
+        for(unsigned i=1;i<=history_.size();++i)
+            mean=mean*bins_[0].advance+history_[(tick_+i)%history_.size()];
+        mean/=static_cast<double>(history_.size());
+        slow_reference_=.97*slow_reference_*bins_[0].advance+.03*mean;
+        const auto projected=std::max(0.,std::real(mean*std::conj(slow_reference_)));
+        slow_peak_=std::max(.998*slow_peak_,std::norm(mean));
+        slow_keyed_=carrier_hold_&&projected*projected>std::max(slow_peak_*(slow_keyed_?.05:.10),1e-9)*
+                    std::max(std::norm(slow_reference_),1e-24);
+        if(low||keyed_||slow_keyed_)last_tone_=tick_;
+        const std::array gates{high,low,keyed_,slow_keyed_};
         if(selected_<0) {
-            timing_[0].observe(high,tick_);timing_[1].observe(low,tick_);
-            if(timing_[0].ready()&&timing_[1].ready())select();
-            else for(unsigned i=0;i<2;++i)
-                if(timing_[i].ready()&&(timing_[i].full()||tick_-timing_[i].ready_at()>800)){selected_=static_cast<int>(i);break;}
+            for(unsigned i=0;i<gates.size();++i)timing_[i].observe(gates[i],tick_);
+            if(center>.2*line_peak_&&center>ratio*floor) {
+                aligned_energy_+=aligned;
+                marked_energy_+=center;
+                background_energy_+=noise_estimate_;
+                if(center>3*ratio*floor&&strong_<6)++strong_;
+            }
+            choose_clock();
             if(selected_>=0)timing_[static_cast<unsigned>(selected_)].activate([this](std::string_view text){emit(text);});
-        } else timing_[static_cast<unsigned>(selected_)].observe(selected_?low:high,tick_);
+        } else timing_[static_cast<unsigned>(selected_)].observe(gates[static_cast<unsigned>(selected_)],tick_);
         if((selected_>=0&&timing_[static_cast<unsigned>(selected_)].long_pause())||
            (last_tone_&&tick_-last_tone_>2000)) {
             timing_={};selected_=-1;last_tone_=0;separator_after_reset_=have_text_;
+            aligned_energy_=marked_energy_=background_energy_=0;strong_=0;
         }
     }
-    void select() {
+    void choose_clock() {
+        // Key-down phase may restart, drift or disappear in a fade.
+        // Require repeated strong observations and a supported fit.
+        // At high SNR keep the envelope clocks for longer marks. Even
+        // strong dots shorter than 40 ms can lose gaps to room echoes.
+        const auto& [high,low,phase,smoothed]=timing_;
+        const bool noisy=marked_energy_<1000*background_energy_;
+        const bool stable=strong_>=6&&aligned_energy_>.88*marked_energy_&&
+                          (phase.fast_clock()||noisy);
+        // Both short windows can split a long mark into unrelated
+        // fragments. When neither has a supported rhythm, allow less
+        // phase agreement, still requiring a supported timing fit below.
+        const bool unsupported=!high.supported()&&!low.supported();
+        const bool smooth=strong_>=6&&noisy&&
+                          aligned_energy_>(unsupported?.70:.80)*marked_energy_;
+        const bool short_fit=stable&&phase.ready()&&phase.supported();
+        // Smoothing also lengthens edges. Preserve a clean, corroborated
+        // envelope reading when the longer window worsens its timing.
+        if(high.ready()&&low.ready()&&high.supported()&&low.supported()&&
+           high.agrees_with(low)&&smoothed.ready()&&
+           std::max(high.residual(),low.residual())<smoothed.residual()) {
+            select_envelope();return;
+        }
+        // Preserve short isolated exercises before additional smoothing
+        // can close their gaps. A long mark split by noise can make both
+        // amplitude detectors commit to a spurious fast rhythm first.
+        if(short_fit&&phase.isolated_group()) {selected_=2;return;}
+        if(smooth&&smoothed.ready()&&smoothed.supported()&&
+           (!smoothed.fast_clock()||!short_fit)) {selected_=3;return;}
+        bool expired=false;
+        for(const auto& clock:timing_)
+            if(clock.full()||(clock.ready()&&tick_-clock.ready_at()>=800))expired=true;
+        if(!expired&&smooth&&smoothed.long_marks()&&!smoothed.ready())return;
+        if(short_fit) {selected_=2;return;}
+        if(high.ready()&&low.ready()) {
+            // Give the longer window up to half a second to finish
+            // measuring gaps before publishing an unsupported reading.
+            if(!expired&&smooth&&unsupported&&!smoothed.ready()&&
+               tick_-std::max(high.ready_at(),low.ready_at())<=100)return;
+            if(!expired&&stable&&!phase.ready()&&tick_-std::max(high.ready_at(),low.ready_at())<=80)return;
+            select_envelope();
+        } else if(expired) {
+            if(high.ready())selected_=0;
+            else if(low.ready())selected_=1;
+        }
+    }
+    void select_envelope() {
         // A low gate can bridge a cancellation or include a long echo
         // tail. Keep both echo fits if the two gates disagree by more
         // than the 10 ms edge window, even with equal mark counts.
         const bool agree=timing_[0].agrees_with(timing_[1]);
-        for(auto& clock:timing_)clock.refit(agree);
+        timing_[0].refit(agree);timing_[1].refit(agree);
         // Prefer the higher gate when both explanations fit essentially
         // equally well. It avoids stretching gaps with reverberant energy.
         selected_=timing_[1].score()+.00005<timing_[0].score()?1:0;
@@ -579,7 +673,8 @@ private:
         const auto& clock=timing_[static_cast<unsigned>(selected_)];
         // The first full window is centred at sample 40. A delayed
         // acquisition replays the original edge.
-        observation_={clock.mark_end()*hop,clock.supported()};
+        const auto lag=selected_==3?history_.size()/2:0;
+        observation_={(clock.mark_end()-std::min<std::uint64_t>(clock.mark_end(),lag))*hop,clock.supported()};
         if(separator_after_reset_) {
             if(callback_)callback_("\n");
             separator_after_reset_=false;
@@ -591,7 +686,14 @@ private:
     MorseObservation observation_;
     std::array<float,frame> samples_{};
     std::array<Bin,offsets.size()> bins_{};
-    std::array<Timing,2> timing_{};
+    std::array<Timing,4> timing_{};
+    std::array<Complex,7> history_{};
+    Complex reference_{},slow_reference_{};
+    double slow_peak_=0;
+    bool slow_keyed_=false;
+    double line_peak_=0,aligned_energy_=0,marked_energy_=0,background_energy_=0;
+    bool keyed_=false;
+    unsigned strong_=0;
     unsigned cursor_=0;
     std::uint64_t count_=0,tick_=0,last_tone_=0;
     double peak_=0,noise_estimate_=0,neighbor_peak_=0;
@@ -644,6 +746,10 @@ void MorseKeyTiming::reset() {
 }
 double MorseKeyTiming::wpm() const {return impl_->timing.wpm();}
 std::string MorseKeyTiming::marks() const {return impl_->timing.marks();}
+std::string_view morse_code(char value) {
+    if(const auto* marks=code(value))return marks;
+    return {};
+}
 char morse_letter(std::string_view marks) {return letter(marks);}
 std::uint64_t morse_samples(Config,std::string_view text) {
     // Mirror MorseTransmitter::next(), including the final transmission

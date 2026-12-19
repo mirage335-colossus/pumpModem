@@ -1,10 +1,13 @@
 #include "datapump/legacy/practice.hpp"
 #include "datapump/legacy/modem.hpp"
+#include "datapump/legacy/browser.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <numbers>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -52,6 +55,43 @@ void explicit_elements() {
     for(int i=0;i<12;++i)practice.element(false,start+10ms*i);
     practice.tick(start+300ms);
     require(practice.text()=="?","Oversized mark sequence must remain bounded");
+}
+void blind_elements() {
+    using namespace datapump::legacy;
+    // A fresh browser gets only audio. Exercise short, uniform and mixed
+    // groups in isolation, without a known clock or a following character.
+    // A much louder out-of-band tone dominates the square-law spectrum.
+    struct Exercise {std::string_view marks,expected;};
+    for(const auto& [marks,expected]:{Exercise{"..","I"},Exercise{"--","M"},
+            Exercise{"...","S"},Exercise{"---","O"},Exercise{"....","H"},
+            Exercise{"-----","0"},Exercise{"..-.","F"},Exercise{"-..-","X"}}) {
+        MorsePractice key;
+        key.configure_auto(750);
+        auto at=MorsePractice::Clock::time_point{1s};
+        std::vector<float> pcm;
+        key.observe([&](auto part,auto,auto){pcm.insert(pcm.end(),part.begin(),part.end());},at);
+        at+=850ms;
+        for(char mark:marks) {
+            key.element(mark=='-',at);
+            at+=65ms;
+            key.tick(at);
+        }
+        for(int i=1;i<=30;++i)key.tick(at+i*100ms);
+        key.observe({},at+3s);
+        std::mt19937 random(2725);
+        std::normal_distribution<float> noise(0,.002f);
+        for(std::size_t i=0;i<pcm.size();++i)
+            pcm[i]=.25f*pcm[i]+noise(random)+static_cast<float>(.30*std::sin(2*std::numbers::pi*114*i/sample_rate));
+        std::string heard;
+        SignalBrowser browser(1,[&](Config c,std::string_view text){
+            if(c.mode==Mode::morse&&std::abs(c.carrier_hz-750)<5)heard+=text;
+        });
+        // Leave capture open. A waterfall cannot wait for EOF.
+        for(std::size_t i=0;i<pcm.size();i+=317)
+            browser.push(std::span(pcm).subspan(i,std::min<std::size_t>(317,pcm.size()-i)));
+        if(key.text()!=expected||heard!=expected)
+            throw std::runtime_error("Cold button group "+std::string(marks)+" gave key ["+key.text()+"] and blind ["+heard+"]");
+    }
 }
 void safety() {
     MorsePractice practice;
@@ -269,7 +309,7 @@ void observation_resets() {
 }
 }
 int main() {
-    try {straight_key();explicit_elements();safety();fast_keying();automatic_keying();hesitant_dots();observed_pcm();observation_resets();}
+    try {straight_key();explicit_elements();blind_elements();safety();fast_keying();automatic_keying();hesitant_dots();observed_pcm();observation_resets();}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Legacy Morse practice checks passed\n";
 }

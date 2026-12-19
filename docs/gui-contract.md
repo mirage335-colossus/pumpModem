@@ -17,8 +17,11 @@ starting a session with a different key. Robust Modem is retired. See the
 [retirement record](robust-retirement.md).
 
 Legacy has **Console**, **Web of trust**, **World map** and **Frequencies**
-tabs. **Developer mode** adds **Morse practice**. Turning it off during
-practice releases the key, stops the sidetone and returns to **Console**.
+tabs. **Developer mode** adds **Morse practice** and **Test suites**.
+Turning it off on either page releases the key, stops playback and returns
+to **Console**. The alphabet test shares the practice pitch and output.
+The sender shows playback progress while the ordinary untuned monitor
+continues to receive. Leaving the test page cancels playback.
 **Modulation** starts with separate BPSK and QPSK groups, each ordered
 31, 63, 125. Group headings cannot be selected. **RF Shift (Hz)** on
 **Console** and **Frequencies** edits one shared external dial. Each named
