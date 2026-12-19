@@ -113,12 +113,23 @@ public:
     // A tick is 5 ms. Below 5 WPM a coarser grid keeps the long-mark
     // search bounded. The same limits apply to Auto straight-key events.
     static constexpr double max_unit=120; // 600 ms per dot at 2 WPM
-    void observe(bool present,std::uint64_t tick) {
+    void observe(bool present,std::uint64_t tick,bool fading) {
+        fading_=fading;
         tick_=tick;
         if(present==mark_)pending_=0;
         else {
             if(!pending_)pending_at_=tick;
-            if(++pending_>=2) {
+            // Use the *remaining* one-unit gap after ringing. A fade can
+            // split a dash, but an equally short dip may be a real gap
+            // on a fast or delayed path. Preserve the first edge timestamp.
+            double hold=2;
+            if(active_&&fading_) {
+                hold=std::clamp((mark_?.5:.3)*(unit_-bias_),2.,12.);
+                // Below half a corrected dot the fragment cannot yet
+                // support a mark. Allow its continuation through a fade.
+                if(mark_&&pending_at_-edge_<bias_+.5*unit_)hold=std::max(hold,unit_);
+            }
+            if(++pending_>=hold) {
                 pending_=0;
                 edge(present,pending_at_);
             }
@@ -158,6 +169,9 @@ public:
     bool supported() const {return supported_;}
     double residual() const {return score_;}
     bool fast_clock() const {return unit_<8;}
+    bool repeated() const {return count_>=6;}
+    bool mixed_rhythm() const {return ready_&&supported_&&mixed_&&repeated();}
+    bool smeared() const {return bias_>.70*unit_;}
     bool isolated_group() const {return group_wait_>0;}
     bool long_marks() const {return longest_>=24;}
     std::uint64_t mark_end() const {return edge_;}
@@ -241,7 +255,10 @@ private:
                     for(unsigned multiple:{1u,3u,7u}) {
                         if(mark&&multiple==7)continue;
                         const double expected=multiple*u+(mark?bias:-bias);
-                        const double miss=std::abs(duration-expected)/expected;
+                        // On a spread path, a one-hop edge error in a
+                        // nearly filled gap should not dominate the clock.
+                        const double scale=fading_?std::max(u,expected):expected;
+                        const double miss=std::abs(duration-expected)/scale;
                         if(miss<error) {error=miss;kind=multiple;}
                     }
                     if(mark) {dot|=kind==1;dash|=kind==3;}
@@ -307,6 +324,7 @@ private:
         // Allow an extra two dots for an ambiguous uniform run. A long
         // pause after a *dash* group need not be 7.25 dash lengths.
         group_wait_=supported_&&single_run?(mixed||longest_-bias_>2*unit_?3:5)*unit_:0;
+        mixed_=mixed;
         learned_=distinct&&count_>=4;
         ready_=force||(distinct&&count_>=6&&((mixed&&short_gap)||count_>=12)&&!(stretched&&boundaries==1));
         if(ready_)ready_at_=tick_;
@@ -457,7 +475,9 @@ private:
                 const double estimate=duration/(dash?3.:1.);
                 // Preserve a measured clock exactly when the next mark
                 // agrees. A one-ulp drift can erase a five-unit word gap.
-                unit_=std::clamp(unit_+.2*(estimate-unit_),std::max(4.,bias_/.85),max_unit);
+                // Slow the clock correction when fades perturb individual edges.
+                const double gain=fading_?.04:.2;
+                unit_=std::clamp(unit_+gain*(estimate-unit_),std::max(4.,bias_/.85),max_unit);
                 if(sequence_.size()<8)sequence_+=dash?'-':'.';else sequence_="?";
             }
             edge_=at;have_mark_=true;
@@ -483,7 +503,7 @@ private:
     std::size_t next_gap_=0;
     bool track_spacing_=false;
     double group_wait_=0;
-    bool supported_=false,learned_=false,direct_=false;
+    bool supported_=false,learned_=false,direct_=false,fading_=false,mixed_=false;
     std::string sequence_;
     std::string_view separator_;
     bool mark_=false,have_mark_=false,emitted_=false,have_letter_=false,ready_=false,active_=false;
@@ -494,6 +514,7 @@ private:
 // lower gate preserves marks weakened by phase cancellation.
 class MorseReceiver final:public WaveReceiver {
     static constexpr unsigned frame=80,hop=40;
+    static constexpr int integrated_power=4,narrow_power=5;
     using Complex=std::complex<double>;
     // Center, adjacent carriers, six noise references, ordinary edge bands.
     static constexpr std::array offsets{0.,-100.,100.,-250.,250.,-350.,350.,-450.,450.,-150.,150.};
@@ -593,31 +614,54 @@ private:
         slow_peak_=std::max(.998*slow_peak_,std::norm(mean));
         slow_keyed_=carrier_hold_&&projected*projected>std::max(slow_peak_*(slow_keyed_?.05:.10),1e-9)*
                     std::max(std::norm(slow_reference_),1e-24);
-        if(low||keyed_||slow_keyed_)last_tone_=tick_;
-        const std::array gates{high,low,keyed_,slow_keyed_};
+        // A fading tone can rotate through a phase null during a single
+        // dash. Integrate power, preserving the short window's bandwidth.
+        // The selective signal retains the adjacent-carrier null when a
+        // second station appears after acquisition.
+        const bool adjacent=selective_&&neighbor>std::max(center,8*opposite);
+        const double power=adjacent?center:edge_signal;
+        const double energy=(power+energy_history_[0]+energy_history_[1])/3;
+        energy_history_[1]=energy_history_[0];energy_history_[0]=power;
+        energy_peak_=std::max(energy,.995*energy_peak_);
+        const double power_floor=2*ratio*(adjacent?floor:noise_estimate_);
+        const double threshold=std::max({1e-9,.001*energy_peak_,power_floor*(energy_keyed_?.5:1.)});
+        energy_keyed_=carrier_hold_&&energy>threshold*(energy_keyed_?.4:1.);
+        // A second, unsmoothed power reading can retain a short gap when
+        // the running sum spans both edges.
+        const bool narrow_keyed=carrier_hold_&&center>std::max({1e-9,.004*energy_peak_,power_floor});
+        if(low||keyed_||slow_keyed_||(selected_==integrated_power&&energy_keyed_)||
+           (selected_==narrow_power&&narrow_keyed))last_tone_=tick_;
+        const std::array gates{high,low,keyed_,slow_keyed_,energy_keyed_,narrow_keyed};
         if(selected_<0) {
-            for(unsigned i=0;i<gates.size();++i)timing_[i].observe(gates[i],tick_);
+            for(unsigned i=0;i<gates.size();++i)timing_[i].observe(gates[i],tick_,i>=integrated_power);
+            if(std::max(center,neighbor)>ratio*noise_estimate_) {
+                near_energy_+=neighbor;
+                total_energy_+=center;
+            }
             if(center>.2*line_peak_&&center>ratio*floor) {
                 aligned_energy_+=aligned;
                 marked_energy_+=center;
                 background_energy_+=noise_estimate_;
                 if(center>3*ratio*floor&&strong_<6)++strong_;
             }
-            choose_clock();
+            choose_clock(ratio);
             if(selected_>=0)timing_[static_cast<unsigned>(selected_)].activate([this](std::string_view text){emit(text);});
-        } else timing_[static_cast<unsigned>(selected_)].observe(gates[static_cast<unsigned>(selected_)],tick_);
+        } else {
+            const auto i=static_cast<unsigned>(selected_);
+            timing_[i].observe(gates[i],tick_,selected_>=integrated_power);
+        }
         if((selected_>=0&&timing_[static_cast<unsigned>(selected_)].long_pause())||
            (last_tone_&&tick_-last_tone_>2000)) {
             timing_={};selected_=-1;last_tone_=0;separator_after_reset_=have_text_;
-            aligned_energy_=marked_energy_=background_energy_=0;strong_=0;
+            near_energy_=total_energy_=aligned_energy_=marked_energy_=background_energy_=0;strong_=0;
         }
     }
-    void choose_clock() {
+    void choose_clock(double ratio) {
         // Key-down phase may restart, drift or disappear in a fade.
         // Require repeated strong observations and a supported fit.
         // At high SNR keep the envelope clocks for longer marks. Even
         // strong dots shorter than 40 ms can lose gaps to room echoes.
-        const auto& [high,low,phase,smoothed]=timing_;
+        const auto& [high,low,phase,smoothed,energy,narrow]=timing_;
         const bool noisy=marked_energy_<1000*background_energy_;
         const bool stable=strong_>=6&&aligned_energy_>.88*marked_energy_&&
                           (phase.fast_clock()||noisy);
@@ -628,6 +672,39 @@ private:
         const bool smooth=strong_>=6&&noisy&&
                           aligned_energy_>(unsupported?.70:.80)*marked_energy_;
         const bool short_fit=stable&&phase.ready()&&phase.supported();
+        // The extra clocks must not shorten the existing acquisition
+        // deadline. An isolated, strong tone with changing phase can
+        // support power detection. Preserve coherent copy in a noisy room.
+        bool expired=false;
+        for(const auto& clock:std::span(timing_).first<integrated_power>())
+            if(clock.full()||(clock.ready()&&tick_-clock.ready_at()>=800))expired=true;
+        // A valid shorter interpretation can already have finished while
+        // power integration merges most of the gaps in fast keying.
+        const bool timed_out=last_tone_&&tick_-last_tone_>=200;
+        const bool fading=strong_>=6&&marked_energy_>8*ratio*background_energy_&&
+                          near_energy_<.16*total_energy_&&aligned_energy_<.9995*marked_energy_;
+        const bool coherent_fit=(short_fit&&(phase.isolated_group()||noisy))||
+                                (stable&&smoothed.ready()&&smoothed.supported());
+        if(fading&&!coherent_fit) {
+            const bool narrow_fit=narrow.mixed_rhythm()&&narrow.residual()<.025;
+            if(energy.mixed_rhythm()&&(energy.residual()<.03||(unsupported&&!stable))&&
+               (!energy.smeared()||!narrow_fit)) {
+                selected_=integrated_power;
+                return;
+            }
+            // A fragmented mark can make the other clocks ready first.
+            // Wait within the normal deadline for a credible power fit.
+            // Two agreeing readings of a uniform group should not have
+            // to wait for a mixed pattern that may never arrive.
+            const bool corroborated=high.supported()&&low.supported()&&
+                (noisy||!high.mixed_rhythm())&&high.agrees_with(low);
+            // If only the fast, low gate has a clear rhythm and the sum
+            // has merged its gaps, waiting can erase that initial fit.
+            const bool fast_copy=low.fast_clock()&&low.mixed_rhythm()&&!high.supported();
+            if(!expired&&!timed_out&&!corroborated&&!energy.ready()&&
+               (energy.repeated()||(energy.long_marks()&&!fast_copy)))return;
+            if(narrow_fit) {selected_=narrow_power;return;}
+        }
         // Smoothing also lengthens edges. Preserve a clean, corroborated
         // envelope reading when the longer window worsens its timing.
         if(high.ready()&&low.ready()&&high.supported()&&low.supported()&&
@@ -641,12 +718,14 @@ private:
         if(short_fit&&phase.isolated_group()) {selected_=2;return;}
         if(smooth&&smoothed.ready()&&smoothed.supported()&&
            (!smoothed.fast_clock()||!short_fit)) {selected_=3;return;}
-        bool expired=false;
-        for(const auto& clock:timing_)
-            if(clock.full()||(clock.ready()&&tick_-clock.ready_at()>=800))expired=true;
         if(!expired&&smooth&&smoothed.long_marks()&&!smoothed.ready())return;
         if(short_fit) {selected_=2;return;}
         if(high.ready()&&low.ready()) {
+            // A small carrier error can reduce the aligned fraction even
+            // while the same mixed rhythm remains clear. Prefer that fit
+            // over two unsupported readings of an isolated fading tone.
+            if(fading&&noisy&&unsupported&&smoothed.mixed_rhythm()&&
+               aligned_energy_>.5*marked_energy_) {selected_=3;return;}
             // Give the longer window up to half a second to finish
             // measuring gaps before publishing an unsupported reading.
             if(!expired&&smooth&&unsupported&&!smoothed.ready()&&
@@ -673,7 +752,7 @@ private:
         const auto& clock=timing_[static_cast<unsigned>(selected_)];
         // The first full window is centred at sample 40. A delayed
         // acquisition replays the original edge.
-        const auto lag=selected_==3?history_.size()/2:0;
+        const auto lag=selected_==3?history_.size()/2:selected_==integrated_power?1:0;
         observation_={(clock.mark_end()-std::min<std::uint64_t>(clock.mark_end(),lag))*hop,clock.supported()};
         if(separator_after_reset_) {
             if(callback_)callback_("\n");
@@ -686,9 +765,13 @@ private:
     MorseObservation observation_;
     std::array<float,frame> samples_{};
     std::array<Bin,offsets.size()> bins_{};
-    std::array<Timing,4> timing_{};
+    std::array<Timing,6> timing_{};
+    std::array<double,2> energy_history_{};
+    double energy_peak_=0;
+    bool energy_keyed_=false;
     std::array<Complex,7> history_{};
     Complex reference_{},slow_reference_{};
+    double near_energy_=0,total_energy_=0;
     double slow_peak_=0;
     bool slow_keyed_=false;
     double line_peak_=0,aligned_energy_=0,marked_energy_=0,background_energy_=0;

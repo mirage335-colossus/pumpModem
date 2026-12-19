@@ -338,12 +338,16 @@ struct SignalBrowser::Impl {
         double total=0;for(auto i=first;i<=last;++i)total+=power[i];
         return total/static_cast<double>(last-first+1);
     }
-    bool centered(double carrier,double width) const {
+    double centroid(double carrier,double width) const {
         const auto first=static_cast<std::size_t>(std::max(1.,std::floor((carrier-width)/bin_hz)));
         const auto last=static_cast<std::size_t>(std::clamp(std::ceil((carrier+width)/bin_hz),1.,static_cast<double>(power.size()-1)));
         double energy=0,moment=0;
         for(auto i=first;i<=last&&i<power.size();++i) {energy+=power[i];moment+=power[i]*i*bin_hz;}
-        return energy>0&&std::abs(moment/energy-carrier)<width*.28;
+        return energy>0?moment/energy:0.;
+    }
+    bool centered(double carrier,double width) const {
+        const auto center=centroid(carrier,width);
+        return center>0&&std::abs(center-carrier)<width*.28;
     }
     double sum_band(double center,double half_width) const {
         const auto first=static_cast<std::size_t>(std::max(1.,std::floor((center-half_width)/bin_hz)));
@@ -774,7 +778,22 @@ struct SignalBrowser::Impl {
             const bool local=sum_band(carrier,40)>.70*sum_band(carrier,250);
             if(!modulated&&(square_power[square_bin]>qmean*8||local)) {
                 const bool narrow=band(carrier,6)>3*band(carrier,60);
-                if(const auto evidence=cw_evidence(carrier,narrow)) {
+                if(auto evidence=cw_evidence(carrier,narrow)) {
+                    // A diffuse carrier can have a different strongest bin
+                    // in every window. Keep its energy in one receiver. Do
+                    // not average separate narrow stations or hopping tones.
+                    if(evidence->needs_timing&&local&&sum_band(carrier,6)<.75*sum_band(carrier,55)) {
+                        const auto center=centroid(carrier,60);
+                        if(sum_band(center,55)>.85*sum_band(center,200)) {
+                            if(auto* track=existing(Mode::morse,center,30)) {
+                                track->last_energy=samples;
+                                continue;
+                            }
+                            // Keep sub-bin phase refinement on a stationary
+                            // tone. Keying sidelobes can bias its centroid.
+                            if(std::abs(center-evidence->carrier)>bin_hz)evidence->carrier=center;
+                        }
+                    }
                     bool permitted=true;
                     if(evidence->needs_timing) {
                         // A short dwell of a hopping MFSK signal is coherent

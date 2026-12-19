@@ -10,6 +10,7 @@
 #include "datapump/legacy/browser.hpp"
 #include "datapump/legacy/practice.hpp"
 #include "datapump/tuning.hpp"
+#include "legacy_morse_fixture.hpp"
 
 #include <algorithm>
 #include <array>
@@ -18,6 +19,7 @@
 #include <cstdint>
 #include <iostream>
 #include <map>
+#include <numbers>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -55,9 +57,12 @@ Samples practice(unsigned wpm,double hz) {
     return pcm;
 }
 
-enum class Link {cable,room,spread};
-void run(Link link,unsigned wpm,double hz,bool noise=true) {
+enum class Link {cable,room};
+enum class Carrier {keyed,irregular,steady};
+void run(Link link,unsigned wpm,double hz,std::string_view preset="none",bool noise=true,
+         Carrier carrier=Carrier::keyed) {
     const bool cable=link==Link::cable;
+    const auto spread=tuning::parse_fast_spread_preset(preset);
     const auto calibration=cable?fast::audio_cable_calibration():fast::speakers_microphone_calibration();
     fast::SimulationSettings settings;
     // The seed fixes the two diffuse paths. The measured front ends
@@ -70,17 +75,24 @@ void run(Link link,unsigned wpm,double hz,bool noise=true) {
     settings.noise_spectrum=cable?fast::NoiseSpectrum::audio_cable:fast::NoiseSpectrum::speakers_microphone;
     settings.front_end=cable?fast::SimulationFrontEnd::measured_audio_cable:
                              fast::SimulationFrontEnd::measured_speakers_microphone;
-    if(link==Link::spread) {
-        settings.delay_ms=tuning::fast_acoustic_worst_spread.delay_ms;
-        settings.doppler_hz=tuning::fast_acoustic_worst_spread.doppler_hz;
-    }
+    settings.delay_ms=spread.delay_ms;
+    settings.doppler_hz=spread.doppler_hz;
     // Fast needs a compatible 48 kHz channel declaration. Its Expected
     // SNR selects the long-delay geometry only. We use the measured PCM
     // noise floor and gain without injecting any Expected SNR noise.
     const auto profile=cable?fast::profile(fast::Channel::wire):
         fast::resolve_snr_preset(fast::Channel::acoustic_short,22.,fast::channel_assumptions(settings)).profile;
     require(profile.sample_rate==rate,"Audio calibration rate changed");
-    const auto sent=practice(wpm,hz);
+    Samples sent;
+    if(carrier==Carrier::steady) {
+        // Fading alone must not turn an uninterrupted carrier into text.
+        sent.resize(13*legacy::sample_rate);
+        for(unsigned i=0;i<10*legacy::sample_rate;++i)
+            sent[legacy::sample_rate/2+i]=static_cast<float>(.18*std::sin(2*std::numbers::pi*hz*i/legacy::sample_rate));
+    } else if(carrier==Carrier::irregular) {
+        sent=morse_fixture::key("CQTEST",wpm,{.hand=true,.carrier=hz}).pcm;
+        for(float& sample:sent)sample*=.18f/.7f;
+    } else sent=practice(wpm,hz);
     Samples pcm;
     const auto report=gui::audio_loopback::simulate(sent,settings,[&](auto block,const auto&){
         require(block.size()<=256,"Unbounded receive block");
@@ -94,27 +106,40 @@ void run(Link link,unsigned wpm,double hz,bool noise=true) {
             (noise?report.noise_variance>0:report.noise_variance==0)&&
             report.spread_delay_ms==settings.delay_ms&&
             report.spread_doppler_hz==settings.doppler_hz,"Lost a modeled channel effect");
-    require((cable?report.propagation_tail_samples==0:report.propagation_tail_samples>settings.delay_ms*rate/1000)&&
+    const auto delay=std::ceil(settings.delay_ms*rate/1000.);
+    require((cable?report.propagation_tail_samples==delay:report.propagation_tail_samples>delay)&&
             report.output_samples==report.source_samples+report.propagation_tail_samples,"CW fixture lost the delayed audio tail");
+    const bool diffuse=cable&&spread.doppler_hz>0;
     std::map<double,std::string> heard;
-    legacy::SignalBrowser browser(1,[&](auto config,auto text) {
-        if(config.mode==legacy::Mode::morse)heard[config.carrier_hz]+=text;
+    std::uint64_t last=0;
+    legacy::SignalBrowser browser(1,{},[&](auto config,auto text,auto end) {
+        if(config.mode!=legacy::Mode::morse)return;
+        if(diffuse) {
+            require(end>last&&end<=pcm.size(),"CW edge times lost during acquisition");
+            last=end;
+        }
+        heard[config.carrier_hz]+=text;
     });
     for(std::size_t i=0;i<pcm.size();i+=317)
         browser.push(std::span(pcm).subspan(i,std::min<std::size_t>(317,pcm.size()-i)));
     // As in Live RX, there is no EOF flush or hint of pitch, timing or text.
+    if(carrier==Carrier::steady) {
+        require(heard.empty()&&!browser.overloaded(),"Unkeyed fading carrier produced CW text or exhausted search capacity");
+        return;
+    }
+    if(diffuse)require(heard.size()==1&&!browser.overloaded(),"Expected one diffuse CW station");
     std::string decoded;
-    for(const auto& [carrier,text]:heard)if(std::abs(carrier-hz)<5) {
+    for(const auto& [pitch,text]:heard)if(std::abs(pitch-hz)<(diffuse?15.:5.)) {
         require(decoded.empty(),"Duplicate CW tracks on the same signal");
         decoded=text;
     }
-    const auto path=cable?"cable":link==Link::room?"room":"room + Acoustic worst";
-    std::cout<<path<<(noise?"":" (noise off)")<<" "<<wpm<<" WPM "<<hz<<" Hz ["<<decoded<<"]\n";
-    if(link==Link::spread&&noise) {
+    std::cout<<(cable?"cable ":"room ")<<preset<<(noise?"":" (noise off)")<<" "<<wpm<<" WPM "<<hz<<" Hz ["<<decoded<<"]\n";
+    if(preset=="acoustic-worst"&&noise) {
         // A 35 ms diffuse echo overlaps a substantial part of an 80 ms
         // dot. This case checks blind acquisition and initial copy only.
         require(decoded.starts_with(message.substr(0,2)),"Lost first CW letters under acoustic spread");
-    } else require(decoded==message,"CW text changed on a measured audio path");
+    } else require(decoded==(carrier==Carrier::irregular?"CQTEST":message),
+                   "CW text changed on a measured audio path");
 }
 void spread_choices() {
     using F=gui::ui::Field;
@@ -170,8 +195,13 @@ int main() {
         run(Link::room,60,700.);
         // Keep an exact, deterministic propagation regression alongside
         // the same room and fading process with fresh microphone noise.
-        run(Link::spread,15,800.,false);
-        run(Link::spread,15,800.);
+        run(Link::room,15,800.,"acoustic-worst",false);
+        run(Link::room,15,800.,"acoustic-worst");
+        run(Link::room,8,950.,"acoustic-worst",false);
+        run(Link::cable,15,830.,"hf-moderate",false);
+        run(Link::cable,35,730.,"hf-worst",false);
+        run(Link::cable,20,935.,"hf-moderate",false,Carrier::irregular);
+        run(Link::cable,0,830.,"hf-worst",false,Carrier::steady);
         cancellation();
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

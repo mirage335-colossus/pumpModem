@@ -59,9 +59,14 @@ at every press. A strong in-phase echo can also survive projection.
 
 If neither envelope reading has a supported rhythm, give the smoothed
 reading up to another 500 ms to finish measuring gaps. Long marks can
-already defer selection for up to four seconds. Only in the absence
-of envelope support can the smoothed reading use 70 percent aligned
-energy instead of 80 percent. It still needs a supported timing fit.
+already defer selection for up to four seconds. When both envelopes lack
+support the smoothed reading normally requires 70 percent aligned energy
+instead of 80 percent. There is one fallback for strong, isolated fading
+tones. When both envelopes are ready but neither has a supported rhythm,
+a supported smoothed fit with both dots and dashes can prevail if a
+majority of the marked energy is aligned. This avoids switching to a
+fragmented envelope when a small carrier offset moves the alignment
+just below 70 percent.
 This recovered the 8 and 35 WPM alphabets in one [microphone
 recording](validation.md#untuned-morse-practice-reception-19-december-2026).
 See
@@ -72,6 +77,49 @@ also describes automatic amplitude thresholds and the dependence of
 filter width on speed. [Prawda's 2025 room study](https://arxiv.org/abs/2501.01206)
 reports sensitivity of measured room responses to environmental changes.
 Neither reference specifies thresholds for this receiver.
+
+### Fading and delay spread
+
+The important comparison is between the **shortest gap** and the combined
+duration of the delayed paths, room ringing and receiver filtering. A dot
+lasts 1200/WPM ms. At 8 WPM a 35 ms reflection leaves much of a 150 ms
+gap clear. At 35 WPM that same delay spans the entire nominal 34 ms gap.
+Even a strong signal can lose the distinction between two dots and a dash.
+Conversely, Doppler can rotate the received phase during a single long
+dash and destructive interference can split it into apparent dots. Sending
+more slowly helps with delay, while coherent averaging still depends on
+the time over which the received phase remains stable.
+
+The two power readings reuse the receiver's existing carrier measurements.
+One averages three overlapping short-window **powers**, preserving energy
+through rotation between observations. Its lower release threshold lets a
+mark continue into a fade. The other uses the selective carrier power at
+each hop, which can retain gaps lost to smoothing. A stronger neighboring
+carrier also calls for the selective measurement. These readings compete
+with the original envelope and phase readings during acquisition. They
+require a strong, locally dominant tone and evidence for both dots and
+dashes. An isolated group of equal marks still uses the earlier detectors.
+Only the selected timing decoder continues after acquisition.
+
+When fitting power edges, a nearly closed gap gets at least one dot in
+the error denominator. Otherwise a 5 ms edge discrepancy could outweigh
+many accurately timed marks. After lock, debounce depends on the fitted
+gap after ringing. A fragment shorter than half a corrected dot can wait
+up to a dot for the mark to resume. A confirmed transition keeps its
+original timestamp. The integrated reading also removes one hop of delay
+when reporting mark ends to the waterfall. The carrier search can group
+multiple peaks of an isolated spread signal using the existing spectrum.
+It keeps sub-bin phase refinement when the estimated center moves less
+than one FFT bin.
+
+The [radio path appraisal](../_ref/decoder-Morse_code/Astra-6.3/03-radio-path.md#hf-propagation)
+and [RSCW's detector description](https://www.pa3fwm.nl/software/rscw/algorithm.html)
+motivate separating carrier phase, keying and timing. RSCW assumes a
+regular machine clock. [Zhang, Willems and Huang (2015)](https://doi.org/10.1002/ett.2921)
+study noncoherent on-off keying including slow Rayleigh fading. Their
+capacity results do not establish Morse error rates or these receiver
+thresholds. The [matched audio checks](validation.md#morse-reception-through-spread-19-december-2026)
+include the observed limits on long echoes and fast keying.
 
 ### Deciding when to publish the first letters
 

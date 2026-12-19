@@ -60,6 +60,91 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Morse reception through spread, 19 December 2026
+
+Compared the [Morse power and timing changes](legacy-morse.md#fading-and-delay-spread)
+with `fd5775f8` on the Ryzen 5 PRO 5650U, GCC 14 Release. Each pair used
+the **same received PCM**, including the same draw of colored noise. The
+native simulator applied the selected two-ray process, measured cable
+or room front end, 16-bit conversion, rate conversion and physical tail.
+The Live RX signal browser ran at Normal squelch on 256-sample blocks
+without an EOF flush or a hint of the pitch, speed, channel or answer.
+The separate tuned decoder knew the nominal pitch.
+
+| Untuned replay | Exact before | Exact after | Character edits before | Character edits after |
+| --- | ---: | ---: | ---: | ---: |
+| 16 separate A–Z runs, all with spread | 0 | 9 | 430 | 147 |
+| 24 short phrases, including two clean controls | 8 | 20 | 87 | 6 |
+| 16 additional phrases, including three clean controls | 6 | 12 | 46 | 15 |
+| 12 irregularly keyed phrases through spread | 3 | 10 | 47 | 11 |
+| One continuous A–Z run at all 15 speeds, 700 Hz room with Acoustic Worst | 0 | 3 | 371 | 277 |
+
+For the separate runs, count insertions, deletions and substitutions
+after ignoring whitespace, including extra Morse tracks separated by a
+vertical bar. Insertions can take the count above the reference length.
+For the continuous case use the suite's display normalization, ±30 Hz
+attribution and midpoint time windows. Count a second track against
+the exact result. The seeds for the two phrase sets were 31011–31034
+and 44001–44016. The first set exposed missed short prefixes. The
+additional set initially gave 11 exact copies and 21 edits. Inspection
+of two cases informed the final handling of merged gaps. These are
+matched development replays, not independent estimates of field reliability.
+
+The separate irregular-keying check used the independent
+`morse_fixture::key` generator, nominal peak 0.18, 8–30 WPM, seeds
+65011–65022, four room paths and eight cable paths with spread.
+Mark durations varied by up to 12 percent, inner gaps by up to 15
+percent. Character and word gaps stayed standard. These simulated
+variations do not model all the timing of a human straight key. The
+browser misread `MEET AT` and missed `TEST K`. The tuned receiver
+copied the latter.
+
+The six cable alphabet runs used 15 and 35 WPM on HF common, moderate
+and worst. All six now yielded A–Z. Of the ten Acoustic Worst room
+runs, 700 Hz at 8 WPM and 800 Hz at 8 and 15 WPM yielded A–Z.
+The continuous stress replay used the same propagation seed as the
+earlier GUI run below, with newly generated noise. It copied 5, 8 and
+12 WPM. At 10 WPM it changed two letters. At 15 WPM or faster the
+same recording still gave fragmented, incorrect or missing text. In
+the additional phrases, two fast Acoustic Worst messages were missed
+entirely, and 50 WPM Aurora Worst changed `NORTH 8` to `NORTD 8`.
+The nominally tuned receiver also made that substitution.
+
+Fifteen short 60 WPM room replays at 700 Hz without added spread all
+yielded `CQ7ZM` in the browser. The tuned decoder also copied all 30
+separate no-spread room alphabets at 700 and 800 Hz. Six ten-second
+unkeyed 837 Hz carriers through the measured cable front end produced
+no Morse text with spread off, Acoustic Worst, HF common, moderate,
+worst or Aurora Worst. Earlier attempts that always used the centroid
+lost short clean messages. Waiting for power timing on an already
+corroborated uniform group also changed four Es to H. The retained
+receiver preserves sub-bin phase refinement and the uniform-group
+decision. In a separate high-drive exploratory replay, extra third
+harmonic tracks appeared. The results above do not qualify clipped
+audio, arbitrary interference or real ionospheric paths.
+
+One 700 Hz, 20 WPM room replay exposed an acquisition failure. At
+699.769 Hz only 69.7 percent of the marked energy aligned. A supported
+smoothed reading lost to two unsupported envelopes. Preserving that
+mixed rhythm reduced browser edits from 45 to 10. The tuned receiver
+made 8 at 700 Hz. A sweep at offsets of −0.5, −0.25, +0.25 and +0.5 Hz
+gave 14, 11, 7 and 15 edits with the change. A full hertz either way
+still gave more than 40. Retain just this synthetic A–Z input in ignored
+`local-evidence/morse-700hz-20wpm-spread.f32le` for the unresolved
+offset sensitivity. It is 163662 mono float samples at 8 kHz, measured
+speakers and microphone budget with Acoustic Worst and seed 11884.
+Remove it when a deterministic fixture captures that discrepancy or
+the residual is resolved. Fresh noise prevents regeneration from the
+seed alone.
+
+Permanent regressions in `test_legacy_morse_channels` exercise the
+native simulator, blind copy, irregular keying, single-track and
+timestamp checks, and a fading unkeyed carrier. The remaining temporary
+matched recordings and probes serve only this comparison and can be
+removed after review. The final native desktop build passed all 41
+Legacy checks. The pipe-worker build passed 26 shared contracts and
+the four focused Morse, measured-channel, browser and discovery checks.
+
 ### Morse simulation and live loopback, 19 December 2026
 
 The [receiver test page](legacy-modem.md#test-the-morse-receiver) and
