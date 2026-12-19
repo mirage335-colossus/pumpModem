@@ -80,6 +80,12 @@ in capture PCM and produced from fresh cryptographic noise independently
 of the room response and **Add Expected SNR noise**.
 [Physical and modeled comparisons](validation.md#fast-measured-speakers-and-microphone-simulation).
 
+The [Morse receiver tests](legacy-modem.md#test-the-morse-receiver)
+use the same two measured 48 kHz front ends. Their **Custom** choice
+keeps the selected front end and its noise spectrum when changing the
+power, loss, noise level or spread. See the [Morse signal path](legacy-morse.md#simulated-and-physical-loopback)
+for conversion, timing and the effect of room variation.
+
 The Fast test suite can enable **Add Expected SNR noise** for Simulation or
 Live loopback. The setting starts off. Manual has no named SNR and receives
 no added test noise. Each enabled case uses fresh cryptographic white noise
@@ -105,8 +111,10 @@ with the option off.
 Fast channel labels use the compact `label #Hz #ms` format to preserve GUI
 space. On both speaker/microphone profiles, Fast's Doppler/delay dropdown shows
 **Acoustic worst 0.5Hz 35ms** immediately after **None 0Hz 0ms**. This models
-slowly changing long room echoes. Matrix exposes the full union of Fast
-declarations and checks them against its own waveform geometry.
+slowly changing long room echoes. Matrix and Morse simulation share
+the full list of Fast declarations. Matrix checks the selected values
+against its own waveform geometry. Morse can apply any of them to
+either audio front end before the untuned browser receives the sound.
 The dropdown also lists **HF typical 0.5Hz 1ms**,
 **HF common 1Hz 2ms**, then **HF moderate 10Hz 6ms**. Typical and
 common are ITU-R F.1487 mid-latitude examples. This dropdown declares expected

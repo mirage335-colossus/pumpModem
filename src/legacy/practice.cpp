@@ -67,6 +67,36 @@ struct MorsePractice::Impl {
         std::vector<MorseAlphabetWindow> windows;
         std::int64_t samples=0;
     };
+    static AlphabetPlan make_alphabet(unsigned wpm) {
+        if(wpm&&std::ranges::find(morse_practice_rates,wpm)==morse_practice_rates.end())
+            throw std::invalid_argument("Choose an available Morse practice speed");
+        AlphabetPlan plan;
+        std::int64_t at=rate; // One second of quiet before the first mark.
+        constexpr std::string_view letters="ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        for(const unsigned speed:morse_practice_rates) {
+            if(wpm&&speed!=wpm)continue;
+            const auto dot=std::llround(1.2*rate/speed);
+            MorseAlphabetWindow window{speed,static_cast<std::uint64_t>(at),0};
+            for(char letter:letters) {
+                plan.letters.push_back({at,speed,letter});
+                const auto code=detail::morse_code(letter);
+                for(std::size_t i=0;i<code.size();++i) {
+                    const auto duration=dot*(code[i]=='-'?3:1);
+                    plan.pulses.push_back({Edge::pulse,at,duration,dot,0});
+                    at+=duration;
+                    if(i+1<code.size())at+=dot;
+                }
+                window.end=static_cast<std::uint64_t>(at);
+                if(letter!='Z')at+=3*dot;
+            }
+            plan.windows.push_back(window);
+            // Match the live practice tail so the receiver can finish the
+            // final character and acquire the next rate independently.
+            at+=14*dot+rate*12/10;
+        }
+        plan.samples=at;
+        return plan;
+    }
     // Prepared on the UI thread and kept unchanged until playback joins.
     AlphabetPlan alphabet;
     mutable std::mutex error_mutex;
@@ -383,41 +413,37 @@ void MorsePractice::start_alphabet(std::string device,unsigned wpm) {
     auto& p=*impl_;
     if(p.playing.load(std::memory_order_acquire))return;
     if(p.playback.joinable())p.playback.join();
-    if(wpm&&std::ranges::find(morse_practice_rates,wpm)==morse_practice_rates.end())
-        throw std::invalid_argument("Choose an available Morse practice speed");
+    auto plan=Impl::make_alphabet(wpm);
     p.reset_input();
-    Impl::AlphabetPlan plan;
-    std::int64_t at=rate; // One second of quiet before the first mark.
-    constexpr std::string_view letters="ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    for(const unsigned speed:morse_practice_rates) {
-        if(wpm&&speed!=wpm)continue;
-        const auto dot=std::llround(1.2*rate/speed);
-        MorseAlphabetWindow window{speed,static_cast<std::uint64_t>(at),0};
-        for(char letter:letters) {
-            plan.letters.push_back({at,speed,letter});
-            const auto code=detail::morse_code(letter);
-            for(std::size_t i=0;i<code.size();++i) {
-                const auto duration=dot*(code[i]=='-'?3:1);
-                plan.pulses.push_back({Impl::Edge::pulse,at,duration,dot,0});
-                at+=duration;
-                if(i+1<code.size())at+=dot;
-            }
-            window.end=static_cast<std::uint64_t>(at);
-            if(letter!='Z')at+=3*dot;
-        }
-        plan.windows.push_back(window);
-        // Quiet lets the receiver complete the last character and acquire
-        // the next rate independently. The final rate gets the same tail.
-        at+=14*dot+rate*12/10;
-    }
-    plan.samples=at;
     p.alphabet=std::move(plan);
     p.alphabet_start.store(0,std::memory_order_release);
     p.alphabet_rate.store(wpm?wpm:morse_practice_rates.front(),std::memory_order_relaxed);
     p.alphabet_letter.store(0,std::memory_order_relaxed);
     p.alphabet_elapsed.store(0,std::memory_order_relaxed);
-    p.alphabet_total.store(at,std::memory_order_relaxed);
+    p.alphabet_total.store(p.alphabet.samples,std::memory_order_relaxed);
     start_playback(std::move(device),true);
+}
+MorseAlphabet render_morse_alphabet(unsigned wpm,double tone_hz,std::stop_token stop) {
+    if(!std::isfinite(tone_hz)||tone_hz<300||tone_hz>1200)
+        throw std::invalid_argument("Practice tone must be 300–1200 Hz");
+    if(stop.stop_requested())return {};
+    auto plan=MorsePractice::Impl::make_alphabet(wpm);
+    MorsePractice::Impl source;
+    source.frequency.store(tone_hz,std::memory_order_release);
+    MorsePractice::Impl::Renderer renderer;
+    MorseAlphabet result;
+    result.pcm.resize(static_cast<std::size_t>(plan.samples));
+    for(std::size_t at=0;at<result.pcm.size();) {
+        execution::checkpoint();
+        if(stop.stop_requested())return {};
+        const auto count=std::min<std::size_t>(1024,result.pcm.size()-at);
+        renderer.render(source,std::span(result.pcm).subspan(at,count),
+                        sample_time(static_cast<std::int64_t>(at)),false,&plan);
+        at+=count;
+    }
+    if(stop.stop_requested())return {};
+    result.windows=std::move(plan.windows);
+    return result;
 }
 std::span<const MorseAlphabetWindow> MorsePractice::alphabet_windows() const {
     return impl_->alphabet.windows;

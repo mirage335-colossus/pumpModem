@@ -234,6 +234,7 @@ void morse_suite_live() {
     controller.select(F::legacy_practice_pitch,"800");
     check(!controller.enabled(C::legacy_suite_5),"A suite started outside its page");
     controller.suite_page(true);
+    controller.select(F::legacy_suite_mode,"live");
     fixture::suite_pause=true;
     for(std::size_t i=0;i<commands.size();++i) {
         check(controller.enabled(commands[i])&&!controller.enabled(C::legacy_suite_stop),"Suite controls not ready");
@@ -269,6 +270,7 @@ void morse_suite_live() {
 
     gui::legacy_ui::Controller run([]{return true;});
     run.selected(true);run.select(F::legacy_practice_pitch,"800");run.suite_page(true);
+    run.select(F::legacy_suite_mode,"live");
     clear_output();fixture::suite_fast=true;
     run.activate(C::legacy_suite_all);
     until(run,"rendering all Morse practice rates",[&]{
@@ -277,6 +279,13 @@ void morse_suite_live() {
     fixture::suite_fast=false;
     const auto pcm=recorded_output();
     check(!pcm.empty()&&!fixture::outputs&&run.enabled(C::legacy_suite_all),"All-rate suite did not complete");
+    const auto rendered=legacy::render_morse_alphabet(0,800);
+    check(rendered.pcm==pcm&&rendered.windows.size()==legacy::morse_practice_rates.size(),
+          "Simulation differs from all-rate live practice output");
+    std::stop_source cancelled;
+    cancelled.request_stop();
+    check(legacy::render_morse_alphabet(0,800,cancelled.get_token()).pcm.empty(),
+          "Cancelled simulation rendered a new alphabet");
     check(run.field(F::legacy_transcript).text.empty(),"Local sidetone wrote into chat");
     run.close();until(run,"closing completed suite",[&]{return run.ready_to_close();});
 
@@ -441,6 +450,7 @@ void morse_suite_reporting() {
     }
     legacy_ui::Controller controller([]{return true;});
     controller.selected(true);controller.suite_page(true);
+    controller.select(F::legacy_suite_mode,"live");
     controller.select(F::legacy_practice_pitch,"800");
     until(controller,"starting Morse suite microphone",[]{return fixture::inputs==1;});
     controller.activate(C::legacy_suite_60);
@@ -450,6 +460,8 @@ void morse_suite_reporting() {
     const auto log=controller.field(F::legacy_suite_log).text;
     constexpr std::string_view alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     const auto first=log.find(alphabet);
+    check(controller.field(F::legacy_suite_received).text.find(alphabet)!=std::string::npos,
+          "Live loopback did not display actual decoded reception");
     if(!(log.find("PASS")!=log.npos&&log.find("60 WPM")!=log.npos&&
           log.find("Expected")!=log.npos&&log.find("Received")!=log.npos&&
           first!=log.npos&&log.find(alphabet,first+alphabet.size())!=log.npos))
@@ -486,6 +498,20 @@ void morse_suite_reporting() {
     id=request_save();
     controller.complete_service({id,true,{},{}});
     check(read()==existing,"Cancelling Morse log save changed the file");
+    // Changing conditions must not append a new event to the last report.
+    controller.select(F::legacy_suite_mode,"simulation");
+    controller.activate(C::legacy_suite_all);
+    const auto& simulation_log=controller.field(F::legacy_suite_log).text;
+    check(simulation_log.find("Morse Simulation")!=simulation_log.npos&&
+          simulation_log.find("Live RX")==simulation_log.npos&&simulation_log.find(alphabet)==simulation_log.npos&&
+          controller.field(F::legacy_suite_received).text.empty(),"All retained a previous live test");
+    controller.activate(C::legacy_suite_stop);
+    controller.select(F::legacy_suite_mode,"live");
+    controller.activate(C::legacy_suite_60);
+    const auto& live_log=controller.field(F::legacy_suite_log).text;
+    check(live_log.find("Morse Live RX")!=live_log.npos&&live_log.find("Simulation")==live_log.npos&&
+          live_log.find("Audio cable")==live_log.npos,"A live test retained simulated conditions");
+    controller.activate(C::legacy_suite_stop);
     controller.close();
     until(controller,"closing Morse report controller",[&]{return controller.ready_to_close();});
 
@@ -494,6 +520,7 @@ void morse_suite_reporting() {
     fixture::suite_loopback=2;clear_output();
     legacy_ui::Controller repeat([]{return true;});
     repeat.selected(true);repeat.suite_page(true);
+    repeat.select(F::legacy_suite_mode,"live");
     until(repeat,"starting silent suite microphone",[]{return fixture::inputs==1;});
     repeat.toggle(F::legacy_suite_test_to_fail,true);
     repeat.activate(C::legacy_suite_60);

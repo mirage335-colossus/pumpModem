@@ -18,6 +18,26 @@ outputs here. Follow the material lifecycle in docs/development.md.
 
 
 
+Morse Spread Tolerance
+========================================
+Spread is usually usable if amplitude shifts are sufficient to receive and the amplitude symbol rate is lower than the delay spread.
+
+Morse does not involve phase or frequency shifts.
+
+Thus, if the received power is sufficient or the transmission is slow enough for coherent detection, or if the SNR permits energy detection to suffice, and the spacing away from other transmissions is sufficient to not introduce confusing stray energy due to doppler spread, then delay spread should also be tolerated, than the Morse receiver should be able to receive in such situations.
+
+
+Intuitively, it seems the Morse receiver could be much more successful receiving through spread.
+
+
+Please improve.
+
+
+
+
+
+
+
 Preferred Numbers Higher FSK Rates and Shorter Duration Tones
 =================================================================
 It might be better if the preferred numbers 6.25 Hz , 15.625 Hz, 31.25 Hz, 62.5 Hz , etc, were used for the FSK rate until path loss, etc, was such that the penalty for doing so was more than 6dB more transmit time/energy, or 9dB if the tones were made half duration from 6dB sensitivity penalty

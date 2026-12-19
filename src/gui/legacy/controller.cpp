@@ -4,6 +4,7 @@
 #include "radio.hpp"
 #include "clock_job.hpp"
 #include "morse_suite.hpp"
+#include "morse_simulation.hpp"
 #include "datapump/legacy/practice.hpp"
 #include "datapump/legacy/fec.hpp"
 #include "datapump/received_text.hpp"
@@ -56,7 +57,8 @@ struct Controller::Impl {
     legacy::MorsePractice practice;
     bool practicing=false,suite=false,suite_running=false;
     MorseSuiteLog report;
-    unsigned suite_speed=0;
+    MorseSimulation simulation{fields};
+    unsigned suite_speed=0,suite_pitch=0;
     std::uint64_t report_revision=0;
     std::optional<Waterfall::Clock::time_point> playback_finished;
     std::string suite_save_note;
@@ -152,7 +154,7 @@ struct Controller::Impl {
         f(F::legacy_practice_device).selected="default";
         f(F::legacy_practice_device).options={{"default","Default audio device"}};
         f(F::legacy_practice_status).text="Ready · silent practice";
-        f(F::legacy_suite_status).text="Ready · choose a speed or run all 15 speeds (about 6 minutes)";
+        f(F::legacy_suite_status).text="Ready · choose a speed or simulate all 15 speeds";
         f(F::legacy_time_review).text=clock.preview();
         f(F::legacy_status).text="Select Legacy Modem to receive.";
         verification_status();
@@ -239,6 +241,11 @@ struct Controller::Impl {
         set(F::legacy_practice_status,std::move(status));
     }
     void suite_status(std::string value) {
+        auto& received=f(F::legacy_suite_received);
+        if(auto next=report.received();next!=received.text) {
+            received.text=std::move(next);
+            ++received.text_cursor_end_revision;++revision;
+        }
         if(report_revision!=report.revision()) {
             report_revision=report.revision();
             auto& log=f(F::legacy_suite_log);
@@ -250,39 +257,67 @@ struct Controller::Impl {
         if(status!=value) {status=std::move(value);++revision;}
     }
     void end_suite(bool stopped) {
-        if(stopped)report.interrupt("Playback or collection cancelled",true);
-        practice.stop_audio();suite_running=false;
+        if(stopped)report.interrupt(simulation.selected()?"Simulation cancelled":"Playback or collection cancelled",true);
+        if(simulation.selected())simulation.stop();
+        else practice.stop_audio();
+        suite_running=false;
         suite_status(std::string(stopped?"Stopped":report.error()?"Completed with error · see log":"Completed")+
                      " · "+report.totals());
         refresh();++revision;
     }
     void start_round() {
         playback_finished.reset();
+        const auto round=report.round()+1;
         try {
-            practice.start_alphabet(f(F::legacy_practice_device).selected,suite_speed);
-            report.begin_round(practice.alphabet_windows());
+            if(simulation.selected())simulation.start(suite_speed,suite_pitch,settings.config.squelch);
+            else {
+                practice.start_alphabet(f(F::legacy_practice_device).selected,suite_speed);
+                report.begin_round(practice.alphabet_windows());
+            }
         } catch(const std::exception& e) {
             report.interrupt(e.what(),false);end_suite(false);return;
         }
         suite_running=true;
-        suite_status("Running · Round "+std::to_string(report.round())+" · "+
-                     std::to_string(practice.alphabet_windows().front().wpm)+" WPM");
+        suite_status("Running · Round "+std::to_string(round)+" · "+
+                     std::to_string(suite_speed?suite_speed:legacy::morse_practice_rates.front())+" WPM");
         refresh();++revision;
     }
     void start_suite(unsigned speed) {
         suite_speed=speed;suite_save_note.clear();
+        suite_pitch=static_cast<unsigned>(std::stoul(f(F::legacy_practice_pitch).selected));
+        const bool sim=simulation.selected();
         const auto device=[](const std::string& s){return received_row_text(s.substr(0,256));};
-        report.start(static_cast<unsigned>(std::stoul(f(F::legacy_practice_pitch).selected)),
-            f(F::legacy_suite_test_to_fail).checked,
+        const auto path=sim?simulation.description():
             "Input "+device(settings.device)+" | Output "+device(f(F::legacy_practice_device).selected)+
             "\nConsole "+std::string(legacy::mode_name(settings.config.mode))+" "+
-            std::to_string(std::lround(settings.config.carrier_hz))+" Hz | Squelch "+
-            f(F::legacy_squelch).selected+" | "+f(F::legacy_mono).selected+
-            (settings.exclusive?" | Exclusive":" | Shared")+
-            (speed?" | "+std::to_string(speed)+" WPM":" | All speeds"),
-            monitor_loss?std::optional{capture_segment}:std::nullopt);
-        ++f(F::legacy_suite_log).text_history_revision;
+            std::to_string(std::lround(settings.config.carrier_hz))+" Hz | "+f(F::legacy_mono).selected+
+            (settings.exclusive?" | Exclusive":" | Shared");
+        // Only a manual start creates a new event. Internal Test to Fail
+        // rounds retain their own results under the same frozen settings.
+        for(auto id:{F::legacy_suite_log,F::legacy_suite_received}) {
+            f(id).text.clear();++f(id).text_history_revision;
+        }
+        report.start(suite_pitch,f(F::legacy_suite_test_to_fail).checked,
+            path+" | Squelch "+f(F::legacy_squelch).selected+(speed?" | "+std::to_string(speed)+" WPM":" | All speeds"),
+            !sim&&monitor_loss?std::optional{capture_segment}:std::nullopt,sim);
         start_round();
+    }
+    void update_simulation() {
+        auto current=simulation.take();
+        if(!current.windows.empty())report.begin_round(current.windows,current.seed);
+        if(current.rx.sample_end)report.observe(current.rx,{});
+        if(!current.error.empty())report.interrupt(std::move(current.error),false);
+        if(report.error()) {end_suite(false);return;}
+        if(current.done) {
+            if(!report.complete()||!current.total)report.interrupt("Simulation ended before final RX observations",false);
+            else report.simulation_time(current.rx.sample_end,current.seconds);
+            if(report.repeat()&&!report.error())start_round();
+            else end_suite(false);
+            return;
+        }
+        if(current.total)suite_status("Simulating · Round "+std::to_string(report.round())+" · "+
+            std::to_string(std::min(current.rx.sample_end,current.total)/legacy::sample_rate)+"/"+
+            std::to_string(current.total/legacy::sample_rate)+" s · "+report.totals());
     }
     void update_suite(const legacy::MonitorSnapshot& observed) {
         const auto now=Waterfall::Clock::now();
@@ -335,6 +370,7 @@ struct Controller::Impl {
         f(F::legacy_practice_device).enabled=edit&&!practice.audio_active()&&!suite_running;
         f(F::legacy_practice_pitch).enabled=edit&&!suite_running;
         f(F::legacy_suite_test_to_fail).enabled=edit&&suite&&!suite_running;
+        simulation.refresh(suite,edit&&!suite_running);
         f(F::legacy_practice_audio).enabled=edit&&practicing;
         keys.refresh(edit,legacy::carries_signed_text(settings.config.mode));
     }
@@ -346,6 +382,13 @@ struct Controller::Impl {
     }
     void configure_monitor() {
         monitor.configure(!closing&&(selected||detached),settings.config.squelch,settings.config.historical_search);
+    }
+    bool offline_suite() const {return suite&&simulation.selected()&&!detached;}
+    void suite_mode_changed() {
+        if(offline_suite()&&session.active()&&!pending_tx&&!snapshot.transmitting)session.cancel();
+        if(suite&&!suite_running)f(F::legacy_suite_status).text=simulation.selected()?
+            "Ready · choose a speed or simulate all 15 speeds":"Ready · live loopback · all 15 speeds take about 6 minutes";
+        refresh();++revision;
     }
     void retune() {
         monitor.retune(radio.time_preset());
@@ -410,7 +453,7 @@ void Controller::suite_page(bool active) {
     if(p.suite==active)return;
     p.suite=active;
     if(!active&&p.suite_running)p.end_suite(true);
-    p.refresh();++p.revision;
+    p.suite_mode_changed();
 }
 void Controller::scroll_history(int pages) {
     auto& p=*impl_;
@@ -440,7 +483,7 @@ void Controller::close_monitor() {
     p.waterfall.end_drag();
     if(!p.selected&&p.waterfall.replaying())p.waterfall.live();
     p.history_state();
-    p.detached=false;if(!p.selected)p.session.cancel();
+    p.detached=false;if(!p.selected||p.offline_suite())p.session.cancel();
     p.configure_monitor();++p.revision;
 }
 bool Controller::release_audio() {
@@ -504,7 +547,10 @@ void Controller::poll() {
     if(audio_active||p.snapshot.active)p.observe();
     if(!p.closing&&(p.selected||p.detached)) {
         auto observed=p.monitor.poll();
-        if(p.suite_running)p.update_suite(observed);
+        if(p.suite_running) {
+            if(p.simulation.selected())p.update_simulation();
+            else p.update_suite(observed);
+        }
         if(p.capture_segment!=observed.capture_segment) {
             p.capture_segment=observed.capture_segment;
             p.clock.invalidate_latest();p.time_readout();
@@ -535,7 +581,7 @@ void Controller::poll() {
     if(p.stations.publish())++p.revision;
     p.overlay();
     if(p.waterfall.advance_replay()) {p.history_state();++p.revision;}
-    if(p.closing||(!p.selected&&!p.detached)||!p.valid||p.session.active())return;
+    if(p.closing||(!p.selected&&!p.detached)||!p.valid||p.session.active()||(p.offline_suite()&&!p.pending_tx))return;
     if(!p.selected&&Waterfall::Clock::now()<p.yield_until)return;
     // The worker can close after observe() took its snapshot. Consume the
     // final state before another session makes active() true again, otherwise
@@ -618,6 +664,7 @@ void Controller::edit(F field,std::string value) {
 void Controller::select(F field,std::string value) {
     auto& p=*impl_;if(p.keys.select(field,value)) {p.key_estimate();++p.revision;return;}
     if(p.closing||p.suite_running||!p.f(field).enabled)return;
+    if(p.suite&&p.simulation.choose(field,value)) {p.suite_mode_changed();return;}
     if(field==F::legacy_practice_wpm||field==F::legacy_practice_pitch||field==F::legacy_practice_device) {
         auto& choice=p.f(field);
         if(std::ranges::none_of(choice.options,[&](auto& o){return o.id==value&&o.enabled;}))return;

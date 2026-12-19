@@ -265,8 +265,22 @@ void radio_and_keying() {
     check(app.page()==P::legacy_suites&&control(F::legacy_suite_status).read_only&&
           app.control(control(F::legacy_suite_status)).visible&&
           app.control(suite_control(F::legacy_practice_pitch)).visible&&
-          app.control(suite_control(F::legacy_practice_device)).visible,
-          "Morse suite status, pitch or output selection is missing");
+          app.control(suite_control(F::legacy_suite_mode)).visible&&
+          app.control(suite_control(F::legacy_suite_preset)).visible&&
+          !app.control(suite_control(F::legacy_practice_device)).visible&&
+          !app.control(suite_control(F::legacy_device)).visible&&
+          app.control(suite_control(F::legacy_suite_spread)).visible&&
+          app.control(suite_control(F::legacy_suite_received)).visible&&
+          suite_control(F::legacy_suite_received).read_only,
+          "Morse simulation controls or received text are missing");
+    app.select(F::legacy_suite_mode,"live");
+    check(app.control(suite_control(F::legacy_practice_device)).visible&&
+          app.control(suite_control(F::legacy_device)).visible&&
+          app.control(suite_control(F::legacy_squelch)).visible&&
+          !app.control(suite_control(F::legacy_suite_spread)).visible&&
+          !app.control(suite_control(F::legacy_suite_preset)).visible&&
+          !app.field(F::legacy_suite_power).enabled,"Live and simulation controls overlap");
+    app.select(F::legacy_suite_mode,"simulation");
     const auto& log=suite_control(F::legacy_suite_log);
     const auto& repeat=suite_control(F::legacy_suite_test_to_fail);
     const auto save=std::ranges::find(controls,C::legacy_suite_save,&ui::Control::command);

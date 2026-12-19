@@ -7,13 +7,23 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
+#include <vector>
 
 namespace datapump::legacy {
 struct MorseAlphabetWindow {
     unsigned wpm;
     std::uint64_t begin,end;
 };
+struct MorseAlphabet {
+    std::vector<float> pcm;
+    std::vector<MorseAlphabetWindow> windows;
+};
+// Render the same 8 kHz sidetone sequence used by start_alphabet, including
+// its leading, inter-rate and trailing quiet. Zero WPM selects all rates.
+// Cancellation returns an empty result.
+MorseAlphabet render_morse_alphabet(unsigned wpm,double tone_hz,std::stop_token stop={});
 inline constexpr std::array<unsigned,15> morse_practice_rates{5,8,10,12,15,18,20,22,25,30,35,40,45,50,60};
 // Local straight-key practice. Call the control methods from one UI owner.
 // Audio output is local sidetone. No radio control is performed.
@@ -65,6 +75,7 @@ public:
     bool audio_active() const;
     std::string error() const;
 private:
+    friend MorseAlphabet render_morse_alphabet(unsigned,double,std::stop_token);
     void start_playback(std::string device,bool alphabet);
     struct Impl;
     std::unique_ptr<Impl> impl_;

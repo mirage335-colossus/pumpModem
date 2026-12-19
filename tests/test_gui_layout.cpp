@@ -148,15 +148,18 @@ void legacy_compact_geometry() {
             return inner.w>0&&inner.h>0&&inner.x>=outer.x&&inner.y>=outer.y&&
                 inner.x+inner.w<=outer.x+outer.w&&inner.y+inner.h<=outer.y+outer.h;
         };
-        for(const auto slot:{Slot::legacy_suite_title,Slot::legacy_suite_help,Slot::legacy_suite_pitch,
-                             Slot::legacy_suite_device,Slot::legacy_suite_all,Slot::legacy_suite_stop,
+        for(const auto slot:{Slot::legacy_suite_title,Slot::legacy_suite_help,Slot::legacy_suite_mode,
+                             Slot::legacy_suite_pitch,Slot::legacy_suite_device,Slot::legacy_suite_preset,
+                             Slot::legacy_suite_power,Slot::legacy_suite_loss,Slot::legacy_suite_noise,
+                             Slot::legacy_suite_spread,Slot::legacy_suite_received,Slot::legacy_suite_all,Slot::legacy_suite_stop,
                              Slot::legacy_suite_status,Slot::legacy_suite_test_to_fail,
                              Slot::legacy_suite_save,Slot::legacy_suite_log})
             check(inside(suite_frame,layout[slot]),"Morse suite control falls outside its panel");
         for(std::size_t i=0;i<suite_rates.size();++i) {
             const auto r=layout[suite_rates[i]];
             check(inside(suite_frame,r)&&r.w>=70&&r.y>layout[Slot::legacy_suite_pitch].y+
-                  layout[Slot::legacy_suite_pitch].h&&r.y+r.h<=layout[Slot::legacy_suite_all].y,
+                  layout[Slot::legacy_suite_pitch].h&&r.y>layout[Slot::legacy_suite_spread].y+
+                  layout[Slot::legacy_suite_spread].h&&r.y+r.h<=layout[Slot::legacy_suite_all].y,
                   "Morse suite speed button is clipped or overlaps another control");
             for(std::size_t j=0;j<i;++j) {
                 const auto other=layout[suite_rates[j]];
@@ -168,10 +171,30 @@ void legacy_compact_geometry() {
             suite_status=layout[Slot::legacy_suite_status];
         const auto suite_fail=layout[Slot::legacy_suite_test_to_fail],
             suite_save=layout[Slot::legacy_suite_save],suite_log=layout[Slot::legacy_suite_log];
+        const auto suite_mode=layout[Slot::legacy_suite_mode],pitch=layout[Slot::legacy_suite_pitch],
+            suite_device=layout[Slot::legacy_suite_device],preset=layout[Slot::legacy_suite_preset],
+            received=layout[Slot::legacy_suite_received];
+        check(suite_mode.x+suite_mode.w<pitch.x&&pitch.x+pitch.w<suite_device.x&&suite_device==preset&&
+              suite_device.y+suite_device.h<layout[Slot::legacy_suite_power].label_above().y,
+              "Morse suite mode, pitch or mutually exclusive link controls overlap");
+        const auto suite_input=layout[Slot::legacy_suite_input],suite_squelch=layout[Slot::legacy_suite_squelch];
+        check(inside(suite_frame,suite_input)&&inside(suite_frame,suite_squelch)&&suite_input.x+suite_input.w<suite_squelch.x&&
+              suite_squelch==layout[Slot::legacy_suite_spread]&&suite_squelch.w>=250,
+              "Live RX dropdowns overlap or the Acoustic worst value is clipped");
+        constexpr std::array budget{Slot::legacy_suite_power,Slot::legacy_suite_loss,
+                                    Slot::legacy_suite_noise,Slot::legacy_suite_spread};
+        for(std::size_t i=0;i<budget.size();++i) {
+            const auto r=layout[budget[i]];
+            check(r.w>=150&&r.y==layout[budget[0]].y&&r.y+r.h<layout[suite_rates[0]].y,
+                  "Morse suite channel control is too small or overlaps the rate buttons");
+            if(i)check(layout[budget[i-1]].x+layout[budget[i-1]].w<r.x,
+                       "Morse suite channel controls overlap");
+        }
         check(inside({0,0,size.w,size.h},suite_frame)&&suite_all.x+suite_all.w<suite_stop.x&&
-              suite_stop.y+suite_stop.h<suite_status.y&&suite_status.y+suite_status.h<suite_fail.y&&
+              suite_stop.x+suite_stop.w<suite_fail.x&&suite_stop.y==suite_fail.y&&
               suite_fail.x+suite_fail.w<suite_save.x&&suite_fail.y==suite_save.y&&
-              suite_save.y+suite_save.h<suite_log.label_above().y&&suite_log.h>=90&&
+              suite_save.y+suite_save.h<suite_status.y&&suite_status.y+suite_status.h<received.label_above().y&&
+              received.y+received.h<suite_log.label_above().y&&suite_log.h>=90&&
               suite_log.y+suite_log.h<=size.h-margin,
               "Morse suite actions, status, or log overlap or are clipped");
         const auto list=layout[Slot::legacy_key_list],notice=layout[Slot::legacy_key_notice];

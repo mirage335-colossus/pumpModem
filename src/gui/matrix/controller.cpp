@@ -646,7 +646,7 @@ struct Controller::Impl {
         }
         if_oscillator.selected="ic-7100";
         spread.selected="ft8-disturbed";
-        for(const auto& preset:matrix_spread_options())
+        for(const auto& preset:fast_spread_presets())
             spread.options.push_back({std::string(preset.id),std::string(preset.name)});
         fields[index(Field::matrix_helper_lead)].text="0.64";
         fields[index(Field::matrix_helper_tail)].text="0";

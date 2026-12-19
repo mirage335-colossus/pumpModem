@@ -60,6 +60,72 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Morse simulation and live loopback, 19 December 2026
+
+The [receiver test page](legacy-modem.md#test-the-morse-receiver) and
+[channel adapter](legacy-morse.md#simulated-and-physical-loopback)
+were exercised through the native GUI controller on a Ryzen 5 PRO 5650U
+with GCC 14 in Release mode. Each row below is one independent **Run
+all Morse tests** action at 700 Hz and normal squelch. Times are the
+worker's elapsed times, including rendering, channel and blind reception.
+CPU load varied. These samples establish faster-than-live operation on
+this laptop, with no estimate of success probability or general speed.
+
+| Selected path | Modeled seconds | Elapsed seconds | Exact A–Z alphabets |
+| --- | ---: | ---: | ---: |
+| Audio cable | 351.00 | 24.71 | 15/15 |
+| Speakers / mic | 351.04 | 45.40 | 15/15 |
+| Speakers / mic with Acoustic worst | 351.08 | 48.43 | 0/15 |
+
+The stress run returned partial or incorrect text at all speeds.
+At 30 WPM and above it reported multiple nearby tracks. The extra
+35 ms delay exceeds a 60 WPM dot. This is one fading realization
+(seed 1686357078463962926). Each run adds fresh shaped noise that
+the propagation seed does not reproduce.
+
+In separate single-speed tests at 700 Hz and 60 WPM, Acoustic worst
+gave a partial reading starting with `ABC`. Even without the added
+spread, one measured-room run detected no Morse. To check the latter
+independently of scoring, a native probe sent the same alphabet through
+the measured room directly into the untuned browser. Three of five
+fresh-noise runs returned A–Z and two returned only `?`. Noise off
+also yielded `?`. No track limit was reported. The short `CQ7ZM`
+regression below and an all-speed pass therefore do not establish
+reliable cold acquisition of a 60 WPM alphabet.
+
+At 1000 Hz and 60 WPM, a separate room simulation and a physical
+default-speaker and microphone test both returned A–Z. The Console
+remained on BPSK31 at 1500 Hz. The first live attempt during concurrent
+builds reported a capture overrun and **ERROR**. The idle retry noted a
+pre-existing input warning and copied all 26 letters at 999.96 Hz.
+No hardware levels were changed. Saved reports matched the displayed
+logs byte for byte. These are individual observations on this equipment.
+
+Native checks compare live and simulated practice PCM, verify that
+simulation works without an audio device, and require exact 800 Hz
+cable copy across all 15 rates. A 130 dB loss with noise off tests
+silence after quantization, including repeated failures, Stop and a
+fresh log on the next manual start. They also exercise mode changes,
+calibration controls, physical tails, cancellation and live input loss.
+The Legacy group passed 41 tests. Shared GUI checks, the worker and
+desktop builds, three Rev checks and five WebAssembly checks passed.
+The separate Fast WebAssembly live fixture was outside this check.
+The FLTK choice check initially assumed every tab except Console
+required Developer mode. It now verifies that the three ordinary
+Legacy tabs stay selected, developer pages return to Console when
+hidden and the two loopback modes display their respective controls.
+Both the choice and Legacy presentation checks passed under Xvfb.
+
+The **Doppler / delay** check compares all 13 Morse options with
+Fast's full acoustic menu in order. A short native test selected each
+on both calibrated front ends and checked the resulting channel report
+for Doppler width, delay, front end and complete output including the
+physical tail. All 26 combinations passed. The controller also scored
+60 WPM runs with Sub9 best and Aurora worst and logged their selected
+values. Both desktop window sizes fit every label. This checks control
+and channel behavior. It does not require exact alphabet reception
+through every spread.
+
 ### Morse Live RX reports, 19 December 2026
 
 The [Morse test log](legacy-modem.md#test-the-morse-receiver) consumes

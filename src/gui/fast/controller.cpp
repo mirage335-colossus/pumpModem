@@ -4,6 +4,7 @@
 #include "screen.hpp"
 #include "presentation.hpp"
 #include "../audio_controls.hpp"
+#include "../spread_presets.hpp"
 #include "../utf8_policy.hpp"
 #include "../plot_render.hpp"
 #include "../executable_checksum.hpp"
@@ -871,15 +872,10 @@ struct Controller::Impl {
         const bool acoustic=channel==fast::Channel::acoustic||channel==fast::Channel::acoustic_short;
         auto& spread=f(F::fast_sim_spread);
         spread.options.clear();
-        const auto add_spread=[&](const tuning::SpreadPreset& preset) {
-            spread.options.push_back({std::string(preset.id),std::string(preset.name)});
-        };
-        for(const auto& preset:tuning::spread_presets()) {
+        for(const auto& preset:fast_spread_presets()) {
             if(wired&&preset.id!="none")continue;
             if(fm&&preset.id!="none"&&preset.id!="hf-best")continue;
-            add_spread(preset);
-            if((acoustic||ssb)&&preset.id=="none")add_spread(tuning::fast_acoustic_worst_spread);
-            if(preset.id=="hf-midlatitude-moderate")add_spread(tuning::fast_hf_common_spread);
+            spread.options.push_back({std::string(preset.id),std::string(preset.name)});
         }
         const auto default_spread=acoustic?tuning::fast_acoustic_worst_spread.id:radio?"hf-best":"none";
         const auto default_expected=wired?"generous:50":radio?"generous:30":"generous:10";

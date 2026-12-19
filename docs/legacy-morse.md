@@ -172,6 +172,41 @@ clock with a dot below 30 ms can accept 10 ms of measured tone where
 one hop was lost at each edge. Reject very short spikes relative to
 the fitted clock. Accepting all such short marks let noise through.
 
+## Simulated and physical loopback
+
+The [Morse tests](legacy-modem.md#test-the-morse-receiver) use one
+practice alphabet schedule and sidetone renderer. Live loopback scores
+timed detections from the running input monitor. Simulation advances
+on processed sample counts in a separate worker. Its spectrum browser
+receives only the resulting 8 kHz audio and the Console squelch setting.
+It searches continuously through all the speeds in a round. The expected
+text, pitch and mark times are for scoring only. Both paths allow two
+seconds of processed audio after the last mark for late detections.
+
+The application connects the practice stream to the [measured
+48 kHz audio paths](channel-models.md#measured-audio-cable-budget).
+It models signed 16-bit playback and capture, preserves resampler,
+room, spread and noise state across blocks and drains the physical
+tail. The Fast profile supplies sample geometry. The selected PCM
+budget determines signal and noise levels. Fast's lock-loss timeout
+and expected-SNR noise are both inapplicable here.
+
+All nonzero [Fast spread choices](channel-models.md#measured-speakers-and-microphone-budget)
+use a complex signal for the two time-varying paths. The simulator
+applies fractional delays at 48 kHz before conversion back to 8 kHz.
+At 300 Hz, the lowest practice pitch, a 129-tap Blackman-windowed
+Hilbert filter at 48 kHz would give only 0.606 quadrature gain. The
+769-tap filter gives 0.9998 there. A 4096-point overlap-save transform
+keeps the workspace independent of round duration. Compensate the
+384-sample filter delay on both components before applying path delays.
+
+The speaker calibration describes one measured room response. Even
+with fixed equipment, [repeated room measurements](https://pubs.aip.org/asa/jasa/article/156/2/1017/3307918/Short-time-coherence-between-repeated-room-impulse)
+can change over time. [Movement in a room](https://www.frontiersin.org/journals/signal-processing/articles/10.3389/frsip.2024.1426082/full)
+can also change the response. The additional 35 ms, 0.5 Hz spread is
+a selectable stress condition. Neither paper sets those parameters or
+predicts a particular operator's microphone results.
+
 ## Checks on 18 December 2026
 
 The deterministic native regression includes direct playback, a 40 ms echo
@@ -189,8 +224,9 @@ response from `src/fast/room_calibration.hpp`, converting its 48 kHz FIR to
 receivers decoded `HELLO WORLD` and `CQ TEST 73` through that retained response
 with fixed added Gaussian noise. The older FIR alone did not reproduce the
 physical failure below. It remains evidence for its measured path and does
-not describe every later microphone or room state. Legacy production has no
-dependency on that Fast-specific fixture.
+not describe every later microphone or room state. The Legacy modem
+library remains independent of Fast. The application now shares the
+48 kHz channel for the simulation described above.
 
 Three short physical tests used the local Ryzen 5 PRO 5650U laptop's default
 ALC257 speakers and internal microphone at the existing 95 percent speaker

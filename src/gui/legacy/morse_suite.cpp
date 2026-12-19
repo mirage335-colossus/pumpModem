@@ -15,11 +15,11 @@ constexpr std::int64_t rate=legacy::sample_rate;
 constexpr std::size_t limit=ui::legacy_suite_log_byte_limit;
 }
 void MorseSuiteLog::start(unsigned pitch,bool repeat,std::string settings,
-                          std::optional<std::uint64_t> prior_loss_segment) {
+                          std::optional<std::uint64_t> prior_loss_segment,bool simulation) {
     const auto revision=revision_;
     *this=MorseSuiteLog{};
     revision_=revision+1;
-    pitch_=pitch;repeat_=repeat;prior_loss_segment_=prior_loss_segment;
+    pitch_=pitch;repeat_=repeat;prior_loss_segment_=prior_loss_segment;simulation_=simulation;
     const auto checksum=executable_sha256();
     using namespace std::chrono;
     const auto now=floor<seconds>(system_clock::now());
@@ -28,21 +28,43 @@ void MorseSuiteLog::start(unsigned pitch,bool repeat,std::string settings,
     const hh_mm_ss time{now-day};
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out<<"Data Pump " DATAPUMP_VERSION " | Morse Live RX | "
+    out<<"Data Pump " DATAPUMP_VERSION " | Morse "<<(simulation?"Simulation":"Live RX")<<" | "
        <<(repeat?"Test to Fail (failures only)":"Single run")
        <<"\nStarted "<<std::setfill('0')<<int(date.year())<<'-'<<std::setw(2)<<unsigned(date.month())
        <<'-'<<std::setw(2)<<unsigned(date.day())<<' '<<std::setw(2)<<time.hours().count()
        <<':'<<std::setw(2)<<time.minutes().count()<<':'<<std::setw(2)<<time.seconds().count()<<" UTC"
        <<"\nExecutable SHA-256  "<<(checksum.empty()?"Unavailable":checksum)
-       <<"\n"<<settings.substr(0,1024)<<"\nSidetone "<<pitch<<" Hz | Live RX Morse within +/-30 Hz"
+       <<"\n"<<settings.substr(0,1024)<<"\nSidetone "<<pitch<<" Hz | Morse RX within +/-30 Hz"
        <<"\nTimes in ms from first scheduled mark of each alphabet. RX text is untrusted, filtered radio data.\n";
     if(prior_loss_segment_)out<<"Live RX had a loss warning before this test in segment "<<*prior_loss_segment_<<".\n";
     header_=std::move(out).str();
 }
-void MorseSuiteLog::begin_round(std::span<const legacy::MorseAlphabetWindow> windows) {
+void MorseSuiteLog::begin_round(std::span<const legacy::MorseAlphabetWindow> windows,
+                                std::optional<std::uint64_t> seed) {
     cases_.clear();
     for(const auto& window:windows)cases_.push_back({window,{}});
-    next_=0;segment_.reset();++round_;
+    next_=0;segment_.reset();seed_=seed;++round_;++revision_;
+}
+void MorseSuiteLog::simulation_time(std::uint64_t samples,double seconds) {
+    if(!simulation_||seconds<=0)return;
+    const auto duration=static_cast<double>(samples)/rate;
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out<<std::fixed<<std::setprecision(2)<<"Round "<<round_<<" | "<<duration
+       <<" s simulated in "<<seconds<<" s ("<<duration/seconds<<"x real time)\n";
+    timing_=std::move(out).str();++revision_;
+}
+std::string MorseSuiteLog::received() const {
+    if(cases_.empty())return {};
+    // During the two-second scoring delay the next speed may already be audible.
+    auto i=cases_.size()-1;
+    while(i>next_&&cases_[i].marks.empty())--i;
+    const auto& c=cases_[i];
+    std::string copy;
+    for(const auto& mark:c.marks)copy+=mark.text;
+    std::erase(copy,' ');
+    if(copy.empty())return i<next_?"No Morse decoded":std::string{};
+    return std::to_string(c.window.wpm)+" WPM · "+copy.substr(0,4000);
 }
 void MorseSuiteLog::observe(const legacy::MonitorSnapshot& snapshot,Clock::time_point playback) {
     if(complete()||error_||!ending_.empty())return;
@@ -118,7 +140,8 @@ void MorseSuiteLog::finish(const Case& c,std::string_view interrupted,bool stopp
     out.imbue(std::locale::classic());
     out<<"\nRound "<<round_<<" | "<<c.window.wpm<<" WPM | "
        <<(interrupted.empty()?(pass?"PASS":"FAIL"):(stopped?"STOPPED":"ERROR"));
-    if(segment_)out<<" | segment "<<*segment_;
+    if(seed_)out<<" | channel seed "<<*seed_;
+    else if(segment_)out<<" | segment "<<*segment_;
     if(!pass&&interrupted.empty()) {
         if(c.overflow)out<<" | observation limit reached";
         else if(multiple)out<<" | multiple Morse tracks";
@@ -128,7 +151,7 @@ void MorseSuiteLog::finish(const Case& c,std::string_view interrupted,bool stopp
     }
     out<<"\nExpected  "<<alphabet<<"\nReceived  "<<(received.empty()?"(none)":received)<<'\n';
     if(!wire.empty()) {
-        out<<"Live RX   ["<<wire<<"]";
+        out<<(simulation_?"Sim RX    [":"Live RX   [")<<wire<<"]";
         std::optional<double> last;
         unsigned column=0;
         for(const auto& mark:c.marks) {
@@ -170,11 +193,12 @@ std::string MorseSuiteLog::text() const {
     for(const auto& entry:entries_)log+=entry;
     if(!repeat_&&!complete()&&ending_.empty()) {
         const auto& c=cases_[next_];
-        log+="\nCollecting "+std::to_string(c.window.wpm)+" WPM | Live RX  [";
+        log+="\nCollecting "+std::to_string(c.window.wpm)+(simulation_?" WPM | Sim RX  [":" WPM | Live RX  [");
         for(const auto& mark:c.marks)log+=mark.text;
         log+="]\n";
     }
     log+="\n"+std::to_string(completed_)+(completed_==1?" round":" rounds")+" complete · "+totals()+"\n";
+    log+=timing_;
     if(!ending_.empty())log+=ending_+"\n";
     return log;
 }

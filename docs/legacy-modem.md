@@ -221,36 +221,67 @@ select Morse on **Console** and send a text draft.
 
 ## Test the Morse receiver
 
-1. In **Legacy Modem → Console**, select the microphone and check
-   that the status says **Listening**. You can leave the modulation and
-   carrier alone. To watch the plot during testing, select **Open Legacy
-   Monitor Window** and leave **Hide Messages** and **Block Unsigned** off.
-2. Enable **Developer mode** and open **Test suites**. Choose local
-   speakers near the microphone under **Practice output**. This and
-   **Pitch (Hz)** are shared with **Morse practice**. Keep radio VOX
-   off. The test plays audible sidetone even if you practise silently.
-3. Select a WPM button to send A through Z once. **Run all Morse tests**
-   plays all 15 fixed speeds from 5 to 60 WPM in about six minutes.
-   **Auto** learns a speed from a straight key and has no fixed rate.
-4. Read **Test log**. Normal runs show the incoming text and record
-   every speed. To collect failures, check **Test to Fail** before
-   selecting a speed or all speeds. The selection repeats until you
-   press **Stop**. Successful cases count toward the totals and only
-   failures appear as individual records. Leaving the page, disabling
-   developer mode or changing modems also stops the run.
-5. Select and copy the log or use **Save log…** to write a snapshot
-   to a new text file. An existing file will not be overwritten.
-   Save before starting another test or closing the application.
-   Review the device names and decoded radio text before sharing.
+Launch Data Pump normally. In **Legacy Modem**, turn on **Developer
+mode** and open **Test suites**. Choose a **Mode** and a pitch. Both
+modes use the same practice sidetone and untuned spectrum browser.
+The web worker's separate `--simulation-only` option disables Legacy Modem.
 
-The log uses the same instance's Live RX spectrum browser. A second
-instance can listen independently. Its results do not enter this log.
-Visibility settings affect the plot only. The suite supplies no timing,
-frequency or text hints to the decoder. The evaluator groups Morse
-detections within 30 Hz of the selected pitch by their original audio
-positions and waits for two seconds of decoded microphone audio beyond
-the last scheduled mark. Times in the log are relative to the first
-scheduled mark at each speed and include device latency.
+* **Simulation** is the default. It runs as fast as the computer can
+  process the audio. Choose **Audio cable** for a clean baseline,
+  **Speakers / mic** for the measured room, or **Speakers / mic ·
+  Acoustic worst** for that room with changing echoes. **TX power**,
+  **Path loss**, **Noise** and **Doppler / delay** adjust the chosen
+  path. An edit switches the budget to **Custom** and keeps the
+  front end. Reselect a preset to restore its values. Noise **Off**
+  and spread **None** disable those effects independently. The test
+  needs no audio device. An open separate Legacy monitor can keep
+  listening independently.
+* **Live loopback** plays through **Practice output** and listens on
+  **Live RX input**. Use the ends of a physical loopback cable or
+  speakers near the microphone. Keep radio VOX off. The pitch and
+  output are shared with **Morse practice**, and the input and squelch
+  with **Console**. The test plays even if you usually practise silently.
+  To watch the waterfall, select **Open Legacy Monitor Window** on
+  Console beforehand and leave **Hide Messages** and **Block Unsigned** off.
+
+The [calibrated paths](channel-models.md#measured-audio-cable-budget)
+include 48 kHz signed 16-bit conversion. The power and noise values are
+equivalent PCM levels. The percentages identify the mixer settings used
+during calibration. Selecting a model never changes hardware volume.
+
+**Doppler / delay** offers the full Fast Modem list on either simulated
+audio path. Choose **None** for the measured path alone, or select
+Acoustic worst, Sub9, HF, Aurora or EME conditions. Each label gives
+the Doppler width in Hz and differential delay in ms. The log records
+that choice. For example, **Acoustic worst 0.5Hz 35ms** adds a delay
+longer than a 60 WPM dot (20 ms), so an echo can cover a whole gap.
+
+1. Select a WPM button for one A–Z alphabet or **Run all Morse tests**
+   for all 15 fixed speeds, 5 to 60 WPM. Live playback takes about six
+   minutes for all speeds. Simulation reports modeled time and elapsed
+   processing time. **Auto** has no fixed sending rate.
+2. Watch **Decoded reception** for the letters the receiver actually
+   found. **Test log** records each speed and compares the received
+   text with A–Z. **Starting a speed or choosing Run all Morse tests
+   clears the previous log and decoded text.** Save the current log
+   before starting another test.
+3. To collect failures, check **Test to Fail** before starting. It repeats
+   the selection until **Stop**. Successful cases count toward the totals
+   and only failures appear as individual records. These internal rounds
+   share one log. Leaving the page, disabling developer mode or changing
+   modems also stops the run.
+4. Copy the log or use **Save log…** to save a snapshot to a new text
+   file. Existing files are preserved. Review device names and decoded
+   radio text before sharing.
+
+The simulated receiver gets only channel output. Live loopback collects
+this instance's Live RX detections before display filtering. A second
+instance can listen independently. Neither decoder receives the expected
+text, timing or carrier. The evaluator groups Morse detections within
+30 Hz of the selected pitch by their original audio positions and waits
+for two seconds of processed audio beyond the last scheduled mark.
+Times are relative to the first scheduled mark at each speed. Live
+times include device latency.
 
 A **PASS** requires exactly A–Z in order on one track, ignoring spacing
 and line breaks. Missing, extra or substituted characters, no decoded

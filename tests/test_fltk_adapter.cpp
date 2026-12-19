@@ -1712,9 +1712,40 @@ void developer_mode_visibility() {
         for(const auto& tab:app.application.tab_layout(window->w(),window->h()))if(tab.visible&&tab.page!=ui::Page::console) {
             const auto& definitions=ui::pages();const auto definition=std::ranges::find(definitions,tab.page,&ui::PageDefinition::id);
             auto* button=find_button(*window,definition->title);button->do_callback();refresh();
-            require(app.application.page()==tab.page,"Enabled native developer tab could not be selected");
-            set_mode(false);require(app.application.page()==ui::Page::console&&!button->visible_r()&&!button->value(),
-                "Hiding a selected developer page did not return to Console");set_mode(true);
+            require(app.application.page()==tab.page,"Enabled native tab could not be selected");
+            if(tab.page==ui::Page::legacy_suites) {
+                require(find_label(*window,"TX power (W)",true)&&!find_label(*window,"Live RX input",true)&&
+                        find_label(*window,"Decoded reception",true),"Morse simulation controls did not appear");
+                const auto* heading=find_label(*window,"Doppler / delay",true);
+                NativeChoice* spread=nullptr;
+                if(heading)for(int i=0;i<heading->parent()->children();++i)
+                    if(auto* choice=dynamic_cast<NativeChoice*>(heading->parent()->child(i)))spread=choice;
+                const auto& options=app.application.field(ui::Field::legacy_suite_spread).options;
+                require(spread&&spread->visible_r()&&spread->size()==static_cast<int>(options.size()+1),
+                    "Morse Doppler / delay menu is incomplete");
+                fl_font(spread->textfont(),spread->textsize());
+                for(std::size_t i=0;i<options.size();++i)
+                    require(literal_menu_text(spread->text(static_cast<int>(i)))==options[i].label&&
+                            fl_width(options[i].label.c_str())<=spread->w()-32,
+                        "Morse spread label is incorrect or clipped");
+                app.application.select(ui::Field::legacy_suite_mode,"live");refresh();
+                require(!find_label(*window,"TX power (W)",true)&&find_label(*window,"Live RX input",true)&&
+                        find_label(*window,"Practice output",true),"Morse live loopback did not replace simulation controls");
+                app.application.select(ui::Field::legacy_suite_mode,"simulation");refresh();
+            }
+            set_mode(false);
+            // Web of trust, World map and Frequencies are ordinary Legacy tabs.
+            const bool ordinary=tab.page==ui::Page::legacy_trust||tab.page==ui::Page::legacy_map||
+                                tab.page==ui::Page::legacy_radio;
+            if(ordinary) {
+                require(app.application.page()==tab.page&&button->visible_r()&&button->value(),
+                    "Disabling Developer mode hid a regular Legacy tab");
+                app.application.select_page(ui::Page::console);
+            } else {
+                require(app.application.page()==ui::Page::console&&!button->visible_r()&&!button->value(),
+                    "Hiding a selected developer page did not return to Console");
+            }
+            set_mode(true);
         }
         set_mode(false);
     }

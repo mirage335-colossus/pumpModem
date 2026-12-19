@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../spread_presets.hpp"
 #include "datapump/execution.hpp"
 #include "datapump/matrix/carrier.hpp"
 #include "datapump/matrix/link_plan.hpp"
@@ -9,7 +10,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <iterator>
 #include <optional>
 #include <span>
 #include <stop_token>
@@ -20,20 +20,6 @@
 #include <vector>
 
 namespace datapump::gui::matrix_ui {
-
-inline std::vector<tuning::SpreadPreset> matrix_spread_options() {
-    const auto registry = tuning::spread_presets();
-    std::vector<tuning::SpreadPreset> spreads(registry.begin(), registry.end());
-    spreads.reserve(registry.size() + 2);
-    const auto add_fast = [&](std::string_view predecessor, const tuning::SpreadPreset& spread) {
-        if (std::ranges::find(spreads, spread.id, &tuning::SpreadPreset::id) != spreads.end()) return;
-        const auto previous = std::ranges::find(spreads, predecessor, &tuning::SpreadPreset::id);
-        spreads.insert(previous == spreads.end() ? previous : std::next(previous), spread);
-    };
-    add_fast("none", tuning::fast_acoustic_worst_spread);
-    add_fast("hf-midlatitude-moderate", tuning::fast_hf_common_spread);
-    return spreads;
-}
 
 enum class SpreadTestSuite {
     hf, hf_gpsdo, hf_mediocre, hf_crystal, all, sub9_tcxo, sub9_ocxo, hf_all, sub9_all,
@@ -443,7 +429,7 @@ inline std::vector<SuiteCase> expand_suite_runs(std::span<const SuiteCase> plann
 }
 
 inline std::vector<SuiteCase> plan_spread_test_suite(SpreadTestSuite selected, std::stop_token stop = {}) {
-    const auto spreads = matrix_spread_options();
+    const auto spreads = fast_spread_presets();
     std::vector<SuiteCase> cases;
     for (const auto suite : spread_test_suites) {
         if (!includes_spread_test_suite(selected, suite)) continue;

@@ -81,7 +81,9 @@ enum class Field {
     legacy_practice_pitch, legacy_practice_device, legacy_practice_audio, legacy_practice_marks,
     legacy_practice_text, legacy_practice_status, legacy_history_scroll,
     legacy_practice_decoded, legacy_practice_scroll, legacy_verification, legacy_labels, legacy_suite_status,
-    legacy_suite_test_to_fail, legacy_suite_log, count
+    legacy_suite_test_to_fail, legacy_suite_log,
+    legacy_suite_mode, legacy_suite_preset, legacy_suite_power, legacy_suite_loss,
+    legacy_suite_noise, legacy_suite_spread, legacy_suite_received, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

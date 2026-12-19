@@ -28,7 +28,7 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_suite_log);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_suite_received);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
@@ -202,16 +202,34 @@ const std::vector<Control>& screen() {
         if(slot==Slot::legacy_suite_frame)c.instance=1;
         if(slot==Slot::legacy_suite_title)c.instance=2;
         if(slot==Slot::legacy_suite_help)c.instance=3;
-        c.purpose=kind==Kind::action?ControlPurpose::operation:ControlPurpose::presentation;
+        c.purpose=kind==Kind::action?ControlPurpose::operation:
+            kind==Kind::choice||kind==Kind::toggle?ControlPurpose::setup:
+            kind==Kind::text?ControlPurpose::content:ControlPurpose::presentation;
         return c;
     };
     result.push_back(suite(Kind::label,Field::count,Command::none,"",Slot::legacy_suite_frame));
-    result.push_back(suite(Kind::label,Field::count,Command::none,"Morse code · acoustic alphabet test",Slot::legacy_suite_title));
+    result.push_back(suite(Kind::label,Field::count,Command::none,"Morse code · receiver tests",Slot::legacy_suite_title));
     result.push_back(suite(Kind::label,Field::count,Command::none,
-        "Use this instance's microphone for Live RX scoring. Keep radio VOX off.",
-        Slot::legacy_suite_help,"Select speakers or headphones near the microphone. The suite scores the Live RX waterfall on this instance. Keep radio VOX off."));
+        "Simulation runs quickly without audio devices. For live loopback, keep radio VOX off.",
+        Slot::legacy_suite_help,"Simulation uses the selected channel model. Live loopback uses this instance's microphone and practice output. Both score decoded reception."));
+    result.push_back(suite(Kind::choice,Field::legacy_suite_mode,Command::none,"Mode",Slot::legacy_suite_mode));
     result.push_back(suite(Kind::choice,Field::legacy_practice_pitch,Command::none,"Pitch (Hz)",Slot::legacy_suite_pitch));
-    result.push_back(suite(Kind::choice,Field::legacy_practice_device,Command::none,"Practice output · speakers or headphones only",Slot::legacy_suite_device));
+    result.push_back(suite(Kind::choice,Field::legacy_practice_device,Command::none,"Practice output",Slot::legacy_suite_device,
+        "Live loopback only. Select speakers, headphones, or the cable output."));
+    result.push_back(suite(Kind::choice,Field::legacy_device,Command::none,"Live RX input",Slot::legacy_suite_input,
+        "Select a microphone or cable input. This also sets the audio device on Console."));
+    result.push_back(suite(Kind::choice,Field::legacy_squelch,Command::none,"Squelch",Slot::legacy_suite_squelch,
+        "Sensitivity of the Live RX receiver shared with Console."));
+    result.push_back(suite(Kind::choice,Field::legacy_suite_preset,Command::none,"Link budget",Slot::legacy_suite_preset,
+        "Simulation only. Measured cable and speaker/microphone presets use equivalent PCM power."));
+    result.push_back(suite(Kind::choice,Field::legacy_suite_power,Command::none,"TX power (W)",Slot::legacy_suite_power,
+        "Equivalent transmit power for the simulated link."));
+    result.push_back(suite(Kind::choice,Field::legacy_suite_loss,Command::none,"Path loss (dB)",Slot::legacy_suite_loss,
+        "Simulated loss between transmitter and receiver."));
+    result.push_back(suite(Kind::choice,Field::legacy_suite_noise,Command::none,"Noise (dBm/Hz)",Slot::legacy_suite_noise,
+        "Simulated receiver noise density. Off disables added channel noise."));
+    result.push_back(suite(Kind::choice,Field::legacy_suite_spread,Command::none,"Doppler / delay",Slot::legacy_suite_spread,
+        "Apply Fast Modem's Doppler width (Hz) and differential delay (ms) to the selected audio path."));
     constexpr std::array<Slot,15> slots{
         Slot::legacy_suite_5,Slot::legacy_suite_8,Slot::legacy_suite_10,Slot::legacy_suite_12,Slot::legacy_suite_15,
         Slot::legacy_suite_18,Slot::legacy_suite_20,Slot::legacy_suite_22,Slot::legacy_suite_25,Slot::legacy_suite_30,
@@ -221,7 +239,7 @@ const std::vector<Control>& screen() {
         "25 WPM","30 WPM","35 WPM","40 WPM","45 WPM","50 WPM","60 WPM"};
     for(std::size_t i=0;i<slots.size();++i)
         result.push_back(suite(Kind::action,Field::count,static_cast<Command>(static_cast<int>(Command::legacy_suite_5)+i),
-            labels[i],slots[i],"Play the alphabet at this speed using the local practice sidetone."));
+            labels[i],slots[i],"Start a new log and test A–Z at this speed using the selected path."));
     result.push_back(suite(Kind::action,Field::count,Command::legacy_suite_all,"Run all Morse tests",Slot::legacy_suite_all));
     result.push_back(suite(Kind::action,Field::count,Command::legacy_suite_stop,"Stop",Slot::legacy_suite_stop));
     auto status=suite(Kind::label,Field::legacy_suite_status,Command::none,"",Slot::legacy_suite_status);
@@ -230,6 +248,9 @@ const std::vector<Control>& screen() {
         Slot::legacy_suite_test_to_fail,"Repeat the selected speed or all speeds until Stop. Log failed cases only."));
     result.push_back(suite(Kind::action,Field::count,Command::legacy_suite_save,"Save log…",
         Slot::legacy_suite_save,"Save the current Morse test log for development and diagnosis."));
+    auto received=suite(Kind::text,Field::legacy_suite_received,Command::none,"Decoded reception",Slot::legacy_suite_received,
+        "Actual decoded Morse from the current test. Select and copy the received text.");
+    received.read_only=true;received.font_size=16;received.byte_limit=4096;result.push_back(received);
     auto log=suite(Kind::text,Field::legacy_suite_log,Command::none,"Test log",Slot::legacy_suite_log);
     log.multiline=true;log.tab_navigation=true;log.scrollable=true;log.read_only=true;
     log.appends_text=true;log.byte_limit=legacy_suite_log_byte_limit;
