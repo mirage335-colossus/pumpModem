@@ -221,37 +221,51 @@ select Morse on **Console** and send a text draft.
 
 ## Test the Morse receiver
 
-1. On the receiving instance, open **Legacy Modem → Console** and choose
-   the microphone. Leave the carrier and modulation alone. Turn off
-   **Hide Messages** and **Block Unsigned** and follow **Live**.
-2. On the sending instance, enable **Developer mode** and open
-   **Test suites**. Check **Practice output** and **Pitch (Hz)**, which
-   are shared with **Morse practice**. Choose local speakers near the
-   receiving microphone and keep radio VOX off. The test enables audible
-   sidetone for the run, even if you usually practise silently.
-3. Select a WPM button to play A through Z once. **Run all Morse tests**
-   plays all 15 speeds from 5 to 60 WPM in about 5 minutes 50 seconds,
-   with quiet between alphabets. **Auto** learns a speed from a straight
-   key and has no fixed sending rate. **Stop**, leaving the page, turning
-   off developer mode or changing modems ends playback.
-4. Look for orange Morse letters at the detected pitch on the receiving
-   waterfall. **Read labels** shows the retained text horizontally. A
-   station away from your selected carrier can appear on the waterfall
-   without entering your chat. The sender's progress and completion
-   describe playback only. Check the letters on the receiver for omissions,
-   extra characters and substitutions.
+1. In **Legacy Modem → Console**, select the microphone and check
+   that the status says **Listening**. You can leave the modulation and
+   carrier alone. To watch the plot during testing, select **Open Legacy
+   Monitor Window** and leave **Hide Messages** and **Block Unsigned** off.
+2. Enable **Developer mode** and open **Test suites**. Choose local
+   speakers near the microphone under **Practice output**. This and
+   **Pitch (Hz)** are shared with **Morse practice**. Keep radio VOX
+   off. The test plays audible sidetone even if you practise silently.
+3. Select a WPM button to send A through Z once. **Run all Morse tests**
+   plays all 15 fixed speeds from 5 to 60 WPM in about six minutes.
+   **Auto** learns a speed from a straight key and has no fixed rate.
+4. Read **Test log**. Normal runs show the incoming text and record
+   every speed. To collect failures, check **Test to Fail** before
+   selecting a speed or all speeds. The selection repeats until you
+   press **Stop**. Successful cases count toward the totals and only
+   failures appear as individual records. Leaving the page, disabling
+   developer mode or changing modems also stops the run.
+5. Select and copy the log or use **Save log…** to write a snapshot
+   to a new text file. An existing file will not be overwritten.
+   Save before starting another test or closing the application.
+   Review the device names and decoded radio text before sharing.
 
-To watch from one desktop instance, open **Open Legacy Monitor Window**
-on the Console before switching to **Test suites**. If echoes obscure
-short gaps, try a different pitch. On the test laptop, 1000 Hz gave the
-clearest [full run](validation.md#untuned-morse-practice-reception-19-december-2026).
-The best pitch depends on the room and audio hardware.
+The log uses the same instance's Live RX spectrum browser. A second
+instance can listen independently. Its results do not enter this log.
+Visibility settings affect the plot only. The suite supplies no timing,
+frequency or text hints to the decoder. The evaluator groups Morse
+detections within 30 Hz of the selected pitch by their original audio
+positions and waits for two seconds of decoded microphone audio beyond
+the last scheduled mark. Times in the log are relative to the first
+scheduled mark at each speed and include device latency.
 
-The suite queues the same dots and dashes as the practice controls.
-There is no radio control, receiver preset, expected-text input to the
-decoder or use of the chat draft. See the [receiver tests](legacy-morse.md)
-for the difference between rendered audio, simulated channels and a
-physical speaker-to-microphone path.
+A **PASS** requires exactly A–Z in order on one track, ignoring spacing
+and line breaks. Missing, extra or substituted characters, no decoded
+Morse, multiple nearby tracks and truncated observations give **FAIL**.
+An interrupted input or output gives **ERROR** and stops repetition.
+Review the filtered text, measured carriers and individual letter times
+to locate a mismatch. Nearby operators can also contribute text. The
+256 KiB log drops the oldest complete records first and reports how many
+were omitted. It contains no microphone recording.
+
+If echoes obscure short gaps, try another pitch. On the test laptop,
+1000 Hz gave the clearest [full run](validation.md#untuned-morse-practice-reception-19-december-2026).
+The best pitch depends on the room and audio hardware. See the
+[receiver tests](legacy-morse.md) for the difference between rendered
+audio, simulated channels and physical speaker-to-microphone reception.
 
 ## Sign text and exchange public keys
 

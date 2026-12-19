@@ -150,7 +150,8 @@ void legacy_compact_geometry() {
         };
         for(const auto slot:{Slot::legacy_suite_title,Slot::legacy_suite_help,Slot::legacy_suite_pitch,
                              Slot::legacy_suite_device,Slot::legacy_suite_all,Slot::legacy_suite_stop,
-                             Slot::legacy_suite_status})
+                             Slot::legacy_suite_status,Slot::legacy_suite_test_to_fail,
+                             Slot::legacy_suite_save,Slot::legacy_suite_log})
             check(inside(suite_frame,layout[slot]),"Morse suite control falls outside its panel");
         for(std::size_t i=0;i<suite_rates.size();++i) {
             const auto r=layout[suite_rates[i]];
@@ -165,8 +166,14 @@ void legacy_compact_geometry() {
         }
         const auto suite_all=layout[Slot::legacy_suite_all],suite_stop=layout[Slot::legacy_suite_stop],
             suite_status=layout[Slot::legacy_suite_status];
+        const auto suite_fail=layout[Slot::legacy_suite_test_to_fail],
+            suite_save=layout[Slot::legacy_suite_save],suite_log=layout[Slot::legacy_suite_log];
         check(inside({0,0,size.w,size.h},suite_frame)&&suite_all.x+suite_all.w<suite_stop.x&&
-              suite_stop.y+suite_stop.h<suite_status.y,"Morse suite actions or status overlap");
+              suite_stop.y+suite_stop.h<suite_status.y&&suite_status.y+suite_status.h<suite_fail.y&&
+              suite_fail.x+suite_fail.w<suite_save.x&&suite_fail.y==suite_save.y&&
+              suite_save.y+suite_save.h<suite_log.label_above().y&&suite_log.h>=90&&
+              suite_log.y+suite_log.h<=size.h-margin,
+              "Morse suite actions, status, or log overlap or are clipped");
         const auto list=layout[Slot::legacy_key_list],notice=layout[Slot::legacy_key_notice];
         check(list.h>=170&&list.y+list.h<=notice.label_above().y&&
               notice.y+notice.h<layout[Slot::legacy_approve_key].y&&

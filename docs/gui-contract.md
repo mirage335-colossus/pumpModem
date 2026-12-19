@@ -20,8 +20,13 @@ Legacy has **Console**, **Web of trust**, **World map** and **Frequencies**
 tabs. **Developer mode** adds **Morse practice** and **Test suites**.
 Turning it off on either page releases the key, stops playback and returns
 to **Console**. The alphabet test shares the practice pitch and output.
-The sender shows playback progress while the ordinary untuned monitor
-continues to receive. Leaving the test page cancels playback.
+The sender shows playback progress while the untuned monitor continues
+to receive. The [Morse suite](legacy-modem.md#test-the-morse-receiver)
+scores this instance's dated Live RX detections before display filtering.
+**Test to Fail** repeats the selected speed or set until stopped and
+retains failed cases. Leaving the page stops playback and collection.
+The selectable **Test log** remains available for explicit **Save log**
+to a new file. The save request freezes a snapshot of the displayed text.
 **Modulation** starts with separate BPSK and QPSK groups, each ordered
 31, 63, 125. Group headings cannot be selected. **RF Shift (Hz)** on
 **Console** and **Frequencies** edits one shared external dial. Each named

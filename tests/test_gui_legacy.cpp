@@ -267,6 +267,21 @@ void radio_and_keying() {
           app.control(suite_control(F::legacy_practice_pitch)).visible&&
           app.control(suite_control(F::legacy_practice_device)).visible,
           "Morse suite status, pitch or output selection is missing");
+    const auto& log=suite_control(F::legacy_suite_log);
+    const auto& repeat=suite_control(F::legacy_suite_test_to_fail);
+    const auto save=std::ranges::find(controls,C::legacy_suite_save,&ui::Control::command);
+    check(log.kind==ui::Kind::text&&log.read_only&&log.multiline&&log.scrollable&&
+          log.appends_text&&log.byte_limit==ui::legacy_suite_log_byte_limit&&app.control(log).visible,
+          "Morse suite log is not a bounded, selectable readout");
+    check(repeat.kind==ui::Kind::toggle&&app.control(repeat).visible&&
+          !app.field(F::legacy_suite_test_to_fail).checked,
+          "Morse suite Test to Fail is missing or enabled by default");
+    app.toggle(F::legacy_suite_test_to_fail,true);
+    check(app.field(F::legacy_suite_test_to_fail).checked,"Morse suite Test to Fail did not toggle");
+    app.toggle(F::legacy_suite_test_to_fail,false);
+    check(!app.field(F::legacy_suite_test_to_fail).checked,"Morse suite Test to Fail did not reset");
+    check(save!=controls.end()&&save->page==P::legacy_suites&&app.control(*save).visible&&
+          !app.enabled(C::legacy_suite_save),"An empty Morse suite log can be saved");
     constexpr std::array commands{C::legacy_suite_5,C::legacy_suite_8,C::legacy_suite_10,
         C::legacy_suite_12,C::legacy_suite_15,C::legacy_suite_18,C::legacy_suite_20,C::legacy_suite_22,
         C::legacy_suite_25,C::legacy_suite_30,C::legacy_suite_35,C::legacy_suite_40,

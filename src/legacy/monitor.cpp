@@ -168,7 +168,7 @@ struct State {
         // old complete lines before revoking any incomplete assembly.
         if(!output.detections.empty())pending.push_back({output.segment,std::move(output.detections)});
         output.segment=epoch;output.detections.clear();
-        output.recent_samples.clear();output.sample_end=0;++output.audio_revision;output.active=false;
+        output.recent_samples.clear();output.sample_end=0;output.sample_origin.reset();++output.audio_revision;output.active=false;
         output.status=reason_text(reason.load(std::memory_order_relaxed));
         if(reason.load(std::memory_order_relaxed)==Reason::decode_error&&!error.empty())output.status+=" - "+error;
     }
@@ -238,6 +238,15 @@ struct State {
         }
         output.detections.push_back({config,std::string(text),observation,std::move(time),sample_end});
         retained_text+=text.size();++retained_events;
+    }
+    // Publish the sample clock before processing this block. A decoder can
+    // produce a detection before the corresponding audio display is updated.
+    void origin(std::uint64_t epoch,std::chrono::steady_clock::time_point start) {
+        if(!valid(epoch))return;
+        std::lock_guard lock(output_mutex);
+        if(!valid(epoch))return;
+        sync_output(epoch);
+        output.sample_origin=start;
     }
     void audio(std::uint64_t epoch,std::span<const float> pcm,bool overloaded) {
         if(!valid(epoch))return;
@@ -343,6 +352,7 @@ struct Monitor::Impl {
                             if(local_rate!=sample_rate)resampler=std::make_unique<audio::Resampler>(local_rate,sample_rate);
                         }
                         radio->capture(next);
+                        if(radio->native_samples==next.samples.size())s->origin(local_segment,radio->start);
                         auto feed=[&](std::span<const float> pcm) {
                             while(!pcm.empty()&&!stop.stop_requested()&&s->valid(local_segment)) {
                                 execution::checkpoint();
@@ -431,10 +441,12 @@ MonitorSnapshot Monitor::poll() {
         if(!s.running.load(std::memory_order_acquire)&&s.queued_samples.load(std::memory_order_acquire)==0)
             s.sync_output(s.segment.load(std::memory_order_acquire));
         result.audio_revision=s.output.audio_revision;result.segment=s.output.segment;result.sample_end=s.output.sample_end;
+        result.sample_origin=s.output.sample_origin;
         result.active=s.output.active;result.status=s.output.status;result.recent_samples=s.output.recent_samples;
         if(!s.pending.empty()) {
             result.segment=s.pending.front().segment;result.detections=std::move(s.pending.front().detections);s.pending.pop_front();
             result.active=false;result.recent_samples.clear();result.sample_end=0;
+            result.sample_origin.reset();
             result.status="Legacy monitor received before input changed";
         }else {result.detections=std::move(s.output.detections);s.output.detections.clear();}
         for(const auto& detection:result.detections)s.retained_text-=detection.text.size();

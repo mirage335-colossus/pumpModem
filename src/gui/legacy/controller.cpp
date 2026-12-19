@@ -3,8 +3,11 @@
 #include "traffic.hpp"
 #include "radio.hpp"
 #include "clock_job.hpp"
+#include "morse_suite.hpp"
 #include "datapump/legacy/practice.hpp"
 #include "datapump/legacy/fec.hpp"
+#include "datapump/received_text.hpp"
+#include "datapump/runtime.hpp"
 #include <charconv>
 #include <cmath>
 #include <deque>
@@ -52,6 +55,16 @@ struct Controller::Impl {
     PracticeDisplay exercise;
     legacy::MorsePractice practice;
     bool practicing=false,suite=false,suite_running=false;
+    MorseSuiteLog report;
+    unsigned suite_speed=0;
+    std::uint64_t report_revision=0;
+    std::optional<Waterfall::Clock::time_point> playback_finished;
+    std::string suite_save_note;
+    // Key service IDs count up from 1. Use a disjoint range for exports.
+    std::uint64_t save_id=std::uint64_t{1}<<63;
+    std::optional<std::string> save_snapshot;
+    bool save_requested=false;
+    std::vector<ui::ServiceCompletion> completions;
     std::string draft_time;
     std::chrono::steady_clock::time_point clock_update{};
     legacy::Config listening;
@@ -139,7 +152,7 @@ struct Controller::Impl {
         f(F::legacy_practice_device).selected="default";
         f(F::legacy_practice_device).options={{"default","Default audio device"}};
         f(F::legacy_practice_status).text="Ready · silent practice";
-        update_suite();
+        f(F::legacy_suite_status).text="Ready · choose a speed or run all 15 speeds (about 6 minutes)";
         f(F::legacy_time_review).text=clock.preview();
         f(F::legacy_status).text="Select Legacy Modem to receive.";
         verification_status();
@@ -225,16 +238,74 @@ struct Controller::Impl {
         if(!error.empty())status+=" · "+error;
         set(F::legacy_practice_status,std::move(status));
     }
-    void update_suite() {
-        if(suite_running&&!practice.audio_active()) {
-            suite_running=false;
-            refresh();++revision;
+    void suite_status(std::string value) {
+        if(report_revision!=report.revision()) {
+            report_revision=report.revision();
+            auto& log=f(F::legacy_suite_log);
+            log.text=report.text();
+            ++log.text_cursor_end_revision;++revision;
         }
         auto& status=f(F::legacy_suite_status).text;
-        auto next=practice.alphabet_status();
-        if(next=="Ready")next="Ready · choose a speed or run all 15 speeds (about 6 minutes)";
-        if(next=="Completed")next="Completed playback · check the receiving waterfall for A–Z";
-        if(status!=next) {status=std::move(next);++revision;}
+        if(!suite_save_note.empty())value+=" · "+suite_save_note;
+        if(status!=value) {status=std::move(value);++revision;}
+    }
+    void end_suite(bool stopped) {
+        if(stopped)report.interrupt("Playback or collection cancelled",true);
+        practice.stop_audio();suite_running=false;
+        suite_status(std::string(stopped?"Stopped":report.error()?"Completed with error · see log":"Completed")+
+                     " · "+report.totals());
+        refresh();++revision;
+    }
+    void start_round() {
+        playback_finished.reset();
+        try {
+            practice.start_alphabet(f(F::legacy_practice_device).selected,suite_speed);
+            report.begin_round(practice.alphabet_windows());
+        } catch(const std::exception& e) {
+            report.interrupt(e.what(),false);end_suite(false);return;
+        }
+        suite_running=true;
+        suite_status("Running · Round "+std::to_string(report.round())+" · "+
+                     std::to_string(practice.alphabet_windows().front().wpm)+" WPM");
+        refresh();++revision;
+    }
+    void start_suite(unsigned speed) {
+        suite_speed=speed;suite_save_note.clear();
+        const auto device=[](const std::string& s){return received_row_text(s.substr(0,256));};
+        report.start(static_cast<unsigned>(std::stoul(f(F::legacy_practice_pitch).selected)),
+            f(F::legacy_suite_test_to_fail).checked,
+            "Input "+device(settings.device)+" | Output "+device(f(F::legacy_practice_device).selected)+
+            "\nConsole "+std::string(legacy::mode_name(settings.config.mode))+" "+
+            std::to_string(std::lround(settings.config.carrier_hz))+" Hz | Squelch "+
+            f(F::legacy_squelch).selected+" | "+f(F::legacy_mono).selected+
+            (settings.exclusive?" | Exclusive":" | Shared")+
+            (speed?" | "+std::to_string(speed)+" WPM":" | All speeds"),
+            monitor_loss?std::optional{capture_segment}:std::nullopt);
+        ++f(F::legacy_suite_log).text_history_revision;
+        start_round();
+    }
+    void update_suite(const legacy::MonitorSnapshot& observed) {
+        const auto now=Waterfall::Clock::now();
+        const auto origin=practice.alphabet_origin();
+        if(origin)report.observe(observed,*origin);
+        const bool playing=practice.audio_active();
+        if(!playing&&!practice.error().empty())report.interrupt(practice.error(),false);
+        if(failed&&!snapshot.error.empty())report.interrupt(snapshot.error,false);
+        if(!playing&&!report.complete()) {
+            if(!playback_finished)playback_finished=now;
+            // A stopped or missing microphone cannot advance the sample
+            // clock. Bound that wait independently of the decode verdict.
+            if(now-*playback_finished>std::chrono::seconds(12))
+                report.interrupt("Timed out waiting for Live RX audio",false);
+        }
+        if(report.error()) {end_suite(false);return;}
+        if(!playing&&report.complete()) {
+            if(report.repeat())start_round();
+            else end_suite(false);
+            return;
+        }
+        const auto progress=playing?practice.alphabet_status():"Listening for final letters";
+        suite_status(progress+" · Round "+std::to_string(report.round())+" · "+report.totals());
     }
     void time_readout() {
         auto& out=f(F::legacy_time_review).text;
@@ -263,6 +334,7 @@ struct Controller::Impl {
             f(id).enabled=edit;
         f(F::legacy_practice_device).enabled=edit&&!practice.audio_active()&&!suite_running;
         f(F::legacy_practice_pitch).enabled=edit&&!suite_running;
+        f(F::legacy_suite_test_to_fail).enabled=edit&&suite&&!suite_running;
         f(F::legacy_practice_audio).enabled=edit&&practicing;
         keys.refresh(edit,legacy::carries_signed_text(settings.config.mode));
     }
@@ -337,11 +409,7 @@ void Controller::suite_page(bool active) {
     auto& p=*impl_;
     if(p.suite==active)return;
     p.suite=active;
-    if(!active&&p.suite_running) {
-        p.practice.stop_audio();
-        p.suite_running=false;
-        p.update_suite();
-    }
+    if(!active&&p.suite_running)p.end_suite(true);
     p.refresh();++p.revision;
 }
 void Controller::scroll_history(int pages) {
@@ -387,8 +455,38 @@ bool Controller::using_device() const {return impl_->session.active()||impl_->pe
 void Controller::set_local_key_files_available(bool available) {
     impl_->keys.set_available(available);++impl_->revision;
 }
-std::vector<ui::ServiceRequest> Controller::take_services() {return impl_->keys.take_services();}
-void Controller::complete_service(ui::ServiceResult result) {impl_->keys.complete_service(std::move(result));++impl_->revision;}
+std::vector<ui::ServiceRequest> Controller::take_services() {
+    auto& p=*impl_;auto requests=p.keys.take_services();
+    if(p.save_requested) {
+        requests.push_back({p.save_id,ui::ServiceKind::save_file,"Save Morse test log","morse-test-log.txt",32768,{}});
+        p.save_requested=false;
+    }
+    return requests;
+}
+std::vector<ui::ServiceCompletion> Controller::take_service_completions() {
+    std::vector<ui::ServiceCompletion> out;
+    out.swap(impl_->completions);return out;
+}
+void Controller::complete_service(ui::ServiceResult result) {
+    auto& p=*impl_;
+    if(result.id!=p.save_id||!p.save_snapshot) {
+        p.keys.complete_service(std::move(result));++p.revision;return;
+    }
+    auto error=std::move(result.error);
+    if(!result.cancelled&&error.empty()) {
+        try {
+            const auto& text=*p.save_snapshot;
+            write_new_file(result.value,{reinterpret_cast<const std::uint8_t*>(text.data()),text.size()});
+        } catch(const std::exception& e) {error=e.what();}
+    }
+    p.save_snapshot.reset();
+    if(result.track_completion)p.completions.push_back({result.id,error});
+    if(!result.cancelled) {
+        p.suite_save_note=error.empty()?"Log saved":"Save failed · "+received_row_text(error.substr(0,256));
+        if(!p.suite_running)p.suite_status(p.report.totals());
+    }
+    ++p.revision;
+}
 void Controller::set_shellcode_mode(bool enabled) {
     auto& p=*impl_;
     p.traffic.set_shellcode(enabled,p.f(F::legacy_transcript));
@@ -399,7 +497,6 @@ void Controller::poll() {
     auto& p=*impl_;
     if((p.clock.busy()||Waterfall::Clock::now()>=p.clock_update)&&p.clock.poll())p.time_readout();
     if(p.practicing)p.update_practice();
-    if(p.suite_running)p.update_suite();
     if(p.keys.poll(p.watch_keys)) {
         p.traffic.refresh_trust(p.f(F::legacy_transcript));p.validate_labels();p.verification_status();p.presented.clear();p.key_estimate();++p.revision;
     }
@@ -407,6 +504,7 @@ void Controller::poll() {
     if(audio_active||p.snapshot.active)p.observe();
     if(!p.closing&&(p.selected||p.detached)) {
         auto observed=p.monitor.poll();
+        if(p.suite_running)p.update_suite(observed);
         if(p.capture_segment!=observed.capture_segment) {
             p.capture_segment=observed.capture_segment;
             p.clock.invalidate_latest();p.time_readout();
@@ -582,6 +680,10 @@ void Controller::select(F field,std::string value) {
 void Controller::toggle(F field,bool value) {
     auto& p=*impl_;
     if(p.closing||!p.f(field).enabled||p.f(field).checked==value)return;
+    if(field==F::legacy_suite_test_to_fail) {
+        if(p.suite&&!p.suite_running) {p.f(field).checked=value;++p.revision;}
+        return;
+    }
     if(p.keys.toggle(field,value)) {p.estimate();++p.revision;return;}
     if(field==F::legacy_practice_audio&&p.practicing) {
         try {
@@ -606,18 +708,12 @@ void Controller::activate(C command) {
         if(command>=C::legacy_suite_5&&command<=C::legacy_suite_all) {
             const auto index=static_cast<unsigned>(command)-static_cast<unsigned>(C::legacy_suite_5);
             const unsigned speed=command==C::legacy_suite_all?0:legacy::morse_practice_rates.at(index);
-            try {
-                p.practice.start_alphabet(p.f(F::legacy_practice_device).selected,speed);
-            } catch(const std::exception& error) {
-                p.f(F::legacy_suite_status).text="Error · "+std::string(error.what());
-                p.refresh();++p.revision;return;
-            }
-            p.suite_running=p.practice.audio_active();
-            p.update_suite();p.refresh();++p.revision;return;
+            p.start_suite(speed);return;
         }
-        if(command==C::legacy_suite_stop) {
-            p.practice.stop_audio();p.suite_running=false;
-            p.update_suite();p.refresh();++p.revision;return;
+        if(command==C::legacy_suite_stop) {p.end_suite(true);return;}
+        if(command==C::legacy_suite_save) {
+            p.save_snapshot=p.f(F::legacy_suite_log).text;
+            p.save_requested=true;++p.save_id;++p.revision;return;
         }
         if(command==C::legacy_clear_received) {
             if(p.session.active()||p.snapshot.active)p.observe();
@@ -723,6 +819,7 @@ bool Controller::enabled(C command) const {
     if(command>=C::legacy_suite_5&&command<=C::legacy_suite_all)
         return p.suite&&!p.suite_running&&!p.practice.audio_active()&&!p.pending_tx&&!p.snapshot.transmitting&&!p.cancelling;
     if(command==C::legacy_suite_stop)return p.suite&&p.suite_running;
+    if(command==C::legacy_suite_save)return p.suite&&!p.save_snapshot&&!p.f(F::legacy_suite_log).text.empty();
     if(command==C::legacy_clear_received)return true;
     if(command==C::legacy_read_labels)return true;
     if(command==C::legacy_find_verified)return p.waterfall.has_verified();

@@ -80,7 +80,8 @@ enum class Field {
     legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_practice_wpm,
     legacy_practice_pitch, legacy_practice_device, legacy_practice_audio, legacy_practice_marks,
     legacy_practice_text, legacy_practice_status, legacy_history_scroll,
-    legacy_practice_decoded, legacy_practice_scroll, legacy_verification, legacy_labels, legacy_suite_status, count
+    legacy_practice_decoded, legacy_practice_scroll, legacy_verification, legacy_labels, legacy_suite_status,
+    legacy_suite_test_to_fail, legacy_suite_log, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -130,7 +131,7 @@ enum class Command {
     legacy_suite_5, legacy_suite_8, legacy_suite_10, legacy_suite_12, legacy_suite_15,
     legacy_suite_18, legacy_suite_20, legacy_suite_22, legacy_suite_25, legacy_suite_30,
     legacy_suite_35, legacy_suite_40, legacy_suite_45, legacy_suite_50, legacy_suite_60,
-    legacy_suite_all, legacy_suite_stop
+    legacy_suite_all, legacy_suite_stop, legacy_suite_save
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
@@ -150,6 +151,7 @@ enum class BitmapCaption { footer, overlay_error };
 inline constexpr char transmit_volume_help[] = "Transmit audio gain relative to the modem's existing output. 100% preserves the original level. Values above 100% can clip. Does not change system volume or received audio.";
 inline constexpr char exclusive_audio_help[] = "Off prefers shared audio without silently falling back to direct hardware. If System default is unavailable, advertised PipeWire/PulseAudio routes are tried. Explicit device choices retain their routing. On selects exclusive direct hardware and may prevent other instances from using that device; the default hardware card can differ from the system's default audio route. Exclusive access is unavailable with the Windows WinMM backend.";
 inline constexpr std::size_t fast_suite_log_byte_limit=1024*1024;
+inline constexpr std::size_t legacy_suite_log_byte_limit=256*1024;
 // Overlay controls use viewport-relative insets and optional fixed dimensions.
 // A zero width/height fills the space between the corresponding insets.
 struct OverlayPlacement {

@@ -28,11 +28,11 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_suite_status);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_suite_log);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
-        (command>=Command::legacy_open_keys&&command<=Command::legacy_suite_stop);
+        (command>=Command::legacy_open_keys&&command<=Command::legacy_suite_save);
 }
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls=[] {
@@ -208,8 +208,8 @@ const std::vector<Control>& screen() {
     result.push_back(suite(Kind::label,Field::count,Command::none,"",Slot::legacy_suite_frame));
     result.push_back(suite(Kind::label,Field::count,Command::none,"Morse code · acoustic alphabet test",Slot::legacy_suite_title));
     result.push_back(suite(Kind::label,Field::count,Command::none,
-        "Play A–Z locally. Keep VOX off. Watch Live RX in a second, untuned instance.",
-        Slot::legacy_suite_help,"Select speakers or headphones near the receiving microphone. Keep radio VOX off. No chat or radio transmission is requested."));
+        "Use this instance's microphone for Live RX scoring. Keep radio VOX off.",
+        Slot::legacy_suite_help,"Select speakers or headphones near the microphone. The suite scores the Live RX waterfall on this instance. Keep radio VOX off."));
     result.push_back(suite(Kind::choice,Field::legacy_practice_pitch,Command::none,"Pitch (Hz)",Slot::legacy_suite_pitch));
     result.push_back(suite(Kind::choice,Field::legacy_practice_device,Command::none,"Practice output · speakers or headphones only",Slot::legacy_suite_device));
     constexpr std::array<Slot,15> slots{
@@ -226,6 +226,14 @@ const std::vector<Control>& screen() {
     result.push_back(suite(Kind::action,Field::count,Command::legacy_suite_stop,"Stop",Slot::legacy_suite_stop));
     auto status=suite(Kind::label,Field::legacy_suite_status,Command::none,"",Slot::legacy_suite_status);
     status.read_only=true;result.push_back(status);
+    result.push_back(suite(Kind::toggle,Field::legacy_suite_test_to_fail,Command::none,"Test to Fail",
+        Slot::legacy_suite_test_to_fail,"Repeat the selected speed or all speeds until Stop. Log failed cases only."));
+    result.push_back(suite(Kind::action,Field::count,Command::legacy_suite_save,"Save log…",
+        Slot::legacy_suite_save,"Save the current Morse test log for development and diagnosis."));
+    auto log=suite(Kind::text,Field::legacy_suite_log,Command::none,"Test log",Slot::legacy_suite_log);
+    log.multiline=true;log.tab_navigation=true;log.scrollable=true;log.read_only=true;
+    log.appends_text=true;log.byte_limit=legacy_suite_log_byte_limit;
+    result.push_back(log);
     return result;
     }();
     return controls;

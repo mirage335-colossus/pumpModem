@@ -60,6 +60,39 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Morse Live RX reports, 19 December 2026
+
+The [Morse test log](legacy-modem.md#test-the-morse-receiver) consumes
+dated spectrum browser events on the same path as the waterfall.
+An independent native controller check used the laptop's default
+speakers and microphone, 1000 Hz sidetone, left mono and normal squelch.
+With the Console on BPSK31 at 1500 Hz, the first 60 WPM report contained
+all 26 letters at 996.52 Hz. A second run with the final log format
+received A through Y, then `6` in place of `Z` at 1000.30 Hz. It reported
+**FAIL** and identified letter 26 at 5816 ms. Both saves wrote the
+displayed text and acknowledged completion. These room checks exercise
+reporting. They do not establish the cause of the substitution or an
+error rate. The earlier all-speed acoustic results below predate them.
+
+The scripted microphone first sampled a rendered buffer by callback
+arrival time, which could skip PCM when the scheduler delayed a block.
+It now delivers consecutive samples at microphone cadence. The GUI
+test checks a complete alphabet, two consecutive silent failures,
+Stop, retained results, file contents, cancellation and refusal to
+overwrite. An initial scoring test admitted an unrelated letter in
+the lead-in. The first interval now begins at scheduled key-down.
+The monitor latches its loss warning, so the suite notes a pre-existing
+warning in the header and rejects a fresh loss even if the earlier
+warning remains. Deterministic checks cover late input, a delayed final
+letter published during the next rate, competing tracks, interruptions,
+filtered text and whole-record eviction across 1000 failures. For
+rendered sidetone, the test measured tone boundaries independently
+and fed the browser's actual timed detections to the evaluator as each
+block arrived. All 15 reports contained A–Z in order (390 letters).
+The clock alignment uses device timestamps where available and
+estimates from callbacks otherwise. This does not measure absolute
+acoustic path latency.
+
 ### Untuned Morse practice reception, 19 December 2026
 
 The [Legacy alphabet suite](legacy-modem.md#test-the-morse-receiver)

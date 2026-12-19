@@ -59,10 +59,12 @@ struct MorsePractice::Impl {
     std::atomic<AlphabetState> alphabet_state{AlphabetState::idle};
     std::atomic<unsigned> alphabet_rate{0},alphabet_letter{0};
     std::atomic<std::int64_t> alphabet_elapsed{0},alphabet_total{0};
+    std::atomic<std::int64_t> alphabet_start{0};
     struct AlphabetPlan {
         struct LetterAt {std::int64_t at;unsigned wpm;char letter;};
         std::vector<Event> pulses;
         std::vector<LetterAt> letters;
+        std::vector<MorseAlphabetWindow> windows;
         std::int64_t samples=0;
     };
     // Prepared on the UI thread and kept unchanged until playback joins.
@@ -390,6 +392,7 @@ void MorsePractice::start_alphabet(std::string device,unsigned wpm) {
     for(const unsigned speed:morse_practice_rates) {
         if(wpm&&speed!=wpm)continue;
         const auto dot=std::llround(1.2*rate/speed);
+        MorseAlphabetWindow window{speed,static_cast<std::uint64_t>(at),0};
         for(char letter:letters) {
             plan.letters.push_back({at,speed,letter});
             const auto code=detail::morse_code(letter);
@@ -399,19 +402,30 @@ void MorsePractice::start_alphabet(std::string device,unsigned wpm) {
                 at+=duration;
                 if(i+1<code.size())at+=dot;
             }
+            window.end=static_cast<std::uint64_t>(at);
             if(letter!='Z')at+=3*dot;
         }
+        plan.windows.push_back(window);
         // Quiet lets the receiver complete the last character and acquire
         // the next rate independently. The final rate gets the same tail.
         at+=14*dot+rate*12/10;
     }
     plan.samples=at;
     p.alphabet=std::move(plan);
+    p.alphabet_start.store(0,std::memory_order_release);
     p.alphabet_rate.store(wpm?wpm:morse_practice_rates.front(),std::memory_order_relaxed);
     p.alphabet_letter.store(0,std::memory_order_relaxed);
     p.alphabet_elapsed.store(0,std::memory_order_relaxed);
     p.alphabet_total.store(at,std::memory_order_relaxed);
     start_playback(std::move(device),true);
+}
+std::span<const MorseAlphabetWindow> MorsePractice::alphabet_windows() const {
+    return impl_->alphabet.windows;
+}
+std::optional<MorsePractice::Clock::time_point> MorsePractice::alphabet_origin() const {
+    const auto start=impl_->alphabet_start.load(std::memory_order_acquire);
+    if(!start)return {};
+    return sample_time(start);
 }
 std::string MorsePractice::alphabet_status() const {
     const auto& p=*impl_;
@@ -472,6 +486,8 @@ void MorsePractice::start_playback(std::string device,bool alphabet) {
                         out=out.first(std::min(out.size(),static_cast<std::size_t>(p.alphabet.samples-elapsed)));
                     }
                     const auto now=Clock::now();
+                    if(alphabet&&!renderer.initialized)
+                        p.alphabet_start.store(audio_time(now),std::memory_order_release);
                     const auto generation=p.generation.load(std::memory_order_acquire);
                     if(observer&&(!opened||generation!=observed_generation)) {
                         if(opened)observer({},0,now);

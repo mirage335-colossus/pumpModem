@@ -5,10 +5,15 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 
 namespace datapump::legacy {
+struct MorseAlphabetWindow {
+    unsigned wpm;
+    std::uint64_t begin,end;
+};
 inline constexpr std::array<unsigned,15> morse_practice_rates{5,8,10,12,15,18,20,22,25,30,35,40,45,50,60};
 // Local straight-key practice. Call the control methods from one UI owner.
 // Audio output is local sidetone. No radio control is performed.
@@ -48,6 +53,12 @@ public:
     // Play A–Z through the pulse renderer and local sidetone. Zero runs all
     // rates in order. The configured pitch is retained. Stop with stop_audio.
     void start_alphabet(std::string device,unsigned wpm);
+    // Sample offsets at 8 kHz, from the start of the rendered alphabet.
+    // The span remains valid until the next start_alphabet call.
+    std::span<const MorseAlphabetWindow> alphabet_windows() const;
+    // Nominal steady-clock time of sample zero on the playback callback.
+    // Empty until playback starts, and retained after playback stops.
+    std::optional<Clock::time_point> alphabet_origin() const;
     // Safe to read while playback is running or after it has stopped.
     std::string alphabet_status() const;
     void stop_audio();

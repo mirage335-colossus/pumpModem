@@ -30,6 +30,7 @@ public:
     void text_hover(std::size_t byte_offset,std::uint64_t text_revision,
                     ui::Field field=ui::Field::legacy_transcript);
     std::vector<ui::ServiceRequest> take_services();
+    std::vector<ui::ServiceCompletion> take_service_completions();
     void complete_service(ui::ServiceResult);
     void set_shellcode_mode(bool enabled);
     void set_devices(const std::vector<audio::Device>& devices);

@@ -84,7 +84,8 @@ void lifecycle_and_drain() {
     observer(block,8000);check(fixture::browsers==0&&monitor.poll().detections.empty(),"Disabled monitor started DSP or retained audio");
     monitor.configure(true,1,false);check(fixture::browsers==0,"Monitor allocated decoders before receiving audio");
     observer({},8000);const auto first_segment=monitor.poll().segment;
-    observer(block,8000);
+    const auto origin=std::chrono::steady_clock::now();
+    monitor.timed_observer()(block,8000,origin+50ms);
     // A decoder callback may precede the bank finishing this block. Keep
     // incremental text while waiting for publication of the actual PCM.
     MonitorSnapshot state;
@@ -97,11 +98,12 @@ void lifecycle_and_drain() {
     check(state.active&&state.recent_samples.size()==400&&state.recent_samples[0]==.1f,"Monitor lost or changed native-rate PCM");
     check(fixture::ft_pushes==1&&decoded.size()==1&&decoded[0].text=="DPF1.literal\n"&&decoded[0].config.carrier_hz==1234,"Monitor lost text framing or decoder configuration");
     check(state.sample_end==400&&decoded[0].sample_end==400,"Monitor sample coordinates do not share the capture origin");
+    check(state.sample_origin==origin,"Monitor lost the microphone time of sample zero");
     check(state.segment==first_segment&&fixture::dsp_thread!=std::this_thread::get_id(),"Monitor decoded on capture caller or changed a continuous segment");
     check(monitor.poll().detections.empty(),"Polling replayed consumed text events");
     observer({},0);MonitorSnapshot ended;
     until([&]{ended=monitor.poll();return ended.segment>state.segment&&!ended.active;});
-    check(ended.recent_samples.empty()&&ended.sample_end==0,"Capture end retained live PCM state");
+    check(ended.recent_samples.empty()&&ended.sample_end==0&&!ended.sample_origin,"Capture end retained live PCM state");
     monitor.configure(false,1,false);observer(block,8000);
     until([]{return fixture::browsers.load()==0&&fixture::fts.load()==0;});
     check(monitor.poll().detections.empty(),"Disabled monitor accepted input");

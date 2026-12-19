@@ -1,5 +1,6 @@
 #include "datapump/received_text.hpp"
 #include "legacy/controller.hpp"
+#include "legacy/morse_suite.hpp"
 #include "legacy/practice_display.hpp"
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/practice.hpp"
@@ -12,6 +13,7 @@
 #include <chrono>
 #include <iostream>
 #include <filesystem>
+#include <fstream>
 #include <algorithm>
 #include <cmath>
 #include <mutex>
@@ -35,6 +37,11 @@ std::atomic<bool> accelerated=false,interactive=false;
 std::atomic<bool> pause_sidetone=false,sidetone_paused=false;
 std::atomic<bool> suite_fast=false,suite_pause=false,suite_blocked=false;
 std::atomic<bool> suite_capture=false;
+// 0 uses the ordinary fixture, 1 loops practice playback into a real-time
+// microphone, 2 supplies continuous silence to that microphone.
+std::atomic<int> suite_loopback=0;
+std::size_t loopback_position=0;
+std::vector<float> loopback_audio;
 std::atomic<unsigned> sidetone_frames=40;
 std::atomic<bool> signed_modes=false;
 std::string device,playback_device;
@@ -45,7 +52,20 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
     if(format)format({rate,rate,3900,4096});
     while(!stop.stop_requested()) {
         std::vector<float> block;
-        {std::lock_guard lock(fixture::mutex);const auto count=std::min<std::size_t>(400,fixture::input.size()-fixture::position);
+        const int loopback=fixture::suite_loopback.load();
+        if(loopback) {
+            block.resize(400);
+            // Consume the contiguous stream as a device would. Scheduling
+            // jitter may delay a block, but cannot skip samples inside a mark.
+            std::lock_guard lock(fixture::mutex);
+            if(loopback==1) {
+                auto& position=fixture::loopback_position;
+                const auto n=std::min(block.size(),fixture::loopback_audio.size()-position);
+                std::copy_n(fixture::loopback_audio.begin()+position,n,block.begin());
+                position+=n;
+            }
+        } else {
+            std::lock_guard lock(fixture::mutex);const auto count=std::min<std::size_t>(400,fixture::input.size()-fixture::position);
             block.assign(fixture::input.begin()+static_cast<std::ptrdiff_t>(fixture::position),fixture::input.begin()+static_cast<std::ptrdiff_t>(fixture::position+count));fixture::position+=count;}
         // Hold the final captured position for inspection after the suite
         // fixture has supplied its real trailing silence.
@@ -59,7 +79,7 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
         // message samples before the browser reaches the line delimiter.
         // The waterfall test checks live capture, including the bounded
         // monitor queue. Pace its short excerpt at the microphone rate.
-        if(fixture::suite_capture)std::this_thread::sleep_for(std::chrono::duration<double>(double(block.size())/rate));
+        if(loopback||fixture::suite_capture)std::this_thread::sleep_for(std::chrono::duration<double>(double(block.size())/rate));
         else std::this_thread::sleep_for(fixture::signed_modes?5ms:fixture::accelerated?20ms:2ms);
     }
     --fixture::inputs;
@@ -68,6 +88,13 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
     fixture::channels=channels;
     ++fixture::outputs;if(fixture::inputs)fixture::overlap=true;
     const bool local_key=fixture::interactive;
+    const bool loopback=fixture::suite_loopback==1;
+    std::vector<float> rendered;
+    if(loopback) {
+        std::lock_guard lock(fixture::mutex);
+        fixture::loopback_position=0;
+        fixture::loopback_audio.clear();
+    }
     if(format)format({rate,rate,3900,4096});std::vector<float> block(fixture::suite_fast?400:local_key?fixture::sidetone_frames.load():137);
     while(!stop.stop_requested()) {
         if(fixture::suite_pause) {
@@ -82,10 +109,15 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
             fixture::sidetone_paused=false;
         }
         const auto n=source(block);if(!n)break;
+        if(loopback)rendered.insert(rendered.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));
         {std::lock_guard lock(fixture::mutex);fixture::output.insert(fixture::output.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));}
         if(fixture::suite_fast)continue;
         if(local_key)std::this_thread::sleep_for(5ms);
         else if(!fixture::accelerated)std::this_thread::sleep_for(1ms);
+    }
+    if(loopback) {
+        std::lock_guard lock(fixture::mutex);
+        fixture::loopback_audio=std::move(rendered);
     }
     --fixture::outputs;
 }
@@ -260,7 +292,9 @@ void morse_suite_live() {
     }
     std::size_t mark=0;
     std::vector<std::array<std::size_t,26>> letter_ends;
+    std::vector<legacy::MorseAlphabetWindow> windows;
     for(const auto rate:legacy::morse_practice_rates) {
+        const auto first_mark=mark;
         const auto dot=static_cast<std::size_t>(std::lround(9600./rate));
         std::array<std::size_t,26> ends{};
         for(std::size_t letter=0;letter<codes.size();++letter) {
@@ -283,16 +317,41 @@ void morse_suite_live() {
             }
         }
         letter_ends.push_back(ends);
+        windows.push_back({rate,marks.at(first_mark).first,ends.back()+1});
     }
     check(mark==marks.size(),"Suite generated extra marks");
     struct Decoded {char letter;std::uint64_t sample;double carrier;};
     std::vector<Decoded> decoded;
+    // Score the actual timed emissions as each block is processed, using
+    // the independently measured tone boundaries. Never prime the browser.
+    gui::legacy_ui::MorseSuiteLog report;
+    report.start(800,false,"Rendered sidetone");
+    report.begin_round(windows);
+    legacy::MonitorSnapshot observed;
+    observed.segment=observed.capture_segment=1;
+    observed.sample_origin=legacy::MorsePractice::Clock::now();
     legacy::SignalBrowser browser(1,{},[&](legacy::Config config,std::string_view text,std::uint64_t sample) {
+        observed.detections.push_back({config,std::string(text),false,{},sample});
         if(config.mode!=legacy::Mode::morse)return;
         for(char ch:text)if(ch!=' '&&ch!='\n'&&ch!='\r')decoded.push_back({ch,sample,config.carrier_hz});
     });
+    auto feed=[&](std::span<const float> block) {
+        browser.push(block);
+        observed.sample_end+=block.size();
+        report.observe(observed,*observed.sample_origin);
+        observed.detections.clear();
+    };
     for(std::size_t at=0;at<pcm.size();at+=400)
-        browser.push(std::span(pcm).subspan(at,std::min<std::size_t>(400,pcm.size()-at)));
+        feed(std::span(pcm).subspan(at,std::min<std::size_t>(400,pcm.size()-at)));
+    const std::array<float,400> quiet{};
+    for(int i=0;i<20;++i)feed(quiet);
+    if(!report.complete()||report.error()||report.totals()!="15 passed · 0 failed")
+        throw std::runtime_error("Incorrect all-rate Morse report\n"+report.text());
+    const auto log=report.text();
+    for(const auto rate:legacy::morse_practice_rates)
+        check(log.find("Round 1 | "+std::to_string(rate)+" WPM | PASS | segment 1\n"
+                       "Expected  ABCDEFGHIJKLMNOPQRSTUVWXYZ\nReceived  ABCDEFGHIJKLMNOPQRSTUVWXYZ\n")!=log.npos,
+              "All-rate Morse log omitted a received alphabet");
     browser.flush();
     check(!browser.overloaded(),"Blind Morse suite exhausted signal search capacity");
     check(decoded.size()==26*letter_ends.size(),"Blind Morse suite lost or duplicated letters");
@@ -358,6 +417,103 @@ void morse_suite_live() {
     check(orange,"Off-channel Morse annotation was absent from the Live RX bitmap");
     rx.close();until(rx,"closing off-channel receiver",[&]{return rx.ready_to_close();});
     fixture::suite_capture=false;
+    clear_output();
+}
+
+// Exercise the same controller's untuned Live RX input while the practice
+// output runs. The microphone supplies actual PCM in real-time blocks.
+void morse_suite_reporting() {
+    using namespace datapump::gui;
+    using F=ui::Field;using C=ui::Command;
+    TemporaryKeys directory;
+    struct Reset {
+        ~Reset() {
+            fixture::suite_loopback=0;fixture::suite_fast=false;
+            std::lock_guard lock(fixture::mutex);
+            fixture::loopback_position=0;fixture::loopback_audio.clear();
+        }
+    } reset;
+    clear_output();replace_input({});
+    fixture::suite_loopback=1;fixture::suite_fast=true;
+    {
+        std::lock_guard lock(fixture::mutex);
+        fixture::loopback_position=0;fixture::loopback_audio.clear();
+    }
+    legacy_ui::Controller controller([]{return true;});
+    controller.selected(true);controller.suite_page(true);
+    controller.select(F::legacy_practice_pitch,"800");
+    until(controller,"starting Morse suite microphone",[]{return fixture::inputs==1;});
+    controller.activate(C::legacy_suite_60);
+    until(controller,"scoring a looped-back Morse alphabet",[&] {
+        return controller.field(F::legacy_suite_status).text.starts_with("Completed");
+    },25s);
+    const auto log=controller.field(F::legacy_suite_log).text;
+    constexpr std::string_view alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const auto first=log.find(alphabet);
+    if(!(log.find("PASS")!=log.npos&&log.find("60 WPM")!=log.npos&&
+          log.find("Expected")!=log.npos&&log.find("Received")!=log.npos&&
+          first!=log.npos&&log.find(alphabet,first+alphabet.size())!=log.npos))
+        throw std::runtime_error("Incorrect Morse receive report\n"+log);
+    const auto settle=std::chrono::steady_clock::now()+300ms;
+    until(controller,"checking stable Morse report",[&]{return std::chrono::steady_clock::now()>=settle;});
+    check(controller.field(F::legacy_suite_log).text==log,"Completed Morse log changed after polling");
+
+    const auto request_save=[&] {
+        controller.activate(C::legacy_suite_save);
+        const auto services=controller.take_services();
+        const auto found=std::ranges::find(services,ui::ServiceKind::save_file,&ui::ServiceRequest::kind);
+        check(found!=services.end(),"Morse log did not request a save destination");
+        return found->id;
+    };
+    const auto path=directory.path/"morse-report.txt";
+    const auto read=[&] {
+        std::ifstream file(path,std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(file),{});
+    };
+    auto id=request_save();
+    controller.complete_service({id,false,path.string(),{},true});
+    const auto completions=controller.take_service_completions();
+    check(completions.size()==1&&completions[0].id==id&&completions[0].error.empty(),
+          "Morse export did not acknowledge the write");
+    const auto saved=read();
+    check(saved==log,"Saved Morse report omitted the displayed log");
+    // Distinguish an exclusive-create failure from rewriting identical bytes.
+    {std::ofstream file(path,std::ios::binary|std::ios::app);file<<"existing file marker\n";}
+    const auto existing=read();
+    id=request_save();
+    controller.complete_service({id,false,path.string(),{}});
+    check(read()==existing,"Saving the Morse log overwrote an existing file");
+    id=request_save();
+    controller.complete_service({id,true,{},{}});
+    check(read()==existing,"Cancelling Morse log save changed the file");
+    controller.close();
+    until(controller,"closing Morse report controller",[&]{return controller.ready_to_close();});
+
+    // Silence is a genuine captured signal with no decoded letters. A failed
+    // round must be logged and the next round must start until Stop is used.
+    fixture::suite_loopback=2;clear_output();
+    legacy_ui::Controller repeat([]{return true;});
+    repeat.selected(true);repeat.suite_page(true);
+    until(repeat,"starting silent suite microphone",[]{return fixture::inputs==1;});
+    repeat.toggle(F::legacy_suite_test_to_fail,true);
+    repeat.activate(C::legacy_suite_60);
+    until(repeat,"waiting for two failed Morse rounds",[&] {
+        const auto& text=repeat.field(F::legacy_suite_log).text;
+        const auto failure=text.find("FAIL");
+        return failure!=text.npos&&text.find("FAIL",failure+4)!=text.npos;
+    },35s);
+    check(repeat.enabled(C::legacy_suite_stop),"Test to Fail stopped on its first failure");
+    repeat.activate(C::legacy_suite_stop);
+    const auto stopped=repeat.field(F::legacy_suite_log).text;
+    check(repeat.field(F::legacy_suite_status).text.starts_with("Stopped")&&
+          stopped.find("FAIL")!=stopped.npos&&stopped.find("60 WPM")!=stopped.npos,
+          "Stopping Test to Fail discarded its failed rounds");
+    const auto stopped_at=std::chrono::steady_clock::now()+300ms;
+    until(repeat,"checking stopped Morse suite",[&]{return std::chrono::steady_clock::now()>=stopped_at;});
+    check(repeat.field(F::legacy_suite_log).text==stopped&&!fixture::outputs,
+          "Morse Test to Fail restarted after Stop");
+    repeat.close();
+    until(repeat,"closing repeated Morse report",[&]{return repeat.ready_to_close();});
     clear_output();
 }
 void exercise_verified_replay(datapump::gui::legacy_ui::Controller& rx,std::string_view expected_profile) {
@@ -1123,6 +1279,7 @@ int main(int argc,char** argv) {
         if(argc==2&&std::string_view(argv[1])=="--morse-suite") {
             replace_input({});fixture::accelerated=true;
             morse_suite_live();fixture::accelerated=false;
+            morse_suite_reporting();
             std::cout<<"Legacy Morse suite and off-channel waterfall checks passed\n";
             return 0;
         }

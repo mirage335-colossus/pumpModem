@@ -3,8 +3,10 @@
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/clock.hpp"
 #include "datapump/legacy/frequencies.hpp"
+#include <chrono>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,9 @@ struct MonitorSnapshot {
     // Number of 8 kHz samples published for this segment. A decoder event
     // may briefly precede publication of the PCM block containing it.
     std::uint64_t sample_end=0;
+    // Steady-clock origin of this segment's 8 kHz sample clock. May be
+    // unavailable for a queued historical segment or before capture starts.
+    std::optional<std::chrono::steady_clock::time_point> sample_origin={};
 };
 // Observes an existing capture owner. It never opens or controls an audio
 // device. The observer copies a bounded block and never waits for DSP work.

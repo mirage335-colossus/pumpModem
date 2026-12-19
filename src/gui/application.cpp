@@ -740,6 +740,7 @@ std::vector<ui::ServiceCompletion> Application::take_service_completions() {
     collect(impl_->controller.take_service_completions(),ui::ScreenScope::regular);
     collect(impl_->fast_controller.take_service_completions(),ui::ScreenScope::fast);
     collect(impl_->matrix_controller.take_service_completions(),ui::ScreenScope::matrix);
+    collect(impl_->legacy_controller.take_service_completions(),ui::ScreenScope::legacy);
     return result;
 }
 std::vector<ui::ServiceRequest> Application::take_services() {
