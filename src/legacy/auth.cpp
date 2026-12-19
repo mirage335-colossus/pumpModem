@@ -643,7 +643,7 @@ ReceiveResult Keyring::receive(std::string_view line,bool receive_keys) {
             if(w.kind=='T') {
                 out.text=w.text;
                 out.notice=p.find(w.signer)?"Signature failed. Showing unauthenticated text.":
-                    "Signer key is not loaded. Showing unauthenticated text.";
+                    "Signer key is not loaded. Check Web of trust.";
             } else out.notice="Legacy signature verification failed";
             return out;
         }

@@ -325,12 +325,12 @@ std::size_t Waterfall::history_size() const {return frame_->rows.size();}
 bool Waterfall::scroll(int pages) {
     const int limit=(maximum()+page_rows-1)/page_rows;
     const int delta=std::clamp(pages,-limit,limit)*page_rows;
-    return seek(position()-delta);
+    return seek(position()+delta);
 }
 int Waterfall::maximum() const {return frame_->maximum();}
-int Waterfall::position() const {return maximum()-frame_->offset;}
+int Waterfall::position() const {return frame_->offset;}
 bool Waterfall::seek(int position) {
-    const int limit=maximum(),next=limit-std::clamp(position,0,limit);
+    const int next=std::clamp(position,0,maximum());
     if(next==frame_->offset)return false;
     auto updated=std::make_shared<Frame>(*frame_);
     if(!frame_->offset&&next) {
@@ -340,7 +340,7 @@ bool Waterfall::seek(int position) {
     if(!next)updated->arrange();
     frame_=std::move(updated);++revision_;return true;
 }
-bool Waterfall::live() {return seek(maximum());}
+bool Waterfall::live() {return seek(0);}
 void Waterfall::clear() {
     auto next=std::make_shared<Frame>();
     next->carrier_hz=frame_->carrier_hz;
@@ -353,7 +353,7 @@ void Waterfall::clear() {
     ++revision_;
 }
 std::size_t Waterfall::pages_back() const {return (frame_->offset+history_capacity-1)/history_capacity;}
-bool Waterfall::can_scroll_back() const {return position()>0;}
+bool Waterfall::can_scroll_back() const {return position()<maximum();}
 std::string Waterfall::caption() const {
     if(frame_->offset&&frame_->offset>=int(frame_->rows.size()))return "Message continuation · no older audio";
     if(frame_->rows.empty())return "Waiting for audio · 0–4 kHz";

@@ -90,7 +90,7 @@ void falling_letters() {
     const auto live=paint(plot.source(),400,297);
     check(match(live,141,11,'D')&&match(live,141,19,'C')&&match(live,141,35,'B')&&match(live,141,59,'A'),
           "Arrival order or spacing changed across a batched decode");
-    check(plot.seek(plot.maximum()-8)&&paint(plot.source(),400,297).pixels()==pair.pixels(),
+    check(plot.seek(8)&&paint(plot.source(),400,297).pixels()==pair.pixels(),
           "Looking back did not recover the letters at their original audio rows");
     advance(4);line.text+="E";++line.updates;plot.overlay(1500,{line});
     check(paint(plot.source(),400,297).pixels()==pair.pixels(),"Newly arriving text disturbed inspection");
@@ -230,7 +230,7 @@ void long_messages() {
         check(maximum==96*count-1,"Overlapping messages did not get independent reading intervals");
         const int x=int(std::lround(1500.*(width-1)/4000.));
         for(int offset=0;offset<96;++offset) {
-            compact_plot.seek(maximum-offset);
+            compact_plot.seek(offset);
             const auto image=paint(compact_plot.source(),width,height);
             int n=0;
             for(int y=9;y+11<height;++y) {
@@ -270,7 +270,7 @@ void long_messages() {
         }
         busy.overlay(1500,lines);
         for(int i=0;i<count;++i)for(int j=0;j<96;++j) {
-            busy.seek(busy.maximum()-i*96-j);
+            busy.seek(i*96+j);
             const auto target=busy.hit(137,12,365,150);
             check(target&&target->key==lines[i].key&&match(paint(busy.source(),365,150),128,11,"ABZ"[(95-j+i)%3]),
                   "A completely occluded message was not fully recoverable by scrolling");
@@ -280,10 +280,10 @@ void long_messages() {
     check(match(first,141,11,'Z')&&match(first,141,19,'B')&&!match(first,141,11,'A'),
         "The newest character must enter above earlier letters");
     const int range=plot.maximum();
-    check(range>0&&plot.position()==range,"Long signed text did not create scrollback");
+    check(range>0&&plot.position()==0,"Long signed text did not create scrollback");
     for(unsigned at:{64U,256U,4096U,8191U}) {
         const unsigned age=8191-at;
-        plot.seek(range-int(age/96)*96);
+        plot.seek(int(age/96)*96);
         const auto image=paint(plot.source(),400,800);
         const unsigned top=11+8*(age%96);
         check(match(image,141,top,'Z'),"A continuation glyph was clipped, replaced or reordered");
@@ -291,8 +291,8 @@ void long_messages() {
         check(hit&&hit->key==message.key&&hit->text==message.text&&hit->serial==message.serial,
             "A continuation lost the original message or signer");
     }
-    check(plot.seek(0)&&match(paint(plot.source(),400,800),141,11,'A')&&
-          plot.position()==0&&plot.caption().find("no older audio")!=std::string::npos,
+    check(plot.seek(range)&&match(paint(plot.source(),400,800),141,11,'A')&&
+          plot.position()==range&&plot.caption().find("no older audio")!=std::string::npos,
           "Message-only history presented as recorded audio");
     const auto last=plot.source();
     message.visible=false;plot.overlay(1500,{message});
@@ -308,9 +308,9 @@ void long_messages() {
     const auto last_strip=plot.hit(10,315,22,320);
     check(pixel(narrow,10,315,0,114,178)&&last_strip&&last_strip->text==message.text,
           "A crowded plot silently cut off a signed message or lost the overflow target");
-    check(plot.seek(range-38)&&match(paint(plot.source(),22,320),2,11,'Z'),
+    check(plot.seek(38)&&match(paint(plot.source(),22,320),2,11,'Z'),
           "A single-strip viewport lost the first character beyond its capacity");
-    check(plot.seek(range-1)&&plot.position()==range-1,"Scrollbar ignored a one-row step");
+    check(plot.seek(1)&&plot.position()==1,"Scrollbar ignored a one-row step");
     const auto scrolled=paint(plot.source(),400,800);
     check(match(scrolled,141,11,'B'),"A one-row scroll lost the portion beginning above the viewport");
     plot.live();
@@ -337,14 +337,14 @@ void history() {
     old.updates=1;
     plot.overlay(1500,{old});
     push(101,200);
-    check(plot.can_scroll_back()&&plot.scroll(1)&&plot.pages_back()==1,"Could not scroll one page");
+    check(plot.position()==0&&plot.can_scroll_back()&&plot.scroll(1)&&plot.position()==96&&plot.pages_back()==1,"Could not scroll one page");
     check(plot.caption().find("History")!=std::string::npos,"History state is not visible");
     auto hit=plot.hit(145,25,400,320);
     check(hit&&hit->key=="signer","Historical signer hit failed");
     const auto snapshot=paint(plot.source(),400,320).pixels();
     const auto revision=plot.revision();
     push(201,205);
-    check(plot.pages_back()==2&&plot.revision()>revision,"Historical view did not remain anchored");
+    check(plot.position()==101&&plot.pages_back()==2&&plot.revision()>revision,"Historical view did not remain anchored");
     check(snapshot==paint(plot.source(),400,320).pixels(),"Incoming audio moved the historical viewport");
     hit=plot.hit(145,25,400,320);
     check(hit&&hit->key=="signer","Historical hit moved after new audio");
@@ -366,7 +366,7 @@ void history() {
     // The oldest message can extend past the last whole page of audio.
     check(plot.maximum()==1095,"An old message's tail was clamped to the audio boundary");
     for(int i=0;i<96;++i) {
-        plot.seek(95-i);
+        plot.seek(1000+i);
         const auto label=plot.hit(145,12,400,320);
         check(label&&label->key==oldest.key,"Oldest annotation was cut off at the audio boundary");
     }

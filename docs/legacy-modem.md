@@ -29,9 +29,10 @@ signals. Click or hover over any strip to select the same message.
 key and the shared waterfall history. Reception continues. Sent text,
 your draft, tuning, keys and World map reports stay in place.
 
-Drag the scrollbar up for older rows or down to the bottom to follow live
+Drag the scrollbar down for older rows or back to the top to follow live
 audio. The Console and monitor share the same position. The mouse wheel
 and the Console's **Older** and **Newer** buttons move a page at a time.
+Wheel down to see older signals and up for newer ones.
 **Live** returns to the newest page and reveals messages received while
 you were reading history. A scrolled view stays on the same rows until
 they age out. The ring holds ten previous pages of audio plus 96 live
@@ -91,7 +92,7 @@ FLTK and Rev provide a detached window. Web views use a popup or a separate
 view in the original page if popups are blocked. Single-surface terminal and
 framebuffer adapters use a monitor view with a return action. In these
 two views, Tab to the scrollbar and use Up/Down for individual rows,
-Page Up/Page Down for pages, Home for the oldest view and End for live.
+Page Up/Page Down for pages, Home for live and End for the oldest view.
 The browser does not get host filesystem access for Legacy keys.
 
 ## Calling frequencies and receive-only signals
@@ -148,8 +149,17 @@ the on-screen straight key, or
 focus it and hold **Space**. Release to end the mark. The speed sets
 the dot and dash timing shown beside the key. Watch the current dots
 and dashes, then pause to see the decoded character. **Dot** and **Dash**
-also work on terminals that cannot deliver key-up events. **Clear practice**
-resets only the local exercise.
+also work on terminals that cannot deliver key-up events.
+
+Compare **From key timing** with **Decoded from audio**. The first readout
+uses the key presses and chosen speed. The practice waterfall passes the
+generated audio through the same signal browser used by Live RX, even
+with the speakers off. The red marker follows the chosen pitch. Key a
+few letters such as `SOS` and leave a pause for acquisition. A single
+mark may only appear in the timing readout. Uneven spacing can give
+different results in the two readouts. Scroll down for earlier practice
+audio and return to the top to follow the key. **Clear practice** resets
+the local text, labels and history without changing the Console.
 
 Practice starts silent at 15 WPM and 700 Hz. Select speakers or headphones
 and enable **Local sidetone** to hear the key. Keep the output away from
@@ -241,6 +251,15 @@ Treat the orange text and its labels as unverified. The receiver appends
 the independently recovered message, even if it matches the preview.
 Only a verified message from a trusted key gets the blue and white style.
 **Block Unsigned** hides received wire text while keeping that verified copy.
+
+The readout below the transcript keeps the last signature check with
+its mode and audio frequency. A verified result names the public key.
+For a missing signer, check that the receiving instance has the sender's
+trusted `.pub` file in **Web of trust**. **Receive Signed Public Keys**
+controls key announcements. Leave it off to verify chat with existing keys.
+If the readout reports incomplete or damaged data, wait for the end of
+the transmission and a few seconds of quiet before requesting a repeat.
+An intact preview alone cannot authenticate the message.
 
 Signed chat is limited to 8192 bytes, ordinary drafts to 32768 bytes and the
 transcript to 65536 bytes. A signature is 200 bytes before error correction

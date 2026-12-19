@@ -35,8 +35,8 @@ It preserves sent text, drafts, tuning, keys and map reports.
 Each letter enters at the top and descends with its signal.
 Later letters appear above it. Read a vertical strip from bottom to top.
 Batch decoding makes the alignment approximate.
-The Console and monitor share a scroll position. Drag the scrollbar up
-to review earlier rows or to the bottom to follow live audio.
+The Console and monitor share a scroll position. Drag the scrollbar down
+to review earlier rows or to the top to follow live audio.
 Older, Newer and Live navigate up to ten previous pages of audio.
 The estimated airtime includes signed framing when enabled. Device buffering
 and waiting for an FT slot take additional time.
@@ -56,6 +56,8 @@ and receive latency is uncalibrated. Never synchronize from a recording.
 Enable Developer mode to open Morse practice.
 Hold the straight key with the mouse or focus it and
 hold Space. Select a local output before enabling sidetone. Keep VOX off.
+The practice waterfall decodes the generated tone even in silent practice.
+Compare Decoded from audio with From key timing after sending several letters.
 .PP
 The Web of trust tab manages separate Legacy keys. PSK and Olivia can send
 signed text and public keys using the operator's amateur callsign.
@@ -63,6 +65,8 @@ The native application refreshes the key directory automatically.
 Signatures provide authentication only. Chat is sent as readable text
 followed by a labelled, error-corrected signature record.
 The transcript retains the encoded text and shows a verified copy separately.
+The field below it shows the latest signature result. Check Web of trust
+for the sender's public key if the signer is missing.
 Block Unsigned hides unverified received text, including these records.
 .PP
 World map plots received grid locators and QTH coordinates offline.

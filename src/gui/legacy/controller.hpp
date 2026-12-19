@@ -15,6 +15,7 @@ public:
     void practice_page(bool);
     void scroll_history(int pages);
     void seek_history(int position);
+    void seek_practice(int position);
     audio::CaptureMonitor observer() const;
     bool monitor_open() const;
     void close_monitor();
@@ -42,6 +43,9 @@ public:
     void report_error(std::string);
     std::uint64_t revision() const;
     BitmapSource bitmap() const;
+    BitmapSource practice_bitmap() const;
+    std::uint64_t practice_revision() const;
+    std::string practice_caption() const;
     BitmapSource map_bitmap() const;
     std::uint64_t map_revision() const;
     std::string map_caption() const;

@@ -69,8 +69,10 @@ void legacy_compact_geometry() {
         const auto device=layout[Slot::legacy_device];
         const auto squelch=layout[Slot::legacy_squelch];
         const auto volume=layout[Slot::legacy_volume];
+        const auto verification=layout[Slot::legacy_verification];
         check(transcript.x==margin&&draft.x==margin&&transcript.w==draft.w&&
-              transcript.y==258&&draft.y==transcript.y+transcript.h+24&&
+              transcript.y==258&&verification.x==margin&&verification.w==draft.w&&
+              verification.y>transcript.y+transcript.h&&draft.y==verification.y+verification.h+24&&
               draft.h>=70&&draft.h<=150&&draft.y+draft.h==size.h-104,
               "Legacy text panes must share a compact left column with a clear title gap");
         const auto hovered=layout[Slot::legacy_hovered_key],quarantine=layout[Slot::legacy_quarantine_key];
@@ -108,9 +110,18 @@ void legacy_compact_geometry() {
                              Slot::legacy_dial,Slot::legacy_sideband,Slot::legacy_rf_detail,Slot::legacy_practice_help,
                              Slot::legacy_practice_wpm,Slot::legacy_practice_pitch,Slot::legacy_practice_device,
                              Slot::legacy_practice_audio,Slot::legacy_practice_key,Slot::legacy_practice_dot,Slot::legacy_practice_dash,
-                             Slot::legacy_practice_clear,Slot::legacy_practice_marks,Slot::legacy_practice_text,Slot::legacy_practice_status})
+                             Slot::legacy_practice_clear,Slot::legacy_practice_marks,Slot::legacy_practice_text,Slot::legacy_practice_status,
+                             Slot::legacy_verification,Slot::legacy_practice_decoded,Slot::legacy_practice_waterfall,Slot::legacy_practice_scroll})
             check(contains(size,layout[slot])&&layout[slot].w>0&&layout[slot].h>0,
                   "Legacy control falls outside its compact, default, or maximized window");
+        const auto timing=layout[Slot::legacy_practice_text],decoded=layout[Slot::legacy_practice_decoded],
+            practice_plot=layout[Slot::legacy_practice_waterfall],practice_scroll=layout[Slot::legacy_practice_scroll];
+        check(timing.y+timing.h<=decoded.label_above().y&&decoded.x+decoded.w<practice_plot.x&&
+              practice_plot.y==timing.y&&decoded.y+decoded.h==practice_plot.y+practice_plot.h&&
+              practice_scroll.x>practice_plot.x+practice_plot.w&&practice_scroll.h==practice_plot.h&&
+              practice_scroll.y==practice_plot.y&&practice_scroll.x+practice_scroll.w==size.w-margin&&
+              practice_scroll.y+practice_scroll.h<layout[Slot::legacy_practice_status].y,
+              "Practice readouts, waterfall and history must stay separate");
         const auto list=layout[Slot::legacy_key_list],notice=layout[Slot::legacy_key_notice];
         check(list.h>=170&&list.y+list.h<=notice.label_above().y&&
               notice.y+notice.h<layout[Slot::legacy_approve_key].y&&

@@ -79,6 +79,7 @@ struct Keys::Impl {
     std::deque<legacy::auth::KeyOffer> offers;
     std::string hovered,signature_issue;
     bool available=true,allow_mutation=true,can_sign=true,closing=false,working=false,dirty=false,verifying=false;
+    bool refresh_identity=false;
     bool scanning=false;
     std::chrono::steady_clock::time_point next_scan=std::chrono::steady_clock::now()+std::chrono::milliseconds(200);
     std::uint64_t mutation=0;
@@ -134,6 +135,12 @@ struct Keys::Impl {
         const auto found=std::find_if(keys.begin(),keys.end(),[&](const auto& key){return key.filename==filename;});
         return found==keys.end()?nullptr:&*found;
     }
+    bool same_inventory(const std::vector<KeyInfo>& other) const {
+        return std::ranges::equal(keys,other,[](const auto& a,const auto& b) {
+            return a.id==b.id&&a.filename==b.filename&&a.callsign==b.callsign&&
+                a.has_private==b.has_private&&a.trusted==b.trusted;
+        });
+    }
     const KeyInfo* identity() const {
         const auto* key=find(f(F::legacy_identity).selected);return key&&key->has_private?key:nullptr;
     }
@@ -171,8 +178,8 @@ struct Keys::Impl {
         std::erase_if(checked,[&](const auto& id){return !find(id);});
         if(!find_file(list.selected))list.selected.clear();
         f(F::legacy_cipher).text=keys.empty()?"":std::string(legacy::auth::scheme);
-        if(const auto* key=find(hovered))f(F::legacy_hovered_key).text=key->filename;
-        else if(!hovered.empty())f(F::legacy_hovered_key).text.clear();
+        if(const auto* key=find(hovered);key&&key->trusted)f(F::legacy_hovered_key).text=key->filename;
+        else if(!hovered.empty()) {hovered.clear();f(F::legacy_hovered_key).text.clear();}
     }
     void refresh() {
         const bool edit=available&&!closing&&!working&&allow_mutation;
@@ -437,7 +444,10 @@ bool Keys::poll(bool watch_directory) {
             }
         }
     }
-    if(p.dirty&&!p.working&&!p.closing) {
+    // A key announcement can be followed immediately by chat from the
+    // newly endorsed signer. Let verification publish its current inventory
+    // before a pending import refresh takes ownership of the key list.
+    if(p.dirty&&!p.working&&!p.verifying&&!p.closing) {
         auto source=p.ring;p.dirty=false;
         p.launch("Refreshing Legacy public keys…",[source](Impl::Result& out,std::stop_token stop) {
             if(stop.stop_requested())return;
@@ -450,12 +460,9 @@ bool Keys::poll(bool watch_directory) {
         auto& update=scanned->result;
         if(!p.closing&&p.available&&!p.working&&!p.verifying&&scanned->mutation==p.mutation&&update.ring&&
             (p.directory.empty()||update.ring==p.ring)) {
-            const bool different=p.directory!=update.directory||p.keys.size()!=update.keys.size()||
-                !std::equal(p.keys.begin(),p.keys.end(),update.keys.begin(),[](const auto& a,const auto& b) {
-                    return a.id==b.id&&a.filename==b.filename&&a.callsign==b.callsign&&
-                        a.has_private==b.has_private&&a.trusted==b.trusted;
-                });
+            const bool different=p.refresh_identity||p.directory!=update.directory||!p.same_inventory(update.keys);
             if(different) {
+                p.refresh_identity=false;
                 const bool initially_opened=p.directory.empty();
                 p.cancel_confirmation();p.ring=std::move(update.ring);p.keys=std::move(update.keys);
                 p.directory=std::move(update.directory);p.rebuild();changed=true;
@@ -494,6 +501,15 @@ void Keys::hover(std::string_view id) {
     p.cancel_confirmation();p.hovered=key->id;p.f(F::legacy_hovered_key).text=key->filename;p.refresh();
 }
 bool Keys::trusted(std::string_view id) const {const auto* key=impl_->find(id);return key&&key->trusted;}
+bool Keys::update_inventory(std::vector<KeyInfo> current) {
+    auto& p=*impl_;
+    if(p.closing||p.working||p.directory.empty()||p.same_inventory(current))return false;
+    // The normal scan also infers the callsign from private files and
+    // updates airtime estimates. Let it do that even if the list now agrees.
+    p.refresh_identity=true;
+    p.cancel_confirmation();p.keys=std::move(current);p.rebuild();p.refresh();
+    return true;
+}
 void Keys::received(const legacy::auth::ReceiveResult& result) {
     auto& p=*impl_;if(p.closing)return;
     if(result.key_imported)p.dirty=true;

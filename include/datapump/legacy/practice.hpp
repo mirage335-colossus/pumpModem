@@ -1,7 +1,10 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <span>
 #include <string>
 
 namespace datapump::legacy {
@@ -10,6 +13,10 @@ namespace datapump::legacy {
 class MorsePractice {
 public:
     using Clock=std::chrono::steady_clock;
+    // A single producer supplies 8 kHz PCM and the time just past its last
+    // sample. Empty PCM with rate 8000 starts a segment, and rate 0 ends it.
+    // The callback must be nonblocking and safe on the playback thread.
+    using Observer=std::function<void(std::span<const float>,std::uint32_t,Clock::time_point)>;
     MorsePractice();
     ~MorsePractice();
     MorsePractice(const MorsePractice&)=delete;
@@ -21,6 +28,10 @@ public:
     // Enter one explicit element, useful for dot/dash keyboard buttons.
     void element(bool dash,Clock::time_point now=Clock::now());
     void clear();
+    // Set or remove the observer while playback is stopped. Silent practice
+    // advances on key/element/tick calls, and includes the gaps between marks.
+    // Changing the observer ends any preceding segment.
+    void observe(Observer observer,Clock::time_point now=Clock::now());
     std::string text() const;
     std::string marks() const;
     bool down() const;

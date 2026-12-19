@@ -109,6 +109,7 @@ enum class Slot {
     legacy_practice_key, legacy_practice_dot, legacy_practice_dash, legacy_practice_clear,
     legacy_practice_marks, legacy_practice_text, legacy_practice_status, legacy_practice_help,
     legacy_console_dial, legacy_history_scroll,
+    legacy_practice_decoded, legacy_practice_waterfall, legacy_practice_scroll, legacy_verification,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -749,7 +750,9 @@ struct DesktopLayout {
         const int legacy_draft_y=legacy_body_bottom-legacy_draft_height;
         legacy_row(height-80,{{Slot::legacy_device,legacy_width-350},
                    {Slot::legacy_mono,140},{Slot::legacy_squelch,190}});
-        out[Slot::legacy_transcript]={margin,legacy_body_y,legacy_text_width,legacy_draft_y-draft_label_gap-legacy_body_y};
+        const int verification_y=legacy_draft_y-draft_label_gap-field_height;
+        out[Slot::legacy_transcript]={margin,legacy_body_y,legacy_text_width,verification_y-3-legacy_body_y};
+        out[Slot::legacy_verification]={margin,verification_y,legacy_text_width,field_height};
         out[Slot::legacy_text]={margin,legacy_draft_y,legacy_text_width,legacy_draft_height};
         constexpr int history_bar_width=18;
         out[Slot::legacy_waterfall]={legacy_plot_x,legacy_body_y,legacy_plot_width-history_bar_width-2,legacy_body_bottom-legacy_body_y-88};
@@ -814,7 +817,13 @@ struct DesktopLayout {
         out[Slot::legacy_practice_dash]={width-margin-145,190,145,78};
         out[Slot::legacy_practice_marks]={margin,300,legacy_width-180,field_height};
         out[Slot::legacy_practice_clear]={width-margin-170,300,170,action_height};
-        out[Slot::legacy_practice_text]={margin,357,legacy_width,height-414};
+        const int practice_height=height-414,practice_width=(legacy_width-legacy_gap)*42/100;
+        const int practice_half=(practice_height-30)/2;
+        const int practice_x=margin+practice_width+legacy_gap;
+        out[Slot::legacy_practice_text]={margin,357,practice_width,practice_half};
+        out[Slot::legacy_practice_decoded]={margin,387+practice_half,practice_width,practice_height-practice_half-30};
+        out[Slot::legacy_practice_waterfall]={practice_x,357,width-margin-practice_x-history_bar_width-2,practice_height};
+        out[Slot::legacy_practice_scroll]={width-margin-history_bar_width,357,history_bar_width,practice_height};
         out[Slot::legacy_practice_status]={margin,height-42,legacy_width,26};
         // Generic document/fixture fallback. Modem applications pass their
         // own page viewport without changing the surviving slotted controls.

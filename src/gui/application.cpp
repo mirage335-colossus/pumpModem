@@ -347,6 +347,7 @@ void Application::scroll(const ui::Control& declaration,int position,bool draggi
     if(declaration.kind!=ui::Kind::scrollbar||!accepts_input(declaration))return;
     if(declaration.field==ui::Field::matrix_history_scroll)impl_->matrix_controller.scroll_history(position,dragging);
     else if(declaration.field==ui::Field::legacy_history_scroll)impl_->legacy_controller.seek_history(position);
+    else if(declaration.field==ui::Field::legacy_practice_scroll)impl_->legacy_controller.seek_practice(position);
 }
 void Application::activate(ui::Command command) {
     if(closing())return;
@@ -394,8 +395,11 @@ void Application::press(const ui::Control& declaration,bool down) {
         if(accepts_input(declaration))activate(declaration.command);
     } else activate(declaration.release);
 }
-void Application::scroll_detached_monitor(int pages) {
-    if(accepts_surface(0)&&impl_->legacy_controller.monitor_open())impl_->legacy_controller.scroll_history(pages);
+void Application::scroll_detached_monitor(int wheel) {
+    // Adapters report positive wheel motion for up. The newest row is
+    // at the top, so a downward wheel step goes one page into history.
+    if(wheel&&accepts_surface(0)&&impl_->legacy_controller.monitor_open())
+        impl_->legacy_controller.scroll_history(wheel>0?-1:1);
 }
 void Application::seek_detached_monitor(int position) {
     if(accepts_surface(0)&&impl_->legacy_controller.monitor_open())impl_->legacy_controller.seek_history(position);
@@ -857,6 +861,11 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         return view;
     }
     if(control.scope==ui::ScreenScope::legacy) {
+        if(control.bitmap==ui::Bitmap::legacy_practice_waterfall) {
+            BitmapPresentation view;view.source=impl_->legacy_controller.practice_bitmap();
+            view.revision=impl_->legacy_controller.practice_revision();
+            view.title=control.label;view.caption=impl_->legacy_controller.practice_caption();return view;
+        }
         if(control.bitmap==ui::Bitmap::legacy_map) {
             BitmapPresentation view;view.source=impl_->legacy_controller.map_bitmap();
             view.revision=impl_->legacy_controller.map_revision();

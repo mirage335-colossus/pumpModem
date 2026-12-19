@@ -1,11 +1,13 @@
 #include "datapump/received_text.hpp"
 #include "legacy/controller.hpp"
 #include "datapump/legacy/modem.hpp"
+#include "datapump/legacy/practice.hpp"
 #include "datapump/legacy/auth.hpp"
 #include "datapump/legacy/fec.hpp"
 #include "datapump/legacy/browser.hpp"
 #include "datapump/audio.hpp"
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <iostream>
 #include <filesystem>
@@ -13,6 +15,7 @@
 #include <cmath>
 #include <mutex>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <sstream>
 #include <thread>
@@ -28,6 +31,9 @@ std::atomic<datapump::audio::ChannelMode> channels=datapump::audio::ChannelMode:
 std::atomic<double> gain=1.0;
 std::atomic<bool> exclusive=false;
 std::atomic<bool> accelerated=false,interactive=false;
+std::atomic<bool> pause_sidetone=false,sidetone_paused=false;
+std::atomic<unsigned> sidetone_frames=40;
+std::atomic<bool> signed_modes=false;
 std::string device;
 }
 namespace datapump::audio {
@@ -43,7 +49,7 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
         // Feed 50 ms blocks at 2.5x for the signed test, including silence.
         // Accelerating the trailing silence to 25x can evict the last
         // message samples before the browser reaches the line delimiter.
-        std::this_thread::sleep_for(fixture::accelerated?20ms:2ms);
+        std::this_thread::sleep_for(fixture::signed_modes?5ms:fixture::accelerated?20ms:2ms);
     }
     --fixture::inputs;
 }
@@ -51,8 +57,13 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
     fixture::channels=channels;
     ++fixture::outputs;if(fixture::inputs)fixture::overlap=true;
     const bool local_key=fixture::interactive;
-    if(format)format({rate,rate,3900,4096});std::vector<float> block(local_key?rate/200:137);
+    if(format)format({rate,rate,3900,4096});std::vector<float> block(local_key?fixture::sidetone_frames.load():137);
     while(!stop.stop_requested()) {
+        if(local_key&&fixture::pause_sidetone) {
+            fixture::sidetone_paused=true;
+            while(fixture::pause_sidetone&&!stop.stop_requested())std::this_thread::sleep_for(1ms);
+            fixture::sidetone_paused=false;
+        }
         const auto n=source(block);if(!n)break;
         {std::lock_guard lock(fixture::mutex);fixture::output.insert(fixture::output.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));}
         if(local_key)std::this_thread::sleep_for(5ms);
@@ -137,6 +148,33 @@ template<class F> void until(datapump::gui::legacy_ui::Controller& controller,co
     }
     controller.poll();
 }
+void buffered_practice(datapump::gui::legacy_ui::Controller& controller) {
+    using datapump::legacy::MorsePractice;
+    // Both edges of each tap are queued before the first request. A release
+    // must not cancel a tap that hasn't started to sound. Check the nominal
+    // 5 ms callback and a device that requests 64 ms at once.
+    for(const auto frames:{40u,512u}) {
+        clear_output();fixture::pause_sidetone=true;fixture::sidetone_frames=frames;
+        MorsePractice practice;practice.configure(20,800);practice.start_audio("speakers");
+        until(controller,"pausing practice before playback",[&]{return fixture::sidetone_paused.load();});
+        const auto at=MorsePractice::Clock::now()-1s;
+        practice.key(true,at);practice.key(false,at+60ms);
+        practice.key(true,at+120ms);practice.key(false,at+300ms);
+        practice.element(false,at+360ms);practice.element(true,at+360ms);
+        fixture::pause_sidetone=false;
+        until(controller,"playing queued practice marks",[&]{return recorded_output().size()>=5600;});
+        practice.stop_audio();
+        const auto audio=recorded_output();
+        const auto tone=[&](unsigned begin,unsigned end) {
+            const auto samples=std::span(audio).subspan(begin,end-begin);
+            return std::ranges::any_of(samples,[](float v){return std::abs(v)>.04f;});
+        };
+        check(tone(40,440)&&!tone(520,920)&&tone(1000,2360)&&!tone(2440,2840)&&
+              tone(2920,3320)&&!tone(3400,3800)&&tone(3880,5240)&&!tone(5320,5600),
+              "Buffered practice lost a tap, an explicit element or its inter-element gap");
+    }
+    fixture::sidetone_frames=40;clear_output();
+}
 void sidetone_device() {
     using namespace datapump::gui;
     using F=ui::Field;using C=ui::Command;
@@ -144,10 +182,51 @@ void sidetone_device() {
     // The mock capture lease is unavailable. Practice uses only the local
     // playback route that the operator explicitly selects.
     legacy_ui::Controller controller([]{return false;});
-    controller.selected(true);controller.practice_page(true);
+    controller.selected(true);buffered_practice(controller);controller.practice_page(true);
     controller.set_devices({{"speakers","Practice speakers"}});
     controller.select(F::legacy_practice_device,"speakers");
     controller.select(F::legacy_practice_pitch,"800");
+    controller.select(F::legacy_practice_wpm,"20");
+    // Exercise the real monitor, including its acquisition threshold. No
+    // playback or microphone is needed to see and decode the practice tone.
+    auto wait=[&](auto duration) {
+        const auto end=std::chrono::steady_clock::now()+duration;
+        until(controller,"advancing practice",[&]{return std::chrono::steady_clock::now()>=end;});
+    };
+    auto send_sos=[&] {
+        wait(300ms);
+        for(const std::string marks:{"...","---","..."}) {
+            for(char mark:marks) {
+                controller.activate(C::legacy_practice_key);
+                wait(mark=='-'?180ms:60ms);
+                controller.activate(C::legacy_practice_release);
+                wait(60ms);
+            }
+            wait(120ms);
+        }
+        until(controller,"decoding practice through the browser",[&]{
+            return controller.field(F::legacy_practice_decoded).text.find("SOS")!=std::string::npos;
+        });
+    };
+    send_sos();
+    check(controller.field(F::legacy_practice_text).text=="SOS"&&
+          controller.field(F::legacy_transcript).text.empty()&&!fixture::outputs&&!fixture::inputs,
+          "Practice used physical audio or leaked into radio traffic");
+    BitmapImage image(800,384);
+    controller.practice_bitmap().paint(full_bitmap_request(800,384,false,true),
+        [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+    const auto& rgb=image.pixels();
+    bool label=false;
+    for(std::size_t i=0;i<rgb.size();i+=3) {
+        const auto x=i/3%800;
+        if(x>=140&&x<=180&&rgb[i]==213&&rgb[i+1]==94&&rgb[i+2]==0)label=true;
+    }
+    check(label,"No decoded CW label near the practice tone");
+    controller.activate(C::legacy_practice_clear);
+    wait(200ms);
+    check(controller.field(F::legacy_practice_decoded).text.empty()&&
+          controller.field(F::legacy_practice_text).text.empty()&&!controller.field(F::legacy_practice_scroll).scroll.maximum,
+          "Clear practice retained old audio or a decoded message");
     controller.toggle(F::legacy_practice_audio,true);
     until(controller,"opening the practice output",[&]{return fixture::outputs==1;});
     {std::lock_guard lock(fixture::mutex);check(fixture::device=="speakers","Practice opened the wrong output");}
@@ -158,8 +237,14 @@ void sidetone_device() {
         const auto audio=recorded_output();
         return std::ranges::count_if(audio,[](auto v){return std::abs(v)>.04;})>=600;
     });
+    // Simulate an output callback that is late while the key is held.
+    // Once the tone is already sounding, release must not replay the stall.
+    fixture::pause_sidetone=true;
+    until(controller,"holding a sidetone callback",[&]{return fixture::sidetone_paused.load();});
+    wait(35ms);
     controller.activate(C::legacy_practice_release);
     const auto released=recorded_output().size();
+    fixture::pause_sidetone=false;
     until(controller,"silencing the local key",[&] {
         const auto audio=recorded_output();
         return audio.size()>released+800&&std::ranges::all_of(std::span(audio).last(400),[](auto v){return v==0;});
@@ -173,15 +258,24 @@ void sidetone_device() {
     const auto audible=[](float value){return std::abs(value)>.003f;};
     const auto first=std::ranges::find_if(audio,audible);
     const auto last=std::ranges::find_if(audio|std::views::reverse,audible);
-    check(first!=audio.end()&&std::size_t(first-audio.begin())<=pressed+80&&
-          std::size_t(last.base()-audio.begin())<=released+80,
-          "Practice added more than 10 ms of queued audio at a key edge");
+    check(first!=audio.end()&&std::size_t(first-audio.begin())<=pressed+80,
+          "Practice added more than 10 ms of queued audio at key down");
+    const auto last_sample=std::size_t(last.base()-audio.begin());
+    if(last_sample>released+80)
+        throw std::runtime_error("Practice exceeded the 80 sample key-up allowance with "+
+                                 std::to_string(last_sample-released)+" queued samples");
     double tone=0,quadrature=0;
     for(std::size_t i=0;i<audio.size();++i) {
         const auto angle=i*2*std::numbers::pi/10.;
         tone+=audio[i]*std::cos(angle);quadrature+=audio[i]*std::sin(angle);
     }
     check(std::hypot(tone,quadrature)>20,"Practice playback did not use the selected pitch");
+    controller.practice_page(true);controller.activate(C::legacy_practice_clear);
+    controller.toggle(F::legacy_practice_audio,true);
+    until(controller,"reopening practice with sidetone",[&]{return fixture::outputs==1;});
+    send_sos();
+    check(fixture::outputs==1&&!fixture::inputs&&controller.field(F::legacy_transcript).text.empty(),
+          "Practice sidetone crossed into radio capture or chat");
     controller.close();until(controller,"closing sidetone controller",[&]{return controller.ready_to_close();});
     clear_output();
 }
@@ -307,14 +401,14 @@ void signed_live() {
           controller.field(F::legacy_map_detail).text.find(peer.filename)!=std::string::npos,
           "Off-tuned signed coordinates were missing, duplicated or attributed to the wrong key");
     const auto history=controller.field(F::legacy_history_scroll).scroll;
-    check(history.maximum>=5&&history.position==history.maximum&&history.page==96,
+    check(history.maximum>=5&&history.position==0&&history.page==96,
           "Received audio did not advance the live history thumb");
-    controller.seek_history(history.maximum-5);
-    check(controller.field(F::legacy_history_scroll).scroll.position==history.maximum-5&&
+    controller.seek_history(5);
+    check(controller.field(F::legacy_history_scroll).scroll.position==5&&
           controller.enabled(C::legacy_live)&&controller.bitmap_title().starts_with("History"),
           "A row-level history seek was rounded to a page");
     controller.activate(C::legacy_live);
-    check(controller.field(F::legacy_history_scroll).scroll.position==history.maximum&&!controller.enabled(C::legacy_live),
+    check(controller.field(F::legacy_history_scroll).scroll.position==0&&!controller.enabled(C::legacy_live),
           "Live did not restore the scrollbar position");
     // The plotted annotation must carry the discovered physical frequency,
     // and clicking it must select that mode and carrier.
@@ -429,6 +523,90 @@ void signed_live() {
     check(!fixture::overlap,"Signed Legacy traffic overlapped capture and playback");
     fixture::accelerated=false;
 }
+void signed_mode_roundtrips() {
+    using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+    TemporaryKeys temporary;
+    const auto sender_dir=temporary.path/"sender",receiver_dir=temporary.path/"receiver";
+    legacy::auth::Keyring sender_keys(sender_dir),receiver_keys(receiver_dir);
+    const auto sender=sender_keys.generate("K1SENDER","2026-12-18");
+    receiver_keys.generate("W2RECEIVER","2026-12-18");
+    std::filesystem::copy_file(sender_dir/sender.filename,receiver_dir/sender.filename);
+    std::string failures;
+    fixture::signed_modes=true;
+    for(const auto* profile:std::array{"qpsk63","olivia4-2000"}) {
+        const std::string body="CQ K1SENDER signed "+std::string(profile)+" 73";
+        replace_input({});clear_output();fixture::accelerated=true;
+        legacy_ui::Controller tx([]{return true;});
+        tx.select(F::legacy_profile,profile);
+        tx.edit(F::legacy_keys_directory,sender_dir.string());
+        tx.selected(true);tx.activate(C::legacy_open_keys);
+        until(tx,"loading sender signing key",[&]{return tx.field(F::legacy_identity).selected==sender.id&&fixture::inputs==1;},60s);
+        tx.toggle(F::legacy_signature,true);
+        check(tx.field(F::legacy_signature).checked,"Signed mode could not enable the sender key");
+        tx.edit(F::legacy_text,body);tx.transmit();
+        until(tx,"transmitting signed mode",[&]{
+            return tx.field(F::legacy_text).text.empty()&&fixture::inputs==1&&tx.command_label()=="Transmit";
+        },60s);
+        auto pcm=recorded_output();
+        check(!pcm.empty(),"Signed mode generated no PCM");
+        tx.close();until(tx,"closing signed sender",[&]{return tx.ready_to_close();},60s);
+
+        // Begin between callback boundaries. Include enough quiet audio for
+        // both the tuned decoder and the independent signal browser to drain.
+        pcm.insert(pcm.begin(),173,0.f);pcm.resize(pcm.size()+24000);
+        replace_input({});fixture::accelerated=false;
+        legacy_ui::Controller rx([]{return true;});
+        rx.select(F::legacy_profile,profile);
+        rx.edit(F::legacy_keys_directory,receiver_dir.string());
+        rx.selected(true);rx.activate(C::legacy_open_keys);
+        until(rx,"loading receiver trust root",[&]{
+            const auto& records=rx.field(F::legacy_key_list).records;
+            return std::ranges::any_of(records,[&](const auto& record) {
+                return record.id==sender.filename;
+            })&&fixture::inputs==1;
+        },60s);
+        replace_input(std::move(pcm));
+        const auto deadline=std::chrono::steady_clock::now()+120s;
+        std::optional<std::chrono::steady_clock::time_point> drained;
+        bool verified=false;
+        while(std::chrono::steady_clock::now()<deadline) {
+            rx.poll();
+            const auto& transcript=rx.field(F::legacy_transcript);
+            verified=std::ranges::any_of(transcript.spans,[&](const auto& span) {
+                return !span.transmitted&&span.key==sender.id&&
+                    transcript.text.substr(span.begin,span.end-span.begin).find(body)!=std::string::npos;
+            });
+            if(verified)break;
+            bool done;
+            {std::lock_guard lock(fixture::mutex);done=fixture::position==fixture::input.size();}
+            if(done&&!drained)drained=std::chrono::steady_clock::now();
+            if(drained&&std::chrono::steady_clock::now()-*drained>5s)break;
+            std::this_thread::sleep_for(2ms);
+        }
+        const auto& transcript=rx.field(F::legacy_transcript);
+        if(verified)check(rx.field(F::legacy_verification).text.find("Verified")!=std::string::npos&&
+                          rx.field(F::legacy_verification).text.find(sender.filename)!=std::string::npos,
+                          "Last signature check omitted the verified sender");
+        const auto preview=std::ranges::any_of(transcript.spans,[&](const auto& span) {
+            return !span.transmitted&&span.key.empty()&&
+                transcript.text.substr(span.begin,span.end-span.begin).find(body)!=std::string::npos;
+        });
+        if(!verified||!preview) {
+            std::ostringstream out;
+            out<<profile<<" verified="<<verified<<" unsigned_preview="<<preview
+               <<" attachment="<<(transcript.text.find("DPF1.-signature-.")!=std::string::npos)
+               <<" delimiter="<<(transcript.text.find('\n',transcript.text.find("DPF1."))!=std::string::npos)
+               <<" status="<<rx.field(F::legacy_status).text
+               <<" keys="<<rx.field(F::legacy_key_notice).text
+               <<" monitor="<<rx.bitmap_caption()<<" text_bytes="<<transcript.text.size();
+            {std::lock_guard lock(fixture::mutex);out<<" input="<<fixture::position<<'/'<<fixture::input.size();}
+            failures+=out.str()+"\n";
+        }
+        rx.close();until(rx,"closing signed receiver",[&]{return rx.ready_to_close();},60s);
+    }
+    fixture::signed_modes=false;fixture::accelerated=false;
+    if(!failures.empty())throw std::runtime_error(failures);
+}
 int main() {
     try {
         using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
@@ -531,7 +709,7 @@ int main() {
         controller.selected(false);until(controller,"leaving Legacy",[&]{return !controller.active();});
         check(!fixture::inputs&&!fixture::outputs,"Leaving Legacy did not close audio");
         controller.close();until(controller,"closing the controller",[&]{return controller.ready_to_close();});
-        sidetone_device();signed_live();
+        sidetone_device();signed_live();signed_mode_roundtrips();
         std::cout<<"Legacy GUI RX/TX, signed traffic, trust, waterfall and detached monitor checks passed\n";
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

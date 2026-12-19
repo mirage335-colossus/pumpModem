@@ -51,13 +51,21 @@ begins `DPF1.` and has no embedded newline or separate final marker. It
 must arrive through the bounded text framing. The signed audio session sends
 three leading and three trailing line feeds. The receiver tries correction at
 the first delimiter and retains up to two isolated CR or LF errors for retries.
-Consecutive delimiters resynchronize the parser. An audio gap, loss of the
-literal prefix or all closing delimiters, or consecutive interior line breaks
-can still prevent delivery. The original comparisons below exclude the
+Consecutive delimiters resynchronize the parser. After three seconds without
+new decoded text on a carrier, the GUI also tries bounded recovery of a
+`DPF1.` attachment with no terminator. It keeps the partial line intact.
+A stalled decoder can look idle, so this only schedules work. It cannot
+declare transmission completion or grant trust. Each line gets at most
+two such attempts, with additional bytes required before the second.
+The original delimiter check still applies when more data arrives.
+The worker must recover the canonical record and verify the signature
+against a trusted key to produce a blue copy. An audio gap, loss of the
+literal prefix, or consecutive interior line breaks can still prevent
+delivery. The original comparisons below exclude the
 session's framing line feeds. The readable comparison includes them.
 The initial literal prefix and the outer line delimiter are outside the
-Reed–Solomon code. Losing either can prevent frame delivery even when the
-remaining byte damage would fit the parity budget.
+Reed–Solomon code. In particular, losing the prefix can prevent frame
+delivery even when the remaining byte damage would fit the parity budget.
 
 The 48-byte parity choice trades some airtime for two recoverable lost
 24-byte groups. With 32 parity bytes, only one such group would fit. Larger
@@ -208,3 +216,41 @@ sequence. Two successes cannot establish a gain from those labels, a
 power reduction or a probability of delivery. The new framing costs 6.312
 seconds in BPSK125 and 7.168 seconds in Olivia over the bare coded record
 for this text. Other signatures, varicode contents and lengths change airtime.
+
+## QPSK63 and Olivia signed reception checks on 18 December 2026
+
+A report of readable text and signature data without a verified copy was
+checked at 1500 and 1637.5 Hz. Separate sender and receiver key stores used
+an explicitly approved sender public key. The production transmitter sent
+the complete 814-character readable frame. Each mode's tuned receiver and
+the automatic browser recovered every byte and verified the actual signed
+message in all eight clean cases. Input began 137 samples into a capture,
+callbacks alternated between 317 and 751 samples, and three seconds of
+silence followed the waveform.
+
+Ten further tuned cases covered both modes at 1500 Hz with the same frame.
+Besides the clean control, two cases used gain 0.1, an echo of amplitude
+0.25 delayed by 73 samples, a low-pass recurrence with coefficient 0.8,
+and DC removal with coefficient 0.015. Gaussian noise before the final
+gain had power 20 or 10 dB below the original signal. Two other cases
+resampled the input by factors 1.0001 and 1.0005 using linear interpolation.
+Every case recovered the exact frame and verified. QPSK63 emitted 17 or
+18 additional bytes in the noisy tail after the complete delimited frame.
+These finite software cases do not qualify a particular microphone,
+speaker, resampler, room, fading path or general success probability.
+
+The permanent `test_legacy_fec` check exercises both modes through the
+automatic browser using independent stores and the same gain, echo and
+filter coefficients, with 20 dB band-limited noise from the existing
+400–3400 Hz fixture. It verifies the recovered canonical bytes against the
+accepted public key and confirms that an unknown key receives no
+authentication. The carrier association uses the existing browser test's
+80 Hz radius. An initial 10 Hz assertion incorrectly rejected a complete
+Olivia frame whose estimated center was 1489.7 Hz. The complete record
+was byte-exact. That assertion failure was unrelated to signature recovery.
+Another early assertion reused the identical packet in one receiver and
+expected a second text presentation. Each mode now uses a separate
+receiver store so the check preserves the intended replay suppression.
+The new tests establish waveform transport and verification for their
+sampled inputs. They do not establish the cause of a separate physical
+audio or GUI failure.

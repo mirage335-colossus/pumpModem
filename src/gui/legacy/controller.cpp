@@ -9,6 +9,7 @@
 #include <cmath>
 #include <deque>
 #include "plots.hpp"
+#include "practice_display.hpp"
 #include "../audio_controls.hpp"
 #include <array>
 #include <optional>
@@ -47,6 +48,7 @@ struct Controller::Impl {
     RadioPanel radio{fields};
     ClockJob clock;
     std::uint64_t capture_segment=0;
+    PracticeDisplay exercise;
     legacy::MorsePractice practice;
     bool practicing=false;
     std::string draft_time;
@@ -100,8 +102,13 @@ struct Controller::Impl {
         f(F::legacy_practice_status).text="Ready · silent practice";
         f(F::legacy_time_review).text=clock.preview();
         f(F::legacy_status).text="Select Legacy Modem to receive.";
+        verification_status();
         estimate();
         refresh();
+    }
+    void verification_status() {
+        auto& text=f(F::legacy_verification).text;
+        text=traffic.verification().empty()?"Last signature check · none yet":traffic.verification();
     }
     void key_estimate() {
         auto& text=f(F::legacy_key_duration).text;
@@ -144,7 +151,10 @@ struct Controller::Impl {
         out+=left?duration_text(left)+" left":"draining";
     }
     void update_practice() {
-        practice.tick();
+        if(practicing) {
+            practice.tick();
+            if(exercise.poll()) {history_state();++revision;}
+        }
         auto& sound=f(F::legacy_practice_audio);
         if(sound.checked&&!practice.audio_active()) {sound.checked=false;refresh();++revision;}
         auto set=[&](F id,std::string value){
@@ -152,6 +162,11 @@ struct Controller::Impl {
         };
         set(F::legacy_practice_marks,practice.marks());
         set(F::legacy_practice_text,practice.text());
+        auto& decoded=f(F::legacy_practice_decoded);
+        if(decoded.text!=exercise.decoded) {
+            decoded.text=exercise.decoded;
+            ++decoded.text_cursor_end_revision;++revision;
+        }
         const auto error=practice.error();
         std::string status=practice.down()?"Key down":"Key up";
         status+=sound.checked?" · local sidetone":" · silent practice";
@@ -167,9 +182,13 @@ struct Controller::Impl {
         clock_update=Waterfall::Clock::now()+std::chrono::milliseconds(500);
     }
     void history_state() {
-        auto& bar=f(F::legacy_history_scroll);
-        bar.scroll={waterfall.position(),waterfall.maximum(),int(Waterfall::history_capacity)};
-        bar.enabled=!closing&&bar.scroll.maximum>0;
+        const auto update=[&](F field,const Waterfall& plot) {
+            auto& bar=f(field);
+            bar.scroll={plot.position(),plot.maximum(),int(Waterfall::history_capacity)};
+            bar.enabled=!closing&&bar.scroll.maximum>0;
+        };
+        update(F::legacy_history_scroll,waterfall);
+        update(F::legacy_practice_scroll,exercise.plot);
     }
     void refresh() {
         history_state();
@@ -234,8 +253,13 @@ void Controller::practice_page(bool active) {
     auto& p=*impl_;
     if(p.practicing==active)return;
     p.practicing=active;
-    if(!active) {
+    if(active) {
+        p.exercise.start(std::stod(p.f(F::legacy_practice_pitch).selected),p.settings.config.squelch);
+        p.practice.observe(p.exercise.monitor.timed_observer());
+    } else {
         p.practice.stop_audio();p.f(F::legacy_practice_audio).checked=false;
+        p.practice.observe({});
+        p.exercise.stop();
     }
     p.refresh();p.update_practice();++p.revision;
 }
@@ -246,6 +270,10 @@ void Controller::scroll_history(int pages) {
 void Controller::seek_history(int position) {
     auto& p=*impl_;
     if(!p.closing&&(p.selected||p.detached)&&p.waterfall.seek(position)) {p.history_state();++p.revision;}
+}
+void Controller::seek_practice(int position) {
+    auto& p=*impl_;
+    if(!p.closing&&p.practicing&&p.exercise.plot.seek(position)) {p.history_state();++p.revision;}
 }
 audio::CaptureMonitor Controller::observer() const {return impl_->monitor.observer();}
 bool Controller::monitor_open() const {return impl_->detached&&!impl_->closing;}
@@ -279,7 +307,7 @@ void Controller::poll() {
     if((p.clock.busy()||Waterfall::Clock::now()>=p.clock_update)&&p.clock.poll())p.time_readout();
     if(p.practicing)p.update_practice();
     if(p.keys.poll(p.watch_keys)) {
-        p.traffic.refresh_trust(p.f(F::legacy_transcript));p.presented.clear();p.key_estimate();++p.revision;
+        p.traffic.refresh_trust(p.f(F::legacy_transcript));p.verification_status();p.presented.clear();p.key_estimate();++p.revision;
     }
     const bool audio_active=p.session.active();
     if(audio_active||p.snapshot.active)p.observe();
@@ -303,7 +331,7 @@ void Controller::poll() {
     }
     const auto before=p.f(F::legacy_text).text.size();
     if(p.traffic.present(p.f(F::legacy_transcript),p.f(F::legacy_text),p.f(F::legacy_status),
-                         p.f(F::legacy_receive_keys).checked))++p.revision;
+                         p.f(F::legacy_receive_keys).checked)) {p.verification_status();++p.revision;}
     if(before!=p.f(F::legacy_text).text.size())p.estimate();
     if(p.stations.publish())++p.revision;
     p.overlay();
@@ -339,8 +367,8 @@ void Controller::poll() {
         p.pending_tx.reset();p.failed=true;report_error(e.what());p.refresh();
     }
 }
-void Controller::close() {auto& p=*impl_;p.closing=true;p.selected=false;practice_page(false);p.pending_tx.reset();p.session.close();p.monitor.close();p.clock.close();p.traffic.close();p.keys.close();p.refresh();++p.revision;}
-bool Controller::ready_to_close() const {return impl_->closing&&impl_->session.ready_to_close()&&impl_->monitor.ready_to_close()&&impl_->clock.ready_to_close()&&impl_->traffic.ready_to_close()&&impl_->keys.ready_to_close();}
+void Controller::close() {auto& p=*impl_;p.closing=true;p.selected=false;practice_page(false);p.pending_tx.reset();p.session.close();p.monitor.close();p.exercise.monitor.close();p.clock.close();p.traffic.close();p.keys.close();p.refresh();++p.revision;}
+bool Controller::ready_to_close() const {return impl_->closing&&impl_->session.ready_to_close()&&impl_->monitor.ready_to_close()&&impl_->exercise.monitor.ready_to_close()&&impl_->clock.ready_to_close()&&impl_->traffic.ready_to_close()&&impl_->keys.ready_to_close();}
 bool Controller::active() const {return !impl_->background&&using_device();}
 void Controller::set_devices(const std::vector<audio::Device>& devices) {
     auto& p=*impl_;audio_controls::set_device_options(p.f(F::legacy_device),devices);
@@ -358,6 +386,7 @@ void Controller::edit(F field,std::string value) {
         p.key_estimate();
         if(field==F::legacy_keys_directory) {
             p.traffic.refresh_trust(p.f(F::legacy_transcript));
+            p.verification_status();
             p.stations.publish();p.presented.clear();p.overlay();
         }
         ++p.revision;return;
@@ -391,8 +420,11 @@ void Controller::select(F field,std::string value) {
     if(field==F::legacy_practice_wpm||field==F::legacy_practice_pitch||field==F::legacy_practice_device) {
         auto& choice=p.f(field);
         if(std::ranges::none_of(choice.options,[&](auto& o){return o.id==value&&o.enabled;}))return;
+        if(choice.selected==value)return;
         choice.selected=value;
-        p.practice.configure(std::stoul(p.f(F::legacy_practice_wpm).selected),std::stod(p.f(F::legacy_practice_pitch).selected));
+        const double pitch=std::stod(p.f(F::legacy_practice_pitch).selected);
+        p.practice.configure(std::stoul(p.f(F::legacy_practice_wpm).selected),pitch);
+        if(field!=F::legacy_practice_device)p.exercise.tune(pitch);
         p.update_practice();++p.revision;return;
     }
     if(p.radio.select(field,value)) {
@@ -470,21 +502,28 @@ void Controller::activate(C command) {
             if(p.session.active()||p.snapshot.active)p.observe();
             p.monitor.discard_detections();
             p.traffic.clear_received(p.f(F::legacy_transcript));
+            p.verification_status();
             p.keys.clear_hover();
             p.presented.clear();
             p.waterfall.clear();
             p.refresh();++p.revision;return;
         }
         if(command==C::legacy_older||command==C::legacy_newer) {scroll_history(command==C::legacy_older?1:-1);return;}
-        if(command==C::legacy_live) {seek_history(p.waterfall.maximum());return;}
+        if(command==C::legacy_live) {seek_history(0);return;}
         if(command==C::legacy_hold_time||command==C::legacy_sync_clock) {
             if(command==C::legacy_sync_clock)p.clock.sync();
             else if(p.clock.held())p.clock.release();
             else p.clock.hold();
             p.time_readout();++p.revision;return;
         }
+        if(command==C::legacy_practice_older||command==C::legacy_practice_newer) {
+            if(p.exercise.plot.scroll(command==C::legacy_practice_older?1:-1)) {p.history_state();++p.revision;}
+            return;
+        }
         if(command>=C::legacy_practice_key&&command<=C::legacy_practice_clear) {
-            if(command==C::legacy_practice_clear)p.practice.clear();
+            if(command==C::legacy_practice_clear) {
+                p.practice.clear();p.exercise.clear();p.history_state();++p.revision;
+            }
             else if(command==C::legacy_practice_dot||command==C::legacy_practice_dash)p.practice.element(command==C::legacy_practice_dash);
             else p.practice.key(command==C::legacy_practice_key);
             p.update_practice();return;
@@ -539,6 +578,8 @@ bool Controller::enabled(C command) const {
     if(command==C::legacy_quarantine_key)return (p.detached||p.selected)&&p.keys.enabled(command);
     if(!p.selected)return false;
     if(command==C::legacy_clear_received)return true;
+    if(command==C::legacy_practice_older)return p.practicing&&p.exercise.plot.can_scroll_back();
+    if(command==C::legacy_practice_newer)return p.practicing&&p.exercise.plot.position()>0;
     if(command==C::legacy_older)return p.waterfall.can_scroll_back();
     if(command==C::legacy_newer||command==C::legacy_live)return p.waterfall.pages_back()!=0;
     if(command==C::legacy_hold_time)return !p.clock.busy()&&(p.clock.held()||p.clock.can_hold());
@@ -595,6 +636,9 @@ void Controller::text_hover(std::size_t offset,std::uint64_t revision) {
 const ui::FieldState& Controller::field(F field) const {return impl_->f(field);}
 void Controller::report_error(std::string error) {impl_->f(F::legacy_status).text=std::move(error);++impl_->revision;}
 std::uint64_t Controller::revision() const {return impl_->revision;}
+BitmapSource Controller::practice_bitmap() const {return impl_->exercise.plot.source();}
+std::uint64_t Controller::practice_revision() const {return impl_->exercise.plot.revision();}
+std::string Controller::practice_caption() const {return impl_->exercise.caption();}
 BitmapSource Controller::map_bitmap() const {return impl_->stations.bitmap();}
 std::uint64_t Controller::map_revision() const {return impl_->stations.revision();}
 std::string Controller::map_caption() const {return impl_->stations.caption();}

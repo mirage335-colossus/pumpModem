@@ -23,7 +23,9 @@ public:
     // Clear received presentation and partial records without interrupting TX
     // or discarding an admitted key-verification operation.
     void clear_received(ui::FieldState& transcript);
-    bool present(ui::FieldState& transcript,ui::FieldState& draft,ui::FieldState& status,bool receive_keys);
+    bool present(ui::FieldState& transcript,ui::FieldState& draft,ui::FieldState& status,bool receive_keys,
+                 Waterfall::Clock::time_point now=Waterfall::Clock::now());
+    const std::string& verification() const {return verification_;}
     void refresh_trust(ui::FieldState& transcript);
     void set_shellcode(bool enabled,ui::FieldState& transcript);
     void block_unsigned(bool enabled,ui::FieldState& transcript);
@@ -42,6 +44,8 @@ private:
         std::uint64_t relay=0;
         unsigned breaks=0;
         std::size_t tail=0;
+        std::size_t probed_bytes=0;
+        unsigned idle_probes=0;
         std::uint64_t last=0,annotation=0;
     };
     struct Packet {
@@ -49,19 +53,22 @@ private:
         std::string wire;
         std::shared_ptr<legacy::auth::Keyring> ring;
         Waterfall::Clock::time_point received_at;
+        bool unterminated=false;
     };
     struct Result {
         legacy::Config config;
         std::shared_ptr<legacy::auth::Keyring> ring;
         Waterfall::Clock::time_point received_at;
         legacy::auth::ReceiveResult received;
+        std::optional<std::vector<legacy::auth::KeyInfo>> inventory;
+        bool unterminated=false;
     };
     void push(Line&,legacy::Config,std::string_view,bool tuned,bool off_channel=false);
     void chat(std::string_view text,bool tx=false,const std::string& key={},std::uint64_t record=0);
     void plot(legacy::Config,std::string_view,const std::string& key={},std::uint64_t* active=nullptr,
               std::optional<Waterfall::Clock::time_point> received_at={});
     void trim_annotations();
-    void queue(legacy::Config,std::string);
+    void queue(legacy::Config,std::string,std::optional<Waterfall::Clock::time_point> unterminated_at={});
     Keys& keys_;
     Stations& stations_;
     std::uint64_t event_=0,serial_=0,segment_=0,sequence_=0,annotation_serial_=0;
@@ -78,6 +85,6 @@ private:
     std::optional<Result> result_;
     execution::Task worker_;
     bool busy_=false,closing_=false,blocked_=false,shellcode_=false,hide_completion_=false;
-    std::string notice_;
+    std::string notice_,verification_,verification_key_;
 };
 }

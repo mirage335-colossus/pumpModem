@@ -28,7 +28,11 @@ trust handling belong to the shared controller. The
 [Legacy guide](legacy-modem.md) describes the visible behavior.
 On-air signature and key data remains visible in the bounded transcript.
 Received wire text uses the ordinary display filter and never carries a
-signer identity. The verified copy has its own span. Each completed line
+signer identity. The verified copy has its own span. A separate read-only
+field keeps the latest signature result visible across audio status changes.
+Verification publishes the worker's public inventory before attributing
+chat, labels and map reports. This handles a shared directory changing
+between the previous scan and receipt of a signed message. Each completed line
 keeps its own waterfall label, even when a later line repeats it.
 Newly observed suffixes enter at the top and descend with the spectrum.
 The display records the current row for each incremental batch. Decoder
@@ -59,16 +63,21 @@ message carries a trusted fingerprint, while display filenames are obtained
 locally. Revocation removes the style and hover target from retained messages.
 Receive-only signal annotations have no chat tuning target. The main and
 detached waterfalls share a bounded history and one scroll position.
-Both scrollbars seek by row, with the oldest view at the top and live
-reception at the bottom. Each retained batch has a scroll interval that
+Both scrollbars follow the spectrum. Live is at the top, position zero.
+Scrolling down moves into older audio. Each retained batch has a scroll interval that
 brings each character to its carrier in turn, including continuations past
 the end of recorded audio. Incoming rows preserve a historical view until its
 contents expire. New text waits for Live. Visibility and trust changes
 apply immediately.
 Momentary controls declare separate press and release commands. Adapters
 suppress repeated key-down events and release on focus loss, cancellation
-or withdrawal. The straight key is scoped to the practice page. Its audio
-is opt-in and separate from chat playback. The radio clock controls accept
+or withdrawal. The straight key is scoped to the practice page. Its speaker
+output is opt-in and separate from chat playback. Silent practice renders
+elapsed audio from the same key events. With sidetone enabled the observer
+receives the actual playback buffers. One producer at a time feeds a
+separate Legacy monitor, with its own waterfall and scroll position. Its
+CW detections feed only the practice page. Leaving stops that monitor.
+The radio clock controls accept
 only decoded observations. A user must hold one before requesting a write
 through the shared dated platform service.
 

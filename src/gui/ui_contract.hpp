@@ -79,7 +79,8 @@ enum class Field {
     legacy_duration, legacy_key_duration, legacy_frequency_group, legacy_frequencies, legacy_dial, legacy_sideband,
     legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_practice_wpm,
     legacy_practice_pitch, legacy_practice_device, legacy_practice_audio, legacy_practice_marks,
-    legacy_practice_text, legacy_practice_status, legacy_history_scroll, count
+    legacy_practice_text, legacy_practice_status, legacy_history_scroll,
+    legacy_practice_decoded, legacy_practice_scroll, legacy_verification, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -123,14 +124,14 @@ enum class Command {
     legacy_reject_key, legacy_hide_messages, legacy_block_unsigned, legacy_monitor, legacy_map_clear,
     legacy_older, legacy_newer, legacy_live, legacy_hold_time, legacy_sync_clock,
     legacy_practice_key, legacy_practice_release, legacy_practice_dot, legacy_practice_dash,
-    legacy_practice_clear, legacy_clear_received
+    legacy_practice_clear, legacy_clear_received, legacy_practice_older, legacy_practice_newer
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
     pattern_evidence, payload_alphabet, reference_alphabet, fast_waveform, fast_waterfall, fast_constellation, fast_qr,
     legacy_waterfall, matrix_scope, matrix_search_observation, matrix_waterfall, matrix_tx_preview, waterfall_detail, waterfall_helper_detail,
     cpu_utilization, ram_usage, gpu_utilization, vram_usage, matrix_detector_phase,
-    matrix_cpu_activity, matrix_gpu_activity, matrix_suite_cpu_activity, matrix_suite_gpu_activity, matrix_qr, legacy_map
+    matrix_cpu_activity, matrix_gpu_activity, matrix_suite_cpu_activity, matrix_suite_gpu_activity, matrix_qr, legacy_map, legacy_practice_waterfall
 };
 enum class ScreenScope { regular, fast, matrix, legacy, shared };
 enum class Kind { label, action, toggle, choice, text, list, bitmap, scrollbar };

@@ -41,7 +41,7 @@ void Traffic::clear_received(ui::FieldState& transcript) {
     presentation.clear_received(transcript);
     tuned_={};tracks_.clear();tuned_record_=0;separate_cw_=false;label_tuned_=false;
     messages_.clear();annotation_bytes_=0;
-    queue_.clear();
+    queue_.clear();notice_.clear();verification_.clear();verification_key_.clear();
     // A verification can already be running or waiting in result_. Let
     // admitted key handling finish, but keep its old text out of the view.
     if(busy_)hide_completion_=true;
@@ -84,10 +84,11 @@ void Traffic::plot(Config config,std::string_view text,const std::string& key,st
     if(active)*active=annotation_serial_;
     trim_annotations();
 }
-void Traffic::queue(Config config,std::string wire) {
+void Traffic::queue(Config config,std::string wire,std::optional<Waterfall::Clock::time_point> unterminated_at) {
     if(queue_.size()>=8) {notice_="Legacy verification backlog full. Signed frame dropped.";return;}
     if(std::ranges::any_of(queue_,[&](const auto& packet){return packet.wire==wire;}))return;
-    queue_.push_back({config,std::move(wire),keys_.ring(),Waterfall::Clock::now()});
+    queue_.push_back({config,std::move(wire),keys_.ring(),unterminated_at.value_or(Waterfall::Clock::now()),
+                      unterminated_at.has_value()});
 }
 void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bool off_channel) {
     // Wire observations never inherit a verified identity. TextPresentation
@@ -114,7 +115,7 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
                     // and keep at most two isolated breaks for a later retry.
                     // Consecutive breaks finish or resynchronize the record.
                     if(line.breaks&&line.tail==line.bytes.size()) {line={};continue;}
-                    queue(config,line.bytes);
+                    if(line.probed_bytes!=line.bytes.size())queue(config,line.bytes);
                     if(line.breaks<2&&line.bytes.size()<auth::protected_wire_limit) {
                         line.bytes+=c;line.tail=line.bytes.size();++line.breaks;continue;
                     }
@@ -152,6 +153,7 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
             const auto suffix=std::string_view(line.bytes).substr(line.tail);
             if(suffix==coded||suffix==canonical) {
                 line.bytes.erase(0,line.tail);line.breaks=0;line.tail=0;
+                line.probed_bytes=0;line.idle_probes=0;
             }
         }
         if(off_channel&&!line.plain&&!line.relay&&(line.bytes==coded||line.bytes==canonical)) {
@@ -165,7 +167,6 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
         if(line.plain) {
             // CW can stop without a newline. Parse a word at its following
             // space, or wait for idle before committing a final locator.
-            line.config=config;line.last_byte=std::chrono::steady_clock::now();
             if(first_plain)line.report=line.bytes;
             else line.report+=c;
             if(line.report.size()>256)line.report.erase(0,128);
@@ -174,6 +175,7 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
             }
         }
     }
+    if(!bytes.empty()) {line.config=config;line.last_byte=Waterfall::Clock::now();}
     line.last=++sequence_;
     if(!tuned&&line.plain)plot(config,line.bytes,{},&line.annotation);
 }
@@ -221,17 +223,27 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
         push(tracks_[id],config,detection.text,false,off_channel);
     }
 }
-bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::FieldState& status,bool receive_keys) {
+bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::FieldState& status,bool receive_keys,
+                      Waterfall::Clock::time_point now) {
     bool changed=false;
-    const auto now=std::chrono::steady_clock::now();
-    auto finish_report=[&](Line& line) {
-        if(!line.report.empty()&&now-line.last_byte>=std::chrono::seconds(3)) {
+    auto check_idle=[&](Line& line) {
+        if(now-line.last_byte<std::chrono::seconds(3))return;
+        if(!line.report.empty()) {
             stations_.receive(line.config,line.report);
             line.report.clear();
         }
+        // A fade can erase all three trailing line feeds. A decoder stall
+        // also looks idle, so only try recovery, never close or reset a line.
+        // Keep both the normal delimiter path and its correction retries.
+        if(!closing_&&!line.plain&&!line.discard&&line.bytes.starts_with(coded)&&
+           line.bytes.size()>line.tail&&line.bytes.size()!=line.probed_bytes&&line.idle_probes<2&&
+           queue_.size()<8) {
+            queue(line.config,line.bytes,line.last_byte);
+            ++line.idle_probes;line.probed_bytes=line.bytes.size();
+        }
     };
-    finish_report(tuned_);
-    for(auto& [id,line]:tracks_)finish_report(line);
+    check_idle(tuned_);
+    for(auto& [id,line]:tracks_)check_idle(line);
     std::optional<Result> completed;
     if(busy_) {
         std::lock_guard lock(mutex_);completed.swap(result_);
@@ -241,14 +253,32 @@ bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::Field
         const bool hide=std::exchange(hide_completion_,false);
         const auto& result=completed->received;
         if(!closing_&&completed->ring==keys_.ring()&&!result.duplicate) {
+            // receive() rechecks the shared directory under its transaction
+            // lock. Its view can be newer than the UI's last periodic scan.
+            // Publish that inventory before checking the signer's trust,
+            // and revoke any older highlights that lost their trust path.
+            if(completed->inventory&&keys_.update_inventory(std::move(*completed->inventory)))
+                refresh_trust(transcript);
             keys_.received(result);changed=true;
             if(result.offer)notice_="Received public key. Open Web of trust to review.";
             else if(!result.notice.empty())notice_=received_row_text(result.notice);
+            const auto key=result.authenticated&&keys_.trusted(result.key_id)?result.key_id:std::string{};
+            if(!hide) {
+                verification_key_.clear();
+                verification_=std::string(mode_name(completed->config.mode))+" "+
+                    std::to_string(std::lround(completed->config.carrier_hz))+" Hz · ";
+                if(!key.empty()&&!result.text.empty()) {
+                    verification_key_=key;
+                    verification_+="Verified · "+received_row_text(result.key_filename);
+                } else if(result.offer)verification_+="Public key · review in Web of trust";
+                else if(!result.notice.empty())verification_+=received_row_text(result.notice);
+                else verification_+="Signer no longer trusted";
+            }
             if(!hide&&!result.text.empty()) {
-                const auto key=result.authenticated&&keys_.trusted(result.key_id)?result.key_id:std::string{};
                 // Always retain the wire observation separately. Only this
                 // independently recovered copy may carry the signer's key.
                 stations_.receive(completed->config,result.text,key,result.key_filename);
+                if(completed->unterminated)chat("\n");
                 chat(result.text,false,key);chat("\n",false,key);
                 plot(completed->config,result.text,key,nullptr,completed->received_at);
             }
@@ -257,11 +287,18 @@ bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::Field
     if(!closing_&&!busy_&&!queue_.empty()&&!keys_.busy()) {
         auto packet=std::move(queue_.front());queue_.pop_front();
         if(packet.ring==keys_.ring()) {
-            worker_=execution::Task([this,packet=std::move(packet),receive_keys](std::stop_token stop) {
-                Result result{packet.config,packet.ring,packet.received_at,{}};
+            worker_=execution::Task([this,packet=std::move(packet),receive_keys](std::stop_token stop) mutable {
+                Result result{packet.config,packet.ring,packet.received_at,{},{},packet.unterminated};
+                if(packet.wire.starts_with(coded)) {
+                    try {packet.wire=auth::recover(packet.wire);}
+                    catch(const std::exception&) {result.received.notice="Signature or key data is incomplete or damaged.";}
+                }
                 try {
-                    const auto line=packet.wire.starts_with(coded)?auth::recover(packet.wire):packet.wire;
-                    if(!stop.stop_requested())result.received=packet.ring->receive(line,receive_keys);
+                    if(result.received.notice.empty()&&!stop.stop_requested()) {
+                        result.received=packet.ring->receive(packet.wire,receive_keys);
+                        if(!result.received.duplicate&&!result.received.text.empty())
+                            result.inventory=packet.ring->keys();
+                    }
                 }catch(const std::exception& e) {result.received.notice=e.what();}
                 std::lock_guard lock(mutex_);result_=std::move(result);
             });
@@ -277,6 +314,9 @@ bool Traffic::present(ui::FieldState& transcript,ui::FieldState& draft,ui::Field
 }
 void Traffic::refresh_trust(ui::FieldState& transcript) {
     const auto trusted=[&](const auto& id){return keys_.trusted(id);};
+    if(!verification_key_.empty()&&!trusted(verification_key_)) {
+        verification_key_.clear();verification_="Previous signer no longer trusted";
+    }
     presentation.refresh_trust(trusted,transcript);
     stations_.refresh_trust(trusted);
     for(auto& message:messages_)if(!message.key.empty()&&!trusted(message.key))message.key.clear();

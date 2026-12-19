@@ -142,6 +142,128 @@ void corrected_framing() {
     }
 }
 
+void verification_between_directory_scans() {
+    Scratch scratch;legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    const auto directory=scratch.directory/"rx";
+    keys.edit(F::legacy_keys_directory,text_path(directory));
+    keys.activate(C::legacy_open_keys);settled(keys);
+    legacy::auth::Keyring sender(scratch.directory/"tx");
+    const auto peer=sender.generate("W1TEST");
+    const auto wire=legacy::auth::on_air(sender.sign_text(peer.id,"CQ from new peer"));
+    // A second instance installs the key after the last UI scan. Verifying
+    // already sees the key on disk. Do not allow a later scan to rescue this
+    // test or a duplicate packet to supply the authenticated copy.
+    std::filesystem::copy_file(scratch.directory/"tx"/peer.filename,directory/peer.filename);
+    legacy::auth::Keyring other(directory);
+    const auto local=other.generate("K2LOCAL");
+    check(!keys.trusted(peer.id),"New key was already in the UI cache");
+    legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+    ui::FieldState transcript,draft,status;
+    legacy::Snapshot audio;audio.events={{1,false,wire+"\n\n\n",{}}};
+    traffic.consume(audio,{legacy::Mode::qpsk63,1500});
+    const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+    do {
+        execution::pump();traffic.present(transcript,draft,status,false);
+        execution::sleep_for(std::chrono::milliseconds(1));
+    } while(!field(fields,F::legacy_receive_keys).enabled&&std::chrono::steady_clock::now()<end);
+    check(keys.trusted(peer.id)&&!transcript.spans.empty()&&transcript.spans.back().key==peer.id&&
+          transcript.text.substr(transcript.spans.back().begin)=="CQ from new peer\n",
+          "A key loaded during verification lost its authenticated copy before the next UI scan");
+    keys.hover(peer.id);
+    check(field(fields,F::legacy_hovered_key).text==peer.filename,"Verified peer missing from key hover");
+    check(traffic.verification().find(peer.filename)!=std::string::npos,"Signature result lost its signer");
+    observed(keys,[&]{return field(fields,F::legacy_identity).selected==local.id;});
+    check(keys.signer()==local.id,"An early public inventory update suppressed private key discovery");
+    // A fresh receive transaction must also see a removal made by a peer
+    // before the scanner runs. The old copy must lose its identity too.
+    other.quarantine(peer.id);
+    audio.events={{2,false,legacy::auth::on_air(sender.sign_text(peer.id,"CQ after quarantine"))+"\n\n\n",{}}};
+    traffic.consume(audio,{legacy::Mode::olivia4_2000,1500});
+    do {
+        execution::pump();traffic.present(transcript,draft,status,false);
+        execution::sleep_for(std::chrono::milliseconds(1));
+    } while(!field(fields,F::legacy_receive_keys).enabled&&std::chrono::steady_clock::now()<end);
+    check(!keys.trusted(peer.id)&&std::ranges::none_of(transcript.spans,[](const auto& s){return !s.key.empty();})&&
+          traffic.verification().find("Web of trust")!=std::string::npos&&
+          field(fields,F::legacy_hovered_key).text.empty(),"An absent signer retained verified trust or lacked a diagnostic");
+}
+
+void chat_after_endorsement() {
+    using namespace std::chrono_literals;
+    Scratch scratch;legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    const auto directory=scratch.directory/"rx";
+    std::filesystem::create_directory(directory);
+    legacy::auth::Keyring sender(scratch.directory/"tx");
+    const auto root=sender.generate("W1ROOT"),peer=sender.generate("K2PEER");
+    std::filesystem::copy_file(scratch.directory/"tx"/root.filename,directory/root.filename);
+    keys.edit(F::legacy_keys_directory,text_path(directory));
+    keys.activate(C::legacy_open_keys);settled(keys);
+    keys.toggle(F::legacy_receive_keys,true);
+    check(keys.trusted(root.id)&&!keys.trusted(peer.id),"Unexpected initial endorsement trust");
+    legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+    ui::FieldState transcript,draft,status;
+    legacy::Snapshot audio;
+    audio.events={{1,false,legacy::auth::on_air(sender.sign_public_key(root.id,peer.id))+"\n\n\n",{}},
+                  {2,false,legacy::auth::on_air(sender.sign_text(peer.id,"CQ first chat"))+"\n\n\n",{}}};
+    traffic.consume(audio,{legacy::Mode::qpsk63,1500});
+    const auto end=std::chrono::steady_clock::now()+10s;
+    auto pump=[&] {
+        check(std::chrono::steady_clock::now()<end,"Timed out waiting for endorsement and chat");
+        execution::pump();traffic.present(transcript,draft,status,true);execution::sleep_for(1ms);
+    };
+    while(traffic.verification().empty())pump();
+    // The first result dirtied the inventory and the same poll admitted
+    // the next packet. Hold the refresh until its verification publishes.
+    check(traffic.verification().find("accepted through")!=std::string::npos&&
+          !field(fields,F::legacy_receive_keys).enabled,"Endorsement did not precede the queued chat");
+    keys.poll(false);
+    check(!keys.busy(),"A pending import refresh raced the next signature verification");
+    while(!field(fields,F::legacy_receive_keys).enabled)pump();
+    check(keys.trusted(peer.id)&&!transcript.spans.empty()&&transcript.spans.back().key==peer.id&&
+          transcript.text.substr(transcript.spans.back().begin)=="CQ first chat\n",
+          "Chat immediately following its trusted endorsement was left unsigned");
+    keys.poll(false);check(keys.busy(),"Deferred key import refresh was discarded");
+    settled(keys);
+}
+
+void unterminated_attachment() {
+    using namespace std::chrono_literals;
+    Scratch scratch;legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    keys.edit(F::legacy_keys_directory,text_path(scratch.directory));
+    keys.edit(F::legacy_callsign,"K1TAIL");keys.activate(C::legacy_generate_keys);settled(keys);
+    const auto signer=keys.signer();
+    legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+    ui::FieldState transcript,draft,status;
+    const auto wire=legacy::auth::on_air(keys.ring()->sign_text(signer,"CQ lost tail"));
+    const auto split=wire.size()/2;
+    const auto config=legacy::Config{legacy::Mode::olivia4_2000,1500};
+    const auto probe=[&] {
+        const auto deadline=std::chrono::steady_clock::now()+10s;
+        do {
+            execution::pump();traffic.present(transcript,draft,status,false,std::chrono::steady_clock::now()+4s);
+            execution::sleep_for(1ms);
+        } while(!field(fields,F::legacy_receive_keys).enabled&&std::chrono::steady_clock::now()<deadline);
+        check(field(fields,F::legacy_receive_keys).enabled,"Idle recovery never released the keyring");
+    };
+    legacy::Snapshot audio;audio.events={{1,false,wire.substr(0,split),{}}};
+    traffic.consume(audio,config);probe();
+    check(transcript.spans.size()==1&&transcript.spans.front().key.empty(),"An idle partial attachment gained trust");
+    if(traffic.verification().find("incomplete or damaged")==std::string::npos)
+        throw std::runtime_error("Unexpected incomplete attachment diagnostic: "+traffic.verification());
+    audio.events={{2,false,wire.substr(split),{}}};
+    traffic.consume(audio,config);probe();
+    check(transcript.text==received_text(wire)+"\nCQ lost tail\n"&&transcript.spans.back().key==signer&&
+          traffic.verification().find("Verified")!=std::string::npos,
+          "Missing final line feeds lost a complete, verifiable attachment");
+    audio.events={{3,false,"\n\n\n",{}}};
+    traffic.consume(audio,config);probe();
+    check(std::ranges::count(transcript.spans,signer,&ui::TextSpan::key)==1&&
+          std::ranges::count(traffic.annotations(false),signer,&legacy_ui::Annotation::key)==1,
+          "Late terminators replayed a verified message");
+    traffic.clear_received(transcript);
+    check(traffic.verification().empty(),"Clear received retained the preceding signature result");
+}
+
 void readable_attachment() {
     Scratch scratch;legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
     keys.edit(F::legacy_keys_directory,text_path(scratch.directory));
@@ -478,6 +600,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {ui_workflow();corrected_framing();readable_attachment();clear_received();interrupted_observations();simultaneous_records();observation_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();clear_received();interrupted_observations();simultaneous_records();observation_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

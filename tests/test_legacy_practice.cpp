@@ -1,9 +1,13 @@
 #include "datapump/legacy/practice.hpp"
+#include "datapump/legacy/modem.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 using datapump::legacy::MorsePractice;
 using namespace std::chrono_literals;
@@ -89,9 +93,79 @@ void fast_keying() {
     practice.tick(start+171ms);
     require(practice.text()=="E"&&!practice.down(),"Fresh key after clear");
 }
+void observed_pcm() {
+    MorsePractice practice;
+    practice.configure(20,700);
+    const auto start=MorsePractice::Clock::time_point{1s};
+    std::vector<float> pcm;
+    std::vector<unsigned> boundaries;
+    auto end=start;
+    practice.observe([&](std::span<const float> samples,std::uint32_t rate,MorsePractice::Clock::time_point at) {
+        if(samples.empty()) {boundaries.push_back(rate);return;}
+        require(rate==8000&&at>=end,"Practice PCM has an invalid time or rate");
+        end=at;
+        pcm.insert(pcm.end(),samples.begin(),samples.end());
+    },start);
+    practice.tick(start+500ms);
+    practice.key(true,start+500ms);
+    practice.key(false,start+560ms);
+    practice.key(true,start+620ms);
+    practice.key(false,start+800ms);
+    practice.tick(start+1100ms);
+    require(pcm.size()==8800&&boundaries==std::vector<unsigned>{8000},"Silent PCM duration");
+    const auto audible=[](float x){return std::abs(x)>.01f;};
+    const auto has_tone=[&](std::size_t first,std::size_t last) {
+        return std::ranges::any_of(std::span(pcm).subspan(first,last-first),audible);
+    };
+    require(!has_tone(0,3900)&&has_tone(4000,4450)&&!has_tone(4520,4900)&&
+            has_tone(4960,6350)&&!has_tone(6440,8800),"Practice PCM lost marks or gaps");
+    // The live receiver needs a short sequence to acquire timing. Supply
+    // more marks and a final quiet interval through the same observer.
+    auto at=start+1100ms;
+    for(const std::string marks:{"-.-.","--.-"}) {
+        for(char mark:marks) {
+            practice.element(mark=='-',at);
+            at+=mark=='-'?240ms:120ms;
+        }
+        at+=120ms;
+    }
+    practice.tick(at+1500ms);
+    std::string decoded;
+    datapump::legacy::Receiver receiver({datapump::legacy::Mode::morse,700},
+        [&](std::string_view text){decoded+=text;});
+    for(std::size_t at=0;at<pcm.size();at+=80)
+        receiver.push(std::span(pcm).subspan(at,std::min<std::size_t>(80,pcm.size()-at)));
+    if(decoded.find("A CQ")==std::string::npos)
+        throw std::runtime_error("The live Morse decoder recovered practice audio as ["+decoded+"]");
+    practice.observe({},at+1500ms);
+    require(boundaries==std::vector<unsigned>({8000,0}),"Disabling observation did not end the segment");
+}
+void observation_resets() {
+    MorsePractice practice;
+    const auto start=MorsePractice::Clock::time_point{1s};
+    std::vector<unsigned> boundaries;
+    std::vector<float> pcm;
+    practice.observe([&](std::span<const float> samples,std::uint32_t rate,auto) {
+        if(samples.empty())boundaries.push_back(rate);
+        else pcm.insert(pcm.end(),samples.begin(),samples.end());
+    },start);
+    practice.key(true,start+10ms);
+    practice.clear();
+    practice.tick(start+100ms);
+    practice.tick(start+150ms);
+    require(boundaries==std::vector<unsigned>({8000,0,8000})&&
+            std::ranges::all_of(pcm,[](float x){return x==0;}),"Clear retained old practice audio");
+    practice.configure(30,900);
+    practice.element(false,start+200ms);
+    practice.tick(start+400ms);
+    require(boundaries==std::vector<unsigned>({8000,0,8000,0,8000}),"Pitch change did not reset observation");
+    practice.tick(start+4s);
+    require(boundaries==std::vector<unsigned>({8000,0,8000,0,8000,0,8000}),"Long stall did not mark a gap");
+    practice.observe({},start+4s);
+}
 }
 int main() {
-    try {straight_key();explicit_elements();safety();fast_keying();}
+    try {straight_key();explicit_elements();safety();fast_keying();observed_pcm();observation_resets();}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Legacy Morse practice checks passed\n";
 }

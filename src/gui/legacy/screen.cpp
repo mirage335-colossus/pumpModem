@@ -27,11 +27,11 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_history_scroll);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_verification);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
-        (command>=Command::legacy_open_keys&&command<=Command::legacy_clear_received);
+        (command>=Command::legacy_open_keys&&command<=Command::legacy_practice_newer);
 }
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
@@ -64,18 +64,21 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::text,Field::legacy_transcript,"Received and transmitted text",Slot::legacy_transcript);
             c.multiline=true;c.read_only=true;c.styled_text=true;c.font_size=16;c.byte_limit=65536;
             c.help="The labelled signature or key data stays visible. Only the verified copy is blue with a white outline. Hover over it to identify its public key.";return c;}(),
+        [] {auto c=placed(Kind::text,Field::legacy_verification,"Last signature check",Slot::legacy_verification,Page::console,
+                "Last received signature check. The orange preview is unverified. Check the signer's public key in Web of trust.");
+            c.hide_label=true;c.read_only=true;c.font_size=13;c.byte_limit=1024;return c;}(),
         [] {auto c=placed(Kind::text,Field::legacy_text,"Text to transmit",Slot::legacy_text);
             c.multiline=true;c.tab_navigation=true;c.follow_tail=true;c.font_size=16;c.byte_limit=32768;
             c.submit=Command::legacy_transmit;
             c.help="Ctrl+Enter transmits. Enter inserts a newline. Cancellation keeps the draft.";return c;}(),
         [] {auto c=placed(Kind::bitmap,Field::count,"Waterfall",Slot::legacy_waterfall);c.bitmap=Bitmap::legacy_waterfall;
             c.pointer_coordinates=true;
-            c.wheel_up=Command::legacy_older;c.wheel_down=Command::legacy_newer;
+            c.wheel_up=Command::legacy_newer;c.wheel_down=Command::legacy_older;
             c.help="Scroll through ten pages of audio history. Click a chat message to tune. Time, beacon and squelch labels are receive-only.";return c;}(),
         [] {auto c=placed(Kind::scrollbar,Field::legacy_history_scroll,"Waterfall history",Slot::legacy_history_scroll,
-                Page::console,"Drag up to review older audio. Drag to the bottom to follow live audio.");
+                Page::console,"Drag down for older audio. Return to the top to follow live audio.");
             c.hide_label=true;c.prominent_scrollbar=true;c.purpose=ControlPurpose::presentation;
-            c.wheel_up=Command::legacy_older;c.wheel_down=Command::legacy_newer;c.click=Command::legacy_live;return c;}(),
+            c.wheel_up=Command::legacy_newer;c.wheel_down=Command::legacy_older;return c;}(),
         action(Command::legacy_older,"Older",Slot::legacy_older),
         action(Command::legacy_newer,"Newer",Slot::legacy_newer),
         action(Command::legacy_live,"Live",Slot::legacy_live),
@@ -166,8 +169,19 @@ const std::vector<Control>& screen() {
         action(Command::legacy_practice_clear,"Clear practice",Slot::legacy_practice_clear,Page::legacy_practice),
         [] {auto c=placed(Kind::text,Field::legacy_practice_marks,"Current character",Slot::legacy_practice_marks,Page::legacy_practice);
             c.read_only=true;return c;}(),
-        [] {auto c=placed(Kind::text,Field::legacy_practice_text,"Your Morse practice",Slot::legacy_practice_text,Page::legacy_practice);
+        [] {auto c=placed(Kind::text,Field::legacy_practice_text,"From key timing",Slot::legacy_practice_text,Page::legacy_practice);
             c.read_only=true;c.multiline=true;c.follow_tail=true;c.font_size=18;c.byte_limit=4096;return c;}(),
+        [] {auto c=placed(Kind::text,Field::legacy_practice_decoded,"Decoded from audio",Slot::legacy_practice_decoded,Page::legacy_practice,
+                "The live signal browser listens to your generated tone even in silent practice. It needs several characters to identify Morse.");
+            c.read_only=true;c.multiline=true;c.follow_tail=true;c.font_size=18;c.byte_limit=4096;return c;}(),
+        [] {auto c=placed(Kind::bitmap,Field::count,"Practice waterfall",Slot::legacy_practice_waterfall,Page::legacy_practice,
+                "Generated practice audio only. The red marker shows the pitch. Scroll down for older signals and up to return to live practice.");
+            c.bitmap=Bitmap::legacy_practice_waterfall;
+            c.wheel_up=Command::legacy_practice_newer;c.wheel_down=Command::legacy_practice_older;return c;}(),
+        [] {auto c=placed(Kind::scrollbar,Field::legacy_practice_scroll,"Practice history",Slot::legacy_practice_scroll,Page::legacy_practice,
+                "Drag down for earlier practice. Return to the top for live practice.");
+            c.hide_label=true;c.prominent_scrollbar=true;c.purpose=ControlPurpose::presentation;
+            c.wheel_up=Command::legacy_practice_newer;c.wheel_down=Command::legacy_practice_older;return c;}(),
         placed(Kind::label,Field::legacy_practice_status,"",Slot::legacy_practice_status,Page::legacy_practice)
     };
     return controls;

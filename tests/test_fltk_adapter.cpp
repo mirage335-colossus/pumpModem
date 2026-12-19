@@ -3,6 +3,7 @@
 #include "gui_extension_fixture.hpp"
 #include "overlay_fixture.hpp"
 #include "fixture_keyfile.hpp"
+#include "../src/gui/legacy/presentation.hpp"
 #include "fast/clock_command.hpp"
 #include "fast/clock_control.hpp"
 #include "fast/screen.hpp"
@@ -128,10 +129,19 @@ void NativeApp::verify_detached_monitor() {
         bar->changed=[&](int position,bool dragging){reported=position;changed(position,dragging);};
         Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;Fl::e_state=FL_BUTTON1;
         Fl::e_x=bar->x()+bar->w()/2;Fl::e_y=bar->y()+bar->h()/2;
-        bar->handle(FL_PUSH);Fl::e_y-=bar->h()/5;bar->handle(FL_DRAG);
+        bar->handle(FL_PUSH);Fl::e_y+=bar->h()/5;bar->handle(FL_DRAG);
         Fl::e_state=0;bar->handle(FL_RELEASE);
+        require(reported>480&&reported<=960&&!bar->dragging(),"Dragging the history thumb down did not seek older rows");
+        const auto arrow=[&](int y) {
+            Fl::e_y=y;Fl::e_state=FL_BUTTON1;bar->handle(FL_PUSH);
+            Fl::e_state=0;bar->handle(FL_RELEASE);
+        };
+        bar->apply({0,960,96});
+        arrow(bar->y()+bar->h()-bar->w()/2);
+        require(reported==1,"Down arrow did not move one row into history from Live");
+        arrow(bar->y()+bar->w()/2);
+        require(reported==0,"Up arrow did not return to Live at the top");
         Fl::e_keysym=old_key;Fl::e_state=old_state;Fl::e_x=old_x;Fl::e_y=old_y;
-        require(reported>=0&&reported<480&&!bar->dragging(),"Dragging the history thumb up did not seek older rows");
         bar->changed=changed;
         group->deactivate();
         bar->apply(saved_scroll);
@@ -402,6 +412,52 @@ void editor_cursor_requests() {
     input->apply(greeting+"!",2);
     require(input->insert_position()==static_cast<int>(greeting.size()+1)&&input->mark()==input->insert_position()&&Fl::focus()==editor,
         "New single-line cursor request ignored unchanged text or changed focus");
+}
+void legacy_signed_copy_visibility() {
+    // Exercise the same incremental presentation and native editor used by
+    // Legacy Console. A long public wire record must not bury the subsequent
+    // independently verified copy below the viewport.
+    theme::apply_palette(true);
+    for(const auto size:{std::pair{450,140},std::pair{330,110}}) {
+        Fl_Double_Window window(size.first+20,size.second+20,"Legacy signed copy");
+        auto* editor=new NativeEditor;
+        editor->resize(10,10,size.first,size.second);
+        editor->textsize(16);editor->read_only=true;
+        window.end();theme::apply_widgets(window);window.show();Fl::check();
+        legacy_ui::TextPresentation presentation;
+        ui::FieldState transcript,draft;
+        legacy::Snapshot snapshot;
+        const std::string wire="DPF1.-signature-."+std::string(800,'A')+"\n";
+        const std::string body="CQ K1TEST signed 73";
+        const auto present=[&] {
+            require(presentation.update(snapshot,transcript,draft),"Legacy transcript update was lost");
+            editor->apply(transcript.text,transcript.text_cursor_end_revision,transcript.text_history_revision);
+            editor->apply_styles(true,transcript.spans);
+        };
+        snapshot.events={{1,false,wire,{}}};present();
+        snapshot.events={{2,false,body+"\n","test-signer"}};present();
+        Fl_Image_Surface surface(window.w(),window.h());
+        Fl_Surface_Device::push_current(&surface);
+        surface.draw(&window);Fl_Surface_Device::pop_current();
+        std::unique_ptr<Fl_RGB_Image> image(surface.image());
+        require(image&&image->array&&image->d()>=3,"Legacy signed transcript did not render");
+        require(buffer_text(*editor->buffer())==wire+body+"\n","Legacy signed transcript lost its wire or verified copy");
+        int left=0,top=0;
+        require(editor->position_to_xy(static_cast<int>(wire.size()),&left,&top),
+            "Verified Legacy copy is outside the native transcript viewport");
+        unsigned blue=0,white=0,orange=0;
+        const int stride=image->ld()?image->ld():image->data_w()*image->d();
+        for(int y=10;y<10+size.second;++y)for(int x=10;x<10+size.first;++x) {
+            const auto* pixel=image->array+y*stride+x*image->d();
+            const theme::Rgb color{pixel[0],pixel[1],pixel[2]};
+            orange+=color==theme::unsigned_text;
+            if(y>=top-2&&y<top+25&&x>=left-2) {
+                blue+=color==theme::auth_text;white+=color==theme::auth_outline;
+            }
+        }
+        require(blue&&white&&orange,"Verified Legacy copy lacks visible blue text, white outline, or preceding public wire");
+        window.hide();
+    }
 }
 void styled_transcript_and_pointer() {
     theme::apply_palette(true);
@@ -682,6 +738,7 @@ Fl_Button* find_button(Fl_Group& parent,const std::string& text,bool visible_onl
     }
     return nullptr;
 }
+NativeBitmap* visible_bitmap_at(Fl_Group&,ui::Rect);
 void practice_key_presentation() {
     Launch launch;launch.simulation=true;
     NativeApp app(launch);
@@ -698,6 +755,12 @@ void practice_key_presentation() {
     };
     refresh();
     auto* window=application_window();require(window,"Practice fixture has no window");
+    const auto& controls=ui::console_screen();
+    const auto waterfall=std::ranges::find(controls,ui::Bitmap::legacy_practice_waterfall,&ui::Control::bitmap);
+    require(waterfall!=controls.end(),"No practice waterfall declaration");
+    const auto bounds=app.application.control_layout(*waterfall,window->w(),window->h()).widget;
+    require(visible_bitmap_at(*window,bounds),"No visible practice waterfall at the desktop geometry");
+    const auto revision=app.application.bitmap(*waterfall,bounds.w).revision;
     auto* key=dynamic_cast<NativeMomentaryButton*>(find_button(*window,"Straight key · hold Space",true));
     require(key,"Practice page did not materialize a momentary key");
     const auto status=[&] {return app.application.field(ui::Field::legacy_practice_status).text;};
@@ -706,6 +769,7 @@ void practice_key_presentation() {
     key->handle(FL_KEYDOWN);refresh();
     require(status().find("Key down")!=std::string::npos,"Practice keyboard press did not reach application");
     key->handle(FL_KEYDOWN);key->handle(FL_KEYUP);refresh();
+    require(app.application.bitmap(*waterfall,bounds.w).revision>revision,"Silent practice never painted new audio");
     require(status().find("Key up")!=std::string::npos||status().find("Ready")!=std::string::npos,
         "Practice keyboard release did not reach application");
     Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;Fl::e_state=FL_BUTTON1;
@@ -3766,7 +3830,7 @@ int main(int argc,char** argv) {
             theme::apply_palette();disabled_editor_presentation();return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--legacy-presentation") {
-            styled_transcript_and_pointer();detached_monitor_lifecycle();momentary_actions();practice_key_presentation();return 0;
+            styled_transcript_and_pointer();legacy_signed_copy_visibility();detached_monitor_lifecycle();momentary_actions();practice_key_presentation();return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--layout-lifecycle") {
             theme::apply_palette();layout_lifecycle();return 0;

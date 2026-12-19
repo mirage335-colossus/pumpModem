@@ -60,6 +60,67 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Practice, history and signed reception on 18 December 2026
+
+The practice monitor decoded `SOS` at 20 WPM and 800 Hz from local
+key events both in silence with no device and with mock sidetone playback.
+The test inspects an orange annotation near the tone and compares the
+independent timing and audio readouts. At the minimum 880 × 600 desktop
+size, a second check at the 15 WPM, 700 Hz defaults showed `SOS` in both
+fields and on the practice plot. Separate native checks cover the 8 kHz envelope,
+silent gaps, discontinuities and a tuned receiver copying `A CQ`.
+The desktop checks under Xvfb cover the visible practice plot, straight
+key, keyboard release, a downward drag and both single-row arrows.
+Live now sits at the top of the Console and detached history. This
+supersedes the upward-drag convention in the previous check below.
+
+A concurrent build exposed a sidetone release delay. Pausing a 5 ms
+mock output callback for 35 ms during a sounding mark reproduced 379
+generated samples after release, over the existing 80-sample allowance
+at 8 kHz. The renderer now ends that mark on the first available sample
+when the release is overdue. The same check passed with the original
+limit. A separate fixture queues both edges of short taps and explicit
+dot and dash requests before playback, checking marks and gaps with
+40- and 512-sample callbacks. These are generated sample counts. They
+exclude output already buffered in the operating system and hardware.
+
+The GUI regression reproduced a race with another instance installing
+a trusted public file after the last directory scan. Verification saw
+the key, but the GUI used the earlier inventory and lost the blue copy.
+The test now requires that first copy and its hover filename before a
+new scan. It also checks removal by another instance, and that a new
+private identity still appears on the next scan. A separate test queued
+a trusted endorsement immediately followed by chat from that new signer.
+It reproduced the pending import refresh taking ownership of the key
+list during the second verification. The refresh now waits for that
+verification to publish and remains pending until it can run.
+
+Another test removes all final line feeds. A halfway pause must leave the preview unverified
+and the complete attachment must verify once even with late terminators.
+An initial assertion expected only the outer correction error, while
+the partial frame produced a Reed–Solomon erasure diagnostic. The GUI
+now reports incomplete or damaged data in both cases. The native editor
+test checks blue text and a white outline following an orange record
+over 800 bytes long at two window sizes.
+
+The [waveform checks](legacy-fec.md#qpsk63-and-olivia-signed-reception-checks-on-18-december-2026)
+were supplemented with two local loudspeaker-to-microphone tests per
+mode, QPSK63 and Olivia-4/2k. Each sent `CQ TEST` on a 1500 Hz carrier
+at 5% application gain, using the native default audio devices and left
+mono playback. Separate session objects with independent key directories
+recovered and verified the exact message. Two Console controllers with
+one temporary shared directory then discovered the key automatically
+and produced the preview, attachment, authenticated span and signer
+readout in both modes. The audio tests ran headless with no microphone
+recording retained. These checks do not identify which failure occurred
+on another transmission or establish performance on other acoustic paths.
+
+The local runs passed all 37 Legacy checks, 26 shared contract
+checks, two web bridge and renderer checks, three Rev component checks
+and five WebAssembly checks. The FLTK Legacy presentation and layout
+lifecycle checks passed on a virtual desktop. Interactive Rev and the
+separate Fast-only `wasm_live` check were outside these runs.
+
 ### Legacy desktop reception and moving labels on 18 December 2026
 
 The earlier static reading-order checks missed three visible defects.

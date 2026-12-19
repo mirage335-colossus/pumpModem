@@ -1,4 +1,5 @@
 #include "datapump/legacy/auth.hpp"
+#include "datapump/legacy/browser.hpp"
 #include "datapump/legacy/fec.hpp"
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/sqi.hpp"
@@ -136,10 +137,73 @@ void authenticated_roundtrip() {
         Receiver rx(config,[&](std::string_view piece){copy+=piece;});
         Transmitter tx(config,"\n\n\n"+air+"\n\n\n");
         std::array<float,583> block{};
-        while(const auto n=tx.read(block))rx.push(std::span(block).first(n));
+        const bool check_browser=mode==Mode::qpsk63||mode==Mode::olivia4_2000;
+        std::vector<float> pcm;
+        while(const auto n=tx.read(block)) {
+            rx.push(std::span(block).first(n));
+            if(check_browser)pcm.insert(pcm.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));
+        }
         rx.push(std::vector<float>(sample_rate*3));
         if(copy.find(air+"\n")==copy.npos)
             throw std::runtime_error(std::string(mode_name(mode))+" failed to carry the complete readable signed record");
+        if(check_browser) {
+            struct Observation {Config config;std::string text;};
+            std::vector<Observation> observations;
+            SignalBrowser browser(1,[&](Config source,std::string_view piece) {
+                auto found=std::find_if(observations.begin(),observations.end(),[&](const auto& observation) {
+                    return source.mode==observation.config.mode&&source.carrier_hz==observation.config.carrier_hz;
+                });
+                if(found==observations.end())observations.push_back({source,std::string(piece)});
+                else found->text+=piece;
+            });
+            // A modest software acoustic path. The same fixed coefficients
+            // and 20 dB noise reference apply to both independent modes.
+            // This checks framing and verification, not radio sensitivity.
+            double power=0;
+            for(const auto sample:pcm)power+=sample*sample;
+            power/=static_cast<double>(pcm.size());
+            legacy_regression::AudioNoise noise(7531);
+            const auto sigma=legacy_regression::noise_sigma(power,20.);
+            std::vector<float> observed(137+pcm.size()+3*sample_rate);
+            double low=0,dc=0;
+            for(std::size_t i=0;i<observed.size();++i) {
+                const auto at=i>=137?i-137:pcm.size();
+                const auto sample=at<pcm.size()?pcm[at]:0.;
+                const auto echo=at>=73&&at-73<pcm.size()?.25*pcm[at-73]:0.;
+                low+=.8*(sample+echo-low);dc+=.015*(low-dc);
+                observed[i]=static_cast<float>(.1*(low-dc+sigma*noise.next()));
+            }
+            for(std::size_t i=0;i<observed.size();) {
+                const auto count=std::min<std::size_t>(i%2?317:751,observed.size()-i);
+                browser.push(std::span(observed).subspan(i,count));i+=count;
+            }
+            browser.flush();
+            bool verified=false;
+            for(const auto& observation:observations) {
+                // The browser estimates an MFSK band center from its
+                // spectrum. Use the existing browser fixture's 80 Hz
+                // association radius, independently of exact signed bytes.
+                if(observation.config.mode!=mode||std::abs(observation.config.carrier_hz-1500)>80)continue;
+                const auto start=observation.text.find("\nDPF1.");
+                const auto end=start==std::string::npos?std::string::npos:observation.text.find_first_of("\r\n",start+1);
+                if(end==std::string::npos)continue;
+                const auto canonical=recover(std::string_view(observation.text).substr(start+1,end-start-1));
+                check(canonical==signed_text,"Browser attachment changed the canonical signed message");
+                Keyring browser_keys(temporary.directory/("browser-"+std::to_string(static_cast<int>(mode))));
+                const auto browser_offer=browser_keys.receive(announcement,true);
+                check(browser_offer.offer.has_value(),"Browser fixture omitted the sender's key offer");
+                browser_keys.approve(*browser_offer.offer);
+                const auto result=browser_keys.receive(canonical,false);
+                check(result.authenticated&&result.key_id==key.id&&result.text=="CQ N0FEC corrected signed text",
+                      "Browser decoded a signed message without actual trusted verification");
+                Keyring unknown(temporary.directory/"unknown");
+                const auto untrusted=unknown.receive(canonical,false);
+                check(!untrusted.authenticated&&untrusted.key_id.empty(),"An unknown browser signer acquired authentication");
+                verified=true;
+                break;
+            }
+            if(!verified)throw std::runtime_error(std::string(mode_name(mode))+" browser lost the complete signed attachment");
+        }
     }
     damaged=groups(protect(signed_text));damaged[1].erase(8,1);damaged[3][14]='!';
     const auto received=receiver.receive(recover(assemble(damaged)),false);

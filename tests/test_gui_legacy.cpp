@@ -55,6 +55,11 @@ void presentation_and_isolation() {
           "Legacy must expose Console, Web of trust and World map without other modem tabs");
     const auto& transcript=control(F::legacy_transcript);
     check(transcript.read_only&&app.control(transcript).enabled,"Transcript must remain selectable while read-only");
+    check(control(F::legacy_verification).read_only&&app.control(control(F::legacy_verification)).visible,
+          "Console lacks the read-only signature result");
+    const auto& bar=control(F::legacy_history_scroll);
+    check(bar.wheel_up==C::legacy_newer&&bar.wheel_down==C::legacy_older&&bar.click==C::none,
+          "Live RX history must run from live at the top to older audio below");
     app.edit(transcript,"must not modify transcript");check(app.field(F::legacy_transcript).text.empty(),"Read-only transcript accepted an edit");
     const auto& modes=app.field(F::legacy_profile).options;
     check(app.field(F::legacy_carrier).text=="1500"&&
@@ -213,6 +218,11 @@ void radio_and_keying() {
     check(app.page()==P::legacy_practice&&!app.enabled(C::legacy_transmit)&&
           !app.field(F::legacy_practice_audio).checked,"Practice opened a transmit or sidetone path");
     const auto& controls=ui::console_screen();
+    const auto plot=std::ranges::find(controls,ui::Bitmap::legacy_practice_waterfall,&ui::Control::bitmap);
+    check(plot!=controls.end()&&app.control(*plot).visible&&plot->wheel_up==C::legacy_practice_newer&&
+          plot->wheel_down==C::legacy_practice_older&&control(F::legacy_practice_decoded).read_only&&
+          app.control(control(F::legacy_practice_scroll)).visible,
+          "Practice lacks an independent waterfall, history or decoder readout");
     const auto key=std::ranges::find(controls,C::legacy_practice_key,&ui::Control::command);
     check(key!=controls.end()&&key->release==C::legacy_practice_release,"Straight key lacks a release gesture");
     app.press(*key,true);app.press(*key,true);

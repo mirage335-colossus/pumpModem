@@ -1,5 +1,16 @@
 # Legacy Morse reception
 
+The [practice page](legacy-modem.md#morse-practice) gives two independent
+readouts. One classifies key events at the selected nominal speed. The
+other uses the ordinary signal browser on the rendered 8 kHz audio,
+including inter-element gaps and the quiet tail. It receives no answer
+from the key-event classifier. The [ITU timing convention](https://www.itu.int/rec/R-REC-M.1677/en)
+provides a useful starting point. Off-air recordings also include
+channel and extraction effects. See the
+[timing appraisal](../_ref/decoder-Morse_code/Astra-6.3/01-sending.md#tempos-modern-off-air-measurements)
+for the sample limits. Agreement on an ideal pattern cannot establish
+accuracy for arbitrary manual keying.
+
 The native Morse receiver measures the selected audio carrier in overlapping
 10 ms Hann windows every 5 ms. Three phase-aligned observations also give
 a more selective 20 ms measurement. This adds 5 ms of lookahead for edge

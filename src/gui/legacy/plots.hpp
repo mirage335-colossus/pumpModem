@@ -37,7 +37,7 @@ public:
     // Positive pages move toward older audio. Scrolled views stay anchored
     // while new audio arrives. Return true if the view changed.
     bool scroll(int pages);
-    // Absolute scrollbar values increase from the oldest retained row to Live.
+    // Live is at the top (zero). Increasing positions follow older rows down.
     bool seek(int position);
     int maximum() const;
     int position() const;
