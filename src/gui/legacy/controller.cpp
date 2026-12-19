@@ -63,6 +63,7 @@ struct Controller::Impl {
     mutable std::deque<Waterfall> presented;
     struct Submission {std::string text;legacy::SignedTransmission signing;};
     Waterfall waterfall;
+    bool check_pressed{};
     std::function<bool()> acquire_audio;
     std::optional<Submission> pending_tx;
     bool selected=false,watch_keys=false,closing=false,valid=true,failed=false,reconfigure=false,cancelling=false;
@@ -246,7 +247,8 @@ struct Controller::Impl {
     }
     void overlay() {
         const auto old=waterfall.revision();
-        waterfall.overlay(settings.config.carrier_hz,traffic.annotations(hidden),settings.config.mode);
+        const auto verified=waterfall.overlay(settings.config.carrier_hz,traffic.annotations(hidden),settings.config.mode);
+        if(verified&&!closing&&(selected||detached))waterfall.on_verification(verified);
         if(old!=waterfall.revision()) {history_state();++revision;}
     }
     void configure_monitor() {
@@ -287,7 +289,8 @@ void Controller::selected(bool value) {
     auto& p=*impl_;if(p.closing||p.selected==value)return;
     p.selected=value;p.watch_keys|=value;p.background=false;++p.revision;
     if(!value) {
-        p.waterfall.seek(p.waterfall.position(),false);
+        p.waterfall.end_drag();
+        if(!p.detached&&p.waterfall.replaying())p.waterfall.live();
         practice_page(false);p.pending_tx.reset();p.session.cancel();
     }
     else {p.failed=false;p.f(F::legacy_status).text="Waiting for audio…";}
@@ -320,6 +323,11 @@ void Controller::seek_history(int position,bool dragging) {
     auto& p=*impl_;
     if(!p.closing&&(p.selected||p.detached)&&p.waterfall.seek(position,dragging)) {p.history_state();++p.revision;}
 }
+void Controller::end_history_drag() {
+    auto& p=*impl_;
+    p.waterfall.end_drag();p.history_state();
+}
+bool Controller::replaying() const {return impl_->waterfall.replaying();}
 void Controller::seek_practice(int position,bool dragging) {
     auto& p=*impl_;
     if(!p.closing&&p.practicing&&p.exercise.plot.seek(position,dragging)) {p.history_state();++p.revision;}
@@ -328,7 +336,9 @@ audio::CaptureMonitor Controller::observer() const {return impl_->monitor.observ
 bool Controller::monitor_open() const {return impl_->detached&&!impl_->closing;}
 void Controller::close_monitor() {
     auto& p=*impl_;if(!p.detached)return;
-    p.waterfall.seek(p.waterfall.position(),false);
+    p.waterfall.end_drag();
+    if(!p.selected&&p.waterfall.replaying())p.waterfall.live();
+    p.history_state();
     p.detached=false;if(!p.selected)p.session.cancel();
     p.configure_monitor();++p.revision;
 }
@@ -392,6 +402,7 @@ void Controller::poll() {
     if(before!=p.f(F::legacy_text).text.size())p.estimate();
     if(p.stations.publish())++p.revision;
     p.overlay();
+    if(p.waterfall.advance_replay()) {p.history_state();++p.revision;}
     if(p.closing||(!p.selected&&!p.detached)||!p.valid||p.session.active())return;
     if(!p.selected&&Waterfall::Clock::now()<p.yield_until)return;
     // The worker can close after observe() took its snapshot. Consume the
@@ -615,7 +626,10 @@ void Controller::activate(C command) {
         }
         if(command==C::legacy_hide_messages||command==C::legacy_block_unsigned) {
             p.close_labels();
-            if(command==C::legacy_hide_messages)p.hidden=!p.hidden;
+            if(command==C::legacy_hide_messages) {
+                p.hidden=!p.hidden;
+                if(p.hidden&&p.waterfall.replaying())p.waterfall.live();
+            }
             else {p.blocked=!p.blocked;p.traffic.block_unsigned(p.blocked,p.f(F::legacy_transcript));p.stations.publish();}
             p.presented.clear();p.verification_status();p.overlay();++p.revision;return;
         }
@@ -688,13 +702,26 @@ std::string Controller::command_label(C command) const {
     if(command==C::legacy_read_labels&&p.f(F::legacy_labels).visible)return "Chat";
     return p.keys.label(command);
 }
-void Controller::pointer(unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
+void Controller::pointer(unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,
+                         bool dragging) {
     auto& p=*impl_;
     if(p.closing||(!p.selected&&!p.detached)||!width||width>16384||!height||height>16384||x>=width||y>=height)return;
     const auto shown=std::ranges::find(p.presented,revision,&Waterfall::revision);
     if(shown==p.presented.end())return;
     const auto label=shown->hit(x,y,width,height);
     if(label&&!label->key.empty()) {p.keys.hover(label->key);++p.revision;}
+    // Replay immediately moves the check away from the pointer. Keep the
+    // rest of that press from dragging the carrier on the new frame.
+    if(click&&!dragging)p.check_pressed=label&&label->confirmation;
+    if(dragging&&(p.check_pressed||(label&&label->confirmation)))return;
+    if(click&&label&&label->confirmation) {
+        // Resolve the mark in the painted frame, then find that exact
+        // message in current history. A stale mark must never tune audio.
+        if(p.keys.trusted(label->key)&&p.waterfall.replay_verified(label->serial)) {
+            p.history_state();++p.revision;
+        }
+        return;
+    }
     if(!click||!p.f(F::legacy_carrier).enabled)return;
     if(label&&label->observation) {p.f(F::legacy_status).text="Receive only · "+label->text;++p.revision;return;}
     auto next=p.settings.config;

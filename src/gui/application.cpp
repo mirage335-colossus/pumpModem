@@ -205,6 +205,7 @@ void Application::start() {
 }
 bool Application::tick() {
     const auto now=Clock::now();
+    bool present_replay=false;
     if(now>=impl_->next) {
         impl_->next=now+std::chrono::milliseconds(40);
         if(impl_->started_session&&impl_->matrix_selected()&&!closing())impl_->resources.start();
@@ -218,7 +219,9 @@ bool Application::tick() {
             impl_->device_count=devices.size();
         }
         impl_->sync_matrix_key();
+        const bool was_replaying=impl_->legacy_controller.replaying();
         impl_->fast_controller.poll();impl_->legacy_controller.poll();impl_->matrix_controller.poll();
+        present_replay=was_replaying||impl_->legacy_controller.replaying();
         ++impl_->poll_count;
         if(launch.smoke&&impl_->started_session&&!closing()) {
             if(!impl_->passed) {
@@ -229,7 +232,8 @@ bool Application::tick() {
             if(std::chrono::duration<double>(now-impl_->completed).count()>=launch.hold)close();
         }
     }
-    if(now<impl_->next_presentation)return false;
+    // Present every 40 ms poll during replay, including the return to Live.
+    if(!present_replay&&now<impl_->next_presentation)return false;
     impl_->next_presentation=now+std::chrono::milliseconds(100);
     return true;
 }
@@ -416,7 +420,7 @@ void Application::set_local_key_files_available(bool available) {
     impl_->legacy_controller.set_local_key_files_available(available);
 }
 void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
-        bool click,std::uint64_t revision,bool detached) {
+        bool click,std::uint64_t revision,bool detached,bool dragging) {
     if(!accepts_surface(0))return;
     if(control.bitmap==ui::Bitmap::legacy_map) {
         if(!detached&&click&&accepts_input(control))impl_->legacy_controller.map_click(x,y,width,height,revision);
@@ -424,7 +428,7 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
     }
     if(control.bitmap!=ui::Bitmap::legacy_waterfall)return;
     if(detached?!impl_->legacy_controller.monitor_open():!accepts_input(control))return;
-    impl_->legacy_controller.pointer(x,y,width,height,click,revision);
+    impl_->legacy_controller.pointer(x,y,width,height,click,revision,dragging);
 }
 void Application::text_hover(const ui::Control& control,std::size_t offset,std::uint64_t revision) {
     if((control.field==ui::Field::legacy_transcript||control.field==ui::Field::legacy_labels)&&accepts_input(control))
@@ -775,7 +779,7 @@ std::uint64_t Application::poll_count() const { return impl_->poll_count; }
 void Application::select_page(ui::Page page) {
     if(page_visible(page)) {
         if(impl_->legacy_selected()&&impl_->page==ui::Page::console&&page!=impl_->page)
-            impl_->legacy_controller.seek_history(field(ui::Field::legacy_history_scroll).scroll.position,false);
+            impl_->legacy_controller.end_history_drag();
         if(impl_->page!=page)impl_->legacy_controller.practice_page(page==ui::Page::legacy_practice);
         if(impl_->matrix_selected()&&page!=impl_->page)impl_->matrix_controller.end_history_drag();
         if(impl_->page!=page&&impl_->overlay&&impl_->overlay->policy.dismiss_on_page_change)dismiss_overlay();

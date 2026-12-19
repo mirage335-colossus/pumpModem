@@ -679,7 +679,7 @@ Result Bridge::accept(const Event& e) {
         if(!position||position->revision!=target.pointer_revision||position->width!=target.pointer_width||
            position->height!=target.pointer_height)return reject("Stale or invalid monitor coordinates");
         s.app.bitmap_pointer(monitor->plot,position->x,position->y,position->width,position->height,
-            e.checked,position->revision,true);return {true,{}};
+            e.checked,position->revision,true,e.amount==1);return {true,{}};
     }
     if(target.type==Impl::Target::Type::page) {
         if(e.kind!=EventKind::navigate)return reject("Input kind does not match navigation");
@@ -709,7 +709,7 @@ Result Bridge::accept(const Event& e) {
         if(c.kind!=ui::Kind::bitmap||!c.pointer_coordinates||!position||
            position->revision!=target.pointer_revision||position->width!=target.pointer_width||
            position->height!=target.pointer_height)return reject("Stale or invalid bitmap coordinates");
-        s.app.bitmap_pointer(c,position->x,position->y,position->width,position->height,e.checked,position->revision);break;
+        s.app.bitmap_pointer(c,position->x,position->y,position->width,position->height,e.checked,position->revision,false,e.amount==1);break;
     }
     case EventKind::text_hover: {
         std::uint64_t revision=0;

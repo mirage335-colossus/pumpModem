@@ -530,40 +530,44 @@ void styled_transcript_and_pointer() {
     require(hover_calls==3&&revision==13,"Painted transcript resize did not restore hover input");
     NativeBitmap bitmap;bitmap.resize(20,30,200,100);bitmap.set({},42);unsigned calls=0;
     unsigned expected_width=200,expected_height=100;std::uint64_t expected_revision=42;
-    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision) {
-        require(x==70&&y==30&&width==expected_width&&height==expected_height&&click&&source_revision==expected_revision,
+    bool expected_click=true,expected_drag=false;
+    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision,bool dragging) {
+        require(x==70&&y==30&&width==expected_width&&height==expected_height&&click==expected_click&&
+            dragging==expected_drag&&source_revision==expected_revision,
             "Bitmap pointer lost coordinates or source revision");++calls;
     };
     Fl::e_x=90;Fl::e_y=60;Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;bitmap.handle(FL_PUSH);
     require(calls==0,"Unpainted bitmap dispatched pointer input");
     paint_widget(bitmap);bitmap.handle(FL_PUSH);
-    Fl::e_state|=FL_BUTTON1;bitmap.handle(FL_DRAG);
-    require(calls==2,"Bitmap click or drag did not reach shared pointer handling");
+    expected_drag=true;Fl::e_state|=FL_BUTTON1;bitmap.handle(FL_DRAG);
+    expected_click=false;expected_drag=false;bitmap.handle(FL_MOVE);
+    expected_click=true;
+    require(calls==3,"Bitmap click, drag or hover did not reach shared pointer handling");
     bitmap.set({},43);bitmap.handle(FL_PUSH);bitmap.handle(FL_MOVE);
-    require(calls==2,"Pending bitmap source exposed its new revision before paint");
+    require(calls==3,"Pending bitmap source exposed its new revision before paint");
     expected_revision=43;paint_widget(bitmap);bitmap.handle(FL_PUSH);
-    require(calls==3,"Completed bitmap paint did not publish its revision");
+    require(calls==4,"Completed bitmap paint did not publish its revision");
     bitmap.resize(20,30,220,110);bitmap.handle(FL_PUSH);
-    require(calls==3,"Unpainted bitmap resize dispatched pointer input");
+    require(calls==4,"Unpainted bitmap resize dispatched pointer input");
     expected_width=220;expected_height=110;paint_widget(bitmap);bitmap.handle(FL_PUSH);
-    require(calls==4,"Painted bitmap resize did not publish displayed dimensions");
+    require(calls==5,"Painted bitmap resize did not publish displayed dimensions");
     bitmap.set(BitmapSource([](const BitmapRequest&,const BitmapSink&,bool) {
         throw std::runtime_error("Intentional bitmap paint failure");
     }),44);
     bool failed=false;try {paint_widget(bitmap);}catch(const std::runtime_error&) {failed=true;}
     require(failed,"Bitmap failure fixture did not execute");bitmap.handle(FL_PUSH);
-    require(calls==4,"Failed bitmap paint enabled pointer input");
+    require(calls==5,"Failed bitmap paint enabled pointer input");
     bitmap.set({},45);expected_revision=45;paint_widget(bitmap);bitmap.handle(FL_PUSH);
-    require(calls==5,"A successful replacement paint did not restore pointer input");
+    require(calls==6,"A successful replacement paint did not restore pointer input");
     bitmap.resize(21,31,220,110);
-    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision) {
-        require(x==104&&y==44&&width==330&&height==165&&click&&source_revision==45,
+    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision,bool dragging) {
+        require(x==104&&y==44&&width==330&&height==165&&click&&!dragging&&source_revision==45,
             "Scaled bitmap input did not use its displayed backing grid");++calls;
     };
     paint_widget(bitmap,1.5f);bitmap.handle(FL_PUSH);
-    require(calls==6,"Scaled bitmap did not deliver a click");
+    require(calls==7,"Scaled bitmap did not deliver a click");
     bitmap.deactivate();bitmap.handle(FL_PUSH);
-    require(calls==6,"Disabled bitmap dispatched pointer input");
+    require(calls==7,"Disabled bitmap dispatched pointer input");
     Fl::e_x=saved_x;Fl::e_y=saved_y;Fl::e_keysym=saved_key;Fl::e_state=saved_state;
     editor->apply("RX",13);editor->apply_styles(true,{{0,2,"",false}});
     require(editor->style_buffer()&&editor->style_buffer()->length()==2,

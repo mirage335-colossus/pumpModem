@@ -46,7 +46,7 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
             block.assign(fixture::input.begin()+static_cast<std::ptrdiff_t>(fixture::position),fixture::input.begin()+static_cast<std::ptrdiff_t>(fixture::position+count));fixture::position+=count;}
         if(block.empty())block.resize(400);
         if(!consume(block))break;
-        // Feed 50 ms blocks at 2.5x for the signed test, including silence.
+        // Feed 50 ms blocks at 10x for the signed test, including silence.
         // Accelerating the trailing silence to 25x can evict the last
         // message samples before the browser reaches the line delimiter.
         std::this_thread::sleep_for(fixture::signed_modes?5ms:fixture::accelerated?20ms:2ms);
@@ -87,6 +87,26 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
 }
 }
 void check(bool value,const char* why){if(!value)throw std::runtime_error(why);}
+// Locate the small outlined verification check in the actual painted bitmap.
+// A full blue text glyph can occur anywhere, so require the square border
+// and the check's interior stroke as well.
+std::optional<std::pair<unsigned,unsigned>> checkmark_at(const datapump::gui::BitmapImage& image) {
+    const auto& pixels=image.pixels();
+    const auto pixel=[&](unsigned x,unsigned y) {return pixels.data()+3*(y*image.width()+x);};
+    const auto white=[&](unsigned x,unsigned y) {
+        const auto* p=pixel(x,y);return p[0]==255&&p[1]==255&&p[2]==255;
+    };
+    for(unsigned y=9;y+22<=image.height();++y)for(unsigned x=0;x+22<=image.width();++x) {
+        if(!white(x,y)||!white(x+21,y)||!white(x,y+21)||!white(x+21,y+21))continue;
+        const auto* center=pixel(x+9,y+15);
+        if(center[0]>20||center[1]<65||center[2]<110||center[2]<=center[1])continue;
+        bool border=true;
+        for(unsigned i=1;i<21&&border;++i)
+            border=white(x+i,y)&&white(x+i,y+21)&&white(x,y+i)&&white(x+21,y+i);
+        if(border)return std::pair{x+9,y+15};
+    }
+    return {};
+}
 struct TemporaryKeys {
     std::filesystem::path path=std::filesystem::temp_directory_path()/
         ("datapump-legacy-live-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -148,6 +168,53 @@ template<class F> void until(datapump::gui::legacy_ui::Controller& controller,co
     }
     controller.poll();
 }
+void exercise_verified_replay(datapump::gui::legacy_ui::Controller& rx,std::string_view expected_profile) {
+    using namespace datapump::gui;
+    using F=ui::Field;using C=ui::Command;
+    const auto profile=rx.field(F::legacy_profile).selected;
+    const auto carrier=rx.field(F::legacy_carrier).text;
+    check(rx.field(F::legacy_history_scroll).scroll.position>0&&
+          rx.bitmap_caption().find("Replay 1.5")!=std::string::npos,
+          "Verification did not start replay at the original words");
+    check(profile==expected_profile&&std::abs(std::stod(carrier)-1500)<1,
+          "Automatic replay retuned the receiver");
+    rx.seek_history(5);
+    check(rx.field(F::legacy_history_scroll).scroll.position==5&&
+          rx.bitmap_caption().find("Replay 1.5")==std::string::npos,
+          "Manual scrolling did not cancel replay");
+    rx.activate(C::legacy_live);
+    check(rx.field(F::legacy_history_scroll).scroll.position==0,"Live did not cancel replay");
+
+    // Capture can advance between polls, so search the painted check at its
+    // current position. The position depends on decoder and input timing.
+    constexpr unsigned width=530,height=322;
+    std::optional<std::pair<unsigned,unsigned>> target;
+    std::uint64_t revision=0;
+    until(rx,"finding the blue verification check",[&] {
+        BitmapImage image(width,height);
+        rx.bitmap(height).paint(full_bitmap_request(width,height,false,true),
+            [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+        target=checkmark_at(image);
+        revision=rx.bitmap_revision();
+        return target.has_value();
+    },5s);
+    rx.pointer(target->first,target->second,width,height,true,revision);
+    check(rx.field(F::legacy_history_scroll).scroll.position>0&&
+          rx.bitmap_caption().find("Replay 1.5")!=std::string::npos,
+          "Clicking the verification check did not replay its message");
+    check(rx.field(F::legacy_profile).selected==profile&&rx.field(F::legacy_carrier).text==carrier,
+          "Clicking the verification check retuned the receiver");
+    rx.bitmap(height);
+    rx.pointer(100,120,width,height,true,rx.bitmap_revision(),true);
+    check(rx.field(F::legacy_profile).selected==profile&&rx.field(F::legacy_carrier).text==carrier&&
+          rx.bitmap_caption().find("Replay 1.5")!=std::string::npos,
+          "Moving the pressed check dragged the carrier on the replay frame");
+    rx.activate(C::legacy_live);
+    check(rx.field(F::legacy_history_scroll).scroll.position==0&&
+          rx.bitmap_caption().find("Replay 1.5")==std::string::npos,
+          "Live did not cancel the repeated replay");
+}
+
 void buffered_practice(datapump::gui::legacy_ui::Controller& controller) {
     using datapump::legacy::MorsePractice;
     // Both edges of each tap are queued before the first request. A release
@@ -401,8 +468,9 @@ void signed_live() {
           controller.field(F::legacy_map_detail).text.find(peer.filename)!=std::string::npos,
           "Off-tuned signed coordinates were missing, duplicated or attributed to the wrong key");
     const auto history=controller.field(F::legacy_history_scroll).scroll;
-    check(history.maximum>=5&&history.position==0&&history.page==96,
-          "Received audio did not advance the live history thumb");
+    check(history.maximum>=5&&history.page==96,
+          "Received audio did not advance the history thumb");
+    exercise_verified_replay(controller,"bpsk125");
     controller.seek_history(5);
     check(controller.field(F::legacy_history_scroll).scroll.position==5&&
           controller.enabled(C::legacy_live)&&controller.bitmap_title().starts_with("History"),
@@ -416,11 +484,17 @@ void signed_live() {
     controller.bitmap(height);
     check(controller.enabled(C::legacy_find_verified),"Received signed label had no navigation target");
     controller.activate(C::legacy_find_verified);
-    controller.bitmap(height);
+    BitmapImage words(width,height);
+    controller.bitmap(height).paint(full_bitmap_request(width,height,false,true),
+        [&](unsigned x,unsigned y,PixelBlock block){words.blit(x,y,block);});
     const auto revision=controller.bitmap_revision();
     const unsigned x=static_cast<unsigned>(std::lround(off.carrier_hz*(width-1)/4000));
     bool found=false;
     for(unsigned y=9;y<height&&!found;++y) {
+        // The last hovered key persists after the checkmark click. Locate
+        // the actual signed text before exercising ordinary click-to-tune.
+        const auto* ink=words.pixels().data()+3*(y*width+x);
+        if(ink[0]!=0||ink[1]<55||ink[2]<=ink[1])continue;
         controller.pointer(x,y,width,height,false,revision);
         if(controller.field(F::legacy_hovered_key).text==peer.filename) {
             controller.pointer(x,y,width,height,true,revision);found=true;
@@ -636,7 +710,7 @@ void signed_mode_roundtrips() {
         replace_input(std::move(pcm));
         const auto deadline=std::chrono::steady_clock::now()+120s;
         std::optional<std::chrono::steady_clock::time_point> drained;
-        bool verified=false,complete_wire=false,saw_progress=false,checked_ribbon=false;
+        bool verified=false,complete_wire=false,saw_progress=false,checked_ribbon=false,checked_replay=false;
         std::size_t plotted=0,checks=0;
         auto next_check=std::chrono::steady_clock::now();
         while(std::chrono::steady_clock::now()<deadline) {
@@ -648,6 +722,10 @@ void signed_mode_roundtrips() {
                 return !span.transmitted&&span.key==sender.id&&
                     transcript.text.substr(span.begin,span.end-span.begin).find(body)!=std::string::npos;
             });
+            if(verified&&!checked_replay) {
+                exercise_verified_replay(rx,profile);
+                checked_replay=true;
+            }
             if(!complete_wire&&std::chrono::steady_clock::now()>=next_check) {
                 next_check=std::chrono::steady_clock::now()+100ms;
                 rx.activate(C::legacy_read_labels);

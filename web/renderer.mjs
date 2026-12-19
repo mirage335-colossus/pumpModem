@@ -443,7 +443,7 @@ export class Renderer {
                     this.bitmapPointer(view,event,true);canvas.setPointerCapture?.(event.pointerId);
                 }
             });
-            canvas.addEventListener('pointermove',event=>{if(view.data.pointerCoordinates)this.bitmapPointer(view,event,Boolean(event.buttons&1));});
+            canvas.addEventListener('pointermove',event=>{if(view.data.pointerCoordinates)this.bitmapPointer(view,event,Boolean(event.buttons&1),Boolean(event.buttons&1));});
             canvas.addEventListener('dblclick',()=>{if(view.data.doubleClick)this.controlEvent(view,'double_click',view.data.id);});
             canvas.addEventListener('wheel',event=>{
                 const ctrl=Boolean(event.ctrlKey),up=event.deltaY<0,d=view.data;
@@ -488,7 +488,7 @@ export class Renderer {
         view.input.scrollTop=follow?view.input.scrollHeight:scroll;
         view.styledKey=key;
     }
-    bitmapPointer(view,event,click) {
+    bitmapPointer(view,event,click,dragging=false) {
         const c=view.data,picture=c.bitmap;
         if(!view.enabled||!picture||!decimal(c.pointerRevision))return;
         const rect=view.input.getBoundingClientRect();
@@ -497,13 +497,13 @@ export class Renderer {
         const y=Math.floor((event.clientY-rect.top)*picture.height/rect.height);
         if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>=picture.width||y>=picture.height)return;
         const value=`${c.pointerRevision} ${x} ${y} ${picture.width} ${picture.height}`;
-        const signature=`${click}:${value}`;
+        const signature=`${click}:${dragging}:${value}`;
         if(view.lastPointer===signature)return;
         view.lastPointer=signature;
         if(view.detached) {
             if(this.monitorState!==view.detached||!view.input.isConnected)return;
-            this.event('pointer',c.id,{value,checked:click});
-        } else this.controlEvent(view,'pointer',c.id,{value,checked:click});
+            this.event('pointer',c.id,{value,checked:click,amount:dragging?1:0});
+        } else this.controlEvent(view,'pointer',c.id,{value,checked:click,amount:dragging?1:0});
     }
     closeMonitorView() {
         const old=this.monitorState;this.monitorState=null;
@@ -569,7 +569,7 @@ export class Renderer {
         canvas.addEventListener('pointerdown',event=>{
             if(!('button' in event)||event.button===0) {this.bitmapPointer(view,event,true);canvas.setPointerCapture?.(event.pointerId);}
         });
-        canvas.addEventListener('pointermove',event=>this.bitmapPointer(view,event,Boolean(event.buttons&1)));
+        canvas.addEventListener('pointermove',event=>this.bitmapPointer(view,event,Boolean(event.buttons&1),Boolean(event.buttons&1)));
         canvas.addEventListener('wheel',event=>{
             const up=event.deltaY<0;
             if(this.monitorState!==state||!event.deltaY||!state.data.wheel?.[up?'up':'down'])return;

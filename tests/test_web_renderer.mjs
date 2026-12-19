@@ -120,13 +120,17 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
     canvas.getBoundingClientRect=()=>({left:100,top:50,width:200,height:100});
     canvas.dispatch('pointerdown',{clientX:250,clientY:75,button:0,pointerId:1});
     assert.deepEqual([events[0].kind,events[0].value,events[0].checked],[eventKinds.pointer,'17 3 0 4 2',true]);
+    assert.equal(events[0].amount,0,'Initial press must remain a click');
+    canvas.dispatch('pointermove',{clientX:250,clientY:75,buttons:1});
+    assert.deepEqual([events[1].value,events[1].checked,events[1].amount],['17 3 0 4 2',true,1],
+        'A drag at the press position must be distinguished from the initial click');
     canvas.dispatch('pointermove',{clientX:150,clientY:125,buttons:0});
-    assert.deepEqual([events[1].value,events[1].checked],['17 1 1 4 2',false]);
+    assert.deepEqual([events[2].value,events[2].checked,events[2].amount],['17 1 1 4 2',false,0]);
     canvas.dispatch('pointermove',{clientX:150,clientY:125,buttons:0});
     canvas.dispatch('pointermove',{clientX:300,clientY:125,buttons:0});
-    assert.equal(events.length,2,'Duplicate or out-of-bounds hover emitted input');
+    assert.equal(events.length,3,'Duplicate or out-of-bounds hover emitted input');
     r.apply({...snapshot,controls:[]});canvas.dispatch('pointerdown',{clientX:125,clientY:75,button:0});
-    assert.equal(events.length,2,'A withdrawn bitmap emitted coordinates');r.destroy();
+    assert.equal(events.length,3,'A withdrawn bitmap emitted coordinates');r.destroy();
 }
 // Signed-text ranges use UTF-8 bytes. Literal rendering, selection and hover
 // never reinterpret received content as markup or expose a key identity.
@@ -185,6 +189,9 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
     assert.deepEqual([events[1].kind,events[1].target,events[1].amount],[eventKinds.monitor_wheel,'52',1]);
     canvas.dispatch('wheel',{deltaY:12});
     assert.deepEqual([events[2].kind,events[2].amount],[eventKinds.monitor_wheel,-1]);
+    canvas.dispatch('pointermove',{clientX:150,clientY:50,buttons:1});
+    assert.deepEqual([events[3].kind,events[3].value,events[3].checked,events[3].amount],
+        [eventKinds.pointer,'4 1 0 2 1',true,1],'Detached drag must remain distinct from the press');
     const track=r.monitorState.view.scrollbar.input;
     track.getBoundingClientRect=()=>({top:0,height:160});
     track.setPointerCapture=id=>{track.captured=id;};

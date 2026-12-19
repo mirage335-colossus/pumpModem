@@ -489,6 +489,138 @@ void verified_line_breaks() {
     check(expired.has_verified()&&fallback&&fallback->text==body.text&&fallback->key=="trusted"&&
           match(paint(expired.source(),width,height),x-9,11,'T'),
           "A late verification borrowed expired geometry or lost the recovered message");
+    check(expired.replay_verified(canonical.serial)&&expired.caption().find("packet end")!=std::string::npos,
+          "Replay misrepresented the timing of an expired preview");
+}
+void verified_replay() {
+    using namespace std::chrono_literals;
+    using datapump::legacy::Mode;
+    constexpr unsigned width=530,height=322,x=198;
+    const auto start=Waterfall::Clock::time_point{};
+    const auto stamp=[](int row){return (row+1)*Waterfall::row_samples;};
+    const std::vector<float> samples(stamp(8450));
+    Waterfall plot;plot.viewport(height);
+    const auto capture=[&](int row) {
+        const auto size=stamp(row);
+        plot.update(std::span(samples).first(size),row,true,false,start,7,size);
+    };
+    capture(1000);
+    Annotation first{{Mode::qpsk63,1500},"ABCDEFGHIJKL","",10};
+    Annotation signed_first{first.config,first.text,"alice",11};
+    signed_first.received_at=start;signed_first.timing_sources={{10,0,first.text.size()}};
+    signed_first.arrivals={{first.text.size(),7,stamp(500)}};
+    for(int i=0;i<12;++i)first.arrivals.push_back({std::size_t(i+1),7,stamp(200+4*i)});
+    check(plot.overlay(1500,{first},first.config.mode)==0&&plot.seek(77),
+          "Plaintext unexpectedly started playback");
+    const auto id=plot.overlay(1500,{signed_first,first},first.config.mode);
+    check(id==11&&plot.on_verification(id,start)&&plot.position()==800&&plot.replaying(),
+          "Verification did not bring the first letter to the top during inspection");
+    check(!plot.overlay(1500,{signed_first,first},first.config.mode)&&
+          match(paint(plot.source(),width,height),x-9,11,'A'),"Replay restarted or hid the first letter");
+    const auto second_window=plot;
+    // A tall monitor can cover more than all available history. The
+    // beginning still enters at the marker for the full slow interval.
+    auto early=plot;
+    early.live();
+    early.viewport(2500);
+    check(!early.maximum()&&early.replay_verified(id,start)&&early.position()==800&&
+          early.maximum()>=early.position()&&match(paint(early.source(),width,height),x-9,11,'A'),
+          "A short preamble clipped the beginning of replay to a full page");
+    early.viewport(2700);
+    early.advance_replay(start+640ms);
+    check(early.position()==770&&early.caption().find("Replay 1.5")!=std::string::npos,
+          "Changing the page size cut short a replay near the oldest audio");
+    early.scroll_rows(-3);
+    check(!early.replaying()&&early.position()==767&&early.live()&&!early.maximum(),
+          "Manual control jumped at the edge of a partial page");
+    // A 12-letter line spans 48 rows. At 1.5x those take 1024 ms.
+    // Both the spectrum and its labels move by 30 rows in 640 ms while
+    // capture adds 20. Irregular paints must neither lose nor add time.
+    plot.advance_replay(start+13ms);
+    plot.advance_replay(start+197ms);
+    capture(1020);
+    plot.advance_replay(start+640ms);
+    check(plot.position()==790&&plot.caption().find("Replay 1.5")!=std::string::npos&&
+          match(paint(plot.source(),width,height),x-9,71,'A')&&
+          match(paint(second_window.source(),width,height),x-9,11,'A')&&
+          !plot.advance_replay(start+640ms),"Replay speed depended on capture or presentation count");
+    auto stopped=plot;
+    stopped.advance_replay(start+1023ms);
+    check(stopped.position()==773&&stopped.caption().find("Replay 1.5")!=std::string::npos,
+          "Stopped capture changed the end of the slow interval");
+    stopped.advance_replay(start+1024ms);
+    check(stopped.position()==772&&stopped.caption().find("Catch up 10")!=std::string::npos&&
+          match(paint(stopped.source(),width,height),x-9,19,'L'),
+          "Fast scrolling began before the last verified letter passed the marker");
+    stopped.advance_replay(start+1344ms);
+    check(stopped.position()==672,"Catch-up required new audio or ran at the wrong rate");
+    stopped.advance_replay(start+4s);
+    check(!stopped.replaying()&&!stopped.position(),"Stopped capture never reached the newest available row");
+    capture(1034);
+    plot.advance_replay(start+1104ms); // 48 slow rows and 25 fast rows.
+    check(plot.position()==761,"A delayed poll discarded elapsed time at the speed change");
+    capture(1044);
+    plot.advance_replay(start+1424ms);
+    check(plot.position()==671,"10x playback did not close the gap to moving Live at 9x");
+    capture(1125);
+    plot.advance_replay(start+4s);
+    check(!plot.replaying()&&!plot.position()&&plot.title().starts_with("Live"),"Replay did not return to Live");
+
+    // A click arrives against a painted older mark after another
+    // verification. Resolve the serial on that paint, not the newest one.
+    plot.seek(610);
+    const auto painted=plot;
+    Annotation second{first.config,"MNOP","",20};
+    second.arrivals={{4,7,stamp(612)}};
+    Annotation signed_second{first.config,second.text,"bob",21};
+    signed_second.received_at=start;signed_second.timing_sources={{20,0,4}};
+    signed_second.arrivals={{4,7,stamp(1100)}};
+    const auto newest=plot.overlay(1500,{signed_second,second,signed_first,first},first.config.mode);
+    const auto tick=painted.hit(x,25,width,height);
+    check(newest==21&&tick&&tick->confirmation&&tick->serial==11&&
+          plot.replay_verified(tick->serial,start)&&plot.position()==925,
+          "An older checkmark replayed the wrong message");
+    const auto word=plot.hit(x,14,width,height);
+    check(word&&!word->confirmation&&word->key=="alice","Verified words lost their normal tuning target");
+    auto pending=plot;
+    pending.on_verification(newest,start+100ms);
+    check(pending.position()==925,"A new verification interrupted a selected message");
+    pending.advance_replay(start+5s);
+    check(pending.replaying()&&pending.position()==525,"Pending verified words were skipped");
+    pending.advance_replay(start+10s);
+    check(!pending.replaying()&&!pending.position(),"A pending replay restarted indefinitely");
+    for(int action:{0,1,2,3,4,5}) {
+        auto manual=plot;
+        manual.on_verification(newest,start+1ms);
+        if(action==0)manual.scroll_rows(-3);
+        if(action==1)manual.scroll(-1);
+        if(action==2)manual.live();
+        if(action==3) {manual.seek(98,true);manual.end_drag();}
+        if(action==4)manual.find_verified();
+        if(action==5)manual.clear();
+        const auto position=manual.position();
+        check(!manual.replaying()&&!manual.advance_replay(start+10s)&&manual.position()==position,
+              "Manual navigation did not stop both current and pending replay");
+    }
+    auto dragging=plot;
+    dragging.seek(61,true);
+    check(!dragging.on_verification(newest,start)&&dragging.position()==61&&!dragging.replaying(),
+          "Verification took control of a moving scrollbar");
+    auto recent=plot;
+    plot.live();
+    plot.overlay(1500,{signed_first,first},first.config.mode);
+    capture(8200);
+    check(plot.replay_verified(id,start)&&plot.position()==8000,"Could not replay near the history limit");
+    capture(8450);
+    plot.advance_replay(start+8s); // 48 slow rows, 2180 fast rows, 250 new rows.
+    check(!plot.has_verified()&&plot.replaying()&&plot.position()==6022&&!plot.replay_verified(id,start+8s),
+          "Expiry of already played words interrupted catch-up or allowed a new replay");
+    plot=recent;
+    signed_first.key.clear();signed_first.timing_sources.clear();
+    plot.overlay(1500,{signed_second,second,signed_first,first},first.config.mode);
+    plot.advance_replay(start+10ms);
+    check(!plot.replaying()&&!plot.position()&&!plot.replay_verified(tick->serial,start),
+          "A revoked or stale checkmark selected another signer");
 }
 void adjacent_lines() {
     // A line break and the first byte(s) of the next line can be
@@ -660,6 +792,6 @@ void history() {
 }
 }
 int main() {
-    try {run();falling_letters();close_arrivals();long_messages();history();continuous_stream();verified_positions();verified_line_breaks();adjacent_lines();simultaneous_streams();capture_and_drag();std::cout<<"Legacy waterfall overlays and history passed\n";}
+    try {run();falling_letters();close_arrivals();long_messages();history();continuous_stream();verified_positions();verified_line_breaks();verified_replay();adjacent_lines();simultaneous_streams();capture_and_drag();std::cout<<"Legacy waterfall overlays and history passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

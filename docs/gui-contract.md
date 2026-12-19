@@ -76,7 +76,23 @@ Signature and key material stays unverified. Keep each verified line in
 one column with a continuous outline across short decoder gaps. **Verified**
 centers the latest visible verified message or brings its beginning into
 view if it exceeds one page. It uses the same coordinates as painting and
-hit testing. Verification never triggers an automatic scroll.
+hit testing.
+
+On a new visible incoming verification, replay from the first retained
+glyph through the last at 1.5×, then catch up at 10×. Mark a fallback
+at packet completion in the caption. A blue checkmark replays the exact
+message identified in the painted frame, subject to current visibility,
+trust and retention. That press, including any ensuing drag, cannot retune
+the receiver. Clicking the text still tunes it.
+
+Advance the shared display on the monotonic clock using 32 ms per spectrum
+row. Derive the offset from the moving capture head. With continuous input
+the gap to Live closes by 0.5 and then 9 seconds per second. Carry elapsed
+time across the speed change, even on a late poll. Drawing another view
+does not advance the clock. Capture, decoding and transmission continue.
+Allow a partial oldest page when a message starts near the beginning of
+capture. Leave unrecorded rows empty. Retain at most the newest additional
+verification for replay when the current one catches up.
 **Read labels** displays a frozen, filtered snapshot
 in a separate read-only field while the live transcript continues to update.
 The snapshot includes complete retained text even when only part of a line
@@ -116,12 +132,16 @@ locally. Revocation removes the style and hover target from retained messages.
 Receive-only signal annotations have no chat tuning target. The main and
 detached waterfalls share a bounded history and one scroll position.
 Both scrollbars follow the spectrum. Live is at the top, position zero.
-Scrolling down moves into older audio. The scrollbar range depends only
-on retained spectrum rows (up to 8192, or 262.144 seconds) and the visible page size. Wheel
+Scrolling down moves into older audio. The scrollbar range depends on
+retained spectrum rows (up to 8192, or 262.144 seconds) and the page size,
+including a partial oldest page during replay or subsequent inspection. Wheel
 steps move three rows. Page buttons use the Console plot height, or the
 detached plot when another modem is selected. A thumb drag retains the starting range and time origin through
-release. Incoming rows preserve the selected content until it expires.
-New text waits for **Live** or explicit navigation with **Verified**.
+release. A new verification cannot interrupt a drag. Manual scrolling,
+**Live** and **Verified** cancel current and pending replay. During manual
+inspection, incoming rows preserve the selected content until it expires
+or a new verification starts replay. New text waits for **Live**,
+**Verified** or replay.
 Visibility and trust changes apply immediately. Keep the time offset
 readable alongside warnings when inspecting history.
 

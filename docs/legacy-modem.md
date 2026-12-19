@@ -34,12 +34,25 @@ when it is longer than the screen. A small blue check marks the end of
 the signature. The signature data stays orange. Chat and **Read labels**
 keep the unverified reception and the verified copy separate.
 
-Choose **Verified** to go straight to the most recent visible verified
+When a message verifies, the waterfall jumps to its first letter. It
+scrolls through the words at **1.5×** and then through the signature and
+any intervening traffic at **10×** until it catches up with **Live**.
+The caption shows the speed and how far behind live reception you are.
+Only the display moves back. Reception continues at the current tuning.
+Click a **blue checkmark** to replay that particular message again.
+Clicking the words themselves still tunes the receiver.
+
+Scroll manually to stop replay, or choose **Live** to catch up immediately.
+Choose **Verified** for a stationary view of the latest visible verified
 message. If it fills more than one screen, start at the bottom and scroll
-up toward newer audio to read the rest. **Live** resumes following the
-receiver. Verification alone leaves your scroll position alone. If the
-original words were missing, different or already gone from history when
-the signature arrived, look for the verified words at the end of the packet.
+up toward newer audio to read the rest. A verification during a scrollbar
+drag leaves you in control. If several messages verify during replay, the
+newest one plays next.
+
+If the original words were missing, different or already gone from history
+when the signature arrived, the verified copy appears at packet completion.
+The caption says **packet end** during this part of replay. Replay can only
+show audio still in the waterfall history.
 
 Choose **Read labels** to see a stationary, copyable list in place of
 the chat pane. It includes the complete retained labels, even for
@@ -60,8 +73,9 @@ live audio. The Console and monitor share the same position. Each wheel
 step moves three rows (96 ms). Scroll down for older audio and up for newer
 audio. **Older** and **Newer** move one visible page. **Live** returns
 to the newest page and reveals text received during inspection.
-The selected audio stays in place as new samples arrive, until it ages
-out of about 4 minutes 22 seconds of history (8192 rows including the live page).
+During manual inspection the selected audio stays in place until a new
+verification starts replay or the audio leaves the history. The waterfall
+holds about 4 minutes 22 seconds (8192 rows including the live page).
 For PSK63, PSK125 and Olivia-4/2k, the live plot can spread the same audio
 over more pixels to make room for the letters. This scale stays fixed
 while you scroll. **Clear received** resets it. The plot retains up

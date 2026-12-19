@@ -16,13 +16,16 @@ public:
     void scroll_history(int pages);
     void scroll_history_rows(int rows);
     void seek_history(int position,bool dragging=false);
+    void end_history_drag();
+    bool replaying() const;
     void seek_practice(int position,bool dragging=false);
     audio::CaptureMonitor observer() const;
     bool monitor_open() const;
     void close_monitor();
     bool release_audio();
     void set_local_key_files_available(bool);
-    void pointer(unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision);
+    void pointer(unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,
+                 bool dragging=false);
     void text_hover(std::size_t byte_offset,std::uint64_t text_revision,
                     ui::Field field=ui::Field::legacy_transcript);
     std::vector<ui::ServiceRequest> take_services();

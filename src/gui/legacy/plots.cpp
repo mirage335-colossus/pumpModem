@@ -195,7 +195,8 @@ std::vector<Label> label_layout(const std::vector<Annotation>& messages,const An
             break;
         }
     }
-    // A small check at the packet boundary remains hoverable and tunable.
+    // A small check at the packet boundary identifies the signer on
+    // hover and selects this message for replay when pressed.
     // It takes no space from the signature or the original text. Place it
     // in the clear space above the wire, or beside it on a busy channel.
     for(std::size_t i=0;i<messages.size();++i) {
@@ -286,7 +287,32 @@ struct Waterfall::Frame {
     }
     std::uint64_t current_row=0;
     int offset=0,page_rows=history_capacity,row_pixels=1;
-    int maximum() const {return std::max(0,int(rows.size())-page_rows);}
+    // A message can begin less than a screen after capture starts. Let
+    // replay show that partial page, even if the window then grows taller.
+    // Keep the same boundary for manual inspection until returning live.
+    int oldest_page_rows=retained_rows;
+    int maximum() const {return std::max(0,int(rows.size())-std::min(page_rows,oldest_page_rows));}
+    struct Span {std::size_t content;int top,bottom;};
+    std::optional<Span> verified_span(std::uint64_t serial=0) const {
+        std::optional<Span> span;
+        // Include all lines of one message, even when the current history
+        // snapshot predates verification. Use the same bounds as painting.
+        for(const auto& track:arrange(messages,anchors,placement,current_row,0,row_pixels)) {
+            const auto i=placement[track.annotation].content;
+            const auto& body=messages[i];
+            if(body.key.empty()||(serial&&body.serial!=serial))continue;
+            if(!span||body.serial>messages[span->content].serial)
+                span=Span{i,track.top,track.bottom};
+            else if(i==span->content) {
+                span->top=std::min(span->top,track.top);
+                span->bottom=std::max(span->bottom,track.bottom);
+            }
+        }
+        return span;
+    }
+    void admit_labels() {
+        for(auto& line:anchors)for(auto& segment:line)segment.inspected_end=segment.end;
+    }
     std::uint64_t arrival(const Annotation::Arrival& stamp) const {
         if(!stamp.sample_end)return current_row;
         // Use the first spectrum window ending at or after this batch.
@@ -304,7 +330,7 @@ struct Waterfall::Frame {
     bool active=false,transmitting=false;
 };
 Waterfall::Waterfall():frame_(std::make_shared<Frame>()) {}
-void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages,legacy::Mode mode) {
+std::uint64_t Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages,legacy::Mode mode) {
     // Bound retained display data even if a producer presents a large batch.
     if(messages.size()>annotation_capacity)messages.resize(annotation_capacity);
     std::size_t remaining=text_budget;
@@ -331,7 +357,7 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages,legac
             if(message.visible&&!message.observation)speed=std::max(speed,text_speed(message.config.mode));
     }
     if(speed==frame_->row_pixels&&carrier_hz==frame_->carrier_hz&&messages.size()==frame_->messages.size()&&
-       std::equal(messages.begin(),messages.end(),frame_->messages.begin(),same))return;
+       std::equal(messages.begin(),messages.end(),frame_->messages.begin(),same))return 0;
     auto next=std::make_shared<Frame>(*frame_);
     next->row_pixels=speed;next->page_rows=visible_rows(viewport_height_,speed);
     next->anchors.clear();
@@ -339,6 +365,7 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages,legac
     std::unordered_map<std::uint64_t,std::size_t> prior;
     for(std::size_t i=0;i<frame_->messages.size();++i)
         if(frame_->messages[i].serial)prior.emplace(frame_->messages[i].serial,i);
+    std::uint64_t verified=0;
     for(auto& message:messages) {
         auto& anchors=next->anchors.emplace_back();
         const int end=int(message.text.size());
@@ -356,6 +383,8 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages,legac
         if(message.serial) {
             const auto it=prior.find(message.serial);
             if(it!=prior.end()&&!used[it->second])retain(it->second);
+            else if(it==prior.end()&&message.visible&&message.received_at&&!message.key.empty())
+                verified=std::max(verified,message.serial);
         } else {
             for(std::size_t i=0;i<frame_->messages.size();++i)if(!used[i]&&same(message,frame_->messages[i])) {
                 retain(i);break;
@@ -385,7 +414,9 @@ void Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages,legac
     }
     next->carrier_hz=carrier_hz;next->messages=std::move(messages);
     next->bind_verified(*frame_,prior);
+    if(replaying())next->admit_labels();
     frame_=std::move(next);++revision_;
+    return verified;
 }
 std::vector<Annotation> Waterfall::retained_labels() const {
     std::vector<Annotation> result;
@@ -401,11 +432,11 @@ std::vector<Annotation> Waterfall::retained_labels() const {
     }
     return result;
 }
-std::optional<Annotation> Waterfall::hit(unsigned x,unsigned y,unsigned width,unsigned height) const {
+std::optional<Waterfall::Hit> Waterfall::hit(unsigned x,unsigned y,unsigned width,unsigned height) const {
     if(x>=width||y<marker_height||y>=height||width>16384||height>16384)return {};
     for(const auto& label:label_layout(frame_->messages,frame_->anchors,frame_->placement,frame_->current_row,frame_->offset,width,height,frame_->row_pixels))
         if(int(x)>=label.x&&int(x)<label.x+strip_width&&int(y)>=label.y&&int(y)<label.y+label.h)
-            return frame_->messages[label.annotation];
+            return Hit{frame_->messages[label.annotation],label.confirmation};
     return {};
 }
 bool Waterfall::update(std::span<const float> samples,std::uint64_t audio_revision,bool active,bool transmitting,
@@ -479,6 +510,8 @@ bool Waterfall::scroll_rows(int rows) {
 int Waterfall::maximum() const {return drag_?drag_->maximum:frame_->maximum();}
 int Waterfall::position() const {return drag_?drag_->position:frame_->offset;}
 bool Waterfall::seek(int position,bool dragging) {
+    const bool stopped=replaying();
+    replay_.reset();
     const bool transition=dragging!=drag_.has_value();
     if(dragging&&!drag_)drag_=Drag{frame_->current_row,frame_->maximum(),frame_->offset};
     int next=std::clamp(position,0,maximum());
@@ -491,11 +524,17 @@ bool Waterfall::seek(int position,bool dragging) {
         next=std::min(next,frame_->maximum());
         if(!dragging)drag_.reset();
     }
-    if(next==frame_->offset)return transition||dragging;
+    return set_offset(next,!frame_->offset&&next)||transition||dragging||stopped;
+}
+void Waterfall::end_drag() {
+    if(drag_)seek(position());
+}
+bool Waterfall::set_offset(int next,bool admit) {
+    if(!admit&&next==frame_->offset)return false;
     auto updated=std::make_shared<Frame>(*frame_);
-    if(!frame_->offset&&next) {
-        for(auto& line:updated->anchors)for(auto& segment:line)segment.inspected_end=segment.end;
-    }
+    if(admit)updated->admit_labels();
+    if(!next)updated->oldest_page_rows=retained_rows;
+    else if(admit&&replaying())updated->oldest_page_rows=int(updated->rows.size())-next;
     updated->offset=next;
     frame_=std::move(updated);++revision_;return true;
 }
@@ -511,26 +550,68 @@ bool Waterfall::has_verified() const {
 }
 bool Waterfall::find_verified() {
     const auto& f=*frame_;
-    int top=0,bottom=0;
-    std::optional<std::size_t> latest;
-    for(const auto& track:arrange(f.messages,f.anchors,f.placement,f.current_row,0,f.row_pixels)) {
-        const auto i=f.placement[track.annotation].content;
-        if(f.messages[i].key.empty())continue;
-        if(!latest||f.messages[i].serial>f.messages[*latest].serial) {
-            latest=i;top=track.top;bottom=track.bottom;
-        } else if(i==*latest) {
-            top=std::min(top,track.top);bottom=std::max(bottom,track.bottom);
-        }
-    }
+    const auto latest=f.verified_span();
     if(!latest)return false;
     // Center a short message. For a long one reveal the beginning near
     // the bottom, so scrolling toward Live follows it in reading order.
     const int page=f.page_rows*f.row_pixels;
+    const auto [content,top,bottom]=*latest;
     const int y=bottom-top<page?(top+bottom-page)/2:bottom-page+padding;
     const int position=std::clamp((y+f.row_pixels-1)/f.row_pixels,0,f.maximum());
     // Explicit navigation also admits messages received during inspection.
     const bool changed=live();
     return seek(position)||changed;
+}
+bool Waterfall::replay_verified(std::uint64_t serial,Clock::time_point now) {
+    if(!serial||drag_)return false;
+    const auto& f=*frame_;
+    const auto span=f.verified_span(serial);
+    if(!span)return false;
+    // The first glyph is at the bottom of its track. Start with it just
+    // below the marker, and let the last glyph pass before speeding up.
+    const int start=std::clamp((span->bottom-2*padding-glyph_w)/f.row_pixels,0,std::max(0,int(f.rows.size())-1));
+    if(!start)return false;
+    const int finish=std::max(0,(span->top-glyph_w)/f.row_pixels);
+    replay_=Replay{serial,f.current_row-start,std::max(1,start-finish),now,
+                   !f.placement[span->content].confirmation};
+    return set_offset(start,true);
+}
+bool Waterfall::on_verification(std::uint64_t serial,Clock::time_point now) {
+    if(!serial||drag_)return false;
+    if(!replay_)return replay_verified(serial,now);
+    // Finish the operator's current replay. A busy band cannot build a
+    // queue of old presentations that keeps us away from Live.
+    if(serial!=replay_->serial)replay_->pending=serial;
+    return false;
+}
+bool Waterfall::advance_replay(Clock::time_point now) {
+    if(!replay_)return false;
+    auto& play=*replay_;
+    // Source time is independent of both the capture head and repaint
+    // cadence. Carry the part of a late tick beyond the speed change
+    // into catch-up. One 32 ms row spans exactly 32,000 microseconds.
+    constexpr std::int64_t row_us=row_samples*1000000/legacy::sample_rate;
+    const auto elapsed=std::max<std::int64_t>(0,
+        std::chrono::duration_cast<std::chrono::microseconds>(now-play.started).count());
+    const auto whole=2*row_us*play.slow_rows;
+    const bool fast=elapsed*3>=whole;
+    const auto moved=fast?play.slow_rows+(elapsed*3-whole)*10/(3*row_us):elapsed*3/(2*row_us);
+    const auto distance=frame_->current_row-play.first_row;
+    // The first words can age out after we have already passed them.
+    // Check the signing record itself so that catch-up is uninterrupted
+    // while the record is still visible and trusted.
+    const auto record=std::ranges::find(frame_->messages,play.serial,&Annotation::serial);
+    if(std::uint64_t(moved)>=distance||record==frame_->messages.end()||!record->visible||record->key.empty()) {
+        const auto next=play.pending;
+        replay_.reset();
+        if(next&&replay_verified(next,now))return true;
+        set_offset(0,false);
+        return true;
+    }
+    const bool transition=play.fast!=fast;
+    play.fast=fast;
+    const auto behind=std::min<std::uint64_t>(distance-moved,frame_->maximum());
+    return set_offset(int(behind),false)||transition;
 }
 void Waterfall::clear() {
     auto next=std::make_shared<Frame>();
@@ -543,6 +624,7 @@ void Waterfall::clear() {
     next->last_segment=frame_->last_segment;next->last_sample=frame_->last_sample;
     frame_=std::move(next);
     drag_.reset();
+    replay_.reset();
     have_audio_revision_=false;
     last_update_={};
     ++revision_;
@@ -554,13 +636,15 @@ std::string Waterfall::caption() const {
     if(frame_->offset) {
         const auto ms=frame_->offset*row_samples*1000/legacy::sample_rate;
         const auto hundredths=(ms+5)/10;
-        return "0–4 kHz · History · "+std::to_string(hundredths/100)+"."+
+        const auto label=!replay_?"0–4 kHz · History":replay_->fast?"Catch up 10×":
+            replay_->fallback?"Replay 1.5× · packet end":"Replay 1.5×";
+        return std::string(label)+" · "+std::to_string(hundredths/100)+"."+
             (hundredths%100<10?"0":"")+std::to_string(hundredths%100)+" s back";
     }
     return "0–4 kHz · −120…0 dBFS · newest at top";
 }
 std::string Waterfall::title() const {
-    return std::string(frame_->offset?"History ":frame_->active?"Live ":"Retained ")+
+    return std::string(replaying()?"Replay ":frame_->offset?"History ":frame_->active?"Live ":"Retained ")+
         (frame_->transmitting?"TX waterfall":"RX waterfall");
 }
 BitmapSource Waterfall::source() const {

@@ -54,11 +54,13 @@ public:
     bool update(std::span<const float>,std::uint64_t audio_revision,bool active,bool transmitting,Clock::time_point now=Clock::now(),
                 AudioSegment segment={},std::uint64_t sample_end=0);
     // Display text must already have passed the received-content policy.
-    void overlay(double carrier_hz,std::vector<Annotation> messages,legacy::Mode mode=legacy::Mode::bpsk31);
+    // Return the serial of a newly published, visible, verified reception.
+    std::uint64_t overlay(double carrier_hz,std::vector<Annotation> messages,legacy::Mode mode=legacy::Mode::bpsk31);
     bool viewport(unsigned height);
     int page_size() const;
     // Coordinates are relative to the same bitmap extent used for painting.
-    std::optional<Annotation> hit(unsigned x,unsigned y,unsigned width,unsigned height) const;
+    struct Hit : Annotation {bool confirmation;};
+    std::optional<Hit> hit(unsigned x,unsigned y,unsigned width,unsigned height) const;
     BitmapSource source() const;
     std::vector<Annotation> retained_labels() const;
     // Positive pages move toward older audio. Scrolled views stay anchored
@@ -72,6 +74,11 @@ public:
     bool live();
     bool has_verified() const;
     bool find_verified();
+    bool replay_verified(std::uint64_t serial,Clock::time_point now=Clock::now());
+    bool on_verification(std::uint64_t serial,Clock::time_point now=Clock::now());
+    bool advance_replay(Clock::time_point now=Clock::now());
+    bool replaying() const {return replay_.has_value();}
+    void end_drag();
     void clear();
     std::size_t pages_back() const;
     bool can_scroll_back() const;
@@ -88,5 +95,14 @@ private:
     bool have_audio_revision_=false;
     struct Drag {std::uint64_t row;int maximum,position;};
     std::optional<Drag> drag_;
+    struct Replay {
+        std::uint64_t serial,first_row;
+        int slow_rows;
+        Clock::time_point started;
+        bool fallback,fast=false;
+        std::uint64_t pending=0;
+    };
+    std::optional<Replay> replay_;
+    bool set_offset(int offset,bool admit);
 };
 }

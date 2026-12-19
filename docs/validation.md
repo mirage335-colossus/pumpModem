@@ -60,6 +60,47 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Verified waterfall replay, 19 December 2026
+
+The receiver advances one display clock regardless of the number of open
+views. A deterministic QPSK63 case puts 12 letters across 48 spectrum rows
+of 32 ms each. The first letter enters at the marker. The last has passed
+it at 1024 ms of 1.5× replay. At 1104 ms the view has advanced another
+25 rows at 10×. With 34 incoming rows in the same interval, the gap to live
+capture falls from 800 rows to 761. The checks also cover stopped input,
+irregular polling, the same paint in two views, a newer verification,
+an older checkmark, cancellation, loss of trust and a missing preview.
+
+Two boundary cases affected playback. Requiring a complete oldest page
+could skip the beginning of a message received soon after opening the
+Console, especially in a tall window. Replay now allows the unrecorded
+part of that page to remain empty. Expiring the first words during
+catch-up could also skip intervening traffic. In a test that starts
+8000 rows back, the words have expired after eight seconds but 6022 rows
+still remain to play. They continue at 10×. The expired words can no
+longer start a new replay.
+
+The 1244 × 800 FLTK Console received a signed 43-character sentence
+at 1500 Hz from generated audio, with temporary trusted keys and 400
+samples every 50 ms. Automatic replay started 1597 rows (51.10 seconds)
+back for Olivia-4/2k and 3574 rows (114.37 seconds) back for QPSK63.
+Sending a press at the painted blue check during catch-up repeated the
+slow and fast phases for that message. Both runs returned to offset zero
+while input continued. A separate Olivia run during parallel builds and
+tests showed an input interruption or overrun in the monitor by the time
+verification finished. The tuned receiver still verified the message.
+An isolated rerun showed no warning. These observations cover display
+behavior with generated input. They do not establish monitor capacity
+under load or speaker-to-microphone performance.
+
+All 37 Legacy checks and 26 shared contract checks passed. Six focused
+native checks, native live signed reception, FLTK presentation and window
+lifecycle checks, two web checks, three Rev component checks and five
+WebAssembly checks passed. The desktop check sent coordinates through
+the shared application handler. Separate adapter checks cover press,
+drag and hover. Interactive Rev and the Fast-only `wasm_live` test were
+outside this run.
+
 ### Verified words at their original audio time, 18 December 2026
 
 The earlier single-transmission check below caught the scattered wire

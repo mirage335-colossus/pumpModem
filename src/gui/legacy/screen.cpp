@@ -77,7 +77,7 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::bitmap,Field::count,"Waterfall",Slot::legacy_waterfall);c.bitmap=Bitmap::legacy_waterfall;
             c.pointer_coordinates=true;
             c.wheel_up=Command::legacy_wheel_newer;c.wheel_down=Command::legacy_wheel_older;
-            c.help="Scroll through up to 262 seconds of audio history. Click a chat message to tune. Time, beacon and squelch labels are receive-only.";return c;}(),
+            c.help="Click a blue check to replay its message. Click the words to tune. Scroll to stop replay or choose Live to catch up immediately. Time, beacon and squelch labels are receive-only.";return c;}(),
         [] {auto c=placed(Kind::scrollbar,Field::legacy_history_scroll,"Waterfall history",Slot::legacy_history_scroll,
                 Page::console,"Drag down for older audio. Return to the top to follow live audio.");
             c.hide_label=true;c.prominent_scrollbar=true;c.purpose=ControlPurpose::presentation;
@@ -87,7 +87,7 @@ const std::vector<Control>& screen() {
         action(Command::legacy_newer,"Newer",Slot::legacy_newer),
         action(Command::legacy_live,"Live",Slot::legacy_live),
         action(Command::legacy_find_verified,"Verified",Slot::legacy_find_verified,Page::console,
-            "Show the most recent verified message at its original position on the waterfall."),
+            "Stop playback and hold the latest verified message on the waterfall."),
         action(Command::legacy_read_labels,"Read labels",Slot::legacy_read_labels,Page::console,
             "Read a snapshot of retained waterfall labels in the transcript area."),
         placed(Kind::label,Field::legacy_duration,"",Slot::legacy_duration,Page::console,

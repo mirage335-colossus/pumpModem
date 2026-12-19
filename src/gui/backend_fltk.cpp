@@ -538,7 +538,7 @@ private:
 class NativeBitmap : public Fl_Widget {
 public:
     NativeBitmap():Fl_Widget(0,0,1,1) {}
-    std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t)> pointer;
+    std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t,bool)> pointer;
     std::function<void(int)> wheel;
     void set(BitmapSource source,std::uint64_t revision=0) {
         display_ready_=false;++generation_;source_=std::move(source);revision_=revision;redraw();
@@ -562,7 +562,7 @@ public:
                         return static_cast<unsigned>(widgets::bitmap_sample_extent(origin,extent,displayed_scale_));
                     };
                     pointer(sample(x(),Fl::event_x()-x()),sample(y(),Fl::event_y()-y()),
-                        sample(x(),w()),sample(y(),h()),click||drag,displayed_revision_);
+                        sample(x(),w()),sample(y(),h()),click||drag,displayed_revision_,drag);
                     return 1;
                 }
             }
@@ -1190,8 +1190,8 @@ private:
                 b.records->activated=[this,c=&control](std::string id){application.activate_record(*c,id);};break;
             case ui::Kind::bitmap:
                 b.bitmap=new NativeBitmap;b.caption=new NativeLiteralText;b.caption->labelsize(ui::bitmap_caption_font_size);b.caption->align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE|FL_ALIGN_CLIP);
-                if(control.pointer_coordinates)b.bitmap->pointer=[this,c=&control](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
-                    application.bitmap_pointer(*c,x,y,width,height,click,revision);
+                if(control.pointer_coordinates)b.bitmap->pointer=[this,c=&control](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging) {
+                    application.bitmap_pointer(*c,x,y,width,height,click,revision,false,dragging);
                 };
                 break;
             case ui::Kind::scrollbar:
@@ -1573,8 +1573,8 @@ private:
                 if(self.monitor_window)self.monitor_window->hide();
             },this);
             monitor_window->resized=[this] {layout_monitor();};
-            monitor_bitmap->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision) {
-                if(monitor_presentation)application.bitmap_pointer(monitor_presentation->plot,x,y,width,height,click,revision,true);
+            monitor_bitmap->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging) {
+                if(monitor_presentation)application.bitmap_pointer(monitor_presentation->plot,x,y,width,height,click,revision,true,dragging);
             };
             monitor_bitmap->wheel=[this](int dy) {application.scroll_detached_monitor(-dy);};
             monitor_quarantine->callback([](Fl_Widget*,void* context) {
