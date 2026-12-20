@@ -37,8 +37,9 @@ share it. Frequency, callsign, signing identity, draft, receive policy and
 trust handling belong to the shared controller. The
 [Legacy guide](legacy-modem.md) describes the visible behavior.
 
-**Morse SOS historical search** is an independent, initially unchecked
-Console option. Only a typed match from the live audio search can produce
+**SOS Notifications** starts checked. **Morse SOS historical search**
+starts unchecked and adds weak-signal processing independently.
+Only a typed match from the live audio search can produce
 a white SOS span or bypass **Block Unsigned**. Keep these events out of
 signature processing, the key inventory, location reports and practice
 scoring. Use the original capture interval for replay. Format the signed
@@ -46,6 +47,24 @@ SNR locally from numeric metadata. The text filter still applies to ordinary
 received bytes, including a literal `SOS`. Hovering an alert replaces the
 displayed key with `SOS` and disarms single-key quarantine. Its dB badge
 is a replay control and never grants a verification mark.
+
+Show **Legacy SOS Distress Received** in bold red in the shared header
+while the Legacy transcript holds a distress record. Preserve Matrix
+status underneath. All modem selections use that same record, consistent
+with the cross-display principle in [IMO MSC.302(87), §7.1.2](https://wwwcdn.imo.org/localresources/en/KnowledgeCentre/IndexofIMOResolutions/MSCResolutions/MSC.302%2887%29.pdf#page=7).
+This visual notification makes no claim of bridge alarm compliance.
+Record UTC at the estimated first mark. The 64 KiB transcript trims
+ordinary traffic first. If distress records alone exceed the limit,
+keep the first and the newest complete records. Legacy **Clear received**
+also discards queued alerts and pre-clear search history.
+
+The frequency preference applies to new alerts. With notifications off,
+use the saved Legacy carrier and the normal Morse channel tolerance
+(7.8125 Hz either side), independently of modulation. Other carriers
+keep their plot labels and manual replay. For a notified call, visit
+the saved rows at 1.5×, hold the last mark for ten seconds, then return
+at 10×. While the view is hidden, retain the latest pending visit.
+Expired spectrum cannot be replayed and does not dismiss the header.
 
 On-air signature and key data remains visible in the bounded transcript.
 Received wire text uses the ordinary display filter and never carries a

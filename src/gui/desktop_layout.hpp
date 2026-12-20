@@ -119,7 +119,7 @@ enum class Slot {
     legacy_suite_test_to_fail, legacy_suite_save, legacy_suite_log,
     legacy_suite_mode, legacy_suite_preset, legacy_suite_power, legacy_suite_loss,
     legacy_suite_noise, legacy_suite_spread, legacy_suite_received,
-    legacy_suite_input, legacy_suite_squelch, legacy_sos_search,
+    legacy_suite_input, legacy_suite_squelch, legacy_sos_notifications, legacy_sos_search,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -161,9 +161,17 @@ struct DesktopLayout {
         out[Slot::developer_mode] = {width - 463, 12, 150, 28};
         out[Slot::shellcode_mode] = {width - 313, 12, 150, 28};
         out[Slot::clear] = {width - 153, 12, 137, 28};
-        const int matrix_header_status_x=out[Slot::fast_mode].x+out[Slot::fast_mode].w+12;
+        if(width<1131) {
+            // Reserve space for distress status even at the compact Legacy minimum.
+            out[Slot::header]={};
+            out[Slot::fast_mode]={margin,12,130,28};
+            out[Slot::gpu]={width-487,12,56,28};
+            out[Slot::developer_mode]={width-431,12,138,28};
+            out[Slot::shellcode_mode]={width-293,12,138,28};
+        }
+        const int matrix_header_status_x=out[Slot::fast_mode].x+out[Slot::fast_mode].w+(width<1131?5:12);
         out[Slot::matrix_header_status]={matrix_header_status_x,out[Slot::fast_mode].y,
-            std::max(0,out[Slot::gpu].x-12-matrix_header_status_x),out[Slot::fast_mode].h};
+            std::max(0,out[Slot::gpu].x-(width<1131?5:12)-matrix_header_status_x),out[Slot::fast_mode].h};
         // Family settings and actions sit above the global Test Suites row.
         constexpr int matrix_suite_pad_x=12,matrix_suite_pad_y=2,matrix_suite_gap=6;
         constexpr int matrix_suite_button_height=22;
@@ -749,15 +757,16 @@ struct DesktopLayout {
         out[Slot::legacy_transmit]={width-margin-150,111,150,action_height};
         // Stack both search options beside the key settings on compact
         // consoles so their full captions fit without shortening the plot.
-        if(legacy_width>=190+108+240+250+250+4*legacy_gap) {
+        if(legacy_width>=190+108+240+250+180+250+5*legacy_gap) {
             legacy_row(162,{{Slot::legacy_callsign,190},{Slot::legacy_signature,108},
                 {Slot::legacy_receive_keys,240},{Slot::legacy_historical_search,250},
-                {Slot::legacy_sos_search,250}});
+                {Slot::legacy_sos_notifications,180},{Slot::legacy_sos_search,250}});
         } else {
             out[Slot::legacy_callsign]={margin,162,190,field_height};
             const int sign_x=margin+190+legacy_gap;
-            const int search_x=sign_x+(legacy_width-190)/2;
-            out[Slot::legacy_signature]={sign_x,143,250,field_height};
+            const int search_x=sign_x+std::max(310,(legacy_width-190)/2);
+            out[Slot::legacy_signature]={sign_x,143,108,field_height};
+            out[Slot::legacy_sos_notifications]={sign_x+108+legacy_gap,143,180,field_height};
             out[Slot::legacy_receive_keys]={sign_x,173,250,field_height};
             out[Slot::legacy_historical_search]={search_x,143,250,field_height};
             out[Slot::legacy_sos_search]={search_x,173,250,field_height};

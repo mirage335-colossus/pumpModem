@@ -125,6 +125,7 @@ struct Application::Impl {
     ui::FieldState matrix_security{.options={{"amateur","Public Amateur"},{"private","Private keyfile"}}};
     ui::FieldState matrix_key_status;
     ui::FieldState matrix_observer_ratio;
+    ui::FieldState empty_header_status;
     std::pair<std::string,std::string> matrix_key_selection;
     std::uint64_t matrix_key_revision=0;
     bool matrix_private=false;
@@ -651,6 +652,13 @@ void Application::select_menu(std::span<const ui::Control* const> items,const st
 const ui::FieldState& Application::field(ui::Field field) const {
     if(field==ui::Field::fast_mode)return impl_->fast_mode;
     if(field==ui::Field::shellcode_mode)return impl_->shellcode_mode;
+    if(field==ui::Field::matrix_header_status) {
+        static const ui::FieldState distress{.text="Legacy SOS Distress Received",
+            .text_tone=ui::TextTone::alert,.text_bold=true};
+        if(impl_->legacy_controller.sos_alert())return distress;
+        if(impl_->matrix_selected())return impl_->matrix_controller.field(field);
+        return impl_->empty_header_status;
+    }
     if(field==ui::Field::matrix_key)return impl_->controller.field(ui::Field::key);
     if(field==ui::Field::matrix_security) {
         auto& state=impl_->matrix_security;
@@ -782,6 +790,7 @@ void Application::select_page(ui::Page page) {
         if(impl_->legacy_selected()&&impl_->page==ui::Page::console&&page!=impl_->page)
             impl_->legacy_controller.end_history_drag();
         if(impl_->page!=page) {
+            if(impl_->legacy_selected())impl_->legacy_controller.console_page(page==ui::Page::console);
             if(page!=ui::Page::legacy_suites)impl_->legacy_controller.suite_page(false);
             impl_->legacy_controller.practice_page(page==ui::Page::legacy_practice);
             if(page==ui::Page::legacy_suites)impl_->legacy_controller.suite_page(true);

@@ -1304,7 +1304,10 @@ private:
         }
         if(b.label) {
             label(b.label,view.control.label);
-            if(c.kind==ui::Kind::label)b.label->labelcolor(text_color(state.text_tone,view.enabled));
+            if(c.kind==ui::Kind::label) {
+                b.label->labelcolor(text_color(state.text_tone,view.enabled));
+                b.label->labelfont(state.text_bold?theme::bold_font:theme::font);
+            }
         }
         if(b.input){b.input->byte_limit=c.byte_limit;b.input->readonly(c.read_only);b.input->apply(ui::editor_text(state,view.enabled),state.text_cursor_end_revision,state.text_history_revision);
             b.input->apply_transient(view.enabled&&!c.read_only?state.transient_text:std::string{});}

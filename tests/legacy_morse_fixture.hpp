@@ -30,7 +30,8 @@ inline Recording key(std::string_view message,double speed,Keying options={}) {
     struct Symbol {char letter;std::string_view marks;};
     constexpr Symbol symbols[]={{'A',".-"},{'C',"-.-."},{'K',"-.-"},{'O',"---"},
         {'Q',"--.-"},{'S',"..."},{'T',"-"},{'E',"."},{'G',"--."},{'M',"--"},{'P',".--."},
-        {'I',".."},{'N',"-."},{'H',"...."}};
+        {'I',".."},{'N',"-."},{'H',"...."},{'B',"-..."},{'D',"-.."},{'1',".----"},
+        {'#',"...---..."}}; // '#' represents the joined SOS prosign in fixtures.
     Recording result;
     auto& audio=result.pcm;
     audio.resize(options.lead);

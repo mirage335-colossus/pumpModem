@@ -110,8 +110,11 @@ void text(Frame& frame,const surface::Primitive& primitive,unsigned scale,bool c
                     if(xx>=clip.x&&xx<clip.x+clip.w&&yy>=clip.y&&yy<clip.y+clip.h)
                         blend(frame,static_cast<int>(xx),static_cast<int>(yy),theme::auth_outline,coverage);
                 }
-            } else if(px>=clip.x&&px<clip.x+clip.w&&py>=clip.y&&py<clip.y+clip.h)
-                blend(frame,static_cast<int>(px),static_cast<int>(py),ink,coverage);
+            } else {
+                for(int dx=0;dx<=(primitive.bold?1:0);++dx)
+                    if(px+dx>=clip.x&&px+dx<clip.x+clip.w&&py>=clip.y&&py<clip.y+clip.h)
+                        blend(frame,static_cast<int>(px+dx),static_cast<int>(py),ink,coverage);
+            }
         }
         x+=size.advance;
         // Session has already wrapped text; avoid scanning oversized hidden tails.

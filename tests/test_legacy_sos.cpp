@@ -3,6 +3,7 @@
 #include "legacy_practice_sos.hpp"
 #include "legacy_recordings.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <numbers>
@@ -93,6 +94,40 @@ void spacing() {
     check(unrelated.found.empty(),"unrelated calls were joined across long silences");
 }
 
+void calls_in_traffic() {
+    for(bool historical:{false,true}) {
+        for(auto message:{"CQ SOS DE K1ABC","CQ # DE K1ABC","CQ SOS SOS DE K1ABC"}) {
+            Scan scan;
+            scan.search.live(!historical);
+            scan.search.enable(historical);
+            scan.feed(key(message,20,{.carrier=913.4,.reset_phase=true}).pcm);
+            const std::size_t expected=std::string_view(message).find("SOS SOS")!=std::string_view::npos?2:1;
+            check(scan.found.size()==expected,std::string("CW word missed or duplicated in ")+message+
+                  (historical?" (historical)":" (live)"));
+        }
+        Scan embedded;
+        embedded.search.live(!historical);
+        embedded.search.enable(historical);
+        embedded.feed(key("CQ ASOSA DE K1ABC",20,{.carrier=913.4,.reset_phase=true}).pcm);
+        check(embedded.found.empty(),"SOS embedded in a CW word");
+    }
+    // Real modem waveforms are not Morse distress calls, even when their
+    // decoded payload contains the letters SOS.
+    for(auto mode:{Mode::bpsk31,Mode::qpsk63,Mode::olivia4_2000}) {
+        Transmitter tx({mode,1500},"CQ SOS DE K1ABC");
+        std::vector<float> audio;
+        std::array<float,1024> block{};
+        for(std::size_t n;(n=tx.read(block))!=0;)audio.insert(audio.end(),block.begin(),block.begin()+n);
+        audio.insert(audio.end(),2*sample_rate,0.f);
+        Scan scan;
+        scan.search.live(true);
+        scan.feed(audio);
+        scan.search.enable(true);
+        scan.drain();
+        check(scan.found.empty(),"digital traffic reported as Morse SOS");
+    }
+}
+
 void practice_rhythm() {
     // An uneven button sequence with a pause at only the first switch.
     single(morse_fixture::practice_taps(700.,0,{101,80,536,80,126,101,170,131}).pcm,
@@ -166,6 +201,44 @@ void history() {
     ring.drain();
     check(ring.found.size()==1&&ring.found.front().sample_begin<horizon&&ring.found.front().sample_end>horizon,
           "expired audio was replayed or the surviving call was split at ring wrap");
+}
+
+void noisy(std::vector<float>& pcm,std::mt19937& rng,int db);
+void live_search() {
+    const auto call=key("SOS",22,{.character_gap=3,.carrier=1043.7});
+    Scan scan;
+    scan.search.live(true);
+    scan.feed(call.pcm);
+    check(scan.found.size()==1&&std::abs(scan.found.back().carrier_hz-1043.7)<8,
+          "live search missed a clear call");
+    scan.search.enable(true);
+    scan.drain();
+    check(scan.found.size()==1,"historical rescan duplicated a live call");
+    scan.search.enable(false);
+    scan.feed(key("ASOS",22,{.character_gap=1}).pcm);
+    check(scan.found.size()==1,"live search accepted an embedded call");
+    const auto halves=std::span(call.pcm);
+    scan.feed(halves.first(call.ends[1]));
+    scan.search.clear();
+    scan.feed(halves.subspan(call.ends[1]));
+    check(scan.found.size()==1,"live call crossed the clear boundary");
+    scan.feed(call.pcm);
+    check(scan.found.size()==2,"clear disabled live search or lost a new call");
+
+    // Enabling the deeper search must revisit input already consumed by live
+    // scanning, including when live is switched off before the request.
+    auto weak=key("SOS",15,{.character_gap=1,.carrier=1287.5,.reset_phase=true});
+    std::mt19937 rng(1683);
+    noisy(weak.pcm,rng,-13);
+    Scan deeper;
+    deeper.search.live(true);
+    deeper.search.push(weak.pcm);
+    deeper.drain();
+    deeper.search.live(false);
+    deeper.search.enable(true);
+    deeper.drain();
+    check(deeper.found.size()==1&&std::abs(deeper.found.back().carrier_hz-1287.5)<4,
+          "historical search failed to revisit the live-scanned input");
 }
 
 void levels() {
@@ -357,7 +430,7 @@ void negatives() {
 
 int main() {
     try {
-        timing();spacing();practice_rhythm();history();levels();onset_level();
+        timing();spacing();calls_in_traffic();practice_rhythm();history();live_search();levels();onset_level();
         weak_history();weak_repeats();simultaneous();negatives();
         std::cout<<"Legacy historical SOS checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

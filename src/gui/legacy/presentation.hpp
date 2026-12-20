@@ -5,7 +5,9 @@
 #include "datapump/legacy/sos.hpp"
 #include "datapump/received_text.hpp"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <string>
 namespace datapump::gui::legacy_ui {
 // Session event serials preserve RX/TX order and survive bounded history trims.
@@ -13,6 +15,9 @@ namespace datapump::gui::legacy_ui {
 class TextPresentation {
 public:
     static constexpr std::size_t transcript_limit=65536;
+    bool has_sos() const {
+        return std::any_of(spans_.begin(),spans_.end(),[](const auto& span){return span.sos;});
+    }
     void submitted(std::string text,std::uint64_t transmission) {
         submitted_=std::move(text);transmission_=transmission;sent_=0;clear_prefix_=true;
     }
@@ -55,7 +60,8 @@ public:
                     // belongs to the UI, never to an unfiltered wire string.
                     const auto& match=*event.sos;
                     const auto label="\nMorse "+std::to_string(std::lround(match.carrier_hz))+
-                        " Hz  SOS "+legacy::sos_snr_label(match.snr_db)+"\n";
+                        " Hz  SOS "+legacy::sos_snr_label(match.snr_db)+" "+
+                        sos_time(match.received_at.value_or(std::chrono::system_clock::now()))+"\n";
                     span(false,{},label.size(),0,true);
                     restricted_transcript_+=label;shellcode_transcript_+=label;
                     changed=true;continue;
@@ -97,13 +103,7 @@ public:
             }
             pending_.erase(0,consumed);
         }
-        if(restricted_transcript_.size()>transcript_limit) {
-            auto remove=restricted_transcript_.size()-transcript_limit;
-            while(remove<restricted_transcript_.size()&&(static_cast<unsigned char>(restricted_transcript_[remove])&0xc0)==0x80)++remove;
-            restricted_transcript_.erase(0,remove);shellcode_transcript_.erase(0,remove);
-            std::erase_if(spans_,[&](const auto& item){return item.end<=remove;});
-            for(auto& item:spans_) {item.begin=std::max(item.begin,remove)-remove;item.end-=remove;}
-        }
+        trim_transcript();
         if(changed)render(transcript);
         if(snapshot.transmission==transmission_) {
             auto next=std::min(snapshot.sent_bytes,submitted_.size());
@@ -137,6 +137,60 @@ private:
     };
     std::vector<Segment> spans_;
     bool block_unsigned_=false;
+    static std::string sos_time(std::chrono::system_clock::time_point at) {
+        using namespace std::chrono;
+        const auto ms=floor<milliseconds>(at);
+        const auto day=floor<days>(ms);
+        const year_month_day date{day};
+        const hh_mm_ss time{ms-day};
+        char result[48]{};
+        std::snprintf(result,sizeof(result),"%04d-%02u-%02u-%02lld_%02lld_%02lld_%02lldms",
+            int(date.year()),unsigned(date.month()),unsigned(date.day()),
+            static_cast<long long>(time.hours().count()),static_cast<long long>(time.minutes().count()),
+            static_cast<long long>(time.seconds().count()),static_cast<long long>(time.subseconds().count()));
+        return result;
+    }
+    void trim_transcript() {
+        if(restricted_transcript_.size()<=transcript_limit)return;
+        auto excess=restricted_transcript_.size()-transcript_limit;
+        // Ordinary traffic is expendable. Retain distress records until Clear,
+        // subject to the same bounded storage as the rest of the transcript.
+        std::vector<std::size_t> cuts(spans_.size(),0);
+        for(std::size_t i=0;i<spans_.size()&&excess;++i) {
+            const auto& item=spans_[i];
+            if(item.sos)continue;
+            auto end=std::min(item.end,item.begin+excess);
+            while(end<item.end&&(static_cast<unsigned char>(restricted_transcript_[end])&0xc0)==0x80)++end;
+            cuts[i]=end-item.begin;
+            excess-=std::min(excess,cuts[i]);
+        }
+        // If alerts alone exceed the budget, preserve the original call
+        // that raised the alert and the newest complete records.
+        bool first=true;
+        for(std::size_t i=0;i<spans_.size()&&excess;++i) {
+            const auto& item=spans_[i];
+            if(!item.sos)continue;
+            if(first) {first=false;continue;}
+            cuts[i]=item.end-item.begin;
+            excess-=std::min(excess,cuts[i]);
+        }
+        std::string restricted,shellcode;
+        restricted.reserve(transcript_limit);shellcode.reserve(transcript_limit);
+        std::vector<Segment> retained;
+        retained.reserve(spans_.size());
+        for(std::size_t i=0;i<spans_.size();++i) {
+            auto item=std::move(spans_[i]);
+            const auto begin=item.begin+cuts[i];
+            if(begin==item.end)continue;
+            const auto count=item.end-begin;
+            item.begin=restricted.size();item.end=item.begin+count;
+            restricted.append(restricted_transcript_,begin,count);
+            shellcode.append(shellcode_transcript_,begin,count);
+            retained.push_back(std::move(item));
+        }
+        restricted_transcript_=std::move(restricted);shellcode_transcript_=std::move(shellcode);
+        spans_=std::move(retained);
+    }
     bool continue_record(std::uint64_t record,std::string_view text) {
         // Record numbers come from the local GUI in increasing order.
         // A new line never needs to search the retained transcript.
@@ -155,7 +209,7 @@ private:
     void span(bool sent,const std::string& key,std::size_t count,std::uint64_t record=0,bool sos=false) {
         if(!count)return;
         const auto start=restricted_transcript_.size();
-        if(!spans_.empty()&&spans_.back().key==key&&spans_.back().transmitted==sent&&
+        if(!sos&&!spans_.empty()&&spans_.back().key==key&&spans_.back().transmitted==sent&&
            spans_.back().record==record&&spans_.back().sos==sos)
             spans_.back().end+=count;
         else spans_.push_back({start,start+count,key,sent,record,sos});

@@ -111,6 +111,10 @@ void presentation_and_isolation() {
           control(F::legacy_historical_search).kind==ui::Kind::toggle,
           "Legacy authentication and monitoring controls are missing");
     const auto& sos=control(F::legacy_sos_search);
+    const auto& notifications=control(F::legacy_sos_notifications);
+    check(notifications.kind==ui::Kind::toggle&&app.control(notifications).enabled&&
+          app.field(F::legacy_sos_notifications).checked&&notifications.slot==ui::Slot::legacy_sos_notifications,
+          "SOS notifications must be enabled by default on the Legacy console");
     check(sos.kind==ui::Kind::toggle&&sos.slot==ui::Slot::legacy_sos_search&&
           std::string_view(sos.label)=="Morse SOS historical search"&&app.control(sos).enabled&&
           !app.field(F::legacy_sos_search).checked,"Morse SOS historical search must be opt-in");
@@ -118,6 +122,13 @@ void presentation_and_isolation() {
     check(app.field(F::legacy_sos_search).checked&&!app.field(F::legacy_historical_search).checked&&
           app.field(F::legacy_profile).selected=="bpsk125"&&app.field(F::legacy_carrier).text=="1700",
           "SOS search changed tuning or enabled FT history");
+    app.toggle(F::legacy_sos_notifications,false);
+    check(!app.field(F::legacy_sos_notifications).checked&&app.field(F::legacy_sos_search).checked,
+          "SOS notifications changed historical search");
+    app.toggle(F::legacy_sos_search,false);
+    check(!app.field(F::legacy_sos_notifications).checked,"Historical search changed SOS notifications");
+    app.toggle(F::legacy_sos_notifications,true);
+    app.toggle(F::legacy_sos_search,true);
     app.select_page(ui::Page::legacy_trust);
     check(app.page()==ui::Page::legacy_trust&&control(F::legacy_key_list).kind==ui::Kind::list&&
           control(F::legacy_cipher).read_only&&control(F::legacy_identity).kind==ui::Kind::choice&&
@@ -156,6 +167,30 @@ void presentation_and_isolation() {
     check(app.field(F::legacy_sos_search).checked,"Switching modems lost the SOS search preference");
     app.toggle(F::legacy_sos_search,false);
     check(!app.field(F::legacy_sos_search).checked,"Morse SOS search could not be disabled");
+    app.close();
+}
+void shared_distress_header() {
+    using F=ui::Field;using P=ui::Page;
+    Application app({.simulation=true});
+    app.toggle(F::developer_mode,true);
+    const auto& header=control(F::matrix_header_status);
+    check(header.kind==ui::Kind::label&&header.scope==ui::ScreenScope::shared&&
+          header.persistent&&header.slot==ui::Slot::matrix_header_status&&
+          header.purpose==ui::ControlPurpose::presentation,
+          "Distress status must use a shared persistent header control");
+    for(const auto& [modem,page]:std::array{
+            std::pair{"fast",P::fast_modem},std::pair{"matrix",P::matrix_setup},
+            std::pair{"legacy",P::legacy_trust}}) {
+        app.select(F::fast_mode,modem);
+        check(app.control(header).visible,"Shared header missing on a modem console");
+        app.select_page(page);
+        const auto view=app.control(header);
+        check(app.page()==page&&view.visible&&view.label==app.field(F::matrix_header_status).text,
+              "Shared header missing or bound to another modem on a settings page");
+        if(std::string_view(modem)=="matrix")
+            check(!view.label.empty(),"Matrix lost its ordinary status when no SOS is latched");
+        else check(view.label.empty(),"A stale Matrix status leaked into another modem");
+    }
     app.close();
 }
 void radio_and_keying() {
@@ -544,6 +579,6 @@ void detached_history_warning() {
 }
 }
 int main() {
-    try {radio_and_keying();audio_settings();presentation_and_isolation();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
+    try {radio_and_keying();audio_settings();presentation_and_isolation();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

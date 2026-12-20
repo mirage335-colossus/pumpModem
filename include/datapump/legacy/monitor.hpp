@@ -77,7 +77,11 @@ public:
     // Drop unpublished display events and SOS history without resetting
     // capture or demodulators.
     void discard_detections();
-    void configure(bool enabled,unsigned squelch,bool historical_search);
+    // Practice and offline tests use the browser alone. The live console
+    // also checks for SOS. When borrowing another modem's capture with no
+    // Legacy view open, omit all chat, station and time decoders.
+    enum class Scope { browser, live, sos_only };
+    void configure(bool enabled,unsigned squelch,bool historical_search,Scope scope=Scope::browser);
     MonitorSnapshot poll();
     void close();
     bool ready_to_close() const;

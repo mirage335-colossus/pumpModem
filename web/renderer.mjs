@@ -254,7 +254,11 @@ export class Renderer {
             if(c.kind==='choice'&&c.geometry&&!c.geometry.hasLabel&&c.label)view.input.setAttribute('aria-label',c.label);
         } else if(c.kind==='toggle')view.input.checked=Boolean(c.checked);
         else if(c.kind==='action')text(view.input,c.label);
-        else if(c.kind==='label')text(view.value,c.displayText||c.text||c.label);
+        else if(c.kind==='label') {
+            view.value.style.color=c.labelForeground||'';
+            view.value.style.fontWeight=c.bold?'bold':'normal';
+            text(view.value,c.displayText||c.text||c.label);
+        }
         else if(c.kind==='bitmap') {
             view.input.setAttribute('aria-label',c.label||'Application plot');
             this.paint(view.input,c.bitmap,c.wideBitmap===true);view.caption.textContent=c.caption||'';

@@ -42,6 +42,9 @@ const std::vector<Control>& console_screen() {
             shared(Kind::label,Field::count,Command::none,"DATA PUMP",Slot::header),
             shared(Kind::choice,Field::fast_mode,Command::none,"",Slot::fast_mode,
                 "Choose a modem. Each modem keeps its own settings."),
+            [] {auto c=shared(Kind::label,Field::matrix_header_status,Command::none,"",Slot::matrix_header_status,
+                "Legacy SOS distress notifications and Matrix operation status.");
+                c.purpose=ControlPurpose::presentation;return c;}(),
             shared(Kind::toggle,Field::gpu,Command::none,"GPU",Slot::gpu,
                 "Matrix Modem can share processing between the CPU and compatible GPUs. Fast Modem and Legacy Modem use the CPU. Device failures appear in receiver diagnostics."),
             shared(Kind::toggle,Field::developer_mode,Command::none,"Developer mode",Slot::developer_mode,

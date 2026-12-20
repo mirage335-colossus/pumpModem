@@ -61,6 +61,7 @@ void Traffic::reset_reports(std::optional<ui::Field> source) {
 }
 void Traffic::clear_received(ui::FieldState& transcript) {
     pending_.events.clear();
+    pending_sos_=0;
     presentation.clear_received(transcript);
     tuned_={};tracks_.clear();tuned_record_=0;separate_cw_=false;label_tuned_=false;
     messages_.clear();unpaired_.clear();annotation_bytes_=0;tuned_wire_.clear();tuned_batches_.clear();
@@ -79,15 +80,26 @@ void Traffic::chat(std::string_view text,bool tx,const std::string& key,std::uin
         pending_.events.back().text+=text;
     else pending_.events.push_back({++serial_,tx,std::string(text),key,record});
 }
-void Traffic::sos(Config config,const SosMatch& match) {
+std::uint64_t Traffic::take_sos_replay() {
+    if(!pending_sos_)return 0;
+    const auto line=std::ranges::find(messages_,pending_sos_,&Message::serial);
+    if(line!=messages_.end()&&!line->arrivals.empty())return 0;
+    return std::exchange(pending_sos_,0);
+}
+void Traffic::sos(Config config,const SosMatch& match,bool notify) {
     if(config.mode!=Mode::morse||!(match.carrier_hz>0&&match.carrier_hz<sample_rate/2)||
        match.sample_begin>=match.sample_end)return;
     config.carrier_hz=match.carrier_hz;
     // Never pass the alert through the wire assembler, keyring or map.
     // The display event carries only the typed local observation.
-    separate_cw_=false;
-    pending_.events.push_back({++serial_,false,{},{},0,match.sample_end,match});
     messages_.push_front({{config,"SOS",{},++annotation_serial_}});
+    if(notify) {
+        separate_cw_=false;
+        pending_.events.push_back({++serial_,false,{},{},0,match.sample_end,match});
+        // Coalesce a burst of historical discoveries to one visit. Each
+        // observation still has its own transcript record and replay badge.
+        if(monitor_origin_)pending_sos_=annotation_serial_;
+    }
     auto& line=messages_.front();
     line.sos_snr_db=match.snr_db;
     if(monitor_origin_) {
@@ -102,8 +114,16 @@ void Traffic::sos(Config config,const SosMatch& match) {
 }
 void Traffic::trim_annotations() {
     while(messages_.size()>Waterfall::annotation_capacity||annotation_bytes_>Waterfall::text_budget) {
-        annotation_bytes_-=messages_.back().text.size();
-        messages_.pop_back();
+        auto oldest=std::prev(messages_.end());
+        if(oldest->sos_snr_db) {
+            // Give calls priority over ordinary waterfall traffic. The
+            // retained transcript outlives even the spectrum ring itself.
+            const auto ordinary=std::find_if(messages_.rbegin(),messages_.rend(),
+                [](const Message& m){return !m.sos_snr_db;});
+            if(ordinary!=messages_.rend()&&ordinary.base()!=messages_.end())oldest=std::prev(ordinary.base());
+        }
+        annotation_bytes_-=oldest->text.size();
+        messages_.erase(oldest);
     }
 }
 void Traffic::plot(Config config,std::string_view text,const std::string& key,std::uint64_t* active,
@@ -415,7 +435,7 @@ void Traffic::consume(const Snapshot& snapshot,Config config) {
     }
 }
 void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_active,
-                      std::optional<std::uint64_t> session_segment) {
+                      std::optional<std::uint64_t> session_segment,bool notify_off_frequency) {
     if(snapshot.segment!=segment_) {tracks_.clear();segment_=snapshot.segment;monitor_origin_.reset();}
     const AudioSegment segment=session_segment?AudioSegment{*session_segment}:AudioSegment{snapshot.segment,true};
     // Remember the original waterfall clock for delayed results drained
@@ -426,7 +446,11 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
         const auto config=detection.config;
         if(!std::isfinite(config.carrier_hz))continue;
         if(detection.sos) {
-            sos(config,*detection.sos);
+            // The preference concerns frequency, even if the selected
+            // decoder is currently listening for another mode.
+            auto channel=tuned;channel.mode=Mode::morse;
+            auto detected=config;detected.carrier_hz=detection.sos->carrier_hz;
+            sos(config,*detection.sos,notify_off_frequency||same_channel(detected,channel));
             continue;
         }
         if(detection.observation) {
@@ -600,10 +624,15 @@ std::string Traffic::receiving_status() const {
     }
     return busy_||!queue_.empty()?"Checking received signature or key · unverified":std::string{};
 }
-std::vector<Annotation> Traffic::annotations(bool hidden) {
+std::vector<Annotation> Traffic::annotations(bool hidden,const Waterfall* plot) {
     std::vector<Annotation> result;
     result.reserve(messages_.size());
     for(auto& message:messages_) {
+        // Session and monitor can publish in either order. Keep the first
+        // set of SOS anchors until their capture reaches the final mark.
+        // Earlier segments use whatever matching history is still retained.
+        if(plot&&message.sos_snr_db&&!message.arrivals.empty()&&
+           monitor_origin_==message.last.segment&&!plot->reached(message.last))continue;
         auto& displayed=result.emplace_back(message);
         message.arrivals.clear();
         displayed.visible=!hidden&&(!blocked_||!message.key.empty()||message.sos_snr_db);

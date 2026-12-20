@@ -261,8 +261,9 @@ struct Bridge::Impl {
            <<",\"disabledText\":"<<json_string(s.disabled_text)
            <<",\"transientText\":"<<json_string(s.transient_text)
            <<",\"selected\":"<<json_string(s.selected)<<",\"checked\":"<<(s.checked?"true":"false")
-           <<",\"tone\":"<<static_cast<int>(s.text_tone)<<",\"history\":"<<identifier(s.text_history_revision)
+           <<",\"tone\":"<<static_cast<int>(s.text_tone)<<",\"bold\":"<<(s.text_bold?"true":"false")<<",\"history\":"<<identifier(s.text_history_revision)
            <<",\"foreground\":"<<json_string(foreground(ui::choice_text_tone(s),p.enabled&&inherited_enabled))
+           <<",\"labelForeground\":"<<json_string(foreground(s.text_tone,p.enabled&&inherited_enabled))
            <<",\"cursorEnd\":"<<identifier(s.text_cursor_end_revision)
            <<",\"fontSize\":"<<c.font_size<<",\"rowHeight\":"<<c.list_row_height
            <<",\"emptyText\":"<<json_string(c.empty_text)<<",\"geometry\":";

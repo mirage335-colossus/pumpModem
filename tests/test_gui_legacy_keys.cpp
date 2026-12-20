@@ -751,6 +751,41 @@ void observation_history() {
           "Waterfall history did not retain the newest bounded annotations");
 }
 
+void distress_transcript_retention() {
+    using namespace std::chrono;
+    legacy_ui::TextPresentation presentation;
+    ui::FieldState transcript,draft;
+    legacy::Snapshot snapshot;
+    const auto time=sys_days{year{2026}/12/19}+12h+34min+56s+7ms;
+    const legacy::SosMatch alert{0,8000,700,12,time};
+    snapshot.events={{1,false,"",{},0,0,alert}};
+    presentation.update(snapshot,transcript,draft);
+    const std::string label="\nMorse 700 Hz  SOS +12dB 2026-12-19-12_34_56_07ms\n";
+    check(presentation.has_sos()&&transcript.text==label,"SOS timestamp or latch missing");
+    // Trim through a multi-byte local echo while preserving the original alert.
+    snapshot.events={{2,true,std::string(legacy_ui::TextPresentation::transcript_limit,'x')+"\xC3\xA9"}};
+    presentation.update(snapshot,transcript,draft);
+    check(presentation.has_sos()&&transcript.text.starts_with(label)&&
+          transcript.text.ends_with("\xC3\xA9")&&transcript.text.size()<=legacy_ui::TextPresentation::transcript_limit&&
+          transcript.spans.front().sos,"Ordinary traffic evicted SOS or split UTF-8");
+    presentation.block_unsigned(true,transcript);
+    presentation.set_shellcode_mode(true,transcript);
+    check(presentation.has_sos()&&transcript.text.starts_with(label),"Display settings cleared SOS");
+    // Saturating the transcript with alerts keeps the latest evidence latched.
+    snapshot.events.clear();
+    for(std::uint64_t i=3;i<1600;++i) {
+        auto latest=alert;latest.snr_db=static_cast<int>(i);latest.carrier_hz=700+static_cast<double>(i);
+        snapshot.events.push_back({i,false,"",{},0,0,latest});
+    }
+    presentation.update(snapshot,transcript,draft);
+    check(presentation.has_sos()&&transcript.text.starts_with(label)&&
+          transcript.text.size()<=legacy_ui::TextPresentation::transcript_limit&&
+          transcript.text.ends_with("Morse 2299 Hz  SOS +99dB 2026-12-19-12_34_56_07ms\n"),
+          "Alert saturation discarded the latest distress evidence");
+    presentation.clear_received(transcript);
+    check(!presentation.has_sos()&&transcript.text.empty(),"Clear received did not clear SOS");
+}
+
 void distress_history() {
     legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
     legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
@@ -767,6 +802,9 @@ void distress_history() {
     // Its attached string is deliberately unrelated and must never be used.
     legacy::Detection alert{cw,"DE W1TEST QTH FN42\nDPL1.x\n",false,{},16000,
                             legacy::SosMatch{4000,16000,700.1,-18}};
+    using namespace std::chrono;
+    alert.sos->received_at=sys_days{year{2026}/12/19}+12h+34min+56s+7ms;
+    const std::string timestamp="2026-12-19-12_34_56_07ms";
     monitor.detections={alert,{tuned,"SOS +14dB"}};
     traffic.consume(monitor,tuned,true,7);
     traffic.present(transcript,draft,status,true);
@@ -779,7 +817,7 @@ void distress_history() {
     check(times.size()==3&&times.front().segment==legacy_ui::AudioSegment{7}&&times.front().sample_end==4000&&
           times.back().sample_end==16000&&times.back().end==3,
           "Historical SOS lost the physical sample interval");
-    check(transcript.text.starts_with("\nMorse 700 Hz  SOS -18dB\n")&&transcript.text.ends_with("SOS _14dB\n")&&
+    check(transcript.text.starts_with("\nMorse 700 Hz  SOS -18dB "+timestamp+"\n")&&transcript.text.ends_with("SOS _14dB\n")&&
           transcript.spans.size()==2&&transcript.spans[0].sos&&transcript.spans[0].key.empty()&&
           !transcript.spans[0].transmitted&&!transcript.spans[1].sos&&traffic.verification().empty()&&
           traffic.receiving_status().empty()&&stations.empty()&&!keys.busy(),
@@ -787,7 +825,7 @@ void distress_history() {
     traffic.block_unsigned(true,transcript);
     const auto filtered=traffic.annotations(false);
     check(filtered[1].visible&&!filtered[0].visible&&!filtered[2].visible&&
-          transcript.text=="\nMorse 700 Hz  SOS -18dB\n"&&transcript.spans.size()==1&&
+          transcript.text=="\nMorse 700 Hz  SOS -18dB "+timestamp+"\n"&&transcript.spans.size()==1&&
           !traffic.annotations(true)[1].visible,"Filtering concealed the alert or exposed other unsigned traffic");
     traffic.block_unsigned(false,transcript);
     monitor.detections={{cw," DE TEST\n",false,{},23000}};
@@ -803,7 +841,7 @@ void distress_history() {
     traffic.set_shellcode(true,transcript);traffic.set_shellcode(false,transcript);
     traffic.refresh_trust(transcript);
     const auto borrowed=traffic.annotations(false);
-    check(transcript.text=="\nMorse 700 Hz  SOS +14dB\n"&&transcript.spans.size()==1&&transcript.spans[0].sos&&
+    check(transcript.text=="\nMorse 700 Hz  SOS +14dB "+timestamp+"\n"&&transcript.spans.size()==1&&transcript.spans[0].sos&&
           borrowed.size()==1&&borrowed.front().arrivals.size()==3&&
           borrowed.front().arrivals.back().segment==legacy_ui::AudioSegment{15,true},
           "Borrowed PCM lost the SOS clock, local positive SNR sign or styling");
@@ -818,6 +856,33 @@ void distress_history() {
     traffic.clear_received(transcript);traffic.present(transcript,draft,status,false);
     check(transcript.text.empty()&&transcript.spans.empty()&&traffic.annotations(false).empty(),
           "Clear received retained a pending SOS");
+    monitor.segment=monitor.capture_segment=19;
+    traffic.consume(monitor,tuned,true,9,false);
+    traffic.present(transcript,draft,status,false);
+    const auto muted=traffic.annotations(false);
+    check(transcript.text.empty()&&!traffic.presentation.has_sos()&&!traffic.take_sos_replay()&&
+          muted.size()==1&&muted.front().visible&&muted.front().sos_snr_db,
+          "Off-frequency preference must leave an SOS on the waterfall only");
+    traffic.clear_received(transcript);
+    traffic.consume(monitor,{legacy::Mode::bpsk31,700},false,{},false);
+    traffic.present(transcript,draft,status,false);
+    legacy_ui::Waterfall plot;
+    const auto now=legacy_ui::Waterfall::Clock::now();
+    check(traffic.presentation.has_sos()&&transcript.text.find(timestamp)!=std::string::npos&&
+          traffic.annotations(false,&plot).empty()&&!traffic.take_sos_replay(),
+          "A tuned call must latch before its rows arrive without consuming its replay");
+    const std::vector<float> pcm(18000);
+    plot.update(pcm,1,true,false,now,{18,true},pcm.size());
+    check(traffic.annotations(false,&plot).empty()&&!traffic.take_sos_replay(),
+          "An earlier capture supplied the pending SOS replay");
+    plot.update(pcm,2,true,false,now,{19,true},pcm.size());
+    plot.overlay(700,traffic.annotations(false,&plot));
+    check(plot.replay_sos(traffic.take_sos_replay(),now)&&!traffic.take_sos_replay(),
+          "Delayed audio did not release exactly one tuned replay");
+    monitor.detections.assign(legacy_ui::Waterfall::annotation_capacity+1,{tuned,"observation",true});
+    traffic.consume(monitor,tuned);
+    check(std::ranges::any_of(traffic.annotations(false),[](const auto& m){return m.sos_snr_db.has_value();}),
+          "Ordinary label traffic evicted a retained distress call");
 }
 
 void ui_workflow() {
@@ -953,6 +1018,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();interrupted_observations();nearby_qpsk_labels();simultaneous_records();olivia_browser_alias();receiving_signature_status();observation_history();distress_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();interrupted_observations();nearby_qpsk_labels();simultaneous_records();olivia_browser_alias();receiving_signature_status();observation_history();distress_history();distress_transcript_retention();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

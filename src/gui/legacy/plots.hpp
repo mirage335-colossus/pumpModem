@@ -65,6 +65,7 @@ public:
     std::optional<Hit> hit(unsigned x,unsigned y,unsigned width,unsigned height) const;
     BitmapSource source() const;
     std::vector<Annotation> retained_labels() const;
+    bool reached(const Annotation::Arrival&) const;
     // Positive pages move toward older audio. Scrolled views stay anchored
     // while new audio arrives. Return true if the view changed.
     bool scroll(int pages);
@@ -81,6 +82,7 @@ public:
     bool on_verification(std::uint64_t serial,Clock::time_point now=Clock::now());
     bool advance_replay(Clock::time_point now=Clock::now());
     bool replaying() const {return replay_.has_value();}
+    bool dragging() const {return drag_.has_value();}
     void end_drag();
     void clear();
     std::size_t pages_back() const;
@@ -104,7 +106,7 @@ private:
         int slow_rows;
         Clock::time_point started;
         ReplayKind kind;
-        bool fast=false;
+        bool fast=false,holding=false;
         std::uint64_t pending=0;
     };
     std::optional<Replay> replay_;

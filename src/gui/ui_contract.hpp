@@ -83,7 +83,7 @@ enum class Field {
     legacy_practice_decoded, legacy_practice_scroll, legacy_verification, legacy_labels, legacy_suite_status,
     legacy_suite_test_to_fail, legacy_suite_log,
     legacy_suite_mode, legacy_suite_preset, legacy_suite_power, legacy_suite_loss,
-    legacy_suite_noise, legacy_suite_spread, legacy_suite_received, legacy_sos_search, count
+    legacy_suite_noise, legacy_suite_spread, legacy_suite_received, legacy_sos_notifications, legacy_sos_search, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -301,6 +301,7 @@ struct FieldState {
     // Temporary readout in an unfocused editor. Editing and presets use text.
     std::string transient_text;
     std::vector<TextSpan> spans;
+    bool text_bold = false;
 };
 inline TextTone choice_text_tone(const FieldState& state) {
     if(state.display_text.empty())

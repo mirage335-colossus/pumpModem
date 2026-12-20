@@ -24,7 +24,7 @@ spectrum browser discovers and selects carriers separately.
 
 ## Historical SOS search
 
-The [Console option](legacy-modem.md#look-for-a-morse-sos) uses the live
+The [live detector and optional historical search](legacy-modem.md#look-for-a-morse-sos) use the
 monitor's 8 kHz samples. The [international distress signal](https://www.navcen.uscg.gov/annexiv-international-distress-signals)
 is one nine-element group. With [ITU Morse timing](https://www.itu.int/rec/R-REC-M.1677/en)
 it lasts 23 dot units, with 15 keyed and eight quiet. Separately keyed
@@ -35,19 +35,34 @@ It needs quiet samples after the signal. A cut-off recording can miss.
 There is no transmission, automatic reply, text recognition shortcut or
 test-message exception in this search.
 
-With the option off, ordinary reception can still print `SOS`. It
+Ordinary reception can independently print `SOS`. It
 recognizes the exact joined nine-mark group and also reads separate
 letters. The waterfall places the three characters at their respective
 third, sixth and ninth key-ups for the joined group. A tenth mark in the
-same group invalidates that reading. Only the independent historical
-detector can give a call the special white display and signal estimate.
+same group invalidates that reading. Only the separate acoustic detector
+can give a call the special white display and signal estimate. It uses
+pauses on each side of the call, so preceding and following words are
+allowed. Decoded text from any mode is insufficient to raise an alert.
+
+Live reception runs the envelope and mark checks below by default.
+The historical option adds the regular timing search, carrier projection
+of weak candidates and repeat combining. It revisits retained audio,
+including samples previously examined only by the live detector. Both
+paths use the same bank of transforms and suppress overlapping reports
+on nearby frequencies. The worker keeps up to 8192 recent intervals
+per segment for this purpose. Disabling historical search saves the
+weak-pattern work while leaving live detection running.
 
 Each continuous capture retains up to 2,097,152 mono floats (8 MiB) in
 memory, including when the option is off. A single worker advances through
 at most 250 ms of that audio per step, checking for new input in between.
 Excess history expires. A discontinuity resets partial evidence. The
 ordinary receiver, FT history and practice display do their own decoding.
-Only the live monitor publishes SOS alerts.
+Only the live monitor publishes SOS alerts. With no Legacy view open,
+it borrows existing capture samples for SOS and spectrum history alone.
+The UTC estimate uses the segment's initial capture clock and first mark
+index. It inherits the host clock error and input latency. System clock
+changes during an uninterrupted capture do not redate that segment.
 
 The search covers the Legacy Morse tuning range, 150–3750 Hz. Five Hann
 analyses share each real FFT across the band, with hops from 4 to 64 ms.

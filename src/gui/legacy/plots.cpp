@@ -372,6 +372,11 @@ struct Waterfall::Frame {
     bool active=false,transmitting=false;
 };
 Waterfall::Waterfall():frame_(std::make_shared<Frame>()) {}
+bool Waterfall::reached(const Annotation::Arrival& mark) const {
+    // The final partial FFT hop may never produce a later row.
+    return !frame_->rows.empty()&&frame_->last_segment==mark.segment&&
+           mark.sample_end<frame_->last_sample+row_samples;
+}
 std::uint64_t Waterfall::overlay(double carrier_hz,std::vector<Annotation> messages,legacy::Mode mode) {
     // Bound retained display data even if a producer presents a large batch.
     if(messages.size()>annotation_capacity)messages.resize(annotation_capacity);
@@ -449,7 +454,11 @@ std::uint64_t Waterfall::overlay(double carrier_hz,std::vector<Annotation> messa
         message.arrivals.clear();
         if(start<end||anchors.empty()) {
             auto arrival=frame_->current_row;
-            if(message.received_at) {
+            if(message.sos_snr_db) {
+                // A late capture may no longer have a matching sample
+                // clock. Its transcript alert must not replay other audio.
+                arrival-=retained_rows;
+            } else if(message.received_at) {
                 // Signature verification cannot change the age of a packet
                 // or promote a conflicting, unverified preview to trusted.
                 const auto after=std::ranges::upper_bound(frame_->rows,*message.received_at,{},&Frame::Row::observed);
@@ -633,7 +642,9 @@ bool Waterfall::replay_sos(std::uint64_t serial,Clock::time_point now) {
 }
 bool Waterfall::begin_replay(std::uint64_t serial,Clock::time_point now,int start,int finish,ReplayKind kind) {
     start=std::clamp(start,0,std::max(0,int(frame_->rows.size())-1));
-    if(!start)return false;
+    // A distress report can arrive in the newest row. Keep a replay
+    // even at Live so its dwell is not lost before the next capture.
+    if(!start&&kind!=ReplayKind::sos)return false;
     replay_=Replay{serial,frame_->current_row-start,std::max(1,start-std::max(0,finish)),now,kind};
     return set_offset(start,true);
 }
@@ -658,14 +669,19 @@ bool Waterfall::advance_replay(Clock::time_point now) {
     const auto elapsed=std::max<std::int64_t>(0,
         std::chrono::duration_cast<std::chrono::microseconds>(now-play.started).count());
     const auto whole=2*row_us*play.slow_rows;
-    const bool fast=elapsed*3>=whole;
-    const auto moved=fast?play.slow_rows+(elapsed*3-whole)*10/(3*row_us):elapsed*3/(2*row_us);
+    constexpr std::int64_t sos_hold_us=10000000;
+    const auto hold=play.kind==ReplayKind::sos?sos_hold_us*3:0;
+    const bool holding=hold&&elapsed*3>=whole&&elapsed*3<whole+hold;
+    const bool fast=elapsed*3>=whole+hold;
+    const auto moved=fast?play.slow_rows+(elapsed*3-whole-hold)*10/(3*row_us):
+        holding?play.slow_rows:elapsed*3/(2*row_us);
     const auto distance=frame_->current_row-play.first_row;
     // The first words can age out after we have already passed them.
     // Check the record itself so that catch-up is uninterrupted while
     // the same detection or trusted message is still visible.
     const auto record=std::ranges::find(frame_->messages,play.serial,&Annotation::serial);
-    if(std::uint64_t(moved)>=distance||record==frame_->messages.end()||!record->visible||
+    if(((fast||play.kind!=ReplayKind::sos)&&std::uint64_t(moved)>=distance)||
+       record==frame_->messages.end()||!record->visible||
        (play.kind==ReplayKind::sos?!record->sos_snr_db:record->key.empty())) {
         const auto next=play.pending;
         replay_.reset();
@@ -673,9 +689,10 @@ bool Waterfall::advance_replay(Clock::time_point now) {
         set_offset(0,false);
         return true;
     }
-    const bool transition=play.fast!=fast;
+    const bool transition=play.fast!=fast||play.holding!=holding;
     play.fast=fast;
-    const auto behind=std::min<std::uint64_t>(distance-moved,frame_->maximum());
+    play.holding=holding;
+    const auto behind=std::min<std::uint64_t>(distance-std::min<std::uint64_t>(distance,moved),frame_->maximum());
     return set_offset(int(behind),false)||transition;
 }
 void Waterfall::clear() {
@@ -698,6 +715,7 @@ std::size_t Waterfall::pages_back() const {return (frame_->offset+page_size()-1)
 bool Waterfall::can_scroll_back() const {return position()<maximum();}
 std::string Waterfall::caption() const {
     if(frame_->rows.empty())return "Waiting for audio · 0–4 kHz";
+    if(replay_&&replay_->holding)return "SOS · Holding distress signal";
     if(frame_->offset) {
         const auto ms=frame_->offset*row_samples*1000/legacy::sample_rate;
         const auto hundredths=(ms+5)/10;

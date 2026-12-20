@@ -60,6 +60,61 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Live Morse distress notifications, 19 December 2026
+
+Compared with `5656bf7f`, the live monitor now runs the existing
+[SOS mark detector](legacy-morse.md#historical-sos-search) with historical
+search off. The independent 20 WPM fixture at 913.4 Hz found one call
+between `CQ` and `DE K1ABC` for both conventional letter spacing and
+the joined prosign. It found two for two separate SOS words. Neither
+search flagged `ASOSA` or the BPSK31, QPSK63 and Olivia-4/2k transmissions
+of `CQ SOS DE K1ABC`. These are deterministic examples. They provide
+no population estimate of false alarms, missed calls or sender intent.
+
+For an independent check of surrounding words, take records 1, 21, …,
+381 of the [400 practice messages](../_appraisal/decoder-Morse_code/exampleMessageList/README.md)
+in order. Use the ordinary Legacy Morse transmitter to render each record
+unchanged and again with that same record on both sides of ` SOS `.
+Cycle the carrier by record over 713.5, 1030.75, 1348 and 1665.25 Hz.
+Feed 400-sample blocks into a fresh live-only SOS detector with no carrier
+hint, extra silence or end flush. In 672.48 seconds of clean generated PCM,
+all 20 original records produced zero alerts and each of the 20 modified
+records produced exactly one within 8 Hz. These fictional messages test
+word boundaries with the application's keying, not operator timing.
+
+The [monitor check](../tests/test_legacy_monitor.cpp) supplied dated
+input one hour behind delivery. [GUI audio tests](../tests/test_gui_legacy_live.cpp)
+used input-only PCM, including a 700 Hz call with Legacy set to BPSK31
+at 1500 Hz, and borrowed capture with the monitor window closed.
+The shared header remained latched across Legacy, Fast and Matrix.
+The [plot checks](../tests/test_gui_legacy_plots.cpp) used controlled
+time for the ten-second hold and return to Live. [Transcript checks](../tests/test_gui_legacy_keys.cpp)
+cover the off-frequency preference, UTF-8 echo, ordinary traffic and
+alert-only saturation. An early detached test tried to use a main-window
+command while Legacy was deselected. The corrected test uses the detached
+scrollbar and separately exercises the Console **Live** command.
+
+The local Ryzen 5 PRO 5650U Release build passed the Legacy group (43/43)
+and the web-worker configuration passed shared contracts (26/26).
+Terminal, framebuffer, web worker, bridge and renderer checks passed.
+The GUI group passed 44/45 on the first run, including Fast loopback.
+The Matrix test looked for its status only in the Matrix screen. It
+now checks the persistent shared declaration and passed on rerun.
+All five focused GUI checks passed again after deferring SOS replay
+until the matching capture reaches the final mark. This includes
+rejecting an earlier capture with the same sample count and clearing
+Fast or Matrix text without dismissing a Legacy alert.
+
+The isolated FLTK run initially passed 2/3. Its adapter test assumed
+an older modulation menu and device row. The updated check covers
+18 modes, five headings, the channel selector and independent SOS
+checkbox callbacks. All three native checks passed under Xvfb.
+Inspection at 880×600 and 1040×760 covered the idle desktop layouts.
+The audio-driven application test checked the alert text, tone and weight.
+The Rev adapter compiled with Clang 19 without a Rev runtime check.
+SOS testing used no on-air transmission, physical loopback or real
+distress recording.
+
 ### Morse reception through spread, 19 December 2026
 
 Compared the [Morse power and timing changes](legacy-morse.md#fading-and-delay-spread)

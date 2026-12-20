@@ -1070,8 +1070,21 @@ void fast_mode_visibility() {
                 "Native device dropdown did not restore the system default");
             if(device_field==ui::Field::legacy_device) {
                 auto* mode=native_field.template operator()<NativeChoice>(ui::Field::legacy_profile);
-                require(mode&&mode->active_r()&&mode->size()==17,"Native Legacy modulation menu is incomplete");
                 const auto& profiles=app.application.field(ui::Field::legacy_profile).options;
+                // FLTK counts the terminating empty menu item in size().
+                require(mode&&mode->active_r()&&profiles.size()==23&&mode->size()==int(profiles.size())+1&&
+                        std::ranges::count(profiles,true,&ui::Option::enabled)==18,
+                        "Native Legacy modulation menu is incomplete");
+                auto* alerts=native_field.template operator()<NativeCheckbox>(ui::Field::legacy_sos_notifications);
+                auto* history=native_field.template operator()<NativeCheckbox>(ui::Field::legacy_sos_search);
+                require(alerts&&history&&alerts->active_r()&&history->active_r()&&alerts->value()&&!history->value(),
+                        "Native SOS notifications must be visible and on independently of historical search");
+                alerts->value(0);alerts->do_callback();refresh();
+                require(!app.application.field(ui::Field::legacy_sos_notifications).checked&&!history->value(),
+                        "Native SOS toggle changed historical search or failed to reach Legacy");
+                alerts->value(1);alerts->do_callback();refresh();
+                require(app.application.field(ui::Field::legacy_sos_notifications).checked&&!history->value(),
+                        "Native SOS notifications could not be restored");
                 const auto widest=std::ranges::find(profiles,"contestia64-2000",&ui::Option::id);
                 require(widest!=profiles.end(),"Missing wide Contestia profile");
                 mode->picked(mode->menu()+std::distance(profiles.begin(),widest));refresh();
@@ -1079,9 +1092,12 @@ void fast_mode_visibility() {
                     app.application.field(ui::Field::legacy_profile).selected=="contestia64-2000",
                     "Native modulation menu split or changed the slash-delimited label");
                 auto* squelch=native_field.template operator()<NativeChoice>(ui::Field::legacy_squelch);
+                auto* channels=native_field.template operator()<NativeChoice>(ui::Field::legacy_mono);
                 const auto waterfall=ui::DesktopLayout(window->w(),window->h())[ui::Slot::legacy_waterfall];
                 require(squelch&&squelch->active_r()&&device->x()==ui::margin&&device->y()==squelch->y()&&
-                    device->x()+device->w()+18==squelch->x()&&squelch->x()+squelch->w()==window->w()-ui::margin&&
+                    channels&&channels->active_r()&&channels->y()==device->y()&&
+                    device->x()+device->w()<channels->x()&&channels->x()+channels->w()<squelch->x()&&
+                    squelch->x()+squelch->w()==window->w()-ui::margin&&
                     waterfall.y+waterfall.h<device->y()-ui::label_height&&
                     squelch->y()+squelch->h()<volume->y()-ui::label_height,
                     "Native Legacy device and Squelch must sit left-to-right below the waterfall and above volume");

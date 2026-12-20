@@ -1,4 +1,5 @@
 #include "datapump/received_text.hpp"
+#include "application.hpp"
 #include "legacy/controller.hpp"
 #include "legacy/morse_suite.hpp"
 #include "legacy/practice_display.hpp"
@@ -47,6 +48,7 @@ std::atomic<bool> signed_modes=false;
 std::string device,playback_device;
 }
 namespace datapump::audio {
+std::vector<Device> devices() {return {{"fixture","Test input"}};}
 void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format) {
     ++fixture::capture_starts;++fixture::inputs;if(fixture::outputs||fixture::inputs>1)fixture::overlap=true;
     if(format)format({rate,rate,3900,4096});
@@ -135,6 +137,11 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
     playback(rate,device,source,stop,std::move(format),channels);
     fixture::interactive=false;
 }
+void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& source,
+              std::stop_token stop,StreamFormatCallback format,double gain,ChannelMode channels) {
+    Options options;options.transmit_gain=gain;
+    playback(rate,device,source,stop,std::move(format),channels,options);
+}
 }
 void check(bool value,const char* why){if(!value)throw std::runtime_error(why);}
 // Locate the small outlined verification check in the actual painted bitmap.
@@ -218,8 +225,7 @@ template<class F> void until(datapump::gui::legacy_ui::Controller& controller,co
     }
     controller.poll();
 }
-void morse_sos_history(bool detached) {
-    using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+std::vector<float> distress_audio() {
     // Input-only fixture. No transmit path, Morse text or carrier hint
     // reaches the receiver. Key one continuous prosign over a weaker tone.
     constexpr unsigned rate=8000,hz=700,unit=480;
@@ -232,9 +238,17 @@ void morse_sos_history(bool detached) {
         for(;at<end;++at)pcm[at]+=float(.27*std::sin(2*std::numbers::pi*hz*at/rate));
         at+=unit;
     }
+    return pcm;
+}
+void morse_sos_history(bool detached) {
+    using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+    constexpr unsigned rate=8000,hz=700;
+    auto pcm=distress_audio();
     constexpr unsigned width=530,height=320;
     legacy_ui::Controller rx([&]{return !detached;});
     rx.selected(true);
+    check(rx.field(F::legacy_sos_notifications).checked&&!rx.field(F::legacy_sos_search).checked&&
+          !rx.sos_alert(),"Alerts must start armed independently of historical search");
     rx.activate(C::legacy_block_unsigned);
     const auto opens=fixture::capture_starts.load();
     if(detached) {
@@ -258,13 +272,10 @@ void morse_sos_history(bool detached) {
         // samples are available to kick off retrospective decoding.
         fixture::suite_capture=true;
         replace_input(std::move(pcm));
-        until(rx,"capturing off-channel Morse before enabling SOS",[&] {
+        until(rx,"capturing off-channel Morse with default notifications",[&] {
             std::lock_guard lock(fixture::mutex);
             return fixture::position==fixture::input.size();
         });
-        check(std::ranges::none_of(rx.field(F::legacy_transcript).spans,&ui::TextSpan::sos),
-              "Disabled search published a distress observation");
-        rx.toggle(F::legacy_sos_search,true);
     }
     const auto& chat=rx.field(F::legacy_transcript);
     until(rx,"finding untuned SOS through Block Unsigned",[&] {
@@ -272,6 +283,8 @@ void morse_sos_history(bool detached) {
     });
     const auto span=std::ranges::find(chat.spans,true,&ui::TextSpan::sos);
     const auto words=chat.text.find("SOS +");
+    check(rx.sos_alert()&&rx.replaying()&&rx.field(F::legacy_sos_search).checked==detached&&
+          chat.text.find("ms",words)<span->end,"A received call did not trigger a dated alert and automatic replay");
     check(span->key.empty()&&!span->transmitted&&words!=chat.text.npos&&words>=span->begin&&
           chat.text.find("dB",words)<span->end&&!rx.enabled(C::legacy_find_verified)&&
           rx.field(F::legacy_profile).selected=="bpsk31"&&rx.field(F::legacy_carrier).text=="1500"&&
@@ -280,6 +293,8 @@ void morse_sos_history(bool detached) {
     rx.text_hover(words,chat.text_cursor_end_revision+1);
     check(rx.field(F::legacy_hovered_key).text.empty(),"Stale transcript hover selected SOS");
     if(detached) {
+        rx.seek_history(0);
+        check(!rx.replaying(),"Scrolling to live did not cancel automatic distress replay");
         rx.bitmap(height,true);
         const auto revision=rx.bitmap_revision();
         constexpr unsigned x=unsigned(hz*(width-1)/4000.);
@@ -298,7 +313,10 @@ void morse_sos_history(bool detached) {
         check(rx.field(F::legacy_profile).selected=="morse"&&
               std::abs(std::stod(rx.field(F::legacy_carrier).text)-hz)<10,
               "Clicking the SOS body failed to tune the originating Morse signal");
+        rx.selected(true);
     } else {
+        rx.activate(C::legacy_live);
+        check(!rx.replaying(),"Live did not cancel automatic distress replay");
         rx.text_hover(words,chat.text_cursor_end_revision);
         check(rx.field(F::legacy_hovered_key).text=="SOS"&&!rx.enabled(C::legacy_quarantine_key),
               "SOS transcript hover did not clear the quarantine target");
@@ -311,12 +329,78 @@ void morse_sos_history(bool detached) {
         rx.text_hover(entry->begin,labels.text_cursor_end_revision,F::legacy_labels);
         check(rx.field(F::legacy_hovered_key).text=="SOS"&&!rx.enabled(C::legacy_quarantine_key),
               "Reading a possible SOS enabled key quarantine");
-        rx.activate(C::legacy_clear_received);
-        check(rx.field(F::legacy_hovered_key).text.empty()&&chat.text.empty()&&
-              rx.field(F::legacy_sos_search).checked,"Clear received retained SOS or disabled future searches");
+        rx.toggle(F::legacy_sos_search,true);
+        rx.toggle(F::legacy_sos_notifications,false);
+        check(rx.sos_alert(),"Changing notification settings erased a received alert");
     }
+    rx.activate(C::legacy_clear_received);
+    check(rx.field(F::legacy_hovered_key).text.empty()&&chat.text.empty()&&!rx.sos_alert()&&!rx.replaying()&&
+          rx.field(F::legacy_sos_search).checked,"Clear received retained SOS or disabled future searches");
     rx.close();
     until(rx,"closing Morse SOS receiver",[&]{return rx.ready_to_close();});
+    fixture::suite_capture=false;
+}
+void background_distress() {
+    using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+    const auto opens=fixture::capture_starts.load();
+    legacy_ui::Controller rx([]{return false;});
+    auto observe=rx.observer();
+    const auto pcm=distress_audio();
+    observe({},8000);
+    rx.bitmap(10,true);
+    for(std::size_t at=0;at<pcm.size();at+=2048) {
+        const auto part=std::span(pcm).subspan(at,std::min<std::size_t>(2048,pcm.size()-at));
+        observe(part,8000);
+        until(rx,"watching another modem's input",[&] {
+            return rx.field(F::legacy_history_scroll).scroll.maximum>=int((at+part.size())/256)-2;
+        });
+    }
+    until(rx,"notifying with no Legacy window",[&]{return rx.sos_alert();});
+    check(!rx.replaying()&&!rx.monitor_open()&&fixture::capture_starts==opens,
+          "Background SOS opened a device or ran a hidden replay");
+    rx.selected(true);rx.console_page(false);rx.poll();
+    check(rx.sos_alert()&&!rx.replaying(),"A hidden Legacy tab consumed the replay");
+    rx.console_page(true);rx.poll();
+    check(rx.sos_alert()&&rx.replaying(),"Opening Legacy lost the pending SOS replay");
+    rx.activate(C::legacy_clear_received);
+    check(!rx.sos_alert()&&!rx.replaying(),"Clearing the background call left a status or replay");
+    rx.close();until(rx,"closing background monitor",[&]{return rx.ready_to_close();});
+}
+void distress_header() {
+    using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+    fixture::suite_capture=true;
+    replace_input(distress_audio());
+    Application app({.simulation=true});
+    app.select(F::fast_mode,"legacy");
+    app.start();
+    const auto wait=[&](auto done) {
+        const auto deadline=std::chrono::steady_clock::now()+8s;
+        while(!done()) {
+            app.tick();
+            check(std::chrono::steady_clock::now()<deadline,"Timeout waiting for shared distress header or shutdown");
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+    wait([&]{return std::ranges::any_of(app.field(F::legacy_transcript).spans,&ui::TextSpan::sos);});
+    const auto& screen=ui::console_screen();
+    const auto header=std::ranges::find(screen,F::matrix_header_status,&ui::Control::field);
+    check(header!=screen.end(),"Missing shared distress status");
+    for(const auto* modem:{"legacy","fast","matrix","legacy"}) {
+        app.select(F::fast_mode,modem);app.tick();
+        if(std::string_view(modem)=="fast")app.activate(C::fast_clear_received);
+        if(std::string_view(modem)=="matrix")app.activate(C::matrix_clear_received);
+        const auto view=app.control(*header);
+        const auto& state=app.field(F::matrix_header_status);
+        check(app.field(F::fast_mode).selected==modem&&view.visible&&view.label=="Legacy SOS Distress Received"&&
+              state.text_bold&&state.text_tone==ui::TextTone::alert,"Lost the bold red SOS status on a modem switch");
+    }
+    app.activate(C::legacy_clear_received);
+    check(app.field(F::legacy_transcript).text.empty()&&app.control(*header).label.empty(),
+          "Clearing Legacy text left the shared distress header");
+    app.select(F::fast_mode,"matrix");
+    check(!app.control(*header).label.empty()&&app.control(*header).label!="Legacy SOS Distress Received",
+          "Clearing the alert did not restore Matrix status");
+    app.close();wait([&]{return app.finished();});
     fixture::suite_capture=false;
 }
 // Exercise the actual suite controls and playback device boundary. The
@@ -1405,7 +1489,7 @@ int main(int argc,char** argv) {
     try {
         using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
         if(argc==2&&std::string_view(argv[1])=="--morse-sos") {
-            morse_sos_history(false);morse_sos_history(true);
+            morse_sos_history(false);morse_sos_history(true);background_distress();distress_header();
             std::cout<<"Legacy microphone and detached SOS history checks passed\n";
             return 0;
         }

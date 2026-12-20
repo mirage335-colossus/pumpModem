@@ -30,7 +30,14 @@ void historical_sos(unsigned rate) {
     using namespace std::chrono_literals;
     Monitor monitor;
     monitor.configure(true,2,false);
-    const auto observe=monitor.observer();
+    const auto input=monitor.timed_observer();
+    const auto origin=std::chrono::steady_clock::now()-1h;
+    const auto utc=std::chrono::system_clock::now()-1h;
+    unsigned elapsed=0;
+    const auto observe=[&](std::span<const float> block,unsigned hz) {
+        if(!block.empty())++elapsed;
+        input(block,hz,origin+std::chrono::seconds(elapsed));
+    };
     observe({},rate);
     const auto segment=monitor.poll().segment;
     const auto pcm=distress_pcm(rate);
@@ -78,6 +85,9 @@ void historical_sos(unsigned rate) {
     if(hits.size()!=2)throw std::runtime_error("SOS search replayed cleared audio or missed a later call");
     for(unsigned i=0;i<2;++i) {
         const double start=(6*i+.5)*sample_rate;
+        if(!hits[i].received_at||std::chrono::abs(*hits[i].received_at-
+           (utc+std::chrono::seconds(6*i)+500ms))>80ms)
+            throw std::runtime_error("SOS was dated at delivery instead of its first captured mark");
         if(std::abs(hits[i].sample_begin-start)>.06*sample_rate||
            std::abs(hits[i].sample_end-(start+23*.06*sample_rate))>.06*sample_rate)
             throw std::runtime_error("SOS search reset or shifted the original 8 kHz sample clock");

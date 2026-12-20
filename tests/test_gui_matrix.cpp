@@ -5225,10 +5225,13 @@ void matrix_console_applies_link_presets() {
     const auto& load=matrix_console_command(C::matrix_load_link_command);
     const auto& lead_in=matrix_console_field(F::matrix_preamble_repeats);
     const auto& preset=matrix_console_field(F::matrix_link_preset);
-    const auto& header_status=matrix_console_field(F::matrix_header_status);
     const auto& qr=matrix_bitmap(ui::Bitmap::matrix_qr);
     const auto& brightness=matrix_console_field(F::matrix_qr_brightness);
     const auto& console_controls=ui::console_screen();
+    const auto header=std::ranges::find(console_controls,F::matrix_header_status,&ui::Control::field);
+    check(header!=console_controls.end()&&header->scope==ui::ScreenScope::shared&&header->persistent,
+          "The shared header must carry Matrix status across pages");
+    const auto& header_status=*header;
     const auto sizing=app.window_sizing();
     constexpr std::array expected_presets{std::pair{"select","Select preset"},std::pair{"acoustic","Acoustic"},
         std::pair{"sub9","Sub9"},std::pair{"eme","EME"},std::pair{"hf","HF"},std::pair{"vhf","VHF"},std::pair{"uhf","UHF"}};

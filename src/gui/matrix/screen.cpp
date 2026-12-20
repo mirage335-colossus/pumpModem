@@ -190,9 +190,6 @@ bool owns(Command command) {
 
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls{
-        [] {auto c=matrix_page(Kind::label,Field::matrix_header_status,Command::none,Page::console,0,"",
-                    "Current Matrix operation and receive backlog status.");
-            c.slot=Slot::matrix_header_status;c.persistent=true;c.purpose=ControlPurpose::presentation;return c;}(),
         [] {auto c=matrix_page(Kind::text,Field::matrix_radio_fsk,Command::none,Page::console,0,"TX power",
                     "Declared transmitter FSK power in the selected unit. The link estimate uses this power before the declared path loss.");
             c.slot=Slot::matrix_link_power;return c;}(),

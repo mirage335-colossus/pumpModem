@@ -20,7 +20,8 @@ public:
     void reset_reports(std::optional<ui::Field> source={});
     void consume(const legacy::Snapshot&,legacy::Config);
     void consume(const legacy::MonitorSnapshot&,legacy::Config,bool tuned_active=true,
-                 std::optional<std::uint64_t> session_segment={});
+                 std::optional<std::uint64_t> session_segment={},bool notify_off_frequency=true);
+    std::uint64_t take_sos_replay();
     // Clear the RX and TX presentation and partial records without interrupting TX
     // or discarding an admitted key-verification operation.
     void clear_received(ui::FieldState& transcript);
@@ -32,7 +33,7 @@ public:
     void set_shellcode(bool enabled,ui::FieldState& transcript);
     void block_unsigned(bool enabled,ui::FieldState& transcript);
     // Transfer fresh display coordinates to the waterfall with each snapshot.
-    std::vector<Annotation> annotations(bool hidden);
+    std::vector<Annotation> annotations(bool hidden,const Waterfall* plot=nullptr);
     void close();
     bool ready_to_close() const;
     TextPresentation presentation;
@@ -102,7 +103,8 @@ private:
     void push(Line&,legacy::Config,std::string_view,bool tuned,bool off_channel=false,Annotation::Arrival arrival={},
               bool compare_tuned=false);
     void chat(std::string_view text,bool tx=false,const std::string& key={},std::uint64_t record=0);
-    void sos(legacy::Config,const legacy::SosMatch&);
+    void sos(legacy::Config,const legacy::SosMatch&,bool notify);
+    std::uint64_t pending_sos_=0;
     void plot(legacy::Config,std::string_view,const std::string& key={},std::uint64_t* active=nullptr,
               std::optional<Waterfall::Clock::time_point> received_at={},Annotation::Arrival arrival={},
               Source source=Source::independent);

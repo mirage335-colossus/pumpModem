@@ -1,7 +1,9 @@
 #pragma once
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -12,6 +14,7 @@ struct SosMatch {
     std::uint64_t sample_begin=0,sample_end=0;
     double carrier_hz=0;
     int snr_db=0;
+    std::optional<std::chrono::system_clock::time_point> received_at={};
 };
 std::string sos_snr_label(int db);
 
@@ -23,6 +26,9 @@ public:
     ~SosSearch();
     SosSearch(const SosSearch&)=delete;
     SosSearch& operator=(const SosSearch&)=delete;
+    // Search incoming audio for clearly resolved calls. Historical search
+    // additionally examines retained audio for weak and repeated calls.
+    void live(bool enabled);
     void enable(bool enabled);
     void push(std::span<const float> pcm);
     // Perform one bounded slice. True means another slice is ready now.

@@ -72,7 +72,7 @@ struct Controller::Impl {
     std::chrono::steady_clock::time_point clock_update{};
     legacy::Config listening;
     std::string monitor_status;
-    bool detached=false,background=false,hidden=false,blocked=false,monitor_loss=false;
+    bool detached=false,background=false,hidden=false,blocked=false,monitor_loss=false,console=true;
     Waterfall::Clock::time_point yield_until{};
     // Adapters present at a lower cadence than polling. Keep exactly the
     // recent immutable views they could be pointing at, never retarget a hit.
@@ -137,6 +137,8 @@ struct Controller::Impl {
         }
         settings.observer=monitor.observer();
         settings.timed_observer=monitor.timed_observer();
+        f(F::legacy_sos_notifications).checked=true;
+        configure_monitor();
         f(F::legacy_profile).selected="bpsk31";f(F::legacy_carrier).text="1500";
         f(F::legacy_squelch).options={{"low","Low · weak signals"},{"normal","Normal"},{"high","High · cleaner text"}};
         f(F::legacy_squelch).selected="normal";
@@ -368,6 +370,7 @@ struct Controller::Impl {
         f(F::legacy_exclusive).enabled=edit&&audio::exclusive_supported();
         f(F::legacy_text).enabled=!closing;
         f(F::legacy_historical_search).enabled=edit;
+        f(F::legacy_sos_notifications).enabled=!closing;
         f(F::legacy_sos_search).enabled=!closing;
         for(auto id:{F::legacy_frequencies,F::legacy_dial,F::legacy_sideband,F::legacy_shift_oscillator})
             f(id).enabled=edit;
@@ -380,12 +383,16 @@ struct Controller::Impl {
     }
     void overlay() {
         const auto old=waterfall.revision();
-        const auto verified=waterfall.overlay(settings.config.carrier_hz,traffic.annotations(hidden),settings.config.mode);
+        const auto verified=waterfall.overlay(settings.config.carrier_hz,traffic.annotations(hidden,&waterfall),settings.config.mode);
+        if(!closing&&!hidden&&!waterfall.dragging()&&((selected&&console)||detached))
+            if(const auto sos=traffic.take_sos_replay())waterfall.replay_sos(sos);
         if(verified&&!closing&&(selected||detached))waterfall.on_verification(verified);
         if(old!=waterfall.revision()) {history_state();++revision;}
     }
     void configure_monitor() {
-        monitor.configure(!closing&&(selected||detached),settings.config.squelch,settings.config.historical_search);
+        using Scope=legacy::Monitor::Scope;
+        monitor.configure(!closing,settings.config.squelch,settings.config.historical_search,
+                          selected||detached?Scope::live:Scope::sos_only);
     }
     bool offline_suite() const {return suite&&simulation.selected()&&!detached;}
     void suite_mode_changed() {
@@ -433,9 +440,11 @@ void Controller::selected(bool value) {
         if(!p.detached&&p.waterfall.replaying())p.waterfall.live();
         suite_page(false);practice_page(false);p.pending_tx.reset();p.session.cancel();
     }
-    else {p.failed=false;p.f(F::legacy_status).text="Waiting for audio…";}
+    else {p.console=true;p.failed=false;p.f(F::legacy_status).text="Waiting for audio…";}
     p.configure_monitor();p.refresh();
 }
+void Controller::console_page(bool visible) {impl_->console=visible;}
+bool Controller::sos_alert() const {return impl_->traffic.presentation.has_sos();}
 void Controller::practice_page(bool active) {
     auto& p=*impl_;
     if(p.practicing==active)return;
@@ -549,7 +558,7 @@ void Controller::poll() {
     }
     const bool audio_active=p.session.active();
     if(audio_active||p.snapshot.active)p.observe();
-    if(!p.closing&&(p.selected||p.detached)) {
+    if(!p.closing) {
         auto observed=p.monitor.poll();
         if(p.suite_running) {
             if(p.simulation.selected())p.update_simulation();
@@ -565,10 +574,11 @@ void Controller::poll() {
         }
         if(Waterfall::Clock::now()>=p.clock_update)p.time_readout();
         // A background Legacy listener still owns the input. Switch clocks
-        // only when the detached monitor borrows another modem's capture.
+        // only when observing another modem's capture.
         const bool external=!p.selected&&!p.snapshot.active;
         p.traffic.consume(observed,p.settings.config,p.snapshot.listening,
-                          external?std::nullopt:std::optional{p.snapshot.audio_segment});
+                          external?std::nullopt:std::optional{p.snapshot.audio_segment},
+                          p.f(F::legacy_sos_notifications).checked);
         if(external&&p.waterfall.update(observed.recent_samples,observed.audio_revision,
                 observed.active,false,Waterfall::Clock::now(),{observed.segment,true},observed.sample_end)) {
             p.history_state();++p.revision;
@@ -752,6 +762,9 @@ void Controller::toggle(F field,bool value) {
     if(field==F::legacy_sos_search) {
         p.monitor.sos_search(value);p.f(field).checked=value;++p.revision;return;
     }
+    if(field==F::legacy_sos_notifications) {
+        p.f(field).checked=value;++p.revision;return;
+    }
     if(field!=F::legacy_exclusive)return;
     p.settings.exclusive=value;p.f(field).checked=value;p.changed_settings();p.refresh();
 }
@@ -884,7 +897,8 @@ bool Controller::enabled(C command) const {
     if(command==C::legacy_practice_older)return p.practicing&&p.exercise.plot.can_scroll_back();
     if(command==C::legacy_practice_newer)return p.practicing&&p.exercise.plot.position()>0;
     if(command==C::legacy_older)return p.waterfall.can_scroll_back();
-    if(command==C::legacy_newer||command==C::legacy_live)return p.waterfall.pages_back()!=0;
+    if(command==C::legacy_live)return p.waterfall.replaying()||p.waterfall.pages_back()!=0;
+    if(command==C::legacy_newer)return p.waterfall.pages_back()!=0;
     if(command==C::legacy_hold_time)return !p.clock.busy()&&(p.clock.held()||p.clock.can_hold());
     if(command==C::legacy_sync_clock)return p.clock.can_sync()&&!p.pending_tx&&!p.snapshot.transmitting;
     if(command>=C::legacy_practice_key&&command<=C::legacy_practice_clear)

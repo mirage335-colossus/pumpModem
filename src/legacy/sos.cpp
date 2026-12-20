@@ -285,7 +285,7 @@ struct Bank {
     kiss_fftr_cfg plan;
     Index next;
     Bank(int size,Index start):n(size),hop(n/8),window(5*hop),input(n),power(n/2+1),
-        spectrum(power.size()),channels(power.size()),energy(power.size()),plan(nullptr),next(start+hop) {
+        spectrum(power.size()),channels(power.size()),plan(nullptr),next(start+hop) {
         for(int i=40;i<=80;++i)for(bool spaced:{false,true})rhythms.emplace_back(.1*i,spaced);
         plan=kiss_fftr_alloc(n,0,nullptr,nullptr);
         if(!plan)throw std::bad_alloc();
@@ -296,7 +296,7 @@ struct Bank {
     Bank& operator=(const Bank&)=delete;
     ~Bank(){kiss_fftr_free(plan);}
 
-    void frame(const Audio& audio,Index start,auto&& candidate,auto&& refine) {
+    void frame(const Audio& audio,Index start,bool historical,auto&& candidate,auto&& refine) {
         const auto end=next;
         next+=hop;
         const auto size=window.size();
@@ -320,15 +320,16 @@ struct Bank {
         const float floor=noise*4.71f;
         const double resolution=double(sample_rate)/n;
         const auto time=end-size/2;
-        row=(row+1)%Rhythm::rows;
+        if(historical&&energy.empty())energy.resize(power.size());
+        if(historical)row=(row+1)%Rhythm::rows;
         const auto tail=(row+Rhythm::rows-Rhythm::delay)%Rhythm::rows;
         const auto first=std::lround(150/resolution),last=std::lround(3750/resolution);
         // Use a short running spectrum to nominate carriers independently
         // of the level of the last mark. Clip impulses and rebalance once
         // per ring to prevent round-off drift on long captures.
         constexpr int span=96;
-        if(row%8==0)proposals=0;
-        for(int k=first;k<=last;++k) {
+        if(historical&&row%8==0)proposals=0;
+        if(historical)for(int k=first;k<=last;++k) {
             auto& sum=channels[k].integrated;
             const auto& e=energy[k];
             if(row==0) {
@@ -349,6 +350,7 @@ struct Bank {
             };
             bin.tracks[0].update(time,hop,&power[k],std::max(floor,bin.peak*.23f),accept);
             bin.tracks[1].update(time,hop,&power[k],std::max(floor,bin.peak*.41f),accept);
+            if(!historical)continue;
             energy[k][row]=power[k]/noise;
             const bool search=bin.integrated>span*1.53f&&bin.integrated<span*26.f&&
                 bin.integrated>=channels[k-1].integrated&&bin.integrated>=channels[k+1].integrated;
@@ -515,7 +517,7 @@ struct SosSearch::Impl {
     std::function<void(const SosMatch&)> report;
     Audio audio;
     Index start=0,cursor=0;
-    bool enabled=false;
+    bool enabled=false,live=false,live_since_history=false;
     std::deque<Bank> banks;
     std::deque<SosMatch> recent;
 
@@ -631,16 +633,22 @@ struct SosSearch::Impl {
         }
         if(found) {
             obs.reported=true;
-            recent.push_back(obs.match);
-            report(recent.back());
+            remember(obs.match);
         }
         evidence.push_front(obs);
         if(evidence.size()>512)evidence.pop_back();
     }
-    void reset() {
+    void reset(bool forget=true) {
         cursor=start=audio.first;
         banks.clear();evidence.clear();
-        recent.clear();
+        live_since_history=false;
+        if(forget)recent.clear();
+    }
+    void remember(const SosMatch& match) {
+        recent.push_back(match);
+        // Bounded even if the input contains a large number of short calls.
+        if(recent.size()>8192)recent.pop_front();
+        report(recent.back());
     }
     void inspect(const Pattern& marks,double unit,double center,double bin) {
         const Index begin=marks.front().start,end=marks.back().end;
@@ -692,12 +700,14 @@ struct SosSearch::Impl {
         const auto level=measure(audio,marks,unit,hz,Interval::interiors);
         const double residual=std::max(level.total-level.tone,level.tone*1e-10);
         const int db=level.tone>0?int(std::lround(10*std::log10(level.tone/residual))):-99;
-        recent.push_back({begin,end,std::clamp(hz,150.,3750.),std::clamp(db,-99,99)});
-        report(recent.back());
+        remember({begin,end,std::clamp(hz,150.,3750.),std::clamp(db,-99,99)});
     }
     bool step() {
-        if(!enabled||cursor==audio.end)return false;
-        while(!recent.empty()&&recent.front().sample_end+20*sample_rate<cursor)recent.pop_front();
+        if((!enabled&&!live)||cursor==audio.end)return false;
+        if(!enabled)live_since_history=true;
+        // A historical rescan may report older observations after newer live
+        // ones. Keep every still-retained match for cross-mode deduplication.
+        std::erase_if(recent,[this](const auto& m){return m.sample_end<audio.first;});
         if(banks.empty())for(int size=256;size<=4096;size*=2)banks.emplace_back(size,start);
         const Index limit=std::min(cursor+sample_rate/4,audio.end);
         // Fixed time ordering across resolutions, regardless of PCM chunking.
@@ -705,7 +715,7 @@ struct SosSearch::Impl {
             const auto tick=banks.front().next;
             for(auto& bank:banks) {
                 if(bank.next>tick)break;
-                bank.frame(audio,start,[this](const auto&... args){inspect(args...);},
+                bank.frame(audio,start,enabled,[this](const auto&... args){inspect(args...);},
                            [this,tick](const Proposal& proposal){revisit(proposal,tick);});
             }
         }
@@ -716,10 +726,18 @@ struct SosSearch::Impl {
 
 SosSearch::SosSearch(std::function<void(const SosMatch&)> report):impl_(std::make_unique<Impl>(std::move(report))){}
 SosSearch::~SosSearch()=default;
-void SosSearch::enable(bool enabled) {impl_->enabled=enabled;}
+void SosSearch::live(bool enabled) {impl_->live=enabled;}
+void SosSearch::enable(bool enabled) {
+    // Live scanning may already have passed weak calls. Rebuild the shared
+    // banks at the retained origin when the deeper search is requested.
+    if(enabled&&!impl_->enabled&&impl_->live_since_history)impl_->reset(false);
+    impl_->enabled=enabled;
+}
 void SosSearch::push(std::span<const float> pcm) {
     impl_->audio.append(pcm);
-    if(impl_->cursor<impl_->audio.first)impl_->reset();
+    // A moving ring may overtake a historical pass. Reacquire on retained
+    // audio without re-announcing calls already reported by live scanning.
+    if(impl_->cursor<impl_->audio.first)impl_->reset(false);
 }
 bool SosSearch::step() {return impl_->step();}
 void SosSearch::clear() {

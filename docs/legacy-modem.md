@@ -131,19 +131,40 @@ The browser does not get host filesystem access for Legacy keys.
 
 ## Look for a Morse SOS
 
-Select **Morse SOS historical search** on **Console** to check up to
-4 minutes 22 seconds of uninterrupted receiver audio, then keep checking
-as new audio arrives. It starts off. You can leave the modem tuned to a
-different mode or frequency. The detached monitor can also listen while
-Fast or Matrix owns the input. Turning the search off leaves existing
-results visible. Turning it back on resumes with unexamined audio.
-**Clear received** discards the search history and results and leaves the
-checkbox as set. Starting a new capture, retuning or losing input starts
-a new history.
+**SOS Notifications** starts on. A possible Morse call anywhere in the
+monitored band puts **Legacy SOS Distress Received** in bold red beside
+the modem selector. This works with Legacy, Fast and Matrix whenever
+the application is receiving audio. It does not open another input or
+require the detached monitor. Legacy adds a white entry to **Received
+and transmitted text** with the carrier, SNR and estimated UTC time of
+the first mark, for example `2026-12-19-12_34_56_07ms`. The final field
+is milliseconds, padded to at least two digits.
 
-A **white SOS** marks a possible call. The deep search looks directly for
+The alert stays in the header across modem changes
+and through new traffic. Use **Clear received** in Legacy to remove the
+alerts, transcript and waterfall history. Both checkbox settings stay as
+you left them. Turning **SOS Notifications** off limits new alerts and
+automatic replays to the Legacy carrier. Off-frequency calls still appear
+on the waterfall when messages are visible.
+
+On an alert the waterfall returns to the first mark, runs at **1.5×**
+through the signal, holds for **10 seconds** and catches up at **10×**.
+Reception continues. Scroll or choose **Live** to stop replay. If the
+plot is hidden, the newest pending call plays when the plot and its
+messages are visible again, provided its audio is still in history.
+
+For weak signals, select **Morse SOS historical search** on **Console**.
+This optional search checks up to 4 minutes 22 seconds of uninterrupted
+receiver audio and continues with incoming audio. Starting a new capture,
+retuning or losing input starts a new history. Turning off the deeper
+search leaves ordinary alerts active.
+
+A **white SOS** marks a possible call. The detector looks directly for
 the keyed tone and gaps of the continuous nine-mark signal or separately
-keyed letters. It accepts a standalone `SOS`, `S OS`, `SO S` or `S O S`.
+keyed letters. A call can stand alone, repeat or occur between other
+words, as in `CQ SOS DE K1ABC`. It also accepts `S OS`, `SO S` or `S O S`.
+An embedded sequence such as `ASOSA` or a digital message containing
+the text `SOS` does not qualify.
 The pauses can differ. For example, a pause as long as a complete S
 (three dots and two short gaps) can work with either practice control
 in **Auto**. The search also checks for a steady tapping beat, where
@@ -151,7 +172,7 @@ a dash leaves less silence before the next press than a dot does.
 It can tolerate one unusually long dash. It waits for quiet after the
 last dot to check that the letters are separate from a longer word.
 
-For regular timing it can combine weak repetitions at a similar speed on
+For regular timing the historical search can combine weak repetitions at a similar speed on
 the same carrier even when no single copy would trigger an alert. A combined result
 marks the most recent contributing call. Its time, frequency and dB reading
 refer to that copy. Strong calls can still appear separately.
@@ -244,8 +265,9 @@ straight key. Button-generated marks do not teach Auto your speed.
 Auto measures the silence after a button's scheduled tone ends, including
 the minimum gap between queued taps. Allow time for a dash to finish
 before counting the pause between characters. The joined nine-mark
-distress signal can appear as ordinary `SOS` text. Only the separate
-historical search produces a white alert.
+distress signal can appear as ordinary `SOS` text. Practice timing and
+generated sidetone alone never issue alerts. The live input can hear
+practice audio through a microphone or loopback and flag it.
 
 Compare **From key timing** with **Decoded from audio**. The first readout
 uses your key presses and the estimated or chosen speed. The practice

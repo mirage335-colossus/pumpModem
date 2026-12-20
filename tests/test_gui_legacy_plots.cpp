@@ -673,10 +673,16 @@ void sos_alerts() {
     plot.advance_replay(now+640ms);
     check(plot.replaying()&&plot.position()==210,"An unverified SOS could not be replayed at 1.5×");
     plot.advance_replay(now+1280ms);
-    check(plot.position()==180&&plot.caption().find("10×")!=std::string::npos,
-          "SOS replay did not change speed after the last recorded mark");
+    check(plot.position()==180&&plot.caption().find("Holding")!=std::string::npos,
+          "SOS replay did not hold at the last recorded mark");
+    plot.advance_replay(now+11279ms);
+    check(plot.replaying()&&plot.position()==180&&plot.caption().find("Holding")!=std::string::npos,
+          "SOS replay ended its visible dwell early");
+    plot.advance_replay(now+11344ms);
+    check(plot.position()==160&&plot.caption().find("10×")!=std::string::npos,
+          "SOS replay did not catch up at 10x after the dwell");
     sos.visible=false;
-    plot.overlay(700,{ordinary,sos});plot.advance_replay(now+1300ms);
+    plot.overlay(700,{ordinary,sos});plot.advance_replay(now+11400ms);
     check(!plot.replaying()&&!plot.position()&&!plot.replay_sos(10,now),"Hidden SOS retained a replay target");
     sos.visible=true;
     Annotation signed_text{ordinary.config,"SOS","alice",11};
@@ -701,6 +707,40 @@ void sos_alerts() {
     check(badge_matches(both,297,"+21dB")&&badge_matches(both,57,"+53dB")&&
           older&&older->serial==15&&newer&&newer->serial==16,
           "Successive SOS calls lost a badge or shared a replay target");
+    check(pair.replay_sos(15,now)&&pair.replay_sos(16,now+100ms)&&pair.position()<200,
+          "A new SOS did not preempt the previous replay");
+    check(pair.live()&&!pair.replaying()&&!pair.advance_replay(now+20s),
+          "Live did not cancel an SOS replay");
+    check(pair.replay_sos(15,now)&&pair.seek(20)&&!pair.replaying()&&
+          !pair.advance_replay(now+20s)&&pair.position()==20,
+          "Manual history navigation did not cancel SOS replay");
+    Annotation signed_message{{Mode::bpsk31,1700},"Hello","alice",17};
+    signed_message.received_at=now;
+    signed_message.arrivals={{5,7,stamp(200)}};
+    pair.overlay(700,{ordinary,first,second,signed_message});
+    check(pair.replay_verified(17,now)&&pair.replay_sos(16,now+100ms)&&
+          pair.caption().find("SOS")!=std::string::npos,
+          "A distress call did not preempt a verified replay");
+
+    // A report at the newest row must still hold when capture advances.
+    Waterfall recent;
+    recent.viewport(height);
+    recent.update(samples,1,true,false,now,{7,true},samples.size());
+    Annotation newest{ordinary.config,"SOS","",13};
+    newest.sos_snr_db=5;newest.arrivals={{3,{7,true},stamp(400)}};
+    recent.overlay(700,{newest});
+    check(recent.replay_sos(13,now)&&recent.replaying(),
+          "A just-arrived SOS could not start a replay at Live");
+    const std::vector<float> extended(stamp(440));
+    recent.update(extended,2,true,false,now+1s,{7,true},extended.size());
+    recent.advance_replay(now+1s);
+    const int held=recent.position();
+    recent.advance_replay(now+9s);
+    check(recent.replaying()&&held>0&&recent.position()==held&&
+          recent.caption().find("Holding")!=std::string::npos,
+          "A live SOS drifted away during its dwell");
+    recent.advance_replay(now+20s);
+    check(!recent.replaying()&&!recent.position(),"SOS replay did not return to Live");
 
     // A delayed report may belong to an earlier producer with the same
     // numeric sample counter. Neither end of history may lose the badge.
@@ -714,6 +754,11 @@ void sos_alerts() {
     late.sos_snr_db=5;late.arrivals={{3,{7,true},stamp(400)}};
     Annotation absent{ordinary.config,"SOS","",14};
     absent.sos_snr_db=-2;absent.arrivals={{3,8,stamp(400)}};
+    Annotation undated{ordinary.config,"SOS","",17};
+    undated.sos_snr_db=-1;
+    edges.overlay(700,{undated});
+    check(!edges.replay_sos(17,now)&&edges.retained_labels().empty(),
+          "An SOS without its original capture clock replayed unrelated audio");
     edges.overlay(700,{early,late,absent});
     check(edges.retained_labels().size()==2&&badge_matches(paint(edges.source(),width,height),37,"+05dB")&&
           !edges.replay_sos(14,now),"A missing capture was relabeled or the live SOS badge was clipped");

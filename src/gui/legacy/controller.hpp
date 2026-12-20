@@ -12,6 +12,8 @@ public:
     explicit Controller(std::function<bool()> acquire_audio,ClockSetter set_clock={});
     ~Controller();
     void selected(bool);
+    void console_page(bool);
+    bool sos_alert() const;
     void practice_page(bool);
     void suite_page(bool);
     void scroll_history(int pages);

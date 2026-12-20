@@ -390,7 +390,7 @@ struct Session::Impl {
         if(c.styled_text)drawing_pointers[ui::document_control_identity(c)]={r,state.text_cursor_end_revision};
         if(!item.menu.empty()) {text(r,"[ "+item.label+" v ]",Tone::accent,selected,false,item.enabled);return;}
         switch(c.kind) {
-        case ui::Kind::label:text(r,item.label,tone(state.text_tone),false,false,item.enabled);break;
+        case ui::Kind::label:text(r,item.label,tone(state.text_tone),false,false,item.enabled,state.text_bold);break;
         case ui::Kind::action:text(r,"[ "+item.label+" ]",Tone::accent,selected,false,item.enabled);break;
         case ui::Kind::toggle:text(r,std::string(state.checked?"[x] ":"[ ] ")+item.label,Tone::normal,selected,false,item.enabled);break;
         case ui::Kind::choice: {

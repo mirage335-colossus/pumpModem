@@ -1776,8 +1776,10 @@ public:
             relayout=relayout||b.presentation.needs_layout(view.geometry,b.control.font_size);
             if(b.label) {
                 b.label->content=view.control.label;
-                if(b.control.kind==ui::Kind::label)
+                if(b.control.kind==ui::Kind::label) {
                     b.label->style->text.color=theme::rev_color(theme::text_rgb(value.text_tone,launch.color,view.enabled));
+                    b.label->style->text.weight=value.text_bold?700:400;
+                }
             }
             if(b.toggle)b.toggle->label->content=view.control.label;
             b.element->style->visibility=view.visible?Visibility::Visible:Visibility::Hidden;b.element->setDisabled(!view.enabled);

@@ -38,7 +38,7 @@ const std::vector<Control>& screen() {
     static const std::vector<Control> controls=[] {
     std::vector<Control> result{
         action(Command::legacy_clear_received,"Clear received",Slot::clear,Page::console,
-            "Clear received and transmitted text and waterfall history. Keep drafts, map reports and tuning."),
+            "Clear received and transmitted text, SOS alerts and waterfall history. Keep drafts, map reports and tuning."),
         placed(Kind::choice,Field::legacy_profile,"Modulation",Slot::legacy_profile,Page::console,
             "Olivia names use tones/bandwidth in Hz. Contestia names use bandwidth in Hz/tones. "
             "Contestia converts letters to uppercase and sends ASCII 32–90 and line breaks. Signed transport requires PSK or Olivia."),
@@ -56,6 +56,10 @@ const std::vector<Control>& screen() {
             "Allow verified Legacy key announcements and endorsements to be considered for import."),
         placed(Kind::toggle,Field::legacy_historical_search,"FT8 / FT4 historical search",Slot::legacy_historical_search,Page::console,
             "Re-examine retained observations for weaker standard signals. Deep searches can increase false decodes."),
+        placed(Kind::toggle,Field::legacy_sos_notifications,"SOS Notifications",Slot::legacy_sos_notifications,Page::console,
+            "Show possible Morse SOS calls from any carrier in received text with UTC time and flag the modem header. "
+            "Turn off to limit notifications to the Legacy carrier. The waterfall still shows other calls. "
+            "Clear received removes retained alerts. A pattern match can be a false alarm."),
         placed(Kind::toggle,Field::legacy_sos_search,"Morse SOS historical search",Slot::legacy_sos_search,Page::console,
             "Search recent and incoming audio for the Morse SOS rhythm. Combine weak repeats on the same carrier. "
             "White detections are unverified and remain visible with Block Unsigned. False alarms are possible. "

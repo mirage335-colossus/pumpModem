@@ -410,7 +410,11 @@ struct Session::Impl {
         const bool focused=focus&&*focus==identity(item);paint_clip=item.clip;
         if(c.kind!=ui::Kind::label&&item.enabled)hit(Hit::Kind::item,geometry.widget,index);
         if(geometry.has_label&&!label.empty()&&item.menu.empty()) {
-            if(c.kind==ui::Kind::label)text(geometry.label,label,tone(state.text_tone),item.enabled);
+            if(c.kind==ui::Kind::label) {
+                const auto start=scene.primitives.size();
+                text(geometry.label,label,tone(state.text_tone),item.enabled);
+                if(state.text_bold)for(auto n=start;n<scene.primitives.size();++n)scene.primitives[n].bold=true;
+            }
             else line_text(geometry.label,label,Tone::normal,item.enabled);
         }
         if(!item.menu.empty()) {dropdown(geometry.widget,item.label,focused,item.enabled,Tone::normal,true);paint_clip.reset();return;}
