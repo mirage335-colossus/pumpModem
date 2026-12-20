@@ -250,7 +250,9 @@ void Application::close() {
 bool Application::closing() const { return impl_->controller.closing(); }
 void Application::edit(ui::Field field,std::string text) {
     if(closing()||field==ui::Field::count||!this->field(field).visible)return;
-    if(legacy_ui::owns(field)) {if(impl_->legacy_selected())impl_->legacy_controller.edit(field,std::move(text));}
+    if(legacy_ui::owns(field)) {
+        if(impl_->legacy_selected()) {impl_->legacy_controller.edit(field,std::move(text));sync_legacy_overlay();}
+    }
     else if(fast_ui::owns(field)) {if(impl_->fast_selected()&&!impl_->legacy_controller.active())impl_->fast_controller.edit(field,std::move(text));}
     else if(matrix_ui::owns(field)) {if(impl_->matrix_selected())impl_->matrix_controller.edit(field,std::move(text));}
 }
@@ -309,7 +311,9 @@ void Application::select(ui::Field field,std::string id) {
         if(!impl_->matrix_key_controls_available()||id==impl_->controller.matrix_key_security())return;
         if(id=="amateur")activate(ui::Command::load_amateur);
         else if(id=="private")activate(ui::Command::open_keyfile);
-    } else if(legacy_ui::owns(field)) {if(impl_->legacy_selected())impl_->legacy_controller.select(field,std::move(id));}
+    } else if(legacy_ui::owns(field)) {
+        if(impl_->legacy_selected()) {impl_->legacy_controller.select(field,std::move(id));sync_legacy_overlay();}
+    }
     else if(fast_ui::owns(field)) {if(impl_->fast_selected()&&!impl_->legacy_controller.active())impl_->fast_controller.select(field,std::move(id));}
     else if(matrix_ui::owns(field)) {
         if(!impl_->matrix_selected())return;
@@ -327,7 +331,7 @@ void Application::toggle(ui::Field field,bool value) {
     // The modem selector only accepts choice IDs; obsolete toggle callbacks are inert.
     if(field==ui::Field::fast_mode)return;
     if(legacy_ui::owns(field)) {
-        if(impl_->legacy_selected())impl_->legacy_controller.toggle(field,value);
+        if(impl_->legacy_selected()) {impl_->legacy_controller.toggle(field,value);sync_legacy_overlay();}
     } else if(fast_ui::owns(field)) {
         if(impl_->fast_selected()&&!impl_->legacy_controller.active())impl_->fast_controller.toggle(field,value);
     } else if(matrix_ui::owns(field)) {
@@ -358,7 +362,7 @@ void Application::scroll(const ui::Control& declaration,int position,bool draggi
 void Application::activate(ui::Command command) {
     if(closing())return;
     if(legacy_ui::owns(command)) {
-        if(impl_->legacy_selected())impl_->legacy_controller.activate(command);
+        if(impl_->legacy_selected()) {impl_->legacy_controller.activate(command);sync_legacy_overlay();}
         return;
     }
     if(command==ui::Command::dismiss_overlay) {dismiss_overlay();return;}
@@ -453,8 +457,15 @@ void Application::detached_monitor_quarantine() {
         impl_->legacy_controller.activate(ui::Command::legacy_quarantine_key);
 }
 std::shared_ptr<const ui::OverlayDefinition> Application::overlay() const {return impl_->overlay;}
+void Application::sync_legacy_overlay() {
+    // A changed draft or setting also invalidates a pending review. Native
+    // callbacks from the old surface cannot confirm a later one.
+    if(impl_->legacy_controller.reviewing_distress()) {
+        if(!impl_->overlay)show_overlay(legacy_ui::distress_overlay(field(ui::Field::legacy_profile).selected=="morse"));
+    } else if(impl_->overlay)dismiss_overlay();
+}
 void Application::show_overlay(ui::OverlayDefinition definition) {
-    if(closing()||impl_->legacy_selected())return;
+    if(closing()||(impl_->legacy_selected()&&(!impl_->legacy_controller.reviewing_distress()||impl_->overlay)))return;
     if(impl_->matrix_selected())impl_->matrix_controller.end_history_drag();
     for(const auto& binding:definition.policy.keys)
         if(binding.stroke.key==ui::Key::other)throw std::invalid_argument("Overlay key bindings require a named key");
@@ -464,7 +475,10 @@ void Application::show_overlay(ui::OverlayDefinition definition) {
     ++impl_->presentation_revision;
 }
 void Application::dismiss_overlay() {
-    if(impl_->overlay) {impl_->overlay.reset();++impl_->presentation_revision;}
+    if(impl_->overlay) {
+        if(impl_->legacy_selected())impl_->legacy_controller.dismiss_distress();
+        impl_->overlay.reset();++impl_->presentation_revision;
+    }
 }
 bool Application::overlay_key(ui::KeyStroke key,bool service_active,bool popup_active) {
     if(closing())return false;
@@ -816,7 +830,10 @@ bool Application::submit_gesture(const ui::Control& control,bool ctrl,bool shift
 bool Application::submit(const ui::Control& control,bool ctrl,bool shift) {
     if(!submit_gesture(control,ctrl,shift))return false;
     if(control.field==ui::Field::legacy_text&&control.submit==ui::Command::legacy_transmit) {
-        if(accepts_input(control)&&impl_->legacy_selected())impl_->legacy_controller.transmit();
+        if(accepts_input(control)&&impl_->legacy_selected()) {
+            impl_->legacy_controller.transmit();
+            sync_legacy_overlay();
+        }
         return true;
     }
     if(accepts_input(control)&&enabled(control.submit))activate(control.submit);

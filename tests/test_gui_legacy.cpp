@@ -444,6 +444,91 @@ void received_character_boundary() {
     check(transcript.text==std::string(legacy_ui::TextPresentation::transcript_limit-1,'x'),
         "Shellcode toggle resurrected expired received text");
 }
+void distress_confirmation() {
+    using F=ui::Field;using C=ui::Command;
+    // No application start or audio polling. Even an accepted draft stays queued.
+    Application app({.simulation=true});app.select(F::fast_mode,"legacy");
+    const auto& draft=control(F::legacy_text);
+    constexpr auto send=C::legacy_confirm_distress;
+    constexpr std::array conditions{F::legacy_distress_danger,F::legacy_distress_help,F::legacy_distress_truth};
+    const auto open=[&](const std::string& text,bool shortcut) {
+        app.edit(F::legacy_text,text);
+        if(shortcut)check(app.submit(draft,true,false),"Legacy did not consume Ctrl+Enter");
+        else app.activate(C::legacy_transmit);
+        const auto view=app.overlay();
+        const auto layers=app.overlay_layers();
+        check(view&&layers.show_overlay&&layers.enable_overlay&&!layers.show_background&&!layers.enable_background,
+              "Distress confirmation did not take over the window");
+        check(app.field(F::legacy_distress_preview).text==text&&!app.enabled(send)&&
+              app.command_label(C::legacy_transmit)=="Transmit","Distress draft was changed or queued before review");
+        for(auto field:conditions)check(!app.field(field).checked,"Reused a previous distress confirmation");
+        return view;
+    };
+    const auto first=open("RELAY S.O.S. 123",false);
+    const auto find=[&](F field,C command=C::none) {
+        const auto it=std::ranges::find_if(first->controls,[&](const auto& c){return c.field==field&&c.command==command;});
+        check(it!=first->controls.end(),"Missing distress dialog control");
+        return *it;
+    };
+    const auto transmit=find(F::count,send),edit=find(F::count,C::dismiss_overlay);
+    const auto& title=app.field(F::legacy_distress_title);
+    check(title.text.find("SOS")!=std::string::npos&&title.text_tone==ui::TextTone::alert&&
+          find(F::legacy_distress_preview).read_only&&app.control(edit).label=="Edit message"&&
+          app.control(transmit).label=="Transmit now","Missing warning, preview or decision labels");
+    for(const auto size:{ui::Rect{0,0,ui::legacy_min_width,ui::legacy_min_height},
+                         ui::Rect{0,0,ui::legacy_default_width,ui::legacy_default_height}}) {
+        std::vector<ui::Rect> frames;
+        for(const auto& c:first->controls) {
+            const auto r=app.control_layout(c,size.w,size.h,first->controls).frame;
+            check(app.control(c).visible&&r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.x+r.w<=size.w&&r.y+r.h<=size.h,
+                  "Hidden or clipped distress dialog control");
+            for(const auto& f:frames)check(r.x+r.w<=f.x||f.x+f.w<=r.x||r.y+r.h<=f.y||f.y+f.h<=r.y,
+                  "Overlapping distress dialog controls");
+            frames.push_back(r);
+        }
+    }
+    app.edit(draft,"covered");app.edit(find(F::legacy_distress_preview),"read-only");
+    app.submit(draft,true,false);app.activate(C::legacy_transmit);
+    check(app.overlay()==first&&app.field(F::legacy_text).text=="RELAY S.O.S. 123","Covered input changed the review");
+    for(unsigned mask=0;mask<8;++mask) {
+        for(unsigned i=0;i<conditions.size();++i)app.toggle(find(conditions[i]),bool(mask&(1u<<i)));
+        check(app.control(transmit).enabled==(mask==7),"Distress transmission requires exactly all three confirmations");
+        if(mask!=7) {app.activate(transmit);app.activate(send);}
+        check(app.overlay()==first,"Incomplete confirmation started transmission");
+    }
+    app.toggle(find(conditions.front()),false);
+    check(!app.enabled(send),"Unchecking an attestation left transmission enabled");
+    app.activate(edit);
+    check(!app.overlay()&&app.field(F::legacy_text).text=="RELAY S.O.S. 123","Edit message lost the original draft");
+    const auto again=open("mayday",true);
+    app.toggle(find(conditions.front()),true);app.activate(edit);
+    check(again!=first&&app.overlay()==again&&!app.field(conditions.front()).checked&&
+          title.text.find("MAYDAY")!=std::string::npos,"Stale callbacks affected the new review");
+    check(app.overlay_key({ui::Key::escape})&&!app.overlay()&&app.field(F::legacy_text).text=="mayday",
+          "Escape did not restore the unmodified message");
+    app.select(F::legacy_profile,"morse");
+    open("EEE TTT EEE",false);
+    check(title.text.find("Morse SOS")!=std::string::npos,"Morse mark sequence did not trigger review");
+    for(auto f:conditions)app.toggle(f,true);
+    app.edit(F::legacy_text,"new draft");app.activate(send);
+    check(!app.overlay()&&!app.enabled(send)&&app.command_label(C::legacy_transmit)=="Transmit",
+          "Reviewed draft authorized a different message");
+    open("SOS",false);app.select(F::legacy_profile,"bpsk31");
+    check(!app.overlay(),"Changing modulation kept the previous review");
+    open("SOS",true);app.select(F::fast_mode,"fast");
+    check(!app.overlay()&&!app.enabled(send),"Changing modems kept the distress review");
+    app.select(F::fast_mode,"legacy");
+    const auto final_view=open("SOS",false);
+    for(auto f:conditions)app.toggle(f,true);
+    app.activate(transmit);
+    check(app.overlay()==final_view&&app.enabled(send),"Old Transmit now button authorized a new draft");
+    app.dispatch(send,final_view->generation);app.dispatch(send,final_view->generation);
+    check(!app.overlay()&&app.command_label(C::legacy_transmit)=="Cancel"&&!app.enabled(send),
+          "A confirmed transmission was lost or could be repeated");
+    app.activate(C::legacy_transmit);
+    open("SOS",false);app.close();
+    check(!app.overlay()&&!app.enabled(send),"Closing retained distress approval");
+}
 void send_shortcut_and_cancel() {
     using F=ui::Field;using C=ui::Command;
     Application app({.simulation=true});app.select(F::fast_mode,"legacy");
@@ -579,6 +664,6 @@ void detached_history_warning() {
 }
 }
 int main() {
-    try {radio_and_keying();audio_settings();presentation_and_isolation();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
+    try {radio_and_keying();audio_settings();presentation_and_isolation();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

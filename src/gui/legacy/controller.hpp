@@ -46,6 +46,8 @@ public:
     void toggle(ui::Field,bool);
     void activate(ui::Command);
     void transmit(); // Start only; repeated send shortcuts never cancel TX.
+    bool reviewing_distress() const;
+    void dismiss_distress();
     bool enabled(ui::Command) const;
     std::string command_label(ui::Command command=ui::Command::legacy_transmit) const;
     const ui::FieldState& field(ui::Field) const;
@@ -63,6 +65,7 @@ public:
     std::string bitmap_caption() const;
     std::string bitmap_title() const;
 private:
+    void queue_transmission();
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

@@ -131,6 +131,7 @@ public:
                               unsigned pixel_height=0,bool detached=false) const;
     std::shared_ptr<const ui::DocumentNode> document(ui::Page page,int width);
 private:
+    void sync_legacy_overlay();
     bool accepts_surface(std::uint64_t surface) const;
     bool accepts_input(const ui::Control& control) const;
     struct Impl;

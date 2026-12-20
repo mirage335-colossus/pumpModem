@@ -1113,3 +1113,107 @@ std::unique_ptr<WaveReceiver> morse_receiver(Config c,TextCallback callback) {
     return std::make_unique<MorseReceiver>(c,std::move(callback));
 }
 }
+
+namespace datapump::legacy {
+namespace {
+bool draft_alnum(char c) {
+    return (c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9');
+}
+bool word_end(std::string_view text,std::size_t at) {
+    return at==text.size()||!draft_alnum(text[at]);
+}
+// Separators may occur inside a call, but its first and last letters must
+// have word boundaries. Each match looks through at most the fixed number
+// of letters in the call, so a separator run is scanned a bounded number
+// of times even when it spans most of the draft.
+bool match_letters(std::string_view text,std::size_t& at,std::string_view wanted) {
+    auto pos=at;
+    for(std::size_t i=0;i<wanted.size();++i) {
+        if(i)while(pos<text.size()&&!draft_alnum(text[pos]))++pos;
+        if(pos==text.size()||detail::upper(text[pos])!=wanted[i])return false;
+        ++pos;
+    }
+    at=pos;return true;
+}
+// Return the marks represented by one glyph and its length in UTF-8 bytes.
+// The encoder may reject typographic marks, but the warning also covers
+// pasted notation that the operator could otherwise mistake for a prosign.
+std::pair<std::string_view,std::size_t> draft_mark(std::string_view text,std::size_t pos) {
+    if(pos>=text.size())return {};
+    if(text[pos]=='.'||text[pos]=='-')return {text.substr(pos,1),1};
+    if(static_cast<unsigned char>(text[pos])<128)return {};
+    const auto tail=text.substr(pos);
+    if(tail.starts_with("…"))return {"...",std::string_view("…").size()};
+    for(const std::string_view dot:{"·","•","⋅","․"})if(tail.starts_with(dot))return {".",dot.size()};
+    for(const std::string_view dash:{"–","—","−","‐","‑"})if(tail.starts_with(dash))return {"-",dash.size()};
+    return {};
+}
+bool marked_prosign(std::string_view text,std::size_t start) {
+    // Adjacent marks belong to the same sequence.
+    for(std::size_t n=1;n<=3&&n<=start;++n) {
+        const auto previous=draft_mark(text,start-n);
+        if(previous.second==n)return false;
+    }
+    auto pos=start;
+    bool spaced=true;
+    for(;;) {
+        std::size_t used=0;
+        while(used<detail::morse_prosign.size()) {
+            if(spaced&&used)while(pos<text.size()&&detail::space(text[pos]))++pos;
+            const auto [marks,n]=draft_mark(text,pos);
+            if(!n||!detail::morse_prosign.substr(used).starts_with(marks))return false;
+            used+=marks.size();pos+=n;
+        }
+        if(!draft_mark(text,pos).second)return true;
+        // Adjacent complete prosigns are common in repeated notation.
+        // Consume a contiguous run once, without searching its interior.
+        spaced=false;
+    }
+}
+bool keyed_prosign(std::string_view text,std::size_t start) {
+    // Compare complete Morse letters, including across word gaps. For
+    // example VMS, S: and EEE TTT EEE have the same mark sequence as SOS.
+    constexpr auto target=detail::morse_prosign;
+    std::size_t used=0,pos=start;
+    while(pos<text.size()) {
+        if(detail::space(text[pos])) {
+            while(pos<text.size()&&detail::space(text[pos]))++pos;
+            continue;
+        }
+        const auto marks=detail::morse_code(text[pos++]);
+        if(marks.empty()||!target.substr(used).starts_with(marks))return false;
+        used+=marks.size();
+        if(used==target.size()) {
+            if(word_end(text,pos))return true;
+            // A colon can finish these marks. The outer scan already starts
+            // a fresh word after punctuation, so do not rescan that suffix.
+            if(!draft_alnum(text[pos-1]))return false;
+            used=0; // Adjacent repetitions must also end at a word boundary.
+        }
+    }
+    return false;
+}
+}
+DistressCall distress_call(std::string_view text,Mode mode) {
+    for(std::size_t pos=0;pos<text.size();++pos) {
+        if(text.substr(pos).starts_with("🆘"))return DistressCall::sos;
+        if(draft_mark(text,pos).second&&marked_prosign(text,pos))return DistressCall::prosign;
+        if(!draft_alnum(text[pos])||(pos&&draft_alnum(text[pos-1])))continue;
+        for(const auto& [word,kind]:{std::pair{std::string_view("SOS"),DistressCall::sos},
+                                      std::pair{std::string_view("MAYDAY"),DistressCall::mayday}}) {
+            auto end=pos;
+            if(!match_letters(text,end,word))continue;
+            while(!word_end(text,end)) {
+                auto next=end;
+                if(match_letters(text,next,word)) {end=next;continue;}
+                // Repeated SOS is sometimes typed with a shared S.
+                if(kind==DistressCall::sos&&match_letters(text,next,"OS")) {end=next;continue;}
+                break;
+            }
+            if(word_end(text,end))return kind;
+        }
+        if(mode==Mode::morse&&keyed_prosign(text,pos))return DistressCall::prosign;
+    }
+    return DistressCall::none;
+}
+}

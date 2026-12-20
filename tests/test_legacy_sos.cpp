@@ -1,4 +1,5 @@
 #include "datapump/legacy/sos.hpp"
+#include "datapump/legacy/modem.hpp"
 #include "legacy_morse_fixture.hpp"
 #include "legacy_practice_sos.hpp"
 #include "legacy_recordings.hpp"
@@ -17,6 +18,38 @@ namespace {
 using namespace datapump::legacy;
 using morse_fixture::key;
 void check(bool ok,const std::string& message) {if(!ok)throw std::runtime_error(message);}
+
+void draft_distress() {
+    using D=DistressCall;
+    for(const auto mode:{Mode::morse,Mode::bpsk31,Mode::olivia4_2000}) {
+        for(const auto text:{"SOS","sOs","CQ SOS TEST","S.O.S.","S/O/S","S O S","S-OS",
+                             "<SOS>","🆘","S\nO\tS","SOS SOS","SOSOS","SOSSOS","SOSSOSSOS"})
+            check(distress_call(text,mode)==D::sos,"Missed SOS draft "+std::string(text));
+        for(const auto text:{"MAYDAY","may day","M.A.Y.D.A.Y","MAYDAYMAYDAY","CQ MAYDAY ship"})
+            check(distress_call(text,mode)==D::mayday,"Missed MAYDAY draft "+std::string(text));
+        for(const auto text:{"...---...","... --- ...",". . . - - - . . .","···–––···",
+                             "...---......---...","...---......---......---...",
+                             "…---…","… ——— …","…---……---…"})
+            check(distress_call(text,mode)==D::prosign,"Missed prosign draft "+std::string(text));
+        for(const auto text:{"","ordinary text","ASOS","SOSK","ISOSCELES","S O SK",
+                             "maydays","MAYDAYZ","Xmayday","SOSO","....---....",
+                             "...---....","…---….","····–––····"})
+            check(distress_call(text,mode)==D::none,"Unexpected distress in "+std::string(text));
+        check(distress_call("MAYDAY then SOS",mode)==D::mayday,"Wrong first distress call");
+    }
+    for(const auto text:{"VMS","VMSVMS","EEE TTT EEE","I E T T T I E","3B","S:","EI:","IE:","EEE:"})
+        check(distress_call(text,Mode::morse)==D::prosign,"Missed keyed prosign "+std::string(text));
+    check(distress_call("VMS",Mode::bpsk31)==D::none,"Morse-only check affected PSK");
+    check(distress_call("VMSVMSK",Mode::morse)==D::none,"Embedded group triggered Morse warning");
+    check(distress_call("ISOSCELES",Mode::morse)==D::none,"Embedded Morse marks triggered warning");
+    check(distress_call(std::string(32768,' '),Mode::morse)==D::none,"Whitespace triggered warning");
+    check(distress_call("S"+std::string(200,' ')+"O"+std::string(200,' ')+"S",Mode::bpsk31)==D::sos,
+          "Long separators prevented SOS detection");
+    check(distress_call("..."+std::string(200,' ')+"---"+std::string(200,' ')+"...",Mode::morse)==D::prosign,
+          "Long separators prevented prosign detection");
+    check(distress_call("EEE"+std::string(200,' ')+"TTT"+std::string(200,' ')+"EEE",Mode::morse)==D::prosign,
+          "Long separators prevented keyed prosign detection");
+}
 
 // Independent keying supplies only audio to the search, never the tuned
 // frequency, WPM, timing, alphabet or output of the regular Morse receiver.
@@ -430,7 +463,7 @@ void negatives() {
 
 int main() {
     try {
-        timing();spacing();calls_in_traffic();practice_rhythm();history();live_search();levels();onset_level();
+        draft_distress();timing();spacing();calls_in_traffic();practice_rhythm();history();live_search();levels();onset_level();
         weak_history();weak_repeats();simultaneous();negatives();
         std::cout<<"Legacy historical SOS checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

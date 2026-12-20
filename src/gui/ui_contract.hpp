@@ -83,7 +83,9 @@ enum class Field {
     legacy_practice_decoded, legacy_practice_scroll, legacy_verification, legacy_labels, legacy_suite_status,
     legacy_suite_test_to_fail, legacy_suite_log,
     legacy_suite_mode, legacy_suite_preset, legacy_suite_power, legacy_suite_loss,
-    legacy_suite_noise, legacy_suite_spread, legacy_suite_received, legacy_sos_notifications, legacy_sos_search, count
+    legacy_suite_noise, legacy_suite_spread, legacy_suite_received, legacy_sos_notifications, legacy_sos_search,
+    legacy_distress_title, legacy_distress_preview, legacy_distress_danger, legacy_distress_help,
+    legacy_distress_truth, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -133,7 +135,7 @@ enum class Command {
     legacy_suite_5, legacy_suite_8, legacy_suite_10, legacy_suite_12, legacy_suite_15,
     legacy_suite_18, legacy_suite_20, legacy_suite_22, legacy_suite_25, legacy_suite_30,
     legacy_suite_35, legacy_suite_40, legacy_suite_45, legacy_suite_50, legacy_suite_60,
-    legacy_suite_all, legacy_suite_stop, legacy_suite_save
+    legacy_suite_all, legacy_suite_stop, legacy_suite_save, legacy_confirm_distress
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

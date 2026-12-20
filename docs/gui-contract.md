@@ -37,6 +37,18 @@ share it. Frequency, callsign, signing identity, draft, receive policy and
 trust handling belong to the shared controller. The
 [Legacy guide](legacy-modem.md) describes the visible behavior.
 
+Legacy **Transmit** and **Ctrl+Enter** share the
+[distress review](legacy-modem.md#review-a-possible-distress-call).
+Check the operator's text before queuing audio. The full-window overlay
+blocks background controls while reception continues. The draft is read-only
+there. **Edit message** and Escape preserve it. Require three fresh checks
+and an explicit **Transmit now** action for one reviewed transmission.
+Retire the overlay generation on dismissal so delayed callbacks cannot
+authorize a later draft. Keep this warning specific to potentially confusing
+calls. [Vance et al.](https://www.usenix.org/conference/soups2019/presentation/vance)
+found that routine notifications can reduce attention to similar warnings
+in a computer security study. That study did not test radio operators.
+
 **SOS Notifications** starts checked. **Morse SOS historical search**
 starts unchecked and adds weak-signal processing independently.
 Only a typed match from the live audio search can produce

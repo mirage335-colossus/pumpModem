@@ -1,7 +1,8 @@
 #pragma once
-#include "../ui_contract.hpp"
+#include "../overlay.hpp"
 namespace datapump::gui::legacy_ui {
 const std::vector<ui::Control>& screen();
+ui::OverlayDefinition distress_overlay(bool morse);
 bool owns(ui::Field);
 bool owns(ui::Command);
 }

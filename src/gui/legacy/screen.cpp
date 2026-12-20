@@ -28,11 +28,54 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_sos_search);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_distress_truth);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
-        (command>=Command::legacy_open_keys&&command<=Command::legacy_suite_save);
+        (command>=Command::legacy_open_keys&&command<=Command::legacy_confirm_distress);
+}
+OverlayDefinition distress_overlay(bool morse) {
+    OverlayDefinition view;
+    view.policy.keys={{{Key::escape},Command::dismiss_overlay}};
+    view.policy.services=OverlayServices::defer;
+    // Expand the draft preview between the warning and the fixed decision area.
+    constexpr int inset=28;
+    auto add=[&](Kind kind,Field field,const char* label,OverlayPlacement placement,int font=14)->Control& {
+        auto& c=view.controls.emplace_back(kind,field);
+        c.scope=ScreenScope::legacy;c.label=label;c.placement=placement;c.font_size=font;
+        c.instance=static_cast<unsigned>(view.controls.size());
+        c.purpose=kind==Kind::label?ControlPurpose::presentation:ControlPurpose::operation;
+        return c;
+    };
+    add(Kind::label,Field::legacy_distress_title,"",{.left=inset,.top=20,.right=inset,.height=34},22);
+    auto line=[&](const char* text,int top) {
+        add(Kind::label,Field::count,text,{.left=inset,.top=top,.right=inset,.height=21});
+    };
+    line("Deliberate false distress calls can lead to prison and jeopardize amateur radio privileges.",59);
+    line("U.S. Coast Guard hoaxes have led to felony prosecutions (14 U.S.C. § 521(c)).",87);
+    line("A willful U.S. radio hoax can also be a felony after a qualifying prior conviction",109);
+    line("(47 U.S.C. §§ 325(a), 501 and 18 U.S.C. § 3559(a)(5)).",131);
+    line("Other laws include Australia's Radiocommunications Act 1992 s 198,",159);
+    line("France's CPCE art. L39-7, Germany's StGB § 145 and the UK's Wireless Telegraphy Act s 47.",181);
+    auto& preview=add(Kind::text,Field::legacy_distress_preview,
+        morse?"Morse draft · Type SOS without brackets. Dots and hyphens send punctuation.":"Message to transmit",
+        {.left=inset,.top=239,.right=inset,.bottom=228},16);
+    preview.multiline=true;preview.read_only=true;preview.tab_navigation=true;
+    preview.byte_limit=32768;preview.purpose=ControlPurpose::content;
+    add(Kind::label,Field::count,"Confirm all three conditions to send or relay this call.",
+        {.left=inset,.right=inset,.bottom=186,.height=26,.anchor_bottom=true},16);
+    auto condition=[&](Field field,const char* label,int bottom) {
+        add(Kind::toggle,field,label,{.left=inset,.right=inset,.bottom=bottom,.height=30,.anchor_bottom=true});
+    };
+    condition(Field::legacy_distress_danger,"A person or craft is in grave and imminent danger.",150);
+    condition(Field::legacy_distress_help,"Immediate assistance is needed.",114);
+    condition(Field::legacy_distress_truth,"I am reporting a real emergency accurately to the best of my knowledge.",78);
+    add(Kind::action,Field::count,"Edit message",
+        {.left=inset,.bottom=22,.width=176,.height=38,.anchor_bottom=true}).command=Command::dismiss_overlay;
+    add(Kind::action,Field::count,"Transmit now",
+        {.right=inset,.bottom=22,.width=176,.height=38,.anchor_right=true,.anchor_bottom=true})
+        .command=Command::legacy_confirm_distress;
+    return view;
 }
 const std::vector<Control>& screen() {
     static const std::vector<Control> controls=[] {
@@ -83,7 +126,7 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::text,Field::legacy_text,"Text to transmit",Slot::legacy_text);
             c.multiline=true;c.tab_navigation=true;c.follow_tail=true;c.font_size=16;c.byte_limit=32768;
             c.submit=Command::legacy_transmit;
-            c.help="Ctrl+Enter transmits. Enter inserts a newline. Cancellation keeps the draft.";return c;}(),
+            c.help="Ctrl+Enter transmits. Enter inserts a newline. Possible distress calls require confirmation. Editing keeps the draft.";return c;}(),
         [] {auto c=placed(Kind::bitmap,Field::count,"Waterfall",Slot::legacy_waterfall);c.bitmap=Bitmap::legacy_waterfall;
             c.pointer_coordinates=true;
             c.wheel_up=Command::legacy_wheel_newer;c.wheel_down=Command::legacy_wheel_older;

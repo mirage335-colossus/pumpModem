@@ -93,7 +93,9 @@ checked set. During playback the counter tracks audio remaining to generate
 for the current part. Device buffering, signing, final drain and the wait
 for an FT slot are additional.
 
-**Transmit** or **Ctrl+Enter** sends the draft once. PSK, Olivia and Contestia
+**Transmit** or **Ctrl+Enter** requests one transmission of the draft.
+[Possible distress calls](#review-a-possible-distress-call) require confirmation.
+PSK, Olivia and Contestia
 send three leading line breaks and a trailing line break. Enter and Shift+Enter
 insert line breaks. Morse uses keyed spacing. Each FT transmission carries
 one standard message. **Cancel** stops playback and keeps the draft.
@@ -128,6 +130,54 @@ framebuffer adapters use a monitor view with a return action. In these
 two views, Tab to the scrollbar and use Up/Down for individual rows,
 Page Up/Page Down for pages, Home for live and End for the oldest view.
 The browser does not get host filesystem access for Legacy keys.
+
+## Review a possible distress call
+
+Before sending, Legacy checks the draft for `SOS`, `MAYDAY` and the SOS
+prosign written as `...---...`. It recognizes repeated calls and forms
+such as `S.O.S.`, `S O S` and `<SOS>` anywhere in a message. Words
+such as `ISOSCELES` pass normally. In Morse mode it also compares the
+marks for whole groups such as `EEE TTT EEE` with the nine SOS marks.
+This conservative check ignores differences in spacing for that comparison.
+It leaves the encoder unchanged. In Morse mode, type `SOS` to send the
+three letters. Dots and hyphens send punctuation and the Morse alphabet
+does not accept angle brackets. A warning does not guarantee the selected
+mode can encode the text.
+
+The full-window warning names the detected signal and shows your draft.
+**Edit message** or Escape returns to the original text. To send or relay
+a real distress call, confirm grave and imminent danger, the immediate
+need for help and the accuracy of your report, then choose **Transmit now**.
+The confirmations apply once. Changing the draft or transmit settings
+requires a new review. The check is independent of receive notifications,
+historical search and signing. It examines operator text before adding
+signature data. It does not monitor manual key presses or practice audio.
+
+### Laws on false distress calls
+
+In the United States, [47 U.S.C. § 325(a)](https://uscode.house.gov/us/usc/t47/s325/)
+prohibits knowingly sending false distress signals. For willful and knowing
+violations covered by [47 U.S.C. § 501](https://uscode.house.gov/us/usc/t47/s501/),
+the maximum prison term is one year. A prior conviction for an offense
+punishable under that section raises the maximum on a subsequent qualifying
+conviction to two years, in the [Class E felony range](https://uscode.house.gov/us/usc/t18/s3559/).
+Knowingly and willfully sending a false distress message to the U.S. Coast
+Guard is separately a [Class D felony](https://uscode.house.gov/us/usc/t14/s521/).
+One [MAYDAY hoax prosecution](https://www.justice.gov/usao-me/pr/vinalhaven-man-sentenced-one-year-making-hoax-distress-calls)
+resulted in a prison sentence and repayment of search costs. The FCC
+[may consider felony convictions in amateur licensing decisions](https://docs.fcc.gov/public/attachments/DA-05-2015A1.pdf#page=2).
+
+Other countries also impose criminal penalties. The applicable offense
+and the intent required vary, including among EU member states. These
+examples give maximum penalties for individuals.
+
+| Jurisdiction | Examples of conduct and penalties |
+| --- | --- |
+| Australia | Using a transmitter to create an intentionally false belief about injury, death, property damage or a risk of such harm can carry five years in prison under the [Radiocommunications Act 1992, s 198](https://www.legislation.gov.au/C2004A04465/2025-07-01/2025-07-01/text/original/epub/OEBPS/document_1/document_1.html). |
+| France | Knowingly sending or circulating false or misleading radio distress calls can bring a year in prison, a €3,750 fine or both under [CPCE art. L39-7](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006465929). |
+| Germany | Intentional or knowing misuse of an emergency call or distress signal can bring a year in prison or a fine under [StGB § 145(1)](https://www.gesetze-im-internet.de/stgb/__145.html). |
+| United Kingdom | Knowingly sending or attempting to send a false radio report of a ship or aircraft in distress can bring two years in prison, a fine or both on conviction on indictment under the [Wireless Telegraphy Act 2006, s 47](https://www.legislation.gov.uk/ukpga/2006/36/section/47). |
+| Canada | [Knowingly sending false distress signals](https://laws-lois.justice.gc.ca/eng/acts/R-2/section-9.html?txthl=does+not+apply+in+respect) can bring [a year in prison, a C$5,000 fine or both](https://laws-lois.justice.gc.ca/eng/acts/R-2/section-10.html?txthl=leases+lease). The Minister can [suspend or revoke radio authorization](https://laws-lois.justice.gc.ca/eng/acts/R-2/section-5.html?txthl=considers) for violations after notice and an opportunity to respond. |
 
 ## Look for a Morse SOS
 

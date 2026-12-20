@@ -436,6 +436,7 @@ void Controller::selected(bool value) {
     auto& p=*impl_;if(p.closing||p.selected==value)return;
     p.selected=value;p.watch_keys|=value;p.background=false;++p.revision;
     if(!value) {
+        dismiss_distress();
         p.waterfall.end_drag();
         if(!p.detached&&p.waterfall.replaying())p.waterfall.live();
         suite_page(false);practice_page(false);p.pending_tx.reset();p.session.cancel();
@@ -636,6 +637,7 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
 }
 void Controller::edit(F field,std::string value) {
     auto& p=*impl_;if(p.closing||!p.f(field).enabled||p.f(field).text==value)return;
+    dismiss_distress();
     if(field==F::legacy_dial) {
         if(ui::edit_error(value,false,20).empty()) {
             p.radio.edit(std::move(value));p.retune();p.radio.describe(p.settings.config.carrier_hz);++p.revision;
@@ -676,6 +678,7 @@ void Controller::edit(F field,std::string value) {
     }
 }
 void Controller::select(F field,std::string value) {
+    dismiss_distress();
     auto& p=*impl_;if(p.keys.select(field,value)) {p.key_estimate();++p.revision;return;}
     if(p.closing||p.suite_running||!p.f(field).enabled)return;
     if(p.suite&&p.simulation.choose(field,value)) {p.suite_mode_changed();return;}
@@ -741,6 +744,11 @@ void Controller::select(F field,std::string value) {
 void Controller::toggle(F field,bool value) {
     auto& p=*impl_;
     if(p.closing||!p.f(field).enabled||p.f(field).checked==value)return;
+    if(field>=F::legacy_distress_danger&&field<=F::legacy_distress_truth) {
+        if(reviewing_distress()) {p.f(field).checked=value;++p.revision;}
+        return;
+    }
+    dismiss_distress();
     if(field==F::legacy_suite_test_to_fail) {
         if(p.suite&&!p.suite_running) {p.f(field).checked=value;++p.revision;}
         return;
@@ -772,6 +780,12 @@ void Controller::activate(C command) {
     if(!enabled(command))return;
     auto& p=*impl_;
     try {
+        if(command==C::legacy_confirm_distress) {
+            // Consume all confirmations before signing or queuing anything.
+            dismiss_distress();
+            queue_transmission();
+            return;
+        }
         if(command>=C::legacy_suite_5&&command<=C::legacy_suite_all) {
             const auto index=static_cast<unsigned>(command)-static_cast<unsigned>(C::legacy_suite_5);
             const unsigned speed=command==C::legacy_suite_all?0:legacy::morse_practice_rates.at(index);
@@ -867,6 +881,34 @@ void Controller::activate(C command) {
 void Controller::transmit() {
     auto& p=*impl_;
     if(!enabled(C::legacy_transmit)||p.pending_tx||p.snapshot.transmitting||p.cancelling)return;
+    const auto& draft=p.f(F::legacy_text).text;
+    const auto call=legacy::distress_call(draft,p.settings.config.mode);
+    if(call!=legacy::DistressCall::none) {
+        auto& title=p.f(F::legacy_distress_title);
+        const char* signal=call==legacy::DistressCall::mayday?"MAYDAY":
+            call==legacy::DistressCall::prosign?"Morse SOS pattern":"SOS";
+        title.text=std::string("Possible distress call — ")+signal;
+        title.text_tone=ui::TextTone::alert;title.text_bold=true;
+        p.f(F::legacy_distress_preview).text=draft;
+        ++p.revision;
+        return;
+    }
+    queue_transmission();
+}
+bool Controller::reviewing_distress() const {
+    return !impl_->f(F::legacy_distress_preview).text.empty();
+}
+void Controller::dismiss_distress() {
+    if(!reviewing_distress())return;
+    auto& p=*impl_;
+    p.f(F::legacy_distress_preview).text.clear();
+    p.f(F::legacy_distress_title).text.clear();
+    for(auto field:{F::legacy_distress_danger,F::legacy_distress_help,F::legacy_distress_truth})
+        p.f(field).checked=false;
+    ++p.revision;
+}
+void Controller::queue_transmission() {
+    auto& p=*impl_;
     Impl::Submission message{p.f(F::legacy_text).text,{}};
     if(p.f(F::legacy_signature).checked) {
         try {
@@ -881,6 +923,14 @@ void Controller::transmit() {
 bool Controller::enabled(C command) const {
     const auto& p=*impl_;
     if(p.closing)return false;
+    if(reviewing_distress()) {
+        return command==C::legacy_confirm_distress&&p.selected&&p.valid&&!p.pending_tx&&
+            !p.snapshot.transmitting&&!p.cancelling&&!p.practicing&&!p.suite_running&&!p.clock.busy()&&
+            p.f(F::legacy_distress_preview).text==p.f(F::legacy_text).text&&
+            p.f(F::legacy_distress_danger).checked&&p.f(F::legacy_distress_help).checked&&
+            p.f(F::legacy_distress_truth).checked;
+    }
+    if(command==C::legacy_confirm_distress)return false;
     if(command==C::legacy_quarantine_key)return (p.detached||p.selected)&&p.keys.enabled(command);
     if(!p.selected)return false;
     if(command>=C::legacy_suite_5&&command<=C::legacy_suite_all)

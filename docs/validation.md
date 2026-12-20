@@ -60,6 +60,36 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Legacy distress transmission review, 19 December 2026
+
+The [draft check](../tests/test_legacy_sos.cpp) exercises whole words,
+spaced and repeated calls, mark notation and Morse groups with equivalent
+marks. Against the [400 fictional practice messages](../_appraisal/decoder-Morse_code/exampleMessageList/README.md),
+the native Morse draft check raised no warnings on the originals. Putting
+each of `SOS`, `MAYDAY`, `S.O.S.`, `...---...` and `S:` between two copies
+of each message with a space on either side produced 2,000 warnings in
+2,000 checks. This is a deterministic text check, not a population rate.
+
+For a separate audio comparison, generate each draft with the native Morse
+transmitter at 913.4 Hz and feed a fresh live SOS search in 400-sample
+blocks without extra silence. The search flagged `SOS`, `S:` and
+`EEE TTT EEE` once each. It did not flag `3B` or `VMS`, which have the same
+nine marks with different spacing. The draft check conservatively flagged
+all five. Neither check flagged `ASOSA` or `ISOSCELES`.
+
+The [application check](../tests/test_gui_legacy.cpp) covers all eight
+checkbox combinations, editing, stale events, changed drafts and settings.
+Its first layout run found a one-pixel overlap between warning rows. The
+corrected layout passed at the minimum and default Legacy sizes. Native
+FLTK checks under Xvfb at 880×600 and 1040×760 exercised the buttons and
+checkboxes with audio devices replaced by test fixtures. The
+[mock playback check](../tests/test_gui_legacy_live.cpp) observed no output
+before approval, then one playback and the original text in the transmit
+echo. These checks used no hardware playback or radio transmission.
+The local Release builds passed all 43 Legacy and 26 shared contract
+checks, plus nine focused GUI, terminal, framebuffer and web checks.
+The visual checks covered the native FLTK desktop.
+
 ### Live Morse distress notifications, 19 December 2026
 
 Compared with `5656bf7f`, the live monitor now runs the existing

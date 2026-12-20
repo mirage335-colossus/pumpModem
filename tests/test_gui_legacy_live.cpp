@@ -30,6 +30,7 @@ std::mutex mutex;
 std::vector<float> input,output;
 std::size_t position=0;
 std::atomic<int> inputs=0,outputs=0,capture_starts=0;
+std::atomic<unsigned> playback_starts=0;
 std::atomic<bool> overlap=false;
 std::atomic<datapump::audio::ChannelMode> channels=datapump::audio::ChannelMode::stereo;
 std::atomic<double> gain=1.0;
@@ -87,6 +88,7 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
     --fixture::inputs;
 }
 void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& source,std::stop_token stop,StreamFormatCallback format,ChannelMode channels) {
+    ++fixture::playback_starts;
     fixture::channels=channels;
     ++fixture::outputs;if(fixture::inputs)fixture::overlap=true;
     const bool local_key=fixture::interactive;
@@ -416,6 +418,72 @@ void distress_header() {
     app.select(F::fast_mode,"matrix");
     check(!app.control(*header).label.empty()&&app.control(*header).label!="Legacy SOS Distress Received",
           "Clearing the alert did not restore Matrix status");
+    app.close();wait([&]{return app.finished();});
+    fixture::suite_capture=false;
+}
+void distress_transmit_confirmation() {
+    using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+    fixture::suite_capture=true;
+    replace_input({});clear_output();
+    const auto starts=fixture::playback_starts.load();
+    Application app({.simulation=true});
+    app.select(F::fast_mode,"legacy");
+    app.start();
+    const auto wait=[&](auto done) {
+        const auto deadline=std::chrono::steady_clock::now()+8s;
+        while(!done()) {
+            app.tick();
+            check(std::chrono::steady_clock::now()<deadline,"Timeout in mocked distress transmission");
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+    const std::string draft="SOS TEST MESSAGE";
+    app.edit(F::legacy_text,draft);
+    app.activate(C::legacy_transmit);
+    auto first=app.overlay();
+    check(first&&app.field(F::legacy_text).text==draft,"Distress request did not preserve the draft for review");
+    const auto find_field=[](const ui::OverlayDefinition& view,F field)->const ui::Control& {
+        const auto found=std::ranges::find(view.controls,field,&ui::Control::field);
+        check(found!=view.controls.end(),"Missing distress confirmation checkbox");
+        return *found;
+    };
+    const auto find_action=[](const ui::OverlayDefinition& view,C command)->const ui::Control& {
+        const auto found=std::ranges::find(view.controls,command,&ui::Control::command);
+        check(found!=view.controls.end(),"Missing distress confirmation action");
+        return *found;
+    };
+    const auto& first_send=find_action(*first,C::legacy_confirm_distress);
+    check(!app.control(first_send).enabled,"Unchecked distress request could be transmitted");
+    app.activate(first_send);
+    app.toggle(find_field(*first,F::legacy_distress_danger),true);
+    check(!app.control(first_send).enabled,"Partly confirmed distress request could be transmitted");
+    check(app.overlay_key({ui::Key::escape})&&!app.overlay()&&app.field(F::legacy_text).text==draft,
+          "Escape did not return the unchanged draft for editing");
+
+    const auto& screen=ui::console_screen();
+    const auto editor=std::ranges::find(screen,F::legacy_text,&ui::Control::field);
+    check(editor!=screen.end()&&app.submit(*editor,true,false),"Ctrl+Enter did not request confirmation");
+    const auto review=app.overlay();
+    check(review&&review->generation!=first->generation&&
+          !app.field(F::legacy_distress_danger).checked,"Reopened review kept old confirmation");
+    const auto& send=find_action(*review,C::legacy_confirm_distress);
+    for(const auto field:{F::legacy_distress_danger,F::legacy_distress_help,F::legacy_distress_truth}) {
+        app.toggle(find_field(*review,field),true);
+        if(field!=F::legacy_distress_truth)
+            check(!app.control(send).enabled,"Partial confirmation enabled transmission");
+    }
+    check(app.control(send).enabled,"All confirmations did not enable transmission");
+    app.activate(first_send); // A callback from the previous review is stale.
+    for(unsigned i=0;i<20;++i) {app.tick();std::this_thread::sleep_for(5ms);}
+    check(app.overlay()==review&&fixture::playback_starts==starts&&recorded_output().empty(),
+          "Playback began before the current review was confirmed");
+    app.activate(send);
+    app.activate(send); // Duplicate callbacks from the dismissed review are inert.
+    check(!app.overlay(),"Confirmed review did not close");
+    wait([&]{return app.field(F::legacy_text).text.empty()&&fixture::outputs==0&&fixture::playback_starts>starts;});
+    check(fixture::playback_starts==starts+1&&!recorded_output().empty(),"Expected exactly one mocked playback");
+    check(app.field(F::legacy_transcript).text.find("\n\n\n"+draft+"\n")!=std::string::npos,
+          "Mocked playback did not echo the original draft");
     app.close();wait([&]{return app.finished();});
     fixture::suite_capture=false;
 }
@@ -1506,6 +1574,7 @@ int main(int argc,char** argv) {
         using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
         if(argc==2&&std::string_view(argv[1])=="--morse-sos") {
             morse_sos_history(false);morse_sos_history(true);background_distress();distress_header();
+            distress_transmit_confirmation();
             std::cout<<"Legacy microphone and detached SOS history checks passed\n";
             return 0;
         }

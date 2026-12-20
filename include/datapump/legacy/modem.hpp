@@ -13,6 +13,9 @@ enum class Mode {
     contestia4_125, contestia8_250, contestia16_500, contestia32_1000, contestia64_2000,
     qpsk63, qpsk125
 };
+// Inspect the operator's draft before framing or signing it.
+enum class DistressCall { none, sos, mayday, prosign };
+DistressCall distress_call(std::string_view text,Mode mode);
 struct Config { Mode mode=Mode::bpsk31; double carrier_hz=1500; unsigned squelch=1; bool historical_search=false; };
 inline constexpr std::uint32_t sample_rate=8000;
 inline constexpr std::size_t text_byte_limit=32768;
