@@ -295,6 +295,14 @@ https://www.govinfo.gov/content/pkg/FR-1985-06-04/pdf/FR-1985-06-04.pdf?utm_sour
 
 
 
+# Why not trust unauthenticated files over amateur radio? Why use Data Pump at all to isolate from the internet and USB sneakernet?
+
+If it can happen to the ARRL... should not need more said of that.
+
+https://en.wikipedia.org/wiki/American_Radio_Relay_League
+ 'In August 2024, the organization confirmed that it paid a million dollar ransom to resolve the malware attack.'
+
+https://www.bleepingcomputer.com/news/security/american-radio-relay-league-confirms-1-million-ransom-payment/
 
 
 
