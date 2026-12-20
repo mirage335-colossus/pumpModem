@@ -1,22 +1,17 @@
 #include "satellite_link.hpp"
 #include "datapump/matrix/message.hpp"
+#include "datapump/satellite/path_loss.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <deque>
 #include <limits>
-#include <numbers>
 #include <stdexcept>
 
 namespace datapump::gui::matrix_ui {
 namespace {
-double space_loss(double hz,double km) {
-    return 20*std::log10(4*std::numbers::pi*km*hz/299792.458);
-}
 double leg_loss(double hz,const satellite::Position& p) {
-    // A smooth, hypothetical low-angle obstruction allowance. No terrain map.
-    const double low=std::max(0.,1.-p.elevation_deg/30.);
-    return space_loss(hz,p.range_km)+3+6*low*low;
+    return satellite::path_loss_db(hz,p.range_km,p.elevation_deg);
 }
 matrix::LinkPlan cached_plan(const matrix::LinkInputs& in) {
     // A full Auto search costs roughly a millisecond on the desktop. Forecasts
@@ -49,7 +44,7 @@ double satellite_cn0(const satellite::Mode& mode,const satellite::Position& up,
     // output one-for-one, stronger ones cannot take the entire transponder.
     const bool geo=mode.norad==43700;
     const double reference_dbw=geo?10*std::log10(5.)+21:10*std::log10(40.);
-    const double reference=reference_dbw-space_loss(mode.uplink_hz,geo?38000:1000)-3;
+    const double reference=reference_dbw-satellite::free_space_loss_db(mode.uplink_hz,geo?38000:1000)-3;
     const double received=10*std::log10(settings.watts)+settings.gain_db-leg_loss(mode.uplink_hz,up);
     const double signal_dbw=(geo?-10.:-20.)+std::min(0.,received-reference);
     const double uplink=received-30+228.6; // Illustrative spacecraft G/T = -30 dB/K.

@@ -50,6 +50,11 @@ struct SurveySetup {
     // Receive antenna gain toward the spacecraft (dBi).
     double gain_db=0;
 };
+struct RelayActivity {
+    std::uint64_t decoded_ft4=0,decoded_ft8=0;
+    std::uint64_t in_band_ft4=0,in_band_ft8=0;
+    std::uint64_t below_minus20_db=0;
+};
 struct SurveyState {
     double utc=0;
     Selection selection;
@@ -65,6 +70,7 @@ struct SurveyState {
     // Synthetic scene diagnostics only. Never used for scheduling or DSP.
     bool receiver_visible=false;
     std::uint64_t complete_in_band=0,complete_visible=0;
+    std::vector<RelayActivity> activity; // Same catalog order as evidence.
     std::string error;
 };
 

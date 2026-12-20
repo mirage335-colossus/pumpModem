@@ -180,16 +180,177 @@ bool same(const Decoded& a,const Decoded& b,double frequency_tolerance) {
     return std::memcmp(a.message.payload,b.message.payload,10)==0&&std::abs(a.frequency-b.frequency)<frequency_tolerance&&std::abs(a.start-b.start)<sample_rate;
 }
 
+// Revisit a few complete Costas proposals using the received audio. The
+// coarse waterfall samples time and frequency in half-symbol/half-tone steps.
+// After removing the known sync tones, a short FFT estimates frequency within
+// each group. Combine group powers, without assuming phase between groups.
+class Refinement {
+    static constexpr int cells=32, ticks=16, fft_size=8*ticks;
+    struct Fit {int delay=0,frequency=0,drift=0;float power=-1;};
+    const Geometry g;
+    const bool ft4;
+    const int alphabet,groups,spacing,decimation;
+    kiss_fft_cfg fft;
+    std::array<std::array<Complex,cells>,8> tone{};
+    std::array<Complex,(FT4_NN+2)*cells> data;
+    std::vector<std::uint8_t> shifted;
+
+    void mix(std::span<const float> pcm,int start,double frequency) {
+        // Keep 32 complex cells per symbol centered on the candidate band.
+        // A one-symbol halo covers all local timing shifts. An incomplete
+        // halo at the stream edge is zero, never read beyond retained audio.
+        const double angle=-tau*(frequency/sample_rate+.5*alphabet/g.period);
+        const auto step=std::polar(1.,angle*decimation);
+        std::array<Complex,40> taps;
+        for(int i=0;i<decimation;++i)taps[i]=std::polar(1.f,float(angle*i));
+        std::complex<double> phase{1.,0.};
+        int at=start-g.period;
+        for(int i=0;i<(g.symbols+2)*cells;++i,at+=decimation) {
+            float re=0,im=0;
+            const int lo=std::max(0,-at),hi=std::min(decimation,static_cast<int>(pcm.size())-at);
+            for(int j=lo;j<hi;++j) {
+                re+=taps[j].real()*pcm[at+j];
+                im+=taps[j].imag()*pcm[at+j];
+            }
+            data[i]=Complex(phase)*Complex(re,im);
+            phase*=step;
+        }
+    }
+    void sync(int delay,Fit& fixed,Fit& moving) const {
+        float power[FT4_NUM_SYNC][fft_size]{};
+        for(int i=0;i<groups;++i) {
+            std::array<kiss_fft_cpx,fft_size> in{},out;
+            for(int k=0;k<(ft4?FT4_LENGTH_SYNC:FT8_LENGTH_SYNC);++k) {
+                const int t=(ft4?1:0)+i*spacing+k;
+                const int y=ft4?kFT4_Costas_pattern[i][k]:kFT8_Costas_pattern[k];
+                const auto* p=&data[(t+1)*cells+delay];
+                for(int j=0;j<cells;++j) {
+                    const auto v=p[j]*tone[y][j];
+                    auto& bin=in[8*k+j/(cells/8)];
+                    bin.r+=v.real();bin.i+=v.imag();
+                }
+            }
+            kiss_fft(fft,in.data(),out.data());
+            for(int k=0;k<fft_size;++k)power[i][k]=out[k].r*out[k].r+out[k].i*out[k].i;
+        }
+        // Units are sixteenths of a tone per sync-group interval. The
+        // symmetric fit reports the carrier at the middle of the frame.
+        const int limit=ft4?12:36;
+        for(int d=-limit;d<=limit;d+=ft4?2:1)for(int f=-8;f<=8;++f) {
+            float sum=0;
+            for(int i=0;i<groups;++i) {
+                const int bin=f+(2*i-groups+1)*d/2;
+                sum+=power[i][(bin+fft_size)%fft_size];
+            }
+            auto& fit=d?moving:fixed;
+            if(sum>fit.power)fit={delay,f,d,sum};
+        }
+    }
+    bool demodulate(Fit fit,Decoded& decoded) const {
+        std::array<float,FT8_NN*8> amplitudes;
+        float peak=0;
+        for(int t=0;t<g.symbols;++t) {
+            const auto* p=&data[(t+1)*cells+fit.delay];
+            const double df=(fit.frequency+fit.drift*(t-.5*(g.symbols-1))/spacing)/ticks;
+            auto step=std::polar(1.f,float(-tau*df/cells));
+            Complex phase{1,0};
+            std::array<Complex,cells> symbol;
+            for(int j=0;j<cells;++j) {symbol[j]=p[j]*phase;phase*=step;}
+            for(int y=0;y<alphabet;++y) {
+                Complex sum{};
+                for(int j=0;j<cells;++j)sum+=symbol[j]*tone[y][j];
+                const float amplitude=std::abs(sum);
+                if(!std::isfinite(amplitude))return false;
+                amplitudes[t*alphabet+y]=amplitude;
+                peak=std::max(peak,amplitude);
+            }
+        }
+        if(!(peak>0))return false;
+        // The receiver normalizes the soft metrics by their observed
+        // variance. Here their differences use matched amplitudes, with one
+        // common scale across the frame. Require the ordinary BP and CRC.
+        std::array<std::uint8_t,FT8_NN*8> levels;
+        for(int i=0;i<g.symbols*alphabet;++i)
+            levels[i]=static_cast<std::uint8_t>(std::lround(255*(amplitudes[i]/peak)));
+        ftx_waterfall_t wf{g.symbols,g.symbols,alphabet,1,1,levels.data(),alphabet,g.protocol};
+        ftx_candidate_t candidate{};
+        ftx_decode_status_t status{};
+        if(!ftx_decode_candidate(&wf,&candidate,25,&decoded.message,&status))return false;
+        decoded.frequency+=fit.frequency*double(sample_rate)/(ticks*g.period);
+        decoded.start+=fit.delay*decimation;
+        return true;
+    }
+public:
+    explicit Refinement(Geometry geometry):g(geometry),ft4(g.mode==Mode::ft4),
+        alphabet(ft4?4:8),groups(ft4?FT4_NUM_SYNC:FT8_NUM_SYNC),
+        spacing(ft4?FT4_SYNC_OFFSET:FT8_SYNC_OFFSET),decimation(g.period/cells),
+        fft(kiss_fft_alloc(fft_size,0,nullptr,nullptr)) {
+        if(!fft)throw std::bad_alloc();
+        for(int y=0;y<alphabet;++y)for(int j=0;j<cells;++j)
+            tone[y][j]=std::polar(1.f,float(-tau*(y-alphabet/2)*(j+.5-.5/decimation)/cells));
+    }
+    Refinement(const Refinement&)=delete;
+    Refinement& operator=(const Refinement&)=delete;
+    ~Refinement(){kiss_fft_free(fft);}
+    // A strong chirp may have no stationary Costas peak. Re-index the same
+    // half-tone spectra along a few linear tracks, then fit the original
+    // samples. Shifts are in half-tones per sync-group interval.
+    template<class Visit>
+    int drift_candidates(ftx_waterfall_t wf,int first,int last,Visit visit) {
+        shifted.resize(static_cast<std::size_t>(wf.num_blocks*wf.block_stride));
+        const auto* source=wf.mag;
+        wf.mag=shifted.data();
+        const double pivot=.5*(wf.num_blocks-1);
+        const int bins=wf.num_bins;
+        int total=0;
+        for(int slope:{-1,1,-2,2}) {
+            if(ft4&&std::abs(slope)>1)break;
+            const int step=slope*(ft4?1:2);
+            for(int row=0;row<2*wf.num_blocks;++row) {
+                const int shift=static_cast<int>(std::round(step*(.5*row-pivot)/spacing));
+                for(int sub=0;sub<2;++sub) {
+                    const int from=((sub+shift)%2+2)%2;
+                    const int delta=(sub+shift-from)/2;
+                    const auto* in=source+(2*row+from)*bins;
+                    auto* out=wf.mag+(2*row+sub)*bins;
+                    // Extend the edge value instead of introducing a bright
+                    // contrast against an artificial zero padding.
+                    const int left=std::max(0,-delta),right=std::max(0,delta);
+                    std::fill_n(out,left,in[0]);
+                    std::copy_n(in+right,bins-left-right,out+left);
+                    std::fill_n(out+bins-right,right,in[bins-1]);
+                }
+            }
+            std::array<ftx_candidate_t,2> candidates;
+            const int n=ftx_find_candidates_range(&wf,2,candidates.data(),12,first,last);
+            total+=n;
+            for(int i=0;i<n;++i) {
+                const auto& c=candidates[i];
+                const double mid=c.time_offset+.5*c.time_sub+.5*(g.symbols-1);
+                visit(c,static_cast<int>(std::round(step*(mid-pivot)/spacing)));
+            }
+        }
+        return total;
+    }
+    bool decode(std::span<const float> pcm,int start,Decoded& decoded) {
+        mix(pcm,start,decoded.frequency);
+        Fit fixed,moving;
+        for(int delay=-10;delay<=10;delay+=2)sync(delay,fixed,moving);
+        return demodulate(fixed,decoded)||(moving.power>fixed.power&&demodulate(moving,decoded));
+    }
+};
+
 class Channel {
 public:
-    Channel(Mode mode,bool historical,FtxBrowser::GridCallback callback):g_(geometry(mode)),spectrum_(g_),historical_(historical),callback_(std::move(callback)) {
+    Channel(Mode mode,bool historical,FtxBrowser::GridCallback callback,bool refine=false):g_(geometry(mode)),spectrum_(g_),historical_(historical),callback_(std::move(callback)) {
+        if(refine)refinement_=std::make_unique<Refinement>(g_);
         pending_.reserve(static_cast<std::size_t>(g_.period));
         pcm_.reserve(static_cast<std::size_t>((g_.blocks+4)*g_.period));
         magnitudes_.reserve(static_cast<std::size_t>(g_.blocks*spectrum_.wf.block_stride));
     }
     void reset() {
         spectrum_.clear();pending_.clear();pcm_.clear();magnitudes_.clear();remembered_.clear();
-        blocks_=0;stats_={};
+        blocks_=0;stats_={};tried_.clear();
     }
     void push(std::span<const float> input) {
         for(const auto value:input) {
@@ -208,6 +369,8 @@ private:
     std::vector<float> pending_,pcm_;
     std::vector<std::uint8_t> magnitudes_;
     std::deque<Remembered> remembered_;
+    std::unique_ptr<Refinement> refinement_;
+    std::deque<std::pair<std::int64_t,int>> tried_;
     std::uint64_t blocks_=0;
     FtxStatistics stats_;
     bool remembered(const Decoded& decoded)const {
@@ -231,30 +394,64 @@ private:
             -g_.first_data,wf.num_blocks-g_.last_data);
         stats_.candidates+=static_cast<unsigned>(count);
         std::vector<Decoded> decoded;
-        for(int n=0;n<count&&decoded.size()<64;++n) {
-            Decoded result;result.candidate=candidates[static_cast<std::size_t>(n)];
-            ftx_decode_status_t status{};
-            if(!ftx_decode_candidate(&wf,&result.candidate,historical?50:25,&result.message,&status))continue;
+        auto proposal=[&](ftx_candidate_t candidate,int shift=0) {
+            Decoded result;result.candidate=candidate;
+            result.frequency=(candidate.freq_offset+.5*(candidate.freq_sub+shift))*sample_rate/g_.period;
+            // A trailing 2T FFT is centered T before its end. The first half
+            // block is centered one full symbol before the symbol midpoint.
+            result.start=origin+static_cast<std::int64_t>(std::llround((result.candidate.time_offset+.5*result.candidate.time_sub-1)*g_.period));
+            return result;
+        };
+        auto accept=[&](Decoded result) {
             std::array<char,64> text{};ftx_message_offsets_t offsets{};
             const auto rc=ftx_message_decode(&result.message,nullptr,text.data(),&offsets);
             if(rc==FTX_MESSAGE_RC_ERROR_TYPE&&ftx_message_get_type(&result.message)==FTX_MESSAGE_TYPE_ARRL_RTTY) {
                 result.text=roundup(result.message);
-                if(result.text.empty())continue;
+                if(result.text.empty())return;
             } else if(rc==FTX_MESSAGE_RC_ERROR_TYPE&&ftx_message_get_type(&result.message)!=FTX_MESSAGE_TYPE_UNKNOWN) {
                 // LDPC and CRC passed for a recognized signal type. Keep the
                 // clickable carrier without guessing a callsign or content.
                 result.text="[unsupported format]";
             } else {
-                if(rc!=FTX_MESSAGE_RC_OK||!std::memchr(text.data(),0,FTX_MAX_MESSAGE_LENGTH))continue;
-                result.text=text.data();if(result.text.empty())continue;
+                if(rc!=FTX_MESSAGE_RC_OK||!std::memchr(text.data(),0,FTX_MAX_MESSAGE_LENGTH))return;
+                result.text=text.data();if(result.text.empty())return;
                 result.standard_grid=ftx_message_get_type(&result.message)==FTX_MESSAGE_TYPE_STANDARD &&
                     offsets.types[2]==FTX_FIELD_GRID && offsets.offsets[2]>=0;
             }
-            result.frequency=(result.candidate.freq_offset+.5*result.candidate.freq_sub)*sample_rate/g_.period;
-            // A trailing 2T FFT is centered T before its end. The first half
-            // block is centered one full symbol before the symbol midpoint.
-            result.start=origin+static_cast<std::int64_t>(std::llround((result.candidate.time_offset+.5*result.candidate.time_sub-1)*g_.period));
             if(std::none_of(decoded.begin(),decoded.end(),[&](const auto& old){return same(old,result,.8*sample_rate/g_.period);}))decoded.push_back(std::move(result));
+        };
+        for(int n=0;n<count&&decoded.size()<64;++n) {
+            auto result=proposal(candidates[n]);
+            ftx_decode_status_t status{};
+            if(ftx_decode_candidate(&wf,&result.candidate,historical?50:25,&result.message,&status))
+                accept(std::move(result));
+        }
+        if(refinement_&&!historical) {
+            // Only revisit leading sync proposals, and try a given grid
+            // point once even if it occurs in several rolling windows.
+            const auto pcm_origin=static_cast<std::int64_t>(blocks_*g_.period)-static_cast<std::int64_t>(pcm_.size());
+            auto refine=[&](ftx_candidate_t candidate,int shift) {
+                auto result=proposal(candidate,shift);
+                const auto start=result.start-pcm_origin;
+                if(decoded.size()>=64||start<0||start+g_.symbols*g_.period>static_cast<std::int64_t>(pcm_.size()))return;
+                if(result.frequency<0||result.frequency>3900)return;
+                const auto key=std::pair{result.start,2*candidate.freq_offset+candidate.freq_sub+shift};
+                if(std::find(tried_.begin(),tried_.end(),key)!=tried_.end())return;
+                tried_.push_back(key);
+                if(tried_.size()>64)tried_.pop_front();
+                auto covered=[&](const auto& old) {
+                    return std::abs(old.start-result.start)<=g_.period/2&&
+                        std::abs(old.frequency-result.frequency)<=.5*sample_rate/g_.period;
+                };
+                if(std::any_of(decoded.begin(),decoded.end(),covered)||std::any_of(remembered_.begin(),remembered_.end(),covered))return;
+                if(refinement_->decode(pcm_,static_cast<int>(start),result))accept(std::move(result));
+            };
+            for(int n=0;n<std::min(6,count)&&candidates[n].score>=12;++n)refine(candidates[n],0);
+            // Each hop adds that many complete frame starts. Overlap one
+            // block for the half-symbol grid and include the first window.
+            const int last=wf.num_blocks-g_.symbols+2;
+            const int first=blocks_<static_cast<unsigned>(g_.symbols+2+g_.hop)?0:last-g_.hop-1;
+            stats_.candidates+=refinement_->drift_candidates(wf,first,last,refine);
         }
         return decoded;
     }
@@ -408,7 +605,8 @@ std::vector<std::complex<float>> ftx_baseband(Mode mode,std::string_view text) {
 }
 struct FtxBrowser::Impl {
     Channel ft8,ft4;
-    Impl(bool historical,GridCallback callback):ft8(Mode::ft8,historical,callback),ft4(Mode::ft4,historical,std::move(callback)){}
+    Impl(bool historical,GridCallback callback,bool refine):ft8(Mode::ft8,historical,callback,refine),
+        ft4(Mode::ft4,historical,std::move(callback),refine){}
 };
 FtxBrowser::FtxBrowser(bool historical,Callback callback):FtxBrowser(historical,
     [callback=std::move(callback)](Config config,std::string_view text,std::int64_t) {if(callback)callback(config,text);}){}
@@ -416,7 +614,8 @@ FtxBrowser::FtxBrowser(bool historical,TimedCallback callback):FtxBrowser(histor
     [callback=std::move(callback)](Config config,std::string_view text,std::int64_t start,bool) {
         if(callback)callback(config,text,start);
     }){}
-FtxBrowser::FtxBrowser(bool historical,GridCallback callback):impl_(std::make_unique<Impl>(historical,std::move(callback))){}
+FtxBrowser::FtxBrowser(bool historical,GridCallback callback,bool refine)
+    :impl_(std::make_unique<Impl>(historical,std::move(callback),refine)){}
 FtxBrowser::~FtxBrowser()=default;
 void FtxBrowser::push(std::span<const float> input){impl_->ft8.push(input);impl_->ft4.push(input);}
 void FtxBrowser::reset(){impl_->ft8.reset();impl_->ft4.reset();}

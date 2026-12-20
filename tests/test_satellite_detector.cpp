@@ -5,6 +5,7 @@
 #include <ft8/message.h>
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <iostream>
 #include <filesystem>
 #include <fstream>
@@ -74,6 +75,52 @@ void decode(bool ft4,int fs,double slope,const char* message="CQ K1ABC FN42",boo
     check(it->qth.has_value()==expect_grid,"incorrect FT grid presence");
     if(expect_grid)check(std::abs(it->qth->latitude_deg-42.5)<1e-9 &&
                          std::abs(it->qth->longitude_deg+71)<1e-9,"incorrect FT grid center");
+}
+// The receiver is told zero slope. The residual drift, carrier and RMS
+// level are properties of the audio only. Use the shaped transmitter here
+// in addition to the rectangular pulses and independent captures.
+void residual_drift(bool ft4,double drift,double snr_db,double carrier) {
+    constexpr int fs=8000;
+    constexpr double epoch=1800000000.,sigma=.06,tau=2*std::numbers::pi;
+    const auto tx=legacy::ftx_baseband(ft4?legacy::Mode::ft4:legacy::Mode::ft8,"CQ K1ABC FN42");
+    const std::size_t start=ft4?3616:4000;
+    const double half=tx.size()/(2.*fs),midpoint=epoch+double(start)/fs+half;
+    std::vector<float> pcm((ft4?8:17)*fs);
+    // Use the same noise samples across standard-library implementations.
+    std::mt19937 rng(ft4?4127:8321);
+    auto uniform=[&]{return (rng()+.5)/(rng.max()+1.);};
+    for(std::size_t i=0;i<pcm.size();i+=2) {
+        const double radius=sigma*std::sqrt(-2*std::log(uniform()));
+        const auto pair=std::polar(radius,tau*uniform());
+        pcm[i]=static_cast<float>(pair.real());pcm[i+1]=static_cast<float>(pair.imag());
+    }
+    auto check_audio=[&](bool expect) {
+        satellite::Detector detector;
+        int count=0;
+        for(std::size_t i=0;i<pcm.size();i+=1000)
+            for(const auto& event:detector.push(std::span<const float>(pcm).subspan(i,1000),fs,epoch+double(i)/fs,0)) {
+                if(event.kind==satellite::Detection::power)continue;
+                check(expect,"noise produced a decoded message");
+                check(event.kind==(ft4?satellite::Detection::ft4:satellite::Detection::ft8),"residual drift mode");
+                check(event.qth&&event.qth->latitude_deg==42.5&&event.qth->longitude_deg==-71.,"residual drift grid");
+                check(std::abs(event.utc-midpoint)<.2&&std::abs(event.audio_hz-carrier)<5,"residual drift midpoint");
+                ++count;
+            }
+        if(expect)check(count==1,ft4?"weak FT4 missing or duplicated":"drifting FT8 missing or duplicated");
+    };
+    if(!ft4&&drift>0)check_audio(false);
+    std::vector<double> signal(tx.size());
+    double energy=0;
+    for(std::size_t i=0;i<tx.size();++i) {
+        const double t=double(i)/fs;
+        const auto phase=.31+tau*(carrier*t+.5*drift*(t-half)*(t-half));
+        signal[i]=std::real(std::complex<double>(tx[i])*std::polar(1.,phase));
+        energy+=signal[i]*signal[i];
+    }
+    // Reference the actual real waveform to noise in 2,500 Hz.
+    const double scale=sigma*std::sqrt((2500./(fs/2))*std::pow(10.,snr_db/10)*tx.size()/energy);
+    for(std::size_t i=0;i<tx.size();++i)pcm[start+i]+=static_cast<float>(scale*signal[i]);
+    check_audio(true);
 }
 void virtual_dial() {
     const auto pcm=signal(true,48000,2);
@@ -195,6 +242,8 @@ int main() {
         decode(true,8000,0,"CQ K1ABC FN42",true,false); // Free text can resemble a standard grid.
         decode(false,8000,0,"K1ABC W9XYZ RR73",false,false);
         decode(true,8000,0,"K1ABC W9XYZ -12",false,false);
+        residual_drift(false,2,-12,1249.37);residual_drift(false,-2,-10,1945.52);
+        residual_drift(true,.5,-13,1057.7);
         virtual_dial();independent_capture(true);independent_capture(false);bank_rollover();
         std::cout<<"satellite detector checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

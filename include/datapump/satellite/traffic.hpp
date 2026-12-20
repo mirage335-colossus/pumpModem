@@ -49,6 +49,10 @@ struct TrafficFrame {
 // decoder. The model is a scenario, with no measured absolute power guarantee.
 struct BurstCoverage {
     bool complete=false,in_band=false;
+    bool ft8=false;
+    // Isolated signal to white noise, before USB filtering and other
+    // callers, averaged over the whole frame in the 2500 Hz convention.
+    double snr_db=0;
 };
 class Traffic {
 public:

@@ -885,12 +885,23 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             }
             if(simulation_) {
                 s<<"Run · decoded FT4 "<<simulated_.ft4<<" · FT8 "<<simulated_.ft8<<" · power hits "<<simulated_.power<<'\n'
-                 <<"Sim FT bursts in band "<<simulated_.complete_in_band<<" / "<<simulated_.complete_visible
-                 <<" complete on path\n";
+                 <<"Sim FT in band "<<simulated_.complete_in_band<<" / "<<simulated_.complete_visible<<" on path\n";
+                if(simulated_.complete_in_band||simulated_.ft4||simulated_.ft8) {
+                    std::uint64_t weak=0;
+                    s<<"By relay · decoded / in band\n";
+                    for(std::size_t i=0;i<simulated_.activity.size();++i) {
+                        const auto& r=simulated_.activity[i];
+                        if(!r.in_band_ft4&&!r.in_band_ft8&&!r.decoded_ft4&&!r.decoded_ft8)continue;
+                        weak+=r.below_minus20_db;
+                        s<<catalog()[i].name<<" · FT4 "<<r.decoded_ft4<<"/"<<r.in_band_ft4
+                         <<" · FT8 "<<r.decoded_ft8<<"/"<<r.in_band_ft8<<'\n';
+                    }
+                    s<<"In band below −20 dB (2500 Hz) · "<<weak<<'\n';
+                }
+                s<<fixes_.size()<<" reported grids / 24 h\n";
                 if(active_&&!simulated_.receiver_visible)s<<"Sim receiver below horizon · relay unavailable\n";
             }
-            if(simulation_&&active_)s<<"Downlink residual "<<number(simulated_.residual_hz_s,2)<<" Hz/s · "
-                 <<fixes_.size()<<" reported grids / 24 h\n";
+            if(simulation_&&active_)s<<"Downlink residual "<<number(simulated_.residual_hz_s,2)<<" Hz/s\n";
             if(!simulated_.error.empty())s<<simulated_.error<<'\n';
         }
         if(!notice_.empty())s<<notice_<<'\n';

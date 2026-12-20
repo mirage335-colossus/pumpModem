@@ -82,6 +82,11 @@ and four-character Maidenhead locator refer to the same location. Uplink
 compensation fractions are 0.999, 0.998 and 0.94. Voice and CW use different
 corrections. An interfering carrier can be unrelated to the relay.
 
+**Later update.** The [Cedar Park study](cedar-park-reception.md#signal-level-assumptions)
+replaces the fixed-drive calculation below for two digital callers on RS-44,
+JO-97 and AO-73. The earlier calculation and results remain here for comparison.
+The third caller, analog examples and GEO model retain their earlier levels.
+
 The initial sinusoidal peak is 0.02671 against 0.06 RMS noise over 4000 Hz,
 about −8 dB in 2500 Hz before geometry. The three relative amplitude factors
 are 1, 1.5 and 0.8. Multiply by

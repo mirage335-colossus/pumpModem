@@ -28,7 +28,9 @@ public:
     using GridCallback=std::function<void(Config,std::string_view,std::int64_t,bool)>;
     FtxBrowser(bool historical_search,Callback);
     FtxBrowser(bool historical_search,TimedCallback);
-    FtxBrowser(bool historical_search,GridCallback);
+    // Optional fine timing, frequency and residual drift search of the
+    // strongest synchronization candidates, using received PCM only.
+    FtxBrowser(bool historical_search,GridCallback,bool refine=false);
     ~FtxBrowser();
     FtxBrowser(const FtxBrowser&)=delete;
     FtxBrowser& operator=(const FtxBrowser&)=delete;

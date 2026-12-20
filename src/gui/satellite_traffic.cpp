@@ -1,4 +1,5 @@
 #include "datapump/satellite/traffic.hpp"
+#include "datapump/satellite/path_loss.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include <algorithm>
 #include <array>
@@ -15,6 +16,8 @@
 namespace datapump::satellite {
 namespace {
 constexpr double fs=8000, c=299792.458, tau=2*std::numbers::pi;
+constexpr double noise_rms=.06;
+constexpr double noise_2500=noise_rms*noise_rms*2500/(fs/2);
 enum class Signal { ft4, ft8, voice, cw, beacon, interference, quiet };
 
 // Deterministic noise on the UTC sample grid makes playback independent of
@@ -115,6 +118,22 @@ double tone_offset(const TrafficFrame& f,double dt,double target,Signal kind) {
     const double down=m.downlink_hz+sign*(at_sat-m.uplink_hz);
     return down*(1-vd/c)-dial;
 }
+
+// Two LEO stations adjust uplink drive to hold a small, bounded carrier
+// share until their available EIRP runs out. The third retains the weak,
+// fixed-drive path. These are illustrative callers, not operating targets.
+double digital_peak(const TrafficFrame& f,double fixed_peak,double reference_up) {
+    if((f.mode.norad!=44909&&f.mode.norad!=43803&&f.mode.norad!=39444)||f.peer%3==2)
+        return fixed_peak;
+    const bool stronger=f.peer%3==1;
+    const double watts=(f.mode.norad==44909?.005:.0005)*(stronger?2.:1.);
+    const double reach=reference_up*(stronger?2.:1.5);
+    const double drive=f.uplink_range_km>reach?reach/f.uplink_range_km:1.;
+    const double loss=path_loss_db(f.mode.downlink_hz,f.range_km,f.elevation_deg);
+    const double received=watts*std::pow(10.,(std::clamp(f.gain_db,-12.,40.)-loss)/10.);
+    constexpr double thermal=1.380649e-23*500*2500;
+    return drive*std::sqrt(2*noise_2500*received/thermal);
+}
 }
 
 unsigned traffic_peer(const Mode& mode,double utc,bool historical) {
@@ -197,6 +216,7 @@ struct Traffic::Impl {
         bool valid=false;
     } main,beacon;
     BurstCoverage coverage;
+    double burst_energy=0;
     std::int64_t next=0;
     double mode_down=0,mode_up=0;
     // Cache the currently addressed waveform, not a generic hard-coded grid.
@@ -261,7 +281,9 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
     // Independent downlink noise plus a finite +15 dB (2500 Hz) relay
     // limit. Normalize their sum to the same noise RMS, avoiding unbounded
     // improvement at large receive gain. The direct beacon has no uplink.
-    const double relay=peak/std::hypot(1.,peak/.377);
+    const auto limited=[](double amplitude){return amplitude/std::hypot(1.,amplitude/.377);};
+    const double relay=limited(peak);
+    const double digital=limited(digital_peak(f,peak,reference_up));
     const double beacon=.045*down*std::sqrt(elevation);
     struct Polynomial {
         double a,b,c2;
@@ -289,7 +311,7 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
         const double dt=double(i)/fs,utc=origin+dt;
         const auto index=static_cast<std::uint64_t>(first+static_cast<std::int64_t>(i));
         // Unit-variance triangular noise. RMS is defined across 0–4 kHz.
-        const double noise=f.auxiliary?0.:.06*std::sqrt(6.)*(uniform(index*2)-uniform(index*2+1));
+        const double noise=f.auxiliary?0.:noise_rms*std::sqrt(6.)*(uniform(index*2)-uniform(index*2+1));
         IQ signal{};
         auto s=slot(f.mode,f.historical_digital,utc);
         if(f.auxiliary&&s.kind!=Signal::ft4)s.kind=Signal::quiet;
@@ -313,7 +335,8 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
                 if(ft) {
                     state.encode(f,s.kind);
                     const bool contiguous=first+static_cast<std::int64_t>(i)==slot_sample;
-                    state.coverage={contiguous,contiguous};
+                    state.coverage={contiguous,contiguous,s.kind==Signal::ft8};
+                    state.burst_energy=0;
                 }
                 // Random access starts at the slot phase implied by the
                 // current geometry. Contiguous blocks retain integrated phase.
@@ -331,23 +354,28 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
             }
             const double cycles=advance(osc,poly,dt);
             const double fade=.75+.25*std::sin(tau*(.19*utc+f.peer/3.));
-            const double amplitude=s.kind==Signal::interference?.04:relay*fade;
+            const double amplitude=s.kind==Signal::interference?.04:(ft?digital:relay)*fade;
             const double audio_hz=poly.a+poly.b*dt+poly.c2*dt*dt;
+            const auto n=static_cast<std::size_t>(std::llround(t*fs));
             if(ft) {
                 // Count a complete path only if this listener stayed with
                 // the relay from the first sample. Check the lowest and
                 // highest nominal tone against the modeled USB filter.
                 const double span=s.kind==Signal::ft4?3/.048:7/.160;
                 state.coverage.in_band&=audio_hz>=300&&audio_hz+span<=2700;
-                if(index+1==static_cast<std::uint64_t>(slot_sample)+state.symbols.size())
+                if(n<state.symbols.size())
+                    state.burst_energy+=amplitude*amplitude*std::norm(state.symbols[n]);
+                if(n+1==state.symbols.size()&&state.coverage.complete) {
                     finished=state.coverage;
+                    const double power=state.burst_energy/(2*state.symbols.size());
+                    finished.snr_db=10*std::log10(std::max(1e-30,power/noise_2500));
+                }
             }
             // Reject distant RF before sampling to avoid an 8 kHz alias.
             // Voice extends up to ~2.3 kHz above its suppressed carrier.
             // The FIR decides which part of the sideband reaches the audio.
             if(audio_hz>=(s.kind==Signal::voice?-2400.:-200.)&&audio_hz<=3000.) {
                 const IQ carrier=std::polar(float(amplitude*envelope),float(tau*cycles));
-                const auto n=static_cast<std::size_t>(std::llround(t*fs));
                 if(ft) {
                     if(n<state.symbols.size())signal+=carrier*state.symbols[n];
                 } else if(s.kind==Signal::voice) {

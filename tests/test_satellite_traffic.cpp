@@ -59,6 +59,44 @@ void gain(const Mode& mode) {
     check(rms(-6)/nominal>.49&&rms(-6)/nominal<.52,"negative receive gain");
     check(rms(40)/nominal<15,"relay-limited SNR grew without bound");
 }
+void burst_levels(const Mode& mode) {
+    // One isolated RS-44 FT4 call, centered well inside the flat part of
+    // the USB filter. Include the filter tail in the energy measurement.
+    const auto noise=scene(mode,1000,epoch,6,false);
+    auto measure=[&](unsigned peer,double up,double down,double elevation) {
+        Traffic traffic;
+        std::array<float,1000> audio;
+        double energy=0;
+        BurstCoverage burst;
+        for(std::size_t i=0;i<noise.size();i+=audio.size()) {
+            TrafficFrame f{mode,epoch+double(i)/8000,listening_center_hz(mode)-1500,
+                           0,0,down,elevation,true,0,0};
+            f.peer=peer;f.uplink_range_km=up;
+            const auto result=traffic.render(f,audio);
+            if(result.complete) {
+                check(!burst.complete&&result.in_band&&!result.ft8,"isolated FT4 coverage");
+                burst=result;
+            }
+            for(std::size_t j=0;j<audio.size();++j) {
+                const double signal=audio[j]-noise[i+j];
+                energy+=signal*signal;
+            }
+        }
+        const double noise_2500=.06*.06*2500/4000;
+        const double snr=10*std::log10(energy/(40320*noise_2500));
+        check(burst.complete&&std::abs(snr-burst.snr_db)<.05,"FT4 level disagrees with audio");
+        return snr;
+    };
+    const double nominal=measure(0,1500,1000,90);
+    check(nominal>-7&&nominal<-4.5,"RS-44 reference carrier share");
+    check(std::abs(measure(0,2250,1000,90)-nominal)<.05,"caller lost drive within reach");
+    check(std::abs(measure(0,4500,1000,90)-nominal+6)<.15,"unlimited uplink compensation");
+    check(std::abs(measure(0,1500,2000,90)-nominal+6)<.15,"downlink distance loss");
+    check(measure(0,1500,1000,5)<nominal-3,"missing low-elevation loss");
+    const double fixed=measure(2,1500,1000,90);
+    check(fixed<nominal-3&&std::abs(measure(2,3000,1000,90)-fixed+6)<.15,
+          "weak fixed-drive station lost its uplink loss");
+}
 void boundaries(const Mode& mode) {
     // Different block sizes represent the same simulated time at any wall speed.
     auto slow=scene(mode,800,epoch,2);
@@ -186,6 +224,7 @@ int main() {
         decode(modes[0]); // RS-44 includes occasional FT8.
         decode(modes[2]); // QO-100 digital segment.
         gain(modes[0]);
+        burst_levels(modes[0]);
         boundaries(modes[0]);
         sideband(modes[0]);
         curved(modes[0]);

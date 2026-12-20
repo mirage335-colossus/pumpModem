@@ -89,6 +89,7 @@ struct SurveyScene::Impl {
             throw std::invalid_argument("Invalid passive simulation setup");
         view.utc=std::floor(start/step_seconds)*step_seconds;
         view.evidence.resize(catalog().size());
+        view.activity.resize(catalog().size());
         view.rows.reserve(spectrum_history_rows);
         // Fixed illustrative stations around the listening site. Geography,
         // visibility, signed uplink Doppler and the transmitted grid all use
@@ -193,6 +194,12 @@ struct SurveyScene::Impl {
                 historical,sender,who,config.gain_db,tx->range_km,extra},out);
             view.complete_visible+=frame.complete;
             view.complete_in_band+=frame.in_band;
+            if(frame.in_band) {
+                auto& counts=view.activity[i];
+                if(frame.ft8)++counts.in_band_ft8;
+                else ++counts.in_band_ft4;
+                if(frame.snr_db<-20)++counts.below_minus20_db;
+            }
             return true;
         };
         if(!render(traffic,peer,false,samples)){boundary();return;}
@@ -213,8 +220,8 @@ struct SurveyScene::Impl {
             const bool reference=m.beacon_hz&&d.kind==Detection::power&&
                 std::abs(rf-m.beacon_hz*(scan?1.:q))<=(scan?m.beacon_hz*30e-6+500:500.);
             if(!relay&&!reference)continue;
-            if(d.kind==Detection::ft4)++view.ft4;
-            else if(d.kind==Detection::ft8)++view.ft8;
+            if(d.kind==Detection::ft4) {++view.ft4;++view.activity[i].decoded_ft4;}
+            else if(d.kind==Detection::ft8) {++view.ft8;++view.activity[i].decoded_ft8;}
             else ++view.power;
             remember(d);
             auto& e=view.evidence[i];

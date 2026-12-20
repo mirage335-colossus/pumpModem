@@ -94,6 +94,9 @@ void scene() {
     check(x.ft4>0&&x.ft8>0,"production detector missed simulated FT4/FT8");
     check(x.receiver_visible&&x.complete_in_band==3&&x.complete_visible==3,
           "wrong full burst exposure during GEO exercise");
+    const auto& dish=x.activity.at(2);
+    check(dish.in_band_ft4==2&&dish.in_band_ft8==1&&!dish.below_minus20_db&&
+          dish.decoded_ft4==x.ft4&&dish.decoded_ft8==x.ft8,"GEO mode accounting");
     check(x.ft4==y.ft4&&x.ft8==y.ft8&&x.power==y.power&&x.rows==y.rows,
           "deterministic replay");
     check(x.evidence[2]&&x.evidence[2]->kind!=Detection::power,"decoded evidence");
@@ -107,6 +110,29 @@ void scene() {
     check(!weak.state().ft4&&!weak.state().ft8&&weak.state().locations.empty()&&
           weak.state().complete_in_band==x.complete_in_band,
           "microwave signal survived the missing dish gain");
+    const auto& faint=weak.state().activity.at(2);
+    check(faint.in_band_ft4==dish.in_band_ft4&&faint.in_band_ft8==dish.in_band_ft8&&
+          faint.below_minus20_db==3&&!faint.decoded_ft4&&!faint.decoded_ft8,
+          "faint complete signals counted as decodes or missing traffic");
+}
+void cedar_park_pass() {
+    // Cedar Park, 21 December 2026 01:04 UTC. One automatic listening
+    // dwell includes two weak FT4 callers and a stronger RS-44 FT8 call.
+    auto s=setup();
+    s.site={30.5129,-97.8187,0};
+    s.gain_db=0;s.radius_miles=5;
+    s.enabled.assign(catalog().size(),true);
+    SurveyScene scene(s,1797815040.);
+    for(int i=0;i<30*8;++i)scene.step();
+    const auto& state=scene.state();
+    const auto& rs=state.activity.at(0);
+    check(state.selection.index==0&&state.complete_visible==3&&state.complete_in_band==3&&
+          rs.in_band_ft4==2&&rs.in_band_ft8==1&&rs.below_minus20_db==2,
+          "Cedar Park FT exposures or isolated levels");
+    check(rs.decoded_ft4==state.ft4&&rs.decoded_ft8==1&&state.ft8==1&&
+          std::ranges::any_of(state.locations,[](const Detection& d) {
+              return d.kind==Detection::ft8&&d.qth&&d.qth->latitude_deg==32.5&&d.qth->longitude_deg==-101.;
+          }),"Cedar Park FT8 did not yield the sender's grid");
 }
 void regional_pass() {
     auto s=setup();
@@ -121,6 +147,14 @@ void regional_pass() {
     check(result.selection.index==0&&result.receiver_visible&&result.ft4>=1&&result.ft8==0&&
           !result.locations.empty()&&result.complete_in_band>=1&&result.complete_in_band<result.complete_visible,
           "wide-area RS-44 acquisition or missed-window accounting");
+    // AO-73, 22:08:30 UTC. A large signed residual remains after nominal
+    // tracking. Both strong transmissions used to yield only power hits.
+    SurveyScene fast_drift(s,1797804510.);
+    for(int i=0;i<22*8;++i)fast_drift.step();
+    const auto& ao=fast_drift.state();
+    check(ao.selection.index&&catalog()[*ao.selection.index].norad==39444&&
+          ao.complete_in_band==2&&ao.ft4==2&&ao.locations.size()==2,
+          "wide-area AO-73 drift recovery");
 }
 void ordinary_pass() {
     // Austin, actual bundled 20 December 2026 JO-97 geometry, automatic
@@ -293,6 +327,7 @@ int main() {
     try {
         selection();
         scene();
+        cedar_park_pass();
         ordinary_pass();
         regional_pass();
         drift();

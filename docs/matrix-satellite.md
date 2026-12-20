@@ -128,22 +128,36 @@ the serial port or used for a saved orbit correction.
 
 **Zero decodes with many power hits** can occur. The run counts accumulate
 across targets. One carrier can produce several hits. Voice, CW and local
-interference can give power without an FT message. **Sim FT bursts in band**
+interference can give power without an FT message. **Sim FT in band**
 counts whole modeled FT bursts whose nominal tones stayed inside the filter,
 out of the complete bursts on a visible two-ended path while tuned to the
-relay. Zero opportunities suggests checking visibility, activity and dwell.
+relay. **By relay** separates FT4 and FT8. For example, **FT8 0/0** means
+there were no complete FT8 signals in the filter, whereas **FT8 0/3** means
+there were three and the receiver decoded none. These are separate counts.
+A partial burst can sometimes decode, and several calls can overlap.
+**In band below −20 dB** counts weak simulated signals relative to white
+noise in 2,500 Hz, before filtering or interference. This reference level
+does not decide whether to attempt a decode. Zero opportunities suggest
+checking visibility, activity and dwell.
 A small fraction in band suggests checking the location radius. Even a
 complete in-band signal can be too weak, fading, drifting or overlapping.
-Only a receiver decode can register FT evidence or add a reported grid.
+Both live and simulated satellite listening also search for residual
+frequency drift using the received audio. Only a verified decoder output
+can register FT evidence. A reported location needs a standard grid field.
 Try a precise site with **5 mi** for comparison. A below-horizon message
 refers to the simulated receiver, which can differ from the area center.
-See the [matched pass tests](../_ref/satellite/Astra-6.3/region-replay-update.md).
+See the [Cedar Park comparison](../_ref/satellite/Astra-6.3/cedar-park-reception.md)
+and [regional pass tests](../_ref/satellite/Astra-6.3/region-replay-update.md).
 
 The scenario includes FT4 on RS-44, JO-97, AO-73 and QO-100, with FT8 on
 QO-100 and occasionally RS-44. AO-73 digital activity is an illustrative
 test with weaker supporting evidence. Pinning FO-29 and choosing **Listen
 only** adds a **historical** FT4/FT8 example. Automatic FO-29 traffic uses
-SSB and CW. The simulator cannot establish permission or current activity.
+SSB and CW. On the three low-orbit digital examples, two callers adjust
+uplink drive up to a limit and a third uses weaker fixed drive. These
+signal levels and the repeating schedule are illustrative. Public spots
+do not determine the rate a particular station will hear. The simulator
+cannot establish permission or current activity.
 See [pass replay and limits](../_ref/satellite/Astra-6.3/pass-replay.md).
 
 ### Send a simulated Matrix message

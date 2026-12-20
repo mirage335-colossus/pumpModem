@@ -210,7 +210,7 @@ struct Detector::Impl {
                   }
                   owner.emit({kind,origin+double(mid)/rate,config.carrier_hz+offsets[static_cast<std::size_t>(mid)],
                               std::numeric_limits<double>::quiet_NaN(),qth});
-              }) {offsets.reserve(bank_length);}
+              },true) {offsets.reserve(bank_length);}
         void push(std::complex<float> z,double slope) {
             offsets.push_back(static_cast<float>(offset));
             auto v=z*std::polar(1.f,static_cast<float>(-phase));
@@ -259,10 +259,14 @@ struct Detector::Impl {
         // Alternate overlapping 30-second decoders. Each corrects a separate
         // interval around its midpoint so that baseband stays near its origin.
         if(!banks_started) {
-            banks[0]=std::make_unique<Bank>(*this,at,slope,7.5,bank_step);
+            // At zero initial slope both banks would ingest identical audio
+            // on the same clock until the first staggered restart.
+            if(slope!=0)banks[0]=std::make_unique<Bank>(*this,at,slope,7.5,bank_step);
             banks[1]=std::make_unique<Bank>(*this,at,slope,15,bank_length);
             banks_started=true;
         }
+        if(!banks[0]&&banks[1]->count==bank_step)
+            banks[0]=std::make_unique<Bank>(*this,at,slope,15,bank_length);
         for(auto& bank:banks)if(bank&&bank->count>=bank->length)
             bank=std::make_unique<Bank>(*this,at,slope,15,bank_length);
         for(auto& bank:banks)if(bank)bank->push(z,slope);

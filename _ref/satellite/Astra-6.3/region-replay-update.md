@@ -28,6 +28,8 @@ Every N-window sweep visits every position once for fixed N. Successive sweeps s
 
 ## Measured outcomes
 
+**Subsequent receiver and signal-level update.** The comparisons below preserve the earlier results. The [Cedar Park study](cedar-park-reception.md) revisits the high-drift AO-73 miss, tests a bounded drift search and distinguishes the effect of received level from receiver sensitivity.
+
 For reproducibility, use a Release native build, [SurveyScene](../../../include/datapump/satellite/simulation.hpp) with all built-in catalog modes enabled, orbit elements from this tree, no empirical adjustments, aging enabled, Auto, Listen only, Austin (30.2672°, −97.7431°, 0 m), 0 dBi and the stated radius. Start a fresh scene at each listed UTC and call step() eight times per simulated second. Read the final counters and distinct grid locations. Use the 20 December 2026 UTC date unless marked otherwise. Compare with the scheduling code from c875d723. The full-pass baseline used the same optimized candidate search, so the counts compare tuning choices. Short runs also exercised the original decoder. Run [satellite_simulation](../../../tests/test_satellite_simulation.cpp) for an automated subset, with the [panel checks](../../../tests/test_satellite_panel.cpp) for presentation.
 
 The first table uses 120 s near an interesting part of a pass, with a fresh receiver at the listed **start**. Columns show FT4 / FT8. A change of radius moves the modeled listener as well as changing the tuning plan. Only the two 250 mile columns share both listener and channel geometry.

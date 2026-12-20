@@ -197,6 +197,11 @@ void simulated_reception() {
     check(rows[2].cells[0].tone==ui::TextTone::positive&&
           rows[2].cells[2].text.find("Sim FT4")!=std::string::npos&&
           !panel.spectrum().empty()&&!panel.channel(),"no green FT4 evidence from simulated audio");
+    const auto& report=get(F::satellite_status).text;
+    check(report.find("By relay · decoded / in band")!=std::string::npos&&
+          report.find(std::string(catalog()[2].name)+" · FT4 ")!=std::string::npos&&
+          report.find("In band below −20 dB (2500 Hz)")!=std::string::npos,
+          "missing relay opportunities and weak-burst count");
     check(panel.seek(0,false)&&map_pixels(panel)==no_reports,"later grids leaked into an earlier map");
     check(panel.seek(get(F::satellite_history).scroll.maximum,false),"cannot return after reviewing FT report");
     panel.select(F::satellite_operation,"preview");
