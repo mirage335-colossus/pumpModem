@@ -1,4 +1,5 @@
 #include "../src/gui/legacy/plots.hpp"
+#include "../src/gui/theme.hpp"
 #include "../src/gui/framebuffer_font.hpp"
 #include <algorithm>
 #include <array>
@@ -23,6 +24,9 @@ bool pixel(const BitmapImage& image,unsigned x,unsigned y,unsigned r,unsigned g,
     const auto i=(static_cast<std::size_t>(y)*image.width()+x)*3;
     const auto& p=image.pixels();
     return p[i]==r&&p[i+1]==g&&p[i+2]==b;
+}
+bool pixel(const BitmapImage& image,unsigned x,unsigned y,theme::Rgb color) {
+    return pixel(image,x,y,color.red,color.green,color.blue);
 }
 // Sample the horizontal atlas directly. Each original column in a
 // counterclockwise glyph maps to a row, rightmost at the top.
@@ -162,7 +166,7 @@ void run() {
     bool blue=false,orange=false;
     for(unsigned y=10;y<300;++y)for(unsigned x=0;x<400;++x) {
         blue|=pixel(image,x,y,0,114,178);
-        orange|=pixel(image,x,y,213,94,0);
+        orange|=pixel(image,x,y,theme::unsigned_text);
     }
     check(blue&&orange,"Text does not use the requested colors");
     check(pixel(paint(original,400,320),150,0,255,0,0),"Retained source changed");
@@ -318,7 +322,8 @@ void continuous_stream() {
                     const auto at=size.offset+((ch-32)*size.height+r)*size.width+c;
                     const auto bits=framebuffer::font::pixels[at/2];
                     const unsigned alpha=((at%2)?bits&15:bits>>4)*17;
-                    check(pixel(image,center-9+r,y+size.width-1-c,(213*alpha+127)/255,(94*alpha+127)/255,0),
+                    check(pixel(image,center-9+r,y+size.width-1-c,(theme::unsigned_text.red*alpha+127)/255,
+                                (theme::unsigned_text.green*alpha+127)/255,(theme::unsigned_text.blue*alpha+127)/255),
                           "Carrier ribbon lost the reading order or a character");
                 }
             }
@@ -332,9 +337,9 @@ void continuous_stream() {
                 const auto b=verify(offset+step);
                 unsigned ink=0;
                 for(int y=9;y+pitch<height;++y)for(int x=0;x<width;++x) {
-                    if(!pixel(b,x,y,213,94,0))continue;
+                    if(!pixel(b,x,y,theme::unsigned_text))continue;
                     ++ink;
-                    check(std::abs(x-center)<=11&&pixel(a,x,y+pitch,213,94,0),
+                    check(std::abs(x-center)<=11&&pixel(a,x,y+pitch,theme::unsigned_text),
                           "A single signal scattered across the band or reflowed on a one-row move");
                 }
                 check(ink>=8,"A long transmission left an empty page between its start and end");
@@ -407,7 +412,7 @@ void verified_positions() {
         };
         compare(now,delay);
         for(int y=9;y<height;++y)for(int dx=-9;dx<=8;++dx) {
-            if(pixel(before,x+dx,y,213,94,0))
+            if(pixel(before,x+dx,y,theme::unsigned_text))
                 check(pixel(now,x+dx,y,0,114,178),"Authentication moved a letter off its original audio pixel");
         }
         check(plot.live(),"Live failed after inspection");
@@ -940,7 +945,17 @@ void interruptions() {
     Waterfall plot;
     plot.viewport(40);
     const std::vector<float> pcm(512);
-    const auto now=Waterfall::Clock::time_point{};
+    using namespace std::chrono_literals;
+    auto now=Waterfall::Clock::time_point{};
+    const auto red_rows=[](const BitmapImage& image) {
+        std::vector<unsigned> rows;
+        for(unsigned y=0;y<image.height();++y) {
+            unsigned x=0;
+            while(x<image.width()&&pixel(image,x,y,theme::waterfall_break))++x;
+            if(x==image.width())rows.push_back(y);
+        }
+        return rows;
+    };
     const auto bar=[](const BitmapImage& image,unsigned top) {
         for(unsigned y=top;y<top+5;++y)for(unsigned x=0;x<image.width();++x)
             if(!pixel(image,x,y,255,0,0))return false;
@@ -961,6 +976,7 @@ void interruptions() {
     check(bar(paint(plot.source(),80,40),9),"Stopping capture did not mark the live head");
     // Several rows arrive together after the restart. The bar stays with
     // the first new row and can be reached in history.
+    now+=1s;
     for(unsigned i=0;i<8;++i)push(2,512+i*256);
     const auto live=paint(plot.source(),80,40);
     check(bar(live,17),"Restart bar did not follow its first new row");
@@ -969,15 +985,42 @@ void interruptions() {
     check(plot.live()&&bar(paint(plot.source(),140,60),17),
           "Resizing lost the interruption");
     // A different PCM owner can change without an inactive poll.
+    now+=2s;
     push(AudioSegment{2,true},512);
     check(bar(paint(plot.source(),80,40),10),"Changing audio owner did not mark the boundary");
     // A missing timed hop is also a discontinuity in the same segment.
-    push(AudioSegment{2,true},512+3*256);
+    push(AudioSegment{2,true},512+33*256);
     check(bar(paint(plot.source(),80,40),10),"Missing PCM did not mark the boundary");
     plot.clear();
     check(!has_bar(paint(plot.source(),80,40)),"Clear retained an interruption");
     push(3,512);
-    check(!has_bar(paint(plot.source(),80,40)),"First capture after Clear produced an interruption");
+    check(red_rows(paint(plot.source(),80,40)).empty(),"First capture after Clear produced an interruption");
+    for(unsigned i=1;i<45;++i)push(3,512+i*256);
+    plot.update({},revision,false,false,now,3);
+    const auto stopped=plot.source();
+    now+=999ms;
+    push(4,512);
+    const auto line=[&](unsigned y) {
+        return red_rows(paint(plot.source(),80,40))==std::vector<unsigned>{y};
+    };
+    check(line(10)&&bar(paint(stopped,80,40),9),"999ms gap or immutable pending bar had wrong size");
+    for(unsigned i=1;i<8;++i)push(4,512+i*256);
+    check(line(17)&&plot.seek(7)&&line(10)&&plot.live()&&
+          red_rows(paint(plot.source(),140,60))==std::vector<unsigned>{17},
+          "A short interruption moved or grew when scrolling or resizing");
+    plot.clear();
+    push(5,512);
+    push(5,512+3*256);
+    check(line(10),"Short missing PCM interval missing its one-pixel line");
+    plot.clear();
+    push(6,512);
+    now+=80ms;
+    push({6,true},512);
+    check(line(10),"Rapid audio owner handoff did not leave a thin line");
+    plot.clear();
+    push(7,512);
+    push(8,512);
+    check(bar(paint(plot.source(),80,40),10),"An unmeasured device change lost its thick bar");
 }
 }
 int main() {

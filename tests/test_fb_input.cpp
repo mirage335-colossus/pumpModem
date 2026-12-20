@@ -41,7 +41,7 @@ void pointer_contract() {
     touch=finger(SDL_FINGERDOWN,window,11,1,1);input=send(touch);
     require(input&&input->x==899&&input->y==599,"unit endpoint outside framebuffer");
     SDL_Event lost{};lost.type=SDL_WINDOWEVENT;lost.window.windowID=window;lost.window.event=SDL_WINDOWEVENT_FOCUS_LOST;
-    input=send(lost);require(input&&input->type==surface::Event::Type::pointer_up,"focus loss did not release");
+    input=send(lost);require(input&&input->type==surface::Event::Type::focus_lost,"SDL did not forward focus loss");
     require(!send(finger(SDL_FINGERMOTION,window,11,.1F,.1F)),"cancelled finger resumed drag");
     auto synthetic=finger(SDL_FINGERDOWN,window,11,.5F,.5F);synthetic.tfinger.touchId=SDL_MOUSE_TOUCHID;
     require(!send(synthetic),"mouse-emulated finger accepted");
@@ -125,14 +125,14 @@ void queued_taps() {
     queue(at(SDL_FINGERDOWN,5));queue(mouse(SDL_MOUSEBUTTONDOWN,id,SDL_TOUCH_MOUSEID,box.x+10,box.y+10));
     queue(at(SDL_FINGERDOWN,1,12));queue(at(SDL_FINGERUP,1,12));queue(at(SDL_FINGERMOTION,1));
     queue(up);queue(mouse(SDL_MOUSEBUTTONUP,id,SDL_TOUCH_MOUSEID,box.x+10,box.y+10));drain();
-    require(app.field(ui::Field::fast_mode).selected=="legacy","touch did not advance modem exactly once");
+    require(app.field(ui::Field::fast_mode).selected=="matrix","touch did not advance modem exactly once");
     require(scene_text(session,"TUNE "),"motion or extra finger changed MFD bank");
     queue(at(SDL_FINGERDOWN,1));queue(at(SDL_FINGERUP,1));drain();
     require(scene_text(session,"ACTIONS "),"finger tap did not change bank");
     // A held finger loses ownership on focus loss; its trailing motion is inert.
     queue(at(SDL_FINGERDOWN,1));SDL_Event lost{};lost.type=SDL_WINDOWEVENT;lost.window.windowID=id;lost.window.event=SDL_WINDOWEVENT_FOCUS_LOST;
     queue(lost);queue(at(SDL_FINGERMOTION,5));queue(at(SDL_FINGERUP,5));drain();
-    require(scene_text(session,"TUNE ")&&app.field(ui::Field::fast_mode).selected=="legacy","cancelled gesture activated a key");
+    require(scene_text(session,"TUNE ")&&app.field(ui::Field::fast_mode).selected=="matrix","cancelled gesture activated a key");
     // Resize, then use normalized coordinates of the new right edge.
     SDL_SetWindowSize(window.get(),900,600);session.resize({900,600,{8,18}});session.tick();
     queue(at(SDL_FINGERDOWN,1));queue(at(SDL_FINGERUP,1));drain();
@@ -141,7 +141,7 @@ void queued_taps() {
     require(scene_text(session,"TUNE "),"genuine mouse no longer activates bezel");
     surface::Event help;help.type=surface::Event::Type::key;help.key=surface::Key::help;session.input(help);session.tick();
     queue(at(SDL_FINGERDOWN,5));queue(at(SDL_FINGERUP,5));drain();
-    require(app.field(ui::Field::fast_mode).selected=="legacy","modal touch activated background");
+    require(app.field(ui::Field::fast_mode).selected=="matrix","modal touch activated background");
     queue(at(SDL_FINGERDOWN,1));queue(at(SDL_FINGERUP,1));drain();
     require(!scene_text(session,"BACK"),"touch could not dismiss help");app.close();
 }

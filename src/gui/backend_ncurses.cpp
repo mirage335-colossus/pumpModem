@@ -201,15 +201,13 @@ public:
                 init_pair(3,COLOR_GREEN,-1);init_pair(4,COLOR_YELLOW,-1);init_pair(5,COLOR_RED,-1);
                 if(COLOR_PAIRS>7) {
                     const unsigned count=COLORS>=256?256:COLORS>=16?16:8;
-                    const auto auth=theme::auth_text,plain=theme::unsigned_text;
-                    init_pair(6,static_cast<short>(terminal::nearest_terminal_color({auth.red,auth.green,auth.blue},count)),COLOR_BLACK);
-                    init_pair(7,static_cast<short>(terminal::nearest_terminal_color({plain.red,plain.green,plain.blue},count)),COLOR_BLACK);
+                    init_pair(6,static_cast<short>(terminal::text_color(theme::auth_text,count)),COLOR_BLACK);
+                    init_pair(7,static_cast<short>(terminal::text_color(theme::unsigned_text,count)),COLOR_BLACK);
                 }
                 if(COLOR_PAIRS>8)init_pair(8,COLORS>=16?15:COLOR_WHITE,COLOR_BLACK);
                 if(COLOR_PAIRS>9) {
                     const unsigned count=COLORS>=256?256:COLORS>=16?16:8;
-                    const auto sent=theme::transmitted_text;
-                    init_pair(9,static_cast<short>(terminal::nearest_terminal_color({sent.red,sent.green,sent.blue},count)),COLOR_BLACK);
+                    init_pair(9,static_cast<short>(terminal::text_color(theme::transmitted_text,count)),COLOR_BLACK);
                 }
                 plot_colors_=COLORS>=256&&COLOR_PAIRS>272?256:COLORS>=8&&COLOR_PAIRS>32?16:0;
                 for(unsigned color_index=0;color_index<plot_colors_;++color_index)
@@ -595,6 +593,7 @@ private:
         if(primitive.tone==Tone::authenticated||primitive.tone==Tone::transmitted_authenticated)result|=A_UNDERLINE;
         if((primitive.tone==Tone::transmitted||primitive.tone==Tone::transmitted_authenticated)&&
            (!colors_||COLOR_PAIRS<=9||COLORS<256))result|=A_DIM;
+        if(primitive.tone==Tone::unsigned_message&&(!colors_||COLORS<16||COLOR_PAIRS<=7))result|=A_BOLD;
         if(primitive.tone==Tone::sos&&(!colors_||COLORS<16||COLOR_PAIRS<=8))result|=A_BOLD;
         if(colors_) {
             int pair=1;

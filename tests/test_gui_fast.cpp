@@ -3136,17 +3136,17 @@ void live_plot_presentation() {
     auto initial=paint(boundaries.source(B::fast_waterfall),full_bitmap_request(31,384,false,true));
     check(!red_at(initial,0,0,31),"Initial Fast capture showed a discontinuity");
     const auto stopped_revision=boundaries.revision();
-    boundaries.interrupt();
+    boundaries.interrupt(start+std::chrono::seconds(22));
     const auto stopped=paint(boundaries.source(B::fast_waterfall),full_bitmap_request(31,384,false,true));
     check(red_at(stopped,0,0,31)&&red_at(stopped,30,4,31)&&!red_at(stopped,30,5,31),
           "Stopped Fast capture did not show a full-width, five-pixel boundary");
-    boundaries.interrupt();
+    boundaries.interrupt(start+std::chrono::seconds(23));
     check(boundaries.revision()==stopped_revision+1,"Repeated stop duplicated a Fast boundary");
     auto last=std::make_shared<fast::Diagnostics>(*data);
     ++last->revision;last->samples+=512;
     boundaries.update(last,false,start+std::chrono::seconds(23));
     check(boundaries.history_size()==2,"Fast lost final samples after a stop request");
-    boundaries.begin_stream();
+    boundaries.begin_stream(start+std::chrono::seconds(23));
     auto resumed_stream=std::make_shared<fast::Diagnostics>(*data);
     resumed_stream->stream_id=20;resumed_stream->revision=1;
     boundaries.update(resumed_stream,true,start+std::chrono::seconds(24));
@@ -3164,6 +3164,43 @@ void live_plot_presentation() {
     boundaries.update(different_rate,true,start+std::chrono::seconds(26));
     check(boundaries.history_size()==1&&red_at(paint(boundaries.source(B::fast_waterfall),full_bitmap_request(31,384,false,true)),30,0,31),
           "Incompatible Fast spectrum rates were mixed or lost the boundary");
+
+    // A measured stop retains its earliest time through duplicate stop
+    // notifications, final diagnostics and stream initialization.
+    for(const auto [duration,expected]:{
+            std::pair{std::chrono::milliseconds(999),1U},
+            std::pair{std::chrono::milliseconds(1000),5U},
+            std::pair{std::chrono::milliseconds(3500),5U}}) {
+        P timed;
+        timed.update(data,true,start);
+        timed.interrupt(start+std::chrono::seconds(1));
+        auto final=std::make_shared<fast::Diagnostics>(*data);
+        ++final->revision;final->samples+=512;
+        timed.update(final,false,start+std::chrono::milliseconds(1100));
+        timed.interrupt(start+std::chrono::milliseconds(1200));
+        timed.begin_stream(start+std::chrono::milliseconds(1250));
+        auto fresh=std::make_shared<fast::Diagnostics>(*data);
+        fresh->stream_id=22;fresh->revision=1;
+        timed.update(fresh,true,start+std::chrono::seconds(1)+duration);
+        const auto image=paint(timed.source(B::fast_waterfall),full_bitmap_request(31,384,false,true));
+        for(unsigned y=0;y<384;++y)
+            check(red_at(image,0,y,31)==(y<expected)&&red_at(image,30,y,31)==(y<expected),
+                  "Fast did not preserve the measured interruption thickness");
+    }
+    P changed_rate;
+    changed_rate.update(data,true,start);
+    changed_rate.interrupt(start);
+    changed_rate.update(different_rate,true,start+std::chrono::milliseconds(80));
+    const auto changed_image=paint(changed_rate.source(B::fast_waterfall),full_bitmap_request(31,384,false,true));
+    check(changed_rate.history_size()==1&&red_at(changed_image,0,0,31)&&!red_at(changed_image,0,1,31),
+          "A sample rate change discarded the measured duration of a short stop");
+    P unknown;
+    unknown.update(data,true,start);
+    auto switched=std::make_shared<fast::Diagnostics>(*data);switched->stream_id=23;
+    unknown.update(switched,true,start+std::chrono::milliseconds(1));
+    const auto unknown_image=paint(unknown.source(B::fast_waterfall),full_bitmap_request(31,384,false,true));
+    check(red_at(unknown_image,0,4,31)&&!red_at(unknown_image,0,5,31),
+          "An unmeasured Fast stream change should retain the conservative bar");
 
     P acoustic_plots;
     auto acoustic=std::make_shared<fast::Diagnostics>(*data);

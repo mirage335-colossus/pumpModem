@@ -1,5 +1,6 @@
 #include "plots.hpp"
 #include "../theme.hpp"
+#include "../waterfall_break.hpp"
 #include "../framebuffer_font.hpp"
 #include "datapump/legacy/sos.hpp"
 #include <algorithm>
@@ -262,7 +263,7 @@ struct Waterfall::Frame {
         Clock::time_point observed;
         AudioSegment segment;
         std::uint64_t sample_end;
-        bool break_before=false;
+        unsigned break_height=0;
         std::array<float,256> bins;
     };
     // A scroll or text update only needs new coordinates. Share immutable
@@ -270,7 +271,7 @@ struct Waterfall::Frame {
     std::deque<std::shared_ptr<const Row>> rows;
     AudioSegment last_segment;
     std::uint64_t last_sample=0;
-    bool pending_break=false;
+    WaterfallBreak interruption;
     std::vector<Annotation> messages;
     Anchors anchors;
     std::vector<Placement> placement;
@@ -517,8 +518,18 @@ bool Waterfall::update(std::span<const float> samples,std::uint64_t audio_revisi
     if(!audio_new&&!state_new)return false;
     auto next=std::make_shared<Frame>(*frame_);next->active=active;next->transmitting=transmitting;
     if(audio_new) {
-        bool broken=!next->rows.empty()&&(next->pending_break||next->last_segment!=segment||
-            (timed&&next->last_sample&&first>next->last_sample+row_samples));
+        unsigned break_height=next->interruption.finish(now);
+        if(!break_height&&!next->rows.empty()) {
+            if(next->last_segment!=segment) {
+                // A direct owner handoff may skip the inactive poll. Sample
+                // clocks from different owners cannot be subtracted.
+                break_height=next->last_segment.external!=segment.external||
+                    frame_->transmitting!=transmitting
+                    ?WaterfallBreak::height(now-last_update_):theme::waterfall_break_height;
+            } else if(timed&&next->last_sample&&first>next->last_sample+row_samples) {
+                break_height=WaterfallBreak::sample_gap(first-next->last_sample-row_samples,legacy::sample_rate);
+            }
+        }
         const auto insert=[&](std::span<const float> block,std::uint64_t end) {
             std::array<std::complex<double>,512> fft{};
             for(std::size_t i=0;i<512;++i) {
@@ -538,9 +549,8 @@ bool Waterfall::update(std::span<const float> samples,std::uint64_t audio_revisi
             std::array<float,256> bins{};
             for(std::size_t i=0;i<bins.size();++i)bins[i]=static_cast<float>(20*std::log10(std::max(1e-6,std::abs(fft[i])/128.)));
             if(next->rows.size()==retained_rows)next->rows.pop_front();
-            next->rows.push_back(std::make_shared<const Frame::Row>(Frame::Row{now,segment,end,broken,bins}));
-            broken=false;
-            next->pending_break=false;
+            next->rows.push_back(std::make_shared<const Frame::Row>(Frame::Row{now,segment,end,break_height,bins}));
+            break_height=0;
             next->last_segment=segment;next->last_sample=end;
             ++next->current_row;
             if(next->offset)next->offset=std::min(next->offset+1,next->maximum());
@@ -553,7 +563,7 @@ bool Waterfall::update(std::span<const float> samples,std::uint64_t audio_revisi
     }
     // Keep the marker at the capture head until the next real spectrum
     // arrives, then attach it to that first row for history and replay.
-    if(frame_->active&&!active&&!next->rows.empty())next->pending_break=true;
+    if(frame_->active&&!active&&!next->rows.empty())next->interruption.start(now);
     frame_=std::move(next);++revision_;return true;
 }
 std::size_t Waterfall::history_size() const {return frame_->rows.size();}
@@ -757,22 +767,22 @@ BitmapSource Waterfall::source() const {
         // Compute in viewport coordinates so even a one-pixel audio hop
         // retains a visible, fixed-height bar when scrolled or repainted.
         std::vector<bool> breaks(height,false);
-        const auto mark_break=[&](int top) {
+        const auto mark_break=[&](int top,int thickness) {
             // In a very short bitmap, allow the bar to use the carrier
             // marker area so it remains visible.
-            const int head=std::min(int(marker_height),std::max(0,int(r.height)-int(theme::waterfall_break_height)));
-            if(r.height<=marker_height+theme::waterfall_break_height&&top<=marker_height+frame->row_pixels)
+            const int head=std::min(int(marker_height),std::max(0,int(r.height)-thickness));
+            if(r.height<=marker_height+thickness&&top<=marker_height+frame->row_pixels)
                 top=std::min(top,head);
             for(int y=std::max(head,top);
-                y<std::min(int(r.height),top+int(theme::waterfall_break_height));++y)
+                y<std::min(int(r.height),top+thickness);++y)
                 if(y>=int(r.damage.y)&&y<int(r.damage.y+height))breaks[unsigned(y)-r.damage.y]=true;
         };
-        if(frame->pending_break&&!frame->offset)mark_break(marker_height);
+        if(frame->interruption.pending()&&!frame->offset)mark_break(marker_height,theme::waterfall_break_height);
         const int first_age=std::max(0,frame->offset-1-int(theme::waterfall_break_height)/frame->row_pixels);
         const int last_age=std::min(int(frame->rows.size())-1,frame->offset+int(r.height)/frame->row_pixels);
         for(int age=first_age;age<=last_age;++age) {
-            if(frame->rows[frame->rows.size()-1-age]->break_before)
-                mark_break(marker_height+(age-frame->offset+1)*frame->row_pixels);
+            if(const auto pixels=frame->rows[frame->rows.size()-1-age]->break_height)
+                mark_break(marker_height+(age-frame->offset+1)*frame->row_pixels,pixels);
         }
         constexpr unsigned bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
         for(unsigned y=r.damage.y;y<r.damage.y+height;++y) {
@@ -840,7 +850,7 @@ BitmapSource Waterfall::source() const {
                             return static_cast<unsigned char>((component*coverage+127)/255);
                         };
                         ink(x,{blend(text.red),blend(text.green),blend(text.blue)},
-                            blend(sos?255:authenticated?230:200));
+                            blend(sos?255:authenticated?230:220));
                     }
                 }
             }

@@ -1,5 +1,6 @@
 #pragma once
 #include "bitmap.hpp"
+#include "theme.hpp"
 #include <array>
 #include <string>
 
@@ -45,6 +46,9 @@ inline unsigned nearest_terminal_color(TerminalRgb rgb,unsigned colors) {
         if(next<score) {best=index;score=next;}
     }
     return best;
+}
+inline unsigned text_color(theme::Rgb rgb,unsigned colors) {
+    return nearest_terminal_color({rgb.red,rgb.green,rgb.blue},colors);
 }
 inline BitmapCells bitmap_cells(const BitmapSource& source,unsigned columns,unsigned rows,
                                 unsigned colors,bool half_blocks) {

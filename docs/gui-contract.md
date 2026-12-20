@@ -29,10 +29,13 @@ locally generated text in dim orange and keep it separate from decoded input.
 Clicking the world map toggles a full-window view with the same report
 selection and filters. Escape also returns to the normal layout.
 
-Waterfalls mark interruptions with a five-pixel red stripe across the
-plot (white in monochrome). Keep the boundary with its history during
-scrolling and resizing. A repaint or an uninterrupted change of tab
-does not start a new stream.
+Waterfalls mark a stop with a five-pixel red bar across the plot (white
+in monochrome). When capture resumes, a measured interruption shorter
+than one second leaves a one-pixel line. Exactly one second, longer gaps
+and gaps of unknown duration keep the five-pixel bar. Use the first stop
+report and the first fresh row, or the missing samples on a continuous
+sample clock. Keep that width with the history when scrolling and
+resizing. A repaint or an uninterrupted tab change creates no marker.
 
 Turning Developer mode off on either developer page releases the key, stops playback and returns
 to **Console**. On [Morse practice](legacy-modem.md#morse-practice), the

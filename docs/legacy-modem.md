@@ -121,8 +121,8 @@ ordinary simplex **Transmit**. Simulation applies to the Morse tests only.
 ordinary Morse. It preserves possible Morse SOS alerts, your outgoing text and the underlying receiver work.
 Turning the option off restores retained text. Accepted signatures use blue
 `#0072B2` on black with a white outline for received messages. Ordinary
-unsigned reception uses orange `#D55E00` on black with no outline.
-Outgoing text uses dimmer orange `#BC5600`, with an outline for signed
+unsigned reception uses bright orange `#FF9900` on black with no outline.
+Outgoing text uses dimmer orange `#B05000`, with an outline for signed
 completion. The terminal uses an additional underline cue where
 glyph outlines are unavailable. Hover over authenticated chat or a waterfall
 label to read and copy its public key's short filename. The last identified
@@ -136,8 +136,10 @@ Fast or Matrix. The monitor observes the current input stream and uses the
 Legacy device when no foreground modem owns audio. It yields to live audio
 and entropy capture. It never monitors key-generation entropy. A simplex
 transmission, a device change, unavailable input or a queue overrun can leave
-a gap. A thick red bar marks a break in waterfall history. A gap
-invalidates partial decodes. Inspect the spectrum as well as
+a gap. A red bar marks the interruption. Once capture resumes, a gap
+measured at less than one second leaves a thin red line. Longer gaps and
+gaps of unknown duration keep the thick bar. A gap invalidates partial
+decodes. Inspect the spectrum as well as
 the annotations before transmitting. Unlabelled spectrum can contain traffic.
 
 FLTK and Rev provide a detached window. Web views use a popup or a separate

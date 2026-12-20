@@ -1247,8 +1247,11 @@ void sparse_waterfall_preserves_elapsed_time_and_plane() {
 void waterfall_interruptions_are_visible() {
     using namespace matrix;
     using namespace matrix_ui;
+    using namespace std::chrono_literals;
     constexpr unsigned width=64,height=80;
     constexpr std::array<unsigned char,3> red{255,0,0};
+    const auto start=Waterfall::Clock::time_point{};
+    auto now=start;
     Waterfall waterfall;
     waterfall.set_view(WaterfallView::fft_power);
     waterfall.set_zoom(4); // Show all eight cells, including the gap at cell four.
@@ -1257,7 +1260,7 @@ void waterfall_interruptions_are_visible() {
         row.first_sample=cell*cell_samples;
         row.gap_before=gap;
         row.power_db.fill(-65.f);
-        waterfall.push_live(std::move(row));
+        waterfall.push_live(std::move(row),now);
     };
     const auto count_red=[&](const BitmapImage& image) {
         unsigned rows=0;
@@ -1269,35 +1272,56 @@ void waterfall_interruptions_are_visible() {
         }
         return rows;
     };
-    waterfall.interrupt(); // No capture has started.
+    waterfall.interrupt(now); // No capture has started.
     for(unsigned i=0;i<4;++i)push(i);
     waterfall.set_replay_position(4*cell_samples);
     check(count_red(paint_waterfall(waterfall,width,height))==0,
           "Initial or continuous capture acquired a false interruption");
-    waterfall.interrupt();
+    waterfall.interrupt(now);
     check(count_red(paint_waterfall(waterfall,width,height))==theme::waterfall_break_height,
           "Stopped Matrix capture did not show a thick red boundary");
+    waterfall.interrupt(now+500ms); // Duplicate stop notifications do not restart the clock.
+    now+=999ms;
     for(unsigned i=4;i<8;++i)push(i);
     push(4); // A replacement summary must not erase the boundary.
     waterfall.set_replay_position(8*cell_samples);
-    check(count_red(paint_waterfall(waterfall,width,height))==theme::waterfall_break_height,
-          "Resumed Matrix capture lost or repeated the interruption");
+    check(count_red(paint_waterfall(waterfall,width,height))==1,
+          "A 999ms Matrix interruption lost its thin line or was repeated");
     waterfall.clear();
     for(unsigned i=0;i<8;++i)push(i,i==4);
     waterfall.set_replay_position(8*cell_samples);
     check(count_red(paint_waterfall(waterfall,width,height))==theme::waterfall_break_height,
           "A physical Matrix input gap did not appear in the waterfall");
-    waterfall.interrupt();
+    waterfall.interrupt(now);
     waterfall.clear(true); // Controller starts a new sample timeline.
+    now+=1000ms;
     push(0);
     waterfall.set_replay_position(cell_samples);
     check(count_red(paint_waterfall(waterfall,width,height))==theme::waterfall_break_height,
-          "Automatic Matrix timeline reset lost the interruption");
+          "A 1000ms Matrix interruption lost its thick bar across a timeline reset");
     waterfall.clear();
     push(0);
     waterfall.set_replay_position(cell_samples);
     check(count_red(paint_waterfall(waterfall,width,height))==0,
           "Explicit clear retained an interruption");
+
+    // A physical input gap with a known sample duration uses the sample
+    // timeline even if rows are delivered together during a replay.
+    CaptureRow after_gap;
+    after_gap.first_sample=cell_samples+static_cast<std::uint64_t>(waterfall.iq_rate()/2);
+    after_gap.gap_before=true;
+    waterfall.push_live(after_gap,now);
+    waterfall.set_replay_position(after_gap.first_sample+after_gap.sample_count);
+    check(count_red(paint_waterfall(waterfall,width,height))==1,
+          "A known short sample gap was rendered as a long interruption");
+    after_gap.first_sample=0;after_gap.gap_before=false;
+    waterfall.clear();
+    waterfall.push_live(after_gap,now);
+    after_gap.first_sample=cell_samples;after_gap.gap_before=true;
+    waterfall.push_live(after_gap,now);
+    waterfall.set_replay_position(2*cell_samples);
+    check(count_red(paint_waterfall(waterfall,width,height))==theme::waterfall_break_height,
+          "An input gap with unknown duration should retain the thick bar");
 }
 
 void waterfall_newest_row_and_physical_marker() {

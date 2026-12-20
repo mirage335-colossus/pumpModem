@@ -187,7 +187,8 @@ void bitmap_pointer_and_styled_text() {
           snapshot.find("\"begin\":8,\"end\":11,\"authenticated\":false,\"transmitted\":false,\"sos\":true")!=std::string::npos,
           "Web transcript lost the white, unauthenticated SOS range");
     check(snapshot.find("a-local-stable-key-id")==std::string::npos,"Web presentation leaked internal signer handles");
-    check(snapshot.find("\"transmitted\":\"rgb(188,86,0)\"")!=std::string::npos&&
+    check(snapshot.find("\"unsigned\":\"rgb(255,153,0)\"")!=std::string::npos&&
+          snapshot.find("\"transmitted\":\"rgb(176,80,0)\"")!=std::string::npos&&
           snapshot.find("\"begin\":12,\"end\":16,\"authenticated\":false,\"transmitted\":true")!=std::string::npos,
           "Web transcript lost its distinct transmitted color or range");
     const auto hover_target=id(snapshot,"Received and transmitted text");

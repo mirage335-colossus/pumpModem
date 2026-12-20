@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../bitmap.hpp"
+#include "../waterfall_break.hpp"
 #include "datapump/matrix/receiver.hpp"
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/observation.hpp"
@@ -32,6 +33,7 @@ struct IQSummaryBucket {
 // immutable public receive receipt and never contains transmitter expectations.
 class Waterfall {
 public:
+    using Clock = std::chrono::steady_clock;
     static constexpr std::size_t history_capacity = 512;
     static constexpr std::size_t live_viewport_rows = 128;
     struct Cursor {
@@ -41,8 +43,8 @@ public:
 
     void push(std::shared_ptr<const datapump::matrix::Receipt>);
     // Raw input observations advance the waterfall before scoring is done.
-    void push_live(datapump::matrix::CaptureRow);
-    void push_live(std::shared_ptr<const datapump::matrix::CaptureRow>);
+    void push_live(datapump::matrix::CaptureRow, Clock::time_point now=Clock::now());
+    void push_live(std::shared_ptr<const datapump::matrix::CaptureRow>, Clock::time_point now=Clock::now());
     void begin_replay(std::span<const std::shared_ptr<const datapump::matrix::CaptureRow>>);
     // Follow a paced capture using its sample clock. Manual inspection still
     // follows the selected capture row and its original detector aperture.
@@ -56,7 +58,7 @@ public:
     }
     // Mark a stopped capture. A subsequent capture starts with a visible
     // boundary even if the controller clears its old sample timeline first.
-    void interrupt();
+    void interrupt(Clock::time_point now=Clock::now());
     void clear(bool preserve_interruption = false);
     void set_view(WaterfallView);
     void set_track(WaterfallTrack);
@@ -114,6 +116,7 @@ private:
         std::optional<float> live_bin_noise_db;
         std::optional<double> live_spectrum_ceiling_db;
         std::shared_ptr<const LiveSpectrumAverage> spectrum_average;
+        unsigned break_height=0;
     };
     struct SpectrumRef {
         std::span<const float> power_db;
@@ -187,7 +190,7 @@ private:
     double carrier_guard_hz_ = 0;
     std::size_t live_spectrum_look_limit_ = 0;
     bool averaged_replay_ = false;
-    bool interrupted_ = false;
+    WaterfallBreak interruption_;
 };
 
 } // namespace datapump::gui::matrix_ui

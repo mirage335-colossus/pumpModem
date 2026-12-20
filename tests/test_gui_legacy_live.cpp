@@ -1,5 +1,6 @@
 #include "datapump/received_text.hpp"
 #include "application.hpp"
+#include "theme.hpp"
 #include "legacy/controller.hpp"
 #include "legacy/morse_suite.hpp"
 #include "legacy/practice_display.hpp"
@@ -26,6 +27,10 @@
 #include <thread>
 #include <stdexcept>
 using namespace std::chrono_literals;
+static bool unsigned_label(const unsigned char* rgb) {
+    using namespace datapump::gui;
+    return theme::Rgb{rgb[0],rgb[1],rgb[2]}==theme::unsigned_text;
+}
 namespace fixture {
 std::mutex mutex;
 std::vector<float> input,output;
@@ -748,7 +753,7 @@ void morse_suite_live() {
     bool orange=false;
     for(unsigned y=9;y<height&&!orange;++y)for(int x=x800-12;x<=x800+12&&!orange;++x) {
         const auto p=3*(std::size_t(y)*width+unsigned(x));
-        orange=pixels[p]==213&&pixels[p+1]==94&&pixels[p+2]==0;
+        orange=unsigned_label(&pixels[p]);
     }
     check(orange,"Off-channel Morse annotation was absent from the Live RX bitmap");
     rx.close();until(rx,"closing off-channel receiver",[&]{return rx.ready_to_close();});
@@ -1211,7 +1216,7 @@ void automatic_practice_display() {
                     for(unsigned yy=std::max(9,y-12);yy<std::min(height,unsigned(y+13))&&!found;++yy)
                         for(unsigned xx=130;xx<=152&&!found;++xx) {
                             const auto p=3*(std::size_t(yy)*width+xx);
-                            found=pixels[p]==213&&pixels[p+1]==94&&pixels[p+2]==0;
+                            found=unsigned_label(&pixels[p]);
                         }
                 }
             check(found,"Practice label was missing from its original audio");
@@ -1346,7 +1351,7 @@ void sidetone_device() {
     bool label=false;
     for(std::size_t i=0;i<rgb.size();i+=3) {
         const auto x=i/3%800;
-        if(x>=140&&x<=180&&rgb[i]==213&&rgb[i+1]==94&&rgb[i+2]==0)label=true;
+        if(x>=140&&x<=180&&unsigned_label(&rgb[i]))label=true;
     }
     check(label,"No decoded CW label near the practice tone");
     controller.activate(C::legacy_practice_clear);
@@ -1780,7 +1785,7 @@ void signed_live() {
     for(unsigned py=9;py<480;++py)for(unsigned px=270;px<470;++px) {
         const auto i=(py*800+px)*3;
         const auto& rgb=page.pixels();
-        if(rgb[i]==213&&rgb[i+1]==94&&rgb[i+2]==0)bands[py/120]=true;
+        if(unsigned_label(&rgb[i]))bands[py/120]=true;
     }
     check(std::ranges::all_of(bands,[](bool present){return present;}),
           "Detached attachment did not follow its audio through all four quarters of the plot");
@@ -1880,7 +1885,7 @@ void signed_mode_roundtrips() {
                     std::array<bool,4> occupied{};
                     for(unsigned y=9;y<height;++y)for(unsigned x=0;x<width;++x) {
                         const auto* p=image.pixels().data()+3*(y*width+x);
-                        if(p[0]!=213||p[1]!=94||p[2])continue;
+                        if(!unsigned_label(p))continue;
                         check(std::abs(int(x)-carrier)<=11,"One live wire spread across several waterfall lanes");
                         occupied[y*4/height]=true;
                     }

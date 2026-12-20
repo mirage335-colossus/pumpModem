@@ -554,6 +554,7 @@ void audio_reconfiguration() {
         switched.bitmap_caption(ui::Bitmap::fast_waterfall).find("Waiting")==std::string::npos;},
         "Fast interruption fixture did not start capture");
     check(red_rows().empty(),"Fast initial capture showed an interruption");
+    const auto before_stop=std::chrono::steady_clock::now();
     switched.set_selected(false);
     const auto stopped=red_rows();
     check(stopped.size()>=5&&stopped.front()==0,"Deselecting Fast did not mark the waterfall");
@@ -562,7 +563,13 @@ void audio_reconfiguration() {
     wait([&] {switched.poll();return fixture::capture_active==1&&
         switched.bitmap_title(ui::Bitmap::fast_waterfall).find("Live RX")!=std::string::npos;},
         "Fast interrupted capture did not resume");
-    check(!red_rows().empty(),"Fast resume discarded the interruption boundary");
+    // Only enforce the short side here when even the whole operation
+    // (including test scheduling) fits below the cutoff. Deterministic
+    // clock tests exercise both sides precisely.
+    const auto resumed=red_rows();
+    check(!resumed.empty(),"Fast resume discarded the interruption boundary");
+    if(std::chrono::steady_clock::now()-before_stop<1s)
+        check(resumed.size()==1,"A rapid Fast modem switch left a thick interruption bar");
     switched.close();wait([&] {return switched.ready_to_close();},"Fast interruption fixture did not close");
 }
 

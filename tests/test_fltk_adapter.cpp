@@ -481,6 +481,27 @@ void legacy_signed_copy_visibility() {
         require(blue&&white&&orange,"Verified Legacy copy lacks visible blue text, white outline, or preceding public wire");
         window.hide();
     }
+    // Keep the four roles together in a compact, legible native capture.
+    Fl_Double_Window window(480,180,"Legacy transcript colors");
+    auto* editor=new NativeEditor;
+    editor->resize(10,10,460,160);editor->textsize(18);editor->read_only=true;
+    window.end();theme::apply_widgets(window);window.show();Fl::check();
+    legacy_ui::TextPresentation presentation;
+    ui::FieldState transcript,draft;
+    legacy::Snapshot snapshot;
+    snapshot.events={{1,false,"Received plain text\n",{}},
+                     {2,true,"Transmitted plain text\n",{}},
+                     {3,false,"Verified received text\n","test-signer"},
+                     {4,true,"Verified transmitted text\n","local-signer"}};
+    require(presentation.update(snapshot,transcript,draft),"Legacy color sample was not presented");
+    editor->apply(transcript.text,transcript.text_cursor_end_revision,transcript.text_history_revision);
+    editor->apply_styles(true,transcript.spans);
+    require(buffer_text(*editor->buffer())==transcript.text&&transcript.spans.size()==4&&
+        !transcript.spans[0].transmitted&&transcript.spans[1].transmitted&&
+        !transcript.spans[2].transmitted&&transcript.spans[3].transmitted,
+        "Legacy color sample lost the direction or signer");
+    capture_fast_layout(window,"legacy-transcript-colors");
+    window.hide();
 }
 void styled_transcript_and_pointer() {
     theme::apply_palette(true);

@@ -60,6 +60,35 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Short interruptions and message brightness, 20 December 2026
+
+The [Fast](../tests/test_gui_fast.cpp), [Matrix](../tests/test_gui_matrix.cpp)
+and [Legacy](../tests/test_gui_legacy_plots.cpp) waterfall checks use a
+controlled clock. A 999 ms stop followed by fresh samples left one red
+pixel row. At 1,000 ms the bar kept its five rows. Tests also cover
+duplicate stop reports, PCM gaps, history, resize and replacing a Matrix
+spectrum summary. A pending stop stays thick until new data establishes
+the duration. This measures the observed break in displayed capture.
+Device and GUI latency can affect that interval.
+
+The [FLTK capture](../tests/test_fltk_adapter.cpp) showed both directions
+together with their signed copies. Using the
+[W3C relative luminance calculation](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html),
+the ordinary text contrast on black changed from 5.43 to 9.81 for reception
+and from 4.47 to 3.99 for transmission. The dimmer outgoing text is below
+the 4.5 to 1 guideline for ordinary small text. These figures describe the
+solid RGB colors. Terminal palettes and antialiased strokes can differ.
+
+Legacy passed 43/43, shared contracts 26/26, frontends 15/15 and the
+supplemental web and GUI selection 9/9. The full Fast and Matrix GUI tests
+passed in sequence. Fast mock audio reconfiguration and the Rev shared
+widget probe also passed. The SDL input test initially
+expected a pointer release instead of the dedicated focus-loss event,
+then expected Legacy after one step from Fast. The corrected test checks
+focus loss, cancelled drags and the current Fast to Matrix transition.
+The 16-color mapping was tested on Linux. Native Windows rendering and
+physical device timing were not tested.
+
 ### Monitor, loopback and waterfall continuity, 20 December 2026
 
 The [dial checks](../tests/test_legacy_frequencies.cpp) cover 16 WSPR,

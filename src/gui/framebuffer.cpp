@@ -50,9 +50,9 @@ theme::Rgb foreground(surface::Tone tone,bool color,bool enabled) {
     case surface::Tone::alert:return color?theme::alert_tint:theme::text_rgb(false);
     case surface::Tone::discouraged:return theme::discouraged_rgb(color);
     case surface::Tone::authenticated:return color?theme::auth_text:theme::grayscale(theme::text);
-    case surface::Tone::unsigned_message:return color?theme::unsigned_text:theme::grayscale(theme::muted);
+    case surface::Tone::unsigned_message:return color?theme::unsigned_text:theme::grayscale(theme::color_text);
     case surface::Tone::transmitted:case surface::Tone::transmitted_authenticated:
-        return color?theme::transmitted_text:theme::grayscale(120);
+        return color?theme::transmitted_text:theme::grayscale(112);
     case surface::Tone::sos:return theme::sos_text;
     case surface::Tone::inverse:return theme::grayscale(theme::background);
     case surface::Tone::normal:return theme::text_rgb(color);

@@ -712,12 +712,12 @@ void Waterfall::append_iq_summary(const matrix::CaptureRow& capture) {
     live_iq_summary_last_end_=std::max(live_iq_summary_last_end_,capture.first_sample+capture.sample_count);
 }
 
-void Waterfall::push_live(matrix::CaptureRow capture) {
+void Waterfall::push_live(matrix::CaptureRow capture, Clock::time_point now) {
     capture.sample_count=std::min(capture.sample_count,capture.iq.size());
-    push_live(std::make_shared<const matrix::CaptureRow>(std::move(capture)));
+    push_live(std::make_shared<const matrix::CaptureRow>(std::move(capture)),now);
 }
 
-void Waterfall::push_live(std::shared_ptr<const matrix::CaptureRow> capture) {
+void Waterfall::push_live(std::shared_ptr<const matrix::CaptureRow> capture, Clock::time_point now) {
     if(!capture||!capture->sample_count||capture->sample_count>capture->iq.size()||
        capture->first_sample>std::numeric_limits<std::uint64_t>::max()-capture->sample_count)return;
     if (capture->wide_power_db.empty()) {
@@ -741,6 +741,8 @@ void Waterfall::push_live(std::shared_ptr<const matrix::CaptureRow> capture) {
                 marked->gap_before=true;
                 capture=std::move(marked);
             }
+            if(capture->gap_before&&!duplicate->break_height)
+                duplicate->break_height=theme::waterfall_break_height;
             duplicate->capture = std::move(capture);
             reset_iq_summary();
             for(const auto& row:live_rows_)append_iq_summary(*row.capture);
@@ -756,13 +758,25 @@ void Waterfall::push_live(std::shared_ptr<const matrix::CaptureRow> capture) {
         }
     }
     if (live_rows_.empty() || capture_sample > live_rows_.back().capture->first_sample) {
-        if(interrupted_) {
+        unsigned break_height=interruption_.finish(now);
+        if(break_height) {
             auto marked=std::make_shared<matrix::CaptureRow>(*capture);
             marked->gap_before=true;
             capture=std::move(marked);
-            interrupted_=false;
+        } else if(capture->gap_before) {
+            // Physical gaps can be measured on a continuous sample timeline.
+            // A sparse snapshot or a restarted clock provides no such duration.
+            break_height=theme::waterfall_break_height;
+            if(!live_rows_.empty()) {
+                const auto& previous=*live_rows_.back().capture;
+                const auto previous_end=previous.first_sample+previous.sample_count;
+                if(!previous.snapshot_step_samples&&!capture->snapshot_step_samples&&capture_sample>previous_end) {
+                    break_height=WaterfallBreak::sample_gap(capture_sample-previous_end,iq_rate());
+                }
+            }
         }
         LiveRow row{std::move(capture), {}, 0, {}, {}, {}};
+        row.break_height=break_height;
         calibrate_live_spectrum(row, live_rows_);
         live_rows_.push_back(std::move(row));
         appended = true;
@@ -832,12 +846,12 @@ void Waterfall::begin_replay(std::span<const std::shared_ptr<const matrix::Captu
     }
 }
 
-void Waterfall::interrupt() {
-    if(!live_rows_.empty())interrupted_=true;
+void Waterfall::interrupt(Clock::time_point now) {
+    if(!live_rows_.empty())interruption_.start(now);
 }
 
 void Waterfall::clear(bool preserve_interruption) {
-    if(!preserve_interruption)interrupted_=false;
+    if(!preserve_interruption)interruption_.reset();
     rows_.clear();
     replay_receipts_.clear();
     live_rows_.clear();
@@ -1780,6 +1794,7 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
                                 profile_.has_value() && carrier_band_visible_ && !explicit_position_range_) :
         CaptureBins{position_begin_, position_count_, matrix::first_bin};
     std::vector<std::shared_ptr<const matrix::CaptureRow>> captures;
+    std::vector<std::pair<std::uint64_t,unsigned>> boundaries;
     std::vector<SpectrumRow> spectra;
     const auto oldest = std::lower_bound(live_rows_.begin(),live_rows_.end(),first,
         [](const LiveRow& row,std::uint64_t sample) {
@@ -1789,6 +1804,8 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
         const auto& capture = row->capture;
         if (capture->first_sample >= end && !(receiving && averaged)) break;
         if (capture->first_sample < end) captures.push_back(capture);
+        if (row->break_height && capture->first_sample < end)
+            boundaries.emplace_back(capture->first_sample,row->break_height);
         if (!selected_spectrum) continue;
         auto spectrum = receive_spectrum(*row);
         if (!spectrum) continue;
@@ -1814,9 +1831,9 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
         return false;
     });
     if(sought)scores.push_back(*sought);
-    return BitmapSource([captures=std::move(captures),spectra=std::move(spectra),scores=std::move(scores),
+    return BitmapSource([captures=std::move(captures),boundaries=std::move(boundaries),spectra=std::move(spectra),scores=std::move(scores),
                          view,track,follow,bins,profile,first,end,duration,raw_view,receiving,spectrum_range,
-                         raw_ceiling,fft_samples,interrupted=interrupted_]
+                         raw_ceiling,fft_samples,interrupted=interruption_.pending()]
         (const BitmapRequest& request, const BitmapSink& sink, bool color_enabled) {
         if (!request.width || !request.height || !request.damage.width || !request.damage.height || !duration) return;
         if (request.width > maximum_dimension || request.height > maximum_dimension)
@@ -1843,17 +1860,17 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
         // Draw boundaries in display pixels so even a short capture cell
         // remains visible at large time scales and on partial redraws.
         std::vector<bool> breaks(height);
-        const auto mark_break=[&](unsigned start) {
-            const auto thickness=std::min(request.height,theme::waterfall_break_height);
+        const auto mark_break=[&](unsigned start,unsigned thickness) {
+            thickness=std::min(request.height,thickness);
             start=std::min(start,request.height-thickness);
             for(auto y=std::max(start,request.damage.y);
                 y<std::min(start+thickness,request.damage.y+height);++y)
                 breaks[y-request.damage.y]=true;
         };
-        for(const auto& capture:captures)
-            if(capture->gap_before&&capture->first_sample>=first&&capture->first_sample<end)
-                mark_break(static_cast<unsigned>(std::floor(y_at(capture->first_sample))));
-        if(interrupted&&follow&&end)mark_break(request.height);
+        for(const auto& [sample,thickness]:boundaries)
+            if(sample>=first&&sample<end)
+                mark_break(static_cast<unsigned>(std::floor(y_at(sample))),thickness);
+        if(interrupted&&follow&&end)mark_break(request.height,theme::waterfall_break_height);
         for(const auto& capture:captures) {
             const auto [y0,y1]=pixels(capture->first_sample,capture->first_sample+capture->sample_count);
             for(auto y=std::max(y0,request.damage.y);y<std::min(y1,request.damage.y+height);++y) {

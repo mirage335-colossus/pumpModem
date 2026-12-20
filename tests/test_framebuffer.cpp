@@ -29,7 +29,7 @@ void authenticated_text_colors() {
     frame=renderer.render(scene);unsigned orange=0;white=0;
     for(unsigned y=0;y<frame->height;++y)for(unsigned x=0;x<frame->width;++x) {
         const auto p=at(*frame,x,y);
-        if(p==std::array<unsigned,4>{213,94,0,255})++orange;
+        if(p==std::array<unsigned,4>{255,153,0,255})++orange;
         if(p==std::array<unsigned,4>{255,255,255,255})++white;
     }
     require(orange&&!white,"unsigned text acquired an authentication outline");
@@ -38,8 +38,8 @@ void authenticated_text_colors() {
     unsigned sent=0;
     for(unsigned y=0;y<frame->height;++y)for(unsigned x=0;x<frame->width;++x) {
         const auto p=at(*frame,x,y);
-        if(p==std::array<unsigned,4>{188,86,0,255})++sent;
-        require(p!=std::array<unsigned,4>{213,94,0,255},"Transmitted text used the received color");
+        if(p==std::array<unsigned,4>{176,80,0,255})++sent;
+        require(p!=std::array<unsigned,4>{255,153,0,255},"Transmitted text used the received color");
     }
     require(sent==orange,"Transmitted text lost its dim orange glyphs");
     scene.primitives[0].tone=surface::Tone::sos;

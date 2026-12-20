@@ -68,6 +68,12 @@ void colored_samples() {
     check(terminal::nearest_terminal_color({255,0,0},16)==9,"ANSI bright red mapping changed");
     check(terminal::nearest_terminal_color({0,255,255},16)==14,"ANSI bright cyan mapping changed");
     check(terminal::nearest_terminal_color({0,0,8},16)!=0,"Weak color samples became invisible black glyphs");
+    for(const auto count:{16U,256U}) {
+        const auto rx=terminal::terminal_color(terminal::text_color(theme::unsigned_text,count));
+        const auto tx=terminal::terminal_color(terminal::text_color(theme::transmitted_text,count));
+        check(rx.red>tx.red&&rx.green>tx.green&&rx.blue==0&&tx.blue==0,
+              "Terminal palette lost the brightness difference between received and sent text");
+    }
     const auto gray=terminal::nearest_terminal_color({98,98,98},256);
     check(gray>=232&&gray<256,"256-color gray ramp was not used");
     bool rejected=false;

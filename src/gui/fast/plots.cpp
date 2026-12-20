@@ -1,5 +1,6 @@
 #include "plots.hpp"
 #include "../theme.hpp"
+#include "../waterfall_break.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -73,14 +74,21 @@ void paint_rows(const BitmapRequest& request,const BitmapSink& sink,bool color,S
 struct FastPlots::Frame {
     struct Row {
         std::array<float,256> bins;
-        bool break_before=false;
+        unsigned break_before=0;
     };
     std::shared_ptr<const fast::Diagnostics> diagnostics;
     std::vector<Row> history;
     std::uint32_t history_rate=0;
     std::uint64_t history_stream=0;
-    bool active=false,stale=false,pending_break=false;
+    WaterfallBreak gap;
+    bool active=false,stale=false,unknown_gap=false;
     double extent=1.5;
+    void mark_unmeasured(Clock::time_point now) {
+        // A new clock or axis cannot tell us the duration of a gap, but
+        // it need not discard the time of an explicit stop either.
+        if(history.empty()||gap.pending())return;
+        gap.start(now);unknown_gap=true;
+    }
 };
 bool owns(B id) {return id==B::fast_waveform||id==B::fast_waterfall||id==B::fast_constellation||id==B::fast_qr;}
 FastPlots::FastPlots():frame_(std::make_shared<Frame>()) {}
@@ -88,18 +96,18 @@ void FastPlots::reset() {
     if(frame_->diagnostics)ignored_stream_=frame_->diagnostics->stream_id;
     frame_=std::make_shared<Frame>();++revision_;
 }
-void FastPlots::interrupt() {
-    if(frame_->history.empty()||frame_->pending_break)return;
+void FastPlots::interrupt(Clock::time_point now) {
+    if(frame_->history.empty()||frame_->gap.pending())return;
     auto next=std::make_shared<Frame>(*frame_);
-    next->pending_break=true;
+    next->gap.start(now);
     frame_=std::move(next);++revision_;
 }
-void FastPlots::begin_stream() {
+void FastPlots::begin_stream(Clock::time_point now) {
     // Session startup may happen between polls, so record the stop here as
     // well. Ignore any late diagnostics from the previous session.
     if(frame_->diagnostics)ignored_stream_=frame_->diagnostics->stream_id;
     auto next=std::make_shared<Frame>(*frame_);
-    next->pending_break=next->pending_break||!next->history.empty();
+    next->mark_unmeasured(now);
     next->diagnostics.reset();next->active=false;next->stale=false;
     frame_=std::move(next);++revision_;
 }
@@ -114,12 +122,12 @@ bool FastPlots::update(std::shared_ptr<const fast::Diagnostics> diagnostics,bool
     if(!received&&frame_->active==active&&frame_->stale==stale)return false;
     auto next=std::make_shared<Frame>(*frame_);next->active=active;next->stale=stale;
     if(received) {
-        if(previous&&previous->stream_id!=diagnostics->stream_id&&!next->history.empty())
-            next->pending_break=true;
+        if(previous&&previous->stream_id!=diagnostics->stream_id)next->mark_unmeasured(now);
         // Different rates use different frequency axes. Do not mix their
         // bins in one plot; retain the boundary as the first new row.
         if(next->history_rate&&next->history_rate!=diagnostics->sample_rate&&!next->history.empty()) {
-            next->history.clear();next->pending_break=true;
+            next->mark_unmeasured(now);
+            next->history.clear();
         }
         next->diagnostics=std::move(diagnostics);
         if(next->diagnostics->spectrum_valid&&(!previous||previous->stream_id!=next->diagnostics->stream_id||
@@ -129,10 +137,15 @@ bool FastPlots::update(std::shared_ptr<const fast::Diagnostics> diagnostics,bool
             // boundary at the head until the next capture contributes a row.
             const bool resumed=next->history.empty()||next->history_stream!=next->diagnostics->stream_id||
                                (active&&!frame_->active);
-            next->history.push_back({next->diagnostics->spectrum_db,next->pending_break&&resumed});
+            unsigned gap_height=0;
+            if(resumed&&next->gap.pending()) {
+                gap_height=next->gap.finish(now);
+                if(next->unknown_gap)gap_height=theme::waterfall_break_height;
+                next->unknown_gap=false;
+            }
+            next->history.push_back({next->diagnostics->spectrum_db,gap_height});
             next->history_rate=next->diagnostics->sample_rate;
             next->history_stream=next->diagnostics->stream_id;
-            if(resumed)next->pending_break=false;
         }
         const bool input=symbol_view(*next->diagnostics)==SymbolView::input;
         next->extent=input?1e-6:1.5;
@@ -143,7 +156,7 @@ bool FastPlots::update(std::shared_ptr<const fast::Diagnostics> diagnostics,bool
     }
     // The final published samples may arrive in the same poll that reports
     // the stop. Put the boundary after them.
-    if(!active&&frame_->active&&!next->history.empty())next->pending_break=true;
+    if(!active&&frame_->active&&!next->history.empty())next->gap.start(now);
     frame_=std::move(next);++revision_;return true;
 }
 std::size_t FastPlots::history_size() const {return frame_->history.size();}
@@ -216,14 +229,15 @@ BitmapSource FastPlots::source(B id) const {
         const auto& d=frame->diagnostics;
         std::vector<bool> break_rows(id==B::fast_waterfall?request.height:0,false);
         if(id==B::fast_waterfall) {
-            const auto height=std::min(request.height,theme::waterfall_break_height);
-            const auto mark=[&](unsigned top) {
+            const auto mark=[&](unsigned top,unsigned thickness) {
+                const auto height=std::min(request.height,thickness);
                 for(unsigned y=top;y<request.height&&y-top<height;++y)break_rows[y]=true;
             };
-            if(frame->pending_break)mark(0);
+            if(frame->gap.pending())mark(0,theme::waterfall_break_height);
             for(std::size_t age=0;age<frame->history.size();++age)
                 if(frame->history[frame->history.size()-1-age].break_before)
-                    mark(static_cast<unsigned>(age*request.height/history_capacity));
+                    mark(static_cast<unsigned>(age*request.height/history_capacity),
+                         frame->history[frame->history.size()-1-age].break_before);
         }
         const bool fsk=d&&d->fsk&&id==B::fast_constellation;
         const unsigned tones=fsk?(d->constellation==4?4U:2U):0;

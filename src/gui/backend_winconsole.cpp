@@ -275,16 +275,18 @@ private:
             if(primitive.tone==Tone::caution)color=11;
             if(primitive.tone==Tone::negative||primitive.tone==Tone::alert)color=9;
             if(primitive.tone==Tone::discouraged)color=1;
-            if(primitive.tone==Tone::authenticated)color=9;
-            if(primitive.tone==Tone::unsigned_message)color=6;
         }
+        const bool sent=primitive.tone==Tone::transmitted||primitive.tone==Tone::transmitted_authenticated;
+        if(primitive.tone==Tone::authenticated)color=colors_?terminal::text_color(theme::auth_text,16):15;
+        if(primitive.tone==Tone::unsigned_message)color=colors_?terminal::text_color(theme::unsigned_text,16):15;
+        if(sent)color=colors_?terminal::text_color(theme::transmitted_text,16):7;
         if(primitive.tone==Tone::sos)color=15;
         if(!primitive.enabled||primitive.tone==Tone::muted)color=8;
         if(!colors_&&primitive.tone==Tone::discouraged)color=8;
-        if((primitive.focused||primitive.bold)&&primitive.tone!=Tone::discouraged)color|=8;
+        if((primitive.focused||primitive.bold)&&primitive.tone!=Tone::discouraged&&!sent)color|=8;
         auto result=color_attribute(color);
 #ifdef COMMON_LVB_UNDERSCORE
-        if(primitive.tone==Tone::authenticated)result|=COMMON_LVB_UNDERSCORE;
+        if(primitive.tone==Tone::authenticated||primitive.tone==Tone::transmitted_authenticated)result|=COMMON_LVB_UNDERSCORE;
 #endif
         if(primitive.tone==Tone::inverse||
            ((primitive.focused||primitive.selected)&&primitive.tone!=Tone::discouraged))result=reverse_attribute(result);

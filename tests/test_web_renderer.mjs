@@ -260,21 +260,21 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
 {
     const events=[],r=new Renderer(doc.root,e=>events.push(e));
     const styled={...control,text:'éCQ<script>SOS TX',readOnly:true,styledText:true,cursorEnd:'7',
-        textPalette:{authenticated:'rgb(0,114,178)',unsigned:'rgb(213,94,0)',transmitted:'rgb(188,86,0)',background:'rgb(0,0,0)',outline:'rgb(255,255,255)',sos:'rgb(255,255,255)'},
+        textPalette:{authenticated:'rgb(0,114,178)',unsigned:'rgb(255,153,0)',transmitted:'rgb(176,80,0)',background:'rgb(0,0,0)',outline:'rgb(255,255,255)',sos:'rgb(255,255,255)'},
         spans:[{begin:0,end:2,transmitted:true},{begin:2,end:4,authenticated:true},{begin:4,end:12,authenticated:false},
             {begin:12,end:15,sos:true},{begin:16,end:18,transmitted:true,authenticated:true}]};
     r.apply({...snapshot,controls:[styled]});const view=r.views.get('1'),parts=view.input.children;
-    assert.equal(parts[0].style.color,'rgb(188,86,0)');
+    assert.equal(parts[0].style.color,'rgb(176,80,0)');
     parts[0].dispatch('pointerenter');assert.equal(events.length,0,'Transmitted text emitted signer hover');
     assert.equal(parts.map(part=>part.textContent).join(''),styled.text);
     assert.equal(parts[1].style.color,'rgb(0,114,178)');assert.match(parts[1].style.textShadow,/rgb\(255,255,255\)/);
-    assert.equal(parts[2].style.color,'rgb(213,94,0)');assert.equal(parts[2].style.textShadow,undefined);
+    assert.equal(parts[2].style.color,'rgb(255,153,0)');assert.equal(parts[2].style.textShadow,undefined);
     parts[1].dispatch('pointerenter');assert.deepEqual([events[0].kind,events[0].amount,events[0].value],[eventKinds.text_hover,2,'7']);
     assert.equal(parts[3].style.color,'rgb(255,255,255)');assert.equal(parts[3].style.textShadow,undefined);
     assert.equal(view.input.style.backgroundColor,'rgb(0,0,0)');
     parts[3].dispatch('pointerenter');assert.deepEqual([events[1].kind,events[1].amount,events[1].value],[eventKinds.text_hover,12,'7']);
     const signedTx=parts[5];
-    assert.equal(signedTx.style.color,'rgb(188,86,0)');assert.match(signedTx.style.textShadow,/rgb\(255,255,255\)/);
+    assert.equal(signedTx.style.color,'rgb(176,80,0)');assert.match(signedTx.style.textShadow,/rgb\(255,255,255\)/);
     signedTx.dispatch('pointerenter');assert.deepEqual([events[2].kind,events[2].amount],[eventKinds.text_hover,16]);
     const old=parts[1],oldSos=parts[3];r.apply({...snapshot,controls:[{...styled,text:'new',cursorEnd:'8',spans:[]}]});
     old.dispatch('pointerenter');oldSos.dispatch('pointerenter');
