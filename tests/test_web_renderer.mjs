@@ -17,9 +17,22 @@ class Node {
     insertBefore(node,before){node.remove();const at=before?this.children.indexOf(before):-1;if(at<0)this.children.push(node);else this.children.splice(at,0,node);node.parentNode=this;}
     remove(){if(this.parentNode){this.detachments=(this.detachments||0)+1;this.parentNode.children=this.parentNode.children.filter(n=>n!==this);this.parentNode=null;}}
     replaceChildren(...nodes){for(const n of this.children)n.parentNode=null;this.children=[];this.append(...nodes);}
-    addEventListener(type,fn){(this.listeners[type]??=[]).push(fn);}
-    removeEventListener(type,fn){this.listeners[type]=(this.listeners[type]||[]).filter(f=>f!==fn);}
-    dispatch(type,extra={}){const event={target:this,preventDefault(){this.prevented=true;},...extra};for(const fn of this.listeners[type]||[])fn(event);return event;}
+    addEventListener(type,fn,capture){const k=capture===true?'capture:'+type:type;(this.listeners[k]??=[]).push(fn);}
+    removeEventListener(type,fn,capture){const k=capture===true?'capture:'+type:type;this.listeners[k]=(this.listeners[k]||[]).filter(f=>f!==fn);}
+    dispatch(type,extra={}){
+        const event={target:this,preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;},...extra};
+        const path=[this];
+        for(let node=this.parentNode;node;node=node.parentNode)path.push(node);
+        for(const node of [...path].reverse()) {
+            for(const fn of node.listeners['capture:'+type]||[])fn(event);
+            if(event.stopped)return event;
+        }
+        for(const node of path) {
+            for(const fn of node.listeners[type]||[])fn(event);
+            if(event.stopped||!extra.bubbles)break;
+        }
+        return event;
+    }
     focus(){this.ownerDocument.activeElement=this;}
     blur(){if(this.ownerDocument.activeElement===this)this.ownerDocument.activeElement=null;}
     getBoundingClientRect(){return {height:this.ownerDocument.measureText?.(this)||0};}
@@ -82,6 +95,58 @@ for(const count of [1,255,256,257,640*320]) {
 const sent=[];let renderer;
 const control={id:'1',kind:'text',label:'Generic extension',help:'<img src=x>',enabled:true,stretch:1,multiline:true,readOnly:false,byteLimit:128,history:'0',cursorEnd:'0',text:'<script>literal</script>',options:[],submitEnter:false,submitCtrlEnter:true};
 const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],controls:[control],overlay:[],document:null,service:null,layers:{showBackground:true,enableBackground:true,showOverlay:false,enableOverlay:false}};
+// Arrow edges belong to the focused window, and are withdrawn on input loss.
+{
+    const listeners=new Map(),timers=new Map();let timerId=0;
+    const win={
+        addEventListener:(type,fn)=>listeners.set(type,fn),
+        removeEventListener:(type)=>listeners.delete(type),
+        setInterval:fn=>{timers.set(++timerId,fn);return timerId;},
+        clearInterval:id=>timers.delete(id),
+        fire:(type,event={})=>listeners.get(type)?.(event)
+    };
+    const document={createElement(tag){return new Node(this,tag);},defaultView:win};
+    document.root=new Node(document,'root');const events=[];
+    const r=new Renderer(document.root,e=>events.push(e));
+    const apply=extra=>r.apply({...snapshot,keyEdgesActive:true,...extra});
+    const key=(type,extra={})=>document.root.dispatch(type,{key:'ArrowUp',...extra});
+    apply();
+    assert.equal(key('keydown').prevented,true);
+    assert.equal(key('keydown',{repeat:true}).prevented,true);
+    assert.deepEqual(events.map(e=>[e.kind,e.amount,e.checked]),[[eventKinds.key_edge,7,true]]);
+    [...timers.values()][0]();assert.equal(events.at(-1).kind,eventKinds.key_heartbeat);
+    assert.equal(key('keyup',{shiftKey:true}).prevented,true);
+    assert.deepEqual([events.at(-1).kind,events.at(-1).checked],[eventKinds.key_edge,false]);
+    // The session remains live after key-up, since a mark may be latched.
+    win.fire('blur');assert.equal(events.at(-1).kind,eventKinds.release_keys);assert.equal(timers.size,0);
+    const count=events.length;
+    key('keyup');key('keydown',{ctrlKey:true});
+    key('keydown',{target:new Node(document,'textarea')});
+    assert.equal(events.length,count,'Editing or modified keys were intercepted');
+    const choice=new Node(document,'select');choice.matches=()=>true;
+    key('keydown',{target:choice});assert.equal(events.length,count,'Open choice was intercepted');
+    choice.matches=()=>false;
+    key('keydown',{target:choice});assert.equal(events.at(-1).kind,eventKinds.key_edge);
+    win.fire('pagehide');assert.equal(events.at(-1).kind,eventKinds.release_keys);
+    key('keydown',{key:'ArrowLeft'});apply({keyEdgesActive:false});
+    assert.equal(events.at(-1).kind,eventKinds.release_keys);
+    assert.equal(key('keydown').prevented,undefined,'Inactive page intercepted arrow');
+    const scroll={id:'9',kind:'scrollbar',label:'History',enabled:true,click:true,scroll:{position:10,maximum:30,page:5}};
+    apply({controls:[scroll]});
+    const history=r.views.get(scroll.id).input;
+    history.focus();events.length=0;
+    history.dispatch('keydown',{key:'ArrowUp',bubbles:true});
+    history.dispatch('keyup',{key:'ArrowUp',bubbles:true});
+    assert.deepEqual(events.map(e=>e.kind),[eventKinds.key_edge,eventKinds.key_edge],
+        'An arrow also scrolled the focused practice history');
+    apply({controls:[scroll],keyEdgesActive:false});events.length=0;
+    history.dispatch('keydown',{key:'ArrowUp',bubbles:true});
+    assert.deepEqual(events.map(e=>[e.kind,e.amount]),[[eventKinds.scroll,9]],
+        'Arrow navigation was lost outside practice');
+    apply();key('keydown',{key:'ArrowDown'});r.destroy();
+    assert.equal(events.at(-1).kind,eventKinds.release_keys);
+    assert.equal(timers.size,0);assert.equal(listeners.size,0);
+}
 // Momentary controls release on every input-loss path, including withdrawal.
 {
     const events=[],r=new Renderer(doc.root,e=>events.push(e));

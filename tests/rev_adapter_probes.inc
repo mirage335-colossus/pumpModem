@@ -1870,4 +1870,40 @@
             throw std::runtime_error("Rev file prompt did not consume shared path policy and wording");
         dialog_result=ui::ServiceResult{2,true,{},{}};process_services();
         focus_control(nullptr);
+        verify_practice_arrows();
+    }
+
+    void verify_practice_arrows() {
+        const auto old_page=application.page();
+        const auto old_mode=application.field(ui::Field::fast_mode).selected;
+        const auto old_developer=application.field(ui::Field::developer_mode).checked;
+        application.select(ui::Field::fast_mode,"legacy");
+        application.toggle(ui::Field::developer_mode,true);
+        select_page(ui::Page::legacy_practice);apply();
+        const auto edge=[this](const char* name,bool down) {
+            re::Event event;event.keyboard.key=name;
+            if(down)keyDown(event);else keyUp(event);
+        };
+        const auto status=[this] {return application.field(ui::Field::legacy_practice_status).text;};
+        edge("down",true);
+        if(!status().starts_with("Key down"))throw std::runtime_error("Rev practice Down did not key");
+        edge("down",false);
+        if(!status().starts_with("Key up"))throw std::runtime_error("Rev practice Down release did not unkey");
+        edge("up",true);
+        if(!status().starts_with("Key up"))throw std::runtime_error("Rev inverted key did not mute");
+        edge("up",false);
+        if(!status().starts_with("Key down"))throw std::runtime_error("Rev inverted key did not resume");
+        edge("down",true);
+        // Rev retains the Down state when a different arrow is released.
+        edge("left",true);
+        re::Event left_release;left_release.keyboard.key="left";
+        left_release.keyboard.arrows.down.id=1;left_release.keyboard.arrows.left.id=-1;
+        keyUp(left_release);
+        if(!status().starts_with("Key down"))throw std::runtime_error("Rev arrow release lifted another key");
+        edge("down",false);
+        application.release_keys();
+        if(!status().starts_with("Key up"))throw std::runtime_error("Rev practice remained keyed");
+        application.select(ui::Field::fast_mode,old_mode);
+        application.toggle(ui::Field::developer_mode,old_developer);
+        select_page(old_page);apply();
     }

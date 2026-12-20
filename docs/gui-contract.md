@@ -19,7 +19,12 @@ starting a session with a different key. Robust Modem is retired. See the
 Legacy has **Console**, **Web of trust**, **World map** and **Frequencies**
 tabs. **Developer mode** adds **Morse practice** and **Test suites**.
 Turning it off on either page releases the key, stops playback and returns
-to **Console**. The alphabet test shares the practice pitch and output.
+to **Console**. On [Morse practice](legacy-modem.md#morse-practice), the
+focused main window routes unmodified arrow presses and releases to the
+shared keyer before widget navigation. Drop repeat presses, accept a held
+key's release even if modifiers change, and cancel held and inverted keys
+on focus loss. Never install a desktop-wide shortcut. The alphabet test
+shares the practice pitch and output.
 The [Morse suite](legacy-modem.md#test-the-morse-receiver) defaults to
 silent accelerated **Simulation**. **Live loopback** uses the physical
 practice output and Console input. Each displays decoded audio separately

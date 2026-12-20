@@ -157,6 +157,12 @@ validated against the current declarations and capabilities before dispatch.
 Delayed edits, duplicate action delivery, revoked services and old-generation
 callbacks must not replay transmission or restore withdrawn content.
 
+When a snapshot enables arrow keying (`keyEdgesActive`), the focused
+practice page sends individual key edges. The renderer releases them on
+blur, hiding or page exit. A one-second heartbeat lets the native bridge
+cancel a sustained mark after three seconds without client contact.
+Reconnecting or receiving a late heartbeat cannot restart a mark.
+
 Local session snapshots and events carry the checked protocol/schema version.
 The package manifest records application asset hashes for host deployment checks.
 A UI reconnect obtains a complete snapshot and withdraws pending file services;

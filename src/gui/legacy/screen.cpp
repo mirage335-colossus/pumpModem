@@ -224,7 +224,8 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::legacy_practice_device,"Practice output · speakers or headphones only",Slot::legacy_practice_device,Page::legacy_practice),
         placed(Kind::toggle,Field::legacy_practice_audio,"Local sidetone",Slot::legacy_practice_audio,Page::legacy_practice,
             "Check the output before enabling sound. Audio sent to a radio or picked up by its microphone could trigger VOX."),
-        placed(Kind::label,Field::count,"Focus the key and hold Space or press the key with the mouse. Keep VOX off during practice.",Slot::legacy_practice_help,Page::legacy_practice),
+        placed(Kind::label,Field::count,"Left dot  ·  Right dash  ·  Down straight key  ·  Up inverted (hold to mute, Down exits)  ·  Keep VOX off",
+            Slot::legacy_practice_help,Page::legacy_practice),
         [] {auto c=action(Command::legacy_practice_key,"Straight key · hold Space",Slot::legacy_practice_key,Page::legacy_practice);
             c.release=Command::legacy_practice_release;return c;}(),
         action(Command::legacy_practice_dot,"Dot  .",Slot::legacy_practice_dot,Page::legacy_practice),

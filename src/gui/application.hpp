@@ -78,6 +78,11 @@ public:
     void activate(ui::Command command);
     void activate(const ui::Control& control);
     void press(const ui::Control& control,bool down);
+    // Focused main-window edges run before ordinary control navigation.
+    // Always forward releases, even if modifiers changed during a press.
+    bool key_edges_active() const;
+    bool key_edge(ui::KeyStroke stroke,bool down,bool repeat=false);
+    void release_keys();
     void scroll_detached_monitor(int wheel);
     void seek_detached_monitor(int position,bool dragging=false);
     void gesture(const ui::Control& control,ui::Command command);

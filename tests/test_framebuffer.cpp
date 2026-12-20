@@ -283,6 +283,18 @@ void momentary_action() {
     key(session,surface::Key::space);
     surface::Event up;up.type=surface::Event::Type::key_up;up.key=surface::Key::space;send(session,up);
     require(status("Key up"),"Space release stuck practice key");
+    key(session,surface::Key::down);require(status("Key down"),"Down did not hold straight key");
+    up.key=surface::Key::down;send(session,up);require(status("Key up"),"Down release stuck straight key");
+    key(session,surface::Key::up);require(status("Key up"),"inverted key did not silence while held");
+    up.key=surface::Key::up;send(session,up);require(status("Key down"),"inverted key did not sound on release");
+    surface::Event repeated_up;repeated_up.key=surface::Key::up;repeated_up.repeat=true;send(session,repeated_up);
+    require(status("Key down"),"repeat interrupted inverted key");
+    key(session,surface::Key::up);require(status("Key up"),"inverted key did not mute on next press");
+    send(session,up);require(status("Key down"),"inverted key did not resume");
+    send(session,lost);require(status("Key up"),"focus loss left inverted key sounding");
+    send(session,up);require(status("Key up"),"stale release restarted inverted key");
+    key(session,surface::Key::down);up.key=surface::Key::down;send(session,up);
+    require(status("Key up"),"straight key did not exit inversion");
     app.close();
 }
 void detached_monitor_scrollbar() {

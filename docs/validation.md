@@ -60,6 +60,30 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Focused Morse practice keys, 19 December 2026
+
+The [shared input checks](../tests/test_gui_legacy.cpp) cover individual
+elements, repeated presses, mixed button and arrow ownership, changes of
+modifier, and leaving or clearing practice. The [keyer test](../tests/test_legacy_practice.cpp)
+checks a continuous 12-second inverted mark at 8 kHz, release, re-keying and
+watchdog expiry. The [mock playback test](../tests/test_gui_legacy_live.cpp)
+also checks the recorded output during mute, resume and focus loss. FLTK
+and Rev exercised window input under Xvfb. These are synthetic events and
+simulated audio. They do not measure physical keyboard or sound-card latency.
+
+The first Legacy group run passed 42 of 43 tests. In
+[the measured channel test](../tests/test_legacy_morse_channels.cpp),
+the simulated room at 30 WPM and 700 Hz yielded no SOS match on that
+run and one of three immediate repeats. The subsequent focused rerun
+passed. This case generates its own marks with `morse_fixture::key` and
+feeds the simulated audio directly to `SosSearch`. It bypasses the
+practice keyer. The propagation seed does not fix the background noise.
+In a separate check, 12 fresh recordings of that case gave one match
+each when replayed with both the original (`89b967c4`) and changed
+practice implementation linked. That comparison did not reproduce the
+miss. The cause remains unresolved. No detector threshold or test
+expectation was changed.
+
 ### Legacy distress transmission review, 19 December 2026
 
 The [draft check](../tests/test_legacy_sos.cpp) exercises whole words,

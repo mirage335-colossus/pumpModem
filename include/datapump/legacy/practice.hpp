@@ -46,6 +46,9 @@ public:
     // Returns zero while acquiring timing or when a fixed speed is selected.
     double estimated_wpm() const;
     void key(bool down,Clock::time_point now=Clock::now());
+    // Begin a continuous inverted-key mark. Release it with key(false), or
+    // cancel it. Regular tick calls renew its stuck-key watchdog.
+    void begin_inverted_mark(Clock::time_point now=Clock::now());
     void tick(Clock::time_point now=Clock::now());
     // Enter one explicit element, useful for dot/dash keyboard buttons.
     void element(bool dash,Clock::time_point now=Clock::now());

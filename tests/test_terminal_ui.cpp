@@ -500,8 +500,28 @@ void path_dialog_policy() {
     check(std::none_of(session.scene().primitives.begin(),session.scene().primitives.end(),[](const auto& p){return p.text=="Choose fast source file";}),"cancelled path dialog remained active");
     app.close();
 }
+void practice_key_edges() {
+    Application app({});app.select(ui::Field::fast_mode,"legacy");
+    app.edit(ui::Field::legacy_device,"");app.toggle(ui::Field::developer_mode,true);
+    app.navigate(ui::Page::legacy_practice);
+    terminal::Session session(app);session.resize({160,60,{1,1}});
+    const auto status=[&](std::string_view value){return app.field(ui::Field::legacy_practice_status).text.starts_with(value);};
+    session.input(key(terminal::Key::down));check(status("Key down"),"terminal Down did not hold");
+    auto up=key(terminal::Key::down);up.type=terminal::Event::Type::key_up;up.ctrl=true;session.input(up);
+    check(status("Key up"),"terminal release with changed modifiers stuck key");
+    session.input(key(terminal::Key::up));up.key=terminal::Key::up;session.input(up);
+    check(status("Key down"),"terminal inverted release did not sound");
+    terminal::Event lost;lost.type=terminal::Event::Type::focus_lost;session.input(lost);
+    check(status("Key up"),"terminal focus loss left inverted key on");
+    session.input(up);check(status("Key up"),"stale terminal release restarted key");
+    auto tap=key(terminal::Key::left);tap.press_only=true;session.input(tap);
+    tap.key=terminal::Key::right;session.input(tap);
+    tap.key=terminal::Key::up;session.input(tap);
+    check(status("Key up"),"press-only terminal input latched inverted key");
+    app.close();
+}
 }
 int main() {
-    try {styled_text_presentation();shared_record_layout();record_scrolling();shared_layout_changes();disabled_editor_presentation();option_presentation();editing_and_security();editable_presets();focus_choices_and_scroll();focus_boundaries();incremental_page_scroll();document_resize_scroll();detached_waterfall();draft_submit_shortcuts();path_dialog_policy();plot_expansion();overlay_focus_policy();popup_binding_identity();empty_record_placeholder();std::cout<<"Terminal UI interaction checks passed\n";return 0;}
+    try {styled_text_presentation();shared_record_layout();record_scrolling();shared_layout_changes();disabled_editor_presentation();option_presentation();editing_and_security();editable_presets();focus_choices_and_scroll();focus_boundaries();incremental_page_scroll();document_resize_scroll();detached_waterfall();draft_submit_shortcuts();path_dialog_policy();practice_key_edges();plot_expansion();overlay_focus_policy();popup_binding_identity();empty_record_placeholder();std::cout<<"Terminal UI interaction checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

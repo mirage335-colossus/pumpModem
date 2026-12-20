@@ -405,6 +405,17 @@ void Application::press(const ui::Control& declaration,bool down) {
         if(accepts_input(declaration))activate(declaration.command);
     } else activate(declaration.release);
 }
+bool Application::key_edges_active() const {
+    return page()==ui::Page::legacy_practice&&impl_->legacy_selected()&&accepts_surface(0)&&
+           impl_->legacy_controller.enabled(ui::Command::legacy_practice_key);
+}
+bool Application::key_edge(ui::KeyStroke stroke,bool down,bool repeat) {
+    if(!key_edges_active())return false;
+    return impl_->legacy_controller.practice_key(stroke,down,repeat);
+}
+void Application::release_keys() {
+    impl_->legacy_controller.release_practice_keys();
+}
 void Application::scroll_detached_monitor(int wheel) {
     // Adapters report positive wheel motion for up. The newest row is
     // at the top, so a downward wheel step goes into older audio.
@@ -489,7 +500,10 @@ bool Application::overlay_key(ui::KeyStroke key,bool service_active,bool popup_a
 ui::OverlayLayers Application::overlay_layers(bool service_active) const {
     return ui::overlay_layers(impl_->overlay.get(),service_active||impl_->service_active);
 }
-void Application::set_service_active(bool active) {impl_->service_active=active;}
+void Application::set_service_active(bool active) {
+    if(active&&!impl_->service_active)release_keys();
+    impl_->service_active=active;
+}
 bool Application::accepts_surface(std::uint64_t surface) const {
     if(closing()||impl_->service_active)return false;
     if(surface)return impl_->overlay&&impl_->overlay->generation==surface;

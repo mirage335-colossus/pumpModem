@@ -138,6 +138,7 @@ int run(Launch launch,const HostOptions& options) {
                     }
                     surface::Event input;input.type=surface::Event::Type::key;input.key=key(event.key.keysym.sym);input.repeat=event.key.repeat!=0;
                     input.ctrl=(modifiers&KMOD_CTRL)!=0;input.shift=(modifiers&KMOD_SHIFT)!=0;input.alt=(modifiers&KMOD_ALT)!=0;
+                    input.meta=(modifiers&KMOD_GUI)!=0;
                     if(input.ctrl&&event.key.keysym.sym==SDLK_v) {
                         std::unique_ptr<char,decltype(&SDL_free)> clipboard(SDL_GetClipboardText(),SDL_free);
                         if(clipboard) {

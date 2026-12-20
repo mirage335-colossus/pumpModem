@@ -191,16 +191,33 @@ public:
     template<class Send,class Close> void input(Send send,Close close) {
         // Bound repeats and events without discarding a long repeat record.
         for(unsigned count=0;count<256;++count) {
-            if(repeat_) {send(repeated_);--repeat_;continue;}
+            if(repeat_) {repeated_.repeat=true;send(repeated_);--repeat_;continue;}
             DWORD available=0,read=0;INPUT_RECORD native{};
             if(!GetNumberOfConsoleInputEvents(input_,&available)) {disconnected_=true;break;}
             if(!available)break;
             if(!ReadConsoleInputW(input_,&native,1,&read)) {disconnected_=true;break;}
             if(!read)break;
+            if(native.EventType==FOCUS_EVENT) {
+                if(!native.Event.FocusEvent.bSetFocus) {
+                    Event event;event.type=Event::Type::focus_lost;send(event);
+                }
+                continue;
+            }
             if(native.EventType==WINDOW_BUFFER_SIZE_EVENT) {resized_=true;continue;}
             if(native.EventType==MOUSE_EVENT) {mouse(native.Event.MouseEvent,send);continue;}
-            if(native.EventType!=KEY_EVENT||!native.Event.KeyEvent.bKeyDown)continue;
+            if(native.EventType!=KEY_EVENT)continue;
             const auto& key=native.Event.KeyEvent;
+            if(!key.bKeyDown) {
+                Event event;event.type=Event::Type::key_up;
+                switch(key.wVirtualKeyCode) {
+                case VK_LEFT:event.key=Key::left;break;
+                case VK_RIGHT:event.key=Key::right;break;
+                case VK_UP:event.key=Key::up;break;
+                case VK_DOWN:event.key=Key::down;break;
+                default:continue;
+                }
+                send(event);continue;
+            }
             const auto controls=key.dwControlKeyState;
             Event event;event.shift=(controls&SHIFT_PRESSED)!=0;event.ctrl=(controls&(LEFT_CTRL_PRESSED|RIGHT_CTRL_PRESSED))!=0;
             event.alt=(controls&(LEFT_ALT_PRESSED|RIGHT_ALT_PRESSED))!=0;

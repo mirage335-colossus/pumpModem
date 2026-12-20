@@ -792,6 +792,30 @@ void practice_key_presentation() {
     require(key,"Practice page did not materialize a momentary key");
     const auto status=[&] {return app.application.field(ui::Field::legacy_practice_status).text;};
     const auto saved_key=Fl::e_keysym,saved_state=Fl::e_state,saved_x=Fl::e_x,saved_y=Fl::e_y;
+    auto* clear=find_button(*window,"Clear practice",true);
+    require(clear&&clear->take_focus()&&Fl::focus()!=key,"Could not focus a different practice control");
+    const auto send=[&](int arrow,int event,int modifiers=0) {
+        Fl::e_keysym=arrow;Fl::e_state=modifiers;
+        require(Fl::handle(event,window)!=0,"Practice window did not consume arrow edge");
+    };
+    send(FL_Left,FL_KEYDOWN);send(FL_Left,FL_KEYDOWN);send(FL_Left,FL_KEYUP);
+    send(FL_Right,FL_KEYDOWN);send(FL_Right,FL_KEYUP);
+    require(app.application.field(ui::Field::legacy_practice_marks).text==".-"&&Fl::focus()==clear,
+            "Arrow keys navigated controls or repeated an element");
+    send(FL_Down,FL_KEYDOWN);
+    require(status().starts_with("Key down"),"Down did not hold the straight key");
+    send(FL_Down,FL_KEYUP,FL_SHIFT);
+    send(FL_Up,FL_KEYDOWN);
+    require(status().starts_with("Key up"),"Up did not mute");
+    send(FL_Up,FL_KEYUP);
+    require(status().starts_with("Key down"),"Inversion lost the Up release");
+    window->resize(window->x(),window->y(),ui::legacy_min_width,ui::legacy_min_height);
+    refresh();capture_fast_layout(*window,"legacy-practice-inverted");
+    Fl::handle(FL_UNFOCUS,window);
+    require(status().starts_with("Key up")&&status().find("Inverted")==std::string::npos,
+            "Unfocused window left inverted keying active");
+    Fl::handle(FL_FOCUS,window);
+    app.application.activate(ui::Command::legacy_practice_clear);
     key->take_focus();Fl::e_keysym=' ';Fl::e_state=0;
     key->handle(FL_KEYDOWN);refresh();
     require(status().find("Key down")!=std::string::npos,"Practice keyboard press did not reach application");

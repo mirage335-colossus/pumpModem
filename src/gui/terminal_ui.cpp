@@ -694,6 +694,7 @@ struct Session::Impl {
         if(index<0||index>=static_cast<int>(items.size())||!items[index].enabled)return;
         const auto& item=items[index];options=item.menu.empty()?app.control(item.control).state.options:app.menu(item.menu).options;
         if(options.empty())return;
+        app.release_keys();
         popup=index;popup_identity=ui::document_control_identity(item.control);popup_selected=0;popup_scroll=0;
         const auto& selected=app.control(item.control).state.selected;
         for(int n=0;n<static_cast<int>(options.size());++n)if(options[n].id==selected)popup_selected=n;
@@ -810,6 +811,11 @@ struct Session::Impl {
         // Refresh from the authoritative presentation before applying an edit.
         // A policy revocation cannot be overwritten by cached editor bytes.
         app.tick();services();rebuild();notice.clear();
+        if(event.type==Event::Type::focus_lost)app.release_keys();
+        if(event.type==Event::Type::key_up) {
+            app.key_edge({overlay_key(event.key),event.ctrl||event.meta,event.shift,event.alt},false);
+            return;
+        }
         if(event.type==Event::Type::pointer_up||event.type==Event::Type::focus_lost) {
             if(monitor_grab)if(const auto monitor=app.detached_monitor())
                 app.seek_detached_monitor(monitor->history.position,false);
@@ -891,7 +897,7 @@ struct Session::Impl {
             }
             return;
         }
-        if(event.type==Event::Type::key&&event.key==Key::help){help=!help;dirty=true;return;}
+        if(event.type==Event::Type::key&&event.key==Key::help){app.release_keys();help=!help;dirty=true;return;}
         if(help){if(event.type==Event::Type::key&&event.key==Key::escape){help=false;dirty=true;}return;}
         if(popup>=0) {
             if(event.type==Event::Type::key) {
@@ -910,6 +916,16 @@ struct Session::Impl {
             if(event.type==Event::Type::text&&items[popup].control.kind==ui::Kind::text)popup=-1;else return;
         }
         if(event.type==Event::Type::key&&app.overlay_key({overlay_key(event.key),event.ctrl,event.shift,event.alt})){dirty=true;return;}
+        if(event.type==Event::Type::key) {
+            const auto stroke=ui::KeyStroke{overlay_key(event.key),event.ctrl||event.meta,event.shift,event.alt};
+            // Ordinary terminal protocols cannot report releases. A single
+            // element can be tapped, but a held or inverted key needs edges.
+            if((!event.press_only||event.key==Key::left||event.key==Key::right)&&
+               app.key_edge(stroke,true,event.repeat)) {
+                if(event.press_only)app.key_edge(stroke,false);
+                dirty=true;return;
+            }
+        }
         if(expanded) {
             if(event.type==Event::Type::key&&(event.key==Key::escape||event.key==Key::space)){expanded.reset();dirty=true;return;}
             if(event.type==Event::Type::pointer||event.type==Event::Type::pointer_move) {
@@ -1061,7 +1077,7 @@ struct Session::Impl {
     }
 };
 Session::Session(Application& app):impl_(std::make_unique<Impl>(app)) {impl_->rebuild();impl_->present_pointers();}
-Session::~Session()=default;
+Session::~Session(){impl_->app.release_keys();}
 void Session::resize(Viewport viewport) {
     viewport.width=std::clamp(viewport.width,1,32768);viewport.height=std::clamp(viewport.height,1,32768);
     viewport.metrics.cell_width=std::clamp(viewport.metrics.cell_width,1,256);viewport.metrics.line_height=std::clamp(viewport.metrics.line_height,1,256);

@@ -56,6 +56,9 @@ struct Controller::Impl {
     std::uint64_t capture_segment=0;
     PracticeDisplay exercise;
     legacy::MorsePractice practice;
+    struct PracticeKeys {
+        bool left=false,right=false,down=false,up=false,button=false,inverted=false;
+    } held;
     bool practicing=false,suite=false,suite_running=false;
     MorseSuiteLog report;
     MorseSimulation simulation{fields};
@@ -213,9 +216,20 @@ struct Controller::Impl {
         out=snapshot.tx_parts>1?"Key "+std::to_string(snapshot.tx_part)+"/"+std::to_string(snapshot.tx_parts)+"  ":"TX  ";
         out+=left?duration_text(left)+" left":"draining";
     }
+    void straight_key() {
+        // A release from one input must not lift another input's mark.
+        if(held.inverted&&!held.up)practice.begin_inverted_mark();
+        else practice.key(held.down||held.button);
+    }
+    void element(bool dash) {
+        if(!held.inverted&&!held.down&&!held.button)practice.element(dash);
+    }
     void update_practice() {
         if(practicing) {
             practice.tick();
+            // A stalled UI or failed playback can revoke a sustained mark.
+            // It must take a fresh gesture to start again.
+            if(held.inverted&&!held.up&&!practice.down())held={};
             if(exercise.poll()) {history_state();++revision;}
         }
         auto& sound=f(F::legacy_practice_audio);
@@ -232,6 +246,7 @@ struct Controller::Impl {
         }
         const auto error=practice.error();
         std::string status=practice.down()?"Key down":"Key up";
+        if(held.inverted)status+=" · Inverted (Down exits)";
         status+=sound.checked?" · local sidetone":" · silent practice";
         const auto& speed=f(F::legacy_practice_wpm).selected;
         if(speed=="auto") {
@@ -455,12 +470,52 @@ void Controller::practice_page(bool active) {
         p.practice.observe(p.exercise.monitor.timed_observer());
     } else {
         p.exercise.plot.seek(p.exercise.plot.position(),false);
+        p.held={};
         p.practice.cancel_key();
         p.practice.stop_audio();p.f(F::legacy_practice_audio).checked=false;
         p.practice.observe({});
         p.exercise.stop();
     }
     p.refresh();p.update_practice();++p.revision;
+}
+bool Controller::practice_key(ui::KeyStroke stroke,bool down,bool repeat) {
+    using K=ui::Key;
+    auto& p=*impl_;
+    auto& held=p.held;
+    bool* pressed;
+    switch(stroke.key) {
+    case K::left:pressed=&held.left;break;
+    case K::right:pressed=&held.right;break;
+    case K::down:pressed=&held.down;break;
+    case K::up:pressed=&held.up;break;
+    default:return false;
+    }
+    if(down) {
+        if(*pressed)return true;
+        if(stroke.ctrl||stroke.alt||stroke.shift)return false;
+        if(repeat)return true;
+    } else if(!*pressed)return false;
+    *pressed=down;
+    if(stroke.key==K::left||stroke.key==K::right) {
+        if(!down)return true;
+        p.element(stroke.key==K::right);
+    } else {
+        // Down always wins a chord. Releasing a previously muted Up after
+        // Down must never re-arm the continuous mark.
+        if(down)held.inverted=stroke.key==K::up&&!held.down&&!held.button;
+        p.straight_key();
+    }
+    p.update_practice();
+    return true;
+}
+void Controller::release_practice_keys() {
+    auto& p=*impl_;
+    if(!p.practicing)return;
+    if(!p.held.inverted&&!p.held.down&&!p.held.up&&!p.held.button&&
+       !p.held.left&&!p.held.right&&!p.practice.down()&&p.practice.marks().empty())return;
+    p.practice.cancel_key();
+    p.held={};
+    p.update_practice();
 }
 void Controller::suite_page(bool active) {
     auto& p=*impl_;
@@ -686,6 +741,7 @@ void Controller::select(F field,std::string value) {
         auto& choice=p.f(field);
         if(std::ranges::none_of(choice.options,[&](auto& o){return o.id==value&&o.enabled;}))return;
         if(choice.selected==value)return;
+        release_practice_keys();
         choice.selected=value;
         const double pitch=std::stod(p.f(F::legacy_practice_pitch).selected);
         const auto& speed=p.f(F::legacy_practice_wpm).selected;
@@ -755,6 +811,7 @@ void Controller::toggle(F field,bool value) {
     }
     if(p.keys.toggle(field,value)) {p.estimate();++p.revision;return;}
     if(field==F::legacy_practice_audio&&p.practicing) {
+        release_practice_keys();
         try {
             if(value)p.practice.start_audio(p.f(F::legacy_practice_device).selected);
             else p.practice.stop_audio();
@@ -838,10 +895,15 @@ void Controller::activate(C command) {
         }
         if(command>=C::legacy_practice_key&&command<=C::legacy_practice_clear) {
             if(command==C::legacy_practice_clear) {
+                p.held={};
                 p.practice.clear();p.exercise.clear();p.history_state();++p.revision;
             }
-            else if(command==C::legacy_practice_dot||command==C::legacy_practice_dash)p.practice.element(command==C::legacy_practice_dash);
-            else p.practice.key(command==C::legacy_practice_key);
+            else if(command==C::legacy_practice_dot||command==C::legacy_practice_dash)p.element(command==C::legacy_practice_dash);
+            else {
+                p.held.button=command==C::legacy_practice_key;
+                if(p.held.button)p.held.inverted=false;
+                p.straight_key();
+            }
             p.update_practice();return;
         }
         if(command==C::legacy_map_clear) {

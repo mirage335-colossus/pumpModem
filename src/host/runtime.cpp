@@ -227,7 +227,7 @@ void Runtime::accept(const Frame& frame,bool file_authority) {
     }
 }
 void Runtime::tick() {
-    auto& p=*impl_;execution::pump(std::chrono::milliseconds(4));const bool changed=p.application.tick();
+    auto& p=*impl_;p.bridge.poll_keys();execution::pump(std::chrono::milliseconds(4));const bool changed=p.application.tick();
     for(const auto& event:audio_endpoint().take_events()) {
         const double epoch_field=event.kind==AudioEndpoint::Kind::capture_start?double(event.request_capture_utc):event.presentation_epoch;
         Writer out;out.u32(static_cast<std::uint32_t>(event.kind));out.u64(event.generation);out.u64(event.stream);out.u64(event.position);out.u32(event.rate);out.u32(static_cast<std::uint32_t>(event.channels));out.f64(event.gain);out.f64(epoch_field);out.u32(static_cast<std::uint32_t>(event.samples.size()));for(float sample:event.samples)out.f32(sample);p.send(Type::audio,std::move(out));

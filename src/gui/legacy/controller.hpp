@@ -15,6 +15,8 @@ public:
     void console_page(bool);
     bool sos_alert() const;
     void practice_page(bool);
+    bool practice_key(ui::KeyStroke,bool down,bool repeat);
+    void release_practice_keys();
     void suite_page(bool);
     void scroll_history(int pages);
     void scroll_history_rows(int rows);

@@ -154,9 +154,15 @@ struct Bridge::Impl {
     // Only an admitted press can be released. Keep the declaration alive
     // across presentation changes so a withdrawn button cannot leave a key down.
     std::map<std::uint64_t,ui::Control> pressed;
+    std::optional<std::chrono::steady_clock::time_point> key_activity;
+    void release_keyboard() {
+        if(key_activity)app.release_keys();
+        key_activity.reset();
+    }
     void release_pressed() {
         for(const auto& [id,control]:pressed)app.press(control,false);
         pressed.clear();
+        release_keyboard();
     }
     std::map<std::string,unsigned> occurrences;
     std::string signature;
@@ -459,6 +465,10 @@ Bridge::Bridge(Application& application):impl_(std::make_unique<Impl>(applicatio
     application.enable_service_completions(true);application.set_local_key_files_available(false);
 }
 Bridge::~Bridge() {impl_->release_pressed();impl_->app.enable_service_completions(false);}
+void Bridge::poll_keys(std::chrono::steady_clock::time_point now) {
+    auto& s=*impl_;
+    if(s.key_activity&&now-*s.key_activity>std::chrono::seconds(3))s.release_keyboard();
+}
 std::uint64_t Bridge::generation() const {return impl_->epoch;}
 std::uint64_t Bridge::last_sequence() const {return impl_->sequence;}
 void Bridge::reconnect() {
@@ -558,7 +568,8 @@ std::string Bridge::snapshot(int width,int height) {
     } else body<<"null";
     std::erase_if(s.text_measures,[](const auto& entry){return !entry.second.used;});
     const auto overlay=s.app.overlay();const auto layers=s.app.overlay_layers(s.service_id!=0);
-    body<<",\"layers\":{\"showBackground\":"<<(layers.show_background?"true":"false")
+    body<<",\"keyEdgesActive\":"<<(s.app.key_edges_active()&&!s.service_id?"true":"false")
+        <<",\"layers\":{\"showBackground\":"<<(layers.show_background?"true":"false")
         <<",\"enableBackground\":"<<(layers.enable_background?"true":"false")
         <<",\"showOverlay\":"<<(layers.show_overlay?"true":"false")
         <<",\"enableOverlay\":"<<(layers.enable_overlay?"true":"false")<<"},\"overlay\":[";
@@ -602,6 +613,10 @@ Result Bridge::accept(const Event& e) {
     if((e.value.size()>maximum_text&&!extended_edit)||e.error.size()>4096)return reject("Web event exceeds input limit");
     if(e.value.size()>maximum_text&&!bounded_json_text(e.value))return reject("Web edit exceeds JSON presentation limit");
     if(!s.initialized)return reject("A full snapshot is required before input");
+    // Releases must also work when a page or modal has just been withdrawn.
+    if(e.kind==EventKind::release_keys&&e.target==0&&e.generation==s.epoch&&e.sequence>s.sequence) {
+        s.sequence=e.sequence;s.release_keyboard();return {true,{}};
+    }
     // A release may arrive after the page or the button has been withdrawn.
     // It can only undo a press already admitted for this generation and ID.
     if(e.kind==EventKind::press&&!e.checked&&e.generation==s.epoch&&e.sequence>s.sequence) {
@@ -642,6 +657,22 @@ Result Bridge::accept(const Event& e) {
     if(e.kind==EventKind::key) {
         if(e.amount<0||e.amount>static_cast<int>(ui::Key::del))return reject("Unknown key primitive");
         return {s.app.overlay_key({key(e.amount),e.ctrl,e.shift,e.alt},s.service_id!=0),{}};
+    }
+    if(e.kind==EventKind::key_edge||e.kind==EventKind::key_heartbeat) {
+        if(e.target!=0||s.service_id)return reject("Keyboard input is unavailable");
+        if(e.kind==EventKind::key_heartbeat) {
+            // A delayed heartbeat cannot re-arm a key after the lease expired.
+            if(!s.key_activity||!s.app.key_edges_active()) {
+                s.release_keyboard();return {true,{}};
+            }
+        } else {
+            if(e.amount<static_cast<int>(ui::Key::left)||e.amount>static_cast<int>(ui::Key::down))
+                return reject("Unknown practice key");
+            if(!s.app.key_edge({key(e.amount),e.ctrl,e.shift,e.alt},e.checked))
+                return reject("Keyboard input is unavailable");
+        }
+        s.key_activity=std::chrono::steady_clock::now();
+        return {true,{}};
     }
     if(e.kind==EventKind::service) {
         const auto request=service(e.target);

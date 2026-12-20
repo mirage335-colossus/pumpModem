@@ -4,7 +4,9 @@ export const protocolVersion = 1;
 export const eventKinds = Object.freeze({edit:1, select:2, toggle:3, activate:4,
     preset:5, submit:6, record:7, click:8, double_click:9, wheel:10,
     navigate:11, key:12, service:13, close:14, measure:15, scroll:16,
-    pointer:17, text_hover:18, monitor_close:19, monitor_quarantine:20, press:21, monitor_wheel:22});
+    pointer:17, text_hover:18, monitor_close:19, monitor_quarantine:20, press:21, monitor_wheel:22,
+    key_edge:23, release_keys:24, key_heartbeat:25});
+const arrowKeys=new Map([['ArrowLeft',5],['ArrowRight',6],['ArrowUp',7],['ArrowDown',8]]);
 const decimal = value => typeof value === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(value);
 const utf8 = new TextEncoder();
 const documentExtent=16*1024*1024;
@@ -33,10 +35,14 @@ export class Renderer {
         this.root=root; this.doc=root.ownerDocument; this.send=send;
         this.platformService=platformService; this.generation='0'; this.sequence=0n;
         this.views=new Map();this.tabViews=new Map();this.documentViews=new Map();this.painted=new WeakMap(); this.serviceState=null; this.lastSnapshot=null;
-        this.held=new Set();
-        this.releaseAll=()=>{for(const view of [...this.held])view.releaseKey?.();};
+        this.held=new Set();this.arrows=new Set();this.keySession=false;this.keyTimer=null;this.openChoice=null;
+        this.releaseAll=()=>{
+            for(const view of [...this.held])view.releaseKey?.();
+            this.releaseArrows();
+        };
         this.onVisibility=()=>{if(this.doc.hidden)this.releaseAll();};
         this.doc.defaultView?.addEventListener?.('blur',this.releaseAll);
+        this.doc.defaultView?.addEventListener?.('pagehide',this.releaseAll);
         this.doc.addEventListener?.('visibilitychange',this.onVisibility);
         this.measured=new Map();this.measurements=new Map();
         this.measurePass=0;
@@ -56,6 +62,9 @@ export class Renderer {
         this.status.setAttribute('role','status'); this.status.className='dp-status';
         this.background.append(this.tabs,this.controls,this.document);
         root.classList.add('datapump'); root.replaceChildren(this.background,this.overlay,this.services,this.monitorHost,this.status);
+        // Intercept active arrows before a focused child (such as a history
+        // scrollbar) can also act on the same key.
+        this.captureArrow=e=>{if(this.onArrowDown(e))e.stopPropagation();};
         this.onKey=e=>{
             if(e.isComposing||e.keyCode===229||!this.lastSnapshot?.layers.showOverlay)return;
             const names=['','Escape','Enter',' ','Tab','ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Backspace','Delete'];
@@ -63,13 +72,71 @@ export class Renderer {
             if(code>0 && e.target===this.root) {e.preventDefault();this.event('key','0',{amount:code,ctrl:e.ctrlKey,shift:e.shiftKey,alt:e.altKey});}
             else if(e.key==='Escape') {e.preventDefault();this.event('key','0',{amount:1,ctrl:e.ctrlKey,shift:e.shiftKey,alt:e.altKey});}
         };
+        this.onArrowUp=e=>{
+            if(!this.arrows.delete(e.key))return;
+            e.preventDefault();
+            this.event('key_edge','0',{amount:arrowKeys.get(e.key),checked:false});
+        };
+        this.onWindowKey=e=>{if(e.target===this.doc.body||e.target===this.doc.documentElement||e.target===this.doc.defaultView)this.onArrowDown(e);};
+        this.onChoicePointer=e=>{if(e.target?.tagName?.toLowerCase()==='select'){this.openChoice=e.target;this.releaseArrows();}};
+        this.onChoiceEnd=e=>{if(e.target===this.openChoice)this.openChoice=null;};
+        this.onFocusInput=e=>{if(this.editingTarget(e.target)||this.monitorHost.contains?.(e.target))this.releaseArrows();};
+        root.addEventListener('keydown',this.captureArrow,true);
         root.addEventListener('keydown',this.onKey);
+        root.addEventListener('keyup',this.onArrowUp);
+        root.addEventListener('pointerdown',this.onChoicePointer);
+        root.addEventListener('change',this.onChoiceEnd);
+        root.addEventListener('focusout',this.onChoiceEnd);
+        root.addEventListener('focusin',this.onFocusInput);
+        this.doc.defaultView?.addEventListener?.('keydown',this.onWindowKey);
+        this.doc.defaultView?.addEventListener?.('keyup',this.onArrowUp);
         const Resize=root.ownerDocument.defaultView?.ResizeObserver;
         if(Resize&&resize) {this.observer=new Resize(entries=>{
             const box=entries[0]?.contentRect;if(!box)return;
             const width=Math.max(240,Math.min(4096,Math.round(box.width))),height=Math.max(240,Math.min(4096,Math.round(box.height)));
             const key=`${width}:${height}`;if(key===this.viewport)return;this.viewport=key;resize(width,height);
         });this.observer.observe(root);}
+    }
+    editingTarget(target) {
+        const tag=target?.tagName?.toLowerCase();
+        return Boolean(target?.isContentEditable||(!target?.readOnly&&(tag==='textarea'||
+            (tag==='input'&&!['button','checkbox','radio','range','file','submit','reset'].includes((target.type||'text').toLowerCase())))));
+    }
+    onArrowDown(e) {
+        const code=arrowKeys.get(e.key),target=e.target;
+        if(target?.tagName?.toLowerCase()==='select') {
+            if(['Enter',' '].includes(e.key)||(e.altKey&&e.key==='ArrowDown')) {
+                this.openChoice=target;this.releaseArrows();
+            }
+            else if(e.key==='Escape')this.openChoice=null;
+        }
+        if(!code||!this.lastSnapshot?.keyEdgesActive||!this.lastSnapshot?.layers.enableBackground||
+           (target?.nodeType&&this.monitorHost.contains(target))||
+           e.isComposing||e.keyCode===229||e.ctrlKey||e.shiftKey||e.altKey||e.metaKey||this.editingTarget(target))return false;
+        if(target?.tagName?.toLowerCase()==='select') {
+            let open=false;
+            try {open=target.matches?.(':open')??false;}catch {open=this.openChoice===target;}
+            if(open)return false;
+        }
+        e.preventDefault();
+        if(e.repeat||this.arrows.has(e.key))return true;
+        this.arrows.add(e.key);
+        this.event('key_edge','0',{amount:code,checked:true});
+        if(!this.keySession) {
+            this.keySession=true;
+            const win=this.doc.defaultView;
+            this.keyTimer=win?.setInterval?.(()=>this.event('key_heartbeat','0'),1000)??null;
+        }
+        return true;
+    }
+    releaseArrows() {
+        this.arrows.clear();
+        if(this.keyTimer!==null)this.doc.defaultView?.clearInterval?.(this.keyTimer);
+        this.keyTimer=null;
+        if(this.keySession) {
+            this.keySession=false;
+            this.event('release_keys','0');
+        }
     }
     envelope(kind,target,extra={}) {
         if(!decimal(target)||this.generation==='0')throw new TypeError('A current presentation target is required');
@@ -98,6 +165,7 @@ export class Renderer {
         const changed=this.generation!==snapshot.generation;
         // A generation withdraws all outstanding edits, dialogs and callbacks.
         if(changed) {this.releaseAll();this.cancelService();this.measured.clear();for(const view of this.views.values())view.invalidate=true;}
+        else if(!snapshot.keyEdgesActive&&this.keySession)this.releaseArrows();
         this.generation=snapshot.generation;this.sequence=this.sequence>BigInt(snapshot.ack)?this.sequence:BigInt(snapshot.ack);
         this.lastSnapshot=snapshot;this.doc.title=String(snapshot.title);
         if(snapshot.layout) {
@@ -841,5 +909,24 @@ export class Renderer {
         }
         this.services.append(cancel);
     }
-    destroy() {++this.measurePass;this.releaseAll();this.doc.defaultView?.removeEventListener?.('blur',this.releaseAll);this.doc.removeEventListener?.('visibilitychange',this.onVisibility);this.closeMonitorView();this.cancelService();this.observer?.disconnect();this.doc.fonts?.removeEventListener?.('loadingdone',this.onFonts);this.root.removeEventListener('keydown',this.onKey);this.root.replaceChildren();this.views.clear();this.tabViews.clear();this.documentViews.clear();this.measured.clear();}
+    destroy() {
+        ++this.measurePass;this.releaseAll();
+        const win=this.doc.defaultView;
+        win?.removeEventListener?.('blur',this.releaseAll);
+        win?.removeEventListener?.('pagehide',this.releaseAll);
+        win?.removeEventListener?.('keydown',this.onWindowKey);
+        win?.removeEventListener?.('keyup',this.onArrowUp);
+        this.doc.removeEventListener?.('visibilitychange',this.onVisibility);
+        this.closeMonitorView();this.cancelService();this.observer?.disconnect();
+        this.doc.fonts?.removeEventListener?.('loadingdone',this.onFonts);
+        this.root.removeEventListener('keydown',this.captureArrow,true);
+        this.root.removeEventListener('keydown',this.onKey);
+        this.root.removeEventListener('keyup',this.onArrowUp);
+        this.root.removeEventListener('pointerdown',this.onChoicePointer);
+        this.root.removeEventListener('change',this.onChoiceEnd);
+        this.root.removeEventListener('focusout',this.onChoiceEnd);
+        this.root.removeEventListener('focusin',this.onFocusInput);
+        this.root.replaceChildren();
+        this.views.clear();this.tabViews.clear();this.documentViews.clear();this.measured.clear();
+    }
 }

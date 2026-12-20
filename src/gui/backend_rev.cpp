@@ -30,6 +30,11 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#if defined(__linux__)
+// Xlib's Bool is int. Keep X11 macros out of the GUI contract and Rev imports.
+struct _XDisplay;
+extern "C" int XkbSetDetectableAutoRepeat(_XDisplay*, int, int*);
+#endif
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -1007,6 +1012,7 @@ public:
     re::Text* help_text=nullptr;
     ui::TooltipTiming help_timing;
     re::Element* help_owner=nullptr;
+    bool popup_was_open=false;
     std::map<ui::Page,re::Button*> tabs;
     std::optional<ui::Page> displayed_page;
     std::map<ui::Page,RevDocumentView*> documents;
@@ -1151,6 +1157,14 @@ public:
         :Rev::Window(windows,{.name=ui::window_title(),.size={initial_window_sizing(options).width,initial_window_sizing(options).height,
             {initial_window_sizing(options).min_width,initial_window_sizing(options).min_height},{0,0}}}),
          application(options),launch(application.launch),declarations(controls),group(&windows) {
+#if defined(__linux__)
+        // X11 otherwise sends synthetic release/press pairs during a held
+        // key. Detectable repeat keeps those pairs from interrupting keying.
+        if(Rev::NativeWindow::xDisplay) {
+            int supported=0;
+            XkbSetDetectableAutoRepeat(Rev::NativeWindow::xDisplay,1,&supported);
+        }
+#endif
         // Native sizes are physical pixels; the shared desktop dimensions are
         // logical units, just as in FLTK at a scaled display setting.
         if(details.scale!=1) {
@@ -1271,6 +1285,7 @@ public:
         NativeCallback guard(native_callback_depth);
         if(held_action)release_action();
         auto* previous=focused_control();Rev::Window::mouseDown(e);
+        if(active_popup())application.release_keys();
         if(application.overlay()&&!overlay_view&&!overlay_previous_focus)overlay_previous_focus=previous;
     }
     void mouseUp(re::Event& e) override {
@@ -1278,14 +1293,28 @@ public:
         Rev::Window::mouseUp(e);
     }
     void keyUp(re::Event& e) override {
-        if(e.keyboard.space&&held_action&&held_action->keyboard)release_action();
+        if(key_stroke(e).key==ui::Key::space&&held_action&&held_action->keyboard)release_action();
+        if(application.key_edge(key_stroke(e),false)) {e.propagate=false;return;}
         Rev::Window::keyUp(e);
     }
-    void onDefocus() override {release_action();Rev::Window::onDefocus();}
+    void onDefocus() override {release_action();application.release_keys();Rev::Window::onDefocus();}
     static ui::KeyStroke key_stroke(re::Event& e) {
         auto& keyboard=e.keyboard;
         auto key=ui::Key::other;
-        if(keyboard.escape)key=ui::Key::escape;
+        // Rev retains the state of every held arrow. The textual key identifies
+        // the actual edge, including a release while another arrow is down.
+        if(!keyboard.key.empty()) {
+            if(keyboard.key=="left")key=ui::Key::left;
+            else if(keyboard.key=="right")key=ui::Key::right;
+            else if(keyboard.key=="up")key=ui::Key::up;
+            else if(keyboard.key=="down")key=ui::Key::down;
+            else if(keyboard.key=="escape")key=ui::Key::escape;
+            else if(keyboard.key=="enter")key=ui::Key::enter;
+            else if(keyboard.key==" ")key=ui::Key::space;
+            else if(keyboard.key=="tab")key=ui::Key::tab;
+            else if(keyboard.key=="backspace")key=ui::Key::backspace;
+            else if(keyboard.key=="delete")key=ui::Key::del;
+        } else if(keyboard.escape)key=ui::Key::escape;
         else if(keyboard.enter)key=ui::Key::enter;
         else if(keyboard.space)key=ui::Key::space;
         else if(keyboard.tab)key=ui::Key::tab;
@@ -1326,6 +1355,7 @@ public:
             if(const auto* request=services.current())dialog_result=ui::ServiceResult{request->id,true,{},{}};
             e.propagate=false;return;
         }
+        if(!dialog && application.key_edge(key_stroke(e),true)) {e.propagate=false;return;}
         if(e.keyboard.tab) {
             std::vector<re::Element*> stops;
             std::function<void(re::Element*)> collect=[&](re::Element* element) {
@@ -1444,7 +1474,11 @@ public:
     void update_help() {
         // Native dropdowns own the foreground while open. Cancel the old
         // hover so its tooltip cannot cover options or reappear on selection.
-        if(active_popup()){hide_help(true);return;}
+        if(active_popup()){
+            if(!popup_was_open)application.release_keys();
+            popup_was_open=true;hide_help(true);return;
+        }
+        popup_was_open=false;
         const bool visible=help_owner&&!dialog&&help_timing.visible(help_now());
         help_text->style->visibility=visible?Visibility::Visible:Visibility::Hidden;
         if(!visible)return;
@@ -1667,6 +1701,7 @@ public:
             shared->layoutDirty=true;
         }
         if(definition&&!overlay_view) {
+            application.release_keys();
             hide_help(true);
             if(!overlay_previous_focus)overlay_previous_focus=focused_control();
             overlay_view=std::make_unique<OverlayView>();overlay_view->definition=definition;
@@ -1883,6 +1918,7 @@ public:
             if(services.complete(result))application.complete_service(std::move(result));return;
         }
         dialog_presentation=ui::service_dialog(request);
+        application.release_keys();
         previous_focus=focused_control();
         modal=new theme::RevBox(this);modal->style->layout.position=Position::Absolute;
         modal->style->position={.left=0_px,.top=0_px};modal->style->size={100_pct,100_pct};

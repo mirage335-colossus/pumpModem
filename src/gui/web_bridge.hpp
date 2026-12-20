@@ -1,6 +1,7 @@
 #pragma once
 #include "application.hpp"
 #include <cstddef>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -18,7 +19,7 @@ enum class EventKind : std::uint32_t {
     record=7, click=8, double_click=9, wheel=10, navigate=11,
     key=12, service=13, close=14, measure=15, scroll=16,
     pointer=17, text_hover=18, monitor_close=19, monitor_quarantine=20,
-    press=21, monitor_wheel=22
+    press=21, monitor_wheel=22, key_edge=23, release_keys=24, key_heartbeat=25
 };
 struct Event {
     std::uint32_t version=protocol_version;
@@ -43,6 +44,7 @@ public:
     Bridge& operator=(const Bridge&)=delete;
     std::string snapshot(int width=1000,int height=760);
     Result accept(const Event& event);
+    void poll_keys(std::chrono::steady_clock::time_point now=std::chrono::steady_clock::now());
     void reconnect(); // Withdraws every previous event/service generation.
     std::uint64_t generation() const;
     std::uint64_t last_sequence() const;

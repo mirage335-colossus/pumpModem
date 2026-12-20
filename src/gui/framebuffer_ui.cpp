@@ -915,6 +915,7 @@ struct Session::Impl {
         if(index<0||index>=static_cast<int>(items.size())||!items[index].enabled)return;
         const auto& item=items[index];options=item.menu.empty()?app.control(item.control).state.options:app.menu(item.menu).options;
         if(options.empty())return;
+        app.release_keys();
         popup=identity(item);popup_selected=popup_scroll=0;
         const auto& selected=app.control(item.control).state.selected;
         for(int n=0;n<static_cast<int>(options.size());++n)if(options[n].id==selected)popup_selected=n;
@@ -1084,6 +1085,7 @@ struct Session::Impl {
         // revision until tick() presents the new scene.
         presented_revision=previous_presentation;
         if(event.type==Event::Type::focus_lost) {
+            app.release_keys();
             if(monitor_grab)if(const auto monitor=app.detached_monitor())
                 app.seek_detached_monitor(monitor->history.position,false);
             release_action();drag.reset();monitor_grab.reset();finish_scrollbar_drag();return;
@@ -1095,6 +1097,7 @@ struct Session::Impl {
             drag.reset();monitor_grab.reset();finish_scrollbar_drag();return;
         }
         if(event.type==Event::Type::key_up) {
+            app.key_edge({overlay_key(event.key),event.ctrl||event.meta,event.shift,event.alt},false);
             if(event.key==Key::space&&held_action&&held_action->keyboard)release_action();
             return;
         }
@@ -1182,7 +1185,7 @@ struct Session::Impl {
             return;
         }
         if(help){if(event.type==Event::Type::key&&(event.key==Key::help||event.key==Key::escape)){help=false;dirty=true;}return;}
-        if(event.type==Event::Type::key&&event.key==Key::help){help=true;dirty=true;return;}
+        if(event.type==Event::Type::key&&event.key==Key::help){app.release_keys();help=true;dirty=true;return;}
         if(popup) {
             if(event.type==Event::Type::pointer_move) {
                 for(auto h=hits.rbegin();h!=hits.rend();++h)
@@ -1205,6 +1208,9 @@ struct Session::Impl {
             return;
         }
         if(event.type==Event::Type::key&&app.overlay_key({overlay_key(event.key),event.ctrl,event.shift,event.alt},false,false)){dirty=true;return;}
+        if(event.type==Event::Type::key&&app.key_edge({overlay_key(event.key),event.ctrl||event.meta,event.shift,event.alt},true,event.repeat)) {
+            dirty=true;return;
+        }
         if(event.type==Event::Type::key&&event.key==Key::tab){move_focus(event.shift?-1:1);return;}
         if(event.type==Event::Type::key&&event.ctrl&&(event.key==Key::left||event.key==Key::right)&&!pages.empty()&&app.overlay_layers().enable_background) {
             auto p=std::find(pages.begin(),pages.end(),app.page());int n=p==pages.end()?0:static_cast<int>(p-pages.begin());n=(n+(event.key==Key::left?-1:1)+static_cast<int>(pages.size()))%static_cast<int>(pages.size());app.navigate(pages[n]);document_scroll=0;dirty=true;return;
@@ -1301,7 +1307,7 @@ struct Session::Impl {
     }
 };
 Session::Session(Application& app,bool mfd,unsigned buttons):impl_(std::make_unique<Impl>(app,mfd,buttons)){}
-Session::~Session(){impl_->release_action();}
+Session::~Session(){impl_->release_action();impl_->app.release_keys();}
 void Session::resize(Viewport viewport) {
     if(viewport.width<1||viewport.height<1||viewport.metrics.cell_width<1||viewport.metrics.line_height<1)throw std::invalid_argument("Invalid framebuffer viewport");
     impl_->resize(viewport);

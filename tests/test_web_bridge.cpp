@@ -340,6 +340,40 @@ void momentary_actions() {
     bridge.snapshot();check(!bridge.accept(down).accepted,"Reconnected bridge accepted stale press");
     app.close();
 }
+void keyboard_lifetime() {
+    Application app({.simulation=true});
+    app.select(ui::Field::fast_mode,"legacy");app.toggle(ui::Field::developer_mode,true);
+    app.select_page(ui::Page::legacy_practice);
+    web::Bridge bridge(app);auto snapshot=bridge.snapshot();
+    check(snapshot.find("\"keyEdgesActive\":true")!=std::string::npos,"Practice keyboard not advertised");
+    auto edge=event(bridge,web::EventKind::key_edge,0,1);
+    edge.amount=static_cast<int>(ui::Key::up);edge.checked=true;
+    check(bridge.accept(edge).accepted,"Inverted key press rejected");
+    edge.sequence=2;edge.checked=false;
+    check(bridge.accept(edge).accepted,"Inverted key release rejected");
+    const auto status=[&]{return app.field(ui::Field::legacy_practice_status).text;};
+    check(status().find("Inverted")!=std::string::npos,"Inversion did not latch");
+    auto heartbeat=event(bridge,web::EventKind::key_heartbeat,0,3);
+    check(bridge.accept(heartbeat).accepted,"Keyboard heartbeat rejected");
+    bridge.poll_keys(std::chrono::steady_clock::now()+std::chrono::seconds(4));
+    check(status().find("Inverted")==std::string::npos&&status().starts_with("Key up"),"Lost client retained inverted mark");
+    heartbeat.sequence=4;check(bridge.accept(heartbeat).accepted&&status().starts_with("Key up"),"Expired heartbeat revived keyboard");
+    edge.sequence=5;edge.checked=true;check(bridge.accept(edge).accepted,"Fresh keyboard press rejected");
+    edge.sequence=6;edge.checked=false;check(bridge.accept(edge).accepted,"Fresh keyboard release rejected");
+    bridge.reconnect();
+    check(status().find("Inverted")==std::string::npos,"Reconnect retained inverted mark");
+    bridge.snapshot();
+    edge=event(bridge,web::EventKind::key_edge,0,1);
+    edge.amount=static_cast<int>(ui::Key::left);edge.checked=true;
+    check(bridge.accept(edge).accepted,"Dot press rejected");
+    auto release=event(bridge,web::EventKind::release_keys,0,2);
+    check(bridge.accept(release).accepted,"Focus release rejected");
+    edge.sequence=3;edge.amount=static_cast<int>(ui::Key::enter);
+    check(!bridge.accept(edge).accepted,"Non-arrow key accepted");
+    app.select_page(ui::Page::console);snapshot=bridge.snapshot();
+    check(snapshot.find("\"keyEdgesActive\":false")!=std::string::npos,"Inactive page advertised keyboard");
+    app.close();
+}
 void navigation_withdrawal() {
     Application app({.simulation=true});web::Bridge bridge(app);
     app.select(ui::Field::fast_mode,"matrix");app.toggle(ui::Field::developer_mode,true);
@@ -457,7 +491,7 @@ void measured_document_geometry() {
 int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string(argv[1])=="--snapshot") {Application app({});web::Bridge bridge(app);std::cout<<bridge.snapshot(360,640);app.close();return 0;}
-        pixel_runs();bitmap_history();detached_monitor_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();momentary_actions();navigation_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
+        pixel_runs();bitmap_history();detached_monitor_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();momentary_actions();keyboard_lifetime();navigation_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
         std::cout<<"web bridge envelopes, literal text, declarations, generations, layers and services passed\n";return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

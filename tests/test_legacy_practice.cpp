@@ -110,6 +110,52 @@ void safety() {
     practice.stop_audio();
     practice.configure(30,600);
 }
+void inverted_mark() {
+    const auto start=MorsePractice::Clock::time_point{1s};
+    MorsePractice practice;
+    practice.configure(20,700);
+    std::vector<float> pcm;
+    practice.observe([&](auto block,auto,auto) {pcm.insert(pcm.end(),block.begin(),block.end());},start);
+    practice.begin_inverted_mark(start);
+    for(int ms=500;ms<=12000;ms+=500)practice.tick(start+std::chrono::milliseconds(ms));
+    require(practice.down(),"Inverted mark expired while serviced");
+    practice.begin_inverted_mark(start+12000ms); // Duplicate press must not restart it.
+    practice.key(false,start+12100ms);
+    require(!practice.down()&&practice.marks().empty(),"Idle inversion produced a dash");
+    practice.key(true,start+12220ms);
+    practice.key(false,start+12280ms);
+    practice.tick(start+12600ms);
+    require(practice.text()=="E","Re-key after inversion");
+    const auto energy=[&](std::size_t first,std::size_t last) {
+        return std::ranges::any_of(std::span(pcm).subspan(first,last-first),[](float x){return std::abs(x)>.01f;});
+    };
+    require(pcm.size()==100800&&!energy(96900,97500)&&energy(97800,98100),
+            "Inverted mark or subsequent key has incorrect audio");
+    for(std::size_t i=0;i<96000;i+=80)
+        require(energy(i,i+80),"Gap in continuous inverted sidetone");
+    practice.begin_inverted_mark(start+12700ms);
+    practice.tick(start+14900ms);
+    require(!practice.down(),"Silent monitor discontinuity retained an inaudible inverted mark");
+    practice.observe({},start+14900ms);
+
+    MorsePractice abandoned;
+    abandoned.begin_inverted_mark(start);
+    abandoned.tick(start+1s);
+    abandoned.tick(start+4100ms);
+    require(!abandoned.down()&&abandoned.marks().empty()&&abandoned.text().empty(),"Abandoned inversion watchdog");
+    abandoned.begin_inverted_mark(start+4200ms);
+    abandoned.cancel_key();
+    abandoned.tick(start+4300ms);
+    require(!abandoned.down()&&abandoned.marks().empty(),"Cancel retained inversion");
+    abandoned.key(true,start+4400ms);
+    abandoned.tick(start+7500ms);
+    require(!abandoned.down()&&abandoned.marks().empty(),"Normal key watchdog changed");
+    abandoned.begin_inverted_mark(start+8s);
+    abandoned.tick(start+9s);
+    abandoned.key(true,start+9500ms);
+    for(int ms=10000;ms<=12500;ms+=500)abandoned.tick(start+std::chrono::milliseconds(ms));
+    require(!abandoned.down()&&abandoned.marks().empty(),"Down did not restore the normal watchdog");
+}
 void fast_keying() {
     MorsePractice practice;
     practice.configure(60,700); // 20 ms dot
@@ -480,7 +526,7 @@ void observation_resets() {
 }
 }
 int main() {
-    try {straight_key();explicit_elements();blind_elements();safety();fast_keying();automatic_keying();automatic_buttons();hesitant_dots();hand_sent_phrases();changing_speed();observed_pcm();observation_resets();}
+    try {straight_key();explicit_elements();blind_elements();safety();inverted_mark();fast_keying();automatic_keying();automatic_buttons();hesitant_dots();hand_sent_phrases();changing_speed();observed_pcm();observation_resets();}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Legacy Morse practice checks passed\n";
 }

@@ -33,7 +33,7 @@ MorsePractice::Clock::time_point sample_time(std::int64_t sample) {
 struct MorsePractice::Impl {
     // Control state belongs to the UI thread. The playback callback consumes
     // timestamped edges from a bounded single-producer/single-consumer queue.
-    enum class Edge { press, release, pulse };
+    enum class Edge { press, release, pulse, extend };
     struct Event {
         Edge edge{};
         std::int64_t at=0,duration=0,gap=0;
@@ -46,10 +46,10 @@ struct MorsePractice::Impl {
     bool automatic=false,straight_auto=false;
     double learned_wpm=0;
     double tone=700;
-    bool held=false,have_release=false,word_pending=false,overflow=false,clock_seen=false;
+    bool held=false,inverted_mark=false,have_release=false,word_pending=false,overflow=false,clock_seen=false;
     bool pulse_scheduled=false;
     std::int64_t pulse_end=0,pulse_original_end=0;
-    Clock::time_point released{},pressed{},latest{};
+    Clock::time_point released{},pressed{},renewed{},latest{};
     std::string decoded,sequence;
     detail::MorseKeyTiming timing{[this](std::string_view text) {
         if(text!=" ")begin_character();
@@ -224,9 +224,16 @@ struct MorsePractice::Impl {
                             }
                             consume();continue;
                         }
-                        if(waiting_release&&item.edge==Edge::release) {
+                        if(waiting_release&&item.edge==Edge::extend) {
+                            // A renewed mark still expires if the UI stops
+                            // servicing it. Keep device and input deadlines
+                            // relative to the rendered mark's start.
+                            if(item.at-original_start<end-start)
+                                end=std::max(end,start+item.at-original_start+rate*3);
+                            consume();
+                        } else if(waiting_release&&item.edge==Edge::release) {
                             const auto duration=std::clamp(item.at-original_start,std::int64_t{0},
-                                std::int64_t{rate*3});
+                                end-start);
                             // cursor and start shift together on a late
                             // callback. Once this mark has sounded, release
                             // the interactive key now, without replaying
@@ -239,7 +246,7 @@ struct MorsePractice::Impl {
                             consume();
                         } else if(!active) {
                             consume();
-                            if(item.edge==Edge::release)continue;
+                            if(item.edge==Edge::release||item.edge==Edge::extend)continue;
                             pulse=item.edge==Edge::pulse;
                             const auto gap=previous?std::max({std::int64_t{0},item.at-original_end,
                                 (pulse||previous_pulse)?item.gap:std::int64_t{0}}):std::int64_t{0};
@@ -302,7 +309,7 @@ struct MorsePractice::Impl {
             playback.join();
             silence();
             read.store(write.load(std::memory_order_acquire),std::memory_order_release);
-            held=false;have_release=false;sequence.clear();overflow=false;
+            held=inverted_mark=false;have_release=false;sequence.clear();overflow=false;
         }
         begin_silent(now);
         const auto target=audio_time(now);
@@ -311,6 +318,9 @@ struct MorsePractice::Impl {
         // monitor. Mark a discontinuity and discard obsolete key edges.
         if(target-silent_renderer.cursor>rate*2) {
             observer({},0,now);
+            // The renderer loses the original press at a discontinuity.
+            // Do not renew an inverted mark that can no longer sound.
+            if(inverted_mark)release(now,true);
             silence();
             read.store(write.load(std::memory_order_acquire),std::memory_order_release);
             silent_renderer={};
@@ -328,7 +338,9 @@ struct MorsePractice::Impl {
     }
     void release(Clock::time_point now,bool timed_out=false) {
         if(!held)return;
-        held=false;event(Edge::release,now);
+        // A prolonged inverted idle mark is not a Morse dash.
+        timed_out=timed_out||now-pressed>=watchdog;
+        held=inverted_mark=false;event(Edge::release,now);
         const auto seconds=std::chrono::duration<double>(now-pressed).count();
         if(automatic&&straight_auto) {
             if(timed_out)reset_timing();
@@ -337,7 +349,10 @@ struct MorsePractice::Impl {
         released=now;have_release=true;
     }
     void advance(Clock::time_point now) {
-        if(held&&now-pressed>=watchdog)release(now,true);
+        if(held&&now-renewed>=watchdog)release(now,true);
+        else if(held&&inverted_mark&&now-renewed>=std::chrono::seconds(1)) {
+            renewed=now;event(Edge::extend,now);
+        }
         if(automatic&&straight_auto) {timing.tick(now);update_estimate();return;}
         if(held||!have_release)return;
         const auto seconds=std::chrono::duration<double>(now-released).count();
@@ -350,7 +365,7 @@ struct MorsePractice::Impl {
             end_silent();
             read.store(write.load(std::memory_order_acquire),std::memory_order_release);
         }
-        held=false;silence();sequence.clear();overflow=false;
+        held=inverted_mark=false;silence();sequence.clear();overflow=false;
         have_release=word_pending=clock_seen=false;
         reset_timing();
     }
@@ -381,9 +396,16 @@ double MorsePractice::estimated_wpm() const {return impl_->automatic?impl_->lear
 void MorsePractice::key(bool down,Clock::time_point now) {
     auto& p=*impl_;now=p.ordered(now);p.observe_until(now);
     p.advance(now);
-    if(down==p.held)return;
+    if(down==p.held) {
+        // Down takes over a sounding inverted mark without inserting a gap.
+        // Give it one ordinary watchdog interval, then stop renewing.
+        if(down&&p.inverted_mark) {
+            p.inverted_mark=false;p.renewed=now;p.event(Impl::Edge::extend,now);
+        }
+        return;
+    }
     if(down) {
-        p.held=true;p.pressed=now;p.have_release=false;
+        p.held=true;p.pressed=p.renewed=now;p.have_release=false;
         p.event(Impl::Edge::press,now);
         if(p.automatic) {
             // Finish generated elements before starting a manually timed key.
@@ -393,6 +415,12 @@ void MorsePractice::key(bool down,Clock::time_point now) {
             p.timing.key(true,now);
         }
     } else p.release(now);
+}
+void MorsePractice::begin_inverted_mark(Clock::time_point now) {
+    auto& p=*impl_;
+    if(p.held)return;
+    key(true,now);
+    p.inverted_mark=p.held;
 }
 void MorsePractice::tick(Clock::time_point now) {
     auto& p=*impl_;now=p.ordered(now);p.observe_until(now);p.advance(now);

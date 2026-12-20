@@ -471,6 +471,9 @@ public:
                 else if(code>=32) {event.type=Event::Type::text;event.text=utf8(code);}
                 else continue;
             }
+            // Terminal input usually provides no release events. Keep this
+            // information with the event rather than synthesizing a hold.
+            event.press_only=true;
             send(event);
         }
 #if defined(__linux__) && defined(FIONREAD)

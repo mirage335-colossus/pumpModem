@@ -693,6 +693,8 @@ public:
     ~NativeWindow() override {if(--instances_==0)Fl::event_dispatch(previous_dispatch_);}
     std::function<void()> resized;
     std::function<bool(ui::KeyStroke)> key;
+    std::function<bool(ui::KeyStroke,bool)> key_edge;
+    std::function<void()> release_keys;
     Fl_Widget* overlay=nullptr;
     bool show_background=true;
     void resize(int x,int y,int width,int height) override {
@@ -703,8 +705,15 @@ private:
     inline static Fl_Event_Dispatch previous_dispatch_=nullptr;
     static int dispatch_event(int event,Fl_Window* window) {
         // Intercept policy keys before FLTK delivers them to a focused editor.
-        if(event==FL_KEYDOWN||event==FL_SHORTCUT)
-            if(auto* native=dynamic_cast<NativeWindow*>(window);native&&native->key&&native->key(native_key_stroke()))return 1;
+        if(auto* native=dynamic_cast<NativeWindow*>(window)) {
+            if((event==FL_UNFOCUS||event==FL_HIDE||event==FL_DEACTIVATE)&&native->release_keys)
+                native->release_keys();
+            // FL_SHORTCUT is a fallback for an unhandled press, never a
+            // second physical edge. Only the main window owns these keys.
+            if((event==FL_KEYDOWN||event==FL_KEYUP)&&native->key_edge&&
+               native->key_edge(native_key_stroke(),event==FL_KEYDOWN))return 1;
+            if((event==FL_KEYDOWN||event==FL_SHORTCUT)&&native->key&&native->key(native_key_stroke()))return 1;
+        }
         return previous_dispatch_?previous_dispatch_(event,window):Fl::handle_(event,window);
     }
     void draw() override {
@@ -1030,6 +1039,11 @@ public:
         window->callback([](Fl_Widget*,void* context){static_cast<NativeApp*>(context)->application.close();},this);
         window->resized=[this]{layout();};
         window->key=[this](ui::KeyStroke stroke){return application.overlay_key(stroke,services.active(),Fl::grab()!=nullptr);};
+        window->key_edge=[this](ui::KeyStroke stroke,bool down) {
+            if(down&&(Fl::grab()||services.active()||(Fl::event_state()&FL_META)))return false;
+            return application.key_edge(stroke,down);
+        };
+        window->release_keys=[this]{application.release_keys();};
         services.complete=[this](ui::ServiceResult result){application.complete_service(std::move(result));};
         services.error=[this](std::string message){application.report_error(std::move(message));};
         layout();show_page();application.start();apply();window->show();
@@ -1096,6 +1110,7 @@ private:
         auto& self=*static_cast<NativeApp*>(context);
         try {
             const bool service_was_active=self.services.active();
+            if(Fl::grab())self.application.release_keys();
             self.application.set_service_active(self.services.active());
             const bool changed=self.application.tick();
             if(changed||(!Fl::grab()&&!self.callback_depth&&self.application.overlay()!=self.overlay_definition)) {self.apply();if(self.application.launch.smoke)self.verify_layout();}

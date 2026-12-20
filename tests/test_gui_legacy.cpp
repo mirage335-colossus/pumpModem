@@ -193,6 +193,57 @@ void shared_distress_header() {
     }
     app.close();
 }
+void practice_arrows() {
+    using F=ui::Field;using C=ui::Command;using P=ui::Page;using K=ui::Key;
+    Application app({.simulation=true});
+    app.select(F::fast_mode,"legacy");
+    app.edit(F::legacy_text,"draft");
+    app.toggle(F::developer_mode,true);
+    auto edge=[&](K key,bool down) {return app.key_edge({key},down);};
+    auto status=[&](std::string_view word) {return app.field(F::legacy_practice_status).text.find(word)!=std::string::npos;};
+    auto marks=[&] {return app.field(F::legacy_practice_marks).text;};
+    check(!app.key_edges_active()&&!edge(K::up,true),"Console intercepted practice arrows");
+    app.select_page(P::legacy_practice);
+    check(app.key_edges_active()&&status("Key up")&&!status("Inverted"),"Practice did not start idle");
+    check(!edge(K::space,true)&&!app.key_edge({K::left,true},true)&&
+          !app.key_edge({K::right,false,true},true)&&!app.key_edge({K::down,false,false,true},true),
+          "Modified or unrelated keys consumed by practice");
+    check(edge(K::left,true)&&edge(K::left,true)&&app.key_edge({K::left},true,true)&&
+          edge(K::left,false)&&edge(K::right,true)&&edge(K::right,false)&&marks()==".-",
+          "Expected one element per physical Left or Right press");
+    app.activate(C::legacy_practice_clear);
+    check(edge(K::down,true)&&status("Key down")&&app.key_edge({K::down,true},false)&&status("Key up"),
+          "Modifier change stranded the straight key");
+    check(edge(K::up,true)&&status("Inverted")&&status("Key up")&&edge(K::up,false)&&status("Key down"),
+          "Up did not arm inversion and sound on release");
+    check(edge(K::up,true)&&edge(K::up,true)&&status("Key up")&&edge(K::up,false)&&status("Key down"),
+          "Repeated Up did not mute and resume");
+    check(edge(K::down,true)&&!status("Inverted")&&status("Key down")&&edge(K::down,false)&&status("Key up"),
+          "Down did not restore straight keying");
+    edge(K::up,true);edge(K::down,true);edge(K::up,false);
+    check(status("Key down")&&!status("Inverted"),"Late Up release latched over Down");
+    app.activate(C::legacy_practice_key);edge(K::down,false);
+    check(status("Key down"),"Down release lifted a held button");
+    edge(K::down,true);app.activate(C::legacy_practice_release);
+    check(status("Key down"),"Button release lifted held Down");
+    edge(K::down,false);
+    edge(K::up,true);app.release_keys();
+    check(!edge(K::up,false)&&status("Key up")&&!status("Inverted"),"Focus loss left a pending inversion");
+    auto invert=[&] {edge(K::up,true);edge(K::up,false);check(status("Inverted")&&status("Key down"),"Cannot invert");};
+    auto idle=[&] {check(status("Key up")&&!status("Inverted"),"Practice reset left the key active");};
+    invert();app.release_keys();idle();
+    invert();app.set_service_active(true);idle();
+    check(!edge(K::left,true),"Background keying during service dialog");
+    app.set_service_active(false);
+    invert();app.select(F::legacy_practice_wpm,"20");idle();
+    invert();app.activate(C::legacy_practice_clear);idle();
+    invert();app.select_page(P::console);idle();
+    app.select_page(P::legacy_practice);idle();
+    invert();app.toggle(F::developer_mode,false);idle();
+    check(!app.key_edges_active()&&!edge(K::right,true)&&app.field(F::legacy_text).text=="draft"&&
+          !app.field(F::legacy_practice_audio).checked,"Practice arrows escaped practice or enabled audio");
+    app.close();
+}
 void radio_and_keying() {
     using F=ui::Field;using C=ui::Command;using P=ui::Page;
     Application app({.simulation=true});
@@ -664,6 +715,6 @@ void detached_history_warning() {
 }
 }
 int main() {
-    try {radio_and_keying();audio_settings();presentation_and_isolation();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
+    try {practice_arrows();radio_and_keying();audio_settings();presentation_and_isolation();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

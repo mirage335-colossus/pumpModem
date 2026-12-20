@@ -1091,6 +1091,23 @@ void sidetone_device() {
     controller.practice_page(true);controller.activate(C::legacy_practice_clear);
     controller.toggle(F::legacy_practice_audio,true);
     until(controller,"reopening practice with sidetone",[&]{return fixture::outputs==1;});
+    // Check the output callback itself. The status field alone cannot prove
+    // that a held or released arrow made it through the sidetone queue.
+    auto expect_sound=[&](bool sounding) {
+        const auto start=recorded_output().size();
+        until(controller,"waiting for practice arrow audio",[&]{return recorded_output().size()>=start+480;});
+        const auto samples=recorded_output();
+        const auto tail=std::span(samples).last(240);
+        const auto loud=std::ranges::count_if(tail,[](float v){return std::abs(v)>.04f;});
+        check(sounding?loud>100:loud==0,"Practice arrow did not control the local sidetone");
+    };
+    auto up=[&](bool pressed) {check(controller.practice_key({ui::Key::up},pressed,false),"Up was not consumed");};
+    up(true);expect_sound(false);
+    up(false);expect_sound(true);
+    up(true);expect_sound(false);
+    up(false);expect_sound(true);
+    controller.release_practice_keys();expect_sound(false);
+    controller.activate(C::legacy_practice_clear);
     send_sos();
     check(fixture::outputs==1&&!fixture::inputs&&controller.field(F::legacy_transcript).text.empty(),
           "Practice sidetone crossed into radio capture or chat");

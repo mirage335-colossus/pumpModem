@@ -294,9 +294,26 @@ stream. Click a receive-only label to inspect it without retuning chat.
 
 ## Morse practice
 
-Enable **Developer mode** and open **Morse practice**. Hold the on-screen
-straight key or focus it and hold **Space**. Release to end the mark.
-Practice starts silent at 700 Hz with **Speed (WPM)** set to **Auto**.
+Enable **Developer mode** and open **Morse practice**. Practice starts
+silent at 700 Hz with **Speed (WPM)** set to **Auto**. While the main
+window has focus, use the arrow keys anywhere on the practice tab.
+
+| Key | Action |
+| --- | --- |
+| **Left** | Send one timed dot. |
+| **Right** | Send one timed dash. |
+| **Down** | Hold for a mark. Release for silence. This also exits inverted keying. |
+| **Up** | Hold for silence. Release to start a continuous mark. Hold and release again to key the gaps. |
+
+**Inverted** appears in the status line until you return to straight
+keying. Tap **Down** before using dots and dashes again. You can also
+hold the on-screen straight key or focus it and hold **Space**.
+The arrows leave ordinary controls alone in open menus and on other
+tabs. Losing window focus, clearing practice or changing the practice
+settings disarms the key. Returning to the window never starts a mark.
+On a [press-only terminal](frontend-interfaces.md), use Left and Right
+for individual taps. The terminal cannot report how long you hold a key.
+
 Send a few characters with both dots and dashes, such as `CQ TEST`.
 The status line shows **learning** until it can estimate your speed.
 The first letters can appear together once the rhythm becomes clear.
@@ -336,7 +353,10 @@ the radio input and disable VOX. A computer's default playback device can
 be a radio. Practice never submits the draft, keys PTT or sends a chat
 message. Leaving this page stops the sidetone and releases the key.
 Turning off **Developer mode** during practice also returns to **Console**.
-A three-second watchdog limits a stuck key. Practice requests short playback
+The straight key times out after three seconds. An inverted mark can
+continue while the practice window responds. If it stops responding,
+the sidetone expires within three seconds of the last renewal.
+Practice requests short playback
 buffers. Actual key-to-speaker delay also depends on the audio driver, mixer
 and output device. For ordinary Morse chat,
 select Morse on **Console** and send a text draft.

@@ -80,6 +80,12 @@ is modified by enabling these local targets.
 
 ## Terminal operation
 
+On [Morse practice](legacy-modem.md#morse-practice), Left and Right key
+individual elements. Ncurses receives each repeated press as another tap
+and keeps Up and Down for navigation because it lacks release events.
+The native Windows console and SDL host also support straight and inverted
+keying. Open menus retain their navigation keys.
+
 Use Tab/Shift-Tab to move focus, arrows within editors/lists/choices, and Enter to
 activate the focused control. F1 displays help; F2/F3 provide Ctrl/Shift-Enter,
 and F4 opens presets when modified arrow keys are unavailable. Preset selection is separate from
