@@ -22,6 +22,13 @@ Local changes to the retained core are as follows.
   partially observed Costas groups.
 * Add `ftx_find_candidates_range`, with locally supplied time-search bounds, so
   capture can start independently of UTC slots.
+* Accumulate Costas neighbor differences across contiguous frequency bins.
+  A fixed tile bounds the workspace and preserves partial sync groups, integer
+  scoring, search order and the ordering of tied candidates in the heap.
+* In `bp_decode`, map each parity check to its incident variable edges once
+  per codeword needing correction. The three variable messages are stored
+  in contiguous streams. Each outgoing check product omits one factor while
+  preserving the row's multiplication order, including for zero messages.
 * Give a flat likelihood vector zero scale instead of producing infinities.
 * Use terminating prefix comparison for short strings, and the transmitting
   callsign's actual length when checking the nonstandard-call bracket.

@@ -156,7 +156,7 @@ Control suite_activity(Slot slot,Bitmap bitmap,const char* label,const char* hel
 }
 }
 bool owns(Field field) {
-    return (field>=Field::satellite_operation&&field<=Field::satellite_excellent)||
+    return (field>=Field::satellite_operation&&field<=Field::satellite_history)||
            (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
@@ -248,10 +248,18 @@ void add_satellite_screen(std::vector<Control>& controls) {
     button(C::satellite_full_map,{1043,22,157,28},"Full screen map",
         "Show the interactive map across the whole window. Back or Escape returns here.");
 
+    auto clocks=matrix_page(Kind::label,F::satellite_utc,C::none,page,0,"",
+        "Current UTC and completed simulation UTC. The map caption identifies a historical view.");
+    clocks.purpose=ControlPurpose::presentation;clocks.font_size=12;
+    add(clocks,{43,52,502,22});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
         "Ground tracks and horizon footprints","Click to toggle a satellite. Right-click for a station. Repeat nearby to change radius.");
-    map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=true;
-    add(map,{0,76,545,272});
+    map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=map.hide_label=true;
+    add(map,{0,76,545,249});
+    auto history=matrix_page(Kind::scrollbar,F::satellite_history,C::none,page,0,"Simulation map history",
+        "Drag to review completed simulation time. Move to the right end to follow the latest map. Listening continues.");
+    history.purpose=ControlPurpose::presentation;history.horizontal_scrollbar=true;
+    add(history,{0,328,545,19});
     auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
         "X none, yellow + power, green + FT4/8 within 24 h. High counts to the next qualifying local peak. 10b includes acquisition and closing silence at the next shared peak. * exceeds the pass length. Assumes an active relay.");
     list.scrollable=true;list.list_row_height=34;

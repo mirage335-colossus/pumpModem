@@ -4,15 +4,18 @@
 #include <fstream>
 #include <thread>
 #include "../src/gui/matrix/satellite_panel.hpp"
+#include "../src/gui/matrix/satellite_places.hpp"
 #include "../src/gui/matrix/controller.hpp"
 #include "../src/gui/legacy/world_map.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 
 using namespace datapump;
@@ -24,6 +27,22 @@ using C=ui::Command;
 using P=ui::Page;
 namespace {
 void check(bool ok,std::string message) {if(!ok)throw std::runtime_error(message);}
+void places() {
+    std::set<std::string_view> names,countries,areas,states,provinces;
+    std::set<std::pair<double,double>> coordinates;
+    for(const auto& city:satellite_places) {
+        const auto& site=city.site;
+        check(!city.name.empty()&&!city.area.empty()&&!city.country.empty()&&!city.region.empty()&&
+              std::abs(site.latitude_deg)<=90&&std::abs(site.longitude_deg)<=180&&site.altitude_m==0&&
+              names.insert(city.name).second&&coordinates.emplace(site.latitude_deg,site.longitude_deg).second,
+              "invalid or ambiguous city preset: "+std::string(city.name));
+        areas.insert(city.area);countries.insert(city.country);
+        if(city.country=="United States")states.insert(city.region);
+        if(city.country=="Canada")provinces.insert(city.region);
+    }
+    check(areas.size()==6&&countries.size()>=200&&states.size()==51&&provinces.size()==13,
+          "incomplete geographical coverage");
+}
 const ui::Control& control(F f,P page=P::matrix_satellite) {
     for(const auto& c:ui::console_screen())if(c.field==f&&c.page==page)return c;
     throw std::runtime_error("control not found");
@@ -90,27 +109,65 @@ void model() {
     check(status.find("skips QO-100")!=std::string::npos,"unsupported automatic QO-100 IF");
     panel.stop();
 }
+auto map_pixels(const SatellitePanel& panel) {
+    BitmapImage image(440,220,PixelFormat::rgb24);
+    panel.map().paint(full_bitmap_request(440,220,false,true),
+        [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+    return image.pixels();
+}
 void accelerated_map() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
     SatellitePanel panel(fields);
     get(F::matrix_source).selected="simulation";
     constexpr double t=1800000000.;
-    panel.select(F::satellite_speed,"1000");
+    check(get(F::satellite_speed).selected=="1000","wrong startup speed");
     panel.poll(t,true,false,false);
+    const auto first=map_pixels(panel);
     auto& status=get(F::satellite_status).text;
     check(status.find("08:00:00 UTC")!=std::string::npos,"wrong initial simulated clock "+status);
     panel.poll(t+.5,true,false,false);
     check(status.find("08:08:20 UTC")!=std::string::npos,"map clock missed 1000× step "+status);
+    const auto& clocks=get(F::satellite_utc).text;
+    auto& bar=get(F::satellite_history);
+    check(clocks.find("2027-01-15 08:00:00 UTC")!=std::string::npos&&
+          clocks.find("2027-01-15 08:08:20 UTC")!=std::string::npos&&
+          bar.enabled&&bar.scroll.maximum==500&&bar.scroll.position==500,"wrong clocks or playback bounds");
+    check(first!=map_pixels(panel)&&panel.seek(0,true)&&first==map_pixels(panel),"map did not rewind");
+    panel.click(170,80,440,220,panel.revision(),true);
+    check(get(F::satellite_latitude).text.empty(),"historical map edited the station");
+    panel.poll(t+.75,true,false,false);
+    check(panel.map_caption().find("08:00:00 UTC")!=std::string::npos&&
+          clocks.find("08:12:30 UTC")!=std::string::npos&&map_pixels(panel)==first&&bar.scroll.maximum==500,
+          "held map advanced, stopped processing or changed drag range");
+    check(panel.seek(250,false)&&panel.map_caption().find("08:04:10 UTC")!=std::string::npos&&
+          bar.scroll.maximum==750&&bar.scroll.position==250,"intermediate map selection");
+    check(panel.seek(bar.scroll.maximum,false)&&panel.map_caption().starts_with("Following latest")&&
+          first!=map_pixels(panel),"right edge did not resume follow");
     panel.select(F::satellite_speed,"1");
-    panel.poll(t+.5,true,false,false);
-    panel.poll(t+1.5,true,false,false);
-    check(status.find("08:08:21 UTC")!=std::string::npos,"speed change lost clock "+status);
+    panel.poll(t+.75,true,false,false);
+    panel.poll(t+1.75,true,false,false);
+    check(status.find("08:12:31 UTC")!=std::string::npos,"speed change lost clock "+status);
     panel.source_changed();
     get(F::matrix_source).selected="live";
     panel.poll(t+2,true,false,false);
-    check(status.find("08:00:02 UTC")!=std::string::npos&&!get(F::satellite_speed).enabled,
+    check(status.find("08:00:02 UTC")!=std::string::npos&&!get(F::satellite_speed).enabled&&
+          !bar.enabled&&!panel.seek(0,false)&&clocks.find("Sim")==std::string::npos,
           "simulated clock carried over to live");
+    panel.source_changed();
+    get(F::matrix_source).selected="simulation";
+    panel.select(F::satellite_speed,"1000");
+    panel.poll(t+57590,true,false,false);
+    panel.poll(t+57590.5,true,false,false);
+    check(clocks.find("2027-01-15 23:59:50 UTC")!=std::string::npos&&
+          clocks.find("2027-01-16 00:08:10 UTC")!=std::string::npos,"UTC date rollover");
+    check(panel.seek(0,true),"cannot hold oldest map");
+    for(int second=1;second<=605;++second)panel.poll(t+57590.5+second,true,false,false);
+    check(bar.enabled&&bar.scroll.maximum==7*86400&&bar.scroll.position==0&&
+          panel.map_caption().find("2027-01-16 00:11:30 UTC")!=std::string::npos,
+          "expired drag range blocked review or exceeded the seven-day window");
+    check(panel.seek(bar.scroll.maximum,false)&&panel.map_caption().starts_with("Following latest"),
+          "cannot resume after seven-day window rollover");
 }
 void simulated_reception() {
     using namespace std::chrono_literals;
@@ -129,6 +186,7 @@ void simulated_reception() {
     panel.select(F::satellite_gain,"36");
     panel.select(F::satellite_operation,"listen");
     panel.poll(t,true,true,false); // Simulation takes precedence over a stale live request.
+    const auto no_reports=map_pixels(panel);
     const auto& rows=get(F::satellite_list).records;
     const auto deadline=std::chrono::steady_clock::now()+8s;
     double wall=t;
@@ -139,6 +197,8 @@ void simulated_reception() {
     check(rows[2].cells[0].tone==ui::TextTone::positive&&
           rows[2].cells[2].text.find("Sim FT4")!=std::string::npos&&
           !panel.spectrum().empty()&&!panel.channel(),"no green FT4 evidence from simulated audio");
+    check(panel.seek(0,false)&&map_pixels(panel)==no_reports,"later grids leaked into an earlier map");
+    check(panel.seek(get(F::satellite_history).scroll.maximum,false),"cannot return after reviewing FT report");
     panel.select(F::satellite_operation,"preview");
     panel.select(F::satellite_speed,"1000");
     panel.poll(wall,true,false,false);
@@ -250,6 +310,9 @@ void application() {
     Application app({.simulation=true,.page=P::matrix_satellite,.simulation_only=true});
     app.start();app.tick();
     check(app.page()==P::matrix_satellite&&app.page_visible(P::matrix_satellite),"missing page");
+    check(app.field(F::satellite_speed).selected=="1000"&&
+          control(F::satellite_history).horizontal_scrollbar&&
+          !app.control(control(F::satellite_utc)).label.empty(),"missing accelerated map controls");
     const auto bitmap=std::ranges::find(ui::console_screen(),ui::Bitmap::matrix_satellite_map,&ui::Control::bitmap);
     check(bitmap!=ui::console_screen().end()&&bitmap->secondary_pointer,"missing map pointer");
     const auto view=app.bitmap(*bitmap,800);
@@ -283,6 +346,54 @@ void application() {
     app.select(*peer,"London");
     check(std::abs(std::stod(app.field(F::satellite_latitude).text)-30.2672)<.001&&
           app.field(F::satellite_peer).selected=="London","place selection failed");
+    const auto expanded=[&](F field)->const ui::Control& {
+        auto c=std::ranges::find(overlay->controls,field,&ui::Control::field);
+        check(c!=overlay->controls.end(),"missing expanded control");
+        return *c;
+    };
+    auto offered=[&](F field,std::string_view name) {
+        const auto& options=app.field(field).options;
+        return std::ranges::find(options,name,&ui::Option::id)!=options.end();
+    };
+    const auto& filter=expanded(F::satellite_place_filter);
+    check(filter.kind==ui::Kind::text&&!filter.read_only&&filter.byte_limit==128,"city filter input");
+    app.edit(filter,"  ONTario   waterl");
+    check(app.field(F::satellite_matches).text.starts_with("1 match ")&&
+          offered(F::satellite_place,"Waterloo")&&offered(F::satellite_peer,"Waterloo")&&
+          !offered(F::satellite_place,"Sydney")&&app.overlay()==overlay,"worldwide city search failed");
+    app.edit(filter,"SAO pAu");
+    check(offered(F::satellite_peer,"São Paulo")&&!offered(F::satellite_peer,"Waterloo"),
+          "city search lost accented names or left a stale option");
+    app.edit(filter,"NoSuchLocation");
+    check(app.field(F::satellite_matches).text.starts_with("0 matches")&&
+          app.field(F::satellite_place).selected=="Austin TX"&&offered(F::satellite_place,"Austin TX")&&
+          app.field(F::satellite_peer).selected=="London"&&offered(F::satellite_peer,"London"),
+          "empty filter result dropped an endpoint");
+    app.edit(filter,"");
+    app.select(expanded(F::satellite_area),"North America");
+    app.select(expanded(F::satellite_country),"United States");
+    app.select(expanded(F::satellite_region),"Virginia");
+    app.edit(filter,"winch");
+    check(!offered(F::satellite_place,"Purcellville VA")&&offered(F::satellite_peer,"Winchester VA"),
+          "filter did not narrow the state");
+    app.edit(filter,"Cedar Park");
+    check(!offered(F::satellite_peer,"Cedar Park TX"),"filter escaped the selected state");
+    app.edit(filter,"");
+    check(offered(F::satellite_place,"Purcellville VA")&&offered(F::satellite_peer,"Winchester VA")&&
+          !offered(F::satellite_place,"Cedar Park TX")&&!offered(F::satellite_country,"United Kingdom")&&
+          app.field(F::satellite_place).selected=="Austin TX"&&app.field(F::satellite_peer).selected=="London",
+          "browsing a state changed an endpoint or leaked another state");
+    app.select(*city,"Purcellville VA");
+    app.select(expanded(F::satellite_country),"Canada");
+    check(app.field(F::satellite_region).selected=="all"&&offered(F::satellite_place,"Purcellville VA")&&
+          !offered(F::satellite_place,"Austin TX"),"country switch lost the station or retained a stale city");
+    app.select(expanded(F::satellite_region),"Ontario");
+    app.select(*peer,"Waterloo");
+    app.select(expanded(F::satellite_area),"quick");
+    check(app.field(F::satellite_peer).selected=="Waterloo"&&offered(F::satellite_peer,"Waterloo")&&
+          std::abs(std::stod(app.field(F::satellite_latitude).text)-39.1368)<.001&&
+          offered(F::satellite_place,"Sydney")&&!offered(F::satellite_peer,"Toronto"),
+          "quick picks lost independent endpoints");
     app.select(*peer,"nearby");
     const auto revision=app.bitmap(*map,1200).revision;
     app.bitmap_pointer(*map,620,327,1200,640,true,revision,false,false,true);
@@ -333,6 +444,16 @@ void application() {
         }
     }
     check(changes>0,"no playback frames received");
+    app.scroll(control(F::satellite_history),0,false);
+    check(app.bitmap(*bitmap,800).caption.starts_with("Map history"),"inline history did not seek");
+    app.activate(map_button);
+    overlay=app.overlay();
+    const auto& slider=expanded(F::satellite_history);
+    check(slider.horizontal_scrollbar&&app.control(slider).enabled&&
+          app.field(F::satellite_history).scroll.position==0,"expanded history did not share cursor");
+    app.scroll(slider,app.field(F::satellite_history).scroll.maximum,false);
+    check(app.overlay_key({ui::Key::escape})&&app.bitmap(*bitmap,800).caption.starts_with("Following latest"),
+          "expanded map did not return inline map to latest");
     check(app.field(F::satellite_operation).selected=="listen"&&
           app.field(F::satellite_status).text.find("1000×")!=std::string::npos&&
           app.control(survey).label=="Stop listening","passive simulation failed to start");
@@ -396,7 +517,15 @@ void application() {
     app.edit(F::matrix_fec_channel,"01");
     app.select(control(F::satellite_target),"mode-0");
     const auto elements=builtin_elements().at(44909);
-    const auto above=Orbit(elements.line1,elements.line2).at(SatellitePanel::now(),{});
+    // The simulator may have progressed well beyond wall UTC by now.
+    const auto& times=app.field(F::satellite_utc).text;
+    int year,month,day,hour,minute,second;
+    const auto at=times.find("Sim ");
+    check(at!=std::string::npos&&std::sscanf(times.c_str()+at,"Sim %d-%d-%d %d:%d:%d UTC",
+        &year,&month,&day,&hour,&minute,&second)==6,"missing processed time");
+    const auto instant=std::chrono::sys_days{std::chrono::year{year}/month/day}+
+        std::chrono::hours{hour}+std::chrono::minutes{minute}+std::chrono::seconds{second};
+    const auto above=Orbit(elements.line1,elements.line2).at(instant.time_since_epoch().count(),{});
     app.edit(F::satellite_latitude,std::to_string(above->latitude_deg));
     app.edit(F::satellite_longitude,std::to_string(above->longitude_deg));
     app.activate(C::satellite_set_site);
@@ -443,7 +572,7 @@ void application() {
 }
 int main() {
     try {
-        scheduled_contact();model();accelerated_map();simulated_reception();application();private_file();
+        places();scheduled_contact();model();accelerated_map();simulated_reception();application();private_file();
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

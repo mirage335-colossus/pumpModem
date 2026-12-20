@@ -399,6 +399,10 @@ void Application::toggle(const ui::Control& declaration,bool value) {
 void Application::scroll(const ui::Control& declaration,int position,bool dragging) {
     if(declaration.kind!=ui::Kind::scrollbar||!accepts_input(declaration))return;
     if(declaration.field==ui::Field::matrix_history_scroll)impl_->matrix_controller.scroll_history(position,dragging);
+    else if(declaration.field==ui::Field::satellite_history) {
+        impl_->matrix_controller.satellite_history(position,dragging);
+        impl_->next_presentation={};
+    }
     else if(declaration.field==ui::Field::legacy_history_scroll)impl_->legacy_controller.seek_history(position,dragging);
     else if(declaration.field==ui::Field::legacy_practice_scroll)impl_->legacy_controller.seek_practice(position,dragging);
 }

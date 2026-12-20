@@ -299,6 +299,7 @@ struct Bridge::Impl {
         if(c.kind==ui::Kind::scrollbar)
             out<<",\"scroll\":{\"position\":"<<s.scroll.position<<",\"maximum\":"<<s.scroll.maximum
                <<",\"page\":"<<s.scroll.page<<'}'
+               <<",\"horizontalScrollbar\":"<<(c.horizontal_scrollbar?"true":"false")
                <<",\"wheelStep\":"<<c.wheel_step
                <<",\"click\":"<<(c.click!=ui::Command::none?"true":"false");
         out<<",\"options\":";

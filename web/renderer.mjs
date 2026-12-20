@@ -341,15 +341,23 @@ export class Renderer {
             this.updateScrollbar(view,c.scroll,enabled);
             const {maximum,page}=c.scroll;
             const widget=c.geometry?.widget;
-            const arrowSize=c.click&&widget&&widget.w>0&&widget.h>=3*widget.w?widget.w:0;
-            const trackHeight=widget?widget.h-arrowSize:0;
+            const horizontal=Boolean(c.horizontalScrollbar);
+            view.horizontal=horizontal;
+            view.input.className=horizontal?'dp-scroll-track dp-scroll-horizontal':'dp-scroll-track';
+            view.input.setAttribute('aria-orientation',horizontal?'horizontal':'vertical');
+            text(view.scrollEnd,horizontal?'▶':'▼');
+            const length=widget?(horizontal?widget.w:widget.h):0;
+            const thickness=widget?(horizontal?widget.h:widget.w):0;
+            const arrowSize=c.click&&thickness>0&&length>=3*thickness?thickness:0;
+            const trackLength=length-arrowSize;
             if(widget) {
-                place(view.input,{...widget,h:trackHeight},c.geometry.frame);
-                place(view.scrollEnd,{...widget,y:widget.y+trackHeight,h:arrowSize},c.geometry.frame);
+                place(view.input,horizontal?{...widget,w:trackLength}:{...widget,h:trackLength},c.geometry.frame);
+                place(view.scrollEnd,horizontal?{...widget,x:widget.x+trackLength,w:arrowSize}:
+                    {...widget,y:widget.y+trackLength,h:arrowSize},c.geometry.frame);
             }
             view.scrollEnd.hidden=!arrowSize;
             view.scrollEnd.disabled=!enabled;
-            this.paintScrollbarRange(view,maximum,page,trackHeight,c.label,enabled);
+            this.paintScrollbarRange(view,maximum,page,trackLength,c.label,enabled);
         }
         else if(c.kind==='list') {
             if(view.input.isConnected&&view.input.scrollWidth>0) {
@@ -692,8 +700,12 @@ export class Renderer {
     paintScrollbar(view) {
         const {maximum}=view.data.scroll;
         const fraction=maximum>0?view.scrollPosition/maximum:0;
-        view.thumb.style.top=`${100*fraction*(1-view.thumbFraction)}%`;
-        view.thumb.style.height=`${100*view.thumbFraction}%`;
+        const start=`${100*fraction*(1-view.thumbFraction)}%`,size=`${100*view.thumbFraction}%`;
+        if(view.horizontal) {
+            Object.assign(view.thumb.style,{top:'2px',bottom:'2px',left:start,width:size,height:'auto',right:'auto'});
+        } else {
+            Object.assign(view.thumb.style,{top:start,height:size,left:'',right:'',bottom:'',width:''});
+        }
         view.input.setAttribute('aria-valuenow',String(view.scrollPosition));
     }
     updateScrollbar(view,range,enabled) {
@@ -763,8 +775,9 @@ export class Renderer {
             showPosition(sendEvent('click'),view.data.scroll.maximum);
         });
         const pointerFraction=event=>{
-            const {top,height}=track.getBoundingClientRect();
-            return height>0?(event.clientY-top)/height:0;
+            const {left,width,top,height}=track.getBoundingClientRect();
+            return view.horizontal?(width>0?(event.clientX-left)/width:0):
+                (height>0?(event.clientY-top)/height:0);
         };
         const dragPosition=fraction=>{
             const travel=1-view.thumbFraction;
@@ -793,9 +806,10 @@ export class Renderer {
         };
         for(const type of ['pointerup','pointercancel','lostpointercapture'])track.addEventListener(type,release);
         track.addEventListener('wheel',event=>{
-            if(event.ctrlKey||!available()||view.drag||event.deltaY===0)return;
+            const delta=view.horizontal?(event.deltaX||event.deltaY):event.deltaY;
+            if(event.ctrlKey||!available()||view.drag||!delta)return;
             event.preventDefault();
-            sendPosition(view.scrollPosition+Math.sign(event.deltaY)*(view.data.wheelStep||1),false);
+            sendPosition(view.scrollPosition+Math.sign(delta)*(view.data.wheelStep||1),false);
         },{passive:false});
         track.addEventListener('keydown',event=>{
             if(!available()||view.drag)return;

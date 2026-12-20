@@ -1,5 +1,7 @@
 # Satellite pass replay, evidence and remaining limits
 
+**Later comparison.** See [the revised regional sweep](region-replay-update.md) for the current Listen only dwell, whole-burst counters, paired pass measurements and CPU timings. The original scenarios below remain useful comparisons.
+
 20 December 2026 · Implementation study, native desktop build. These checks
 use compiled orbital elements and generated audio. They do not estimate a
 real station's probability of making a contact. The source of a synthetic

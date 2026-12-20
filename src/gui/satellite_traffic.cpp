@@ -196,6 +196,7 @@ struct Traffic::Impl {
         Signal kind=Signal::quiet;
         bool valid=false;
     } main,beacon;
+    BurstCoverage coverage;
     std::int64_t next=0;
     double mode_down=0,mode_up=0;
     // Cache the currently addressed waveform, not a generic hard-coded grid.
@@ -232,9 +233,10 @@ struct Traffic::Impl {
 Traffic::Traffic():impl_(std::make_unique<Impl>()) {}
 Traffic::~Traffic()=default;
 void Traffic::reset() {*impl_={};}
-void Traffic::render(const TrafficFrame& f,std::span<float> audio) {
+BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
+    BurstCoverage finished;
     if(audio.size()>1000)throw std::invalid_argument("Satellite audio block exceeds 125 ms");
-    if(!finite(f)) {reset();std::fill(audio.begin(),audio.end(),0);return;}
+    if(!finite(f)) {reset();std::fill(audio.begin(),audio.end(),0);return {};}
     const auto first=static_cast<std::int64_t>(std::llround(f.utc*fs));
     const double origin=double(first)/fs;
     static const Waveforms waves;
@@ -308,7 +310,11 @@ void Traffic::render(const TrafficFrame& f,std::span<float> audio) {
             const auto& poly=for_signal(target,s.kind);
             auto& osc=state.main;
             if(!osc.valid||osc.slot!=slot_sample||osc.kind!=s.kind) {
-                if(ft)state.encode(f,s.kind);
+                if(ft) {
+                    state.encode(f,s.kind);
+                    const bool contiguous=first+static_cast<std::int64_t>(i)==slot_sample;
+                    state.coverage={contiguous,contiguous};
+                }
                 // Random access starts at the slot phase implied by the
                 // current geometry. Contiguous blocks retain integrated phase.
                 osc={wrap(poly.integral(dt-t,dt),1),slot_sample,s.kind,true};
@@ -327,6 +333,15 @@ void Traffic::render(const TrafficFrame& f,std::span<float> audio) {
             const double fade=.75+.25*std::sin(tau*(.19*utc+f.peer/3.));
             const double amplitude=s.kind==Signal::interference?.04:relay*fade;
             const double audio_hz=poly.a+poly.b*dt+poly.c2*dt*dt;
+            if(ft) {
+                // Count a complete path only if this listener stayed with
+                // the relay from the first sample. Check the lowest and
+                // highest nominal tone against the modeled USB filter.
+                const double span=s.kind==Signal::ft4?3/.048:7/.160;
+                state.coverage.in_band&=audio_hz>=300&&audio_hz+span<=2700;
+                if(index+1==static_cast<std::uint64_t>(slot_sample)+state.symbols.size())
+                    finished=state.coverage;
+            }
             // Reject distant RF before sampling to avoid an 8 kHz alias.
             // Voice extends up to ~2.3 kHz above its suppressed carrier.
             // The FIR decides which part of the sideband reaches the audio.
@@ -366,5 +381,6 @@ void Traffic::render(const TrafficFrame& f,std::span<float> audio) {
         } else state.beacon.valid=false;
         audio[i]=static_cast<float>(noise)+state.receive(signal,waves);
     }
+    return finished;
 }
 }

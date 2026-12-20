@@ -290,8 +290,13 @@ a local synthetic audio worker for simulated surveys. Switching sources
 clears evidence and starts a new passive session. Leaving the page cancels
 a queued simulated pass and releases its tuning and Matrix declarations.
 The expanded map uses the same projection for clicks, tracks, footprints
-and decoded grid dots, with up to 50% stretch. Station and simulated
-destination selectors are local. A simulated send waits for shared
+and decoded grid dots, with up to 50% stretch. Its local geographic
+selectors and editable location filter narrow both endpoint lists without
+moving either endpoint. Both map sizes share the current and processed UTC
+readout and a horizontal simulation history control. Review leaves processing
+running and disables map edits. The right edge resumes following. The
+default simulation target is 1000×. Show actual processing speed separately.
+A simulated send waits for shared
 visibility and its actual train duration before scoring the capture. Passive simulation and direct serial
 control require a supported native build. See the
 [Satellite operating guide](matrix-satellite.md) for the supported workflows

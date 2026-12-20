@@ -6,6 +6,7 @@
 #include "datapump/satellite/monitor.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
+#include <deque>
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
 #include <future>
 #endif
@@ -17,6 +18,7 @@ class SatellitePanel {
 public:
     explicit SatellitePanel(std::span<ui::FieldState> fields);
     bool select(ui::Field,std::string_view);
+    void filter_places(std::string text);
     void activate(ui::Command);
     void import(std::string_view);
     void error(std::string message);
@@ -29,6 +31,8 @@ public:
     bool simulated_survey() const {return simulation_!=nullptr;}
     audio::CaptureMonitor stream() const {return tap_.stream();}
     BitmapSource map(bool expanded=false) const;
+    std::string map_caption() const;
+    bool seek(int position,bool dragging);
     const std::string& link_summary() const {return link_summary_;}
     std::optional<double> path_loss() const {return path_loss_;}
     std::optional<double> cn0() const {return cn0_;}
@@ -61,10 +65,24 @@ private:
     void initialize();
     void rebuild();
     void reset_observations();
+    void place_options(ui::Field changed=ui::Field::count);
     void set_site(satellite::Site);
     void set_radius(unsigned);
     void advance_simulation(double wall_utc);
     void refresh_map(double utc);
+    // Only changes to the displayed observations are retained. Reconstruct
+    // orbital geometry at the viewed UTC without rewinding the DSP owner.
+    struct MapState {
+        double utc;
+        unsigned radius;
+        std::vector<unsigned char> modes;
+        std::vector<satellite::Site> grids;
+        bool same_as(const MapState&) const;
+    };
+    void reset_history();
+    void render_map(double utc,const MapState&);
+    void update_history(double utc);
+    void update_scroll();
     void observe(double utc);
     void collect_fit();
     void choose(double utc,bool transmitting,bool automatic_usb);
@@ -97,6 +115,10 @@ private:
     std::string notice_,link_error_,device_;
     std::vector<MapSatellite> pins_;
     std::vector<std::size_t> pin_indices_;
+    std::vector<satellite::Site> map_grids_;
+    unsigned map_radius_=5;
+    std::deque<MapState> history_;
+    std::optional<double> viewed_utc_,drag_end_;
     std::uint64_t revision_=0;
     std::uint64_t context_revision_=0;
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
@@ -111,7 +133,7 @@ private:
     std::shared_ptr<satellite::Monitor> monitor_;
     std::unique_ptr<satellite::SurveySimulation> simulation_;
     satellite::SurveyState simulated_;
-    unsigned speed_=10;
+    unsigned speed_=1000;
     double simulated_utc_=0,wall_utc_=0,rate_start_=0,rate_origin_=0,achieved_=0;
     bool simulating_=false;
     audio::CaptureObserver tap_;

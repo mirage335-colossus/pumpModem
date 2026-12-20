@@ -28,6 +28,7 @@ public:
     ~Controller();
     void selected(bool);
     void satellite_page(bool);
+    void satellite_history(int position,bool dragging);
     bool private_ready() const;
     void set_shellcode_mode(bool);
     void key_changed(bool was_private);

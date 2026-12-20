@@ -58,172 +58,100 @@ static const WF_ELEM_T* get_symbol_mag(const ftx_waterfall_t* wf, const ftx_cand
     return wf->mag + offset;
 }
 
-static int ft8_sync_score(const ftx_waterfall_t* wf, const ftx_candidate_t* candidate)
+// Costas differences are independent across adjacent frequency hypotheses.
+// One tile covers the application's widest search. Larger waterfalls use
+// successive tiles and retain the same candidate and heap tie order.
+enum { SYNC_BINS = 640 };
+#ifdef WATERFALL_USE_PHASE
+typedef int sync_sum_t;
+#else
+// At most 21 sync symbols, each with four signed byte differences.
+typedef int16_t sync_sum_t;
+#endif
+
+static int sync_scores(const ftx_waterfall_t* wf, const ftx_candidate_t* first, int bins, sync_sum_t sums[])
 {
-    int score = 0;
-    int num_average = 0;
-
-    // Get the pointer to symbol 0 of the candidate
-
-    // Compute average score over sync symbols (m+k = 0-7, 36-43, 72-79)
-    for (int m = 0; m < FT8_NUM_SYNC; ++m)
+    const bool ft4 = wf->protocol == FTX_PROTOCOL_FT4;
+    const int groups = ft4 ? FT4_NUM_SYNC : FT8_NUM_SYNC;
+    const int length = ft4 ? FT4_LENGTH_SYNC : FT8_LENGTH_SYNC;
+    const int spacing = ft4 ? FT4_SYNC_OFFSET : FT8_SYNC_OFFSET;
+    int count = 0;
+    for (int m = 0; m < groups; ++m)
     {
-        for (int k = 0; k < FT8_LENGTH_SYNC; ++k)
+        for (int k = 0; k < length; ++k)
         {
-            int block = (FT8_SYNC_OFFSET * m) + k;          // relative to the message
-            int block_abs = candidate->time_offset + block; // relative to the captured signal
-            // Check for time boundaries
-            if (block_abs < 0)
+            const int block = (ft4 ? 1 : 0) + spacing * m + k;
+            const int at = first->time_offset + block;
+            if (at < 0)
                 continue;
-            if (block_abs >= wf->num_blocks)
+            if (at >= wf->num_blocks)
                 break;
 
-            // Get the pointer to symbol 'block' of the candidate
-            const WF_ELEM_T* p8 = get_symbol_mag(wf, candidate, block);
-
-            // Weighted difference between the expected and all other symbols
-            // Does not work as well as the alternative score below
-            // score += 8 * p8[kFT8_Costas_pattern[k]] -
-            //          p8[0] - p8[1] - p8[2] - p8[3] -
-            //          p8[4] - p8[5] - p8[6] - p8[7];
-            // ++num_average;
-
-            // Check only the neighbors of the expected symbol frequency- and time-wise
-            int sm = kFT8_Costas_pattern[k]; // Index of the expected bin
-            if (sm > 0)
+            const int tone = ft4 ? kFT4_Costas_pattern[m][k] : kFT8_Costas_pattern[k];
+            const WF_ELEM_T* expected = get_symbol_mag(wf, first, block) + tone;
+            // A missing neighbor contributes zero difference and zero weight.
+            // Avoid forming pointers outside partial sync groups or edge bins.
+            const bool lower = tone > 0, upper = tone < (ft4 ? 3 : 7);
+            const bool before = k > 0 && at > 0;
+            const bool after = k + 1 < length && at + 1 < wf->num_blocks;
+            const WF_ELEM_T* lo = lower ? expected - 1 : expected;
+            const WF_ELEM_T* hi = upper ? expected + 1 : expected;
+            const WF_ELEM_T* prev = before ? expected - wf->block_stride : expected;
+            const WF_ELEM_T* next = after ? expected + wf->block_stride : expected;
+            count += lower + upper + before + after;
+            for (int i = 0; i < bins; ++i)
             {
-                // look at one frequency bin lower
-                score += WF_ELEM_MAG_INT(p8[sm]) - WF_ELEM_MAG_INT(p8[sm - 1]);
-                ++num_average;
-            }
-            if (sm < 7)
-            {
-                // look at one frequency bin higher
-                score += WF_ELEM_MAG_INT(p8[sm]) - WF_ELEM_MAG_INT(p8[sm + 1]);
-                ++num_average;
-            }
-            if ((k > 0) && (block_abs > 0))
-            {
-                // look one symbol back in time
-                score += WF_ELEM_MAG_INT(p8[sm]) - WF_ELEM_MAG_INT(p8[sm - wf->block_stride]);
-                ++num_average;
-            }
-            if (((k + 1) < FT8_LENGTH_SYNC) && ((block_abs + 1) < wf->num_blocks))
-            {
-                // look one symbol forward in time
-                score += WF_ELEM_MAG_INT(p8[sm]) - WF_ELEM_MAG_INT(p8[sm + wf->block_stride]);
-                ++num_average;
+                sums[i] += 4 * WF_ELEM_MAG_INT(expected[i])
+                         - WF_ELEM_MAG_INT(lo[i]) - WF_ELEM_MAG_INT(hi[i])
+                         - WF_ELEM_MAG_INT(prev[i]) - WF_ELEM_MAG_INT(next[i]);
             }
         }
     }
-
-    if (num_average > 0)
-        score /= num_average;
-
-    return score;
-}
-
-static int ft4_sync_score(const ftx_waterfall_t* wf, const ftx_candidate_t* candidate)
-{
-    int score = 0;
-    int num_average = 0;
-
-    // Get the pointer to symbol 0 of the candidate
-
-    // Compute average score over sync symbols (block = 1-4, 34-37, 67-70, 100-103)
-    for (int m = 0; m < FT4_NUM_SYNC; ++m)
-    {
-        for (int k = 0; k < FT4_LENGTH_SYNC; ++k)
-        {
-            int block = 1 + (FT4_SYNC_OFFSET * m) + k;
-            int block_abs = candidate->time_offset + block;
-            // Check for time boundaries
-            if (block_abs < 0)
-                continue;
-            if (block_abs >= wf->num_blocks)
-                break;
-
-            // Get the pointer to symbol 'block' of the candidate
-            const WF_ELEM_T* p4 = get_symbol_mag(wf, candidate, block);
-
-            int sm = kFT4_Costas_pattern[m][k]; // Index of the expected bin
-
-            // score += (4 * p4[sm]) - p4[0] - p4[1] - p4[2] - p4[3];
-            // num_average += 4;
-
-            // Check only the neighbors of the expected symbol frequency- and time-wise
-            if (sm > 0)
-            {
-                // look at one frequency bin lower
-                score += WF_ELEM_MAG_INT(p4[sm]) - WF_ELEM_MAG_INT(p4[sm - 1]);
-                ++num_average;
-            }
-            if (sm < 3)
-            {
-                // look at one frequency bin higher
-                score += WF_ELEM_MAG_INT(p4[sm]) - WF_ELEM_MAG_INT(p4[sm + 1]);
-                ++num_average;
-            }
-            if ((k > 0) && (block_abs > 0))
-            {
-                // look one symbol back in time
-                score += WF_ELEM_MAG_INT(p4[sm]) - WF_ELEM_MAG_INT(p4[sm - wf->block_stride]);
-                ++num_average;
-            }
-            if (((k + 1) < FT4_LENGTH_SYNC) && ((block_abs + 1) < wf->num_blocks))
-            {
-                // look one symbol forward in time
-                score += WF_ELEM_MAG_INT(p4[sm]) - WF_ELEM_MAG_INT(p4[sm + wf->block_stride]);
-                ++num_average;
-            }
-        }
-    }
-
-    if (num_average > 0)
-        score /= num_average;
-
-    return score;
+    return count > 0 ? count : 1; // No observed sync symbols gives score zero.
 }
 
 int ftx_find_candidates_range(const ftx_waterfall_t* wf, int num_candidates, ftx_candidate_t heap[], int min_score, int first_time, int last_time)
 {
-    int (*sync_fun)(const ftx_waterfall_t*, const ftx_candidate_t*) = (wf->protocol == FTX_PROTOCOL_FT4) ? ft4_sync_score : ft8_sync_score;
-    int num_tones = (wf->protocol == FTX_PROTOCOL_FT4) ? 4 : 8;
-
+    if (num_candidates <= 0 || min_score > INT16_MAX)
+        return 0;
+    const int frequencies = wf->num_bins - (wf->protocol == FTX_PROTOCOL_FT4 ? 4 : 8) + 1;
     int heap_size = 0;
     ftx_candidate_t candidate;
 
-    // Here we allow time offsets that exceed signal boundaries, as long as we still have all data bits.
-    // I.e. we can afford to skip the first 7 or the last 7 Costas symbols, as long as we track how many
-    // sync symbols we included in the score, so the score is averaged.
     for (candidate.time_sub = 0; candidate.time_sub < wf->time_osr; ++candidate.time_sub)
     {
         for (candidate.freq_sub = 0; candidate.freq_sub < wf->freq_osr; ++candidate.freq_sub)
         {
             for (candidate.time_offset = first_time; candidate.time_offset < last_time; ++candidate.time_offset)
             {
-                for (candidate.freq_offset = 0; (candidate.freq_offset + num_tones - 1) < wf->num_bins; ++candidate.freq_offset)
+                for (int start = 0; start < frequencies; start += SYNC_BINS)
                 {
-                    candidate.score = sync_fun(wf, &candidate);
-
-                    if (candidate.score < min_score)
-                        continue;
-
-                    // If the heap is full AND the current candidate is better than
-                    // the worst in the heap, we remove the worst and make space
-                    if ((heap_size == num_candidates) && (candidate.score > heap[0].score))
+                    const int bins = frequencies - start < SYNC_BINS ? frequencies - start : SYNC_BINS;
+                    sync_sum_t sums[SYNC_BINS] = { 0 };
+                    candidate.freq_offset = (int16_t)start;
+                    const int count = sync_scores(wf, &candidate, bins, sums);
+                    for (int i = 0; i < bins; ++i)
                     {
-                        --heap_size;
-                        heap[0] = heap[heap_size];
-                        heapify_down(heap, heap_size);
-                    }
-
-                    // If there's free space in the heap, we add the current candidate
-                    if (heap_size < num_candidates)
-                    {
-                        heap[heap_size] = candidate;
-                        ++heap_size;
-                        heapify_up(heap, heap_size);
+                        // For positive thresholds, reject before dividing. Keep
+                        // C integer truncation for negative scores and ties.
+                        if (min_score > 0 && sums[i] < min_score * count)
+                            continue;
+                        candidate.score = (int16_t)(sums[i] / count);
+                        if (candidate.score < min_score)
+                            continue;
+                        candidate.freq_offset = (int16_t)(start + i);
+                        if (heap_size == num_candidates && candidate.score > heap[0].score)
+                        {
+                            --heap_size;
+                            heap[0] = heap[heap_size];
+                            heapify_down(heap, heap_size);
+                        }
+                        if (heap_size < num_candidates)
+                        {
+                            heap[heap_size] = candidate;
+                            ++heap_size;
+                            heapify_up(heap, heap_size);
+                        }
                     }
                 }
             }

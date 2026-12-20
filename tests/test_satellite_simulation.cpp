@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <thread>
 
@@ -39,6 +40,11 @@ void selection() {
     check(select_window(candidates,150,false,0,100).index==0,"active dwell");
     check(select_window(candidates,280,false,0,100).index==2,"dwell expiry");
     check(select_window(candidates,150,false,4,100).index==2,"removed active");
+    const Candidate fringe[]={{0,-4.8,120},{1,25,0}};
+    check(select_window(fringe,139,false,0,100).index==0&&
+          select_window(fringe,140,false,0,100).index==1&&
+          select_window(std::span(fringe,1),150,false,0,100).index==0,
+          "regional fringe blocked a visible relay or lost a pinned target");
     check(select_window(candidates,0,true,{},0).index==0,"scan first");
     check(select_window(candidates,40,true,{},0).index==2,"scan second");
     const auto first=select_window(candidates,0,true,{},0);
@@ -46,10 +52,29 @@ void selection() {
     check(first.beacon_tile&&first.tile_time==0,"beacon tile");
     check(!second.beacon_tile&&second.tile_time==0,"passband tile");
     check(select_window(candidates,160,true,{},0).tile_time==40,"next tile");
-    check(listening_offset(4000,0)==0&&listening_offset(4000,40)==1800&&
-          listening_offset(4000,80)==-1800&&listening_offset(4000,120)==3600&&
-          listening_offset(4000,160)==-3600&&listening_offset(4000,200)==0,
-          "overlapping listening windows");
+    check(listening_anchor(89.999)==60&&listening_anchor(90)==90&&
+          listening_offset(4000,0)==0&&listening_offset(4000,30)==1800&&
+          listening_offset(4000,60)==3600&&listening_offset(4000,90)==-3600&&
+          listening_offset(4000,120)==-1800&&listening_offset(4000,150)==1800,
+          "UTC-aligned rotating listening windows");
+    for(const int count:{3,5,7}) {
+        // Sweep all bins and exercise every phase of the 120 s caller
+        // cycle, unlike the fixed three-window / 40 s schedule.
+        const double hz=1000+1800*(count/2);
+        std::set<std::pair<int,int>> visited;
+        for(int sweep=0;sweep<4*count;++sweep) {
+            std::set<double> bins;
+            for(int i=0;i<count;++i) {
+                const int slot=sweep*count+i;
+                const double offset=listening_offset(hz,30.*slot);
+                check(offset==listening_offset(hz,30.*slot+29.999)&&std::abs(offset)<=1800*(count/2),
+                      "retuned within a dwell or outside coverage");
+                bins.insert(offset);visited.emplace(slot%4,static_cast<int>(offset));
+            }
+            check(static_cast<int>(bins.size())==count,"skipped a sweep bin");
+        }
+        check(static_cast<int>(visited.size())==4*count,"aliased FT traffic and dial phases");
+    }
     check(listening_offset(1000,40)==0&&
           listening_offset(std::numeric_limits<double>::infinity(),40)==0,"offset bounds");
 }
@@ -67,6 +92,8 @@ void scene() {
     check(x.utc==epoch+32&&y.utc==x.utc,"continuous simulation time");
     check(x.selection.index==2&&x.rx_hz>0,"visible selected satellite");
     check(x.ft4>0&&x.ft8>0,"production detector missed simulated FT4/FT8");
+    check(x.receiver_visible&&x.complete_in_band==3&&x.complete_visible==3,
+          "wrong full burst exposure during GEO exercise");
     check(x.ft4==y.ft4&&x.ft8==y.ft8&&x.power==y.power&&x.rows==y.rows,
           "deterministic replay");
     check(x.evidence[2]&&x.evidence[2]->kind!=Detection::power,"decoded evidence");
@@ -77,8 +104,23 @@ void scene() {
     omni.gain_db=0;
     SurveyScene weak(omni,epoch);
     for(int i=0;i<32*8;++i)weak.step();
-    check(!weak.state().ft4&&!weak.state().ft8&&weak.state().locations.empty(),
+    check(!weak.state().ft4&&!weak.state().ft8&&weak.state().locations.empty()&&
+          weak.state().complete_in_band==x.complete_in_band,
           "microwave signal survived the missing dish gain");
+}
+void regional_pass() {
+    auto s=setup();
+    s.site={30.2672,-97.7431,0};
+    s.gain_db=0;s.radius_miles=250;
+    s.enabled.assign(catalog().size(),true);
+    // The old sweep produced no FT decodes in this two-minute interval.
+    // The first dwell now intersects two calls.
+    SurveyScene scene(s,1797778980.);
+    for(int i=0;i<120*8;++i)scene.step();
+    const auto& result=scene.state();
+    check(result.selection.index==0&&result.receiver_visible&&result.ft4>=1&&result.ft8==0&&
+          !result.locations.empty()&&result.complete_in_band>=1&&result.complete_in_band<result.complete_visible,
+          "wide-area RS-44 acquisition or missed-window accounting");
 }
 void ordinary_pass() {
     // Austin, actual bundled 20 December 2026 JO-97 geometry, automatic
@@ -252,6 +294,7 @@ int main() {
         selection();
         scene();
         ordinary_pass();
+        regional_pass();
         drift();
         retune();
         horizon();

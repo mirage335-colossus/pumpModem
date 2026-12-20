@@ -1,5 +1,6 @@
 #include "datapump/satellite/detector.hpp"
 #include "datapump/legacy/ftx.hpp"
+#include <ft8/decode.h>
 #include <ft8/encode.h>
 #include <ft8/message.h>
 #include <algorithm>
@@ -15,6 +16,21 @@
 using namespace datapump;
 namespace {
 void check(bool ok,const char* message) {if(!ok)throw std::runtime_error(message);}
+
+void sync_tile_boundary() {
+    // Only the first FT8 sync symbol is visible. Offset 640 occupies the
+    // last legal eight-tone window, in a separate one-bin search tile.
+    std::uint8_t mag[648]{};
+    ftx_waterfall_t wf{1,1,648,1,1,mag,648,FTX_PROTOCOL_FT8};
+    ftx_candidate_t peaks[2]{};
+    mag[3]=200;mag[643]=255;
+    check(ftx_find_candidates_range(&wf,2,peaks,200,0,1)==2&&
+          peaks[0].freq_offset==640&&peaks[0].score==255&&
+          peaks[1].freq_offset==0&&peaks[1].score==200,"partial sync group or last tile dropped");
+    mag[643]=200;
+    check(ftx_find_candidates_range(&wf,1,peaks,200,0,1)==1&&peaks[0].freq_offset==0,
+          "sync search tie order changed between tiles");
+}
 
 // Independent continuous-phase FSK stimulus, with a known linear Doppler
 // ramp. The encoder supplies the actual CRC and FEC symbols. Rectangular
@@ -175,7 +191,7 @@ void timed_api() {
 }
 int main() {
     try {
-        power_and_reset();spectrum_history();timed_api();decode(true,48000,-12);decode(false,8000,8);
+        sync_tile_boundary();power_and_reset();spectrum_history();timed_api();decode(true,48000,-12);decode(false,8000,8);
         decode(true,8000,0,"CQ K1ABC FN42",true,false); // Free text can resemble a standard grid.
         decode(false,8000,0,"K1ABC W9XYZ RR73",false,false);
         decode(true,8000,0,"K1ABC W9XYZ -12",false,false);

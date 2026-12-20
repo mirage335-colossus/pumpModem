@@ -47,6 +47,9 @@ struct TrafficFrame {
 // the scene regardless of wall-clock speed. Render contiguous blocks of up to
 // 1000 samples. A discontinuity resets phase history. No truth is passed to a
 // decoder. The model is a scenario, with no measured absolute power guarantee.
+struct BurstCoverage {
+    bool complete=false,in_band=false;
+};
 class Traffic {
 public:
     Traffic();
@@ -54,7 +57,9 @@ public:
     Traffic(const Traffic&)=delete;
     Traffic& operator=(const Traffic&)=delete;
     void reset();
-    void render(const TrafficFrame&,std::span<float> audio);
+    // At most one FT frame can finish per 125 ms block. These flags are
+    // instrumentation for the scene display, separate from receiver input.
+    BurstCoverage render(const TrafficFrame&,std::span<float> audio);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

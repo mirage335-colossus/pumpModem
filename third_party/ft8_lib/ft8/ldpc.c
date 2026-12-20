@@ -129,16 +129,13 @@ static int ldpc_check(uint8_t codeword[])
 
 void bp_decode(float codeword[], int max_iters, uint8_t plain[], int* ok)
 {
-    float tov[FTX_LDPC_N][3];
-    float toc[FTX_LDPC_M][7];
-
+    // Each variable has three incident edges. Keep each of the three
+    // message streams contiguous so the bit update can run across variables.
+    enum { N = FTX_LDPC_N, EDGES = 3 * N };
+    float tov[EDGES + 1] = { 0 };
+    float toc[EDGES + 1];
+    uint16_t edge[FTX_LDPC_M][7];
     int min_errors = FTX_LDPC_M;
-
-    // initialize message data
-    for (int n = 0; n < FTX_LDPC_N; ++n)
-    {
-        tov[n][0] = tov[n][1] = tov[n][2] = 0;
-    }
 
     for (int iter = 0; iter < max_iters; ++iter)
     {
@@ -146,7 +143,7 @@ void bp_decode(float codeword[], int max_iters, uint8_t plain[], int* ok)
         int plain_sum = 0;
         for (int n = 0; n < FTX_LDPC_N; ++n)
         {
-            plain[n] = ((codeword[n] + tov[n][0] + tov[n][1] + tov[n][2]) > 0) ? 1 : 0;
+            plain[n] = ((codeword[n] + tov[n] + tov[N + n] + tov[2 * N + n]) > 0) ? 1 : 0;
             plain_sum += plain[n];
         }
 
@@ -170,43 +167,54 @@ void bp_decode(float codeword[], int max_iters, uint8_t plain[], int* ok)
             }
         }
 
-        // Send messages from bits to check nodes
-        for (int m = 0; m < FTX_LDPC_M; ++m)
+        if (iter == 0)
         {
-            for (int n_idx = 0; n_idx < kFTX_LDPC_Num_rows[m]; ++n_idx)
+            // Translate each check's ordered row to variable-edge indices
+            // once, and only for codewords requiring iterative correction.
+            // Every check has degree six or seven. The seventh input for
+            // degree six is the multiplicative identity, its output unused.
+            toc[EDGES] = 1.0f;
+            for (int m = 0; m < FTX_LDPC_M; ++m)
             {
-                int n = kFTX_LDPC_Nm[m][n_idx] - 1;
-                // for each (n, m)
-                float Tnm = codeword[n];
-                for (int m_idx = 0; m_idx < 3; ++m_idx)
+                edge[m][6] = EDGES;
+                for (int j = 0; j < kFTX_LDPC_Num_rows[m]; ++j)
                 {
-                    if ((kFTX_LDPC_Mn[n][m_idx] - 1) != m)
-                    {
-                        Tnm += tov[n][m_idx];
-                    }
+                    const int n = kFTX_LDPC_Nm[m][j] - 1;
+                    const int slot = kFTX_LDPC_Mn[n][0] == m + 1 ? 0 :
+                                     kFTX_LDPC_Mn[n][1] == m + 1 ? 1 : 2;
+                    edge[m][j] = (uint16_t)(slot * N + n);
                 }
-                toc[m][n_idx] = fast_tanh(-Tnm / 2);
             }
         }
 
-        // send messages from check nodes to variable nodes
-        for (int n = 0; n < FTX_LDPC_N; ++n)
+        // Omit the destination edge, adding the other two in their original
+        // order. Subtracting one term from a common sum changes rounding.
+        for (int n = 0; n < N; ++n)
         {
-            for (int m_idx = 0; m_idx < 3; ++m_idx)
-            {
-                int m = kFTX_LDPC_Mn[n][m_idx] - 1;
-                // for each (n, m)
-                float Tmn = 1.0f;
-                for (int n_idx = 0; n_idx < kFTX_LDPC_Num_rows[m]; ++n_idx)
-                {
-                    if ((kFTX_LDPC_Nm[m][n_idx] - 1) != n)
-                    {
-                        Tmn *= toc[m][n_idx];
-                    }
-                }
-                tov[n][m_idx] = -2 * fast_atanh(Tmn);
-            }
+            toc[n] = codeword[n] + tov[N + n] + tov[2 * N + n];
+            toc[N + n] = codeword[n] + tov[n] + tov[2 * N + n];
+            toc[2 * N + n] = codeword[n] + tov[n] + tov[N + n];
         }
+        for (int i = 0; i < EDGES; ++i)
+            toc[i] = fast_tanh(-toc[i] / 2);
+
+        // Form the seven leave-one-out products in check-row order, even
+        // when one or more messages are zero. Never divide by a message.
+        for (int m = 0; m < FTX_LDPC_M; ++m)
+        {
+            const uint16_t* v = edge[m];
+            const float a = toc[v[0]], b = toc[v[1]], c = toc[v[2]], d = toc[v[3]];
+            const float e = toc[v[4]], f = toc[v[5]], g = toc[v[6]];
+            tov[v[0]] = b * c * d * e * f * g;
+            tov[v[1]] = a * c * d * e * f * g;
+            tov[v[2]] = a * b * d * e * f * g;
+            tov[v[3]] = a * b * c * e * f * g;
+            tov[v[4]] = a * b * c * d * f * g;
+            tov[v[5]] = a * b * c * d * e * g;
+            tov[v[6]] = a * b * c * d * e * f;
+        }
+        for (int i = 0; i < EDGES; ++i)
+            tov[i] = -2 * fast_atanh(tov[i]);
     }
 
     *ok = min_errors;

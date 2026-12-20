@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <iomanip>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 
@@ -40,6 +41,40 @@ std::string clock_text(double utc) {
                           <<':'<<std::setw(2)<<t%60<<" UTC";
     return s.str();
 }
+std::string date_text(double utc) {
+    using namespace std::chrono;
+    const auto date=year_month_day{floor<days>(sys_seconds{seconds{static_cast<long long>(utc)}})};
+    std::ostringstream s;
+    s<<int(date.year())<<'-'<<std::setfill('0')<<std::setw(2)<<unsigned(date.month())
+     <<'-'<<std::setw(2)<<unsigned(date.day());
+    return s.str();
+}
+std::string timestamp(double utc) {return date_text(utc)+" "+clock_text(utc);}
+// Fold the Latin spellings in the preset table without depending on the
+// host locale. Keep original UTF-8 in both the display labels and IDs.
+std::string place_key(std::string_view text) {
+    constexpr std::string_view letters[]={
+        "aÀÁÂÃÄÅĂàáâãäåă","cÇç","eÈÉÊËèéêë","gĠġ","iÌÍÎÏİìíîïı","lŁł",
+        "nÑŃñń","oÒÓÔÕÖØòóôõöø","sȘș","uÙÚÛÜùúûü"};
+    std::string key;
+    while(!text.empty()) {
+        std::size_t n=1;
+        while(n<text.size()&&(text[n]&0xc0)==0x80)++n;
+        const auto ch=text.substr(0,n);
+        text.remove_prefix(n);
+        if(n==1) {
+            const char v=ch.front();
+            if(v>='A'&&v<='Z')key+=static_cast<char>(v+'a'-'A');
+            else if((v>='a'&&v<='z')||(v>='0'&&v<='9'))key+=v;
+            else if(v!='\''&&v!='.')key+=' ';
+        } else if(ch!="’") {
+            auto match=std::ranges::find_if(letters,[&](auto group){return group.find(ch)!=group.npos;});
+            if(match!=std::end(letters))key+=match->front();
+            else key+=ch;
+        }
+    }
+    return key;
+}
 std::string key(std::size_t i) {return "mode-"+std::to_string(i);}
 }
 
@@ -62,16 +97,16 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields):fields_(fields)
     for(int deg:{10,20,30,40,45,50,60,70,75,80,85})
         elevation.options.push_back({std::to_string(deg),std::to_string(deg)+"°+"});
     elevation.selected=std::to_string(excellent_);
-    auto& station=field(F::satellite_place);
-    auto& peer=field(F::satellite_peer);
-    station.options={{"custom","Map / coordinates"}};
-    station.selected="custom";
-    peer.options={{"nearby","Nearby (≈330 km)"}};
-    peer.selected="nearby";
-    for(const auto& city:satellite_places) {
-        const std::string name(city.name);
-        station.options.push_back({name,name});peer.options.push_back({name,name});
-    }
+    auto& area=field(F::satellite_area);
+    area.options={{"quick","Quick picks"}};
+    area.selected="quick";
+    std::set<std::string> areas;
+    for(const auto& city:satellite_places)areas.emplace(city.area);
+    for(const auto& name:areas)area.options.push_back({name,name});
+    field(F::satellite_place).selected="custom";
+    field(F::satellite_peer).selected="nearby";
+    place_options(F::satellite_area);
+    reset_history();
     auto& rig=field(F::satellite_rig);
     rig.options={{"auto","IC-7100 USB"},{"manual","Manual dials"}};
     rig.selected="auto";
@@ -100,6 +135,64 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields):fields_(fields)
     field(F::satellite_tx_lo).text="0";
     field(F::satellite_offset).text="Auto";
     field(F::satellite_status).text="Right-click the map or enter your station coordinates.";
+}
+void SatellitePanel::filter_places(std::string text) {
+    field(F::satellite_place_filter).text=std::move(text);
+    place_options();
+}
+void SatellitePanel::place_options(F changed) {
+    // The two pickers share a geographic filter, not a location. Retain a
+    // selected endpoint outside the browsed region while choosing the other.
+    const auto& area=field(F::satellite_area).selected;
+    auto& country=field(F::satellite_country);
+    if(changed==F::satellite_area) {
+        std::set<std::string> countries;
+        for(const auto& city:satellite_places)if(city.area==area)countries.emplace(city.country);
+        country.options.clear();
+        for(const auto& name:countries)country.options.push_back({name,name});
+        country.enabled=!countries.empty();
+        if(countries.empty())country.options.push_back({"quick","Mixed locations"});
+        country.selected=country.options.front().id;
+    }
+    auto& region=field(F::satellite_region);
+    if(changed==F::satellite_area||changed==F::satellite_country) {
+        std::set<std::string> regions;
+        for(const auto& city:satellite_places)if(city.country==country.selected)regions.emplace(city.region);
+        region.options={{"all","All regions"}};
+        for(const auto& name:regions)region.options.push_back({name,name});
+        region.selected="all";
+        region.enabled=!regions.empty();
+    }
+    constexpr std::string_view quick[]={"Austin TX","Cedar Park TX","New York NY","Purcellville VA",
+        "Amsterdam","London","Nairobi","São Paulo","Sydney","Tokyo"};
+    std::istringstream query(place_key(field(F::satellite_place_filter).text));
+    std::vector<std::string> terms;
+    for(std::string term;query>>term;)terms.push_back(std::move(term));
+    std::vector<ui::Option> cities;
+    for(const auto& city:satellite_places) {
+        if(area=="quick") {
+            if(terms.empty()&&std::ranges::find(quick,city.name)==std::end(quick))continue;
+        } else if(city.country!=country.selected||(region.selected!="all"&&city.region!=region.selected))continue;
+        if(!terms.empty()) {
+            const auto key=place_key(city.name)+" "+place_key(city.region)+" "+place_key(city.country);
+            if(std::ranges::any_of(terms,[&](const auto& term){return key.find(term)==key.npos;}))continue;
+        }
+        const std::string name(city.name);
+        cities.push_back({name,!terms.empty()&&area=="quick"?name+" · "+std::string(city.country):name});
+    }
+    std::ranges::sort(cities,{},&ui::Option::label);
+    auto& matches=field(F::satellite_matches).text;
+    matches=std::to_string(cities.size())+(cities.size()==1?" match":" matches");
+    if(area=="quick")matches+=terms.empty()?" · quick picks":" · worldwide";
+    for(auto f:{F::satellite_place,F::satellite_peer}) {
+        auto& picker=field(f);
+        picker.options=f==F::satellite_place?std::vector<ui::Option>{{"custom","Map / coordinates"}}:
+                                             std::vector<ui::Option>{{"nearby","Nearby (≈330 km)"}};
+        if(picker.selected!=picker.options.front().id&&
+           std::ranges::find(cities,picker.selected,&ui::Option::id)==cities.end())
+            picker.options.push_back({picker.selected,picker.selected+" (current)"});
+        picker.options.insert(picker.options.end(),cities.begin(),cities.end());
+    }
 }
 void SatellitePanel::initialize() {
     if(initialized_)return;
@@ -171,6 +264,7 @@ void SatellitePanel::release(bool restore) {
 }
 void SatellitePanel::stop() {
     release();
+    reset_history();
     transfer_.reset();path_loss_.reset();link_summary_.clear();
     accepted_channel_.reset();link_error_.clear();
     radio_was_set_=false;wall_utc_=rate_start_=0;
@@ -191,6 +285,7 @@ void SatellitePanel::source_changed() {
 }
 void SatellitePanel::reset_observations() {
     ++context_revision_;
+    reset_history();
     forecasts_.clear();fixes_.clear();transfer_.reset();
     simulation_.reset();
     simulated_={};
@@ -224,6 +319,7 @@ void SatellitePanel::set_site(Site site) {
     for(const auto& v:satellite_places)
         if(std::abs(v.site.latitude_deg-site.latitude_deg)<1e-6&&
            std::abs(v.site.longitude_deg-site.longitude_deg)<1e-6)place.selected=v.name;
+    place_options();
     field(F::satellite_latitude).text=number(site.latitude_deg,7);
     field(F::satellite_longitude).text=number(site.longitude_deg,7);
     field(F::satellite_altitude).text=number(site.altitude_m,2);
@@ -294,6 +390,10 @@ bool SatellitePanel::select(F f,std::string_view id) {
         for(std::size_t i=0;i<entries_.size();++i)if(id==key(i))entries_[i].enabled=true;
     if(state.selected==id&&f!=F::satellite_place)return false;
     state.selected=id;
+    if(f==F::satellite_area||f==F::satellite_country||f==F::satellite_region) {
+        place_options(f);
+        dirty_=true;return true;
+    }
     if(f==F::satellite_excellent) {
         excellent_=static_cast<unsigned>(std::stoul(state.selected));
         dirty_=true;return true;
@@ -303,10 +403,12 @@ bool SatellitePanel::select(F f,std::string_view id) {
         for(const auto& v:satellite_places)if(id==v.name) {
             set_site(v.site);set_radius(5);
             error(std::string(v.name)+" · approximate centre. Refine station height if needed.");
+            break;
         }
         dirty_=true;return true;
     }
     if(f==F::satellite_peer) {
+        place_options();
         forecasts_.clear();dirty_=true;return true;
     }
     if(f==F::satellite_radius) {
@@ -329,7 +431,7 @@ bool SatellitePanel::select(F f,std::string_view id) {
     return true;
 }
 void SatellitePanel::click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool right,bool expanded) {
-    if(revision!=revision_||dirty_||!initialized_)return;
+    if(revision!=revision_||dirty_||!initialized_||viewed_utc_)return;
     if(right) {
         if(auto site=satellite_site(x,y,w,h,expanded)) {
             const auto viewport=legacy_ui::map_viewport(w,h,expanded);
@@ -347,9 +449,7 @@ void SatellitePanel::click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint
     } else if(auto pin=satellite_hit(pins_,x,y,w,h,expanded))select(F::satellite_list,key(pin_indices_.at(*pin)));
 }
 BitmapSource SatellitePanel::map(bool expanded) const {
-    std::vector<Site> grids;
-    for(const auto& fix:fixes_)grids.push_back(*fix.qth);
-    return satellite_map(pins_,predictions_.site,predictions_.radius_miles,grids,expanded);
+    return satellite_map(pins_,predictions_.site,map_radius_,map_grids_,expanded);
 }
 void SatellitePanel::remember(const Detection& d) {
     if(!d.qth||d.kind==Detection::power)return;
@@ -562,20 +662,10 @@ void SatellitePanel::finish_transfer(std::string message) {
 void SatellitePanel::refresh_map(double utc) {
     std::erase_if(fixes_,[&](const Detection& d){return d.utc>utc+1||utc-d.utc>day;});
     forecast(utc);
-    pins_.clear();pin_indices_.clear();
     auto& list=field(F::satellite_list);list.records.clear();list.selected.clear();
     for(std::size_t i=0;i<entries_.size();++i) {
         auto& e=entries_[i];const auto& m=catalog()[i];
         if(e.observed>utc+1||utc-e.observed>day)e.evidence=0;
-        if(e.position) {
-            const auto& p=*e.position;
-            MapSatellite pin{std::string(m.name),p.latitude_deg,p.longitude_deg,p.altitude_km,
-                             e.enabled,i==active_,e.evidence,{}};
-            const double dt=std::min(7200.,orbits_.at(m.norad).period_seconds())/120;
-            for(int j=-30;j<=90;++j)
-                if(auto pos=position(i,utc+j*dt))pin.track.push_back({pos->latitude_deg,pos->longitude_deg,0});
-            pins_.push_back(std::move(pin));pin_indices_.push_back(i);
-        }
         ui::Record row;row.id=key(i);
         row.cells.push_back({e.evidence?"+":"X",7,0,18,33,18,
             e.evidence==2?Tone::positive:e.evidence==1?Tone::caution:Tone::alert,true});
@@ -609,7 +699,91 @@ void SatellitePanel::refresh_map(double utc) {
         row.cells.push_back({line,30,16,-6,17,12,age<0||age>7?Tone::caution:Tone::muted});
         list.records.push_back(std::move(row));
     }
-    ++revision_;last_map_=utc;
+    update_history(utc);
+}
+bool SatellitePanel::MapState::same_as(const MapState& b) const {
+    return radius==b.radius&&modes==b.modes&&std::ranges::equal(grids,b.grids,[](Site a,Site b) {
+        return a.latitude_deg==b.latitude_deg&&a.longitude_deg==b.longitude_deg;
+    });
+}
+void SatellitePanel::reset_history() {
+    history_.clear();viewed_utc_.reset();drag_end_.reset();
+    auto& control=field(F::satellite_history);
+    control.enabled=false;control.scroll={};
+}
+void SatellitePanel::render_map(double utc,const MapState& state) {
+    map_grids_=state.grids;map_radius_=state.radius;
+    pins_.clear();pin_indices_.clear();
+    for(std::size_t i=0;i<state.modes.size();++i) {
+        const auto p=viewed_utc_?position(i,utc):entries_[i].position;
+        if(!p)continue;
+        const auto flags=state.modes[i];
+        const auto& m=catalog()[i];
+        MapSatellite pin{std::string(m.name),p->latitude_deg,p->longitude_deg,p->altitude_km,
+                         bool(flags&1),bool(flags&2),flags>>2,{}};
+        const double dt=std::min(7200.,orbits_.at(m.norad).period_seconds())/120;
+        for(int j=-30;j<=90;++j)
+            if(auto pos=position(i,utc+j*dt))pin.track.push_back({pos->latitude_deg,pos->longitude_deg,0});
+        pins_.push_back(std::move(pin));pin_indices_.push_back(i);
+    }
+    ++revision_;
+}
+void SatellitePanel::update_scroll() {
+    auto& control=field(F::satellite_history);
+    const double start=history_.front().utc;
+    if(drag_end_&&*drag_end_<=start)drag_end_.reset();
+    const double end=drag_end_.value_or(last_map_);
+    const int span=static_cast<int>(std::ceil(end-start));
+    const int position=viewed_utc_?static_cast<int>(std::floor(*viewed_utc_-start)):span;
+    control.scroll={std::clamp(position,0,span),span,std::clamp(span/20,1,600)};
+    control.enabled=span>0;
+}
+void SatellitePanel::update_history(double utc) {
+    MapState state{utc,predictions_.radius_miles,{},{}};
+    for(std::size_t i=0;i<entries_.size();++i) {
+        const auto& e=entries_[i];
+        state.modes.push_back(static_cast<unsigned char>(e.enabled|((i==active_)<<1)|(e.evidence<<2)));
+    }
+    for(const auto& fix:fixes_)state.grids.push_back(*fix.qth);
+    last_map_=utc;
+    if(!simulating_) {
+        render_map(utc,state);
+        return;
+    }
+    // Timestamp the first display of each change, not the earlier burst
+    // midpoint. A later decoder result cannot appear on an earlier map.
+    while(!history_.empty()&&history_.back().utc>=utc)history_.pop_back();
+    if(history_.empty()||!history_.back().same_as(state))history_.push_back(std::move(state));
+    const double cutoff=utc-7*day;
+    while(history_.size()>32768||(history_.size()>1&&history_[1].utc<=cutoff))history_.pop_front();
+    history_.front().utc=std::max(cutoff,history_.front().utc);
+    if(!viewed_utc_)render_map(utc,history_.back());
+    else if(*viewed_utc_<history_.front().utc) {
+        viewed_utc_=history_.front().utc;
+        render_map(*viewed_utc_,history_.front());
+    }
+    update_scroll();
+}
+bool SatellitePanel::seek(int position,bool dragging) {
+    const auto& control=field(F::satellite_history);
+    if(!simulating_||history_.empty()||!control.enabled)return false;
+    if(dragging&&!drag_end_)drag_end_=last_map_;
+    if(!dragging)drag_end_.reset();
+    if(position>=control.scroll.maximum) {
+        viewed_utc_.reset();
+        render_map(last_map_,history_.back());
+    } else {
+        viewed_utc_=history_.front().utc+std::max(0,position);
+        const auto next=std::ranges::upper_bound(history_,*viewed_utc_,{},&MapState::utc);
+        render_map(*viewed_utc_,*std::prev(next));
+    }
+    update_scroll();
+    return true;
+}
+std::string SatellitePanel::map_caption() const {
+    if(viewed_utc_)return "Map history · "+timestamp(*viewed_utc_)+" · right end follows latest";
+    if(simulating_)return "Following latest · drag below for history · dots = grids (24 h)";
+    return "Right-click site · X none · + power / FT · dots = grids (24 h)";
 }
 void SatellitePanel::advance_simulation(double wall) {
     // Map playback is free-running. When receiving, the DSP worker owns
@@ -684,6 +858,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             advance_simulation(utc);
             utc=simulated_utc_;
         } else observe(utc);
+        auto& clocks=field(F::satellite_utc).text;
+        clocks="Now "+timestamp(last_tick_);
+        if(simulate)clocks+="  ·  Sim "+timestamp(utc);
         bool stale=false;
         for(std::size_t i=0;i<entries_.size();++i) {
             entries_[i].position=position(i,utc);
@@ -698,10 +875,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             s<<"Simulation · target "<<speed_<<"×";
             if(achieved_>0)s<<" · actual "<<number(achieved_,1)<<"×";
             s<<'\n';
-            const auto date=std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(
-                std::chrono::sys_seconds{std::chrono::seconds{static_cast<long long>(utc)}})};
-            s<<int(date.year())<<'-'<<std::setfill('0')<<std::setw(2)<<unsigned(date.month())
-             <<'-'<<std::setw(2)<<unsigned(date.day())<<" · simulated UTC\n";
+            s<<date_text(utc)<<" · simulated UTC\n";
             if(transfer_) {
                 const auto& t=*transfer_;
                 const bool waiting=utc<t.start_utc;
@@ -709,7 +883,12 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                  <<" → "<<field(F::satellite_peer).selected<<" · "<<number((waiting?t.start_utc:t.end_utc)-utc,1)
                  <<" s remaining\n"<<clock_text(t.start_utc)<<" · "<<number(t.end_utc-t.start_utc,1)<<" s train\n";
             }
-            if(simulation_)s<<"Decoded FT4 "<<simulated_.ft4<<" · FT8 "<<simulated_.ft8<<" · power "<<simulated_.power<<'\n';
+            if(simulation_) {
+                s<<"Run · decoded FT4 "<<simulated_.ft4<<" · FT8 "<<simulated_.ft8<<" · power hits "<<simulated_.power<<'\n'
+                 <<"Sim FT bursts in band "<<simulated_.complete_in_band<<" / "<<simulated_.complete_visible
+                 <<" complete on path\n";
+                if(active_&&!simulated_.receiver_visible)s<<"Sim receiver below horizon · relay unavailable\n";
+            }
             if(simulation_&&active_)s<<"Downlink residual "<<number(simulated_.residual_hz_s,2)<<" Hz/s · "
                  <<fixes_.size()<<" reported grids / 24 h\n";
             if(!simulated_.error.empty())s<<simulated_.error<<'\n';
@@ -733,7 +912,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             const double scan_rf=scan&&beacon_tile_?scan_beacon_hz(m,scan_time_):scan_center_hz(m,scan_time_);
             const auto bounds=region_bounds(p,predictions_.radius_miles);
             const double guard=down*bounds.rate_error_km_s/c;
-            const auto anchor=listen?position(i,40*std::floor(utc/40)):std::nullopt;
+            const auto anchor=listen?position(i,listening_anchor(utc)):std::nullopt;
             const double window_guard=anchor?down*region_bounds(*anchor,predictions_.radius_miles).rate_error_km_s/c:guard;
             const double extra=listen?listening_offset(window_guard,utc):0;
             const double dial=simulation_&&simulated_.rx_hz>0?simulated_.rx_hz:

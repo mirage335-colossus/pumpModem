@@ -617,7 +617,8 @@ private:
 
 class NativeScrollbar : public theme::Widget<Fl_Scrollbar> {
 public:
-    explicit NativeScrollbar(bool prominent=false):theme::Widget<Fl_Scrollbar>(0,0,1,1),prominent_(prominent) {
+    explicit NativeScrollbar(bool prominent=false,bool horizontal=false):theme::Widget<Fl_Scrollbar>(0,0,1,1),prominent_(prominent),horizontal_(horizontal) {
+        if(horizontal)type(FL_HORIZONTAL);
         color(theme::fltk_color(theme::WidgetRole::canvas));
         if(prominent_)slider(theme::history_thumb);
         linesize(1);
@@ -632,9 +633,10 @@ public:
     bool dragging() const {return dragging_;}
     bool prominent() const {return prominent_;}
     int handle(int event) override {
-        if(event==FL_MOUSEWHEEL&&wheel_rows>1&&changed&&Fl::event_dy()) {
+        const int wheel=horizontal_?(Fl::event_dx()?Fl::event_dx():Fl::event_dy()):Fl::event_dy();
+        if(event==FL_MOUSEWHEEL&&(wheel_rows>1||horizontal_)&&changed&&wheel) {
             if(dragging_)return 1;
-            value(std::clamp(value()+Fl::event_dy()*wheel_rows,0,static_cast<int>(maximum())));
+            value(std::clamp(value()+wheel*wheel_rows,0,static_cast<int>(maximum())));
             changed(value(),false);
             return 1;
         }
@@ -687,7 +689,7 @@ private:
         fl_color(theme::fltk_color(Fl::focus()==this?theme::WidgetRole::focus:theme::WidgetRole::border));
         fl_rect(x(),y(),w(),h());
     }
-    bool prominent_=false;
+    bool prominent_=false,horizontal_=false;
     bool dragging_=false,end_pressed_=false;
 };
 
@@ -1243,7 +1245,7 @@ private:
                 };
                 break;
             case ui::Kind::scrollbar:
-                b.scrollbar=new NativeScrollbar(control.prominent_scrollbar);
+                b.scrollbar=new NativeScrollbar(control.prominent_scrollbar,control.horizontal_scrollbar);
                 b.scrollbar->wheel_rows=control.wheel_step;
                 if(control.click!=ui::Command::none)
                     b.scrollbar->end_clicked=[this,c=&control]{application.gesture(*c,c->click);};

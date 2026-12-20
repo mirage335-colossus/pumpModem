@@ -91,7 +91,9 @@ enum class Field {
     satellite_operation, satellite_target, satellite_rig, satellite_latitude, satellite_longitude,
     satellite_altitude, satellite_offset, satellite_serial, satellite_rx_lo, satellite_tx_lo,
     satellite_gain, satellite_power, satellite_margin, satellite_directory, satellite_list, satellite_status, satellite_feedback,
-    satellite_radius, satellite_speed, satellite_import, satellite_place, satellite_peer, satellite_excellent, count
+    satellite_radius, satellite_speed, satellite_import, satellite_place, satellite_peer, satellite_excellent,
+    satellite_area, satellite_country, satellite_region, satellite_place_filter, satellite_matches,
+    satellite_utc, satellite_history, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -256,6 +258,7 @@ struct Control {
     // width selects the standard row or slot layout.
     Rect page_cell{};
     Command release=Command::none; // Momentary action. Release also on loss of focus/capture.
+    bool horizontal_scrollbar=false;
 };
 inline bool panel_frame(const Control& c) {return c.panel!=Slot::none&&c.panel==c.slot;}
 const std::vector<Control>& console_screen();

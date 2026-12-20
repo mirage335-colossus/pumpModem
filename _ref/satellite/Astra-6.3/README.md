@@ -20,6 +20,8 @@ This collection studies a transparent linear frequency converter in space. Two s
 
 ## Passive simulation and location uncertainty
 
+The [regional search update](region-replay-update.md) compares 5 and 250 mile replays, including misses, power-only observations, whole bursts within the filter and achieved processing speed. The [offline location catalog](place-catalog.md) explains the map presets, editable filter and coordinate limits.
+
 The [pass replay and implementation limits](pass-replay.md) describe the current simulator, measured synthetic outcomes, two-station scheduling and interpretation of diagonal tracks. The [LEO spot sample](leo-spot-sampling.md) and [QO-100 reception study](spot-sampling.md) separate reported contacts from actual listening exposure. The [transparent link budget](pass-link-budget.md) and [offline report power check](spot-power-check.md) distinguish spacecraft output, per-signal allocation and antenna assumptions.
 
 The [automatic reporting review](automatic-traffic-reports.md) distinguishes satellite-tagged decodes, inferred contacts, operator logs and telemetry. The [traffic power analysis](traffic-power.md) relates the reported 2,500 Hz signal levels to a narrow spectral peak and explains when that comparison fails. The [regional Doppler bound and simulation replay](regional-simulation.md) records the implemented assumptions, examples with and without decodes and limits of accelerated listening.

@@ -25,8 +25,12 @@ struct Selection {
 Selection select_window(std::span<const Candidate>,double utc,bool scan,
                         std::optional<std::size_t> active,double since);
 
-// A center-first set of overlapping diagnostic windows. The center
-// correction stays unchanged. This offset only affects the listening dial.
+// Keep the uncertainty estimate fixed over two FT8 or four FT4 UTC slots.
+// Search bands has its own independent 40 second tile schedule.
+inline constexpr double listening_dwell_seconds=30;
+double listening_anchor(double utc);
+// A rotating set of overlapping diagnostic windows. The center correction
+// stays unchanged. This offset only affects the listening dial.
 double listening_offset(double uncertainty_hz,double utc);
 
 // Synthetic along-track error for both links, independent of fitted corrections.
@@ -58,6 +62,9 @@ struct SurveyState {
     std::vector<Detection> locations;
     std::vector<SpectrumRow> rows;
     std::uint64_t ft4=0,ft8=0,power=0;
+    // Synthetic scene diagnostics only. Never used for scheduling or DSP.
+    bool receiver_visible=false;
+    std::uint64_t complete_in_band=0,complete_visible=0;
     std::string error;
 };
 

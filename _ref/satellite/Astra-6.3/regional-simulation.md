@@ -1,5 +1,7 @@
 # A station area and a simulated passive receiver
 
+**Implementation update.** The [matched pass comparison](region-replay-update.md) revises the Listen only dwell and fringe rotation below. It adds results for a 250 mile location radius and explains the current simulation history and speed display. The original results below use the earlier schedule.
+
 **Implementation study, 20 December 2026.** See the [operating instructions](../../../docs/matrix-satellite.md), [automatic reporting review](automatic-traffic-reports.md), [power model](traffic-power.md) and [historical two-leg example](historical-replay.md). The aim is to make a listening trial informative even when there is no decode. The simulated environment is an example one can exercise through the native receiver. It gives neither an occupancy forecast nor a field qualification.
 
 ## What the radius can cover

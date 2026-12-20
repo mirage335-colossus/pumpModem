@@ -3866,8 +3866,9 @@ void Controller::set_capture_observer(audio::CaptureMonitor observer) {
 }
 bool Controller::satellite_owns(Field f) const {
     if(impl_->satellites.pending()) {
-        if(f>=Field::satellite_operation&&f<=Field::satellite_excellent)
-            return f!=Field::satellite_speed&&f!=Field::satellite_excellent&&f!=Field::satellite_status;
+        if(f>=Field::satellite_operation&&f<=Field::satellite_history)
+            return f!=Field::satellite_speed&&f!=Field::satellite_excellent&&f!=Field::satellite_status&&
+                   f!=Field::satellite_history&&f!=Field::satellite_utc;
         if(f==Field::matrix_fec_channel||f==Field::matrix_message_text||f==Field::matrix_editor_mode)return true;
     }
     if(!impl_->satellite_carrier)return false;
@@ -3909,6 +3910,10 @@ void Controller::satellite_click(unsigned x,unsigned y,unsigned width,unsigned h
     if(!impl_->selected||impl_->closing||transmitting()||impl_->satellites.pending())return;
     impl_->satellites.click(x,y,width,height,rev,right,expanded);
     update_satellite(true);
+}
+void Controller::satellite_history(int position,bool dragging) {
+    if(!impl_->selected||impl_->closing||!impl_->on_satellite)return;
+    if(impl_->satellites.seek(position,dragging))++impl_->revision;
 }
 void Controller::update_satellite(bool visible) {
     auto& p=*impl_;
@@ -4421,8 +4426,12 @@ void Controller::suggest_fec_channel() {
 }
 void Controller::edit(Field field,std::string value) {
     if(satellite_owns(field))return;
-    if(field>=Field::satellite_operation&&field<=Field::satellite_excellent) {
-        if(field==Field::satellite_import||(field>=Field::satellite_latitude&&field<=Field::satellite_tx_lo)) {
+    if(field>=Field::satellite_operation&&field<=Field::satellite_history) {
+        if(field==Field::satellite_place_filter) {
+            if(value.size()>128)return;
+            impl_->satellites.filter_places(std::move(value));
+            ++impl_->revision;
+        } else if(field==Field::satellite_import||(field>=Field::satellite_latitude&&field<=Field::satellite_tx_lo)) {
             if(value.size()>(field==Field::satellite_import?1024u*1024u:32u))return;
             impl_->fields[index(field)].text=std::move(value);
             ++impl_->revision;
@@ -4544,7 +4553,7 @@ void Controller::preset_transmit_power(std::string value) {
 }
 void Controller::select(Field field,std::string value) {
     if(satellite_owns(field))return;
-    if(field>=Field::satellite_operation&&field<=Field::satellite_excellent) {
+    if(field>=Field::satellite_operation&&field<=Field::satellite_history) {
         if(!impl_->selected||impl_->closing)return;
         if(field==Field::satellite_operation&&impl_->listen_after_tx&&value!="listen"&&
            std::ranges::any_of(impl_->fields[index(field)].options,[&](const auto& opt){return opt.enabled&&opt.id==value;}))
@@ -5874,7 +5883,7 @@ std::uint64_t Controller::bitmap_revision(Bitmap bitmap) const {
         bitmap==Bitmap::matrix_detector_phase?impl_->bitmap_revision:0;
 }
 std::string Controller::bitmap_caption(Bitmap bitmap,unsigned) const {
-    if(bitmap==Bitmap::matrix_satellite_map)return "Right-click site · X none · + power / FT · dots = grids (24 h)";
+    if(bitmap==Bitmap::matrix_satellite_map)return impl_->satellites.map_caption();
     if(bitmap==Bitmap::matrix_qr)return impl_->qr_error;
     if(impl_->showing_transmit()) {
         const auto prefix=std::string(impl_->transmit_caption())+" · ";

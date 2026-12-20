@@ -113,6 +113,8 @@ struct Session::Impl {
     bool monitor_hidden=false;
     int monitor_focus=0;
     std::optional<int> monitor_grab;
+    std::optional<Identity> horizontal_grab;
+    int horizontal_grab_offset=0;
     std::uint64_t expanded_revision=0;
     ui::Rect monitor_plot{},monitor_scroll{},monitor_return{},monitor_close{},monitor_quarantine{},monitor_show{};
     struct Presented {ui::Rect bounds;std::uint64_t revision;};
@@ -466,6 +468,12 @@ struct Session::Impl {
             text({r.x,r.y+r.h-1,r.w,1},plot.caption,tone(plot.caption_tone),selected);break;
         }
         case ui::Kind::scrollbar: {
+            if(c.horizontal_scrollbar) {
+                const auto thumb=ui::scrollbar_layout(r.w,1,state.scroll);
+                text({r.x,r.y,r.w,1},std::string(std::max(0,r.w),'-'),Tone::muted,selected);
+                fill({r.x+thumb.offset,r.y,thumb.length,1},Tone::accent,true,selected);
+                break;
+            }
             const int arrow_rows=c.click!=ui::Command::none&&r.h>=3?1:0;
             const auto thumb=ui::scrollbar_layout(r.h-arrow_rows,1,state.scroll);
             for(int y=0;y<r.h-arrow_rows;++y)text({r.x,r.y+y,r.w,1},"|",Tone::muted,selected);
@@ -839,6 +847,16 @@ struct Session::Impl {
             return;
         }
         if(event.type==Event::Type::pointer_up||event.type==Event::Type::focus_lost) {
+            if(horizontal_grab) {
+                const auto id=*horizontal_grab;
+                horizontal_grab.reset();
+                for(const auto& item:items)if(ui::document_control_identity(item.control)==id) {
+                    const auto& c=item.control;
+                    app.scroll(c,app.control(c).state.scroll.position,false);
+                    dirty=true;
+                    break;
+                }
+            }
             if(monitor_grab)if(const auto monitor=app.detached_monitor())
                 app.seek_detached_monitor(monitor->history.position,false);
             monitor_grab.reset();
@@ -967,6 +985,17 @@ struct Session::Impl {
         }
         if(event.type==Event::Type::pointer_move) {
             const int x=event.x/viewport.metrics.cell_width,y=event.y/viewport.metrics.line_height;
+            if(horizontal_grab) {
+                for(const auto& item:items)if(item.enabled&&ui::document_control_identity(item.control)==*horizontal_grab) {
+                    const auto& c=item.control;
+                    const auto r=content_bounds(item);
+                    const auto state=app.control(c).state.scroll;
+                    const auto thumb=ui::scrollbar_layout(r.w,1,state);
+                    app.scroll(c,thumb.position_at(x-r.x-horizontal_grab_offset,state.maximum),true);
+                    dirty=true;return;
+                }
+                horizontal_grab.reset();
+            }
             for(auto hit=hits.rbegin();hit!=hits.rend();++hit)if(hit->kind==Hit::Kind::item&&contains(hit->bounds,x,y)) {
                 const auto& item=items[hit->index];
                 if(item.enabled&&item.control.kind==ui::Kind::text)hover_text(item,x,y);
@@ -1052,6 +1081,16 @@ struct Session::Impl {
                 }
             }else if(c.kind==ui::Kind::scrollbar) {
                 const auto track=content_bounds(item);
+                if(c.horizontal_scrollbar) {
+                    const auto thumb=ui::scrollbar_layout(track.w,1,state.scroll);
+                    const int at=x-track.x-thumb.offset;
+                    const bool on_thumb=at>=0&&at<thumb.length;
+                    horizontal_grab=ui::document_control_identity(c);
+                    horizontal_grab_offset=on_thumb?at:thumb.length/2;
+                    app.scroll(c,on_thumb?state.scroll.position:
+                        thumb.position_at(x-track.x-horizontal_grab_offset,state.scroll.maximum),true);
+                    dirty=true;return;
+                }
                 const int arrow_rows=c.click!=ui::Command::none&&track.h>=3?1:0;
                 const auto thumb=ui::scrollbar_layout(track.h-arrow_rows,1,state.scroll);
                 if(arrow_rows&&y==track.y+track.h-1)app.gesture(c,c.click);

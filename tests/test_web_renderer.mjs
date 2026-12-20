@@ -653,6 +653,31 @@ const menuInput=layoutRenderer.views.get('5').input;menuInput.value='50';menuInp
     track.dispatch('pointermove',{...tap,clientY:80});
     track.dispatch('pointerup',tap);
     assert.equal(events.length,followed,'an arrow click reopened historical dragging');
+    const horizontal={...scroll,horizontalScrollbar:true,
+        geometry:{frame:{x:20,y:180,w:160,h:16},widget:{x:20,y:180,w:160,h:16}},
+        scroll:{position:30,maximum:60,page:20}};
+    r.apply({...state,ack:events.at(-1).sequence,controls:[horizontal]});
+    assert.equal(track.attributes['aria-orientation'],'horizontal');
+    assert.equal(track.style.width,'144px');
+    assert.equal(view.scrollEnd.style.left,'144px');
+    assert.equal(view.thumb.style.left,'37.5%');
+    assert.equal(view.thumb.style.width,'25%');
+    track.getBoundingClientRect=()=>({left:20,width:144,top:180,height:16});
+    track.dispatch('pointerdown',{button:0,pointerId:9,clientX:92});
+    track.dispatch('pointermove',{pointerId:9,clientX:146});
+    assert.deepEqual([events.at(-1).amount,events.at(-1).checked],[60,true]);
+    track.dispatch('pointerup',{pointerId:9});
+    assert.deepEqual([events.at(-1).amount,events.at(-1).checked],[60,false]);
+    track.dispatch('wheel',{deltaX:-2,deltaY:0});
+    assert.equal(events.at(-1).amount,59);
+    track.dispatch('keydown',{key:'ArrowLeft'});
+    assert.equal(events.at(-1).amount,58);
+    view.scrollEnd.dispatch('click');
+    assert.equal(events.at(-1).kind,eventKinds.click,'right arrow should follow the live edge');
+    r.apply({...state,ack:events.at(-1).sequence,controls:[full]});
+    assert.equal(track.attributes['aria-orientation'],'vertical');
+    assert.equal(view.thumb.style.height,'25%');
+    assert.equal(view.thumb.style.left,'');
     layoutDoc.root=originalRoot;
 }
 layoutRenderer.destroy();

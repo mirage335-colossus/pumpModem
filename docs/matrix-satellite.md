@@ -49,12 +49,35 @@ The radio handoff is best effort. Check the actual radio dials and split.
 ## Read the map and the list
 
 **Full screen map** can stretch the 2:1 map by up to 50% along either axis.
-The **Station** dropdown includes Austin, Cedar Park, New York, Purcellville,
-Amsterdam, London and other cities. These are approximate centers at zero
-height. Refine them for your station. Right-clicks still work and return the
-selection to map coordinates. In Simulation the second dropdown sets the
-**Simulated destination**. The default **Nearby** places a separate receiver
-three degrees of latitude toward the equator, about 330 km away.
+Use **Filter locations** to narrow both the **Station** and **Simulated
+destination** dropdowns as you type. With **Quick picks** selected, a blank
+field shows ten shortcuts. Typing searches the [whole offline catalog](../_ref/satellite/Astra-6.3/place-catalog.md).
+Try `sao pau` or `Ontario waterl`. Alternatively choose a **World region**,
+**Country or territory** and optionally a **State / province**. The text
+then narrows that selection. Clear it to restore that group's cities.
+Browsing leaves both endpoints in place, even when neither matches.
+Choose a city in the appropriate dropdown to move just that endpoint.
+
+City coordinates are approximate, at zero height. Refine them for your
+station. Right-clicking the current map returns to map coordinates.
+In Simulation, **Nearby** places the destination three degrees of latitude
+toward the equator, about 330 km away.
+
+**Now** above the map gives the computer's date and time in UTC. **Sim**
+gives the date and time reached by the simulation. Drag the scrollbar under
+either map to see a previous position, track, footprint, evidence marker or
+reported grid. The caption shows the time under review. Move the thumb to
+the far right to **follow the latest** again. Both sizes share the same
+cursor. During review the receiver, clocks, list, radio status and waterfall
+keep advancing. Clicks on the historical map cannot move the station or
+toggle a relay.
+
+History is local to the session. The display retains up to seven simulated
+days or 32,768 changes, whichever fills first. Positions are recalculated
+for the requested second. Markers reflect what the display knew at that
+time. A result first seen on a later refresh stays off earlier maps.
+Leaving Satellite, moving the station, switching audio source or replacing
+predictions clears this history. The scrollbar does not replay audio.
 
 - **El** is the current local elevation. **High** counts hours to culmination
   of the next local pass reaching **Excellent pass**, initially 60°. Change the
@@ -87,7 +110,7 @@ three degrees of latitude toward the equator, about 330 km away.
    Compare with **0 dB** on the same geometry. QO-100 is very weak on an
    omnidirectional receiver. Restore the station and gain afterward.
 3. Choose **1×, 10×, 100× or 1000×**. The clock starts at current UTC and
-   defaults to 10×. **Pass and radio** shows achieved speed, simulated date,
+   defaults to a **1000× target**. **Pass and radio** shows achieved speed, simulated date,
    receiver counts, reported grids and modeled downlink residual in Hz/s.
    A diagonal streak can also reflect the remote station, local oscillator,
    a sweep or interference. The residual excludes these other effects.
@@ -102,6 +125,19 @@ The native worker feeds synthetic 8 kHz USB audio through the detector,
 including silence and incomplete frames. A busy pass may run well below
 the target. No simulated signal is played over the speakers, supplied to
 the serial port or used for a saved orbit correction.
+
+**Zero decodes with many power hits** can occur. The run counts accumulate
+across targets. One carrier can produce several hits. Voice, CW and local
+interference can give power without an FT message. **Sim FT bursts in band**
+counts whole modeled FT bursts whose nominal tones stayed inside the filter,
+out of the complete bursts on a visible two-ended path while tuned to the
+relay. Zero opportunities suggests checking visibility, activity and dwell.
+A small fraction in band suggests checking the location radius. Even a
+complete in-band signal can be too weak, fading, drifting or overlapping.
+Only a receiver decode can register FT evidence or add a reported grid.
+Try a precise site with **5 mi** for comparison. A below-horizon message
+refers to the simulated receiver, which can differ from the area center.
+See the [matched pass tests](../_ref/satellite/Astra-6.3/region-replay-update.md).
 
 The scenario includes FT4 on RS-44, JO-97, AO-73 and QO-100, with FT8 on
 QO-100 and occasionally RS-44. AO-73 digital activity is an illustrative
@@ -184,8 +220,9 @@ An area may exceed the available search even near the center of a pass.
 Use a smaller area or update the station when accuracy is important.
 
 **Listen only** follows a likely activity frequency and visits extra
-overlapping windows in 40-second dwells for large location errors. A single
-radio can miss short bursts during those visits. The radius does not widen
+overlapping windows in 30-second UTC dwells for large location errors.
+The starting window rotates to reduce repeated misses of periodic callers.
+A single radio can miss short bursts during those visits. The radius does not widen
 the Matrix waveform, change its carrier search or retune the transmitter to
 the edge of the disk. Reusing coordinates across an area cannot guarantee
 delivery. Keep an accurate, fixed station for fitting a beacon track.
@@ -199,7 +236,9 @@ Click a satellite or a list row to toggle that frequency plan. Use the list
 for overlapping markers and co-located modes. **Auto** schedules enabled
 visible plans on one radio. They start enabled. Auto favors the least
 recently served plan, using elevation to break ties. It can change targets
-after 180 seconds or on loss of visibility. It holds the target during a
+after 180 seconds or on loss of visibility. If the center is below the
+horizon but part of the region might still see the relay, Auto reconsiders
+the target after 40 seconds of service. It holds the target during a
 queued or ongoing transmission. Pin a specific target for a long reception.
 This can hold a plan below its predicted horizon. Live automatic USB skips
 QO-100 when the configured conversion leaves the dials outside radio coverage.

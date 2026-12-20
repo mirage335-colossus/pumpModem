@@ -43,8 +43,12 @@ Selection select_window(std::span<const Candidate> candidates,double utc,bool sc
         const bool split=mode.beacon_hz>0&&mode.norad!=43700;
         return {index,40.*(split?visit/2:visit),split&&visit%2==0};
     }
-    if(active&&utc>=since&&utc-since<180&&
-       std::ranges::find(candidates,*active,&Candidate::index)!=candidates.end())return {active};
+    if(active&&utc>=since) {
+        const auto current=std::ranges::find(candidates,*active,&Candidate::index);
+        // A regional fringe can still see the relay. Give it a shorter
+        // turn when another spacecraft is available, then resume fair rotation.
+        if(current!=candidates.end()&&utc-since<(current->elevation<0?40:180))return {active};
+    }
     const auto next=std::ranges::min_element(candidates,[](auto a,auto b) {
         if(a.last_use!=b.last_use)return a.last_use<b.last_use;
         return a.elevation>b.elevation;
@@ -52,13 +56,20 @@ Selection select_window(std::span<const Candidate> candidates,double utc,bool sc
     return {next->index};
 }
 
+double listening_anchor(double utc) {
+    return listening_dwell_seconds*std::floor(utc/listening_dwell_seconds);
+}
 double listening_offset(double hz,double utc) {
     // USB window about 1550 Hz, allowing room for a complete FT signal.
-    // Visit both sides of the indicated envelope, preserving 40 s dwells.
+    // Step through adjacent bins around a circle, changing the starting
+    // bin each sweep. A periodic caller can otherwise miss the same tile
+    // indefinitely. Keep the retunes on UTC FT4 and FT8 slot boundaries.
     if(!std::isfinite(hz)||!std::isfinite(utc)||hz<=1000||utc<0)return 0;
     const int pairs=static_cast<int>(std::clamp(std::ceil((hz-1000)/1800),1.,4096.));
-    const int slot=static_cast<int>(std::fmod(std::floor(utc/40),2*pairs+1));
-    return (slot%2?1.:-1.)*((slot+1)/2)*1800.;
+    const int count=2*pairs+1;
+    const double k=std::floor(utc/listening_dwell_seconds);
+    const int slot=static_cast<int>(std::fmod(k+std::floor(k/count),count));
+    return 1800.*(slot<=pairs?slot:slot-count);
 }
 
 struct SurveyScene::Impl {
@@ -146,7 +157,7 @@ struct SurveyScene::Impl {
                                  scan_center_hz(m,choice.tile_time)):base;
         // Use the same geometric envelope throughout one dwell. Changes in
         // an instantaneous error estimate must not cut a burst in half.
-        const auto anchor=config.operation=="listen"?position(i,40*std::floor(t/40)):p;
+        const auto anchor=config.operation=="listen"?position(i,listening_anchor(t)):p;
         const auto error=region_bounds(anchor?*anchor:*p,config.radius_miles).rate_error_km_s*base/light;
         const double offset=config.operation=="listen"?listening_offset(error,t):0.;
         const double dial=scan?down-1500:base*(1-p->range_rate_km_s/light)-1550+offset;
@@ -165,6 +176,7 @@ struct SurveyScene::Impl {
         const auto actual=[&](double utc,Site station){return adjusted_position(orbit,utc,station,error_model);};
         const auto rx=actual(t,receiver),rx_next=actual(t+step_seconds,receiver);
         if(!rx||!rx_next){boundary();return;}
+        view.receiver_visible=rx->elevation_deg>0;
         const double rx_accel=(rx_next->range_rate_km_s-rx->range_rate_km_s)/step_seconds;
         view.residual_hz_s=-down*rx_accel/light-(scan?0:slew);
         // Representative small residual at the IF after calibration, with
@@ -175,10 +187,12 @@ struct SurveyScene::Impl {
             const auto sender=senders[who];
             const auto tx=actual(t,sender),tx_next=actual(t+step_seconds,sender);
             if(!tx||!tx_next)return false;
-            channel.render({m,t,dial+oscillator_hz,rx->range_rate_km_s,rx_accel,
+            const auto frame=channel.render({m,t,dial+oscillator_hz,rx->range_rate_km_s,rx_accel,
                 rx->range_km,rx->elevation_deg,tx->elevation_deg>=0,tx->range_rate_km_s,
                 (tx_next->range_rate_km_s-tx->range_rate_km_s)/step_seconds,scan?0:slew,
                 historical,sender,who,config.gain_db,tx->range_km,extra},out);
+            view.complete_visible+=frame.complete;
+            view.complete_in_band+=frame.in_band;
             return true;
         };
         if(!render(traffic,peer,false,samples)){boundary();return;}
@@ -221,6 +235,7 @@ struct SurveyScene::Impl {
         const auto choice=select(t);
         if(choice.index!=view.selection.index) {boundary();since=t;}
         view.selection=choice;
+        view.receiver_visible=false;
         if(choice.index) {
             last_use[*choice.index]=t;
             receive(*choice.index,t);
