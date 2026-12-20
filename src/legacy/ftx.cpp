@@ -398,6 +398,11 @@ private:
     Channel channel_;
 };
 }
+std::vector<std::complex<float>> ftx_baseband(Mode mode,std::string_view text) {
+    const auto g=geometry(mode);
+    std::string message(text);
+    return waveform(g,tones(g,encode(message)),0);
+}
 struct FtxBrowser::Impl {
     Channel ft8,ft4;
     Impl(bool historical,TimedCallback callback):ft8(Mode::ft8,historical,callback),ft4(Mode::ft4,historical,std::move(callback)){}

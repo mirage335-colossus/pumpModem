@@ -16,7 +16,10 @@ struct MapSatellite {
 };
 // Snapshots use geodetic coordinates. Footprints show geometric horizon
 // coverage on a spherical Earth and do not include terrain or link margins.
-BitmapSource satellite_map(std::vector<MapSatellite>,std::optional<satellite::Site>);
+// A five-mile location uses the point marker. Larger radii show a geographic
+// circle around the selected site on the same spherical map as the footprints.
+BitmapSource satellite_map(std::vector<MapSatellite>,std::optional<satellite::Site>,
+                           unsigned radius_miles=5);
 std::optional<std::size_t> satellite_hit(std::span<const MapSatellite>,
     unsigned x,unsigned y,unsigned width,unsigned height);
 std::optional<satellite::Site> satellite_site(unsigned x,unsigned y,unsigned width,unsigned height);

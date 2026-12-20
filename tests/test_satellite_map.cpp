@@ -32,6 +32,14 @@ std::array<int,3> rgb(const BitmapImage& image,unsigned x,unsigned y) {
     const auto& p=image.pixels();const auto i=(y*image.width()+x)*3;
     return {p[i],p[i+1],p[i+2]};
 }
+int difference_near(const BitmapImage& a,const BitmapImage& b,unsigned x,unsigned y) {
+    int best=0;
+    for(unsigned yy=y-1;yy<=y+1;++yy)for(unsigned xx=x-1;xx<=x+1;++xx) {
+        const auto p=rgb(a,xx,yy),q=rgb(b,xx,yy);
+        best=std::max(best,std::abs(p[0]-q[0])+std::abs(p[1]-q[1])+std::abs(p[2]-q[2]));
+    }
+    return best;
+}
 }
 int main() {
     try {
@@ -70,6 +78,62 @@ int main() {
         check(rgb(crossing,mid,eq)==rgb(empty,mid,eq),"Date-line track crossed map");
         const auto [edge,eq2]=project(0,-179,w,h);
         check(satellite_hit(seam,edge,eq2,w,h)==0,"Date-line hit failed");
+        // The five-mile choice is a point. Larger choices follow great-circle
+        // distance and wrap at the date line, including at high latitudes.
+        using datapump::satellite::Site;
+        const Site roaming{0,179,0};
+        const auto point=render(satellite_map({},roaming),w,h,PixelFormat::rgb24,false);
+        check(point.pixels()==render(satellite_map({},roaming,5),w,h,PixelFormat::rgb24,false).pixels(),
+              "Default is not point");
+        const auto [station_x,station_y]=project(0,0,w,h);
+        const auto point_center=render(satellite_map({},Site{0,0,0},5),w,h,PixelFormat::rgb24,false);
+        auto amber_near_station=[&](const BitmapImage& image) {
+            int count=0;
+            for(int dy=-11;dy<=11;++dy)for(int dx=-11;dx<=11;++dx) {
+                const double d=std::hypot(dx,dy);
+                if(d<8||d>11)continue;
+                const auto p=rgb(image,station_x+dx,station_y+dy);
+                if(p[0]>220&&p[1]>130&&p[1]<210&&p[2]<130)++count;
+            }
+            return count;
+        };
+        for(unsigned miles:{10u,25u,50u,100u,250u}) {
+            const auto small=render(satellite_map({},Site{0,0,0},miles),w,h,PixelFormat::rgb24,false);
+            check(amber_near_station(small)>12,"Subpixel radius hidden by station marker");
+            check(rgb(small,station_x,station_y)==rgb(point_center,station_x,station_y),
+                  "Radius obscured station");
+        }
+        check(amber_near_station(point_center)<5,"Point unexpectedly has radius symbol");
+        // Tiny displays and seam/pole labels must remain safe even when the
+        // full label cannot fit in the viewport.
+        for(const Site corner:{Site{90,180,0},Site{-90,-180,0},Site{89,179,0}}) {
+            for(const auto dimensions:{std::pair{12u,8u},std::pair{100u,50u}}) {
+                const auto [cw,ch]=dimensions;
+                const auto small=satellite_map({},corner,25);
+                for(const auto format:{PixelFormat::rgb24,PixelFormat::mono1})
+                    check(render(small,cw,ch,format,false).pixels()==render(small,cw,ch,format,true).pixels(),
+                          "Corner radius changed on partial damage");
+            }
+        }
+        const auto ring_source=satellite_map({},roaming,500);
+        const auto ring=render(ring_source,w,h,PixelFormat::rgb24,false);
+        const double degrees=500*1.609344/6371.*180./std::acos(-1.);
+        const auto [north_x,north_y]=project(degrees,179,w,h);
+        const auto [west_x,west_y]=project(0,179-degrees,w,h);
+        const auto [east_x,east_y]=project(0,179+degrees-360,w,h);
+        check(difference_near(ring,point,north_x,north_y)>60&&
+              difference_near(ring,point,west_x,west_y)>60&&
+              difference_near(ring,point,east_x,east_y)>60,"Geographic radius or seam missing");
+        check(rgb(ring,mid,eq)==rgb(point,mid,eq),"Radius crossed Greenwich");
+        for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1})
+            check(render(ring_source,w,h,format,false).pixels()==render(ring_source,w,h,format,true).pixels(),
+                  "Partial damage changed radius");
+        const auto pole_point=render(satellite_map({},Site{90,40,0}),w,h,PixelFormat::rgb24,false);
+        const auto pole=render(satellite_map({},Site{90,40,0},500),w,h,PixelFormat::rgb24,false);
+        for(double lon:{-120.,-20.,80.,160.}) {
+            const auto [px,py]=project(90-degrees,lon,w,h);
+            check(difference_near(pole,pole_point,px,py)>60,"Polar radius missing");
+        }
         bool rejected=false;
         try {source.paint({20000,20,{0,0,1,1}},[](unsigned,unsigned,PixelBlock){});}
         catch(const std::invalid_argument&) {rejected=true;}

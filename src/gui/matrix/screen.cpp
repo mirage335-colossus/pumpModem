@@ -174,7 +174,7 @@ bool owns(Field field) {
            (field>=Field::matrix_clock_accuracy&&field<=Field::matrix_audio_error);
 }
 bool owns(Command command) {
-    return command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||
+    return command==Command::satellite_listen||command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||
            (command>=Command::satellite_set_site&&command<=Command::satellite_save)||
            (command >= Command::matrix_start && command <= Command::matrix_next)||
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
@@ -247,7 +247,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Show the interactive map across the whole window. Back or Escape returns here.");
 
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
-        "Ground tracks and horizon footprints","Click to toggle a satellite. Right-click to set your station.");
+        "Ground tracks and horizon footprints","Click to toggle a satellite. Right-click for a station. Repeat nearby to change radius.");
     map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=true;
     add(map,{0,76,545,272});
     auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
@@ -259,12 +259,18 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::text,F::satellite_altitude,{953,129,123,28},"Height m");
     setting(Kind::text,F::satellite_offset,{1076,129,124,28},"Uplink Δ Hz",
         "Offset from passband center in the spacecraft frame. Auto uses the digital segment on QO-100 and center elsewhere.");
-    setting(Kind::text,F::satellite_rx_lo,{953,182,247,28},"QO-100 RX LO · Hz",
+    setting(Kind::text,F::satellite_rx_lo,{953,182,123,28},"QO RX LO Hz",
         "Low-side downconverter oscillator. Zero uses direct microwave RF.");
-    setting(Kind::text,F::satellite_tx_lo,{953,235,247,28},"QO-100 TX LO · Hz",
+    setting(Kind::text,F::satellite_tx_lo,{1076,182,124,28},"QO TX LO Hz",
         "Low-side upconverter oscillator. Zero uses direct microwave RF.");
-    button(C::satellite_set_site,{953,281,247,28},"Apply station",
+    setting(Kind::choice,F::satellite_radius,{953,235,123,28},"Site radius",
+        "Position uncertainty in miles. The point represents 5 miles. Listen only visits extra frequency windows when needed.");
+    setting(Kind::choice,F::satellite_speed,{1076,235,124,28},"Sim speed",
+        "Target speed of the satellite clock. Listening advances only as fast as the receiver can process the audio.");
+    button(C::satellite_set_site,{953,281,123,28},"Apply station",
         "Apply station coordinates, USB port, converter oscillators and channel offset.");
+    button(C::satellite_listen,{1076,281,124,28},"Listen only",
+        "Listen for FT4, FT8 and spectrum activity on a diagnostic downlink. Simulation uses generated audio. Stop returns to Map only.");
     shared(F::matrix_operation_status,C::none,{953,315,247,30});
 
     input(F::matrix_source,0,157);

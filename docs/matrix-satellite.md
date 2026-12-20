@@ -33,6 +33,46 @@ ends it. This is a sustained transmit action for testing, independent of any
 text draft. Use a nonradiating setup to check levels and routing. Tracking,
 searching, and opening either subtab never start this action.
 
+**Listen only** starts a passive satellite survey. Set the station first, then
+choose **Auto** or pin one target. The button changes to **Stop listening**,
+which returns to **Map only**. In Live audio this releases satellite tuning
+and resumes the usual Matrix receive path. The survey itself never opens an
+audio output or keys a transmitter. The separate transmit controls remain
+operator actions. Check the actual radio dials and split after a survey.
+
+## Try a pass without radio hardware
+
+1. Choose **Simulation** under **Matrix audio**. Right-click your position
+   on the map. For a reproducible type of geometry, try the area around
+   0° latitude and 26° east and select **QO-100 NB**. This example assumes
+   suitable microwave equipment at the simulated station.
+2. Choose **Sim speed**, then **Listen only**. Watch the date, UTC, target,
+   achieved rate, counters and simulated waterfall under **Pass and radio**.
+   Allow for quiet intervals. The example activity repeats on the scale of
+   minutes. The **Run simulation** button still runs a Matrix message test.
+3. Try **Auto** to follow passes, **Follow beacon** for a reference, or
+   **Search bands** to sample successive parts of the band. Return to **Map
+   only** for faster travel between passes. Selecting a different target,
+   site, radius or survey resets the listening session. Changing speed retains
+   the current signal history. Switching between Simulation and live audio
+   stops the survey and clears the diagnostic marks.
+
+The clock starts at current UTC and defaults to **10×**, with settings from
+**1× to 1,000×**. The requested speed applies to orbital motion and simulated
+survey time. During reception the clock follows completed signal processing.
+It can run substantially slower than the selection. This preserves whole FT
+frames and periods of noise. The native worker processes synthetic USB audio
+at 8 kHz. Playback through speakers, microphone capture and radio control are
+unused. The ordinary Matrix message simulator has its own timing.
+
+The example includes FT4 on RS-44, JO-97, AO-73 and QO-100, with FT8 on
+QO-100 and occasionally RS-44. Pinning FO-29 and choosing **Listen only**
+in Simulation adds a **historical** FT4/FT8 example. Automatic FO-29 traffic
+uses SSB and CW. This scenario makes no statement about present permission
+to transmit. Traffic, propagation and interference are synthetic. A simulated
+mark is labeled in the list and never enters saved observations or orbit fits.
+See the [scenario, replay and limitations](../_ref/satellite/Astra-6.3/regional-simulation.md).
+
 ## Set up the station
 
 1. Open Matrix Modem and select **Satellite**. Right-click the map to set the
@@ -68,6 +108,31 @@ give a maximum of 35 W on the 430 MHz band for SSB. Choose the actual
 supported value and check transponder loading. A single gain or loss
 entry cannot describe a two-leg satellite path and a shared amplifier.
 
+### Work within an area
+
+A new right-click sets a **5 mile** radius, drawn as a point. Repeat near
+the center to cycle through **10, 25, 50, 100, 250 and 500 miles**, then back
+to 5. The center stays fixed. A different location starts at 5 miles again.
+**Site radius** selects a value directly. At world scale an amber marker
+can stand in for a circle too small to draw. Use the mileage label for size.
+Save predictions to keep the center and radius. Older snapshots assume 5 miles.
+
+The RX and TX ± values estimate how far Doppler can change across the area
+at the displayed instant. They assume a stationary operator at the same
+height. Terrain, clock and orbit errors, oscillators, the remote station and
+motion of the operator are additional uncertainties. If **horizon varies**
+appears, the center cannot establish visibility for everyone in the disk.
+Compare the RX value with the indicated Matrix carrier search while tracking.
+An area may exceed the available search even near the center of a pass.
+Use a smaller area or update the station when accuracy is important.
+
+**Listen only** follows a likely activity frequency and visits extra
+overlapping windows in 40-second dwells for large location errors. A single
+radio can miss short bursts during those visits. The radius does not widen
+the Matrix waveform, change its carrier search or retune the transmitter to
+the edge of the disk. Reusing coordinates across an area cannot guarantee
+delivery. Keep an accurate, fixed station for fitting a beacon track.
+
 ## Select a relay
 
 **Map only** displays predicted subpoints, tracks and approximate horizon
@@ -98,7 +163,7 @@ against the current allocation and band plan.
 their Doppler envelopes, even outside predicted passes. It alternates a
 separate LEO beacon search where a known reference is available.
 **Follow beacon** tunes the predicted reference for
-passive measurements. Both operations are receive-only surveys. A survey
+passive measurements. These and **Listen only** are receive-only surveys. A survey
 pauses during Matrix transmission. A single radio cannot observe every
 frequency or satellite simultaneously, and a signal may be missed while
 another window is being visited. Pin one target to revisit its windows more
@@ -112,7 +177,11 @@ Retunes across windows and audio gaps clear the history. Return to
 
 The list uses a red **X** for unconfirmed, a yellow **+** for excess power and
 a green **+** for an FT4 or FT8 decode near the predicted band. Evidence
-expires after 15 minutes. A decode can come from another relay or a terrestrial
+expires after 15 minutes on the active clock. The dB value for a power hit
+compares a tracked spectral peak with the median in-band bin. It does not
+measure absolute RF power or a WSJT-X signal report. The power counter counts
+observations, so one sustained carrier can contribute many hits.
+A decode can come from another relay or a terrestrial
 station. A power rise can be interference or a receiver artifact. Neither
 establishes a unique spacecraft identity or permission to transmit.
 

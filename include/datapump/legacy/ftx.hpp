@@ -1,7 +1,12 @@
 #pragma once
 #include "datapump/legacy/modem.hpp"
+#include <complex>
 
 namespace datapump::legacy {
+// Standard 8 kHz complex baseband, with the lowest tone at zero Hz. The
+// waveform includes the protocol's Gaussian shaping and endpoint ramps.
+// Uses the same message validation and waveform generation as the transmitter.
+std::vector<std::complex<float>> ftx_baseband(Mode,std::string_view);
 // Standard FT carriers name the lowest FSK tone. The caller schedules FT8 at
 // UTC slot+0.5 s (15 s slots). FT4's leading R begins at slot+0.452 s (7.5 s
 // slots), placing the first full sync symbol at the standard slot+0.5 s.

@@ -568,6 +568,11 @@ public:
         if(event==FL_MOUSEWHEEL&&wheel&&active_r()&&Fl::event_inside(this)&&Fl::event_dy()) {
             wheel(Fl::event_dy());return 1;
         }
+        // At high playback rates a replacement map can already be queued
+        // when a station click arrives. Finish that paint before using its
+        // coordinate grid. Keep the usual bounds and revision checks below.
+        if(event==FL_PUSH&&secondary_pointer&&Fl::event_button()==FL_RIGHT_MOUSE&&
+           active_r()&&Fl::event_inside(this)&&!display_ready_)Fl::flush();
         if(pointer&&active_r()&&display_ready_&&displayed_bounds_==std::array{x(),y(),w(),h()}&&w()>0&&h()>0) {
             const bool click=event==FL_PUSH&&Fl::event_button()==FL_LEFT_MOUSE;
             const bool right=event==FL_PUSH&&Fl::event_button()==FL_RIGHT_MOUSE&&secondary_pointer;

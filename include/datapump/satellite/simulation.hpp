@@ -1,0 +1,75 @@
+#pragma once
+
+#include "datapump/satellite/detector.hpp"
+#include "datapump/satellite/recovery.hpp"
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace datapump::satellite {
+
+// Shared single-radio selection. Callers filter incompatibilities and
+// visibility before asking for a window. The scan deliberately ignores AOS.
+struct Candidate {
+    std::size_t index;
+    double elevation, last_use;
+};
+struct Selection {
+    std::optional<std::size_t> index;
+    double tile_time=0;
+    bool beacon_tile=false;
+};
+Selection select_window(std::span<const Candidate>,double utc,bool scan,
+                        std::optional<std::size_t> active,double since);
+
+// A center-first set of overlapping diagnostic windows. The center
+// correction stays unchanged. This offset only affects the listening dial.
+double listening_offset(double uncertainty_hz,double utc);
+
+struct SurveySetup {
+    Site site;
+    unsigned radius_miles=5;
+    std::vector<bool> enabled;
+    std::optional<std::size_t> target;
+    std::string operation;
+    std::map<int,Orbit> orbits;
+    std::map<int,Adjustment> adjustments;
+};
+struct SurveyState {
+    double utc=0;
+    Selection selection;
+    double rx_hz=0;
+    std::vector<std::optional<Detection>> evidence;
+    std::vector<SpectrumRow> rows;
+    std::uint64_t ft4=0,ft8=0,power=0;
+    std::string error;
+};
+
+// Independent of wall time, audio devices, serial ports and prediction
+// storage. The same deterministic step is used in the application and tests.
+class SurveyScene {
+public:
+    SurveyScene(SurveySetup,double start_utc);
+    ~SurveyScene();
+    void step(); // one eighth of a simulated second
+    const SurveyState& state() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// One continuous DSP owner. Only an immutable copy of the observations
+// reaches the application. No backlog of raw audio or wall-time catchup.
+class SurveySimulation {
+public:
+    SurveySimulation(SurveySetup,double start_utc);
+    ~SurveySimulation();
+    SurveyState advance(double wall_seconds,unsigned speed);
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+}

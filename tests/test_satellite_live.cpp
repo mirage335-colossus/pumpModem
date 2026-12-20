@@ -96,13 +96,14 @@ int main() {
         controller.edit(F::satellite_altitude,"0");
         controller.activate(C::satellite_set_site);
         controller.select(F::satellite_target,"mode-0");
-        controller.select(F::satellite_operation,"beacon");
+        controller.activate(C::satellite_listen);
+        check(controller.field(F::satellite_operation).selected=="listen","listen button did not start survey");
         wait_for(controller,[]{return active.load()==1;},"passive capture did not start");
         wait_for(controller,[&] {
             const auto& rows=controller.field(F::satellite_list).records;
             return !rows.empty()&&!rows.front().cells.empty()&&
                 rows.front().cells.front().text=="+"&&rows.front().cells.front().tone==ui::TextTone::caution;
-        },"synthetic beacon did not produce yellow power evidence");
+        },"synthetic tone did not produce yellow power evidence");
         {
             using namespace datapump::gui;
             constexpr auto waterfall=ui::Bitmap::matrix_waterfall;
@@ -115,6 +116,19 @@ int main() {
                   "passive waterfall missed the current 1550 Hz tone");
         }
         check(opens==1&&unexpected_capture==0&&output_attempts==0,"unexpected audio ownership");
+        controller.select(F::satellite_operation,"beacon");
+        check(controller.field(F::satellite_operation).selected=="beacon"&&active==1&&opens==1,
+              "switching between passive modes reopened audio");
+        controller.select(F::matrix_source,"simulation");
+        wait_for(controller,[&]{return active==0&&!controller.using_device();},"simulation retained capture");
+        check(controller.field(F::satellite_operation).selected=="preview"&&
+              controller.field(F::satellite_list).records.front().cells.front().text=="X",
+              "live tuning or evidence persisted in simulation");
+        controller.activate(C::satellite_listen);
+        check(controller.bitmap_title(ui::Bitmap::matrix_waterfall)=="Simulated survey waterfall"&&
+              opens==1&&active==0&&output_attempts==0,"simulated listening accessed hardware");
+        controller.activate(C::satellite_listen);
+        check(controller.field(F::satellite_operation).selected=="preview","listen button did not stop");
         controller.select(F::satellite_list,"mode-0");
         const auto& rows=controller.field(F::satellite_list).records;
         check(!rows.empty()&&rows.front().cells.size()>1&&

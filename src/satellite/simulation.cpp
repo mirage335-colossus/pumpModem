@@ -1,0 +1,251 @@
+#include "datapump/satellite/simulation.hpp"
+#include "datapump/satellite/region.hpp"
+#include "datapump/satellite/traffic.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <mutex>
+#include <stdexcept>
+#if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
+#include <thread>
+#define DATAPUMP_SURVEY_THREADS
+#endif
+
+namespace datapump::satellite {
+namespace {
+constexpr double light=299792.458;
+constexpr double step_seconds=.125;
+constexpr double day=86400;
+}
+Selection select_window(std::span<const Candidate> candidates,double utc,bool scan,
+                        std::optional<std::size_t> active,double since) {
+    if(candidates.empty())return {};
+    if(scan) {
+        // Increment tile number per visit to this mode, including when the
+        // mode count and the channel count have a common divisor.
+        const auto slot=static_cast<std::uint64_t>(utc/40);
+        const auto index=candidates[slot%candidates.size()].index;
+        const auto visit=slot/candidates.size();
+        const auto& mode=catalog()[index];
+        const bool split=mode.beacon_hz>0&&mode.norad!=43700;
+        return {index,40.*(split?visit/2:visit),split&&visit%2==0};
+    }
+    if(active&&utc>=since&&utc-since<180&&
+       std::ranges::find(candidates,*active,&Candidate::index)!=candidates.end())return {active};
+    const auto next=std::ranges::min_element(candidates,[](auto a,auto b) {
+        if(a.last_use!=b.last_use)return a.last_use<b.last_use;
+        return a.elevation>b.elevation;
+    });
+    return {next->index};
+}
+
+double listening_offset(double hz,double utc) {
+    // USB window about 1550 Hz, allowing room for a complete FT signal.
+    // Visit both sides of the indicated envelope, preserving 40 s dwells.
+    if(!std::isfinite(hz)||!std::isfinite(utc)||hz<=1000||utc<0)return 0;
+    const int pairs=static_cast<int>(std::clamp(std::ceil((hz-1000)/1800),1.,4096.));
+    const int slot=static_cast<int>(std::fmod(std::floor(utc/40),2*pairs+1));
+    return (slot%2?1.:-1.)*((slot+1)/2)*1800.;
+}
+
+struct SurveyScene::Impl {
+    SurveySetup config;
+    SurveyState view;
+    std::vector<double> last_use;
+    Site sender,receiver;
+    double since=0,previous_dial=0,scan_slope=0;
+    Traffic traffic;
+    Detector detector;
+    std::vector<Candidate> candidates;
+    std::array<float,1000> samples{};
+    Impl(SurveySetup setup,double start):config(std::move(setup)),last_use(catalog().size()),sender(config.site) {
+        if(!std::isfinite(start)||start<0||config.enabled.size()!=catalog().size()||
+           (config.operation!="listen"&&config.operation!="beacon"&&config.operation!="scan"))
+            throw std::invalid_argument("Invalid passive simulation setup");
+        view.utc=std::floor(start/step_seconds)*step_seconds;
+        view.evidence.resize(catalog().size());
+        view.rows.reserve(spectrum_history_rows);
+        // An illustrative peer several hundred kilometres away. Its horizon
+        // and signed uplink motion are evaluated separately from the receiver.
+        sender.latitude_deg+=sender.latitude_deg>0?-2.5:2.5;
+        sender.longitude_deg=std::remainder(sender.longitude_deg+4.,360.);
+        sender.altitude_m=0;
+        // The nominal site is what the receiver knows. Put the actual
+        // listener halfway to the edge of the disk along a meridian.
+        receiver=config.site;
+        const double displacement=config.radius_miles*1.609344*.5/112.;
+        receiver.latitude_deg+=receiver.latitude_deg>0?-displacement:displacement;
+    }
+    std::optional<Position> position(std::size_t i,double t) const {
+        const int id=catalog()[i].norad;
+        const auto a=config.adjustments.find(id);
+        const bool valid=a!=config.adjustments.end()&&std::abs(t-a->second.reference_utc)<=7*day;
+        return adjusted_position(config.orbits.at(id),t,config.site,valid?a->second:Adjustment{});
+    }
+    Selection select(double t) {
+        candidates.clear();
+        for(std::size_t i=0;i<catalog().size();++i) {
+            if(!config.enabled[i]||(config.target&&i!=config.target))continue;
+            if(config.operation=="beacon"&&!catalog()[i].beacon_hz)continue;
+            const auto p=position(i,t);
+            if(!p)continue;
+            if(!config.target&&config.operation!="scan"&&
+               p->elevation_deg+region_bounds(*p,config.radius_miles).elevation_error_deg<0)continue;
+            candidates.push_back({i,p->elevation_deg,last_use[i]});
+        }
+        return select_window(candidates,t,config.operation=="scan",view.selection.index,since);
+    }
+    void boundary() {
+        detector.reset();
+        traffic.reset();
+        view.rows.clear();
+        view.rx_hz=previous_dial=0;
+    }
+    void receive(std::size_t i,double t) {
+        const auto& m=catalog()[i];
+        const auto p=position(i,t),next=position(i,t+step_seconds);
+        if(!p||!next){boundary();return;}
+        const bool scan=config.operation=="scan",beacon=config.operation=="beacon";
+        const double base=beacon?m.beacon_hz:listening_center_hz(m);
+        const auto& choice=view.selection;
+        const double down=scan?(choice.beacon_tile?scan_beacon_hz(m,choice.tile_time):
+                                 scan_center_hz(m,choice.tile_time)):base;
+        // Use the same geometric envelope throughout one dwell. Changes in
+        // an instantaneous error estimate must not cut a burst in half.
+        const auto anchor=config.operation=="listen"?position(i,40*std::floor(t/40)):p;
+        const auto error=region_bounds(anchor?*anchor:*p,config.radius_miles).rate_error_km_s*base/light;
+        const double offset=config.operation=="listen"?listening_offset(error,t):0.;
+        const double dial=scan?down-1500:base*(1-p->range_rate_km_s/light)-1550+offset;
+        const double accel=(next->range_rate_km_s-p->range_rate_km_s)/step_seconds;
+        const double slew=-down*accel/light;
+        if(previous_dial!=0&&std::abs(previous_dial-dial)>1000)boundary();
+        if(previous_dial==0)scan_slope=scan?slew:0;
+        previous_dial=view.rx_hz=dial;
+
+        // The transmitter follows its own orbit solution. The receiver's
+        // optional empirical correction is never applied to synthetic truth.
+        const auto& orbit=config.orbits.at(m.norad);
+        const auto rx=orbit.at(t,receiver),rx_next=orbit.at(t+step_seconds,receiver);
+        const auto tx=orbit.at(t,sender),tx_next=orbit.at(t+step_seconds,sender);
+        if(!rx||!rx_next||!tx||!tx_next){boundary();return;}
+        // Representative small residual at the IF after calibration, with
+        // a gradual drift. Do not assume a 10 GHz converter shares this LO.
+        const double if_hz=m.norad==43700?144e6:down;
+        const double oscillator_hz=if_hz*1e-6*(.045+.005*std::sin(t/120.));
+        const bool historical=m.norad==24278&&config.target==i&&config.operation=="listen";
+        traffic.render({m,t,dial+oscillator_hz,rx->range_rate_km_s,
+            (rx_next->range_rate_km_s-rx->range_rate_km_s)/step_seconds,
+            rx->range_km,rx->elevation_deg,tx->elevation_deg>=0,tx->range_rate_km_s,
+            (tx_next->range_rate_km_s-tx->range_rate_km_s)/step_seconds,scan?0:slew,historical},samples);
+        // Only receiver audio and the scheduled compensation enter the DSP.
+        // No generated message, level or contact event enters this path.
+        for(const auto& d:detector.push(samples,8000,t,scan_slope)) {
+            const auto when=position(i,d.utc);
+            if(!when)continue;
+            const double q=1-when->range_rate_km_s/light;
+            const double rf=(scan?dial:base*q-1550+offset)+d.audio_hz;
+            const double guard=scan?m.downlink_hz*30e-6:500.;
+            const bool relay=std::abs(rf-m.downlink_hz*(scan?1.:q))<=.5*m.bandwidth_hz+guard;
+            const bool reference=m.beacon_hz&&d.kind==Detection::power&&
+                std::abs(rf-m.beacon_hz*(scan?1.:q))<=(scan?m.beacon_hz*30e-6+500:500.);
+            if(!relay&&!reference)continue;
+            if(d.kind==Detection::ft4)++view.ft4;
+            else if(d.kind==Detection::ft8)++view.ft8;
+            else ++view.power;
+            auto& e=view.evidence[i];
+            if(!e||e->kind==Detection::power||d.kind!=Detection::power||d.utc-e->utc>900)e=d;
+        }
+        auto rows=detector.take_spectrum();
+        const auto total=rows.size()+view.rows.size();
+        if(total>spectrum_history_rows) {
+            const auto remove=total-spectrum_history_rows;
+            view.rows.erase(view.rows.begin(),view.rows.begin()+static_cast<std::ptrdiff_t>(remove));
+        }
+        view.rows.insert(view.rows.end(),rows.begin(),rows.end());
+    }
+    void step() {
+        const double t=view.utc;
+        // No sampling is skipped for a scheduled window, including a scan
+        // below the predicted horizon. Idle periods still evaluate geometry.
+        const auto choice=select(t);
+        if(choice.index!=view.selection.index) {boundary();since=t;}
+        view.selection=choice;
+        if(choice.index) {
+            last_use[*choice.index]=t;
+            receive(*choice.index,t);
+        }
+        view.utc+=step_seconds;
+        for(auto& e:view.evidence)if(e&&view.utc-e->utc>900)e.reset();
+    }
+};
+SurveyScene::SurveyScene(SurveySetup config,double utc):impl_(std::make_unique<Impl>(std::move(config),utc)) {}
+SurveyScene::~SurveyScene()=default;
+void SurveyScene::step(){impl_->step();}
+const SurveyState& SurveyScene::state() const {return impl_->view;}
+
+#ifdef DATAPUMP_SURVEY_THREADS
+struct SurveySimulation::Impl {
+    SurveyScene scene;
+    std::mutex mutex;
+    std::condition_variable wake;
+    SurveyState published;
+    double goal;
+    unsigned requested=0;
+    bool stopping=false;
+    std::thread worker;
+    Impl(SurveySetup config,double start):scene(std::move(config),start),published(scene.state()),goal(published.utc),
+        worker([this]{run();}) {}
+    ~Impl() {
+        {std::lock_guard lock(mutex);stopping=true;}
+        wake.notify_one();
+        worker.join();
+    }
+    void run() noexcept {
+        using Clock=std::chrono::steady_clock;
+        using namespace std::chrono_literals;
+        auto last=Clock::now();
+        try {
+            std::unique_lock lock(mutex);
+            for(;;) {
+                wake.wait(lock,[&]{return stopping||scene.state().utc+step_seconds<=goal;});
+                if(stopping)return;
+                lock.unlock();
+                scene.step();
+                lock.lock();
+                const auto now=Clock::now();
+                if(now-last>=25ms||scene.state().utc+step_seconds>goal) {
+                    published=scene.state();
+                    last=now;
+                }
+            }
+        } catch(const std::exception& e) {
+            std::lock_guard lock(mutex);
+            published.error=e.what();
+        }
+    }
+};
+SurveySimulation::SurveySimulation(SurveySetup setup,double start)
+    :impl_(std::make_unique<Impl>(std::move(setup),start)) {}
+SurveyState SurveySimulation::advance(double elapsed,unsigned speed) {
+    auto& s=*impl_;
+    std::lock_guard lock(s.mutex);
+    speed=std::clamp(speed,1u,1000u);
+    if(speed!=s.requested) {s.goal=s.published.utc;s.requested=speed;}
+    if(!std::isfinite(elapsed))elapsed=0;
+    const double rate=speed;
+    s.goal=std::min(s.goal+std::clamp(elapsed,0.,1.)*rate,s.published.utc+std::max(1.,.3*rate));
+    s.wake.notify_one();
+    return s.published;
+}
+#else
+struct SurveySimulation::Impl {};
+SurveySimulation::SurveySimulation(SurveySetup,double) {}
+SurveyState SurveySimulation::advance(double,unsigned) {
+    return {.error="Passive simulation needs native worker threads"};
+}
+#endif
+SurveySimulation::~SurveySimulation()=default;
+}

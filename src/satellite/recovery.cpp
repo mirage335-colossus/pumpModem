@@ -241,6 +241,9 @@ std::optional<Position> adjusted_position(const Orbit& orbit, double utc, Site s
     const auto after = phase_position(orbit, utc + h, site, shift + a.rate * h);
     if (!before || !after) return {};
     p->range_rate_km_s = (after->range_km - before->range_km) / (2 * h);
+    // This finite difference includes the rate of the empirical correction.
+    // Do not use the unadjusted instantaneous speed for a regional bound.
+    p->fixed_speed_km_s = -1;
     return p;
 }
 

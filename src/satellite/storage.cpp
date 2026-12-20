@@ -1,4 +1,5 @@
 #include "datapump/satellite/storage.hpp"
+#include "datapump/satellite/region.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -59,6 +60,10 @@ void validate_site(const Site& s) {
         invalid("Invalid ground station coordinates");
 }
 
+bool valid_radius(unsigned radius) {
+    return std::find(region_miles.begin(), region_miles.end(), radius) != region_miles.end();
+}
+
 void validate_adjustment(const Adjustment& a) {
     if (!std::isfinite(a.shift_seconds) || !std::isfinite(a.rate) ||
         !std::isfinite(a.reference_utc) || std::abs(a.shift_seconds) > 86400 ||
@@ -114,7 +119,7 @@ Predictions parse_snapshot(std::string_view text) {
     const auto ls = lines(text);
     if (ls.size() < 3 || ls.front() != magic) invalid("Unknown satellite snapshot format");
     Predictions p;
-    bool site_seen = false, ended = false;
+    bool site_seen = false, radius_seen = false, ended = false;
     for (std::size_t i = 1; i < ls.size(); ++i) {
         if (ended) {
             if (!trim(ls[i]).empty()) invalid("Data after snapshot terminator");
@@ -134,6 +139,21 @@ Predictions parse_snapshot(std::string_view text) {
             validate_site(s);
             p.site = s;
             site_seen = true;
+        } else if (tag == "RADIUS") {
+            // Read the exact decimal spelling. Unsigned stream extraction
+            // accepts negative values and can wrap them into a valid radius.
+            std::string value;
+            if (radius_seen || !(in >> value) || (in >> extra))
+                invalid("Invalid or duplicate station radius");
+            unsigned radius = 0;
+            for (char c : value) {
+                if (c < '0' || c > '9' || radius > 500)
+                    invalid("Invalid station radius");
+                radius = radius * 10 + static_cast<unsigned>(c - '0');
+            }
+            if (!valid_radius(radius)) invalid("Invalid station radius");
+            p.radius_miles = radius;
+            radius_seen = true;
         } else if (tag == "TLE") {
             int id = 0;
             if (!(in >> id) || (in >> extra) || i + 2 >= ls.size())
@@ -202,6 +222,7 @@ std::string serialize(const Predictions& p) {
         invalid("Invalid satellite count");
     if (!p.site && (!p.adjustments.empty() || !p.observations.empty()))
         invalid("Satellite adjustments and observations require a ground station");
+    if (!valid_radius(p.radius_miles)) invalid("Invalid station radius");
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << std::setprecision(std::numeric_limits<double>::max_digits10);
@@ -211,6 +232,7 @@ std::string serialize(const Predictions& p) {
         out << "SITE " << p.site->latitude_deg << ' ' << p.site->longitude_deg
             << ' ' << p.site->altitude_m << '\n';
     }
+    out << "RADIUS " << p.radius_miles << '\n';
     for (const auto& [id, e] : p.elements) {
         if (validated_id(e.line1, e.line2) != id) invalid("Satellite ID does not match TLE");
         out << "TLE " << id << '\n' << e.line1 << '\n' << e.line2 << '\n';

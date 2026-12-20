@@ -60,7 +60,9 @@ void model() {
     panel.poll(utc+1,true,true,false);
     check(status.find("Automatic tuning paused")!=std::string::npos,"tuned before Matrix accepted the link");
     panel.commit_link(panel.channel());
-    panel.poll(utc+2,true,true,false);
+    panel.poll(utc+2,true,true,false,18.75);
+    check(status.find("site error alone may exceed search")!=std::string::npos,
+          "regional risk not reported against the Matrix search");
     check(status.find("Enter the IC-7100")!=std::string::npos,"accepted link did not advance to USB setup");
     panel.select(F::satellite_power,"5");
     panel.poll(utc+3,true,true,false);
@@ -86,6 +88,60 @@ void model() {
     panel.poll(utc+86400*31+40,true,true,false);
     check(status.find("skips QO-100")!=std::string::npos,"unsupported automatic QO-100 IF");
     panel.stop();
+}
+void accelerated_map() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="simulation";
+    constexpr double t=1800000000.;
+    panel.select(F::satellite_speed,"1000");
+    panel.poll(t,true,false,false);
+    auto& status=get(F::satellite_status).text;
+    check(status.find("08:00:00 UTC")!=std::string::npos,"wrong initial simulated clock "+status);
+    panel.poll(t+.5,true,false,false);
+    check(status.find("08:08:20 UTC")!=std::string::npos,"map clock missed 1000× step "+status);
+    panel.select(F::satellite_speed,"1");
+    panel.poll(t+.5,true,false,false);
+    panel.poll(t+1.5,true,false,false);
+    check(status.find("08:08:21 UTC")!=std::string::npos,"speed change lost clock "+status);
+    panel.source_changed();
+    get(F::matrix_source).selected="live";
+    panel.poll(t+2,true,false,false);
+    check(status.find("08:00:02 UTC")!=std::string::npos&&!get(F::satellite_speed).enabled,
+          "simulated clock carried over to live");
+}
+void simulated_reception() {
+    using namespace std::chrono_literals;
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="simulation";
+    constexpr double t=1800000000.;
+    const auto el=builtin_elements().at(43700);
+    const auto satellite=Orbit(el.line1,el.line2).at(t,{});
+    panel.poll(t,true,false,false);
+    get(F::satellite_latitude).text=std::to_string(satellite->latitude_deg);
+    get(F::satellite_longitude).text=std::to_string(satellite->longitude_deg);
+    panel.activate(C::satellite_set_site);
+    panel.select(F::satellite_target,"mode-2");
+    panel.select(F::satellite_operation,"listen");
+    panel.poll(t,true,true,false); // Simulation takes precedence over a stale live request.
+    const auto& rows=get(F::satellite_list).records;
+    const auto deadline=std::chrono::steady_clock::now()+8s;
+    double wall=t;
+    while(std::chrono::steady_clock::now()<deadline&&rows[2].cells[0].tone!=ui::TextTone::positive) {
+        std::this_thread::sleep_for(5ms);
+        panel.poll(wall+=.1,true,true,false);
+    }
+    check(rows[2].cells[0].tone==ui::TextTone::positive&&
+          rows[2].cells[2].text.find("Sim FT4")!=std::string::npos&&
+          !panel.spectrum().empty()&&!panel.channel(),"no green FT4 evidence from simulated audio");
+    panel.select(F::satellite_operation,"preview");
+    panel.select(F::satellite_speed,"1000");
+    panel.poll(wall,true,false,false);
+    panel.poll(wall+1,true,false,false);
+    check(rows[2].cells[0].text=="X"&&panel.spectrum().empty(),"simulation evidence did not expire");
 }
 const ui::Control& action(C command,P page=P::matrix_satellite) {
     for(const auto& c:ui::console_screen())if(c.command==command&&c.page==page)return c;
@@ -149,6 +205,14 @@ void application() {
     app.bitmap_pointer(*bitmap,200,100,800,400,true,view.revision,false,false,true);
     const auto lat=app.field(F::satellite_latitude).text;
     check(!lat.empty(),"site not set");
+    const auto lon=app.field(F::satellite_longitude).text;
+    check(app.field(F::satellite_radius).selected=="5","first click radius");
+    for(auto radius:{"10","25","50","100","250","500","5"}) {
+        app.bitmap_pointer(*bitmap,201,101,800,400,true,app.bitmap(*bitmap,800).revision,false,false,true);
+        check(app.field(F::satellite_radius).selected==radius&&app.field(F::satellite_latitude).text==lat&&
+              app.field(F::satellite_longitude).text==lon,"nearby click changed center or skipped radius");
+    }
+    app.select(control(F::satellite_radius),"250");
     app.bitmap_pointer(*bitmap,300,110,800,400,true,view.revision,false,false,true);
     check(app.field(F::satellite_latitude).text==lat,"stale map changed station");
     const auto& map_button=action(C::satellite_full_map);
@@ -163,6 +227,9 @@ void application() {
     const auto revision=app.bitmap(*map,1200).revision;
     app.bitmap_pointer(*map,620,327,1200,640,true,revision,false,false,true);
     check(app.field(F::satellite_latitude).text!=lat&&app.overlay()==overlay,"expanded map did not set site");
+    check(app.field(F::satellite_radius).selected=="5","new station did not reset radius");
+    app.bitmap_pointer(*map,619,327,1200,640,true,app.bitmap(*map,1200).revision,false,false,true);
+    check(app.field(F::satellite_radius).selected=="10","expanded map did not cycle radius");
     const auto after=app.field(F::satellite_latitude).text;
     app.bitmap_pointer(*map,460,430,1200,640,true,revision,false,false,true);
     check(app.field(F::satellite_latitude).text==after,"expanded map accepted stale click");
@@ -177,6 +244,33 @@ void application() {
         return c.page==P::matrix_satellite&&c.bitmap==ui::Bitmap::matrix_waterfall;
     });
     check(waterfall!=ui::console_screen().end()&&app.control(*waterfall).visible,"missing inline waterfall");
+    const auto& survey=action(C::satellite_listen);
+    check(app.control(survey).visible&&app.control(survey).enabled&&app.control(survey).label=="Listen only"&&
+          app.control(control(F::satellite_speed)).enabled,"missing passive simulation controls");
+    app.select(control(F::satellite_speed),"1000");
+    // Accelerated maps can advance faster than the normal presentation
+    // cadence. A new revision must be offered to the adapter on the same
+    // poll, otherwise clicks on its still-displayed frame will be rejected.
+    auto prior=app.bitmap(*bitmap,800).revision;
+    unsigned changes=0;
+    for(int i=0;i<9;++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(42));
+        const bool present=app.tick();
+        const auto current=app.bitmap(*bitmap,800).revision;
+        if(current!=prior) {
+            check(present,"new simulation map hidden behind presentation throttle");
+            ++changes;prior=current;
+        }
+    }
+    check(changes>0,"no playback frames received");
+    app.activate(survey);
+    check(app.field(F::satellite_operation).selected=="listen"&&
+          app.field(F::satellite_status).text.find("1000×")!=std::string::npos&&
+          app.control(survey).label=="Stop listening","passive simulation failed to start");
+    app.activate(survey);
+    check(app.field(F::satellite_operation).selected=="preview"&&
+          app.control(survey).label=="Listen only","passive simulation failed to stop");
+    app.select(control(F::satellite_speed),"10");
     for(auto cmd:{C::matrix_attach_file,C::matrix_save_file,C::matrix_run_operation,C::matrix_cancel})
         check(app.control(action(cmd)).visible,"missing inline transfer action");
     const auto& noise=action(C::matrix_transmit_noise);
@@ -276,6 +370,7 @@ void application() {
 }
 int main() {
     try {
-        model();application();private_file();std::cout<<"Satellite panel checks passed\n";
+        model();accelerated_map();simulated_reception();application();private_file();
+        std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

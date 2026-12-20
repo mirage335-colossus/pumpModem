@@ -90,7 +90,8 @@ enum class Field {
     legacy_practice_prompt, legacy_sending_status,
     satellite_operation, satellite_target, satellite_rig, satellite_latitude, satellite_longitude,
     satellite_altitude, satellite_offset, satellite_serial, satellite_rx_lo, satellite_tx_lo,
-    satellite_gain, satellite_power, satellite_margin, satellite_directory, satellite_list, satellite_status, satellite_feedback, satellite_import, count
+    satellite_gain, satellite_power, satellite_margin, satellite_directory, satellite_list, satellite_status, satellite_feedback,
+    satellite_radius, satellite_speed, satellite_import, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -143,7 +144,8 @@ enum class Command {
     legacy_suite_all, legacy_suite_stop, legacy_suite_save, legacy_confirm_distress,
     legacy_practice_dot_release, legacy_practice_dash_release, legacy_practice_guide,
     legacy_fill_practice, legacy_sending_check,
-    satellite_set_site, satellite_open, satellite_load, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict
+    satellite_set_site, satellite_open, satellite_load, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict,
+    satellite_listen
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

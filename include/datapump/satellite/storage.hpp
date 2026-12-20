@@ -27,6 +27,9 @@ struct Predictions {
     // Clear these and adjustments when the site changes.
     std::map<int, std::vector<BeaconSample>> observations;
     std::optional<Site> site;
+    // Station position uncertainty in statute miles. The center remains
+    // the coordinates in site. Older snapshots default to five miles.
+    unsigned radius_miles = 5;
     // Diagnostics from skipped snapshots. These are never saved as orbital data.
     std::vector<std::string> warnings;
 

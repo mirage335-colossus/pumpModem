@@ -1,5 +1,8 @@
 #include "satellite_panel.hpp"
+#include "../legacy/world_map.hpp"
 #include "datapump/matrix/modem.hpp"
+#include "datapump/satellite/region.hpp"
+#include "datapump/satellite/traffic.hpp"
 #include <algorithm>
 #include <charconv>
 #include <chrono>
@@ -44,8 +47,16 @@ double SatellitePanel::now() {
 }
 SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields):fields_(fields),entries_(catalog().size()) {
     auto& operation=field(F::satellite_operation);
-    operation.options={{"preview","Map only"},{"track","Track Matrix"},{"scan","Search bands"},{"beacon","Follow beacon"}};
+    operation.options={{"preview","Map only"},{"track","Track Matrix"},{"listen","Listen only"},
+                       {"scan","Search bands"},{"beacon","Follow beacon"}};
     operation.selected="preview";
+    auto& radius=field(F::satellite_radius);
+    for(auto mi:region_miles)radius.options.push_back({std::to_string(mi),std::to_string(mi)+" mi"});
+    radius.selected="5";
+    auto& speed=field(F::satellite_speed);
+    for(int n:{1,5,10,25,50,100,250,500,1000})
+        speed.options.push_back({std::to_string(n),std::to_string(n)+"×"});
+    speed.selected=std::to_string(speed_);
     auto& rig=field(F::satellite_rig);
     rig.options={{"auto","IC-7100 USB"},{"manual","Manual dials"}};
     rig.selected="auto";
@@ -91,6 +102,7 @@ void SatellitePanel::initialize() {
 #endif
     // A snapshot from an older release may predate a new catalog member.
     predictions_.elements.merge(builtin_elements());
+    field(F::satellite_radius).selected=std::to_string(predictions_.radius_miles);
     if(predictions_.site)set_site(*predictions_.site);
     rebuild();
     initialized_=true;
@@ -120,7 +132,7 @@ std::string SatellitePanel::console_notice() const {
     if(!link_error_.empty())return link_error_;
     if(monitoring_) {
         const auto& operation=field(F::satellite_operation).selected;
-        if(operation=="scan"||operation=="beacon")return "Satellite survey · verify TX dial and split";
+        if(operation=="scan"||operation=="beacon"||operation=="listen")return "Satellite survey · verify TX dial and split";
         if(field(F::satellite_rig).selected=="auto")return monitor_->status();
     }
     if(radio_was_set_)return "Satellite tuning stopped · verify radio dials and split";
@@ -136,17 +148,36 @@ void SatellitePanel::release() {
 }
 void SatellitePanel::stop() {
     release();
+    simulation_.reset();
+    simulated_={};
     active_.reset();channel_.reset();dirty_=true;
     field(F::satellite_operation).selected="preview";
 }
+void SatellitePanel::source_changed() {
+    // Neither a simulated tune request nor its diagnostic marks can cross
+    // the boundary to the real serial port or prediction history.
+    stop();
+    for(auto& e:entries_){e.evidence=0;e.observed=0;e.source.clear();e.last_use=0;}
+    simulating_=false;simulated_utc_=wall_utc_=rate_start_=0;achieved_=0;
+    last_tick_=last_map_=0;
+}
 void SatellitePanel::reset_observations() {
     ++context_revision_;
+    simulation_.reset();
+    simulated_={};
     release();
     for(auto& e:entries_) {
         e.evidence=0;e.observed=0;e.source.clear();e.recovery.reset();
         e.last_use=0;
     }
     active_.reset();dirty_=true;
+}
+void SatellitePanel::set_radius(unsigned miles) {
+    predictions_.radius_miles=miles;
+    field(F::satellite_radius).selected=std::to_string(miles);
+    simulation_.reset();
+    release();
+    error("Station radius "+std::to_string(miles)+" mi · center unchanged.");
 }
 void SatellitePanel::set_site(Site site) {
     const auto previous=predictions_.site;
@@ -215,6 +246,7 @@ void SatellitePanel::activate(C command) {
 bool SatellitePanel::select(F f,std::string_view id) {
     if(f==F::satellite_list) {
         for(std::size_t i=0;i<entries_.size();++i)if(id==key(i)) {
+            simulation_.reset();
             auto& e=entries_[i];e.enabled=!e.enabled;
             if(!e.enabled&&field(F::satellite_target).selected==id)field(F::satellite_target).selected="auto";
             error(std::string(catalog()[i].name)+(e.enabled?" enabled":" disabled"));
@@ -228,11 +260,21 @@ bool SatellitePanel::select(F f,std::string_view id) {
         for(std::size_t i=0;i<entries_.size();++i)if(id==key(i))entries_[i].enabled=true;
     if(state.selected==id)return false;
     state.selected=id;
+    if(f==F::satellite_radius) {
+        set_radius(static_cast<unsigned>(std::stoul(state.selected)));
+        return true;
+    }
+    if(f==F::satellite_speed) {
+        speed_=static_cast<unsigned>(std::stoul(state.selected));
+        wall_utc_=rate_start_=0;achieved_=0;dirty_=true;
+        return true;
+    }
     if(f==F::satellite_gain||f==F::satellite_power||f==F::satellite_margin) {
         accepted_channel_.reset();
         dirty_=true;
         return true;
     }
+    simulation_.reset();simulated_={};rate_start_=0;
     release();active_.reset();notice_.clear();dirty_=true;
     return true;
 }
@@ -240,13 +282,21 @@ void SatellitePanel::click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint
     if(revision!=revision_||dirty_||!initialized_)return;
     if(right) {
         if(auto site=satellite_site(x,y,w,h)) {
+            const auto viewport=legacy_ui::map_viewport(w,h);
+            if(predictions_.site&&same_region_click(*predictions_.site,*site,viewport.width,viewport.height)) {
+                auto it=std::ranges::find(region_miles,predictions_.radius_miles);
+                if(it==region_miles.end()||++it==region_miles.end())it=region_miles.begin();
+                set_radius(*it);
+                return;
+            }
             site->altitude_m=predictions_.site.value_or(Site{}).altitude_m;
             set_site(*site);
+            set_radius(region_miles.front());
             error("Map position applied. Refine coordinates and height for tracking.");
         }
     } else if(auto pin=satellite_hit(pins_,x,y,w,h))select(F::satellite_list,key(pin_indices_.at(*pin)));
 }
-BitmapSource SatellitePanel::map() const {return satellite_map(pins_,predictions_.site);}
+BitmapSource SatellitePanel::map() const {return satellite_map(pins_,predictions_.site,predictions_.radius_miles);}
 Adjustment SatellitePanel::correction(int id,double utc) const {
     auto it=predictions_.adjustments.find(id);
     // Limit station-fit extrapolation and never rewrite its parent orbit epoch.
@@ -265,14 +315,16 @@ void SatellitePanel::choose(double utc,bool transmitting,bool automatic_usb) {
     if(transmitting)return;
     const auto& operation=field(F::satellite_operation).selected;
     const auto& target=field(F::satellite_target).selected;
-    const bool survey=operation=="scan",beacon=operation=="beacon";
+    const bool survey=operation=="scan",beacon=operation=="beacon",listen=operation=="listen";
     needs_converter_=false;
-    std::vector<std::size_t> candidates;
+    std::vector<Candidate> candidates;
     if(predictions_.site)for(std::size_t i=0;i<entries_.size();++i) {
         const auto& e=entries_[i];
         if(!e.enabled||!e.position||(target!="auto"&&key(i)!=target))continue;
         if(beacon&&catalog()[i].beacon_hz==0)continue;
-        if(!survey&&target=="auto"&&e.position->elevation_deg<0)continue;
+        const auto bounds=region_bounds(*e.position,predictions_.radius_miles);
+        const double allowance=(listen||beacon)?bounds.elevation_error_deg:0.;
+        if(!survey&&target=="auto"&&e.position->elevation_deg+allowance<0)continue;
         // Direct microwave dials cannot be commanded on this radio. Leave
         // manual and explicitly pinned choices to the operator.
         const auto& m=catalog()[i];
@@ -280,46 +332,21 @@ void SatellitePanel::choose(double utc,bool transmitting,bool automatic_usb) {
             const auto covered=[](double hz) {
                 return (hz>=30000&&hz<200000000)||(hz>=400000000&&hz<=470000000);
             };
-            const double rx=(beacon?m.beacon_hz:m.downlink_hz+(survey?0:offset(i)))-rx_lo_;
-            if(!covered(rx)||(!beacon&&!survey&&!covered(m.uplink_hz+offset(i)-tx_lo_))) {
+            const double rx=(listen?listening_center_hz(m):beacon?m.beacon_hz:m.downlink_hz+(survey?0:offset(i)))-rx_lo_;
+            if(!covered(rx)||(!listen&&!beacon&&!survey&&!covered(m.uplink_hz+offset(i)-tx_lo_))) {
                 needs_converter_=true;continue;
             }
         }
-        candidates.push_back(i);
+        candidates.push_back({i,e.position->elevation_deg,e.last_use});
     }
-    std::optional<std::size_t> next;
-    if(!candidates.empty()) {
-        if(survey) {
-            // Advance one tile per visit to each mode, even when the number
-            // of modes and the number of tiles have a common divisor.
-            const auto slot=static_cast<std::uint64_t>(utc/40);
-            next=candidates[slot%candidates.size()];
-            const auto visit=slot/candidates.size();
-            const auto& mode=catalog()[*next];
-            // Alternate complete passband traversals with much shorter
-            // beacon-only traversals. Do not classify an arbitrary passband
-            // signal as a direct reference when Doppler envelopes overlap.
-            const bool split=mode.beacon_hz>0&&mode.norad!=43700;
-            const double t=40.*(split?visit/2:visit);
-            const bool beacon_visit=split&&visit%2==0;
-            if(scan_time_!=t||active_!=next||dirty_||beacon_tile_!=beacon_visit) {
-                beacon_tile_=beacon_visit;
-                scan_time_=t;scan_slope_=0;
-                const auto after=position(*next,utc+1);
-                if(after)scan_slope_=-catalog()[*next].downlink_hz*
-                    (after->range_rate_km_s-entries_[*next].position->range_rate_km_s)/c;
-            }
-        } else if(active_&&std::ranges::find(candidates,*active_)!=candidates.end()&&
-                  utc>=since_&&utc-since_<180)next=active_;
-        else {
-            // Least recently served, then highest elevation. A continuously
-            // visible GEO or one of two co-located modes cannot starve LEO.
-            next=*std::ranges::min_element(candidates,[&](auto a,auto b){
-                const auto& x=entries_[a];const auto& y=entries_[b];
-                if(x.last_use!=y.last_use)return x.last_use<y.last_use;
-                return x.position->elevation_deg>y.position->elevation_deg;
-            });
-        }
+    const auto choice=select_window(candidates,utc,survey,active_,since_);
+    const auto next=choice.index;
+    if(survey&&next&&(scan_time_!=choice.tile_time||active_!=next||dirty_||beacon_tile_!=choice.beacon_tile)) {
+        beacon_tile_=choice.beacon_tile;
+        scan_time_=choice.tile_time;scan_slope_=0;
+        const auto after=position(*next,utc+1);
+        if(after)scan_slope_=-catalog()[*next].downlink_hz*
+            (after->range_rate_km_s-entries_[*next].position->range_rate_km_s)/c;
     }
     if(next!=active_) {
         release();active_=next;since_=utc;last_map_=0;
@@ -367,7 +394,7 @@ void SatellitePanel::observe(double utc) {
         const int level=d.kind==Detection::power?1:2;
         if(level>=e.evidence||d.utc-e.observed>900) {
             e.evidence=level;e.observed=d.utc;
-            e.source=d.kind==Detection::ft8?"FT8":d.kind==Detection::ft4?"FT4":"Power";
+            e.source=d.kind==Detection::ft8?"FT8":d.kind==Detection::ft4?"FT4":"Power "+number(d.snr_db)+" dB";
         }
         // A relayed FT signal has an unknown transmitting station, its own
         // Doppler and possibly active compensation. Never fit its RF as CW.
@@ -432,25 +459,93 @@ void SatellitePanel::refresh_map(double utc) {
     }
     ++revision_;last_map_=utc;
 }
-bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting) {
+void SatellitePanel::advance_simulation(double wall) {
+    // Map playback is free-running. When receiving, the DSP worker owns
+    // elapsed simulated time and cannot be outrun by display refreshes.
+    if(!simulated_utc_)simulated_utc_=wall;
+    const double elapsed=wall_utc_?std::clamp(wall-wall_utc_,0.,1.):0.;
+    wall_utc_=wall;
+    const auto& operation=field(F::satellite_operation).selected;
+    const bool survey=operation=="listen"||operation=="scan"||operation=="beacon";
+    if(survey&&predictions_.site) {
+        if(!simulation_) {
+            SurveySetup setup;
+            setup.site=*predictions_.site;
+            setup.radius_miles=predictions_.radius_miles;
+            setup.operation=operation;
+            setup.orbits=orbits_;
+            setup.adjustments=predictions_.adjustments;
+            for(std::size_t i=0;i<entries_.size();++i) {
+                setup.enabled.push_back(entries_[i].enabled);
+                if(field(F::satellite_target).selected==key(i))setup.target=i;
+            }
+            simulation_=std::make_unique<SurveySimulation>(std::move(setup),simulated_utc_);
+            rate_start_=0;
+        }
+        simulated_=simulation_->advance(elapsed,speed_);
+        if(simulated_.utc>0)simulated_utc_=simulated_.utc;
+        active_=simulated_.selection.index;
+        scan_time_=simulated_.selection.tile_time;
+        beacon_tile_=simulated_.selection.beacon_tile;
+        for(std::size_t i=0;i<simulated_.evidence.size();++i) {
+            const auto& d=simulated_.evidence[i];
+            auto& e=entries_[i];
+            if(!d)continue;
+            // A decode arrives after its burst midpoint. A newer power hit
+            // from the same burst must not mask that stronger evidence.
+            const int level=d->kind==Detection::power?1:2;
+            if(level<=e.evidence&&d->utc<=e.observed)continue;
+            if(level<e.evidence&&d->utc-e.observed<=900)continue;
+            e.evidence=level;e.observed=d->utc;
+            e.source=d->kind==Detection::ft4?"Sim FT4":d->kind==Detection::ft8?"Sim FT8":"Sim "+number(d->snr_db)+" dB";
+        }
+    } else simulated_utc_+=elapsed*speed_;
+    if(!rate_start_||wall<rate_start_) {
+        rate_start_=wall;rate_origin_=simulated_utc_;achieved_=0;
+    } else if(wall-rate_start_>=1.) {
+        achieved_=(simulated_utc_-rate_origin_)/(wall-rate_start_);
+        rate_start_=wall;rate_origin_=simulated_utc_;
+    }
+}
+bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
+                          std::optional<double> matrix_radius_hz) {
     collect_fit();
     const auto& operation=field(F::satellite_operation).selected;
     const bool preview=operation=="preview";
-    if(!visible&&preview&&!monitoring_&&!channel_)return false;
-    if(!dirty_&&utc>=last_tick_&&utc-last_tick_<(preview?1.:.20))return false;
+    const bool simulate=field(F::matrix_source).selected=="simulation";
+    if(simulate)live=false;
+    field(F::satellite_speed).enabled=simulate;
+    if(!visible&&preview&&!monitoring_&&!channel_) {wall_utc_=rate_start_=0;return false;}
+    if(!dirty_&&simulate==simulating_&&utc>=last_tick_&&utc-last_tick_<(simulate?.08:preview?1.:.20))return false;
     last_tick_=utc;
     try {
         initialize();
-        observe(utc);
+        simulating_=simulate;
+        if(simulate) {
+            release();
+            advance_simulation(utc);
+            utc=simulated_utc_;
+        } else observe(utc);
         bool stale=false;
         for(std::size_t i=0;i<entries_.size();++i) {
             entries_[i].position=position(i,utc);
             const double age=utc-orbits_.at(catalog()[i].norad).epoch_utc();
             if(entries_[i].enabled&&(age<0||age>7*day))stale=true;
         }
-        choose(utc,transmitting,live&&field(F::satellite_rig).selected=="auto");
+        if(!simulation_)choose(utc,transmitting,live&&field(F::satellite_rig).selected=="auto");
         channel_.reset();
         std::ostringstream s;s.imbue(std::locale::classic());
+        if(simulate) {
+            s<<"Simulation · target "<<speed_<<"×";
+            if(achieved_>0)s<<" · actual "<<number(achieved_,1)<<"×";
+            s<<'\n';
+            const auto date=std::chrono::year_month_day{std::chrono::floor<std::chrono::days>(
+                std::chrono::sys_seconds{std::chrono::seconds{static_cast<long long>(utc)}})};
+            s<<int(date.year())<<'-'<<std::setfill('0')<<std::setw(2)<<unsigned(date.month())
+             <<'-'<<std::setw(2)<<unsigned(date.day())<<" · simulated UTC\n";
+            if(simulation_)s<<"Decoded FT4 "<<simulated_.ft4<<" · FT8 "<<simulated_.ft8<<" · power "<<simulated_.power<<'\n';
+            if(!simulated_.error.empty())s<<simulated_.error<<'\n';
+        }
         if(!notice_.empty())s<<notice_<<'\n';
         if(!link_error_.empty())s<<link_error_<<'\n';
         if(needs_converter_)s<<"Auto skips QO-100 · set compatible converter LOs or choose Manual dials.\n";
@@ -458,22 +553,38 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting) {
         if(active_&&entries_[*active_].position) {
             const auto i=*active_;
             const auto& m=catalog()[i];const auto& p=*entries_[i].position;
-            const bool scan=operation=="scan",beacon=operation=="beacon";
+            const bool scan=operation=="scan",beacon=operation=="beacon",listen=operation=="listen";
             const double q=1-p.range_rate_km_s/c;
             const double x=offset(i);
-            const double down=beacon?m.beacon_hz:m.downlink_hz+(m.inverting?-x:x);
+            const double down=listen?listening_center_hz(m):beacon?m.beacon_hz:m.downlink_hz+(m.inverting?-x:x);
             const double up=m.uplink_hz+x;
             const double rx_lo=m.norad==43700?rx_lo_:0.;
             const double tx_lo=m.norad==43700?tx_lo_:0.;
             const double scan_rf=scan&&beacon_tile_?scan_beacon_hz(m,scan_time_):scan_center_hz(m,scan_time_);
-            const RigPlan plan{std::round((scan?scan_rf-1500:down*q-audio_hz)-rx_lo),
-                               std::round(up/q+(m.inverting?audio_hz:-audio_hz)-tx_lo),m.inverting,scan||beacon};
+            const auto bounds=region_bounds(p,predictions_.radius_miles);
+            const double guard=down*bounds.rate_error_km_s/c;
+            const auto anchor=listen?position(i,40*std::floor(utc/40)):std::nullopt;
+            const double window_guard=anchor?down*region_bounds(*anchor,predictions_.radius_miles).rate_error_km_s/c:guard;
+            const double extra=listen?listening_offset(window_guard,utc):0;
+            const double dial=simulation_&&simulated_.rx_hz>0?simulated_.rx_hz:
+                              scan?scan_rf-1500:down*q-audio_hz+extra;
+            const RigPlan plan{std::round(dial-rx_lo),
+                               std::round(up/q+(m.inverting?audio_hz:-audio_hz)-tx_lo),m.inverting,scan||beacon||listen};
             if(operation=="track")channel_=up;
             s<<clock_text(utc)<<"   "<<m.name<<"   "<<number(p.range_rate_km_s,3)<<" km/s   "
                 <<number(p.elevation_deg,1)<<"° elevation\nUSB RX "<<number(plan.rx_dial_hz)<<" Hz";
             if(!plan.receive_only)s<<"   "<<(m.inverting?"LSB":"USB")<<" TX "<<number(plan.tx_dial_hz)
                 <<" Hz   ·   Matrix "<<number(up)<<" Hz";
-            else s<<(beacon||(scan&&beacon_tile_)?"   ·   beacon search":"   ·   passband search");
+            else s<<(listen?"   ·   listening":beacon||(scan&&beacon_tile_)?"   ·   beacon search":"   ·   passband search");
+            const double up_error=up*bounds.rate_error_km_s/c/(q*(q-bounds.rate_error_km_s/c));
+            s<<'\n'<<predictions_.radius_miles<<" mi · site Doppler RX ±"<<number(std::ceil(guard))<<" Hz";
+            if(!plan.receive_only)s<<" · TX ±"<<number(std::ceil(up_error))<<" Hz";
+            if(p.elevation_deg<bounds.elevation_error_deg)s<<" · horizon varies";
+            if(listen&&window_guard>1000)s<<" · sweep "<<number(extra)<<" Hz";
+            if(operation=="track"&&accepted_channel_==channel_&&matrix_radius_hz) {
+                s<<"\nMatrix carrier search ±"<<number(*matrix_radius_hz,2)<<" Hz";
+                if(guard>*matrix_radius_hz)s<<" · site error alone may exceed search";
+            }
             if(auto it=predictions_.observations.find(m.norad);it!=predictions_.observations.end())
                 s<<"   ·   "<<it->second.size()<<" reference samples";
             s<<'\n';
@@ -484,6 +595,10 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting) {
                 s<<"Check actual output · IC-7100 rated up to 35 W on 430 MHz.\n";
             if(transmitting&&plan.receive_only) {
                 release();s<<"Survey paused during Matrix TX. Check the radio dials and split.\n";
+            } else if(simulate&&simulation_) {
+                s<<"Synthetic receive audio · no radio I/O\n";
+                if(m.norad==24278&&listen&&field(F::satellite_target).selected!="auto")
+                    s<<"FO-29 · historical FT4/FT8 test only.\n";
             } else if(live&&channel_&&accepted_channel_!=channel_) {
                 release();s<<"Automatic tuning paused until Matrix accepts this channel and budget.\n";
             } else if(!preview&&live&&field(F::satellite_rig).selected=="auto"&&device_.empty()) {

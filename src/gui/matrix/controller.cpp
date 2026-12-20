@@ -818,7 +818,7 @@ struct Controller::Impl {
     bool survey_listener=false;
     bool survey_selected() const {
         const auto& operation=fields[index(Field::satellite_operation)].selected;
-        return operation=="scan"||operation=="beacon";
+        return operation=="scan"||operation=="beacon"||operation=="listen";
     }
     bool transmit_worker=false, noise_worker=false;
     bool restart_after_playback=false;
@@ -3597,7 +3597,7 @@ void Controller::selected(bool value) {
     if(impl_->selected==value)return;
     impl_->selected=value;
     if(!value) {
-        impl_->satellites.stop();
+        impl_->satellites.source_changed();
         if(impl_->preparing_file)impl_->remove_file();
         impl_->pending_file.reset();
         impl_->file_requests.clear();
@@ -3855,9 +3855,11 @@ void Controller::update_satellite(bool visible) {
         if(visible&&p.satellites.poll(SatellitePanel::now(),true,false,false))++p.revision;
         return;
     }
-    if(p.satellites.poll(SatellitePanel::now(),visible,p.live_selected()&&!p.suite_active(),transmitting())) {
+    const auto radius=p.satellite_carrier&&p.applied_link?
+        std::optional<double>{p.applied_link->search.carrier_radius_hz}:std::nullopt;
+    if(p.satellites.poll(SatellitePanel::now(),visible,p.live_selected()&&!p.suite_active(),transmitting(),radius)) {
         ++p.revision;
-        if(p.survey_listener)++p.bitmap_revision;
+        if(p.survey_listener||p.satellites.simulated_survey())++p.bitmap_revision;
     }
     if(transmitting()||p.suite_active()||(p.running&&!p.live_listener))return;
     const auto desired=p.satellites.channel();
@@ -4445,7 +4447,10 @@ void Controller::select(Field field,std::string value) {
         const bool old_survey=impl_->survey_selected();
         if(impl_->satellites.select(field,value)) {
             update_satellite(true);
-            if(old_survey!=impl_->survey_selected())restart_live();
+            if(old_survey!=impl_->survey_selected()) {
+                ++impl_->bitmap_revision;
+                if(impl_->live_selected())restart_live();
+            }
         }
         return;
     }
@@ -4656,6 +4661,11 @@ void Controller::select(Field field,std::string value) {
         ++impl_->bitmap_revision;
     if(field==Field::matrix_track||field==Field::matrix_phase||field==Field::matrix_scope_view)
         impl_->refresh_decision();
+    if(field==Field::matrix_source&&previous!=state.selected&&
+       (previous=="simulation"||state.selected=="simulation")) {
+        impl_->satellites.source_changed();
+        ++impl_->bitmap_revision;
+    }
     const bool restarts_capture=(field==Field::matrix_source&&previous=="simulation")||
         field==Field::matrix_position_pool||field==Field::matrix_compute||field==Field::matrix_device||
         field==Field::matrix_hopping||
@@ -4700,6 +4710,10 @@ void Controller::end_history_drag() {
     if(impl_->history_dragging)impl_->move_history(impl_->plot_history().selected_row());
 }
 void Controller::activate(Command command) {
+    if(command==Command::satellite_listen) {
+        if(enabled(command))select(Field::satellite_operation,impl_->survey_selected()?"preview":"listen");
+        return;
+    }
     if(command==Command::satellite_show_pass||command==Command::satellite_show_gpredict) {
         if(enabled(command)) {impl_->satellites.activate(command);++impl_->revision;}
         return;
@@ -5567,6 +5581,8 @@ void Controller::activate(Command command) {
     ++impl_->revision;
 }
 bool Controller::enabled(Command command) const {
+    if(command==Command::satellite_listen)
+        return impl_->selected&&!impl_->closing&&!transmitting()&&!impl_->suite_active();
     if(command==Command::satellite_show_pass||command==Command::satellite_show_gpredict)
         return impl_->selected&&!impl_->closing;
     if(command>=Command::satellite_open&&command<=Command::satellite_save&&
@@ -5628,6 +5644,7 @@ bool Controller::enabled(Command command) const {
 }
 bool Controller::qr_available() const { return impl_->qr_drawable; }
 std::string Controller::command_label(Command command) const {
+    if(command==Command::satellite_listen)return impl_->survey_selected()?"Stop listening":"Listen only";
     if(command==Command::satellite_show_pass&&impl_->fields[index(Field::satellite_status)].visible)return "[ Pass and radio ]";
     if(command==Command::satellite_show_gpredict&&impl_->fields[index(Field::satellite_import)].visible)return "[ Gpredict ]";
     if(command==Command::matrix_toggle_signal_text)return impl_->messages.showing_text()?"Info":"Text";
@@ -5683,7 +5700,7 @@ std::uint64_t Controller::revision() const {return impl_->revision;}
 BitmapSource Controller::bitmap(Bitmap bitmap) const {
     if(bitmap==Bitmap::matrix_satellite_map)return impl_->satellites.map();
     if(bitmap==Bitmap::matrix_qr)return BitmapSource(impl_->qr);
-    if(bitmap==Bitmap::matrix_waterfall&&impl_->survey_listener&&!impl_->showing_transmit())
+    if(bitmap==Bitmap::matrix_waterfall&&(impl_->survey_listener||impl_->satellites.simulated_survey())&&!impl_->showing_transmit())
         return Waterfall::survey_source(impl_->satellites.spectrum());
     if(bitmap==Bitmap::matrix_waterfall)return impl_->plot_history().source();
     if(bitmap==Bitmap::matrix_detector_phase)return impl_->plot_history().phase_source();
@@ -5704,7 +5721,7 @@ std::uint64_t Controller::bitmap_revision(Bitmap bitmap) const {
         bitmap==Bitmap::matrix_detector_phase?impl_->bitmap_revision:0;
 }
 std::string Controller::bitmap_caption(Bitmap bitmap,unsigned) const {
-    if(bitmap==Bitmap::matrix_satellite_map)return "Right-click for site · Click to toggle · X unconfirmed · + power · + FT4/8";
+    if(bitmap==Bitmap::matrix_satellite_map)return "Right-click site, repeat for radius · X none · + power · + FT4/8";
     if(bitmap==Bitmap::matrix_qr)return impl_->qr_error;
     if(impl_->showing_transmit()) {
         const auto prefix=std::string(impl_->transmit_caption())+" · ";
@@ -5712,7 +5729,7 @@ std::string Controller::bitmap_caption(Bitmap bitmap,unsigned) const {
         if(bitmap==Bitmap::matrix_waterfall)return prefix+impl_->transmit_waterfall.band_caption()+" · FFT bin power";
         if(bitmap==Bitmap::matrix_detector_phase)return "Receive phase available while viewing receive history";
     }
-    if(bitmap==Bitmap::matrix_waterfall&&impl_->survey_listener)
+    if(bitmap==Bitmap::matrix_waterfall&&(impl_->survey_listener||impl_->satellites.simulated_survey()))
         return "305–2750 Hz · 128 ms/row · peak relative to band median · newest at top";
     if(bitmap==Bitmap::matrix_waterfall)return impl_->waterfall.band_caption()+" · "+
         (impl_->live_selected()?impl_->waterfall.live_caption():impl_->waterfall.inspector_text());
@@ -5727,8 +5744,8 @@ std::string Controller::bitmap_caption(Bitmap bitmap,unsigned) const {
 }
 std::string Controller::bitmap_title(Bitmap bitmap) const {
     if(bitmap==Bitmap::matrix_qr)return "Message QR code";
-    if(bitmap==Bitmap::matrix_waterfall&&impl_->survey_listener&&!impl_->showing_transmit())
-        return "Passive survey waterfall";
+    if(bitmap==Bitmap::matrix_waterfall&&(impl_->survey_listener||impl_->satellites.simulated_survey())&&!impl_->showing_transmit())
+        return impl_->satellites.simulated_survey()?"Simulated survey waterfall":"Passive survey waterfall";
     if(bitmap==Bitmap::matrix_waterfall)
         return impl_->showing_transmit()?"TX waterfall":std::string(impl_->waterfall.view_title());
     if(bitmap==Bitmap::matrix_detector_phase)

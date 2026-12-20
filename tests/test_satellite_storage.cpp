@@ -118,6 +118,55 @@ void mixed_beacons() {
                   "Another satellite's beacon accepted");
 }
 
+void radii() {
+    TemporaryDirectory tmp;
+    auto p = load_latest(tmp.path);
+    require(p.radius_miles == 5, "Default station radius");
+    p.site = Site{40, -78, 123.5};
+    p.observations[44909] = {{435605000, 1700000000, 435605100}};
+    for (unsigned radius : {5u, 10u, 25u, 50u, 100u, 250u, 500u}) {
+        p.radius_miles = radius;
+        save_predictions(tmp.path, p, 1700000000);
+        const auto restored = load_latest(tmp.path);
+        require(restored.radius_miles == radius && restored.site &&
+                restored.site->latitude_deg == 40 &&
+                restored.observations.at(44909).size() == 1,
+                "Station radius or observation context lost");
+    }
+    p.radius_miles = 7;
+    require_error([&] { save_predictions(tmp.path, p, 1700000000); }, "Invalid radius saved");
+    const auto latest = save_predictions(tmp.path, [&] { auto copy = p; copy.radius_miles = 5; return copy; }(),
+                                         1700000300);
+    std::ifstream input(latest);
+    std::string old{std::istreambuf_iterator<char>(input), {}};
+    const auto radius_line = old.find("RADIUS 5\n");
+    require(radius_line != old.npos, "Missing station radius");
+    old.erase(radius_line, std::string("RADIUS 5\n").size());
+    // Older snapshots have no radius record and retain their original site
+    // and observation context. Malformed new snapshots must be skipped.
+    {
+        std::ofstream legacy(tmp.path / "2023-11-15-01_00.satpred");
+        legacy << old;
+    }
+    auto restored = load_latest(tmp.path);
+    require(restored.radius_miles == 5 && restored.site &&
+            restored.observations.at(44909).size() == 1, "Legacy snapshot radius");
+    unsigned minute = 1;
+    for (const std::string value : {"-4294967291", "501", "5 extra", "5\nRADIUS 10", "+5", "0"}) {
+        const auto pos = old.find("SITE ");
+        require(pos != old.npos, "Missing site");
+        auto malformed = old;
+        malformed.insert(pos, "RADIUS " + value + "\n");
+        {
+            std::ofstream bad(tmp.path / ("2023-11-15-01_0" + std::to_string(minute++) + ".satpred"));
+            bad << malformed;
+        }
+        restored = load_latest(tmp.path);
+        require(restored.radius_miles == 5 && !restored.warnings.empty(),
+                "Malformed radius was accepted");
+    }
+}
+
 void exercise() {
     TemporaryDirectory tmp;
     auto p = load_latest(tmp.path);
@@ -234,7 +283,7 @@ void exercise() {
 } // namespace
 
 int main() {
-    try { paths(); mixed_beacons(); exercise(); }
+    try { paths(); mixed_beacons(); radii(); exercise(); }
     catch (const std::exception& e) {
         std::cerr << "Satellite storage test failed: " << e.what() << '\n';
         return 1;

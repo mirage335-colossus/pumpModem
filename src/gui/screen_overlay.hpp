@@ -37,7 +37,7 @@ inline OverlayDefinition satellite_map_overlay_definition() {
     Control map{Kind::bitmap};
     map.bitmap=Bitmap::matrix_satellite_map;map.scope=ScreenScope::matrix;
     map.hide_label=true;
-    map.help="Left-click a satellite to toggle it. Right-click to set the station location.";
+    map.help="Left-click a satellite to toggle it. Right-click to set the station. Repeat nearby to change the radius.";
     map.pointer_coordinates=true;map.secondary_pointer=true;map.wide_bitmap=true;
     map.placement={.left=8,.top=52,.right=8,.bottom=8};map.instance=1;
     Control back{Kind::action,Field::count,Command::dismiss_overlay};

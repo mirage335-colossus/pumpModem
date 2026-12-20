@@ -18,6 +18,10 @@ This collection studies a transparent linear frequency converter in space. Two s
 
 **Start with the [historical calculations and pass plot](historical-replay.md)** to see what an operator would have to track. Then read [situations from moderate to loss of service](scenarios-and-evidence.md) for the combined effects and [possible satellite-tab designs](satellite-tab.md) for practical choices. The chapters below give the physical evidence and its limits. During the original study no radio was operated, no satellite was sounded and the modem and GUI were unchanged. The later code and its validation limits are described in the update above.
 
+## Passive simulation and location uncertainty
+
+The [automatic reporting review](automatic-traffic-reports.md) distinguishes satellite-tagged decodes, inferred contacts, operator logs and telemetry. The [traffic power analysis](traffic-power.md) relates the reported 2,500 Hz signal levels to a narrow spectral peak and explains when that comparison fails. The [regional Doppler bound and simulation replay](regional-simulation.md) records the implemented assumptions, examples with and without decodes and limits of accelerated listening.
+
 ## Findings that change the design
 
 1. **Correct the two legs separately.** Peers can agree on a nominal position in the satellite passband. Each uses its own position and clock to compensate its own path. The sender need not know every recipient's position for that purpose. For a particular delivery window both sites matter. In one [modeled RS-44 pass](historical-replay.md#what-a-remote-recipient-would-hear) the sender's own return and the remote signal differed by up to **1,350 Hz**, even differing in sign at one instant. A self-return is a useful measurement of a different path.

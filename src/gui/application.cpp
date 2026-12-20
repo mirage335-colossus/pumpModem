@@ -227,7 +227,7 @@ bool Application::tick() {
         impl_->monitor_confirmation={};++impl_->presentation_revision;
         impl_->next_presentation=now;
     }
-    bool present_replay=false;
+    bool present_replay=false,present_map=false;
     if(now>=impl_->next) {
         impl_->next=now+std::chrono::milliseconds(40);
         if(impl_->started_session&&impl_->matrix_selected()&&!closing())impl_->resources.start();
@@ -242,7 +242,15 @@ bool Application::tick() {
         }
         impl_->sync_matrix_key();
         const bool was_replaying=impl_->legacy_controller.replaying();
-        impl_->fast_controller.poll();impl_->legacy_controller.poll();impl_->matrix_controller.poll(impl_->matrix_selected()&&page()==ui::Page::matrix_satellite);
+        impl_->fast_controller.poll();impl_->legacy_controller.poll();
+        const bool satellite=impl_->matrix_selected()&&page()==ui::Page::matrix_satellite;
+        const auto map=ui::Bitmap::matrix_satellite_map;
+        const auto before=satellite?impl_->matrix_controller.bitmap_revision(map):0;
+        impl_->matrix_controller.poll(satellite);
+        // During accelerated playback a new map can arrive between ordinary
+        // presentations. Present it on that poll so a click on the visible
+        // frame does not spend most of the next interval looking stale.
+        present_map=satellite&&before!=impl_->matrix_controller.bitmap_revision(map);
         present_replay=was_replaying||impl_->legacy_controller.replaying();
         ++impl_->poll_count;
         if(launch.smoke&&impl_->started_session&&!closing()) {
@@ -255,7 +263,7 @@ bool Application::tick() {
         }
     }
     // Present every 40 ms poll during replay, including the return to Live.
-    if(!present_replay&&now<impl_->next_presentation)return false;
+    if(!present_replay&&!present_map&&now<impl_->next_presentation)return false;
     impl_->next_presentation=now+std::chrono::milliseconds(100);
     return true;
 }
@@ -484,8 +492,10 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
         bool click,std::uint64_t revision,bool detached,bool dragging,bool right) {
     if(control.bitmap==ui::Bitmap::matrix_satellite_map) {
         if(!detached&&click&&!dragging&&accepts_input(control)&&width&&height&&width<=16384&&height<=16384&&
-           x<width&&y<height)
+           x<width&&y<height) {
             impl_->matrix_controller.satellite_click(x,y,width,height,revision,right);
+            impl_->next_presentation={};
+        }
         return;
     }
     if(right)return;

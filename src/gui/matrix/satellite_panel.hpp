@@ -3,6 +3,7 @@
 #include "satellite_map.hpp"
 #include "datapump/capture_observer.hpp"
 #include "datapump/satellite/monitor.hpp"
+#include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
 #include <future>
@@ -20,11 +21,15 @@ public:
     void error(std::string message);
     void click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right);
     // Returns true on a new presentation snapshot or tuning decision.
-    bool poll(double utc,bool visible,bool live,bool transmitting);
+    bool poll(double utc,bool visible,bool live,bool transmitting,
+              std::optional<double> matrix_radius_hz={});
     void stop();
+    void source_changed();
+    bool simulated_survey() const {return simulation_!=nullptr;}
     audio::CaptureMonitor stream() const {return tap_.stream();}
     BitmapSource map() const;
     std::vector<satellite::SpectrumRow> spectrum() const {
+        if(simulation_)return simulated_.rows;
         return monitoring_?monitor_->spectrum():std::vector<satellite::SpectrumRow>{};
     }
     std::uint64_t revision() const {return revision_;}
@@ -48,6 +53,8 @@ private:
     void rebuild();
     void reset_observations();
     void set_site(satellite::Site);
+    void set_radius(unsigned);
+    void advance_simulation(double wall_utc);
     void refresh_map(double utc);
     void observe(double utc);
     void collect_fit();
@@ -77,6 +84,11 @@ private:
     bool beacon_tile_=false,needs_converter_=false,radio_was_set_=false;
     bool dirty_=true,initialized_=false,monitoring_=false;
     std::shared_ptr<satellite::Monitor> monitor_;
+    std::unique_ptr<satellite::SurveySimulation> simulation_;
+    satellite::SurveyState simulated_;
+    unsigned speed_=10;
+    double simulated_utc_=0,wall_utc_=0,rate_start_=0,rate_origin_=0,achieved_=0;
+    bool simulating_=false;
     audio::CaptureObserver tap_;
 };
 }

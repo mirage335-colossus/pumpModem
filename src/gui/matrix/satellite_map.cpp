@@ -17,6 +17,8 @@ struct Point {double x,y;};
 struct Color {double r,g,b;};
 constexpr Color dark{10,18,28},white{246,249,252},cyan{106,217,249};
 constexpr Color red{255,95,94},yellow{255,212,82},green{71,224,129};
+constexpr Color site_amber{255,170,72};
+constexpr double earth_km=6371.,km_per_mile=1.609344;
 Color blend(Color a,Color b,double t) {
     t=std::clamp(t,0.,1.);
     return {a.r+(b.r-a.r)*t,a.g+(b.g-a.g)*t,a.b+(b.b-a.b)*t};
@@ -33,8 +35,9 @@ bool inside(Rect r,int x,int y) {
         x<static_cast<int>(r.x+r.width)&&y<static_cast<int>(r.y+r.height);
 }
 Color status(int evidence) {return evidence>=2?green:evidence==1?yellow:red;}
-struct Segment {Point a,b;Color color;double opacity;};
-void segment(std::vector<Segment>& out,Rect r,Point a,Point b,Color color,double opacity) {
+struct Segment {Point a,b;Color color;double opacity;double half_width=1.;};
+void segment(std::vector<Segment>& out,Rect r,Point a,Point b,Color color,double opacity,
+             double half_width=1.) {
     // Shortest longitude difference. Duplicate a crossing at the opposite
     // edge so that no line crosses the entire map at the date line.
     const double period=r.width-1.;
@@ -43,7 +46,57 @@ void segment(std::vector<Segment>& out,Rect r,Point a,Point b,Color color,double
     for(const double offset:{-period,0.,period}) {
         Point c{a.x+offset,a.y},d{b.x+offset,b.y};
         if(std::max(c.x,d.x)<r.x-1.||std::min(c.x,d.x)>r.x+period+1.)continue;
-        out.push_back({c,d,color,opacity});
+        out.push_back({c,d,color,opacity,half_width});
+    }
+}
+struct RadiusDisplay {
+    bool geographic=false,symbol=false;
+    unsigned steps=0;
+};
+RadiusDisplay radius_display(Rect r,const satellite::Site& site,unsigned miles) {
+    if(!r.width||!r.height||miles<=5||!valid(site.latitude_deg,site.longitude_deg))return {};
+    const double distance=miles*km_per_mile/earth_km;
+    if(distance>=std::numbers::pi)return {};
+    // Estimate projected extent in pixels. Small circles receive a clearly
+    // symbolic marker around the station, with the actual radius in the label.
+    const double dy=distance/rad*(r.height-1)/180.;
+    const double cos_lat=std::abs(std::cos(site.latitude_deg*rad));
+    const double dlon=cos_lat<=std::sin(distance)?std::numbers::pi:
+        std::asin(std::clamp(std::sin(distance)/cos_lat,-1.,1.));
+    const double dx=dlon*(r.width-1)/(2*std::numbers::pi);
+    const double extent=std::max(dx,dy);
+    if(extent<8.)return {false,true,0};
+    return {true,std::min(dx,dy)<8.,
+            static_cast<unsigned>(std::clamp(std::ceil(2*std::numbers::pi*extent/2),32.,360.))};
+}
+void site_radius(std::vector<Segment>& out,Rect r,const satellite::Site& site,unsigned miles,
+                 unsigned steps) {
+    if(miles<=5||!valid(site.latitude_deg,site.longitude_deg))return;
+    // Great-circle destination on a sphere. A vector basis remains defined
+    // at either pole, where longitude is arbitrary. The map and its horizon
+    // circles use the same mean Earth radius.
+    const double distance=miles*km_per_mile/earth_km;
+    if(distance>=std::numbers::pi||!steps)return;
+    const double lat=site.latitude_deg*rad,lon=site.longitude_deg*rad;
+    const double cl=std::cos(lat),sl=std::sin(lat),co=std::cos(lon),so=std::sin(lon);
+    const double cd=std::cos(distance),sd=std::sin(distance);
+    auto point=[&](double bearing) {
+        const double north=std::cos(bearing)*sd,east=std::sin(bearing)*sd;
+        const double x=cl*co*cd-sl*co*north-so*east;
+        const double y=cl*so*cd-sl*so*north+co*east;
+        const double z=sl*cd+cl*north;
+        return project(r,std::atan2(z,std::hypot(x,y))/rad,std::atan2(y,x)/rad);
+    };
+    // Two strokes keep the selected area distinct from orbital tracks and
+    // footprints even on a monochrome display. The seam is split by segment().
+    for(const bool outline:{true,false}) {
+        Point previous=point(0);
+        for(unsigned i=1;i<=steps;++i) {
+            const Point next=point(i*2*std::numbers::pi/steps);
+            segment(out,r,previous,next,outline?dark:site_amber,
+                    outline?1.:.98,outline?2.2:1.);
+            previous=next;
+        }
     }
 }
 void footprint(std::vector<Segment>& out,Rect r,const MapSatellite& s) {
@@ -99,7 +152,7 @@ std::array<unsigned char,5> glyph(char c) {
     if(c=='+')return {{0x08,0x08,0x3e,0x08,0x08}};
     return {};
 }
-struct Label {int x,y;std::string name;Color color;};
+struct Label {int x,y;std::string name;Color color;bool station=false;};
 bool overlap(int x,int y,int w,int h,const Label& l) {
     return x<l.x+static_cast<int>(l.name.size())*6+4&&x+w>l.x&&y<l.y+11&&y+h>l.y;
 }
@@ -115,16 +168,17 @@ std::vector<Marker> markers(std::span<const MapSatellite> sats,Rect r) {
     return out;
 }
 void draw_segment(const Segment& s,unsigned y,unsigned left,unsigned width,Rect r,std::vector<Color>& row) {
-    if(y<std::min(s.a.y,s.b.y)-1.5||y>std::max(s.a.y,s.b.y)+1.5)return;
+    const double reach=s.half_width+.5;
+    if(y<std::min(s.a.y,s.b.y)-reach||y>std::max(s.a.y,s.b.y)+reach)return;
     const double dx=s.b.x-s.a.x,dy=s.b.y-s.a.y,len=dx*dx+dy*dy;
     const int start=std::max({static_cast<int>(left),static_cast<int>(r.x),
-                             static_cast<int>(std::floor(std::min(s.a.x,s.b.x)-1.5))});
+                             static_cast<int>(std::floor(std::min(s.a.x,s.b.x)-reach))});
     const int end=std::min({static_cast<int>(left+width),static_cast<int>(r.x+r.width),
-                            static_cast<int>(std::ceil(std::max(s.a.x,s.b.x)+1.5))});
+                            static_cast<int>(std::ceil(std::max(s.a.x,s.b.x)+reach))});
     for(int x=start;x<end;++x) {
         const double t=len?std::clamp(((x-s.a.x)*dx+(y-s.a.y)*dy)/len,0.,1.):0.;
         const double d=std::hypot(x-s.a.x-t*dx,y-s.a.y-t*dy);
-        if(d<1.5)row[x-left]=blend(row[x-left],s.color,s.opacity*std::clamp(1.5-d,0.,1.));
+        if(d<reach)row[x-left]=blend(row[x-left],s.color,s.opacity*std::clamp(reach-d,0.,1.));
     }
 }
 }
@@ -152,10 +206,11 @@ std::optional<std::size_t> satellite_hit(std::span<const MapSatellite> sats,unsi
     return best;
 }
 
-BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellite::Site> site) {
+BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellite::Site> site,
+                           unsigned radius_miles) {
     if(sats.size()>max_satellites)sats.resize(max_satellites);
     for(auto& s:sats)if(s.track.size()>max_track)s.track.resize(max_track);
-    return BitmapSource([sats=std::move(sats),site](const BitmapRequest& req,const BitmapSink& sink,bool preference) {
+    return BitmapSource([sats=std::move(sats),site,radius_miles](const BitmapRequest& req,const BitmapSink& sink,bool preference) {
         const auto& d=req.damage;
         if(!req.width||!req.height||!d.width||!d.height||d.x>=req.width||d.y>=req.height)return;
         const auto r=legacy_ui::map_viewport(req.width,req.height);
@@ -164,6 +219,7 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
         const auto pins=markers(sats,r);
         std::vector<Segment> lines;
         std::vector<Label> labels;
+        const auto radius=site?radius_display(r,*site,radius_miles):RadiusDisplay{};
         if(r.width) {
             for(const auto& m:pins) {
                 const auto& s=sats[m.index];
@@ -174,6 +230,27 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                     const auto next=project(r,p.latitude_deg,p.longitude_deg);
                     if(prev)segment(lines,r,*prev,next,m.active?cyan:Color{141,174,215},m.active?.94:s.enabled?.48:.16);
                     prev=next;
+                }
+            }
+            if(site&&radius.geographic)site_radius(lines,r,*site,radius_miles,radius.steps);
+            // Place the station label first so satellite labels avoid it.
+            // At the map seam, prefer the side that remains inside the map.
+            if(site&&valid(site->latitude_deg,site->longitude_deg)&&radius_miles>0) {
+                const auto p=project(r,site->latitude_deg,site->longitude_deg);
+                const auto name=std::to_string(radius_miles)+" MI";
+                const int w=static_cast<int>(name.size())*6+4;
+                const int mx=static_cast<int>(std::lround(p.x)),my=static_cast<int>(std::lround(p.y));
+                for(const auto& [x,y]:std::array<std::pair<int,int>,4>{{
+                        {mx+12,my-5},{mx-w-12,my-5},{mx+10,my+8},{mx-w-10,my+8}}}) {
+                    if(!inside(r,x,y)||!inside(r,x+w-1,y+10))continue;
+                    labels.push_back({x,y,name,site_amber,true});break;
+                }
+                // A small viewport may leave no room beside the marker.
+                // Place a label within the map if its complete text fits.
+                if(labels.empty()&&int(r.width)>=w&&r.height>=11) {
+                    const int x=std::clamp(mx-w/2,int(r.x),int(r.x+r.width)-w);
+                    const int y=std::clamp(my+10,int(r.y),int(r.y+r.height)-11);
+                    labels.push_back({x,y,name,site_amber,true});
                 }
             }
             auto ordered=pins;
@@ -216,7 +293,7 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                         auto& p=row[x-left];p=blend(p,dark,.86);
                         const int xx=x-l.x-2,gy=yy-2;
                         if(xx<0||gy<0||gy>=7||xx/6>=static_cast<int>(l.name.size())||xx%6>=5)continue;
-                        if(glyph(l.name[xx/6])[xx%6]&(1U<<gy))p=blend(p,white,.97);
+                        if(glyph(l.name[xx/6])[xx%6]&(1U<<gy))p=blend(p,l.station?l.color:white,.97);
                     }
                 }
                 auto marker=[&](Point m,Color color,bool active,bool enabled,bool station) {
@@ -242,8 +319,23 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                 };
                 for(const bool active:{false,true})for(const auto& m:pins)
                     if(m.active==active)marker(m.p,m.color,m.active,m.enabled,false);
-                if(site&&valid(site->latitude_deg,site->longitude_deg))
-                    marker(project(r,site->latitude_deg,site->longitude_deg),white,false,true,true);
+                if(site&&valid(site->latitude_deg,site->longitude_deg)) {
+                    const auto p=project(r,site->latitude_deg,site->longitude_deg);
+                    if(radius.symbol) {
+                        // A symbolic ring denotes a radius smaller than the
+                        // map can resolve. Its size is not a geographic scale.
+                        for(const double ox:{-double(r.width-1),0.,double(r.width-1)}) {
+                            const int start=std::max({int(left),int(r.x),int(std::floor(p.x+ox-12))});
+                            const int end=std::min({int(left+width),int(r.x+r.width),int(std::ceil(p.x+ox+12))});
+                            for(int x=start;x<end;++x) {
+                                const double d=std::abs(std::hypot(x-p.x-ox,y-p.y)-9.5);
+                                if(d<2.5)row[x-left]=blend(row[x-left],dark,std::clamp(2.5-d,0.,1.));
+                                if(d<1.3)row[x-left]=blend(row[x-left],site_amber,std::clamp(1.3-d,0.,1.));
+                            }
+                        }
+                    }
+                    marker(p,white,false,true,true);
+                }
             }
             std::fill(out.begin(),out.end(),0);
             for(unsigned i=0;i<width;++i) {

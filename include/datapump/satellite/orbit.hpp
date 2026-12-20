@@ -17,6 +17,9 @@ struct Position {
     double latitude_deg, longitude_deg, altitude_km; // satellite subpoint
     double azimuth_deg, elevation_deg;              // observer, north through east
     double range_km, range_rate_km_s;               // positive when receding
+    // Earth-fixed speed used to bound the change in projected velocity
+    // across stationary observing sites. Negative means unavailable.
+    double fixed_speed_km_s=-1;
 };
 
 // Immutable initialized elements. Each evaluation uses its own mutable SGP4

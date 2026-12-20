@@ -282,7 +282,13 @@ and a processing view. Its Satellite tab shares the map, selection, local
 prediction controls and station settings across adapters. The default
 **Pass and radio** and optional **Gpredict** panels share the lower right
 corner. Matrix text, file, transmit noise and waterfall controls remain
-on the page. Direct serial control requires a supported native build. See the
+on the page. Repeated right-clicks near the station change its radius.
+Present new moving-map revisions on the same poll so that right-clicks
+continue to address the displayed map during accelerated playback.
+**Listen only** uses input capture for live surveys and a local synthetic
+audio worker for simulated surveys. Changing between the two stops the
+survey and clears its evidence. Passive simulation and direct serial
+control require a supported native build. See the
 [Satellite operating guide](matrix-satellite.md) for the supported workflows
 and their limits. Selecting Matrix opens Console, which presents the
 native Live receiver, which starts automatically when its audio device is

@@ -216,6 +216,6 @@ std::optional<Position> Orbit::at(double unix_time, Site site) const {
     double el = std::atan2(up,std::hypot(east,north))/rad;
     if (!std::isfinite(rate) || !std::isfinite(el) || !std::isfinite(ground[0]) ||
         !std::isfinite(ground[1]) || !std::isfinite(ground[2])) return std::nullopt;
-    return Position{ground[0],ground[1],ground[2],az,el,range,rate};
+    return Position{ground[0],ground[1],ground[2],az,el,range,rate,norm(velocity)};
 }
 } // namespace datapump::satellite
