@@ -103,9 +103,26 @@ int main() {
         const auto& last=rows.back();
         const auto peak=std::max_element(last.begin(),last.end())-last.begin();
         check(std::abs(double(peak+39)*8000/1024-1000)<10,"spectrum frequency");
+        monitor.tune(4,{435600020,0,true,true},0,false);
+        check(monitor.spectrum()==rows,"normal Doppler step lost waterfall history");
         monitor.tune(5,{145800000,0,true,true},0,false);
         check(monitor.take().empty(),"window change clears old events");
-        check(monitor.spectrum().empty(),"window change clears spectrum");
+        check(monitor.spectrum()==rows,"window change blanked the display");
+        for(int part=0;part<4;++part) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(128));
+            monitor.audio(samples,rate);
+        }
+        auto updated=monitor.spectrum();
+        for(int i=0;i<100&&updated.size()<=rows.size()+1;++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            updated=monitor.spectrum();
+        }
+        SpectrumRow separator;
+        separator.fill(160);
+        check(updated.size()>rows.size()+1&&updated.size()<=spectrum_history_rows&&
+              std::equal(rows.begin(),rows.end(),updated.begin())&&updated[rows.size()]==separator&&
+              updated.back()!=separator,"missing old rows, retune marker or new rows");
+        for(const auto& r:monitor.take())check(r.mode_index==5,"old detections crossed receive window");
         monitor.audio({},0);
         check(monitor.spectrum().empty(),"gap clears spectrum");
         monitor.stop();

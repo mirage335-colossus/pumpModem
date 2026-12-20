@@ -73,6 +73,7 @@ _TEST_SOURCES = (
     "tests/test_satellite_map.cpp", "tests/test_satellite_monitor.cpp",
     "tests/test_satellite_orbit.cpp", "tests/test_satellite_recovery.cpp",
     "tests/test_satellite_rig.cpp", "tests/test_satellite_storage.cpp",
+    "tests/test_satellite_link.cpp", "tests/test_satellite_passes.cpp", "tests/test_satellite_transfer.cpp",
     "tests/test_satellite_region.cpp", "tests/test_satellite_traffic.cpp", "tests/test_satellite_simulation.cpp",
 )
 _EXACT_FILES = (*_TOP_FILES, *_SIGNATURE_METADATA, *_FT_METADATA, *_SGP4_FILES, "src/pump.manifest", "tools/build_capacity.py",

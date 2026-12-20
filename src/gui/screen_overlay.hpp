@@ -39,12 +39,20 @@ inline OverlayDefinition satellite_map_overlay_definition() {
     map.hide_label=true;
     map.help="Left-click a satellite to toggle it. Right-click to set the station. Repeat nearby to change the radius.";
     map.pointer_coordinates=true;map.secondary_pointer=true;map.wide_bitmap=true;
-    map.placement={.left=8,.top=52,.right=8,.bottom=8};map.instance=1;
+    map.placement={.left=8,.top=62,.right=8,.bottom=8};map.instance=1;
     Control back{Kind::action,Field::count,Command::dismiss_overlay};
     back.scope=ScreenScope::matrix;back.label="Back to Satellite";
     back.help="Return to the Satellite tab, or press Escape.";
-    back.placement={.left=8,.top=12,.width=160,.height=30};back.instance=2;
-    view.controls={map,back};
+    back.placement={.left=8,.top=24,.width=150,.height=30};back.instance=2;
+    Control place{Kind::choice,Field::satellite_place};
+    place.scope=ScreenScope::matrix;place.label="Station";
+    place.help="Use an approximate city centre at zero height. Refine the coordinates and height on the Satellite tab.";
+    place.placement={.left=168,.top=24,.width=186,.height=30};place.instance=3;
+    Control peer{Kind::choice,Field::satellite_peer};
+    peer.scope=ScreenScope::matrix;peer.label="Simulated destination";
+    peer.help="Choose the other end of the simulated Matrix link. Both stations need a view of the same satellite.";
+    peer.placement={.left=364,.top=24,.width=186,.height=30};peer.instance=4;
+    view.controls={map,back,place,peer};
     return view;
 }
 }

@@ -3247,6 +3247,36 @@ void simulated_path_gain_and_impulses() {
     channel.path_gains.clear();
     channel.impulses[0].interval = {1000., .1};
     reject_settings("inside the capture");
+
+    // A relay trajectory is timed from the first DATA arrival, even when the
+    // capture starts early and a Helper leads DATA. Keep adjacent boundaries
+    // exact despite the distinct double representations of .1 + .2 and .3.
+    const Profile guarded{.copies = 2, .position_pool = PositionPool::hf_guarded_128};
+    auto unaligned = search;
+    unaligned.configured_start = false;
+    channel.impulses.clear();
+    channel.arrival_seconds = .125;
+    channel.helper = HelperTransmit{.lead_seconds = .15, .high_pilot_to_data_db = -60,
+                                    .auxiliary_to_data_db = std::nullopt};
+    channel.path_gains_from_data = true;
+    channel.path_gains = {{{.1, .2}, std::nullopt}, {{.3, .1}, 20 * std::log10(2.)}};
+    const auto rate = guarded.iq_rate();
+    const auto origin = rate / 8 + channel.helper->lead_samples();
+    std::size_t checked = 0, mismatched = 0;
+    (void)simulate(guarded, key, unaligned, payloads, channel, [](SessionUpdate) {}, {}, {}, {},
+        [&](CaptureRow row) {
+            for (std::size_t i = 0; i < row.sample_count; ++i) {
+                const auto frame = row.first_sample + i;
+                if (frame < origin + rate / 20 || frame >= origin + rate / 2) continue;
+                const auto sample = frame - origin;
+                const auto amplitude = sample < rate / 10 ? 1. : sample < 3 * rate / 10 ? 0. :
+                    sample < 4 * rate / 10 ? 2. : 1.;
+                ++checked;
+                if (std::abs(std::abs(row.iq[i]) - amplitude) > .05) ++mismatched;
+            }
+        });
+    require(checked == rate / 2 - rate / 20 && mismatched == 0,
+            "Matrix DATA-relative path gain missed the Helper lead, arrival or a shared sample boundary");
 }
 
 void simulated_data_outages() {

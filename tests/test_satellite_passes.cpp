@@ -1,0 +1,59 @@
+#include "datapump/satellite/passes.hpp"
+
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+using namespace datapump::satellite;
+namespace {
+void check(bool value,const char* message) {
+    if(!value)throw std::runtime_error(message);
+}
+Orbit orbit(int id) {
+    const auto e=builtin_elements().at(id);
+    return Orbit(e.line1,e.line2);
+}
+void leo() {
+    const auto o=orbit(44909);
+    constexpr double now=1800000000.;
+    const auto p=o.at(now+600,{});
+    check(p.has_value(),"missing satellite position");
+    const Site site{p->latitude_deg,p->longitude_deg,0};
+    const auto passes=predict_passes(o,site,now,7200);
+    const auto excellent=next_excellent_pass(passes,now);
+    check(excellent.has_value(),"missed overhead pass");
+    check(!excellent->continuous&&excellent->peak_elevation_deg>85,"incorrect overhead peak");
+    check(excellent->start_utc<excellent->peak_utc&&excellent->peak_utc<excellent->end_utc,
+          "peak outside pass");
+    for(const auto t:{excellent->start_utc,excellent->end_utc}) {
+        const auto at=o.at(t,site);
+        check(at&&std::abs(at->elevation_deg-5)<.01,"incorrect crossing");
+    }
+    check(!next_excellent_pass(passes,excellent->peak_utc+1),"past peak returned");
+    const auto common=predict_common_passes(o,site,site,now,7200);
+    const auto same=next_excellent_pass(common,now);
+    check(same&&std::abs(same->peak_utc-excellent->peak_utc)<.1,"same-site common pass");
+    const auto far=predict_common_passes(o,site,{-site.latitude_deg,
+        std::remainder(site.longitude_deg+180.,360.),0},now,7200);
+    check(far.empty(),"opposite sites cannot share this LEO pass");
+}
+void geo() {
+    const auto o=orbit(43700);
+    constexpr double now=1800000000.;
+    const auto passes=predict_passes(o,{0,26,0},now,86400);
+    check(passes.size()==1&&passes.front().continuous,"GEO visibility");
+    check(next_excellent_pass(passes,now).has_value(),"GEO excellent");
+    check(predict_passes(o,{0,-154,0},now,86400).empty(),"GEO below horizon");
+    check(predict_passes(o,{91,0,0},now).empty(),"invalid site");
+    check(predict_passes(o,{0,0,0},std::numeric_limits<double>::quiet_NaN()).empty(),
+          "invalid time");
+}
+}
+int main() {
+    try {
+        leo();
+        geo();
+        std::cout<<"Satellite pass checks passed\n";
+    } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
+}

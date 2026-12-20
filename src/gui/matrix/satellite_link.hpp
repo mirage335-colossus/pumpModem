@@ -1,0 +1,30 @@
+#pragma once
+
+#include "datapump/matrix/link_plan.hpp"
+#include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/orbit.hpp"
+
+namespace datapump::gui::matrix_ui {
+struct SatelliteSettings {
+    double watts=40,gain_db=0,margin_db=13;
+};
+
+struct SatelliteLink {
+    matrix::LinkInputs inputs;
+    matrix::LinkPlan plan;
+    double cn0_db_hz=0;    // Unrounded two-hop C/N0. No path is minus infinity.
+    double ten_seconds=0;  // One raw ten-bit word including closure. Zero if no fit.
+    double path_loss_db=0; // Equivalent Matrix loss, rounded up to the next dB.
+};
+
+// Common illustrative relay model for the forecast, active plan and simulated
+// signal level. Both stations are assumed to have the selected antenna gain.
+double satellite_cn0(const satellite::Mode&,const satellite::Position& up,
+                     const satellite::Position& down,SatelliteSettings);
+SatelliteLink satellite_link(const satellite::Mode&,const satellite::Position& up,
+                             const satellite::Position& down,SatelliteSettings,double offset=0);
+
+// With an already composed acquisition train pass its full size and zero repeats.
+double satellite_airtime(const matrix::Profile&,std::size_t payload_words,unsigned repeats=0,
+                         unsigned quiet_slots=matrix::default_quiet_slots,std::uint64_t first_ordinal=0);
+}

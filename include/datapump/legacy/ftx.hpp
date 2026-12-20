@@ -23,8 +23,12 @@ public:
     // Start of the decoded waveform in samples from the last reset at 8 kHz.
     // This is an estimated alignment, not a calibrated antenna timestamp.
     using TimedCallback=std::function<void(Config,std::string_view,std::int64_t)>;
+    // The final argument identifies a decoded standard-message grid field.
+    // Free text and reports never set it, even when their text resembles a grid.
+    using GridCallback=std::function<void(Config,std::string_view,std::int64_t,bool)>;
     FtxBrowser(bool historical_search,Callback);
     FtxBrowser(bool historical_search,TimedCallback);
+    FtxBrowser(bool historical_search,GridCallback);
     ~FtxBrowser();
     FtxBrowser(const FtxBrowser&)=delete;
     FtxBrowser& operator=(const FtxBrowser&)=delete;

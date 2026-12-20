@@ -28,7 +28,7 @@ using F = ui::Field;
 using C = ui::Command;
 
 std::atomic<unsigned> capture_opens{}, capture_active{}, output_attempts{};
-std::atomic<bool> capture_overlap{}, fail_output{}, output_open{};
+std::atomic<bool> capture_overlap{}, fail_output{}, output_open{}, test_survey{};
 bool finish_output{}, feed_peer{}, fail_capture{};
 std::mutex fixture_mutex;
 std::condition_variable_any fixture_changed;
@@ -108,6 +108,16 @@ void capture(std::uint32_t rate, const std::string&, const CaptureCallback& chun
     ++capture_opens;
     if (capture_active.fetch_add(1)) capture_overlap = true;
     struct CloseCapture { ~CloseCapture() { --capture_active; } } close_capture;
+    if (test_survey && rate==48000 && options.capture_rate_mode==CaptureRateMode::native && !options.capture_timing) {
+        StreamFormat info;
+        info.logical_rate=info.hardware_rate=rate;
+        if(on_format)on_format(info);
+        std::array<float,512> silence{};
+        chunk(silence);
+        std::unique_lock lock(fixture_mutex);
+        fixture_changed.wait(lock,stop,[]{return false;});
+        return;
+    }
     if (rate != 48000 || !options.capture_timing)
         throw std::runtime_error("fixture needs timestamped 48 kHz capture");
     StreamFormat format;
@@ -333,6 +343,37 @@ int main(int argc,char** argv) {
         require(!controller.using_device(),"Closed Matrix duplex retained physical device ownership");
         require(observer_segments==capture_opens&&observer_ends==observer_segments,
                 "Matrix passive observer lost a capture boundary during duplex handoff");
+        // Entering Satellite while Console TX owns the hardware defers
+        // passive capture. Leaving before TX ends cancels the deferred start.
+        {
+            std::lock_guard lock(fixture_mutex);
+            feed_peer=false;
+        }
+        test_survey=true;
+        datapump::gui::matrix_ui::Controller handoff([] {return true;},[key]{return key;});
+        handoff.selected(true);
+        handoff.select(F::matrix_link_preset,"acoustic");
+        handoff.select(F::satellite_rig,"manual");
+        enum class Action { leave, opt_out, stay };
+        for(auto action:{Action::leave,Action::opt_out,Action::stay}) {
+            wait_for(handoff,[&]{return handoff.listening()&&handoff.enabled(C::matrix_transmit_noise);},
+                     "handoff live input did not open");
+            handoff.activate(C::matrix_transmit_noise);
+            wait_for(handoff,[&]{return output_open.load();},"handoff TX unavailable");
+            handoff.satellite_page(true);
+            require(handoff.transmitting()&&!capture_active&&handoff.field(F::satellite_operation).selected=="preview",
+                    "entering Satellite disturbed TX");
+            if(action==Action::leave)handoff.satellite_page(false);
+            if(action==Action::opt_out)handoff.select(F::satellite_operation,"preview");
+            handoff.activate(C::matrix_cancel);
+            wait_for(handoff,[&]{return handoff.listening()&&!handoff.transmitting();},"handoff did not reopen audio");
+            require(handoff.field(F::satellite_operation).selected==(action==Action::stay?"listen":"preview"),
+                    "deferred passive start lost or applied after cancellation");
+            if(action==Action::opt_out)handoff.satellite_page(false);
+        }
+        handoff.close();
+        wait_for(handoff,[&]{return handoff.ready_to_close()&&!capture_active;},"satellite handoff remained active");
+        require(!capture_overlap,"capture overlap during satellite handoff");
         std::cout << "Matrix duplex capture, peer decode, output failure and cancellation passed\n";
     } catch (const std::exception& e) {
         std::cerr << "Matrix duplex fixture: " << e.what() << '\n';

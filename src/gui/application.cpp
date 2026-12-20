@@ -219,7 +219,10 @@ void Application::start() {
     impl_->controller.start();
     if(impl_->matrix_selected())impl_->resources.start();
     if(impl_->fast_selected()&&!launch.simulation&&!launch.smoke)impl_->fast_controller.set_selected(true);
-    if(impl_->matrix_selected()&&!launch.smoke)impl_->matrix_controller.selected(true);
+    if(impl_->matrix_selected()&&!launch.smoke) {
+        impl_->matrix_controller.selected(true);
+        impl_->matrix_controller.satellite_page(page()==ui::Page::matrix_satellite);
+    }
 }
 bool Application::tick() {
     const auto now=Clock::now();
@@ -493,7 +496,7 @@ void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned 
     if(control.bitmap==ui::Bitmap::matrix_satellite_map) {
         if(!detached&&click&&!dragging&&accepts_input(control)&&width&&height&&width<=16384&&height<=16384&&
            x<width&&y<height) {
-            impl_->matrix_controller.satellite_click(x,y,width,height,revision,right);
+            impl_->matrix_controller.satellite_click(x,y,width,height,revision,right,control.surface!=0);
             impl_->next_presentation={};
         }
         return;
@@ -929,7 +932,11 @@ void Application::select_page(ui::Page page) {
             impl_->legacy_controller.practice_page(page==ui::Page::legacy_practice);
             if(page==ui::Page::legacy_suites)impl_->legacy_controller.suite_page(true);
         }
-        if(impl_->matrix_selected()&&page!=impl_->page)impl_->matrix_controller.end_history_drag();
+        if(impl_->matrix_selected()&&page!=impl_->page) {
+            impl_->matrix_controller.end_history_drag();
+            if(impl_->started_session&&!launch.smoke)
+                impl_->matrix_controller.satellite_page(page==ui::Page::matrix_satellite);
+        }
         if(impl_->page!=page&&impl_->overlay&&impl_->overlay->policy.dismiss_on_page_change)dismiss_overlay();
         impl_->page=page;
     }
@@ -1008,7 +1015,7 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
     }
     if(control.scope==ui::ScreenScope::matrix) {
         BitmapPresentation view;
-        view.source=impl_->matrix_controller.bitmap(control.bitmap);
+        view.source=impl_->matrix_controller.bitmap(control.bitmap,control.surface!=0);
         view.revision=impl_->matrix_controller.bitmap_revision(control.bitmap);
         view.title=impl_->matrix_controller.bitmap_title(control.bitmap);
         if(view.title.empty())view.title=control.label;

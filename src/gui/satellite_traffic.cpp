@@ -9,6 +9,7 @@
 #include <numbers>
 #include <optional>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace datapump::satellite {
@@ -31,9 +32,29 @@ bool finite(const TrafficFrame& f) {
       std::isfinite(f.downlink_rate_km_s)&&std::isfinite(f.downlink_accel_km_s2)&&
       std::isfinite(f.range_km)&&f.range_km>0&&std::isfinite(f.elevation_deg)&&
       std::isfinite(f.uplink_rate_km_s)&&std::isfinite(f.uplink_accel_km_s2)&&
-      std::isfinite(f.dial_rate_hz_s);
+      std::isfinite(f.dial_rate_hz_s)&&std::abs(f.sender.latitude_deg)<=90&&
+      std::abs(f.sender.longitude_deg)<=180&&std::isfinite(f.gain_db)&&
+      std::isfinite(f.uplink_range_km)&&f.uplink_range_km>=0;
 }
 struct Slot {Signal kind;double start,duration;};
+enum class Load { silent, sparse, regular, busy };
+Load load(const Mode& mode,double utc) {
+    // Repeatable hour-long regimes span multiple short listening dwells.
+    // These exercise different conditions, not measured duty fractions.
+    using enum Load;
+    constexpr Load rs44[]={busy,regular,sparse,busy,silent,regular,sparse,busy};
+    constexpr Load jo97[]={busy,silent,sparse,busy,regular,sparse,silent,regular};
+    constexpr Load ao73[]={regular,silent,sparse,silent,silent,sparse,regular,silent};
+    constexpr Load analog[]={regular,regular,sparse,silent,regular,sparse,silent,regular};
+    const int hour=static_cast<int>(wrap(std::floor(utc/3600),8));
+    switch(mode.norad) {
+    case 44909:return rs44[hour];
+    case 43803:return jo97[hour];
+    case 39444:return ao73[hour];
+    case 43700:return regular;
+    default:return analog[hour];
+    }
+}
 bool active_mode(const Mode& mode,double utc) {
     if(mode.norad!=7530)return true;
     // An illustrative alternating mode schedule. Real AO-7 operation also
@@ -41,28 +62,32 @@ bool active_mode(const Mode& mode,double utc) {
     const bool mode_b=(static_cast<long long>(std::floor(utc/5400))%2)!=0;
     return mode.inverting==mode_b;
 }
-Slot slot(const TrafficFrame& frame,double utc) {
-    const auto& mode=frame.mode;
-    // Each period contains an active burst and a long quiet interval. The
-    // schedule is illustrative and has no relationship to live submissions.
-    const double cycle_index=std::floor(utc/600);
-    const int shift=static_cast<int>(wrap(cycle_index,4))*15*
-        (mode.norad==44909?1:mode.norad==43803?2:mode.norad==43700?3:
-         mode.norad==39444?4:mode.norad==24278?5:mode.norad==44881?6:0);
-    double cycle=cycle_index*600+shift;
-    if(utc<cycle)cycle-=600;
+Slot slot(const Mode& mode,bool historical,double utc) {
+    // Illustrative active-pass scenario. Stagger callers by whole UTC slots
+    // within two-minute intervals. Preserve quiet intervals on both sides
+    // of a burst without letting a changing phase truncate an earlier burst.
+    const double turn=std::floor(utc/120);
+    const int phase=mode.norad==7530?0:static_cast<int>(wrap(turn*(1+mode.norad%5),4));
+    const double cycle=turn*120+15*std::min(phase,2);
     const double t=utc-cycle;
-    if(!active_mode(mode,utc))return {Signal::quiet,cycle,600};
     const bool digital=mode.norad==44909||mode.norad==43803||mode.norad==39444||
-        mode.norad==43700||(mode.norad==24278&&frame.historical_digital);
+        mode.norad==43700||(mode.norad==24278&&historical);
+    if(digital&&wrap(utc,600)>=588)return {Signal::interference,std::floor(utc/600)*600+588,12};
+    const auto activity=load(mode,utc);
+    if(!simulated_relay_active(mode,utc)||t<0||activity==Load::silent)return {Signal::quiet,cycle,120};
+    if(activity==Load::sparse) {
+        // Occasional CW only, leaving several minutes without relay traffic.
+        if(wrap(turn,3)==0&&t>=60&&t<72)return {Signal::cw,cycle+60,12};
+        return {Signal::quiet,cycle,120};
+    }
     if(!digital) {
         if(t>=15&&t<39)return {Signal::voice,cycle+15,24};
         if(t>=60&&t<72)return {Signal::cw,cycle+60,12};
-        return {Signal::quiet,cycle,600};
+        return {Signal::quiet,cycle,120};
     }
     // Slots follow FT4's 7.5 s and FT8's 15 s UTC grids.
     const bool ft8=mode.norad==43700||mode.norad==24278||(mode.norad==44909&&
-        (static_cast<long long>(std::floor(utc/600))%2==0));
+        (static_cast<long long>(turn)%4==0));
     if(t<7.5)return {Signal::ft4,cycle+.452,5.04};
     if(t<15)return {Signal::ft4,cycle+7.5+.452,5.04};
     if(t<30)return {ft8?Signal::ft8:Signal::ft4,cycle+15+(ft8?.5:.452),ft8?12.64:5.04};
@@ -70,8 +95,7 @@ Slot slot(const TrafficFrame& frame,double utc) {
     if(t<45)return {Signal::ft4,cycle+37.5+.452,5.04};
     if(t<65)return {Signal::voice,cycle+45,20};
     if(t<77)return {Signal::cw,cycle+65,12};
-    if(t>=300&&t<312)return {Signal::interference,cycle+300,12};
-    return {Signal::quiet,cycle,600};
+    return {Signal::quiet,cycle,120};
 }
 double tone_offset(const TrafficFrame& f,double dt,double target,Signal kind) {
     const auto& m=f.mode;
@@ -83,7 +107,8 @@ double tone_offset(const TrafficFrame& f,double dt,double target,Signal kind) {
     const double sign=m.inverting?-1:1;
     // Digital callers largely compensate their uplink. Voice is fixed
     // frequency and the example CW operator makes partial corrections.
-    const double correction=kind==Signal::voice?0.:kind==Signal::cw?.60:.94;
+    constexpr double tracking[]={.999,.998,.94};
+    const double correction=kind==Signal::voice?0.:kind==Signal::cw?.60:tracking[f.peer%3];
     const double desired=m.uplink_hz+sign*(target-m.downlink_hz);
     const double sent=desired*(1+correction*vu/c);
     const double at_sat=sent*(1-vu/c);
@@ -92,12 +117,34 @@ double tone_offset(const TrafficFrame& f,double dt,double target,Signal kind) {
 }
 }
 
+unsigned traffic_peer(const Mode& mode,double utc,bool historical) {
+    const auto s=slot(mode,historical,utc);
+    return static_cast<unsigned>(wrap(std::floor(s.start/7.5),3));
+}
+
+bool concurrent_caller(const Mode& mode,double utc) {
+    // Selected active periods only. Keep the second station on its own RF.
+    return load(mode,utc)==Load::busy&&wrap(utc,240)<120;
+}
+
+bool simulated_relay_active(const Mode& mode,double utc) {
+    return std::isfinite(utc)&&std::abs(utc)<1e11&&active_mode(mode,utc)&&
+           (mode.norad!=44881||wrap(utc,7)<2);
+}
+
+bool simulated_relay_covers(const Mode& mode,double utc,double duration) {
+    if(!simulated_relay_active(mode,utc)||!(duration>0)||!std::isfinite(duration))return false;
+    if(mode.norad==44881)return duration<=2.-wrap(utc,7.);
+    if(mode.norad==7530)return duration<=5400.-wrap(utc,5400.);
+    return true;
+}
+
 double listening_center_hz(const Mode& m) {
     switch(m.norad) {
     case 44909:return 435613000;
     case 43803:return 145858000;
     case 39444:return 145954000;
-    case 43700:return 10489600000.;
+    case 43700:return 10489541550.; // 10489.540 MHz USB dial + 1550 Hz
     default:return m.downlink_hz;
     }
 }
@@ -107,8 +154,6 @@ namespace {
 using IQ=std::complex<float>;
 constexpr int filter_size=129;
 struct Waveforms {
-    const std::vector<std::complex<float>> ft4=legacy::ftx_baseband(legacy::Mode::ft4,"CQ K1ABC FN42"),
-                                          ft8=legacy::ftx_baseband(legacy::Mode::ft8,"CQ K1ABC FN42");
     struct Voice {float real,imag;};
     std::vector<Voice> voice;
     std::array<IQ,filter_size> usb;
@@ -153,6 +198,23 @@ struct Traffic::Impl {
     } main,beacon;
     std::int64_t next=0;
     double mode_down=0,mode_up=0;
+    // Cache the currently addressed waveform, not a generic hard-coded grid.
+    // The receiver only sees the noisy projection of the encoded symbols.
+    std::vector<IQ> symbols;
+    Signal encoded=Signal::quiet;
+    Site sender;
+    unsigned peer=0;
+    void encode(const TrafficFrame& f,Signal kind) {
+        if(kind==encoded&&peer==f.peer&&sender.latitude_deg==f.sender.latitude_deg&&
+           sender.longitude_deg==f.sender.longitude_deg)return;
+        constexpr const char* calls[]={"K1ABC","W2XYZ","N3DEF"};
+        const int lon=std::min(179,static_cast<int>((f.sender.longitude_deg+180)/2));
+        const int lat=std::min(179,static_cast<int>(f.sender.latitude_deg+90));
+        const std::string grid{char('A'+lon/10),char('A'+lat/10),char('0'+lon%10),char('0'+lat%10)};
+        const auto mode=kind==Signal::ft4?legacy::Mode::ft4:legacy::Mode::ft8;
+        symbols=legacy::ftx_baseband(mode,std::string("CQ ")+calls[f.peer%3]+" "+grid);
+        sender=f.sender;peer=f.peer;encoded=kind;
+    }
     std::array<IQ,2*filter_size> history{};
     int head=0,remaining=0;
     float receive(IQ sample,const Waveforms& waves) {
@@ -182,6 +244,23 @@ void Traffic::render(const TrafficFrame& f,std::span<float> audio) {
     }
     state.mode_down=f.mode.downlink_hz;state.mode_up=f.mode.uplink_hz;
     state.next=first+static_cast<std::int64_t>(audio.size());
+    // Illustrative active signals. Nominal -8 dB in 2500 Hz (0.02671 peak
+    // into 0.06 RMS white noise over 4000 Hz). The GEO reference includes a
+    // 45 cm dish at 55% efficiency. Relative gain is applied exactly once.
+    const bool geo=f.mode.norad==43700;
+    const double gain=std::pow(10.,(std::clamp(f.gain_db,-12.,40.)-(geo?31.3:0.))/20);
+    const double distance=std::clamp((geo?40000.:1000.)/f.range_km,.05,2.);
+    const double elevation=std::max(0.,std::sin(f.elevation_deg*std::numbers::pi/180));
+    const double down=gain*distance;
+    const double reference_up=geo?40000.:(f.mode.norad==44909?1500.:1000.);
+    const double up=f.uplink_range_km>0?std::min(1.,reference_up/f.uplink_range_km):1.;
+    constexpr double levels[]={1.,1.5,.8}; // nominal, +3.52 and -1.94 dB
+    const double peak=.02671*levels[f.peer%3]*up*down*std::sqrt(std::max(.04,elevation));
+    // Independent downlink noise plus a finite +15 dB (2500 Hz) relay
+    // limit. Normalize their sum to the same noise RMS, avoiding unbounded
+    // improvement at large receive gain. The direct beacon has no uplink.
+    const double relay=peak/std::hypot(1.,peak/.377);
+    const double beacon=.045*down*std::sqrt(elevation);
     struct Polynomial {
         double a,b,c2;
         double integral(double x,double y) const {
@@ -208,29 +287,28 @@ void Traffic::render(const TrafficFrame& f,std::span<float> audio) {
         const double dt=double(i)/fs,utc=origin+dt;
         const auto index=static_cast<std::uint64_t>(first+static_cast<std::int64_t>(i));
         // Unit-variance triangular noise. RMS is defined across 0–4 kHz.
-        const double noise=.06*std::sqrt(6.)*(uniform(index*2)-uniform(index*2+1));
+        const double noise=f.auxiliary?0.:.06*std::sqrt(6.)*(uniform(index*2)-uniform(index*2+1));
         IQ signal{};
-        auto s=slot(f,utc);
+        auto s=slot(f.mode,f.historical_digital,utc);
+        if(f.auxiliary&&s.kind!=Signal::ft4)s.kind=Signal::quiet;
         if(f.elevation_deg<=0&&s.kind!=Signal::interference) s.kind=Signal::quiet;
         if(!f.sender_visible&&s.kind!=Signal::beacon&&s.kind!=Signal::interference)
-            s.kind=Signal::quiet;
-        if(f.mode.norad==44881&&wrap(utc,7)>=2&&s.kind!=Signal::interference)
             s.kind=Signal::quiet;
         const auto slot_sample=static_cast<std::int64_t>(std::llround(s.start*fs));
         const double elapsed=double(first+static_cast<std::int64_t>(i)-slot_sample)/fs;
         const bool active=elapsed>=0&&elapsed<s.duration;
         if(s.kind!=Signal::quiet&&active) {
             const bool ft=s.kind==Signal::ft4||s.kind==Signal::ft8;
-            const auto& symbols=s.kind==Signal::ft4?waves.ft4:waves.ft8;
             const double t=elapsed;
             const double center=listening_center_hz(f.mode);
             const double target=f.mode.norad==43700&&s.kind==Signal::voice?10489700000.:
                 f.mode.norad==43700&&s.kind==Signal::cw?10489530000.:
                 s.kind==Signal::interference?center+400:
-                s.kind==Signal::voice?center-1100:center-300;
+                s.kind==Signal::voice?center-1100:f.auxiliary?center+350:center-300;
             const auto& poly=for_signal(target,s.kind);
             auto& osc=state.main;
             if(!osc.valid||osc.slot!=slot_sample||osc.kind!=s.kind) {
+                if(ft)state.encode(f,s.kind);
                 // Random access starts at the slot phase implied by the
                 // current geometry. Contiguous blocks retain integrated phase.
                 osc={wrap(poly.integral(dt-t,dt),1),slot_sample,s.kind,true};
@@ -246,15 +324,8 @@ void Traffic::render(const TrafficFrame& f,std::span<float> audio) {
                 envelope=(.45+.35*std::sin(tau*2.3*t)+.2*std::sin(tau*3.7*t));
             }
             const double cycles=advance(osc,poly,dt);
-            // At the reference range, -8 dB SNR in 2500 Hz before fading. Range, elevation
-            // and a slow fade vary the level. This is a scenario, not a
-            // measured receiver power calibration.
-            const double reference_range=f.mode.norad==43700?40000.:1000.;
-            const double range_factor=std::clamp(reference_range/f.range_km,.05,2.);
-            const double elevation=std::clamp(std::sin(f.elevation_deg*std::numbers::pi/180),.04,1.);
-            const double fade=.75+.25*std::sin(tau*.19*utc);
-            const double amplitude=s.kind==Signal::interference?.04:
-                .02671*range_factor*std::sqrt(elevation)*fade;
+            const double fade=.75+.25*std::sin(tau*(.19*utc+f.peer/3.));
+            const double amplitude=s.kind==Signal::interference?.04:relay*fade;
             const double audio_hz=poly.a+poly.b*dt+poly.c2*dt*dt;
             // Reject distant RF before sampling to avoid an 8 kHz alias.
             // Voice extends up to ~2.3 kHz above its suppressed carrier.
@@ -263,7 +334,7 @@ void Traffic::render(const TrafficFrame& f,std::span<float> audio) {
                 const IQ carrier=std::polar(float(amplitude*envelope),float(tau*cycles));
                 const auto n=static_cast<std::size_t>(std::llround(t*fs));
                 if(ft) {
-                    if(n<symbols.size())signal+=carrier*symbols[n];
+                    if(n<state.symbols.size())signal+=carrier*state.symbols[n];
                 } else if(s.kind==Signal::voice) {
                     const auto& voice=waves.voice[n%waves.voice.size()];
                     signal+=carrier*IQ(voice.real,voice.imag);
@@ -272,7 +343,7 @@ void Traffic::render(const TrafficFrame& f,std::span<float> audio) {
         } else state.main.valid=false;
         // A direct beacon has one downlink leg. It can remain on during a
         // quiet pass or when the relay has no visible sender.
-        if(f.elevation_deg>0&&f.mode.beacon_hz>0&&active_mode(f.mode,utc)) {
+        if(!f.auxiliary&&f.elevation_deg>0&&f.mode.beacon_hz>0&&active_mode(f.mode,utc)) {
             const double t=wrap(utc,2.4);
             const auto& poly=for_signal(f.mode.beacon_hz,Signal::beacon);
             const double hz=poly.a+poly.b*dt+poly.c2*dt*dt;
@@ -285,14 +356,12 @@ void Traffic::render(const TrafficFrame& f,std::span<float> audio) {
                 const double length=t<.9?.72:t<1.26?.18:.72;
                 const double k=t-start;
                 const double env=f.mode.norad==39444?1.:std::clamp(std::min(k,length-k)/.008,0.,1.);
-                const double amp=.045*std::clamp(1000/f.range_km,.05,2.)*
-                    std::sqrt(std::max(0.,std::sin(f.elevation_deg*std::numbers::pi/180)));
                 if(f.mode.norad==39444) {
                     // Approximate 1200 baud BPSK telemetry with deterministic
                     // symbols. This is an energy reference, not decodable telemetry.
                     const auto bit=static_cast<std::uint64_t>(std::floor(utc*1200));
-                    signal+=float((hash(bit)&1)?1.:-1.)*std::polar(float(amp*env),float(tau*phase));
-                } else signal+=std::polar(float(amp*env),float(tau*phase));
+                    signal+=float((hash(bit)&1)?1.:-1.)*std::polar(float(beacon*env),float(tau*phase));
+                } else signal+=std::polar(float(beacon*env),float(tau*phase));
             }
         } else state.beacon.valid=false;
         audio[i]=static_cast<float>(noise)+state.receive(signal,waves);

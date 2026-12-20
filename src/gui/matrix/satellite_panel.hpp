@@ -1,6 +1,7 @@
 #pragma once
 #include "../ui_contract.hpp"
 #include "satellite_map.hpp"
+#include "satellite_transfer.hpp"
 #include "datapump/capture_observer.hpp"
 #include "datapump/satellite/monitor.hpp"
 #include "datapump/satellite/simulation.hpp"
@@ -19,7 +20,7 @@ public:
     void activate(ui::Command);
     void import(std::string_view);
     void error(std::string message);
-    void click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right);
+    void click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right,bool expanded=false);
     // Returns true on a new presentation snapshot or tuning decision.
     bool poll(double utc,bool visible,bool live,bool transmitting,
               std::optional<double> matrix_radius_hz={});
@@ -27,7 +28,15 @@ public:
     void source_changed();
     bool simulated_survey() const {return simulation_!=nullptr;}
     audio::CaptureMonitor stream() const {return tap_.stream();}
-    BitmapSource map() const;
+    BitmapSource map(bool expanded=false) const;
+    const std::string& link_summary() const {return link_summary_;}
+    std::optional<double> path_loss() const {return path_loss_;}
+    std::optional<double> cn0() const {return cn0_;}
+    const std::string& tracking_error() const {return link_error_;}
+    bool queue_transfer(std::size_t words,unsigned quiet,std::optional<unsigned> repeats={});
+    const SatelliteTransfer* pending() const {return transfer_?&*transfer_:nullptr;}
+    bool ready() const {return transfer_&&simulated_utc_>=transfer_->end_utc;}
+    void finish_transfer(std::string message={});
     std::vector<satellite::SpectrumRow> spectrum() const {
         if(simulation_)return simulated_.rows;
         return monitoring_?monitor_->spectrum():std::vector<satellite::SpectrumRow>{};
@@ -62,7 +71,23 @@ private:
     satellite::Adjustment correction(int id,double utc) const;
     std::optional<satellite::Position> position(std::size_t,double) const;
     double offset(std::size_t) const;
-    void release();
+    void release(bool restore=true);
+    void remember(const satellite::Detection&);
+    satellite::Site peer() const;
+    SatelliteSettings settings() const;
+    void forecast(double utc);
+    struct Forecast {
+        std::vector<satellite::Pass> local,common;
+        std::optional<double> reference;
+    };
+    std::map<int,Forecast> forecasts_;
+    double forecast_utc_=0;
+    std::optional<SatelliteTransfer> transfer_;
+    std::vector<satellite::Detection> fixes_;
+    std::string link_summary_,handoff_warning_;
+    std::optional<double> cn0_;
+    std::optional<double> path_loss_;
+    unsigned excellent_=60;
     satellite::Predictions predictions_;
     std::map<int,satellite::Orbit> orbits_;
     std::vector<Entry> entries_;

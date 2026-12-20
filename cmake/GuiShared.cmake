@@ -7,7 +7,7 @@ if(NOT TARGET datapump_gui_application)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/gui_adapter_boundary.cmake"
     COMMENT "Checking the shared GUI/native adapter boundary" VERBATIM)
   add_library(datapump_satellite STATIC EXCLUDE_FROM_ALL
-    third_party/sgp4/SGP4.cpp src/satellite/orbit.cpp src/satellite/catalog.cpp
+    third_party/sgp4/SGP4.cpp src/satellite/orbit.cpp src/satellite/passes.cpp src/satellite/catalog.cpp
     src/satellite/storage.cpp src/satellite/recovery.cpp src/satellite/rig.cpp
     src/satellite/monitor.cpp src/satellite/region.cpp src/satellite/simulation.cpp
     src/gui/satellite_detector.cpp src/gui/satellite_traffic.cpp)
@@ -26,7 +26,7 @@ if(NOT TARGET datapump_gui_application)
     src/gui/audio_loopback.cpp src/gui/legacy/morse_simulation.cpp src/gui/legacy/morse_suite.cpp
     src/gui/legacy/controller.cpp src/gui/legacy/keys.cpp src/gui/legacy/traffic.cpp src/gui/legacy/screen.cpp src/gui/legacy/plots.cpp
     src/gui/legacy/qth.cpp src/gui/legacy/stations.cpp src/gui/legacy/world_map.cpp src/gui/legacy/radio.cpp
-    src/gui/matrix/satellite_map.cpp src/gui/matrix/satellite_panel.cpp
+    src/gui/matrix/satellite_map.cpp src/gui/matrix/satellite_panel.cpp src/gui/matrix/satellite_link.cpp src/gui/matrix/satellite_transfer.cpp
     src/gui/matrix/controller.cpp src/gui/matrix/screen.cpp src/gui/matrix/tone_scope.cpp src/gui/matrix/waterfall.cpp)
   add_dependencies(datapump_gui_application datapump_gui_boundary)
   target_include_directories(datapump_gui_application PUBLIC src/gui)

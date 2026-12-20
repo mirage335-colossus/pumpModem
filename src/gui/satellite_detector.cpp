@@ -194,13 +194,22 @@ struct Detector::Impl {
         legacy::FtxBrowser browser;
         Bank(Impl& owner,double start,double slope,double center,int duration)
             : origin(start),offset(-center*slope),length(duration),
-              browser(false,[this,&owner](legacy::Config config,std::string_view,std::int64_t start_sample) {
+              browser(false,[this,&owner](legacy::Config config,std::string_view text,std::int64_t start_sample,bool standard_grid) {
                   const int duration=config.mode==legacy::Mode::ft4?40320:101120;
                   auto mid=start_sample+duration/2;
                   if(mid<0||mid>=static_cast<std::int64_t>(offsets.size()))return;
                   auto kind=config.mode==legacy::Mode::ft4?Detection::ft4:Detection::ft8;
+                  std::optional<Site> qth;
+                  if(standard_grid && text.size()>=5 && text[text.size()-5]==' ') {
+                      const auto grid=text.substr(text.size()-4);
+                      if(grid!="RR73" && grid[0]>='A' && grid[0]<='R' && grid[1]>='A' && grid[1]<='R' &&
+                         grid[2]>='0' && grid[2]<='9' && grid[3]>='0' && grid[3]<='9') {
+                          qth=Site{-90.+10*(grid[1]-'A')+(grid[3]-'0')+.5,
+                                   -180.+20*(grid[0]-'A')+2*(grid[2]-'0')+1.,0};
+                      }
+                  }
                   owner.emit({kind,origin+double(mid)/rate,config.carrier_hz+offsets[static_cast<std::size_t>(mid)],
-                              std::numeric_limits<double>::quiet_NaN()});
+                              std::numeric_limits<double>::quiet_NaN(),qth});
               }) {offsets.reserve(bank_length);}
         void push(std::complex<float> z,double slope) {
             offsets.push_back(static_cast<float>(offset));

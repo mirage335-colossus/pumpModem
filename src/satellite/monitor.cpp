@@ -47,7 +47,7 @@ struct Dial {
     double utc, hz, virtual_hz, virtual_rate;
 };
 struct SpectrumSnapshot {
-    std::uint64_t generation;
+    std::uint64_t display_epoch;
     std::vector<SpectrumRow> rows;
 };
 double virtual_at(const Dial& d,double utc) {
@@ -57,14 +57,17 @@ double virtual_at(const Dial& d,double utc) {
 
 struct Monitor::Impl {
     mutable std::mutex mutex;
+    // Serial handoff waits with mutex unlocked. A concurrent tune must not
+    // withdraw that stop request while the worker still owns the port.
+    std::mutex control;
     std::condition_variable wake;
     std::atomic<bool> dropped{false};
     bool closing=false, requested=false, automatic=false, ready=false;
-    bool detector_failed=false, radio_failed=false;
+    bool detector_failed=false, radio_failed=false, radio_owned=false, restore_on_stop=true;
     std::size_t mode=0;
     RigPlan desired{}, applied{};
     double slope=0, dial_slope=0;
-    std::uint64_t generation=0, request=0, window=0;
+    std::uint64_t generation=0, display_epoch=0, request=0, window=0;
     std::array<Block,block_count> queue{};
     std::size_t head=0, count=0;
     std::deque<Dial> dials;
@@ -91,14 +94,15 @@ struct Monitor::Impl {
         if(dsp.joinable())dsp.join();
         if(radio.joinable())radio.join();
     }
-    void clear_audio() {
+    void clear_audio(bool keep_display=false) {
         ++generation;
+        if(!keep_display)++display_epoch;
         head=count=0;
         results.clear();
     }
-    void boundary() {
+    void boundary(bool keep_display=false) {
         ++window;
-        clear_audio();
+        clear_audio(keep_display);
         dials.clear();
         ready=false;
         listen_after=0;
@@ -111,7 +115,7 @@ struct Monitor::Impl {
             // A clock step, stale trajectory or very large correction cannot
             // be safely represented in the existing audio window.
             if(now<dials.back().utc||std::abs(virtual_hz-p.rx_dial_hz)>1500.) {
-                clear_audio();dials.clear();virtual_hz=p.rx_dial_hz;
+                clear_audio(now>=dials.back().utc);dials.clear();virtual_hz=p.rx_dial_hz;
                 listen_after=now+(controlled?0.35:0.);
             }
         }
@@ -133,7 +137,14 @@ struct Monitor::Impl {
             std::unique_lock lock(mutex);
             while(!closing) {
                 if(rig&&(!requested||!automatic||device!=open_device)) {
-                    lock.unlock();rig.reset();lock.lock();
+                    const bool restore=requested||restore_on_stop;
+                    lock.unlock();
+                    const auto error=rig->release(restore);
+                    rig.reset();
+                    lock.lock();
+                    radio_owned=false;
+                    if(!requested&&!error.empty())state="Satellite listening is off · "+error;
+                    wake.notify_all();
                 }
                 if(closing)break;
                 if(!requested||!automatic||detector_failed) {
@@ -157,6 +168,7 @@ struct Monitor::Impl {
                 const auto plan=desired;
                 const auto rate=dial_slope;
                 const auto this_window=window;
+                radio_owned=true;
                 lock.unlock();
                 if(!rig)rig=std::make_unique<Rig>(open_device);
                 auto error=rig->tune(plan,verify);
@@ -184,15 +196,18 @@ struct Monitor::Impl {
         } catch(const std::exception& e) {
             std::lock_guard lock(mutex);
             radio_failed=true;ready=false;clear_audio();state=std::string("Radio worker stopped: ")+e.what();
+            wake.notify_all();
         } catch(...) {
             std::lock_guard lock(mutex);
             radio_failed=true;ready=false;clear_audio();state="Radio worker stopped";
+            wake.notify_all();
         }
     }
     void dsp_loop() noexcept {
         try {
             Detector detector;
             std::uint64_t previous_generation=std::numeric_limits<std::uint64_t>::max();
+            std::uint64_t previous_epoch=0;
             std::uint32_t previous_rate=0;
             double next_utc=0;
             // Owned exclusively by the DSP worker. Capture never copies rows.
@@ -208,12 +223,15 @@ struct Monitor::Impl {
                 --count;
                 const auto current_mode=mode;
                 const auto current_slope=slope;
+                const auto current_epoch=display_epoch;
                 double first=block.end_utc-static_cast<double>(block.size)/block.rate;
+                const bool retune=previous_generation!=block.generation&&
+                    previous_epoch==current_epoch&&previous_rate==block.rate;
                 const bool gap=previous_generation!=block.generation||previous_rate!=block.rate||
                     std::abs(first-next_utc)>0.25;
                 // A clock discontinuity can occur without a generation change.
                 std::shared_ptr<const SpectrumSnapshot> stale;
-                if(gap&&spectrum_snapshot&&spectrum_snapshot->generation==block.generation)
+                if(gap&&!retune)
                     stale.swap(spectrum_snapshot);
                 if(!gap)first=next_utc;
                 // Copy only the dial changes that intersect this capture block.
@@ -227,11 +245,22 @@ struct Monitor::Impl {
                 lock.unlock();
                 stale.reset();
                 if(dropped.load(std::memory_order_acquire))continue;
-                if(gap){detector.reset();history.clear();}
+                if(gap) {
+                    detector.reset();
+                    if(!retune)history.clear();
+                    else if(!history.empty()) {
+                        SpectrumRow marker;
+                        marker.fill(160);
+                        if(history.back()!=marker)history.push_back(marker);
+                    }
+                }
                 next_utc=first+static_cast<double>(block.size)/block.rate;
                 previous_generation=block.generation;
+                previous_epoch=current_epoch;
                 previous_rate=block.rate;
-                if(pieces.empty()) {detector.reset();history.clear();continue;}
+                // A block straddling a retune has no valid starting dial.
+                // Drop its audio, retaining the last complete display.
+                if(pieces.empty()) {detector.reset();continue;}
                 std::vector<Detection> events;
                 bool reset_spectrum=false;
                 std::size_t offset=0;
@@ -256,7 +285,7 @@ struct Monitor::Impl {
                     if(total>spectrum_history_rows)
                         history.erase(history.begin(),history.begin()+static_cast<std::ptrdiff_t>(total-spectrum_history_rows));
                     history.insert(history.end(),rows.begin(),rows.end());
-                    snapshot=std::make_shared<SpectrumSnapshot>(SpectrumSnapshot{block.generation,history});
+                    snapshot=std::make_shared<SpectrumSnapshot>(SpectrumSnapshot{current_epoch,history});
                 }
                 lock.lock();
                 if(!ready||block.generation!=generation||dropped.load(std::memory_order_acquire)) {
@@ -291,6 +320,7 @@ Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
 Monitor::~Monitor()=default;
 void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double dial_slope,const std::string& device) {
     auto& s=*impl_;
+    std::lock_guard control(s.control);
     std::lock_guard lock(s.mutex);
     if(s.detector_failed||(automatic&&s.radio_failed))return;
     if(!valid(p)||!std::isfinite(slope)||std::abs(slope)>1000.||
@@ -300,8 +330,9 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     }
     const bool new_window=device!=s.device||!s.requested||mode!=s.mode||automatic!=s.automatic||
         std::abs(slope-s.slope)>0.01||!same_window(p,s.desired);
-    if(new_window)s.boundary();
+    if(new_window)s.boundary(s.requested&&device==s.device&&automatic==s.automatic);
     const bool changed=new_window||!same(p,s.desired);
+    s.restore_on_stop=true;
     s.device=device;s.requested=true;s.mode=mode;s.automatic=automatic;s.desired=p;s.slope=slope;s.dial_slope=dial_slope;
     if(changed)++s.request;
     if(!automatic&&(!s.ready||!same(p,s.applied)||s.dials.empty()||s.dials.back().virtual_rate!=dial_slope))
@@ -311,12 +342,17 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     else if(automatic&&!s.ready&&new_window)s.state="Waiting for IC-7100 CI-V";
     s.wake.notify_all();
 }
-void Monitor::stop() {
+void Monitor::stop(bool restore_radio) {
     auto& s=*impl_;
-    std::lock_guard lock(s.mutex);
+    std::lock_guard control(s.control);
+    std::unique_lock lock(s.mutex);
+    s.restore_on_stop=restore_radio;
     s.requested=false;++s.request;s.boundary();
     s.state="Satellite listening is off";
     s.wake.notify_all();
+    // The GUI can give control back to another page as soon as we return.
+    // The serial worker owns all in-flight exchanges and the bounded restore.
+    s.wake.wait(lock,[&]{return !s.radio_owned||s.radio_failed||s.closing;});
 }
 void Monitor::audio(std::span<const float> samples,std::uint32_t rate) noexcept {
     auto& s=*impl_;
@@ -354,7 +390,7 @@ std::vector<SpectrumRow> Monitor::spectrum() const {
     {
         std::lock_guard lock(impl_->mutex);
         if(!impl_->dropped.load(std::memory_order_acquire)&&impl_->spectrum_snapshot&&
-           impl_->spectrum_snapshot->generation==impl_->generation)
+           impl_->spectrum_snapshot->display_epoch==impl_->display_epoch)
             snapshot=impl_->spectrum_snapshot;
     }
     return snapshot?snapshot->rows:std::vector<SpectrumRow>{};
@@ -368,7 +404,7 @@ struct Monitor::Impl {};
 Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
 Monitor::~Monitor()=default;
 void Monitor::tune(std::size_t,RigPlan,double,bool,double,const std::string&) {}
-void Monitor::stop() {}
+void Monitor::stop(bool) {}
 void Monitor::audio(std::span<const float>,std::uint32_t) noexcept {}
 std::vector<Reception> Monitor::take() {return {};}
 std::vector<SpectrumRow> Monitor::spectrum() const {return {};}

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/orbit.hpp"
 #include <memory>
 #include <span>
 
@@ -8,6 +9,15 @@ namespace datapump::satellite {
 
 // Spacecraft-frame RF center of the diagnostic receive window.
 double listening_center_hz(const Mode&);
+// Index of the active caller, constant for a complete scheduled transmission.
+unsigned traffic_peer(const Mode&,double utc,bool historical_digital=false);
+// Some active LEO intervals also have an independently moving second caller.
+bool concurrent_caller(const Mode&,double utc);
+// Illustrative availability at an instant, independent of whether anyone
+// is calling. Test the full interval when scheduling a transmission.
+bool simulated_relay_active(const Mode&,double utc);
+// Require uninterrupted simulated service for [utc, utc + duration).
+bool simulated_relay_covers(const Mode&,double utc,double duration);
 
 // All dials are true RF in Hz. Rates are positive for recession. The geometry
 // and dial describe the start of the block and may vary linearly within it.
@@ -25,6 +35,12 @@ struct TrafficFrame {
     double dial_rate_hz_s=0;
     // Enable the historically reported FO-29 digital experiment explicitly.
     bool historical_digital=false;
+    // The encoded CQ contains this sender's four-character Maidenhead grid.
+    Site sender{42.5,-71.,0};
+    unsigned peer=0;
+    double gain_db=0; // Receive antenna gain toward the satellite in dBi.
+    double uplink_range_km=0; // Zero uses the reference uplink.
+    bool auxiliary=false; // Additional relayed signal, no second noise or beacon.
 };
 
 // Offline synthetic 8 kHz USB receiver audio. The UTC sample grid determines

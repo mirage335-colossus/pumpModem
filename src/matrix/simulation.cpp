@@ -552,15 +552,26 @@ struct CaptureLevel {
 
 template<class Event, class Scale>
 std::vector<CaptureLevel> capture_levels(const std::vector<Event>& events, double rate,
-                                         SampleIndex samples, Scale scale) {
+                                         SampleIndex samples, Scale scale,
+                                         std::optional<double> data_origin = {}) {
     if (events.size() > simulation_interval_limit)
         throw std::invalid_argument("Too many Matrix simulation stress intervals");
     std::vector<CaptureLevel> levels;
     levels.reserve(events.size());
+    const auto boundary = [&](double seconds) {
+        if (!data_origin) return std::ceil(seconds * rate);
+        // Adjacent intervals can express a shared boundary as start + duration
+        // or as a single start. Avoid extending by a sample due to roundoff
+        // when adding the DATA origin lands almost exactly on the IQ grid.
+        const auto sample = (*data_origin + seconds) * rate;
+        const auto nearest = std::round(sample);
+        const auto tolerance = std::min(.25, 8 * std::numeric_limits<double>::epsilon() * std::abs(sample));
+        return std::abs(sample - nearest) <= tolerance ? nearest : std::ceil(sample);
+    };
     for (const auto& event : events) {
         const auto [start, duration] = event.interval;
-        const auto first = std::ceil(start * rate);
-        const auto after = std::ceil((start + duration) * rate);
+        const auto first = boundary(start);
+        const auto after = boundary(start + duration);
         if (!(start >= 0 && duration > 0 && first < after &&
               static_cast<long double>(after) <= static_cast<long double>(samples)))
             throw std::invalid_argument("Matrix simulation stress interval must cover at least one sample inside the capture");
@@ -2577,9 +2588,11 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
             throw std::length_error("Matrix SSB filter tail exceeds sample index range");
         output_count += tail;
     }
+    const auto data_arrival_seconds = (double(source.data_start) / iq_rate + settings.arrival_seconds) /
+        (streamed_source || declared ? 1. : clock_scale);
     const auto path_levels = capture_levels(settings.path_gains, iq_rate, output_count, [](const auto& event) {
         return event.gain_db ? amplitude_scale(*event.gain_db) : 0.;
-    });
+    }, settings.path_gains_from_data ? std::optional{data_arrival_seconds} : std::nullopt);
     const auto impulse_levels = capture_levels(endurance ? endurance_impulses : settings.impulses,
         iq_rate, output_count, [](const auto& event) {
         return amplitude_scale(event.excess_db);
@@ -2671,9 +2684,7 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     };
     std::optional<UtcTime> capture_utc;
     if (schedule.first_data_utc) {
-        const auto arrival_seconds = (double(source.data_start) / iq_rate + settings.arrival_seconds) /
-            (streamed_source || declared ? 1. : clock_scale);
-        capture_utc = simulation_capture_utc(settings, *schedule.first_data_utc, arrival_seconds,
+        capture_utc = simulation_capture_utc(settings, *schedule.first_data_utc, data_arrival_seconds,
                                              elapsed_capture(output_count - 1));
         receiver.set_capture_utc(*capture_utc);
     }

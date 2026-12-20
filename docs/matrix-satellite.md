@@ -33,45 +33,99 @@ ends it. This is a sustained transmit action for testing, independent of any
 text draft. Use a nonradiating setup to check levels and routing. Tracking,
 searching, and opening either subtab never start this action.
 
-**Listen only** starts a passive satellite survey. Set the station first, then
-choose **Auto** or pin one target. The button changes to **Stop listening**,
-which returns to **Map only**. In Live audio this releases satellite tuning
-and resumes the usual Matrix receive path. The survey itself never opens an
-audio output or keys a transmitter. The separate transmit controls remain
-operator actions. Check the actual radio dials and split after a survey.
+**Listen only** starts automatically when you enter Satellite. If Console is
+transmitting, listening waits until it finishes. Leaving the page or selecting
+**Map only** cancels the deferred start. Choose a station
+and leave **Auto** selected, or pin one target. **Stop listening** returns to
+**Map only** and stays off until you select another operation or re-enter the
+page. In Live audio it releases satellite tuning and resumes ordinary Matrix
+receive. A survey never opens an audio output or keys a transmitter.
+
+Leaving Satellite cancels its queued simulation, releases the satellite
+receiver and restores the preceding Matrix link controls. A transmission
+already under operator control keeps its configuration until it ends.
+The radio handoff is best effort. Check the actual radio dials and split.
+
+## Read the map and the list
+
+**Full screen map** can stretch the 2:1 map by up to 50% along either axis.
+The **Station** dropdown includes Austin, Cedar Park, New York, Purcellville,
+Amsterdam, London and other cities. These are approximate centers at zero
+height. Refine them for your station. Right-clicks still work and return the
+selection to map coordinates. In Simulation the second dropdown sets the
+**Simulated destination**. The default **Nearby** places a separate receiver
+three degrees of latitude toward the equator, about 330 km away.
+
+- **El** is the current local elevation. **High** counts hours to culmination
+  of the next local pass reaching **Excellent pass**, initially 60°. Change the
+  threshold without altering which satellites the radio can use. **Always**
+  indicates continuously visible qualifying geometry. **None** means no
+  qualifying peak in the cached six-to-seven-day forecast.
+- **10b** estimates one raw ten-bit word at the next common peak, including
+  automatic acquisition repeats, their gaps and default closing silence.
+  For Live audio the remote location is unknown, so this uses local return
+  geometry. A star means even that duration exceeds the predicted window.
+  **No path** means there is no shared peak in the forecast. **No fit**
+  means the planner found no supported waveform at the requested reserve.
+  **Off band** means the center falls outside that nominal transponder.
+  The two readouts can refer to different passes. A text or file transfer
+  usually takes more than one word.
+- Green map dots are centers of reported four-character Maidenhead grids
+  decoded in the previous 24 hours. They indicate potential coverage. An
+  FT report or free-text imitation of a grid cannot add a point. Nearby
+  stations can share a grid. Neither the grid nor satellite identity is verified.
 
 ## Try a pass without radio hardware
 
-1. Choose **Simulation** under **Matrix audio**. Right-click your position
-   on the map. For a reproducible type of geometry, try the area around
-   0° latitude and 26° east and select **QO-100 NB**. This example assumes
-   suitable microwave equipment at the simulated station.
-2. Choose **Sim speed**, then **Listen only**. Watch the date, UTC, target,
-   achieved rate, counters and simulated waterfall under **Pass and radio**.
-   Allow for quiet intervals. The example activity repeats on the scale of
-   minutes. The **Run simulation** button still runs a Matrix message test.
-3. Try **Auto** to follow passes, **Follow beacon** for a reference, or
-   **Search bands** to sample successive parts of the band. Return to **Map
-   only** for faster travel between passes. Selecting a different target,
-   site, radius or survey resets the listening session. Changing speed retains
-   the current signal history. Switching between Simulation and live audio
-   stops the survey and clears the diagnostic marks.
+1. Select **Simulation** under **Matrix audio**. On **Full screen map** try
+   Austin and **Nearby**, then **Back to Satellite**. Leave **Listen only**
+   running. In **Auto**, RS-44 and JO-97 are useful FT4 examples. Quiet
+   periods, weak passes and elevation-dependent fades are intentional.
+2. For an FT4 and FT8 exercise without waiting for a low-orbit pass, select
+   **QO-100 NB**, set the station near 0° latitude and 26° east, and try
+   **36 dB** antenna gain. This represents a directional microwave setup.
+   Compare with **0 dB** on the same geometry. QO-100 is very weak on an
+   omnidirectional receiver. Restore the station and gain afterward.
+3. Choose **1×, 10×, 100× or 1000×**. The clock starts at current UTC and
+   defaults to 10×. **Pass and radio** shows achieved speed, simulated date,
+   receiver counts, reported grids and modeled downlink residual in Hz/s.
+   A diagonal streak can also reflect the remote station, local oscillator,
+   a sweep or interference. The residual excludes these other effects.
+4. Try **Follow beacon** for a reference or **Search bands** to sweep. Use
+   **Map only** for fast travel between passes. Changing speed keeps history.
+   Changing receiver setup, site, radius, gain or target can start a new
+   listening session. Switching between Simulation and live audio clears
+   observations and starts a fresh passive session on this page.
 
-The clock starts at current UTC and defaults to **10×**, with settings from
-**1× to 1,000×**. The requested speed applies to orbital motion and simulated
-survey time. During reception the clock follows completed signal processing.
-It can run substantially slower than the selection. This preserves whole FT
-frames and periods of noise. The native worker processes synthetic USB audio
-at 8 kHz. Playback through speakers, microphone capture and radio control are
-unused. The ordinary Matrix message simulator has its own timing.
+During listening, completed signal processing sets the simulation clock.
+The native worker feeds synthetic 8 kHz USB audio through the detector,
+including silence and incomplete frames. A busy pass may run well below
+the target. No simulated signal is played over the speakers, supplied to
+the serial port or used for a saved orbit correction.
 
-The example includes FT4 on RS-44, JO-97, AO-73 and QO-100, with FT8 on
-QO-100 and occasionally RS-44. Pinning FO-29 and choosing **Listen only**
-in Simulation adds a **historical** FT4/FT8 example. Automatic FO-29 traffic
-uses SSB and CW. This scenario makes no statement about present permission
-to transmit. Traffic, propagation and interference are synthetic. A simulated
-mark is labeled in the list and never enters saved observations or orbit fits.
-See the [scenario, replay and limitations](../_ref/satellite/Astra-6.3/regional-simulation.md).
+The scenario includes FT4 on RS-44, JO-97, AO-73 and QO-100, with FT8 on
+QO-100 and occasionally RS-44. AO-73 digital activity is an illustrative
+test with weaker supporting evidence. Pinning FO-29 and choosing **Listen
+only** adds a **historical** FT4/FT8 example. Automatic FO-29 traffic uses
+SSB and CW. The simulator cannot establish permission or current activity.
+See [pass replay and limits](../_ref/satellite/Astra-6.3/pass-replay.md).
+
+### Send a simulated Matrix message
+
+Use a short text such as “Hi”, then **Run simulation**. This reserves the
+virtual radio. The scheduler looks for one continuous window with both
+stations at least 5° above the horizon, a supported waveform and room for
+the complete draft. It tries enabled modes or just the pinned one. An
+excellent local pass is not required. For an easier test, try RS-44 with
+**18 dB** gain and **8 dB** reserve. These settings are for a simulation.
+
+The clock advances to the chosen UTC opening and through the whole train.
+**Cancel** releases a queued attempt. At the end the clock holds while
+the native Matrix receiver scores the simulated capture. Replay shows
+that earlier capture. The prior listening operation resumes. A forecast
+alone cannot create a successful receive. If no window fits, check the
+selected stations, enabled modes, predicted elements, draft length and
+link settings. This scheduler does not queue or initiate a live transmission.
 
 ## Set up the station
 
@@ -84,23 +138,26 @@ See the [scenario, replay and limitations](../_ref/satellite/Astra-6.3/regional-
    serial port and select **IC-7100 USB**. Common port names include
    `/dev/ttyUSB0` and `COM4`. Select the radio's CI-V USB port, configured for
    address `88h`, 19200 baud and 8N1. The control uses CI-V commands 25 and 26
-   and requires supporting firmware such as 1.10.
+   and requires supporting firmware such as 1.10. Start in VFO mode and
+   keep the radio in receive during setup and handoff.
 3. Configure the radio's DATA OFF modulation input for USB audio as appropriate
    for your station. Verify the selected audio devices and levels on Console.
    Disable RTS/DTR keying on the serial port. Some drivers can change these
    lines on opening a port. Check the station in a nonradiating setup first.
-   Satellite control sets VFO frequencies, modes and split. It sends no PTT
-   command and does not set physical RF output power.
+   Satellite control sets VFO frequencies, modes and split. It queries
+   transmit status, never commands PTT and does not set physical RF power.
 4. For QO-100, enter the actual low-side RX and TX converter oscillator
    frequencies in Hz. Zero means direct RF. The IC-7100 alone cannot cover the
    microwave links. Check converter sign, frequency limits, full-duplex
    monitoring and current band-plan restrictions before using the mode.
 
 The antenna gain, TX power and margin menus default to **0 dB**, **40 W** and
-**13 dB**. These values feed the Matrix link estimate while tracking. Gain is
-credited once against the pre-track Console path loss. TX power is a declared
-budget value. Set the radio's actual output separately. Tracking restores the
-previous Console values when you return to Map only or leave Matrix. If Radio
+**13 dB**. The [two-leg budget](../_ref/satellite/Astra-6.3/pass-link-budget.md)
+uses both slant ranges, actual nominal frequencies, a low-elevation allowance
+and a finite per-signal relay gain with a power cap. Gain is in dBi at each
+ground end. Passive simulation applies it to the local receiver only. TX power
+is a declared budget value. Set the radio's actual output separately. Leaving
+tracking restores Console settings. If Radio
 calibration is enabled, the declared TX power also influences the existing
 calibrated audio scaling. Verify the actual station output. The
 [IC-7100 specifications](https://www.icomjapan.com/lineup/products/129/)
@@ -150,9 +207,12 @@ QO-100 when the configured conversion leaves the dials outside radio coverage.
 **Track Matrix** calculates the uplink and downlink dials with signed Doppler
 correction and configures Matrix's nominal channel. Select Live audio for
 actual radio control and capture. The Matrix link planner uses its HF best
-spread and IC-7100 oscillator assumptions. Check the Console loss and noise
-settings for your station. Controls managed by tracking become read-only on
-Console while that plan is active. Inverting relays use LSB transmit
+spread and IC-7100 oscillator assumptions. The footer displays an estimate
+in dB-Hz and a margin in dB. The rate can stay fixed for a range of levels.
+Live tracking holds the accepted waveform during reception as slant range
+changes. Its margin can change without restarting acquisition. A new relay
+or explicit change of budget can trigger a new plan. If a declaration is
+rejected, check the warning and verify the radio before use. Inverting relays use LSB transmit
 and USB receive to preserve tone order. Noninverting plans use USB for both.
 The automatic uplink offset selects the catalog's default channel, including a
 digital-segment candidate for QO-100. An explicit offset is measured in Hz
@@ -172,12 +232,13 @@ often. **Follow beacon** requires a cataloged reference frequency.
 During live surveys Matrix message decoding pauses. The waterfall shows
 roughly 305–2,750 Hz of the detector's audio spectrum. Each 128 ms row shows
 power relative to the median bin in that row, with newest at the top.
-Retunes across windows and audio gaps clear the history. Return to
+A horizontal separator marks a retune on the same receiver. Audio gaps,
+clock discontinuities and changes of source can clear history. Return to
 **Track Matrix** for the Matrix message receiver and its normal waterfall.
 
 The list uses a red **X** for unconfirmed, a yellow **+** for excess power and
 a green **+** for an FT4 or FT8 decode near the predicted band. Evidence
-expires after 15 minutes on the active clock. The dB value for a power hit
+expires after 24 hours on the active clock. The displayed time is UTC. The dB value for a power hit
 compares a tracked spectral peak with the median in-band bin. It does not
 measure absolute RF power or a WSJT-X signal report. The power counter counts
 observations, so one sustained carrier can contribute many hits.
@@ -232,8 +293,12 @@ Internet download or remote radio daemon
 is required or provided by the Satellite feature. Check the serial status,
 actual dial readback and audio before transmitting. A readback confirms a
 setting reported by the radio. It cannot verify RF accuracy, filter response or
-settling time. Stopping tracking does not restore the radio's previous VFOs
-or split state. Sample timestamps are affected by audio buffering and the
+settling time. Before tuning, the controller reads both VFOs, mode, DATA,
+filters and split. When releasing the port it attempts to restore the fields
+it changed and reads them back. It skips unsafe restoration if it cannot
+verify ownership or RX state, if Matrix TX interrupts a survey, or if the
+station changed the controls. A disconnect or partial write can leave the
+radio in an intermediate state. Check the dials manually after any fault. Sample timestamps are affected by audio buffering and the
 computer clock. Frequent CAT changes may interrupt reception or alter phase.
 
 An omnidirectional antenna has direction-dependent gain and can have deep

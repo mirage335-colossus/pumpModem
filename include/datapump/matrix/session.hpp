@@ -106,7 +106,8 @@ struct SimulationTuningReport {
 };
 
 struct SimulationInterval {
-    // Nominal receive time measured from the first IQ sample.
+    // Nominal receive time from the first IQ sample, unless the enclosing
+    // setting explicitly chooses the first DATA arrival as its origin.
     double start_seconds = 0, duration_seconds = 0;
 };
 
@@ -222,6 +223,9 @@ struct Simulation {
     std::optional<std::uint64_t> fhss_loss_fixture_seed{};
     std::optional<CarrierSettings> carrier{};
     SsbFilter ssb_filter = SsbFilter::off;
+    // Offset path_gains (only) from nominal first DATA arrival. This includes
+    // any Helper lead and propagation delay already in the capture timeline.
+    bool path_gains_from_data = false;
 };
 
 struct SessionUpdate {

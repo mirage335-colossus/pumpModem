@@ -19,9 +19,9 @@ void check(bool ok,const char* message) {if(!ok)throw std::runtime_error(message
 // Independent continuous-phase FSK stimulus, with a known linear Doppler
 // ramp. The encoder supplies the actual CRC and FEC symbols. Rectangular
 // symbol frequency pulses make this a DSP test, not a channel qualification.
-std::vector<float> signal(bool ft4,int fs,double slope) {
+std::vector<float> signal(bool ft4,int fs,double slope,const char* message="CQ K1ABC FN42",bool free_text=false) {
     ftx_message_t msg{};
-    check(ftx_message_encode(&msg,nullptr,"CQ K1ABC FN42")==FTX_MESSAGE_RC_OK,"encode");
+    check((free_text?ftx_message_encode_free(&msg,message):ftx_message_encode(&msg,nullptr,message))==FTX_MESSAGE_RC_OK,"encode");
     std::vector<std::uint8_t> tones(ft4?105:79);
     if(ft4)ft4_encode(msg.payload,tones.data());else ft8_encode(msg.payload,tones.data());
     const int period=ft4?fs*48/1000:fs*160/1000;
@@ -38,8 +38,8 @@ std::vector<float> signal(bool ft4,int fs,double slope) {
     }
     return pcm;
 }
-void decode(bool ft4,int fs,double slope) {
-    const auto pcm=signal(ft4,fs,slope);
+void decode(bool ft4,int fs,double slope,const char* message="CQ K1ABC FN42",bool free_text=false,bool expect_grid=true) {
+    const auto pcm=signal(ft4,fs,slope,message,free_text);
     satellite::Detector detector;
     std::vector<satellite::Detection> events;
     constexpr double epoch=1800000000.;
@@ -55,6 +55,9 @@ void decode(bool ft4,int fs,double slope) {
     check(std::abs(it->utc-(epoch+midpoint))<.35,"FT timestamp is not waveform midpoint");
     check(std::abs(it->audio_hz-(1200+slope*midpoint))<15,"FT audio frequency not restored");
     check(std::isnan(it->snr_db),"FT SNR must remain unknown");
+    check(it->qth.has_value()==expect_grid,"incorrect FT grid presence");
+    if(expect_grid)check(std::abs(it->qth->latitude_deg-42.5)<1e-9 &&
+                         std::abs(it->qth->longitude_deg+71)<1e-9,"incorrect FT grid center");
 }
 void virtual_dial() {
     const auto pcm=signal(true,48000,2);
@@ -81,7 +84,7 @@ void power_and_reset() {
     auto out=detector.push(pcm,fs,epoch,0);
     auto it=std::find_if(out.begin(),out.end(),[](auto e){return e.kind==satellite::Detection::power&&std::abs(e.audio_hz-1000)<10;});
     check(it!=out.end(),"persistent spectral peak missing");
-    check(it->snr_db>10&&it->utc>epoch&&it->utc<epoch+1,"power evidence metadata");
+    check(it->snr_db>10&&it->utc>epoch&&it->utc<epoch+1&&!it->qth,"power evidence metadata");
     std::fill(pcm.begin(),pcm.end(),0);
     out=detector.push(pcm,fs,epoch+5,0);
     check(out.empty(),"silence after discontinuity produced evidence");
@@ -172,7 +175,11 @@ void timed_api() {
 }
 int main() {
     try {
-        power_and_reset();spectrum_history();timed_api();decode(true,48000,-12);decode(false,8000,8);virtual_dial();independent_capture(true);independent_capture(false);bank_rollover();
+        power_and_reset();spectrum_history();timed_api();decode(true,48000,-12);decode(false,8000,8);
+        decode(true,8000,0,"CQ K1ABC FN42",true,false); // Free text can resemble a standard grid.
+        decode(false,8000,0,"K1ABC W9XYZ RR73",false,false);
+        decode(true,8000,0,"K1ABC W9XYZ -12",false,false);
+        virtual_dial();independent_capture(true);independent_capture(false);bank_rollover();
         std::cout<<"satellite detector checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

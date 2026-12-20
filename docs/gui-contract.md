@@ -285,9 +285,14 @@ corner. Matrix text, file, transmit noise and waterfall controls remain
 on the page. Repeated right-clicks near the station change its radius.
 Present new moving-map revisions on the same poll so that right-clicks
 continue to address the displayed map during accelerated playback.
-**Listen only** uses input capture for live surveys and a local synthetic
-audio worker for simulated surveys. Changing between the two stops the
-survey and clears its evidence. Passive simulation and direct serial
+**Listen only** starts on entry. It uses input capture for live surveys and
+a local synthetic audio worker for simulated surveys. Switching sources
+clears evidence and starts a new passive session. Leaving the page cancels
+a queued simulated pass and releases its tuning and Matrix declarations.
+The expanded map uses the same projection for clicks, tracks, footprints
+and decoded grid dots, with up to 50% stretch. Station and simulated
+destination selectors are local. A simulated send waits for shared
+visibility and its actual train duration before scoring the capture. Passive simulation and direct serial
 control require a supported native build. See the
 [Satellite operating guide](matrix-satellite.md) for the supported workflows
 and their limits. Selecting Matrix opens Console, which presents the

@@ -40,11 +40,12 @@ struct MapRect {
     double px(double lon) const {return x+(lon+180.)*(w-1)/360.;}
     double py(double lat) const {return y+(90.-lat)*(h-1)/180.;}
 };
-MapRect layout(unsigned width,unsigned height) {
+MapRect layout(unsigned width,unsigned height,bool expanded=false) {
     if(width<4||height<4||width>max_extent||height>max_extent)return {};
     const unsigned margin=std::min({12u,width/12,height/12});
-    const unsigned w=std::min(width-2*margin,2*(height-2*margin));
-    const unsigned h=std::min(height-2*margin,w/2);
+    // Allow up to 50% stretch along either axis on the expanded map.
+    const unsigned w=std::min(width-2*margin,(expanded?3u:2u)*(height-2*margin));
+    const unsigned h=std::min(height-2*margin,expanded?w*3/4:w/2);
     if(w<2||h<2)return {};
     return {(width-w)/2,(height-h)/2,w,h};
 }
@@ -114,12 +115,12 @@ private:
 };
 }
 
-MapViewport map_viewport(unsigned width,unsigned height) {
-    const auto r=layout(width,height);
+MapViewport map_viewport(unsigned width,unsigned height,bool expanded) {
+    const auto r=layout(width,height,expanded);
     return {r.x,r.y,r.w,r.h};
 }
-std::optional<MapPoint> map_location(unsigned x,unsigned y,unsigned width,unsigned height) {
-    const auto r=layout(width,height);
+std::optional<MapPoint> map_location(unsigned x,unsigned y,unsigned width,unsigned height,bool expanded) {
+    const auto r=layout(width,height,expanded);
     if(!r.w||x<r.x||x-r.x>=r.w||y<r.y||y-r.y>=r.h)return {};
     return MapPoint{90.-180.*(y-r.y)/(r.h-1),-180.+360.*(x-r.x)/(r.w-1)};
 }
@@ -144,9 +145,9 @@ std::optional<std::size_t> map_hit(std::span<const MapPoint> points,unsigned x,u
     return best;
 }
 
-BitmapSource world_map(std::vector<MapPoint> points) {
+BitmapSource world_map(std::vector<MapPoint> points,bool expanded) {
     if(points.size()>max_points)points.resize(max_points);
-    return BitmapSource([points=std::move(points)](const BitmapRequest& request,const BitmapSink& sink,bool preference) {
+    return BitmapSource([points=std::move(points),expanded](const BitmapRequest& request,const BitmapSink& sink,bool preference) {
         const auto& d=request.damage;
         if(!request.width||!request.height||!d.width||!d.height||
            d.x>=request.width||d.y>=request.height)return;
@@ -156,7 +157,7 @@ BitmapSource world_map(std::vector<MapPoint> points) {
         const unsigned height=std::min(d.height,request.height-d.y);
         const bool color=preference&&request.supports_rgb24&&!request.monochrome;
         const auto format=request.monochrome?PixelFormat::mono1:color?PixelFormat::rgb24:PixelFormat::gray8;
-        const auto rect=layout(request.width,request.height);
+        const auto rect=layout(request.width,request.height,expanded);
         const auto pins=markers(points,rect);
         std::vector<unsigned char> row(pixel_row_bytes(width,format));
         std::vector<float> coverage(width);

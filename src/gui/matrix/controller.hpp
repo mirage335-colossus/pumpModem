@@ -23,9 +23,11 @@ public:
     Controller(std::function<bool()> acquire_audio,
                std::function<std::optional<datapump::Crypto>()> selected_key = {},
                bool simulation_only = false,
-               std::function<std::shared_ptr<const ResourceHistory>()> resource_history = {});
+               std::function<std::shared_ptr<const ResourceHistory>()> resource_history = {},
+               std::function<double()> satellite_clock = {});
     ~Controller();
     void selected(bool);
+    void satellite_page(bool);
     bool private_ready() const;
     void set_shellcode_mode(bool);
     void key_changed(bool was_private);
@@ -44,7 +46,7 @@ public:
     void set_capture_observer(audio::CaptureMonitor observer);
     void poll(bool satellite_visible=false);
     bool satellite_owns(ui::Field) const;
-    void satellite_click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right);
+    void satellite_click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right,bool expanded=false);
     void close();
     bool ready_to_close() const;
     bool active() const;
@@ -67,7 +69,7 @@ public:
     std::optional<double> observer_time_ratio() const;
     void report_error(std::string);
     std::uint64_t revision() const;
-    BitmapSource bitmap(ui::Bitmap) const;
+    BitmapSource bitmap(ui::Bitmap,bool expanded=false) const;
     std::uint64_t bitmap_revision(ui::Bitmap) const;
     std::string bitmap_caption(ui::Bitmap, unsigned width = 640) const;
     std::string bitmap_title(ui::Bitmap) const;

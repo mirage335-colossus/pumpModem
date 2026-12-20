@@ -1,0 +1,84 @@
+#include "../src/gui/matrix/satellite_link.hpp"
+#include "datapump/matrix/message.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+using namespace datapump;
+using namespace datapump::gui::matrix_ui;
+void check(bool ok,const char* message) {
+    if(!ok)throw std::runtime_error(message);
+}
+const satellite::Mode& mode(int id) {
+    const auto modes=satellite::catalog();
+    const auto it=std::ranges::find(modes,id,&satellite::Mode::norad);
+    if(it==modes.end())throw std::runtime_error("Missing mode");
+    return *it;
+}
+satellite::Position path(double range,double elevation) {
+    return {0,0,0,0,elevation,range,0};
+}
+void budget() {
+    const auto& rs=mode(44909);
+    const auto reference=path(1000,45),distant=path(2000,45),horizon=path(2000,0);
+    const auto x=satellite_cn0(rs,reference,reference,{});
+    check(std::abs(x-33.38)<.01,"LEO reference budget or RF units changed");
+    const auto weak=satellite_cn0(rs,distant,reference,{});
+    check(std::abs((x-weak)-6.0206)<.001,"unsaturated uplink failed to track inverse-square power");
+    check(std::abs(satellite_cn0(rs,reference,reference,{10})-weak)<1.e-9,
+          "a fourfold power reduction should match doubling the unsaturated uplink range");
+    check(std::abs(x-satellite_cn0(rs,reference,distant,{})-6.0206)<.001,
+          "downlink range not charged");
+    const auto strong=satellite_cn0(rs,path(500,45),reference,{});
+    check(strong>x&&strong-x<.01,"output cap or forwarded uplink noise missing");
+    check(satellite_cn0(rs,reference,reference,{40,3})>x+2.99,"antenna gain missing");
+    check(satellite_cn0(rs,reference,path(1000,5),{})<x-4,"low angle allowance missing");
+    check(satellite_cn0(rs,horizon,reference,{})< -1.e6&&
+          satellite_cn0(rs,reference,horizon,{})< -1.e6,"path through the Earth");
+    const auto unavailable=satellite_link(rs,reference,horizon,{});
+    check(!unavailable.plan.fits&&!unavailable.ten_seconds,"unavailable path quoted as usable");
+    const auto geo=path(38000,30);
+    check(std::abs(satellite_cn0(mode(43700),geo,geo,{})+27.82)<.01,"microwave transfer reference");
+}
+void planning() {
+    const auto& rs=mode(44909);
+    const auto high=path(1300,75),low=path(2100,10);
+    const auto quote=satellite_link(rs,high,high,{});
+    check(quote.inputs.path_loss_db==quote.path_loss_db&&quote.inputs.reserve_db==13&&
+          quote.inputs.shift_oscillator=="ic-7100"&&quote.inputs.spread=="hf-best","satellite declarations");
+    check(quote.plan.fits&&quote.plan.margin_db>=13&&quote.plan.cn0_db_hz<=quote.cn0_db_hz&&
+          quote.cn0_db_hz-quote.plan.cn0_db_hz<1,"conservative equivalent C/N0");
+    const auto strong=satellite_link(rs,high,high,{40,16},500);
+    check(strong.plan.fits&&strong.plan.profile.fsk_rate_hz()>quote.plan.profile.fsk_rate_hz()&&
+          strong.ten_seconds<quote.ten_seconds,"Auto did not respond to the improved satellite path");
+    check(strong.plan.profile.absolute_carrier_hz==rs.uplink_hz+500,"offset omitted from profile");
+    const auto shifted=satellite_link(rs,high,high,{},500);
+    check(shifted.plan.profile.absolute_carrier_hz==rs.uplink_hz+500,"cache lost RF carrier");
+    const auto weak=satellite_link(rs,low,low,{});
+    check(!weak.plan.fits&&!weak.ten_seconds,"inadequate energy quoted as a usable duration");
+    const auto relaxed=satellite_link(rs,high,high,{40,0,3});
+    check(relaxed.plan.fits&&relaxed.ten_seconds<quote.ten_seconds,"requested margin ignored");
+    const auto& p=quote.plan.profile;
+    const auto raw=matrix::encode_message(matrix::MessageKind::raw_bits,std::array<std::uint8_t,10>{});
+    check(raw.size()==1&&quote.ten_seconds==p.word_offset(0,2)/double(p.iq_rate_hz()),"raw word or closure duration");
+    const auto train=matrix::acquisition_train(raw,2,2);
+    check(satellite_airtime(p,raw.size(),2,2,137)==satellite_airtime(p,train.size(),0,2,137)&&
+          satellite_airtime(p,train.size(),0,2,137)==p.word_offset(137,train.size()+2)/double(p.iq_rate_hz()),
+          "acquisition and quiet slots must be counted exactly once");
+}
+}
+int main() {
+    try {
+        budget();
+        planning();
+        std::cout<<"Satellite link checks passed\n";
+        return 0;
+    } catch(const std::exception& e) {
+        std::cerr<<e.what()<<'\n';
+        return 1;
+    }
+}

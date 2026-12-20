@@ -1,5 +1,6 @@
 #include "datapump/satellite/simulation.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -28,6 +29,7 @@ SurveySetup setup() {
     s.enabled.resize(catalog().size());
     s.enabled[2]=true;
     s.operation="listen";
+    s.gain_db=36; // The microwave fixture assumes a pointed dish.
     return s;
 }
 void selection() {
@@ -68,7 +70,96 @@ void scene() {
     check(x.ft4==y.ft4&&x.ft8==y.ft8&&x.power==y.power&&x.rows==y.rows,
           "deterministic replay");
     check(x.evidence[2]&&x.evidence[2]->kind!=Detection::power,"decoded evidence");
+    check(x.locations.size()>=2&&x.locations.size()<=3&&
+          std::ranges::is_sorted(x.locations,{},&Detection::utc),"lost or duplicate decoded grids");
     check(!x.rows.empty()&&x.rows.size()<=spectrum_history_rows,"bounded spectrum");
+    auto omni=config;
+    omni.gain_db=0;
+    SurveyScene weak(omni,epoch);
+    for(int i=0;i<32*8;++i)weak.step();
+    check(!weak.state().ft4&&!weak.state().ft8&&weak.state().locations.empty(),
+          "microwave signal survived the missing dish gain");
+}
+void ordinary_pass() {
+    // Austin, actual bundled 20 December 2026 JO-97 geometry, automatic
+    // selection. The old ten-minute schedule produced only power here.
+    auto s=setup();
+    s.site={30.2672,-97.7431,0};
+    s.gain_db=0;
+    s.enabled.assign(catalog().size(),true);
+    SurveyScene scene(s,1797738990.);
+    for(int i=0;i<16*8;++i)scene.step();
+    const auto& result=scene.state();
+    check(result.selection.index==1&&result.ft4>=2&&result.power>0,"ordinary LEO reception");
+    check(result.evidence[1]&&result.evidence[1]->kind==Detection::ft4,
+          "power overwrote a fresh decode");
+    check(result.locations.size()>=2,"lost between-poll decoded stations");
+    for(const auto& d:result.locations) {
+        check(d.qth.has_value()&&d.kind==Detection::ft4,"unverified map point");
+        auto at=[&](double lat,double lon){return d.qth->latitude_deg==lat&&d.qth->longitude_deg==lon;};
+        check(at(27.5,-101)||at(31.5,-101)||at(34.5,-93),"grid did not match sender");
+    }
+}
+void drift() {
+    // The only change is along-track error. A direct CW beacon avoids
+    // confusing residual uplink motion with downlink prediction error.
+    auto s=setup();
+    const auto& fo=s.orbits.at(24278);
+    const auto overhead=fo.at(epoch+50,{});
+    check(overhead.has_value(),"FO-29 fixture unavailable");
+    s.site={overhead->latitude_deg,overhead->longitude_deg,0};
+    s.radius_miles=0;
+    s.operation="beacon";
+    s.gain_db=10;
+    s.enabled.assign(catalog().size(),false);
+    s.enabled[6]=true;
+    SurveyScene aged(s,epoch);
+    s.aging=false;
+    SurveyScene exact(s,epoch);
+    const auto offset=simulated_orbit_error(fo,epoch);
+    check(std::abs(offset.shift_seconds)>2&&std::abs(offset.shift_seconds)<=12&&
+          simulated_orbit_error(fo,fo.epoch_utc()).shift_seconds==0&&
+          simulated_orbit_error(s.orbits.at(43700),epoch).shift_seconds==0,
+          "age model did not respect epoch or GEO");
+    for(int i=0;i<80;++i) {
+        aged.step();exact.step();
+        check(aged.state().rx_hz==exact.state().rx_hz,"truth leaked into the dial");
+    }
+    const auto& a=aged.state();
+    const auto& b=exact.state();
+    check(a.residual_hz_s>1&&std::abs(b.residual_hz_s)<1e-6,"modeled residual slew");
+    check(a.power&&b.power&&!a.ft4&&!a.ft8&&a.locations.empty(),"invalid beacon evidence");
+    // Measure the spectral ridge in the rendered waterfall, excluding the
+    // quiet portions of the keyed waveform. One bin is 7.8125 Hz.
+    auto ridge=[](const SurveyState& state,bool tail) {
+        check(state.rows.size()>=40,"short beacon waterfall");
+        double bins=0;
+        int count=0;
+        for(std::size_t i=0;i<20;++i) {
+            const auto& row=state.rows[tail?state.rows.size()-1-i:i];
+            const auto it=std::ranges::max_element(row);
+            if(*it>150){bins+=it-row.begin();++count;}
+        }
+        check(count>=8,"weak beacon fixture");
+        return bins/count;
+    };
+    check(ridge(a,true)-ridge(a,false)>1&&std::abs(ridge(b,true)-ridge(b,false))<.5,
+          "aged orbit did not shift the actual waterfall ridge");
+}
+void retune() {
+    auto s=setup();
+    s.operation="scan";
+    SurveyScene scene(s,epoch+38);
+    for(int i=0;i<16;++i)scene.step();
+    const auto before=scene.state();
+    scene.step();
+    const auto& after=scene.state();
+    check(!before.rows.empty()&&std::abs(before.rx_hz-after.rx_hz)>1000,"retune fixture");
+    SpectrumRow separator;
+    separator.fill(160);
+    check(after.rows.size()>before.rows.size()&&
+          std::equal(before.rows.begin(),before.rows.end(),after.rows.begin())&&
+          after.rows[before.rows.size()]==separator,"retune dropped old spectrum or separator");
 }
 void horizon() {
     auto s=setup();
@@ -133,6 +224,22 @@ void threaded() {
     } while(steady_clock::now()<deadline);
     check(state.utc==epoch+40,"worker did not reach requested budget");
     check(state.ft4>0&&state.ft8>0,"worker skipped decoded traffic");
+    const auto ceiling=epoch+42.124;
+    simulation.advance(.1,1000,ceiling);
+    do {
+        state=simulation.advance(0,1000,ceiling);
+        if(state.utc>=epoch+42)break;
+        std::this_thread::sleep_for(milliseconds(5));
+    } while(steady_clock::now()<deadline);
+    check(state.utc==epoch+42&&state.error.empty(),"worker exceeded the path boundary");
+    check(simulation.advance(.1,1000,epoch+40).utc==epoch+42,"late ceiling rewound observations");
+    simulation.advance(.001,1000);
+    do {
+        state=simulation.advance(0,1000);
+        if(state.utc>=epoch+43)break;
+        std::this_thread::sleep_for(milliseconds(5));
+    } while(steady_clock::now()<deadline);
+    check(state.utc==epoch+43,"worker retained budget past the path boundary");
     // Destructor also cancels a pending accelerated interval.
     {
         SurveySimulation cancelled(s,epoch);
@@ -144,6 +251,9 @@ int main() {
     try {
         selection();
         scene();
+        ordinary_pass();
+        drift();
+        retune();
         horizon();
         threaded();
         std::cout<<"Satellite simulation checks passed\n";

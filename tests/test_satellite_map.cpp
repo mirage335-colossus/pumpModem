@@ -134,6 +134,40 @@ int main() {
             const auto [px,py]=project(90-degrees,lon,w,h);
             check(difference_near(pole,pole_point,px,py)>60,"Polar radius missing");
         }
+        // The expanded projection is shared by coastlines, overlays and input.
+        constexpr unsigned ew=1000,eh=300;
+        const auto normal=legacy_ui::map_viewport(ew,eh);
+        const auto expanded=legacy_ui::map_viewport(ew,eh,true);
+        check(expanded.width>normal.width&&expanded.width<=3*expanded.height,
+              "Expanded aspect ratio outside limits");
+        const auto tall=legacy_ui::map_viewport(450,650,true);
+        check(tall.height>tall.width/2&&tall.height<=tall.width*3/4,"Expanded vertical stretch");
+        auto project_expanded=[&](double lat,double lon) {
+            return std::pair{unsigned(std::lround(expanded.x+(lon+180)*(expanded.width-1)/360.)),
+                             unsigned(std::lround(expanded.y+(90-lat)*(expanded.height-1)/180.))};
+        };
+        for(const Site s:{Site{35,-80,0},Site{-30,130,0},Site{90,180,0},Site{-90,-180,0}}) {
+            const auto [px,py]=project_expanded(s.latitude_deg,s.longitude_deg);
+            const auto back=satellite_site(px,py,ew,eh,true);
+            check(back&&std::abs(back->latitude_deg-s.latitude_deg)<.5&&
+                  std::abs(back->longitude_deg-s.longitude_deg)<.5,"Expanded site roundtrip");
+        }
+        const auto [ex,ey]=project_expanded(35,-80);
+        check(satellite_hit(sats,ex,ey,ew,eh,true)==0,"Expanded satellite hit");
+        const std::array<Site,2> decoded{{{0,0,0},{std::numeric_limits<double>::quiet_NaN(),0,0}}};
+        auto expanded_source=satellite_map(sats,Site{0,179,0},500,decoded,true);
+        const auto expanded_image=render(expanded_source,ew,eh,PixelFormat::rgb24,false);
+        const auto [cx,cy]=project_expanded(0,0);
+        check(rgb(expanded_image,cx,cy)==std::array<int,3>{71,224,129},"Decoded station dot missing");
+        for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1})
+            check(render(expanded_source,ew,eh,format,false).pixels()==
+                  render(expanded_source,ew,eh,format,true).pixels(),"Expanded partial repaint mismatch");
+        // A local reported grid is only a few pixels from the station.
+        const std::array<Site,1> local{{{31.5,-101,0}}};
+        const auto nearby=render(satellite_map({},Site{30.2672,-97.7431,0},5,local),
+                                 535,260,PixelFormat::rgb24,false);
+        const auto [near_x,near_y]=project(31.5,-101,535,260);
+        check(rgb(nearby,near_x,near_y)==std::array<int,3>{71,224,129},"Station hid nearby FT grid");
         bool rejected=false;
         try {source.paint({20000,20,{0,0,1,1}},[](unsigned,unsigned,PixelBlock){});}
         catch(const std::invalid_argument&) {rejected=true;}

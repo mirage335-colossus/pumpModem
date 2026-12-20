@@ -29,6 +29,9 @@ Selection select_window(std::span<const Candidate>,double utc,bool scan,
 // correction stays unchanged. This offset only affects the listening dial.
 double listening_offset(double uncertainty_hz,double utc);
 
+// Synthetic along-track error for both links, independent of fitted corrections.
+Adjustment simulated_orbit_error(const Orbit&,double utc);
+
 struct SurveySetup {
     Site site;
     unsigned radius_miles=5;
@@ -37,12 +40,22 @@ struct SurveySetup {
     std::string operation;
     std::map<int,Orbit> orbits;
     std::map<int,Adjustment> adjustments;
+    // Illustrative age-dependent along-track error on the synthetic path.
+    // Disable for comparison with an exact parent orbit.
+    bool aging=true;
+    // Receive antenna gain toward the spacecraft (dBi).
+    double gain_db=0;
 };
 struct SurveyState {
     double utc=0;
     Selection selection;
     double rx_hz=0;
+    // Simulated downlink-only frequency slope relative to the virtual dial.
+    // Excludes uplink, LO drift and modulation. Zero while idle.
+    double residual_hz_s=0;
     std::vector<std::optional<Detection>> evidence;
+    // Latest decode per reported grid, in time order, up to 64 in 24 h.
+    std::vector<Detection> locations;
     std::vector<SpectrumRow> rows;
     std::uint64_t ft4=0,ft8=0,power=0;
     std::string error;
@@ -67,7 +80,9 @@ class SurveySimulation {
 public:
     SurveySimulation(SurveySetup,double start_utc);
     ~SurveySimulation();
-    SurveyState advance(double wall_seconds,unsigned speed);
+    // A ceiling limits the requested budget to whole 125 ms steps. Supply it
+    // before a run-up to a path boundary. Already executed steps cannot rewind.
+    SurveyState advance(double wall_seconds,unsigned speed,std::optional<double> until_utc={});
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

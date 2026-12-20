@@ -156,7 +156,7 @@ Control suite_activity(Slot slot,Bitmap bitmap,const char* label,const char* hel
 }
 }
 bool owns(Field field) {
-    return (field>=Field::satellite_operation&&field<=Field::satellite_import)||
+    return (field>=Field::satellite_operation&&field<=Field::satellite_excellent)||
            (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
@@ -229,21 +229,23 @@ void add_satellite_screen(std::vector<Control>& controls) {
     auto action=[&](C cmd,int x,int y,int width) {shared(F::count,cmd,{x,y,width,28});};
     auto input=[&](F field,int x,int width) {shared(field,C::none,{x,373,width,28});};
 
-    setting(Kind::choice,F::satellite_operation,{0,22,150,28},"Operation",
+    setting(Kind::choice,F::satellite_operation,{0,22,142,28},"Operation",
         "Track follows a pass. Search sweeps the receive bands. Beacon follows a direct reference. No operation keys the radio.");
-    setting(Kind::choice,F::satellite_target,{150,22,166,28},"Target",
+    setting(Kind::choice,F::satellite_target,{142,22,154,28},"Target",
         "Auto schedules enabled modes on one radio. Choose one to hold it even below the predicted horizon.");
-    setting(Kind::choice,F::satellite_rig,{316,22,152,28},"Radio control",
+    setting(Kind::choice,F::satellite_rig,{296,22,145,28},"Radio control",
         "IC-7100 USB serial, CI-V address 88h, 19200 baud. Enter the port and Apply. Manual displays dials only.");
-    setting(Kind::text,F::satellite_serial,{468,22,169,28},"IC-7100 USB port",
+    setting(Kind::text,F::satellite_serial,{441,22,151,28},"IC-7100 USB port",
         "Local USB serial port, for example /dev/ttyUSB0 or COM4. Disable RTS/DTR keying. Select Apply station.");
-    setting(Kind::choice,F::satellite_gain,{637,22,144,28},"Antenna gain",
-        "Subtract this gain once from Console loss when tracking. Use zero if gain is already included.");
-    setting(Kind::choice,F::satellite_power,{781,22,130,28},"TX power",
+    setting(Kind::choice,F::satellite_gain,{592,22,123,28},"Antenna gain",
+        "Antenna gain in dBi at each ground station. Also sets the local gain for simulated listening.");
+    setting(Kind::choice,F::satellite_power,{715,22,100,28},"TX power",
         "Declared FSK power. Affects calibrated audio. Set radio power separately and check transponder limits.");
-    setting(Kind::choice,F::satellite_margin,{911,22,119,28},"Margin",
+    setting(Kind::choice,F::satellite_margin,{815,22,105,28},"Margin",
         "Required additional link margin for Matrix planning while tracking.");
-    button(C::satellite_full_map,{1030,22,170,28},"Full screen map",
+    setting(Kind::choice,F::satellite_excellent,{920,22,123,28},"Excellent pass",
+        "Minimum peak elevation for the local pass countdown. No effect on listening or transmitting.");
+    button(C::satellite_full_map,{1043,22,157,28},"Full screen map",
         "Show the interactive map across the whole window. Back or Escape returns here.");
 
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
@@ -251,7 +253,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=true;
     add(map,{0,76,545,272});
     auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
-        "X unconfirmed, yellow + power, green + decoded FT4 or FT8. Overlapping bands can share a signal.");
+        "X none, yellow + power, green + FT4/8 within 24 h. High counts to the next qualifying local peak. 10b includes acquisition and closing silence at the next shared peak. * exceeds the pass length. Assumes an active relay.");
     list.scrollable=true;list.list_row_height=34;
     add(list,{545,76,408,272});
     setting(Kind::text,F::satellite_latitude,{953,76,123,28},"Latitude °");
@@ -295,7 +297,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     action(C::matrix_next_text_page,639,527,31);
     action(C::matrix_transmit_noise,674,527,140);
     add(console_plot(Bitmap::matrix_waterfall,Slot::none,"Detector waterfall",
-        "Matrix receive and transmit waterfall. Wheel scrolls history. Ctrl+wheel zooms."),{0,580,814,103});
+        "Survey rows show receiver audio. A horizontal line separates retunes. Matrix history supports wheel scrolling and Ctrl+wheel zoom."),{0,580,814,103});
     shared(F::matrix_console_status,C::none,{0,690,1200,25});
 
     auto status=readout(F::satellite_status,"Pass and radio",page,0);

@@ -183,15 +183,15 @@ void draw_segment(const Segment& s,unsigned y,unsigned left,unsigned width,Rect 
 }
 }
 
-std::optional<satellite::Site> satellite_site(unsigned x,unsigned y,unsigned width,unsigned height) {
-    const auto p=legacy_ui::map_location(x,y,width,height);
+std::optional<satellite::Site> satellite_site(unsigned x,unsigned y,unsigned width,unsigned height,bool expanded) {
+    const auto p=legacy_ui::map_location(x,y,width,height,expanded);
     if(!p)return {};
     return satellite::Site{p->latitude,p->longitude,0};
 }
 std::optional<std::size_t> satellite_hit(std::span<const MapSatellite> sats,unsigned x,unsigned y,
-                                         unsigned width,unsigned height) {
+                                         unsigned width,unsigned height,bool expanded) {
     if(x>=width||y>=height)return {};
-    const auto r=legacy_ui::map_viewport(width,height);
+    const auto r=legacy_ui::map_viewport(width,height,expanded);
     if(!inside(r,static_cast<int>(x),static_cast<int>(y)))return {};
     std::optional<std::size_t> best;
     double dist=12.;
@@ -207,13 +207,18 @@ std::optional<std::size_t> satellite_hit(std::span<const MapSatellite> sats,unsi
 }
 
 BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellite::Site> site,
-                           unsigned radius_miles) {
+                           unsigned radius_miles,std::span<const satellite::Site> decoded,bool expanded) {
     if(sats.size()>max_satellites)sats.resize(max_satellites);
     for(auto& s:sats)if(s.track.size()>max_track)s.track.resize(max_track);
-    return BitmapSource([sats=std::move(sats),site,radius_miles](const BitmapRequest& req,const BitmapSink& sink,bool preference) {
+    // The presentation owns a bounded snapshot. The caller may replace its
+    // observation history while a previous map frame is still being painted.
+    constexpr std::size_t max_decoded=256;
+    if(decoded.size()>max_decoded)decoded=decoded.last(max_decoded);
+    std::vector<satellite::Site> stations(decoded.begin(),decoded.end());
+    return BitmapSource([sats=std::move(sats),site,radius_miles,stations=std::move(stations),expanded](const BitmapRequest& req,const BitmapSink& sink,bool preference) {
         const auto& d=req.damage;
         if(!req.width||!req.height||!d.width||!d.height||d.x>=req.width||d.y>=req.height)return;
-        const auto r=legacy_ui::map_viewport(req.width,req.height);
+        const auto r=legacy_ui::map_viewport(req.width,req.height,expanded);
         if(req.width>16384||req.height>16384)throw std::invalid_argument("Satellite map exceeds display bounds");
         const unsigned width=std::min(d.width,req.width-d.x),height=std::min(d.height,req.height-d.y);
         const auto pins=markers(sats,r);
@@ -279,7 +284,7 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
         // Reuse the same coastline and projection as the legacy map. Request
         // RGB internally so the final conversion is identical for all hosts.
         BitmapRequest base{req.width,req.height,{d.x,d.y,width,height},1,false,true};
-        legacy_ui::world_map({}).paint(base,[&](unsigned left,unsigned y,PixelBlock block) {
+        legacy_ui::world_map({},expanded).paint(base,[&](unsigned left,unsigned y,PixelBlock block) {
             for(unsigned i=0;i<width;++i)row[i]={double(block.pixels[3*i]),double(block.pixels[3*i+1]),double(block.pixels[3*i+2])};
             if(r.width&&y>=r.y&&y<r.y+r.height) {
                 for(const auto& line:lines)draw_segment(line,y,left,width,r,row);
@@ -335,6 +340,25 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                         }
                     }
                     marker(p,white,false,true,true);
+                }
+                // Recent decoded locations are small green dots, distinct
+                // from the plus and cross used for spacecraft evidence.
+                const auto center=site?project(r,site->latitude_deg,site->longitude_deg):Point{-1e6,-1e6};
+                for(const auto& s:stations) {
+                    if(!valid(s.latitude_deg,s.longitude_deg))continue;
+                    const auto p=project(r,s.latitude_deg,s.longitude_deg);
+                    if(std::abs(p.y-y)>5)continue;
+                    for(const double ox:{-double(r.width-1),0.,double(r.width-1)}) {
+                        const int start=std::max({int(left),int(r.x),int(std::floor(p.x+ox-5))});
+                        const int end=std::min({int(left+width),int(r.x+r.width),int(std::ceil(p.x+ox+5))});
+                        for(int x=start;x<end;++x) {
+                            if(std::abs(x-center.x)+std::abs(y-center.y)<2.5)continue;
+                            const double d=std::hypot(x-p.x-ox,y-p.y);
+                            auto& pixel=row[x-left];
+                            if(d<3.5)pixel=blend(pixel,dark,std::clamp(3.5-d,0.,1.));
+                            if(d<2.5)pixel=blend(pixel,green,std::clamp(2.5-d,0.,1.));
+                        }
+                    }
                 }
             }
             std::fill(out.begin(),out.end(),0);

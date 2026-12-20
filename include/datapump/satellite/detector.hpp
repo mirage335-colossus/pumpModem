@@ -1,8 +1,10 @@
 #pragma once
+#include "datapump/satellite/orbit.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -22,6 +24,9 @@ struct Detection {
     double audio_hz;
     // Peak-bin power relative to the in-band median, in dB. NaN for FT decodes.
     double snr_db;
+    // Center of a validated four-character standard FT grid, when present.
+    // This is a reported grid, not a verified transmitter position.
+    std::optional<Site> qth{};
 };
 
 // Single DSP-owner object. push() accepts contiguous, mono real audio at

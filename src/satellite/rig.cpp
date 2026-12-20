@@ -223,13 +223,18 @@ struct Rig::Impl {
     explicit Impl(std::unique_ptr<CivTransport> t) : transport(std::move(t)) {}
     ~Impl() { if (transport) transport->close(); }
     std::unique_ptr<CivTransport> transport;
-    bool opened = false, configured = false, receive_only = false, tx_lsb = true;
-    std::int64_t last_rx = 0, last_tx = 0;
+    struct State {
+        std::array<Bytes,2> frequency, mode;
+        Bytes split;
+        bool operator==(const State&) const = default;
+    };
+    State original, applied;
+    bool opened = false, configured = false, uncertain = false;
     Deadline next_check{};
 
-    void reset() {
+    void disconnect() {
         if (transport) transport->close();
-        opened = configured = false;
+        opened = false;
     }
     // CI-V echo and transceive broadcasts can precede the addressed reply.
     // Only accept frames from radio 0x88 to controller 0xE0.
@@ -277,79 +282,161 @@ struct Rig::Impl {
     bool get(Bytes command, Bytes& payload, Deadline end, std::string& error) {
         return exchange(command, command, &payload, end, error);
     }
-    bool frequency(int vfo, std::int64_t hz, Deadline end, std::string& error) {
-        Bytes cmd{0x25, static_cast<std::uint8_t>(vfo)};
-        const auto bcd = frequency_bytes(hz);
-        cmd.insert(cmd.end(), bcd.begin(), bcd.end());
+    bool set_vfo(std::uint8_t command, std::uint8_t vfo, const Bytes& value,
+                 Deadline end, std::string& error) {
+        Bytes cmd{command, vfo};
+        cmd.insert(cmd.end(), value.begin(), value.end());
         return set(std::move(cmd), end, error);
     }
-    bool verify_frequency(int vfo, std::int64_t hz, Deadline end, std::string& error) {
-        Bytes reply;
-        if (!get({0x25, static_cast<std::uint8_t>(vfo)}, reply, end, error)) return false;
-        if (reply != frequency_bytes(hz)) { error = "CI-V frequency readback mismatch"; return false; }
+    // Firmware 1.10 supplement, commands 25/26. Never replay an arbitrary
+    // payload as a command. VFO numbers are relative to the selected VFO.
+    bool read_state(State& state, Deadline end, std::string& error) {
+        for (std::uint8_t vfo : {0, 1}) {
+            auto& f = state.frequency[vfo];
+            if (!get({0x25, vfo}, f, end, error)) return false;
+            if (f.size() != 5 || f[4] > 4 ||
+                !std::all_of(f.begin(), f.end(), [](auto b) { return b < 0xa0 && (b & 15) <= 9; }) ||
+                (f[4] == 0 && f[3] == 0 && f[2] == 0 && f[1] < 0x10)) {
+                error = "Invalid CI-V dial readback"; return false;
+            }
+        }
+        if (!get({0x0f}, state.split, end, error)) return false;
+        if (state.split.size() != 1 || state.split[0] > 1) {
+            error = "Unsupported CI-V split state"; return false;
+        }
+        for (std::uint8_t vfo : {0, 1}) {
+            auto& mode = state.mode[vfo];
+            if (!get({0x26, vfo}, mode, end, error)) return false;
+            if (mode.size() != 3 || (mode[0] > 8 && mode[0] != 0x17) || mode[1] > 1 ||
+                mode[2] < 1 || mode[2] > 3) {
+                error = "Invalid CI-V mode, DATA or filter readback"; return false;
+            }
+        }
         return true;
     }
-    bool verify_mode(int vfo, int mode, Deadline end, std::string& error) {
-        Bytes reply;
-        if (!get({0x26, static_cast<std::uint8_t>(vfo)}, reply, end, error)) return false;
-        if (reply.size() < 3 || reply[0] != mode || reply[1] != 0 || reply[2] < 1 || reply[2] > 3) {
-            error = "CI-V mode readback mismatch"; return false;
+    bool receiving(Deadline end, std::string& error) {
+        Bytes status;
+        // Query only, never send a TX or RX state byte.
+        if (!get({0x1c, 0x00}, status, end, error)) return false;
+        if (status != Bytes{0}) { error = "Cannot verify radio is in RX"; return false; }
+        return true;
+    }
+    bool unchanged(Deadline end, std::string& error) {
+        State current;
+        if (!read_state(current, end, error)) return false;
+        if (current != applied) {
+            error = "Radio controls changed outside Satellite"; return false;
         }
+        return true;
+    }
+    bool restore(Deadline end, std::string& error) {
+        if (!unchanged(end, error) || !receiving(end, error)) return false;
+        if (original == applied) return true;
+        if (applied.split[0] && !set({0x0f, 0}, end, error)) return false;
+        for (std::uint8_t vfo : {0, 1}) {
+            // Never touch the other VFO during a receive-only session.
+            if (original.frequency[vfo] == applied.frequency[vfo] &&
+                original.mode[vfo] == applied.mode[vfo]) continue;
+            if (!set_vfo(0x25, vfo, original.frequency[vfo], end, error) ||
+                !set_vfo(0x26, vfo, original.mode[vfo], end, error)) return false;
+        }
+        if (original.split[0] && !set({0x0f, 1}, end, error)) return false;
+        State final;
+        if (!read_state(final, end, error)) return false;
+        if (final != original) { error = "Radio restoration readback mismatch"; return false; }
         return true;
     }
 };
 
 Rig::Rig(std::string device) : Rig(std::make_unique<Serial>(std::move(device))) {}
 Rig::Rig(std::unique_ptr<CivTransport> transport) : impl_(std::make_unique<Impl>(std::move(transport))) {}
-Rig::~Rig() = default;
+Rig::~Rig() {
+    try { release(); } catch (...) {} // Impl still closes the local transport.
+}
+
+std::string Rig::release(bool restore) {
+    auto& r = *impl_;
+    std::string error;
+    if (restore) {
+        if (r.uncertain || (r.configured && !r.opened))
+            error = "Radio state unknown, verify dials and split";
+        else if (r.configured)
+            r.restore(Clock::now() + std::chrono::seconds(2), error);
+    }
+    r.disconnect();
+    r.configured = r.uncertain = false;
+    return error;
+}
 
 std::string Rig::tune(RigPlan plan, bool force_check) {
     if (!valid_frequency(plan.rx_dial_hz) || (!plan.receive_only && !valid_frequency(plan.tx_dial_hz)))
         return "Invalid radio dial frequency";
     auto& r = *impl_;
     if (!r.transport) return "Serial transport is unavailable";
+    // Once a write fails, automatic retries cannot assume which changes
+    // reached the device. Require a new session and a fresh snapshot.
+    if (r.uncertain) return "Check dials and split, then restart Satellite";
     std::string error;
-    if (!r.opened) {
-        if (!r.transport->open(error)) { r.reset(); return error.empty() ? "Cannot open serial port" : error; }
+    const bool reopening = !r.opened;
+    if (reopening) {
+        if (!r.transport->open(error)) { r.disconnect(); return error.empty() ? "Cannot open serial port" : error; }
         r.opened = true;
     }
-    const auto end = Clock::now() + std::chrono::milliseconds(2000);
-    auto fail = [&]() { r.reset(); return error; };
-    const auto rx = static_cast<std::int64_t>(std::llround(plan.rx_dial_hz));
-    const auto tx = plan.receive_only ? 0 : static_cast<std::int64_t>(std::llround(plan.tx_dial_hz));
-    const bool setup = !r.configured || r.receive_only != plan.receive_only ||
-        (!plan.receive_only && r.tx_lsb != plan.tx_lsb);
+    const auto end = Clock::now() + std::chrono::seconds(2);
+    auto fail = [&]() { r.disconnect(); return error; };
+    const auto rx = frequency_bytes(std::llround(plan.rx_dial_hz));
+    const auto tx = plan.receive_only ? Bytes{} : frequency_bytes(std::llround(plan.tx_dial_hz));
+    const std::uint8_t split = plan.receive_only ? 0 : 1;
+    const std::uint8_t tx_mode = plan.tx_lsb ? 0 : 1;
+    // CI-V may recall a different band mode. The high packed BCD digit
+    // distinguishes this catalog's HF, VHF and UHF dials. Reassert and
+    // read back the mode after a band change, retaining the initial snapshot.
+    const bool setup = !r.configured || r.applied.split[0] != split ||
+        r.applied.frequency[0].back() != rx.back() ||
+        (split && (r.applied.mode[1][0] != tx_mode || r.applied.frequency[1].back() != tx.back()));
+    const bool change_rx = setup || r.applied.frequency[0] != rx;
+    const bool change_tx = split && (setup || r.applied.frequency[1] != tx);
+    if (!r.configured) {
+        if (!r.read_state(r.original, end, error)) return fail();
+        r.applied = r.original;
+    } else if (change_rx || change_tx || reopening || force_check || Clock::now() >= r.next_check) {
+        // Check before the next write, including after a read fault. Never
+        // adopt a front-panel change as the new session's initial state.
+        if (!r.unchanged(end, error)) return fail();
+    } else return {};
+    r.next_check = Clock::now() + std::chrono::seconds(5);
+    if (!change_rx && !change_tx) return {};
+    if (setup && !r.receiving(end, error)) return fail();
+    r.uncertain = true;
     if (setup) {
-        // Select VFO A with split off. CI-V 25/26 address selected and
-        // unselected VFOs directly, without switching VFOs during tracking.
-        if (!r.set({0x0f, 0x00}, end, error) || !r.set({0x07, 0x00}, end, error) ||
-            !r.set({0x26, 0x00, 0x01}, end, error) || !r.frequency(0, rx, end, error)) return fail();
-        if (!plan.receive_only &&
-            (!r.set({0x26, 0x01, static_cast<std::uint8_t>(plan.tx_lsb ? 0 : 1)}, end, error) ||
-             !r.frequency(1, tx, end, error) || !r.set({0x0f, 0x01}, end, error))) return fail();
-    } else {
-        if (rx != r.last_rx && !r.frequency(0, rx, end, error)) return fail();
-        if (!plan.receive_only && tx != r.last_tx && !r.frequency(1, tx, end, error)) return fail();
-    }
-    // Verify changed dials immediately. Periodic checks also read unchanged
-    // dials, so manual retuning and a lost controller cannot go unnoticed.
-    const bool check_all = setup || force_check || Clock::now() >= r.next_check;
-    if ((check_all || rx != r.last_rx) && !r.verify_frequency(0, rx, end, error)) return fail();
-    if (!plan.receive_only && (check_all || tx != r.last_tx) && !r.verify_frequency(1, tx, end, error)) return fail();
-    if (check_all) {
-        Bytes split;
-        if (!r.get({0x0f}, split, end, error)) return fail();
-        if (split.size() != 1 || split[0] != (plan.receive_only ? 0 : 1)) {
-            error = "CI-V split readback mismatch"; return fail();
+        // Use relative addressing without switching the operator's A/B
+        // selection. Set the mode after changing bands.
+        if (!r.set({0x0f, 0}, end, error) ||
+            !r.set_vfo(0x25, 0, rx, end, error) || !r.set({0x26, 0, 1}, end, error)) return fail();
+        if (split && (!r.set_vfo(0x25, 1, tx, end, error) ||
+                      !r.set({0x26, 1, tx_mode}, end, error) || !r.set({0x0f, 1}, end, error))) return fail();
+        Impl::State actual;
+        if (!r.read_state(actual, end, error)) return fail();
+        if (actual.split[0] != split || actual.frequency[0] != rx ||
+            actual.mode[0][0] != 1 || actual.mode[0][1] ||
+            (split && (actual.frequency[1] != tx || actual.mode[1][0] != tx_mode || actual.mode[1][1])) ||
+            (!split && (actual.frequency[1] != r.applied.frequency[1] || actual.mode[1] != r.applied.mode[1]))) {
+            error = "CI-V setup readback mismatch"; return fail();
         }
-        if (!r.verify_mode(0, 1, end, error) ||
-            (!plan.receive_only && !r.verify_mode(1, plan.tx_lsb ? 0 : 1, end, error))) return fail();
-        r.next_check = Clock::now() + std::chrono::seconds(5);
+        r.applied = std::move(actual);
+    } else {
+        for (std::uint8_t vfo : {0, 1}) {
+            if (!(vfo ? change_tx : change_rx)) continue;
+            const auto& target = vfo ? tx : rx;
+            Bytes actual;
+            if (!r.set_vfo(0x25, vfo, target, end, error) ||
+                !r.get({0x25, vfo}, actual, end, error)) return fail();
+            if (actual != target) { error = "CI-V frequency readback mismatch"; return fail(); }
+            r.applied.frequency[vfo] = target;
+        }
     }
     r.configured = true;
-    r.receive_only = plan.receive_only;
-    r.tx_lsb = plan.tx_lsb;
-    r.last_rx = rx; r.last_tx = tx;
+    r.uncertain = false;
     return {};
 }
 }

@@ -41,6 +41,11 @@ public:
     // force_check reads back the complete radio state without rewriting an
     // unchanged plan. The controller uses it for periodic static-dial checks.
     std::string tune(RigPlan, bool force_check = false);
+    // Return the borrowed dials, modes (including DATA and filter) and split
+    // only on this still-open connection, when unkeyed and unchanged by the
+    // operator. Always close. Passing false explicitly relinquishes the port
+    // without any further commands. Destruction defaults to best-effort restore.
+    std::string release(bool restore = true);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

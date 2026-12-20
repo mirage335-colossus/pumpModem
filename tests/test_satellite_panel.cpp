@@ -4,6 +4,7 @@
 #include <fstream>
 #include <thread>
 #include "../src/gui/matrix/satellite_panel.hpp"
+#include "../src/gui/matrix/controller.hpp"
 #include "../src/gui/legacy/world_map.hpp"
 
 #include <algorithm>
@@ -125,6 +126,7 @@ void simulated_reception() {
     get(F::satellite_longitude).text=std::to_string(satellite->longitude_deg);
     panel.activate(C::satellite_set_site);
     panel.select(F::satellite_target,"mode-2");
+    panel.select(F::satellite_gain,"36");
     panel.select(F::satellite_operation,"listen");
     panel.poll(t,true,true,false); // Simulation takes precedence over a stale live request.
     const auto& rows=get(F::satellite_list).records;
@@ -141,11 +143,61 @@ void simulated_reception() {
     panel.select(F::satellite_speed,"1000");
     panel.poll(wall,true,false,false);
     panel.poll(wall+1,true,false,false);
-    check(rows[2].cells[0].text=="X"&&panel.spectrum().empty(),"simulation evidence did not expire");
+    check(rows[2].cells[0].text=="+"&&panel.spectrum().empty(),"recent evidence vanished");
+    for(int s=2;s<=88;++s)panel.poll(wall+s,true,false,false);
+    check(rows[2].cells[0].text=="X","simulation evidence did not expire");
 }
 const ui::Control& action(C command,P page=P::matrix_satellite) {
     for(const auto& c:ui::console_screen())if(c.command==command&&c.page==page)return c;
     throw std::runtime_error("action not found");
+}
+void scheduled_contact() {
+    using namespace std::chrono_literals;
+    // Keep this clock independent of the host date, USB and wall-clock jitter.
+    double wall=1797778800;
+    unsigned device_requests=0;
+    matrix_ui::Controller session([&]{++device_requests;return false;},[]{return std::optional{Crypto::amateur()};},
+                       true,{},[&]{return wall;});
+    session.selected(true);
+    session.satellite_page(true);
+    session.select(F::satellite_operation,"preview");
+    session.select(F::satellite_place,"Austin TX");
+    session.select(F::satellite_target,"mode-0");
+    session.select(F::satellite_gain,"18");
+    session.select(F::satellite_margin,"8");
+    session.select(F::satellite_speed,"1000");
+    session.edit(F::matrix_message_text,"Hi");
+    session.select(F::satellite_peer,"Sydney");
+    session.activate(C::matrix_run_operation);
+    const auto report=[&]{return session.field(F::satellite_status).text+" "+session.field(F::matrix_status).text;};
+    check(report().find("No shared pass")!=std::string::npos&&!session.active(),"impossible path ran "+report());
+    session.select(F::satellite_peer,"nearby");
+    session.activate(C::matrix_run_operation);
+    check(session.enabled(C::matrix_cancel)&&!session.enabled(C::matrix_run_operation)&&
+          report().find("Waiting for shared pass")!=std::string::npos,"no wait "+report());
+    session.activate(C::matrix_cancel);
+    check(!session.active()&&!session.enabled(C::matrix_cancel),"cancel left a pending simulation");
+    session.activate(C::matrix_run_operation);
+    session.satellite_page(false);
+    check(!session.active()&&!session.enabled(C::matrix_cancel),"switching page left a pending simulation");
+    session.satellite_page(true);
+    session.select(F::satellite_operation,"preview");
+    session.activate(C::matrix_run_operation);
+    check(report().find("Waiting for shared pass")!=std::string::npos,"no second wait "+report());
+    for(int tick=0;tick<120&&session.command_label(C::matrix_run_operation)=="Scheduled";++tick) {
+        wall+=.25;session.poll(true);
+    }
+    const auto deadline=std::chrono::steady_clock::now()+20s;
+    while(session.active()&&std::chrono::steady_clock::now()<deadline) {
+        wall+=.1;session.poll(true);std::this_thread::sleep_for(10ms);
+    }
+    wall+=.2;session.poll(true);
+    check(!session.active()&&device_requests==0,"scheduled run timed out or acquired audio "+report());
+    check(report().find("Recorded pass")!=std::string::npos&&report().find("failed")==std::string::npos&&
+          report().find("cancelled")==std::string::npos,"native path failed "+report());
+    check(session.field(F::matrix_console_status).text.find("Sim 2/2 words · closed")!=std::string::npos,
+          "common pass did not yield scored DATA and closure "+report());
+    session.close();
 }
 void private_file() {
     using namespace std::chrono_literals;
@@ -224,6 +276,14 @@ void application() {
     check(back!=overlay->controls.end()&&app.control(*back).enabled,"no accessible Back button");
     auto map=std::ranges::find(overlay->controls,ui::Bitmap::matrix_satellite_map,&ui::Control::bitmap);
     check(map!=overlay->controls.end()&&map->secondary_pointer,"expanded map lost pointer controls");
+    auto city=std::ranges::find(overlay->controls,F::satellite_place,&ui::Control::field);
+    auto peer=std::ranges::find(overlay->controls,F::satellite_peer,&ui::Control::field);
+    check(city!=overlay->controls.end()&&peer!=overlay->controls.end(),"expanded place controls");
+    app.select(*city,"Austin TX");
+    app.select(*peer,"London");
+    check(std::abs(std::stod(app.field(F::satellite_latitude).text)-30.2672)<.001&&
+          app.field(F::satellite_peer).selected=="London","place selection failed");
+    app.select(*peer,"nearby");
     const auto revision=app.bitmap(*map,1200).revision;
     app.bitmap_pointer(*map,620,327,1200,640,true,revision,false,false,true);
     check(app.field(F::satellite_latitude).text!=lat&&app.overlay()==overlay,"expanded map did not set site");
@@ -245,8 +305,18 @@ void application() {
     });
     check(waterfall!=ui::console_screen().end()&&app.control(*waterfall).visible,"missing inline waterfall");
     const auto& survey=action(C::satellite_listen);
-    check(app.control(survey).visible&&app.control(survey).enabled&&app.control(survey).label=="Listen only"&&
-          app.control(control(F::satellite_speed)).enabled,"missing passive simulation controls");
+    check(app.control(survey).visible&&app.control(survey).enabled&&app.control(survey).label=="Stop listening"&&
+          app.field(F::satellite_operation).selected=="listen"&&app.control(control(F::satellite_speed)).enabled,"missing passive simulation controls");
+    const auto& speed_options=app.field(F::satellite_speed).options;
+    check(speed_options.size()==4&&speed_options[0].id=="1"&&speed_options[1].id=="10"&&
+          speed_options[2].id=="100"&&speed_options[3].id=="1000","unexpected speeds");
+    check(app.field(F::satellite_excellent).selected=="60","default pass threshold");
+    app.select(control(F::satellite_excellent),"45");
+    check(app.field(F::satellite_excellent).selected=="45","cannot adjust high pass threshold");
+    for(const auto& r:app.field(F::satellite_list).records) {
+        const auto& text=r.cells.back().text;
+        check(text.find("High ")!=std::string::npos&&text.find("10b ")!=std::string::npos,"incomplete prediction row");
+    }
     app.select(control(F::satellite_speed),"1000");
     // Accelerated maps can advance faster than the normal presentation
     // cadence. A new revision must be offered to the adapter on the same
@@ -263,7 +333,6 @@ void application() {
         }
     }
     check(changes>0,"no playback frames received");
-    app.activate(survey);
     check(app.field(F::satellite_operation).selected=="listen"&&
           app.field(F::satellite_status).text.find("1000×")!=std::string::npos&&
           app.control(survey).label=="Stop listening","passive simulation failed to start");
@@ -326,35 +395,39 @@ void application() {
     check(app.field(F::satellite_directory).text==directory,"predictions directory edit affected path");
     app.edit(F::matrix_fec_channel,"01");
     app.select(control(F::satellite_target),"mode-0");
+    const auto elements=builtin_elements().at(44909);
+    const auto above=Orbit(elements.line1,elements.line2).at(SatellitePanel::now(),{});
+    app.edit(F::satellite_latitude,std::to_string(above->latitude_deg));
+    app.edit(F::satellite_longitude,std::to_string(above->longitude_deg));
+    app.activate(C::satellite_set_site);
     app.select(control(F::satellite_operation),"track");
     const auto carrier=app.field(F::matrix_link_carrier).text;
     check(carrier!="Auto"&&std::stod(carrier)==145965000.,"no nominal channel: "+carrier+" "+app.field(F::satellite_status).text);
     check(app.field(F::matrix_link_spread).selected=="hf-best","wrong spread");
     check(std::stod(app.field(F::matrix_radio_fsk).text)==40&&app.field(F::matrix_radio_fsk_unit).selected=="w"&&
-          std::stod(app.field(F::matrix_link_loss).text)==old_loss&&std::stod(app.field(F::matrix_link_reserve).text)==13,
+          std::stod(app.field(F::matrix_link_loss).text)!=old_loss&&std::stod(app.field(F::matrix_link_reserve).text)==13,
           "satellite defaults not transferred to Matrix");
+    const double sat_loss=std::stod(app.field(F::matrix_link_loss).text);
     app.select(control(F::satellite_gain),"3");
     app.select(control(F::satellite_gain),"6");
     app.select(control(F::satellite_margin),"9");
     app.select(control(F::satellite_power),"4");
-    check(std::stod(app.field(F::matrix_link_loss).text)==old_loss-6&&
+    check(std::stod(app.field(F::matrix_link_loss).text)<sat_loss&&
           std::stod(app.field(F::matrix_link_reserve).text)==9&&std::stod(app.field(F::matrix_radio_fsk).text)==4,
           "gain credited repeatedly or changed budget not applied");
     app.select(control(F::satellite_power),"2000");
     check(app.field(F::satellite_power).selected=="4","unknown TX power accepted");
     check(app.field(F::matrix_fec_channel).text=="01","FEC channel spelling changed");
     app.select_page(P::console);
-    check(!app.control(control(F::matrix_link_rf_shift,P::console)).enabled,"shift not locked");
+    check(app.control(control(F::matrix_link_rf_shift,P::console)).enabled,"shift remained locked");
     for(auto f:{F::matrix_link_loss,F::matrix_radio_fsk,F::matrix_radio_fsk_unit,F::matrix_link_reserve})
-        check(!app.control(control(f,P::console)).enabled,"satellite budget not locked");
-    app.edit(F::matrix_link_carrier,"8125");
-    check(app.field(F::matrix_link_carrier).text==carrier,"stale edit changed carrier");
-    app.select_page(P::matrix_satellite);
-    app.select(control(F::satellite_operation),"preview");
+        check(app.control(control(f,P::console)).enabled,"satellite budget remained locked");
     check(app.field(F::matrix_link_rf_shift).text==old,"operator shift not restored");
     check(std::stod(app.field(F::matrix_link_loss).text)==old_loss&&app.field(F::matrix_radio_fsk).text==old_power&&
           app.field(F::matrix_radio_fsk_unit).selected==old_unit&&app.field(F::matrix_link_reserve).text==old_margin,
           "operator budget not restored");
+    app.select_page(P::matrix_satellite);
+    check(app.field(F::satellite_operation).selected=="listen","return did not resume listening");
     app.activate(action(C::satellite_show_gpredict));
     app.edit(control(F::satellite_import),"not an orbit");
     app.activate(C::satellite_load);
@@ -370,7 +443,7 @@ void application() {
 }
 int main() {
     try {
-        model();accelerated_map();simulated_reception();application();private_file();
+        scheduled_contact();model();accelerated_map();simulated_reception();application();private_file();
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

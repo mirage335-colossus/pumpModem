@@ -19,8 +19,9 @@ struct MapSatellite {
 // A five-mile location uses the point marker. Larger radii show a geographic
 // circle around the selected site on the same spherical map as the footprints.
 BitmapSource satellite_map(std::vector<MapSatellite>,std::optional<satellite::Site>,
-                           unsigned radius_miles=5);
+                           unsigned radius_miles=5,std::span<const satellite::Site> decoded={},
+                           bool expanded=false);
 std::optional<std::size_t> satellite_hit(std::span<const MapSatellite>,
-    unsigned x,unsigned y,unsigned width,unsigned height);
-std::optional<satellite::Site> satellite_site(unsigned x,unsigned y,unsigned width,unsigned height);
+    unsigned x,unsigned y,unsigned width,unsigned height,bool expanded=false);
+std::optional<satellite::Site> satellite_site(unsigned x,unsigned y,unsigned width,unsigned height,bool expanded=false);
 }

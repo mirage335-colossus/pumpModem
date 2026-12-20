@@ -1,0 +1,35 @@
+#pragma once
+
+#include "datapump/satellite/recovery.hpp"
+
+#include <optional>
+#include <span>
+#include <vector>
+
+namespace datapump::satellite {
+
+inline constexpr double pass_forecast_seconds=7*86400.;
+
+// For a common pass, elevation is the lower of the two stations' elevations.
+// Windows are clipped to the search interval when visibility continues
+// beyond the available forecast. A continuously visible GEO satellite may
+// have no meaningful next rise or culmination.
+struct Pass {
+    double start_utc, end_utc, peak_utc, peak_elevation_deg;
+    bool continuous=false;
+};
+
+// Forecast up to seven days from from_utc. Results are sorted by start time.
+// Evaluate on a coarse time grid, refine crossings and local maxima. A very
+// short grazing window between grid samples can be missed.
+std::vector<Pass> predict_passes(const Orbit&,Site,double from_utc,
+    double horizon_seconds=pass_forecast_seconds,Adjustment={},double minimum_elevation_deg=5);
+std::vector<Pass> predict_common_passes(const Orbit&,Site tx,Site rx,double from_utc,
+    double horizon_seconds=pass_forecast_seconds,Adjustment={},double minimum_elevation_deg=5);
+
+// The next peak at or after now, or a continuously visible pass whose peak
+// meets the threshold. Cache forecasts across display updates.
+std::optional<Pass> next_excellent_pass(std::span<const Pass>,double now,
+    double minimum_peak_deg=60);
+
+} // namespace datapump::satellite

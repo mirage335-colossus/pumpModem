@@ -32,13 +32,15 @@ public:
 
     void tune(std::size_t mode_index, RigPlan plan, double slope_hz_s, bool automatic,
               double dial_slope_hz_s=0, const std::string& device={});
-    void stop();
+    // Wait for the serial worker to relinquish the port. During an active
+    // Matrix transmission pass false to skip any restoration commands.
+    void stop(bool restore_radio = true);
     // Empty input or rate zero marks a discontinuity. Safe on a capture thread.
     void audio(std::span<const float> samples, std::uint32_t sample_rate) noexcept;
     std::vector<Reception> take();
-    // Display snapshot, oldest to newest. Empty after a gap or window change
-    // until new FFT rows arrive. Small within-window dial steps remain aligned
-    // to the virtual dial used by the detector.
+    // Display snapshot, oldest to newest. A blank row separates receive
+    // windows. Gaps and device changes discard prior rows. Small dial steps
+    // remain aligned to the virtual dial used by the detector.
     std::vector<SpectrumRow> spectrum() const;
     std::string status() const;
 private:
