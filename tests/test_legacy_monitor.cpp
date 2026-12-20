@@ -463,11 +463,69 @@ int main() {
 }
 
 #else
+#include "legacy_practice_sos.hpp"
 #include <map>
 using namespace datapump::legacy;
+
+void practice_sos(morse_fixture::PracticeTiming timing,bool historical) {
+    using namespace std::chrono_literals;
+    using Clock=std::chrono::steady_clock;
+    const auto [pcm,begin,end]=morse_fixture::practice_sos(983.25,timing);
+    const double dot=1.2*sample_rate/(timing.wpm?timing.wpm:15);
+    Monitor monitor;
+    monitor.configure(true,2,false);
+    if(!historical)monitor.sos_search(true);
+    const auto observe=monitor.observer();
+    observe({},sample_rate);
+    auto state=monitor.poll();
+    const auto segment=state.segment;
+    std::vector<SosMatch> hits;
+    const auto collect=[&] {
+        state=monitor.poll();
+        if(state.loss||state.segment!=segment)throw std::runtime_error("Practice SOS lost capture continuity");
+        for(const auto& d:state.detections)if(d.sos) {
+            if(d.text!="SOS"||d.observation||d.time||d.config.mode!=Mode::morse||
+               d.config.carrier_hz!=d.sos->carrier_hz||d.sample_end!=d.sos->sample_end)
+                throw std::runtime_error("Practice SOS lost its classification");
+            hits.push_back(*d.sos);
+        }
+    };
+    for(std::size_t offset=0;offset<pcm.size();offset+=400) {
+        const auto revision=state.audio_revision;
+        observe(std::span(pcm).subspan(offset,std::min<std::size_t>(400,pcm.size()-offset)),sample_rate);
+        const auto deadline=Clock::now()+5s;
+        do {
+            collect();
+            if(state.audio_revision>revision)break;
+            if(Clock::now()>deadline)throw std::runtime_error("Practice SOS capture timeout");
+            std::this_thread::sleep_for(1ms);
+        }while(true);
+    }
+    if(historical) {
+        if(!hits.empty())throw std::runtime_error("Practice SOS search was enabled by default");
+        monitor.sos_search(true);
+    }
+    const auto deadline=Clock::now()+5s;
+    while(hits.empty()&&Clock::now()<deadline) {
+        collect();
+        if(hits.empty())std::this_thread::sleep_for(1ms);
+    }
+    monitor.close();
+    while(!monitor.ready_to_close())std::this_thread::sleep_for(1ms);
+    if(hits.size()!=1||std::abs(hits.front().carrier_hz-983.25)>8||
+       std::abs(double(hits.front().sample_begin)-begin)>dot*.6||
+       std::abs(double(hits.front().sample_end)-end)>dot*.6)
+        throw std::runtime_error("Practice SOS missed or misplaced at gaps "+
+                                 std::to_string(timing.first)+","+std::to_string(timing.second));
+}
+
 int main() {
     try {
         historical_sos(16000);
+        practice_sos({},false);
+        practice_sos({.first=7,.second=7,.inner=2},true);
+        practice_sos({.first=5,.second=5,.straight=true,.inner=1.75},false);
+        practice_sos({.wpm=30,.first=1,.second=7},true);
         const Config first{Mode::bpsk31,737.25},second{Mode::bpsk125,2813.6};
         const std::string alpha="CQ monitor alpha 123\n",beta="CQ monitor beta 456\n";
         const auto make=[](Config config,const std::string& text) {

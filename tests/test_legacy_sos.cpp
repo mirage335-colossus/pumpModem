@@ -1,5 +1,6 @@
 #include "datapump/legacy/sos.hpp"
 #include "legacy_morse_fixture.hpp"
+#include "legacy_practice_sos.hpp"
 #include "legacy_recordings.hpp"
 #include <algorithm>
 #include <cmath>
@@ -64,6 +65,32 @@ void timing() {
     scan.feed(repeated.pcm);
     check(scan.found.size()==2&&scan.found.front().sample_end<scan.found.back().sample_begin,
           "repeated prosigns merged, duplicated or missed");
+}
+
+void spacing() {
+    // SOS can be a whole word within a longer transmission. Use the
+    // timing of an S (five dots), word gaps and unequal pauses.
+    const std::string prefix="CQ ",suffix=" TEST";
+    for(auto call:{"SOS","S OS","SO S","S O S"}) {
+        auto recording=key(prefix+call+suffix,18,{.character_gap=3,.word_gap=7,.hand=true});
+        const auto hit=single(recording.pcm,call);
+        check(hit.sample_begin>recording.ends[1]&&hit.sample_begin<recording.ends[2]&&
+              hit.sample_end>recording.ends[3]&&hit.sample_end<recording.ends[5],
+              "SOS escaped its word boundaries");
+    }
+    single(key("SOS",15,{.character_gap=5,.inner_gap=2}).pcm,"slow taps with five-dot pauses");
+    single(key("SOS",15,{.character_gap=12}).pcm,"stretched letter spacing");
+
+    for(auto text:{"ASOS","SOSK","ASOSA","AS O S","S O SK","AS OS","SO SK"}) {
+        Scan scan;
+        scan.search.enable(true);
+        scan.feed(key(text,18,{.hand=true}).pcm);
+        check(scan.found.empty(),"embedded SOS in "+std::string(text));
+    }
+    Scan unrelated;
+    unrelated.search.enable(true);
+    unrelated.feed(key("S O S",15,{.word_gap=40}).pcm);
+    check(unrelated.found.empty(),"unrelated calls were joined across long silences");
 }
 
 void history() {
@@ -135,14 +162,31 @@ void levels() {
           sos_snr_label(105)=="+99dB","incorrect signed dB badge");
 }
 
-void noisy(std::vector<float>& pcm,std::mt19937& rng,int db) {
+double reference_noise(std::mt19937& rng) {
     // Reproducible, approximately Gaussian reference with unit variance.
+    double noise=-6;
+    for(int i=0;i<12;++i)noise+=rng()/4294967296.;
+    return noise;
+}
+void onset_level() {
+    // The first tap rises over 20 ms. Moving the exact same capture
+    // half a short FFT hop must not turn its attack into measured noise.
+    auto call=morse_fixture::practice_sos(800.,{.straight=true,.inner=1.75});
+    constexpr unsigned ramp=sample_rate/50;
+    for(unsigned i=0;i<ramp;++i)call.pcm[call.begin+i]*=float(i)/ramp;
+    std::mt19937 rng(49351);
+    const double rms=.10/std::sqrt(2.)*std::pow(10.,-55./20.);
+    for(auto& sample:call.pcm)sample+=float(rms*reference_noise(rng));
+    const int first=single(call.pcm,"practice attack").snr_db;
+    call.pcm.insert(call.pcm.begin(),16,0.f);
+    const int shifted=single(call.pcm,"shifted practice attack").snr_db;
+    check(std::abs(first-55)<=2&&std::abs(shifted-55)<=2&&std::abs(first-shifted)<=1,
+          "practice SNR changed with onset alignment ("+std::to_string(first)+
+          " and "+std::to_string(shifted)+" dB)");
+}
+void noisy(std::vector<float>& pcm,std::mt19937& rng,int db) {
     const double gain=std::sqrt(2.)/.7*std::pow(10.,db/20.);
-    for(auto& x:pcm) {
-        double noise=-6;
-        for(int i=0;i<12;++i)noise+=rng()/4294967296.;
-        x=static_cast<float>(.08*(noise+x*gain));
-    }
+    for(auto& x:pcm)x=static_cast<float>(.08*(reference_noise(rng)+x*gain));
 }
 void weak_history() {
     std::mt19937 rng(1683);
@@ -151,6 +195,17 @@ void weak_history() {
     const auto hit=single(call.pcm,"weak historical match");
     check(std::abs(hit.carrier_hz-1287.5)<4&&std::abs(hit.snr_db+13)<=3,
           "weak match lost its carrier or full-band SNR");
+
+    // A pause between taps must not dilute the key-down SNR. Exercise
+    // both signs of the dB reading on a separate stream of noise.
+    std::mt19937 hand_noise(4471);
+    for(int db:{-5,10}) {
+        auto spaced=key("SOS",15,{.character_gap=5,.hand=true,.carrier=814.7,.inner_gap=2});
+        noisy(spaced.pcm,hand_noise,db);
+        const auto match=single(spaced.pcm,"spaced SOS in noise");
+        check(std::abs(match.snr_db-db)<=2&&std::abs(match.carrier_hz-814.7)<4,
+              "spaced call lost the signal strength or carrier");
+    }
 
     // Strong central dashes must not conceal missing or extra marks.
     Scan scan;
@@ -269,7 +324,7 @@ void negatives() {
 
 int main() {
     try {
-        timing();history();levels();weak_history();weak_repeats();simultaneous();negatives();
+        timing();spacing();history();levels();onset_level();weak_history();weak_repeats();simultaneous();negatives();
         std::cout<<"Legacy historical SOS checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -45,38 +45,92 @@ struct Mark {
 };
 using Pattern=std::array<Mark,9>;
 
-// Fit both the continuous distress prosign and stand-alone letters S O S.
-// A long separation on only one side of O is not either pattern. Keep
-// individual constraints as well as a fit to the total duration so that one
-// missing element cannot be paid for by stretching its neighbors.
-double fit(const Pattern& marks,const Mark& before,int hop) {
-    auto gap=[&](int i){return double(marks[i+1].start-marks[i].end);};
-    const double span=double(marks.back().end-marks.front().start);
-    const bool spaced=gap(2)+gap(5)>span*.16;
-    const double unit=span/(spaced?27:23);
-    if(unit<3.25*hop||unit>11.5*hop||unit<.018*sample_rate||unit>.65*sample_rate)return 0;
-    const double boundary=(spaced?4.25:2.25)*unit;
-    double power=0,left=0,right=0,nearby=0,error=0;
+// A sender can stop to think between letters. Only the three groups
+// themselves (5, 11 and 5 dot units) carry reliable speed information.
+double pause(const Pattern& marks,int i) {
+    return double(marks[i+1].start-marks[i].end);
+}
+int guard_units(const Pattern& marks,double unit) {
+    // A continuous prosign can repeat after a character space. Separately
+    // sent letters need a word boundary on both sides, even if only one
+    // of the two internal pauses was stretched.
+    return std::max(pause(marks,2),pause(marks,5))>1.8*unit?4:2;
+}
+bool resolved(double dot,int hop,double max_hops) {
+    return dot>=3.25*hop&&dot<=max_hops*hop&&dot>=.018*sample_rate&&dot<=.65*sample_rate;
+}
+double regular_unit(const Pattern& marks,int hop) {
+    const double dot=(marks.back().end-marks.front().start-pause(marks,2)-pause(marks,5))/21;
+    if(!resolved(dot,hop,11.5))return 0;
+    double error=0;
     for(int i=0;i<9;++i) {
-        const auto& m=marks[i];
         const bool dash=i>=3&&i<=5;
-        const double length=(m.end-m.start)/unit;
+        const double length=(marks[i].end-marks[i].start)/dot;
         const double delta=length-(dash?3:1);
         // A noise notch inside a dash can split it into a phantom
         // dot and a shortened dash. Require a resolved dot and space.
         if(length<.5||std::abs(delta)>(dash?1.05:.68))return 0;
         error+=delta*delta;
-        if(i<8) {
-            const bool letter=spaced&&(i==2||i==5);
-            const double miss=gap(i)/unit-(letter?3:1);
-            if(gap(i)<.5*unit||std::abs(miss)>(letter?1.2:.69))return 0;
-            error+=miss*miss;
-        }
+        if(i==2||i==5||i==8)continue;
+        const double gap=pause(marks,i)/dot;
+        if(gap<.5||gap>1.69)return 0;
+        error+=(gap-1)*(gap-1);
+    }
+    return error<=3.1?dot:0;
+}
+
+// A novice may pause after every press, especially when switching
+// between buttons. If two longer pauses separate the triplets, estimate
+// the clock from the six short marks alone. Require three distinctly
+// longer marks and comparable tone power throughout the nine marks.
+double hand_unit(const Pattern& marks,int hop) {
+    const auto shorter=std::min(pause(marks,2),pause(marks,5));
+    if(shorter<6*hop)return 0;
+    std::array<double,6> dots{};
+    for(int i=0;i<6;++i) {
+        const auto& m=marks[i<3?i:i+3];
+        dots[i]=double(m.end-m.start);
+    }
+    std::sort(dots.begin(),dots.end());
+    const auto dot=(dots[2]+dots[3])*.5;
+    // Also allow the next finer time resolution. A wider window can
+    // merge a room reflection or a noise burst into the first mark.
+    if(!resolved(dot,hop,23)||dots.front()<.5*dot||dots.back()>1.65*dot||shorter<2*dot)return 0;
+    double min_power=marks.front().power/double(marks.front().end-marks.front().start);
+    double max_power=min_power;
+    for(int i=0;i<9;++i) {
+        const auto length=double(marks[i].end-marks[i].start);
+        if(i>=3&&i<=5&&(length<std::max(1.75*dot,1.25*dots.back())||length>5*dot))return 0;
+        const auto power=marks[i].power/length;
+        min_power=std::min(min_power,power);
+        max_power=std::max(max_power,power);
+    }
+    if(min_power<.15*max_power)return 0;
+    std::array<double,6> gaps{pause(marks,0),pause(marks,1),pause(marks,3),
+                              pause(marks,4),pause(marks,6),pause(marks,7)};
+    std::sort(gaps.begin(),gaps.end());
+    const auto typical=(gaps[2]+gaps[3])*.5;
+    if(gaps.front()<.35*dot||gaps.back()>6*dot||shorter<1.3*typical||
+       std::max(pause(marks,2),pause(marks,5))<1.8*typical)return 0;
+    return dot;
+}
+
+double fit(const Pattern& marks,const Mark& before,int hop) {
+    double unit=regular_unit(marks,hop);
+    if(!unit)unit=hand_unit(marks,hop);
+    if(!unit)return 0;
+    // Allow thinking time, but never assemble a call from arbitrarily
+    // distant snippets. Extra marks on this carrier break the pattern.
+    for(int i:{2,5})
+        if(pause(marks,i)<.5*unit||pause(marks,i)>std::max(14*unit,2.*sample_rate))return 0;
+    const double boundary=(guard_units(marks,unit)+.25)*unit;
+    double power=0,left=0,right=0,nearby=0;
+    for(const auto& m:marks) {
         power+=m.power;left+=m.left;right+=m.right;nearby+=m.nearby;
     }
     // Require a spectral peak across the marks. Keying sidebands are
     // synchronous and would otherwise produce numerous phantom stations.
-    if(error>3.1||power<.97*std::max(left,right)||power<1.4*nearby)return 0;
+    if(power<.97*std::max(left,right)||power<1.4*nearby)return 0;
     // A short noise spike before acquisition has little energy relative
     // to a dot. A real extra element invalidates the group boundary.
     if(before.end&&marks.front().start-before.end<boundary&&before.power>power/60)return 0;
@@ -88,14 +142,15 @@ double fit(const Pattern& marks,const Mark& before,int hop) {
 struct Track {
     Pattern marks{};
     Mark before;
-    bool keyed=false,examined=false;
+    double pending=0;
+    bool keyed=false;
     void update(Index time,int hop,const float* p,float level,auto&& candidate) {
         if(*p>level*(keyed?.76f:1.f)) {
             if(!keyed) {
                 before=marks.front();
                 std::move(marks.begin()+1,marks.end(),marks.begin());
                 marks.back()={time};
-                keyed=true;examined=false;
+                keyed=true;pending=0;
             }
             auto& mark=marks.back();
             mark.power+=*p;
@@ -106,13 +161,12 @@ struct Track {
         if(keyed) {
             marks.back().end=time;
             keyed=false;
+            if(marks.front().end)pending=fit(marks,before,hop);
         }
-        if(examined||!marks.front().end)return;
-        const double span=double(marks.back().end-marks.front().start);
-        const bool spelled=marks[3].start-marks[2].end+marks[6].start-marks[5].end>span*.16;
-        if(time-marks.back().end<span*(spelled?4.25/27:2.25/23))return;
-        examined=true;
-        if(auto unit=fit(marks,before,hop))candidate(marks,unit);
+        if(pending&&time-marks.back().end>=(guard_units(marks,pending)+.25)*pending) {
+            candidate(marks,pending);
+            pending=0;
+        }
     }
 };
 
@@ -305,13 +359,17 @@ struct Carrier {
         return out;
     }
 };
-Energy measure(const Audio& audio,const Pattern& marks,double unit,double hz,bool gaps=false) {
+enum class Interval { marks, gaps, interiors };
+Energy measure(const Audio& audio,const Pattern& marks,double unit,double hz,
+               Interval interval=Interval::marks) {
     const Carrier carrier(hz);
+    const bool gaps=interval==Interval::gaps;
+    const auto trim=std::lround((interval==Interval::interiors?.5:.29)*unit);
     Energy out;
     for(std::size_t i=0;i<marks.size()-gaps;++i) {
         auto start=gaps?marks[i].end:marks[i].start;
         auto end=gaps?marks[i+1].start:marks[i].end;
-        const auto margin=std::min<Index>((end-start)/3,std::lround(.29*unit));
+        const auto margin=std::min<Index>((end-start)/3,trim);
         const auto e=carrier.project(audio,start+margin,end-margin);
         out.tone+=e.tone;out.total+=e.total;out.samples+=e.samples;
     }
@@ -323,13 +381,13 @@ bool isolated(const Audio& audio,const Pattern& marks,double unit,double hz,
               double power) {
     const Carrier carrier(hz);
     const auto begin=marks.front().start,end=marks.back().end;
-    const bool spaced=end-begin>25*unit;
+    const int guard=guard_units(marks,unit);
     const auto level=[&](double center) {
         if(center-.4*unit<audio.first||center+.4*unit>audio.end)return 0.;
         const auto e=carrier.project(audio,Index(center-.4*unit),Index(center+.4*unit));
         return e.tone/(power*e.samples);
     };
-    for(double dot=1;dot<=(spaced?4:2);dot+=.125)
+    for(double dot=1;dot<=guard;dot+=.125)
         if(level(begin-dot*unit)>.36||level(end+dot*unit)>.36)return false;
     return true;
 }
@@ -490,7 +548,7 @@ struct SosSearch::Impl {
         const auto marks=rhythm.pattern(start,u);
         if(marks.front().start<audio.first||marks.back().end>audio.end)return;
         const auto on=measure(audio,marks,u,hz);
-        const auto off=measure(audio,marks,u,hz,true);
+        const auto off=measure(audio,marks,u,hz,Interval::gaps);
         const double keyed=on.tone/on.samples,quiet=off.tone/off.samples;
         if(keyed<=2.6*quiet)return;
         double intrusion=0;
@@ -568,7 +626,7 @@ struct SosSearch::Impl {
         }
         if(hz<149.5||hz>3750.5)return;
         const auto on=measure(audio,marks,unit,hz);
-        const auto off=measure(audio,marks,unit,hz,true);
+        const auto off=measure(audio,marks,unit,hz,Interval::gaps);
         if(on.tone/on.samples<=3*off.tone/off.samples||on.tone<=0)return;
         if(!isolated(audio,marks,unit,hz,on.tone/on.samples))return;
         // A short burst of noise can cross the FFT gate before or after
@@ -580,8 +638,12 @@ struct SosSearch::Impl {
             const auto edge=carrier.project(audio,Index(mid-.45*unit),Index(mid+.45*unit));
             if(edge.tone/edge.samples<.35*on.tone/on.samples)return;
         }
-        const double residual=std::max(on.total-on.tone,on.tone*1e-10);
-        const int db=static_cast<int>(std::lround(10*std::log10(on.tone/residual)));
+        // A threshold crossing can move a hop into the attack or release.
+        // Keep the wider fit for acquisition, but exclude the ramps from
+        // the level reading. They can dominate the residual of a clean tone.
+        const auto level=measure(audio,marks,unit,hz,Interval::interiors);
+        const double residual=std::max(level.total-level.tone,level.tone*1e-10);
+        const int db=level.tone>0?int(std::lround(10*std::log10(level.tone/residual))):-99;
         recent.push_back({begin,end,std::clamp(hz,150.,3750.),std::clamp(db,-99,99)});
         report(recent.back());
     }

@@ -27,8 +27,9 @@ spectrum browser discovers and selects carriers separately.
 The [Console option](legacy-modem.md#look-for-a-morse-sos) uses the live
 monitor's 8 kHz samples. The [international distress signal](https://www.navcen.uscg.gov/annexiv-international-distress-signals)
 is one nine-element group. With [ITU Morse timing](https://www.itu.int/rec/R-REC-M.1677/en)
-it lasts 23 dot units, with 15 keyed and eight quiet. The detector also
-accepts a separate S, O and S lasting 27 units. For the latter it checks
+it lasts 23 dot units, with 15 keyed and eight quiet. Separately keyed
+letters with conventional spacing last 27 units. The receiver also
+accepts unequal or word-length pauses inside a possible call. It checks
 for longer surrounding pauses to avoid matching a substring of a word.
 It needs quiet samples after the signal. A cut-off recording can miss.
 There is no transmission, automatic reply, text recognition shortcut or
@@ -49,6 +50,34 @@ expected widths, since a short noise peak can cross an envelope threshold.
 The independent regular search covers 16–512 ms dots before refinement.
 The duration fit covers approximately 18–650 ms. These ranges do not
 guarantee reception at those speeds.
+
+### Timing a hand-sent call
+
+The earlier fit divided the total length by 23 or 27. That made a
+pause for thought change the estimated speed of every mark. A five-dot
+pause (the duration of S) or seven-dot word space could invalidate a
+clean call. [ARRL practice broadcasts](https://www.arrl.org/code-practice-files)
+illustrate how the element clock can differ from overall speed. The
+[timing audit](../_ref/decoder-Morse_code/Astra-6.3/10-timing-audit.md)
+and [TEMPO study](https://doi.org/10.1088/2634-4386/ae84f7) also motivate
+testing variation in mark lengths separately from pauses. Those samples
+do not establish the distribution of inexperienced distress keying.
+
+The envelope detector now omits the two pauses between triplets when
+estimating the clock. S, O and S contribute five, eleven and five units.
+Each intervening pause may extend to 14 dots or two seconds, whichever
+is longer. This is a limit on joining unrelated fragments. When either
+pause exceeds 1.8 dots, require about 4.25 dots of surrounding quiet on
+the same carrier. A continuous prosign can repeat after a shorter gap.
+
+When taps inside each triplet are also uneven, a second fit uses the
+median duration of the six short marks. It requires three distinct longer
+marks in the middle, consistent tone power, and two pauses that stand
+out from the other six gaps. It can also use the next finer time
+resolution if a wider FFT window merges noise into a mark. The thresholds
+are empirical. A series of separate letters E and T can be acoustically
+indistinguishable from hesitant keying. The weak repeat search below
+keeps its two regular rhythms to limit false matches.
 
 ### Combining weak SOS patterns
 
@@ -107,7 +136,9 @@ marks from the eight intervening gaps and subtract it from the tone
 estimate. This assumes roughly stationary noise at the carrier. The
 denominator includes all other audio in the real 0–4 kHz band. The dB
 estimate uses just the displayed copy, excluding any detection gain
-from repetition. The display rounds
+from repetition. For measured envelope edges, trim up to half a dot
+at each end of a mark, retaining at least the middle third. The wider
+acquisition fit remains unchanged. The display rounds
 to whole dB and caps at ±99. An ideal synthetic tone can reach that cap.
 Interference, clipping, fading and a poor timing fit can bias the estimate.
 
@@ -222,11 +253,53 @@ near-misses and both renderings of the 400 ordinary traffic examples
 also remained clear. These samples cannot establish a false alarm rate
 for continuous monitoring.
 
-The final desktop build passed all 43 Legacy tests, including the
+The desktop build at that stage passed all 43 Legacy tests, including the
 independent FT8/FT4 history checks, and all 26 shared contract tests
 with the web worker. The standalone SOS regression passed with GCC
 AddressSanitizer and UndefinedBehaviorSanitizer (leak checks disabled).
 No distress call was transmitted over the air.
+
+### Practice reception checks on 19 December 2026
+
+The earlier receiver missed word-spaced practice audio even on a
+simulated cable. The [monitor test](../tests/test_legacy_monitor.cpp)
+now supplies [rendered practice audio](../tests/legacy_practice_sos.hpp)
+to an independent monitor, including Auto, the straight key and the
+dot/dash buttons. It checks both streaming and enabling the search later.
+The [channel test](../tests/test_legacy_morse_channels.cpp) also passes
+practice through the measured cable and speaker/microphone models.
+
+In an offline paired check, ten keying patterns at 800 Hz used Auto or
+15 WPM, with pauses of 400–900 ms between groups and 80–450 ms inside
+them. On the same saved audio from the two measured paths, the earlier
+search found 0/20. Removing only the inter-letter pauses from the speed
+estimate found 7/20. The independent hand fit found 19/20. Allowing the
+finer time resolution recovered the remaining room case, where a wide
+window had extended the first dot. The revised search rejected 20/20
+controls, including extra letters on either side. Three fresh noise
+draws each gave 20/20 detections and no alerts in four embedded controls.
+
+In one of those cable trials the first edge moved 64 samples earlier.
+Including part of the attack in the residual gave readings of +57, +30
+and +57 dB on the three draws. Measuring farther inside each mark gave
++57, +55 and +58 dB on the identical samples. Corresponding room readings
+were +11, +10 and +10 dB after the change. These are relative audio
+estimates, not calibrated RF power or a bearing.
+
+The permanent high-SNR regression applies a 20 ms rise to the first
+straight-key tap at +55 dB and shifts the same audio by 2 ms. The old
+measurement read +50 and +55 dB. The revised readings must stay within
+2 dB of the injected level and within 1 dB of one another.
+
+An independent 15/30 WPM timing check at 0 and +10 dB with even and
+uneven keying found all 96 standalone calls and rejected 88 controls.
+Two noise levels applied to all 400 supplied ordinary messages at 22 WPM
+gave no alerts. All 43 Legacy checks passed. The focused SOS test also
+passed AddressSanitizer and UndefinedBehaviorSanitizer with leak checks
+disabled. The subsequent high-SNR test addition passed in the normal
+build. These bounded checks used no radio, physical microphone
+or independently recorded emergency. They cannot establish the chance of
+receiving an arbitrary hand-sent call.
 
 ## Acoustic timing
 

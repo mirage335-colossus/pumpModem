@@ -143,8 +143,14 @@ a new history.
 
 A **white SOS** marks a possible call. The deep search looks directly for
 the keyed tone and gaps of the continuous nine-mark signal or separately
-keyed S O S. It can combine weak repetitions at a similar speed on the same
-carrier even when no single copy would trigger an alert. A combined result
+keyed letters. It accepts a standalone `SOS`, `S OS`, `SO S` or `S O S`.
+The pauses can differ. For example, a pause as long as a complete S
+(three dots and two short gaps) can work with either practice control
+in **Auto**. The receiver waits for quiet after the last dot to check
+that the letters are separate from a longer word.
+
+For regular timing it can combine weak repetitions at a similar speed on
+the same carrier even when no single copy would trigger an alert. A combined result
 marks the most recent contributing call. Its time, frequency and dB reading
 refer to that copy. Strong calls can still appear separately.
 
