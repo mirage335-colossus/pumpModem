@@ -181,6 +181,13 @@ void morse_cold_start() {
     check("S",8,{.inner_gap=1.8});
     check("EEE",8);
     check("SOS",3);
+    // The continuous procedure signal has no letter breaks. Its three
+    // plain-text characters still belong at three different mark ends.
+    check("SOS",15,{.character_gap=1});
+    check("K SOS",20,{.character_gap=1});
+    // A compressed pair with one distinct pause inside an unassigned
+    // six-mark group must retain both sample positions on replay.
+    check("K SO",15,{.character_gap=1.7});
     check("S EEE",2,{.inner_gap=2.1});
     // Capture starts on the first dot. A keyer that restarts its oscillator
     // can also put more spectral energy into sidelobes than the carrier.

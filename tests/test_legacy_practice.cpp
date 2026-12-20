@@ -180,16 +180,80 @@ void automatic_keying() {
     practice.element(true,start+80ms);
     require(practice.marks()==".-"&&practice.estimated_wpm()==0,"Generated elements changed the learned speed");
     practice.tick(start+400ms);
+    require(practice.text().empty(),"Queued dash ended its letter before finishing the pulse");
+    practice.tick(start+601ms);
     require(practice.text()=="A","Generated elements failed in automatic mode");
-    practice.key(true,start+500ms);
+    practice.key(true,start+700ms);
     practice.cancel_key();
-    practice.key(false,start+600ms);
+    practice.key(false,start+800ms);
     practice.tick(start+2s);
     require(!practice.down()&&practice.text()=="A"&&practice.marks().empty(),
             "Cancelling practice emitted an unfinished character");
     practice.key(true,start+3s);
     practice.configure(30,700);
     require(!practice.down()&&practice.marks().empty(),"Changing speed left the key held");
+}
+void automatic_buttons() {
+    // The Auto keyer starts with an 80 ms dot. Give it actual element,
+    // letter and word spacing, then exercise the same queue in one UI batch.
+    const auto start=MorsePractice::Clock::time_point{1s};
+    for(bool queued:{false,true}) {
+        for(const auto& [marks,expected]:{
+                std::pair{"...---...", "SOS"},
+                std::pair{"... --- ...", "SOS"},
+                std::pair{". . .", "EEE"},
+                std::pair{".- -... / -.-.", "AB C"},
+                std::pair{"...---....", "?"}}) {
+            MorsePractice practice;
+            practice.configure_auto(700);
+            auto at=start;
+            const std::string_view input=marks;
+            for(std::size_t i=0;i<input.size();++i) {
+                const char mark=input[i];
+                if(mark!='.'&&mark!='-')continue;
+                practice.element(mark=='-',queued?start:at);
+                if(queued)continue;
+                at+=(mark=='-'?240ms:80ms);
+                auto next=i+1;
+                bool word=false;
+                while(next<input.size()&&input[next]!='.'&&input[next]!='-') {
+                    word|=input[next]=='/';++next;
+                }
+                if(next==input.size())break;
+                if(word)at+=560ms;
+                else if(next!=i+1)at+=240ms;
+                else at+=80ms;
+            }
+            practice.tick((queued?start+10s:at+1s));
+            // Queued presses deliberately have no character gaps.
+            const std::string want=queued&&input.find_first_of(" /")!=std::string_view::npos?
+                (input==". . ."?"S":input=="... --- ..."?"SOS":"?"):expected;
+            if(practice.text()!=want)
+                throw std::runtime_error("Auto buttons "+std::string(input)+
+                    (queued?" queued":" timed")+" gave ["+practice.text()+"] expected ["+want+"]");
+        }
+    }
+    MorsePractice practice;
+    practice.configure_auto(700);
+    practice.element(true,start);
+    practice.tick(start+300ms);
+    require(practice.text().empty(),"Auto dash committed before its release and letter gap");
+    practice.tick(start+441ms);
+    require(practice.text()=="T","Auto dash did not commit after its release");
+    practice.clear();
+    practice.element(false,start+1s);
+    practice.cancel_key();
+    practice.element(true,start+2s);
+    practice.tick(start+3s);
+    require(practice.text()=="T","Cancellation retained queued button timing");
+    practice.key(true,start+4s);
+    practice.key(false,start+4080ms);
+    practice.key(true,start+4160ms);
+    practice.key(false,start+4400ms);
+    practice.tick(start+6s);
+    practice.element(false,start+7s);
+    practice.tick(start+8s);
+    require(practice.text()=="T A E","Lost word space when changing Auto practice controls");
 }
 void hesitant_dots() {
     // With perfectly equal marks and spaces an isolated group of three
@@ -249,6 +313,9 @@ void hand_sent_phrases() {
         bool irregular=false;
     };
     for(const auto& ex:{
+            Exercise{"...---...","SOS"},
+            Exercise{"...---...","SOS",0,-1,true},
+            Exercise{"... --- ...","SOS",0,-1,true},
             Exercise{".-. .- -.. .. ---","RADIO",4},
             Exercise{"-.-. --.-/- . ... -","CQ TEST",5},
             Exercise{".-. .- -.. .. ---","RADIO",4,-1,true},
@@ -297,6 +364,49 @@ void hand_sent_phrases() {
             throw std::runtime_error("Expected "+std::string(ex.text)+", key ["+key.text()+
                 "], tuned ["+tuned+"], untuned ["+blind+"]");
     }
+}
+void changing_speed() {
+    using namespace datapump::legacy;
+    auto at=MorsePractice::Clock::time_point{1s};
+    std::string tuned,blind;
+    Receiver rx({Mode::morse,700},[&](auto part){tuned+=part;});
+    SignalBrowser browser(1,{},[&](Config c,std::string_view part,std::uint64_t) {
+        if(c.mode==Mode::morse&&std::abs(c.carrier_hz-700)<5)blind+=part;
+    });
+    MorsePractice key;
+    key.configure_auto(700);
+    key.observe([&](auto block,auto,auto){
+        if(!block.empty()){rx.push(block);browser.push(block);}
+    },at);
+    const auto wait=[&](int ms) {
+        const auto end=at+std::chrono::milliseconds(ms);
+        while(at<end) {at=std::min(at+10ms,end);key.tick(at);}
+    };
+    // Replay the button and straight-key contact schedules of a physical
+    // loopback check. A few long letter gaps do not imply short words.
+    int index=0;
+    const auto send=[&](std::string_view marks,bool manual,int dot,double jitter,double letter,double word) {
+        for(std::size_t i=0;i<marks.size();++i) {
+            if(marks[i]==' '||marks[i]=='/')continue;
+            const bool dash=marks[i]=='-';
+            if(manual)key.key(true,at);else key.element(dash,at);
+            wait(static_cast<int>(std::lround((dash?3:1)*dot*(1+jitter*std::sin(index*2.1)))));
+            if(manual)key.key(false,at);
+            if(i+1<marks.size()) {
+                const double gap=marks[i+1]==' '?letter:marks[i+1]=='/'?word:1;
+                wait(static_cast<int>(std::lround(gap*dot*(1+jitter*std::cos(index*1.7)))));
+            }
+            ++index;
+        }
+        wait(1600);
+    };
+    wait(800);
+    send("-.-. --.-/- . ... -/--... ...--",false,80,0,3,7);
+    send(".-. .- -.. .. ---/-.-. .... . -.-. -.-",true,64,.18,3,7);
+    send("-. --- .-. - ..../---..",true,50,0,2.3,4.1);
+    const std::string expected="CQ TEST 73\nRADIO CHECK\nNORTH 8";
+    if(tuned!=expected||blind!=expected||key.text()!="CQ TEST 73 RADIO CHECK NORTH 8")
+        throw std::runtime_error("Changing Morse speed, key ["+key.text()+"], tuned ["+tuned+"], untuned ["+blind+"]");
 }
 void observed_pcm() {
     MorsePractice practice;
@@ -370,7 +480,7 @@ void observation_resets() {
 }
 }
 int main() {
-    try {straight_key();explicit_elements();blind_elements();safety();fast_keying();automatic_keying();hesitant_dots();hand_sent_phrases();observed_pcm();observation_resets();}
+    try {straight_key();explicit_elements();blind_elements();safety();fast_keying();automatic_keying();automatic_buttons();hesitant_dots();hand_sent_phrases();changing_speed();observed_pcm();observation_resets();}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Legacy Morse practice checks passed\n";
 }

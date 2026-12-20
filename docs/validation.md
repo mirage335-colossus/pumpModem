@@ -461,6 +461,114 @@ final build passed all five WebAssembly checks outside the separate Fast
 live suite with the same test and deadline. The cause of the earlier
 timeout was not established.
 
+### Ordinary Morse on the cable and irregular keying, 19 December 2026
+
+Compared with `26baf819` on the Ryzen 5 PRO 5650U, using the native
+[timing decoder](legacy-morse.md#hand-key-spacing). Ordinary copy and
+historical SOS alerts were scored separately. The browser received PCM
+without a carrier, speed, key state or transcript.
+
+**Physical headphone-to-microphone cable.** With no radio connected,
+two scripted runs of the actual Auto key and dit/dah sidetone controls
+at 700 Hz gave twelve attempts. These included joined and spaced groups,
+uneven holds and a change from roughly 60 to 120 ms dots. Capture used
+the default input at a logical 8 kHz. All nine marks were present on
+the missed attempts. Before the change, six groups appeared as the
+literal string `SOS` tuned and seven on the untuned track. On the same
+audio both recovered all twelve after the change. The independent
+historical search found six per run in both builds. This was a
+reproduction with scheduled inputs, not the operator's original audio.
+
+Another cable capture used button-generated `CQ TEST 73`, straight-key
+`RADIO CHECK` with 18% timing variation, and faster `NORTH 8` with
+2.3/4.1-dot letter/word spaces. Both paths previously gave
+`RADI O C H ECK` and `NORTH8`. Both now copy the three lines exactly
+and the historical detector reports no hit. See `changing_speed` in
+[the practice test](../tests/test_legacy_practice.cpp) for the keying
+schedule. The permanent test uses rendered audio without the cable.
+
+**Development phrases.** Use the last 80 eligible even-numbered lines of the
+[practice list](../_appraisal/decoder-Morse_code/exampleMessageList/messages.txt)
+in file order, retaining only uppercase letters, digits and spaces.
+Each row has 1,906 characters including word spaces. Index rows and
+phrases from zero. Seed `mt19937` with `920703 + 31*phrase + 107*row`.
+Index 10, 15, 20, 25 and 30 WPM by seed modulo five. Drive the native
+Auto straight key at 700 Hz, starting after 500 ms. Vary each hold and
+pause independently with a uniform fraction where specified. Keep at
+least two seconds and sixteen dots of tail. Feed the resulting audio in
+317-sample blocks without flushing. Score case-sensitive Levenshtein
+distance after mapping LF to a space. This is clean rendered PCM with
+timing variation, separate from channel tests.
+
+| Timing | Exact before → after, of 80 tuned | Character edits before → after |
+|---|---:|---:|
+| Standard | 80 → 80 | 0 → 0 |
+| ±25% | 63 → 69 | 55 → 29 |
+| ±35% | 33 → 44 | 292 → 120 |
+| 3.4-dot dashes, ±15% | 39 → 51 | 220 → 101 |
+| 2.3/4.1-dot letters/words | 12 → 73 | 179 → 7 |
+| 2.15-dot inner gap after every third mark, starting on the first | 21 → 65 | 459 → 68 |
+| Four-dot press interval, three-dot letters | 0 → 0 | 2,307 → 2,307 |
+| Five-dot press interval, three-dot letters | 0 → 0 | 2,675 → 2,507 |
+| Four-dot press interval, 6.5/12-dot letters/words | 5 → 54 | 3,203 → 1,196 |
+| Five-dot press interval, 6.5/12-dot letters/words | 2 → 63 | 3,617 → 1,025 |
+
+The first six profiles gave 248 → 382 exact copies in 480 trials and
+1,205 → 325 edits. On a smaller untuned check of the first twelve
+phrases from those same rows, the browser improved from 43 to 53
+exact copies in 72 trials, with a drop from nine to eight at ±25%.
+The last four rows deliberately change the interval between key-downs
+inside a letter. A four-dot interval leaves the same three-dot pause
+after a dot as between letters. A five-dot interval can reverse the
+usual ordering. The decoder still fails badly without distinct longer
+boundaries. No expected text or language model resolves those ambiguities.
+
+Two errors in this set informed the final change. In `I AM HERE MOST
+EVENINGS` the first two marks and their gap took 23, 22 and 23 ticks
+of 5 ms. The 185-tick word space outlasted the 167-tick wait, so a
+7.6-tick dot clock turned the entire line into fast dashes. Extending
+the wait for ambiguous prefixes within the existing time ceiling
+recovered the full line on audio. In `I SPENT THE AFTERNOON SORTING OLD
+PHOTOGRAPHS` a one-tick correction on uniform dots instead misclassified
+the following letter pauses. Preserving the observed dot length and
+using buffered character pauses when deciding the first word boundary
+recovered the line. The [independent timing tests](../tests/test_legacy_morse.cpp)
+include both prefix patterns.
+
+**Fresh paired check.** After those changes, use the last 16 eligible
+odd-numbered lines, seed base `752917` in place of `920703` and the
+first six profiles above. The 96 clips contained 2,364 reference
+characters. Tuned copy improved from 57 to 80 exact phrases as edits
+fell from 214 to 72. Automatic discovery improved from 56 to 79 exact
+phrases as edits fell from 219 to 77. Count the Morse output within 20 Hz of the 700 Hz test
+signal, without supplying that frequency to the browser. Three of the
+sixteen hesitation trials still split several letters. Repeated keying
+patterns, the same practice generator and a single carrier limit how far
+these results transfer to other operators and channels.
+
+**Recorded hand sending.** Repeat the [NW6V comparison](#slow-and-irregular-morse-19-december-2026)
+on the same source hash, decoding locally with libsndfile and libsamplerate
+at 8 kHz mono float. Against the 349-character published passage the
+distance changed from 82 to 52 at 711 Hz and 79 to 52 on the automatically
+acquired 709.93 Hz track. These paired numbers use a different conversion
+from the earlier FFmpeg run. Several words still run together. No
+recording is redistributed. This development example and the scripted
+trials do not measure [human copy](../_ref/decoder-Morse_code/Astra-6.3/02-human-copy.md)
+on the same audio, so they cannot establish superiority to a typical operator.
+
+Releasing the clock after only 400 ms of quiet lost a station in the
+Wikipedia 40 m recording. Retain at least 750 ms and the twelve-dot
+rule. Penalizing both signs of the fitted edge shift also lost `K7NT`
+at the discovered 2000.92 Hz even though the nearby tuned test passed.
+Restricting the extra penalty to positive shifts restored this fragment.
+The comparisons used temporary local probes and audio, discarded after
+validation. The unchanged Wikipedia fixture retains its existing attribution.
+
+Rebuilt the native desktop application. All 43 Legacy checks and all 26
+shared contract checks with the web worker passed. The focused Morse and
+practice tests also passed with AddressSanitizer and UndefinedBehaviorSanitizer
+on the two changed native source files, with leak detection disabled.
+
 ### Ordinary Morse practice, 19 December 2026
 
 Local native CPU comparisons against `302d8c57` used the Ryzen 5 PRO 5650U.

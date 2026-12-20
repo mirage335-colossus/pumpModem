@@ -3,6 +3,9 @@
 #include <chrono>
 
 namespace datapump::legacy::detail {
+// A single procedure signal with no letter gaps. Transcribing the marks
+// as plain text is independent of the historical search and its alerts.
+inline constexpr std::string_view morse_prosign="...---...";
 // International Morse symbols shared by the transmitter and practice keyer.
 std::string_view morse_code(char letter);
 // Straight-key edges bypass audio detection, but use the same duration

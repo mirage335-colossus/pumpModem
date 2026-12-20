@@ -29,7 +29,8 @@ inline Recording key(std::string_view message,double speed,Keying options={}) {
     constexpr double pi=std::numbers::pi;
     struct Symbol {char letter;std::string_view marks;};
     constexpr Symbol symbols[]={{'A',".-"},{'C',"-.-."},{'K',"-.-"},{'O',"---"},
-        {'Q',"--.-"},{'S',"..."},{'T',"-"},{'E',"."},{'G',"--."},{'M',"--"},{'P',".--."}};
+        {'Q',"--.-"},{'S',"..."},{'T',"-"},{'E',"."},{'G',"--."},{'M',"--"},{'P',".--."},
+        {'I',".."},{'N',"-."},{'H',"...."}};
     Recording result;
     auto& audio=result.pcm;
     audio.resize(options.lead);

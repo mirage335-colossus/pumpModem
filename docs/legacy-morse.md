@@ -35,6 +35,13 @@ It needs quiet samples after the signal. A cut-off recording can miss.
 There is no transmission, automatic reply, text recognition shortcut or
 test-message exception in this search.
 
+With the option off, ordinary reception can still print `SOS`. It
+recognizes the exact joined nine-mark group and also reads separate
+letters. The waterfall places the three characters at their respective
+third, sixth and ninth key-ups for the joined group. A tenth mark in the
+same group invalidates that reading. Only the independent historical
+detector can give a call the special white display and signal estimate.
+
 Each continuous capture retains up to 2,097,152 mono floats (8 MiB) in
 memory, including when the option is off. A single worker advances through
 at most 250 ms of that audio per step, checking for new input in between.
@@ -519,6 +526,15 @@ comparison of timing fits. No expected words or callsigns enter decoding.
   as one reading. Try after six, nine and twelve marks, or after 400 ms
   of quiet. A clear mixed pattern such as `K` can finish before six marks.
   A single tap followed by 400 ms of quiet cannot establish a slow speed.
+  After six marks, an explanation needing a large positive echo offset
+  or no internal gaps pays a soft penalty. This limits runs of spurious
+  fast dashes on jittery dots. Keep the original allowance for shortened
+  marks, fading and disagreeing envelope gates. A uniform, unsupported
+  prefix can wait for the nine-mark fit. If uniform marks could be a
+  run of fast dashes, or if two apparent dots needed a positive echo
+  correction, allow up to nine observed mark lengths of quiet within
+  the same 4.35-second ceiling. This can bring the first mark of a
+  slower second word into the estimate.
 * Bound the wait for ambiguous evidence at twelve marks or 400–4350 ms
   of quiet, scaled to the longest mark. Two unlike marks with a convincing
   internal gap can finish after three dots or 400 ms, whichever is longer.
@@ -574,12 +590,16 @@ distribution assumptions do not establish thresholds for radio audio.
   edges within 10 ms. Otherwise a long echo can look like hand spacing.
 * Repeated unusually long inner gaps can move the boundary toward the
   next longer group. A short isolated group of similar marks can contain
-  a single hesitation. The candidate inner gaps must be under 2.55 dots.
+  a single hesitation. With mixed marks a single hesitation needs a
+  consistent mark clock and a separate, clear letter pause. The candidate
+  inner gaps must be under 2.55 dots.
   This is a heuristic. Shortened letter gaps can cross the same boundary.
 * A steady tapping rhythm needs a separate check. With 80 ms dots and
   240 ms dashes, a press every 320 ms leaves 240 ms of silence after a
-  dot but only 80 ms after a dash. Measure press intervals and require
-  at least three matching intervals, including both mark types, plus
+  dot but only 80 ms after a dash. Estimate the beat from the lower
+  quartile of intervals following dots. This reduces the effect of one
+  rushed press and of long character spaces. Require at least three
+  matching intervals, including both mark types, plus
   evidence of a separate, longer character space. Set the two cutoffs
   independently. An ordinary word break alone cannot establish this
   rhythm. Auto key contacts and the audio receiver use the same test.
@@ -589,12 +609,25 @@ distribution assumptions do not establish thresholds for radio audio.
   now moves 12 percent toward each new estimate, falling to 4 percent
   on the fading path. This trades some response to acceleration for
   stability under irregular keying.
-* For mixed keying with ordinary inner gaps, use the last 64 completed
+* For keying with ordinary inner gaps, use the last 64 completed
   pauses to follow compressed spacing. Measure short and medium medians
   independently, then use their geometric mean to separate elements
   from letters when the letter spacing contracts. Look for a longer group
-  before lowering the word threshold. An individual long pause cannot
-  change the speed of the marks.
+  before lowering the word threshold. Two internal gaps and two close
+  character pauses can identify a short first word. With irregular timing
+  avoid interpreting two slightly long letter pauses as a new word rhythm.
+  An individual long pause cannot change the speed of the marks.
+* Some operators shorten the pause after a dash much more than the pause
+  after a dot. Compare the medians of up to nine recent character-sized
+  pauses per mark type in that same window. Require at least five of
+  each and a difference exceeding 0.45 dots before permitting an earlier
+  boundary after a dash. Expire the evidence even if subsequent pauses
+  fall outside the candidate range.
+* For an unassigned group of five to nine marks, consider one missed
+  break. The longest internal gap must last at least 1.45 dots, exceed
+  the next longest by at least 25 percent and give two known characters.
+  Keep valid punctuation intact. Unresolved groups print as `?`.
+  This is a timing estimate and can still misread a malformed character.
 * With a consistent short-gap rhythm, two well-separated character gaps
   or one character gap followed by a
   six- to eight-dot word gap can establish ordinary spacing. In that
@@ -615,8 +648,9 @@ Separating tone and silence learning also appears in work on
 [adaptive Morse input](https://www.sciencedirect.com/science/article/abs/pii/S0378475400001804)
 and [variable timing ratios](https://pubmed.ncbi.nlm.nih.gov/11001520/).
 These input studies do not establish radio thresholds. See the
-[straight-key and recording checks](validation.md#slow-and-irregular-morse-19-december-2026)
-and [ordinary practice measurements](validation.md#ordinary-morse-practice-19-december-2026)
+[straight-key and recording checks](validation.md#slow-and-irregular-morse-19-december-2026),
+[ordinary practice measurements](validation.md#ordinary-morse-practice-19-december-2026)
+and [cable and irregular keying checks](validation.md#ordinary-morse-on-the-cable-and-irregular-keying-19-december-2026)
 for the limits of these choices.
 
 Merely raising the old gate from 9 to 30 percent of recent peak power fixed
@@ -734,6 +768,12 @@ The newline appears before the next received word. Trailing quiet alone
 does not add a speculative empty row. The separation survives a long idle
 interval that causes clock reacquisition. The clock is fitted afresh for
 the next transmission, allowing a different sender speed.
+
+A supported mixture of dots and dashes can release the speed estimate
+after twelve fitted dots and 750 ms of silence. This lets a fast sender
+slow down between exercises. The **one-second** minimum for a new row
+still applies. Compare the first new key-down with the previous end,
+even if learning the new speed delays publication past that deadline.
 
 Data Pump ends a Morse transmission with a quiet gap of at least 1.2 seconds
 and fourteen dots. This includes a guard for detector timing and room tails,

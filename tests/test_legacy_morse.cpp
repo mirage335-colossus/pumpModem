@@ -211,7 +211,50 @@ void cold_start() {
     stretched.insert(stretched.end(),next.begin(),next.end());
     check(decode(stretched,700)=="CQ SOS\nK A","Morse failed to reacquire after a pause and speed change");
 }
+void hand_timing() {
+    // Durations below are in 10 ms ticks. Generate just the PCM, with no
+    // speed, text or key-contact events supplied to the receiver.
+    auto hear=[](std::span<const Run> runs){return decode(reference(120,1500,false,runs));};
+    constexpr Run practice[]={{8,8},{8,8},{8,15},{24,11},{24,10},{24,18},{8,8},{8,8},{8,150}};
+    check(hear(practice)=="SOS","Uneven pauses lost a practice group");
+    // A valid question mark and colon must win over a possible second
+    // interpretation. A tenth mark must not generate a partial SOS.
+    constexpr Run question[]={{8,8},{8,8},{24,13},{24,8},{8,8},{8,150}};
+    constexpr Run colon[]={{24,8},{24,8},{24,13},{8,8},{8,8},{8,150}};
+    constexpr Run overflow[]={{8,8},{8,8},{8,8},{24,8},{24,8},{24,8},{8,8},{8,8},{8,8},{8,150}};
+    check(hear(question)=="?"&&hear(colon)==":"&&hear(overflow)=="?",
+          "Morse manufactured a split in punctuation or an overlong run");
+    // Letter gaps consistently shorter after a dash. Establish the
+    // difference with unambiguous pairs, then shorten just those pauses.
+    std::vector<Run> pairs;
+    for(int i=0;i<10;++i) {
+        pairs.insert(pairs.end(),{{10,10},{30,i<6?26u:17u},{30,10},{10,32}}); // AN
+    }
+    pairs.back().off=150;
+    check(hear(pairs)=="ANANANANANANANANANAN","Failed to follow different pauses after dots and dashes");
+    // A short ordinary word with multiple boundaries precedes the
+    // first, equally compressed, word pause.
+    check(decode(morse_fixture::key("TEST TEST",20,{2.3,4.1}).pcm,700)=="TEST TEST",
+          "Lost the first short word between compressed letters");
+    // Two short marks separated by their own length could also be two
+    // faster Ts. The next word starts just beyond seven mark lengths.
+    // Keeping the tentative clock forever would turn the entire line into Ts.
+    constexpr Run slow_prefix[]={{23,23},{22,185},{25,22},{72,66},{88,22},{91,320}};
+    check(decode(reference(240,1500,false,slow_prefix))=="I AM",
+          "Committed to a fast dash clock before disambiguating the initial dots");
+    check(decode(morse_fixture::key("I SPENT THE",25,{2.3,4.1}).pcm,700)=="I SPENT THE",
+          "Uniform dot prefix hid a compressed word or merged the subsequent letters");
+    for(auto text:{"EEE","S","S EEE"})
+        check(decode(morse_fixture::key(text,25).pcm,700)==text,"Dot-only timing changed at a fractional hop");
+}
 void message_separation() {
+    // More than twelve dots but under one second. Relearn the speed
+    // without introducing a spurious line break at delayed acquisition.
+    auto quick=morse_fixture::key("CQ",20);
+    quick.pcm.resize(quick.ends.back()+sample_rate*8/10);
+    const auto slow=morse_fixture::key("TEST",10,{.lead=0});
+    quick.pcm.insert(quick.pcm.end(),slow.pcm.begin(),slow.pcm.end());
+    check(decode(quick.pcm,700)=="CQ TEST","Morse retained a stale clock or started a new line too soon");
     for(const auto tail:{"FIRST MESSAGE","FIRST MESSAGE  \n"}) {
         auto audio=transmit(tail);
         const auto next=transmit("SECOND MESSAGE");
@@ -291,6 +334,6 @@ void simultaneous_stations() {
 }
 }
 int main() {
-    try {transmitter_timing();receiver_reference();cold_start();acoustic_paths();message_separation();wikipedia_stress();simultaneous_stations();std::cout<<"Morse timing, acoustic paths, independent recording and receive checks passed\n";}
+    try {transmitter_timing();receiver_reference();cold_start();hand_timing();acoustic_paths();message_separation();wikipedia_stress();simultaneous_stations();std::cout<<"Morse timing, acoustic paths, independent recording and receive checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

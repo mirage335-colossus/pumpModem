@@ -18,7 +18,7 @@
 namespace datapump::legacy {
 namespace {
 constexpr std::uint32_t rate=8000;
-constexpr std::size_t text_limit=4096,mark_limit=8;
+constexpr std::size_t text_limit=4096,mark_limit=detail::morse_prosign.size();
 constexpr auto watchdog=std::chrono::seconds(3);
 std::int64_t audio_time(MorsePractice::Clock::time_point time) {
     // 8 kHz has an exact 125 microsecond sample period.
@@ -47,9 +47,12 @@ struct MorsePractice::Impl {
     double learned_wpm=0;
     double tone=700;
     bool held=false,have_release=false,word_pending=false,overflow=false,clock_seen=false;
+    bool pulse_scheduled=false;
+    std::int64_t pulse_end=0,pulse_original_end=0;
     Clock::time_point released{},pressed{},latest{};
     std::string decoded,sequence;
     detail::MorseKeyTiming timing{[this](std::string_view text) {
+        if(text!=" ")begin_character();
         decoded.append(text);
         if(decoded.size()>text_limit)decoded.erase(0,decoded.size()-text_limit);
     }};
@@ -123,19 +126,35 @@ struct MorsePractice::Impl {
         if(clock_seen&&now<latest)return latest;
         clock_seen=true;latest=now;return now;
     }
-    void add(char mark) {
+    void begin_character() {
         if(word_pending&&!decoded.empty()&&decoded.back()!=' ')decoded+=' ';
         word_pending=false;
+    }
+    void add(char mark) {
+        begin_character();
         if(sequence.size()<mark_limit)sequence+=mark;
         else overflow=true;
     }
     void commit() {
         if(sequence.empty()&&!overflow)return;
-        decoded+=overflow?'?':detail::morse_letter(sequence);
+        if(!overflow&&sequence==detail::morse_prosign)decoded+="SOS";
+        else decoded+=overflow?'?':detail::morse_letter(sequence);
         if(decoded.size()>text_limit)decoded.erase(0,decoded.size()-text_limit);
         sequence.clear();overflow=false;
     }
     std::int64_t dot_samples() const {return std::llround(unit()*rate);}
+    void schedule_readout(Clock::time_point now,std::int64_t duration,std::int64_t gap) {
+        // Match the pulse renderer's minimum element gap and its queueing
+        // of rapid button presses. A dash is still sounding after the
+        // button event has arrived, even when the UI has already ticked.
+        const auto at=audio_time(now);
+        const auto start=pulse_scheduled?
+            std::max(at,pulse_end+std::max({std::int64_t{0},at-pulse_original_end,gap})):at;
+        pulse_end=start+duration;
+        pulse_original_end=at+duration;
+        pulse_scheduled=true;
+        released=sample_time(pulse_end);
+    }
     Observer observer;
     bool silent_open=false;
     void event(Edge edge,Clock::time_point now,std::int64_t duration=0) {
@@ -149,7 +168,10 @@ struct MorsePractice::Impl {
         events[w%capacity]={edge,audio_time(now),duration,dot_samples(),generation.load(std::memory_order_relaxed)};
         write.store(w+1,std::memory_order_release);
     }
-    void silence() {generation.fetch_add(1,std::memory_order_release);}
+    void silence() {
+        pulse_scheduled=false;
+        generation.fetch_add(1,std::memory_order_release);
+    }
     // Render into the backend's requested block. Interactive output responds
     // on the next block. Coarse output waits for short press/release pairs
     // that could otherwise be stretched to a whole block. Explicit elements
@@ -366,6 +388,7 @@ void MorsePractice::key(bool down,Clock::time_point now) {
         if(p.automatic) {
             // Finish generated elements before starting a manually timed key.
             if(!p.sequence.empty()||p.overflow)p.commit();
+            p.pulse_scheduled=false;
             p.straight_auto=true;
             p.timing.key(true,now);
         }
@@ -377,9 +400,16 @@ void MorsePractice::tick(Clock::time_point now) {
 void MorsePractice::element(bool dash,Clock::time_point now) {
     auto& p=*impl_;now=p.ordered(now);p.observe_until(now);p.advance(now);
     if(p.held)return;
-    if(p.automatic)p.finish_straight();
-    p.add(dash?'-':'.');p.released=now;p.have_release=true;
-    p.event(Impl::Edge::pulse,now,p.dot_samples()*(dash?3:1));
+    if(p.automatic&&p.straight_auto) {
+        p.finish_straight();
+        p.advance(now); // Account for the pause since the final manual release.
+    }
+    const auto dot=p.dot_samples(),duration=dot*(dash?3:1);
+    p.add(dash?'-':'.');
+    if(p.automatic)p.schedule_readout(now,duration,dot);
+    else p.released=now;
+    p.have_release=true;
+    p.event(Impl::Edge::pulse,now,duration);
 }
 void MorsePractice::cancel_key() {impl_->reset_input();}
 void MorsePractice::clear() {

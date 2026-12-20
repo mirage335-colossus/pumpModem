@@ -241,6 +241,11 @@ or to interpret isolated taps at a known speed. **Dot** and **Dash** also
 work on terminals that cannot deliver key-up events. In Auto, these buttons
 start at 15 WPM and follow the measured speed once you have used the
 straight key. Button-generated marks do not teach Auto your speed.
+Auto measures the silence after a button's scheduled tone ends, including
+the minimum gap between queued taps. Allow time for a dash to finish
+before counting the pause between characters. The joined nine-mark
+distress signal can appear as ordinary `SOS` text. Only the separate
+historical search produces a white alert.
 
 Compare **From key timing** with **Decoded from audio**. The first readout
 uses your key presses and the estimated or chosen speed. The practice
