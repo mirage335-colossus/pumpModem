@@ -70,14 +70,32 @@ is longer. This is a limit on joining unrelated fragments. When either
 pause exceeds 1.8 dots, require about 4.25 dots of surrounding quiet on
 the same carrier. A continuous prosign can repeat after a shorter gap.
 
-When taps inside each triplet are also uneven, a second fit uses the
-median duration of the six short marks. It requires three distinct longer
-marks in the middle, consistent tone power, and two pauses that stand
-out from the other six gaps. It can also use the next finer time
-resolution if a wider FFT window merges noise into a mark. The thresholds
-are empirical. A series of separate letters E and T can be acoustically
-indistinguishable from hesitant keying. The weak repeat search below
-keeps its two regular rhythms to limit false matches.
+When taps inside each triplet are uneven, a second fit uses the
+median duration of the six short marks. It requires three distinctly
+longer marks in the middle and comparable tone power. It can also use
+the next finer time resolution if a wider FFT window merges noise into
+a mark. The thresholds are empirical.
+
+* A straight-key sender can hold one dash much longer than the other
+  two. The median dash must still fit within five dots. The longest can
+  reach 2.5 times the median dash, with the allowed maximum bounded
+  between five and eight dots. For a hold over five dots, check the
+  carrier in sliding 0.4-dot windows inside the mark. This can reveal
+  two separate dashes that merged in a longer FFT window.
+* With short gaps inside all three groups, either change of key can
+  have a longer pause. With longer gaps, look for two distinct letter
+  spaces. Check for a competing letter break inside a triplet, as in
+  `EIOS`. For steady tapping, compare the six intervals between key-down
+  events within the triplets. The onset times can keep the beat even
+  when the silences after dots and dashes differ. Extend the surrounding
+  guard to cover at least the shortest gap between dots.
+* After the lower gate has been quiet for half a second or 16 FFT
+  hops, whichever is longer, let the old peak decay faster. Otherwise
+  a quieter call on the same frequency can fall below both gates.
+
+A series of separate letters E and T can be acoustically indistinguishable
+from hesitant keying. The weak repeat search below keeps its two regular
+rhythms to limit false matches.
 
 ### Combining weak SOS patterns
 
@@ -300,6 +318,74 @@ disabled. The subsequent high-SNR test addition passed in the normal
 build. These bounded checks used no radio, physical microphone
 or independently recorded emergency. They cannot establish the chance of
 receiving an arbitrary hand-sent call.
+
+### Repeated practice on one carrier
+
+A subsequent waterfall image showed ordinary S, O and S labels on one
+burst and a white alert on another. The image suggested a longer first
+dash. It did not supply audio or exact edge times. The
+[practice fixture](../tests/legacy_practice_sos.hpp) approximates this
+rhythm with a 380 ms hold followed by 172 and 199 ms dashes. At 700 Hz
+the ordinary browser read `SO S`. With the same sidetone shifted from
+0 to 31 ms in 1 ms steps, the earlier SOS fit missed 6 of 32 placements.
+Small changes in FFT alignment put the longest dash on either side of
+the five-dot limit. In a separate Auto button replay, the ordinary
+browser read `SOS` while the dedicated fit rejected a measured 256 ms
+letter gap against a 266 ms threshold. Both letter gaps were longer
+than every inner gap. The revised search passed all 32 shifts of each
+of these two examples and a steady-beat example at both 700 and
+983.25 Hz.
+
+The [independent monitor test](../tests/test_legacy_monitor.cpp) now
+feeds four separate practice calls through one capture at 700 Hz.
+It checks each carrier and original interval in both streaming and
+late-enable searches. The last call has 15% of the earlier amplitude.
+The [waterfall test](../tests/test_gui_legacy_plots.cpp) checks that
+two triggers on the same carrier retain distinct badges and hit targets.
+The [measured-path checks](../tests/test_legacy_morse_channels.cpp)
+include the held-dash rhythm on both cable and room simulations.
+
+Offline comparisons on the local Ryzen 5 PRO 5650U used the compiled
+practice controls and independent 8 kHz receiver. With Auto buttons
+and randomly varied pauses (40–200 ms inside groups and 80–560 ms
+between them, subject to the keyer's minimum gap), the previous search
+found 56/80 calls. The first revision found 71/80. Allowing up to 2.4
+dots for short inner gaps with an independent check for a competing
+letter break gave 80/80 and 80/80 on a second draw (MT19937 seeds 1357
+and 48913). These were two draws from the same timing model. In a
+separate test of two calls per capture, eight button beats (120–480 ms)
+and 16 pairs of added pauses per beat gave 170/256 detections before
+the change and 256/256 after it. The input continued through at least
+one second of actual silence after the last rendered tap.
+
+In a separate check with six calls per capture, four practice pitches
+from 700 to 1111 Hz, varied onset, rate, holds and gain, the revised
+search found 334/336 calls without duplicates or wrong-carrier alerts
+(seed 88744). Two misses involved an elongated dot in the first S.
+Before the common rate change, these dots lasted 132 and 133 ms,
+compared with shortest dashes of 160 and 147 ms respectively. The
+hand fit still requires the shortest dash to be at least 25% longer
+than the longest dot to limit ambiguous matches.
+Detection required the right end time within 100 ms and frequency
+within 8 Hz. This timing model and the selected levels do not describe
+the distribution of novice senders.
+
+Allowing a longer hold alone incorrectly joined two dashes in 30/36
+four-dash controls with a 0.35-dot interruption. Checking the tone
+inside the hold gave zero alerts in 144 trials with interruptions of
+0.35, 0.5, 0.75 or one dot. The revised detector rejected all 120
+steady-button sequences with an extra dot at either end and all 240
+competing letter groupings with 12% timing variation. All 400
+[ordinary examples](../_appraisal/decoder-Morse_code/exampleMessageList/morse.txt)
+rendered at 22 WPM with 12% timing variation and white noise at
+−5 and +15 dB gave zero alerts across 800 replays. These are offline
+controls. They do not qualify off-air reliability or identify whether
+an alert is a real emergency.
+
+The rebuilt desktop passed all 43 Legacy checks. The web-worker
+configuration passed all 26 shared contract checks. The focused
+SOS test and detector also passed AddressSanitizer and
+UndefinedBehaviorSanitizer with leak checks disabled.
 
 ## Acoustic timing
 

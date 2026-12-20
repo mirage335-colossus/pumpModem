@@ -467,11 +467,12 @@ int main() {
 #include <map>
 using namespace datapump::legacy;
 
-void practice_sos(morse_fixture::PracticeTiming timing,bool historical) {
+void practice_session(const std::vector<morse_fixture::PracticeCall>& calls,double hz,
+                      double tolerance,bool historical) {
     using namespace std::chrono_literals;
     using Clock=std::chrono::steady_clock;
-    const auto [pcm,begin,end]=morse_fixture::practice_sos(983.25,timing);
-    const double dot=1.2*sample_rate/(timing.wpm?timing.wpm:15);
+    std::vector<float> pcm;
+    for(const auto& call:calls)pcm.insert(pcm.end(),call.pcm.begin(),call.pcm.end());
     Monitor monitor;
     monitor.configure(true,2,false);
     if(!historical)monitor.sos_search(true);
@@ -506,17 +507,41 @@ void practice_sos(morse_fixture::PracticeTiming timing,bool historical) {
         monitor.sos_search(true);
     }
     const auto deadline=Clock::now()+5s;
-    while(hits.empty()&&Clock::now()<deadline) {
+    while(hits.size()<calls.size()&&Clock::now()<deadline) {
         collect();
-        if(hits.empty())std::this_thread::sleep_for(1ms);
+        if(hits.size()<calls.size())std::this_thread::sleep_for(1ms);
     }
     monitor.close();
     while(!monitor.ready_to_close())std::this_thread::sleep_for(1ms);
-    if(hits.size()!=1||std::abs(hits.front().carrier_hz-983.25)>8||
-       std::abs(double(hits.front().sample_begin)-begin)>dot*.6||
-       std::abs(double(hits.front().sample_end)-end)>dot*.6)
-        throw std::runtime_error("Practice SOS missed or misplaced at gaps "+
-                                 std::to_string(timing.first)+","+std::to_string(timing.second));
+    if(hits.size()!=calls.size())
+        throw std::runtime_error("Expected "+std::to_string(calls.size())+" practice SOS alerts, got "+
+                                 std::to_string(hits.size()));
+    std::uint64_t base=0;
+    for(std::size_t i=0;i<calls.size();++i) {
+        if(std::abs(hits[i].carrier_hz-hz)>8||
+           std::abs(double(hits[i].sample_begin)-(base+calls[i].begin))>tolerance||
+           std::abs(double(hits[i].sample_end)-(base+calls[i].end))>tolerance)
+            throw std::runtime_error("Misplaced practice SOS "+std::to_string(i+1));
+        base+=calls[i].pcm.size();
+    }
+}
+
+void practice_sos(morse_fixture::PracticeTiming timing,bool historical) {
+    const double dot=1.2*sample_rate/(timing.wpm?timing.wpm:15);
+    practice_session({morse_fixture::practice_sos(983.25,timing)},983.25,.6*dot,historical);
+}
+
+void consecutive_calls() {
+    // A second instance receives only sidetone. One held dash, two
+    // almost equal letter pauses, then a steady 320 ms button rhythm
+    // with just one long hesitation. Reuse the carrier without a reset.
+    const auto held=morse_fixture::held_dash(700.);
+    const auto buttons=morse_fixture::practice_taps(700.,0,{140,163,255,111,168,234,173,135});
+    const auto steady=morse_fixture::practice_taps(700.,0,{240,240,560,80,80,80,240,240});
+    auto quieter=held;
+    for(auto& sample:quieter.pcm)sample*=.15f;
+    for(bool historical:{false,true})
+        practice_session({held,buttons,steady,quieter},700.,.04*sample_rate,historical);
 }
 
 int main() {
@@ -526,6 +551,7 @@ int main() {
         practice_sos({.first=7,.second=7,.inner=2},true);
         practice_sos({.first=5,.second=5,.straight=true,.inner=1.75},false);
         practice_sos({.wpm=30,.first=1,.second=7},true);
+        consecutive_calls();
         const Config first{Mode::bpsk31,737.25},second{Mode::bpsk125,2813.6};
         const std::string alpha="CQ monitor alpha 123\n",beta="CQ monitor beta 456\n";
         const auto make=[](Config config,const std::string& text) {

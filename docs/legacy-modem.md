@@ -146,8 +146,10 @@ the keyed tone and gaps of the continuous nine-mark signal or separately
 keyed letters. It accepts a standalone `SOS`, `S OS`, `SO S` or `S O S`.
 The pauses can differ. For example, a pause as long as a complete S
 (three dots and two short gaps) can work with either practice control
-in **Auto**. The receiver waits for quiet after the last dot to check
-that the letters are separate from a longer word.
+in **Auto**. The search also checks for a steady tapping beat, where
+a dash leaves less silence before the next press than a dot does.
+It can tolerate one unusually long dash. It waits for quiet after the
+last dot to check that the letters are separate from a longer word.
 
 For regular timing it can combine weak repetitions at a similar speed on
 the same carrier even when no single copy would trigger an alert. A combined result

@@ -54,7 +54,11 @@ int guard_units(const Pattern& marks,double unit) {
     // A continuous prosign can repeat after a character space. Separately
     // sent letters need a word boundary on both sides, even if only one
     // of the two internal pauses was stretched.
-    return std::max(pause(marks,2),pause(marks,5))>1.8*unit?4:2;
+    const int guard=std::max(pause(marks,2),pause(marks,5))>1.8*unit?4:2;
+    // A slow, steady tap must not put an extra dot just outside the
+    // guard. Cover at least the shortest space between successive dots.
+    const auto gap=std::min({pause(marks,0),pause(marks,1),pause(marks,6),pause(marks,7)});
+    return std::max(guard,int(std::ceil(gap/unit)));
 }
 bool resolved(double dot,int hop,double max_hops) {
     return dot>=3.25*hop&&dot<=max_hops*hop&&dot>=.018*sample_rate&&dot<=.65*sample_rate;
@@ -79,13 +83,26 @@ double regular_unit(const Pattern& marks,int hop) {
     return error<=3.1?dot:0;
 }
 
-// A novice may pause after every press, especially when switching
-// between buttons. If two longer pauses separate the triplets, estimate
-// the clock from the six short marks alone. Require three distinctly
-// longer marks and comparable tone power throughout the nine marks.
+// Some operators tap at a steady beat. Dashes then leave less silence
+// before the next press than dots do. Compare onsets within the three
+// triplets and allow extra time at either change of key.
+bool steady_taps(const Pattern& marks,double dot) {
+    double shortest=marks[1].start-marks[0].start,longest=shortest;
+    for(int i:{0,1,3,4,6,7}) {
+        const double interval=marks[i+1].start-marks[i].start;
+        shortest=std::min(shortest,interval);
+        longest=std::max(longest,interval);
+    }
+    if(shortest<2.5*dot||longest>1.35*shortest)return false;
+    for(int i:{2,5})if(marks[i+1].start-marks[i].start<.8*shortest)return false;
+    return true;
+}
+
+// Estimate the clock from the six short marks alone. Require three
+// distinctly longer marks and comparable power across all nine.
 double hand_unit(const Pattern& marks,int hop) {
     const auto shorter=std::min(pause(marks,2),pause(marks,5));
-    if(shorter<6*hop)return 0;
+    if(shorter<2*hop)return 0;
     std::array<double,6> dots{};
     for(int i=0;i<6;++i) {
         const auto& m=marks[i<3?i:i+3];
@@ -95,24 +112,39 @@ double hand_unit(const Pattern& marks,int hop) {
     const auto dot=(dots[2]+dots[3])*.5;
     // Also allow the next finer time resolution. A wider window can
     // merge a room reflection or a noise burst into the first mark.
-    if(!resolved(dot,hop,23)||dots.front()<.5*dot||dots.back()>1.65*dot||shorter<2*dot)return 0;
+    if(!resolved(dot,hop,23)||dots.front()<.5*dot||dots.back()>1.85*dot)return 0;
+    std::array<double,3> dashes{};
     double min_power=marks.front().power/double(marks.front().end-marks.front().start);
     double max_power=min_power;
     for(int i=0;i<9;++i) {
         const auto length=double(marks[i].end-marks[i].start);
-        if(i>=3&&i<=5&&(length<std::max(1.75*dot,1.25*dots.back())||length>5*dot))return 0;
+        if(i>=3&&i<=5)dashes[i-3]=length;
         const auto power=marks[i].power/length;
         min_power=std::min(min_power,power);
         max_power=std::max(max_power,power);
     }
     if(min_power<.15*max_power)return 0;
+    // One held key need not set the pace of the whole O. Bound it by
+    // the other dashes and check for a concealed extra gap on the PCM.
+    std::sort(dashes.begin(),dashes.end());
+    if(dashes[0]<std::max(1.75*dot,1.25*dots.back())||dashes[1]>5*dot||
+       dashes[2]>std::clamp(2.5*dashes[1],5*dot,8*dot))return 0;
     std::array<double,6> gaps{pause(marks,0),pause(marks,1),pause(marks,3),
                               pause(marks,4),pause(marks,6),pause(marks,7)};
     std::sort(gaps.begin(),gaps.end());
     const auto typical=(gaps[2]+gaps[3])*.5;
-    if(gaps.front()<.35*dot||gaps.back()>6*dot||shorter<1.3*typical||
-       std::max(pause(marks,2),pause(marks,5))<1.8*typical)return 0;
-    return dot;
+    if(gaps.front()<.35*dot||gaps.back()>6*dot)return 0;
+    if(steady_taps(marks,dot))return dot;
+    // An isolated letter-sized break inside a triplet can spell
+    // something else (for example E I O S). Check for it even when
+    // the breaks on either side of the dashes are long.
+    if(gaps.back()>2*typical&&gaps.back()>=.8*shorter)return 0;
+    // Dots and dashes can form a continuous group with just one
+    // hesitation. Neither change of key has to be a letter space.
+    if(gaps.back()<=2.4*dot&&shorter>=.45*typical)return dot;
+    const bool separated=shorter>=2*dot&&shorter>=1.3*typical&&
+        (std::max(pause(marks,2),pause(marks,5))>=1.8*typical||shorter>gaps.back());
+    return separated?dot:0;
 }
 
 double fit(const Pattern& marks,const Mark& before,int hop) {
@@ -306,7 +338,12 @@ struct Bank {
         }
         for(int k=first;k<=last;++k) {
             auto& bin=channels[k];
-            bin.peak=std::max(power[k],bin.peak*.995f);
+            // Do not let a previous loud call set the gate for a much
+            // quieter one. Keep the slow release during keying and
+            // across short gaps, including at the coarser FFT scales.
+            const auto& low=bin.tracks[0];
+            const bool idle=!low.keyed&&time-low.marks.back().end>std::max<Index>(sample_rate/2,16*hop);
+            bin.peak=std::max(power[k],bin.peak*(idle?.96f:.995f));
             const auto accept=[&](const Pattern& marks,double unit) {
                 candidate(marks,unit,resolution*k,resolution);
             };
@@ -637,6 +674,17 @@ struct SosSearch::Impl {
             if(mid-.45*unit<audio.first||mid+.45*unit>audio.end)return;
             const auto edge=carrier.project(audio,Index(mid-.45*unit),Index(mid+.45*unit));
             if(edge.tone/edge.samples<.35*on.tone/on.samples)return;
+        }
+        // A wide FFT window can bridge the space between two dashes.
+        // Before accepting an unusually long hold, scan its interior
+        // at the refined carrier in overlapping sub-dot windows.
+        for(int i:{3,4,5}) {
+            const auto& dash=marks[i];
+            if(dash.end-dash.start<=5*unit)continue;
+            for(double t=dash.start+.6*unit;t<dash.end-.6*unit;t+=.1*unit) {
+                const auto part=carrier.project(audio,Index(t-.2*unit),Index(t+.2*unit));
+                if(part.tone/part.samples<.18*on.tone/on.samples)return;
+            }
         }
         // A threshold crossing can move a hop into the attack or release.
         // Keep the wider fit for acquisition, but exclude the ramps from

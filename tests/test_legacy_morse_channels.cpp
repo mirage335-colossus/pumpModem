@@ -60,7 +60,7 @@ Samples practice(unsigned wpm,double hz) {
 }
 
 enum class Link {cable,room};
-enum class Carrier {keyed,irregular,steady,distress,practice_spaced,practice_uneven};
+enum class Carrier {keyed,irregular,steady,distress,practice_spaced,practice_uneven,practice_held};
 void run(Link link,unsigned wpm,double hz,std::string_view preset="none",bool noise=true,
          Carrier carrier=Carrier::keyed) {
     const bool cable=link==Link::cable;
@@ -91,6 +91,8 @@ void run(Link link,unsigned wpm,double hz,std::string_view preset="none",bool no
         sent.resize(13*legacy::sample_rate);
         for(unsigned i=0;i<10*legacy::sample_rate;++i)
             sent[legacy::sample_rate/2+i]=static_cast<float>(.18*std::sin(2*std::numbers::pi*hz*i/legacy::sample_rate));
+    } else if(carrier==Carrier::practice_held) {
+        sent=morse_fixture::held_dash(hz).pcm;
     } else if(carrier==Carrier::practice_spaced||carrier==Carrier::practice_uneven) {
         const auto timing=carrier==Carrier::practice_spaced?
             morse_fixture::PracticeTiming{.first=7,.second=7,.inner=2}:
@@ -126,7 +128,8 @@ void run(Link link,unsigned wpm,double hz,std::string_view preset="none",bool no
         search.push(pcm);
         search.enable(true);
         while(search.step()){}
-        if(carrier==Carrier::distress||carrier==Carrier::practice_spaced||carrier==Carrier::practice_uneven) {
+        if(carrier==Carrier::distress||carrier==Carrier::practice_spaced||
+           carrier==Carrier::practice_uneven||carrier==Carrier::practice_held) {
             std::cout<<(cable?"cable ":"room ")<<wpm<<" WPM "<<hz<<" Hz SOS matches "<<alerts.size()<<'\n';
             require(alerts.size()==1&&std::abs(alerts.front().carrier_hz-hz)<5&&
                     alerts.front().sample_begin<alerts.front().sample_end&&alerts.front().sample_end<=pcm.size(),
@@ -224,6 +227,7 @@ int main() {
             run(path,30,700.,"none",true,Carrier::distress);
             run(path,15,800.,"none",true,Carrier::practice_spaced);
             run(path,15,700.,"none",true,Carrier::practice_uneven);
+            run(path,15,700.,"none",true,Carrier::practice_held);
         }
         // Keep an exact, deterministic propagation regression alongside
         // the same room and fading process with fresh microphone noise.

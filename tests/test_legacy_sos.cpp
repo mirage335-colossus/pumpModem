@@ -93,6 +93,39 @@ void spacing() {
     check(unrelated.found.empty(),"unrelated calls were joined across long silences");
 }
 
+void practice_rhythm() {
+    // An uneven button sequence with a pause at only the first switch.
+    single(morse_fixture::practice_taps(700.,0,{101,80,536,80,126,101,170,131}).pcm,
+           "one pause in a tapped SOS");
+
+    // The same nine marks can also spell EIOS, IEOS, 3B or V7.
+    // A letter-sized break inside a triplet must count against SOS.
+    Scan scan;
+    scan.search.enable(true);
+    for(auto text:{"E EE TTT EEE","EE E TTT EEE","EEETT TEEE","EEET TTEEE"}) {
+        scan.feed(key(text,18,{.character_gap=1,.word_gap=3}).pcm);
+        check(scan.found.empty(),"Wrong grouping reported SOS in "+std::string(text));
+    }
+
+    // Move a prolonged hold through all three dash positions. A real
+    // 0.35-dot interruption near its center makes four dashes. Some FFT
+    // windows bridge the interruption. Check the original samples.
+    for(int i:{3,4,5}) {
+        constexpr unsigned dot=520;
+        morse_fixture::Holds holds{65,65,65,195,195,195,65,65,65};
+        holds[i]=6.35*65;
+        auto call=morse_fixture::practice_taps(700.,0,{65,65,260,65,65,455,65,65},holds);
+        const auto gap=call.begin+(9+(i-3)*4+3)*dot;
+        auto broken=call.pcm;
+        std::fill_n(broken.begin()+gap,35*dot/100,0.f);
+        const auto previous=scan.found.size();
+        scan.feed(broken);
+        check(scan.found.size()==previous,"Two dashes merged into a held dash");
+        scan.feed(call.pcm);
+        check(scan.found.size()==previous+1,"A held dash lost the next independent call");
+    }
+}
+
 void history() {
     const auto call=key("SOS",22,{.character_gap=1});
     Scan scan;
@@ -324,7 +357,8 @@ void negatives() {
 
 int main() {
     try {
-        timing();spacing();history();levels();onset_level();weak_history();weak_repeats();simultaneous();negatives();
+        timing();spacing();practice_rhythm();history();levels();onset_level();
+        weak_history();weak_repeats();simultaneous();negatives();
         std::cout<<"Legacy historical SOS checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

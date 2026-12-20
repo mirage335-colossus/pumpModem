@@ -686,6 +686,22 @@ void sos_alerts() {
     check(signed_hit&&signed_hit->serial==11&&!signed_hit->sos_snr_db&&signed_hit->key=="alice"&&
           !plot.replay_sos(11,now),"A signed line reused the SOS location or action");
 
+    // Two independent calls on the same carrier, with the ordinary
+    // decoder also publishing text over the older one.
+    Waterfall pair;
+    pair.viewport(344);
+    pair.update(samples,1,true,false,now,7,samples.size());
+    Annotation first{ordinary.config,"SOS","",15},second{ordinary.config,"SOS","",16};
+    first.sos_snr_db=21;first.arrivals={{1,7,stamp(60)},{3,7,stamp(140)}};
+    second.sos_snr_db=53;second.arrivals={{1,7,stamp(300)},{3,7,stamp(380)}};
+    ordinary.arrivals=first.arrivals;
+    pair.overlay(700,{ordinary,first,second});
+    const auto both=paint(pair.source(),width,344);
+    const auto older=pair.hit(x,297,width,344),newer=pair.hit(x,57,width,344);
+    check(badge_matches(both,297,"+21dB")&&badge_matches(both,57,"+53dB")&&
+          older&&older->serial==15&&newer&&newer->serial==16,
+          "Successive SOS calls lost a badge or shared a replay target");
+
     // A delayed report may belong to an earlier producer with the same
     // numeric sample counter. Neither end of history may lose the badge.
     Waterfall edges;
