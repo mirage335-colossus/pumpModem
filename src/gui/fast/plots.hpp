@@ -16,6 +16,10 @@ public:
     FastPlots();
     bool update(std::shared_ptr<const fast::Diagnostics>,bool active,Clock::time_point now=Clock::now());
     void reset();
+    // Stop a capture without losing its displayed spectrum. A boundary is
+    // retained at the top until the first spectrum of the next stream.
+    void interrupt();
+    void begin_stream();
     BitmapSource source(ui::Bitmap) const;
     std::uint64_t revision() const {return revision_;}
     std::string title(ui::Bitmap,bool loopback_test=false) const;

@@ -278,6 +278,7 @@ struct Bridge::Impl {
         if(c.styled_text) {
             out<<",\"textPalette\":{\"authenticated\":"<<json_string(css_rgb(theme::auth_text))
                <<",\"unsigned\":"<<json_string(css_rgb(theme::unsigned_text))
+               <<",\"transmitted\":"<<json_string(css_rgb(theme::transmitted_text))
                <<",\"sos\":"<<json_string(css_rgb(theme::sos_text))
                <<",\"background\":"<<json_string(css_rgb(theme::auth_background))
                <<",\"outline\":"<<json_string(css_rgb(theme::auth_outline))<<"},\"spans\":[";
@@ -550,6 +551,7 @@ std::string Bridge::snapshot(int width,int height) {
         target.pointer_revision=picture.revision;target.pointer_width=640;target.pointer_height=320;
         const auto id=s.target("detached-monitor:"+identity(monitor->plot),target);
         body<<"{\"id\":"<<identifier(id)<<",\"title\":"<<json_string(monitor->title)
+            <<",\"openRequest\":"<<identifier(monitor->open_request)
             <<",\"readoutLabel\":"<<json_string(monitor->readout_label)
             <<",\"readout\":"<<json_string(monitor->readout==ui::Field::count?std::string{}:s.app.field(monitor->readout).text)
             <<",\"quarantineLabel\":"<<json_string(monitor->quarantine_label)

@@ -154,7 +154,7 @@ const std::vector<Control>& screen() {
         action(Command::legacy_send_selected,"Transmit Signed Selected Public Keys",Slot::legacy_send_selected),
         [] {auto c=placed(Kind::text,Field::legacy_transcript,"Received and transmitted text",Slot::legacy_transcript);
             c.multiline=true;c.read_only=true;c.styled_text=true;c.font_size=16;c.byte_limit=65536;
-            c.help="The labelled signature or key data stays visible. Only the verified copy is blue with a white outline. Hover over it to identify its public key.";return c;}(),
+            c.help="Dim orange is sent text. Orange is unverified reception. Blue with a white outline is verified reception. Hover over verified text to identify its public key.";return c;}(),
         [] {auto c=placed(Kind::text,Field::legacy_labels,"Waterfall labels · snapshot",Slot::legacy_transcript);
             c.multiline=true;c.read_only=true;c.styled_text=true;c.font_size=16;c.byte_limit=512*1024;
             c.help="Snapshot of retained waterfall messages, including off-channel signals. Return to chat to see live traffic.";return c;}(),
@@ -242,7 +242,7 @@ const std::vector<Control>& screen() {
             "Apply the reviewed correction to this computer. This requires system clock permission."),
         [] {auto c=placed(Kind::bitmap,Field::count,"Received QTH locations",Slot::legacy_map,Page::legacy_map);
             c.bitmap=Bitmap::legacy_map;c.pointer_coordinates=true;c.wide_bitmap=true;
-            c.help="Select a location marker to inspect its received report. Locations are self-reported.";return c;}(),
+            c.help="Click to expand the map. Select a marker to inspect its self-reported location.";return c;}(),
         placed(Kind::list,Field::legacy_map_list,"Received location reports",Slot::legacy_map_list,Page::legacy_map,
             "Select a report to highlight its location on the map."),
         [] {auto c=placed(Kind::text,Field::legacy_map_detail,"Selected report",Slot::legacy_map_detail,Page::legacy_map);
@@ -327,11 +327,11 @@ const std::vector<Control>& screen() {
     result.push_back(suite(Kind::label,Field::count,Command::none,"",Slot::legacy_suite_frame));
     result.push_back(suite(Kind::label,Field::count,Command::none,"Morse code · receiver tests",Slot::legacy_suite_title));
     result.push_back(suite(Kind::label,Field::count,Command::none,
-        "Simulation runs quickly without audio devices. For live loopback, keep radio VOX off.",
-        Slot::legacy_suite_help,"Simulation uses the selected channel model. Live loopback uses this instance's microphone and practice output. Both score decoded reception."));
+        "Live loopback also tests Console transmissions through the selected devices. Keep VOX off.",
+        Slot::legacy_suite_help,"Simulation runs the Morse tests without devices and leaves Console in simplex. Live loopback captures input while playing Console text, signed keys or Morse tests."));
     result.push_back(suite(Kind::choice,Field::legacy_suite_mode,Command::none,"Mode",Slot::legacy_suite_mode));
     result.push_back(suite(Kind::choice,Field::legacy_practice_pitch,Command::none,"Pitch (Hz)",Slot::legacy_suite_pitch));
-    result.push_back(suite(Kind::choice,Field::legacy_practice_device,Command::none,"Practice output",Slot::legacy_suite_device,
+    result.push_back(suite(Kind::choice,Field::legacy_practice_device,Command::none,"Loopback output",Slot::legacy_suite_device,
         "Live loopback only. Select speakers, headphones, or the cable output."));
     result.push_back(suite(Kind::choice,Field::legacy_device,Command::none,"Live RX input",Slot::legacy_suite_input,
         "Select a microphone or cable input. This also sets the audio device on Console."));

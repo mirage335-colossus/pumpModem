@@ -327,7 +327,7 @@ struct Session::Impl {
             surface::styled_segments(state,line.begin,line.end,[&](std::size_t begin,std::size_t end,Tone tone) {
                 const int column=glyphs(std::string_view(e.text).substr(line.begin,begin-line.begin));
                 text({r.x+column,y,r.w-column,1},std::string_view(e.text).substr(begin,end-begin),
-                    tone,false,false,enabled,tone==Tone::authenticated);
+                    tone,false,false,enabled,tone==Tone::authenticated||tone==Tone::transmitted_authenticated);
             });
             if(hi>lo&&line.end>lo&&line.begin<hi) {
                 const int begin=std::max(lo,line.begin),end=std::min(hi,line.end);

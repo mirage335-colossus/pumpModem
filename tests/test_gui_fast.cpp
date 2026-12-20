@@ -2606,8 +2606,8 @@ void presentation_and_retention() {
     check(mode.kind==ui::Kind::choice&&mode.persistent&&mode.scope==ui::ScreenScope::shared&&app.field(F::fast_mode).selected=="matrix",
           "Simulation launch must select Matrix Modem");
     const auto& options=app.field(F::fast_mode).options;
-    check(options.size()==3&&options[0].label=="Fast Modem"&&
-          options[1].label=="Legacy Modem"&&options[2].label=="Matrix Modem",
+    check(options.size()==4&&options[0].label=="Fast Modem"&&
+          options[1].label=="Matrix Modem"&&options[2].label=="Legacy Modem"&&options[3].label=="Legacy Monitor",
           "Modem selector labels changed");
     app.toggle(F::developer_mode,true);
     app.edit(F::matrix_message_bits,"00101011 0");
@@ -3124,7 +3124,46 @@ void live_plot_presentation() {
           plots.title(B::fast_waterfall)=="Live RX waterfall",
           "New telemetry after a hidden display interval did not refresh the retained waterfall");
     next=std::make_shared<fast::Diagnostics>(*next);next->stream_id=19;
-    plots.update(next,true,start+std::chrono::seconds(23));check(plots.history_size()==1,"Stream identity change mixed distinct waterfall histories");
+    plots.update(next,true,start+std::chrono::seconds(23));
+    check(plots.history_size()==3,"Stream change discarded the preceding spectrum history");
+    const auto red_at=[](const BitmapImage& image,unsigned x,unsigned y,unsigned width) {
+        const auto offset=(static_cast<std::size_t>(y)*width+x)*3;
+        const auto& pixels=image.pixels();
+        return pixels[offset]==255&&pixels[offset+1]==0&&pixels[offset+2]==0;
+    };
+    P boundaries;
+    boundaries.update(data,true,start);
+    auto initial=paint(boundaries.source(B::fast_waterfall),full_bitmap_request(31,384,false,true));
+    check(!red_at(initial,0,0,31),"Initial Fast capture showed a discontinuity");
+    const auto stopped_revision=boundaries.revision();
+    boundaries.interrupt();
+    const auto stopped=paint(boundaries.source(B::fast_waterfall),full_bitmap_request(31,384,false,true));
+    check(red_at(stopped,0,0,31)&&red_at(stopped,30,4,31)&&!red_at(stopped,30,5,31),
+          "Stopped Fast capture did not show a full-width, five-pixel boundary");
+    boundaries.interrupt();
+    check(boundaries.revision()==stopped_revision+1,"Repeated stop duplicated a Fast boundary");
+    auto last=std::make_shared<fast::Diagnostics>(*data);
+    ++last->revision;last->samples+=512;
+    boundaries.update(last,false,start+std::chrono::seconds(23));
+    check(boundaries.history_size()==2,"Fast lost final samples after a stop request");
+    boundaries.begin_stream();
+    auto resumed_stream=std::make_shared<fast::Diagnostics>(*data);
+    resumed_stream->stream_id=20;resumed_stream->revision=1;
+    boundaries.update(resumed_stream,true,start+std::chrono::seconds(24));
+    resumed_stream=std::make_shared<fast::Diagnostics>(*resumed_stream);
+    ++resumed_stream->revision;resumed_stream->samples+=512;
+    boundaries.update(resumed_stream,true,start+std::chrono::seconds(25));
+    const auto history=paint(boundaries.source(B::fast_waterfall),full_bitmap_request(31,384,false,true));
+    check(red_at(history,0,4,31)&&red_at(history,30,8,31)&&!red_at(history,30,9,31),
+          "Fast boundary did not move with resumed history");
+    for(unsigned y=0;y<384;++y)
+        check(red_at(history,0,y,31)==(y>=4&&y<9),"Late Fast diagnostics duplicated the break");
+    check(red_at(stopped,0,0,31),"New capture mutated a retained Fast bitmap");
+    auto different_rate=std::make_shared<fast::Diagnostics>(*resumed_stream);
+    different_rate->stream_id=21;different_rate->sample_rate=96000;
+    boundaries.update(different_rate,true,start+std::chrono::seconds(26));
+    check(boundaries.history_size()==1&&red_at(paint(boundaries.source(B::fast_waterfall),full_bitmap_request(31,384,false,true)),30,0,31),
+          "Incompatible Fast spectrum rates were mixed or lost the boundary");
 
     P acoustic_plots;
     auto acoustic=std::make_shared<fast::Diagnostics>(*data);
@@ -3469,6 +3508,11 @@ void matrix_fast_drafts_and_polling() {
 }
 int main(int argc,char** argv) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--waterfall") {
+            live_plot_presentation();
+            std::cout<<"Fast waterfall continuity checks passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--suite-controls") {
             fast_suite_controls();
             std::cout<<"Fast suite estimate and controls checks passed\n";

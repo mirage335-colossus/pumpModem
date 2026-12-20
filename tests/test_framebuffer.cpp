@@ -33,6 +33,15 @@ void authenticated_text_colors() {
         if(p==std::array<unsigned,4>{255,255,255,255})++white;
     }
     require(orange&&!white,"unsigned text acquired an authentication outline");
+    scene.primitives[0].tone=surface::Tone::transmitted;
+    frame=renderer.render(scene);
+    unsigned sent=0;
+    for(unsigned y=0;y<frame->height;++y)for(unsigned x=0;x<frame->width;++x) {
+        const auto p=at(*frame,x,y);
+        if(p==std::array<unsigned,4>{188,86,0,255})++sent;
+        require(p!=std::array<unsigned,4>{213,94,0,255},"Transmitted text used the received color");
+    }
+    require(sent==orange,"Transmitted text lost its dim orange glyphs");
     scene.primitives[0].tone=surface::Tone::sos;
     frame=renderer.render(scene);white=0;
     for(unsigned y=0;y<frame->height;++y)for(unsigned x=0;x<frame->width;++x) {
@@ -566,11 +575,13 @@ void mfd_tuning_and_pages() {
     bezel(session,4);require(snr.selected=="manual","MFD Fast Expected wrapped at the Manual endpoint");
     bezel(session,5);require(snr.selected=="22","MFD Fast Expected did not step up to Tested");
     mfd_choose(session,"TUNE","Fast Mdm");bezel(session,5);
-    require(app.field(ui::Field::fast_mode).selected=="legacy","MFD next modem");
+    require(app.field(ui::Field::fast_mode).selected=="matrix","MFD next modem");
+    bezel(session,5);require(app.field(ui::Field::fast_mode).selected=="legacy","MFD omitted Legacy from the modem choices");
     require(!scene_text(session,"Expected"),"stale Fast tuning in Legacy bank");
-    bezel(session,5);require(app.field(ui::Field::fast_mode).selected=="matrix","MFD omitted Matrix from the modem choices");
-    bezel(session,5);require(app.field(ui::Field::fast_mode).selected=="matrix","MFD last modem endpoint wrapped");
-    bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="legacy","MFD return from Matrix");
+    bezel(session,5);require(app.detached_monitor().has_value(),"MFD last modem action did not open the monitor");
+    app.close_detached_monitor();session.tick();
+    require(app.field(ui::Field::fast_mode).selected=="legacy","MFD monitor changed the selected modem");
+    bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="matrix","MFD return from Legacy");
     bezel(session,4);require(app.field(ui::Field::fast_mode).selected=="fast","MFD return to Fast");
     mfd_choose(session,"TUNE","TX vol");app.select(ui::Field::fast_volume,"100");session.tick();
     bezel(session,4);const auto lower=std::stod(app.field(ui::Field::fast_volume).selected);
@@ -662,7 +673,7 @@ void mfd_input_and_modality() {
 void mfd_three_buttons() {
     Launch launch;launch.smoke=true;Application app(launch);select_legacy_without_audio(app);
     framebuffer::Session session(app,true,3);session.resize({1480,1220,{8,18}});session.tick();
-    bezel(session,2);require(app.field(ui::Field::fast_mode).selected=="fast","3-key decrement");
+    bezel(session,2);require(app.field(ui::Field::fast_mode).selected=="matrix","3-key decrement");
     bezel(session,3);require(app.field(ui::Field::fast_mode).selected=="legacy","3-key increment");
     const auto first=mfd_status(session);bezel(session,4);require(mfd_status(session)==first,"3-key mode accepted nonexistent key");
     bezel(session,1);require(mfd_status(session)!=first&&mfd_status(session).starts_with("TUNE"),"3-key function cycling");

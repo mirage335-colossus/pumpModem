@@ -23,6 +23,7 @@ public:
         tune(pitch);
     }
     void stop() {
+        plot.update({},0,false,false);
         monitor.configure(false,1,false);
         monitor.discard_detections();
         line_open_=false;

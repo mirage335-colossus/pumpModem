@@ -54,7 +54,10 @@ public:
         carrier_band_visible_ = visible;
         return changed;
     }
-    void clear();
+    // Mark a stopped capture. A subsequent capture starts with a visible
+    // boundary even if the controller clears its old sample timeline first.
+    void interrupt();
+    void clear(bool preserve_interruption = false);
     void set_view(WaterfallView);
     void set_track(WaterfallTrack);
     void set_phase(WaterfallPhase);
@@ -184,6 +187,7 @@ private:
     double carrier_guard_hz_ = 0;
     std::size_t live_spectrum_look_limit_ = 0;
     bool averaged_replay_ = false;
+    bool interrupted_ = false;
 };
 
 } // namespace datapump::gui::matrix_ui

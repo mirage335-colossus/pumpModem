@@ -206,6 +206,11 @@ public:
                     init_pair(7,static_cast<short>(terminal::nearest_terminal_color({plain.red,plain.green,plain.blue},count)),COLOR_BLACK);
                 }
                 if(COLOR_PAIRS>8)init_pair(8,COLORS>=16?15:COLOR_WHITE,COLOR_BLACK);
+                if(COLOR_PAIRS>9) {
+                    const unsigned count=COLORS>=256?256:COLORS>=16?16:8;
+                    const auto sent=theme::transmitted_text;
+                    init_pair(9,static_cast<short>(terminal::nearest_terminal_color({sent.red,sent.green,sent.blue},count)),COLOR_BLACK);
+                }
                 plot_colors_=COLORS>=256&&COLOR_PAIRS>272?256:COLORS>=8&&COLOR_PAIRS>32?16:0;
                 for(unsigned color_index=0;color_index<plot_colors_;++color_index)
                     init_pair(static_cast<short>(16+color_index),static_cast<short>(COLORS>=16?color_index:color_index%8),COLOR_BLACK);
@@ -587,7 +592,9 @@ private:
             ((primitive.focused||primitive.selected)&&primitive.tone!=Tone::discouraged)?A_REVERSE:A_NORMAL;
         if(!primitive.enabled||primitive.tone==Tone::muted||primitive.tone==Tone::discouraged)result|=A_DIM;
         if((primitive.focused||primitive.bold||primitive.tone==Tone::alert)&&primitive.tone!=Tone::discouraged)result|=A_BOLD;
-        if(primitive.tone==Tone::authenticated)result|=A_UNDERLINE;
+        if(primitive.tone==Tone::authenticated||primitive.tone==Tone::transmitted_authenticated)result|=A_UNDERLINE;
+        if((primitive.tone==Tone::transmitted||primitive.tone==Tone::transmitted_authenticated)&&
+           (!colors_||COLOR_PAIRS<=9||COLORS<256))result|=A_DIM;
         if(primitive.tone==Tone::sos&&(!colors_||COLORS<16||COLOR_PAIRS<=8))result|=A_BOLD;
         if(colors_) {
             int pair=1;
@@ -599,6 +606,7 @@ private:
             if(COLOR_PAIRS>7&&primitive.tone==Tone::authenticated)pair=6;
             if(COLOR_PAIRS>7&&primitive.tone==Tone::unsigned_message)pair=7;
             if(COLOR_PAIRS>8&&primitive.tone==Tone::sos)pair=8;
+            if(COLOR_PAIRS>9&&(primitive.tone==Tone::transmitted||primitive.tone==Tone::transmitted_authenticated))pair=9;
             result|=COLOR_PAIR(pair);
         }
         return result;

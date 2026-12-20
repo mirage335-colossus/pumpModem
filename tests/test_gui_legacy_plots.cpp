@@ -936,8 +936,51 @@ void history() {
     check(paint(retained,400,320).pixels()!=paint(plot.source(),400,320).pixels(),
         "Clear changed an immutable source");
 }
+void interruptions() {
+    Waterfall plot;
+    plot.viewport(40);
+    const std::vector<float> pcm(512);
+    const auto now=Waterfall::Clock::time_point{};
+    const auto bar=[](const BitmapImage& image,unsigned top) {
+        for(unsigned y=top;y<top+5;++y)for(unsigned x=0;x<image.width();++x)
+            if(!pixel(image,x,y,255,0,0))return false;
+        return true;
+    };
+    const auto has_bar=[&](const BitmapImage& image) {
+        for(unsigned y=0;y+5<=image.height();++y)if(bar(image,y))return true;
+        return false;
+    };
+    std::uint64_t revision=0;
+    const auto push=[&](AudioSegment segment,std::uint64_t end) {
+        plot.update(pcm,++revision,true,false,now,segment,end);
+    };
+    // Startup and quiet PCM remain a continuous spectrum.
+    for(unsigned i=0;i<60;++i)push(1,512+i*256);
+    check(!has_bar(paint(plot.source(),80,40)),"Startup or silence produced an interruption");
+    plot.update({},revision,false,false,now,1);
+    check(bar(paint(plot.source(),80,40),9),"Stopping capture did not mark the live head");
+    // Several rows arrive together after the restart. The bar stays with
+    // the first new row and can be reached in history.
+    for(unsigned i=0;i<8;++i)push(2,512+i*256);
+    const auto live=paint(plot.source(),80,40);
+    check(bar(live,17),"Restart bar did not follow its first new row");
+    check(plot.seek(7)&&bar(paint(plot.source(),80,40),10),
+          "Scrolling did not preserve the interruption");
+    check(plot.live()&&bar(paint(plot.source(),140,60),17),
+          "Resizing lost the interruption");
+    // A different PCM owner can change without an inactive poll.
+    push(AudioSegment{2,true},512);
+    check(bar(paint(plot.source(),80,40),10),"Changing audio owner did not mark the boundary");
+    // A missing timed hop is also a discontinuity in the same segment.
+    push(AudioSegment{2,true},512+3*256);
+    check(bar(paint(plot.source(),80,40),10),"Missing PCM did not mark the boundary");
+    plot.clear();
+    check(!has_bar(paint(plot.source(),80,40)),"Clear retained an interruption");
+    push(3,512);
+    check(!has_bar(paint(plot.source(),80,40)),"First capture after Clear produced an interruption");
+}
 }
 int main() {
-    try {run();falling_letters();close_arrivals();long_messages();history();continuous_stream();verified_positions();verified_line_breaks();verified_replay();sos_alerts();adjacent_lines();simultaneous_streams();capture_and_drag();std::cout<<"Legacy waterfall overlays and history passed\n";}
+    try {run();falling_letters();close_arrivals();long_messages();history();continuous_stream();verified_positions();verified_line_breaks();verified_replay();sos_alerts();adjacent_lines();simultaneous_streams();capture_and_drag();interruptions();std::cout<<"Legacy waterfall overlays and history passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

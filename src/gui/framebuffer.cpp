@@ -51,6 +51,8 @@ theme::Rgb foreground(surface::Tone tone,bool color,bool enabled) {
     case surface::Tone::discouraged:return theme::discouraged_rgb(color);
     case surface::Tone::authenticated:return color?theme::auth_text:theme::grayscale(theme::text);
     case surface::Tone::unsigned_message:return color?theme::unsigned_text:theme::grayscale(theme::muted);
+    case surface::Tone::transmitted:case surface::Tone::transmitted_authenticated:
+        return color?theme::transmitted_text:theme::grayscale(120);
     case surface::Tone::sos:return theme::sos_text;
     case surface::Tone::inverse:return theme::grayscale(theme::background);
     case surface::Tone::normal:return theme::text_rgb(color);
@@ -120,7 +122,7 @@ void text(Frame& frame,const surface::Primitive& primitive,unsigned scale,bool c
         // Session has already wrapped text; avoid scanning oversized hidden tails.
         if(x>=clip.x+clip.w)break;
     }};
-    if(primitive.tone==surface::Tone::authenticated&&primitive.enabled)draw(true);
+    if((primitive.tone==surface::Tone::authenticated||primitive.tone==surface::Tone::transmitted_authenticated)&&primitive.enabled)draw(true);
     draw(false);
 }
 void icon(Frame& frame,const surface::Primitive& primitive,bool color) {

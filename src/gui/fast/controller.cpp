@@ -2313,7 +2313,7 @@ struct Controller::Impl {
             if(!clock_armed)loopback->settings.receive_time=false;
         }
         const auto* captured=loopback?&loopback->settings:monitor?&*monitor:nullptr;
-        configure_session(captured);plots.reset();current_history.clear();current_transmitting=transmit_command(command);
+        configure_session(captured);plots.begin_stream();current_history.clear();current_transmitting=transmit_command(command);
         show_transmit_tape_time=false;
         stopping_loopback=false;
         receiving_profile=captured?captured->profile:settings.profile;
@@ -2818,7 +2818,10 @@ void Controller::set_selected(bool selected) {
         // Ordinary background reception releases the shared audio path when
         // Fast is hidden. A loopback test is duplex (both flags are true), so
         // retain it until its own bounded capture/playback finishes.
-        if(current.listening&&!current.transmitting)p.session.cancel();
+        if(current.listening&&!current.transmitting) {
+            p.session.cancel();
+            p.plots.interrupt();
+        }
     }
 
     ++p.revision;p.refresh();

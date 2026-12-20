@@ -71,9 +71,15 @@ void paint_rows(const BitmapRequest& request,const BitmapSink& sink,bool color,S
 }
 }
 struct FastPlots::Frame {
+    struct Row {
+        std::array<float,256> bins;
+        bool break_before=false;
+    };
     std::shared_ptr<const fast::Diagnostics> diagnostics;
-    std::vector<std::array<float,256>> history;
-    bool active=false,stale=false;
+    std::vector<Row> history;
+    std::uint32_t history_rate=0;
+    std::uint64_t history_stream=0;
+    bool active=false,stale=false,pending_break=false;
     double extent=1.5;
 };
 bool owns(B id) {return id==B::fast_waveform||id==B::fast_waterfall||id==B::fast_constellation||id==B::fast_qr;}
@@ -81,6 +87,21 @@ FastPlots::FastPlots():frame_(std::make_shared<Frame>()) {}
 void FastPlots::reset() {
     if(frame_->diagnostics)ignored_stream_=frame_->diagnostics->stream_id;
     frame_=std::make_shared<Frame>();++revision_;
+}
+void FastPlots::interrupt() {
+    if(frame_->history.empty()||frame_->pending_break)return;
+    auto next=std::make_shared<Frame>(*frame_);
+    next->pending_break=true;
+    frame_=std::move(next);++revision_;
+}
+void FastPlots::begin_stream() {
+    // Session startup may happen between polls, so record the stop here as
+    // well. Ignore any late diagnostics from the previous session.
+    if(frame_->diagnostics)ignored_stream_=frame_->diagnostics->stream_id;
+    auto next=std::make_shared<Frame>(*frame_);
+    next->pending_break=next->pending_break||!next->history.empty();
+    next->diagnostics.reset();next->active=false;next->stale=false;
+    frame_=std::move(next);++revision_;
 }
 bool FastPlots::update(std::shared_ptr<const fast::Diagnostics> diagnostics,bool active,Clock::time_point now) {
     if(diagnostics&&diagnostics->stream_id==ignored_stream_)diagnostics.reset();
@@ -93,13 +114,25 @@ bool FastPlots::update(std::shared_ptr<const fast::Diagnostics> diagnostics,bool
     if(!received&&frame_->active==active&&frame_->stale==stale)return false;
     auto next=std::make_shared<Frame>(*frame_);next->active=active;next->stale=stale;
     if(received) {
-        if(!previous||previous->stream_id!=diagnostics->stream_id||previous->sample_rate!=diagnostics->sample_rate)
-            next->history.clear();
+        if(previous&&previous->stream_id!=diagnostics->stream_id&&!next->history.empty())
+            next->pending_break=true;
+        // Different rates use different frequency axes. Do not mix their
+        // bins in one plot; retain the boundary as the first new row.
+        if(next->history_rate&&next->history_rate!=diagnostics->sample_rate&&!next->history.empty()) {
+            next->history.clear();next->pending_break=true;
+        }
         next->diagnostics=std::move(diagnostics);
         if(next->diagnostics->spectrum_valid&&(!previous||previous->stream_id!=next->diagnostics->stream_id||
             !previous->spectrum_valid||previous->samples!=next->diagnostics->samples)) {
             if(next->history.size()==history_capacity)next->history.erase(next->history.begin());
-            next->history.push_back(next->diagnostics->spectrum_db);
+            // A stop request may precede the last published PCM. Keep the
+            // boundary at the head until the next capture contributes a row.
+            const bool resumed=next->history.empty()||next->history_stream!=next->diagnostics->stream_id||
+                               (active&&!frame_->active);
+            next->history.push_back({next->diagnostics->spectrum_db,next->pending_break&&resumed});
+            next->history_rate=next->diagnostics->sample_rate;
+            next->history_stream=next->diagnostics->stream_id;
+            if(resumed)next->pending_break=false;
         }
         const bool input=symbol_view(*next->diagnostics)==SymbolView::input;
         next->extent=input?1e-6:1.5;
@@ -108,6 +141,9 @@ bool FastPlots::update(std::shared_ptr<const fast::Diagnostics> diagnostics,bool
             if(std::isfinite(maximum))next->extent=std::max(next->extent,input?maximum*1.1:std::ceil(maximum*2)/2);
         }
     }
+    // The final published samples may arrive in the same poll that reports
+    // the stop. Put the boundary after them.
+    if(!active&&frame_->active&&!next->history.empty())next->pending_break=true;
     frame_=std::move(next);++revision_;return true;
 }
 std::size_t FastPlots::history_size() const {return frame_->history.size();}
@@ -178,6 +214,17 @@ BitmapSource FastPlots::source(B id) const {
         const bool color=preference&&request.supports_rgb24&&!request.monochrome;
         const auto trace=theme::data_rgb(color),grid=theme::grayscale(theme::grid),background=theme::grayscale(theme::background);
         const auto& d=frame->diagnostics;
+        std::vector<bool> break_rows(id==B::fast_waterfall?request.height:0,false);
+        if(id==B::fast_waterfall) {
+            const auto height=std::min(request.height,theme::waterfall_break_height);
+            const auto mark=[&](unsigned top) {
+                for(unsigned y=top;y<request.height&&y-top<height;++y)break_rows[y]=true;
+            };
+            if(frame->pending_break)mark(0);
+            for(std::size_t age=0;age<frame->history.size();++age)
+                if(frame->history[frame->history.size()-1-age].break_before)
+                    mark(static_cast<unsigned>(age*request.height/history_capacity));
+        }
         const bool fsk=d&&d->fsk&&id==B::fast_constellation;
         const unsigned tones=fsk?(d->constellation==4?4U:2U):0;
         std::vector<std::pair<int,int>> waveform(id==B::fast_waveform?request.width:0,{-1,-1});
@@ -232,9 +279,10 @@ BitmapSource FastPlots::source(B id) const {
         for(auto& row:points)std::sort(row.begin(),row.end());
         paint_rows(request,sink,color,[&](unsigned x,unsigned y) {
             if(id==B::fast_waterfall) {
+                if(break_rows[y])return color?theme::waterfall_break:theme::grayscale(255);
                 const auto age=static_cast<std::size_t>(y)*history_capacity/request.height;
                 if(age>=frame->history.size())return background;
-                const auto& bins=frame->history[frame->history.size()-1-age];
+                const auto& bins=frame->history[frame->history.size()-1-age].bins;
                 const auto first=static_cast<std::size_t>(x)*bins.size()/request.width;
                 const auto last=std::min(bins.size(),std::max(first+1,static_cast<std::size_t>(x+1)*bins.size()/request.width));
                 float peak=-120;for(auto bin=first;bin<last;++bin)if(std::isfinite(bins[bin]))peak=std::max(peak,bins[bin]);

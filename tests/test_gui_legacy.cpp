@@ -31,7 +31,8 @@ void presentation_and_isolation() {
     app.select(F::fast_expected_snr,"70");
     app.select(F::fast_constellation,"256");app.select(F::fast_encryption,"private");
     app.select(F::fast_mode,"legacy");
-    check(app.field(F::fast_mode).options.size()==3&&app.field(F::fast_mode).options[1].label=="Legacy Modem","Legacy dropdown choice missing");
+    check(app.field(F::fast_mode).options.size()==4&&app.field(F::fast_mode).options[2].label=="Legacy Modem"&&
+          app.field(F::fast_mode).options[3].label=="Legacy Monitor","Legacy dropdown choice missing");
     const auto legacy_sizing=app.window_sizing();
     check(legacy_sizing.width==ui::legacy_default_width&&legacy_sizing.height==ui::legacy_default_height&&
           legacy_sizing.min_width==ui::legacy_min_width&&legacy_sizing.min_height==ui::legacy_min_height,
@@ -513,11 +514,15 @@ void radio_and_keying() {
     check(app.page()==P::console&&!app.page_visible(P::legacy_practice),"Practice remained visible after Developer mode was disabled");
     check(app.field(F::legacy_practice_status).text.starts_with("Key up")&&app.field(F::legacy_text).text=="CQ TEST"&&
           app.enabled(C::legacy_transmit),"Leaving practice left the key engaged or modified chat");
-    check(!app.page_visible(P::legacy_suites),"Test suites leaked outside Developer mode");
+    check(!app.page_visible(P::legacy_suites),"Sim / Live leaked outside Developer mode");
     app.select_page(P::legacy_suites);
     check(app.page()==P::console,"Hidden test suite page was accessible");
     app.toggle(F::developer_mode,true);
-    check(app.page_visible(P::legacy_suites),"Developer mode did not reveal Legacy test suites");
+    check(app.page_visible(P::legacy_suites),"Developer mode did not reveal Legacy Sim / Live");
+    const auto& tabs=ui::pages();
+    const auto sim_tab=std::ranges::find(tabs,P::legacy_suites,&ui::PageDefinition::id);
+    check(sim_tab!=tabs.end()&&std::string_view(sim_tab->title)=="Sim / Live",
+          "Legacy simulation tab has the wrong title");
     app.select_page(P::legacy_suites);
     const auto suite_control=[](F field)->const ui::Control& {
         for(const auto& c:ui::console_screen())if(c.page==P::legacy_suites&&c.field==field)return c;

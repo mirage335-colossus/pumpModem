@@ -36,6 +36,9 @@ void Session::transmit_text(const std::string&) {
     s.active=s.transmitting=true;s.listening=false;s.error.clear();
     s.status="Transmitting · simplex";++s.transmission;++s.revision;
 }
+void Session::test_loopback_text(const Settings&,const std::string&) {
+    throw std::logic_error("Simplex poll test unexpectedly started loopback");
+}
 void Session::cancel() {
     auto& s=impl_->snapshot;
     if(s.transmitting&&fixture::complete_on_cancel) {

@@ -8,6 +8,7 @@
 #include "../src/gui/matrix/test_suite_failures.hpp"
 #include "../src/gui/matrix/tone_scope.hpp"
 #include "../src/gui/matrix/waterfall.hpp"
+#include "../src/gui/theme.hpp"
 #include "../src/matrix/observation.hpp"
 #include "datapump/execution_resources.hpp"
 #include "datapump/clock_sync.hpp"
@@ -992,7 +993,8 @@ void receive_spectrum_maps_full_cell_fft_and_retains_live_floor() {
     using namespace matrix;
     using namespace matrix_ui;
     const Profile profile{.position_pool=PositionPool::hf_guarded_128};
-    constexpr unsigned width=128, height=2, tone=21;
+    // Leave room to sample the reset spectrum below the five-pixel gap.
+    constexpr unsigned width=128, height=64, tone=21;
     Waterfall replay;
     replay.configure_profile(profile, 0., true);
     replay.set_position_range(profile.position_begin(),profile.position_extent());
@@ -1021,7 +1023,7 @@ void receive_spectrum_maps_full_cell_fft_and_retains_live_floor() {
     const auto add_live = [&](unsigned cell, float floor) {
         CaptureRow capture;
         capture.first_sample = cell * cell_samples;
-        capture.gap_before = cell != 0;
+        capture.gap_before = cell == 2;
         capture.power_db.fill(floor);
         capture.power_db[profile.position_begin() + tone] += 3.f;
         live.push_live(std::move(capture));
@@ -1158,8 +1160,11 @@ void sub9_decoded_scope_shows_measured_tone_excerpts() {
 void sparse_waterfall_preserves_elapsed_time_and_plane() {
     using namespace matrix;
     using namespace matrix_ui;
-    constexpr unsigned width=grid_positions,height=8,bin=21;
-    constexpr std::array<unsigned char,3> blank{12,16,22},gap{95,75,52},white{255,255,255};
+    constexpr unsigned width=grid_positions,height=80,bin=21;
+    constexpr std::array<unsigned char,3> blank{12,16,22},gap{255,0,0},white{255,255,255};
+    const auto pixel=[](const BitmapImage& image,unsigned x,unsigned row) {
+        return waterfall_pixel(image,x,10*row+5);
+    };
     Waterfall waterfall;
     waterfall.set_replay_position(0);
     waterfall.set_view(WaterfallView::fft_power);
@@ -1178,11 +1183,12 @@ void sparse_waterfall_preserves_elapsed_time_and_plane() {
     capture(6,-65.f,false); // The last retained step is shorter.
     waterfall.set_replay_position(8*cell_samples);
     const auto raw=paint_waterfall(waterfall,width,height);
-    check(waterfall_pixel(raw,bin,0)==white&&waterfall_pixel(raw,bin,1)==blank&&
-          waterfall_pixel(raw,bin,4)!=white&&waterfall_pixel(raw,bin,4)!=blank&&
-          waterfall_pixel(raw,bin,4)==waterfall_pixel(raw,bin,6)&&
-          waterfall_pixel(raw,bin,5)==blank&&waterfall_pixel(raw,bin,7)==blank&&
-          waterfall_pixel(raw,0,4)==gap&&waterfall_pixel(raw,0,6)!=gap,
+    check(pixel(raw,bin,0)==white&&pixel(raw,bin,1)==blank&&
+          pixel(raw,bin,4)!=white&&pixel(raw,bin,4)!=blank&&
+          pixel(raw,bin,4)==pixel(raw,bin,6)&&
+          pixel(raw,bin,5)==blank&&pixel(raw,bin,7)==blank&&
+          waterfall_pixel(raw,0,40)==gap&&waterfall_pixel(raw,bin,44)==gap&&
+          waterfall_pixel(raw,width-1,44)==gap&&waterfall_pixel(raw,0,46)!=gap&&pixel(raw,0,6)!=gap,
           "Matrix sparse FFTs lost their clock spacing, common power scale, or true gap marker");
     check(waterfall.view_title()=="Captured FFT waterfall"&&
           waterfall.band_caption().find("0.16 s FFT snapshots every 0.64 s")!=std::string::npos&&
@@ -1214,13 +1220,13 @@ void sparse_waterfall_preserves_elapsed_time_and_plane() {
     for(const auto view:{WaterfallView::detector,WaterfallView::evidence}) {
         waterfall.set_view(view);
         const auto scored=paint_waterfall(waterfall,width,height);
-        check(waterfall_pixel(scored,bin,0)==white&&waterfall_pixel(scored,bin,4)==blank&&
+        check(pixel(scored,bin,0)==white&&pixel(scored,bin,4)==blank&&
               waterfall.band_caption().find("corrected detector grid")!=std::string::npos,
               "Matrix mixed measured FFT power into the corrected detector frame");
     }
     waterfall.set_track(WaterfallTrack::coherent_maximum);
     const auto alternate=paint_waterfall(waterfall,width,height);
-    check(waterfall_pixel(alternate,bin,0)==blank&&waterfall_pixel(alternate,bin,6)==white,
+    check(pixel(alternate,bin,0)==blank&&pixel(alternate,bin,6)==white,
           "Matrix alternate detector branch used the primary branch's sample position");
 
     auto closure=std::make_shared<Receipt>();
@@ -1236,6 +1242,62 @@ void sparse_waterfall_preserves_elapsed_time_and_plane() {
           quiet_decision.starts_with("Message complete\nOrdinal ")&&
           quiet_decision.find(" · latest scored at 1.44 s")!=std::string::npos,
           "Matrix replay lost quiet completion after an elapsed-time jump past its frontier");
+}
+
+void waterfall_interruptions_are_visible() {
+    using namespace matrix;
+    using namespace matrix_ui;
+    constexpr unsigned width=64,height=80;
+    constexpr std::array<unsigned char,3> red{255,0,0};
+    Waterfall waterfall;
+    waterfall.set_view(WaterfallView::fft_power);
+    waterfall.set_zoom(4); // Show all eight cells, including the gap at cell four.
+    const auto push=[&](unsigned cell,bool gap=false) {
+        CaptureRow row;
+        row.first_sample=cell*cell_samples;
+        row.gap_before=gap;
+        row.power_db.fill(-65.f);
+        waterfall.push_live(std::move(row));
+    };
+    const auto count_red=[&](const BitmapImage& image) {
+        unsigned rows=0;
+        for(unsigned y=0;y<height;++y) {
+            if(waterfall_pixel(image,0,y)!=red)continue;
+            for(unsigned x=1;x<width;++x)
+                check(waterfall_pixel(image,x,y)==red,"Matrix gap bar did not span the waterfall");
+            ++rows;
+        }
+        return rows;
+    };
+    waterfall.interrupt(); // No capture has started.
+    for(unsigned i=0;i<4;++i)push(i);
+    waterfall.set_replay_position(4*cell_samples);
+    check(count_red(paint_waterfall(waterfall,width,height))==0,
+          "Initial or continuous capture acquired a false interruption");
+    waterfall.interrupt();
+    check(count_red(paint_waterfall(waterfall,width,height))==theme::waterfall_break_height,
+          "Stopped Matrix capture did not show a thick red boundary");
+    for(unsigned i=4;i<8;++i)push(i);
+    push(4); // A replacement summary must not erase the boundary.
+    waterfall.set_replay_position(8*cell_samples);
+    check(count_red(paint_waterfall(waterfall,width,height))==theme::waterfall_break_height,
+          "Resumed Matrix capture lost or repeated the interruption");
+    waterfall.clear();
+    for(unsigned i=0;i<8;++i)push(i,i==4);
+    waterfall.set_replay_position(8*cell_samples);
+    check(count_red(paint_waterfall(waterfall,width,height))==theme::waterfall_break_height,
+          "A physical Matrix input gap did not appear in the waterfall");
+    waterfall.interrupt();
+    waterfall.clear(true); // Controller starts a new sample timeline.
+    push(0);
+    waterfall.set_replay_position(cell_samples);
+    check(count_red(paint_waterfall(waterfall,width,height))==theme::waterfall_break_height,
+          "Automatic Matrix timeline reset lost the interruption");
+    waterfall.clear();
+    push(0);
+    waterfall.set_replay_position(cell_samples);
+    check(count_red(paint_waterfall(waterfall,width,height))==0,
+          "Explicit clear retained an interruption");
 }
 
 void waterfall_newest_row_and_physical_marker() {
@@ -3650,7 +3712,7 @@ void simulation_through_application() {
 
     app.select(F::fast_mode, "matrix");
     check(app.field(F::fast_mode).selected == "matrix" &&
-          app.field(F::fast_mode).options.size() == 3,
+          app.field(F::fast_mode).options.size() == 4,
           "Matrix Modem is missing from the modem dropdown");
     check(app.page() == ui::Page::console,
           "Selecting Matrix Modem did not open its Console");
@@ -3829,6 +3891,16 @@ void simulation_through_application() {
     const auto& scope = matrix_bitmap(ui::Bitmap::matrix_scope);
     check(app.control(waterfall).visible,
           "Matrix waterfall is not visible on Console");
+    const auto interrupted=[&] {
+        constexpr unsigned width=128,height=80;
+        BitmapImage pixels(width,height);
+        app.bitmap(waterfall,width,height).source.paint(full_bitmap_request(width,height,false,true),
+            [&](unsigned x,unsigned y,PixelBlock block){pixels.blit(x,y,block);});
+        for(unsigned y=height-theme::waterfall_break_height;y<height;++y)
+            for(unsigned x=0;x<width;++x)
+                if(waterfall_pixel(pixels,x,y)!=std::array<unsigned char,3>{255,0,0})return false;
+        return true;
+    };
     check(app.control(scope).visible, "Matrix IQ scope is not visible on Console");
     check(app.control(scope).label=="TX tone trace" && app.control(waterfall).label=="TX waterfall" &&
           app.field(F::matrix_scope_view).selected=="tones"&&!app.control(scope_view).enabled,
@@ -4004,6 +4076,7 @@ void simulation_through_application() {
           std::any_of(image.pixels().begin(), image.pixels().end(),
                       [](unsigned char value) { return value != 0; }),
           "Matrix simulation waterfall rendered no detector data");
+    check(!interrupted(),"A completed Matrix simulation acquired a spurious interruption");
 
     app.select(scope_view,"transmit");
     const auto tx_scope=app.bitmap(scope,640);
@@ -4067,6 +4140,30 @@ void simulation_through_application() {
           app.control(waterfall).label=="Receive spectrum waterfall",
           "Matrix cancellation left the transmitted plots active or lost the receive tone preference");
 
+    // Use a longer input so the first measured rows reach the GUI while
+    // the simulation is still running. Switching modems stops that stream.
+    app.edit(bits_editor,std::string(600,'1'));
+    app.activate(start);
+    const auto partial=[&] {
+        return app.control(waterfall).label=="Receive spectrum waterfall"&&
+            app.field(F::matrix_history_scroll).scroll.maximum>0&&app.enabled(C::matrix_cancel);
+    };
+    const auto partial_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+    while(!partial()&&std::chrono::steady_clock::now()<partial_deadline) {
+        app.tick();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(partial()&&!interrupted(),"Matrix simulation did not expose uninterrupted receive rows");
+    app.select(F::fast_mode,"fast");
+    app.select(F::fast_mode,"matrix");
+    const auto stop_deadline=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+    while(!app.control(start).enabled&&std::chrono::steady_clock::now()<stop_deadline) {
+        app.tick();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(app.control(start).enabled&&app.field(F::matrix_status).text.starts_with("Simulation cancelled")&&
+          interrupted(),"Switching modems lost the interrupted simulation boundary");
+    app.edit(bits_editor,"00101011 0");
     app.select(F::fast_mode, "fast");
     check(app.field(F::fast_mode).selected == "fast" &&
           !app.control(waterfall).visible &&
@@ -8343,6 +8440,14 @@ void matrix_applied_link_simulation_reports_scored_outcome() {
 
 int main(int argc,char* argv[]) {
     try {
+        if(argc==2&&std::string_view(argv[1])=="--waterfall") {
+            receive_spectrum_maps_full_cell_fft_and_retains_live_floor();
+            waterfall_interruptions_are_visible();
+            waterfall_newest_row_and_physical_marker();
+            simulation_through_application();
+            std::cout<<"Matrix waterfall history and interruption checks passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--private-long-replay") {
             matrix_private_message_workflow(true);
             std::cout<<"Long Matrix private message replay passed\n";
@@ -8433,6 +8538,7 @@ int main(int argc,char* argv[]) {
         sub9_waterfall_preserves_millihertz_and_physical_time();
         sub9_decoded_scope_shows_measured_tone_excerpts();
         sparse_waterfall_preserves_elapsed_time_and_plane();
+        waterfall_interruptions_are_visible();
         waterfall_newest_row_and_physical_marker();
         waterfall_uses_each_detector_clock_fit();
         sampled_replay_keeps_captures_for_message_seek();

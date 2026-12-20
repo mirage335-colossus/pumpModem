@@ -12,8 +12,21 @@ void require(bool ok,const char* message) {if(!ok)throw std::runtime_error(messa
 int main() {
     try {
         const auto list=frequencies();
-        constexpr std::array<std::string_view,5> groups={"PSK31","Olivia","Contestia","Time","LowFER"};
-        std::array<unsigned,5> counts{};
+        constexpr std::array<std::string_view,8> groups={"PSK31","Olivia","Contestia","Time","LowFER","WSPR","FT8","FT4"};
+        std::array<unsigned,groups.size()> counts{};
+        constexpr std::array<std::uint64_t,16> wspr_dials={
+            136000,474200,1836600,3568600,7038600,10138700,14095600,18104600,
+            21094600,24924600,28124600,50293000,70091000,144489000,432300000,1296500000};
+        constexpr std::array<std::uint64_t,25> ft8_dials={
+            1840000,3567000,3573000,5357000,7056000,7074000,10131000,10136000,14074000,14090000,
+            18095000,18100000,21074000,21091000,24911000,24915000,28074000,28091000,50313000,
+            50323000,70154000,144174000,222174000,432174000,1296174000};
+        constexpr std::array<std::uint64_t,12> ft4_dials={
+            3568000,3575000,5357000,7047500,10140000,14080000,18104000,
+            21140000,24919000,28180000,50318000,144170000};
+        std::array<bool,wspr_dials.size()> wspr_seen{};
+        std::array<bool,ft8_dials.size()> ft8_seen{};
+        std::array<bool,ft4_dials.size()> ft4_seen{};
         std::set<std::string_view> labels;
         bool wwv=false,wwvb=false,dcf=false,low=false,psk20=false,olivia20=false;
         bool bpc=false,bpm=false,rbu=false,rtz=false,rwm=false,als=false,chu=false,below=false,mikes=false;
@@ -27,7 +40,7 @@ int main() {
             while(group<groups.size()&&groups[group]!=f.group)++group;
             require(group<groups.size(),"Unknown group");
             ++counts[group];
-            require(f.dial_hz>0&&f.dial_hz<=199999000,"Outside HF/LF reference range");
+            require(f.dial_hz>0&&f.dial_hz<=1300000000,"Outside reference range");
             if(f.group=="Time"&&f.radio_mode=="USB") {
                 require(f.audio_hz==1000,"Time signals require a 1000 Hz USB beat");
                 for(std::size_t i=0;i<usb_time_rf.size();++i)
@@ -46,6 +59,20 @@ int main() {
                         "Profile does not match group");
                 validate({*f.profile,static_cast<double>(f.audio_hz)});
                 require(f.radio_mode=="USB"&&f.audio_hz==1500,"Unexpected chat tuning convention");
+            } else if(group>=5) {
+                require(f.radio_mode=="USB"&&f.audio_hz==1500,"Digital dial must use 1500 Hz USB audio");
+                if(group==5) {
+                    require(!f.profile,"WSPR must remain a receive-only reference");
+                    for(std::size_t i=0;i<wspr_dials.size();++i)wspr_seen[i]|=f.dial_hz==wspr_dials[i];
+                } else if(group==6) {
+                    require(f.profile==Mode::ft8,"FT8 dial must select FT8");
+                    validate({*f.profile,static_cast<double>(f.audio_hz)});
+                    for(std::size_t i=0;i<ft8_dials.size();++i)ft8_seen[i]|=f.dial_hz==ft8_dials[i];
+                } else {
+                    require(f.profile==Mode::ft4,"FT4 dial must select FT4");
+                    validate({*f.profile,static_cast<double>(f.audio_hz)});
+                    for(std::size_t i=0;i<ft4_dials.size();++i)ft4_seen[i]|=f.dial_hz==ft4_dials[i];
+                }
             } else require(!f.profile,"Non-chat entry cannot select a chat profile");
             wwv|=f.group=="Time"&&f.dial_hz==10000000&&f.radio_mode=="AM"&&f.audio_hz==100;
             chu|=f.group=="Time"&&f.label.starts_with("CHU");
@@ -68,6 +95,9 @@ int main() {
             olivia20|=f.group=="Olivia"&&f.dial_hz==14071500&&f.profile==Mode::olivia8_250;
         }
         for(bool seen:rf_seen)require(seen,"Missing time carrier or incorrect USB dial");
+        for(bool seen:wspr_seen)require(seen,"Missing WSPR dial");
+        for(bool seen:ft8_seen)require(seen,"Missing FT8 dial");
+        for(bool seen:ft4_seen)require(seen,"Missing FT4 dial");
         require(counts[0]>=10&&counts[1]>=10&&counts[2]>=3&&counts[3]>=10&&counts[4]>=1,"Incomplete groups");
         require(wwv&&!chu&&wwvb&&dcf&&low&&psk20&&olivia20&&bpc&&bpm&&rbu&&rtz&&rwm&&als&&below&&mikes,
                 "Missing or retired reference frequency");

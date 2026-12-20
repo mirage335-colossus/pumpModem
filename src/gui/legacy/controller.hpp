@@ -26,6 +26,7 @@ public:
     void seek_practice(int position,bool dragging=false);
     audio::CaptureMonitor observer() const;
     bool monitor_open() const;
+    void open_monitor();
     void close_monitor();
     bool release_audio();
     void set_local_key_files_available(bool);

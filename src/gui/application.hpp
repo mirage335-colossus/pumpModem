@@ -40,6 +40,7 @@ struct DetachedMonitorPresentation {
     std::string title,readout_label,quarantine_label;
     bool quarantine_enabled=false;
     ui::ScrollPosition history;
+    std::uint64_t open_request=0;
 };
 struct ControlPresentation {
     const ui::FieldState& state;

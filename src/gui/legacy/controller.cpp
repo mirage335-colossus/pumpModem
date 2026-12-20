@@ -517,6 +517,14 @@ struct Controller::Impl {
         configure_monitor();overlay();refresh();estimate();key_estimate();
         failed=false;reconfigure=true;session.cancel();++revision;
     }
+    void start_loopback() {
+        auto output=settings;
+        output.device=f(F::legacy_practice_device).selected;
+        output.signing=pending_tx->signing;
+        session.test_loopback_text(output,output.signing.public_keys.empty()?pending_tx->text:"Public key");
+        traffic.presentation.submitted(pending_tx->text,session.poll().transmission);
+        pending_tx.reset();
+    }
     void observe() {
         auto next=session.take_snapshot();
         traffic.consume(next,listening);
@@ -531,7 +539,7 @@ struct Controller::Impl {
             else f(F::legacy_status).text="Cancelling transmission…";
         }
         if((selected||snapshot.active)&&waterfall.update(snapshot.recent_samples,snapshot.audio_revision,
-                snapshot.active,snapshot.transmitting,Waterfall::Clock::now(),snapshot.audio_segment,snapshot.sample_end))
+                snapshot.active,snapshot.transmitting&&!snapshot.listening,Waterfall::Clock::now(),snapshot.audio_segment,snapshot.sample_end))
             ++revision;
         refresh();
     }
@@ -643,6 +651,12 @@ void Controller::seek_practice(int position,bool dragging) {
 }
 audio::CaptureMonitor Controller::observer() const {return impl_->monitor.observer();}
 bool Controller::monitor_open() const {return impl_->detached&&!impl_->closing;}
+void Controller::open_monitor() {
+    auto& p=*impl_;
+    if(p.closing||p.detached)return;
+    p.detached=true;p.watch_keys=true;p.failed=false;
+    p.configure_monitor();++p.revision;
+}
 void Controller::close_monitor() {
     auto& p=*impl_;if(!p.detached)return;
     p.waterfall.end_drag();
@@ -747,7 +761,14 @@ void Controller::poll() {
     if(p.stations.publish())++p.revision;
     p.overlay();
     if(p.waterfall.advance_replay()) {p.history_state();++p.revision;}
-    if(p.closing||(!p.selected&&!p.detached)||!p.valid||p.session.active()||(p.offline_suite()&&!p.pending_tx))return;
+    if(p.closing||(!p.selected&&!p.detached)||!p.valid||(p.offline_suite()&&!p.pending_tx))return;
+    if(p.session.active()) {
+        if(p.pending_tx&&!p.simulation.selected()&&p.snapshot.listening&&!p.reconfigure) {
+            try {p.start_loopback();p.observe();}
+            catch(const std::exception& e) {p.pending_tx.reset();report_error(e.what());p.refresh();}
+        }
+        return;
+    }
     if(!p.selected&&Waterfall::Clock::now()<p.yield_until)return;
     // The worker can close after observe() took its snapshot. Consume the
     // final state before another session makes active() true again, otherwise
@@ -763,9 +784,10 @@ void Controller::poll() {
         }
         auto settings=p.settings;
         p.background=!p.selected;
-        if(p.pending_tx)settings.signing=p.pending_tx->signing;
+        const bool simplex=p.pending_tx&&p.simulation.selected();
+        if(simplex)settings.signing=p.pending_tx->signing;
         p.session.configure(settings);p.reconfigure=false;p.failed=false;
-        if(p.pending_tx) {
+        if(simplex) {
             const auto& submitted=*p.pending_tx;
             const bool announcement=!submitted.signing.public_keys.empty();
             p.session.transmit_text(announcement?"Public key":submitted.text);
@@ -773,6 +795,7 @@ void Controller::poll() {
             p.pending_tx.reset();
         } else {
             p.listening=settings.config;p.traffic.reset_tuned();p.session.listen();
+            if(p.pending_tx)p.start_loopback();
         }
         p.observe();
     } catch(const std::exception& e) {
@@ -1072,7 +1095,7 @@ void Controller::activate(C command) {
         if(p.keys.activate(command)) {p.key_estimate();++p.revision;return;}
         if(command==C::legacy_monitor) {
             if(p.detached)close_monitor();
-            else {p.detached=true;p.configure_monitor();++p.revision;}
+            else open_monitor();
             return;
         }
         if(command==C::legacy_hide_messages||command==C::legacy_block_unsigned) {
@@ -1089,7 +1112,9 @@ void Controller::activate(C command) {
             auto targets=command==C::legacy_send_key?std::vector<std::string>{signer}:p.keys.targets();
             if(targets.empty())return;
             p.pending_tx=Impl::Submission{{},{p.keys.ring(),signer,std::move(targets)}};
-            p.failed=false;p.session.cancel();p.f(F::legacy_status).text="Preparing signed public keys…";
+            p.failed=false;
+            if(p.simulation.selected())p.session.cancel();
+            p.f(F::legacy_status).text="Preparing signed public keys…";
             p.refresh();++p.revision;return;
         }
         if(p.pending_tx||p.snapshot.transmitting) {
@@ -1140,7 +1165,8 @@ void Controller::queue_transmission() {
         } catch(const std::exception& e) {report_error(e.what());return;}
     }
     p.pending_tx=std::move(message);p.failed=false;
-    p.session.cancel();p.f(F::legacy_status).text="Preparing transmission…";p.refresh();++p.revision;
+    if(p.simulation.selected())p.session.cancel();
+    p.f(F::legacy_status).text="Preparing transmission…";p.refresh();++p.revision;
 }
 bool Controller::enabled(C command) const {
     const auto& p=*impl_;
@@ -1209,7 +1235,8 @@ std::string Controller::command_label(C command) const {
         return label+(right!=p.f(F::legacy_practice_reverse).checked?"Dash":"Dot");
     }
     if(command==C::legacy_hold_time&&p.clock.held())return "Release time";
-    if(command==C::legacy_transmit)return p.cancelling?"Cancelling…":p.pending_tx||p.snapshot.transmitting?"Cancel":"Transmit";
+    if(command==C::legacy_transmit)return p.cancelling?"Cancelling…":p.pending_tx||p.snapshot.transmitting?"Cancel":
+        p.simulation.selected()?"Transmit":"Run loopback";
     if(command==C::legacy_monitor&&p.detached)return "Close Legacy Monitor";
     if(command==C::legacy_hide_messages&&p.hidden)return "Show Messages";
     if(command==C::legacy_block_unsigned&&p.blocked)return "Allow Unsigned";

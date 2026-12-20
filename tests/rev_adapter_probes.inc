@@ -68,10 +68,11 @@
         auto* security=by_field(ui::Field::fast_encryption).choice;
 
         require(selector&&security&&by_field(ui::Field::fast_text).editor,"Rev Fast native controls missing");
-        require(selector->params.options.size()==3&&selector->params.options[0].name=="Fast Modem"&&
-            selector->params.options[2].name=="Matrix Modem"&&selector->params.options[2].value=="matrix"&&
-            selector->params.options[0].value=="fast"&&selector->params.options[1].name=="Legacy Modem"&&
-            selector->params.options[1].value=="legacy"&&selector->params.value=="matrix"&&
+        require(selector->params.options.size()==4&&selector->params.options[0].name=="Fast Modem"&&
+            selector->params.options[1].name=="Matrix Modem"&&selector->params.options[1].value=="matrix"&&
+            selector->params.options[0].value=="fast"&&selector->params.options[2].name=="Legacy Modem"&&
+            selector->params.options[2].value=="legacy"&&selector->params.options[3].name=="Legacy Monitor"&&
+            selector->params.options[3].value=="legacy-monitor"&&selector->params.value=="matrix"&&
             application.field(ui::Field::fast_mode).selected=="matrix","Rev modem selector did not default to the declared Matrix Modem choice");
         application.toggle(ui::Field::fast_mode,true);
         application.select(ui::Field::fast_mode,"invalid-mode");
@@ -173,13 +174,17 @@
                     "Rev device dropdown did not restore the system default");
                 if(device_field==ui::Field::legacy_device) {
                     auto* squelch=by_field(ui::Field::legacy_squelch).choice;
-                    const auto waterfall=ui::DesktopLayout(details.size.width,details.size.height)[ui::Slot::legacy_waterfall];
+                    auto* channels=by_field(ui::Field::legacy_mono).choice;
+                    const ui::DesktopLayout layout(details.size.width,details.size.height);
+                    const auto waterfall=layout[ui::Slot::legacy_waterfall];
+                    const auto last=layout[ui::Slot::legacy_squelch];
                     require(squelch&&allows_input(squelch)&&device->rect.x==ui::margin&&device->rect.y==squelch->rect.y&&
-                        device->rect.x+device->rect.w+18==squelch->rect.x&&
-                        squelch->rect.x+squelch->rect.w==details.size.width-ui::margin&&
-                        waterfall.y+waterfall.h<device->rect.y-ui::label_height&&
+                        channels&&allows_input(channels)&&channels->rect.y==device->rect.y&&
+                        device->rect.x+device->rect.w<channels->rect.x&&channels->rect.x+channels->rect.w<squelch->rect.x&&
+                        squelch->rect.x+squelch->rect.w==last.x+last.w&&
+                        (waterfall.x>last.x+last.w||waterfall.y+waterfall.h<device->rect.y-ui::label_height)&&
                         squelch->rect.y+squelch->rect.h<volume->rect.y-ui::label_height,
-                        "Rev Legacy device and Squelch must sit left-to-right below the waterfall and above volume");
+                        "Rev Legacy device, channels and squelch must fit beside or below the waterfall and above volume");
                     const auto& declarations=ui::console_screen();
                     const auto device_declaration=std::find_if(declarations.begin(),declarations.end(),[](const auto& c){return c.field==ui::Field::legacy_device;});
                     const auto squelch_declaration=std::find_if(declarations.begin(),declarations.end(),[](const auto& c){return c.field==ui::Field::legacy_squelch;});
@@ -512,10 +517,17 @@
                 re::Event click;tabs.at(tab.page)->click(click);settle();
                 require(application.page()==tab.page&&displayed_page==tab.page,"Rev enabled tab could not be selected");
                 focus_control(tabs.at(tab.page));set_mode(false);
-                require(application.page()==ui::Page::console&&displayed_page==ui::Page::console&&
+                if(tab.page==ui::Page::legacy_trust||tab.page==ui::Page::legacy_map||
+                   tab.page==ui::Page::legacy_radio||tab.page==ui::Page::matrix_fhss) {
+                    require(application.page()==tab.page&&displayed_page==tab.page&&
+                        !pages.at(tab.page)->resolved.hidden&&!tabs.at(tab.page)->resolved.hidden,
+                        "Rev hid an ordinary tab when Developer mode was disabled");
+                    select_page(ui::Page::console);settle();
+                } else require(application.page()==ui::Page::console&&displayed_page==ui::Page::console&&
                     !pages.at(ui::Page::console)->resolved.hidden&&pages.at(tab.page)->resolved.hidden&&
                     tabs.at(tab.page)->resolved.hidden&&!tabs.at(tab.page)->targetFlags.focus,
-                    "Rev hiding an active developer tab did not return to Console and clear focus");set_mode(true);
+                    "Rev hiding an active developer tab did not return to Console and clear focus");
+                set_mode(true);
             }
             set_mode(false);
         }

@@ -82,6 +82,11 @@ struct Application::Impl {
     std::uint64_t overlay_generation=0;
     bool service_active=false;
     ui::FieldState developer_mode,shellcode_mode,fast_mode;
+    // An action in the selector can acknowledge opening a second window
+    // without transferring page, draft or audio ownership.
+    ui::FieldState monitor_choice;
+    Clock::time_point monitor_confirmation{};
+    std::uint64_t monitor_request=0;
     // Invalidate copies already handed to an adapter before it dispatches
     // them. Cancelling only the eventual reply would be too late.
     void revoke_clipboard() {
@@ -153,8 +158,8 @@ struct Application::Impl {
 };
 const Application::Impl::Modem Application::Impl::modems[]={
     {"fast","Fast Modem",[](const Impl& app){return app.fast_controller.simulation_startup();}},
-    {"legacy","Legacy Modem",nullptr},
-    {"matrix","Matrix Modem",[](const Impl& app){return app.matrix_controller.simulation_startup();}}
+    {"matrix","Matrix Modem",[](const Impl& app){return app.matrix_controller.simulation_startup();}},
+    {"legacy","Legacy Modem",nullptr}
 };
 Application::Application(Launch options):launch(std::move(options)),impl_(std::make_unique<Impl>(launch)) {
     // Smoke runs exercise every page; ordinary launches start with the simpler view.
@@ -168,7 +173,11 @@ Application::Application(Launch options):launch(std::move(options)),impl_(std::m
         impl_->fast_mode.options.push_back({modem.id,std::move(label),supports_mode});
     }
     impl_->fast_mode.selected=starts_in_matrix(launch)?"matrix":"fast";
+    impl_->fast_mode.options.push_back({"legacy-monitor",launch.simulation_only?
+        "Legacy Monitor · live audio only":"Legacy Monitor",!launch.simulation_only});
     impl_->fast_mode.enabled=std::ranges::count_if(impl_->fast_mode.options,&ui::Option::enabled)>1;
+    impl_->monitor_choice=impl_->fast_mode;
+    impl_->monitor_choice.selected="legacy-monitor";
     impl_->update_shellcode_availability();
     select_page(launch.page);
 }
@@ -207,6 +216,10 @@ void Application::start() {
 }
 bool Application::tick() {
     const auto now=Clock::now();
+    if(impl_->monitor_confirmation!=Clock::time_point{}&&now>=impl_->monitor_confirmation) {
+        impl_->monitor_confirmation={};++impl_->presentation_revision;
+        impl_->next_presentation=now;
+    }
     bool present_replay=false;
     if(now>=impl_->next) {
         impl_->next=now+std::chrono::milliseconds(40);
@@ -287,7 +300,18 @@ void Application::select(ui::Field field,std::string id) {
     if(field==ui::Field::fast_mode) {
         const auto& mode=impl_->fast_mode;
         const auto option=std::ranges::find(mode.options,id,&ui::Option::id);
-        if(!mode.enabled||option==mode.options.end()||!option->enabled||mode.selected==id)return;
+        if(!mode.enabled||option==mode.options.end()||!option->enabled)return;
+        if(id=="legacy-monitor") {
+            impl_->legacy_controller.open_monitor();
+            ++impl_->monitor_request;
+            impl_->monitor_confirmation=Clock::now()+std::chrono::seconds(1);
+            ++impl_->presentation_revision;
+            return;
+        }
+        if(impl_->monitor_confirmation!=Clock::time_point{}) {
+            impl_->monitor_confirmation={};++impl_->presentation_revision;
+        }
+        if(mode.selected==id)return;
         dismiss_overlay();++impl_->mode_generation;
         impl_->revoke_clipboard();
         // A received-content exception must be explicitly enabled in Matrix.
@@ -446,11 +470,15 @@ void Application::set_local_key_files_available(bool available) {
 }
 void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
         bool click,std::uint64_t revision,bool detached,bool dragging) {
-    if(!accepts_surface(0))return;
     if(control.bitmap==ui::Bitmap::legacy_map) {
-        if(!detached&&click&&accepts_input(control))impl_->legacy_controller.map_click(x,y,width,height,revision);
+        if(detached||!click||dragging||!accepts_input(control)||!width||!height||width>16384||height>16384||
+           x>=width||y>=height||revision!=impl_->legacy_controller.map_revision())return;
+        impl_->legacy_controller.map_click(x,y,width,height,revision);
+        if(control.surface)dismiss_overlay();
+        else install_overlay(ui::world_map_overlay_definition());
         return;
     }
+    if(!accepts_surface(0))return;
     if(control.bitmap!=ui::Bitmap::legacy_waterfall)return;
     if(detached?!impl_->legacy_controller.monitor_open():!accepts_input(control))return;
     impl_->legacy_controller.pointer(x,y,width,height,click,revision,dragging);
@@ -467,11 +495,14 @@ std::optional<DetachedMonitorPresentation> Application::detached_monitor() const
             impl_->legacy_controller.command_label(ui::Command::legacy_quarantine_key).empty()?"Quarantine Public Key":
                 impl_->legacy_controller.command_label(ui::Command::legacy_quarantine_key),
             accepts_surface(0)&&impl_->legacy_controller.enabled(ui::Command::legacy_quarantine_key),
-            impl_->legacy_controller.field(ui::Field::legacy_history_scroll).scroll};
+            impl_->legacy_controller.field(ui::Field::legacy_history_scroll).scroll,impl_->monitor_request};
     }
     return {};
 }
-void Application::close_detached_monitor() {impl_->legacy_controller.close_monitor();}
+void Application::close_detached_monitor() {
+    impl_->monitor_confirmation={};
+    impl_->legacy_controller.close_monitor();
+}
 void Application::detached_monitor_quarantine() {
     if(accepts_surface(0)&&impl_->legacy_controller.monitor_open())
         impl_->legacy_controller.activate(ui::Command::legacy_quarantine_key);
@@ -695,7 +726,8 @@ void Application::select_menu(std::span<const ui::Control* const> items,const st
     for(std::size_t i=0;i<items.size();++i)if(id==std::to_string(i)) {activate(*items[i]);return;}
 }
 const ui::FieldState& Application::field(ui::Field field) const {
-    if(field==ui::Field::fast_mode)return impl_->fast_mode;
+    if(field==ui::Field::fast_mode)
+        return impl_->monitor_confirmation==Clock::time_point{}?impl_->fast_mode:impl_->monitor_choice;
     if(field==ui::Field::shellcode_mode)return impl_->shellcode_mode;
     if(field==ui::Field::matrix_header_status) {
         static const ui::FieldState distress{.text="Legacy SOS Distress Received",
@@ -938,7 +970,9 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         if(control.bitmap==ui::Bitmap::legacy_map) {
             BitmapPresentation view;view.source=impl_->legacy_controller.map_bitmap();
             view.revision=impl_->legacy_controller.map_revision();
-            view.title=control.label;view.caption=impl_->legacy_controller.map_caption();return view;
+            view.title=control.label;
+            if(!control.surface)view.caption=impl_->legacy_controller.map_caption();
+            return view;
         }
         BitmapPresentation view;view.source=impl_->legacy_controller.bitmap(height,detached);view.revision=impl_->legacy_controller.bitmap_revision();
         view.title=impl_->legacy_controller.bitmap_title();view.caption=impl_->legacy_controller.bitmap_caption();return view;

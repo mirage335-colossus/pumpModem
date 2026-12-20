@@ -15,7 +15,9 @@ It provides a message editor, file attachments, clipboard actions, QR previews
 and live signal plots.
 .PP
 An ordinary launch opens Fast Modem and listens on the selected audio device.
-The Modem menu also offers Matrix Modem and Legacy Modem.
+The Modem menu also offers Matrix Modem, Legacy Modem and Legacy Monitor.
+Legacy Monitor opens the monitor and returns the selector to the active modem.
+Thick red bars mark interruptions in waterfall history.
 Each modem keeps its own settings.
 Use compatible waveform, coding and key settings at both stations.
 .SS Legacy Modem
@@ -28,6 +30,9 @@ After a long Morse pause, the next message starts on a new line.
 Click the waterfall to tune the red marker or select a decoded message to
 set both mode and frequency. Open the Legacy monitor window to keep listening
 to available input while using another modem.
+Click the world map to fill the window. Click again or press Escape to return.
+Frequencies includes WSPR, FT8 and FT4 USB dial presets. WSPR is receive only.
+Transmitted text uses dimmer orange than unsigned received text.
 .PP
 Clear received empties Received and transmitted text and waterfall history.
 It preserves drafts, tuning, keys, map reports and any transmission in progress.
@@ -77,10 +82,12 @@ Auto has measured the straight key. Choose 5 through 60 WPM for fixed timing.
 The practice waterfall decodes the generated tone even in silent practice.
 Compare Decoded from audio with From key timing after sending several letters.
 .PP
-Developer mode also opens Test suites. Simulation runs faster than playback
+Developer mode also opens Sim / Live. Simulation runs faster than playback
 using a measured cable or speaker and microphone path. Choose TX power,
 path loss, noise and any Fast Modem Doppler / delay setting.
-For Live loopback, choose the practice output and Live RX input. Keep VOX off.
+For Live loopback, choose Loopback output and Live RX input. Keep VOX off.
+Console then offers Run loopback and keeps receiving during playback.
+Select Simulation to restore simplex Console transmission.
 A speed button tests one alphabet. Run all Morse tests covers all 15 fixed
 speeds. Each starts a fresh log. Decoded reception shows actual receiver
 output within 30 Hz of the pitch. No tuning to the sidetone is needed.

@@ -348,13 +348,15 @@ public:
         for(const auto& span:spans_) {
             const auto begin=std::min(span.begin,styles.size()),end=std::min(span.end,styles.size());
             if(begin>=end)continue;
-            const char style=span.sos?'D':span.key.empty()?'B':'C';
+            const char style=span.sos?'D':span.transmitted?(span.key.empty()?'E':'F'):span.key.empty()?'B':'C';
             std::fill(styles.begin()+static_cast<std::ptrdiff_t>(begin),styles.begin()+static_cast<std::ptrdiff_t>(end),style);
         }
         style_table_[0]={theme::fltk_color(theme::WidgetRole::data),textfont(),textsize(),0,theme::fltk_color(theme::auth_background)};
         style_table_[1]={theme::fltk_color(theme::unsigned_text),textfont(),textsize(),Fl_Text_Display::ATTR_BGCOLOR,theme::fltk_color(theme::auth_background)};
         style_table_[2]={theme::fltk_color(theme::auth_text),textfont(),textsize(),Fl_Text_Display::ATTR_BGCOLOR,theme::fltk_color(theme::auth_background)};
         style_table_[3]={theme::fltk_color(theme::sos_text),textfont(),textsize(),Fl_Text_Display::ATTR_BGCOLOR,theme::fltk_color(theme::auth_background)};
+        style_table_[4]={theme::fltk_color(theme::transmitted_text),textfont(),textsize(),Fl_Text_Display::ATTR_BGCOLOR,theme::fltk_color(theme::auth_background)};
+        style_table_[5]=style_table_[4];
         // Install matching lengths before FLTK measures wrapping or requests
         // style bytes while redisplaying the new transcript.
         style_buffer_.text(styles.c_str());
@@ -432,7 +434,7 @@ private:
                         fl_color(theme::fltk_color(theme::auth_outline));
                         for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx)
                             if(dx||dy)fl_draw(glyph.get(),next-position,left+dx,baseline+dy);
-                        fl_color(theme::fltk_color(theme::auth_text));
+                        fl_color(theme::fltk_color(span.transmitted?theme::transmitted_text:theme::auth_text));
                         fl_draw(glyph.get(),next-position,left,baseline);
                     }
                     position=next;
@@ -449,7 +451,7 @@ private:
     }
     Fl_Text_Buffer buffer_;
     Fl_Text_Buffer style_buffer_;
-    std::array<Fl_Text_Display::Style_Table_Entry,4> style_table_{};
+    std::array<Fl_Text_Display::Style_Table_Entry,6> style_table_{};
     std::vector<ui::TextSpan> spans_;
     bool styled_=false;
     int style_size_=0;
@@ -1580,6 +1582,7 @@ private:
             monitor_bitmap=nullptr;monitor_scrollbar=nullptr;monitor_bitmap_revision=0;return;
         }
         const bool opening=!monitor_window;
+        const bool raise=opening||next->open_request!=monitor_presentation->open_request;
         monitor_presentation=next;
         if(opening) {
             auto* previous_group=Fl_Group::current();Fl_Group::current(nullptr);
@@ -1642,7 +1645,7 @@ private:
             const auto& field=application.field(next->readout);
             monitor_readout->apply(field.text,0,field.text_history_revision);
         }
-        if(opening)monitor_window->show();
+        if(raise)monitor_window->show();
     }
     void scroll_to(double fraction) {
         auto& page=pages.at(shown_page);

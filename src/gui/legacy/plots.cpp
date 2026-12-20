@@ -262,6 +262,7 @@ struct Waterfall::Frame {
         Clock::time_point observed;
         AudioSegment segment;
         std::uint64_t sample_end;
+        bool break_before=false;
         std::array<float,256> bins;
     };
     // A scroll or text update only needs new coordinates. Share immutable
@@ -269,6 +270,7 @@ struct Waterfall::Frame {
     std::deque<std::shared_ptr<const Row>> rows;
     AudioSegment last_segment;
     std::uint64_t last_sample=0;
+    bool pending_break=false;
     std::vector<Annotation> messages;
     Anchors anchors;
     std::vector<Placement> placement;
@@ -509,9 +511,14 @@ bool Waterfall::update(std::span<const float> samples,std::uint64_t audio_revisi
             first=std::max(first,frame_->last_sample+row_samples);
         audio_new=samples.size()>=512&&first<=sample_end;
     } else if(have_audio_revision_&&!state_new&&now-last_update_<std::chrono::milliseconds(32))audio_new=false;
+    // A stopped stream may still expose its last PCM snapshot. Do not
+    // append it again merely because the active state changed.
+    if(!active&&have_audio_revision_&&audio_revision==audio_revision_)audio_new=false;
     if(!audio_new&&!state_new)return false;
     auto next=std::make_shared<Frame>(*frame_);next->active=active;next->transmitting=transmitting;
     if(audio_new) {
+        bool broken=!next->rows.empty()&&(next->pending_break||next->last_segment!=segment||
+            (timed&&next->last_sample&&first>next->last_sample+row_samples));
         const auto insert=[&](std::span<const float> block,std::uint64_t end) {
             std::array<std::complex<double>,512> fft{};
             for(std::size_t i=0;i<512;++i) {
@@ -531,7 +538,9 @@ bool Waterfall::update(std::span<const float> samples,std::uint64_t audio_revisi
             std::array<float,256> bins{};
             for(std::size_t i=0;i<bins.size();++i)bins[i]=static_cast<float>(20*std::log10(std::max(1e-6,std::abs(fft[i])/128.)));
             if(next->rows.size()==retained_rows)next->rows.pop_front();
-            next->rows.push_back(std::make_shared<const Frame::Row>(Frame::Row{now,segment,end,bins}));
+            next->rows.push_back(std::make_shared<const Frame::Row>(Frame::Row{now,segment,end,broken,bins}));
+            broken=false;
+            next->pending_break=false;
             next->last_segment=segment;next->last_sample=end;
             ++next->current_row;
             if(next->offset)next->offset=std::min(next->offset+1,next->maximum());
@@ -542,6 +551,9 @@ bool Waterfall::update(std::span<const float> samples,std::uint64_t audio_revisi
         } else insert(samples.last(512),0);
         audio_revision_=audio_revision;have_audio_revision_=true;last_update_=now;
     }
+    // Keep the marker at the capture head until the next real spectrum
+    // arrives, then attach it to that first row for history and replay.
+    if(frame_->active&&!active&&!next->rows.empty())next->pending_break=true;
     frame_=std::move(next);++revision_;return true;
 }
 std::size_t Waterfall::history_size() const {return frame_->rows.size();}
@@ -741,6 +753,27 @@ BitmapSource Waterfall::source() const {
         std::vector<unsigned char> row(pixel_row_bytes(width,format));
         const auto labels=label_layout(frame->messages,frame->anchors,frame->placement,frame->current_row,frame->offset,r.width,r.height,frame->row_pixels);
         const auto marker=frequency_x(frame->carrier_hz,r.width);
+        // Boundaries travel with their first post-interruption spectrum row.
+        // Compute in viewport coordinates so even a one-pixel audio hop
+        // retains a visible, fixed-height bar when scrolled or repainted.
+        std::vector<bool> breaks(height,false);
+        const auto mark_break=[&](int top) {
+            // In a very short bitmap, allow the bar to use the carrier
+            // marker area so it remains visible.
+            const int head=std::min(int(marker_height),std::max(0,int(r.height)-int(theme::waterfall_break_height)));
+            if(r.height<=marker_height+theme::waterfall_break_height&&top<=marker_height+frame->row_pixels)
+                top=std::min(top,head);
+            for(int y=std::max(head,top);
+                y<std::min(int(r.height),top+int(theme::waterfall_break_height));++y)
+                if(y>=int(r.damage.y)&&y<int(r.damage.y+height))breaks[unsigned(y)-r.damage.y]=true;
+        };
+        if(frame->pending_break&&!frame->offset)mark_break(marker_height);
+        const int first_age=std::max(0,frame->offset-1-int(theme::waterfall_break_height)/frame->row_pixels);
+        const int last_age=std::min(int(frame->rows.size())-1,frame->offset+int(r.height)/frame->row_pixels);
+        for(int age=first_age;age<=last_age;++age) {
+            if(frame->rows[frame->rows.size()-1-age]->break_before)
+                mark_break(marker_height+(age-frame->offset+1)*frame->row_pixels);
+        }
         constexpr unsigned bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
         for(unsigned y=r.damage.y;y<r.damage.y+height;++y) {
             std::fill(row.begin(),row.end(),0);
@@ -769,6 +802,9 @@ BitmapSource Waterfall::source() const {
                 else if(format==PixelFormat::gray8)row[i]=level;
                 else if(level>=bayer[y%4][x%4]*16+8)row[i/8]|=static_cast<unsigned char>(0x80U>>(i%8));
             }
+            // Preserve the text and replay controls over the gap stripe.
+            if(breaks[y-r.damage.y])for(unsigned x=r.damage.x;x<r.damage.x+width;++x)
+                ink(x,theme::waterfall_break,255);
             // A thin red line preserves the spectrum on either side. Its
             // triangular head remains visible even before audio arrives.
             ink(marker,{255,0,0},255);

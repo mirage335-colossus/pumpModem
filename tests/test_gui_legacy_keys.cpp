@@ -758,9 +758,18 @@ void distress_transcript_retention() {
     legacy::Snapshot snapshot;
     const auto time=sys_days{year{2026}/12/19}+12h+34min+56s+7ms;
     const legacy::SosMatch alert{0,8000,700,12,time};
+    for(const auto& [fraction,expected]:{std::pair{0ms,"000ms"},std::pair{7ms,"007ms"},
+                                         std::pair{70ms,"070ms"},std::pair{999ms,"999ms"}}) {
+        legacy_ui::TextPresentation check_time;
+        ui::FieldState stamped;
+        auto match=alert;match.received_at=floor<seconds>(time)+fraction;
+        snapshot.events={{1,false,"",{},0,0,match}};
+        check_time.update(snapshot,stamped,draft);
+        check(stamped.text.ends_with(std::string("56_")+expected+"\n"),"SOS milliseconds need three digits");
+    }
     snapshot.events={{1,false,"",{},0,0,alert}};
     presentation.update(snapshot,transcript,draft);
-    const std::string label="\nMorse 700 Hz  SOS +12dB 2026-12-19-12_34_56_07ms\n";
+    const std::string label="\nMorse 700 Hz  SOS +12dB 2026-12-19-12_34_56_007ms\n";
     check(presentation.has_sos()&&transcript.text==label,"SOS timestamp or latch missing");
     // Trim through a multi-byte local echo while preserving the original alert.
     snapshot.events={{2,true,std::string(legacy_ui::TextPresentation::transcript_limit,'x')+"\xC3\xA9"}};
@@ -780,10 +789,26 @@ void distress_transcript_retention() {
     presentation.update(snapshot,transcript,draft);
     check(presentation.has_sos()&&transcript.text.starts_with(label)&&
           transcript.text.size()<=legacy_ui::TextPresentation::transcript_limit&&
-          transcript.text.ends_with("Morse 2299 Hz  SOS +99dB 2026-12-19-12_34_56_07ms\n"),
+          transcript.text.ends_with("Morse 2299 Hz  SOS +99dB 2026-12-19-12_34_56_007ms\n"),
           "Alert saturation discarded the latest distress evidence");
     presentation.clear_received(transcript);
     check(!presentation.has_sos()&&transcript.text.empty(),"Clear received did not clear SOS");
+}
+
+void duplex_records() {
+    legacy_ui::TextPresentation presentation;
+    ui::FieldState transcript,draft;
+    legacy::Snapshot snapshot;
+    snapshot.events={{1,true,"Q\xC3",{},10},{2,false,"ab",{},11}};
+    presentation.update(snapshot,transcript,draft);
+    snapshot.events={{3,true,"\xA9!",{},10},{4,false,"cd",{},11}};
+    presentation.update(snapshot,transcript,draft);
+    check(transcript.text=="Q\xC3\xA9!abcd"&&transcript.spans.size()==2&&
+        transcript.spans.front().transmitted&&transcript.spans.front().end==4&&
+        !transcript.spans.back().transmitted&&transcript.spans.back().begin==4,
+        "Interleaved loopback lost a split UTF-8 character or mixed TX and RX records");
+    presentation.block_unsigned(true,transcript);
+    check(transcript.text=="Q\xC3\xA9!","Blocking unsigned input hid outgoing loopback text");
 }
 
 void distress_history() {
@@ -804,7 +829,7 @@ void distress_history() {
                             legacy::SosMatch{4000,16000,700.1,-18}};
     using namespace std::chrono;
     alert.sos->received_at=sys_days{year{2026}/12/19}+12h+34min+56s+7ms;
-    const std::string timestamp="2026-12-19-12_34_56_07ms";
+    const std::string timestamp="2026-12-19-12_34_56_007ms";
     monitor.detections={alert,{tuned,"SOS +14dB"}};
     traffic.consume(monitor,tuned,true,7);
     traffic.present(transcript,draft,status,true);
@@ -1018,6 +1043,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();interrupted_observations();nearby_qpsk_labels();simultaneous_records();olivia_browser_alias();receiving_signature_status();observation_history();distress_history();distress_transcript_retention();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();interrupted_observations();nearby_qpsk_labels();simultaneous_records();duplex_records();olivia_browser_alias();receiving_signature_status();observation_history();distress_history();distress_transcript_retention();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

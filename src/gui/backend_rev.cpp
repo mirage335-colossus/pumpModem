@@ -181,7 +181,7 @@ struct Editor : theme::RevText {
     std::string transient_text;
     bool styled_text=false;
     std::vector<ui::TextSpan> spans;
-    std::array<std::unique_ptr<Rev::Primitives::Text>,5> styled_glyphs;
+    std::array<std::unique_ptr<Rev::Primitives::Text>,6> styled_glyphs;
     std::function<void(std::size_t,std::uint64_t)> hovered;
     std::uint64_t styled_revision=0;
     RevPlatform& platform;
@@ -293,7 +293,8 @@ struct Editor : theme::RevText {
         styled_glyphs[1]->data->color=rgba(theme::unsigned_text);
         styled_glyphs[2]->data->color=rgba(theme::auth_text);
         styled_glyphs[3]->data->color=rgba(theme::sos_text);
-        styled_glyphs[4]->data->color=rgba(theme::auth_outline);
+        styled_glyphs[4]->data->color=rgba(theme::transmitted_text);
+        styled_glyphs[5]->data->color=rgba(theme::auth_outline);
         const auto saved_cursor=cursor;
         const float outline=1.0f/std::max(.25f,shared->canvas->details.scale);
         for(const auto& row:text->lines) {
@@ -302,11 +303,13 @@ struct Editor : theme::RevText {
             std::size_t at=row.start;
             while(at<row_end) {
                 std::size_t end=row_end,group=0;
+                bool authenticated=false;
                 for(const auto& span:spans) {
                     if(span.end<=at||span.begin>=row_end||span.begin>=span.end)continue;
                     if(span.begin>at) {end=std::min(end,span.begin);continue;}
                     end=std::min(end,span.end);
-                    group=span.sos?3:span.key.empty()?1:2;break;
+                    authenticated=!span.sos&&!span.key.empty();
+                    group=span.sos?3:span.transmitted?4:span.key.empty()?1:2;break;
                 }
                 end=static_cast<std::size_t>(ui::text_boundary(content.get(),static_cast<int>(end)));
                 if(end<=at)break;
@@ -315,9 +318,9 @@ struct Editor : theme::RevText {
                 Rev::Primitives::Text::Line piece{row.content.substr(at-row.start,end-at),at,end-1,
                     {row.rect.x+x,row.rect.y,width,row.rect.h}};
                 styled_glyphs[group]->lines.push_back(piece);
-                if(group==2)for(const auto offset:std::array<std::pair<int,int>,8>{{{-1,-1},{0,-1},{1,-1},{-1,0},{1,0},{-1,1},{0,1},{1,1}}}) {
+                if(authenticated)for(const auto offset:std::array<std::pair<int,int>,8>{{{-1,-1},{0,-1},{1,-1},{-1,0},{1,0},{-1,1},{0,1},{1,1}}}) {
                     auto edge=piece;edge.rect.x+=offset.first*outline;edge.rect.y+=offset.second*outline;
-                    styled_glyphs[4]->lines.push_back(std::move(edge));
+                    styled_glyphs[5]->lines.push_back(std::move(edge));
                 }
                 at=end;
             }
@@ -987,6 +990,7 @@ public:
         shared->layoutDirty=true;
     }
     void apply(const DetachedMonitorPresentation& descriptor) {
+        if(presentation.open_request!=descriptor.open_request)show();
         presentation=descriptor;setTitle(presentation.title);
         history->apply(presentation.history);
         heading->content=presentation.readout_label;

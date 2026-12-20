@@ -54,7 +54,7 @@ public:
             if(!event.transmitted) {
                 // Received bytes never enter the UTF-8 decoder or a native
                 // editor. Keep only the two bounded ASCII presentations.
-                if(!pending_.empty()) {append_transmitted("\xEF\xBF\xBD");pending_.clear();}
+                if(!pending_.empty()&&!pending_record_) {append_transmitted("\xEF\xBF\xBD");pending_.clear();}
                 if(event.sos) {
                     // Render only local measurements. The sign of the SNR
                     // belongs to the UI, never to an unfiltered wire string.
@@ -83,7 +83,10 @@ public:
                 if(text.empty())continue;
                 discard_continuations_=false;
             }
-            pending_key_=event.key;pending_+=text;
+            if(!pending_.empty()&&pending_record_!=event.record) {
+                append_transmitted("\xEF\xBF\xBD");pending_.clear();
+            }
+            pending_record_=event.record;pending_key_=event.key;pending_+=text;
             std::size_t consumed=0;
             while(consumed<pending_.size()) {
                 const auto first=static_cast<unsigned char>(pending_[consumed]);
@@ -120,7 +123,7 @@ public:
         return changed;
     }
 private:
-    std::uint64_t event_=0,transmission_=0,latest_record_=0;
+    std::uint64_t event_=0,transmission_=0,latest_record_=0,pending_record_=0;
     std::size_t sent_=0;
     bool clear_prefix_=true;
     bool discard_continuations_=false;
@@ -144,7 +147,7 @@ private:
         const year_month_day date{day};
         const hh_mm_ss time{ms-day};
         char result[48]{};
-        std::snprintf(result,sizeof(result),"%04d-%02u-%02u-%02lld_%02lld_%02lld_%02lldms",
+        std::snprintf(result,sizeof(result),"%04d-%02u-%02u-%02lld_%02lld_%02lld_%03lldms",
             int(date.year()),unsigned(date.month()),unsigned(date.day()),
             static_cast<long long>(time.hours().count()),static_cast<long long>(time.minutes().count()),
             static_cast<long long>(time.seconds().count()),static_cast<long long>(time.subseconds().count()));
@@ -191,7 +194,7 @@ private:
         restricted_transcript_=std::move(restricted);shellcode_transcript_=std::move(shellcode);
         spans_=std::move(retained);
     }
-    bool continue_record(std::uint64_t record,std::string_view text) {
+    bool continue_record(std::uint64_t record,std::string_view text,bool sent=false) {
         // Record numbers come from the local GUI in increasing order.
         // A new line never needs to search the retained transcript.
         if(record>latest_record_) {latest_record_=record;return false;}
@@ -199,9 +202,14 @@ private:
         // Keep a wire record contiguous across polls. Offsets in both safe
         // representations agree because filtering preserves byte counts.
         auto at=std::find_if(spans_.rbegin(),spans_.rend(),[&](const auto& s){return s.record==record;});
-        if(at==spans_.rend()||at->transmitted||!at->key.empty())return false;
-        restricted_transcript_.insert(at->end,received_text(text));
-        shellcode_transcript_.insert(at->end,received_text(text,true));
+        if(at==spans_.rend()||at->transmitted!=sent||!at->key.empty())return false;
+        if(sent) {
+            restricted_transcript_.insert(at->end,text);
+            shellcode_transcript_.insert(at->end,text);
+        } else {
+            restricted_transcript_.insert(at->end,received_text(text));
+            shellcode_transcript_.insert(at->end,received_text(text,true));
+        }
         at->end+=text.size();
         for(auto it=at.base();it!=spans_.end();++it) {it->begin+=text.size();it->end+=text.size();}
         return true;
@@ -229,7 +237,8 @@ private:
         ++transcript.text_cursor_end_revision;
     }
     void append_transmitted(std::string_view text) {
-        span(true,pending_key_,text.size());
+        if(pending_record_&&continue_record(pending_record_,text,true))return;
+        span(true,pending_key_,text.size(),pending_record_);
         restricted_transcript_+=text;shellcode_transcript_+=text;
     }
 };

@@ -512,6 +512,58 @@ void audio_reconfiguration() {
     check(!fixture::capture_overlap,"Fast reconfiguration opened audio before the old capture closed");
     controller.close();wait([&] {return controller.ready_to_close();},"Fast reconfigured capture did not close");
     check(fixture::capture_active==0,"Fast close acknowledged before capture release");
+
+    // A modem switch stops receive-only capture. The boundary is visible
+    // immediately and remains in the waterfall when reception resumes.
+    // The idle mock device otherwise returns empty blocks. Supply real PCM
+    // so the production telemetry can publish a 512-sample spectrum.
+    struct InputFixture {
+        std::vector<float> saved;
+        std::size_t position;
+        InputFixture() {
+            std::lock_guard lock(fixture::mutex);
+            saved.swap(fixture::input);position=fixture::position;
+            fixture::position=0;fixture::input.resize(48000);
+            for(std::size_t i=0;i<fixture::input.size();++i)
+                fixture::input[i]=.01F*std::sin(2*std::numbers::pi*1000*static_cast<double>(i)/48000);
+        }
+        ~InputFixture() {
+            std::lock_guard lock(fixture::mutex);
+            saved.swap(fixture::input);fixture::position=position;
+        }
+    } input_fixture;
+    fast_ui::Controller switched([] {return true;});
+    switched.edit(F::fast_device,"fixture");switched.set_selected(true);
+    const auto red_rows=[&] {
+        BitmapImage image(128,80);
+        switched.bitmap(ui::Bitmap::fast_waterfall).paint(full_bitmap_request(128,80,false,true),
+            [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+        std::vector<unsigned> rows;
+        for(unsigned y=0;y<80;++y) {
+            const auto red=[&](unsigned x) {
+                const auto i=(static_cast<std::size_t>(y)*128+x)*3;
+                const auto& p=image.pixels();
+                return p[i]==255&&p[i+1]==0&&p[i+2]==0;
+            };
+            if(red(0)&&red(127))rows.push_back(y);
+        }
+        return rows;
+    };
+    wait([&] {switched.poll();return fixture::capture_active==1&&
+        switched.bitmap_title(ui::Bitmap::fast_waterfall).find("Live RX")!=std::string::npos&&
+        switched.bitmap_caption(ui::Bitmap::fast_waterfall).find("Waiting")==std::string::npos;},
+        "Fast interruption fixture did not start capture");
+    check(red_rows().empty(),"Fast initial capture showed an interruption");
+    switched.set_selected(false);
+    const auto stopped=red_rows();
+    check(stopped.size()>=5&&stopped.front()==0,"Deselecting Fast did not mark the waterfall");
+    wait([&] {return fixture::capture_active==0;},"Fast deselection did not release capture");
+    switched.set_selected(true);
+    wait([&] {switched.poll();return fixture::capture_active==1&&
+        switched.bitmap_title(ui::Bitmap::fast_waterfall).find("Live RX")!=std::string::npos;},
+        "Fast interrupted capture did not resume");
+    check(!red_rows().empty(),"Fast resume discarded the interruption boundary");
+    switched.close();wait([&] {return switched.ready_to_close();},"Fast interruption fixture did not close");
 }
 
 void exclusive_output_recovery() {

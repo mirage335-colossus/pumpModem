@@ -9,16 +9,32 @@ See [GUI architecture](gui-architecture.md) for shared-code structure.
 
 ## Modems and current availability
 
-The Modem dropdown offers **Fast Modem**, **Legacy Modem** and
-**Matrix Modem**.
+The Modem dropdown offers **Fast Modem**, **Matrix Modem**, **Legacy
+Modem** and **Legacy Monitor**, in that order. The last entry opens or
+raises the monitor immediately. Show the choice for one second while the
+active modem and page continue unchanged. An explicit modem selection
+supersedes the confirmation.
 Ordinary launches default to Fast. Each modem retains its own controller and
 settings. Mode changes and pending key loads preserve active intent without
 starting a session with a different key. Robust Modem is retired. See the
 [retirement record](robust-retirement.md).
 
 Legacy has **Console**, **Web of trust**, **World map** and **Frequencies**
-tabs. **Developer mode** adds **Morse practice** and **Test suites**.
-Turning it off on either page releases the key, stops playback and returns
+tabs. **Developer mode** adds **Morse practice** and **Sim / Live**.
+The default **Simulation** runs the Morse suite offline and keeps Console
+transmission simplex. **Live loopback** changes the Console action to
+**Run loopback**. Start playback only after input samples arrive. Keep
+receiving from the selected input throughout playback and drain. Display
+locally generated text in dim orange and keep it separate from decoded input.
+Clicking the world map toggles a full-window view with the same report
+selection and filters. Escape also returns to the normal layout.
+
+Waterfalls mark interruptions with a five-pixel red stripe across the
+plot (white in monochrome). Keep the boundary with its history during
+scrolling and resizing. A repaint or an uninterrupted change of tab
+does not start a new stream.
+
+Turning Developer mode off on either developer page releases the key, stops playback and returns
 to **Console**. On [Morse practice](legacy-modem.md#morse-practice), the
 focused main window routes unmodified arrow presses and releases to the
 shared keyer before widget navigation. Editable text keeps normal arrow

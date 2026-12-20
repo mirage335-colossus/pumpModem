@@ -3389,6 +3389,12 @@ struct Controller::Impl {
         if(simulation_ready)replay_console_link=operation_console_link;
         start_playback();
     }
+    void cancel_replay() {
+        if(!std::exchange(replay_playing,false))return;
+        waterfall.interrupt();
+        ++bitmap_revision;
+        fields[index(Field::matrix_status)].text="Simulation playback cancelled";
+    }
     bool display_captures(std::uint64_t through) {
         bool updated=false;
         while(replay_capture_index<replay_captures.size()) {
@@ -3552,7 +3558,7 @@ void Controller::selected(bool value) {
         impl_->stop_playback();
         impl_->restart_after_playback=false;
         impl_->request_stop(false);
-        impl_->replay_playing=false;
+        impl_->cancel_replay();
     } else if(impl_->live_selected()) {
         impl_->live_start_pending=true;
         impl_->retry_live_at=std::chrono::steady_clock::now();
@@ -3841,7 +3847,9 @@ void Controller::poll() {
     // Show the generated TX trace until measured channel output arrives.
     // The running simulation and the paced replay share immutable captures,
     // but disclose them at their respective capture cursors.
-    if(impl_->simulation_run&&impl_->running&&!impl_->discard_receive_output&&!impl_->replay_captures.empty()) {
+    const bool simulation_interrupted=impl_->simulation_run&&!impl_->preview_run&&!impl_->discard_receive_output&&
+        !impl_->terminal_status.empty()&&impl_->terminal_status!="Matrix operation completed";
+    if(impl_->simulation_run&&(impl_->running||simulation_interrupted)&&!impl_->discard_receive_output&&!impl_->replay_captures.empty()) {
         const auto& last=*impl_->replay_captures.back();
         const auto through=last.first_sample+last.sample_count;
         if(impl_->simulation_output_active) {
@@ -3946,6 +3954,10 @@ void Controller::poll() {
     const bool playback_finished=impl_->pending_playback.has_value();
     if(playback_finished) {
         const auto result=std::move(*impl_->pending_playback);
+        if(result.cancelled||!result.error.empty()) {
+            impl_->transmit_waterfall.interrupt();
+            ++impl_->bitmap_revision;
+        }
         impl_->pending_playback.reset();
         impl_->transmit_worker=false;
         const bool was_noise=std::exchange(impl_->noise_worker,false);
@@ -3975,6 +3987,11 @@ void Controller::poll() {
     }
     if(!impl_->terminal_status.empty()) {
         const auto terminal=std::move(impl_->terminal_status);
+        if(simulation_interrupted) {
+            impl_->waterfall.interrupt();
+            impl_->transmit_waterfall.interrupt();
+            ++impl_->bitmap_revision;
+        }
         if(impl_->simulation_run&&!impl_->discard_receive_output&&terminal=="Matrix operation completed")
             impl_->last_simulation_seconds=std::chrono::duration<double>(Impl::ReplayClock::now()-impl_->operation_started).count();
         if(std::exchange(impl_->simulation_output_active,false))restore_receive_view();
@@ -4060,6 +4077,12 @@ void Controller::poll() {
     impl_->refresh_link_feedback();
     if(worker_finished) {
         if(impl_->worker.joinable())impl_->worker.join();
+        // All queued capture rows are committed now. Both a requested
+        // stop and a device failure interrupt a continuous listener.
+        if(impl_->live_listener) {
+            impl_->waterfall.interrupt();
+            ++impl_->bitmap_revision;
+        }
         impl_->live_listener=false;
         impl_->live_ready=false;
         if(std::exchange(impl_->suite_running,false)) {
@@ -4633,8 +4656,7 @@ void Controller::activate(Command command) {
             }
             impl_->request_stop(false);
         } else if(impl_->replay_playing) {
-            impl_->replay_playing=false;
-            impl_->fields[index(Field::matrix_status)].text="Simulation playback cancelled";
+            impl_->cancel_replay();
         }
         ++impl_->revision;return;
     }
@@ -5132,7 +5154,7 @@ void Controller::activate(Command command) {
         impl_->pending_capture.clear();
         impl_->captured_through=0;
         impl_->begin_processing(search.compute,long_tone,impl_->simulation_run);
-        impl_->waterfall.clear();
+        impl_->waterfall.clear(impl_->live_selected());
         impl_->waterfall.set_follow(true);
         impl_->move_history(0);
         const auto guard_hz=double(search.carrier_radius_hz)+search.wide_offset_guard_hz+
@@ -5163,7 +5185,7 @@ void Controller::activate(Command command) {
         impl_->pending_transmit_tones.clear();
         impl_->transmit_tones.clear();
         impl_->transmit_tone_limit=profile.tone_count()*6/5+Waterfall::history_capacity+2;
-        impl_->transmit_waterfall.clear();
+        impl_->transmit_waterfall.clear(true);
         auto transmit_plot_profile=profile;
         transmit_plot_profile.wide_if_capture=false;
         transmit_plot_profile.wide_eme_capture=false;

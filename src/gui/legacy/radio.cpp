@@ -49,7 +49,7 @@ bool in_range(std::uint64_t hz) {
 }
 RadioPanel::RadioPanel(Fields& fields):fields_(fields) {
     auto& group=field(F::legacy_frequency_group);
-    for(auto id:{"PSK31","Olivia","Contestia","Time","LowFER","All"})group.options.push_back({id,id});
+    for(auto id:{"PSK31","Olivia","Contestia","WSPR","FT8","FT4","Time","LowFER","All"})group.options.push_back({id,id});
     group.selected="PSK31";
     auto& side=field(F::legacy_sideband);
     for(auto id:{"USB","LSB","AM","FM"})side.options.push_back({id,id});

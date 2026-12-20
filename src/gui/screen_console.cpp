@@ -31,7 +31,7 @@ const std::vector<PageDefinition>& pages() {
         {Page::legacy_radio,"legacy-radio","Frequencies",false,124},
         {.id=Page::legacy_practice,.name="legacy-practice",.title="Morse practice",
          .tab_width=142,.developer_only=true},
-        {.id=Page::legacy_suites,.name="legacy-suites",.title="Test suites",
+        {.id=Page::legacy_suites,.name="legacy-suites",.title="Sim / Live",
          .tab_width=112,.developer_only=true}
     };
     return definitions;
@@ -41,7 +41,7 @@ const std::vector<Control>& console_screen() {
         std::vector<Control> result{
             shared(Kind::label,Field::count,Command::none,"DATA PUMP",Slot::header),
             shared(Kind::choice,Field::fast_mode,Command::none,"",Slot::fast_mode,
-                "Choose a modem. Each modem keeps its own settings."),
+                "Choose a modem or open Legacy Monitor in a separate window while keeping this modem active."),
             [] {auto c=shared(Kind::label,Field::matrix_header_status,Command::none,"",Slot::matrix_header_status,
                 "Legacy SOS distress notifications and Matrix operation status.");
                 c.purpose=ControlPurpose::presentation;return c;}(),

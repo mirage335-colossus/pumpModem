@@ -114,7 +114,7 @@ private:
     Keys& keys_;
     Stations& stations_;
     std::uint64_t event_=0,serial_=0,segment_=0,sequence_=0,annotation_serial_=0;
-    std::uint64_t record_serial_=0,tuned_record_=0;
+    std::uint64_t record_serial_=0,tuned_record_=0,loopback_record_=0;
     bool label_tuned_=false;
     legacy::Snapshot pending_;
     Line tuned_;

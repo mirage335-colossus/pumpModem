@@ -29,11 +29,28 @@ void supported_modem_launch_and_selection() {
     gui::Application desktop({});
     check(desktop.field(F::fast_mode).selected=="fast");
     const auto& choices=desktop.field(F::fast_mode).options;
-    check(choices.size()==3);
-    for (const auto* id:{"fast","legacy","matrix"})
+    check(choices.size()==4);
+    for (const auto* id:{"fast","matrix","legacy","legacy-monitor"})
         check(std::count_if(choices.begin(),choices.end(),[&](const auto& item) {
             return item.id==id && item.enabled;
         })==1);
+    // The monitor is an action. An explicit selection during its brief
+    // confirmation always wins, including choosing the same modem again.
+    desktop.edit(F::fast_text,"keep this draft");
+    desktop.toggle(F::developer_mode,true);
+    desktop.select(F::fast_mode,"legacy-monitor");
+    check(desktop.detached_monitor()&&desktop.field(F::fast_mode).selected=="legacy-monitor"&&
+          desktop.page_visible(gui::ui::Page::fast_modem));
+    const auto first=desktop.detached_monitor()->open_request;
+    desktop.select(F::fast_mode,"legacy-monitor");
+    check(desktop.detached_monitor()&&desktop.detached_monitor()->open_request>first);
+    desktop.select(F::fast_mode,"fast");
+    check(desktop.field(F::fast_mode).selected=="fast"&&desktop.field(F::fast_text).text=="keep this draft");
+    desktop.select(F::fast_mode,"legacy-monitor");
+    desktop.select(F::fast_mode,"matrix");
+    check(desktop.field(F::fast_mode).selected=="matrix"&&desktop.detached_monitor());
+    desktop.close_detached_monitor();
+    check(!desktop.detached_monitor()&&desktop.field(F::fast_mode).selected=="matrix");
     gui::Application simulated({.simulation=true});
     check(simulated.field(F::fast_mode).selected=="matrix" &&
           simulated.field(F::matrix_source).selected=="simulation");
@@ -46,6 +63,12 @@ void supported_modem_launch_and_selection() {
         return item.id=="legacy";
     });
     check(legacy!=modes.end()&&!legacy->enabled);
+    const auto monitor=std::find_if(modes.begin(),modes.end(),[](const auto& item) {
+        return item.id=="legacy-monitor";
+    });
+    check(monitor!=modes.end()&&!monitor->enabled);
+    lab.select(F::fast_mode,"legacy-monitor");
+    check(!lab.detached_monitor()&&lab.field(F::fast_mode).selected=="matrix");
     lab.select(F::fast_mode,"legacy");
     check(lab.field(F::fast_mode).selected=="matrix");
     for (const auto* mode:{"live","duplex"}) {

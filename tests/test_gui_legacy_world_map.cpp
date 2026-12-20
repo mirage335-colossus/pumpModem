@@ -1,4 +1,5 @@
 #include "../src/gui/legacy/world_map.hpp"
+#include "../src/gui/application.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -73,6 +74,11 @@ void check_map(const char* preview) {
     const auto [u,v]=project(51.5,-.12);
     check(image.at(u,v)==std::array<int,3>{213,94,0},"Unsigned marker color changed");
     check(map_hit(points,u,v,w,h)==1,"Unsigned marker hit failed");
+    // The expanded map uses the same projection at a different aspect ratio.
+    // The 12-pixel margin and centered 2:1 map leave vertical letterboxing.
+    check(map_hit(points,static_cast<unsigned>(std::lround(12+(-74.+180)*1575/360)),
+                  static_cast<unsigned>(std::lround(206+(90-40.7)*787/180)),1600,1200)==0,
+          "Expanded map marker did not use the rendered projection");
     check(!map_hit(points,1,1,w,h)&&!map_hit(points,w,0,w,h),"Blank map area was clickable");
     check(!map_hit(points,1,1,20000,20000),"Oversized map was clickable");
     auto duplicate=points;duplicate.push_back(points.front());duplicate.back().selected=false;
@@ -100,10 +106,45 @@ void check_map(const char* preview) {
     check(rejected,"Oversized map was not rejected");
     if(preview)image.ppm(preview);
 }
+void check_expanded_map() {
+    using F=ui::Field;
+    Application app({.simulation=true});
+    app.select(F::fast_mode,"legacy");
+    app.select_page(ui::Page::legacy_map);
+    app.toggle(F::legacy_map_ft,false);
+    const auto& controls=ui::console_screen();
+    const auto found=std::find_if(controls.begin(),controls.end(),
+        [](const auto& c){return c.bitmap==ui::Bitmap::legacy_map;});
+    check(found!=controls.end(),"World map control missing");
+    const auto revision=app.bitmap(*found,800,420).revision;
+    app.bitmap_pointer(*found,20,20,800,420,false,revision);
+    app.bitmap_pointer(*found,20,20,800,420,true,revision,false,true);
+    app.bitmap_pointer(*found,20,20,800,420,true,revision+1);
+    check(!app.overlay(),"Hover, drag or stale map opened the overlay");
+    app.bitmap_pointer(*found,20,20,800,420,true,revision);
+    const auto expanded=app.overlay();
+    check(expanded&&expanded->controls.size()==1,"Map did not expand");
+    const auto map=expanded->controls.front();
+    const auto layout=app.control_layout(map,1600,1200);
+    check(map.bitmap==ui::Bitmap::legacy_map&&map.pointer_coordinates&&map.surface==expanded->generation&&
+          layout.widget==ui::Rect{0,0,1600,1200},"Expanded map does not fill the window");
+    check(!app.field(F::legacy_map_ft).checked,"Expanding the map changed its filters");
+    app.bitmap_pointer(*found,20,20,800,420,true,revision);
+    check(app.overlay()==expanded,"Background map accepted input under the expanded map");
+    app.bitmap_pointer(map,20,20,1600,1200,true,revision);
+    check(!app.overlay(),"Second map click did not restore the page");
+    app.bitmap_pointer(map,20,20,1600,1200,true,revision);
+    check(!app.overlay(),"A stale expanded-map click reopened the overlay");
+    app.bitmap_pointer(*found,20,20,800,420,true,revision);
+    check(app.overlay_key({ui::Key::escape})&&!app.overlay(),"Escape did not restore the map");
+    check(!app.field(F::legacy_map_ft).checked,"Restoring the map changed its filters");
+    app.close();
+}
 }
 int main(int argc,char** argv) {
     try {
         check_map(argc==2?argv[1]:nullptr);
+        check_expanded_map();
         std::cout<<"Offline world map projection, markers, damage and formats passed\n";
     }catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

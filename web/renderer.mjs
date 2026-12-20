@@ -545,13 +545,13 @@ export class Renderer {
         const piece=(begin,end,span={})=>{
             if(begin===end)return;
             const node=element(this.doc,'span',decoder.decode(bytes.subarray(begin,end)));
-            const tone=span.sos?'sos':span.authenticated?'authenticated':'unsigned';
+            const tone=span.sos?'sos':span.transmitted?'transmitted':span.authenticated?'authenticated':'unsigned';
             node.className='dp-'+tone;
             node.style.color=palette[tone]||'';
-            if(tone==='authenticated') {
+            if(!span.sos&&span.authenticated) {
                 node.style.textShadow=`-.4px 0 ${palette.outline}, .4px 0 ${palette.outline}, 0 -.4px ${palette.outline}, 0 .4px ${palette.outline}`;
             }
-            if(tone!=='unsigned') {
+            if(span.sos||span.authenticated) {
                 const hover=()=>{
                     if(node.isConnected&&view.styledKey===key)
                         this.controlEvent(view,'text_hover',view.data.id,{amount:begin,value:c.cursorEnd||'0'});
@@ -611,6 +611,10 @@ export class Renderer {
             // Browsers may allow this while the command's user activation is
             // still current. The explicit button remains available otherwise.
             this.openMonitorWindow(state);
+        } else if(state.data.openRequest!==data.openRequest) {
+            state.data=data;
+            if(state.window&&!state.window.closed)state.window.focus?.();
+            else this.openMonitorWindow(state);
         }
         state.data=data;
         const view=state.view;

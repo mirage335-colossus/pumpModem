@@ -14,4 +14,19 @@ inline OverlayDefinition qr_overlay_definition(Bitmap bitmap=Bitmap::qr,ScreenSc
     view.controls.push_back(code);
     return view;
 }
+// The same map projection is used at both sizes. Pointer coordinates remain
+// relative to the rendered bitmap so marker selection follows the resize.
+inline OverlayDefinition world_map_overlay_definition() {
+    OverlayDefinition view;
+    view.policy.keyboard=OverlayKeyboard::consume;
+    view.policy.keys={{{Key::escape},Command::dismiss_overlay}};
+    Control map{Kind::bitmap};
+    map.bitmap=Bitmap::legacy_map;map.scope=ScreenScope::legacy;
+    map.label="Received QTH locations";map.pointer_coordinates=true;
+    map.bitmap_caption=BitmapCaption::overlay_error;
+    map.help="Select a location marker to inspect its report and restore the map, or press Escape.";
+    map.instance=1;
+    view.controls.push_back(map);
+    return view;
+}
 }

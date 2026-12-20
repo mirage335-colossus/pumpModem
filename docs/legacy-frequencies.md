@@ -8,7 +8,7 @@ type the dial in whole Hz into **RF Shift (Hz)** on **Console** or
 Shared dial frequencies have one dropdown entry. Use the station list
 to load a specific station's radio mode and related settings.
 
-A chat row also sets the modem and audio carrier. Time and LowFER rows
+A chat row also sets the modem and audio carrier. WSPR, Time and LowFER rows
 leave the chat controls unchanged. The time decoders use the listed audio
 frequencies independently of the red chat marker. For USB, RF center equals dial plus audio
 frequency. For AM, the dial is the RF carrier and the listed audio frequency
@@ -50,6 +50,34 @@ describes activity ranges around 7072–7074, 10134–10139 and 14100–14112 kH
 The selector offers example centers within those ranges using 8/250.
 The manual also suggests 8/500 for calling, which is not a current
 Data Pump profile. Check for traffic across the whole occupied bandwidth.
+
+## WSPR, FT8 and FT4
+
+The [WSJT-X 3.0.2 working-frequency list](https://github.com/WSJTX/wsjtx/blob/v3.0.2/models/FrequencyList.cpp)
+provides these conventional USB dial settings. The
+[WSJT-X guide](https://wsjt.sourceforge.io/wsjtx-main_en.html)
+notes that conventions can change. FT4 entries marked provisional in
+WSJT-X are included as listening suggestions. The 60 m allocations and
+the regional entries require checking the local band plan. Some VHF and
+higher frequencies lie outside the [IC-7100's nominal range](#time-signals);
+the application flags these when selected.
+
+At 20 m, for example, the WSPR dial is 14.095600 MHz. The usual 200 Hz
+WSPR window is centered 1500 Hz above that dial, at 14.097100 MHz.
+WSPR is received by the [wideband monitor](legacy-wspr.md), which scans
+the audio passband. Selecting its row preserves the current chat mode.
+Full WSPR-2 and WSPR-15 messages take approximately 111 and 885 seconds
+respectively, and the decoder can miss weak or overlapping signals.
+WSPR has no payload CRC or authentication.
+
+FT8 and FT4 rows also select the corresponding chat mode and set the
+audio carrier to 1500 Hz. This cursor denotes the first FSK tone.
+The 20 m FT8 dial is 14.074000 MHz and the FT4 dial is 14.080000 MHz.
+The eight FT8 **DXpedition** entries are separate listening references.
+An expedition may announce a different dial. Selecting a reference uses
+the ordinary FT8 decoder with its [existing message format limits](legacy-modem.md).
+Tune the physical radio to the displayed USB dial and listen across
+the passband. The app does not control the radio.
 
 ## Time signals
 

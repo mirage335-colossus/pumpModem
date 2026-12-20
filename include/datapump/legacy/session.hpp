@@ -42,6 +42,8 @@ struct TextEvent {
 };
 struct Snapshot {
     bool active=false,listening=false,transmitting=false;
+    // TX echoes and genuine RX records can share one continuous input segment.
+    bool live_loopback=false;
     std::uint64_t revision=0,transmission=0,audio_revision=0;
     // Only original draft bytes count toward removal, never framing or FEC.
     // Committed after successful playback/drain.
@@ -58,8 +60,8 @@ struct Snapshot {
     std::vector<float> recent_samples;
     std::uint64_t audio_segment=0,sample_end=0;
 };
-// Exclusive simplex audio. Changing direction cancels and joins capture before
-// opening playback; callers initiate the next operation after active() is false.
+// Simplex direction changes require a stopped session. Only an explicit live
+// loopback can play over an existing capture, which remains the sole RX source.
 // Signed chat and key announcements remain public. There is no encryption.
 class Session {
 public:
@@ -68,6 +70,7 @@ public:
     void configure(const Settings&);
     void listen();
     void transmit_text(const std::string&);
+    void test_loopback_text(const Settings& output,const std::string& text);
     void cancel();
     Snapshot poll() const;
     // Single interactive consumer. Transfer accumulated text events once,

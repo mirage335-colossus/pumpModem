@@ -32,6 +32,7 @@ std::vector<float> input,output;
 std::size_t position=0;
 std::atomic<int> inputs=0,outputs=0,capture_starts=0;
 std::atomic<unsigned> playback_starts=0;
+std::atomic<bool> playback_had_input=false;
 std::atomic<bool> overlap=false;
 std::atomic<datapump::audio::ChannelMode> channels=datapump::audio::ChannelMode::stereo;
 std::atomic<double> gain=1.0;
@@ -39,6 +40,7 @@ std::atomic<bool> exclusive=false;
 std::atomic<bool> accelerated=false,interactive=false;
 std::atomic<bool> pause_sidetone=false,sidetone_paused=false;
 std::atomic<bool> suite_fast=false,suite_pause=false,suite_blocked=false;
+std::atomic<bool> pause_after_block=false,fail_after_block=false;
 std::atomic<bool> suite_capture=false;
 // 0 uses the ordinary fixture, 1 loops practice playback into a real-time
 // microphone, 2 supplies continuous silence to that microphone.
@@ -47,7 +49,7 @@ std::size_t loopback_position=0;
 std::vector<float> loopback_audio;
 std::atomic<unsigned> sidetone_frames=40;
 std::atomic<bool> signed_modes=false;
-std::string device,playback_device;
+std::string device,capture_device,playback_device;
 }
 namespace datapump::audio {
 std::vector<Device> devices() {return {{"fixture","Test input"}};}
@@ -90,6 +92,7 @@ void capture(std::uint32_t rate,const std::string&,const CaptureCallback& consum
 }
 void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& source,std::stop_token stop,StreamFormatCallback format,ChannelMode channels) {
     ++fixture::playback_starts;
+    fixture::playback_had_input=fixture::inputs.load()>0;
     fixture::channels=channels;
     ++fixture::outputs;if(fixture::inputs)fixture::overlap=true;
     const bool local_key=fixture::interactive;
@@ -116,6 +119,11 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
         const auto n=source(block);if(!n)break;
         if(loopback)rendered.insert(rendered.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));
         {std::lock_guard lock(fixture::mutex);fixture::output.insert(fixture::output.end(),block.begin(),block.begin()+static_cast<std::ptrdiff_t>(n));}
+        if(fixture::fail_after_block.exchange(false)) {
+            --fixture::outputs;
+            throw std::runtime_error("Fixture playback failure");
+        }
+        if(fixture::pause_after_block.exchange(false))fixture::suite_pause=true;
         if(fixture::suite_fast)continue;
         if(local_key)std::this_thread::sleep_for(5ms);
         else if(!fixture::accelerated)std::this_thread::sleep_for(1ms);
@@ -129,7 +137,7 @@ void playback(std::uint32_t rate,const std::string&,const PlaybackCallback& sour
 void capture(std::uint32_t rate,const std::string& device,const CaptureCallback& consume,std::stop_token stop,StreamFormatCallback format,Options options) {
     validate_options(options);
     fixture::gain=options.transmit_gain;fixture::exclusive=options.exclusive;
-    {std::lock_guard lock(fixture::mutex);fixture::device=device;}
+    {std::lock_guard lock(fixture::mutex);fixture::device=fixture::capture_device=device;}
     capture(rate,device,consume,stop,std::move(format));
 }
 void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& source,std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options options) {
@@ -137,7 +145,8 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
     fixture::interactive=options.interactive_playback;
     fixture::gain=options.transmit_gain;fixture::exclusive=options.exclusive;
     {std::lock_guard lock(fixture::mutex);fixture::device=fixture::playback_device=device;}
-    playback(rate,device,source,stop,std::move(format),channels);
+    try {playback(rate,device,source,stop,std::move(format),channels);}
+    catch(...) {fixture::interactive=false;throw;}
     fixture::interactive=false;
 }
 void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& source,
@@ -745,6 +754,120 @@ void morse_suite_live() {
     rx.close();until(rx,"closing off-channel receiver",[&]{return rx.ready_to_close();});
     fixture::suite_capture=false;
     clear_output();
+}
+
+// The mock routes actual playback PCM into a separate capture stream.
+// With mode 2 it instead returns silence, so TX echo cannot stand in for RX.
+void console_loopback() {
+    using namespace datapump::gui;
+    using F=ui::Field;using C=ui::Command;
+    struct Reset {
+        ~Reset() {
+            fixture::suite_loopback=0;fixture::suite_fast=false;fixture::suite_pause=false;
+            fixture::pause_after_block=false;fixture::fail_after_block=false;
+            std::lock_guard lock(fixture::mutex);
+            fixture::loopback_position=0;fixture::loopback_audio.clear();
+        }
+    } reset;
+    clear_output();replace_input({});
+    fixture::suite_loopback=1;
+    legacy_ui::Controller controller([]{return true;});
+    controller.set_devices({{"mic","Console microphone"},{"speakers","Console speakers"}});
+    controller.select(F::legacy_device,"mic");
+    controller.select(F::legacy_practice_device,"speakers");
+    controller.select(F::legacy_profile,"bpsk125");
+    controller.select(F::legacy_mono,"right");
+    controller.select(F::legacy_volume,"175");
+    controller.suite_page(true);
+    controller.select(F::legacy_suite_mode,"live");
+    controller.suite_page(false);
+    controller.selected(true);
+    until(controller,"opening Console loopback capture",[]{return fixture::inputs==1;});
+    const auto capture_starts=fixture::capture_starts.load();
+    const auto playback_starts=fixture::playback_starts.load();
+    constexpr std::string_view message="CQ TEST";
+    controller.edit(F::legacy_text,std::string(message));controller.transmit();
+    const auto has_message=[&](bool transmitted) {
+        const auto& transcript=controller.field(F::legacy_transcript);
+        return std::ranges::any_of(transcript.spans,[&](const auto& span) {
+            return span.transmitted==transmitted&&span.end<=transcript.text.size()&&
+                std::string_view(transcript.text).substr(span.begin,span.end-span.begin).find(message)!=std::string_view::npos;
+        });
+    };
+    until(controller,"decoding Console playback through capture",[&]{
+        return fixture::playback_starts>playback_starts&&fixture::outputs==0&&
+            has_message(true)&&has_message(false)&&controller.command_label()=="Run loopback";
+    },25s);
+    check(fixture::playback_had_input&&fixture::inputs==1&&fixture::capture_starts==capture_starts,
+          "Console loopback did not retain the capture stream through playback");
+    check(fixture::gain==1.75&&fixture::channels==datapump::audio::ChannelMode::right_mono,
+          "Console loopback lost the selected gain or channel");
+    {
+        std::lock_guard lock(fixture::mutex);
+        check(fixture::capture_device=="mic"&&fixture::playback_device=="speakers",
+              "Console loopback used the wrong audio devices");
+    }
+    check(controller.field(F::legacy_text).text.empty(),"Completed loopback did not clear the sent draft");
+
+    // A microphone returning silence must not generate an RX copy of the
+    // transmitted text. Keep the input running and inspect direction spans.
+    controller.activate(C::legacy_clear_received);
+    fixture::suite_loopback=2;
+    const auto silent_start=fixture::playback_starts.load();
+    controller.edit(F::legacy_text,std::string(message));controller.transmit();
+    until(controller,"completing silent Console loopback",[&] {
+        return fixture::playback_starts>silent_start&&fixture::outputs==0&&
+            has_message(true)&&controller.command_label()=="Run loopback";
+    },25s);
+    const auto settle=std::chrono::steady_clock::now()+500ms;
+    until(controller,"checking silent loopback",[&]{return std::chrono::steady_clock::now()>=settle;});
+    check(!has_message(false)&&fixture::inputs==1,
+          "Silent Console input was reported as decoded reception");
+
+    // Pause after a real block has been generated, then cancel while output
+    // is still open. The submitted draft must survive the interrupted send.
+    controller.activate(C::legacy_clear_received);
+    fixture::pause_after_block=true;
+    controller.edit(F::legacy_text,std::string(message));controller.transmit();
+    until(controller,"pausing a partially generated loopback",[]{return fixture::suite_blocked.load();});
+    check(fixture::playback_had_input&&controller.command_label()=="Cancel",
+          "Cancelled loopback did not start with live capture");
+    controller.activate(C::legacy_transmit);
+    until(controller,"cancelling Console loopback",[&] {
+        return fixture::outputs==0&&fixture::inputs==1&&controller.command_label()=="Run loopback";
+    });
+    fixture::suite_pause=false;
+    check(controller.field(F::legacy_text).text==message&&!has_message(false),
+          "Cancelled loopback committed the draft or fabricated reception");
+
+    // Fail after the first generated block. A completed TX summary or draft
+    // removal would falsely imply that the playback device drained.
+    fixture::fail_after_block=true;
+    const auto failed_start=fixture::playback_starts.load();
+    controller.edit(F::legacy_text,std::string(message));controller.transmit();
+    until(controller,"reporting a Console playback failure",[&] {
+        return fixture::playback_starts>failed_start&&fixture::outputs==0&&
+            controller.field(F::legacy_status).text.find("Fixture playback failure")!=std::string::npos;
+    });
+    check(controller.field(F::legacy_text).text==message&&!has_message(false),
+          "Failed loopback committed the draft or fabricated reception");
+
+    // Switching back to Simulation restores ordinary simplex transmission.
+    controller.suite_page(true);
+    controller.select(F::legacy_suite_mode,"simulation");
+    controller.suite_page(false);
+    const auto simplex_start=fixture::playback_starts.load();
+    controller.transmit();
+    until(controller,"recovering to simplex after output failure",[&] {
+        return fixture::playback_starts>simplex_start&&fixture::outputs==0&&
+            fixture::inputs==1&&controller.field(F::legacy_text).text.empty()&&
+            controller.command_label()=="Transmit";
+    });
+    check(!fixture::playback_had_input,"Recovered simplex transmission kept capture open during playback");
+
+    controller.close();
+    until(controller,"closing Console loopback",[&]{return controller.ready_to_close();});
+    check(!fixture::inputs&&!fixture::outputs,"Console loopback left audio open");
 }
 
 // Exercise the same controller's untuned Live RX input while the practice
@@ -1829,6 +1952,11 @@ void signed_mode_roundtrips() {
 int main(int argc,char** argv) {
     try {
         using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+        if(argc==2&&std::string_view(argv[1])=="--console-loopback") {
+            console_loopback();
+            std::cout<<"Legacy Console live loopback checks passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--practice") {
             sidetone_device();
             std::cout<<"Legacy Morse practice display and sidetone checks passed\n";
@@ -1947,7 +2075,7 @@ int main(int argc,char** argv) {
         controller.selected(false);until(controller,"leaving Legacy",[&]{return !controller.active();});
         check(!fixture::inputs&&!fixture::outputs,"Leaving Legacy did not close audio");
         controller.close();until(controller,"closing the controller",[&]{return controller.ready_to_close();});
-        sidetone_device();signed_live();signed_mode_roundtrips();
+        sidetone_device();signed_live();signed_mode_roundtrips();console_loopback();
         std::cout<<"Legacy GUI RX/TX, signed traffic, trust, waterfall and detached monitor checks passed\n";
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

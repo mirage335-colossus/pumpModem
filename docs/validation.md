@@ -60,6 +60,55 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Monitor, loopback and waterfall continuity, 20 December 2026
+
+The [dial checks](../tests/test_legacy_frequencies.cpp) cover 16 WSPR,
+25 FT8 and 12 FT4 USB settings from the
+[WSJT-X list](legacy-frequencies.md#wspr-ft8-and-ft4). The
+[station checks](../tests/test_gui_legacy_stations.cpp) distinguish
+dial and audio offsets, including a separate FT8 DXpedition example.
+These are references. The supported message formats are unchanged.
+
+The [Legacy Console test](../tests/test_gui_legacy_live.cpp) routed
+BPSK125 `CQ TEST` through separate mock output and input devices.
+Playback overlapped the existing input, with the requested right channel
+and gain. The decoder returned the message through capture. Silent input
+gave no RX copy. Cancellation and a playback exception kept the draft,
+and switching back to Simulation restored simplex operation. The mock
+supplies buffered PCM. No physical cable, radio, microphone timing or
+device-specific duplex capability was measured. The
+[transcript checks](../tests/test_gui_legacy_keys.cpp) cover interleaved
+RX and UTF-8 TX, and SOS fractions 000, 007, 070 and 999 ms. Padding does
+not change the accuracy of the estimated arrival time.
+
+The FLTK adapter passed, including opening and reselecting Legacy Monitor.
+Direct mouse tests expanded and restored the map at 880×600 and 1040×760
+under Xvfb. The [projection tests](../tests/test_gui_legacy_world_map.cpp)
+also cover Escape, stale clicks and marker selection. Rev's modem and
+developer-page probes passed. Initial adapter checks assumed the previous
+option order, output label, two audio selectors and developer-only status
+for ordinary Legacy tabs. The updated checks follow the visible controls.
+The Legacy group passed 43/43, shared contracts 26/26 and supplemental
+web, terminal and framebuffer checks 9/9. A missing loopback entry point
+in the scripted simplex poll fixture initially prevented linking.
+
+The [Legacy drawing checks](../tests/test_gui_legacy_plots.cpp) caught a
+gap stripe that obscured a label. The stripe now sits under the text.
+The [Fast checks](../tests/test_gui_fast.cpp) request RGB and the
+[audio fixture](../tests/test_gui_fast_live.cpp) supplies PCM before
+switching away. Initially the fixture supplied empty blocks. The
+[Matrix checks](../tests/test_gui_matrix.cpp) leave space below the
+five-pixel stripe to inspect the noise estimate and include the interrupted
+cell in the selected viewport. The first full Matrix GUI run after these
+repairs timed out in the family suite during concurrent testing. A rerun
+passed with the same timeout.
+
+Review identified late telemetry during Fast shutdown and a missing
+boundary on interrupted Matrix simulation. The focused `--waterfall`
+checks on `test_gui_fast` and `test_gui_matrix` exercise one stripe after
+the final old-stream spectrum, ordinary simulation completion without a
+stripe, and switching modems during a partially displayed simulation.
+
 ### Morse sending check, 20 December 2026
 
 The [practice checks](../tests/test_legacy_practice.cpp) key five minutes

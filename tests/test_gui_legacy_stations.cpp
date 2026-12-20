@@ -1,5 +1,7 @@
 #include "../src/gui/legacy/stations.hpp"
 #include "../src/gui/legacy/traffic.hpp"
+#include "../src/gui/legacy/radio.hpp"
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 
@@ -93,8 +95,32 @@ void mfsk_sources() {
     check(list.records.size()==1&&list.records.front().cells.front().text.find("Contestia")!=std::string::npos,
         "Olivia toggle also hid Contestia");
 }
+void digital_frequencies() {
+    Stations::Fields fields;
+    RadioPanel radio(fields);
+    const auto field=[&](F id)->const ui::FieldState& {return fields[static_cast<std::size_t>(id)];};
+    struct Case {const char* group;const char* label;const char* dial;const char* rf;
+                 std::optional<M> profile;};
+    for(const auto& c:std::array{
+        Case{"WSPR","WSPR 20 m","14095600","14.097100 MHz",std::nullopt},
+        Case{"FT8","FT8 20 m","14074000","14.075500 MHz",M::ft8},
+        Case{"FT8","FT8 20 m DXpedition","14090000","14.091500 MHz",M::ft8},
+        Case{"FT4","FT4 40 m","7047500","7.049000 MHz",M::ft4}}) {
+        check(radio.select(F::legacy_frequency_group,c.group),"Missing digital frequency group");
+        const auto& rows=field(F::legacy_frequencies).records;
+        const auto row=std::ranges::find_if(rows,[&](const auto& r) {
+            return !r.cells.empty()&&r.cells.front().text==c.label;
+        });
+        check(row!=rows.end(),"Missing digital frequency row");
+        check(radio.select(F::legacy_frequencies,row->id),"Could not select digital frequency");
+        check(radio.station()&&radio.station()->profile==c.profile&&radio.station()->audio_hz==1500&&
+              field(F::legacy_dial).text==c.dial&&field(F::legacy_sideband).selected=="USB"&&
+              radio.frequency(1500).find(c.rf)!=std::string::npos,
+              "Digital frequency dial, sideband, offset or profile mismatch");
+    }
+}
 }
 int main() {
-    try {reports();streams();mfsk_sources();std::cout<<"Legacy station map and live reports passed\n";}
+    try {reports();streams();mfsk_sources();digital_frequencies();std::cout<<"Legacy station map and live reports passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -1108,9 +1108,9 @@ void fast_mode_visibility() {
     const std::function<NativeChoice*(Fl_Group&)> mode_choice=[&](Fl_Group& group) -> NativeChoice* {
         for(int i=0;i<group.children();++i) {
             auto* child=group.child(i);
-            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==4&&
-                literal_menu_text(choice->text(0))=="Fast Modem"&&literal_menu_text(choice->text(1))=="Legacy Modem"&&
-                literal_menu_text(choice->text(2))=="Matrix Modem")return choice;
+            if(auto* choice=dynamic_cast<NativeChoice*>(child);choice&&choice->size()==5&&
+                literal_menu_text(choice->text(0))=="Fast Modem"&&literal_menu_text(choice->text(1))=="Matrix Modem"&&
+                literal_menu_text(choice->text(2))=="Legacy Modem"&&literal_menu_text(choice->text(3))=="Legacy Monitor")return choice;
             if(auto* nested=dynamic_cast<Fl_Group*>(child))if(auto* choice=mode_choice(*nested))return choice;
         }
         return nullptr;
@@ -1159,7 +1159,7 @@ void fast_mode_visibility() {
     auto* fast_shift=field_widget.template operator()<NativeInput>("Shift frequency (Hz)");
     require(selector&&security&&expected_snr&&profile&&symbol_rate&&text&&file&&choose&&transmit&&brightness&&regular,"Fast fixture lacks native controls");
     require(tape_time&&mark_tape&&fast_margin&&fast_shift,"Fast fixture lacks native tape or receiver controls");
-    require(selector->value()==2&&app.application.field(ui::Field::fast_mode).selected=="matrix"&&!find_button(*window,"Fast"),
+    require(selector->value()==1&&app.application.field(ui::Field::fast_mode).selected=="matrix"&&!find_button(*window,"Fast"),
         "Modem selector did not default to Matrix Modem or retained the obsolete Fast toggle");
     app.application.toggle(ui::Field::fast_mode,true);
     app.application.select(ui::Field::fast_mode,"invalid-mode");
@@ -1301,7 +1301,7 @@ void fast_mode_visibility() {
         require(app.application.field(ui::Field::fast_epoch).text=="2024-02-29 86399",
             "Native tape-time edits did not reach Fast Console settings");
         tape_time->value("");tape_time->do_callback();refresh();
-        selector->picked(selector->menu()+2);refresh();
+        selector->picked(selector->menu()+1);refresh();
         window->get_size_range(&minimum_width,&minimum_height);
         require(minimum_height==ui::matrix_min_height&&window->h()>=ui::matrix_min_height,
             "FLTK Matrix transition did not restore its minimum hint and enlarge the compact window");
@@ -1781,14 +1781,14 @@ void fast_mode_visibility() {
                 !modem_tab->visible_r()&&!simulation_tab->visible_r(),
             "FLTK did not restore Console and hide both developer tabs after each viewport pass");
         app.application.toggle(ui::Field::fast_exclusive,false);refresh();
-        selector->picked(selector->menu()+2);refresh();
+        selector->picked(selector->menu()+1);refresh();
         require(app.application.field(ui::Field::fast_mode).selected=="matrix"&&selector->visible_r()&&selector->active_r()&&
             !choose->visible_r()&&!text->visible_r()&&regular->visible_r()&&app.application.field(ui::Field::matrix_message_bits).text=="001",
             "Returning from Fast did not restore the native regular interface and source");
         for(const auto* plot:plots)require(!plot->visible_r(),"Fast signal plot remained visible in Matrix Modem");
         choose->do_callback();require(app.application.take_services().empty(),"Hidden fast native callback opened a file chooser");
     }
-    selector->picked(selector->menu()+1);refresh();
+    selector->picked(selector->menu()+2);refresh();
     theme::apply_palette(true);
     const auto legacy_size=app.application.window_sizing();
     int legacy_min_width=0,legacy_min_height=0;
@@ -1818,6 +1818,24 @@ void fast_mode_visibility() {
         require(app.application.page()==ui::Page::legacy_map&&clear_map&&clear_map->visible_r(),
             "World map controls are unavailable");
         capture_fast_layout(*window,"legacy-map");
+        const auto click_map=[&](ui::Rect rect) {
+            auto* image=visible_bitmap_at(*window,rect);
+            require(image&&image->active_r(),"Missing interactive map at the expected window bounds");
+            Fl::flush();
+            Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;Fl::e_state=FL_BUTTON1;
+            Fl::e_x=image->x()+image->w()/2;Fl::e_y=image->y()+image->h()/2;
+            Fl::handle(FL_PUSH,window);Fl::e_state=0;Fl::handle(FL_RELEASE,window);
+            refresh();
+        };
+        const auto& controls=ui::console_screen();
+        const auto plot=std::ranges::find(controls,ui::Bitmap::legacy_map,&ui::Control::bitmap);
+        require(plot!=controls.end(),"World map declaration is missing");
+        click_map(app.application.control_layout(*plot,window->w(),window->h()).widget);
+        require(app.application.overlay()&&!clear_map->active_r(),"Clicking the world map did not expand it");
+        capture_fast_layout(*window,"legacy-map-expanded");
+        click_map({0,0,window->w(),window->h()});
+        require(!app.application.overlay()&&clear_map->visible_r()&&contestia->value(),
+            "Clicking the full-window map did not restore filters");
         app.application.select_page(ui::Page::console);refresh();
     }
     const int legacy_below_minimum_height=legacy_size.min_height-24;
@@ -1839,6 +1857,24 @@ void fast_mode_visibility() {
         !legacy_draft->submit(false,false)&&!legacy_draft->submit(false,true)&&!legacy_draft->submit(true,true)&&
         legacy_draft->submit(true,false)&&app.application.field(ui::Field::legacy_text).text.empty(),
         "Legacy native draft did not reserve only Ctrl+Enter for transmission");
+    // Opening the monitor is an action. It must leave the current page and
+    // draft intact while the native selector briefly confirms the action.
+    app.application.edit(ui::Field::legacy_device,"");
+    app.application.edit(ui::Field::legacy_text,"CQ retained");
+    app.application.select_page(ui::Page::legacy_map);refresh();
+    selector->picked(selector->menu()+3);
+    require(app.application.detached_monitor().has_value()&&
+        app.application.page()==ui::Page::legacy_map&&
+        app.application.field(ui::Field::legacy_text).text=="CQ retained",
+        "Legacy Monitor changed the modem page or draft");
+    const auto confirmation_end=Clock::now()+std::chrono::milliseconds(1600);
+    while(Clock::now()<confirmation_end)Fl::wait(.005);
+    require(selector->value()==2&&app.application.field(ui::Field::fast_mode).selected=="legacy"&&
+        app.application.detached_monitor().has_value()&&app.application.page()==ui::Page::legacy_map,
+        "Legacy Monitor did not restore the selector and retain the page");
+    selector->picked(selector->menu()+3);refresh();
+    require(app.application.detached_monitor().has_value(),"Repeated monitor selection closed the monitor");
+    app.application.close_detached_monitor();
     transcript->apply("Received text\nSent text");
     require(!transcript->paste("unwanted")&&buffer_text(*transcript->buffer())=="Received text\nSent text",
         "Legacy transcript accepted a native edit");
@@ -1911,7 +1947,7 @@ void developer_mode_visibility() {
                         "Morse spread label is incorrect or clipped");
                 app.application.select(ui::Field::legacy_suite_mode,"live");refresh();
                 require(!find_label(*window,"TX power (W)",true)&&find_label(*window,"Live RX input",true)&&
-                        find_label(*window,"Practice output",true),"Morse live loopback did not replace simulation controls");
+                        find_label(*window,"Loopback output",true),"Morse live loopback did not replace simulation controls");
                 app.application.select(ui::Field::legacy_suite_mode,"simulation");refresh();
             }
             set_mode(false);

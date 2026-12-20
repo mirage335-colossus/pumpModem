@@ -6,7 +6,7 @@ Legacy signing keys. **[World map](legacy-world-map.md)** plots received
 FT8/FT4 grids and location reports such as `DE K1ABC QTH FN42` or
 `QTH 42.5N 71.2W`. Use **Frequencies** for calling and reference
 stations. Enable **Developer mode** to reveal **Morse practice** and
-**Test suites** for local keying and receiver checks. Changing tabs keeps the draft.
+**Sim / Live** for local keying and receiver checks. Changing tabs keeps the draft.
 
 ## Tune and send
 
@@ -106,22 +106,38 @@ prefix visible. A separate signed completion appears only after playback
 drains. Sending keys leaves the draft alone. Playback success does not
 confirm remote reception.
 
+To test the Console through real audio, open **Developer mode → Sim / Live**,
+select **Live loopback** and choose **Loopback output** and **Live RX input**.
+Use a cable or speakers and a microphone, with radio VOX off. Return to
+**Console** and press **Run loopback** or **Ctrl+Enter**. The output plays
+the chosen modulation at the Console volume while the receiver stays open.
+The waterfall and received copy come from the input. Look for a separate
+received message to confirm the path. This setting also applies to signed
+messages and key transmissions. Select **Simulation** again to restore
+ordinary simplex **Transmit**. Simulation applies to the Morse tests only.
+
 **Hide Messages** hides the labels while leaving the spectrum visible.
 **Block Unsigned** hides unverified received chat, map reports and labels, including FT and
 ordinary Morse. It preserves possible Morse SOS alerts, your outgoing text and the underlying receiver work.
 Turning the option off restores retained text. Accepted signatures use blue
-`#0072B2` on black with a white outline. Ordinary unsigned messages use orange `#D55E00`
-on black with no outline. The terminal uses an additional underline cue where
+`#0072B2` on black with a white outline for received messages. Ordinary
+unsigned reception uses orange `#D55E00` on black with no outline.
+Outgoing text uses dimmer orange `#BC5600`, with an outline for signed
+completion. The terminal uses an additional underline cue where
 glyph outlines are unavailable. Hover over authenticated chat or a waterfall
 label to read and copy its public key's short filename. The last identified
 key stays visible until replaced or removed.
 
-**Open Legacy Monitor Window** keeps the browser running when switching to
+Select **Legacy Monitor** from the Modem dropdown to open the monitor
+without changing modems. After a one-second confirmation, the dropdown
+shows the current modem again. **Open Legacy Monitor Window** on Console
+also keeps the browser running when switching to
 Fast or Matrix. The monitor observes the current input stream and uses the
 Legacy device when no foreground modem owns audio. It yields to live audio
 and entropy capture. It never monitors key-generation entropy. A simplex
 transmission, a device change, unavailable input or a queue overrun can leave
-a gap. A gap invalidates partial decodes. Inspect the spectrum as well as
+a gap. A thick red bar marks a break in waterfall history. A gap
+invalidates partial decodes. Inspect the spectrum as well as
 the annotations before transmitting. Unlabelled spectrum can contain traffic.
 
 FLTK and Rev provide a detached window. Web views use a popup or a separate
@@ -187,8 +203,8 @@ the modem selector. This works with Legacy, Fast and Matrix whenever
 the application is receiving audio. It does not open another input or
 require the detached monitor. Legacy adds a white entry to **Received
 and transmitted text** with the carrier, SNR and estimated UTC time of
-the first mark, for example `2026-12-19-12_34_56_07ms`. The final field
-is milliseconds, padded to at least two digits.
+the first mark, for example `2026-12-19-12_34_56_007ms`. The final field
+is always three digits of milliseconds. Capture buffering, receiver latency and clock error still limit comparisons between stations.
 
 The alert replaces the transmit time or modem status beside the selector
 and stays there across modem changes and new traffic.
@@ -248,10 +264,13 @@ not calculate a bearing.
 ## Calling frequencies and receive-only signals
 
 On **[Frequencies](legacy-frequencies.md)** select PSK31, Olivia,
-Contestia, Time or LowFER. Select a row to load the dial, radio mode
-and suggested audio frequency. Chat presets change the modulation and
-carrier. Time and LowFER presets leave the chat transmitter configured
-as before. Check the actual radio and band plan before sending.
+Contestia, WSPR, FT8, FT4, Time or LowFER. Select a row to load the dial,
+radio mode and suggested audio frequency. Chat presets, including FT8
+and FT4, change the modulation and carrier. WSPR, Time and LowFER
+presets leave the chat transmitter configured as before. The
+[WSJT-X working frequencies](https://github.com/WSJTX/wsjtx/blob/v3.0.2/models/FrequencyList.cpp)
+are conventional USB dial settings. Check the actual radio and local
+band plan before sending.
 
 **Shift oscillator** lists the external radio dial frequencies by station,
 mode or band. Choose a preset on **Frequencies** or edit **RF Shift (Hz)**
@@ -450,7 +469,7 @@ and offers endorsements through 40 WPM.
 ## Test the Morse receiver
 
 Launch Data Pump normally. In **Legacy Modem**, turn on **Developer
-mode** and open **Test suites**. Choose a **Mode** and a pitch. Both
+mode** and open **Sim / Live**. Choose a **Mode** and a pitch. Both
 modes use the same practice sidetone and untuned spectrum browser.
 The web worker's separate `--simulation-only` option disables Legacy Modem.
 
@@ -464,7 +483,7 @@ The web worker's separate `--simulation-only` option disables Legacy Modem.
   and spread **None** disable those effects independently. The test
   needs no audio device. An open separate Legacy monitor can keep
   listening independently.
-* **Live loopback** plays through **Practice output** and listens on
+* **Live loopback** plays through **Loopback output** and listens on
   **Live RX input**. Use the ends of a physical loopback cable or
   speakers near the microphone. Keep radio VOX off. The pitch and
   output are shared with **Morse practice**, and the input and squelch

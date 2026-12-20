@@ -423,13 +423,22 @@ void Traffic::push(Line& line,Config config,std::string_view bytes,bool tuned,bo
     show();
 }
 void Traffic::consume(const Snapshot& snapshot,Config config) {
+    if(snapshot.transmission!=pending_.transmission)loopback_record_=0;
     pending_.transmission=snapshot.transmission;pending_.sent_bytes=snapshot.sent_bytes;
     for(const auto& event:snapshot.events)if(event.serial>event_) {
         if(event.serial!=event_+1)reset_tuned();
         event_=event.serial;
         if(event.transmitted) {
-            reset_tuned();
-            chat(event.text,true,event.key);
+            // A local echo must not reset a simultaneous RX line or its
+            // signature assembler. Keep each direction readable across polls.
+            if(!snapshot.live_loopback)reset_tuned();
+            if(snapshot.live_loopback&&event.key.empty()) {
+                if(!loopback_record_)loopback_record_=++record_serial_;
+                chat(event.text,true,{},loopback_record_);
+            } else {
+                loopback_record_=0;
+                chat(event.text,true,event.key);
+            }
         }
         else push(tuned_,config,event.text,true,false,{0,snapshot.audio_segment,event.sample_end});
     }

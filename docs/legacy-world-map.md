@@ -8,6 +8,8 @@ reports to a server or download map tiles.
   Uncheck a family to hide its retained reports and stop collecting new ones.
   Re-enable it to see earlier observations. **Clear map** removes the
   session's history, including hidden observations.
+* Click the map to fill the window. Click again or press **Escape** to
+  return to the list and filters. Marker selection works at either size.
 * Click a marker or select a row in the time-ordered list. The details show
   the reported callsign when available, local reception time in UTC, mode,
   audio frequency, location and signature status. The list is useful when

@@ -25,10 +25,13 @@ inline constexpr Rgb positive_tint{144, 200, 152};
 inline constexpr Rgb caution_tint{224, 196, 128};
 inline constexpr Rgb negative_tint{224, 144, 136};
 inline constexpr Rgb alert_tint{255, 80, 72};
+inline constexpr Rgb waterfall_break{255, 0, 0};
+inline constexpr unsigned waterfall_break_height=5;
 inline constexpr Rgb discouraged_tint{156, 100, 94};
 // Authentication remains distinguishable through the outline as well as color.
 inline constexpr Rgb auth_text{0, 114, 178};
 inline constexpr Rgb unsigned_text{213, 94, 0};
+inline constexpr Rgb transmitted_text{188, 86, 0};
 inline constexpr Rgb sos_text{255, 255, 255};
 inline constexpr Rgb auth_outline{255, 255, 255};
 inline constexpr Rgb auth_background{0, 0, 0};

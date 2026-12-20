@@ -1,5 +1,6 @@
 #include "waterfall.hpp"
 #include "tone_scope.hpp"
+#include "../theme.hpp"
 
 #include <algorithm>
 #include <array>
@@ -734,6 +735,12 @@ void Waterfall::push_live(std::shared_ptr<const matrix::CaptureRow> capture) {
         const auto duplicate = std::lower_bound(live_rows_.begin(), live_rows_.end(), capture_sample,
             [](const LiveRow& row, std::uint64_t sample) { return row.capture->first_sample < sample; });
         if (duplicate != live_rows_.end() && duplicate->capture->first_sample == capture_sample) {
+            // A later summary of this same interval must keep its boundary.
+            if(duplicate->capture->gap_before&&!capture->gap_before) {
+                auto marked=std::make_shared<matrix::CaptureRow>(*capture);
+                marked->gap_before=true;
+                capture=std::move(marked);
+            }
             duplicate->capture = std::move(capture);
             reset_iq_summary();
             for(const auto& row:live_rows_)append_iq_summary(*row.capture);
@@ -749,6 +756,12 @@ void Waterfall::push_live(std::shared_ptr<const matrix::CaptureRow> capture) {
         }
     }
     if (live_rows_.empty() || capture_sample > live_rows_.back().capture->first_sample) {
+        if(interrupted_) {
+            auto marked=std::make_shared<matrix::CaptureRow>(*capture);
+            marked->gap_before=true;
+            capture=std::move(marked);
+            interrupted_=false;
+        }
         LiveRow row{std::move(capture), {}, 0, {}, {}, {}};
         calibrate_live_spectrum(row, live_rows_);
         live_rows_.push_back(std::move(row));
@@ -819,7 +832,12 @@ void Waterfall::begin_replay(std::span<const std::shared_ptr<const matrix::Captu
     }
 }
 
-void Waterfall::clear() {
+void Waterfall::interrupt() {
+    if(!live_rows_.empty())interrupted_=true;
+}
+
+void Waterfall::clear(bool preserve_interruption) {
+    if(!preserve_interruption)interrupted_=false;
     rows_.clear();
     replay_receipts_.clear();
     live_rows_.clear();
@@ -1798,7 +1816,7 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
     if(sought)scores.push_back(*sought);
     return BitmapSource([captures=std::move(captures),spectra=std::move(spectra),scores=std::move(scores),
                          view,track,follow,bins,profile,first,end,duration,raw_view,receiving,spectrum_range,
-                         raw_ceiling,fft_samples]
+                         raw_ceiling,fft_samples,interrupted=interrupted_]
         (const BitmapRequest& request, const BitmapSink& sink, bool color_enabled) {
         if (!request.width || !request.height || !request.damage.width || !request.damage.height || !duration) return;
         if (request.width > maximum_dimension || request.height > maximum_dimension)
@@ -1822,6 +1840,20 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
             return std::pair{static_cast<unsigned>(std::floor(y_at(std::max(first,interval_first)))),
                 std::min(request.height,static_cast<unsigned>(std::ceil(y_at(std::min(end,interval_end)))))};
         };
+        // Draw boundaries in display pixels so even a short capture cell
+        // remains visible at large time scales and on partial redraws.
+        std::vector<bool> breaks(height);
+        const auto mark_break=[&](unsigned start) {
+            const auto thickness=std::min(request.height,theme::waterfall_break_height);
+            start=std::min(start,request.height-thickness);
+            for(auto y=std::max(start,request.damage.y);
+                y<std::min(start+thickness,request.damage.y+height);++y)
+                breaks[y-request.damage.y]=true;
+        };
+        for(const auto& capture:captures)
+            if(capture->gap_before&&capture->first_sample>=first&&capture->first_sample<end)
+                mark_break(static_cast<unsigned>(std::floor(y_at(capture->first_sample))));
+        if(interrupted&&follow&&end)mark_break(request.height);
         for(const auto& capture:captures) {
             const auto [y0,y1]=pixels(capture->first_sample,capture->first_sample+capture->sample_count);
             for(auto y=std::max(y0,request.damage.y);y<std::min(y1,request.damage.y+height);++y) {
@@ -1879,7 +1911,6 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
         };
         std::vector<double> merged_levels(receiving ? bins.count : 0);
         constexpr unsigned bayer[4][4] = {{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
-        constexpr Color gap{95,75,52};
         for (unsigned y = request.damage.y; y < request.damage.y + height; ++y) {
             std::fill(output.begin(), output.end(), 0);
             const auto& time=timeline[y-request.damage.y];
@@ -1888,7 +1919,6 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
             const auto* detector=score&&!raw_view&&!receiving?score->row:nullptr;
             const auto raw = capture&&raw_view ? capture_power(*capture, profile) : std::span<const float>{};
             const bool use_raw=raw.size()>=bins.begin+bins.count;
-            const bool gap_here=capture&&capture->gap_before&&y==time.capture_first;
             const auto tone_sample=capture?capture->first_sample+capture->sample_count/2:0;
             const auto* spectrum = time.spectrum_end ? &spectra[time.spectrum_end - 1].spectrum : nullptr;
             const auto merged = spectrum && time.spectrum_end - time.spectrum_first > 1;
@@ -1960,10 +1990,12 @@ BitmapSource Waterfall::source(unsigned frequency_width) const {
                     color=level_color(normalized_value(row_value(*detector,view,static_cast<unsigned>(bin)),view,
                         profile.long_tone_energy()));
                 }
-                if(gap_here&&x<2)color=gap;
                 if(cursor&&on_waterfall_cursor(x,request.width,tone))color=waterfall_cursor;
                 if(bracket&&tone.beside(x)&&(!rejected||((x+y)&1U)==0))
                     color=rejected?rejected_tone:admitted_tone;
+                if(breaks[y-request.damage.y])
+                    color=format==PixelFormat::rgb24?Color{theme::waterfall_break.red,theme::waterfall_break.green,theme::waterfall_break.blue}:
+                        Color{255,255,255};
                 if (format == PixelFormat::rgb24) {
                     output[3 * local_x] = color.red;
                     output[3 * local_x + 1] = color.green;

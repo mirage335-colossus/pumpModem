@@ -26,12 +26,18 @@ void check(const Settings& s) {
 void check_format(const Settings& s,const audio::StreamFormat& f) {
     if(upper_edge_hz(s.config)>f.usable_passband_hz)throw std::runtime_error("Legacy signal exceeds the audio device passband");
 }
+void check_text(const std::string& text) {
+    if(text.empty()||text.size()>text_byte_limit||text.find('\0')!=std::string::npos)
+        throw std::invalid_argument("Legacy text must contain 1 to 32768 non-NUL bytes");
+}
 }
 struct Session::Impl {
     mutable execution::Mutex mutex;
     Settings settings;
     Snapshot current;
     execution::Task worker;
+    struct Loopback {Settings output;std::string text;};
+    std::optional<Loopback> pending;
     bool closing=false;
     std::uint64_t event_serial=0;
     std::size_t retained_text=0;
@@ -46,8 +52,10 @@ struct Session::Impl {
             }
         });
     }
-    void samples(std::span<const float> input) {
+    std::optional<Loopback> samples(std::span<const float> input) {
+        std::optional<Loopback> request;
         update([&](auto& out) {
+            if(pending)request.swap(pending);
             ++out.audio_revision;out.sample_end+=input.size();
             constexpr std::size_t limit=4096;
             if(input.size()>=limit)out.recent_samples.assign(input.end()-limit,input.end());
@@ -57,6 +65,7 @@ struct Session::Impl {
                 out.recent_samples.insert(out.recent_samples.end(),input.begin(),input.end());
             }
         });
+        return request;
     }
     void receive(std::stop_token stop,const Settings& s) {
         // The full-band FT decoder also provides the tuned channel. Do not
@@ -121,6 +130,9 @@ struct Session::Impl {
             {std::lock_guard lock(queue_mutex);done=true;}changed.notify_all();
         });
         std::stop_callback stop_capture(stop,[&]{capture.request_stop();changed.notify_all();});
+        // Owned by this capture. A cancelled or failed receive operation
+        // stops and joins playback before releasing the shared audio lease.
+        execution::Task playback;
         while(!stop.stop_requested()) {
             execution::checkpoint();
             std::vector<float> block;
@@ -140,8 +152,9 @@ struct Session::Impl {
                 // A serial gap invalidates any incomplete line in the UI.
                 // Never demodulate or authenticate across missing samples.
                 if(receiver)receiver->reset();
-                ++event_serial;decoded_end=0;
-                update([](auto& out){
+                decoded_end=0;
+                update([&](auto& out){
+                    ++event_serial;
                     ++out.audio_segment;out.sample_end=0;out.recent_samples.clear();
                     out.status="Input interrupted · listening resumed";
                 });
@@ -150,12 +163,34 @@ struct Session::Impl {
             decoded_end+=block.size();
             // Receiver callbacks publish text immediately. A snapshot with
             // those bytes must already contain their corresponding PCM.
-            samples(block);
+            if(auto request=samples(block);request&&!stop.stop_requested()) {
+                // A real input block must arrive before opening output. Keep
+                // processing the capture queue throughout signing and playback.
+                playback=execution::Task([this,stop,job=std::move(*request)](std::stop_token playback_stop) {
+                    // Cancel output immediately even if input teardown is
+                    // slow. Losing the input also stops the owned playback.
+                    std::stop_source cancel;
+                    const auto stop_output=[&]{cancel.request_stop();};
+                    std::stop_callback on_cancel(stop,stop_output);
+                    std::stop_callback on_input_end(playback_stop,stop_output);
+                    const auto tx_stop=cancel.get_token();
+                    std::string error;
+                    try {send(tx_stop,job.output,job.text,true);}
+                    catch(const std::exception& e) {error=e.what();}
+                    update([&](auto& out) {
+                        out.transmitting=false;
+                        if(!tx_stop.stop_requested()) {
+                            out.error=std::move(error);
+                            out.status=out.error.empty()?"Listening · live loopback":"Loopback output error";
+                        }
+                    });
+                });
+            }
             if(receiver)receiver->push(block);
         }
         capture.request_stop();capture.join();
     }
-    void send(std::stop_token stop,const Settings& s,const std::string& text) {
+    void send(std::stop_token stop,const Settings& s,const std::string& text,bool loopback=false) {
         const bool signing=bool(s.signing.ring),announce=!s.signing.public_keys.empty();
         const auto count=announce?s.signing.public_keys.size():1;
         for(std::size_t part=0;part<count&&!stop.stop_requested();++part) {
@@ -176,7 +211,7 @@ struct Session::Impl {
             });
             std::size_t encoded=0,previous_percent=0;
             const std::string action=announce?"Signed key "+std::to_string(part+1)+" of "+std::to_string(count):
-                signing?"Signed text":"Transmitting · simplex";
+                signing?"Signed text":loopback?"Live loopback · transmitting and listening":"Transmitting · simplex";
             Transmitter transmitter(s.config,std::move(body),[&](std::string_view sent){
                 // Echo the actual encoded characters, including the labelled
                 // signature/key data. Only drained playback commits a draft.
@@ -211,7 +246,7 @@ struct Session::Impl {
                 if(stop.stop_requested())return std::size_t{};
                 const auto n=transmitter.read(out);
                 if(n) {
-                    samples(out.first(n));
+                    if(!loopback)samples(out.first(n));
                     update([&](auto& state){state.generated_samples+=n;});
                 }
                 return n;
@@ -229,9 +264,9 @@ struct Session::Impl {
             if(closing)throw std::runtime_error("Legacy session is closing");
             if(current.active)throw std::runtime_error("Legacy audio is already active");
             check(settings);
-            if(tx&&(text.empty()||text.size()>text_byte_limit||text.find('\0')!=std::string::npos))
-                throw std::invalid_argument("Legacy text must contain 1 to 32768 non-NUL bytes");
+            if(tx)check_text(text);
             s=settings;current.active=true;current.listening=!tx;current.transmitting=tx;current.error.clear();
+            current.live_loopback=false;
             ++current.audio_segment;current.sample_end=0;current.recent_samples.clear();
             if(tx){++current.transmission;current.sent_bytes=0;current.tx_samples=current.generated_samples=0;}
             current.status=tx?"Transmitting · simplex":"Listening · simplex";++current.revision;
@@ -241,6 +276,7 @@ struct Session::Impl {
             try {if(tx)send(stop,s,text);else receive(stop,s);}
             catch(const std::exception& e) {if(!stop.stop_requested())update([&](auto& out){out.error=e.what();});}
             update([&](auto& out) {
+                pending.reset();
                 out.active=out.listening=out.transmitting=false;
                 out.status=!out.error.empty()?"Legacy audio error":stop.stop_requested()?"Legacy audio stopped":tx?"Text sent":"Legacy input closed";
             });
@@ -256,6 +292,18 @@ void Session::configure(const Settings& settings) {
 }
 void Session::listen(){impl_->launch(false);}
 void Session::transmit_text(const std::string& text){impl_->launch(true,text);}
+void Session::test_loopback_text(const Settings& output,const std::string& text) {
+    check(output);check_text(text);
+    auto& p=*impl_;
+    std::lock_guard lock(p.mutex);
+    auto& state=p.current;
+    if(p.closing||!state.listening||state.transmitting||p.worker.get_stop_token().stop_requested())
+        throw std::runtime_error("Live loopback needs an active Legacy input");
+    p.pending.emplace(Impl::Loopback{output,text});
+    state.live_loopback=state.transmitting=true;
+    ++state.transmission;state.sent_bytes=0;state.tx_samples=state.generated_samples=0;
+    state.error.clear();state.status="Live loopback · waiting for input…";++state.revision;
+}
 void Session::cancel(){impl_->worker.request_stop();}
 Snapshot Session::poll()const{std::lock_guard lock(impl_->mutex);return impl_->current;}
 Snapshot Session::take_snapshot() {
