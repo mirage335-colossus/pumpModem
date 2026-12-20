@@ -1903,6 +1903,45 @@
         edge("down",false);
         application.release_keys();
         if(!status().starts_with("Key up"))throw std::runtime_error("Rev practice remained keyed");
+        application.edit(ui::Field::legacy_practice_example,"CQ TEST");apply();
+        // Resolve the newly selected page's visibility before asking Rev
+        // to accept focus on one of its descendants.
+        for(int i=0;i<3;++i)native_frame();
+        Editor* example=nullptr;
+        for(auto set:binding_sets())for(auto& binding:set)
+            if(binding.control.field==ui::Field::legacy_practice_example&&
+                allows_input(binding.element))example=binding.editor;
+        if(!example||example->read_only)throw std::runtime_error("Rev practice example editor missing");
+        edge("up",true);edge("up",false);
+        if(!status().starts_with("Key down"))throw std::runtime_error("Rev inverted key did not start before editor focus");
+        focus_control(example);
+        if(!status().starts_with("Key up")||status().find("Inverted")!=std::string::npos)
+            throw std::runtime_error("Rev editor focus left the inverted key active");
+        example->cursor=example->selectAnchor=example->selectEnd=2;
+        re::Event left;left.keyboard.key="left";left.keyboard.arrows.left.id=1;
+        keyDown(left);
+        if(!status().starts_with("Key up"))throw std::runtime_error("Rev editor arrow keyed practice");
+        // Exercise the focused editor's own navigation and text input.
+        example->cursor=example->selectAnchor=example->selectEnd=2;
+        re::Event edit_left;edit_left.keyboard.key="left";edit_left.keyboard.arrows.left.id=1;
+        example->keyDown(edit_left);
+        re::Event space;space.keyboard.input=" ";example->textInput(space);
+        if(example->content.get()!="C Q TEST")throw std::runtime_error("Rev practice editor lost arrow or space input");
+        BitmapView* waterfall=nullptr;
+        for(auto set:binding_sets())for(auto& binding:set)
+            if(binding.control.bitmap==ui::Bitmap::legacy_practice_waterfall&&allows_input(binding.element))
+                waterfall=binding.bitmap;
+        if(!waterfall)throw std::runtime_error("Rev practice waterfall missing");
+        re::Event click;click.mouse.lb.id=1;
+        click.mouse.pos.x=waterfall->rect.x+waterfall->rect.w/2;
+        click.mouse.pos.y=waterfall->rect.y+waterfall->rect.h/2;
+        waterfall->mouseDown(click);
+        if(focused_control()==example)throw std::runtime_error("Rev waterfall click retained editor focus");
+        edge("down",true);
+        if(!status().starts_with("Key down"))throw std::runtime_error("Rev waterfall click did not restore keying");
+        edge("down",false);
+        if(!status().starts_with("Key up"))throw std::runtime_error("Rev restored key did not release");
+        focus_control(nullptr);
         application.select(ui::Field::fast_mode,old_mode);
         application.toggle(ui::Field::developer_mode,old_developer);
         select_page(old_page);apply();

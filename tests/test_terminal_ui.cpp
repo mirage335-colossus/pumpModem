@@ -520,8 +520,38 @@ void practice_key_edges() {
     check(status("Key up"),"press-only terminal input latched inverted key");
     app.close();
 }
+void practice_example_editing() {
+    Application app({});app.select(ui::Field::fast_mode,"legacy");
+    app.edit(ui::Field::legacy_device,"");app.toggle(ui::Field::developer_mode,true);
+    app.navigate(ui::Page::legacy_practice);
+    terminal::Session session(app);session.resize({180,1000,{1,1}});
+    const auto status=[&](std::string_view value){return app.field(ui::Field::legacy_practice_status).text.starts_with(value);};
+    session.input(key(terminal::Key::up));
+    auto up=key(terminal::Key::up);up.type=terminal::Event::Type::key_up;session.input(up);
+    check(status("Key down"),"inverted key did not sound before editing");
+    editor_focus(session,"Example text");
+    check(status("Key up"),"focusing the example did not release inverted keying");
+    select_all(session);session.input(input("AB"));
+    session.input(key(terminal::Key::left));session.input(key(terminal::Key::space));
+    check(app.field(ui::Field::legacy_practice_example).text=="A B"&&status("Key up"),
+        "editing the example keyed Morse or lost the caret");
+    session.input(key(terminal::Key::right));session.input(input("C"));session.input(key(terminal::Key::up));
+    check(app.field(ui::Field::legacy_practice_example).text=="A BC"&&status("Key up"),
+        "arrow in the example engaged the practice keyer");
+    session.input(key(terminal::Key::down));check(status("Key up"),"editor captured a straight-key press");
+    const auto& primitives=session.scene().primitives;
+    const auto plot=std::find_if(primitives.begin(),primitives.end(),[](const auto& p) {
+        return p.kind==terminal::Primitive::Kind::bitmap;
+    });
+    check(plot!=primitives.end(),"practice waterfall missing");
+    click(session,plot->bounds.x+plot->bounds.w/2,plot->bounds.y+plot->bounds.h/2);
+    check(status("Key up"),"clicking the waterfall keyed Morse");
+    session.input(key(terminal::Key::down));check(status("Key down"),"waterfall click did not restore arrow keying");
+    up.key=terminal::Key::down;session.input(up);check(status("Key up"),"restored arrow did not release");
+    app.close();
+}
 }
 int main() {
-    try {styled_text_presentation();shared_record_layout();record_scrolling();shared_layout_changes();disabled_editor_presentation();option_presentation();editing_and_security();editable_presets();focus_choices_and_scroll();focus_boundaries();incremental_page_scroll();document_resize_scroll();detached_waterfall();draft_submit_shortcuts();path_dialog_policy();practice_key_edges();plot_expansion();overlay_focus_policy();popup_binding_identity();empty_record_placeholder();std::cout<<"Terminal UI interaction checks passed\n";return 0;}
+    try {styled_text_presentation();shared_record_layout();record_scrolling();shared_layout_changes();disabled_editor_presentation();option_presentation();editing_and_security();editable_presets();focus_choices_and_scroll();focus_boundaries();incremental_page_scroll();document_resize_scroll();detached_waterfall();draft_submit_shortcuts();path_dialog_policy();practice_key_edges();practice_example_editing();plot_expansion();overlay_focus_policy();popup_binding_identity();empty_record_placeholder();std::cout<<"Terminal UI interaction checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

@@ -295,8 +295,24 @@ stream. Click a receive-only label to inspect it without retuning chat.
 ## Morse practice
 
 Enable **Developer mode** and open **Morse practice**. Practice starts
-silent at 700 Hz with **Speed (WPM)** set to **Auto**. While the main
-window has focus, use the arrow keys anywhere on the practice tab.
+silent at 700 Hz with **Speed (WPM)** set to **Auto**.
+
+Type a phrase such as `CQ TEST` in **Example text**. **Morse code** updates
+as you type. A space separates letters and `/` marks a word gap. A literal
+slash in the input has its own code, `-..-.`. The field accepts up to
+512 bytes. If a character has no Morse code, the preview gives its position
+and **Transmit** stays disabled until you edit it.
+
+Choose your headphones or speakers and check **Local sidetone** to hear
+the example. Keep radio VOX off. Click **Transmit** or press **Enter** in
+the field to play it once at the selected pitch and speed. In **Auto** the
+keyer uses your learned speed or starts at 15 WPM. Watch **Decoded from
+audio** for the receiver's copy. The example remains available for another
+listen. **Stop**, editing the example or starting to key ends playback.
+
+While editing, the arrows move the cursor. **Click the practice waterfall**
+to use the arrows for keying again. The click itself is silent and leaves
+the pitch unchanged. With the main window focused, use these keys.
 
 | Key | Action |
 | --- | --- |
@@ -341,16 +357,18 @@ practice audio through a microphone or loopback and flag it.
 
 Compare **From key timing** with **Decoded from audio**. The first readout
 uses your key presses and the estimated or chosen speed. The practice
-waterfall passes audio through the same signal browser used by Live RX, even
-with the speakers off. The red marker follows the chosen pitch. Key a
+waterfall and decoder hear the same [simulated audio cable](channel-models.md#measured-audio-cable-budget),
+even with the speakers off. They use the ordinary Live RX signal browser.
+The faint background is the modeled cable noise. The red marker follows
+the chosen pitch. Key a
 few letters such as `SOS` and leave a pause for acquisition. A single
 mark may only appear in the timing readout. Uneven spacing can give
 different results in the two readouts. Scroll down for earlier practice
 audio and return to the top to follow the key. **Clear practice** resets
-the speed estimate, local text, labels and history without changing the Console.
+the speed estimate, keying and receive readouts, labels and history.
+It keeps the example and leaves the Console draft alone.
 
-Select speakers or headphones
-and enable **Local sidetone** to hear the key. Keep the output away from
+**Local sidetone** also plays the manual key. Keep the output away from
 the radio input and disable VOX. A computer's default playback device can
 be a radio. Practice never submits the draft, keys PTT or sends a chat
 message. Leaving this page stops the sidetone and releases the key.

@@ -329,6 +329,7 @@ export class Renderer {
         }
         else if(c.kind==='bitmap') {
             view.input.setAttribute('aria-label',c.label||'Application plot');
+            view.input.tabIndex=enabled&&this.lastSnapshot.keyEdgesActive?0:-1;
             this.paint(view.input,c.bitmap,c.wideBitmap===true);view.caption.textContent=c.caption||'';
         }
         else if(c.kind==='scrollbar') {
@@ -511,6 +512,9 @@ export class Renderer {
             view.caption=element(this.doc,'p');view.node.append(view.caption);
             canvas.addEventListener('click',event=>{if(!view.data.pointerCoordinates&&view.data.click&&event.detail===1)this.controlEvent(view,'click',view.data.id);});
             canvas.addEventListener('pointerdown',event=>{
+                // Return keyboard control to the practice surface after editing.
+                if(view.enabled&&this.lastSnapshot?.keyEdgesActive&&(!('button' in event)||event.button===0))
+                    canvas.focus({preventScroll:true});
                 if(view.data.pointerCoordinates&&(!('button' in event)||event.button===0)) {
                     this.bitmapPointer(view,event,true);canvas.setPointerCapture?.(event.pointerId);
                 }

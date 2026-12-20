@@ -137,6 +137,13 @@ struct Session::Impl {
         for(std::size_t i=0;i<items.size();++i)if(ui::document_control_identity(items[i].control)==*focus)return static_cast<int>(i);
         return -1;
     }
+    void focus_item(int index) {
+        const auto& control=items[index].control;
+        const auto next=ui::document_control_identity(control);
+        if(focus!=next&&control.kind==ui::Kind::text&&!control.read_only)
+            app.release_keys();
+        focus=next;focus_tab=-1;
+    }
     bool focusable(const Item& item) const {return item.enabled&&item.control.kind!=ui::Kind::label;}
     void primitive(Primitive::Kind kind,ui::Rect r,std::string text={},Tone color=Tone::normal,bool focused=false,bool selected=false,bool enabled=true,bool border=false,BitmapSource bitmap={},bool bold=false) {
         if(r.w<=0||r.h<=0||r.x>=columns()||r.y>=rows()||r.y+r.h<=0)return;
@@ -687,7 +694,7 @@ struct Session::Impl {
         const int last=static_cast<int>(order.size())-1;
         const int index=found==order.end()?(direction>0?0:last):std::clamp(static_cast<int>(found-order.begin())+direction,0,last);
         const int target=order[index];
-        if(target<0){focus.reset();focus_tab=-target-1;}else{focus_tab=-1;focus=ui::document_control_identity(items[target].control);ensure_visible(target);}
+        if(target<0){focus.reset();focus_tab=-target-1;}else{focus_item(target);ensure_visible(target);}
         popup=-1;dirty=true;
     }
     void open_popup(int index) {
@@ -918,9 +925,12 @@ struct Session::Impl {
         if(event.type==Event::Type::key&&app.overlay_key({overlay_key(event.key),event.ctrl,event.shift,event.alt})){dirty=true;return;}
         if(event.type==Event::Type::key) {
             const auto stroke=ui::KeyStroke{overlay_key(event.key),event.ctrl||event.meta,event.shift,event.alt};
+            const int selected=focused();
+            const bool editing=selected>=0&&items[selected].enabled&&
+                items[selected].control.kind==ui::Kind::text&&!items[selected].control.read_only;
             // Ordinary terminal protocols cannot report releases. A single
             // element can be tapped, but a held or inverted key needs edges.
-            if((!event.press_only||event.key==Key::left||event.key==Key::right)&&
+            if(!editing&&(!event.press_only||event.key==Key::left||event.key==Key::right)&&
                app.key_edge(stroke,true,event.repeat)) {
                 if(event.press_only)app.key_edge(stroke,false);
                 dirty=true;return;
@@ -1007,7 +1017,7 @@ struct Session::Impl {
                 scroll=std::max(0,scroll-event.wheel*3);dirty=true;return;
             }
             if(index<0||!focusable(items[index]))return;
-            focus=ui::document_control_identity(items[index].control);focus_tab=-1;
+            focus_item(index);
             const auto& item=items[index];const auto& c=item.control;const auto& state=app.control(c).state;
             if(c.kind==ui::Kind::bitmap&&c.pointer_coordinates) {
                 pointer_bitmap(item,x,y,true);dirty=true;return;

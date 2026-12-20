@@ -545,6 +545,51 @@ void observed_pcm() {
     practice.observe({},at+1500ms);
     require(boundaries==std::vector<unsigned>({8000,0}),"Disabling observation did not end the segment");
 }
+void practice_example() {
+    const auto start=MorsePractice::Clock::time_point{1s};
+    require(MorsePractice::preview("  Cq  5/? ")=="-.-. --.- / ..... -..-. ..--.. /",
+            "Example did not distinguish letter, word and literal slash");
+    require(MorsePractice::preview("   ").empty(),"Whitespace made a playable example");
+    MorsePractice key;
+    key.configure_auto(700);
+    std::vector<float> pcm;
+    key.observe([&](std::span<const float> block,std::uint32_t,auto) {
+        pcm.insert(pcm.end(),block.begin(),block.end());
+    },start);
+    for(const auto& invalid:{std::string("ab#"),std::string(MorsePractice::example_limit+1,'A')}) {
+        bool rejected=false;
+        try {key.play_example(invalid,start);}catch(const std::invalid_argument&) {rejected=true;}
+        require(rejected&&!key.example_active(),"Invalid Morse example partially played");
+    }
+    key.play_example("ae t",start);
+    require(key.example_active()&&pcm.empty()&&key.text().empty(),"Example was echoed before rendering");
+    key.tick(start+100ms);
+    require(key.marks()=="."&&key.text().empty(),"Current character did not follow rendered marks");
+    for(int i=2;i<=22;++i)key.tick(start+i*100ms);
+    require(!key.example_active()&&key.text()=="AE T"&&key.estimated_wpm()==0,
+            "Example timing readout lost text or taught Auto a speed");
+    // Untrained Auto uses 15 WPM. Measure the tone itself, including the
+    // one-, three- and seven-unit gaps and the final release.
+    constexpr std::string_view units="x xxx   x       xxx ";
+    for(std::size_t i=0;i<units.size();++i) {
+        const auto block=std::span(pcm).subspan(i*640+64,512);
+        const auto count=std::ranges::count_if(block,[](float x){return std::abs(x)>.04f;});
+        require(units[i]=='x'?count>250:count==0,"Incorrect Morse example mark or space duration");
+    }
+    key.clear();key.configure(60,900);
+    const std::string phrase(90,'S'); // More marks than the entire event queue.
+    key.play_example(phrase,start+3s);
+    for(int i=1;i<=150;++i)key.tick(start+3s+i*100ms);
+    require(!key.example_active()&&key.text()==phrase&&key.error().empty(),"Long example failed to refill");
+    key.play_example(phrase,start+19s);
+    key.tick(start+19s+50ms);
+    key.key(true,start+19s+60ms);
+    require(key.down()&&!key.example_active(),"Straight key failed to take over the example");
+    key.key(false,start+19s+100ms);key.tick(start+20s);
+    require(std::ranges::all_of(std::span(pcm).last(6000),[](float x){return x==0;}),
+            "Old example queued more audio after takeover");
+    key.observe({},start+20s);
+}
 void observation_resets() {
     MorsePractice practice;
     const auto start=MorsePractice::Clock::time_point{1s};
@@ -570,7 +615,7 @@ void observation_resets() {
 }
 }
 int main() {
-    try {straight_key();explicit_elements();blind_elements();safety();inverted_mark();fast_keying();automatic_keying();automatic_buttons();hesitant_dots();hand_sent_phrases();changing_speed();practice_after_bursts();observed_pcm();observation_resets();}
+    try {straight_key();explicit_elements();blind_elements();safety();inverted_mark();fast_keying();automatic_keying();automatic_buttons();hesitant_dots();hand_sent_phrases();changing_speed();practice_after_bursts();observed_pcm();observation_resets();practice_example();}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Legacy Morse practice checks passed\n";
 }

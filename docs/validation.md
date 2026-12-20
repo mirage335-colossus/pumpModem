@@ -60,6 +60,33 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Morse examples and continuous cable practice, 20 December 2026
+
+The [channel check](../tests/test_legacy_morse_channels.cpp) compares a
+700 Hz tone followed by silence across one long input and irregular
+fragments. The simulated gain, nonzero quiet floor, sample count and
+difference between independent noise realizations passed. The practice
+monitor keeps the measured 48 kHz cable and both converters running while
+the application supplies 8 kHz keying or silence.
+
+The first display check timed out despite decoding `SOS` correctly at
+40 WPM. It expected another row from 27,200 input samples. The live
+converters still needed future samples, leaving 104 complete 512-sample
+FFT windows at a 256-sample hop. The check now derives the available
+rows from converter support. It still requires the original decoded
+text and label positions for each hand-key fixture.
+
+The [keyer checks](../tests/test_legacy_practice.cpp) measure the rendered
+dot, dash and gaps at the default Auto speed and exercise a 270-mark
+example at 60 WPM, including manual takeover. The
+[practice display check](../tests/test_gui_legacy_live.cpp) decoded
+`CQ TEST` at 20 WPM with silent practice and with a mock playback
+device. Run it alone with `build/dev/test_gui_legacy_live --practice`
+after building that target. The desktop check also typed a space, played
+an example with Enter and restored arrow keying by clicking the waterfall
+at 880×600. These checks used simulated reception and virtual displays.
+They do not measure a physical cable or speaker latency.
+
 ### Morse practice response after queued marks, 20 December 2026
 
 At `2572db08`, the practice renderer added the operator's entire pause

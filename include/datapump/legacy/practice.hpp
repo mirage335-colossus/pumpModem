@@ -9,6 +9,7 @@
 #include <span>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace datapump::legacy {
@@ -52,6 +53,13 @@ public:
     void tick(Clock::time_point now=Clock::now());
     // Enter one explicit element, useful for dot/dash keyboard buttons.
     void element(bool dash,Clock::time_point now=Clock::now());
+    // Local examples use the same marks for the as-you-type preview and the
+    // timed keyer. A space divides letters and " / " divides words.
+    static constexpr std::size_t example_limit=512;
+    static std::string preview(std::string_view text);
+    void play_example(std::string_view text,Clock::time_point now=Clock::now());
+    bool example_active() const;
+    void stop_example();
     // Cancel an unfinished character without erasing completed practice text.
     void cancel_key();
     void clear();

@@ -135,11 +135,19 @@ void legacy_compact_geometry() {
                              Slot::legacy_practice_wpm,Slot::legacy_practice_pitch,Slot::legacy_practice_device,
                              Slot::legacy_practice_audio,Slot::legacy_practice_key,Slot::legacy_practice_dot,Slot::legacy_practice_dash,
                              Slot::legacy_practice_clear,Slot::legacy_practice_marks,Slot::legacy_practice_text,Slot::legacy_practice_status,
+                             Slot::legacy_practice_example,Slot::legacy_practice_preview,Slot::legacy_practice_transmit,
                              Slot::legacy_verification,Slot::legacy_practice_decoded,Slot::legacy_practice_waterfall,Slot::legacy_practice_scroll})
             check(contains(size,layout[slot])&&layout[slot].w>0&&layout[slot].h>0,
                   "Legacy control falls outside its compact, default, or maximized window");
         const auto timing=layout[Slot::legacy_practice_text],decoded=layout[Slot::legacy_practice_decoded],
             practice_plot=layout[Slot::legacy_practice_waterfall],practice_scroll=layout[Slot::legacy_practice_scroll];
+        const auto example=layout[Slot::legacy_practice_example],preview=layout[Slot::legacy_practice_preview];
+        const auto straight=layout[Slot::legacy_practice_key];
+        check(straight.y+straight.h<=example.label_above().y&&
+              example.x+example.w<layout[Slot::legacy_practice_transmit].x&&
+              example.y+example.h<=preview.label_above().y&&
+              preview.x+preview.w<layout[Slot::legacy_practice_marks].x&&
+              preview.y+preview.h<=timing.label_above().y,"Practice example fields overlap keying or reception");
         check(timing.y+timing.h<=decoded.label_above().y&&decoded.x+decoded.w<practice_plot.x&&
               practice_plot.y==timing.y&&decoded.y+decoded.h==practice_plot.y+practice_plot.h&&
               practice_scroll.x>practice_plot.x+practice_plot.w&&practice_scroll.h==practice_plot.h&&

@@ -143,6 +143,30 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
     history.dispatch('keydown',{key:'ArrowUp',bubbles:true});
     assert.deepEqual(events.map(e=>[e.kind,e.amount]),[[eventKinds.scroll,9]],
         'Arrow navigation was lost outside practice');
+    const example={id:'10',kind:'text',label:'Example text',enabled:true,multiline:false,
+        readOnly:false,byteLimit:128,text:'AB',options:[]};
+    apply({controls:[example]});
+    const editor=r.views.get(example.id).input;
+    key('keydown',{key:'ArrowUp'});events.length=0;
+    editor.dispatch('focusin',{bubbles:true});
+    assert.equal(events.at(-1).kind,eventKinds.release_keys,'Focusing an editor left practice keying active');
+    events.length=0;
+    for(const key of ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' ']) {
+        const event=editor.dispatch('keydown',{key,bubbles:true});
+        assert.equal(event.prevented,undefined,'Practice intercepted an editable example key');
+    }
+    assert.equal(events.length,0,'Editing the example generated practice key edges');
+    const plot={id:'11',kind:'bitmap',label:'Practice waterfall',enabled:true,
+        bitmap:{width:1,height:1,rgb:'AAAA'}};
+    apply({controls:[example,plot]});
+    const canvas=r.views.get(plot.id).input;
+    editor.focus();canvas.dispatch('pointerdown',{button:0,bubbles:true});
+    assert.equal(document.activeElement,canvas,'Clicking the plot left the example focused');
+    assert.equal(events.length,0,'Clicking a passive plot sent a tuning action');
+    canvas.dispatch('keydown',{key:'ArrowDown',bubbles:true});
+    canvas.dispatch('keyup',{key:'ArrowDown',bubbles:true});
+    assert.deepEqual(events.map(e=>[e.kind,e.checked]),[[eventKinds.key_edge,true],[eventKinds.key_edge,false]],
+        'Clicking the plot did not restore practice arrows');
     apply();key('keydown',{key:'ArrowDown'});r.destroy();
     assert.equal(events.at(-1).kind,eventKinds.release_keys);
     assert.equal(timers.size,0);assert.equal(listeners.size,0);

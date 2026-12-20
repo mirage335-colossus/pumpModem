@@ -84,7 +84,9 @@ On [Morse practice](legacy-modem.md#morse-practice), Left and Right key
 individual elements. Ncurses receives each repeated press as another tap
 and keeps Up and Down for navigation because it lacks release events.
 The native Windows console and SDL host also support straight and inverted
-keying. Open menus retain their navigation keys.
+keying. Open menus and editable text retain their navigation keys.
+After editing **Example text**, click the practice waterfall or use Tab
+to leave the editor and resume keying.
 
 Use Tab/Shift-Tab to move focus, arrows within editors/lists/choices, and Enter to
 activate the focused control. F1 displays help; F2/F3 provide Ctrl/Shift-Enter,

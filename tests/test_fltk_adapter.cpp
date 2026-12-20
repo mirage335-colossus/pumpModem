@@ -786,7 +786,8 @@ void practice_key_presentation() {
     const auto waterfall=std::ranges::find(controls,ui::Bitmap::legacy_practice_waterfall,&ui::Control::bitmap);
     require(waterfall!=controls.end(),"No practice waterfall declaration");
     const auto bounds=app.application.control_layout(*waterfall,window->w(),window->h()).widget;
-    require(visible_bitmap_at(*window,bounds),"No visible practice waterfall at the desktop geometry");
+    auto* plot=visible_bitmap_at(*window,bounds);
+    require(plot,"No visible practice waterfall at the desktop geometry");
     const auto revision=app.application.bitmap(*waterfall,bounds.w).revision;
     auto* key=dynamic_cast<NativeMomentaryButton*>(find_button(*window,"Straight key · hold Space",true));
     require(key,"Practice page did not materialize a momentary key");
@@ -802,6 +803,55 @@ void practice_key_presentation() {
     send(FL_Right,FL_KEYDOWN);send(FL_Right,FL_KEYUP);
     require(app.application.field(ui::Field::legacy_practice_marks).text==".-"&&Fl::focus()==clear,
             "Arrow keys navigated controls or repeated an element");
+    // Editing text must retain ordinary navigation even on a keying page.
+    app.application.edit(ui::Field::legacy_practice_example,"CQ TEST");refresh();
+    const auto find_example=[&](auto&& self,Fl_Group& group) -> NativeInput* {
+        for(int i=0;i<group.children();++i) {
+            auto* child=group.child(i);
+            if(!child->visible_r())continue;
+            if(auto* input=dynamic_cast<NativeInput*>(child);input&&std::string(input->value())=="CQ TEST")return input;
+            if(auto* nested=dynamic_cast<Fl_Group*>(child))if(auto* input=self(self,*nested))return input;
+        }
+        return nullptr;
+    };
+    auto* example=find_example(find_example,*window);
+    require(example,"Practice example editor missing");
+    window->resize(window->x(),window->y(),ui::legacy_min_width,ui::legacy_min_height);
+    refresh();capture_fast_layout(*window,"legacy-practice-example");
+    send(FL_Up,FL_KEYDOWN);send(FL_Up,FL_KEYUP);
+    require(status().starts_with("Key down"),"Inverted key did not start before editor focus");
+    require(example->take_focus(),"Could not focus practice example");
+    require(status().starts_with("Key up")&&status().find("Inverted")==std::string::npos,
+            "Focusing an editor left the inverted key active");
+    example->insert_position(2,2);
+    auto* saved_text=Fl::e_text;const auto saved_length=Fl::e_length;
+    char space[]={' ',0};Fl::e_text=space+1;Fl::e_length=0;
+    Fl::e_keysym=FL_Left;Fl::e_state=0;Fl::handle(FL_KEYDOWN,window);
+    require(example->insert_position()==1,"Practice editor lost Left navigation");
+    Fl::e_text=space;Fl::e_length=1;Fl::e_keysym=' ';Fl::handle(FL_KEYDOWN,window);
+    require(std::string(example->value())=="C Q TEST","Practice editor lost a typed space");
+    Fl::e_text=space+1;Fl::e_length=0;Fl::e_keysym=FL_Right;Fl::handle(FL_KEYDOWN,window);
+    require(example->insert_position()==3,"Practice editor lost Right navigation");
+    Fl::e_text=saved_text;Fl::e_length=saved_length;
+    require(status().starts_with("Key up"),"Editing the example keyed the practice transmitter");
+    require(Fl::focus()==example,"Example editor lost focus while typing");
+    require(app.application.field(ui::Field::legacy_practice_preview).text=="-.-. / --.- / - . ... -",
+            "Typing a word gap did not immediately update the Morse preview");
+    app.application.activate(ui::Command::legacy_practice_clear);
+    app.application.edit(ui::Field::legacy_practice_example,"CQ TEST");refresh();
+    send(FL_Enter,FL_KEYDOWN);
+    require(status().starts_with("Playing example"),"Enter did not start the local example");
+    const auto deadline=Clock::now()+std::chrono::seconds(9);
+    while(Clock::now()<deadline&&(status().starts_with("Playing example")||
+          app.application.field(ui::Field::legacy_practice_decoded).text!="CQ TEST"))Fl::wait(.01);
+    require(app.application.field(ui::Field::legacy_practice_decoded).text=="CQ TEST",
+            "Desktop practice did not decode the entered phrase");
+    refresh();capture_fast_layout(*window,"legacy-practice-received");
+    require(Fl::focus()==example,"Playing the example stole focus from the editor");
+    Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;Fl::e_state=FL_BUTTON1;
+    Fl::e_x=plot->x()+plot->w()/2;Fl::e_y=plot->y()+plot->h()/2;
+    Fl::handle(FL_PUSH,window);Fl::e_state=0;Fl::handle(FL_RELEASE,window);
+    require(Fl::focus()==plot,"Clicking the waterfall did not restore practice keying");
     send(FL_Down,FL_KEYDOWN);
     require(status().starts_with("Key down"),"Down did not hold the straight key");
     send(FL_Down,FL_KEYUP,FL_SHIFT);
@@ -826,11 +876,12 @@ void practice_key_presentation() {
     Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;Fl::e_state=FL_BUTTON1;
     Fl::e_x=key->x()+key->w()/2;Fl::e_y=key->y()+key->h()/2;
     key->handle(FL_PUSH);refresh();
-    require(status().find("Key down")!=std::string::npos,"Practice pointer press did not reach application");
-    Fl::e_state=0;Fl::e_x=key->x()+key->w()+10;key->handle(FL_RELEASE);refresh();
+    require(status().find("Key down")!=std::string::npos,"Initial practice pointer press did not reach application");
+    Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;Fl::e_state=0;Fl::e_x=key->x()+key->w()+10;key->handle(FL_RELEASE);refresh();
     require(status().find("Key up")!=std::string::npos||status().find("Ready")!=std::string::npos,
         "Practice pointer release outside did not reach application");
-    Fl::e_state=FL_BUTTON1;Fl::e_x=key->x()+key->w()/2;
+    Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;Fl::e_state=FL_BUTTON1;
+    Fl::e_x=key->x()+key->w()/2;Fl::e_y=key->y()+key->h()/2;
     key->handle(FL_PUSH);refresh();
     require(status().find("Key down")!=std::string::npos,"Practice pointer press did not reach application");
     app.application.toggle(ui::Field::developer_mode,false);refresh();

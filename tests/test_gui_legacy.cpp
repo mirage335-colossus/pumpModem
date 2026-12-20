@@ -205,6 +205,30 @@ void practice_arrows() {
     check(!app.key_edges_active()&&!edge(K::up,true),"Console intercepted practice arrows");
     app.select_page(P::legacy_practice);
     check(app.key_edges_active()&&status("Key up")&&!status("Inverted"),"Practice did not start idle");
+    const auto& example=control(F::legacy_practice_example);
+    check(!example.read_only&&control(F::legacy_practice_preview).read_only&&
+          example.submit==C::legacy_practice_transmit&&!app.enabled(example.submit),"Invalid example controls");
+    app.edit(example.field,"A B");
+    check(app.field(F::legacy_practice_preview).text==".- / -..."&&app.enabled(example.submit),
+          "Missing real-time Morse translation");
+    app.edit(example.field,"A#");
+    check(!app.enabled(example.submit)&&app.field(F::legacy_practice_preview).text.find("character 2")!=std::string::npos,
+          "Unsupported character retained a stale, playable example");
+    app.edit(example.field,"a b");
+    auto play=[&] {
+        check(app.submit(example,false,false)&&status("Playing example")&&
+              !app.enabled(C::legacy_transmit)&&app.field(F::legacy_text).text=="draft",
+              "Example submission did not stay local");
+    };
+    play();app.release_keys();
+    check(status("Key up"),"Focus loss left the example active");
+    play();app.select(F::legacy_practice_pitch,"750");
+    check(status("Key up"),"Changing pitch did not stop example");
+    play();app.activate(C::legacy_practice_clear);
+    check(status("Key up")&&app.field(example.field).text=="a b","Clear failed to stop or lost the example");
+    play();app.select_page(P::console);app.select_page(P::legacy_practice);
+    check(status("Key up")&&app.field(example.field).text=="a b","Leaving the tab did not stop playback");
+    app.edit(example.field,"");
     check(!edge(K::space,true)&&!app.key_edge({K::left,true},true)&&
           !app.key_edge({K::right,false,true},true)&&!app.key_edge({K::down,false,false,true},true),
           "Modified or unrelated keys consumed by practice");

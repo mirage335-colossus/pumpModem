@@ -9,6 +9,7 @@
 #include "datapump/legacy/fec.hpp"
 #include "datapump/legacy/browser.hpp"
 #include "datapump/audio.hpp"
+#include "datapump/resampler.hpp"
 #include <atomic>
 #include <array>
 #include <chrono>
@@ -1007,9 +1008,20 @@ void automatic_practice_display() {
             }
             display.poll();
         }
-        while(display.decoded!=message||display.plot.history_size()*legacy_ui::Waterfall::row_samples+512<pcm.size()) {
+        // A live cable retains the right halves of both converter filters.
+        // Count only rows whose entire FFT and lookahead have arrived.
+        using datapump::audio::Resampler;
+        const auto lookahead=static_cast<std::size_t>(std::ceil(8000*(
+            Resampler::source_support_seconds(8000,48000,false)+
+            Resampler::source_support_seconds(48000,8000,false))));
+        const auto rows=(pcm.size()-lookahead)/legacy_ui::Waterfall::row_samples-1;
+        while(display.decoded!=message||display.plot.history_size()<rows) {
             display.poll();
-            check(std::chrono::steady_clock::now()<deadline,"Practice waterfall missed the short message");
+            if(std::chrono::steady_clock::now()>=deadline)
+                throw std::runtime_error("Practice waterfall expected ["+std::string(message)+"] at "+
+                    std::to_string(wpm)+" WPM, got ["+display.decoded+"] after "+
+                    std::to_string(display.plot.history_size())+" rows from "+std::to_string(pcm.size())+
+                    " samples, "+display.caption());
             std::this_thread::sleep_for(1ms);
         }
         constexpr unsigned width=800,height=384;
@@ -1097,6 +1109,31 @@ void sidetone_device() {
     check(controller.field(F::legacy_practice_decoded).text.empty()&&
           controller.field(F::legacy_practice_text).text.empty()&&!controller.field(F::legacy_practice_scroll).scroll.maximum,
           "Clear practice retained old audio or a decoded message");
+    const auto example=[&](bool sound) {
+        controller.edit(F::legacy_practice_example,"Cq test");
+        check(controller.field(F::legacy_practice_preview).text=="-.-. --.- / - . ... -"&&
+              controller.enabled(C::legacy_practice_transmit),"Practice example preview or availability");
+        const auto before=recorded_output().size();
+        controller.activate(C::legacy_practice_transmit);
+        check(controller.command_label(C::legacy_practice_transmit)=="Stop"&&
+              controller.field(F::legacy_practice_decoded).text.empty(),"Practice copied the example into reception");
+        until(controller,"decoding the typed practice example",[&] {
+            return controller.field(F::legacy_practice_decoded).text=="CQ TEST"&&
+                   controller.command_label(C::legacy_practice_transmit)=="Transmit";
+        });
+        check(controller.field(F::legacy_practice_text).text=="CQ TEST"&&
+              controller.command_label(C::legacy_practice_transmit)=="Transmit"&&
+              controller.field(F::legacy_practice_example).text=="Cq test"&&
+              controller.field(F::legacy_transcript).text.empty()&&!fixture::inputs,
+              "Practice lost its draft or crossed into chat");
+        const auto output=recorded_output();
+        if(sound)check(output.size()>before+16000&&
+              std::ranges::count_if(std::span(output).subspan(before),[](float x){return std::abs(x)>.04f;})>4000,
+              "The example did not reach the selected sidetone output");
+        else check(output.size()==before&&!fixture::outputs,"Silent example opened an output");
+    };
+    example(false);
+    controller.activate(C::legacy_practice_clear);
     controller.toggle(F::legacy_practice_audio,true);
     until(controller,"opening the practice output",[&]{return fixture::outputs==1;});
     {std::lock_guard lock(fixture::mutex);check(fixture::device=="speakers","Practice opened the wrong output");}
@@ -1159,6 +1196,14 @@ void sidetone_device() {
     up(true);expect_sound(false);
     up(false);expect_sound(true);
     controller.release_practice_keys();expect_sound(false);
+    controller.activate(C::legacy_practice_clear);
+    example(true);
+    controller.activate(C::legacy_practice_clear);
+    controller.edit(F::legacy_practice_example,"OOOOO");
+    controller.activate(C::legacy_practice_transmit);expect_sound(true);
+    controller.activate(C::legacy_practice_transmit);expect_sound(false);
+    check(fixture::outputs==1&&controller.command_label(C::legacy_practice_transmit)=="Transmit",
+          "Stop closed local sidetone or left the example running");
     controller.activate(C::legacy_practice_clear);
     send_sos();
     check(fixture::outputs==1&&!fixture::inputs&&controller.field(F::legacy_transcript).text.empty(),
@@ -1641,6 +1686,11 @@ void signed_mode_roundtrips() {
 int main(int argc,char** argv) {
     try {
         using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+        if(argc==2&&std::string_view(argv[1])=="--practice") {
+            sidetone_device();
+            std::cout<<"Legacy Morse practice display and sidetone checks passed\n";
+            return 0;
+        }
         if(argc==2&&std::string_view(argv[1])=="--morse-sos") {
             morse_sos_history(false);morse_sos_history(true);background_distress();distress_header();
             distress_transmit_confirmation();

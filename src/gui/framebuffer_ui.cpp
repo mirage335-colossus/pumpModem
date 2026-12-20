@@ -128,6 +128,13 @@ struct Session::Impl {
     std::map<Identity,ui::RecordScroll> list_scroll;
     std::map<Identity,ui::RecordInteractions> list_events;
     std::optional<Identity> focus,saved_focus,popup,drag;
+    void focus_item(int index) {
+        const auto& item=items[index];
+        const auto next=identity(item);
+        if(focus!=next&&item.control.kind==ui::Kind::text&&!item.control.read_only)
+            app.release_keys();
+        focus=next;focus_tab=-1;
+    }
     struct HeldAction {ui::Control control;Identity identity;bool keyboard;};
     std::optional<HeldAction> held_action;
     void release_action() {
@@ -908,7 +915,7 @@ struct Session::Impl {
         const auto it=focus_tab<0&&selected<0?order.end():std::find(order.begin(),order.end(),current);
         int at=it==order.end()?(direction>0?-1:0):static_cast<int>(it-order.begin());
         at=(at+direction+static_cast<int>(order.size()))%static_cast<int>(order.size());const int target=order[at];
-        if(target<0){focus.reset();focus_tab=-target-1;}else{focus_tab=-1;focus=identity(items[target]);reveal(target);}
+        if(target<0){focus.reset();focus_tab=-target-1;}else{focus_item(target);reveal(target);}
         popup.reset();drag.reset();dirty=true;
     }
     void open_popup(int index) {
@@ -1208,7 +1215,10 @@ struct Session::Impl {
             return;
         }
         if(event.type==Event::Type::key&&app.overlay_key({overlay_key(event.key),event.ctrl,event.shift,event.alt},false,false)){dirty=true;return;}
-        if(event.type==Event::Type::key&&app.key_edge({overlay_key(event.key),event.ctrl||event.meta,event.shift,event.alt},true,event.repeat)) {
+        const int focused_item=find(focus);
+        const bool editing=focused_item>=0&&items[focused_item].enabled&&
+            items[focused_item].control.kind==ui::Kind::text&&!items[focused_item].control.read_only;
+        if(event.type==Event::Type::key&&!editing&&app.key_edge({overlay_key(event.key),event.ctrl||event.meta,event.shift,event.alt},true,event.repeat)) {
             dirty=true;return;
         }
         if(event.type==Event::Type::key&&event.key==Key::tab){move_focus(event.shift?-1:1);return;}
@@ -1232,7 +1242,7 @@ struct Session::Impl {
                 if(h->kind==Hit::Kind::tab){app.navigate(pages[h->index]);focus.reset();focus_tab=h->index;document_scroll=0;dirty=true;return;}
                 if(h->kind!=Hit::Kind::item&&h->kind!=Hit::Kind::suggestion)continue;
                 const int n=h->index;auto& item=items[n];if(!item.enabled)return;
-                focus=identity(item);focus_tab=-1;
+                focus_item(n);
                 if(h->kind==Hit::Kind::suggestion){open_popup(n);return;}
                 if(item.control.kind==ui::Kind::action&&item.control.release!=ui::Command::none)hold_action(item,false);
                 else if(item.control.kind==ui::Kind::text) {editor_pointer(editor(item),item.geometry.widget,event,item.control.multiline,event.shift);drag=focus;}

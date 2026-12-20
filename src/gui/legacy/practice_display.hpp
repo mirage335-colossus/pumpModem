@@ -1,5 +1,6 @@
 #pragma once
 #include "plots.hpp"
+#include "../audio_loopback.hpp"
 #include "datapump/legacy/monitor.hpp"
 #include "datapump/received_text.hpp"
 #include <cmath>
@@ -10,7 +11,11 @@ namespace datapump::gui::legacy_ui {
 // through chat, key handling, map reports, clock review or radio tuning.
 class PracticeDisplay {
 public:
-    legacy::Monitor monitor;
+    legacy::Monitor monitor{[]()->legacy::Monitor::Filter {
+        return [cable=std::make_shared<audio_loopback::Cable>()](auto pcm,const auto& receive) {
+            cable->push(pcm,receive);
+        };
+    }};
     Waterfall plot;
     std::string decoded;
     void start(double pitch,unsigned squelch) {

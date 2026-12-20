@@ -59,6 +59,7 @@ struct Controller::Impl {
     struct PracticeKeys {
         bool left=false,right=false,down=false,up=false,button=false,inverted=false;
     } held;
+    bool example_valid=false;
     bool practicing=false,suite=false,suite_running=false;
     MorseSuiteLog report;
     MorseSimulation simulation{fields};
@@ -245,9 +246,11 @@ struct Controller::Impl {
             ++decoded.text_cursor_end_revision;++revision;
         }
         const auto error=practice.error();
-        std::string status=practice.down()?"Key down":"Key up";
+        std::string status=practice.example_active()?"Playing example":practice.down()?"Key down":"Key up";
         if(held.inverted)status+=" · Inverted (Down exits)";
-        status+=sound.checked?" · local sidetone":" · silent practice";
+        if(sound.checked)status+=" · local sidetone";
+        else if(example_valid)status+=" · enable Local sidetone to hear";
+        else status+=" · silent practice";
         const auto& speed=f(F::legacy_practice_wpm).selected;
         if(speed=="auto") {
             const auto measured=practice.estimated_wpm();
@@ -394,6 +397,7 @@ struct Controller::Impl {
         f(F::legacy_suite_test_to_fail).enabled=edit&&suite&&!suite_running;
         simulation.refresh(suite,edit&&!suite_running);
         f(F::legacy_practice_audio).enabled=edit&&practicing;
+        f(F::legacy_practice_example).enabled=edit&&practicing;
         keys.refresh(edit,legacy::carries_signed_text(settings.config.mode));
     }
     void overlay() {
@@ -496,6 +500,7 @@ bool Controller::practice_key(ui::KeyStroke stroke,bool down,bool repeat) {
         if(repeat)return true;
     } else if(!*pressed)return false;
     *pressed=down;
+    if(down&&stroke.key==K::up)p.practice.stop_example();
     if(stroke.key==K::left||stroke.key==K::right) {
         if(!down)return true;
         p.element(stroke.key==K::right);
@@ -511,6 +516,10 @@ bool Controller::practice_key(ui::KeyStroke stroke,bool down,bool repeat) {
 void Controller::release_practice_keys() {
     auto& p=*impl_;
     if(!p.practicing)return;
+    if(p.practice.example_active()) {
+        p.practice.stop_example();
+        p.update_practice();
+    }
     if(!p.held.inverted&&!p.held.down&&!p.held.up&&!p.held.button&&
        !p.held.left&&!p.held.right&&!p.practice.down()&&p.practice.marks().empty())return;
     p.practice.cancel_key();
@@ -693,6 +702,22 @@ void Controller::set_devices(const std::vector<audio::Device>& devices) {
 void Controller::edit(F field,std::string value) {
     auto& p=*impl_;if(p.closing||!p.f(field).enabled||p.f(field).text==value)return;
     dismiss_distress();
+    if(field==F::legacy_practice_example) {
+        if(const auto error=ui::edit_error(value,false,legacy::MorsePractice::example_limit);!error.empty()) {
+            report_error(error);return;
+        }
+        p.practice.stop_example();
+        auto& preview=p.f(F::legacy_practice_preview);
+        try {
+            preview.text=legacy::MorsePractice::preview(value);
+            p.example_valid=!preview.text.empty();
+        } catch(const std::invalid_argument& e) {
+            preview.text=e.what();p.example_valid=false;
+        }
+        ++preview.text_cursor_end_revision;
+        p.f(field).text=std::move(value);
+        p.update_practice();++p.revision;return;
+    }
     if(field==F::legacy_dial) {
         if(ui::edit_error(value,false,20).empty()) {
             p.radio.edit(std::move(value));p.retune();p.radio.describe(p.settings.config.carrier_hz);++p.revision;
@@ -893,6 +918,14 @@ void Controller::activate(C command) {
             }
             return;
         }
+        if(command==C::legacy_practice_transmit) {
+            if(p.practice.example_active())p.practice.stop_example();
+            else {
+                p.exercise.plot.live();
+                p.practice.play_example(p.f(F::legacy_practice_example).text);
+            }
+            p.history_state();p.update_practice();++p.revision;return;
+        }
         if(command>=C::legacy_practice_key&&command<=C::legacy_practice_clear) {
             if(command==C::legacy_practice_clear) {
                 p.held={};
@@ -1013,6 +1046,9 @@ bool Controller::enabled(C command) const {
     if(command==C::legacy_newer)return p.waterfall.pages_back()!=0;
     if(command==C::legacy_hold_time)return !p.clock.busy()&&(p.clock.held()||p.clock.can_hold());
     if(command==C::legacy_sync_clock)return p.clock.can_sync()&&!p.pending_tx&&!p.snapshot.transmitting;
+    if(command==C::legacy_practice_transmit)
+        return p.practicing&&p.example_valid&&!p.held.inverted&&!p.practice.down()&&
+               !p.pending_tx&&!p.snapshot.transmitting&&!p.cancelling;
     if(command>=C::legacy_practice_key&&command<=C::legacy_practice_clear)
         return p.practicing&&!p.pending_tx&&!p.snapshot.transmitting;
     if((p.practicing||p.suite_running||p.clock.busy())&&(command==C::legacy_transmit||command==C::legacy_send_key||command==C::legacy_send_selected))
@@ -1026,6 +1062,7 @@ bool Controller::enabled(C command) const {
 }
 std::string Controller::command_label(C command) const {
     const auto& p=*impl_;
+    if(command==C::legacy_practice_transmit)return p.practice.example_active()?"Stop":"Transmit";
     if(command==C::legacy_hold_time&&p.clock.held())return "Release time";
     if(command==C::legacy_transmit)return p.cancelling?"Cancelling…":p.pending_tx||p.snapshot.transmitting?"Cancel":"Transmit";
     if(command==C::legacy_monitor&&p.detached)return "Close Legacy Monitor";

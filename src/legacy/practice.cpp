@@ -42,6 +42,16 @@ struct MorsePractice::Impl {
     static constexpr std::size_t capacity=256;
     std::array<Event,capacity> events{};
     std::atomic<std::uint64_t> read{0},write{0},generation{0};
+    // Only the UI owns the plan. The renderer receives ordinary timed pulses
+    // and reports the queue position of each one as it finishes sounding.
+    struct Example {
+        std::vector<Event> marks;
+        std::uint64_t first;
+        std::size_t queued=0,shown=0;
+        std::optional<Clock::time_point> finish{};
+    };
+    std::optional<Example> example;
+    std::atomic<std::uint64_t> completed_pulse{0};
     unsigned wpm=20;
     bool automatic=false,straight_auto=false;
     double learned_wpm=0;
@@ -169,6 +179,42 @@ struct MorsePractice::Impl {
     void silence() {
         pulse_scheduled=false;
         generation.fetch_add(1,std::memory_order_release);
+        if(example) {
+            example.reset();
+            sequence.clear();overflow=false;
+            word_pending=!decoded.empty();
+        }
+    }
+    void advance_example(Clock::time_point now) {
+        auto& plan=*example;
+        if(plan.finish) {
+            if(now>=*plan.finish)example.reset();
+            return;
+        }
+        const auto completed=completed_pulse.load(std::memory_order_acquire);
+        while(plan.first+plan.shown<completed&&plan.shown<plan.queued) {
+            const auto& mark=plan.marks[plan.shown++];
+            add(mark.duration==mark.gap?'.':'-');
+            if(plan.shown==plan.marks.size()) {
+                commit();word_pending=true;
+                // Leave a full word gap before another example can start.
+                // A manual key can take over immediately, even in this gap.
+                plan.finish=sample_time(audio_time(now)+7*mark.gap);
+                return;
+            }
+            const auto gap=plan.marks[plan.shown].at-mark.at-mark.duration;
+            if(gap>=3*mark.gap)commit();
+            if(gap>=7*mark.gap)word_pending=true;
+        }
+        // Refill well ahead even at 60 WPM, leaving room for an immediate
+        // manual interruption. Never wait for playback or queue the full draft.
+        auto w=write.load(std::memory_order_relaxed);
+        const auto r=read.load(std::memory_order_acquire);
+        while(plan.queued<plan.marks.size()&&w-r<capacity/2) {
+            events[w%capacity]=plan.marks[plan.queued++];
+            ++w;
+        }
+        write.store(w,std::memory_order_release);
     }
     // Render into the backend's requested block. Interactive output responds
     // on the next block. Coarse output waits for short press/release pairs
@@ -178,6 +224,7 @@ struct MorsePractice::Impl {
         std::int64_t cursor=0,start=0,end=0,original_start=0,last_end=0,original_end=0;
         std::int64_t origin=0;
         std::size_t plan_index=0;
+        std::uint64_t ticket=0;
         std::uint64_t generation=0;
         bool initialized=false,active=false,waiting_release=false,previous=false,previous_pulse=false,pulse=false;
         double phase=0,envelope=0;
@@ -246,6 +293,7 @@ struct MorsePractice::Impl {
                             consume();
                             if(item.edge==Edge::release||item.edge==Edge::extend)continue;
                             pulse=item.edge==Edge::pulse;
+                            ticket=r+1;
                             // Schedule generated elements on the input timeline
                             // first. A rapid tap can use up the remaining gap,
                             // but cannot push that same gap onto later taps.
@@ -262,6 +310,7 @@ struct MorsePractice::Impl {
                         }
                     }
                     if(active&&cursor>=end) {
+                        if(pulse&&!plan)p.completed_pulse.store(ticket,std::memory_order_release);
                         last_end=end;
                         if(pulse||waiting_release)original_end=original_start+(end-start);
                         previous=true;previous_pulse=pulse;
@@ -355,6 +404,7 @@ struct MorsePractice::Impl {
         released=now;have_release=true;
     }
     void advance(Clock::time_point now) {
+        if(example) {advance_example(now);return;}
         if(held&&now-renewed>=watchdog)release(now,true);
         else if(held&&inverted_mark&&now-renewed>=std::chrono::seconds(1)) {
             renewed=now;event(Edge::extend,now);
@@ -402,6 +452,7 @@ double MorsePractice::estimated_wpm() const {return impl_->automatic?impl_->lear
 void MorsePractice::key(bool down,Clock::time_point now) {
     auto& p=*impl_;now=p.ordered(now);p.observe_until(now);
     p.advance(now);
+    if(down)stop_example();
     if(down==p.held) {
         // Down takes over a sounding inverted mark without inserting a gap.
         // Give it one ordinary watchdog interval, then stop renewing.
@@ -433,6 +484,7 @@ void MorsePractice::tick(Clock::time_point now) {
 }
 void MorsePractice::element(bool dash,Clock::time_point now) {
     auto& p=*impl_;now=p.ordered(now);p.observe_until(now);p.advance(now);
+    stop_example();
     if(p.held)return;
     if(p.automatic&&p.straight_auto) {
         p.finish_straight();
@@ -445,6 +497,50 @@ void MorsePractice::element(bool dash,Clock::time_point now) {
     p.have_release=true;
     p.event(Impl::Edge::pulse,now,duration);
 }
+std::string MorsePractice::preview(std::string_view text) {
+    if(text.size()>example_limit)throw std::invalid_argument("Morse example is too long");
+    std::string result;
+    bool space=false;
+    for(std::size_t i=0;i<text.size();++i) {
+        if(text[i]==' ') {space=true;continue;}
+        const auto code=detail::morse_code(text[i]);
+        if(code.empty())throw std::invalid_argument("No Morse code for character "+std::to_string(i+1));
+        if(!result.empty())result+=space?" / ":" ";
+        result+=code;
+        space=false;
+    }
+    if(space&&!result.empty())result+=" /";
+    return result;
+}
+void MorsePractice::play_example(std::string_view text,Clock::time_point now) {
+    const auto code=preview(text);
+    if(code.empty())throw std::invalid_argument("Enter a Morse example");
+    auto& p=*impl_;
+    if(!p.observer&&!audio_active())throw std::logic_error("Open Morse practice before playing an example");
+    now=p.ordered(now);p.observe_until(now);p.advance(now);
+    if(p.held||p.example)throw std::logic_error("Release the practice key or stop the example first");
+    p.finish_straight();
+    p.commit();
+    // Cancel pending manual taps, but leave an idle receiver running through
+    // consecutive examples so a late final decode can still be delivered.
+    if(p.have_release)p.silence();
+    p.have_release=false;p.word_pending=!p.decoded.empty();
+    const auto dot=p.dot_samples();
+    std::int64_t at=audio_time(now),gap=0;
+    Impl::Example plan{{},p.write.load(std::memory_order_relaxed)};
+    for(char token:code) {
+        if(token==' ') {gap=std::max(gap,3*dot);continue;}
+        if(token=='/') {gap=7*dot;continue;}
+        at+=gap;
+        const auto duration=token=='-'?3*dot:dot;
+        plan.marks.push_back({Impl::Edge::pulse,at,duration,dot,p.generation.load(std::memory_order_relaxed)});
+        at+=duration;gap=dot;
+    }
+    p.example=std::move(plan);
+    p.advance_example(now);
+}
+bool MorsePractice::example_active() const {return impl_->example.has_value();}
+void MorsePractice::stop_example() {if(impl_->example)impl_->silence();}
 void MorsePractice::cancel_key() {impl_->reset_input();}
 void MorsePractice::clear() {
     impl_->reset_input();

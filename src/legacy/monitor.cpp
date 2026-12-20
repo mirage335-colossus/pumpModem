@@ -326,6 +326,7 @@ struct SosHistory {
 }
 struct Monitor::Impl {
     std::shared_ptr<State> state=std::make_shared<State>();
+    FilterFactory make_filter=nullptr;
     execution::Task worker;
     ~Impl() {close();if(worker.joinable())worker.join();}
     void close() {
@@ -351,13 +352,14 @@ struct Monitor::Impl {
         if(s->queued_samples.load(std::memory_order_acquire)==0)return;
         s->running.store(true,std::memory_order_release);
         try {
-            worker=execution::Task([s](std::stop_token stop) {
+            worker=execution::Task([s,make_filter=make_filter](std::stop_token stop) {
                 struct Finished {std::shared_ptr<State> s;~Finished(){s->running.store(false,std::memory_order_release);}} finished{s};
                 std::unique_ptr<SignalBrowser> browser;
                 std::unique_ptr<FtxBrowser> ftx;
                 std::unique_ptr<RadioSignals> radio;
                 std::unique_ptr<SosHistory> sos;
                 std::unique_ptr<audio::Resampler> resampler;
+                Filter filter;
                 std::uint64_t local_segment=0;
                 std::uint32_t local_rate=0;
                 try {
@@ -404,6 +406,7 @@ struct Monitor::Impl {
                             s->invalidate(Reason::input_loss);continue;
                         }
                         if(!sos) {
+                            if(make_filter)filter=make_filter();
                             sos=std::make_unique<SosHistory>(*s,next,level,scope!=Scope::browser);
                             if(local_rate!=sample_rate)resampler=std::make_unique<audio::Resampler>(local_rate,sample_rate);
                             s->origin(local_segment,next.start());
@@ -422,7 +425,7 @@ struct Monitor::Impl {
                             },s->time_preset.load());
                         }
                         if(radio)radio->capture(next);
-                        auto feed=[&](std::span<const float> pcm) {
+                        auto publish=[&](std::span<const float> pcm) {
                             while(!pcm.empty()&&!stop.stop_requested()&&s->valid(local_segment)) {
                                 execution::checkpoint();
                                 const auto part=pcm.first(std::min<std::size_t>(pcm.size(),converted.size()));
@@ -434,6 +437,14 @@ struct Monitor::Impl {
                                 }
                                 sos->push(part,next.sos_clear);
                                 s->audio(local_segment,part,browser&&browser->overloaded());pcm=pcm.subspan(part.size());
+                            }
+                        };
+                        auto feed=[&](std::span<const float> pcm) {
+                            if(!filter) {publish(pcm);return;}
+                            while(!pcm.empty()&&!stop.stop_requested()&&s->valid(local_segment)) {
+                                const auto part=pcm.first(std::min(pcm.size(),converted.size()));
+                                filter(part,publish);
+                                pcm=pcm.subspan(part.size());
                             }
                         };
                         if(!resampler)feed(next.samples);
@@ -465,6 +476,7 @@ struct Monitor::Impl {
     }
 };
 Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
+Monitor::Monitor(FilterFactory factory):Monitor() {impl_->make_filter=factory;}
 Monitor::~Monitor()=default;
 audio::CaptureMonitor Monitor::observer() const {
     return [send=timed_observer()](std::span<const float> pcm,std::uint32_t rate) {

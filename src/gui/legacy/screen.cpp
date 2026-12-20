@@ -1,4 +1,5 @@
 #include "screen.hpp"
+#include "datapump/legacy/practice.hpp"
 #include <array>
 namespace datapump::gui::legacy_ui {
 using namespace ui;
@@ -224,13 +225,21 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::legacy_practice_device,"Practice output · speakers or headphones only",Slot::legacy_practice_device,Page::legacy_practice),
         placed(Kind::toggle,Field::legacy_practice_audio,"Local sidetone",Slot::legacy_practice_audio,Page::legacy_practice,
             "Check the output before enabling sound. Audio sent to a radio or picked up by its microphone could trigger VOX."),
-        placed(Kind::label,Field::count,"Left dot  ·  Right dash  ·  Down straight key  ·  Up inverted (hold to mute, Down exits)  ·  Keep VOX off",
+        placed(Kind::label,Field::count,"Click waterfall for arrows · Left dot · Right dash · Down key · Up inverted (hold to mute) · VOX off",
             Slot::legacy_practice_help,Page::legacy_practice),
         [] {auto c=action(Command::legacy_practice_key,"Straight key · hold Space",Slot::legacy_practice_key,Page::legacy_practice);
             c.release=Command::legacy_practice_release;return c;}(),
         action(Command::legacy_practice_dot,"Dot  .",Slot::legacy_practice_dot,Page::legacy_practice),
         action(Command::legacy_practice_dash,"Dash  –",Slot::legacy_practice_dash,Page::legacy_practice),
         action(Command::legacy_practice_clear,"Clear practice",Slot::legacy_practice_clear,Page::legacy_practice),
+        [] {auto c=placed(Kind::text,Field::legacy_practice_example,"Example text",Slot::legacy_practice_example,Page::legacy_practice,
+                "Type a phrase and press Enter to play it locally. Enable Local sidetone to hear it. Click the waterfall to use the arrows for keying again.");
+            c.byte_limit=legacy::MorsePractice::example_limit;c.submit=Command::legacy_practice_transmit;return c;}(),
+        action(Command::legacy_practice_transmit,"Transmit",Slot::legacy_practice_transmit,Page::legacy_practice,
+            "Send the example to the practice waterfall. To hear it, enable Local sidetone with speakers or headphones. Keep VOX off."),
+        [] {auto c=placed(Kind::text,Field::legacy_practice_preview,"Morse code · / separates words",Slot::legacy_practice_preview,Page::legacy_practice,
+                "One space separates letters. A slash marks a seven-dot word gap.");
+            c.read_only=true;c.byte_limit=legacy::MorsePractice::example_limit*8;c.font_size=17;return c;}(),
         [] {auto c=placed(Kind::text,Field::legacy_practice_marks,"Current character",Slot::legacy_practice_marks,Page::legacy_practice);
             c.read_only=true;return c;}(),
         [] {auto c=placed(Kind::text,Field::legacy_practice_text,"From key timing",Slot::legacy_practice_text,Page::legacy_practice);
@@ -238,8 +247,8 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::text,Field::legacy_practice_decoded,"Decoded from audio",Slot::legacy_practice_decoded,Page::legacy_practice,
                 "The live signal browser listens to your generated tone even in silent practice. It may wait for more marks to estimate speed.");
             c.read_only=true;c.multiline=true;c.follow_tail=true;c.font_size=18;c.byte_limit=4096;return c;}(),
-        [] {auto c=placed(Kind::bitmap,Field::count,"Practice waterfall",Slot::legacy_practice_waterfall,Page::legacy_practice,
-                "Generated practice audio only. The red marker shows the pitch. Scroll down for older signals and up to return to live practice.");
+        [] {auto c=placed(Kind::bitmap,Field::count,"Practice waterfall · simulated audio cable",Slot::legacy_practice_waterfall,Page::legacy_practice,
+                "The practice receiver hears the tone through a simulated audio cable. The red marker shows the pitch. Scroll down for older signals.");
             c.bitmap=Bitmap::legacy_practice_waterfall;
             c.wheel_up=Command::legacy_practice_wheel_newer;c.wheel_down=Command::legacy_practice_wheel_older;return c;}(),
         [] {auto c=placed(Kind::scrollbar,Field::legacy_practice_scroll,"Practice history",Slot::legacy_practice_scroll,Page::legacy_practice,

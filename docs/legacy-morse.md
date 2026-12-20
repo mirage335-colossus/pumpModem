@@ -3,8 +3,9 @@
 The [practice page](legacy-modem.md#morse-practice) gives two independent
 readouts. The first learns straight-key timing in **Auto** (the default)
 or classifies key events at a chosen speed. The
-other uses the ordinary signal browser on the rendered 8 kHz audio,
-including inter-element gaps and the quiet tail. It receives no answer
+other uses the ordinary signal browser on the 8 kHz audio returned by the
+[simulated cable](#simulated-and-physical-loopback), including inter-element
+gaps and the quiet tail. It receives no answer
 from the key-event classifier. The [ITU timing convention](https://www.itu.int/rec/R-REC-M.1677/en)
 provides a useful starting point. Off-air recordings also include
 channel and extraction effects. See the
@@ -678,6 +679,29 @@ one hop was lost at each edge. Reject very short spikes relative to
 the fitted clock. Accepting all such short marks let noise through.
 
 ## Simulated and physical loopback
+
+For interactive practice the monitor worker runs the calibrated cable at
+48 kHz with signed 16-bit playback and capture, measured gain and shaped
+noise. Both sample-rate converters and the channel keep their state across
+successive marks and idle time. Changing the stream starts a fresh path.
+The filtered samples supply both the plot and the signal browser. The keyer
+and optional headphone output run independently of that work. Suite controls
+such as Acoustic worst leave this practice path unchanged.
+
+The typed example uses the same alphabet as the Morse transmitter and the
+[standard spacing](https://www.itu.int/rec/R-REC-M.1677-1-200910-I/en)
+of one, three and seven dots within letters, between letters and between
+words. The preview groups marks for reading. The key timer follows completed
+audio pulses. The decoder receives neither the grouping nor the selected
+speed. This lets the operator compare the example with a manual attempt.
+A [Morse tapping study](https://pmc.ncbi.nlm.nih.gov/articles/PMC6944339/)
+used audible examples and visual timing feedback for one word at several
+speeds. That task measured rhythm reproduction and leaves open how well
+practice on a particular phrase transfers to general reception.
+The [indexed summary of a 2026 observational study](https://pubmed.ncbi.nlm.nih.gov/42574304/)
+reports higher accuracy with visual cues in self-directed Morse text entry.
+Only the summary was available for this review. That association cannot
+establish that a visible translation improves unaided listening on the air.
 
 The [Morse tests](legacy-modem.md#test-the-morse-receiver) use one
 practice alphabet schedule and sidetone renderer. Live loopback scores

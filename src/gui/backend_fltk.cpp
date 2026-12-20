@@ -297,6 +297,7 @@ public:
     ~NativeEditor() override {highlight_data(nullptr,nullptr,0,0,nullptr,nullptr);buffer(nullptr);}
     std::function<void(std::string)> changed;
     std::function<void()> synchronize;
+    std::function<void()> focus_received;
     std::function<bool(bool,bool)> submit;
     std::function<void(std::size_t,std::uint64_t)> hovered;
     std::size_t byte_limit=1024*1024;
@@ -361,6 +362,7 @@ public:
         redraw();
     }
     int handle(int event) override {
+        if(event==FL_FOCUS&&focus_received)focus_received();
         if(synchronize&&(event==FL_KEYDOWN||event==FL_PASTE||event==FL_SHORTCUT||event==FL_PUSH))synchronize();
         if(hovered&&active_r()&&hover_painted_&&painted_text_revision_==cursor_end_revision_&&
            painted_text_bounds_==std::array{x(),y(),w(),h()}&&
@@ -471,6 +473,7 @@ class NativeInput : public Fl_Input {
 public:
     NativeInput():Fl_Input(0,0,1,1) {}
     std::function<void()> synchronize;
+    std::function<void()> focus_received;
     std::function<bool(bool,bool)> submit;
     std::size_t byte_limit=1024*1024;
     std::function<void(std::string)> error;
@@ -499,6 +502,7 @@ public:
         const std::string inserted(text);replace(edit.start,edit.end,inserted.c_str(),static_cast<int>(inserted.size()));return true;
     }
     int handle(int event) override {
+        if(event==FL_FOCUS&&focus_received)focus_received();
         if(event==FL_FOCUS||event==FL_UNFOCUS)redraw();
         if(synchronize&&(event==FL_KEYDOWN||event==FL_PASTE||event==FL_SHORTCUT||event==FL_PUSH))synchronize();
         if(event==FL_PASTE) {
@@ -540,6 +544,7 @@ private:
 class NativeBitmap : public Fl_Widget {
 public:
     NativeBitmap():Fl_Widget(0,0,1,1) {}
+    std::function<bool()> key_surface;
     std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t,bool)> pointer;
     std::function<void(int)> wheel;
     void set(BitmapSource source,std::uint64_t revision=0) {
@@ -550,6 +555,13 @@ public:
         Fl_Widget::resize(left,top,width,height);
     }
     int handle(int event) override {
+        // Leave the editor on a plot click, even before the first spectrum
+        // has been painted. This is independent of coordinate interaction.
+        if(event==FL_PUSH&&Fl::event_button()==FL_LEFT_MOUSE&&active_r()&&
+           Fl::event_inside(this)&&key_surface&&key_surface()) {
+            Fl::focus(this);
+            if(!pointer)return 1;
+        }
         if(event==FL_MOUSEWHEEL&&wheel&&active_r()&&Fl::event_inside(this)&&Fl::event_dy()) {
             wheel(Fl::event_dy());return 1;
         }
@@ -710,7 +722,12 @@ private:
                 native->release_keys();
             // FL_SHORTCUT is a fallback for an unhandled press, never a
             // second physical edge. Only the main window owns these keys.
-            if((event==FL_KEYDOWN||event==FL_KEYUP)&&native->key_edge&&
+            // A focused editor owns its navigation keys. Still deliver key-up
+            // edges to the keyer so a key held before focus changed is released.
+            const auto* input=dynamic_cast<NativeInput*>(Fl::focus());
+            const auto* editor=dynamic_cast<NativeEditor*>(Fl::focus());
+            const bool editing=(input&&!input->readonly())||(editor&&!editor->read_only);
+            if((event==FL_KEYUP||(event==FL_KEYDOWN&&!editing))&&native->key_edge&&
                native->key_edge(native_key_stroke(),event==FL_KEYDOWN))return 1;
             if((event==FL_KEYDOWN||event==FL_SHORTCUT)&&native->key&&native->key(native_key_stroke()))return 1;
         }
@@ -1159,6 +1176,7 @@ private:
             case ui::Kind::text:
                 if(control.multiline) {
                     b.editor=new NativeEditor;b.editor->textsize(control.font_size);b.editor->tab_nav(control.tab_navigation);
+                    if(!control.read_only)b.editor->focus_received=[this]{application.release_keys();};
                     b.editor->changed=[this,c=&control,widget=b.editor](std::string text){if(widget->visible_r()&&widget->active_r())application.edit(*c,std::move(text));};
                     b.editor->synchronize=[this,c=&control,widget=b.editor] {
                         const auto view=application.control(*c);const auto& state=view.state;
@@ -1173,6 +1191,7 @@ private:
                     b.editor->error=[this](std::string error){application.report_error(std::move(error));};
                 } else {
                     b.input=new NativeInput;b.input->textsize(control.font_size);b.input->when(FL_WHEN_CHANGED);
+                    if(!control.read_only)b.input->focus_received=[this]{application.release_keys();};
                     b.input->synchronize=[this,c=&control,widget=b.input] {
                         const auto view=application.control(*c);const auto& state=view.state;
                         widget->apply(ui::editor_text(state,view.enabled),state.text_cursor_end_revision,state.text_history_revision);
@@ -1207,6 +1226,7 @@ private:
                 b.records->activated=[this,c=&control](std::string id){application.activate_record(*c,id);};break;
             case ui::Kind::bitmap:
                 b.bitmap=new NativeBitmap;b.caption=new NativeLiteralText;b.caption->labelsize(ui::bitmap_caption_font_size);b.caption->align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE|FL_ALIGN_CLIP);
+                b.bitmap->key_surface=[this]{return application.key_edges_active();};
                 if(control.pointer_coordinates)b.bitmap->pointer=[this,c=&control](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging) {
                     application.bitmap_pointer(*c,x,y,width,height,click,revision,false,dragging);
                 };

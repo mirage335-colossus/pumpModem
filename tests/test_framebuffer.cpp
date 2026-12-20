@@ -297,6 +297,41 @@ void momentary_action() {
     require(status("Key up"),"straight key did not exit inversion");
     app.close();
 }
+void practice_example_editing() {
+    Launch launch;launch.smoke=true;Application app(launch);
+    select_legacy_without_audio(app);
+    app.toggle(ui::Field::developer_mode,true);app.navigate(ui::Page::legacy_practice);
+    framebuffer::Session session(app,false);session.resize({1600,1200,{6,18}});session.tick();
+    const auto status=[&](std::string_view value){return app.field(ui::Field::legacy_practice_status).text.starts_with(value);};
+    key(session,surface::Key::up);
+    surface::Event up;up.type=surface::Event::Type::key_up;up.key=surface::Key::up;send(session,up);
+    require(status("Key down"),"inverted key did not sound before editing");
+    const auto& primitives=session.scene().primitives;
+    const auto label=std::find_if(primitives.begin(),primitives.end(),[](const auto& p) {
+        return p.kind==surface::Primitive::Kind::text&&p.text=="Example text";
+    });
+    require(label!=primitives.end(),"practice example editor missing");
+    click(session,label->bounds.x+4,label->bounds.y+label->bounds.h+4);
+    require(status("Key up"),"focusing the example did not release inverted keying");
+    select_all(session);input(session,"AB");
+    key(session,surface::Key::left);key(session,surface::Key::space);input(session," ");
+    require(app.field(ui::Field::legacy_practice_example).text=="A B"&&status("Key up"),
+        "editing the example keyed Morse or lost the caret");
+    key(session,surface::Key::right);input(session,"C");key(session,surface::Key::up);
+    require(app.field(ui::Field::legacy_practice_example).text=="A BC"&&status("Key up"),
+        "arrow in the example engaged the practice keyer");
+    key(session,surface::Key::down);require(status("Key up"),"editor captured a straight-key press");
+    const auto& plot_items=session.scene().primitives;
+    const auto plot=std::find_if(plot_items.begin(),plot_items.end(),[](const auto& p) {
+        return p.kind==surface::Primitive::Kind::bitmap;
+    });
+    require(plot!=plot_items.end(),"practice waterfall missing");
+    click(session,plot->bounds.x+plot->bounds.w/2,plot->bounds.y+plot->bounds.h/2);
+    require(status("Key up"),"clicking the waterfall keyed Morse");
+    key(session,surface::Key::down);require(status("Key down"),"waterfall click did not restore arrow keying");
+    up.key=surface::Key::down;send(session,up);require(status("Key up"),"restored arrow did not release");
+    app.close();
+}
 void detached_monitor_scrollbar() {
     Launch launch;launch.smoke=true;Application app(launch);
     select_legacy_without_audio(app);
@@ -699,6 +734,6 @@ void mfd_operating_subset() {
 
 }
 int main() {
-    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();momentary_action();detached_monitor_scrollbar();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
+    try{authenticated_text_colors();render_and_lifetime();clipping_and_mono();growing_waterfall();copy_formats();glyphs();widget_raster();disabled_editor_presentation();pixel_interaction();momentary_action();practice_example_editing();detached_monitor_scrollbar();pixel_presets();minimal_embedding();overlay_focus_policy();popup_live_options();overlay_keyboard_scope();dropdown_chrome();fast_console_visibility();mfd_tuning_and_pages();mfd_default_size();mfd_input_and_modality();mfd_three_buttons();mfd_operating_subset();std::cout<<"Framebuffer pixel, damage, ownership, clipping, format, interaction and MFD checks passed\n";return 0;}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

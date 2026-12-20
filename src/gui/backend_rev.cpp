@@ -186,6 +186,7 @@ struct Editor : theme::RevText {
     std::uint64_t styled_revision=0;
     RevPlatform& platform;
     std::function<void(std::string)> changed;
+    std::function<void()> focus_received;
     std::function<void()> submit;
     std::function<bool(Rev::Element::Event&)> submit_event;
     std::function<void(std::string)> error;
@@ -197,7 +198,11 @@ struct Editor : theme::RevText {
         const auto focus_changed=[this](re::Event&) {
             if(!transient_text.empty()) {dirty.style=true;shared->layoutDirty=true;}
         };
-        onGainFocus(focus_changed);onLoseFocus(focus_changed);
+        onGainFocus([this,focus_changed](re::Event& event) {
+            focus_changed(event);
+            if(focus_received)focus_received();
+        });
+        onLoseFocus(focus_changed);
     }
     ~Editor() override {*alive=false;}
     void apply_transient(const std::string& value) {
@@ -461,6 +466,7 @@ struct BitmapView : theme::RevBox {
     unsigned width=0,height=0;
     std::uint64_t revision=0;
     std::function<float()> scale;
+    std::function<void()> focus_key_surface;
     std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t,bool)> pointer;
     BitmapView(re::Element* parent,bool colored,std::function<float()> dpi)
         :theme::RevBox(parent),video(new Rev::Primitives::Video(shared->canvas)),color(colored),scale(std::move(dpi)) {}
@@ -476,6 +482,7 @@ struct BitmapView : theme::RevBox {
         return true;
     }
     void mouseDown(re::Event& event) override {
+        if(event.mouse.lb&&focus_key_surface)focus_key_surface();
         if(event.mouse.lb&&send_pointer(event,true,false)) {event.propagate=false;return;}
         theme::RevBox::mouseDown(event);
     }
@@ -1272,7 +1279,10 @@ public:
         // A received list may have changed while a prompt was open. Compare
         // pointers against the current tree before dereferencing saved focus.
         if(present && target && allows_input(target)) {
-            shared->focusedText=dynamic_cast<Editor*>(target);
+            auto* editor=dynamic_cast<Editor*>(target);
+            shared->focusedText=editor;
+            if(editor&&editor->editable&&!editor->read_only)
+                application.release_keys();
             for(auto* element=target;element && element!=this;element=element->parent) {
                 element->targetFlags.focus=true;element->dirty.style=true;
             }
@@ -1355,7 +1365,9 @@ public:
             if(const auto* request=services.current())dialog_result=ui::ServiceResult{request->id,true,{},{}};
             e.propagate=false;return;
         }
-        if(!dialog && application.key_edge(key_stroke(e),true)) {e.propagate=false;return;}
+        auto* editor=dynamic_cast<Editor*>(focused_control());
+        const bool editing=editor&&editor->editable&&!editor->read_only&&allows_input(editor);
+        if(!dialog && !editing && application.key_edge(key_stroke(e),true)) {e.propagate=false;return;}
         if(e.keyboard.tab) {
             std::vector<re::Element*> stops;
             std::function<void(re::Element*)> collect=[&](re::Element* element) {
@@ -1517,6 +1529,7 @@ public:
                 case ui::Kind::label:break;
                 case ui::Kind::text:
                     b.editor=new Editor(container,c.multiline,c.byte_limit,platform,c.document_only&&c.multiline);
+                    if(!c.read_only)b.editor->focus_received=callback(lifetime,alive,[this]{application.release_keys();});
                     b.editor->hovered=callback(lifetime,alive,[this,control=&c](std::size_t offset,std::uint64_t revision){application.text_hover(*control,offset,revision);});
                     b.editor->changed=callback(lifetime,alive,[this,control=&c](std::string text){application.edit(*control,std::move(text));});
                     b.editor->error=callback(lifetime,alive,[this](std::string error){application.report_error(std::move(error));});
@@ -1555,6 +1568,14 @@ public:
                     break;
                 case ui::Kind::bitmap:
                     b.bitmap=new BitmapView(container,launch.color,callback(lifetime,alive,[this]{return details.scale;}));
+                    b.bitmap->focus_key_surface=callback(lifetime,alive,[this,control=&c,container] {
+                        // Clicking a plot returns keyboard control to a page
+                        // with key edges, after editing text on that page.
+                        auto* editor=dynamic_cast<Editor*>(focused_control());
+                        if(application.key_edges_active()&&!control->surface&&control->page==application.page()&&
+                           allows_input(container)&&editor&&editor->editable&&!editor->read_only)
+                            focus_control(nullptr);
+                    });
                     if(c.pointer_coordinates)b.bitmap->pointer=callback(lifetime,alive,[this,control=&c,container](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging) {
                         if(allows_input(container))application.bitmap_pointer(*control,x,y,width,height,click,revision,false,dragging);
                     });

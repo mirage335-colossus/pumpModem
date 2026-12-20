@@ -21,7 +21,9 @@ tabs. **Developer mode** adds **Morse practice** and **Test suites**.
 Turning it off on either page releases the key, stops playback and returns
 to **Console**. On [Morse practice](legacy-modem.md#morse-practice), the
 focused main window routes unmodified arrow presses and releases to the
-shared keyer before widget navigation. Drop repeat presses, accept a held
+shared keyer before widget navigation. Editable text keeps normal arrow
+navigation and spaces. Clicking the practice waterfall returns the arrows
+to the keyer without sending a mark or retuning. Drop repeat presses, accept a held
 key's release even if modifiers change, and cancel held and inverted keys
 on focus loss. Never install a desktop-wide shortcut. The alphabet test
 shares the practice pitch and output.
@@ -214,11 +216,16 @@ last learned speed when available. Clear discards that estimate. The speaker
 output is opt-in and separate from chat playback. Silent practice renders
 elapsed audio from the same key events. With sidetone enabled the observer
 receives the actual playback buffers. One producer at a time feeds a
-separate Legacy monitor, with its own waterfall and scroll position. Its
+separate Legacy monitor, with its own waterfall and scroll position. On
+the receiver worker the measured audio cable model processes the full
+stream, including quiet, before the browser and plot. Its
 CW detections feed only the practice page. The browser receives no speed
 or decoded letters from the key controls. Use the original end of each
 mark to place delayed characters in both practice and Live RX. Leaving
-practice releases the key and stops its monitor.
+practice releases the key and stops its monitor. **Example text** updates
+the Morse preview locally. Enter and the practice **Transmit** button play
+the example through the practice keyer, with the same opt-in sidetone.
+Keep the example, key timing, receiver output and Console draft separate.
 The radio clock controls accept
 only decoded observations. A user must hold one before requesting a write
 through the shared dated platform service.

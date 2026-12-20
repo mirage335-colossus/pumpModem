@@ -23,6 +23,21 @@ constexpr std::size_t block_size=transform_size-overlap;
 namespace fft=modem::detail::search_fft;
 using Complex=std::complex<float>;
 
+void quantize_capture(std::span<float> audio) {
+    for(auto& sample:audio)
+        sample=std::clamp(std::round(sample*32768.f),-32768.f,32767.f)/32768.f;
+}
+fast::SimulationSettings cable_settings() {
+    const auto calibration=fast::audio_cable_calibration();
+    fast::SimulationSettings settings;
+    settings.front_end=fast::SimulationFrontEnd::measured_audio_cable;
+    settings.noise_spectrum=fast::NoiseSpectrum::audio_cable;
+    settings.transmit_watts=calibration.transmit_watts;
+    settings.path_loss_db=calibration.path_loss_db;
+    settings.noise_dbm_hz=calibration.noise_dbm_hz;
+    return settings;
+}
+
 // A causal, windowed Hilbert transform. Retain the preceding input samples
 // across blocks and delay the real component equally. Source compensates
 // this processing delay before the channel sees either component.
@@ -122,6 +137,61 @@ private:
 };
 }
 
+// The fixed-clock, zero-spread cable has no propagation lookahead. The
+// channel asks for source samples in blocks and can produce exactly the
+// supplied count without treating the source as ended. Keeping all three
+// converters alive preserves filter state and the noise process across pushes.
+struct Cable::Impl {
+    audio::Resampler up{practice_rate,audio_rate},down{audio_rate,practice_rate};
+    audio::PlaybackOutput dac{audio_rate};
+    std::array<float,1024> converted{},captured{},output{};
+    std::array<std::int16_t,1024> s16{};
+    std::array<Complex,1024> source_block{};
+    std::span<const Complex> available;
+    fast::SimulationChannel channel{fast::profile(fast::Channel::wire),cable_settings(),
+        [this](std::span<Complex> out) {
+            const auto n=std::min(out.size(),available.size());
+            std::copy_n(available.begin(),n,out.begin());
+            available=available.subspan(n);
+            return n;
+        }};
+
+    void push(std::span<const float> pcm,const std::function<void(std::span<const float>)>& receive) {
+        if(!receive)throw std::invalid_argument("A loopback receiver is required");
+        while(!pcm.empty()) {
+            // Bound both resampler work and the channel source block. The
+            // latter must fit in a single channel pull.
+            const auto part=pcm.first(std::min<std::size_t>(128,pcm.size()));
+            const auto progress=up.process(part,converted);
+            pcm=pcm.subspan(progress.consumed);
+            if(!progress.consumed&&!progress.produced)
+                throw std::runtime_error("Morse playback conversion stalled");
+            const auto n=progress.produced;
+            if(!n)continue;
+            dac.pack_s16(std::span(converted).first(n),std::span(s16).first(n),1,audio::ChannelMode::left_mono);
+            for(std::size_t i=0;i<n;++i)source_block[i]={s16[i]/32768.f,0};
+            available=std::span(source_block).first(n);
+            const auto count=channel.read(std::span(captured).first(n));
+            if(count!=n||!available.empty())
+                throw std::runtime_error("Continuous cable channel stopped");
+            quantize_capture(std::span(captured).first(n));
+            auto input=std::span<const float>(captured).first(n);
+            while(!input.empty()) {
+                const auto result=down.process(input,output);
+                input=input.subspan(result.consumed);
+                if(result.produced)receive(std::span(output).first(result.produced));
+                if(!result.consumed&&!result.produced)
+                    throw std::runtime_error("Morse capture conversion stalled");
+            }
+        }
+    }
+};
+Cable::Cable():impl_(std::make_unique<Impl>()) {}
+Cable::~Cable()=default;
+void Cable::push(std::span<const float> pcm,const std::function<void(std::span<const float>)>& receive) {
+    impl_->push(pcm,receive);
+}
+
 fast::SimulationReport simulate(std::span<const float> pcm,const fast::SimulationSettings& settings,
     const std::function<void(std::span<const float>,const fast::SimulationReport&)>& receive,std::stop_token stop) {
     if(!receive)throw std::invalid_argument("A loopback receiver is required");
@@ -150,8 +220,7 @@ fast::SimulationReport simulate(std::span<const float> pcm,const fast::Simulatio
             const auto left=end-channel.report().output_samples;
             const auto count=left?channel.read(std::span(audio).first(std::min<std::uint64_t>(audio.size(),left))):0;
             if(left&&count==0&&!stop.stop_requested())throw std::runtime_error("Truncated simulation channel");
-            for(std::size_t i=0;i<count;++i)
-                audio[i]=std::clamp(std::round(audio[i]*32768.f),-32768.f,32767.f)/32768.f;
+            quantize_capture(std::span(audio).first(count));
             std::size_t consumed=0;
             do {
                 if(stop.stop_requested())return channel.report();

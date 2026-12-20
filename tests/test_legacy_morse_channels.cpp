@@ -256,9 +256,54 @@ void cancellation() {
     require(calls==1&&report.output_samples>0&&report.output_samples<sent.size()*6,
             "CW simulation did not stop promptly");
 }
+void continuous_cable() {
+    // Compare a single push with a differently fragmented stream. The two
+    // calibrated noise realizations are independent, so compare the signal
+    // and residual levels instead of requiring identical PCM.
+    Samples input(2*legacy::sample_rate);
+    constexpr double hz=700.,amplitude=.1;
+    for(std::size_t i=0;i<legacy::sample_rate;++i)
+        input[i]=static_cast<float>(amplitude*std::sin(2*std::numbers::pi*hz*i/legacy::sample_rate));
+    auto render=[&](bool fragmented) {
+        gui::audio_loopback::Cable cable;
+        Samples output;
+        constexpr std::array<std::size_t,4> sizes{7,91,23,317};
+        std::size_t part=0;
+        auto receive=[&](auto samples) {
+            require(samples.size()<=1024,"Unbounded continuous cable output");
+            output.insert(output.end(),samples.begin(),samples.end());
+        };
+        for(std::size_t pos=0;pos<input.size();) {
+            const auto n=std::min(input.size()-pos,fragmented?sizes[part++%sizes.size()]:input.size());
+            cable.push(std::span(input).subspan(pos,n),receive);
+            pos+=n;
+        }
+        return output;
+    };
+    const auto whole=render(false),pieces=render(true);
+    require(whole.size()==pieces.size()&&whole.size()<=input.size()&&whole.size()+512>input.size(),
+            "Continuous cable lost samples at block boundaries");
+    double signal=0.,difference=0.,quiet=0.;
+    std::size_t signal_n=0,quiet_n=0;
+    for(std::size_t i=512;i<whole.size();++i) {
+        require(std::isfinite(whole[i])&&std::isfinite(pieces[i]),"Nonfinite cable PCM");
+        const auto delta=static_cast<double>(whole[i])-pieces[i];
+        difference+=delta*delta;
+        if(i<legacy::sample_rate-512) {signal+=whole[i]*whole[i];++signal_n;}
+        if(i>legacy::sample_rate+512) {quiet+=whole[i]*whole[i];++quiet_n;}
+    }
+    const auto signal_rms=std::sqrt(signal/signal_n);
+    const auto quiet_rms=std::sqrt(quiet/quiet_n);
+    const auto difference_rms=std::sqrt(difference/(whole.size()-512));
+    const auto expected=amplitude*std::sqrt(fast::audio_cable_calibration().transmit_watts/2.);
+    require(std::abs(signal_rms-expected)<expected*.05,"Continuous cable changed signal gain");
+    require(quiet_rms>1.e-7&&quiet_rms<.005,"Continuous cable lost its measured noise floor");
+    require(difference_rms<.002,"Continuous cable changed across block boundaries");
+}
 }
 int main() {
     try {
+        continuous_cable();
         spread_choices();
         run(Link::cable,15,800.);
         run(Link::room,15,800.);

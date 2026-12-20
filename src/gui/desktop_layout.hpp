@@ -108,6 +108,7 @@ enum class Slot {
     legacy_practice_wpm, legacy_practice_pitch, legacy_practice_device, legacy_practice_audio,
     legacy_practice_key, legacy_practice_dot, legacy_practice_dash, legacy_practice_clear,
     legacy_practice_marks, legacy_practice_text, legacy_practice_status, legacy_practice_help,
+    legacy_practice_example, legacy_practice_preview, legacy_practice_transmit,
     legacy_console_dial, legacy_history_scroll,
     legacy_practice_decoded, legacy_practice_waterfall, legacy_practice_scroll, legacy_verification, legacy_read_labels,
     legacy_find_verified,
@@ -856,12 +857,15 @@ struct DesktopLayout {
 
         legacy_row(112,{{Slot::legacy_practice_wpm,130},{Slot::legacy_practice_pitch,125},
                     {Slot::legacy_practice_device,legacy_width-450},{Slot::legacy_practice_audio,165}});
-        out[Slot::legacy_practice_help]={margin,150,legacy_width,28};
-        out[Slot::legacy_practice_key]={margin,190,legacy_width-310,78};
-        out[Slot::legacy_practice_dot]={width-margin-300,190,145,78};
-        out[Slot::legacy_practice_dash]={width-margin-145,190,145,78};
-        out[Slot::legacy_practice_marks]={margin,300,legacy_width-180,field_height};
-        out[Slot::legacy_practice_clear]={width-margin-170,300,170,action_height};
+        out[Slot::legacy_practice_help]={margin,143,legacy_width,24};
+        out[Slot::legacy_practice_key]={margin,172,legacy_width-460,48};
+        out[Slot::legacy_practice_dot]={width-margin-450,172,130,48};
+        out[Slot::legacy_practice_dash]={width-margin-310,172,130,48};
+        out[Slot::legacy_practice_clear]={width-margin-170,172,170,48};
+        out[Slot::legacy_practice_example]={margin,246,legacy_width-180,field_height};
+        out[Slot::legacy_practice_transmit]={width-margin-170,245,170,action_height};
+        out[Slot::legacy_practice_preview]={margin,300,legacy_width-180,field_height};
+        out[Slot::legacy_practice_marks]={width-margin-170,300,170,field_height};
         const int practice_height=height-414,practice_width=(legacy_width-legacy_gap)*42/100;
         const int practice_half=(practice_height-30)/2;
         const int practice_x=margin+practice_width+legacy_gap;

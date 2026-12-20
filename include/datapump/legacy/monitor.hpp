@@ -5,6 +5,7 @@
 #include "datapump/legacy/frequencies.hpp"
 #include "datapump/legacy/sos.hpp"
 #include <chrono>
+#include <functional>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -54,6 +55,13 @@ struct MonitorSnapshot {
 class Monitor {
 public:
     Monitor();
+    // Optional 8 kHz input path for local playback. The DSP worker creates a
+    // fresh path per continuous segment and consumes its output synchronously.
+    // Never run converters or channel models in a device callback.
+    using Sink=std::function<void(std::span<const float>)>;
+    using Filter=std::function<void(std::span<const float>,const Sink&)>;
+    using FilterFactory=Filter(*)();
+    explicit Monitor(FilterFactory);
     ~Monitor();
     Monitor(const Monitor&)=delete;
     Monitor& operator=(const Monitor&)=delete;
