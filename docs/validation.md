@@ -111,6 +111,14 @@ an older modulation menu and device row. The updated check covers
 checkbox callbacks. All three native checks passed under Xvfb.
 Inspection at 880×600 and 1040×760 covered the idle desktop layouts.
 The audio-driven application test checked the alert text, tone and weight.
+It initially missed Fast airtime painting over the alert. The added
+visibility check reproduced the overlap and passed three consecutive
+runs after the fix. At 1244 pixels wide under Xvfb, the FLTK status
+area then had identical pixels for Legacy, Matrix, Fast Console and Fast
+Modem details during the alert. Switching the Fast profile changed the
+hidden estimate from 11.1 to 42.1 seconds. Legacy **Clear received**
+restored the updated estimate on return to Fast. The shared contracts
+(26/26) and eight focused GUI, terminal, framebuffer and web checks passed.
 The Rev adapter compiled with Clang 19 without a Rev runtime check.
 SOS testing used no on-air transmission, physical loopback or real
 distress recording.

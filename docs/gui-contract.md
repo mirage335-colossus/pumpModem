@@ -49,8 +49,10 @@ displayed key with `SOS` and disarms single-key quarantine. Its dB badge
 is a replay control and never grants a verification mark.
 
 Show **Legacy SOS Distress Received** in bold red in the shared header
-while the Legacy transcript holds a distress record. Preserve Matrix
-status underneath. All modem selections use that same record, consistent
+while the Legacy transcript holds a distress record. Give the alert sole
+use of the status area. Keep Fast airtime and Matrix status current so
+the selected modem can show its latest value when the alert clears.
+All modem selections use that same record, consistent
 with the cross-display principle in [IMO MSC.302(87), §7.1.2](https://wwwcdn.imo.org/localresources/en/KnowledgeCentre/IndexofIMOResolutions/MSCResolutions/MSC.302%2887%29.pdf#page=7).
 This visual notification makes no claim of bridge alarm compliance.
 Record UTC at the estimated first mark. The 64 KiB transcript trims

@@ -371,6 +371,15 @@ void distress_header() {
     fixture::suite_capture=true;
     replace_input(distress_audio());
     Application app({.simulation=true});
+    const auto& screen=ui::console_screen();
+    const auto header=std::ranges::find(screen,F::matrix_header_status,&ui::Control::field);
+    const auto airtime=std::ranges::find(screen,F::fast_airtime,&ui::Control::field);
+    const auto profile=std::ranges::find(screen,F::fast_profile,&ui::Control::field);
+    check(header!=screen.end()&&airtime!=screen.end()&&profile!=screen.end(),"Missing modem controls");
+    app.select(F::fast_mode,"fast");
+    const auto original=app.control(*airtime).label;
+    check(app.control(*airtime).visible&&!original.empty(),"Missing ordinary Fast airtime");
+    std::string updated;
     app.select(F::fast_mode,"legacy");
     app.start();
     const auto wait=[&](auto done) {
@@ -382,12 +391,16 @@ void distress_header() {
         }
     };
     wait([&]{return std::ranges::any_of(app.field(F::legacy_transcript).spans,&ui::TextSpan::sos);});
-    const auto& screen=ui::console_screen();
-    const auto header=std::ranges::find(screen,F::matrix_header_status,&ui::Control::field);
-    check(header!=screen.end(),"Missing shared distress status");
     for(const auto* modem:{"legacy","fast","matrix","legacy"}) {
         app.select(F::fast_mode,modem);app.tick();
-        if(std::string_view(modem)=="fast")app.activate(C::fast_clear_received);
+        if(std::string_view(modem)=="fast") {
+            wait([&]{return app.control(*profile).enabled;});
+            app.activate(C::fast_clear_received);
+            app.select(F::fast_profile,"wire");
+            updated=app.field(F::fast_airtime).text;
+            check(!updated.empty()&&updated!=original,"Fast airtime stopped updating during the alert");
+            check(!app.control(*airtime).visible,"Fast airtime overlaps the SOS alert");
+        }
         if(std::string_view(modem)=="matrix")app.activate(C::matrix_clear_received);
         const auto view=app.control(*header);
         const auto& state=app.field(F::matrix_header_status);
@@ -397,6 +410,9 @@ void distress_header() {
     app.activate(C::legacy_clear_received);
     check(app.field(F::legacy_transcript).text.empty()&&app.control(*header).label.empty(),
           "Clearing Legacy text left the shared distress header");
+    app.select(F::fast_mode,"fast");
+    check(app.control(*airtime).visible&&app.control(*airtime).label==updated&&
+          app.control(*header).label.empty(),"Clearing the alert did not restore current Fast airtime");
     app.select(F::fast_mode,"matrix");
     check(!app.control(*header).label.empty()&&app.control(*header).label!="Legacy SOS Distress Received",
           "Clearing the alert did not restore Matrix status");

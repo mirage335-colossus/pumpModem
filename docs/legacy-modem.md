@@ -140,8 +140,9 @@ and transmitted text** with the carrier, SNR and estimated UTC time of
 the first mark, for example `2026-12-19-12_34_56_07ms`. The final field
 is milliseconds, padded to at least two digits.
 
-The alert stays in the header across modem changes
-and through new traffic. Use **Clear received** in Legacy to remove the
+The alert replaces the transmit time or modem status beside the selector
+and stays there across modem changes and new traffic.
+Use **Clear received** in Legacy to restore the normal header and remove the
 alerts, transcript and waterfall history. Both checkbox settings stay as
 you left them. Turning **SOS Notifications** off limits new alerts and
 automatic replays to the Legacy carrier. Off-frequency calls still appear

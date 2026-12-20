@@ -584,6 +584,9 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     }
     if(declaration.kind==ui::Kind::label&&declaration.field!=ui::Field::count) {
         view.label=state.text;
+        // Fast airtime shares the header area with the latched Legacy alert.
+        if(declaration.field==ui::Field::fast_airtime&&impl_->legacy_controller.sos_alert())
+            view.visible=false;
         if(declaration.field==ui::Field::fast_status) {
             const auto& key_notice=field(ui::Field::fast_key_path).text;
             if(key_notice.starts_with("WARNING: OS-only entropy") && !view.label.starts_with("WARNING: OS-only entropy"))
