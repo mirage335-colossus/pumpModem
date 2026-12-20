@@ -70,11 +70,29 @@ void planning() {
           satellite_airtime(p,train.size(),0,2,137)==p.word_offset(137,train.size()+2)/double(p.iq_rate_hz()),
           "acquisition and quiet slots must be counted exactly once");
 }
+void waveform_tradeoff() {
+    const auto& rs=mode(44909);
+    const auto el=satellite::builtin_elements().at(rs.norad);
+    const satellite::Orbit orbit(el.line1,el.line2);
+    const auto tx=*orbit.at(1797778980.,{30.5129,-97.8187,0});
+    const auto rx=*orbit.at(1797778980.,{27.5129,-97.8187,0});
+    const auto link=satellite_link(rs,tx,rx,{});
+    const auto& p=link.plan.profile;
+    check(link.plan.fits&&p.coded_mfsk&&p.position_count()==32&&p.tone_spacing_hz()==62.5&&
+          p.fsk_rate_hz()==6.25&&std::abs(link.ten_seconds-81.92)<.001,
+          "strong RS-44 Auto quote lost its faster supported profile");
+    const auto alternate=satellite_15hz_seconds(link);
+    check(alternate&&std::abs(*alternate-262.144)<.001&&
+          satellite_link(rs,tx,rx,{}).ten_seconds==link.ten_seconds,"comparison polluted Auto cache");
+    check(!satellite_15hz_seconds(satellite_link(rs,tx,path(1000,0),{})),
+          "alternative advertised without a shared path");
+}
 }
 int main() {
     try {
         budget();
         planning();
+        waveform_tradeoff();
         std::cout<<"Satellite link checks passed\n";
         return 0;
     } catch(const std::exception& e) {

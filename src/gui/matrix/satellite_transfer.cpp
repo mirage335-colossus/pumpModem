@@ -22,6 +22,7 @@ std::optional<Legs> legs(const Orbit& orbit,Site station,Site peer,double t,Adju
 void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOpportunity op,
                    Site station,Site peer,SatelliteSettings settings) {
     const auto& mode=catalog()[op.index];
+    const auto physical=simulated_station(station,op.radius_miles);
     const auto duration=transfer.end_utc-transfer.start_utc;
     const int n=static_cast<int>(std::clamp(std::ceil(duration/5.),1.,64.));
     // Apply relative signal levels as amplitude changes in the
@@ -29,7 +30,7 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
     for(int i=0;i<n;++i) {
         const auto a=duration*i/n,b=duration*(i+1)/n;
         const auto t=transfer.start_utc+(a+b)*.5;
-        const auto actual=legs(orbit,station,peer,t,simulated_orbit_error(orbit,t));
+        const auto actual=legs(orbit,physical,peer,t,simulated_orbit_error(orbit,t));
         std::optional<double> db;
         if(actual&&simulated_relay_active(mode,t)) {
             const double level=satellite_cn0(mode,actual->up,actual->down,settings);
@@ -41,7 +42,7 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
     // Use the residual after predicted uplink and downlink corrections at
     // mid DATA, reversing the uplink sense on inverting transponders.
     const double t=(transfer.start_utc+transfer.end_utc)*.5;
-    const auto actual=legs(orbit,station,peer,t,simulated_orbit_error(orbit,t));
+    const auto actual=legs(orbit,physical,peer,t,simulated_orbit_error(orbit,t));
     const auto predicted=legs(orbit,station,peer,t,op.correction);
     if(actual&&predicted) {
         const double up=(mode.uplink_hz+op.offset)*(actual->up.range_rate_km_s-predicted->up.range_rate_km_s);
@@ -103,7 +104,7 @@ void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
     sim.path_gains_from_data=true;
     sim.path_gains=transfer.gains;
     if(std::abs(transfer.residual_hz)>31.25)
-        throw std::invalid_argument("Satellite Doppler residual exceeds the Matrix simulation range. Update predictions.");
+        throw std::invalid_argument("Satellite Doppler residual exceeds the Matrix simulation range. Check station, radius and predictions.");
     sim.common_doppler_hz=transfer.residual_hz;
 }
 }

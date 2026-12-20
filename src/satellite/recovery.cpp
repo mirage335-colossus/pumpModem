@@ -14,6 +14,12 @@ constexpr double c_km_s = 299792.458;
 constexpr double sidereal_deg_s = 360.98564736629 / 86400.0;
 constexpr double max_rate = 0.003;
 constexpr double invalid_score = 1e12;
+// Even a single above-5° RS-44 pass can last over 21 minutes. Require a
+// gap in measurements long enough to separate visits on these catalog LEOs.
+double pass_gap_seconds(const Orbit& orbit) {
+    return std::max(1800.,.4*orbit.period_seconds());
+}
+constexpr double training_rms_limit = 12, holdout_rms_limit = 15;
 
 double wrap_longitude(double x) {
     return std::remainder(x, 360.0);
@@ -155,18 +161,16 @@ Adjustment refine(const Orbit& orbit, Site site, double frequency,
     return a;
 }
 
-std::optional<Adjustment> solve(const Orbit& orbit, Site site, double frequency,
-                                const std::vector<Pass>& passes) {
-    if (passes.size() < 4) return {};
-    const std::size_t training = passes.size() - 1;
-    for (const auto& p : passes) if (!p.ready()) return {};
+std::optional<Adjustment> train_candidate(const Orbit& orbit, Site site, double frequency,
+                                           const std::vector<Pass>& passes, std::size_t training) {
     const double period = orbit.period_seconds();
     if (!std::isfinite(period) || period < 300 || period > 100000) return {};
     const double first = passes.front().middle();
     const double second = passes[1].middle();
     const double span = passes[training - 1].middle() - first;
     const double dt = second - first;
-    if (dt < 1200 || span < 2400 || dt > 60 * 86400) return {};
+    const double gap = pass_gap_seconds(orbit);
+    if (dt < gap || span < 2 * gap || dt > 60 * 86400) return {};
     const auto p1 = phase_seeds(orbit, site, frequency, passes[0], period);
     const auto p2 = phase_seeds(orbit, site, frequency, passes[1], period);
     std::vector<Seed> seeds;
@@ -199,29 +203,59 @@ std::optional<Adjustment> solve(const Orbit& orbit, Site site, double frequency,
               [](const Seed& a, const Seed& b) { return a.loss < b.loss; });
     const auto best = distinct.front().a;
     const auto train = score(orbit, site, frequency, passes, training, best);
-    if (train.rms > 12) return {};
+    if (train.rms > training_rms_limit) return {};
     for (std::size_t i = 1; i < distinct.size(); ++i) {
         const auto other = distinct[i].a;
         if (std::abs(std::remainder(other.shift_seconds - best.shift_seconds, period)) < 20 &&
             std::abs(other.rate - best.rate) * span < 20) continue;
         if (std::sqrt(distinct[i].loss) < std::max(15.0, 2 * std::sqrt(train.loss))) return {};
     }
-    // Freeze both forecasts before the last pass. The unchanged orbit gets
-    // the same freedom to estimate one constant bias from training data.
-    const auto baseline = score(orbit, site, frequency, passes, training, {});
-    std::vector<Pass> holdout{passes.back()};
-    const auto check = score(orbit, site, frequency, holdout, 1, best, train.bias);
-    if (check.rms > 15) return {};
-    if (baseline.loss < invalid_score) {
-        const auto original = score(orbit, site, frequency, holdout, 1, {}, baseline.bias);
-        if (check.rms >= original.rms) return {};
+    return best;
+}
+
+std::optional<Adjustment> solve(const Orbit& orbit, Site site, double frequency,
+                                const std::vector<Pass>& passes, std::optional<Adjustment> incumbent,
+                                unsigned holdouts) {
+    if (holdouts < 1 || holdouts > 2 || passes.size() < 3 + holdouts) return {};
+    const std::size_t training = passes.size() - holdouts;
+    for (const auto& p : passes) if (!p.ready()) return {};
+    const auto candidate = train_candidate(orbit, site, frequency, passes, training);
+    // Fit one nuisance bias per trajectory on identical training samples.
+    // Freeze both trajectory and bias across all validation groups.
+    // A good pass must not average away a failure on another pass.
+    using Errors = std::array<double, 2>;
+    const auto error = [&](Adjustment a, bool correction) {
+        Errors result{invalid_score,invalid_score};
+        const auto train = score(orbit, site, frequency, passes, training, a);
+        if (train.loss >= invalid_score || (correction && train.rms > training_rms_limit))
+            return result;
+        for (unsigned i = 0; i < holdouts; ++i)
+            result[i] = score(orbit, site, frequency, {passes[training+i]}, 1, a, train.bias).rms;
+        return result;
+    };
+    auto target = error({}, false);
+    const auto qualifies = [&](const Errors& measured, bool allow_tie) {
+        for (unsigned i = 0; i < holdouts; ++i) {
+            const bool improves = allow_tie ? measured[i] <= target[i] : measured[i] < target[i];
+            if (!improves || !(measured[i] <= holdout_rms_limit)) return false;
+        }
+        return true;
+    };
+    if (incumbent) {
+        const auto current = error(*incumbent, true);
+        if (qualifies(current, true)) target = current;
+        else incumbent.reset();
     }
+    // An ambiguous search alone does not refute a working correction.
+    // Keeping its original reference UTC prevents silently extending it.
+    if (!candidate) return incumbent;
+    if (!qualifies(error(*candidate, true), false)) return incumbent;
     // Express the same affine time shift at the latest held-out observation.
     // The freshness interval starts at validation rather than the first pass.
-    auto anchored = best;
+    auto anchored = *candidate;
     anchored.reference_utc = passes.back().samples.back().utc;
-    anchored.shift_seconds += anchored.rate * (anchored.reference_utc - best.reference_utc);
-    if (std::abs(anchored.shift_seconds) > 86400) return {};
+    anchored.shift_seconds += anchored.rate * (anchored.reference_utc - candidate->reference_utc);
+    if (std::abs(anchored.shift_seconds) > 86400) return incumbent;
     return anchored;
 }
 }
@@ -329,9 +363,9 @@ struct Recovery::Impl {
             (it != all.begin() && utc - (it - 1)->utc < 4)) return false;
         all.insert(it, {utc, rf});
         passes.clear();
+        const double separation = pass_gap_seconds(orbit);
         for (auto sample : all) {
-            if (passes.empty() || sample.utc - passes.back().samples.back().utc > 1200 ||
-                sample.utc - passes.back().samples.front().utc > 1200)
+            if (passes.empty() || sample.utc - passes.back().samples.back().utc > separation)
                 passes.emplace_back();
             passes.back().samples.push_back(sample);
             auto& p = passes.back().samples;
@@ -356,7 +390,14 @@ Recovery& Recovery::operator=(Recovery&&) noexcept = default;
 void Recovery::reset() { *impl_ = Impl{}; }
 
 void Recovery::seed(const Orbit& orbit, Site site, double frequency, double utc, double rf) {
-    impl_->store(orbit, site, frequency, utc, rf, false);
+    if (!impl_->store(orbit, site, frequency, utc, rf, false)) return;
+    // Snapshots contain measured frequencies, not a record of rejected
+    // trials. A complete restored holdout may already have been tested.
+    // Never give it another vote after a restart or gain change. A partial
+    // fourth group can still become eligible on a later live sample.
+    const auto& latest = impl_->passes.back();
+    if (latest.ready() && ready_passes() >= 4)
+        impl_->last_attempt = latest.samples.back().utc;
 }
 
 std::vector<std::pair<double, double>> Recovery::samples() const {
@@ -366,18 +407,29 @@ std::vector<std::pair<double, double>> Recovery::samples() const {
     return out;
 }
 
+std::size_t Recovery::ready_passes() const {
+    return static_cast<std::size_t>(std::ranges::count_if(impl_->passes, &Pass::ready));
+}
+
 Recovery::Fit Recovery::prepare(const Orbit& orbit, Site site, double frequency,
-                                double utc, double rf) {
+                                double utc, double rf, std::optional<Adjustment> incumbent,
+                                unsigned radius_miles) {
     if (!impl_->store(orbit, site, frequency, utc, rf, true)) return {};
     auto& d = *impl_;
-    if (d.passes.size() < 4 || !d.passes.back().ready() ||
-        (d.last_attempt >= 0 && utc - d.last_attempt < 120)) return {};
+    const auto required = required_passes(radius_miles);
+    if (d.passes.size() < required || !d.passes.back().ready() ||
+        d.passes.back().samples.front().utc <= d.last_attempt) return {};
+    if (incumbent) {
+        if (!incumbent->current(utc)) incumbent.reset();
+        else if (d.passes.back().samples.front().utc - incumbent->reference_utc <= pass_gap_seconds(orbit))
+            return {}; // Still collecting the pass that validated this correction.
+    }
     std::vector<Pass> ready;
     for (const auto& pass : d.passes) if (pass.ready()) ready.push_back(pass);
-    if (ready.size() < 4) return {};
+    if (ready.size() < required) return {};
     d.last_attempt = utc;
-    return [orbit, site, frequency, passes = std::move(ready)] {
-        return solve(orbit, site, frequency, passes);
+    return [orbit, site, frequency, passes = std::move(ready), incumbent, required] {
+        return solve(orbit, site, frequency, passes, incumbent, required - 3);
     };
 }
 

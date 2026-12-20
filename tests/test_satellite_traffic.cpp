@@ -1,9 +1,11 @@
 #include "datapump/satellite/traffic.hpp"
 #include "datapump/satellite/detector.hpp"
+#include "datapump/satellite/places.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 #include <vector>
 
@@ -39,6 +41,64 @@ void decode(const Mode& mode) {
         }
     }
     check(ft4&&ft8,"production detector did not decode simulated FT4 and FT8");
+}
+void callers(std::span<const Mode> modes) {
+    constexpr Site cedar_park{30.5129,-97.8187,0};
+    const CallerPopulation population(cedar_park),replay(cedar_park);
+    auto grid=[](Site s) {return std::pair{std::floor(s.latitude_deg),std::floor(s.longitude_deg/2)};};
+    for(unsigned m:{0u,1u,5u}) {
+        std::set<std::pair<double,double>> grids;
+        std::array<unsigned,std::size(satellite_places)> classes{};
+        for(unsigned turn=0;turn<24;++turn) {
+            const double utc=epoch+120*turn;
+            std::set<std::pair<double,double>> simultaneous;
+            for(unsigned peer=0;peer<3;++peer) {
+                const auto source=population.caller(modes[m],utc,peer);
+                check(source.id&&source.id<=std::size(satellite_places)&&
+                      source.id==replay.caller(modes[m],utc+119.999,peer).id,
+                      "caller changed within group or across replay");
+                const auto site=satellite_places[source.id-1].site;
+                check(site.latitude_deg==source.site.latitude_deg&&site.longitude_deg==source.site.longitude_deg,
+                      "uplink did not use the caller's actual town");
+                auto& seen=classes[source.id-1];
+                check(!seen||seen==peer+1,"same station changed RF profile");
+                seen=peer+1;
+                check(simultaneous.insert(grid(site)).second,"simultaneous stations shared a grid");
+                grids.insert(grid(site));
+            }
+        }
+        check(grids.size()>=12,"regional scenario repeated too few grids");
+    }
+    const CallerPopulation remote({-89.98,0,0});
+    check(!remote.caller(modes[0],epoch,0).id&&!population.caller(modes[2],epoch,0).id&&
+          !population.caller(modes[6],epoch,0).id,"sparse, GEO or historical fallback changed");
+
+    // Three scheduled stations in the first group. Only pass audio to the
+    // production detector and check the grids recovered from the FT payloads.
+    const auto& mode=modes[0];
+    Traffic traffic;
+    Detector detector;
+    std::array<float,1000> audio;
+    std::set<std::pair<double,double>> received;
+    bool ft8=false;
+    for(std::size_t i=0;i<32*8000;i+=audio.size()) {
+        const double utc=epoch+double(i)/8000;
+        TrafficFrame f{mode,utc,listening_center_hz(mode)-1500,0,0,1000,90,true,0,0};
+        f.peer=traffic_peer(mode,utc);
+        const auto source=population.caller(mode,utc,f.peer);
+        f.caller_id=source.id;
+        f.sender=source.site;
+        f.gain_db=18;
+        traffic.render(f,audio);
+        for(const auto& d:detector.push(audio,8000,utc,0)) {
+            if(d.kind==Detection::power)continue;
+            const auto expected=population.caller(mode,d.utc,traffic_peer(mode,d.utc));
+            check(d.qth&&grid(*d.qth)==grid(expected.site),"decoded grid differs from uplink location");
+            received.insert(grid(*d.qth));
+            ft8|=d.kind==Detection::ft8;
+        }
+    }
+    check(ft8&&received.size()==3,"could not recover distinct regional FT4 and FT8 grids");
 }
 void gain(const Mode& mode) {
     // Match identical noise, filter, slot and geometry, and measure sample
@@ -223,6 +283,7 @@ int main() {
               "AO-7 mode change");
         decode(modes[0]); // RS-44 includes occasional FT8.
         decode(modes[2]); // QO-100 digital segment.
+        callers(modes);
         gain(modes[0]);
         burst_levels(modes[0]);
         boundaries(modes[0]);

@@ -37,6 +37,15 @@ void leo() {
     const auto far=predict_common_passes(o,site,{-site.latitude_deg,
         std::remainder(site.longitude_deg+180.,360.),0},now,7200);
     check(far.empty(),"opposite sites cannot share this LEO pass");
+    const double expiry=now+600;
+    const Adjustment ending{100.,0,expiry-Adjustment::lifetime};
+    const auto split=predict_common_passes(o,site,site,now,7200,ending);
+    check(split.size()>=2&&split[0].end_utc<expiry&&split[0].peak_utc<expiry&&
+          split[1].start_utc==expiry&&split[1].peak_utc>=expiry,
+          "applied an expired correction across a shared pass");
+    const auto after=predict_passes(o,site,expiry,7200,ending);
+    check(!after.empty()&&std::abs(after[0].peak_utc-excellent->peak_utc)<.1,
+          "expired correction changed the next local peak");
 }
 void geo() {
     const auto o=orbit(43700);

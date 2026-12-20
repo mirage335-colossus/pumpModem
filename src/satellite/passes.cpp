@@ -40,8 +40,9 @@ double crossing(Elevation&& elevation,double a,double b,double threshold,bool ri
     return (a+b)*.5;
 }
 
-std::vector<Pass> forecast(const Orbit& orbit,Site tx,std::optional<Site> rx,
-                           double from,double horizon,Adjustment adjustment,double minimum) {
+std::vector<Pass> segment(const Orbit& orbit,Site tx,std::optional<Site> rx,
+                          double from,double horizon,Adjustment adjustment,double minimum,
+                          bool clip_start=false,bool clip_end=false) {
     std::vector<Pass> result;
     if(!valid_site(tx)||(rx&&!valid_site(*rx))||!std::isfinite(from)||
        !std::isfinite(horizon)||horizon<=0||!std::isfinite(minimum)||
@@ -63,7 +64,7 @@ std::vector<Pass> forecast(const Orbit& orbit,Site tx,std::optional<Site> rx,
     const double period=orbit.period_seconds();
     if(!std::isfinite(period)||period<=0)return result;
     const double margin=std::min(period,7200.);
-    const double begin=from-margin,finish=end+margin;
+    const double begin=clip_start?from:from-margin,finish=clip_end?end:end+margin;
     const double step=std::clamp(period/100.,15.,300.);
     const auto count=static_cast<std::size_t>(std::ceil((finish-begin)/step));
     std::vector<Sample> coarse;
@@ -109,8 +110,28 @@ std::vector<Pass> forecast(const Orbit& orbit,Site tx,std::optional<Site> rx,
         if(current->continuous) {
             current->start_utc=from;
             current->end_utc=end;
+            if(clip_start||clip_end)current->continuous=false;
         } else current->end_utc=end;
         result.push_back(*current);
+    }
+    return result;
+}
+
+std::vector<Pass> forecast(const Orbit& orbit,Site tx,std::optional<Site> rx,
+                           double from,double horizon,Adjustment a,double minimum) {
+    if(!std::isfinite(horizon)||horizon<=0)return {};
+    if((a.shift_seconds==0&&a.rate==0)||!a.current(from))
+        return segment(orbit,tx,rx,from,horizon,{},minimum);
+    // A train must stay on a single forecast. Never interpolate a crossing
+    // or estimate a peak across the change back to the parent ephemeris.
+    const double expiry=a.reference_utc+Adjustment::lifetime;
+    const double end=from+std::min(horizon,pass_forecast_seconds);
+    const bool clip=expiry<=end+7200;
+    const double last=std::min(end,std::nextafter(expiry,from));
+    auto result=segment(orbit,tx,rx,from,last-from,a,minimum,false,clip);
+    if(end>expiry) {
+        auto later=segment(orbit,tx,rx,expiry,end-expiry,{},minimum,true,false);
+        result.insert(result.end(),later.begin(),later.end());
     }
     return result;
 }

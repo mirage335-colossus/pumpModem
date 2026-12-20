@@ -8,6 +8,7 @@ struct SatelliteOpportunity {
     satellite::Pass window;
     double offset;
     satellite::Adjustment correction;
+    unsigned radius_miles=0;
 };
 struct SatelliteTransfer {
     std::size_t index;

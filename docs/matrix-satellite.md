@@ -96,7 +96,21 @@ predictions clears this history. The scrollbar does not replay audio.
 - Green map dots are centers of reported four-character Maidenhead grids
   decoded in the previous 24 hours. They indicate potential coverage. An
   FT report or free-text imitation of a grid cannot add a point. Nearby
-  stations can share a grid. Neither the grid nor satellite identity is verified.
+  stations can share a grid. Several messages from one grid refresh the same
+  dot. **Recent** lists up to six grid IDs, useful when dots overlap. Run
+  totals can include older calls. Neither the grid nor satellite identity is verified.
+
+**Matrix forecast** in a receive-only survey describes a possible link at
+the current geometry. No Matrix signal is transmitted. Read **Bd** as the
+signaling rate, **spacing** as the frequency step between adjacent tone
+centers and **span** as the distance from the first center to the last.
+Actual occupied bandwidth also depends on the pulse shape and motion.
+**Carrier search** is a separate receiver allowance. Where the same link
+and reserve admit a 15.625 Hz option, the panel compares its ten-bit duration
+without changing Auto. For example, one RS-44 forecast uses 32 positions at
+62.5 Hz for 81.9 s. The 15.625 Hz alternative uses 128 positions and needs
+262.1 s. A closer spacing can still span more spectrum or require more
+receiver work. See the [measured trade-offs](../_ref/satellite/Astra-6.3/spacing-grids-and-corrections.md).
 
 ## Try a pass without radio hardware
 
@@ -111,9 +125,10 @@ predictions clears this history. The scrollbar does not replay audio.
    omnidirectional receiver. Restore the station and gain afterward.
 3. Choose **1×, 10×, 100× or 1000×**. The clock starts at current UTC and
    defaults to a **1000× target**. **Pass and radio** shows achieved speed, simulated date,
-   receiver counts, reported grids and modeled downlink residual in Hz/s.
+   receiver counts, reported grids and modeled downlink drift in Hz/s.
    A diagonal streak can also reflect the remote station, local oscillator,
-   a sweep or interference. The residual excludes these other effects.
+   a sweep or interference. The simulated slope excludes these effects.
+   It describes one instant after tuning. It does not set Matrix tone spacing.
 4. Try **Follow beacon** for a reference or **Search bands** to sweep. Use
    **Map only** for fast travel between passes. Changing speed keeps history.
    Changing receiver setup, site, radius, gain or target can start a new
@@ -124,7 +139,12 @@ During listening, completed signal processing sets the simulation clock.
 The native worker feeds synthetic 8 kHz USB audio through the detector,
 including silence and incomplete frames. A busy pass may run well below
 the target. No simulated signal is played over the speakers, supplied to
-the serial port or used for a saved orbit correction.
+the serial port or used for a saved orbit correction. RS-44, JO-97 and AO-73
+rotate synthetic callers among regional grid squares when the catalog has
+enough locations. The scenario does not assign real operators to those places.
+Changing gain, switching between surveys or scheduling a Matrix attempt
+keeps simulated beacon learning within the same station and element set.
+Changing the radius moves the synthetic station and clears that learning.
 
 **Zero decodes with many power hits** can occur. The run counts accumulate
 across targets. One carrier can produce several hits. Voice, CW and local
@@ -144,7 +164,7 @@ complete in-band signal can be too weak, fading, drifting or overlapping.
 Both live and simulated satellite listening also search for residual
 frequency drift using the received audio. Only a verified decoder output
 can register FT evidence. A reported location needs a standard grid field.
-Try a precise site with **5 mi** for comparison. A below-horizon message
+Try **Exact site** for comparison with no simulated station displacement. A below-horizon message
 refers to the simulated receiver, which can differ from the area center.
 See the [Cedar Park comparison](../_ref/satellite/Astra-6.3/cedar-park-reception.md)
 and [regional pass tests](../_ref/satellite/Astra-6.3/region-replay-update.md).
@@ -220,9 +240,16 @@ entry cannot describe a two-leg satellite path and a shared amplifier.
 A new right-click sets a **5 mile** radius, drawn as a point. Repeat near
 the center to cycle through **10, 25, 50, 100, 250 and 500 miles**, then back
 to 5. The center stays fixed. A different location starts at 5 miles again.
-**Site radius** selects a value directly. At world scale an amber marker
+**Site radius** also offers **Exact site** outside the right-click cycle.
+Choose this only when the coordinates and height represent the actual
+station. It removes the modeled location uncertainty. Timing, oscillator and
+orbit errors still apply. A town center alone is approximate. For nonzero
+radii the simulation places the local station halfway to the edge along a
+meridian for both passive reception and the Matrix uplink. The planner
+knows only the selected center. At world scale an amber marker
 can stand in for a circle too small to draw. Use the mileage label for size.
-Save predictions to keep the center and radius. Older snapshots assume 5 miles.
+Save predictions to keep the center and radius. Snapshots without a radius
+assume 5 miles. Older versions may skip a snapshot saved with **Exact site**.
 
 The RX and TX ± values estimate how far Doppler can change across the area
 at the displayed instant. They assume a stationary operator at the same
@@ -236,6 +263,10 @@ Use a smaller area or update the station when accuracy is important.
 **Listen only** follows a likely activity frequency and visits extra
 overlapping windows in 30-second UTC dwells for large location errors.
 The starting window rotates to reduce repeated misses of periodic callers.
+With automatic USB tuning or simulation it can also visit the RS-44, FO-29
+or AO-7 CW reference for one 30 s window on approach. This requires a
+predicted pass reaching at least 10° near closest approach and the receiver
+being on that satellite. Manual dials do not switch automatically.
 A single radio can miss short bursts during those visits. The radius does not widen
 the Matrix waveform, change its carrier search or retune the transmitter to
 the edge of the disk. Reusing coordinates across an area cannot guarantee
@@ -323,10 +354,21 @@ automounted shares and redirected home directories. The snapshot contains
 station coordinates even though the on-screen path abbreviates your home.
 
 The passive recovery path can estimate a bounded local phase correction from
-candidate direct-beacon measurements over at least three training passes
-and a later validation pass. When both predictions are physically admissible,
-the correction must beat the original on the later pass after accounting for
-constant frequency bias. A snapshot keeps the original TLE and can also
+candidate direct-beacon measurements. It needs at least three training passes
+followed by **two validation passes for an area** or **one for Exact site**.
+Both the default five-mile setting and larger areas therefore need at least
+five usable passes. **Beacon** counts samples and usable passes.
+Each needs at least three samples spanning 15 s. A burst of power hits or FT
+decodes alone cannot authorize an update. Pin one relay with a direct CW
+reference and use **Follow beacon** to collect longer arcs. Longer listening
+cannot compensate for an incorrect location. The tab reports
+active corrections, rejected fits and retained prior fits. A newer fit must
+beat the admissible original forecast and any qualifying current correction
+on each validation pass after accounting for frequency bias estimated on training
+data. Reloading an already complete validation group waits for another pass
+before trying again. A retained fit keeps its original expiration. The **TLE** age always
+counts from the original element epoch, even with a validated local correction.
+A snapshot keeps the original TLE and can also
 store measurements and a validated correction. Changing the station or
 importing revised elements invalidates
 incompatible observations. Corrections expire after seven days or on

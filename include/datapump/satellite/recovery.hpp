@@ -3,6 +3,7 @@
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/orbit.hpp"
 
+#include <cstddef>
 #include <memory>
 #include <functional>
 #include <optional>
@@ -17,6 +18,11 @@ struct Adjustment {
     double shift_seconds = 0;
     double rate = 0;
     double reference_utc = 0;
+    static constexpr double lifetime = 7 * 86400.;
+    bool current(double utc) const {
+        return utc >= reference_utc - lifetime && utc < reference_utc + lifetime;
+    }
+    bool operator==(const Adjustment&) const = default;
 };
 
 // Evaluate a phase correction in the Earth-fixed frame at the actual UTC.
@@ -41,18 +47,29 @@ public:
     void reset();
 
     // Restore previously recorded measurements without starting a fit.
-    // Samples may be supplied in any order. A subsequent live observation
-    // can trigger the same validation as an uninterrupted session.
+    // Samples may be supplied in any order. A complete restored holdout
+    // is treated as already used. A partial group can still be completed.
     void seed(const Orbit&, Site, double beacon_hz, double utc,
               double received_rf_hz);
     // Chronologically sorted retained {UTC, absolute RF Hz}, at most 96.
     std::vector<std::pair<double, double>> samples() const;
+    // Pass groups with enough time coverage and samples for validation.
+    std::size_t ready_passes() const;
+    // Unknown station displacement can masquerade as a rate change.
+    // Validate against a second later pass when planning for an area.
+    static constexpr unsigned required_passes(unsigned radius_miles) {
+        return radius_miles ? 5 : 4;
+    }
 
     // Collect a live measurement and, when a new fit is due, return an
     // independent job owning its inputs. It may outlive this Recovery and
-    // be executed on a worker. Empty means no fit is due.
+    // be executed on a worker. Empty means no fit is due. Supply the
+    // current correction for this orbit and site to compare it on a later
+    // pass. A job may retain it unchanged, return a replacement, or return
+    // no correction if neither forecast survives validation.
     using Fit = std::function<std::optional<Adjustment>()>;
-    Fit prepare(const Orbit&, Site, double beacon_hz, double utc, double received_rf_hz);
+    Fit prepare(const Orbit&, Site, double beacon_hz, double utc, double received_rf_hz,
+                std::optional<Adjustment> incumbent = {}, unsigned radius_miles = 0);
 
     // Accept only measurements of a known, stable, direct beacon. RF is
     // calibrated absolute frequency, not an audio frequency. The returned

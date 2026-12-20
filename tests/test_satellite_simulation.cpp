@@ -1,4 +1,5 @@
 #include "datapump/satellite/simulation.hpp"
+#include "datapump/satellite/traffic.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -116,23 +117,102 @@ void scene() {
           "faint complete signals counted as decodes or missing traffic");
 }
 void cedar_park_pass() {
-    // Cedar Park, 21 December 2026 01:04 UTC. One automatic listening
-    // dwell includes two weak FT4 callers and a stronger RS-44 FT8 call.
+    // Cedar Park, 20 December 2026 15:04 UTC. Two callers can overlap,
+    // several calls can come from the same four-character grid.
     auto s=setup();
     s.site={30.5129,-97.8187,0};
     s.gain_db=0;s.radius_miles=5;
     s.enabled.assign(catalog().size(),true);
-    SurveyScene scene(s,1797815040.);
+    SurveyScene scene(s,1797779040.);
     for(int i=0;i<30*8;++i)scene.step();
     const auto& state=scene.state();
     const auto& rs=state.activity.at(0);
-    check(state.selection.index==0&&state.complete_visible==3&&state.complete_in_band==3&&
-          rs.in_band_ft4==2&&rs.in_band_ft8==1&&rs.below_minus20_db==2,
+    check(state.selection.index==0&&state.complete_visible==5&&state.complete_in_band==5&&
+          rs.in_band_ft4==4&&rs.in_band_ft8==1&&rs.below_minus20_db==0,
           "Cedar Park FT exposures or isolated levels");
-    check(rs.decoded_ft4==state.ft4&&rs.decoded_ft8==1&&state.ft8==1&&
+    check(rs.decoded_ft4==state.ft4&&state.ft4>=2&&rs.decoded_ft8==1&&state.ft8==1&&
+          state.locations.size()==2&&
           std::ranges::any_of(state.locations,[](const Detection& d) {
-              return d.kind==Detection::ft8&&d.qth&&d.qth->latitude_deg==32.5&&d.qth->longitude_deg==-101.;
+              return d.kind==Detection::ft8&&d.qth&&d.qth->latitude_deg==20.5&&d.qth->longitude_deg==-101.;
           }),"Cedar Park FT8 did not yield the sender's grid");
+    // At 01:04 UTC the next day the new FT8 sender is below its horizon.
+    // It cannot be counted just because the receiver sees RS-44.
+    SurveyScene missing(s,1797815040.);
+    for(int i=0;i<30*8;++i)missing.step();
+    const auto& other=missing.state().activity.at(0);
+    check(other.in_band_ft4==2&&other.below_minus20_db==1&&!other.in_band_ft8&&
+          !other.decoded_ft8,"incorrect visibility or weak-signal accounting");
+    SurveyScene rotated(s,1797828720.);
+    for(int i=0;i<300*8;++i)rotated.step();
+    const auto& pass=rotated.state();
+    check(pass.selection.index==1&&pass.locations.size()>3&&pass.ft4>pass.locations.size(),
+          "a busy JO-97 pass retained only the three fixed examples or duplicated a grid");
+    std::set<std::string> grids;
+    CallerPopulation callers(s.site);
+    for(const auto& d:pass.locations) {
+        check(d.kind==Detection::ft4&&d.qth&&grids.insert(maidenhead4(*d.qth)).second,"duplicate or unverified grid");
+        const auto& mode=catalog()[1];
+        auto matches=[&](unsigned peer) {
+            const auto tx=callers.caller(mode,d.utc,peer).site;
+            return d.qth->latitude_deg==std::floor(tx.latitude_deg)+.5&&
+                   d.qth->longitude_deg==2*std::floor(tx.longitude_deg/2)+1;
+        };
+        const auto who=traffic_peer(mode,d.utc);
+        check(matches(who)||(concurrent_caller(mode,d.utc)&&matches((who+1)%3)),"grid outside transmitting set");
+    }
+}
+void passive_learning() {
+    // Isolated 30 s receiver visits from a single older parent TLE. Only
+    // absolute audio measurements and accepted fits persist across visits.
+    auto s=setup();
+    s.site={30.5129,-97.8187,0};
+    s.gain_db=0;s.radius_miles=0;
+    s.enabled.assign(catalog().size(),true);
+    s.target=0;
+    const auto& mode=catalog()[0];
+    const auto& orbit=s.orbits.at(mode.norad);
+    check(direct_carrier(mode)&&!direct_carrier(catalog()[1])&&!direct_carrier(catalog()[2])&&
+          !direct_carrier(catalog()[5])&&!direct_carrier(catalog()[7]),"ineligible reference accepted");
+    unsigned passes=0;
+    for(double t:{1800138450.,1800145260.,1800183570.,1800190350.,1800226290.}) {
+        check(listening_reference(mode,orbit,s.site,t)&&!listening_reference(mode,orbit,s.site,t-1)&&
+              !listening_reference(mode,orbit,s.site,t+30),"reference schedule is not one approach dwell");
+        SurveyScene visit(s,t);
+        visit.step();
+        const auto& state=visit.state();
+        check(state.selection.beacon_tile&&state.selection.index==0,"Listen only left the reference untuned");
+        if(passes==4) {
+            // Fifth, untouched pass. Only the test compares to generated truth.
+            const auto nominal=*orbit.at(t,s.site);
+            const auto truth=*adjusted_position(orbit,t,s.site,simulated_orbit_error(orbit,t));
+            const auto dial=[&](Position p){return mode.beacon_hz*(1-p.range_rate_km_s/299792.458)-1550;};
+            check(std::abs(dial(nominal)-dial(truth))>50&&std::abs(state.rx_hz-dial(truth))<5,
+                  "accepted correction did not improve the next actual dial");
+        }
+        for(int i=1;i<30*8;++i)visit.step();
+        const auto& ref=state.references.at(0);
+        check(state.selection.beacon_tile&&ref.passes==++passes&&ref.samples.size()>=3*passes,
+              "beacon measurements lost at a session boundary");
+        if(passes<4)check(state.adjustments.empty(),"accepted before independent validation");
+        else check(state.adjustments.contains(mode.norad),"validated later pass did not retain an improvement");
+        if(passes==5)check(ref.result==ReferenceProgress::retained&&
+            state.adjustments.at(mode.norad).reference_utc==s.adjustments.at(mode.norad).reference_utc,
+            "beaten fit renewed the incumbent");
+        s.references=state.references;
+        s.adjustments=state.adjustments;
+    }
+    // Same parent and nominal coordinates. A 5 mi region displaces the
+    // physical receiver by about 4 km. The fit which passed after four
+    // visits failed the next independent pass. Keep it off the dial.
+    s.references.clear();s.adjustments.clear();s.radius_miles=5;
+    for(double t:{1800138450.,1800145260.,1800183570.,1800190350.,1800226290.}) {
+        SurveyScene visit(s,t);
+        for(int i=0;i<30*8;++i)visit.step();
+        check(visit.state().adjustments.empty(),"used a poorly validated regional fit");
+        s.references=visit.state().references;
+    }
+    check(s.references[0].passes==5&&s.references[0].result==ReferenceProgress::rejected,
+          "failed to challenge the regional fit on the fifth pass");
 }
 void regional_pass() {
     auto s=setup();
@@ -173,7 +253,7 @@ void ordinary_pass() {
     for(const auto& d:result.locations) {
         check(d.qth.has_value()&&d.kind==Detection::ft4,"unverified map point");
         auto at=[&](double lat,double lon){return d.qth->latitude_deg==lat&&d.qth->longitude_deg==lon;};
-        check(at(27.5,-101)||at(31.5,-101)||at(34.5,-93),"grid did not match sender");
+        check(at(32.5,-103)||at(29.5,-95)||at(28.5,-107),"grid did not match sender");
     }
 }
 void drift() {
@@ -328,6 +408,7 @@ int main() {
         selection();
         scene();
         cedar_park_pass();
+        passive_learning();
         ordinary_pass();
         regional_pass();
         drift();

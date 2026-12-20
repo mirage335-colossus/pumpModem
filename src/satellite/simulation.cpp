@@ -30,6 +30,12 @@ Adjustment simulated_orbit_error(const Orbit& orbit,double utc) {
     const double fraction=std::tanh(drift*(utc-orbit.epoch_utc())/12.);
     return {12*fraction,drift*(1-fraction*fraction),utc};
 }
+Site simulated_station(Site nominal,unsigned radius_miles) {
+    // Halfway to the edge of the disk along the meridian, toward the equator.
+    const double displacement=radius_miles*1.609344*.5/112.;
+    nominal.latitude_deg+=nominal.latitude_deg>0?-displacement:displacement;
+    return nominal;
+}
 Selection select_window(std::span<const Candidate> candidates,double utc,bool scan,
                         std::optional<std::size_t> active,double since) {
     if(candidates.empty())return {};
@@ -59,6 +65,29 @@ Selection select_window(std::span<const Candidate> candidates,double utc,bool sc
 double listening_anchor(double utc) {
     return listening_dwell_seconds*std::floor(utc/listening_dwell_seconds);
 }
+bool direct_carrier(const Mode& m) {
+    return m.beacon_hz>0 && (m.norad==44909 || m.norad==7530 || m.norad==24278);
+}
+bool listening_reference(const Mode& m,const Orbit& orbit,Site site,double utc,Adjustment a) {
+    if(!direct_carrier(m)||!std::isfinite(utc))return false;
+    // Visit once on approach, leaving the closest part for other callers.
+    // Use only the predicted range-rate crossing and a full UTC-aligned
+    // dwell. No detector, simulation clock speed or actual orbit is needed.
+    const double start=listening_anchor(utc);
+    const auto before=adjusted_position(orbit,start+60,site,a);
+    if(!before||before->range_rate_km_s>=0||before->elevation_deg<10)return false;
+    const auto after=adjusted_position(orbit,start+90,site,a);
+    return after&&after->range_rate_km_s>=0;
+}
+bool ReferenceDwell::visit(const Mode& mode,const Orbit& orbit,Site site,double utc,Adjustment a) {
+    const double anchor=listening_anchor(utc);
+    if(norad_!=mode.norad||anchor_!=anchor) {
+        norad_=mode.norad;
+        anchor_=anchor;
+        check_=listening_reference(mode,orbit,site,utc,a);
+    }
+    return check_;
+}
 double listening_offset(double hz,double utc) {
     // USB window about 1550 Hz, allowing room for a complete FT signal.
     // Step through adjacent bins around a circle, changing the starting
@@ -76,14 +105,17 @@ struct SurveyScene::Impl {
     SurveySetup config;
     SurveyState view;
     std::vector<double> last_use;
-    std::array<Site,3> senders;
+    CallerPopulation senders;
+    std::vector<Recovery> recovery;
+    ReferenceDwell dwell;
     Site receiver;
     double since=0,previous_dial=0,scan_slope=0;
     Traffic traffic,auxiliary;
     Detector detector;
     std::vector<Candidate> candidates;
     std::array<float,1000> samples{};
-    Impl(SurveySetup setup,double start):config(std::move(setup)),last_use(catalog().size()) {
+    Impl(SurveySetup setup,double start):config(std::move(setup)),last_use(catalog().size()),
+        senders(config.site),recovery(catalog().size()) {
         if(!std::isfinite(start)||start<0||config.enabled.size()!=catalog().size()||
            (config.operation!="listen"&&config.operation!="beacon"&&config.operation!="scan"))
             throw std::invalid_argument("Invalid passive simulation setup");
@@ -91,25 +123,27 @@ struct SurveyScene::Impl {
         view.evidence.resize(catalog().size());
         view.activity.resize(catalog().size());
         view.rows.reserve(spectrum_history_rows);
-        // Fixed illustrative stations around the listening site. Geography,
-        // visibility, signed uplink Doppler and the transmitted grid all use
-        // the same station for the entire duration of each call.
-        const auto nearby=[&](double lat,double lon) {
-            return Site{std::clamp(config.site.latitude_deg+lat,-89.99,89.99),
-                        std::remainder(config.site.longitude_deg+lon,360.),0};
-        };
-        senders={nearby(-2.5,-4),nearby(1.5,-2.5),nearby(4.,5.5)};
-        // The nominal site is what the receiver knows. Put the actual
-        // listener halfway to the edge of the disk along a meridian.
-        receiver=config.site;
-        const double displacement=config.radius_miles*1.609344*.5/112.;
-        receiver.latitude_deg+=receiver.latitude_deg>0?-displacement:displacement;
+        view.adjustments=std::move(config.adjustments);
+        view.references=std::move(config.references);
+        view.references.resize(catalog().size());
+        for(std::size_t i=0;i<catalog().size();++i) {
+            const auto& m=catalog()[i];
+            auto& r=view.references[i];
+            if(!direct_carrier(m)||!config.orbits.contains(m.norad)) {r={};continue;}
+            for(const auto& [t,hz]:r.samples)if(t<view.utc)
+                recovery[i].seed(config.orbits.at(m.norad),config.site,m.beacon_hz,t,hz);
+            r.samples=recovery[i].samples();
+            r.passes=recovery[i].ready_passes();
+        }
+        receiver=simulated_station(config.site,config.radius_miles);
+    }
+    Adjustment correction(int id,double t) const {
+        const auto a=view.adjustments.find(id);
+        return a!=view.adjustments.end()&&a->second.current(t)?a->second:Adjustment{};
     }
     std::optional<Position> position(std::size_t i,double t) const {
         const int id=catalog()[i].norad;
-        const auto a=config.adjustments.find(id);
-        const bool valid=a!=config.adjustments.end()&&std::abs(t-a->second.reference_utc)<=7*day;
-        return adjusted_position(config.orbits.at(id),t,config.site,valid?a->second:Adjustment{});
+        return adjusted_position(config.orbits.at(id),t,config.site,correction(id,t));
     }
     Selection select(double t) {
         candidates.clear();
@@ -147,11 +181,38 @@ struct SurveyScene::Impl {
         points.insert(std::ranges::upper_bound(points,d.utc,{},&Detection::utc),d);
         if(points.size()>64)points.erase(points.begin());
     }
+    void observe_reference(std::size_t i,double utc,double rf) {
+        const auto& m=catalog()[i];
+        auto& r=view.references[i];
+        if(!r.samples.empty()&&utc-r.samples.back().first<4)return;
+        const auto old=view.adjustments.find(m.norad);
+        const std::optional<Adjustment> prior=old==view.adjustments.end()?std::nullopt:
+            std::optional{old->second};
+        auto fit=recovery[i].prepare(config.orbits.at(m.norad),config.site,m.beacon_hz,utc,rf,prior,config.radius_miles);
+        r.samples=recovery[i].samples();
+        r.passes=recovery[i].ready_passes();
+        if(!fit)return;
+        // Run on the simulation worker, in observation order. Never pass
+        // the generation model, sender identity or synthetic offset to fit.
+        const auto result=fit();
+        if(result) {
+            r.result=prior&&prior->reference_utc==result->reference_utc?
+                ReferenceProgress::retained:ReferenceProgress::accepted;
+            view.adjustments[m.norad]=*result;
+        } else {
+            r.result=ReferenceProgress::rejected;
+            view.adjustments.erase(m.norad);
+        }
+    }
     void receive(std::size_t i,double t) {
         const auto& m=catalog()[i];
         const auto p=position(i,t),next=position(i,t+step_seconds);
         if(!p||!next){boundary();return;}
-        const bool scan=config.operation=="scan",beacon=config.operation=="beacon";
+        const auto& orbit=config.orbits.at(m.norad);
+        const bool scan=config.operation=="scan";
+        if(config.operation=="listen")
+            view.selection.beacon_tile=dwell.visit(m,orbit,config.site,t,correction(m.norad,t));
+        const bool beacon=config.operation=="beacon"||(!scan&&view.selection.beacon_tile);
         const double base=beacon?m.beacon_hz:listening_center_hz(m);
         const auto& choice=view.selection;
         const double down=scan?(choice.beacon_tile?scan_beacon_hz(m,choice.tile_time):
@@ -160,7 +221,7 @@ struct SurveyScene::Impl {
         // an instantaneous error estimate must not cut a burst in half.
         const auto anchor=config.operation=="listen"?position(i,listening_anchor(t)):p;
         const auto error=region_bounds(anchor?*anchor:*p,config.radius_miles).rate_error_km_s*base/light;
-        const double offset=config.operation=="listen"?listening_offset(error,t):0.;
+        const double offset=config.operation=="listen"&&!beacon?listening_offset(error,t):0.;
         const double dial=scan?down-1500:base*(1-p->range_rate_km_s/light)-1550+offset;
         const double accel=(next->range_rate_km_s-p->range_rate_km_s)/step_seconds;
         const double slew=-down*accel/light;
@@ -170,7 +231,6 @@ struct SurveyScene::Impl {
 
         // The transmitter follows its own orbit solution. The receiver's
         // optional empirical correction is never applied to synthetic truth.
-        const auto& orbit=config.orbits.at(m.norad);
         const bool historical=m.norad==24278&&config.target==i&&config.operation=="listen";
         const auto peer=traffic_peer(m,t,historical);
         const auto error_model=config.aging?simulated_orbit_error(orbit,t):Adjustment{};
@@ -185,13 +245,14 @@ struct SurveyScene::Impl {
         const double if_hz=m.norad==43700?144e6:down;
         const double oscillator_hz=if_hz*1e-6*(.045+.005*std::sin(t/120.));
         const auto render=[&](Traffic& channel,unsigned who,bool extra,std::span<float> out) {
-            const auto sender=senders[who];
+            const auto caller=senders.caller(m,t,who);
+            const auto sender=caller.site;
             const auto tx=actual(t,sender),tx_next=actual(t+step_seconds,sender);
             if(!tx||!tx_next)return false;
             const auto frame=channel.render({m,t,dial+oscillator_hz,rx->range_rate_km_s,rx_accel,
                 rx->range_km,rx->elevation_deg,tx->elevation_deg>=0,tx->range_rate_km_s,
                 (tx_next->range_rate_km_s-tx->range_rate_km_s)/step_seconds,scan?0:slew,
-                historical,sender,who,config.gain_db,tx->range_km,extra},out);
+                historical,sender,who,config.gain_db,tx->range_km,extra,caller.id},out);
             view.complete_visible+=frame.complete;
             view.complete_in_band+=frame.in_band;
             if(frame.in_band) {
@@ -220,6 +281,8 @@ struct SurveyScene::Impl {
             const bool reference=m.beacon_hz&&d.kind==Detection::power&&
                 std::abs(rf-m.beacon_hz*(scan?1.:q))<=(scan?m.beacon_hz*30e-6+500:500.);
             if(!relay&&!reference)continue;
+            if(reference&&direct_carrier(m)&&(beacon||(scan&&choice.beacon_tile)))
+                observe_reference(i,d.utc,rf);
             if(d.kind==Detection::ft4) {++view.ft4;++view.activity[i].decoded_ft4;}
             else if(d.kind==Detection::ft8) {++view.ft8;++view.activity[i].decoded_ft8;}
             else ++view.power;

@@ -2,7 +2,7 @@
 
 20 December 2026 · Local geographic reference for the [Satellite tab](../../../docs/matrix-satellite.md).
 
-The [compiled table](../../../src/gui/matrix/satellite_places.hpp) has 654 distinct labels in 235 countries and territories, with 517 combinations of country and region. It includes all 50 US states and the District of Columbia, all Canadian provinces and territories and the original ten shortcuts. This is a selection of useful map starting points. It is neither an exhaustive gazetteer nor a ranking of cities by population or technical employment.
+The [compiled table](../../../include/datapump/satellite/places.hpp) has 654 distinct labels in 235 countries and territories, with 517 combinations of country and region. It includes all 50 US states and the District of Columbia, all Canadian provinces and territories and the original ten shortcuts. This is a selection of useful map starting points. It is neither an exhaustive gazetteer nor a ranking of cities by population or technical employment.
 
 ## Why these points
 

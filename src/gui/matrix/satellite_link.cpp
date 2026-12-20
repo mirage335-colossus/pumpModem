@@ -13,23 +13,24 @@ namespace {
 double leg_loss(double hz,const satellite::Position& p) {
     return satellite::path_loss_db(hz,p.range_km,p.elevation_deg);
 }
-matrix::LinkPlan cached_plan(const matrix::LinkInputs& in) {
+matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::Waveform> waveform={}) {
     // A full Auto search costs roughly a millisecond on the desktop. Forecasts
     // and moving readouts revisit the same conservative bins many times. Only
-    // these four inputs vary, and all string views refer to static literals.
+    // these four inputs and the requested waveform vary.
     struct Quote {
         double dbm,loss,reserve,carrier;
+        std::optional<matrix::Waveform> waveform;
         matrix::LinkPlan plan;
     };
     static thread_local std::deque<Quote> quotes;
     for(const auto& q:quotes)
         if(q.dbm==in.transmit_dbm&&q.loss==in.path_loss_db&&q.reserve==in.reserve_db&&
-           q.carrier==*in.carrier_hz)return q.plan;
+           q.carrier==*in.carrier_hz&&q.waveform==waveform)return q.plan;
     matrix::Profile base;
     base.address_mode=matrix::AddressMode::utc;
-    auto plan=matrix::plan_link(in,base);
+    auto plan=matrix::plan_link(in,base,waveform);
     if(quotes.size()>=128)quotes.pop_front();
-    quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,plan});
+    quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,waveform,plan});
     return plan;
 }
 }
@@ -88,5 +89,18 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
         result.ten_seconds=satellite_airtime(p,1,repeats);
     }
     return result;
+}
+std::optional<double> satellite_15hz_seconds(const SatelliteLink& quote) {
+    if(!quote.plan.fits||quote.plan.profile.tone_spacing_hz()<=15.625||!quote.inputs.carrier_hz)return {};
+    matrix::LinkPlan plan;
+    try {
+        plan=cached_plan(quote.inputs,matrix::Waveform::mid_15);
+    } catch(const std::invalid_argument&) {
+        // An unavailable comparison must never interrupt the active survey.
+        return {};
+    }
+    const auto& p=plan.profile;
+    if(!plan.fits||p.tone_spacing_hz()!=15.625||plan.margin_db<quote.inputs.reserve_db)return {};
+    return satellite_airtime(p,1,p.wide_eme_capture&&p.eme_rolling_waveform()?plan.recommended_lead_in_repeats:0);
 }
 }

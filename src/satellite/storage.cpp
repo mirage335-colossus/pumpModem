@@ -61,7 +61,7 @@ void validate_site(const Site& s) {
 }
 
 bool valid_radius(unsigned radius) {
-    return std::find(region_miles.begin(), region_miles.end(), radius) != region_miles.end();
+    return radius == 0 || std::find(region_miles.begin(), region_miles.end(), radius) != region_miles.end();
 }
 
 void validate_adjustment(const Adjustment& a) {
@@ -146,12 +146,14 @@ Predictions parse_snapshot(std::string_view text) {
             if (radius_seen || !(in >> value) || (in >> extra))
                 invalid("Invalid or duplicate station radius");
             unsigned radius = 0;
-            for (char c : value) {
+            // A deliberately selected point must be distinguishable from
+            // an invalid zero in a legacy file.
+            if (value != "exact") for (char c : value) {
                 if (c < '0' || c > '9' || radius > 500)
                     invalid("Invalid station radius");
                 radius = radius * 10 + static_cast<unsigned>(c - '0');
             }
-            if (!valid_radius(radius)) invalid("Invalid station radius");
+            if ((!radius && value != "exact") || !valid_radius(radius)) invalid("Invalid station radius");
             p.radius_miles = radius;
             radius_seen = true;
         } else if (tag == "TLE") {
@@ -232,7 +234,7 @@ std::string serialize(const Predictions& p) {
         out << "SITE " << p.site->latitude_deg << ' ' << p.site->longitude_deg
             << ' ' << p.site->altitude_m << '\n';
     }
-    out << "RADIUS " << p.radius_miles << '\n';
+    out << "RADIUS " << (p.radius_miles ? std::to_string(p.radius_miles) : "exact") << '\n';
     for (const auto& [id, e] : p.elements) {
         if (validated_id(e.line1, e.line2) != id) invalid("Satellite ID does not match TLE");
         out << "TLE " << id << '\n' << e.line1 << '\n' << e.line2 << '\n';

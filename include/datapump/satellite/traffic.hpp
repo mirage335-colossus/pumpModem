@@ -2,11 +2,16 @@
 
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/orbit.hpp"
+#include <array>
 #include <memory>
 #include <span>
+#include <string>
+#include <vector>
 
 namespace datapump::satellite {
 
+// Four-character grid containing the station, or empty for an invalid site.
+std::string maidenhead4(Site);
 // Spacecraft-frame RF center of the diagnostic receive window.
 double listening_center_hz(const Mode&);
 // Index of the active caller, constant for a complete scheduled transmission.
@@ -18,6 +23,22 @@ bool concurrent_caller(const Mode&,double utc);
 bool simulated_relay_active(const Mode&,double utc);
 // Require uninterrupted simulated service for [utc, utc + duration).
 bool simulated_relay_covers(const Mode&,double utc,double duration);
+
+struct Caller {
+    Site site;
+    unsigned id; // Stable synthetic identity. Zero selects the fixed example for this peer.
+};
+
+// The generator can look up the same station at any point in a two-minute
+// traffic cycle. Both the relayed waveform and the uplink geometry use it.
+class CallerPopulation {
+public:
+    explicit CallerPopulation(Site listener);
+    Caller caller(const Mode&,double utc,unsigned peer) const;
+private:
+    std::array<Site,3> fallback_;
+    std::array<std::vector<Caller>,3> nearby_,distant_;
+};
 
 // All dials are true RF in Hz. Rates are positive for recession. The geometry
 // and dial describe the start of the block and may vary linearly within it.
@@ -41,6 +62,7 @@ struct TrafficFrame {
     double gain_db=0; // Receive antenna gain toward the satellite in dBi.
     double uplink_range_km=0; // Zero uses the reference uplink.
     bool auxiliary=false; // Additional relayed signal, no second noise or beacon.
+    unsigned caller_id=0; // Synthetic identity, independent of the RF profile.
 };
 
 // Offline synthetic 8 kHz USB receiver audio. The UTC sample grid determines

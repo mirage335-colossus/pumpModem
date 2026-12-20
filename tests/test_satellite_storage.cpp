@@ -124,7 +124,7 @@ void radii() {
     require(p.radius_miles == 5, "Default station radius");
     p.site = Site{40, -78, 123.5};
     p.observations[44909] = {{435605000, 1700000000, 435605100}};
-    for (unsigned radius : {5u, 10u, 25u, 50u, 100u, 250u, 500u}) {
+    for (unsigned radius : {0u, 5u, 10u, 25u, 50u, 100u, 250u, 500u}) {
         p.radius_miles = radius;
         save_predictions(tmp.path, p, 1700000000);
         const auto restored = load_latest(tmp.path);

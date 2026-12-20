@@ -1,4 +1,5 @@
 #include "datapump/satellite/recovery.hpp"
+#include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
 
 #include <algorithm>
@@ -51,6 +52,50 @@ void scan() {
           scan_beacon_hz(m,std::numeric_limits<double>::quiet_NaN())==0,
           "missing beacon or invalid time");
 }
+void compare_incumbent(const Orbit& orbit, Site site, Adjustment truth,
+                       const std::vector<std::pair<double,double>>& samples, double previous) {
+    const auto [at, rf] = samples.back();
+    const auto anchored = [&](double utc) {
+        return Adjustment{truth.shift_seconds + truth.rate * (utc - truth.reference_utc),
+                          truth.rate, utc};
+    };
+    const auto trial = [&](std::optional<Adjustment> prior, double frequency = beacon) {
+        const auto measured = [&](double hz) { return (hz - 42) * (frequency / beacon) + 42; };
+        Recovery r;
+        for (const auto& [utc, hz] : samples)
+            if (utc < at) r.seed(orbit, site, frequency, utc, measured(hz));
+        check(r.ready_passes() == 3, "premature ready pass");
+        auto fit = r.prepare(orbit, site, frequency, at, measured(rf), prior);
+        check(r.ready_passes() == 4, "missing ready holdout");
+        return fit;
+    };
+    // Identical training and holdout samples, only the prior differs.
+    const auto exact = anchored(previous);
+    const auto keep = trial(exact);
+    check(bool(keep), "no later validation of incumbent");
+    const auto retained = keep();
+    check(retained && retained->reference_utc == exact.reference_utc &&
+          retained->rate == exact.rate && retained->shift_seconds == exact.shift_seconds,
+          "replaced or refreshed an unbeaten forecast");
+    auto poorer = exact;
+    poorer.shift_seconds += .25;
+    const auto improve = trial(poorer);
+    const auto better = improve ? improve() : std::nullopt;
+    check(better && better->reference_utc == at, "failed to improve a poorer forecast");
+    check(!trial(anchored(at - 15)), "reused a pass that validated the incumbent");
+    const auto stale = trial(anchored(at - 8 * 86400));
+    const auto refreshed = stale ? stale() : std::nullopt;
+    check(refreshed && refreshed->reference_utc == at, "expired correction blocked fresh fit");
+
+    // At a synthetic 10 m carrier, several phase alternatives lie within
+    // the ambiguity gate. The same observations still test a known track.
+    const auto ambiguous = trial({}, 29500000);
+    check(ambiguous && !ambiguous(), "accepted an ambiguous phase solution");
+    const auto verify = trial(exact, 29500000);
+    const auto valid = verify ? verify() : std::nullopt;
+    check(valid && valid->reference_utc == exact.reference_utc,
+          "ambiguous new search erased a verified forecast");
+}
 void recovery() {
     Orbit orbit(line1, line2);
     Site site{40,-78,0};
@@ -81,7 +126,9 @@ void recovery() {
                 const double rf=beacon*(1-q->range_rate_km_s/c)+42;
                 // Four mutually consistent passes, then a conflicting one.
                 // A single fresh observation must not erase a validated fit.
-                auto validate=inconsistent.prepare(orbit,site,beacon,at,rf+(passes==4?400:0));
+                std::optional<Adjustment> prior;
+                if (forecast.adjustments.contains(44909)) prior=forecast.adjustments.at(44909);
+                auto validate=inconsistent.prepare(orbit,site,beacon,at,rf+(passes==4?400:0),prior);
                 if(validate) {
                     auto candidate=validate();
                     const bool changed=forecast.finish_validation(44909,candidate);
@@ -104,6 +151,7 @@ void recovery() {
                     if (!detached) {
                         detached=restored.prepare(orbit,site,beacon,at,rf);
                         if(detached) {
+                            compare_incumbent(orbit,site,truth,restored.samples(),saved.back().first);
                             holdout_utc=at;
                             restored.reset();
                         }
@@ -141,10 +189,11 @@ void better_baseline() {
     // than the phase fit, even though both meet the absolute error gates.
     Orbit orbit(line1,line2);
     Site site{40,-78,0};
-    Recovery r;
+    Recovery r, with_prior;
     int passes=0,training=0;
     double sum=0;
-    Recovery::Fit fitted;
+    Recovery::Fit fitted, compared;
+    Adjustment prior{.15,0,orbit.epoch_utc()};
     for(double t=orbit.epoch_utc()+86400;passes<4&&t<orbit.epoch_utc()+10*86400;t+=60) {
         auto p=orbit.at(t,site);
         if(!p||p->elevation_deg<15)continue;
@@ -159,13 +208,16 @@ void better_baseline() {
                 rf=beacon*(1-shifted->range_rate_km_s/c)+42;
                 sum+=rf-ideal;
                 ++training;
+                prior.reference_utc=at;
             } else rf=ideal+sum/training+.01*(j%2?1:-1);
             if(auto fit=r.prepare(orbit,site,beacon,at,rf))fitted=std::move(fit);
+            if(auto fit=with_prior.prepare(orbit,site,beacon,at,rf,prior))compared=std::move(fit);
         }
         ++passes;
         t+=1800;
     }
     check(fitted&&!fitted(),"accepted a phase fit worse than the original forecast");
+    check(compared&&!compared(),"kept an incumbent worse than the original forecast");
 }
 void false_association() {
     Orbit orbit(line1,line2);
@@ -187,6 +239,88 @@ void false_association() {
     }
     check(passes>=4 && !accepted,"reject unrelated frequency tracks");
 }
+void long_passes() {
+    const auto el=builtin_elements().at(44909);
+    Orbit orbit(el.line1,el.line2);
+    Site site{30.5129,-97.8187,0};
+    Recovery r;
+    // Early and late measurements on each of two long RS-44 passes.
+    // Formerly the 20 minute cut split both into two independent visits.
+    for (double rise : {1797821084.,1797989931.}) {
+        for (double offset : {10.,18.,26.,1240.,1248.,1256.}) {
+            const double t=rise+offset;
+            const auto p=adjusted_position(orbit,t,site,{5,0,t});
+            check(p&&p->elevation_deg>0,"missing long-pass visibility");
+            const auto rf=435605000.*(1-p->range_rate_km_s/299792.458);
+            check(!r.prepare(orbit,site,435605000.,t,rf),"two physical passes authorized a fit");
+        }
+    }
+    check(r.ready_passes()==2,"counted one long pass twice");
+}
+void restored_rejection() {
+    const auto el=builtin_elements().at(44909);
+    Orbit orbit(el.line1,el.line2);
+    Site site{30.5129,-97.8187,0};
+    Recovery original,resumed;
+    const auto sample=[&](Recovery& r,double t,double error) {
+        const auto p=adjusted_position(orbit,t,site,{5,0,t});
+        return r.prepare(orbit,site,435605000.,t,435605000.*(1-p->range_rate_km_s/299792.458)+42+error);
+    };
+    Recovery::Fit first;
+    for(double start:{1800138450.,1800145260.,1800183570.,1800190350.})
+        for(double dt:{0.,8.,16.})
+            first=sample(original,start+dt,start==1800190350.?400:0);
+    check(first&&!first(),"missing rejected holdout");
+    const auto stored=original.samples();
+    for(auto it=stored.rbegin();it!=stored.rend();++it)
+        resumed.seed(orbit,site,435605000.,it->first,it->second);
+    check(!sample(original,1800190374.,400)&&!sample(resumed,1800190374.,400),
+          "restart allowed a second fit on a rejected holdout");
+    for(double dt:{0.,8.,16.})first=sample(resumed,1800226290.+dt,0);
+    check(bool(first),"restored rejection blocked the next physical pass");
+}
+void regional_validation() {
+    const auto tle=builtin_elements().at(44909);
+    Orbit orbit(tle.line1,tle.line2);
+    const Site center{30.5129,-97.8187,0};
+    auto trial=[&](Site actual,int corrupt) {
+        Recovery r;
+        Recovery::Fit fit;
+        int visit=0;
+        for(double t:{1800138450.,1800145260.,1800183570.,1800190350.,1800226290.}) {
+            ++visit;
+            for(double dt:{0.,8.,16.,24.}) {
+                const auto p=adjusted_position(orbit,t+dt,actual,simulated_orbit_error(orbit,t+dt));
+                const double rf=beacon*(1-p->range_rate_km_s/c)+42+(visit==corrupt?20:0);
+                auto job=r.prepare(orbit,center,beacon,t+dt,rf,{},5);
+                if(job) {
+                    check(visit==5&&!fit,"early or repeated regional validation");
+                    fit=std::move(job);
+                }
+            }
+        }
+        check(bool(fit),"no regional attempt after five eligible visits");
+        Recovery restored;
+        for(const auto& [t,rf]:r.samples())restored.seed(orbit,center,beacon,t,rf);
+        check(!restored.prepare(orbit,center,beacon,1800226322.,beacon,{},5),
+              "restarted a completed regional comparison");
+        return fit();
+    };
+    // Geographic uncertainty need not defeat a real improvement. Check
+    // small displacements in each axis, independent of the simulated disk.
+    for(Site actual: {Site{center.latitude_deg+.003,center.longitude_deg,0},
+                      Site{center.latitude_deg,center.longitude_deg+.003,0}}) {
+        const auto fit=trial(actual,0);
+        check(fit&&fit->reference_utc==1800226306.,"lost a valid regional correction");
+        const double later=1800233070.;
+        const auto physical=adjusted_position(orbit,later,actual,simulated_orbit_error(orbit,later));
+        const auto predicted=adjusted_position(orbit,later,center,*fit);
+        check(std::abs(predicted->range_rate_km_s-physical->range_rate_km_s)*beacon/c<10,
+              "regional fit lost the next independent pass");
+    }
+    // One 20 Hz error can be hidden by pooling two equal-sized holdouts.
+    check(!trial(center,4)&&!trial(center,5),"failed validation pass hidden by averaging or refitting");
+}
 void persistence() {
     Orbit orbit(line1,line2);
     Site site{40,-78,0};
@@ -198,15 +332,16 @@ void persistence() {
     auto samples=r.samples();
     check(samples.size()==96 && std::is_sorted(samples.begin(),samples.end()),
           "bounded chronological retained samples");
+    check(r.ready_passes()==6, "bounded ready pass count");
     check(!r.observe(orbit,site,beacon,samples.back().first,beacon),
           "duplicate live input");
     r.seed(orbit,{41,-78,0},beacon,t,beacon);
-    check(r.samples().size()==1,"changed site resets history");
+    check(r.samples().size()==1 && r.ready_passes()==0,"changed site resets history");
     r.reset();
     check(r.samples().empty(),"reset clears persisted samples");
 }
 }
 int main() {
-    try { scan(); recovery(); better_baseline(); false_association(); persistence(); std::cout << "Satellite recovery checks passed\n"; }
+    try { scan(); recovery(); better_baseline(); false_association(); long_passes(); restored_rejection(); regional_validation(); persistence(); std::cout << "Satellite recovery checks passed\n"; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

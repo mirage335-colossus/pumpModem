@@ -1,8 +1,10 @@
 #include "datapump/satellite/traffic.hpp"
 #include "datapump/satellite/path_loss.hpp"
+#include "datapump/satellite/places.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -30,6 +32,18 @@ std::uint64_t hash(std::uint64_t x) {
 }
 double uniform(std::uint64_t x) {return double(hash(x)>>11)*0x1p-53;}
 double wrap(double x,double period) {return x-period*std::floor(x/period);}
+int grid_index(Site site) {
+    const int lon=std::min(179,static_cast<int>((site.longitude_deg+180)/2));
+    const int lat=std::min(179,static_cast<int>(site.latitude_deg+90));
+    return lat*180+lon;
+}
+double distance_km(Site a,Site b) {
+    constexpr double rad=std::numbers::pi/180;
+    const double lat=std::sin((a.latitude_deg-b.latitude_deg)*rad/2);
+    const double lon=std::sin((a.longitude_deg-b.longitude_deg)*rad/2);
+    const double h=lat*lat+std::cos(a.latitude_deg*rad)*std::cos(b.latitude_deg*rad)*lon*lon;
+    return 2*6371.*std::asin(std::sqrt(std::clamp(h,0.,1.)));
+}
 bool finite(const TrafficFrame& f) {
     return std::isfinite(f.utc)&&std::abs(f.utc)<1e11&&std::isfinite(f.dial_hz)&&
       std::isfinite(f.downlink_rate_km_s)&&std::isfinite(f.downlink_accel_km_s2)&&
@@ -136,6 +150,61 @@ double digital_peak(const TrafficFrame& f,double fixed_peak,double reference_up)
 }
 }
 
+std::string maidenhead4(Site site) {
+    if(!(std::abs(site.latitude_deg)<=90&&std::abs(site.longitude_deg)<=180))return {};
+    const int index=grid_index(site),lon=index%180,lat=index/180;
+    return {char('A'+lon/10),char('A'+lat/10),char('0'+lon%10),char('0'+lat%10)};
+}
+
+CallerPopulation::CallerPopulation(Site listener) {
+    const auto nearby=[&](double lat,double lon) {
+        return Site{std::clamp(listener.latitude_deg+lat,-89.99,89.99),
+                    std::remainder(listener.longitude_deg+lon,360.),0};
+    };
+    fallback_={nearby(-2.5,-4),nearby(1.5,-2.5),nearby(4.,5.5)};
+    // One station per four-character grid. Use the actual town for the
+    // uplink, not the decoded grid center. The preset list is illustrative
+    // and does not imply that any real operator was active at these sites.
+    std::bitset<180*180> used;
+    std::array<std::vector<Caller>,2> bands;
+    unsigned id=0;
+    for(const auto& city:satellite_places) {
+        ++id;
+        const double km=distance_km(listener,city.site);
+        const auto grid=grid_index(city.site);
+        if(!(km>=200&&km<=1600)||used[grid])continue;
+        used.set(grid);
+        bands[km>=700].push_back({city.site,id});
+    }
+    if(used.count()<3)return;
+    // Interleave regions independently of the catalog's country order.
+    // Each station retains the same power and tracking class across calls.
+    unsigned n=0;
+    for(std::size_t i=0;i<bands.size();++i) {
+        auto& band=bands[i];
+        std::ranges::sort(band,{},[](const Caller& c){return hash(c.id);});
+        auto& population=i==0?nearby_:distant_;
+        for(const auto& station:band)population[n++%3].push_back(station);
+    }
+}
+
+Caller CallerPopulation::caller(const Mode& mode,double utc,unsigned peer) const {
+    peer%=3;
+    const auto& near=nearby_[peer];
+    const auto& far=distant_[peer];
+    if((near.empty()&&far.empty())||!(utc>=0&&utc<1e11)||
+       (mode.norad!=44909&&mode.norad!=43803&&mode.norad!=39444))
+        return {fallback_[peer],0};
+    // The 120 s scene leaves a quiet guard before the next group. Stagger
+    // the more distant participant between the three classes. The 2:1 mix
+    // is a scenario choice, independent of path quality and decoder output.
+    const auto turn=static_cast<std::uint64_t>(utc/120)+mode.norad+peer;
+    if(near.empty())return far[turn%far.size()];
+    if(far.empty())return near[turn%near.size()];
+    if(turn%3==2)return far[turn/3%far.size()];
+    return near[(2*(turn/3)+turn%3)%near.size()];
+}
+
 unsigned traffic_peer(const Mode& mode,double utc,bool historical) {
     const auto s=slot(mode,historical,utc);
     return static_cast<unsigned>(wrap(std::floor(s.start/7.5),3));
@@ -224,17 +293,23 @@ struct Traffic::Impl {
     std::vector<IQ> symbols;
     Signal encoded=Signal::quiet;
     Site sender;
-    unsigned peer=0;
+    unsigned peer=0,caller_id=0;
     void encode(const TrafficFrame& f,Signal kind) {
-        if(kind==encoded&&peer==f.peer&&sender.latitude_deg==f.sender.latitude_deg&&
+        if(kind==encoded&&peer==f.peer&&caller_id==f.caller_id&&sender.latitude_deg==f.sender.latitude_deg&&
            sender.longitude_deg==f.sender.longitude_deg)return;
         constexpr const char* calls[]={"K1ABC","W2XYZ","N3DEF"};
-        const int lon=std::min(179,static_cast<int>((f.sender.longitude_deg+180)/2));
-        const int lat=std::min(179,static_cast<int>(f.sender.latitude_deg+90));
-        const std::string grid{char('A'+lon/10),char('A'+lat/10),char('0'+lon%10),char('0'+lat%10)};
+        std::string call=calls[f.peer%3];
+        if(f.caller_id) {
+            // One-letter synthetic prefix. The FT codec expands two-letter
+            // prefixes starting with Q to the special 3X series on decode.
+            static_assert(std::size(satellite_places)<=26*26*26);
+            const auto id=f.caller_id-1;
+            call={'Q','0',char('A'+id/676%26),char('A'+id/26%26),char('A'+id%26)};
+        }
+        const auto grid=maidenhead4(f.sender);
         const auto mode=kind==Signal::ft4?legacy::Mode::ft4:legacy::Mode::ft8;
-        symbols=legacy::ftx_baseband(mode,std::string("CQ ")+calls[f.peer%3]+" "+grid);
-        sender=f.sender;peer=f.peer;encoded=kind;
+        symbols=legacy::ftx_baseband(mode,"CQ "+call+" "+grid);
+        sender=f.sender;peer=f.peer;caller_id=f.caller_id;encoded=kind;
     }
     std::array<IQ,2*filter_size> history{};
     int head=0,remaining=0;

@@ -23,6 +23,9 @@ double satellite_cn0(const satellite::Mode&,const satellite::Position& up,
                      const satellite::Position& down,SatelliteSettings);
 SatelliteLink satellite_link(const satellite::Mode&,const satellite::Position& up,
                              const satellite::Position& down,SatelliteSettings,double offset=0);
+// Optional airtime comparison for the same instantaneous link and reserve.
+// Does not change Auto or promise that a whole train fits in the pass.
+std::optional<double> satellite_15hz_seconds(const SatelliteLink&);
 
 // With an already composed acquisition train pass its full size and zero repeats.
 double satellite_airtime(const matrix::Profile&,std::size_t payload_words,unsigned repeats=0,

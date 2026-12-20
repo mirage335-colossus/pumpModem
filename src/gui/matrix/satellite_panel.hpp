@@ -58,6 +58,7 @@ private:
         double observed=0;
         std::string source;
         satellite::Recovery recovery;
+        satellite::ReferenceProgress::Result fit_result=satellite::ReferenceProgress::collecting;
         double last_use=0;
     };
     std::span<ui::FieldState> fields_;
@@ -65,6 +66,8 @@ private:
     void initialize();
     void rebuild();
     void reset_observations();
+    void restart_survey();
+    const std::map<int,satellite::Adjustment>& adjustments() const;
     void place_options(ui::Field changed=ui::Field::count);
     void set_site(satellite::Site);
     void set_radius(unsigned);
@@ -77,6 +80,7 @@ private:
         unsigned radius;
         std::vector<unsigned char> modes;
         std::vector<satellite::Site> grids;
+        std::map<int,satellite::Adjustment> adjustments;
         bool same_as(const MapState&) const;
     };
     void reset_history();
@@ -129,6 +133,7 @@ private:
 #endif
     double rx_lo_=0,tx_lo_=0;
     bool beacon_tile_=false,needs_converter_=false,radio_was_set_=false;
+    satellite::ReferenceDwell dwell_;
     bool dirty_=true,initialized_=false,monitoring_=false;
     std::shared_ptr<satellite::Monitor> monitor_;
     std::unique_ptr<satellite::SurveySimulation> simulation_;

@@ -32,9 +32,32 @@ double listening_anchor(double utc);
 // A rotating set of overlapping diagnostic windows. The center correction
 // stays unchanged. This offset only affects the listening dial.
 double listening_offset(double uncertainty_hz,double utc);
+// A simple narrow carrier measurement does not identify a telemetry
+// sideband or a ground-originated transponder reference.
+bool direct_carrier(const Mode&);
+bool listening_reference(const Mode&,const Orbit&,Site,double utc,Adjustment={});
+
+// Latch the reference decision until the next slot. A correction may be
+// validated by this very dwell and move the predicted time of closest approach.
+class ReferenceDwell {
+public:
+    bool visit(const Mode&,const Orbit&,Site,double utc,Adjustment);
+private:
+    int norad_=0;
+    double anchor_=-1;
+    bool check_=false;
+};
 
 // Synthetic along-track error for both links, independent of fitted corrections.
 Adjustment simulated_orbit_error(const Orbit&,double utc);
+// Same physical local endpoint for the survey receiver and the Matrix uplink.
+Site simulated_station(Site nominal,unsigned radius_miles);
+
+struct ReferenceProgress {
+    std::vector<std::pair<double,double>> samples; // UTC, measured RF Hz
+    std::size_t passes=0;
+    enum Result { collecting, accepted, retained, rejected } result=collecting;
+};
 
 struct SurveySetup {
     Site site;
@@ -49,6 +72,8 @@ struct SurveySetup {
     bool aging=true;
     // Receive antenna gain toward the spacecraft (dBi).
     double gain_db=0;
+    // Resume simulated measurements only within this station/element context.
+    std::vector<ReferenceProgress> references;
 };
 struct RelayActivity {
     std::uint64_t decoded_ft4=0,decoded_ft8=0;
@@ -67,6 +92,9 @@ struct SurveyState {
     std::vector<Detection> locations;
     std::vector<SpectrumRow> rows;
     std::uint64_t ft4=0,ft8=0,power=0;
+    // Synthetic receiver learning stays separate from the saved predictions.
+    std::map<int,Adjustment> adjustments;
+    std::vector<ReferenceProgress> references; // per mode, including AO-7 A/B
     // Synthetic scene diagnostics only. Never used for scheduling or DSP.
     bool receiver_visible=false;
     std::uint64_t complete_in_band=0,complete_visible=0;

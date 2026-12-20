@@ -1,5 +1,7 @@
 # Passive recovery in the native satellite receiver
 
+**Later update.** See [automatic beacon visits and the held-out fifth pass](spacing-grids-and-corrections.md#conditional-learning-from-one-radio). Ordinary automatic listening can now visit eligible direct references. The solver also tests the current fit before replacing or retiring it. An area requires two later validation groups, while Exact site requires one. The original description below records the earlier schedule and acceptance rule.
+
 The implementation in [recovery.cpp](../../../src/satellite/recovery.cpp)
 provides a bounded search schedule and a conservative, station-specific
 frequency forecast correction. It does not solve the general orbit determination

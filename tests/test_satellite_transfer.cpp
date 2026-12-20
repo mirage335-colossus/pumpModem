@@ -20,6 +20,12 @@ void test() {
     auto attempt=plan_transfer(orbit,window,station,peer,settings,t,6,2);
     require(attempt&&attempt->start_utc>t&&attempt->end_utc<=high->end_utc,"missing scheduled train");
     require(attempt->end_utc-attempt->start_utc>=attempt->link.ten_seconds,"missing payload duration");
+    auto regional=window;
+    regional.radius_miles=25;
+    auto displaced=plan_transfer(orbit,regional,station,peer,settings,t,6,2);
+    require(displaced&&displaced->start_utc==attempt->start_utc&&displaced->end_utc==attempt->end_utc&&
+            std::abs(displaced->residual_hz-attempt->residual_hz)>1,
+            "regional displacement did not affect physical tuning or leaked into planning");
     require(attempt->opening==matrix::utc_data_start_at_or_after(attempt->opening,attempt->link.plan.profile),
         "start not on waveform calendar");
     require(!plan_transfer(orbit,window,station,peer,settings,high->end_utc-.01,6,2),"crossed loss of signal");

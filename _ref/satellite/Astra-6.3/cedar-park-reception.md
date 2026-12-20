@@ -1,5 +1,7 @@
 # How much FT traffic gets through at Cedar Park?
 
+**Later update.** The [regional caller and beacon study](spacing-grids-and-corrections.md) supersedes the three-location generator for ordinary FT-capable LEO scenes. The comparisons below retain the earlier fixed caller geometry.
+
 20 December 2026. This study separates the number of callers, reception in one USB channel, and the detector's ability to decode that audio. It revisits the [regional replays](region-replay-update.md) using the [reported LEO sample](leo-spot-sampling.md), [power screen](spot-power-check.md) and [link budget](pass-link-budget.md). The [operator guide](../../../docs/matrix-satellite.md#try-a-pass-without-radio-hardware) describes the counters.
 
 The reported run ended at 11:35:16 UTC on 21 December, with two FT4 decodes, no FT8, 31 power hits and 122 complete modeled bursts inside the receiver filter. **There was already substantial simulated traffic.** With no split by mode or strength, that screen could not say how many FT8 opportunities there were or whether the decoder should have recovered any. The last line about pass eligibility describes only the current instant. The ratio of two successful decodes to 122 generated bursts cannot estimate on-air activity.

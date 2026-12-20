@@ -4,7 +4,7 @@
 #include <fstream>
 #include <thread>
 #include "../src/gui/matrix/satellite_panel.hpp"
-#include "../src/gui/matrix/satellite_places.hpp"
+#include "datapump/satellite/places.hpp"
 #include "../src/gui/matrix/controller.hpp"
 #include "../src/gui/legacy/world_map.hpp"
 
@@ -200,7 +200,10 @@ void simulated_reception() {
     const auto& report=get(F::satellite_status).text;
     check(report.find("By relay · decoded / in band")!=std::string::npos&&
           report.find(std::string(catalog()[2].name)+" · FT4 ")!=std::string::npos&&
-          report.find("In band below −20 dB (2500 Hz)")!=std::string::npos,
+          report.find("In band below −20 dB (2500 Hz)")!=std::string::npos&&
+          report.find("distinct grids / 24 h · one dot per grid")!=std::string::npos&&
+          report.find("Recent ")!=std::string::npos&&
+          report.find("No direct CW reference")!=std::string::npos,
           "missing relay opportunities and weak-burst count");
     check(panel.seek(0,false)&&map_pixels(panel)==no_reports,"later grids leaked into an earlier map");
     check(panel.seek(get(F::satellite_history).scroll.maximum,false),"cannot return after reviewing FT report");
@@ -210,7 +213,44 @@ void simulated_reception() {
     panel.poll(wall+1,true,false,false);
     check(rows[2].cells[0].text=="+"&&panel.spectrum().empty(),"recent evidence vanished");
     for(int s=2;s<=88;++s)panel.poll(wall+s,true,false,false);
-    check(rows[2].cells[0].text=="X","simulation evidence did not expire");
+    check(rows[2].cells[0].text=="X"&&report.find("Recent ")==std::string::npos,"simulation evidence did not expire");
+}
+void listening_forecast() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="simulation";
+    constexpr double t=1797778980;
+    panel.poll(t,true,false,false);
+    panel.select(F::satellite_place,"Cedar Park TX");
+    panel.select(F::satellite_speed,"1");
+    panel.select(F::satellite_target,"mode-0");
+    panel.select(F::satellite_operation,"listen");
+    panel.poll(t,true,false,false);
+    auto& status=get(F::satellite_status).text;
+    const auto limit=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+    for(int i=1;i<=100&&status.find("Matrix forecast")==std::string::npos&&
+        std::chrono::steady_clock::now()<limit;++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        panel.poll(t+i*.1,true,false,false);
+    }
+    check(!panel.channel()&&status.find("Matrix forecast · coded MFSK")!=std::string::npos&&
+          status.find("32 tones · 62.5 Hz spacing · 1937.5 Hz span")!=std::string::npos&&
+          status.find("Carrier search ±")!=std::string::npos&&status.find("10b 81.9 s")!=std::string::npos&&
+          status.find("15.625 Hz alternative · 10b 262.1 s")!=std::string::npos&&
+          status.find("0 usable passes (need 5)")!=std::string::npos,"missing waveform or fit explanation "+status);
+    panel.source_changed();
+    get(F::matrix_source).selected="live";
+    panel.select(F::satellite_operation,"listen");
+    check(panel.select(F::satellite_radius,"0"),"missing precise coordinates option");
+    // No port is configured. Exercise the dial plan without opening hardware.
+    panel.poll(1797821610,true,true,false);
+    check(!panel.channel()&&status.find("beacon search")!=std::string::npos&&
+          status.find("0 usable passes (need 4)")!=std::string::npos&&
+          status.find("site Doppler RX ±0 Hz")!=std::string::npos&&
+          status.find("Enter the IC-7100")!=std::string::npos,"missing automatic reference visit "+status);
+    panel.poll(1797821640,true,true,false);
+    check(status.find("listening")!=std::string::npos,"did not return to FT after beacon");
 }
 const ui::Control& action(C command,P page=P::matrix_satellite) {
     for(const auto& c:ui::console_screen())if(c.command==command&&c.page==page)return c;
@@ -577,7 +617,7 @@ void application() {
 }
 int main() {
     try {
-        places();scheduled_contact();model();accelerated_map();simulated_reception();application();private_file();
+        places();scheduled_contact();model();accelerated_map();simulated_reception();listening_forecast();application();private_file();
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

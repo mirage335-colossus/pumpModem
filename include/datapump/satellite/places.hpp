@@ -3,10 +3,10 @@
 #include "datapump/satellite/orbit.hpp"
 #include <string_view>
 
-namespace datapump::gui::matrix_ui {
+namespace datapump::satellite {
 struct SatellitePlace {
     std::string_view name;
-    satellite::Site site;
+    Site site;
     std::string_view country;
     std::string_view region;
     std::string_view area;
@@ -670,4 +670,4 @@ inline constexpr SatellitePlace satellite_places[]{
     {"Montevideo", {-34.909167, -56.212500, 0}, "Uruguay", "Montevideo", "South America"},
     {"Caracas", {10.500000, -66.933333, 0}, "Venezuela", "Capital District", "South America"},
 };
-} // namespace datapump::gui::matrix_ui
+} // namespace datapump::satellite
