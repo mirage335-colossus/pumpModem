@@ -165,10 +165,61 @@ void keyboard_and_layers() {
     check(app.field(ui::Field::matrix_link_command).text=="OVERLAY ON SETUP","Overlay input incorrectly inherited its declaration's desktop page scope");
     app.close();check(!app.overlay(),"Closing the application retained an overlay");
 }
+void practice_guide_lifecycle() {
+    using F=ui::Field;using C=ui::Command;using K=ui::Key;
+    Application app({.simulation=true});
+    app.select(F::fast_mode,"legacy");
+    app.toggle(F::developer_mode,true);
+    app.activate(C::legacy_practice_guide);
+    check(!app.overlay(),"Practice guide opened outside the practice page");
+    app.navigate(ui::Page::legacy_practice);
+    check(app.key_edges_active()&&app.key_edge({K::down},true),"Could not hold practice key");
+    app.activate(C::legacy_practice_guide);
+    auto guide=app.overlay();
+    check(guide&&!app.key_edges_active()&&!app.overlay_layers().enable_background,
+          "Practice guide did not isolate the practice controls");
+    const auto has_text=[](const ui::OverlayDefinition& view,const char* text) {
+        return std::any_of(view.controls.begin(),view.controls.end(),[&](const auto& c) {
+            return c.label&&std::string(c.label).find(text)!=std::string::npos;
+        });
+    };
+    for(const auto* name:{"Classic","Single lever","Iambic A","Iambic B","Ultimatic","Bug","Sideswiper"})
+        check(has_text(*guide,name),"Practice guide omitted a keyer");
+    check(has_text(*guide,"Left = dot"),"Default paddle guide is incorrect");
+    check(!app.key_edge({K::left},true),"Covered practice key reached the keyer");
+    app.show_overlay(test::overlay_fixture());
+    check(app.overlay()==guide,"Unrelated overlay replaced the practice guide");
+    app.navigate(ui::Page::console);
+    check(app.page()==ui::Page::legacy_practice,"Covered navigation escaped the guide");
+    // A late release synchronizes Legacy overlays without starting a live
+    // device session in this headless UI test.
+    app.activate(C::legacy_practice_dot_release);
+    check(app.overlay()==guide,"A pending paddle release dismissed the practice guide");
+    check(app.overlay_key({K::escape})&&!app.overlay(),"Escape did not close the practice guide");
+    check(app.key_edges_active()&&!app.key_edge({K::down},false),"Guide left a held practice key");
+    app.toggle(F::legacy_practice_reverse,true);
+    app.activate(C::legacy_practice_guide);guide=app.overlay();
+    check(guide&&has_text(*guide,"Right = dot"),"Reversed paddle guide is incorrect");
+    const auto close=std::find_if(guide->controls.begin(),guide->controls.end(),[](const auto& c) {
+        return c.command==C::dismiss_overlay;
+    });
+    check(close!=guide->controls.end(),"Practice guide has no Close action");
+    app.activate(*close);
+    check(!app.overlay(),"Close did not dismiss the practice guide");
+    app.navigate(ui::Page::console);
+    app.edit(F::legacy_text,"SOS TEST MESSAGE");
+    app.activate(C::legacy_transmit);
+    const auto review=app.overlay();
+    check(bool(review),"Distress review did not open");
+    app.activate(C::legacy_practice_guide);
+    check(app.overlay()==review,"Practice guide replaced the distress review");
+    check(app.overlay_key({K::escape})&&!app.overlay()&&app.field(F::legacy_text).text=="SOS TEST MESSAGE",
+          "Distress review dismissal lost the draft");
+}
 }
 int main() {
     try {
-        composition_and_layout();shared_handlers_and_background();stale_generations();keyboard_and_layers();
+        composition_and_layout();shared_handlers_and_background();stale_generations();keyboard_and_layers();practice_guide_lifecycle();
         std::cout<<"Shared overlay composition, scope, layout, input and lifecycle passed\n";
     } catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

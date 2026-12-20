@@ -106,6 +106,7 @@ enum class Slot {
     legacy_frequency_group, legacy_frequencies, legacy_dial, legacy_sideband,
     legacy_shift_oscillator, legacy_rf_detail, legacy_time_review, legacy_hold_time, legacy_sync_clock,
     legacy_practice_wpm, legacy_practice_pitch, legacy_practice_device, legacy_practice_audio,
+    legacy_practice_keyer, legacy_practice_reverse, legacy_practice_guide,
     legacy_practice_key, legacy_practice_dot, legacy_practice_dash, legacy_practice_clear,
     legacy_practice_marks, legacy_practice_text, legacy_practice_status, legacy_practice_help,
     legacy_practice_example, legacy_practice_preview, legacy_practice_transmit,
@@ -857,11 +858,14 @@ struct DesktopLayout {
 
         legacy_row(112,{{Slot::legacy_practice_wpm,130},{Slot::legacy_practice_pitch,125},
                     {Slot::legacy_practice_device,legacy_width-450},{Slot::legacy_practice_audio,165}});
-        out[Slot::legacy_practice_help]={margin,143,legacy_width,24};
-        out[Slot::legacy_practice_key]={margin,172,legacy_width-460,48};
-        out[Slot::legacy_practice_dot]={width-margin-450,172,130,48};
-        out[Slot::legacy_practice_dash]={width-margin-310,172,130,48};
-        out[Slot::legacy_practice_clear]={width-margin-170,172,170,48};
+        out[Slot::legacy_practice_keyer]={margin,159,235,field_height};
+        out[Slot::legacy_practice_reverse]={margin+245,159,140,field_height};
+        out[Slot::legacy_practice_help]={margin+395,159,legacy_width-535,field_height};
+        out[Slot::legacy_practice_guide]={width-margin-130,158,130,action_height};
+        out[Slot::legacy_practice_key]={margin,191,legacy_width-460,30};
+        out[Slot::legacy_practice_dot]={width-margin-450,191,130,30};
+        out[Slot::legacy_practice_dash]={width-margin-310,191,130,30};
+        out[Slot::legacy_practice_clear]={width-margin-170,191,170,30};
         out[Slot::legacy_practice_example]={margin,246,legacy_width-180,field_height};
         out[Slot::legacy_practice_transmit]={width-margin-170,245,170,action_height};
         out[Slot::legacy_practice_preview]={margin,300,legacy_width-180,field_height};

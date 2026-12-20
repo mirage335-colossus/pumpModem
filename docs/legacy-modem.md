@@ -295,7 +295,10 @@ stream. Click a receive-only label to inspect it without retuning chat.
 ## Morse practice
 
 Enable **Developer mode** and open **Morse practice**. Practice starts
-silent at 700 Hz with **Speed (WPM)** set to **Auto**.
+silent at 700 Hz with **Speed (WPM)** set to **Auto** and the **Classic**
+keyer selected. **Keyer guide** opens a full-window reference. Press
+**Esc** or click **Close** to return. Opening the guide stops keying and
+example playback.
 
 Type a phrase such as `CQ TEST` in **Example text**. **Morse code** updates
 as you type. A space separates letters and `/` marks a word gap. A literal
@@ -312,7 +315,8 @@ listen. **Stop**, editing the example or starting to key ends playback.
 
 While editing, the arrows move the cursor. **Click the practice waterfall**
 to use the arrows for keying again. The click itself is silent and leaves
-the pitch unchanged. With the main window focused, use these keys.
+the pitch unchanged. With the main window focused, the default controls are
+as follows.
 
 | Key | Action |
 | --- | --- |
@@ -321,14 +325,42 @@ the pitch unchanged. With the main window focused, use these keys.
 | **Down** | Hold for a mark. Release for silence. This also exits inverted keying. |
 | **Up** | Hold for silence. Release to start a continuous mark. Hold and release again to key the gaps. |
 
+Choose **Keyer** to change how Left and Right respond. **Swap paddles**
+reverses both arrows and the matching on-screen buttons. Down and Up
+keep their functions in every mode. Use the two arrows together for a
+squeeze. Try **Single lever** for simple repeats or **Iambic A** for
+squeezing. At 15 WPM, hold the dot paddle, add the dash paddle during the
+dot, then release both during the dash. That sends `A` (`.-`) in A mode
+and `R` (`.-.`) in B mode.
+
+| Keyer | How to send |
+| --- | --- |
+| Classic | Tap for one timed element. Holding does not repeat. |
+| Single lever | Hold either paddle to repeat. If they overlap, the first held paddle has priority. |
+| Iambic A | Hold either to repeat or both to alternate. Release an established squeeze to finish the current element. |
+| Iambic B | Squeeze as in A. Releasing both during an alternating mark adds the opposite element. |
+| Ultimatic | Hold both to repeat the last paddle pressed. Release it to return to the other paddle. |
+| Bug | Hold the dot paddle for automatic dots. Time dashes yourself with the other paddle. |
+| Sideswiper | Either paddle closes the same manual key. Release both for silence. |
+
+Automatic keyers set the element lengths and one-dot gaps. Space letters
+and words yourself. A fresh opposite tap can be remembered during a
+mark or gap. Mode B also remembers a contact held over from the previous
+mark. The [WinKeyer 3 manual, page 11](https://www.k1elsystems.com/files/WK3_Datasheet_v1.3.pdf)
+describes the squeeze, bug, swap and Ultimatic conventions.
+[Morse Code World](https://morsecode.world/iambic.html) explains the A/B
+memory difference. The [keying research notes](../_ref/decoder-Morse_code/Opus-5.5/research_notes/11-keying-instruments-and-motor-timing.md)
+discuss why operators may prefer different techniques.
+
 **Inverted** appears in the status line until you return to straight
 keying. Tap **Down** before using dots and dashes again. You can also
 hold the on-screen straight key or focus it and hold **Space**.
 The arrows leave ordinary controls alone in open menus and on other
 tabs. Losing window focus, clearing practice or changing the practice
 settings disarms the key. Returning to the window never starts a mark.
-On a [press-only terminal](frontend-interfaces.md), use Left and Right
-for individual taps. The terminal cannot report how long you hold a key.
+On a [press-only terminal](frontend-interfaces.md), choose **Classic** and
+use Left and Right for individual taps. The terminal cannot report how
+long you hold a key.
 
 Send a few characters with both dots and dashes, such as `CQ TEST`.
 The status line shows **learning** until it can estimate your speed.
@@ -342,10 +374,10 @@ drill with equal marks and gaps. On the waterfall, that rhythm can also
 sound like three faster `T`s. Sending `SOS` gives both readouts more evidence.
 
 Select a fixed speed from 5 to 60 WPM to practise a particular rhythm
-or to interpret isolated taps at a known speed. **Dot** and **Dash** also
-work on terminals that cannot deliver key-up events. In Auto, these buttons
+or to interpret isolated taps at a known speed. In Auto, generated elements
 start at 15 WPM and follow the measured speed once you have used the
-straight key. Button-generated marks do not teach Auto your speed.
+straight key or sideswiper. Generated marks do not teach Auto your speed.
+Changing keyers keeps the learned speed. **Clear practice** resets it.
 Auto measures the silence after a button's scheduled tone ends, including
 the minimum gap between queued taps. Quick taps play in order. Let the
 last dash finish before counting the pause between characters. Once

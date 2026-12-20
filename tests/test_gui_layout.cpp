@@ -133,6 +133,7 @@ void legacy_compact_geometry() {
                              Slot::legacy_frequencies,Slot::legacy_frequency_group,Slot::legacy_shift_oscillator,
                              Slot::legacy_dial,Slot::legacy_sideband,Slot::legacy_rf_detail,Slot::legacy_practice_help,
                              Slot::legacy_practice_wpm,Slot::legacy_practice_pitch,Slot::legacy_practice_device,
+                             Slot::legacy_practice_keyer,Slot::legacy_practice_reverse,Slot::legacy_practice_guide,
                              Slot::legacy_practice_audio,Slot::legacy_practice_key,Slot::legacy_practice_dot,Slot::legacy_practice_dash,
                              Slot::legacy_practice_clear,Slot::legacy_practice_marks,Slot::legacy_practice_text,Slot::legacy_practice_status,
                              Slot::legacy_practice_example,Slot::legacy_practice_preview,Slot::legacy_practice_transmit,
@@ -143,6 +144,12 @@ void legacy_compact_geometry() {
             practice_plot=layout[Slot::legacy_practice_waterfall],practice_scroll=layout[Slot::legacy_practice_scroll];
         const auto example=layout[Slot::legacy_practice_example],preview=layout[Slot::legacy_practice_preview];
         const auto straight=layout[Slot::legacy_practice_key];
+        const auto keyer=layout[Slot::legacy_practice_keyer],swap=layout[Slot::legacy_practice_reverse],
+            help=layout[Slot::legacy_practice_help],guide=layout[Slot::legacy_practice_guide],
+            speed=layout[Slot::legacy_practice_wpm];
+        check(speed.y+speed.h<=keyer.label_above().y&&keyer.x+keyer.w<swap.x&&swap.x+swap.w<help.x&&
+              help.x+help.w<guide.x&&keyer.y+keyer.h<straight.y&&guide.y+guide.h<straight.y,
+              "Practice keyer controls overlap settings or paddles");
         check(straight.y+straight.h<=example.label_above().y&&
               example.x+example.w<layout[Slot::legacy_practice_transmit].x&&
               example.y+example.h<=preview.label_above().y&&

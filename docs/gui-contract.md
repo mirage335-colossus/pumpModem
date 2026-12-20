@@ -208,9 +208,17 @@ readable alongside warnings when inspecting history.
 
 Momentary controls declare separate press and release commands. Adapters
 suppress repeated key-down events and release on focus loss, cancellation
-or withdrawal. The straight key is scoped to the practice page.
+or withdrawal. The straight key and paddle contacts are scoped to the
+practice page. **Keyer** defaults to **Classic** with Left dot and Right
+dash. Paddle reversal applies to the arrows and on-screen controls
+together. Each side combines keyboard and pointer holds. The audio
+renderer times automatic repeats, squeeze memory and element gaps.
+Changing keyer, reversing paddles or opening **Keyer guide** cancels
+held contacts and pending elements. The guide blocks background input
+until **Esc** or **Close**. Web clients renew held controls and the
+bridge releases them when the three-second lease expires.
 The speed selector defaults to **Auto**. Learn speed only from straight-key
-events. Show the acquisition state or estimated WPM and preserve the manual
+events, including the sideswiper. Show the acquisition state or estimated WPM and preserve the manual
 5–60 WPM choices. Generated elements in Auto start at 15 WPM and use the
 last learned speed when available. Clear discards that estimate. The speaker
 output is opt-in and separate from chat playback. Silent practice renders

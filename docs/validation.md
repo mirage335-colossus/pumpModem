@@ -60,6 +60,44 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Morse practice paddles, 20 December 2026
+
+The [native keyer checks](../tests/test_legacy_practice.cpp) measure
+the 8 kHz PCM envelope. At 20 WPM, releasing both paddles during the
+second element of an alternating dot–dash produced `A` in Iambic A
+and `R` in Iambic B. The checks also cover early opposite taps,
+single-lever and Ultimatic priority, overlapping sideswiper contacts,
+hand-timed bug dashes and an automatic dot held for 3.61 seconds at
+60 WPM. The latter produced 91 marks. Switching from hand keying to
+automatic retained a learned 20 WPM rate. Generated marks left it unchanged.
+
+The first delayed-playback check lost the separation between events
+already waiting at the first device callback. The renderer now translates
+the queued batch to its first available sample and discards the offset
+when the queue drains. A separate fixture error retained text from the
+preceding exercise. The [mock device check](../tests/test_gui_legacy_live.cpp)
+now clears that text and checks the audio and timing readout separately.
+An Iambic A squeeze held for 50 ms at 60 WPM produced a 20 ms dot,
+a 20 ms gap and a 60 ms dash with both 40- and 512-frame requests.
+The independent practice receiver decoded `CQ TEST` through the simulated
+cable from 12 WPM paddle input, including a held dot paddle for `S`.
+
+The desktop guide and controls were inspected at 880 × 600 under Xvfb.
+The web checks exercise a disconnected client, late heartbeat and fresh
+press after expiry. An example playback check initially attempted to
+start while the last generated element was sounding. It now stops the
+element and verifies that playback starts before testing lease expiry.
+The headless guide check exercises a late paddle release to resynchronize
+the overlay. Polling the whole application in that test had started audio
+device discovery and stalled on the unavailable sound server.
+
+All 43 Legacy checks, 26 contracts and nine shared frontend and web
+checks passed. FLTK workflow and document checks passed. The full
+FLTK adapter passed on rerun after accounting for the terminating menu
+item and the new **Close · Esc** caption. Rev shared widgets also passed.
+These software checks do not measure physical keyboard rollover, hardware
+audio latency or operator comfort.
+
 ### Morse examples and continuous cable practice, 20 December 2026
 
 The [channel check](../tests/test_legacy_morse_channels.cpp) compares a

@@ -936,6 +936,29 @@ void buffered_practice(datapump::gui::legacy_ui::Controller& controller) {
               tone(2920,3320)&&!tone(3400,3800)&&tone(3880,5240)&&!tone(5320,7160)&&
               tone(7240,7640)&&!tone(7720,8000),
               "Buffered practice lost a tap, an explicit element or its inter-element gap");
+        // At 60 WPM the squeeze has already entered its dash when the
+        // operator lets go, even if the device has not requested PCM yet.
+        clear_output();fixture::pause_sidetone=true;
+        practice.clear();practice.configure(60,800);
+        practice.select_keyer(datapump::legacy::MorseKeyer::iambic_a);
+        practice.start_audio("speakers");
+        until(controller,"buffering a squeeze",[&]{return fixture::sidetone_paused.load();});
+        const auto squeeze=MorsePractice::Clock::now()-200ms;
+        practice.paddle(false,true,squeeze);practice.paddle(true,true,squeeze);
+        practice.paddle(false,false,squeeze+50ms);practice.paddle(true,false,squeeze+50ms);
+        fixture::pause_sidetone=false;
+        until(controller,"playing the squeeze",[&]{return recorded_output().size()>=1440;});
+        practice.tick();
+        practice.stop_audio();
+        const auto keyed=recorded_output();
+        auto sounding=[&](unsigned begin,unsigned end) {
+            return std::ranges::any_of(std::span(keyed).subspan(begin,end-begin),
+                                       [](float v){return std::abs(v)>.04f;});
+        };
+        check(sounding(32,144)&&!sounding(200,320)&&sounding(352,480)&&sounding(680,800)&&
+              !sounding(840,1440),"Delayed playback collapsed a 60 WPM squeeze");
+        if(practice.text()!="A")throw std::runtime_error("Buffered squeeze readout at "+
+            std::to_string(frames)+" frames was ["+practice.text()+"] marks ["+practice.marks()+"]");
     }
     fixture::sidetone_frames=40;clear_output();
 }
@@ -1052,6 +1075,82 @@ void automatic_practice_display() {
         display.stop();
     }
 }
+void paddle_practice_display() {
+    using namespace datapump::gui;
+    using datapump::legacy::MorseKeyer;
+    using datapump::legacy::MorsePractice;
+    MorsePractice key;
+    key.configure(12,700);
+    key.select_keyer(MorseKeyer::iambic_a);
+    const auto start=MorsePractice::Clock::time_point{1s};
+    constexpr auto dot=100ms;
+    auto now=start;
+    std::vector<float> pcm;
+    key.observe([&](std::span<const float> block,std::uint32_t rate,auto) {
+        if(block.empty())return;
+        check(rate==8000,"Paddle practice generated an unexpected sample rate");
+        pcm.insert(pcm.end(),block.begin(),block.end());
+    },start);
+    const auto wait=[&](auto duration) {
+        const auto end=now+duration;
+        while(now<end) {now=std::min(now+10ms,end);key.tick(now);}
+    };
+    wait(500ms);
+    struct Symbol {char letter;std::string_view marks;};
+    constexpr Symbol alphabet[]={{'C',"-.-."},{'Q',"--.-"},{'T',"-"},{'E',"."},{'S',"..."}};
+    constexpr std::string_view message="CQ TEST";
+    for(const char ch:message) {
+        if(ch==' ') {wait(4*dot);continue;}
+        const auto symbol=std::ranges::find(alphabet,ch,&Symbol::letter);
+        check(symbol!=std::end(alphabet),"Unknown paddle practice symbol");
+        if(ch=='S') {
+            // One held dot paddle produces the three elements.
+            key.paddle(false,true,now);
+            wait(4*dot+dot/2);
+            key.paddle(false,false,now);
+            wait(dot/2);
+        } else {
+            for(std::size_t i=0;i<symbol->marks.size();++i) {
+                const bool dash=symbol->marks[i]=='-';
+                key.paddle(dash,true,now);
+                wait(10ms);
+                key.paddle(dash,false,now);
+                wait(dot*(dash?3:1)-10ms);
+                if(i+1<symbol->marks.size())wait(dot);
+            }
+        }
+        wait(3*dot);
+    }
+    wait(2s);
+    check(key.text()==message,"Paddle timing readout did not complete the practice phrase");
+
+    legacy_ui::PracticeDisplay display;
+    display.start(700,1);
+    display.plot.viewport(384);
+    const auto send=display.monitor.timed_observer();
+    send({},8000,start);
+    const auto deadline=std::chrono::steady_clock::now()+20s;
+    for(std::size_t pos=0;pos<pcm.size();) {
+        const auto count=std::min<std::size_t>(400,pcm.size()-pos);
+        pos+=count;
+        send(std::span(pcm).subspan(pos-count,count),8000,start+std::chrono::microseconds(pos*125));
+        while(display.plot.history_size()*legacy_ui::Waterfall::row_samples+4000<pos) {
+            display.poll();
+            check(std::chrono::steady_clock::now()<deadline,"Paddle monitor failed to drain");
+            std::this_thread::sleep_for(1ms);
+        }
+        display.poll();
+    }
+    while(display.decoded!=message) {
+        display.poll();
+        if(std::chrono::steady_clock::now()>=deadline)
+            throw std::runtime_error("Paddle cable monitor expected ["+std::string(message)+"] got ["+
+                                     display.decoded+"], "+display.caption());
+        std::this_thread::sleep_for(1ms);
+    }
+    send({},0,start+std::chrono::microseconds(pcm.size()*125));
+    display.stop();
+}
 void sidetone_device() {
     using namespace datapump::gui;
     using F=ui::Field;using C=ui::Command;
@@ -1064,6 +1163,7 @@ void sidetone_device() {
     check(speeds.selected=="auto"&&!speeds.options.empty()&&speeds.options.front().id=="auto",
           "Morse practice did not default to Auto");
     automatic_practice_display();
+    paddle_practice_display();
     controller.practice_page(true);
     controller.set_devices({{"speakers","Practice speakers"}});
     controller.select(F::legacy_practice_device,"speakers");
@@ -1196,6 +1296,27 @@ void sidetone_device() {
     up(true);expect_sound(false);
     up(false);expect_sound(true);
     controller.release_practice_keys();expect_sound(false);
+    controller.select(F::legacy_practice_keyer,"iambic-a");
+    controller.activate(C::legacy_practice_clear);
+    const auto paddle_start=recorded_output().size();
+    check(controller.practice_key({ui::Key::left},true,false),"Left paddle was not consumed");
+    until(controller,"repeating the local dot paddle",[&]{return recorded_output().size()>=paddle_start+4000;});
+    const auto paddle_audio=recorded_output();
+    // Count distinct audible marks in the actual playback samples. A
+    // continuously held paddle must alternate sound and gaps on its own.
+    unsigned marks=0;bool sounding=false;
+    for(std::size_t i=paddle_start;i+40<=paddle_audio.size();i+=40) {
+        const auto frame=std::span(paddle_audio).subspan(i,40);
+        const bool tone=std::ranges::any_of(frame,[](float sample){return std::abs(sample)>.04f;});
+        if(tone&&!sounding)++marks;
+        sounding=tone;
+    }
+    check(marks>=3,"Held automatic paddle did not repeat through local sidetone");
+    check(controller.practice_key({ui::Key::left},false,false),"Left paddle release was not consumed");
+    const auto paddle_release=recorded_output().size();
+    until(controller,"finishing the last automatic element",[&]{return recorded_output().size()>=paddle_release+1200;});
+    expect_sound(false);
+    controller.select(F::legacy_practice_keyer,"classic");
     controller.activate(C::legacy_practice_clear);
     example(true);
     controller.activate(C::legacy_practice_clear);

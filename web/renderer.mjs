@@ -122,21 +122,26 @@ export class Renderer {
         if(e.repeat||this.arrows.has(e.key))return true;
         this.arrows.add(e.key);
         this.event('key_edge','0',{amount:code,checked:true});
-        if(!this.keySession) {
-            this.keySession=true;
-            const win=this.doc.defaultView;
-            this.keyTimer=win?.setInterval?.(()=>this.event('key_heartbeat','0'),1000)??null;
-        }
+        this.keySession=true;
+        this.startHeartbeat();
         return true;
+    }
+    startHeartbeat() {
+        if(this.keyTimer!==null)return;
+        this.keyTimer=this.doc.defaultView?.setInterval?.(()=>this.event('key_heartbeat','0'),1000)??null;
+    }
+    stopHeartbeatIfIdle() {
+        if(this.keySession||this.held.size)return;
+        if(this.keyTimer!==null)this.doc.defaultView?.clearInterval?.(this.keyTimer);
+        this.keyTimer=null;
     }
     releaseArrows() {
         this.arrows.clear();
-        if(this.keyTimer!==null)this.doc.defaultView?.clearInterval?.(this.keyTimer);
-        this.keyTimer=null;
         if(this.keySession) {
             this.keySession=false;
             this.event('release_keys','0');
         }
+        this.stopHeartbeatIfIdle();
     }
     envelope(kind,target,extra={}) {
         if(!decimal(target)||this.generation==='0')throw new TypeError('A current presentation target is required');
@@ -477,12 +482,12 @@ export class Renderer {
                 let source=null;
                 const down=origin=>{
                     if(source!==null||!view.enabled||this.views.get(view.data.id)!==view||!view.node.isConnected)return false;
-                    source=origin;this.held.add(view);
+                    source=origin;this.held.add(view);this.startHeartbeat();
                     this.controlEvent(view,'press',view.data.id,{checked:true});return true;
                 };
                 view.releaseKey=()=>{
                     if(source===null)return;
-                    source=null;this.held.delete(view);
+                    source=null;this.held.delete(view);this.stopHeartbeatIfIdle();
                     // Release remains necessary even when this control was
                     // disabled or removed since the corresponding press.
                     this.event('press',view.data.id,{checked:false});

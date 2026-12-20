@@ -26,7 +26,8 @@ struct MorseAlphabet {
 // Cancellation returns an empty result.
 MorseAlphabet render_morse_alphabet(unsigned wpm,double tone_hz,std::stop_token stop={});
 inline constexpr std::array<unsigned,15> morse_practice_rates{5,8,10,12,15,18,20,22,25,30,35,40,45,50,60};
-// Local straight-key practice. Call the control methods from one UI owner.
+enum class MorseKeyer { classic, single, iambic_a, iambic_b, ultimatic, bug, sideswiper };
+// Local Morse practice. Call the control methods from one UI owner.
 // Audio output is local sidetone. No radio control is performed.
 class MorsePractice {
 public:
@@ -46,6 +47,11 @@ public:
     void configure_auto(double tone_hz);
     // Returns zero while acquiring timing or when a fixed speed is selected.
     double estimated_wpm() const;
+    // Classic sends one element per tap. In other modes pass both edges of
+    // each paddle. The renderer times repeats independently of UI polling.
+    void select_keyer(MorseKeyer keyer);
+    void paddle(bool dash,bool down,Clock::time_point now=Clock::now());
+    bool paddles_active() const;
     void key(bool down,Clock::time_point now=Clock::now());
     // Begin a continuous inverted-key mark. Release it with key(false), or
     // cancel it. Regular tick calls renew its stuck-key watchdog.

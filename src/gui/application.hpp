@@ -137,6 +137,7 @@ public:
     std::shared_ptr<const ui::DocumentNode> document(ui::Page page,int width);
 private:
     void sync_legacy_overlay();
+    void install_overlay(ui::OverlayDefinition definition);
     bool accepts_surface(std::uint64_t surface) const;
     bool accepts_input(const ui::Control& control) const;
     struct Impl;

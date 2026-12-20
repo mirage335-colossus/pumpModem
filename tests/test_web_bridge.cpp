@@ -340,6 +340,38 @@ void momentary_actions() {
     bridge.snapshot();check(!bridge.accept(down).accepted,"Reconnected bridge accepted stale press");
     app.close();
 }
+void paddle_lifetime() {
+    Application app({.simulation=true});
+    app.select(ui::Field::fast_mode,"legacy");app.toggle(ui::Field::developer_mode,true);
+    app.select_page(ui::Page::legacy_practice);
+    app.select(ui::Field::legacy_practice_keyer,"iambic-b");
+    web::Bridge bridge(app);
+    const auto snapshot=bridge.snapshot();
+    const auto paddle=id(snapshot,"Left · Dot");
+    auto down=event(bridge,web::EventKind::press,paddle,1);down.checked=true;
+    check(bridge.accept(down).accepted,"Paddle press rejected");
+    auto beat=event(bridge,web::EventKind::key_heartbeat,0,2);
+    check(bridge.accept(beat).accepted,"Paddle heartbeat rejected");
+    bridge.poll_keys(std::chrono::steady_clock::now()+std::chrono::seconds(4));
+    beat.sequence=3;
+    check(bridge.accept(beat).accepted,"Expired paddle heartbeat rejected");
+    // An expired heartbeat must leave the button released and available.
+    down.sequence=4;
+    check(bridge.accept(down).accepted,"Expired paddle retained its press");
+    auto up=event(bridge,web::EventKind::press,paddle,5);
+    check(bridge.accept(up).accepted,"Fresh paddle release rejected");
+    check(!bridge.accept(up).accepted,"Duplicate paddle release accepted");
+    // Stop the currently sounding automatic element before playing a draft.
+    app.activate(ui::Command::legacy_practice_clear);
+    app.edit(ui::Field::legacy_practice_example,"CQ TEST");
+    app.activate(ui::Command::legacy_practice_transmit);
+    check(app.field(ui::Field::legacy_practice_status).text.starts_with("Playing example"),
+          "Could not start the example after paddle practice");
+    bridge.poll_keys(std::chrono::steady_clock::now()+std::chrono::seconds(4));
+    check(app.field(ui::Field::legacy_practice_status).text.starts_with("Playing example"),
+          "Expired pointer lease interrupted a later example");
+    app.close();
+}
 void keyboard_lifetime() {
     Application app({.simulation=true});
     app.select(ui::Field::fast_mode,"legacy");app.toggle(ui::Field::developer_mode,true);
@@ -491,7 +523,7 @@ void measured_document_geometry() {
 int main(int argc,char** argv) {
     try {
         if(argc==2&&std::string(argv[1])=="--snapshot") {Application app({});web::Bridge bridge(app);std::cout<<bridge.snapshot(360,640);app.close();return 0;}
-        pixel_runs();bitmap_history();detached_monitor_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();momentary_actions();keyboard_lifetime();navigation_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
+        pixel_runs();bitmap_history();detached_monitor_history();disabled_editor_presentation();option_presentation();envelopes_and_edits();bitmap_pointer_and_styled_text();suite_log_edits_keep_unseen_rows();matrix_long_editor_bounds();layers_and_services();momentary_actions();paddle_lifetime();keyboard_lifetime();navigation_withdrawal();service_completion_routing();shared_submit_policy();shared_geometry_and_stable_snapshots();measured_document_geometry();
         std::cout<<"web bridge envelopes, literal text, declarations, generations, layers and services passed\n";return 0;
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

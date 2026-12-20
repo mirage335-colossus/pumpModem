@@ -155,6 +155,7 @@ struct Bridge::Impl {
     // across presentation changes so a withdrawn button cannot leave a key down.
     std::map<std::uint64_t,ui::Control> pressed;
     std::optional<std::chrono::steady_clock::time_point> key_activity;
+    std::chrono::steady_clock::time_point pointer_activity{};
     void release_keyboard() {
         if(key_activity)app.release_keys();
         key_activity.reset();
@@ -467,7 +468,11 @@ Bridge::Bridge(Application& application):impl_(std::make_unique<Impl>(applicatio
 Bridge::~Bridge() {impl_->release_pressed();impl_->app.enable_service_completions(false);}
 void Bridge::poll_keys(std::chrono::steady_clock::time_point now) {
     auto& s=*impl_;
-    if(s.key_activity&&now-*s.key_activity>std::chrono::seconds(3))s.release_keyboard();
+    // A missing browser can leave a momentary paddle repeating forever.
+    // Release pointer and keyboard sources together when their lease expires.
+    constexpr auto timeout=std::chrono::seconds(3);
+    if((s.key_activity&&now-*s.key_activity>timeout)||(!s.pressed.empty()&&now-s.pointer_activity>timeout))
+        s.release_pressed();
 }
 std::uint64_t Bridge::generation() const {return impl_->epoch;}
 std::uint64_t Bridge::last_sequence() const {return impl_->sequence;}
@@ -615,7 +620,7 @@ Result Bridge::accept(const Event& e) {
     if(!s.initialized)return reject("A full snapshot is required before input");
     // Releases must also work when a page or modal has just been withdrawn.
     if(e.kind==EventKind::release_keys&&e.target==0&&e.generation==s.epoch&&e.sequence>s.sequence) {
-        s.sequence=e.sequence;s.release_keyboard();return {true,{}};
+        s.sequence=e.sequence;s.release_pressed();return {true,{}};
     }
     // A release may arrive after the page or the button has been withdrawn.
     // It can only undo a press already admitted for this generation and ID.
@@ -662,9 +667,11 @@ Result Bridge::accept(const Event& e) {
         if(e.target!=0||s.service_id)return reject("Keyboard input is unavailable");
         if(e.kind==EventKind::key_heartbeat) {
             // A delayed heartbeat cannot re-arm a key after the lease expired.
-            if(!s.key_activity||!s.app.key_edges_active()) {
-                s.release_keyboard();return {true,{}};
-            }
+            // Pointer-only holds end at mouse-up. Do not create a keyboard
+            // lease that could later cancel an unrelated practice example.
+            if(!s.pressed.empty())s.pointer_activity=std::chrono::steady_clock::now();
+            if(!s.key_activity)return {true,{}};
+            if(!s.app.key_edges_active()) {s.release_pressed();return {true,{}};}
         } else {
             if(e.amount<static_cast<int>(ui::Key::left)||e.amount>static_cast<int>(ui::Key::down))
                 return reject("Unknown practice key");
@@ -737,7 +744,8 @@ Result Bridge::accept(const Event& e) {
         if(c.kind!=ui::Kind::action||c.release==ui::Command::none||!e.checked)
             return reject("Control does not accept a momentary press");
         if(s.pressed.contains(e.target))return reject("Control is already pressed");
-        s.app.press(c,true);s.pressed.emplace(e.target,c);break;
+        s.app.press(c,true);s.pressed.emplace(e.target,c);
+        s.pointer_activity=std::chrono::steady_clock::now();break;
     case EventKind::pointer: {
         const auto position=pointer(e.value);
         if(c.kind!=ui::Kind::bitmap||!c.pointer_coordinates||!position||

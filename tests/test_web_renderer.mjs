@@ -199,6 +199,40 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
     apply({generation:'2'});r.views.get(key.id).input.dispatch('keydown',{key:' '});
     r.destroy();assert.deepEqual(states(),[...pair,...pair,...pair,...pair,...pair],'Destroy retained a key');
 }
+// A held paddle renews the lease, and every input-loss path stops renewal.
+{
+    const listeners=new Map(),timers=new Map(),documentListeners=new Map();let timerId=0;
+    const win={
+        addEventListener:(type,fn)=>listeners.set(type,fn),
+        removeEventListener:type=>listeners.delete(type),
+        setInterval:fn=>{timers.set(++timerId,fn);return timerId;},
+        clearInterval:id=>timers.delete(id),
+        fire:type=>listeners.get(type)?.()
+    };
+    const document={createElement(tag){return new Node(this,tag);},defaultView:win,
+        addEventListener:(type,fn)=>documentListeners.set(type,fn),
+        removeEventListener:type=>documentListeners.delete(type)};
+    document.root=new Node(document,'root');
+    const events=[],r=new Renderer(document.root,e=>events.push(e));
+    const paddle={id:'41',kind:'action',label:'Paddle',enabled:true,momentary:true};
+    r.apply({...snapshot,keyEdgesActive:true,controls:[paddle]});
+    const button=r.views.get(paddle.id).input;
+    const press=()=>button.dispatch('pointerdown',{button:0,pointerId:1});
+    const verifyRelease=()=>{
+        assert.deepEqual([events.at(-1).kind,events.at(-1).checked],[eventKinds.press,false]);
+        assert.equal(timers.size,0,'Released paddle kept renewing the lease');
+    };
+    press();
+    assert.equal(timers.size,1);
+    [...timers.values()][0]();
+    assert.equal(events.at(-1).kind,eventKinds.key_heartbeat);
+    button.dispatch('pointercancel',{pointerId:1});verifyRelease();
+    press();win.fire('blur');verifyRelease();
+    press();document.hidden=true;documentListeners.get('visibilitychange')();verifyRelease();
+    document.hidden=false;
+    press();win.fire('pagehide');verifyRelease();
+    press();r.destroy();verifyRelease();
+}
 // Pointer coordinates use the displayed raster extent and its source revision.
 // Browser scaling and pointer capture must not change the tuned frequency.
 {

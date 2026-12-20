@@ -29,11 +29,46 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_distress_truth);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_practice_reverse);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
-        (command>=Command::legacy_open_keys&&command<=Command::legacy_confirm_distress);
+        (command>=Command::legacy_open_keys&&command<=Command::legacy_practice_guide);
+}
+OverlayDefinition practice_guide(bool reversed) {
+    OverlayDefinition view;
+    view.policy.keys={{{Key::escape},Command::dismiss_overlay}};
+    view.policy.services=OverlayServices::defer;
+    constexpr int inset=28;
+    auto add=[&](Kind kind,const char* label,OverlayPlacement placement,int font=14)->Control& {
+        auto& c=view.controls.emplace_back(kind,Field::count);
+        c.scope=ScreenScope::legacy;c.label=label;c.placement=placement;c.font_size=font;
+        c.instance=static_cast<unsigned>(view.controls.size());
+        c.purpose=kind==Kind::label?ControlPurpose::presentation:ControlPurpose::operation;
+        return c;
+    };
+    auto line=[&](const char* text,int top,int font=14) {
+        add(Kind::label,text,{.left=inset,.top=top,.right=inset,.height=24},font);
+    };
+    line("Morse practice · Keyer guide",20,22);
+    line(reversed?"Right = dot, Left = dash. Swap paddles reverses the arrows and on-screen buttons.":
+                  "Left = dot, Right = dash. Swap paddles reverses the arrows and on-screen buttons.",57);
+    line("Classic (default)   Tap either paddle once for one dot or dash.",98);
+    line("Single lever   Hold one paddle to repeat. If both are held, the first wins.",132);
+    line("Iambic A   Hold either to repeat, or both to alternate. Release both to finish the mark.",166);
+    line("Iambic B   Like A, but releasing both during a mark adds the opposite mark.",200);
+    line("Ultimatic   Hold both to repeat the paddle pressed last.",234);
+    line("Bug   Hold the dot paddle for automatic dots. Time dashes by holding the dash paddle.",268);
+    line("Sideswiper   Key both paddles by hand. Hold and release each mark yourself.",302);
+    line("Down = straight key. Hold for a mark, release for silence.",348);
+    line("Up = inverted key. Hold for silence, release for a mark. Press Down to exit.",376);
+    line("Click the practice waterfall to return arrow control after editing text.",416);
+    line("Auto uses your straight-key speed or 15 WPM. Pause longer between words than letters.",444);
+    line(reversed?"Try Iambic A at 15 WPM. Hold Right, add Left, then release both during the dash for A (.-).":
+                  "Try Iambic A at 15 WPM. Hold Left, add Right, then release both during the dash for A (.-).",488);
+    add(Kind::action,"Close · Esc",{.right=inset,.bottom=22,.width=144,.height=38,
+        .anchor_right=true,.anchor_bottom=true}).command=Command::dismiss_overlay;
+    return view;
 }
 OverlayDefinition distress_overlay(bool morse) {
     OverlayDefinition view;
@@ -225,12 +260,19 @@ const std::vector<Control>& screen() {
         placed(Kind::choice,Field::legacy_practice_device,"Practice output · speakers or headphones only",Slot::legacy_practice_device,Page::legacy_practice),
         placed(Kind::toggle,Field::legacy_practice_audio,"Local sidetone",Slot::legacy_practice_audio,Page::legacy_practice,
             "Check the output before enabling sound. Audio sent to a radio or picked up by its microphone could trigger VOX."),
-        placed(Kind::label,Field::count,"Click waterfall for arrows · Left dot · Right dash · Down key · Up inverted (hold to mute) · VOX off",
+        placed(Kind::choice,Field::legacy_practice_keyer,"Keyer",Slot::legacy_practice_keyer,Page::legacy_practice,
+            "Classic sends single taps. Try Single lever for repeats or Iambic A to alternate by holding both arrows."),
+        placed(Kind::toggle,Field::legacy_practice_reverse,"Swap paddles",Slot::legacy_practice_reverse,Page::legacy_practice,
+            "Swap the left and right arrows and their matching buttons."),
+        placed(Kind::label,Field::count,"Click waterfall for arrows · VOX off",
             Slot::legacy_practice_help,Page::legacy_practice),
+        action(Command::legacy_practice_guide,"Keyer guide",Slot::legacy_practice_guide,Page::legacy_practice),
         [] {auto c=action(Command::legacy_practice_key,"Straight key · hold Space",Slot::legacy_practice_key,Page::legacy_practice);
             c.release=Command::legacy_practice_release;return c;}(),
-        action(Command::legacy_practice_dot,"Dot  .",Slot::legacy_practice_dot,Page::legacy_practice),
-        action(Command::legacy_practice_dash,"Dash  –",Slot::legacy_practice_dash,Page::legacy_practice),
+        [] {auto c=action(Command::legacy_practice_dot,"Left · Dot",Slot::legacy_practice_dot,Page::legacy_practice);
+            c.release=Command::legacy_practice_dot_release;return c;}(),
+        [] {auto c=action(Command::legacy_practice_dash,"Right · Dash",Slot::legacy_practice_dash,Page::legacy_practice);
+            c.release=Command::legacy_practice_dash_release;return c;}(),
         action(Command::legacy_practice_clear,"Clear practice",Slot::legacy_practice_clear,Page::legacy_practice),
         [] {auto c=placed(Kind::text,Field::legacy_practice_example,"Example text",Slot::legacy_practice_example,Page::legacy_practice,
                 "Type a phrase and press Enter to play it locally. Enable Local sidetone to hear it. Click the waterfall to use the arrows for keying again.");

@@ -803,6 +803,59 @@ void practice_key_presentation() {
     send(FL_Right,FL_KEYDOWN);send(FL_Right,FL_KEYUP);
     require(app.application.field(ui::Field::legacy_practice_marks).text==".-"&&Fl::focus()==clear,
             "Arrow keys navigated controls or repeated an element");
+    // The selector and guide must remain usable at the smallest Legacy size.
+    window->resize(window->x(),window->y(),ui::legacy_min_width,ui::legacy_min_height);
+    refresh();
+    const auto widget_for_field=[&]<class Widget>(ui::Field field) -> Widget* {
+        const auto declaration=std::ranges::find(controls,field,&ui::Control::field);
+        if(declaration==controls.end())return nullptr;
+        const auto rect=app.application.control_layout(*declaration,window->w(),window->h()).widget;
+        const auto visit=[&](auto&& self,Fl_Group& group) -> Widget* {
+            for(int i=0;i<group.children();++i) {
+                auto* child=group.child(i);
+                if(!child->visible_r())continue;
+                if(auto* widget=dynamic_cast<Widget*>(child);
+                   widget&&ui::Rect{widget->x(),widget->y(),widget->w(),widget->h()}==rect)return widget;
+                if(auto* nested=dynamic_cast<Fl_Group*>(child))
+                    if(auto* widget=self(self,*nested))return widget;
+            }
+            return nullptr;
+        };
+        return visit(visit,*window);
+    };
+    auto* keyer=widget_for_field.template operator()<NativeChoice>(ui::Field::legacy_practice_keyer);
+    auto* reverse=widget_for_field.template operator()<NativeCheckbox>(ui::Field::legacy_practice_reverse);
+    auto* guide=find_button(*window,"Keyer guide",true);
+    require(keyer&&reverse&&guide&&keyer->active_r()&&reverse->active_r()&&guide->active_r(),
+            "Keyer selection, paddle reversal or guide is unavailable at minimum size");
+    const auto& keyer_state=app.application.field(ui::Field::legacy_practice_keyer);
+    require(keyer_state.selected=="classic"&&!app.application.field(ui::Field::legacy_practice_reverse).checked,
+            "Practice did not start with the current keying configuration");
+    const std::array<std::string_view,7> keyer_ids={"classic","single","iambic-a","iambic-b","ultimatic","bug","sideswiper"};
+    // Fl_Menu_ includes its terminating empty item in size().
+    require(keyer_state.options.size()==keyer_ids.size()&&keyer->size()==static_cast<int>(keyer_ids.size())+1,
+            "Native keyer dropdown did not materialize every keyer");
+    for(std::size_t i=0;i<keyer_ids.size();++i) {
+        require(keyer_state.options[i].id==keyer_ids[i],"Unexpected keyer order");
+        keyer->picked(keyer->menu()+i);refresh();
+        require(app.application.field(ui::Field::legacy_practice_keyer).selected==keyer_ids[i],
+                "Native keyer selection did not reach the shared controller");
+    }
+    reverse->value(1);reverse->do_callback();refresh();
+    require(app.application.field(ui::Field::legacy_practice_reverse).checked,"Swap paddles did not reach the controller");
+    guide->do_callback();refresh();
+    require(app.application.overlay()&&find_button(*window,"Close · Esc",true)&&
+            find_label(*window,"Morse practice · Keyer guide",true)&&
+            find_label(*window,"Right = dot, Left = dash. Swap paddles reverses the arrows and on-screen buttons.",true),
+            "Keyer guide did not show the selected paddle mapping");
+    capture_fast_layout(*window,"legacy-practice-keyer-guide");
+    send(FL_Escape,FL_KEYDOWN);refresh();
+    require(!app.application.overlay()&&guide->visible_r(),"Escape did not close the keyer guide");
+    reverse->value(0);reverse->do_callback();
+    keyer->picked(keyer->menu());refresh();
+    require(app.application.field(ui::Field::legacy_practice_keyer).selected=="classic"&&
+            !app.application.field(ui::Field::legacy_practice_reverse).checked,"Could not restore classic keying");
+    capture_fast_layout(*window,"legacy-practice-keyer");
     // Editing text must retain ordinary navigation even on a keying page.
     app.application.edit(ui::Field::legacy_practice_example,"CQ TEST");refresh();
     const auto find_example=[&](auto&& self,Fl_Group& group) -> NativeInput* {

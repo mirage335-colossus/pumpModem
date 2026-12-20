@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <initializer_list>
 #include <numbers>
 #include <random>
 #include <stdexcept>
@@ -613,9 +614,176 @@ void observation_resets() {
     require(boundaries==std::vector<unsigned>({8000,0,8000,0,8000,0,8000}),"Long stall did not mark a gap");
     practice.observe({},start+4s);
 }
+
+// Measure the actual sidetone envelope, using a virtual audio clock. Sampling
+// in 2 ms windows allows for the renderer's short attack and release ramps.
+using datapump::legacy::MorseKeyer;
+struct PaddleRun {
+    std::vector<float> pcm;
+    MorsePractice key;
+    const MorsePractice::Clock::time_point start{1s};
+    MorsePractice::Clock::time_point now=start;
+    explicit PaddleRun(MorseKeyer mode,unsigned wpm=20,bool automatic=false) {
+        if(automatic)key.configure_auto(700);else key.configure(wpm,700);
+        key.select_keyer(mode);
+        key.observe([this](auto block,auto,auto) {pcm.insert(pcm.end(),block.begin(),block.end());},start);
+    }
+    void until(int ms) {
+        const auto target=start+std::chrono::milliseconds(ms);
+        require(target>=now,"Paddle test clock moved backwards");
+        while(now<target) {
+            now=std::min(now+20ms,target);
+            key.tick(now);
+        }
+    }
+    void paddle(int ms,bool dash,bool down) {
+        until(ms);
+        key.paddle(dash,down,now);
+    }
+    std::vector<std::pair<int,int>> marks() const {
+        std::vector<std::pair<int,int>> result;
+        constexpr std::size_t frame=16; // 2 ms at 8 kHz
+        bool on=false;
+        for(std::size_t i=0;i+frame<=pcm.size();i+=frame) {
+            const auto samples=std::span(pcm).subspan(i,frame);
+            const bool tone=std::ranges::any_of(samples,[](float x){return std::abs(x)>.015f;});
+            if(tone&&!on)result.emplace_back(static_cast<int>(i/8),-1);
+            if(!tone&&on)result.back().second=static_cast<int>(i/8);
+            on=tone;
+        }
+        require(!on,"Paddle still sounding at end of test");
+        return result;
+    }
+    void expect(std::string_view name,std::initializer_list<std::pair<int,int>> expected) const {
+        const auto actual=marks();
+        bool ok=actual.size()==expected.size();
+        if(ok) {
+            auto it=expected.begin();
+            for(const auto& [begin,end]:actual) {
+                if(std::abs(begin-it->first)>3||std::abs(end-it->second)>4)ok=false;
+                ++it;
+            }
+        }
+        if(!ok) {
+            std::string message=std::string(name)+" PCM marks";
+            for(auto [begin,end]:actual)message+=" ["+std::to_string(begin)+","+std::to_string(end)+"]";
+            throw std::runtime_error(message);
+        }
+    }
+};
+void paddle_keyers() {
+    // A single-lever key repeats the first paddle while it is held, then
+    // uses the remaining paddle. Holding an OS key must not create edges.
+    {
+        PaddleRun run(MorseKeyer::single);
+        run.paddle(0,false,true);run.paddle(30,true,true);
+        run.paddle(50,false,true); // repeated down
+        run.paddle(260,false,false);run.paddle(500,true,false);run.until(850);
+        run.expect("single",{{0,60},{120,180},{240,300},{360,540}});
+        require(!run.key.down(),"Single lever remained down");
+    }
+    // Both squeeze modes alternate. Release during the second element of an
+    // established squeeze and check the extra element specific to mode B.
+    for(auto mode:{MorseKeyer::iambic_a,MorseKeyer::iambic_b}) {
+        PaddleRun run(mode);
+        run.paddle(0,false,true);run.paddle(0,true,true);
+        run.paddle(170,false,false);run.paddle(170,true,false);run.until(800);
+        if(mode==MorseKeyer::iambic_a) {
+            run.expect("iambic A",{{0,60},{120,300}});
+            require(run.key.text()=="A","Iambic A readout");
+        } else {
+            run.expect("iambic B",{{0,60},{120,300},{360,420}});
+            require(run.key.text()=="R","Iambic B readout");
+        }
+    }
+    // Opposite-paddle taps are retained during both a mark and its gap,
+    // including in A mode, where no sustained squeeze was requested.
+    for(int tap:{20,75}) {
+        PaddleRun run(MorseKeyer::iambic_a);
+        run.paddle(0,false,true);run.paddle(10,false,false);
+        run.paddle(tap,true,true);run.paddle(tap+5,true,false);run.until(650);
+        run.expect("iambic opposite tap",{{0,60},{120,300}});
+        require(run.key.text()=="A","Iambic tap readout");
+    }
+    {
+        PaddleRun run(MorseKeyer::ultimatic);
+        run.paddle(0,false,true);run.paddle(30,true,true);
+        run.paddle(530,true,false);run.paddle(700,false,false);run.until(1000);
+        run.expect("ultimatic",{{0,60},{120,300},{360,540},{600,660}});
+    }
+    {
+        PaddleRun run(MorseKeyer::bug);
+        run.paddle(0,false,true);run.paddle(170,false,false);
+        run.paddle(300,true,true);run.paddle(480,true,false);run.until(800);
+        run.expect("bug",{{0,60},{120,180},{300,480}});
+    }
+    {
+        PaddleRun run(MorseKeyer::bug);
+        run.paddle(0,false,true);run.paddle(5,false,false);
+        run.paddle(10,true,true);run.paddle(50,true,false); // entirely inside the dot
+        run.paddle(200,true,true);run.paddle(344,true,false);
+        run.paddle(374,true,true);run.paddle(500,true,false);run.until(800);
+        run.expect("bug manual timing",{{0,60},{120,160},{200,344},{374,500}});
+    }
+    {
+        PaddleRun run(MorseKeyer::sideswiper);
+        run.paddle(0,false,true);run.paddle(40,true,true);
+        run.paddle(100,false,false);run.paddle(180,true,false);run.until(450);
+        run.expect("sideswiper",{{0,180}});
+        require(run.key.text()=="T","Sideswiper did not time the combined manual hold");
+    }
+    {
+        PaddleRun run(MorseKeyer::iambic_b,60);
+        run.paddle(0,true,true);run.paddle(5,true,false);run.until(250);
+        run.expect("60 WPM tap",{{0,60}});
+        require(run.key.text()=="T","Fast paddle tap readout");
+    }
+    {
+        PaddleRun run(MorseKeyer::iambic_b,20,true);
+        run.paddle(0,false,true);run.paddle(190,false,false);run.until(650);
+        run.expect("untrained Auto",{{0,80},{160,240}});
+        require(run.key.estimated_wpm()==0&&run.key.text()=="I",
+                "Automatic paddle marks trained Auto");
+    }
+    {
+        MorsePractice key;
+        auto now=MorsePractice::Clock::time_point{1s};
+        key.configure_auto(700);
+        for(int i=0;i<3;++i) {
+            key.key(true,now);key.key(false,now+60ms);now+=120ms;
+        }
+        now+=1500ms;key.tick(now);
+        key.select_keyer(MorseKeyer::single);
+        require(std::abs(key.estimated_wpm()-20)<.1,"Keyer change lost the straight-key estimate");
+        for(int i=0;i<2;++i) {
+            key.paddle(false,true,now);key.paddle(false,false,now+150ms);
+            key.tick(now+600ms);
+            require(!key.paddles_active(),"Idle paddles retained the practice clock");
+            now+=5s;
+        }
+        require(key.text()=="S I I"&&std::abs(key.estimated_wpm()-20)<.1,
+                "Paddles did not use learned timing across idle periods");
+    }
+    {
+        PaddleRun run(MorseKeyer::single,60);
+        run.paddle(0,false,true);run.paddle(3610,false,false);run.until(4000);
+        const auto repeated=run.marks();
+        require(repeated.size()==91&&repeated.back().first==3600&&!run.key.down(),
+                "A serviced long hold expired or added trailing elements");
+    }
+    {
+        PaddleRun run(MorseKeyer::iambic_b);
+        run.paddle(0,false,true);run.paddle(0,true,true);run.until(150);
+        run.key.select_keyer(MorseKeyer::bug);
+        const auto boundary=run.pcm.size();
+        run.until(600);
+        require(!run.key.down()&&std::ranges::all_of(std::span(run.pcm).subspan(boundary),
+            [](float x){return std::abs(x)<.001f;}),"Changing keyers left a paddle sounding");
+    }
+}
 }
 int main() {
-    try {straight_key();explicit_elements();blind_elements();safety();inverted_mark();fast_keying();automatic_keying();automatic_buttons();hesitant_dots();hand_sent_phrases();changing_speed();practice_after_bursts();observed_pcm();observation_resets();practice_example();}
+    try {straight_key();explicit_elements();blind_elements();safety();inverted_mark();fast_keying();automatic_keying();automatic_buttons();hesitant_dots();hand_sent_phrases();changing_speed();practice_after_bursts();observed_pcm();observation_resets();practice_example();paddle_keyers();}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Legacy Morse practice checks passed\n";
 }

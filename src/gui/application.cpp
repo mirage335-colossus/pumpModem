@@ -78,6 +78,7 @@ struct Application::Impl {
     Clock::time_point next_trace=Clock::now();
     std::uint64_t poll_count=0,presentation_revision=0;
     std::shared_ptr<const ui::OverlayDefinition> overlay;
+    bool practice_guide=false;
     std::uint64_t overlay_generation=0;
     bool service_active=false;
     ui::FieldState developer_mode,shellcode_mode,fast_mode;
@@ -361,6 +362,14 @@ void Application::scroll(const ui::Control& declaration,int position,bool draggi
 }
 void Application::activate(ui::Command command) {
     if(closing())return;
+    if(command==ui::Command::legacy_practice_guide) {
+        if(!accepts_surface(0)||page()!=ui::Page::legacy_practice||!enabled(command)||impl_->overlay||
+           impl_->legacy_controller.reviewing_distress())return;
+        release_keys();
+        install_overlay(legacy_ui::practice_guide(field(ui::Field::legacy_practice_reverse).checked));
+        impl_->practice_guide=true;
+        return;
+    }
     if(legacy_ui::owns(command)) {
         if(impl_->legacy_selected()) {impl_->legacy_controller.activate(command);sync_legacy_overlay();}
         return;
@@ -472,11 +481,15 @@ void Application::sync_legacy_overlay() {
     // A changed draft or setting also invalidates a pending review. Native
     // callbacks from the old surface cannot confirm a later one.
     if(impl_->legacy_controller.reviewing_distress()) {
+        if(impl_->practice_guide)dismiss_overlay();
         if(!impl_->overlay)show_overlay(legacy_ui::distress_overlay(field(ui::Field::legacy_profile).selected=="morse"));
-    } else if(impl_->overlay)dismiss_overlay();
+    } else if(impl_->overlay&&!impl_->practice_guide)dismiss_overlay();
 }
 void Application::show_overlay(ui::OverlayDefinition definition) {
     if(closing()||(impl_->legacy_selected()&&(!impl_->legacy_controller.reviewing_distress()||impl_->overlay)))return;
+    install_overlay(std::move(definition));
+}
+void Application::install_overlay(ui::OverlayDefinition definition) {
     if(impl_->matrix_selected())impl_->matrix_controller.end_history_drag();
     for(const auto& binding:definition.policy.keys)
         if(binding.stroke.key==ui::Key::other)throw std::invalid_argument("Overlay key bindings require a named key");
@@ -487,7 +500,8 @@ void Application::show_overlay(ui::OverlayDefinition definition) {
 }
 void Application::dismiss_overlay() {
     if(impl_->overlay) {
-        if(impl_->legacy_selected())impl_->legacy_controller.dismiss_distress();
+        if(impl_->legacy_selected()&&!impl_->practice_guide)impl_->legacy_controller.dismiss_distress();
+        impl_->practice_guide=false;
         impl_->overlay.reset();++impl_->presentation_revision;
     }
 }

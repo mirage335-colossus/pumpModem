@@ -268,6 +268,51 @@ void practice_arrows() {
           !app.field(F::legacy_practice_audio).checked,"Practice arrows escaped practice or enabled audio");
     app.close();
 }
+void practice_paddles() {
+    using F=ui::Field;using C=ui::Command;using P=ui::Page;using K=ui::Key;
+    Application app({.simulation=true});
+    app.select(F::fast_mode,"legacy");app.toggle(F::developer_mode,true);
+    app.select_page(P::legacy_practice);
+    const auto& controls=ui::console_screen();
+    const auto left=std::ranges::find(controls,C::legacy_practice_dot,&ui::Control::command);
+    const auto right=std::ranges::find(controls,C::legacy_practice_dash,&ui::Control::command);
+    check(left!=controls.end()&&right!=controls.end()&&left->release==C::legacy_practice_dot_release&&
+          right->release==C::legacy_practice_dash_release,"Paddle buttons must deliver independent releases");
+    const auto& choice=app.field(F::legacy_practice_keyer);
+    check(choice.selected=="classic"&&choice.options.size()==7&&!app.field(F::legacy_practice_reverse).checked,
+          "Classic paddle defaults changed");
+    app.select(F::legacy_practice_keyer,"unknown");
+    check(choice.selected=="classic","Unknown practice keyer accepted");
+    app.toggle(F::legacy_practice_reverse,true);
+    check(app.control(*left).label=="Left · Dash"&&app.control(*right).label=="Right · Dot",
+          "Reversing paddles left stale captions");
+    app.key_edge({K::left},true);app.key_edge({K::left},false);
+    app.activate(*right);
+    check(app.field(F::legacy_practice_marks).text=="-.","Keyboard and screen did not swap together");
+    auto sounding=[&] {return app.field(F::legacy_practice_status).text.starts_with("Key down");};
+    app.select(F::legacy_practice_keyer,"sideswiper");
+    check(app.control(*left).label=="Left · Key"&&app.control(*right).label=="Right · Key",
+          "Sideswiper still labels the contacts as timed elements");
+    app.press(*left,true);app.key_edge({K::left},true);app.press(*left,false);
+    check(sounding(),"Pointer release lifted the keyboard paddle");
+    app.key_edge({K::right},true);app.key_edge({K::left},false);
+    check(sounding(),"Releasing the first sideswiper paddle lifted the second");
+    app.key_edge({K::right},false);check(!sounding(),"Both sideswiper contacts up still keyed");
+    app.press(*right,true);app.toggle(F::legacy_practice_reverse,false);
+    check(!sounding(),"Changing paddle direction did not cancel a held key");
+    app.press(*right,false);
+    for(const auto& keyer:{"single","iambic-a","iambic-b","ultimatic","bug"}) {
+        app.select(F::legacy_practice_keyer,keyer);
+        check(choice.selected==keyer&&app.key_edge({K::left},true),"Cannot key with selected paddle mode");
+        app.press(*right,true);
+        app.key_edge({K::down},true);app.press(*right,false);
+        check(sounding()&&!app.key_edge({K::left},false),"Stale paddle release interrupted straight key");
+        app.key_edge({K::down},false);check(!sounding(),"Manual takeover left a paddle down");
+        app.key_edge({K::right},true);app.release_keys();
+        check(!sounding()&&!app.key_edge({K::right},false),"Focus loss retained a paddle");
+    }
+    app.close();
+}
 void radio_and_keying() {
     using F=ui::Field;using C=ui::Command;using P=ui::Page;
     Application app({.simulation=true});
@@ -739,6 +784,6 @@ void detached_history_warning() {
 }
 }
 int main() {
-    try {practice_arrows();radio_and_keying();audio_settings();presentation_and_isolation();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
+    try {practice_arrows();practice_paddles();radio_and_keying();audio_settings();presentation_and_isolation();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

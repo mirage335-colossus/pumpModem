@@ -80,11 +80,13 @@ is modified by enabling these local targets.
 
 ## Terminal operation
 
-On [Morse practice](legacy-modem.md#morse-practice), Left and Right key
-individual elements. Ncurses receives each repeated press as another tap
+On [Morse practice](legacy-modem.md#morse-practice), use the default
+**Classic** keyer for individual Left and Right taps in ncurses.
+Ncurses receives each repeated press as another tap
 and keeps Up and Down for navigation because it lacks release events.
 The native Windows console and SDL host also support straight and inverted
-keying. Open menus and editable text retain their navigation keys.
+keying, paddle holds and squeezes. Open menus and editable text retain
+their navigation keys.
 After editing **Example text**, click the practice waterfall or use Tab
 to leave the editor and resume keying.
 
