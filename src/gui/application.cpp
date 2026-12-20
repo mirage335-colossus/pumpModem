@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include "text_policy.hpp"
 #include "screen_overlay.hpp"
+#include "datapump/satellite/storage.hpp"
 #include "datapump/tuning.hpp"
 #include <algorithm>
 #include <chrono>
@@ -34,7 +35,7 @@ namespace datapump::gui {
 using Clock=std::chrono::steady_clock;
 namespace {
 bool is_matrix_page(ui::Page page) {
-    return page==ui::Page::matrix_setup||page==ui::Page::matrix_simulation||
+    return page==ui::Page::matrix_satellite||page==ui::Page::matrix_setup||page==ui::Page::matrix_simulation||
            page==ui::Page::matrix_processing||page==ui::Page::matrix_transmission||
            page==ui::Page::matrix_fhss||page==ui::Page::matrix_test_suite;
 }
@@ -150,7 +151,13 @@ struct Application::Impl {
         update_shellcode_availability();
     }
     std::uint64_t mode_generation=0,next_service=0;
-    struct ServiceRoute {std::uint64_t original,generation;ui::ScreenScope source;std::shared_ptr<bool> valid;ui::ServiceKind kind;};
+    struct ServiceRoute {
+        std::uint64_t original,generation;
+        ui::ScreenScope source;
+        std::shared_ptr<bool> valid;
+        ui::ServiceKind kind;
+        bool satellite_file;
+    };
     bool service_completions_enabled=false;
     std::map<std::pair<ui::ScreenScope,std::uint64_t>,std::uint64_t> service_completion_routes;
     std::map<std::uint64_t,ServiceRoute> service_routes;
@@ -235,7 +242,7 @@ bool Application::tick() {
         }
         impl_->sync_matrix_key();
         const bool was_replaying=impl_->legacy_controller.replaying();
-        impl_->fast_controller.poll();impl_->legacy_controller.poll();impl_->matrix_controller.poll();
+        impl_->fast_controller.poll();impl_->legacy_controller.poll();impl_->matrix_controller.poll(impl_->matrix_selected()&&page()==ui::Page::matrix_satellite);
         present_replay=was_replaying||impl_->legacy_controller.replaying();
         ++impl_->poll_count;
         if(launch.smoke&&impl_->started_session&&!closing()) {
@@ -399,6 +406,10 @@ void Application::activate(ui::Command command) {
         return;
     }
     if(command==ui::Command::dismiss_overlay) {dismiss_overlay();return;}
+    if(command==ui::Command::satellite_full_map) {
+        if(enabled(command))show_overlay(ui::satellite_map_overlay_definition());
+        return;
+    }
     if(command==ui::Command::fast_toggle_qr_expanded||command==ui::Command::toggle_qr_expanded) {
         if(enabled(command)) {
             if(impl_->overlay)dismiss_overlay();
@@ -421,7 +432,8 @@ void Application::activate(ui::Command command) {
     }
     if(matrix_ui::owns(command)) {
         if(!impl_->matrix_selected())return;
-        if(command==ui::Command::matrix_load_link_command&&!enabled(command))return;
+        if((command==ui::Command::matrix_load_link_command||command==ui::Command::matrix_run_operation)&&
+           !enabled(command))return;
         impl_->matrix_controller.activate(command);
         if(!page_visible(page()))select_page(ui::Page::console);
         return;
@@ -469,7 +481,14 @@ void Application::set_local_key_files_available(bool available) {
     impl_->legacy_controller.set_local_key_files_available(available);
 }
 void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
-        bool click,std::uint64_t revision,bool detached,bool dragging) {
+        bool click,std::uint64_t revision,bool detached,bool dragging,bool right) {
+    if(control.bitmap==ui::Bitmap::matrix_satellite_map) {
+        if(!detached&&click&&!dragging&&accepts_input(control)&&width&&height&&width<=16384&&height<=16384&&
+           x<width&&y<height)
+            impl_->matrix_controller.satellite_click(x,y,width,height,revision,right);
+        return;
+    }
+    if(right)return;
     if(control.bitmap==ui::Bitmap::legacy_map) {
         if(detached||!click||dragging||!accepts_input(control)||!width||!height||width>16384||height>16384||
            x>=width||y>=height||revision!=impl_->legacy_controller.map_revision())return;
@@ -635,6 +654,9 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     const auto& state=declaration.field==ui::Field::count?empty:field(declaration.field);
     ControlPresentation view{state,declaration.label,state.enabled,state.visible};
     if(declaration.developer_only&&!impl_->developer_mode.checked)view.visible=false;
+    if(declaration.command>=ui::Command::satellite_open&&declaration.command<=ui::Command::satellite_save)
+        view.visible=field(ui::Field::satellite_import).visible;
+    if(impl_->matrix_selected()&&impl_->matrix_controller.satellite_owns(declaration.field))view.enabled=false;
     if(declaration.command==ui::Command::matrix_previous_text_page||declaration.command==ui::Command::matrix_next_text_page)
         view.visible=view.visible&&(impl_->matrix_controller.enabled(ui::Command::matrix_previous_text_page)||
                                     impl_->matrix_controller.enabled(ui::Command::matrix_next_text_page));
@@ -657,6 +679,9 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
     }
     if(declaration.kind==ui::Kind::label&&declaration.field!=ui::Field::count) {
         view.label=state.text;
+        if(declaration.page==ui::Page::matrix_satellite&&declaration.field==ui::Field::matrix_operation_status&&
+           view.label.starts_with("Enter message text or transmit bits"))
+            view.label="Text or private file";
         // Fast airtime shares the header area with the latched Legacy alert.
         if(declaration.field==ui::Field::fast_airtime&&impl_->legacy_controller.sos_alert())
             view.visible=false;
@@ -678,6 +703,8 @@ ControlPresentation Application::control(const ui::Control& declaration) const {
         const auto& mode=field(ui::Field::matrix_editor_mode).selected;
         const bool text=declaration.field==ui::Field::matrix_message_text;
         if(text&&mode=="file")view.label="File → "+impl_->matrix_controller.attachment_label();
+        else if(text&&mode=="bits"&&declaration.page==ui::Page::matrix_satellite)
+            view.label="Select text or attach a file to send here";
         else if((text&&mode=="text")||(!text&&mode=="bits"))view.label+=" →";
     }
     if(declaration.scope==ui::ScreenScope::matrix&&
@@ -773,6 +800,10 @@ const ui::FieldState& Application::field(ui::Field field) const {
 }
 bool Application::enabled(ui::Command command) const {
     if(command==ui::Command::dismiss_overlay)return !closing()&&bool(impl_->overlay);
+    if(command==ui::Command::matrix_run_operation&&page()==ui::Page::matrix_satellite&&
+       field(ui::Field::matrix_editor_mode).selected=="bits")return false;
+    if(command==ui::Command::satellite_full_map)
+        return !closing()&&impl_->matrix_selected()&&page()==ui::Page::matrix_satellite&&!impl_->overlay;
     if(command==ui::Command::fast_toggle_qr_expanded)return !closing()&&impl_->fast_selected()&&page()==ui::Page::console;
     if(command==ui::Command::toggle_qr_expanded&&impl_->matrix_selected())
         return !closing()&&page()==ui::Page::console&&!impl_->developer_mode.checked&&
@@ -800,6 +831,19 @@ void Application::complete_service(ui::ServiceResult result) {
     const bool active_mode=route.source==ui::ScreenScope::fast?impl_->fast_selected():
         route.source==ui::ScreenScope::legacy?impl_->legacy_selected():impl_->matrix_selected();
     if(route.generation!=impl_->mode_generation||!active_mode)result.cancelled=true;
+    // Include the shared key and attachment pickers. Preserve the page of
+    // the request even if the operator switches tabs before the reply.
+    if(route.satellite_file&&!result.cancelled&&result.error.empty()) {
+        bool local=false;
+        try {
+            local=satellite::local_path(std::filesystem::path(
+                std::u8string(result.value.begin(),result.value.end())));
+        } catch(const std::filesystem::filesystem_error&) {}
+        if(!local) {
+            result.value.clear();
+            result.error="Select a local file on this computer";
+        }
+    }
     result.track_completion=result.track_completion&&impl_->service_completions_enabled&&
         route.kind==ui::ServiceKind::save_file&&!result.cancelled;
     if(result.track_completion)impl_->service_completion_routes[{route.source,route.original}]=global;
@@ -846,7 +890,10 @@ std::vector<ui::ServiceRequest> Application::take_services() {
             const auto id=++impl_->next_service;
             auto valid=request.kind==ui::ServiceKind::clipboard?std::make_shared<bool>(true):nullptr;
             request.valid=valid;
-            impl_->service_routes.emplace(id,Impl::ServiceRoute{request.id,impl_->mode_generation,source,std::move(valid),request.kind});
+            const bool satellite_file=impl_->page==ui::Page::matrix_satellite&&
+                (request.kind==ui::ServiceKind::open_file||request.kind==ui::ServiceKind::save_file);
+            impl_->service_routes.emplace(id,Impl::ServiceRoute{request.id,impl_->mode_generation,source,
+                std::move(valid),request.kind,satellite_file});
             request.id=id;result.push_back(std::move(request));
         }
     };

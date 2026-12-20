@@ -1,0 +1,49 @@
+#pragma once
+
+#include "datapump/satellite/detector.hpp"
+#include "datapump/satellite/rig.hpp"
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace datapump::satellite {
+
+struct Reception {
+    std::size_t mode_index;
+    double dial_hz;
+    Detection detection;
+};
+
+// A passive listener. The capture callback only copies into a bounded queue.
+// Radio control and detection each have a separate owner. No operation keys
+// the radio. With automatic=false, the displayed dial is assumed to be set by
+// the operator. slope_hz_s is the residual audio slope after any radio tuning.
+// dial_slope_hz_s describes the continuous predicted dial trajectory. It
+// smooths discrete tuning steps before detection when supplied.
+class Monitor {
+public:
+    Monitor();
+    ~Monitor();
+    Monitor(const Monitor&) = delete;
+    Monitor& operator=(const Monitor&) = delete;
+
+    void tune(std::size_t mode_index, RigPlan plan, double slope_hz_s, bool automatic,
+              double dial_slope_hz_s=0, const std::string& device={});
+    void stop();
+    // Empty input or rate zero marks a discontinuity. Safe on a capture thread.
+    void audio(std::span<const float> samples, std::uint32_t sample_rate) noexcept;
+    std::vector<Reception> take();
+    // Display snapshot, oldest to newest. Empty after a gap or window change
+    // until new FFT rows arrive. Small within-window dial steps remain aligned
+    // to the virtual dial used by the detector.
+    std::vector<SpectrumRow> spectrum() const;
+    std::string status() const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}

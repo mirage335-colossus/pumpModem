@@ -264,7 +264,7 @@ private:
     DWORD saved_mode_=0;
     COORD origin_{};
     int columns_=0,rows_=0;
-    bool colors_=true,active_=false,handler_=false,disconnected_=false,resized_=false,pressed_=false;
+    bool colors_=true,active_=false,handler_=false,disconnected_=false,resized_=false,pressed_=false,right_pressed_=false;
     unsigned surrogate_=0,repeat_=0;
     Event repeated_;
     WORD attributes(const Primitive& primitive) const {
@@ -298,14 +298,16 @@ private:
         event.ctrl=(native.dwControlKeyState&(LEFT_CTRL_PRESSED|RIGHT_CTRL_PRESSED))!=0;
         event.alt=(native.dwControlKeyState&(LEFT_ALT_PRESSED|RIGHT_ALT_PRESSED))!=0;
         const bool pressed=(native.dwButtonState&FROM_LEFT_1ST_BUTTON_PRESSED)!=0;
+        const bool right_pressed=(native.dwButtonState&RIGHTMOST_BUTTON_PRESSED)!=0;
         if(native.dwEventFlags&MOUSE_WHEELED) {
             event.type=Event::Type::wheel;event.wheel=static_cast<SHORT>(HIWORD(native.dwButtonState))>0?1:-1;
-        } else if(native.dwEventFlags&DOUBLE_CLICK) {event.type=Event::Type::pointer;event.double_click=true;}
+        } else if(right_pressed&&!right_pressed_&&!(native.dwEventFlags&MOUSE_MOVED)) {event.type=Event::Type::pointer;event.right=true;}
+        else if((native.dwEventFlags&DOUBLE_CLICK)&&pressed) {event.type=Event::Type::pointer;event.double_click=true;}
         else if(native.dwEventFlags&MOUSE_MOVED) {event.type=Event::Type::pointer_move;}
         else if(pressed&&!pressed_)event.type=Event::Type::pointer;
         else if(!pressed&&pressed_)event.type=Event::Type::pointer_up;
-        else {pressed_=pressed;return;}
-        pressed_=pressed;send(event);
+        else {pressed_=pressed;right_pressed_=right_pressed;return;}
+        pressed_=pressed;right_pressed_=right_pressed;send(event);
     }
     void restore() noexcept {
         if(handler_) {SetConsoleCtrlHandler(on_control,FALSE);handler_=false;}

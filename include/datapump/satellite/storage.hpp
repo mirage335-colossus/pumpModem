@@ -1,0 +1,59 @@
+#pragma once
+
+#include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/orbit.hpp"
+#include "datapump/satellite/recovery.hpp"
+#include <filesystem>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace datapump::satellite {
+
+// A calibrated direct-beacon measurement. Its context is the enclosing
+// satellite's exact TLE and the snapshot's ground station.
+struct BeaconSample {
+    double beacon_hz = 0;
+    double utc = 0;
+    double received_rf_hz = 0;
+};
+
+struct Predictions {
+    std::map<int, Elements> elements;
+    std::map<int, Adjustment> adjustments;
+    // At most 96 samples per object, in strictly increasing UTC order.
+    // Clear these and adjustments when the site changes.
+    std::map<int, std::vector<BeaconSample>> observations;
+    std::optional<Site> site;
+    // Diagnostics from skipped snapshots. These are never saved as orbital data.
+    std::vector<std::string> warnings;
+
+    // Only call for a completed fit against this exact site and orbit.
+    // A rejected later validation retires a previously accepted trajectory.
+    bool finish_validation(int norad, std::optional<Adjustment> result) {
+        if (!result) return adjustments.erase(norad) != 0;
+        adjustments.insert_or_assign(norad, *result);
+        return true;
+    }
+};
+
+// User data directory, honoring XDG_DATA_HOME on Unix. No network access.
+std::filesystem::path prediction_directory();
+// Lexical checks reject URL, UNC and device paths before filesystem access.
+// Local mount points may still be backed by remote storage on the host.
+bool local_path(const std::filesystem::path& path);
+// Display only. Home is replaced at a complete path-component boundary.
+std::string display_path(const std::filesystem::path& path, const std::filesystem::path& home);
+std::string display_prediction_directory();
+// Loads the newest valid timestamped snapshot, or the compiled catalog.
+Predictions load_latest(const std::filesystem::path& dir);
+// Publishes an immutable snapshot with a UTC YYYY-MM-DD-HH_MM name. Throws on
+// invalid data or I/O failure. Concurrent saves do not replace existing files.
+std::filesystem::path save_predictions(const std::filesystem::path& dir,
+                                      const Predictions&, double utc);
+// Accepts a Gpredict [Satellite] .sat file or a collection of plain TLEs.
+// Only known catalog IDs are replaced. Invalid input leaves the object intact.
+int import_elements(Predictions&, std::string_view text);
+}

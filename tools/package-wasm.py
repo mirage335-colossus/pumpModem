@@ -17,6 +17,7 @@ SDK_NOTICES = ('OpenSSL-LICENSE.txt', 'Emscripten-LICENSE.txt', 'Emscripten-AUTH
                'libunwind-LICENSE.txt', 'llvm-libc-LICENSE.txt', 'musl-COPYRIGHT.txt',
                'dlmalloc-NOTICE.txt')
 PROJECT_NOTICES = {'DataPump-LICENSE': 'LICENSE', 'QR-LICENSE': 'third_party/qrcodegen/LICENSE',
+                   'SGP4-NOTICE': 'third_party/sgp4/NOTICE',
                    'XZ-LICENSE': 'third_party/xz/COPYING.0BSD',
                    'BOTAN-LICENSE': 'third_party/botan/LICENSE',
                    'LDPC-LICENSE': 'third_party/ldpc/LICENSE',

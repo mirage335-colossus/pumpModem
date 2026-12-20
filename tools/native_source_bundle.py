@@ -40,6 +40,10 @@ _FT_BUILD_FILES = (
     *(f"third_party/ft8_lib/fft/{name}" for name in (
         "_kiss_fft_guts.h", "kiss_fft.c", "kiss_fft.h", "kiss_fftr.c", "kiss_fftr.h")),
 )
+_SGP4_FILES = (
+    "third_party/sgp4/SGP4.cpp", "third_party/sgp4/SGP4.h",
+    "third_party/sgp4/README.md", "third_party/sgp4/NOTICE",
+)
 _SIGNATURE_METADATA = (
     "third_party/sqisign/LICENSE", "third_party/sqisign/NOTICE",
     "third_party/fast-signatures/README.datapump.md",
@@ -53,16 +57,26 @@ _XZ_BUILD_METADATA = {
     "src/liblzma/liblzma_w32res.rc", "src/liblzma/validate_map.sh",
 }
 _PROBE_TOOLS = ("matrix-simulation.cpp", "native_source_bundle.py")
+_SATELLITE_FIXTURES = (
+    "tests/fixtures/legacy/ft4-wsjtx-000000_000002.s16le",
+    "tests/fixtures/legacy/ft8-wsjtx-210703_133430.s16le",
+    "tests/fixtures/legacy/ft-fixtures.md", "tests/fixtures/legacy/ft-wsjtx-COPYING",
+)
 _TEST_SOURCES = (
     "tests/test_matrix_cuda_projection.cpp", "tests/test_matrix_simulation_vulkan.cpp",
     "tests/test_matrix_vulkan_coherent.cpp", "tests/test_matrix_vulkan_core.cpp",
     "tests/test_matrix_audio.cpp", "tests/test_matrix_channel_process.cpp",
     "tests/test_helper_carrier.cpp", "tests/test_helper_metadata.cpp",
-    "tests/test_continuous_clock.cpp", "tests/test_stream_codec.cpp", "tests/fixture_crypto.hpp",
+    "tests/test_continuous_clock.cpp", "tests/test_stream_codec.cpp", "tests/fixture_crypto.hpp", "tests/fixture_keyfile.hpp",
+    "tests/test_satellite_live.cpp", "tests/test_satellite_panel.cpp", "tests/test_satellite_capture.cpp",
+    "tests/test_satellite_catalog.cpp", "tests/test_satellite_detector.cpp",
+    "tests/test_satellite_map.cpp", "tests/test_satellite_monitor.cpp",
+    "tests/test_satellite_orbit.cpp", "tests/test_satellite_recovery.cpp",
+    "tests/test_satellite_rig.cpp", "tests/test_satellite_storage.cpp",
 )
-_EXACT_FILES = (*_TOP_FILES, *_SIGNATURE_METADATA, *_FT_METADATA, "src/pump.manifest", "tools/build_capacity.py",
+_EXACT_FILES = (*_TOP_FILES, *_SIGNATURE_METADATA, *_FT_METADATA, *_SGP4_FILES, "src/pump.manifest", "tools/build_capacity.py",
                 *("tools/" + name for name in _PROBE_TOOLS),
-                *_TEST_SOURCES,
+                *_TEST_SOURCES, *_SATELLITE_FIXTURES,
                 "third_party/xz/README.datapump.md", "third_party/vkfft/README.datapump.md",
                 # This vendored encoder contains no key material. Source walks
                 # still exclude private keys and credential-like filenames.
@@ -212,7 +226,9 @@ def _collect(root_fd: int) -> list[tuple[str, os.stat_result, str | None]]:
     required = {*_FT_BUILD_FILES, "cmake/LegacyFT.cmake", "cmake/VendoredLzma.cmake", "cmake/XzReceiveHardening.cmake",
                 "cmake/TriadVulkan.cmake", "cmake/MatrixVulkan.cmake", "third_party/xz/CMakeLists.txt",
                 "third_party/vkfft/vkFFT/vkFFT.h", "third_party/vkfft/LICENSE",
-                "src/matrix/scoring_vulkan.cpp", "include/datapump/matrix/modem.hpp"}
+                "src/matrix/scoring_vulkan.cpp", "include/datapump/matrix/modem.hpp",
+                "src/satellite/orbit.cpp", "src/satellite/catalog.cpp",
+                "include/datapump/satellite/orbit.hpp", "include/datapump/satellite/catalog.hpp"}
     absent = sorted(required - selected.keys())
     if absent:
         raise BundleError("source/build closure is incomplete; missing: " + ", ".join(absent))

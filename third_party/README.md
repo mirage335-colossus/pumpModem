@@ -7,6 +7,7 @@ upgrade considerations.
 | Dependency | Vendored version | Full upstream commit | Source and maintenance notes |
 | --- | --- | --- | --- |
 | FLTK | 1.4.5 (`release-1.4.5`) | [a9b1113516ffd15fc7602a6d425a317df30f4720](https://github.com/fltk/fltk/commit/a9b1113516ffd15fc7602a6d425a317df30f4720) | [FLTK-SOURCE.md](FLTK-SOURCE.md), including FLTK's bundled libraries |
+| Vallado SGP4 (satellite tracking) | C++ snapshot | [4bb90f41f4fcecd30cbacd0a3632164395ed52bb](https://github.com/CelesTrak/fundamentals-of-astrodynamics/commit/4bb90f41f4fcecd30cbacd0a3632164395ed52bb) | [sgp4/README.md](sgp4/README.md) and [upstream notice](sgp4/NOTICE), original unrestricted C++ terms |
 | Nayuki QR Code generator (C++) | 1.8.0 (`v1.8.0`) | [720f62bddb7226106071d4728c292cb1df519ceb](https://github.com/nayuki/QR-Code-generator/commit/720f62bddb7226106071d4728c292cb1df519ceb) | [qrcodegen/README.datapump.md](qrcodegen/README.datapump.md) |
 | XZ / liblzma | 5.8.4 (`v5.8.4`) | [d3e650e63c110e830fd5391e7f8b45df0b91d3da](https://github.com/tukaani-project/xz/commit/d3e650e63c110e830fd5391e7f8b45df0b91d3da) | [xz/README.datapump.md](xz/README.datapump.md) |
 | VkFFT (optional Vulkan receiver) | 1.3.4 (`v1.3.4`) | [066a17c17068c0f11c9298d848c2976c71fad1c1](https://github.com/DTolm/VkFFT/commit/066a17c17068c0f11c9298d848c2976c71fad1c1) | [vkfft/README.datapump.md](vkfft/README.datapump.md), unmodified headers and MIT license |

@@ -1,0 +1,221 @@
+#include "datapump/satellite/orbit.hpp"
+#include "SGP4.h"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <stdexcept>
+#include <string>
+
+namespace datapump::satellite {
+namespace {
+constexpr double pi = 3.1415926535897932384626433832795;
+constexpr double rad = pi / 180.0;
+constexpr double seconds_day = 86400.0;
+constexpr double earth_a = 6378.137;
+constexpr double earth_e2 = 6.6943799901413165e-3;
+constexpr double earth_omega = 7.29211514670698e-5;
+
+[[noreturn]] void invalid() { throw std::invalid_argument("Invalid or unsupported satellite TLE"); }
+
+int digit(char c) {
+    if (c < '0' || c > '9') invalid();
+    return c - '0';
+}
+
+std::string_view checked_line(std::string_view line, char number) {
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' '))
+        line.remove_suffix(1);
+    if (line.size() != 69 || line[0] != number || line[1] != ' ') invalid();
+    int sum = 0;
+    for (std::size_t i = 0; i < 68; ++i) {
+        char c = line[i];
+        if (c >= '0' && c <= '9') sum += c - '0';
+        else if (c == '-') ++sum;
+        else if (!(c == ' ' || c == '+' || c == '.' || (c >= 'A' && c <= 'Z'))) invalid();
+    }
+    if (sum % 10 != digit(line[68])) invalid();
+    return line;
+}
+
+int unsigned_field(std::string_view s) {
+    if (s.empty()) invalid();
+    int n = 0;
+    for (char c : s) n = 10 * n + digit(c);
+    return n;
+}
+
+int catalog_id(std::string_view s) {
+    if (s.size() != 5) invalid();
+    if (s[0] >= '0' && s[0] <= '9') return unsigned_field(s);
+    constexpr std::string_view alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    auto n = alphabet.find(s[0]);
+    if (n == std::string_view::npos) invalid();
+    return static_cast<int>(n + 10) * 10000 + unsigned_field(s.substr(1));
+}
+
+double decimal(std::string_view s) {
+    while (!s.empty() && s.front() == ' ') s.remove_prefix(1);
+    if (s.empty()) invalid();
+    if (s.front() == '+') s.remove_prefix(1);
+    double n = 0;
+    auto result = std::from_chars(s.data(), s.data() + s.size(), n, std::chars_format::fixed);
+    if (result.ec != std::errc{} || result.ptr != s.data() + s.size() || !std::isfinite(n)) invalid();
+    return n;
+}
+
+double compact(std::string_view s) {
+    if (s.size() != 8) invalid();
+    if (s == "        ") return 0;
+    if (s[0] != ' ' && s[0] != '+' && s[0] != '-') invalid();
+    // Some Gpredict files use a blank for a positive exponent sign. The
+    // published TLE format specifies a sign, so accept this as a compatibility
+    // extension while keeping the exponent digit mandatory.
+    if (s[6] != '+' && s[6] != '-' && s[6] != ' ') invalid();
+    double mantissa = unsigned_field(s.substr(1, 5)) / 100000.0;
+    int exponent = digit(s[7]) * (s[6] == '-' ? -1 : 1);
+    return (s[0] == '-' ? -mantissa : mantissa) * std::pow(10.0, exponent);
+}
+
+double epoch(std::string_view s) {
+    if (s.size() != 14 || s[5] != '.') invalid();
+    int yy = unsigned_field(s.substr(0, 2));
+    int y = yy >= 57 ? yy + 1900 : yy + 2000;
+    int doy = unsigned_field(s.substr(2, 3));
+    int fraction = unsigned_field(s.substr(6, 8));
+    using namespace std::chrono;
+    auto jan1 = sys_days{year{y}/January/1};
+    auto next = sys_days{year{y + 1}/January/1};
+    if (doy < 1 || doy > (next - jan1).count()) invalid();
+    return static_cast<double>(jan1.time_since_epoch().count() + doy - 1) * seconds_day
+         + fraction * (seconds_day / 100000000.0);
+}
+
+struct Vec {
+    double x, y, z;
+};
+Vec operator-(Vec a, Vec b) { return {a.x-b.x, a.y-b.y, a.z-b.z}; }
+double dot(Vec a, Vec b) { return a.x*b.x + a.y*b.y + a.z*b.z; }
+double norm(Vec a) { return std::sqrt(dot(a,a)); }
+
+double sidereal(double unix_time) {
+    // Vallado GMST 1982, approximating UT1 by UTC and polar motion by zero.
+    double t = (unix_time - 946728000.0) / (36525.0 * seconds_day);
+    double seconds = 67310.54841 + (876600.0*3600.0 + 8640184.812866)*t
+                   + 0.093104*t*t - 6.2e-6*t*t*t;
+    return std::remainder(seconds * (2*pi / seconds_day), 2*pi);
+}
+Vec rotate_to_fixed(Vec p, double angle) {
+    double c = std::cos(angle), s = std::sin(angle);
+    return {c*p.x + s*p.y, -s*p.x + c*p.y, p.z};
+}
+Vec geodetic_site(Site site) {
+    double lat = site.latitude_deg * rad, lon = site.longitude_deg * rad;
+    double h = site.altitude_m / 1000.0;
+    double s = std::sin(lat), c = std::cos(lat);
+    double n = earth_a / std::sqrt(1 - earth_e2*s*s);
+    return {(n+h)*c*std::cos(lon), (n+h)*c*std::sin(lon), (n*(1-earth_e2)+h)*s};
+}
+std::array<double,3> subpoint(Vec p) {
+    double horizontal = std::hypot(p.x, p.y);
+    double lon = horizontal < 1e-12 ? 0 : std::atan2(p.y, p.x);
+    if (horizontal < 1e-8)
+        return {std::copysign(90.0, p.z), lon/rad, std::abs(p.z) - earth_a*std::sqrt(1-earth_e2)};
+    double lat = std::atan2(p.z, horizontal * (1-earth_e2));
+    for (int i = 0; i < 12; ++i) {
+        double s = std::sin(lat);
+        double n = earth_a / std::sqrt(1-earth_e2*s*s);
+        double updated = std::atan2(p.z + earth_e2*n*s, horizontal);
+        if (std::abs(updated-lat) < 1e-14) { lat = updated; break; }
+        lat = updated;
+    }
+    double s = std::sin(lat), c = std::cos(lat);
+    // Project onto the ellipsoid normal, avoiding division near the poles.
+    double h = horizontal*c + p.z*s - earth_a*std::sqrt(1-earth_e2*s*s);
+    return {lat/rad, lon/rad, h};
+}
+} // namespace
+
+struct Orbit::Impl {
+    elsetrec record{};
+    int id;
+    double epoch;
+};
+
+Orbit::Orbit(std::string_view line1, std::string_view line2) {
+    auto a = checked_line(line1, '1'), b = checked_line(line2, '2');
+    // Fixed-column separators are validated independently of the checksum.
+    for (auto n : {8, 17, 32, 43, 52, 61, 63})
+        if (a[n] != ' ') invalid();
+    for (auto n : {7, 16, 25, 33, 42, 51})
+        if (b[n] != ' ') invalid();
+    if (a[7] != 'U' && a[7] != 'C' && a[7] != 'S') invalid();
+    if (a[62] != '0' && a[62] != ' ') invalid(); // Only ordinary SGP4.
+    int id = catalog_id(a.substr(2,5));
+    if (id <= 0 || id != catalog_id(b.substr(2,5))) invalid();
+    double when = epoch(a.substr(18,14));
+    double ndot = decimal(a.substr(33,10));
+    double nddot = compact(a.substr(44,8));
+    double bstar = compact(a.substr(53,8));
+    double inc = decimal(b.substr(8,8));
+    double node = decimal(b.substr(17,8));
+    double ecc = unsigned_field(b.substr(26,7)) * 1e-7;
+    double arg = decimal(b.substr(34,8));
+    double anomaly = decimal(b.substr(43,8));
+    double motion = decimal(b.substr(52,11));
+    if (inc < 0 || inc > 180 || node < 0 || node >= 360 || arg < 0 || arg >= 360 ||
+        anomaly < 0 || anomaly >= 360 || ecc < 0 || ecc >= 1 || motion <= 0 || motion > 20 ||
+        std::abs(bstar) > 100) invalid();
+    auto model = std::make_shared<Impl>();
+    model->id = id;
+    model->epoch = when;
+    constexpr double xpdotp = 1440.0 / (2*pi);
+    std::string label(a.substr(2,5));
+    bool ok = SGP4Funcs::sgp4init(wgs72, 'i', label.c_str(), when/seconds_day + 7306.0,
+        bstar, ndot/(xpdotp*1440.0), nddot/(xpdotp*1440.0*1440.0),
+        ecc, arg*rad, inc*rad, anomaly*rad, motion/xpdotp, node*rad, model->record);
+    if (!ok || model->record.error || !std::isfinite(model->record.no_unkozai) ||
+        model->record.no_unkozai <= 0) invalid();
+    impl_ = std::move(model);
+}
+
+int Orbit::norad() const { return impl_->id; }
+double Orbit::epoch_utc() const { return impl_->epoch; }
+double Orbit::period_seconds() const { return 2*pi*60 / impl_->record.no_unkozai; }
+
+std::optional<Position> Orbit::at(double unix_time, Site site) const {
+    if (!std::isfinite(unix_time) || !std::isfinite(site.latitude_deg) ||
+        !std::isfinite(site.longitude_deg) || !std::isfinite(site.altitude_m) ||
+        std::abs(site.latitude_deg) > 90 || std::abs(site.longitude_deg) > 180 ||
+        std::abs(site.altitude_m) > 1e7) return std::nullopt;
+    double minutes = (unix_time - impl_->epoch) / 60.0;
+    // Bound work on corrupt timestamps, especially for deep-space resonance.
+    if (std::abs(minutes) > 36525.0*1440.0) return std::nullopt;
+    auto rec = impl_->record;
+    double r[3], v[3];
+    if (!SGP4Funcs::sgp4(rec, minutes, r, v) || rec.error) return std::nullopt;
+    double theta = sidereal(unix_time);
+    Vec p = rotate_to_fixed({r[0],r[1],r[2]}, theta);
+    Vec vi = rotate_to_fixed({v[0],v[1],v[2]}, theta);
+    Vec velocity{vi.x + earth_omega*p.y, vi.y - earth_omega*p.x, vi.z};
+    Vec relative = p - geodetic_site(site);
+    double range = norm(relative);
+    if (!std::isfinite(range) || range < 1e-9) return std::nullopt;
+    double lat = site.latitude_deg*rad, lon = site.longitude_deg*rad;
+    double east = -relative.x*std::sin(lon) + relative.y*std::cos(lon);
+    double north = -relative.x*std::sin(lat)*std::cos(lon)
+                 - relative.y*std::sin(lat)*std::sin(lon) + relative.z*std::cos(lat);
+    double up = relative.x*std::cos(lat)*std::cos(lon)
+              + relative.y*std::cos(lat)*std::sin(lon) + relative.z*std::sin(lat);
+    double az = std::atan2(east,north)/rad;
+    if (az < 0) az += 360;
+    auto ground = subpoint(p);
+    double rate = dot(relative,velocity)/range;
+    double el = std::atan2(up,std::hypot(east,north))/rad;
+    if (!std::isfinite(rate) || !std::isfinite(el) || !std::isfinite(ground[0]) ||
+        !std::isfinite(ground[1]) || !std::isfinite(ground[2])) return std::nullopt;
+    return Position{ground[0],ground[1],ground[2],az,el,range,rate};
+}
+} // namespace datapump::satellite

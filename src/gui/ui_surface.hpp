@@ -21,7 +21,7 @@ struct Event {
     // For input_rejected, a short host diagnostic; no partial input is applied.
     std::string text;
     int x=0,y=0,wheel=0;
-    bool double_click=false,paste=false,repeat=false,meta=false,press_only=false;
+    bool double_click=false,paste=false,repeat=false,meta=false,press_only=false,right=false;
 };
 enum class Tone { normal,muted,accent,positive,caution,negative,data,inverse,discouraged,alert,authenticated,unsigned_message,sos,transmitted,transmitted_authenticated };
 enum class Icon { chevron_down,check };

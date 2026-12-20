@@ -252,8 +252,18 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
     canvas.dispatch('pointermove',{clientX:150,clientY:125,buttons:0});
     canvas.dispatch('pointermove',{clientX:300,clientY:125,buttons:0});
     assert.equal(events.length,3,'Duplicate or out-of-bounds hover emitted input');
+    const ignored=canvas.dispatch('pointerdown',{clientX:150,clientY:125,button:2});
+    assert.equal(events.length,3,'Ordinary bitmap accepted a secondary press');
+    r.apply({...snapshot,controls:[{...plot,secondaryPointer:true}]});
+    const secondary=canvas.dispatch('pointerdown',{clientX:150,clientY:125,button:2});
+    assert.equal(secondary.prevented,true,'Secondary press did not suppress the context menu');
+    assert.deepEqual([events[3].kind,events[3].value,events[3].checked,events[3].amount],
+        [eventKinds.pointer,'17 1 1 4 2',true,2]);
+    assert.equal(canvas.dispatch('contextmenu').prevented,true);
+    canvas.dispatch('pointerdown',{clientX:150,clientY:125,button:2});
+    assert.equal(events[4].amount,2,'Repeated secondary presses must remain actionable');
     r.apply({...snapshot,controls:[]});canvas.dispatch('pointerdown',{clientX:125,clientY:75,button:0});
-    assert.equal(events.length,3,'A withdrawn bitmap emitted coordinates');r.destroy();
+    assert.equal(events.length,5,'A withdrawn bitmap emitted coordinates');r.destroy();
 }
 // Signed-text ranges use UTF-8 bytes. Literal rendering, selection and hover
 // never reinterpret received content as markup or expose a key identity.

@@ -20,6 +20,7 @@ const std::vector<PageDefinition>& pages() {
         {Page::console,"console","Console",false,86},
         {Page::fast_modem,"fast-modem","Modem details",false,142,true},
         {Page::fast_simulation,"fast-simulation","Sim / live",false,108,true},
+        {Page::matrix_satellite,"matrix-satellite","Satellite",false,96},
         {Page::matrix_setup,"matrix-setup","Matrix Modem",false,138,true},
         {Page::matrix_simulation,"matrix-simulation","Matrix Simulation",false,156,true},
         {Page::matrix_processing,"matrix-processing","Matrix Processing",false,164,true},

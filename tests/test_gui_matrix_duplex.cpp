@@ -99,6 +99,10 @@ void playback(std::uint32_t rate, const std::string&, const PlaybackCallback& ne
     }
     output_open = false;
 }
+void playback(std::uint32_t rate, const std::string& device, const PlaybackCallback& source,
+              std::stop_token stop, StreamFormatCallback format, ChannelMode channels, Options) {
+    playback(rate, device, source, stop, std::move(format), 1.0, channels);
+}
 void capture(std::uint32_t rate, const std::string&, const CaptureCallback& chunk,
              std::stop_token stop, StreamFormatCallback on_format, Options options) {
     ++capture_opens;

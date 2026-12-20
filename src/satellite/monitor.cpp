@@ -1,0 +1,377 @@
+#include "datapump/satellite/monitor.hpp"
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <deque>
+#include <limits>
+#include <mutex>
+#include <utility>
+#if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
+#include <thread>
+#define DATAPUMP_SATELLITE_THREADS
+#endif
+
+namespace datapump::satellite {
+#ifdef DATAPUMP_SATELLITE_THREADS
+namespace {
+using Steady = std::chrono::steady_clock;
+double utc_now() {
+    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+bool valid(RigPlan p) {
+    const auto hz=[](double f){return std::isfinite(f)&&f>=1000&&f<=100000000000.;};
+    return hz(p.rx_dial_hz)&&(p.receive_only||hz(p.tx_dial_hz));
+}
+bool same(RigPlan a,RigPlan b) {
+    return std::round(a.rx_dial_hz)==std::round(b.rx_dial_hz)&&
+        a.receive_only==b.receive_only&&(a.receive_only||
+        (std::round(a.tx_dial_hz)==std::round(b.tx_dial_hz)&&a.tx_lsb==b.tx_lsb));
+}
+// Small tuning corrections within a receive window do not discard a partially
+// accumulated FT frame. A change of window starts a new observation.
+bool same_window(RigPlan a,RigPlan b) {
+    return a.receive_only==b.receive_only&&std::abs(a.rx_dial_hz-b.rx_dial_hz)<1000.;
+}
+constexpr std::size_t block_samples=4096, block_count=64, max_results=128;
+struct Block {
+    std::array<float,block_samples> samples{};
+    std::size_t size=0;
+    std::uint32_t rate=0;
+    double end_utc=0;
+    std::uint64_t generation=0;
+};
+struct Dial {
+    double utc, hz, virtual_hz, virtual_rate;
+};
+struct SpectrumSnapshot {
+    std::uint64_t generation;
+    std::vector<SpectrumRow> rows;
+};
+double virtual_at(const Dial& d,double utc) {
+    return d.virtual_hz+d.virtual_rate*(utc-d.utc);
+}
+}
+
+struct Monitor::Impl {
+    mutable std::mutex mutex;
+    std::condition_variable wake;
+    std::atomic<bool> dropped{false};
+    bool closing=false, requested=false, automatic=false, ready=false;
+    bool detector_failed=false, radio_failed=false;
+    std::size_t mode=0;
+    RigPlan desired{}, applied{};
+    double slope=0, dial_slope=0;
+    std::uint64_t generation=0, request=0, window=0;
+    std::array<Block,block_count> queue{};
+    std::size_t head=0, count=0;
+    std::deque<Dial> dials;
+    std::vector<Reception> results;
+    std::shared_ptr<const SpectrumSnapshot> spectrum_snapshot;
+    double listen_after=0;
+    std::string device;
+    std::string state="Satellite listening is off";
+    std::thread dsp, radio;
+
+    Impl() {
+        dsp=std::thread([this]{dsp_loop();});
+        try {radio=std::thread([this]{radio_loop();});}
+        catch(...) {
+            {std::lock_guard lock(mutex);closing=true;}
+            wake.notify_all();
+            dsp.join();
+            throw;
+        }
+    }
+    ~Impl() {
+        {std::lock_guard lock(mutex);closing=true;}
+        wake.notify_all();
+        if(dsp.joinable())dsp.join();
+        if(radio.joinable())radio.join();
+    }
+    void clear_audio() {
+        ++generation;
+        head=count=0;
+        results.clear();
+    }
+    void boundary() {
+        ++window;
+        clear_audio();
+        dials.clear();
+        ready=false;
+        listen_after=0;
+    }
+    void accept(RigPlan p,bool controlled,double rate) {
+        const double now=utc_now();
+        double virtual_hz=p.rx_dial_hz;
+        if(!dials.empty()) {
+            virtual_hz=virtual_at(dials.back(),now);
+            // A clock step, stale trajectory or very large correction cannot
+            // be safely represented in the existing audio window.
+            if(now<dials.back().utc||std::abs(virtual_hz-p.rx_dial_hz)>1500.) {
+                clear_audio();dials.clear();virtual_hz=p.rx_dial_hz;
+                listen_after=now+(controlled?0.35:0.);
+            }
+        }
+        if(!ready)listen_after=now+(controlled?0.35:0.);
+        applied=p;
+        ready=true;
+        if(dials.empty()||dials.back().hz!=p.rx_dial_hz||dials.back().virtual_rate!=rate) {
+            dials.push_back({now,p.rx_dial_hz,virtual_hz,rate});
+            while(dials.size()>4096||(!dials.empty()&&dials.front().utc<now-180.))
+                dials.pop_front();
+        }
+        state=controlled?"IC-7100 USB · CI-V acknowledged":"Listening with the operator's dial";
+    }
+    void radio_loop() noexcept {
+        try {
+            std::unique_ptr<Rig> rig;
+            std::string open_device;
+            auto next_check=Steady::time_point::max();
+            std::unique_lock lock(mutex);
+            while(!closing) {
+                if(rig&&(!requested||!automatic||device!=open_device)) {
+                    lock.unlock();rig.reset();lock.lock();
+                }
+                if(closing)break;
+                if(!requested||!automatic||detector_failed) {
+                    wake.wait(lock,[&]{return closing||
+                        (requested&&automatic&&!detector_failed)||
+                        (rig&&(!requested||!automatic||device!=open_device));});
+                    continue;
+                }
+                if(rig&&device!=open_device)continue;
+                const bool unchanged=rig&&ready&&same(desired,applied);
+                if(unchanged&&Steady::now()<next_check) {
+                    wake.wait_until(lock,next_check,[&]{return closing||!requested||!automatic||
+                        detector_failed||device!=open_device||!ready||!same(desired,applied);});
+                    continue;
+                }
+                // Even a stationary GEO dial needs periodic readback. A
+                // silent serial failure or front-panel change invalidates
+                // audio association until the radio is reconciled.
+                const bool verify=unchanged;
+                open_device=device;
+                const auto plan=desired;
+                const auto rate=dial_slope;
+                const auto this_window=window;
+                lock.unlock();
+                if(!rig)rig=std::make_unique<Rig>(open_device);
+                auto error=rig->tune(plan,verify);
+                lock.lock();
+                if(closing)break;
+                if(!requested||!automatic||window!=this_window)continue;
+                if(error.empty()) {
+                    next_check=Steady::now()+std::chrono::seconds(5);
+                    if(!ready||!same(plan,applied))accept(plan,true,rate);
+                }
+                else {
+                    if(ready) {
+                        clear_audio();
+                        dials.clear();
+                    }
+                    ready=false;
+                    state="Radio control failed: "+error;
+                    // Do not retry an unavailable controller in a tight loop.
+                    const auto before=window;
+                    wake.wait_for(lock,std::chrono::seconds(2),[&]{
+                        return closing||!requested||!automatic||window!=before;
+                    });
+                }
+            }
+        } catch(const std::exception& e) {
+            std::lock_guard lock(mutex);
+            radio_failed=true;ready=false;clear_audio();state=std::string("Radio worker stopped: ")+e.what();
+        } catch(...) {
+            std::lock_guard lock(mutex);
+            radio_failed=true;ready=false;clear_audio();state="Radio worker stopped";
+        }
+    }
+    void dsp_loop() noexcept {
+        try {
+            Detector detector;
+            std::uint64_t previous_generation=std::numeric_limits<std::uint64_t>::max();
+            std::uint32_t previous_rate=0;
+            double next_utc=0;
+            // Owned exclusively by the DSP worker. Capture never copies rows.
+            std::vector<SpectrumRow> history;
+            history.reserve(spectrum_history_rows);
+            Block block;
+            for(;;) {
+                std::unique_lock lock(mutex);
+                wake.wait(lock,[&]{return closing||count;});
+                if(closing)break;
+                block=queue[head];
+                head=(head+1)%block_count;
+                --count;
+                const auto current_mode=mode;
+                const auto current_slope=slope;
+                double first=block.end_utc-static_cast<double>(block.size)/block.rate;
+                const bool gap=previous_generation!=block.generation||previous_rate!=block.rate||
+                    std::abs(first-next_utc)>0.25;
+                // A clock discontinuity can occur without a generation change.
+                std::shared_ptr<const SpectrumSnapshot> stale;
+                if(gap&&spectrum_snapshot&&spectrum_snapshot->generation==block.generation)
+                    stale.swap(spectrum_snapshot);
+                if(!gap)first=next_utc;
+                // Copy only the dial changes that intersect this capture block.
+                std::vector<Dial> pieces;
+                auto start=std::find_if(dials.rbegin(),dials.rend(),[&](const Dial& d){return d.utc<=first;});
+                if(start!=dials.rend()) {
+                    pieces.push_back(*start);
+                    for(auto it=start.base();it!=dials.end()&&it->utc<first+double(block.size)/block.rate;++it)
+                        pieces.push_back(*it);
+                }
+                lock.unlock();
+                stale.reset();
+                if(dropped.load(std::memory_order_acquire))continue;
+                if(gap){detector.reset();history.clear();}
+                next_utc=first+static_cast<double>(block.size)/block.rate;
+                previous_generation=block.generation;
+                previous_rate=block.rate;
+                if(pieces.empty()) {detector.reset();history.clear();continue;}
+                std::vector<Detection> events;
+                bool reset_spectrum=false;
+                std::size_t offset=0;
+                for(std::size_t i=0;i<pieces.size()&&offset<block.size;++i) {
+                    const auto& d=pieces[i];
+                    std::size_t end=block.size;
+                    if(i+1<pieces.size())
+                        end=std::min(block.size,static_cast<std::size_t>(std::max(0.,std::ceil((pieces[i+1].utc-first)*block.rate))));
+                    if(end<=offset)continue;
+                    const double at=first+double(offset)/block.rate;
+                    const double shift=d.hz-virtual_at(d,at);
+                    if(std::abs(shift)>1500.) {detector.reset();history.clear();reset_spectrum=true;offset=end;continue;}
+                    auto found=detector.push({block.samples.data()+offset,end-offset},
+                        static_cast<int>(block.rate),at,current_slope,shift,-d.virtual_rate);
+                    events.insert(events.end(),found.begin(),found.end());
+                    offset=end;
+                }
+                auto rows=detector.take_spectrum();
+                std::shared_ptr<const SpectrumSnapshot> snapshot;
+                if(!rows.empty()) {
+                    const auto total=history.size()+rows.size();
+                    if(total>spectrum_history_rows)
+                        history.erase(history.begin(),history.begin()+static_cast<std::ptrdiff_t>(total-spectrum_history_rows));
+                    history.insert(history.end(),rows.begin(),rows.end());
+                    snapshot=std::make_shared<SpectrumSnapshot>(SpectrumSnapshot{block.generation,history});
+                }
+                lock.lock();
+                if(!ready||block.generation!=generation||dropped.load(std::memory_order_acquire)) {
+                    lock.unlock();continue;
+                }
+                if(snapshot)snapshot.swap(spectrum_snapshot);
+                else if(reset_spectrum)stale.swap(spectrum_snapshot);
+                for(const auto& event:events) {
+                    if(!std::isfinite(event.utc)||event.utc<listen_after||!std::isfinite(event.audio_hz))continue;
+                    // Look up the radio dial in force at the event time. Ignore
+                    // events older than retained history rather than guessing.
+                    auto it=std::find_if(dials.rbegin(),dials.rend(),[&](const Dial& d){return d.utc<=event.utc;});
+                    if(it==dials.rend())continue;
+                    if(results.size()==max_results)results.erase(results.begin());
+                    auto physical=event;
+                    physical.audio_hz+=virtual_at(*it,event.utc)-it->hz;
+                    results.push_back({current_mode,it->hz,physical});
+                }
+                lock.unlock(); // Release the previous snapshot outside the capture lock.
+            }
+        } catch(const std::exception& e) {
+            std::lock_guard lock(mutex);
+            detector_failed=true;ready=false;clear_audio();state=std::string("Passive detector stopped: ")+e.what();
+        } catch(...) {
+            std::lock_guard lock(mutex);
+            detector_failed=true;ready=false;clear_audio();state="Passive detector stopped";
+        }
+    }
+};
+
+Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
+Monitor::~Monitor()=default;
+void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double dial_slope,const std::string& device) {
+    auto& s=*impl_;
+    std::lock_guard lock(s.mutex);
+    if(s.detector_failed||(automatic&&s.radio_failed))return;
+    if(!valid(p)||!std::isfinite(slope)||std::abs(slope)>1000.||
+       !std::isfinite(dial_slope)||std::abs(dial_slope)>2000.) {
+        s.requested=false;s.boundary();s.state="Invalid satellite tuning plan";
+        s.wake.notify_all();return;
+    }
+    const bool new_window=device!=s.device||!s.requested||mode!=s.mode||automatic!=s.automatic||
+        std::abs(slope-s.slope)>0.01||!same_window(p,s.desired);
+    if(new_window)s.boundary();
+    const bool changed=new_window||!same(p,s.desired);
+    s.device=device;s.requested=true;s.mode=mode;s.automatic=automatic;s.desired=p;s.slope=slope;s.dial_slope=dial_slope;
+    if(changed)++s.request;
+    if(!automatic&&(!s.ready||!same(p,s.applied)||s.dials.empty()||s.dials.back().virtual_rate!=dial_slope))
+        s.accept(p,false,dial_slope);
+    else if(automatic&&s.ready&&same(p,s.applied)&&!s.dials.empty()&&s.dials.back().virtual_rate!=dial_slope)
+        s.accept(p,true,dial_slope);
+    else if(automatic&&!s.ready&&new_window)s.state="Waiting for IC-7100 CI-V";
+    s.wake.notify_all();
+}
+void Monitor::stop() {
+    auto& s=*impl_;
+    std::lock_guard lock(s.mutex);
+    s.requested=false;++s.request;s.boundary();
+    s.state="Satellite listening is off";
+    s.wake.notify_all();
+}
+void Monitor::audio(std::span<const float> samples,std::uint32_t rate) noexcept {
+    auto& s=*impl_;
+    std::unique_lock lock(s.mutex,std::try_to_lock);
+    if(!lock.owns_lock()) {s.dropped.store(true,std::memory_order_release);return;}
+    if(samples.empty()||rate<8000||rate>192000) {
+        s.clear_audio();s.dropped.store(false,std::memory_order_release);return;
+    }
+    if(!s.requested||!s.ready||s.closing)return;
+    const auto blocks=(samples.size()+block_samples-1)/block_samples;
+    if(s.dropped.exchange(false,std::memory_order_acq_rel)||blocks>block_count-s.count) {
+        s.clear_audio();
+        if(blocks>block_count)return;
+    }
+    const double end=utc_now();
+    for(std::size_t i=0;i<blocks;++i) {
+        auto& block=s.queue[(s.head+s.count)%block_count];
+        const auto offset=i*block_samples;
+        block.size=std::min(block_samples,samples.size()-offset);
+        std::copy_n(samples.data()+offset,block.size,block.samples.data());
+        block.rate=rate;block.generation=s.generation;
+        block.end_utc=end-static_cast<double>(samples.size()-offset-block.size)/rate;
+        ++s.count;
+    }
+    s.wake.notify_all();
+}
+std::vector<Reception> Monitor::take() {
+    std::lock_guard lock(impl_->mutex);
+    std::vector<Reception> result;
+    result.swap(impl_->results);
+    return result;
+}
+std::vector<SpectrumRow> Monitor::spectrum() const {
+    std::shared_ptr<const SpectrumSnapshot> snapshot;
+    {
+        std::lock_guard lock(impl_->mutex);
+        if(!impl_->dropped.load(std::memory_order_acquire)&&impl_->spectrum_snapshot&&
+           impl_->spectrum_snapshot->generation==impl_->generation)
+            snapshot=impl_->spectrum_snapshot;
+    }
+    return snapshot?snapshot->rows:std::vector<SpectrumRow>{};
+}
+std::string Monitor::status() const {
+    std::lock_guard lock(impl_->mutex);
+    return impl_->state;
+}
+#else
+struct Monitor::Impl {};
+Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
+Monitor::~Monitor()=default;
+void Monitor::tune(std::size_t,RigPlan,double,bool,double,const std::string&) {}
+void Monitor::stop() {}
+void Monitor::audio(std::span<const float>,std::uint32_t) noexcept {}
+std::vector<Reception> Monitor::take() {return {};}
+std::vector<SpectrumRow> Monitor::spectrum() const {return {};}
+std::string Monitor::status() const {return "Live satellite listening is unavailable in this build";}
+#endif
+}

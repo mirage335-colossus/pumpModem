@@ -3769,10 +3769,13 @@ void simulation_through_application() {
         return option.id == "live" && option.enabled;
     }), "Simulation-only frontend offered Matrix live audio on Console");
 
-    check(std::ranges::count(ui::matrix_screen(),F::matrix_source,&ui::Control::field)==1 &&
+    // One shared operation selector, with one view on each operating page.
+    const auto& satellite_operation=matrix_page_control(F::matrix_source,ui::Page::matrix_satellite);
+    check(std::ranges::count(ui::matrix_screen(),F::matrix_source,&ui::Control::field)==2 &&
+          &app.control(satellite_operation).state==&operation_view.state &&
           std::ranges::none_of(ui::matrix_screen(),[](const auto& control) {
               return std::string_view(control.label)=="Simulation words";
-          }), "Matrix still offers duplicate operation or payload controls");
+          }), "Console and Satellite must share one operation state without a second payload control");
     check(app.field(F::matrix_profile).selected == "auto" &&
           app.field(F::matrix_key).selected == "key:WARNING-Amateur" &&
           app.field(F::matrix_message_text).text.empty()&&app.field(F::matrix_message_bits).text.empty()&&

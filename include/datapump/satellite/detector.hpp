@@ -1,0 +1,53 @@
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+namespace datapump::satellite {
+// FFT bins 39 through 352 inclusive at 8 kHz / 1024. Each byte maps
+// -5..35 dB relative to the median in-band bin power onto 0..255.
+using SpectrumRow = std::array<std::uint8_t,314>;
+inline constexpr std::size_t spectrum_history_rows=96;
+// Evidence describes audio, not an identification of a spacecraft. The caller
+// must associate it with the actual dial, sideband, time and predicted RF.
+struct Detection {
+    enum Kind { power, ft4, ft8 };
+    Kind kind;
+    // UTC Unix seconds at the spectral window center or estimated FT burst midpoint.
+    double utc;
+    // Virtual USB audio frequency at utc. For FT this is the lowest tone.
+    double audio_hz;
+    // Peak-bin power relative to the in-band median, in dB. NaN for FT decodes.
+    double snr_db;
+};
+
+// Single DSP-owner object. push() accepts contiguous, mono real audio at
+// 8–192 kHz. first_utc dates the first sample, and slope_hz_s is the predicted
+// signed virtual USB audio frequency rate at that interval. Optional offset
+// and offset rate are ADDED to incoming audio, with offset_hz defined at
+// first_utc. Mixing phase remains continuous between contiguous calls. Events
+// use the resulting virtual audio frequencies. Offsets must be less than
+// 4 kHz in magnitude at the start of a call. Reset on every retune,
+// sideband, device, sample clock or site change. A gap/rate change also resets.
+// No RF, device access or network operations are performed here.
+class Detector {
+public:
+    Detector();
+    ~Detector();
+    Detector(const Detector&)=delete;
+    Detector& operator=(const Detector&)=delete;
+    void reset();
+    // Drain newly generated rows, oldest first. At most the most recent
+    // spectrum_history_rows are retained between calls. Reset discards rows.
+    std::vector<SpectrumRow> take_spectrum();
+    std::vector<Detection> push(std::span<const float> samples, int sample_rate,
+                                double first_utc, double slope_hz_s,
+                                double offset_hz=0, double offset_rate_hz_s=0);
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+}

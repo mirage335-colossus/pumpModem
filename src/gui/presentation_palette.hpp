@@ -13,6 +13,8 @@ inline constexpr Rgb text_rgb(ui::TextTone tone, bool use_color, bool enabled=tr
     case ui::TextTone::data:return data_rgb(use_color);
     case ui::TextTone::inverse:return grayscale(background);
     case ui::TextTone::negative:return use_color?negative_tint:text_rgb(false);
+    case ui::TextTone::caution:return use_color?caution_tint:text_rgb(false);
+    case ui::TextTone::positive:return use_color?positive_tint:text_rgb(false);
     case ui::TextTone::alert:return use_color?alert_tint:text_rgb(false);
     case ui::TextTone::discouraged:return discouraged_rgb(use_color);
     case ui::TextTone::normal:return text_rgb(use_color);

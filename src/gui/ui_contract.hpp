@@ -10,7 +10,7 @@
 namespace datapump::gui::ui {
 // Numeric identities are stable across frontends. Retired names reserve their
 // existing values and have no page or control declarations.
-enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, count };
+enum class Page { console, compression, flow, transmission, planner, fast_modem, fast_simulation, matrix_setup, matrix_simulation, matrix_processing, matrix_transmission, fhss, robust_setup, matrix_test_suite, matrix_fhss, legacy_trust, legacy_map, legacy_radio, legacy_practice, legacy_suites, matrix_satellite, count };
 enum class Field {
     callsign, grid, repeatable, helper_power, helper_ratio_limit, helper_callsign, simulation, link_power, link_loss, link_noise,
     simulation_oscillator, simulation_oscillator_detail, rf_oscillator, rf_shift, spread_preset, selective_perturbation, search_margin, oscillator_reference, oscillator_sideband,
@@ -87,7 +87,10 @@ enum class Field {
     legacy_suite_noise, legacy_suite_spread, legacy_suite_received, legacy_sos_notifications, legacy_sos_search,
     legacy_distress_title, legacy_distress_preview, legacy_distress_danger, legacy_distress_help,
     legacy_distress_truth, legacy_practice_keyer, legacy_practice_reverse,
-    legacy_practice_prompt, legacy_sending_status, count
+    legacy_practice_prompt, legacy_sending_status,
+    satellite_operation, satellite_target, satellite_rig, satellite_latitude, satellite_longitude,
+    satellite_altitude, satellite_offset, satellite_serial, satellite_rx_lo, satellite_tx_lo,
+    satellite_gain, satellite_power, satellite_margin, satellite_directory, satellite_list, satellite_status, satellite_feedback, satellite_import, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -139,14 +142,15 @@ enum class Command {
     legacy_suite_35, legacy_suite_40, legacy_suite_45, legacy_suite_50, legacy_suite_60,
     legacy_suite_all, legacy_suite_stop, legacy_suite_save, legacy_confirm_distress,
     legacy_practice_dot_release, legacy_practice_dash_release, legacy_practice_guide,
-    legacy_fill_practice, legacy_sending_check
+    legacy_fill_practice, legacy_sending_check,
+    satellite_set_site, satellite_open, satellite_load, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,
     pattern_evidence, payload_alphabet, reference_alphabet, fast_waveform, fast_waterfall, fast_constellation, fast_qr,
     legacy_waterfall, matrix_scope, matrix_search_observation, matrix_waterfall, matrix_tx_preview, waterfall_detail, waterfall_helper_detail,
     cpu_utilization, ram_usage, gpu_utilization, vram_usage, matrix_detector_phase,
-    matrix_cpu_activity, matrix_gpu_activity, matrix_suite_cpu_activity, matrix_suite_gpu_activity, matrix_qr, legacy_map, legacy_practice_waterfall
+    matrix_cpu_activity, matrix_gpu_activity, matrix_suite_cpu_activity, matrix_suite_gpu_activity, matrix_qr, legacy_map, legacy_practice_waterfall, matrix_satellite_map
 };
 enum class ScreenScope { regular, fast, matrix, legacy, shared };
 enum class Kind { label, action, toggle, choice, text, list, bitmap, scrollbar };
@@ -154,7 +158,7 @@ enum class Kind { label, action, toggle, choice, text, list, bitmap, scrollbar }
 // Renderers may offer subsets without recognizing application fields or labels.
 enum class ControlPurpose { auxiliary, operating_parameter, operation, setup, content, planning, presentation };
 enum class Menu { none, keyfile, recovery };
-enum class TextTone { normal, muted, data, inverse, negative, discouraged, alert };
+enum class TextTone { normal, muted, data, inverse, negative, discouraged, alert, caution, positive };
 enum class BitmapCaption { footer, overlay_error };
 inline constexpr char transmit_volume_help[] = "Transmit audio gain relative to the modem's existing output. 100% preserves the original level. Values above 100% can clip. Does not change system volume or received audio.";
 inline constexpr char exclusive_audio_help[] = "Off prefers shared audio without silently falling back to direct hardware. If System default is unavailable, advertised PipeWire/PulseAudio routes are tried. Explicit device choices retain their routing. On selects exclusive direct hardware and may prevent other instances from using that device; the default hardware card can differ from the system's default audio route. Exclusive access is unavailable with the Windows WinMM backend.";
@@ -244,7 +248,11 @@ struct Control {
     bool prominent_scrollbar = false; // Keep a high-contrast track beside dark plots.
     bool wide_bitmap = false; // Allow more raster columns within the presentation's existing pixel budget.
     bool styled_text = false; // TextSpan ranges carry presentation and signer identity.
+    bool secondary_pointer = false;
     bool pointer_coordinates = false; // Deliver normalized pointer positions for this bitmap.
+    // Optional shared page geometry in a 1200 x 724 logical frame. Zero
+    // width selects the standard row or slot layout.
+    Rect page_cell{};
     Command release=Command::none; // Momentary action. Release also on loss of focus/capture.
 };
 inline bool panel_frame(const Control& c) {return c.panel!=Slot::none&&c.panel==c.slot;}

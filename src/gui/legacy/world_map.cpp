@@ -114,6 +114,16 @@ private:
 };
 }
 
+MapViewport map_viewport(unsigned width,unsigned height) {
+    const auto r=layout(width,height);
+    return {r.x,r.y,r.w,r.h};
+}
+std::optional<MapPoint> map_location(unsigned x,unsigned y,unsigned width,unsigned height) {
+    const auto r=layout(width,height);
+    if(!r.w||x<r.x||x-r.x>=r.w||y<r.y||y-r.y>=r.h)return {};
+    return MapPoint{90.-180.*(y-r.y)/(r.h-1),-180.+360.*(x-r.x)/(r.w-1)};
+}
+
 std::optional<std::size_t> map_hit(std::span<const MapPoint> points,unsigned x,unsigned y,
                                     unsigned width,unsigned height) {
     if(x>=width||y>=height)return {};

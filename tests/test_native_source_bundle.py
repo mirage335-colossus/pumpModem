@@ -38,10 +38,14 @@ class NativeSourceBundleTests(unittest.TestCase):
             "cmake/MatrixVulkan.cmake": "# Matrix accelerator\n",
             "cmake/LegacyFT.cmake": "# Legacy FT\n",
             **{"tools/" + name: "" for name in bundle._PROBE_TOOLS},
-            **{name: "" for name in bundle._TEST_SOURCES},
+            **{name: "" for name in (*bundle._TEST_SOURCES, *bundle._SATELLITE_FIXTURES)},
             "tools/build_capacity.py": "def usable_cpus(): return 1\n",
             "src/matrix/scoring_vulkan.cpp": "// native GPU source\n",
             "include/datapump/matrix/modem.hpp": "#pragma once\n",
+            "src/satellite/orbit.cpp": "// satellite orbit\n",
+            "src/satellite/catalog.cpp": "// satellite catalog\n",
+            "include/datapump/satellite/orbit.hpp": "#pragma once\n",
+            "include/datapump/satellite/catalog.hpp": "#pragma once\n",
             "src/decoder.cpp": "int decode() { return 0; }\n",
             "src/pump.manifest": "<assembly/>\n",
             "include/decoder.hpp": "#pragma once\n",
@@ -60,6 +64,7 @@ class NativeSourceBundleTests(unittest.TestCase):
             "third_party/qrcodegen/qrcodegen.hpp": "#pragma once\n",
             **{name: "Fixture license\n" for name in bundle._SIGNATURE_METADATA},
             **{name: "Fixture FT dependency\n" for name in (*bundle._FT_METADATA, *bundle._FT_BUILD_FILES)},
+            **{name: "Fixture SGP4 dependency\n" for name in bundle._SGP4_FILES},
             "third_party/sqisign/src/sqisign.c": "int fixture(void) { return 0; }\n",
             "third_party/sqisign/src/signature/ref/lvlx/encode_secret.c": "/* vendored implementation */\n",
             "third_party/fast-signatures/ml-dsa/mldsa/mldsa_native.c": "int fixture(void) { return 0; }\n",
@@ -156,7 +161,7 @@ class NativeSourceBundleTests(unittest.TestCase):
         with tarfile.open(out, "r:gz") as tar:
             names = tar.getnames()
         self.assertIn("tools/build_capacity.py", names)
-        for source in bundle._TEST_SOURCES:
+        for source in (*bundle._TEST_SOURCES, *bundle._SATELLITE_FIXTURES):
             self.assertIn(source, names)
         self.assertIn("tools/matrix-simulation.cpp", names)
         self.assertIn("tools/native_source_bundle.py", names)
@@ -166,8 +171,16 @@ class NativeSourceBundleTests(unittest.TestCase):
         self.assertIn("third_party/vkfft/LICENSE", names)
         self.assertIn("src/matrix/scoring_vulkan.cpp", names)
         self.assertIn("cmake/LegacyFT.cmake", names)
+        self.assertIn("src/satellite/orbit.cpp", names)
         for source in (*bundle._FT_METADATA, *bundle._FT_BUILD_FILES):
             self.assertIn(source, names)
+        for source in bundle._SGP4_FILES:
+            self.assertIn(source, names)
+
+    def test_rejects_incomplete_sgp4_dependency(self):
+        (self.root / "third_party/sgp4/NOTICE").unlink()
+        with self.assertRaisesRegex((bundle.BundleError, FileNotFoundError), "NOTICE"):
+            bundle.create_bundle(self.root, self.base / "missing-sgp4.tar.gz")
 
     def test_rejects_incomplete_ft_dependency(self):
         missing = self.root / "third_party/ft8_lib/ft8/decode.c"
@@ -188,7 +201,7 @@ class NativeSourceBundleTests(unittest.TestCase):
     def test_native_entrypoints_have_their_quoted_header_closure(self):
         out = self.base / "project.tar.gz"
         bundle.create_bundle(MODULE.parents[1], out)
-        pending = ["tools/matrix-simulation.cpp", *bundle._TEST_SOURCES]
+        pending = ["tools/matrix-simulation.cpp", "src/satellite/orbit.cpp", *bundle._TEST_SOURCES]
         seen = set()
         with tarfile.open(out, "r:gz") as tar:
             names = set(tar.getnames())
@@ -201,7 +214,8 @@ class NativeSourceBundleTests(unittest.TestCase):
                     includes = re.findall(rb'^\s*#\s*include\s*"([^"\r\n]+)"', member.read(), re.MULTILINE)
                 for header in includes:
                     candidates = [posixpath.normpath(posixpath.join(directory, header.decode("ascii")))
-                                  for directory in (posixpath.dirname(source), "src", "include", "tools")]
+                                  for directory in (posixpath.dirname(source), "src", "include", "tools",
+                                                    "third_party/sgp4")]
                     shipped = next((path for path in candidates if path in names), None)
                     self.assertIsNotNone(shipped, f"Bundle omits {header!r} included by {source}")
                     pending.append(shipped)

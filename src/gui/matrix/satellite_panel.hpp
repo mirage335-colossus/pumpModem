@@ -1,0 +1,82 @@
+#pragma once
+#include "../ui_contract.hpp"
+#include "satellite_map.hpp"
+#include "datapump/capture_observer.hpp"
+#include "datapump/satellite/monitor.hpp"
+#include "datapump/satellite/storage.hpp"
+#if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
+#include <future>
+#endif
+
+namespace datapump::gui::matrix_ui {
+// One owner on the application thread. Capture sees only the passive tap.
+// Defer filesystem access, propagation and worker creation until first use.
+class SatellitePanel {
+public:
+    explicit SatellitePanel(std::span<ui::FieldState> fields);
+    bool select(ui::Field,std::string_view);
+    void activate(ui::Command);
+    void import(std::string_view);
+    void error(std::string message);
+    void click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right);
+    // Returns true on a new presentation snapshot or tuning decision.
+    bool poll(double utc,bool visible,bool live,bool transmitting);
+    void stop();
+    audio::CaptureMonitor stream() const {return tap_.stream();}
+    BitmapSource map() const;
+    std::vector<satellite::SpectrumRow> spectrum() const {
+        return monitoring_?monitor_->spectrum():std::vector<satellite::SpectrumRow>{};
+    }
+    std::uint64_t revision() const {return revision_;}
+    std::optional<double> channel() const {return channel_;}
+    void commit_link(std::optional<double> accepted,std::string error={});
+    std::string console_notice() const;
+    static double now();
+private:
+    struct Entry {
+        bool enabled=true;
+        std::optional<satellite::Position> position;
+        int evidence=0;
+        double observed=0;
+        std::string source;
+        satellite::Recovery recovery;
+        double last_use=0;
+    };
+    std::span<ui::FieldState> fields_;
+    ui::FieldState& field(ui::Field f) const {return fields_[static_cast<std::size_t>(f)];}
+    void initialize();
+    void rebuild();
+    void reset_observations();
+    void set_site(satellite::Site);
+    void refresh_map(double utc);
+    void observe(double utc);
+    void collect_fit();
+    void choose(double utc,bool transmitting,bool automatic_usb);
+    satellite::Adjustment correction(int id,double utc) const;
+    std::optional<satellite::Position> position(std::size_t,double) const;
+    double offset(std::size_t) const;
+    void release();
+    satellite::Predictions predictions_;
+    std::map<int,satellite::Orbit> orbits_;
+    std::vector<Entry> entries_;
+    std::optional<double> custom_offset_,channel_,accepted_channel_;
+    std::optional<std::size_t> active_;
+    double since_=0,last_tick_=0,last_map_=0,scan_time_=0,scan_slope_=0;
+    std::string notice_,link_error_,device_;
+    std::vector<MapSatellite> pins_;
+    std::vector<std::size_t> pin_indices_;
+    std::uint64_t revision_=0;
+    std::uint64_t context_revision_=0;
+#if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
+    std::future<std::optional<satellite::Adjustment>> fit_;
+    std::uint64_t fit_revision_=0;
+    int fit_norad_=0;
+    std::size_t fit_mode_=0;
+#endif
+    double rx_lo_=0,tx_lo_=0;
+    bool beacon_tile_=false,needs_converter_=false,radio_was_set_=false;
+    bool dirty_=true,initialized_=false,monitoring_=false;
+    std::shared_ptr<satellite::Monitor> monitor_;
+    audio::CaptureObserver tap_;
+};
+}

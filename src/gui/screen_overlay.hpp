@@ -29,4 +29,22 @@ inline OverlayDefinition world_map_overlay_definition() {
     view.controls.push_back(map);
     return view;
 }
+// The same live map remains interactive at the overlay's current dimensions.
+inline OverlayDefinition satellite_map_overlay_definition() {
+    OverlayDefinition view;
+    view.policy.keyboard=OverlayKeyboard::consume;
+    view.policy.keys={{{Key::escape},Command::dismiss_overlay}};
+    Control map{Kind::bitmap};
+    map.bitmap=Bitmap::matrix_satellite_map;map.scope=ScreenScope::matrix;
+    map.hide_label=true;
+    map.help="Left-click a satellite to toggle it. Right-click to set the station location.";
+    map.pointer_coordinates=true;map.secondary_pointer=true;map.wide_bitmap=true;
+    map.placement={.left=8,.top=52,.right=8,.bottom=8};map.instance=1;
+    Control back{Kind::action,Field::count,Command::dismiss_overlay};
+    back.scope=ScreenScope::matrix;back.label="Back to Satellite";
+    back.help="Return to the Satellite tab, or press Escape.";
+    back.placement={.left=8,.top=12,.width=160,.height=30};back.instance=2;
+    view.controls={map,back};
+    return view;
+}
 }

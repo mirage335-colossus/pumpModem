@@ -1,0 +1,243 @@
+#include "datapump/satellite/storage.hpp"
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+
+namespace {
+using namespace datapump::satellite;
+namespace fs = std::filesystem;
+
+void require(bool value, const char* why) {
+    if (!value) throw std::runtime_error(why);
+}
+
+template<class F> void require_error(F&& f, const char* why) {
+    try { f(); } catch (const std::exception&) { return; }
+    throw std::runtime_error(why);
+}
+
+struct TemporaryDirectory {
+    fs::path path;
+    TemporaryDirectory() {
+        const auto seed = std::chrono::steady_clock::now().time_since_epoch().count();
+        for (int i = 0; i < 100; ++i) {
+            auto candidate = fs::temp_directory_path() /
+                ("datapump-satellite-storage-test-" + std::to_string(seed) + "-" + std::to_string(i));
+            if (fs::create_directory(candidate)) { path = std::move(candidate); break; }
+        }
+        if (path.empty()) throw std::runtime_error("Cannot create test directory");
+    }
+    ~TemporaryDirectory() { std::error_code ec; fs::remove_all(path, ec); }
+};
+
+// Historical RS-44 pair, from the documented AMSAT-BB replay.
+constexpr const char* tle1 =
+    "1 44909U 19096E   20121.19801016  .00000010  00000-0  00000+0 0  9993";
+constexpr const char* tle2 =
+    "2 44909  82.5240  27.3787 0217431 339.6534  19.6000 12.79706684 16018";
+
+void paths() {
+    require(local_path("satellites/file.satpred"), "Relative local path rejected");
+    for (const auto* path : {"", "//server/share/file", R"(\\server\share\file)",
+                             R"(\\?\C:\file)", "https" "://example.org/file",
+                             "file://server/share", "smb://server/share", "C:relative"})
+        require(!local_path(path), "Nonlocal path accepted");
+    require(!local_path(fs::path(std::string("a\0b", 3))), "NUL path accepted");
+#ifdef _WIN32
+    require(local_path(R"(C:\Users\test\file.satpred)"), "Windows drive path rejected");
+    require(local_path("C:/Users/test/file.satpred"), "Windows slash path rejected");
+    const fs::path home = R"(C:\Users\test\)";
+    require(display_path(R"(C:\Users\test\DataPump\file)", home) == "~/DataPump/file",
+            "Windows home not abbreviated");
+    require(display_path(R"(c:\USERS\Test\DataPump\file)", home) == "~/DataPump/file",
+            "Differently cased Windows home not abbreviated");
+    require(display_path(R"(C:\USERS\test-other\file)", home) != "~/file",
+            "Windows home prefix confused with component");
+#else
+    require(!local_path(R"(server\share)"), "Backslash path accepted on Unix");
+    require(!local_path("C:/Users/test/file"), "Foreign drive path accepted on Unix");
+    const fs::path home = "/home/test/";
+    require(display_path("/home/test/DataPump/file", home) == "~/DataPump/file",
+            "Home not abbreviated");
+    require(display_path("/home/test-other/file", home) == "/home/test-other/file",
+            "Home prefix confused with component");
+    require(display_path("/home/Test/file", home) == "/home/Test/file",
+            "Unix paths treated as case-insensitive");
+    require(display_path("/home/test/../other/file", home) == "/home/other/file",
+            "Unnormalized home leaked");
+    require(display_path("/home/test", home) == "~/", "Home itself not abbreviated");
+#endif
+    Predictions p;
+    p.elements = builtin_elements();
+    require_error([&] { load_latest("//server/share"); }, "Remote directory loaded");
+    require_error([&] { save_predictions("//server/share", p, 1700000000); },
+                  "Remote directory saved");
+    TemporaryDirectory tmp;
+    const auto file = tmp.path / "not-a-directory";
+    std::ofstream(file) << "file";
+    bool failed = false;
+    try {
+        save_predictions(file / "child", p, 1700000000);
+    } catch (const std::exception& e) {
+        failed = true;
+        require(std::string(e.what()).find(tmp.path.string()) == std::string::npos,
+                "Storage error exposed the destination path");
+    }
+    require(failed, "Invalid destination accepted");
+}
+
+void mixed_beacons() {
+    TemporaryDirectory tmp;
+    Predictions p;
+    p.elements = builtin_elements();
+    p.site = Site{40, -78, 0};
+    // AO-7 switches between modes A and B. Both references belong to the
+    // same orbit and station, and are stored in chronological order.
+    auto& samples = p.observations[7530];
+    for (int i = 0; i < 96; ++i) {
+        const double beacon = i % 2 ? 145977500 : 29502000;
+        samples.push_back({beacon, 1700000000. + i * 60., beacon + 100});
+    }
+    save_predictions(tmp.path, p, 1700000000);
+    const auto loaded = load_latest(tmp.path);
+    require(loaded.observations.at(7530).size() == 96 &&
+            loaded.observations.at(7530)[0].beacon_hz == 29502000 &&
+            loaded.observations.at(7530)[1].beacon_hz == 145977500,
+            "Mixed AO-7 references lost on round trip");
+    samples.push_back({29502000, 1700006000., 29502100});
+    require_error([&] { save_predictions(tmp.path, p, 1700000000); },
+                  "Combined beacon sample limit exceeded");
+    samples.pop_back();
+    samples[0].beacon_hz = 435605000;
+    require_error([&] { save_predictions(tmp.path, p, 1700000000); },
+                  "Another satellite's beacon accepted");
+}
+
+void exercise() {
+    TemporaryDirectory tmp;
+    auto p = load_latest(tmp.path);
+    require(p.elements.contains(44909), "Missing RS-44 fallback");
+    p.adjustments[44909] = Adjustment{3.25, 0.00001, 1700000000.0};
+    p.site = Site{40.0, -78.0, 123.5};
+    const std::string sat = "[Satellite]\r\nNAME=RS-44\r\nTLE1=" +
+        std::string(tle1) + "\r\nTLE2=" + tle2 + "\r\nSTATUS=+\r\n";
+    // Force a different previous revision so this test does not depend on
+    // the age of the compiled-in catalog.
+    p.elements.erase(44909);
+    require(import_elements(p, sat) == 1, "Gpredict import failed");
+    require(!p.adjustments.contains(44909), "Stale adjustment survived import");
+    p.adjustments[44909] = Adjustment{3.25, 0.00001, 1700000000.0};
+    p.observations[44909] = {{435605000, 1700000000, 435605100},
+                             {435605000, 1700000010, 435605095}};
+    require(import_elements(p, std::string("RS-44\n") + tle1 + "\n" + tle2 + "\n") == 0 &&
+            p.adjustments.contains(44909), "Unchanged import invalidated adjustment");
+    const auto old = p.elements.at(44909).line1;
+    auto bad = std::string(tle1);
+    bad.back() = bad.back() == '9' ? '0' : char(bad.back() + 1);
+    require_error([&] { import_elements(p, bad + "\n" + tle2); }, "Bad checksum accepted");
+    require(p.elements.at(44909).line1 == old && p.adjustments.contains(44909),
+            "Failed import modified predictions");
+    require_error([&] { import_elements(p, "1 44909\n"); }, "Incomplete TLE accepted");
+    require_error([&] { import_elements(p, std::string(4 * 1024 * 1024 + 1, 'x')); },
+                  "Oversized input accepted");
+    require_error([&] { import_elements(p, std::string(tle1) + "\n" + tle2 + "\n" +
+                                           tle1 + "\n" + tle2); }, "Duplicate ID accepted");
+    auto first = save_predictions(tmp.path, p, 1700000000.0);
+    require(first.filename() == "2023-11-14-22_13.satpred", "UTC filename mismatch");
+    auto restarted = load_latest(tmp.path);
+    require(restarted.observations.at(44909).size() == 2 &&
+            restarted.observations.at(44909)[1].received_rf_hz == 435605095,
+            "Beacon evidence lost on restart");
+    {
+        std::ifstream in(first);
+        std::string contents{std::istreambuf_iterator<char>(in), {}};
+        const auto position = contents.rfind("SITE 40 -78 123.5");
+        require(position != contents.npos, "Missing observation site context");
+        contents.replace(position, 17, "SITE 41 -78 123.5");
+        std::ofstream out(tmp.path / "2023-11-14-22_14.satpred");
+        out << contents;
+    }
+    restarted = load_latest(tmp.path);
+    require(restarted.observations.at(44909).size() == 2 && !restarted.warnings.empty(),
+            "Mismatched observation context was not rejected");
+    auto changed = p;
+    require(import_elements(changed, std::string(tle1) + "\n" + tle2) == 0 &&
+            changed.observations.contains(44909), "Unchanged import removed evidence");
+    changed.elements[44909] = builtin_elements().at(44909);
+    require(import_elements(changed, sat) == 1 && !changed.observations.contains(44909) &&
+            !changed.adjustments.contains(44909), "Changed TLE kept stale evidence");
+    auto invalid = p;
+    invalid.site.reset();
+    require_error([&] { save_predictions(tmp.path, invalid, 1700000000); },
+                  "Evidence without site accepted");
+    invalid = p;
+    invalid.observations[44909][1].utc = 1700000000;
+    require_error([&] { save_predictions(tmp.path, invalid, 1700000000); },
+                  "Unordered evidence accepted");
+    invalid = p;
+    invalid.observations[44909][0].received_rf_hz = 435700000;
+    require_error([&] { save_predictions(tmp.path, invalid, 1700000000); },
+                  "Out-of-band beacon accepted");
+    invalid = p;
+    invalid.observations[44909][0].beacon_hz = 123456789;
+    require_error([&] { save_predictions(tmp.path, invalid, 1700000000); },
+                  "Unknown beacon accepted");
+    invalid = p;
+    invalid.observations[44909].clear();
+    for (int i = 0; i < 97; ++i)
+        invalid.observations[44909].push_back({435605000, 1700000000.0 + i, 435605100});
+    require_error([&] { save_predictions(tmp.path, invalid, 1700000000); },
+                  "Excess evidence accepted");
+    invalid = p;
+    invalid.adjustments[44909].rate = 0.00301;
+    require_error([&] { save_predictions(tmp.path, invalid, 1700000000); },
+                  "Excess rate accepted");
+    invalid = p;
+    invalid.adjustments[44909].shift_seconds = -86401;
+    require_error([&] { save_predictions(tmp.path, invalid, 1700000000); },
+                  "Excess phase accepted");
+    p.observations.clear(); // site change invalidates the old station's evidence
+    p.adjustments.clear();
+    p.adjustments[44909] = Adjustment{3.25, 0.00001, 1700000000.0};
+    p.site = Site{-12.5, 150, 2};
+    auto second = save_predictions(tmp.path, p, 1700000000.0);
+    require(second != first && fs::exists(first), "Same-minute save overwrote file");
+    auto loaded = load_latest(tmp.path);
+    require(loaded.site && loaded.site->latitude_deg == -12.5 &&
+            loaded.adjustments.at(44909).shift_seconds == 3.25, "Round trip mismatch");
+    {
+        std::ofstream corrupt(tmp.path / "2023-11-15-01_00.satpred");
+        corrupt << "DATAPUMP-SATELLITES 1\nTLE 44909\n";
+    }
+    loaded = load_latest(tmp.path);
+    require(loaded.site && loaded.site->latitude_deg == -12.5 && !loaded.warnings.empty(),
+            "Corrupt newest snapshot did not fall back with a warning");
+    require(loaded.finish_validation(44909, std::nullopt), "Rejected validation did not retire previous fit");
+    save_predictions(tmp.path, loaded, 1700000300.0);
+    const auto reverted = load_latest(tmp.path);
+    require(!reverted.adjustments.contains(44909) && reverted.elements.at(44909).line1 == tle1,
+            "Restart restored a rejected correction or lost its original orbit");
+    p.site = Site{91, 0, 0};
+    require_error([&] { save_predictions(tmp.path, p, 1700000000.0); },
+                  "Invalid site accepted");
+    p.site = Site{0, 0, 0};
+    require_error([&] { save_predictions(tmp.path, p, -1); }, "Invalid timestamp accepted");
+    p.elements.erase(44909);
+    require_error([&] { save_predictions(tmp.path, p, 1700000000.0); },
+                  "Orphan adjustment accepted");
+}
+} // namespace
+
+int main() {
+    try { paths(); mixed_beacons(); exercise(); }
+    catch (const std::exception& e) {
+        std::cerr << "Satellite storage test failed: " << e.what() << '\n';
+        return 1;
+    }
+    std::cout << "Satellite storage tests passed\n";
+}

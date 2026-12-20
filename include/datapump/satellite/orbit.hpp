@@ -1,0 +1,37 @@
+#pragma once
+
+#include <memory>
+#include <optional>
+#include <string_view>
+
+namespace datapump::satellite {
+
+// Geodetic WGS-84, east-positive longitude, ellipsoid height.
+struct Site {
+    double latitude_deg = 0;
+    double longitude_deg = 0;
+    double altitude_m = 0;
+};
+
+struct Position {
+    double latitude_deg, longitude_deg, altitude_km; // satellite subpoint
+    double azimuth_deg, elevation_deg;              // observer, north through east
+    double range_km, range_rate_km_s;               // positive when receding
+};
+
+// Immutable initialized elements. Each evaluation uses its own mutable SGP4
+// state, allowing copies and concurrent calls in any time order.
+class Orbit {
+public:
+    // Throws std::invalid_argument for malformed, unsupported, or invalid TLEs.
+    Orbit(std::string_view line1, std::string_view line2);
+    int norad() const;
+    double epoch_utc() const;       // Unix seconds, UTC
+    double period_seconds() const;  // recovered mean period
+    std::optional<Position> at(double unix_utc, Site site) const;
+private:
+    struct Impl;
+    std::shared_ptr<const Impl> impl_;
+};
+
+} // namespace datapump::satellite

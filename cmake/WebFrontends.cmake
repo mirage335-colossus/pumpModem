@@ -34,6 +34,7 @@ if(DATAPUMP_BUILD_WASM)
   list(TRANSFORM _wasm_assets PREPEND "${CMAKE_SOURCE_DIR}/web/")
   file(GLOB _wasm_notices "${DATAPUMP_WASM_SDK_ROOT}/share/datapump-wasm-sdk/licenses/*")
   list(APPEND _wasm_notices "${CMAKE_SOURCE_DIR}/LICENSE"
+    "${CMAKE_SOURCE_DIR}/third_party/sgp4/NOTICE"
     "${CMAKE_SOURCE_DIR}/third_party/qrcodegen/LICENSE"
     "${CMAKE_SOURCE_DIR}/third_party/xz/COPYING.0BSD"
     "${CMAKE_SOURCE_DIR}/third_party/botan/LICENSE"

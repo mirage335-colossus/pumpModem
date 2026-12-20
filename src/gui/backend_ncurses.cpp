@@ -643,6 +643,9 @@ private:
 #ifdef BUTTON5_PRESSED
         else if(native.bstate&BUTTON5_PRESSED) {event.type=Event::Type::wheel;event.wheel=-1;}
 #endif
+        else if(native.bstate&(BUTTON3_PRESSED|BUTTON3_CLICKED|BUTTON3_DOUBLE_CLICKED)) {
+            event.type=Event::Type::pointer;event.right=true;
+        }
         else if(native.bstate&(BUTTON1_PRESSED|BUTTON1_CLICKED|BUTTON1_DOUBLE_CLICKED)) {
             event.type=Event::Type::pointer;event.double_click=(native.bstate&BUTTON1_DOUBLE_CLICKED)!=0;
         }

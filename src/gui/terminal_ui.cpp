@@ -45,6 +45,7 @@ Tone tone(ui::TextTone value) {
     case ui::TextTone::muted:return Tone::muted;case ui::TextTone::data:return Tone::data;
     case ui::TextTone::inverse:return Tone::inverse;case ui::TextTone::negative:return Tone::negative;
     case ui::TextTone::alert:return Tone::alert;
+    case ui::TextTone::caution:return Tone::caution;case ui::TextTone::positive:return Tone::positive;
     case ui::TextTone::discouraged:return Tone::discouraged;
     default:return Tone::normal;
     }
@@ -359,7 +360,7 @@ struct Session::Impl {
         const int at=wrapped[row].begin+glyph_offset(wrapped[row].text,std::max(0,x-r.x));
         app.text_hover(item.control,static_cast<std::size_t>(at),shown->second.revision);
     }
-    void pointer_bitmap(const Item& item,int x,int y,bool click) {
+    void pointer_bitmap(const Item& item,int x,int y,bool click,bool right=false) {
         const auto r=content_rect(item);
         if(!item.control.pointer_coordinates||!contains({r.x,r.y,r.w,std::max(1,r.h-1)},x,y))return;
         const unsigned cw=static_cast<unsigned>(std::max(1,viewport.metrics.cell_width));
@@ -368,7 +369,7 @@ struct Session::Impl {
         if(shown==presented_pointers.end()||shown->second.bounds!=r)return;
         app.bitmap_pointer(item.control,static_cast<unsigned>(x-r.x)*cw+cw/2,
             static_cast<unsigned>(y-r.y)*lh+lh/2,static_cast<unsigned>(r.w)*cw,
-            static_cast<unsigned>(std::max(1,r.h-1))*lh,click,shown->second.revision);
+            static_cast<unsigned>(std::max(1,r.h-1))*lh,click,shown->second.revision,false,false,right);
     }
     void render_item(int index) {
         auto& item=items[index];const auto& c=item.control;const auto view=app.control(c);const auto& state=view.state;
@@ -818,6 +819,20 @@ struct Session::Impl {
         // Refresh from the authoritative presentation before applying an edit.
         // A policy revocation cannot be overwritten by cached editor bytes.
         app.tick();services();rebuild();notice.clear();
+        // Secondary clicks only apply to explicitly opted-in bitmaps.
+        if(event.type==Event::Type::pointer&&event.right) {
+            if(!dialogs.empty()||host_wait||help||popup>=0||expanded||app.detached_monitor())return;
+            const int x=event.x/viewport.metrics.cell_width,y=event.y/viewport.metrics.line_height;
+            for(auto hit=hits.rbegin();hit!=hits.rend();++hit)if(contains(hit->bounds,x,y)) {
+                if(hit->kind==Hit::Kind::item) {
+                    const auto& item=items[hit->index];
+                    if(item.enabled&&item.control.kind==ui::Kind::bitmap&&item.control.secondary_pointer)
+                        pointer_bitmap(item,x,y,true,true);
+                }
+                break;
+            }
+            return;
+        }
         if(event.type==Event::Type::focus_lost)app.release_keys();
         if(event.type==Event::Type::key_up) {
             app.key_edge({overlay_key(event.key),event.ctrl||event.meta,event.shift,event.alt},false);

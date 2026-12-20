@@ -1,0 +1,386 @@
+#include "datapump/satellite/recovery.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <numbers>
+#include <utility>
+#include <vector>
+
+namespace datapump::satellite {
+namespace {
+constexpr double c_km_s = 299792.458;
+constexpr double sidereal_deg_s = 360.98564736629 / 86400.0;
+constexpr double max_rate = 0.003;
+constexpr double invalid_score = 1e12;
+
+double wrap_longitude(double x) {
+    return std::remainder(x, 360.0);
+}
+
+// Shift the orbital phase while retaining the station's inertial direction
+// at the actual observation time. Earth rotation is approximated by GMST's
+// mean rate. The satellite's reported subpoint is rotated back to actual UTC.
+std::optional<Position> phase_position(const Orbit& orbit, double utc, Site site,
+                                       double shift) {
+    site.longitude_deg = wrap_longitude(site.longitude_deg - sidereal_deg_s * shift);
+    auto p = orbit.at(utc + shift, site);
+    if (p) p->longitude_deg = wrap_longitude(p->longitude_deg + sidereal_deg_s * shift);
+    return p;
+}
+
+bool finite_site(Site s) {
+    return std::isfinite(s.latitude_deg) && std::abs(s.latitude_deg) <= 90 &&
+           std::isfinite(s.longitude_deg) && std::abs(s.longitude_deg) <= 180 &&
+           std::isfinite(s.altitude_m);
+}
+
+struct Sample {
+    double utc;
+    double rf;
+};
+struct Pass {
+    std::vector<Sample> samples;
+    double middle() const {
+        return (samples.front().utc + samples.back().utc) * 0.5;
+    }
+    bool ready() const {
+        return samples.size() >= 3 && samples.back().utc - samples.front().utc >= 15;
+    }
+};
+struct Score {
+    double loss = invalid_score;
+    double rms = invalid_score;
+    double bias = 0;
+};
+
+// Fit one constant frequency bias on the training data. A holdout must use
+// that same bias. The horizon test excludes geometrically impossible arcs.
+Score score(const Orbit& orbit, Site site, double frequency,
+            const std::vector<Pass>& passes, std::size_t count, Adjustment a,
+            std::optional<double> fixed_bias = {}) {
+    std::vector<double> residuals;
+    residuals.reserve(count * 16);
+    for (std::size_t i = 0; i < count; ++i) {
+        for (auto s : passes[i].samples) {
+            const auto p = adjusted_position(orbit, s.utc, site, a);
+            if (!p || !std::isfinite(p->range_rate_km_s) ||
+                p->elevation_deg < -3) return {};
+            residuals.push_back(s.rf - frequency * (1 - p->range_rate_km_s / c_km_s));
+        }
+    }
+    if (residuals.empty()) return {};
+    double bias = 0;
+    for (double r : residuals) bias += r / residuals.size();
+    if (fixed_bias) bias = *fixed_bias;
+    if (!std::isfinite(bias) || std::abs(bias) > 1000) return {};
+    double sq = 0, loss = 0;
+    for (double r : residuals) {
+        r -= bias;
+        sq += r * r;
+        // Huber loss limits isolated frequency-estimator errors during search.
+        const double x = std::abs(r);
+        loss += x <= 10 ? x * x : 20 * x - 100;
+    }
+    return {loss / residuals.size(), std::sqrt(sq / residuals.size()), bias};
+}
+
+struct Seed {
+    Adjustment a;
+    double loss;
+};
+
+// Find several distinct phase candidates on one observed pass. The absolute
+// frequency offset is nuisance information at this stage.
+std::vector<double> phase_seeds(const Orbit& orbit, Site site, double frequency,
+                                const Pass& pass, double period) {
+    std::vector<Pass> only{pass};
+    const double middle = pass.middle();
+    const auto evaluate = [&](double shift) {
+        return score(orbit, site, frequency, only, 1, {shift, 0, middle}).loss;
+    };
+    std::vector<Seed> candidates;
+    const int steps = std::max(32, static_cast<int>(std::ceil(period / 20)));
+    for (int j = 0; j < steps; ++j) {
+        const double shift = -period / 2 + period * j / steps;
+        const double loss = evaluate(shift);
+        if (loss < invalid_score) candidates.push_back({{shift, 0, middle}, loss});
+    }
+    std::sort(candidates.begin(), candidates.end(),
+              [](const Seed& a, const Seed& b) { return a.loss < b.loss; });
+    std::vector<double> selected;
+    for (auto candidate : candidates) {
+        double shift = candidate.a.shift_seconds;
+        bool near = false;
+        for (double x : selected)
+            if (std::abs(std::remainder(shift - x, period)) < 120) near = true;
+        if (near) continue;
+        double best = candidate.loss;
+        for (double step = period / steps / 2; step >= 0.04; step /= 2) {
+            for (double direction : {-1.0, 1.0}) {
+                double trial = shift + direction * step;
+                double value = evaluate(trial);
+                if (value < best) { best = value; shift = trial; }
+            }
+        }
+        selected.push_back(shift);
+        if (selected.size() == 6) break;
+    }
+    return selected;
+}
+
+Adjustment refine(const Orbit& orbit, Site site, double frequency,
+                  const std::vector<Pass>& passes, std::size_t count,
+                  Adjustment a, double span) {
+    auto best = score(orbit, site, frequency, passes, count, a).loss;
+    // The two coordinates are phase at the first pass and phase change
+    // across the training span. Keeping both in seconds scales the search.
+    for (double step = 16; step >= 0.03; step /= 2) {
+        for (int repeat = 0; repeat < 3; ++repeat) {
+            bool improved = false;
+            for (int coordinate = 0; coordinate < 2; ++coordinate) {
+                for (double sign : {-1.0, 1.0}) {
+                    auto trial = a;
+                    if (coordinate == 0) trial.shift_seconds += sign * step;
+                    else trial.rate += sign * step / span;
+                    if (std::abs(trial.rate) > max_rate) continue;
+                    const double value = score(orbit, site, frequency, passes, count, trial).loss;
+                    if (value < best) { a = trial; best = value; improved = true; }
+                }
+            }
+            if (!improved) break;
+        }
+    }
+    return a;
+}
+
+std::optional<Adjustment> solve(const Orbit& orbit, Site site, double frequency,
+                                const std::vector<Pass>& passes) {
+    if (passes.size() < 4) return {};
+    const std::size_t training = passes.size() - 1;
+    for (const auto& p : passes) if (!p.ready()) return {};
+    const double period = orbit.period_seconds();
+    if (!std::isfinite(period) || period < 300 || period > 100000) return {};
+    const double first = passes.front().middle();
+    const double second = passes[1].middle();
+    const double span = passes[training - 1].middle() - first;
+    const double dt = second - first;
+    if (dt < 1200 || span < 2400 || dt > 60 * 86400) return {};
+    const auto p1 = phase_seeds(orbit, site, frequency, passes[0], period);
+    const auto p2 = phase_seeds(orbit, site, frequency, passes[1], period);
+    std::vector<Seed> seeds;
+    const int wraps = std::min(8, static_cast<int>(std::ceil(max_rate * dt / period)) + 1);
+    for (double x : p1) for (double y : p2) for (int k = -wraps; k <= wraps; ++k) {
+        const double rate = (y + k * period - x) / dt;
+        if (std::abs(rate) > max_rate) continue;
+        Adjustment a{x, rate, first};
+        const auto s = score(orbit, site, frequency, passes, training, a);
+        if (s.loss < invalid_score) seeds.push_back({a, s.loss});
+    }
+    std::sort(seeds.begin(), seeds.end(),
+              [](const Seed& a, const Seed& b) { return a.loss < b.loss; });
+    std::vector<Seed> distinct;
+    for (auto seed : seeds) {
+        bool near = false;
+        for (const auto& prior : distinct) {
+            if (std::abs(std::remainder(seed.a.shift_seconds - prior.a.shift_seconds, period)) < 30 &&
+                std::abs(seed.a.rate - prior.a.rate) * span < 30) near = true;
+        }
+        if (!near) distinct.push_back(seed);
+        if (distinct.size() == 12) break;
+    }
+    if (distinct.empty()) return {};
+    for (auto& seed : distinct) {
+        seed.a = refine(orbit, site, frequency, passes, training, seed.a, span);
+        seed.loss = score(orbit, site, frequency, passes, training, seed.a).loss;
+    }
+    std::sort(distinct.begin(), distinct.end(),
+              [](const Seed& a, const Seed& b) { return a.loss < b.loss; });
+    const auto best = distinct.front().a;
+    const auto train = score(orbit, site, frequency, passes, training, best);
+    if (train.rms > 12) return {};
+    for (std::size_t i = 1; i < distinct.size(); ++i) {
+        const auto other = distinct[i].a;
+        if (std::abs(std::remainder(other.shift_seconds - best.shift_seconds, period)) < 20 &&
+            std::abs(other.rate - best.rate) * span < 20) continue;
+        if (std::sqrt(distinct[i].loss) < std::max(15.0, 2 * std::sqrt(train.loss))) return {};
+    }
+    // Freeze both forecasts before the last pass. The unchanged orbit gets
+    // the same freedom to estimate one constant bias from training data.
+    const auto baseline = score(orbit, site, frequency, passes, training, {});
+    std::vector<Pass> holdout{passes.back()};
+    const auto check = score(orbit, site, frequency, holdout, 1, best, train.bias);
+    if (check.rms > 15) return {};
+    if (baseline.loss < invalid_score) {
+        const auto original = score(orbit, site, frequency, holdout, 1, {}, baseline.bias);
+        if (check.rms >= original.rms) return {};
+    }
+    // Express the same affine time shift at the latest held-out observation.
+    // The freshness interval starts at validation rather than the first pass.
+    auto anchored = best;
+    anchored.reference_utc = passes.back().samples.back().utc;
+    anchored.shift_seconds += anchored.rate * (anchored.reference_utc - best.reference_utc);
+    if (std::abs(anchored.shift_seconds) > 86400) return {};
+    return anchored;
+}
+}
+
+std::optional<Position> adjusted_position(const Orbit& orbit, double utc, Site site,
+                                         Adjustment a) {
+    if (!std::isfinite(utc) || !finite_site(site) || !std::isfinite(a.shift_seconds) ||
+        !std::isfinite(a.rate) || !std::isfinite(a.reference_utc) ||
+        std::abs(a.rate) > max_rate) return {};
+    const double shift = a.shift_seconds + a.rate * (utc - a.reference_utc);
+    if (!std::isfinite(shift) || std::abs(shift) > 86400) return {};
+    auto p = phase_position(orbit, utc, site, shift);
+    if (!p || a.rate == 0) return p;
+    // Include the derivative of the time warp in the measured range rate.
+    constexpr double h = 0.5;
+    const auto before = phase_position(orbit, utc - h, site, shift - a.rate * h);
+    const auto after = phase_position(orbit, utc + h, site, shift + a.rate * h);
+    if (!before || !after) return {};
+    p->range_rate_km_s = (after->range_km - before->range_km) / (2 * h);
+    return p;
+}
+
+double scan_center_hz(const Mode& mode, double utc) {
+    if (!std::isfinite(utc) || !std::isfinite(mode.downlink_hz) ||
+        !std::isfinite(mode.bandwidth_hz) || mode.downlink_hz < 1000000 ||
+        mode.downlink_hz > 100000000000.0 || mode.bandwidth_hz <= 0 ||
+        mode.bandwidth_hz > 100000000.0) return 0;
+    // Expand the passband to cover roughly 9 km/s line-of-sight speeds.
+    const double margin = mode.downlink_hz * 30e-6;
+    const double width = mode.bandwidth_hz + 2 * margin;
+    const double low = mode.downlink_hz - width / 2;
+    const double high = mode.downlink_hz + width / 2;
+    const bool beacon = std::isfinite(mode.beacon_hz) && mode.beacon_hz >= 1000000 &&
+                        mode.beacon_hz <= 100000000000.0;
+    const double beacon_low = beacon ? mode.beacon_hz * (1 - 30e-6) : low;
+    const double beacon_high = beacon ? mode.beacon_hz * (1 + 30e-6) : high;
+    // Merge overlapping intervals. A beacon outside the transponder can
+    // require its own full Doppler sweep, including at acquisition.
+    const bool separate = beacon && (beacon_high < low || beacon_low > high);
+    const double a = separate ? low : std::min(low, beacon_low);
+    const double b = separate ? high : std::max(high, beacon_high);
+    const auto tile_count = [](double extent) {
+        return static_cast<int>(std::clamp(std::ceil(extent / 1800), 1.0, 4096.0));
+    };
+    const int tiles = tile_count(b - a);
+    const int extra = separate ? tile_count(beacon_high - beacon_low) : 0;
+    // Include an early visit to the nominal beacon frequency as well.
+    const int count = tiles + extra + (beacon ? 1 : 0);
+    // Shift the channel order each sweep so a periodic transmission cannot
+    // remain locked to the same missed slot on every sweep.
+    const double slot = std::floor(utc / 40);
+    const double cycle = std::floor(slot / count);
+    int index = static_cast<int>(std::fmod(std::fmod(slot, count) +
+                                         std::fmod(cycle, count) + 2 * count, count));
+    if (beacon && index == 0) return mode.beacon_hz;
+    if (beacon) --index;
+    if (index < tiles) return a + (index + 0.5) * (b - a) / tiles;
+    index -= tiles;
+    return beacon_low + (index + 0.5) * (beacon_high - beacon_low) / extra;
+}
+
+double scan_beacon_hz(const Mode& mode, double utc) {
+    if (!std::isfinite(utc) || !std::isfinite(mode.beacon_hz) ||
+        mode.beacon_hz < 1000000 || mode.beacon_hz > 100000000000.0) return 0;
+    const double margin = mode.beacon_hz * 30e-6 + 500;
+    const int tiles = static_cast<int>(std::clamp(std::ceil(2 * margin / 1800), 1.0, 4096.0));
+    // Include a nominal-frequency visit. Rotate the order at every sweep to
+    // avoid permanent alignment with periodic bursts.
+    const int count = tiles + 1;
+    const double slot = std::floor(utc / 40);
+    const double cycle = std::floor(slot / count);
+    const int index = static_cast<int>(std::fmod(std::fmod(slot, count) +
+                                  std::fmod(cycle, count) + 2 * count, count));
+    if (index == 0) return mode.beacon_hz;
+    return mode.beacon_hz - margin + (index - 0.5) * 2 * margin / tiles;
+}
+
+struct Recovery::Impl {
+    int norad = 0;
+    double epoch = 0, frequency = 0;
+    Site site{};
+    std::vector<Pass> passes;
+    double last_attempt = -1;
+
+    bool store(const Orbit& orbit, Site s, double f, double utc, double rf, bool live) {
+        if (!finite_site(s) || !std::isfinite(f) || f < 1000000 ||
+            !std::isfinite(utc) || !std::isfinite(rf) ||
+            std::abs(rf - f) > f * 30e-6 + 1000) return false;
+        if (norad != orbit.norad() || epoch != orbit.epoch_utc() ||
+            frequency != f || site.latitude_deg != s.latitude_deg ||
+            site.longitude_deg != s.longitude_deg || site.altitude_m != s.altitude_m) {
+            *this = Impl{};
+            norad = orbit.norad(); epoch = orbit.epoch_utc(); frequency = f; site = s;
+        }
+        std::vector<Sample> all;
+        for (const auto& pass : passes)
+            all.insert(all.end(), pass.samples.begin(), pass.samples.end());
+        if (live && !all.empty() && utc <= all.back().utc) return false;
+        auto it = std::lower_bound(all.begin(), all.end(), utc,
+                                   [](Sample a, double t) { return a.utc < t; });
+        if ((it != all.end() && it->utc - utc < 4) ||
+            (it != all.begin() && utc - (it - 1)->utc < 4)) return false;
+        all.insert(it, {utc, rf});
+        passes.clear();
+        for (auto sample : all) {
+            if (passes.empty() || sample.utc - passes.back().samples.back().utc > 1200 ||
+                sample.utc - passes.back().samples.front().utc > 1200)
+                passes.emplace_back();
+            passes.back().samples.push_back(sample);
+            auto& p = passes.back().samples;
+            if (p.size() > 16) {
+                std::size_t remove = 1;
+                double smallest = std::numeric_limits<double>::infinity();
+                for (std::size_t i = 1; i + 1 < p.size(); ++i) {
+                    const double gap = p[i + 1].utc - p[i - 1].utc;
+                    if (gap < smallest) { smallest = gap; remove = i; }
+                }
+                p.erase(p.begin() + remove);
+            }
+        }
+        if (passes.size() > 6) passes.erase(passes.begin(), passes.end() - 6);
+        return true;
+    }
+};
+Recovery::Recovery() : impl_(std::make_unique<Impl>()) {}
+Recovery::~Recovery() = default;
+Recovery::Recovery(Recovery&&) noexcept = default;
+Recovery& Recovery::operator=(Recovery&&) noexcept = default;
+void Recovery::reset() { *impl_ = Impl{}; }
+
+void Recovery::seed(const Orbit& orbit, Site site, double frequency, double utc, double rf) {
+    impl_->store(orbit, site, frequency, utc, rf, false);
+}
+
+std::vector<std::pair<double, double>> Recovery::samples() const {
+    std::vector<std::pair<double, double>> out;
+    for (const auto& pass : impl_->passes)
+        for (auto s : pass.samples) out.emplace_back(s.utc, s.rf);
+    return out;
+}
+
+Recovery::Fit Recovery::prepare(const Orbit& orbit, Site site, double frequency,
+                                double utc, double rf) {
+    if (!impl_->store(orbit, site, frequency, utc, rf, true)) return {};
+    auto& d = *impl_;
+    if (d.passes.size() < 4 || !d.passes.back().ready() ||
+        (d.last_attempt >= 0 && utc - d.last_attempt < 120)) return {};
+    std::vector<Pass> ready;
+    for (const auto& pass : d.passes) if (pass.ready()) ready.push_back(pass);
+    if (ready.size() < 4) return {};
+    d.last_attempt = utc;
+    return [orbit, site, frequency, passes = std::move(ready)] {
+        return solve(orbit, site, frequency, passes);
+    };
+}
+
+std::optional<Adjustment> Recovery::observe(const Orbit& orbit, Site site, double frequency,
+                                             double utc, double rf) {
+    auto fit = prepare(orbit, site, frequency, utc, rf);
+    return fit ? fit() : std::nullopt;
+}
+}

@@ -10,6 +10,10 @@ struct MapPoint {
     double latitude=0,longitude=0;
     bool authenticated=false,selected=false;
 };
+// Shared equirectangular projection. The viewport includes its border pixels.
+struct MapViewport {unsigned x=0,y=0,width=0,height=0;};
+MapViewport map_viewport(unsigned width,unsigned height);
+std::optional<MapPoint> map_location(unsigned x,unsigned y,unsigned width,unsigned height);
 
 // A bounded, immutable map snapshot. Coordinates are decimal degrees.
 BitmapSource world_map(std::vector<MapPoint> points);

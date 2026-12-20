@@ -1,4 +1,6 @@
 #include "screen.hpp"
+#include <stdexcept>
+#include <algorithm>
 #include "../fhss_profile.hpp"
 #include "datapump/matrix/fec_channel.hpp"
 #include "datapump/matrix/message.hpp"
@@ -154,7 +156,8 @@ Control suite_activity(Slot slot,Bitmap bitmap,const char* label,const char* hel
 }
 }
 bool owns(Field field) {
-    return (field>=Field::matrix_source&&field<=Field::matrix_processing)||
+    return (field>=Field::satellite_operation&&field<=Field::satellite_import)||
+           (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
            field==Field::matrix_suite_ssb_filter||
@@ -171,7 +174,9 @@ bool owns(Field field) {
            (field>=Field::matrix_clock_accuracy&&field<=Field::matrix_audio_error);
 }
 bool owns(Command command) {
-    return (command >= Command::matrix_start && command <= Command::matrix_next)||
+    return command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||
+           (command>=Command::satellite_set_site&&command<=Command::satellite_save)||
+           (command >= Command::matrix_start && command <= Command::matrix_next)||
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
            command==Command::matrix_attach_file||command==Command::matrix_save_file||command==Command::matrix_file_draft||
            command==Command::matrix_toggle_signal_text||command==Command::matrix_previous_text_page||command==Command::matrix_next_text_page||
@@ -188,8 +193,128 @@ bool owns(Command command) {
            (command>=Command::matrix_run_false_hf&&command<=Command::matrix_run_false_all_suites);
 }
 
+namespace {
+void add_satellite_screen(std::vector<Control>& controls) {
+    using F=Field;
+    using C=Command;
+    constexpr auto page=Page::matrix_satellite;
+    // The three top columns hold the map, the mode list and the station.
+    // The lower-right tabs share one rectangle without moving the modem.
+    auto add=[&](Control c,Rect r) {
+        c.page=page;c.slot=Slot::none;c.page_cell=r;c.row=r.y;
+        c.persistent=false;c.unslotted_height=r.h;
+        controls.push_back(c);
+    };
+    auto setting=[&](Kind kind,F f,Rect r,const char* label,const char* help="") {
+        auto c=matrix_page(kind,f,C::none,page,0,label,help);
+        if(kind==Kind::text)c.byte_limit=32;
+        add(c,r);
+    };
+    auto button=[&](C command,Rect r,const char* label,const char* help) {
+        add(matrix_page(Kind::action,F::count,command,page,0,label,help),r);
+    };
+    // Copy the Console declaration, including the same limits, shortcuts,
+    // selection and scroll behavior. Only placement and page differ.
+    auto shared=[&](F f,C cmd,Rect cell) {
+        const auto it=std::ranges::find_if(controls,[&](const auto& c) {
+            return c.page==Page::console&&c.field==f&&c.command==cmd;
+        });
+        if(it==controls.end())throw std::logic_error("Missing Matrix transfer control");
+        auto copy=*it;
+        if(f==F::matrix_key)copy.label="Key entry";
+        if(f==F::matrix_source)copy.label="Matrix audio";
+        if(f==F::matrix_signal_detail)copy.label="Received text / details";
+        add(copy,cell);
+    };
+    auto action=[&](C cmd,int x,int y,int width) {shared(F::count,cmd,{x,y,width,28});};
+    auto input=[&](F field,int x,int width) {shared(field,C::none,{x,373,width,28});};
+
+    setting(Kind::choice,F::satellite_operation,{0,22,150,28},"Operation",
+        "Track follows a pass. Search sweeps the receive bands. Beacon follows a direct reference. No operation keys the radio.");
+    setting(Kind::choice,F::satellite_target,{150,22,166,28},"Target",
+        "Auto schedules enabled modes on one radio. Choose one to hold it even below the predicted horizon.");
+    setting(Kind::choice,F::satellite_rig,{316,22,152,28},"Radio control",
+        "IC-7100 USB serial, CI-V address 88h, 19200 baud. Enter the port and Apply. Manual displays dials only.");
+    setting(Kind::text,F::satellite_serial,{468,22,169,28},"IC-7100 USB port",
+        "Local USB serial port, for example /dev/ttyUSB0 or COM4. Disable RTS/DTR keying. Select Apply station.");
+    setting(Kind::choice,F::satellite_gain,{637,22,144,28},"Antenna gain",
+        "Subtract this gain once from Console loss when tracking. Use zero if gain is already included.");
+    setting(Kind::choice,F::satellite_power,{781,22,130,28},"TX power",
+        "Declared FSK power. Affects calibrated audio. Set radio power separately and check transponder limits.");
+    setting(Kind::choice,F::satellite_margin,{911,22,119,28},"Margin",
+        "Required additional link margin for Matrix planning while tracking.");
+    button(C::satellite_full_map,{1030,22,170,28},"Full screen map",
+        "Show the interactive map across the whole window. Back or Escape returns here.");
+
+    auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
+        "Ground tracks and horizon footprints","Click to toggle a satellite. Right-click to set your station.");
+    map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=true;
+    add(map,{0,76,545,272});
+    auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
+        "X unconfirmed, yellow + power, green + decoded FT4 or FT8. Overlapping bands can share a signal.");
+    list.scrollable=true;list.list_row_height=34;
+    add(list,{545,76,408,272});
+    setting(Kind::text,F::satellite_latitude,{953,76,123,28},"Latitude °");
+    setting(Kind::text,F::satellite_longitude,{1076,76,124,28},"East lon. °");
+    setting(Kind::text,F::satellite_altitude,{953,129,123,28},"Height m");
+    setting(Kind::text,F::satellite_offset,{1076,129,124,28},"Uplink Δ Hz",
+        "Offset from passband center in the spacecraft frame. Auto uses the digital segment on QO-100 and center elsewhere.");
+    setting(Kind::text,F::satellite_rx_lo,{953,182,247,28},"QO-100 RX LO · Hz",
+        "Low-side downconverter oscillator. Zero uses direct microwave RF.");
+    setting(Kind::text,F::satellite_tx_lo,{953,235,247,28},"QO-100 TX LO · Hz",
+        "Low-side upconverter oscillator. Zero uses direct microwave RF.");
+    button(C::satellite_set_site,{953,281,247,28},"Apply station",
+        "Apply station coordinates, USB port, converter oscillators and channel offset.");
+    shared(F::matrix_operation_status,C::none,{953,315,247,30});
+
+    input(F::matrix_source,0,157);
+    input(F::matrix_security,157,153);
+    input(F::matrix_key,310,159);
+    input(F::matrix_fec_channel,469,110);
+    action(C::matrix_run_operation,579,373,143);
+    action(C::matrix_cancel,722,373,92);
+    button(C::satellite_show_pass,{814,373,193,28},"Pass and radio","Show pass, receive and tuning details.");
+    button(C::satellite_show_gpredict,{1007,373,193,28},"Gpredict","Show local orbital data and prediction files.");
+
+    add(console_message_editor(F::matrix_message_text,"Send text"),{0,426,309,94});
+    add(console_signals(),{309,426,226,94});
+    shared(F::matrix_signal_detail,C::none,{535,426,279,94});
+    action(C::matrix_use_text_draft,0,527,98);
+    action(C::matrix_attach_file,98,527,110);
+    action(C::matrix_file_draft,208,527,108);
+    action(C::matrix_save_file,316,527,99);
+    action(C::matrix_delete_signal,415,527,138);
+    action(C::matrix_toggle_signal_text,553,527,55);
+    action(C::matrix_previous_text_page,608,527,31);
+    action(C::matrix_next_text_page,639,527,31);
+    action(C::matrix_transmit_noise,674,527,140);
+    add(console_plot(Bitmap::matrix_waterfall,Slot::none,"Detector waterfall",
+        "Matrix receive and transmit waterfall. Wheel scrolls history. Ctrl+wheel zooms."),{0,580,814,103});
+    shared(F::matrix_console_status,C::none,{0,690,1200,25});
+
+    auto status=readout(F::satellite_status,"Pass and radio",page,0);
+    status.scrollable=true;status.hide_label=true;
+    add(status,{814,411,386,272});
+    auto dir=matrix_page(Kind::text,F::satellite_directory,C::none,page,0,"Predictions directory",
+        "Save creates this directory. At first use Matrix opens the newest valid snapshot. ~/ means your home directory.");
+    dir.read_only=true;dir.purpose=ControlPurpose::presentation;dir.byte_limit=32768;
+    add(dir,{814,426,386,28});
+    auto paste=matrix_page(Kind::text,F::satellite_import,C::none,page,0,"Paste Gpredict .sat or TLE");
+    paste.multiline=paste.scrollable=paste.tab_navigation=true;paste.byte_limit=1024*1024;
+    paste.purpose=ControlPurpose::setup;
+    add(paste,{814,480,386,105});
+    button(C::satellite_open,{814,594,117,28},"Open file…","Load a local Gpredict .sat or TLE file.");
+    button(C::satellite_load,{931,594,122,28},"Import paste","Validate pasted text and update matching satellites.");
+    button(C::satellite_save,{1053,594,147,28},"Save predictions","Save time-stamped elements, station and local corrections.");
+    auto note=readout(F::satellite_feedback,"Prediction file status",page,0);
+    note.hide_label=note.scrollable=true;
+    add(note,{814,631,386,52});
+}
+}
+
 const std::vector<Control>& screen() {
-    static const std::vector<Control> controls{
+    static const auto controls=[] {
+        std::vector<Control> result{
         [] {auto c=matrix_page(Kind::text,Field::matrix_radio_fsk,Command::none,Page::console,0,"TX power",
                     "Declared transmitter FSK power in the selected unit. The link estimate uses this power before the declared path loss.");
             c.slot=Slot::matrix_link_power;return c;}(),
@@ -756,7 +881,10 @@ const std::vector<Control>& screen() {
         matrix_page(Kind::text,Field::matrix_helper_high_db,Command::none,Page::matrix_transmission,8,"Shared high pilot / DATA (dB)"),
         matrix_page(Kind::choice,Field::matrix_helper_aux_mode,Command::none,Page::matrix_transmission,8,"Shared Auxiliary tone"),
         matrix_page(Kind::text,Field::matrix_helper_aux_db,Command::none,Page::matrix_transmission,9,"Shared Auxiliary / DATA (dB)")
-    };
+        };
+        add_satellite_screen(result);
+        return result;
+    }();
     return controls;
 }
 }

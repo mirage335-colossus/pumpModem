@@ -84,7 +84,16 @@ inline ControlLayout control_layout(const Control& c,const FieldState& state,int
     ControlLayout out;
     out.popup_upward=c.open_upward;
     out.frame=desktop[c.slot];
-    if(c.slot==Slot::none) {
+    if(c.page_cell.w>0) {
+        const Rect page=page_viewport.w>0&&page_viewport.h>0?page_viewport:desktop[Slot::page];
+        const int grid_width=std::max(0,page.w-16),grid_height=std::max(698,page.h);
+        const auto x=[&](int v){return static_cast<int>(std::int64_t(v)*grid_width/1200);};
+        const auto y=[&](int v){return static_cast<int>(std::int64_t(v)*grid_height/724);};
+        const auto cell=c.page_cell;
+        const auto h=cell.h<=30?cell.h:y(cell.y+cell.h)-y(cell.y);
+        out.frame={page.x+8+x(cell.x),page.y+y(cell.y),
+                   std::max(0,x(cell.x+cell.w)-x(cell.x)-8),h};
+    } else if(c.slot==Slot::none) {
         std::uint64_t total=0,before=0;bool found=false;
         // Use the actual declaration when available. Two ordinary controls can
         // intentionally have the same binding (including unbound labels), but

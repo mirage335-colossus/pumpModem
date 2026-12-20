@@ -88,7 +88,7 @@ public:
     void seek_detached_monitor(int position,bool dragging=false);
     void gesture(const ui::Control& control,ui::Command command);
     void bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
-        bool click,std::uint64_t revision,bool detached=false,bool dragging=false);
+        bool click,std::uint64_t revision,bool detached=false,bool dragging=false,bool right=false);
     void text_hover(const ui::Control& control,std::size_t byte_offset,std::uint64_t text_revision);
     std::optional<DetachedMonitorPresentation> detached_monitor() const;
     void close_detached_monitor();

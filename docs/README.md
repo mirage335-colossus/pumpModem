@@ -25,6 +25,10 @@ The [Matrix Modem guide](matrix-modem.md) describes the experimental native
 HF profile, GUI and simulator, and distinguishes implemented behavior from
 open qualification.
 
+The [Satellite tab guide](matrix-satellite.md) covers local orbital files,
+single-radio tracking and passive searches, USB control, and the limits of
+satellite identification and prediction recovery.
+
 The [human-curated regression suites study](../_ref/algorithms-matrixModem/human-curated-test-suites/README.md)
 traces how operator feedback shaped testing during AI-assisted development.
 Its [case record](../_ref/algorithms-matrixModem/human-curated-test-suites/case-record.md)

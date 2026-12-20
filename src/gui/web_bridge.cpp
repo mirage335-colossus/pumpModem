@@ -345,6 +345,7 @@ struct Bridge::Impl {
                 auto& target=targets.at(id);target.pointer_revision=picture.revision;
                 target.pointer_width=static_cast<unsigned>(w);target.pointer_height=static_cast<unsigned>(h);
                 out<<",\"pointerCoordinates\":true,\"pointerRevision\":"<<identifier(picture.revision);
+                if(c.secondary_pointer)out<<",\"secondaryPointer\":true";
             }
             out<<",\"click\":"<<(c.click!=ui::Command::none?"true":"false")
                <<",\"doubleClick\":"<<(c.double_click!=ui::Command::none?"true":"false")
@@ -753,7 +754,9 @@ Result Bridge::accept(const Event& e) {
         if(c.kind!=ui::Kind::bitmap||!c.pointer_coordinates||!position||
            position->revision!=target.pointer_revision||position->width!=target.pointer_width||
            position->height!=target.pointer_height)return reject("Stale or invalid bitmap coordinates");
-        s.app.bitmap_pointer(c,position->x,position->y,position->width,position->height,e.checked,position->revision,false,e.amount==1);break;
+        if(e.amount<0||e.amount>2||(e.amount==2&&(!c.secondary_pointer||!e.checked)))
+            return reject("Invalid bitmap pointer button");
+        s.app.bitmap_pointer(c,position->x,position->y,position->width,position->height,e.checked,position->revision,false,e.amount==1,e.amount==2);break;
     }
     case EventKind::text_hover: {
         std::uint64_t revision=0;

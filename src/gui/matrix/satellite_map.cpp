@@ -1,0 +1,264 @@
+#include "satellite_map.hpp"
+#include "../legacy/world_map.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <numbers>
+#include <utility>
+
+namespace datapump::gui::matrix_ui {
+namespace {
+constexpr double rad=std::numbers::pi/180.;
+constexpr std::size_t max_satellites=64,max_track=256;
+using Rect=legacy_ui::MapViewport;
+struct Point {double x,y;};
+struct Color {double r,g,b;};
+constexpr Color dark{10,18,28},white{246,249,252},cyan{106,217,249};
+constexpr Color red{255,95,94},yellow{255,212,82},green{71,224,129};
+Color blend(Color a,Color b,double t) {
+    t=std::clamp(t,0.,1.);
+    return {a.r+(b.r-a.r)*t,a.g+(b.g-a.g)*t,a.b+(b.b-a.b)*t};
+}
+unsigned char byte(double v) {return static_cast<unsigned char>(std::lround(std::clamp(v,0.,255.)));}
+bool valid(double lat,double lon) {
+    return std::isfinite(lat)&&std::isfinite(lon)&&lat>=-90&&lat<=90&&lon>=-180&&lon<=180;
+}
+Point project(Rect r,double lat,double lon) {
+    return {r.x+(lon+180)*(r.width-1)/360.,r.y+(90-lat)*(r.height-1)/180.};
+}
+bool inside(Rect r,int x,int y) {
+    return r.width&&x>=static_cast<int>(r.x)&&y>=static_cast<int>(r.y)&&
+        x<static_cast<int>(r.x+r.width)&&y<static_cast<int>(r.y+r.height);
+}
+Color status(int evidence) {return evidence>=2?green:evidence==1?yellow:red;}
+struct Segment {Point a,b;Color color;double opacity;};
+void segment(std::vector<Segment>& out,Rect r,Point a,Point b,Color color,double opacity) {
+    // Shortest longitude difference. Duplicate a crossing at the opposite
+    // edge so that no line crosses the entire map at the date line.
+    const double period=r.width-1.;
+    if(b.x-a.x>period/2)b.x-=period;
+    if(a.x-b.x>period/2)b.x+=period;
+    for(const double offset:{-period,0.,period}) {
+        Point c{a.x+offset,a.y},d{b.x+offset,b.y};
+        if(std::max(c.x,d.x)<r.x-1.||std::min(c.x,d.x)>r.x+period+1.)continue;
+        out.push_back({c,d,color,opacity});
+    }
+}
+void footprint(std::vector<Segment>& out,Rect r,const MapSatellite& s) {
+    // Geometric horizon for a spherical Earth. This is a visibility bound,
+    // not a radio link budget or a terrain prediction.
+    if(!std::isfinite(s.altitude_km)||s.altitude_km<=0||s.altitude_km>100000)return;
+    const double theta=std::acos(6371./(6371.+s.altitude_km));
+    const double lat=s.latitude_deg*rad,lon=s.longitude_deg*rad;
+    auto point=[&](double bearing) {
+        const double y=std::asin(std::clamp(std::sin(lat)*std::cos(theta)+
+             std::cos(lat)*std::sin(theta)*std::cos(bearing),-1.,1.));
+        double x=lon+std::atan2(std::sin(bearing)*std::sin(theta)*std::cos(lat),
+                               std::cos(theta)-std::sin(lat)*std::sin(y));
+        x=std::remainder(x,2*std::numbers::pi);
+        return project(r,y/rad,x/rad);
+    };
+    Point prev=point(0);
+    for(int i=1;i<=120;++i) {
+        const Point next=point(i*2*std::numbers::pi/120);
+        segment(out,r,prev,next,s.active?cyan:Color{178,219,202},s.enabled?.61:.18);
+        prev=next;
+    }
+}
+// A compact 5 by 7 font for labels, stored as five column bitmaps.
+std::array<unsigned char,5> glyph(char c) {
+    static constexpr std::array<std::array<unsigned char,5>,26> letters{{
+      {{0x7e,0x11,0x11,0x11,0x7e}},{{0x7f,0x49,0x49,0x49,0x36}},
+      {{0x3e,0x41,0x41,0x41,0x22}},{{0x7f,0x41,0x41,0x22,0x1c}},
+      {{0x7f,0x49,0x49,0x49,0x41}},{{0x7f,0x09,0x09,0x09,0x01}},
+      {{0x3e,0x41,0x49,0x49,0x7a}},{{0x7f,0x08,0x08,0x08,0x7f}},
+      {{0x00,0x41,0x7f,0x41,0x00}},{{0x20,0x40,0x41,0x3f,0x01}},
+      {{0x7f,0x08,0x14,0x22,0x41}},{{0x7f,0x40,0x40,0x40,0x40}},
+      {{0x7f,0x02,0x0c,0x02,0x7f}},{{0x7f,0x04,0x08,0x10,0x7f}},
+      {{0x3e,0x41,0x41,0x41,0x3e}},{{0x7f,0x09,0x09,0x09,0x06}},
+      {{0x3e,0x41,0x51,0x21,0x5e}},{{0x7f,0x09,0x19,0x29,0x46}},
+      {{0x46,0x49,0x49,0x49,0x31}},{{0x01,0x01,0x7f,0x01,0x01}},
+      {{0x3f,0x40,0x40,0x40,0x3f}},{{0x1f,0x20,0x40,0x20,0x1f}},
+      {{0x3f,0x40,0x38,0x40,0x3f}},{{0x63,0x14,0x08,0x14,0x63}},
+      {{0x07,0x08,0x70,0x08,0x07}},{{0x61,0x51,0x49,0x45,0x43}}
+    }};
+    static constexpr std::array<std::array<unsigned char,5>,10> digits{{
+      {{0x3e,0x51,0x49,0x45,0x3e}},{{0x00,0x42,0x7f,0x40,0x00}},
+      {{0x42,0x61,0x51,0x49,0x46}},{{0x21,0x41,0x45,0x4b,0x31}},
+      {{0x18,0x14,0x12,0x7f,0x10}},{{0x27,0x45,0x45,0x45,0x39}},
+      {{0x3c,0x4a,0x49,0x49,0x30}},{{0x01,0x71,0x09,0x05,0x03}},
+      {{0x36,0x49,0x49,0x49,0x36}},{{0x06,0x49,0x49,0x29,0x1e}}
+    }};
+    if(c>='a'&&c<='z')c=static_cast<char>(c-'a'+'A');
+    if(c>='A'&&c<='Z')return letters[c-'A'];
+    if(c>='0'&&c<='9')return digits[c-'0'];
+    if(c=='/')return {{0x40,0x30,0x08,0x06,0x01}};
+    if(c=='-')return {{0x08,0x08,0x08,0x08,0x08}};
+    if(c=='+')return {{0x08,0x08,0x3e,0x08,0x08}};
+    return {};
+}
+struct Label {int x,y;std::string name;Color color;};
+bool overlap(int x,int y,int w,int h,const Label& l) {
+    return x<l.x+static_cast<int>(l.name.size())*6+4&&x+w>l.x&&y<l.y+11&&y+h>l.y;
+}
+struct Marker {Point p;Color color;bool active,enabled;std::size_t index;};
+std::vector<Marker> markers(std::span<const MapSatellite> sats,Rect r) {
+    std::vector<Marker> out;
+    if(!r.width)return out;
+    for(std::size_t i=0;i<std::min(sats.size(),max_satellites);++i) {
+        const auto& s=sats[i];
+        if(valid(s.latitude_deg,s.longitude_deg))
+            out.push_back({project(r,s.latitude_deg,s.longitude_deg),status(s.evidence),s.active,s.enabled,i});
+    }
+    return out;
+}
+void draw_segment(const Segment& s,unsigned y,unsigned left,unsigned width,Rect r,std::vector<Color>& row) {
+    if(y<std::min(s.a.y,s.b.y)-1.5||y>std::max(s.a.y,s.b.y)+1.5)return;
+    const double dx=s.b.x-s.a.x,dy=s.b.y-s.a.y,len=dx*dx+dy*dy;
+    const int start=std::max({static_cast<int>(left),static_cast<int>(r.x),
+                             static_cast<int>(std::floor(std::min(s.a.x,s.b.x)-1.5))});
+    const int end=std::min({static_cast<int>(left+width),static_cast<int>(r.x+r.width),
+                            static_cast<int>(std::ceil(std::max(s.a.x,s.b.x)+1.5))});
+    for(int x=start;x<end;++x) {
+        const double t=len?std::clamp(((x-s.a.x)*dx+(y-s.a.y)*dy)/len,0.,1.):0.;
+        const double d=std::hypot(x-s.a.x-t*dx,y-s.a.y-t*dy);
+        if(d<1.5)row[x-left]=blend(row[x-left],s.color,s.opacity*std::clamp(1.5-d,0.,1.));
+    }
+}
+}
+
+std::optional<satellite::Site> satellite_site(unsigned x,unsigned y,unsigned width,unsigned height) {
+    const auto p=legacy_ui::map_location(x,y,width,height);
+    if(!p)return {};
+    return satellite::Site{p->latitude,p->longitude,0};
+}
+std::optional<std::size_t> satellite_hit(std::span<const MapSatellite> sats,unsigned x,unsigned y,
+                                         unsigned width,unsigned height) {
+    if(x>=width||y>=height)return {};
+    const auto r=legacy_ui::map_viewport(width,height);
+    if(!inside(r,static_cast<int>(x),static_cast<int>(y)))return {};
+    std::optional<std::size_t> best;
+    double dist=12.;
+    bool active=false;
+    for(const auto& m:markers(sats,r)) {
+        const double dx=std::abs(m.p.x-x),period=r.width-1.;
+        const double d=std::hypot(std::min(dx,std::abs(period-dx)),m.p.y-y);
+        if(d<dist-1e-6||(std::abs(d-dist)<1e-6&&m.active&&!active)) {
+            dist=d;best=m.index;active=m.active;
+        }
+    }
+    return best;
+}
+
+BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellite::Site> site) {
+    if(sats.size()>max_satellites)sats.resize(max_satellites);
+    for(auto& s:sats)if(s.track.size()>max_track)s.track.resize(max_track);
+    return BitmapSource([sats=std::move(sats),site](const BitmapRequest& req,const BitmapSink& sink,bool preference) {
+        const auto& d=req.damage;
+        if(!req.width||!req.height||!d.width||!d.height||d.x>=req.width||d.y>=req.height)return;
+        const auto r=legacy_ui::map_viewport(req.width,req.height);
+        if(req.width>16384||req.height>16384)throw std::invalid_argument("Satellite map exceeds display bounds");
+        const unsigned width=std::min(d.width,req.width-d.x),height=std::min(d.height,req.height-d.y);
+        const auto pins=markers(sats,r);
+        std::vector<Segment> lines;
+        std::vector<Label> labels;
+        if(r.width) {
+            for(const auto& m:pins) {
+                const auto& s=sats[m.index];
+                footprint(lines,r,s);
+                std::optional<Point> prev;
+                for(const auto p:s.track) {
+                    if(!valid(p.latitude_deg,p.longitude_deg)) {prev.reset();continue;}
+                    const auto next=project(r,p.latitude_deg,p.longitude_deg);
+                    if(prev)segment(lines,r,*prev,next,m.active?cyan:Color{141,174,215},m.active?.94:s.enabled?.48:.16);
+                    prev=next;
+                }
+            }
+            auto ordered=pins;
+            std::stable_sort(ordered.begin(),ordered.end(),[](const Marker& a,const Marker& b) {
+                if(a.active!=b.active)return a.active>b.active;
+                return a.enabled>b.enabled;
+            });
+            for(const auto& m:ordered) {
+                auto name=sats[m.index].name.substr(0,20);
+                if(name.empty())continue;
+                const int w=static_cast<int>(name.size())*6+4;
+                const int mx=static_cast<int>(std::lround(m.p.x)),my=static_cast<int>(std::lround(m.p.y));
+                for(const auto& [x,y]:std::array<std::pair<int,int>,4>{{{mx+10,my-13},{mx-w-9,my-13},
+                                                                       {mx+10,my+4},{mx-w-9,my+4}}}) {
+                    if(!inside(r,x,y)||!inside(r,x+w-1,y+10))continue;
+                    if(std::any_of(labels.begin(),labels.end(),[&](const Label& l){return overlap(x,y,w,11,l);}))continue;
+                    labels.push_back({x,y,std::move(name),m.color});break;
+                }
+            }
+        }
+        const bool rgb=preference&&req.supports_rgb24&&!req.monochrome;
+        const auto format=req.monochrome?PixelFormat::mono1:rgb?PixelFormat::rgb24:PixelFormat::gray8;
+        std::vector<unsigned char> out(pixel_row_bytes(width,format));
+        std::vector<Color> row(width);
+        constexpr unsigned bayer[4][4]={{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
+        // Reuse the same coastline and projection as the legacy map. Request
+        // RGB internally so the final conversion is identical for all hosts.
+        BitmapRequest base{req.width,req.height,{d.x,d.y,width,height},1,false,true};
+        legacy_ui::world_map({}).paint(base,[&](unsigned left,unsigned y,PixelBlock block) {
+            for(unsigned i=0;i<width;++i)row[i]={double(block.pixels[3*i]),double(block.pixels[3*i+1]),double(block.pixels[3*i+2])};
+            if(r.width&&y>=r.y&&y<r.y+r.height) {
+                for(const auto& line:lines)draw_segment(line,y,left,width,r,row);
+                for(const auto& l:labels) {
+                    const int yy=static_cast<int>(y)-l.y;
+                    if(yy<0||yy>=11)continue;
+                    const int w=static_cast<int>(l.name.size())*6+4;
+                    const int start=std::max(static_cast<int>(left),l.x);
+                    const int end=std::min(static_cast<int>(left+width),l.x+w);
+                    for(int x=start;x<end;++x) {
+                        auto& p=row[x-left];p=blend(p,dark,.86);
+                        const int xx=x-l.x-2,gy=yy-2;
+                        if(xx<0||gy<0||gy>=7||xx/6>=static_cast<int>(l.name.size())||xx%6>=5)continue;
+                        if(glyph(l.name[xx/6])[xx%6]&(1U<<gy))p=blend(p,white,.97);
+                    }
+                }
+                auto marker=[&](Point m,Color color,bool active,bool enabled,bool station) {
+                    if(std::abs(m.y-y)>11)return;
+                    for(const double ox:{-double(r.width-1),0.,double(r.width-1)}) {
+                        const double mx=m.x+ox,my=m.y;
+                        const int start=std::max({int(left),int(r.x),int(std::floor(mx-11))});
+                        const int end=std::min({int(left+width),int(r.x+r.width),int(std::ceil(mx+11))});
+                        for(int x=start;x<end;++x) {
+                            const double dx=x-mx,dy=y-my,dist=std::hypot(dx,dy);
+                            auto& p=row[x-left];
+                            const double strength=enabled||station?1.:.57;
+                            if(active&&dist>8&&dist<11)p=blend(p,cyan,strength*std::clamp(1.5-std::abs(dist-9.5),0.,1.));
+                            if(dist<8)p=blend(p,dark,strength*std::clamp(8.-dist,0.,1.));
+                            // The x and plus remain distinguishable without color.
+                            const bool cross=station?(std::abs(dx)+std::abs(dy)<5):
+                                color.r==red.r&&color.g==red.g?
+                                  (std::abs(std::abs(dx)-std::abs(dy))<1.2&&dist<5.7):
+                                  ((std::abs(dx)<1.35||std::abs(dy)<1.35)&&dist<5.7);
+                            if(cross)p=blend(p,color,strength);
+                        }
+                    }
+                };
+                for(const bool active:{false,true})for(const auto& m:pins)
+                    if(m.active==active)marker(m.p,m.color,m.active,m.enabled,false);
+                if(site&&valid(site->latitude_deg,site->longitude_deg))
+                    marker(project(r,site->latitude_deg,site->longitude_deg),white,false,true,true);
+            }
+            std::fill(out.begin(),out.end(),0);
+            for(unsigned i=0;i<width;++i) {
+                const auto p=row[i];
+                if(format==PixelFormat::rgb24) {
+                    out[3*i]=byte(p.r);out[3*i+1]=byte(p.g);out[3*i+2]=byte(p.b);
+                } else {
+                    const auto gray=byte(.2126*p.r+.7152*p.g+.0722*p.b);
+                    if(format==PixelFormat::gray8)out[i]=gray;
+                    else if(gray>=bayer[y%4][(left+i)%4]*16+8)
+                        out[i/8]|=static_cast<unsigned char>(0x80U>>(i%8));
+                }
+            }
+            sink(left,y,{width,1,out.size(),format,out.data()});
+        });
+    });
+}
+}

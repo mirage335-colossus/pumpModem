@@ -162,8 +162,8 @@ int run(Launch launch,const HostOptions& options) {
                 } else if(!closing) {
                     int width=0,height=0;SDL_GetWindowSize(window.get(),&width,&height);
                     if(auto input=pointer.translate(event,SDL_GetWindowID(window.get()),width,height,SDL_GetModState())) {
-                        if(event.type==SDL_MOUSEBUTTONDOWN)SDL_CaptureMouse(SDL_TRUE);
-                        else if(event.type==SDL_MOUSEBUTTONUP)SDL_CaptureMouse(SDL_FALSE);
+                        if(event.type==SDL_MOUSEBUTTONDOWN&&event.button.button==SDL_BUTTON_LEFT)SDL_CaptureMouse(SDL_TRUE);
+                        else if(event.type==SDL_MOUSEBUTTONUP&&event.button.button==SDL_BUTTON_LEFT)SDL_CaptureMouse(SDL_FALSE);
                         else if(event.type==SDL_MOUSEWHEEL)SDL_GetMouseState(&input->x,&input->y);
                         runtime.input(*input);
                     }

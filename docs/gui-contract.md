@@ -278,7 +278,13 @@ No adapter needs a map tile service or access to the user's location.
 zLab Simulation uses the shared modem selector in the native package worker.
 Fast and Matrix expose their simulated channels there. Legacy requires live
 audio. Matrix offers an experimental ten-bit HF simulation, detector replay
-and a processing view. Selecting Matrix opens Console, which presents the
+and a processing view. Its Satellite tab shares the map, selection, local
+prediction controls and station settings across adapters. The default
+**Pass and radio** and optional **Gpredict** panels share the lower right
+corner. Matrix text, file, transmit noise and waterfall controls remain
+on the page. Direct serial control requires a supported native build. See the
+[Satellite operating guide](matrix-satellite.md) for the supported workflows
+and their limits. Selecting Matrix opens Console, which presents the
 native Live receiver, which starts automatically when its audio device is
 available and resumes after transmission. Console shows captured I/Q and a
 noise-relative receive waterfall beside its decision and phase plot, a

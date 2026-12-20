@@ -15,7 +15,11 @@ public:
     // In a detection, historical_search identifies a result added by
     // the second pass. The caller retains its own search preference.
     using Callback=std::function<void(Config,std::string_view)>;
+    // Start of the decoded waveform in samples from the last reset at 8 kHz.
+    // This is an estimated alignment, not a calibrated antenna timestamp.
+    using TimedCallback=std::function<void(Config,std::string_view,std::int64_t)>;
     FtxBrowser(bool historical_search,Callback);
+    FtxBrowser(bool historical_search,TimedCallback);
     ~FtxBrowser();
     FtxBrowser(const FtxBrowser&)=delete;
     FtxBrowser& operator=(const FtxBrowser&)=delete;

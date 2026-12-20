@@ -517,6 +517,9 @@ export class Renderer {
             view.caption=element(this.doc,'p');view.node.append(view.caption);
             canvas.addEventListener('click',event=>{if(!view.data.pointerCoordinates&&view.data.click&&event.detail===1)this.controlEvent(view,'click',view.data.id);});
             canvas.addEventListener('pointerdown',event=>{
+                if(view.data.secondaryPointer&&event.button===2) {
+                    event.preventDefault();this.bitmapPointer(view,event,true,false,true);return;
+                }
                 // Return keyboard control to the practice surface after editing.
                 if(view.enabled&&this.lastSnapshot?.keyEdgesActive&&(!('button' in event)||event.button===0))
                     canvas.focus({preventScroll:true});
@@ -524,6 +527,7 @@ export class Renderer {
                     this.bitmapPointer(view,event,true);canvas.setPointerCapture?.(event.pointerId);
                 }
             });
+            canvas.addEventListener('contextmenu',event=>{if(view.data.secondaryPointer)event.preventDefault();});
             canvas.addEventListener('pointermove',event=>{if(view.data.pointerCoordinates)this.bitmapPointer(view,event,Boolean(event.buttons&1),Boolean(event.buttons&1));});
             canvas.addEventListener('dblclick',()=>{if(view.data.doubleClick)this.controlEvent(view,'double_click',view.data.id);});
             canvas.addEventListener('wheel',event=>{
@@ -572,7 +576,7 @@ export class Renderer {
         view.input.scrollTop=follow?view.input.scrollHeight:scroll;
         view.styledKey=key;
     }
-    bitmapPointer(view,event,click,dragging=false) {
+    bitmapPointer(view,event,click,dragging=false,right=false) {
         const c=view.data,picture=c.bitmap;
         if(!view.enabled||!picture||!decimal(c.pointerRevision))return;
         const rect=view.input.getBoundingClientRect();
@@ -581,13 +585,13 @@ export class Renderer {
         const y=Math.floor((event.clientY-rect.top)*picture.height/rect.height);
         if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||y<0||x>=picture.width||y>=picture.height)return;
         const value=`${c.pointerRevision} ${x} ${y} ${picture.width} ${picture.height}`;
-        const signature=`${click}:${dragging}:${value}`;
-        if(view.lastPointer===signature)return;
+        const signature=`${click}:${dragging}:${right}:${value}`;
+        if(!right&&view.lastPointer===signature)return;
         view.lastPointer=signature;
         if(view.detached) {
             if(this.monitorState!==view.detached||!view.input.isConnected)return;
             this.event('pointer',c.id,{value,checked:click,amount:dragging?1:0});
-        } else this.controlEvent(view,'pointer',c.id,{value,checked:click,amount:dragging?1:0});
+        } else this.controlEvent(view,'pointer',c.id,{value,checked:click,amount:right?2:dragging?1:0});
     }
     closeMonitorView() {
         const old=this.monitorState;this.monitorState=null;

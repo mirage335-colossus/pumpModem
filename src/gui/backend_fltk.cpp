@@ -547,7 +547,8 @@ class NativeBitmap : public Fl_Widget {
 public:
     NativeBitmap():Fl_Widget(0,0,1,1) {}
     std::function<bool()> key_surface;
-    std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t,bool)> pointer;
+    std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t,bool,bool)> pointer;
+    bool secondary_pointer=false;
     std::function<void(int)> wheel;
     void set(BitmapSource source,std::uint64_t revision=0) {
         display_ready_=false;++generation_;source_=std::move(source);revision_=revision;redraw();
@@ -569,8 +570,9 @@ public:
         }
         if(pointer&&active_r()&&display_ready_&&displayed_bounds_==std::array{x(),y(),w(),h()}&&w()>0&&h()>0) {
             const bool click=event==FL_PUSH&&Fl::event_button()==FL_LEFT_MOUSE;
+            const bool right=event==FL_PUSH&&Fl::event_button()==FL_RIGHT_MOUSE&&secondary_pointer;
             const bool drag=event==FL_DRAG&&(Fl::event_state()&FL_BUTTON1);
-            if(event==FL_MOVE||event==FL_ENTER||click||drag) {
+            if(event==FL_MOVE||event==FL_ENTER||click||right||drag) {
                 if(Fl::event_inside(this)) {
                     // Label boxes are laid out on the physical bitmap grid.
                     // Use the scale and pixel origin of the completed paint.
@@ -578,11 +580,12 @@ public:
                         return static_cast<unsigned>(widgets::bitmap_sample_extent(origin,extent,displayed_scale_));
                     };
                     pointer(sample(x(),Fl::event_x()-x()),sample(y(),Fl::event_y()-y()),
-                        sample(x(),w()),sample(y(),h()),click||drag,displayed_revision_,drag);
+                        sample(x(),w()),sample(y(),h()),click||right||drag,displayed_revision_,drag,right);
                     return 1;
                 }
             }
-            if(event==FL_RELEASE&&Fl::event_button()==FL_LEFT_MOUSE)return 1;
+            if(event==FL_RELEASE&&(Fl::event_button()==FL_LEFT_MOUSE||
+               (secondary_pointer&&Fl::event_button()==FL_RIGHT_MOUSE)))return 1;
         }
         return Fl_Widget::handle(event);
     }
@@ -1229,8 +1232,9 @@ private:
             case ui::Kind::bitmap:
                 b.bitmap=new NativeBitmap;b.caption=new NativeLiteralText;b.caption->labelsize(ui::bitmap_caption_font_size);b.caption->align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE|FL_ALIGN_CLIP);
                 b.bitmap->key_surface=[this]{return application.key_edges_active();};
-                if(control.pointer_coordinates)b.bitmap->pointer=[this,c=&control](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging) {
-                    application.bitmap_pointer(*c,x,y,width,height,click,revision,false,dragging);
+                b.bitmap->secondary_pointer=control.secondary_pointer;
+                if(control.pointer_coordinates)b.bitmap->pointer=[this,c=&control](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging,bool right) {
+                    application.bitmap_pointer(*c,x,y,width,height,click,revision,false,dragging,right);
                 };
                 break;
             case ui::Kind::scrollbar:
@@ -1616,8 +1620,8 @@ private:
                 if(self.monitor_window)self.monitor_window->hide();
             },this);
             monitor_window->resized=[this] {layout_monitor();};
-            monitor_bitmap->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging) {
-                if(monitor_presentation)application.bitmap_pointer(monitor_presentation->plot,x,y,width,height,click,revision,true,dragging);
+            monitor_bitmap->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging,bool right) {
+                if(monitor_presentation)application.bitmap_pointer(monitor_presentation->plot,x,y,width,height,click,revision,true,dragging,right);
             };
             monitor_bitmap->wheel=[this](int dy) {application.scroll_detached_monitor(-dy);};
             monitor_quarantine->callback([](Fl_Widget*,void* context) {

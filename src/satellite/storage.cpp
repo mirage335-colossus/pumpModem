@@ -1,0 +1,566 @@
+#include "datapump/satellite/storage.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
+#include <stdexcept>
+#include <system_error>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace datapump::satellite {
+namespace {
+constexpr std::size_t max_bytes = 4 * 1024 * 1024;
+constexpr std::size_t max_records = 8192;
+constexpr std::size_t max_samples = 96;
+constexpr std::string_view magic = "DATAPUMP-SATELLITES 1";
+
+[[noreturn]] void invalid(const char* message) {
+    throw std::invalid_argument(message);
+}
+
+std::string_view trim(std::string_view s) {
+    const auto first = s.find_first_not_of(" \t\r");
+    if (first == s.npos) return {};
+    return s.substr(first, s.find_last_not_of(" \t\r") - first + 1);
+}
+
+std::vector<std::string_view> lines(std::string_view text) {
+    if (text.size() > max_bytes || text.find('\0') != text.npos)
+        invalid("Satellite file is too large or contains NUL bytes");
+    std::vector<std::string_view> result;
+    while (!text.empty()) {
+        if (result.size() > max_records * 4) invalid("Too many satellite file lines");
+        const auto n = text.find('\n');
+        auto line = text.substr(0, n);
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        result.push_back(line);
+        if (n == text.npos) break;
+        text.remove_prefix(n + 1);
+    }
+    return result;
+}
+
+void validate_site(const Site& s) {
+    if (!std::isfinite(s.latitude_deg) || !std::isfinite(s.longitude_deg) ||
+        !std::isfinite(s.altitude_m) || std::abs(s.latitude_deg) > 90 ||
+        std::abs(s.longitude_deg) > 180 || s.altitude_m < -1000 ||
+        s.altitude_m > 100000)
+        invalid("Invalid ground station coordinates");
+}
+
+void validate_adjustment(const Adjustment& a) {
+    if (!std::isfinite(a.shift_seconds) || !std::isfinite(a.rate) ||
+        !std::isfinite(a.reference_utc) || std::abs(a.shift_seconds) > 86400 ||
+        std::abs(a.rate) > 0.003)
+        invalid("Invalid satellite adjustment");
+}
+
+bool same_site(const Site& a, const Site& b) {
+    return a.latitude_deg == b.latitude_deg && a.longitude_deg == b.longitude_deg &&
+        a.altitude_m == b.altitude_m;
+}
+
+Site parse_site_line(std::string_view line) {
+    std::istringstream in{std::string(line)};
+    in.imbue(std::locale::classic());
+    std::string tag, extra;
+    Site s{};
+    if (!(in >> tag >> s.latitude_deg >> s.longitude_deg >> s.altitude_m) ||
+        tag != "SITE" || (in >> extra)) invalid("Invalid snapshot site");
+    validate_site(s);
+    return s;
+}
+
+void validate_samples(int id, const std::vector<BeaconSample>& samples) {
+    if (samples.empty() || samples.size() > max_samples)
+        invalid("Invalid satellite observation count");
+    double previous = -1;
+    const auto modes = catalog();
+    for (const auto& sample : samples) {
+        const bool known_beacon = std::any_of(modes.begin(), modes.end(), [&](const Mode& m) {
+            return m.norad == id && m.beacon_hz >= 1000000 &&
+                m.beacon_hz == sample.beacon_hz;
+        });
+        if (!known_beacon || !std::isfinite(sample.utc) || sample.utc < 0 ||
+            sample.utc >= 253402300800.0 || sample.utc <= previous ||
+            !std::isfinite(sample.received_rf_hz) ||
+            std::abs(sample.received_rf_hz - sample.beacon_hz) >
+                sample.beacon_hz * 30e-6 + 1000)
+            invalid("Invalid or unordered satellite beacon observation");
+        previous = sample.utc;
+    }
+}
+
+int validated_id(std::string_view a, std::string_view b) {
+    if (a.size() != 69 || b.size() != 69)
+        invalid("TLE lines must each contain exactly 69 characters");
+    return Orbit(a, b).norad();
+}
+
+// A saved snapshot includes original TLE lines and independent station
+// adjustments. A partial or malformed file is never applied.
+Predictions parse_snapshot(std::string_view text) {
+    const auto ls = lines(text);
+    if (ls.size() < 3 || ls.front() != magic) invalid("Unknown satellite snapshot format");
+    Predictions p;
+    bool site_seen = false, ended = false;
+    for (std::size_t i = 1; i < ls.size(); ++i) {
+        if (ended) {
+            if (!trim(ls[i]).empty()) invalid("Data after snapshot terminator");
+            continue;
+        }
+        std::istringstream in{std::string(ls[i])};
+        in.imbue(std::locale::classic());
+        std::string tag, extra;
+        in >> tag;
+        if (tag == "END") {
+            if (in >> extra) invalid("Invalid snapshot terminator");
+            ended = true;
+        } else if (tag == "SITE") {
+            Site s{};
+            if (site_seen || !(in >> s.latitude_deg >> s.longitude_deg >> s.altitude_m) ||
+                (in >> extra)) invalid("Invalid snapshot site");
+            validate_site(s);
+            p.site = s;
+            site_seen = true;
+        } else if (tag == "TLE") {
+            int id = 0;
+            if (!(in >> id) || (in >> extra) || i + 2 >= ls.size())
+                invalid("Invalid snapshot TLE record");
+            const auto a = ls[++i], b = ls[++i];
+            if (validated_id(a, b) != id || p.elements.contains(id))
+                invalid("Mismatched or duplicate satellite ID");
+            if (p.elements.size() >= max_records) invalid("Too many satellite records");
+            p.elements.emplace(id, Elements{std::string(a), std::string(b)});
+        } else if (tag == "ADJUST") {
+            int id = 0;
+            Adjustment a{};
+            if (!(in >> id >> a.shift_seconds >> a.rate >> a.reference_utc) ||
+                (in >> extra) || p.adjustments.contains(id) ||
+                p.adjustments.size() >= max_records)
+                invalid("Invalid or duplicate satellite adjustment");
+            validate_adjustment(a);
+            p.adjustments.emplace(id, a);
+        } else if (tag == "OBSCTX") {
+            int id = 0;
+            if (!(in >> id) || (in >> extra) || !p.site || !p.elements.contains(id) ||
+                p.observations.contains(id) || i + 3 >= ls.size())
+                invalid("Invalid satellite observation context");
+            const auto& e = p.elements.at(id);
+            if (ls[++i] != e.line1 || ls[++i] != e.line2 ||
+                !same_site(parse_site_line(ls[++i]), *p.site))
+                invalid("Satellite observation context does not match TLE and site");
+            std::vector<BeaconSample> samples;
+            bool closed = false;
+            while (++i < ls.size()) {
+                std::istringstream row{std::string(ls[i])};
+                row.imbue(std::locale::classic());
+                std::string record;
+                row >> record;
+                if (record == "ENDOBS") {
+                    if (row >> extra) invalid("Invalid observation terminator");
+                    closed = true;
+                    break;
+                }
+                BeaconSample sample{};
+                if (record != "OBS" ||
+                    !(row >> sample.beacon_hz >> sample.utc >> sample.received_rf_hz) ||
+                    (row >> extra) || samples.size() >= max_samples)
+                    invalid("Invalid satellite beacon observation");
+                samples.push_back(sample);
+            }
+            if (!closed) invalid("Incomplete satellite observation context");
+            validate_samples(id, samples);
+            p.observations.emplace(id, std::move(samples));
+        } else {
+            invalid("Unknown satellite snapshot record");
+        }
+    }
+    if (!ended || p.elements.empty() || (!p.site && !p.adjustments.empty()))
+        invalid("Incomplete satellite snapshot or missing ground station");
+    for (const auto& [id, a] : p.adjustments) {
+        (void)a;
+        if (!p.elements.contains(id)) invalid("Adjustment has no matching TLE");
+    }
+    return p;
+}
+
+std::string serialize(const Predictions& p) {
+    if (p.elements.empty() || p.elements.size() > max_records ||
+        p.adjustments.size() > max_records || p.observations.size() > max_records)
+        invalid("Invalid satellite count");
+    if (!p.site && (!p.adjustments.empty() || !p.observations.empty()))
+        invalid("Satellite adjustments and observations require a ground station");
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(std::numeric_limits<double>::max_digits10);
+    out << magic << '\n';
+    if (p.site) {
+        validate_site(*p.site);
+        out << "SITE " << p.site->latitude_deg << ' ' << p.site->longitude_deg
+            << ' ' << p.site->altitude_m << '\n';
+    }
+    for (const auto& [id, e] : p.elements) {
+        if (validated_id(e.line1, e.line2) != id) invalid("Satellite ID does not match TLE");
+        out << "TLE " << id << '\n' << e.line1 << '\n' << e.line2 << '\n';
+    }
+    for (const auto& [id, a] : p.adjustments) {
+        if (!p.elements.contains(id)) invalid("Adjustment has no matching TLE");
+        validate_adjustment(a);
+        out << "ADJUST " << id << ' ' << a.shift_seconds << ' ' << a.rate
+            << ' ' << a.reference_utc << '\n';
+    }
+    for (const auto& [id, samples] : p.observations) {
+        if (!p.elements.contains(id)) invalid("Observation has no matching TLE");
+        validate_samples(id, samples);
+        const auto& e = p.elements.at(id);
+        out << "OBSCTX " << id << '\n' << e.line1 << '\n' << e.line2 << '\n';
+        out << "SITE " << p.site->latitude_deg << ' ' << p.site->longitude_deg
+            << ' ' << p.site->altitude_m << '\n';
+        for (const auto& sample : samples)
+            out << "OBS " << sample.beacon_hz << ' ' << sample.utc << ' '
+                << sample.received_rf_hz << '\n';
+        out << "ENDOBS\n";
+    }
+    out << "END\n";
+    auto result = out.str();
+    if (result.size() > max_bytes) invalid("Satellite snapshot is too large");
+    return result;
+}
+
+// Return the lexicographic date plus numeric collision suffix. Only names
+// created by this application participate in newest-snapshot selection.
+std::optional<std::pair<std::string, int>> snapshot_name(std::string_view s) {
+    if (!s.ends_with(".satpred")) return {};
+    s.remove_suffix(8);
+    if (s.size() != 16 && s.size() != 20) return {};
+    if (s[4] != '-' || s[7] != '-' || s[10] != '-' || s[13] != '_') return {};
+    auto number = [&](std::size_t start, std::size_t count) {
+        int n = 0;
+        for (std::size_t j = start; j < start + count; ++j) {
+            if (s[j] < '0' || s[j] > '9') return -1;
+            n = n * 10 + s[j] - '0';
+        }
+        return n;
+    };
+    const int y = number(0, 4), m = number(5, 2), d = number(8, 2);
+    const int h = number(11, 2), minute = number(14, 2);
+    if (y < 1970 || m < 1 || d < 1 || h < 0 || h > 23 || minute < 0 || minute > 59 ||
+        !std::chrono::year_month_day{std::chrono::year{y}, std::chrono::month{unsigned(m)},
+                                     std::chrono::day{unsigned(d)}}.ok()) return {};
+    int suffix = 0;
+    if (s.size() == 20) {
+        suffix = number(17, 3);
+        if (s[16] != '-' || suffix < 1) return {};
+    }
+    return std::pair{std::string(s.substr(0, 16)), suffix};
+}
+
+std::string timestamp(double utc) {
+    using namespace std::chrono;
+    if (!std::isfinite(utc) || utc < 0 || utc >= 253402300800.0)
+        invalid("Snapshot time must be UTC between 1970 and 9999");
+    const sys_seconds t{seconds{static_cast<long long>(utc)}};
+    const auto day = floor<days>(t);
+    const year_month_day date{day};
+    const hh_mm_ss clock{t - day};
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setfill('0') << std::setw(4) << int(date.year()) << '-'
+        << std::setw(2) << unsigned(date.month()) << '-' << std::setw(2)
+        << unsigned(date.day()) << '-' << std::setw(2) << clock.hours().count()
+        << '_' << std::setw(2) << clock.minutes().count();
+    return out.str();
+}
+
+std::string read_snapshot(const std::filesystem::path& path) {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec || size > max_bytes) throw std::runtime_error("Cannot read satellite snapshot");
+    std::ifstream in(path, std::ios::binary);
+    std::string data(static_cast<std::size_t>(size), '\0');
+    if (!in || !in.read(data.data(), static_cast<std::streamsize>(size)) ||
+        in.peek() != std::char_traits<char>::eof())
+        throw std::runtime_error("Satellite snapshot changed or could not be read");
+    return data;
+}
+
+struct Staging {
+    std::filesystem::path dir, file;
+    ~Staging() {
+        std::error_code ec;
+        if (!file.empty()) std::filesystem::remove(file, ec);
+        if (!dir.empty()) std::filesystem::remove(dir, ec);
+    }
+};
+} // namespace
+
+namespace {
+std::string utf8_path(const std::filesystem::path& path) {
+    const auto s = path.generic_u8string();
+    return {reinterpret_cast<const char*>(s.data()), s.size()};
+}
+
+std::filesystem::path user_home() {
+#ifdef _WIN32
+    if (const auto* p = _wgetenv(L"USERPROFILE"); p && *p) return p;
+    if (const auto* p = _wgetenv(L"HOME"); p && *p) return p;
+#else
+    if (const auto* p = std::getenv("HOME"); p && *p) return p;
+#endif
+    return {};
+}
+
+std::filesystem::path checked_directory(std::filesystem::path path) {
+    if (!local_path(path) || !path.is_absolute())
+        throw std::runtime_error("Satellite directory must be an absolute local path");
+    return path;
+}
+
+bool same_component(const std::filesystem::path& a, const std::filesystem::path& b) {
+#ifdef _WIN32
+    // Windows path comparisons are normally case-insensitive. Use ordinal
+    // comparison so the display does not reveal a differently-cased home.
+    return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
+#else
+    return a == b;
+#endif
+}
+} // namespace
+
+bool local_path(const std::filesystem::path& path) {
+    const auto s8 = path.u8string();
+    const std::string_view s{reinterpret_cast<const char*>(s8.data()), s8.size()};
+    if (s.empty()) return false;
+    const auto separator = [](char c) { return c == '/' || c == '\\'; };
+    if (s.size() >= 2 && separator(s[0]) && separator(s[1])) return false;
+    for (unsigned char c : s) if (c < 32 || c == 127) return false;
+    const auto colon = s.find(':');
+    const bool drive = colon == 1 && s.size() >= 3 &&
+        ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) &&
+        separator(s[2]) && s.find(':', 2) == s.npos;
+    if (colon != s.npos && !drive) return false;
+#ifndef _WIN32
+    // A backslash on Unix is a filename character, frequently found in
+    // pasted Windows network paths. Do not interpret it as a local path.
+    if (s.find('\\') != s.npos) return false;
+    if (drive) return false;
+#else
+    if (s.front() == '\\') return false;
+#endif
+    return true;
+}
+
+std::string display_path(const std::filesystem::path& path, const std::filesystem::path& home) {
+    if (home.empty() || !home.is_absolute() || !local_path(home))
+        return utf8_path(path);
+    const auto normalized = path.lexically_normal();
+    auto root = home.lexically_normal();
+    if (root != root.root_path() && root.filename().empty()) root = root.parent_path();
+    auto p = normalized.begin();
+    for (auto h = root.begin(); h != root.end(); ++h, ++p) {
+        if (p == normalized.end() || !same_component(*p, *h)) return utf8_path(normalized);
+    }
+    std::string result = "~/";
+    for (; p != normalized.end(); ++p) {
+        if (p->empty()) continue;
+        if (result.back() != '/') result += '/';
+        result += utf8_path(*p);
+    }
+    return result;
+}
+
+std::string display_prediction_directory() {
+    return display_path(prediction_directory(), user_home());
+}
+
+std::filesystem::path prediction_directory() {
+#if defined(_WIN32)
+    if (const auto* p = _wgetenv(L"LOCALAPPDATA"); p && *p)
+        return checked_directory(std::filesystem::path(p) / "DataPump" / "satellites-predictions");
+#elif defined(__APPLE__)
+    if (const auto home = user_home(); !home.empty())
+        return checked_directory(home / "Library" / "Application Support" /
+            "datapump" / "satellites-predictions");
+#else
+    if (const char* p = std::getenv("XDG_DATA_HOME"); p && *p) {
+        const std::filesystem::path root(p);
+        if (!local_path(root)) throw std::runtime_error("Satellite directory must be a local path");
+        if (root.is_absolute())
+            return checked_directory(root / "datapump" / "satellites-predictions");
+    }
+    if (const auto home = user_home(); !home.empty())
+        return checked_directory(home / ".local" / "share" / "datapump" /
+            "satellites-predictions");
+#endif
+    throw std::runtime_error("No user data directory is configured");
+}
+
+Predictions load_latest(const std::filesystem::path& dir) {
+    if (!local_path(dir)) throw std::invalid_argument("Satellite directory must be a local path");
+    Predictions fallback;
+    fallback.elements = builtin_elements();
+    std::error_code ec;
+    if (!std::filesystem::exists(dir, ec)) {
+        if (ec) fallback.warnings.push_back("Cannot inspect satellite directory: " + ec.message());
+        return fallback;
+    }
+    std::vector<std::pair<std::pair<std::string, int>, std::filesystem::path>> files;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (auto key = snapshot_name(it->path().filename().string()))
+            files.emplace_back(*key, it->path());
+    }
+    if (ec) fallback.warnings.push_back("Cannot list satellite directory: " + ec.message());
+    std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) {
+        return a.first > b.first;
+    });
+    for (const auto& [key, path] : files) {
+        (void)key;
+        try {
+            auto p = parse_snapshot(read_snapshot(path));
+            // A newer application may add satellites absent from an older
+            // snapshot. Preserve the user's revisions for existing IDs.
+            for (const auto& [id, elements] : builtin_elements())
+                p.elements.try_emplace(id, elements);
+            p.warnings = std::move(fallback.warnings);
+            return p;
+        } catch (const std::exception& e) {
+            fallback.warnings.push_back("Skipped " + path.filename().string() + ": " + e.what());
+        }
+    }
+    return fallback;
+}
+
+std::filesystem::path save_predictions(const std::filesystem::path& dir,
+                                       const Predictions& p, double utc) try {
+    if (!local_path(dir)) throw std::invalid_argument("Satellite directory must be a local path");
+    const auto base = timestamp(utc);
+    const auto data = serialize(p);
+    std::filesystem::create_directories(dir);
+    Staging stage;
+    // mkdir is exclusive even across independent application instances.
+    for (int i = 0; i < 10000; ++i) {
+        auto candidate = dir / (".datapump-staging-" + std::to_string(i));
+        std::error_code ec;
+        if (std::filesystem::create_directory(candidate, ec)) {
+            stage.dir = std::move(candidate);
+#ifndef _WIN32
+            std::filesystem::permissions(stage.dir, std::filesystem::perms::owner_all,
+                std::filesystem::perm_options::replace);
+#endif
+            break;
+        }
+        if (ec) throw std::filesystem::filesystem_error("Create satellite staging directory", candidate, ec);
+    }
+    if (stage.dir.empty()) throw std::runtime_error("Cannot allocate satellite staging directory");
+    stage.file = stage.dir / "snapshot";
+    {
+        std::ofstream out(stage.file, std::ios::binary | std::ios::trunc);
+        out << data;
+        out.close();
+        if (!out) throw std::runtime_error("Cannot write satellite snapshot");
+    }
+#ifndef _WIN32
+    std::filesystem::permissions(stage.file, std::filesystem::perms::owner_read |
+        std::filesystem::perms::owner_write, std::filesystem::perm_options::replace);
+#endif
+    // Hard links provide atomic publication without replacement. Fail safely on
+    // filesystems that cannot create them.
+    for (int i = 0; i <= 999; ++i) {
+        std::ostringstream suffix;
+        if (i) suffix << '-' << std::setfill('0') << std::setw(3) << i;
+        auto dest = dir / (base + suffix.str() + ".satpred");
+        std::error_code ec;
+        std::filesystem::create_hard_link(stage.file, dest, ec);
+        if (!ec) return dest;
+        if (ec != std::errc::file_exists) throw std::filesystem::filesystem_error(
+            "Publish satellite snapshot", stage.file, dest, ec);
+    }
+    throw std::runtime_error("Too many satellite snapshots in one minute");
+} catch (const std::filesystem::filesystem_error& e) {
+    // filesystem_error::what() embeds full paths, including user names.
+    throw std::runtime_error("Cannot save satellite predictions: " + e.code().message());
+}
+
+int import_elements(Predictions& p, std::string_view text) {
+    const auto ls = lines(text);
+    std::map<int, Elements> incoming;
+    auto add = [&](std::string_view a, std::string_view b) {
+        const int id = validated_id(a, b);
+        if (incoming.contains(id)) invalid("Duplicate satellite ID in imported TLEs");
+        if (incoming.size() >= max_records) invalid("Too many imported satellite records");
+        incoming.emplace(id, Elements{std::string(a), std::string(b)});
+    };
+    bool gpredict = false;
+    for (auto l : ls) if (trim(l) == "[Satellite]") gpredict = true;
+    if (gpredict) {
+        bool inside = false, seen = false;
+        std::optional<std::string_view> a, b;
+        for (auto raw : ls) {
+            const auto l = trim(raw);
+            if (l.empty() || l.front() == '#' || l.front() == ';') continue;
+            if (l.front() == '[') {
+                inside = l == "[Satellite]";
+                if (inside && seen) invalid("Duplicate Gpredict Satellite section");
+                if (inside) seen = true;
+                continue;
+            }
+            if (!inside) continue;
+            const auto eq = l.find('=');
+            if (eq == l.npos) continue;
+            const auto key = trim(l.substr(0, eq));
+            const auto value = trim(l.substr(eq + 1));
+            if (key == "TLE1") {
+                if (a) invalid("Duplicate Gpredict TLE1");
+                a = value;
+            } else if (key == "TLE2") {
+                if (b) invalid("Duplicate Gpredict TLE2");
+                b = value;
+            }
+        }
+        if (!a || !b) invalid("Gpredict Satellite section lacks TLE1 or TLE2");
+        add(*a, *b);
+    } else {
+        for (std::size_t i = 0; i < ls.size(); ++i) {
+            if (ls[i].starts_with("1 ")) {
+                if (i + 1 >= ls.size() || !ls[i + 1].starts_with("2 "))
+                    invalid("TLE line 1 must be followed by line 2");
+                add(ls[i], ls[i + 1]);
+                ++i;
+            } else if (ls[i].starts_with("2 ")) {
+                invalid("TLE line 2 has no preceding line 1");
+            }
+        }
+    }
+    int count = 0, matched = 0;
+    const auto modes = catalog();
+    for (auto& [id, e] : incoming) {
+        if (std::none_of(modes.begin(), modes.end(), [id](const Mode& mode) {
+            return mode.norad == id;
+        })) continue;
+        ++matched;
+        auto old = p.elements.find(id);
+        if (old == p.elements.end() || old->second.line1 != e.line1 ||
+            old->second.line2 != e.line2) {
+            p.elements[id] = std::move(e);
+            p.adjustments.erase(id);
+            p.observations.erase(id);
+            ++count;
+        }
+    }
+    if (incoming.empty()) invalid("No TLE records found");
+    if (!matched) invalid("No TLE for a known satellite was found");
+    return count;
+}
+} // namespace datapump::satellite

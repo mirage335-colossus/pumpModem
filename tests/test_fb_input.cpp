@@ -50,6 +50,13 @@ void pointer_contract() {
     require(input&&input->x==20&&input->y==30&&input->shift&&input->double_click,"genuine mouse semantics lost");
     require(!send(finger(SDL_FINGERDOWN,window,11,.5F,.5F)),"touch stole mouse gesture");
     send(mouse(SDL_MOUSEBUTTONUP,window,0,20,30));
+    auto right=mouse(SDL_MOUSEBUTTONDOWN,window,0,40,50);right.button.button=SDL_BUTTON_RIGHT;
+    input=send(right);require(input&&input->type==surface::Event::Type::pointer&&input->right&&input->x==40&&input->y==50,
+        "secondary press lost coordinates");
+    right.type=SDL_MOUSEBUTTONUP;require(!send(right),"secondary release generated a click");
+    input=send(mouse(SDL_MOUSEBUTTONDOWN,window,0,20,30));
+    require(input&&!input->right,"secondary press blocked the next primary press");
+    send(mouse(SDL_MOUSEBUTTONUP,window,0,20,30));
     input=send(wheel);require(input&&input->type==surface::Event::Type::wheel&&input->wheel==-2&&input->shift,"mouse wheel semantics lost");
     input=pointer.translate(wheel,window,900,600,KMOD_RCTRL);
     require(input&&input->type==surface::Event::Type::wheel&&input->wheel==-2&&input->ctrl&&!input->shift,

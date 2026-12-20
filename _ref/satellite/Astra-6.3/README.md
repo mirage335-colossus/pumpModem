@@ -2,6 +2,8 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+**20 December implementation update.** The [Satellite operating guide](../../../docs/matrix-satellite.md) describes the native tab. See the [compiled frequency plans and element epochs](compiled-catalog.md), [evidence, error budget and validation limits](implementation-evidence.md) and [one-radio recovery implementation](recovery-implementation.md). The application propagates user-supplied or built-in elements locally. Direct IC-7100 USB CI-V replaces the need for an external control service. Earlier experiments with Gpredict and Hamlib remain comparison evidence. The working catalog is a dated survey, and the additional TO-108 search entry remains unconfirmed.
+
 **[Finding a satellite again with one radio and UTC](single-radio-recovery.md)** — A receive-only procedure using ordinary SSB audio, FT4 and other signals after days or weeks without updates. The [search guide](ft4-search.md) includes a native WSJT-X decoder experiment. The [outage replay](recovery-replay.md) shows how a repeating sweep can miss every burst and how sender tuning can change the orbit estimate. The guide covers both moving the receiver and arranging a later contact with a distant peer.
 
 **[Determining new orbital elements by passive listening](passive-orbit-estimation.md)** — Start with a known receiving site, UTC-tagged frequencies and an identifiable signal. Follow the [operator procedure](passive-tools.md) or [reproduce the calculations](passive-replay.md), including a simulation without an input TLE. In the recorded VHF case a timing adjustment also helped on five other spacecraft at the same station. Check the receiver clock before distributing an apparent orbital correction.
@@ -14,7 +16,7 @@ Could a small station with a fixed, broadly covering antenna and an IC-7100 send
 
 This collection studies a transparent linear frequency converter in space. Two stations need a common, usable pass. A signal goes up at one frequency and comes back down at another, possibly with its spectrum inverted. It shares spacecraft power, filter bandwidth and noise with other signals. We consider HF, VHF and UHF where applicable, concentrating on the technically revealing VHF/UHF case. A packet mailbox, a terrestrial repeater and a geostationary microwave transponder have different service conditions.
 
-**Start with the [historical calculations and pass plot](historical-replay.md)** to see what an operator would have to track. Then read [situations from moderate to loss of service](scenarios-and-evidence.md) for the combined effects and [possible satellite-tab designs](satellite-tab.md) for practical choices. The chapters below give the physical evidence and its limits. No radio was operated, no satellite was sounded, and no change was made to the modem or GUI.
+**Start with the [historical calculations and pass plot](historical-replay.md)** to see what an operator would have to track. Then read [situations from moderate to loss of service](scenarios-and-evidence.md) for the combined effects and [possible satellite-tab designs](satellite-tab.md) for practical choices. The chapters below give the physical evidence and its limits. During the original study no radio was operated, no satellite was sounded and the modem and GUI were unchanged. The later code and its validation limits are described in the update above.
 
 ## Findings that change the design
 

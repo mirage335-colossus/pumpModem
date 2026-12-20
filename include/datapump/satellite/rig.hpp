@@ -1,0 +1,49 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <string>
+
+namespace datapump::satellite {
+
+struct RigPlan {
+    double rx_dial_hz = 0;
+    double tx_dial_hz = 0;
+    bool tx_lsb = true;
+    bool receive_only = false;
+};
+
+// Byte transport for the IC-7100 CI-V protocol. The interface also permits
+// deterministic device-free tests. Deadlines use the steady clock.
+class CivTransport {
+public:
+    using Deadline = std::chrono::steady_clock::time_point;
+    virtual ~CivTransport() = default;
+    virtual bool open(std::string& error) = 0;
+    virtual void close() noexcept = 0;
+    virtual bool write(std::span<const std::uint8_t>, Deadline) = 0;
+    virtual bool read(std::uint8_t&, Deadline) = 0;
+};
+
+// One worker owns a Rig. Calls are synchronous and bounded. The device must
+// be a local USB serial port, and the radio must use 19200 baud, 8N1, address
+// 0x88. Firmware supporting CI-V 25/26 is required. No PTT is sent.
+class Rig {
+public:
+    explicit Rig(std::string device);
+    explicit Rig(std::unique_ptr<CivTransport> transport);
+    ~Rig();
+    Rig(const Rig&) = delete;
+    Rig& operator=(const Rig&) = delete;
+    // Empty on verified/acknowledged success, otherwise a diagnostic.
+    // force_check reads back the complete radio state without rewriting an
+    // unchanged plan. The controller uses it for periodic static-dial checks.
+    std::string tune(RigPlan, bool force_check = false);
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}

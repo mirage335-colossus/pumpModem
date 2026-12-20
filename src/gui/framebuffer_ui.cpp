@@ -53,6 +53,7 @@ Tone tone(ui::TextTone value) {
     case ui::TextTone::muted:return Tone::muted;case ui::TextTone::data:return Tone::data;
     case ui::TextTone::inverse:return Tone::inverse;case ui::TextTone::negative:return Tone::negative;
     case ui::TextTone::alert:return Tone::alert;
+    case ui::TextTone::caution:return Tone::caution;case ui::TextTone::positive:return Tone::positive;
     case ui::TextTone::discouraged:return Tone::discouraged;
     default:return Tone::normal;
     }
@@ -355,13 +356,13 @@ struct Session::Impl {
         const auto offset=wrapped[row].begin+glyph_offset(wrapped[row].text,column);
         app.text_hover(c,static_cast<std::size_t>(offset),shown->second.revision);
     }
-    void pointer_bitmap(const Item& item,const Event& event,bool click) {
+    void pointer_bitmap(const Item& item,const Event& event,bool click,bool right=false) {
         const auto& c=item.control;const auto r=item.geometry.widget;
         if(!c.pointer_coordinates||!contains(r,event.x,event.y))return;
         const auto shown=presented_pointers.find(identity(item));
         if(shown==presented_pointers.end()||shown->second.bounds!=r)return;
         app.bitmap_pointer(c,static_cast<unsigned>(event.x-r.x),static_cast<unsigned>(event.y-r.y),
-            static_cast<unsigned>(r.w),static_cast<unsigned>(r.h),click,shown->second.revision);
+            static_cast<unsigned>(r.w),static_cast<unsigned>(r.h),click,shown->second.revision,false,false,right);
     }
     int append(const ui::Control& control,const ui::ControlLayout& geometry,std::vector<const ui::Control*> menu={},bool enabled=true) {
         auto presentation=resolve_binding(control,app.control(control),geometry,menu.empty()?std::nullopt:std::optional{app.menu(menu)});
@@ -1083,7 +1084,7 @@ struct Session::Impl {
         }
     }
     void input(Event event) {
-        if(mfd&&event.type==Event::Type::pointer&&!contains(interior,event.x,event.y))
+        if(mfd&&event.type==Event::Type::pointer&&!event.right&&!contains(interior,event.x,event.y))
             for(const auto& key:mfd_keys)if(contains(key.bounds,event.x,event.y)){mfd_dispatch(key.number);return;}
         app.tick();services();
         const auto previous_presentation=presented_revision;
@@ -1091,6 +1092,8 @@ struct Session::Impl {
         // Input may arrive between host paints. Keep the last published
         // revision until tick() presents the new scene.
         presented_revision=previous_presentation;
+        if(event.type==Event::Type::pointer&&event.right&&
+           (dialog||host_wait||help||popup||app.detached_monitor()))return;
         if(event.type==Event::Type::focus_lost) {
             app.release_keys();
             if(monitor_grab)if(const auto monitor=app.detached_monitor())
@@ -1211,6 +1214,17 @@ struct Session::Impl {
                 if(event.key==Key::enter){choose_popup();return;}
                 if(event.key==Key::up||event.key==Key::down){popup_selected=std::clamp(popup_selected+(event.key==Key::up?-1:1),0,std::max(0,static_cast<int>(options.size())-1));dirty=true;return;}
                 if(event.key==Key::tab){popup.reset();move_focus(event.shift?-1:1);return;}
+            }
+            return;
+        }
+        if(event.type==Event::Type::pointer&&event.right) {
+            for(auto hit=hits.rbegin();hit!=hits.rend();++hit)if(contains(hit->bounds,event.x,event.y)) {
+                if(hit->kind==Hit::Kind::item) {
+                    const auto& item=items[hit->index];
+                    if(item.enabled&&item.control.kind==ui::Kind::bitmap&&item.control.secondary_pointer)
+                        pointer_bitmap(item,event,true,true);
+                }
+                break;
             }
             return;
         }

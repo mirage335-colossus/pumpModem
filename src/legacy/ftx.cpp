@@ -181,7 +181,7 @@ bool same(const Decoded& a,const Decoded& b,double frequency_tolerance) {
 
 class Channel {
 public:
-    Channel(Mode mode,bool historical,FtxBrowser::Callback callback):g_(geometry(mode)),spectrum_(g_),historical_(historical),callback_(std::move(callback)) {
+    Channel(Mode mode,bool historical,FtxBrowser::TimedCallback callback):g_(geometry(mode)),spectrum_(g_),historical_(historical),callback_(std::move(callback)) {
         pending_.reserve(static_cast<std::size_t>(g_.period));
         pcm_.reserve(static_cast<std::size_t>((g_.blocks+4)*g_.period));
         magnitudes_.reserve(static_cast<std::size_t>(g_.blocks*spectrum_.wf.block_stride));
@@ -203,7 +203,7 @@ private:
     Geometry g_;
     Spectrum spectrum_;
     bool historical_;
-    FtxBrowser::Callback callback_;
+    FtxBrowser::TimedCallback callback_;
     std::vector<float> pending_,pcm_;
     std::vector<std::uint8_t> magnitudes_;
     std::deque<Remembered> remembered_;
@@ -222,7 +222,7 @@ private:
         while(remembered_.size()>256)remembered_.pop_front();
         ++stats_.decoded;if(historical)++stats_.historical_decoded;
         Config config;config.mode=g_.mode;config.carrier_hz=decoded.frequency;config.historical_search=historical;
-        if(callback_)callback_(config,decoded.text);
+        if(callback_)callback_(config,decoded.text,decoded.start);
     }
     std::vector<Decoded> decode(ftx_waterfall_t wf,std::int64_t origin,bool historical) {
         std::array<ftx_candidate_t,240> candidates{};
@@ -390,7 +390,7 @@ private:
 };
 class FtxReceiver final:public detail::WaveReceiver {
 public:
-    FtxReceiver(Config config,TextCallback callback):channel_(config.mode,config.historical_search,[callback=std::move(callback)](Config,std::string_view text) {
+    FtxReceiver(Config config,TextCallback callback):channel_(config.mode,config.historical_search,[callback=std::move(callback)](Config,std::string_view text,std::int64_t) {
         if(callback){std::string line(text);line+='\n';callback(line);}
     }){}
     void push(std::span<const float> input)override{channel_.push(input);}
@@ -400,9 +400,11 @@ private:
 }
 struct FtxBrowser::Impl {
     Channel ft8,ft4;
-    Impl(bool historical,Callback callback):ft8(Mode::ft8,historical,callback),ft4(Mode::ft4,historical,std::move(callback)){}
+    Impl(bool historical,TimedCallback callback):ft8(Mode::ft8,historical,callback),ft4(Mode::ft4,historical,std::move(callback)){}
 };
-FtxBrowser::FtxBrowser(bool historical,Callback callback):impl_(std::make_unique<Impl>(historical,std::move(callback))){}
+FtxBrowser::FtxBrowser(bool historical,Callback callback):FtxBrowser(historical,
+    [callback=std::move(callback)](Config config,std::string_view text,std::int64_t) {if(callback)callback(config,text);}){}
+FtxBrowser::FtxBrowser(bool historical,TimedCallback callback):impl_(std::make_unique<Impl>(historical,std::move(callback))){}
 FtxBrowser::~FtxBrowser()=default;
 void FtxBrowser::push(std::span<const float> input){impl_->ft8.push(input);impl_->ft4.push(input);}
 void FtxBrowser::reset(){impl_->ft8.reset();impl_->ft4.reset();}

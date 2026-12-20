@@ -2046,6 +2046,43 @@ std::string Waterfall::transmit_preview_caption() const {
     return text.str();
 }
 
+BitmapSource Waterfall::survey_source(std::vector<satellite::SpectrumRow> rows) {
+    // Keep the same time and frequency scales while the buffer fills. Take
+    // the peak over each pixel's footprint so a narrow carrier stays visible.
+    return BitmapSource([rows=std::move(rows)](const BitmapRequest& req,const BitmapSink& sink,bool color) {
+        const auto& d=req.damage;
+        if(!d.width||!d.height||d.x>=req.width||d.y>=req.height)return;
+        if(req.width>maximum_dimension||req.height>maximum_dimension)
+            throw std::invalid_argument("Survey dimensions exceed the display bound");
+        const auto w=std::min(d.width,req.width-d.x),h=std::min(d.height,req.height-d.y);
+        constexpr auto bins=std::tuple_size_v<satellite::SpectrumRow>;
+        constexpr auto history=satellite::spectrum_history_rows;
+        const auto format=req.monochrome?PixelFormat::mono1:
+            color&&req.supports_rgb24?PixelFormat::rgb24:PixelFormat::gray8;
+        std::vector<unsigned char> line(pixel_row_bytes(w,format));
+        for(unsigned y=d.y;y<d.y+h;++y) {
+            const auto start=y*history/req.height;
+            const auto end=std::min(rows.size(),((y+1)*history+req.height-1)/req.height);
+            std::fill(line.begin(),line.end(),0);
+            for(unsigned i=0;i<w;++i) {
+                const auto x=d.x+i;
+                const auto first=x*bins/req.width,last=((x+1)*bins+req.width-1)/req.width;
+                std::uint8_t peak=0;
+                for(auto j=start;j<end;++j) {
+                    const auto& row=rows[rows.size()-1-j];
+                    peak=std::max(peak,*std::max_element(row.begin()+first,row.begin()+last));
+                }
+                if(format==PixelFormat::rgb24) {
+                    const auto c=waterfall_palette[peak];
+                    line[3*i]=c.red;line[3*i+1]=c.green;line[3*i+2]=c.blue;
+                } else if(format==PixelFormat::gray8)line[i]=peak;
+                else if(peak>=128)line[i/8]|=static_cast<unsigned char>(0x80U>>(i%8));
+            }
+            sink(d.x,y,{w,1,line.size(),format,line.data()});
+        }
+    });
+}
+
 BitmapSource Waterfall::transmit_preview_source(unsigned requested_width) const {
     const auto preview=transmit_preview_;
     return BitmapSource([preview](const BitmapRequest& request,const BitmapSink& sink,bool color_enabled) {

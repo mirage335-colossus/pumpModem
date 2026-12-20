@@ -470,23 +470,25 @@ struct BitmapView : theme::RevBox {
     std::uint64_t revision=0;
     std::function<float()> scale;
     std::function<void()> focus_key_surface;
-    std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t,bool)> pointer;
+    std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t,bool,bool)> pointer;
+    bool secondary_pointer=false;
     BitmapView(re::Element* parent,bool colored,std::function<float()> dpi)
         :theme::RevBox(parent),video(new Rev::Primitives::Video(shared->canvas)),color(colored),scale(std::move(dpi)) {}
     ~BitmapView() override {delete video;}
     void set(BitmapSource value,std::uint64_t generation=0) {snapshot=std::move(value);revision=generation;needs_upload=true;}
-    bool send_pointer(re::Event& event,bool click,bool dragging) {
+    bool send_pointer(re::Event& event,bool click,bool dragging,bool right=false) {
         if(!pointer||targetFlags.disabled||needs_upload)return false;
         const auto area=pixel_rect();const float dpi=scale();
         const double x=event.mouse.pos.x*dpi-area.x,y=event.mouse.pos.y*dpi-area.y;
         if(!std::isfinite(x)||!std::isfinite(y)||x<0||y<0||x>=area.w||y>=area.h||area.w<=0||area.h<=0)return false;
         if(area.w!=static_cast<float>(width)||area.h!=static_cast<float>(height))return false;
-        pointer(static_cast<unsigned>(x),static_cast<unsigned>(y),static_cast<unsigned>(area.w),static_cast<unsigned>(area.h),click,revision,dragging);
+        pointer(static_cast<unsigned>(x),static_cast<unsigned>(y),static_cast<unsigned>(area.w),static_cast<unsigned>(area.h),click,revision,dragging,right);
         return true;
     }
     void mouseDown(re::Event& event) override {
         if(event.mouse.lb&&focus_key_surface)focus_key_surface();
         if(event.mouse.lb&&send_pointer(event,true,false)) {event.propagate=false;return;}
+        if(event.mouse.rb&&secondary_pointer&&send_pointer(event,true,false,true)) {event.propagate=false;return;}
         theme::RevBox::mouseDown(event);
     }
     void mouseMove(re::Event& event) override {
@@ -961,8 +963,8 @@ public:
         history->input_allowed=[this]{return !application.closing()&&application.detached_monitor().has_value();};
         history->wheel_rows=ui::legacy_waterfall_wheel_rows;
         history->changed=[this](int position,bool dragging){application.seek_detached_monitor(position,dragging);};
-        plot->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging) {
-            application.bitmap_pointer(presentation.plot,x,y,width,height,click,revision,true,dragging);
+        plot->pointer=[this](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging,bool right) {
+            application.bitmap_pointer(presentation.plot,x,y,width,height,click,revision,true,dragging,right);
         };
         plot->onMouseWheel([this](re::Event& event) {
             if(event.mouse.wheel.y) {
@@ -1580,8 +1582,9 @@ public:
                            allows_input(container)&&editor&&editor->editable&&!editor->read_only)
                             focus_control(nullptr);
                     });
-                    if(c.pointer_coordinates)b.bitmap->pointer=callback(lifetime,alive,[this,control=&c,container](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging) {
-                        if(allows_input(container))application.bitmap_pointer(*control,x,y,width,height,click,revision,false,dragging);
+                    b.bitmap->secondary_pointer=c.secondary_pointer;
+                    if(c.pointer_coordinates)b.bitmap->pointer=callback(lifetime,alive,[this,control=&c,container](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t revision,bool dragging,bool right) {
+                        if(allows_input(container))application.bitmap_pointer(*control,x,y,width,height,click,revision,false,dragging,right);
                     });
                     if(geometry.has_caption)b.caption=new theme::RevText(container,"",{&smallText});break;
                 case ui::Kind::scrollbar:

@@ -6,6 +6,7 @@
 #include "datapump/matrix/preview.hpp"
 #include "datapump/matrix/observation.hpp"
 #include "datapump/matrix/modem.hpp"
+#include "datapump/satellite/detector.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -33,6 +34,7 @@ struct IQSummaryBucket {
 // immutable public receive receipt and never contains transmitter expectations.
 class Waterfall {
 public:
+    static BitmapSource survey_source(std::vector<satellite::SpectrumRow> rows);
     using Clock = std::chrono::steady_clock;
     static constexpr std::size_t history_capacity = 512;
     static constexpr std::size_t live_viewport_rows = 128;

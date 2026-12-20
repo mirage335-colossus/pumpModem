@@ -56,7 +56,14 @@ public:
         }
         if(event.type==SDL_MOUSEBUTTONDOWN||event.type==SDL_MOUSEBUTTONUP) {
             const auto& button=event.button;
-            if(button.windowID!=window||button.which==SDL_TOUCH_MOUSEID||button.button!=SDL_BUTTON_LEFT||finger_)return {};
+            if(button.windowID!=window||button.which==SDL_TOUCH_MOUSEID||finger_)return {};
+            // Secondary presses have no drag or release semantics.
+            if(button.button==SDL_BUTTON_RIGHT) {
+                if(event.type!=SDL_MOUSEBUTTONDOWN)return {};
+                input.type=surface::Event::Type::pointer;input.right=true;
+                input.x=button.x;input.y=button.y;return input;
+            }
+            if(button.button!=SDL_BUTTON_LEFT)return {};
             if(event.type==SDL_MOUSEBUTTONDOWN) {
                 if(mouse_down_)return {};
                 last_tap_.reset();mouse_down_=true;input.type=surface::Event::Type::pointer;
