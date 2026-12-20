@@ -51,6 +51,8 @@ void delayed_and_overlapping() {
     detection(first,"observation",16000,800,Mode::morse,true);
     detection(first,"other mode",16000,800,Mode::bpsk31);
     detection(first,"other frequency",16000,950);
+    detection(first,"SOS",16000);
+    first.detections.back().sos=legacy::SosMatch{9000,16000,800,-7};
     detection(first,std::string(alphabet.substr(0,25)),63000);
     log.observe(first,origin);
     check(!log.complete()&&!log.error(),"A delayed last letter was scored early");

@@ -22,6 +22,212 @@ receiver copied the test phrase at 0, ±10, ±20, ±30 and ±45 Hz error
 and missed it at ±65 Hz. This does not imply a fixed passband. The
 spectrum browser discovers and selects carriers separately.
 
+## Historical SOS search
+
+The [Console option](legacy-modem.md#look-for-a-morse-sos) uses the live
+monitor's 8 kHz samples. The [international distress signal](https://www.navcen.uscg.gov/annexiv-international-distress-signals)
+is one nine-element group. With [ITU Morse timing](https://www.itu.int/rec/R-REC-M.1677/en)
+it lasts 23 dot units, with 15 keyed and eight quiet. The detector also
+accepts a separate S, O and S lasting 27 units. For the latter it checks
+for longer surrounding pauses to avoid matching a substring of a word.
+It needs quiet samples after the signal. A cut-off recording can miss.
+There is no transmission, automatic reply, text recognition shortcut or
+test-message exception in this search.
+
+Each continuous capture retains up to 2,097,152 mono floats (8 MiB) in
+memory, including when the option is off. A single worker advances through
+at most 250 ms of that audio per step, checking for new input in between.
+Excess history expires. A discontinuity resets partial evidence. The
+ordinary receiver, FT history and practice display do their own decoding.
+Only the live monitor publishes SOS alerts.
+
+The search covers the Legacy Morse tuning range, 150–3750 Hz. Five Hann
+analyses share each real FFT across the band, with hops from 4 to 64 ms.
+Two envelope thresholds fit the lengths of nine marks and eight gaps
+for variable hand timing. This path checks both boundary dots over their
+expected widths, since a short noise peak can cross an envelope threshold.
+The independent regular search covers 16–512 ms dots before refinement.
+The duration fit covers approximately 18–650 ms. These ranges do not
+guarantee reception at those speeds.
+
+### Combining weak SOS patterns
+
+The regular search uses a sliding, clipped spectrum to propose carriers.
+It compares keyed and quiet intervals at 41 dot lengths per resolution
+for each of the two rhythms. A weak final dot no longer vetoes a proposal.
+The three long dashes refine the frequency. A running complex sum over
+the original samples then lets the receiver try nearby start times and
+speeds cheaply. Each trial measures the tone amplitude at every dot,
+including the spaces and surrounding quiet. A sustained tone across the
+dashes helps reject sidebands caused by the edges of much stronger signals.
+
+Before deciding, the receiver retains up to 512 candidate envelopes.
+It aligns as many as six separate calls of the same form, within 5% of
+the newest dot duration. Adjacent carriers must agree within the larger
+of 3 Hz and 0.18 divided by dot duration in seconds. The intervening gap
+can vary from about two dots (four for spelled letters) to 13 dots.
+Candidates from overlapping FFT windows cannot count as repetitions.
+An earlier reported group ends the chain. No ordinary Morse decode,
+prior alert or shared carrier phase is required.
+
+For each copy, divide amplitudes by the mean over its 15 keyed units.
+Accumulate squared amplitude deficits at each keyed position and squared
+leakage at each quiet position. This keeps an over-strong dot from
+compensating for a missing one. Check each position and the separation
+of the outer dots from the loudest gaps. A repeat can supply additional
+support for a boundary dot. The receiver labels the newest contributing
+copy once, on its original sample clock. Strong individual calls remain
+independently reportable. Each FFT bank admits at most four expensive
+refinements per eight hops. Crowding, large changes of speed or pitch,
+very weak individual proposals and extended pauses can all lose calls.
+
+This follows the [Matrix history analysis](../_ref/algorithms-matrixModem/Sol-6.2/received-history-design.md)
+on retaining soft observations before a hard decision. Work on
+[periodic signal folding](https://arxiv.org/abs/2004.03701) motivates
+aligning repeated patterns. Here each start is estimated independently
+because the operator controls the pause. [Covas and Prix](https://arxiv.org/abs/2503.22504)
+show how variable power and gaps affect a different class of segmented
+searches. Neither study establishes SOS thresholds. The empirical tests
+below exercise changing phase, amplitude, gaps and small frequency drift.
+
+This separates the [advantage of assuming precise timing](https://www.pa3fwm.nl/software/rscw/algorithm.html)
+in weak signals from [observed hand-key and channel variation](../_ref/decoder-Morse_code/Astra-6.3/06-machine-evidence.md).
+Repeated looks in [overlapping windows](../_ref/decoder-Morse_code/Astra-6.3/12-window-selectivity.md)
+are correlated. The general [matched-filter correlation analysis by Morrás et al.](https://arxiv.org/abs/2209.05475)
+also cautions against counting adjacent detections as independent evidence.
+Its Gaussian model does not give a Morse false-alarm rate. Overlapping
+reports on the same carrier are merged here.
+
+The reported number uses a sine and cosine least-squares fit at a
+common refined frequency. Each mark has independent phase and amplitude.
+Exclude the edges, sum the fitted energy over the mark interiors and
+divide by the remaining energy in those **same samples** before taking
+`10 log10`. For the regular search, estimate the fitted noise in the nine
+marks from the eight intervening gaps and subtract it from the tone
+estimate. This assumes roughly stationary noise at the carrier. The
+denominator includes all other audio in the real 0–4 kHz band. The dB
+estimate uses just the displayed copy, excluding any detection gain
+from repetition. The display rounds
+to whole dB and caps at ±99. An ideal synthetic tone can reach that cap.
+Interference, clipping, fading and a poor timing fit can bias the estimate.
+
+### Single-call baseline on 19 December 2026
+
+Before adding repeat integration, trials used the compiled C++ receiver on the local Ryzen
+5 PRO 5650U with GCC 14. They fed independent 8 kHz PCM from
+[`legacy_morse_fixture.hpp`](../tests/legacy_morse_fixture.hpp) with
+white Gaussian noise (RMS 0.08), a 2437-sample lead and random 270–3470 Hz
+carriers. Each cell had equal numbers of joined and separated calls,
+each with and without the fixture's deterministic timing variation. A hit
+had to land within 5 Hz. Each transmission counted at most once. Seeds
+201278 and 364917 were used during development. The table shows a fresh
+holdout (MT19937 seed 2118443). There were no duplicate or wrong-frequency
+alerts across these three runs.
+
+| WPM | −15 dB | −10 dB | −5 dB | 0 dB |
+| ---: | ---: | ---: | ---: | ---: |
+| 6 | 16/16 | 16/16 | 16/16 | 16/16 |
+| 15 | 2/16 | 16/16 | 16/16 | 16/16 |
+| 30 | 0/16 | 12/16 | 16/16 | 16/16 |
+| 50 | 0/16 | 3/16 | 16/16 | 16/16 |
+
+At 30 WPM and −10 dB the individual duration fit alone found 7/24 in
+development. The final combined search found 21/24. A permissive rhythm
+test produced 33 extra labels on a 400-message ordinary-traffic run.
+Checking neighboring bins across the group reduced that to one. A stronger
+key-down to key-up contrast requirement for rhythm-only matches removed
+that alert and a false match in the [40 m recording](../tests/fixtures/legacy/WIKIMEDIA.md).
+At 15 WPM and −15 dB this cost six detections, from 22/24 to 16/24.
+
+A further test with missing or extra elements and embedded letters
+still triggered 51 alerts in 432 noisy cases. Fifty came through the
+regular-rhythm search. Confirming individual units and checking the
+boundaries every eighth of a dot gave zero in those 432 cases (18 and
+30 WPM, 951.37 Hz) and zero in a second 432 (15 and 33 WPM, 1682.8 Hz).
+Both included −10, −5 and 0 dB trials with even and uneven timing. This
+reduced 15 WPM reception at −15 dB to 7/24 on the development set.
+Revisit that trade-off with both weak calls and neighboring patterns.
+
+That single-call detector raised no alerts on two runs through the
+[400 supplied examples](../_appraisal/decoder-Morse_code/exampleMessageList/README.md)
+at 30 WPM, +10 dB and 18 WPM, 0 dB with timing variation. The stress
+rendering used three-unit gaps for both letters and words. It also raised
+none in 222 seconds of existing 8 kHz Legacy audio fixtures. These small,
+selected samples cannot establish field reliability. They include no
+independently confirmed off-air distress call. The regression
+[`legacy_sos`](../tests/test_legacy_sos.cpp) checks the two patterns,
+impostors, full-band power, independent recordings and history wrap.
+`legacy_morse_channels` checks joined calls at 15 and 30 WPM through
+the measured cable and speaker/microphone models without added spread,
+with ordinary Morse as a negative control. These are offline simulations.
+`gui_legacy_sos` uses an input-only microphone fixture and detached capture.
+
+### Repeat search checks on 19 December 2026
+
+The same host and compiler ran an offline, audio-only comparison. Each
+entry below counts sequences with at least one report within 5 Hz and
+overlapping at least half a real call. Each column has 48 sequences.
+The middle row uses the same input and final single-call processing with
+the loop over prior observations disabled.
+
+| Search | One call | Two calls | Four calls |
+| --- | ---: | ---: | ---: |
+| Earlier single-call search | 15 | 19 | 23 |
+| Revised search with pooling disabled | 14 | 20 | 26 |
+| Revised search with pooling enabled | 14 | 25 | 30 |
+
+These were continuous prosigns at 15 and 30 WPM, each at −17, −14 and
+−12 dB relative to full-band Gaussian noise of RMS 0.06. Each cell used
+eight MT19937 streams, with seed 1357066 + 100000 × WPM − 1000 × dB +
+variant (0–7). Carriers were random in 380–3380 Hz. Every mark started
+at an independent phase. Even variants used a five-dot repeat gap. Odd
+variants varied mark and gap lengths by up to 3%, repeat gaps from three
+to seven dots, level by ±1 dB and carrier by 0.32 Hz per repeat. Counts
+at different repeat lengths share prefixes. They are paired comparisons,
+not independent estimates of field sensitivity.
+
+Pooling added nine detections on identical full-length audio. Across the
+96 repeated sequences the complete search gained 15 and lost two compared
+with the earlier receiver. There were no wrong-carrier, misplaced or
+duplicate reports in this comparison.
+At 30 WPM and −17 dB even four repeats yielded zero of eight. Isolated
+call sensitivity also varies. In a separate 192-call development check
+(seed 7526342, 32 variants per cell), the earlier search detected 54.
+A strict worst-gap check reduced that to 41. Letting a full match take
+precedence over a competing partial fit and accepting strong evidence at
+both boundaries recovered ten, for 51. The largest remaining loss was
+at 15 WPM and −12 dB (27 vs 31). Recheck both isolated and repeated calls
+when changing thresholds.
+
+The [permanent regression](../tests/test_legacy_sos.cpp) also tests
+separately keyed letters. For both rhythms, four copies at 15 WPM and
+−16 dB yield one alert. Keeping any one copy and all the original noise,
+clearing between groups, or disabling pooling yields none. Streaming
+in 137-sample chunks and searching retained audio agree on the reported
+sample interval, carrier and SNR.
+
+An early arithmetic average let strong marks compensate for missing
+marks and produced 16 alerts in 48 mixed negatives. Checking per-position
+deficits, the spaces and sustained dash energy addressed that failure.
+Noise could also split a dash or supply a missing edge dot. Checking
+the minimum resolved mark and gap and the power over each outer dot
+reduced those errors. The final search gave zero alerts in 360 repeated
+near-misses (including shortened, omitted, added and embedded elements)
+and 288 mixed cases (alternating errors, two carriers, noise and steady
+tones). These were development checks. The fresh comparison above also
+included 160 negative sequences of four groups each, at −9 or −14 dB.
+The earlier receiver produced eight alerts in seven sequences. Both
+revised configurations produced zero. Both sets of 432 single-group
+near-misses and both renderings of the 400 ordinary traffic examples
+also remained clear. These samples cannot establish a false alarm rate
+for continuous monitoring.
+
+The final desktop build passed all 43 Legacy tests, including the
+independent FT8/FT4 history checks, and all 26 shared contract tests
+with the web worker. The standalone SOS regression passed with GCC
+AddressSanitizer and UndefinedBehaviorSanitizer (leak checks disabled).
+No distress call was transmitted over the air.
+
 ## Acoustic timing
 
 Room reflections can keep tonal energy above a sensitive envelope threshold

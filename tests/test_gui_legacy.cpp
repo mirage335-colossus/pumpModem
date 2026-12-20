@@ -110,6 +110,14 @@ void presentation_and_isolation() {
           control(F::legacy_receive_keys).kind==ui::Kind::toggle&&
           control(F::legacy_historical_search).kind==ui::Kind::toggle,
           "Legacy authentication and monitoring controls are missing");
+    const auto& sos=control(F::legacy_sos_search);
+    check(sos.kind==ui::Kind::toggle&&sos.slot==ui::Slot::legacy_sos_search&&
+          std::string_view(sos.label)=="Morse SOS historical search"&&app.control(sos).enabled&&
+          !app.field(F::legacy_sos_search).checked,"Morse SOS historical search must be opt-in");
+    app.toggle(F::legacy_sos_search,true);
+    check(app.field(F::legacy_sos_search).checked&&!app.field(F::legacy_historical_search).checked&&
+          app.field(F::legacy_profile).selected=="bpsk125"&&app.field(F::legacy_carrier).text=="1700",
+          "SOS search changed tuning or enabled FT history");
     app.select_page(ui::Page::legacy_trust);
     check(app.page()==ui::Page::legacy_trust&&control(F::legacy_key_list).kind==ui::Kind::list&&
           control(F::legacy_cipher).read_only&&control(F::legacy_identity).kind==ui::Kind::choice&&
@@ -145,6 +153,9 @@ void presentation_and_isolation() {
     app.select(F::fast_mode,"legacy");
     check(app.field(F::legacy_text).text=="CQ TEST\n"&&app.field(F::legacy_carrier).text=="1700"&&app.field(F::legacy_profile).selected=="bpsk125",
         "Legacy settings/draft were not retained");
+    check(app.field(F::legacy_sos_search).checked,"Switching modems lost the SOS search preference");
+    app.toggle(F::legacy_sos_search,false);
+    check(!app.field(F::legacy_sos_search).checked,"Morse SOS search could not be disabled");
     app.close();
 }
 void radio_and_keying() {

@@ -205,6 +205,7 @@ public:
                     init_pair(6,static_cast<short>(terminal::nearest_terminal_color({auth.red,auth.green,auth.blue},count)),COLOR_BLACK);
                     init_pair(7,static_cast<short>(terminal::nearest_terminal_color({plain.red,plain.green,plain.blue},count)),COLOR_BLACK);
                 }
+                if(COLOR_PAIRS>8)init_pair(8,COLORS>=16?15:COLOR_WHITE,COLOR_BLACK);
                 plot_colors_=COLORS>=256&&COLOR_PAIRS>272?256:COLORS>=8&&COLOR_PAIRS>32?16:0;
                 for(unsigned color_index=0;color_index<plot_colors_;++color_index)
                     init_pair(static_cast<short>(16+color_index),static_cast<short>(COLORS>=16?color_index:color_index%8),COLOR_BLACK);
@@ -584,6 +585,7 @@ private:
         if(!primitive.enabled||primitive.tone==Tone::muted||primitive.tone==Tone::discouraged)result|=A_DIM;
         if((primitive.focused||primitive.bold||primitive.tone==Tone::alert)&&primitive.tone!=Tone::discouraged)result|=A_BOLD;
         if(primitive.tone==Tone::authenticated)result|=A_UNDERLINE;
+        if(primitive.tone==Tone::sos&&(!colors_||COLORS<16||COLOR_PAIRS<=8))result|=A_BOLD;
         if(colors_) {
             int pair=1;
             if(primitive.tone==Tone::accent||primitive.tone==Tone::data)pair=2;
@@ -593,6 +595,7 @@ private:
             if(primitive.tone==Tone::discouraged&&primitive.enabled)pair=5;
             if(COLOR_PAIRS>7&&primitive.tone==Tone::authenticated)pair=6;
             if(COLOR_PAIRS>7&&primitive.tone==Tone::unsigned_message)pair=7;
+            if(COLOR_PAIRS>8&&primitive.tone==Tone::sos)pair=8;
             result|=COLOR_PAIR(pair);
         }
         return result;

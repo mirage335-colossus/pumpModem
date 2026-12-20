@@ -31,6 +31,7 @@ public:
     void close();
     bool ready_to_close() const;
     void hover(std::string_view key_id);
+    void hover_sos();
     void clear_hover();
     bool trusted(std::string_view key_id) const;
     std::string trusted_filename(std::string_view key_id) const;

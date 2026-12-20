@@ -36,6 +36,17 @@ shift oscillator preset identifies one dial even when several stations
 share it. Frequency, callsign, signing identity, draft, receive policy and
 trust handling belong to the shared controller. The
 [Legacy guide](legacy-modem.md) describes the visible behavior.
+
+**Morse SOS historical search** is an independent, initially unchecked
+Console option. Only a typed match from the live audio search can produce
+a white SOS span or bypass **Block Unsigned**. Keep these events out of
+signature processing, the key inventory, location reports and practice
+scoring. Use the original capture interval for replay. Format the signed
+SNR locally from numeric metadata. The text filter still applies to ordinary
+received bytes, including a literal `SOS`. Hovering an alert replaces the
+displayed key with `SOS` and disarms single-key quarantine. Its dB badge
+is a replay control and never grants a verification mark.
+
 On-air signature and key data remains visible in the bounded transcript.
 Received wire text uses the ordinary display filter and never carries a
 signer identity. The verified copy has its own span. A separate read-only

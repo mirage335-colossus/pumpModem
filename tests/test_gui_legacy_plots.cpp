@@ -6,6 +6,7 @@
 #include <iostream>
 #include <span>
 #include <stdexcept>
+#include <string_view>
 
 using namespace datapump::gui;
 using namespace datapump::gui::legacy_ui;
@@ -25,13 +26,15 @@ bool pixel(const BitmapImage& image,unsigned x,unsigned y,unsigned r,unsigned g,
 }
 // Sample the horizontal atlas directly. Each original column in a
 // counterclockwise glyph maps to a row, rightmost at the top.
-bool match(const BitmapImage& image,unsigned left,unsigned top,char ch) {
+bool match(const BitmapImage& image,unsigned left,unsigned top,char ch,bool white=false) {
     const auto size=framebuffer::font::sizes[1];
     for(int row=0;row<size.height;++row)for(int col=0;col<size.width;++col) {
         const auto at=size.offset+((ch-32)*size.height+row)*size.width+col;
         const auto bits=framebuffer::font::pixels[at/2];
         const unsigned alpha=((at%2)?bits&15:bits>>4)*17;
-        if(!pixel(image,left+row,top+size.width-1-col,0,(114*alpha+127)/255,(178*alpha+127)/255))return false;
+        if(white) {
+            if(!pixel(image,left+row,top+size.width-1-col,alpha,alpha,alpha))return false;
+        } else if(!pixel(image,left+row,top+size.width-1-col,0,(114*alpha+127)/255,(178*alpha+127)/255))return false;
     }
     return true;
 }
@@ -622,6 +625,88 @@ void verified_replay() {
     check(!plot.replaying()&&!plot.position()&&!plot.replay_verified(tick->serial,start),
           "A revoked or stale checkmark selected another signer");
 }
+void sos_alerts() {
+    using namespace std::chrono_literals;
+    using datapump::legacy::Mode;
+    constexpr unsigned width=400,height=105,x=150;
+    const auto now=Waterfall::Clock::time_point{};
+    const auto stamp=[](int row){return (row+1)*Waterfall::row_samples;};
+    const std::vector<float> samples(stamp(400));
+    Waterfall plot;
+    plot.viewport(height);
+    plot.update(samples,1,true,false,now,7,samples.size());
+    Annotation ordinary{{Mode::morse,1500},"SOS","",9};
+    ordinary.arrivals={{3,7,stamp(220)}};
+    Annotation sos{ordinary.config,"SOS","",10};
+    sos.sos_snr_db=-18;
+    sos.arrivals={{1,7,stamp(160)},{2,7,stamp(190)},{3,7,stamp(220)}};
+    // Even accidental signature metadata must never turn a detection
+    // into a signer, or provide a timing source for signed plaintext.
+    sos.key="alice";sos.received_at=now;sos.timing_sources={{9,0,3}};
+    check(!plot.overlay(700,{ordinary,sos})&&!plot.replaying()&&!plot.has_verified()&&
+          !plot.find_verified()&&!plot.on_verification(10,now)&&!plot.replay_verified(10,now)&&
+          !plot.replay_sos(9,now),"An SOS candidate and a verified message shared an identity or action");
+    check(!plot.hit(x,12,width,height)&&plot.seek(160),"Late SOS discovery was painted at the live head");
+    const auto image=paint(plot.source(),width,height);
+    check(pixel(image,139,29,0,0,0)&&match(image,141,31,'S',true)&&match(image,141,39,'O',true)&&
+          match(image,141,47,'S',true),"SOS did not stay white on black at the end of the keyed signal");
+    const auto badge_matches=[](const BitmapImage& raster,unsigned top,std::string_view expected) {
+        for(unsigned i=0;i<expected.size();++i)
+            if(!match(raster,141,top+2+i*8,expected[expected.size()-1-i],true))return false;
+        return true;
+    };
+    check(pixel(image,139,57,255,255,255)&&badge_matches(image,57,"-18dB"),"Expected a white SNR badge in place of a check");
+    const auto label=plot.hit(x,56,width,height),badge=plot.hit(x,57,width,height);
+    const auto cochannel=plot.hit(174,33,width,height);
+    check(label&&label->serial==10&&!label->confirmation&&label->key.empty()&&label->sos_snr_db==-18&&
+          badge&&badge->serial==10&&badge->confirmation&&badge->key.empty()&&badge->sos_snr_db==-18&&
+          cochannel&&cochannel->serial==9&&!cochannel->sos_snr_db&&!cochannel->confirmation&&
+          !plot.hit(x,28,width,height)&&!plot.hit(x,101,width,height),
+          "SOS text, SNR and ordinary co-channel Morse did not get distinct hit targets");
+    check(plot.scroll_rows(1)&&badge_matches(paint(plot.source(),width,height),56,"-18dB"),
+          "One row of scrolling detached the SOS badge from its signal");
+    sos.sos_snr_db=3;
+    plot.overlay(700,{ordinary,sos});
+    check(badge_matches(paint(plot.source(),width,height),56,"+03dB"),"An SNR update lost the positive sign or moved the label");
+    check(plot.replay_sos(badge->serial,now)&&plot.position()==240&&plot.caption().find("SOS")!=std::string::npos,
+          "SOS replay did not start at the first recorded mark");
+    plot.advance_replay(now+640ms);
+    check(plot.replaying()&&plot.position()==210,"An unverified SOS could not be replayed at 1.5×");
+    plot.advance_replay(now+1280ms);
+    check(plot.position()==180&&plot.caption().find("10×")!=std::string::npos,
+          "SOS replay did not change speed after the last recorded mark");
+    sos.visible=false;
+    plot.overlay(700,{ordinary,sos});plot.advance_replay(now+1300ms);
+    check(!plot.replaying()&&!plot.position()&&!plot.replay_sos(10,now),"Hidden SOS retained a replay target");
+    sos.visible=true;
+    Annotation signed_text{ordinary.config,"SOS","alice",11};
+    signed_text.timing_sources={{10,0,3}};
+    plot.overlay(700,{sos,signed_text});
+    const auto signed_hit=plot.hit(x,11,width,height);
+    check(signed_hit&&signed_hit->serial==11&&!signed_hit->sos_snr_db&&signed_hit->key=="alice"&&
+          !plot.replay_sos(11,now),"A signed line reused the SOS location or action");
+
+    // A delayed report may belong to an earlier producer with the same
+    // numeric sample counter. Neither end of history may lose the badge.
+    Waterfall edges;
+    edges.viewport(height);
+    edges.update(samples,1,true,false,now,7,samples.size());
+    edges.update(samples,2,true,false,now,{7,true},samples.size());
+    Annotation early{ordinary.config,"SOS","",12};
+    early.sos_snr_db=0;early.arrivals={{1,7,stamp(2)},{2,7,stamp(15)},{3,7,stamp(28)}};
+    Annotation late{ordinary.config,"SOS","",13};
+    late.sos_snr_db=5;late.arrivals={{3,{7,true},stamp(400)}};
+    Annotation absent{ordinary.config,"SOS","",14};
+    absent.sos_snr_db=-2;absent.arrivals={{3,8,stamp(400)}};
+    edges.overlay(700,{early,late,absent});
+    check(edges.retained_labels().size()==2&&badge_matches(paint(edges.source(),width,height),37,"+05dB")&&
+          !edges.replay_sos(14,now),"A missing capture was relabeled or the live SOS badge was clipped");
+    check(edges.seek(edges.maximum())&&badge_matches(paint(edges.source(),width,height),33,"+00dB")&&
+          match(paint(edges.source(),width,height),141,79,'S',true)&&
+          edges.replay_sos(12,now)&&edges.position()==798,"Early SOS lost its badge or jumped to the wrong audio segment");
+    edges.clear();
+    check(!edges.replaying()&&!edges.replay_sos(12,now)&&!edges.hit(x,12,width,height),"Clear left a stale SOS target");
+}
 void adjacent_lines() {
     // A line break and the first byte(s) of the next line can be
     // delivered a callback apart. Their box padding must not displace
@@ -792,6 +877,6 @@ void history() {
 }
 }
 int main() {
-    try {run();falling_letters();close_arrivals();long_messages();history();continuous_stream();verified_positions();verified_line_breaks();verified_replay();adjacent_lines();simultaneous_streams();capture_and_drag();std::cout<<"Legacy waterfall overlays and history passed\n";}
+    try {run();falling_letters();close_arrivals();long_messages();history();continuous_stream();verified_positions();verified_line_breaks();verified_replay();sos_alerts();adjacent_lines();simultaneous_streams();capture_and_drag();std::cout<<"Legacy waterfall overlays and history passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

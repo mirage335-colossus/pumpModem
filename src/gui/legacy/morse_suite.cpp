@@ -89,7 +89,7 @@ void MorseSuiteLog::observe(const legacy::MonitorSnapshot& snapshot,Clock::time_
     }
     for(const auto& d:snapshot.detections) {
         const double hz=d.config.carrier_hz;
-        if(d.observation||d.config.mode!=legacy::Mode::morse||!std::isfinite(hz)||
+        if(d.observation||d.sos||d.config.mode!=legacy::Mode::morse||!std::isfinite(hz)||
            std::abs(hz-pitch_)>30||!d.sample_end||d.text.empty())continue;
         const auto at=offset+static_cast<std::int64_t>(d.sample_end);
         // The shortest inter-rate gap is 1.48 s. Split it in the middle

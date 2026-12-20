@@ -33,6 +33,14 @@ void authenticated_text_colors() {
         if(p==std::array<unsigned,4>{255,255,255,255})++white;
     }
     require(orange&&!white,"unsigned text acquired an authentication outline");
+    scene.primitives[0].tone=surface::Tone::sos;
+    frame=renderer.render(scene);white=0;
+    for(unsigned y=0;y<frame->height;++y)for(unsigned x=0;x<frame->width;++x) {
+        const auto p=at(*frame,x,y);
+        require(p[0]==p[1]&&p[1]==p[2],"SOS text acquired a signature or unsigned tint");
+        if(p==std::array<unsigned,4>{255,255,255,255})++white;
+    }
+    require(white==orange,"SOS must use white fill on the same unoutlined glyphs");
 }
 template<class Callable>void rejects(Callable callable,const char* message) {
     bool rejected=false;try{callable();}catch(const std::exception&){rejected=true;}require(rejected,message);

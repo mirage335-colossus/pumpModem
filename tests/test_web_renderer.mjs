@@ -136,17 +136,22 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
 // never reinterpret received content as markup or expose a key identity.
 {
     const events=[],r=new Renderer(doc.root,e=>events.push(e));
-    const styled={...control,text:'éCQ<script>',readOnly:true,styledText:true,cursorEnd:'7',
-        textPalette:{authenticated:'rgb(0,114,178)',unsigned:'rgb(213,94,0)',background:'rgb(0,0,0)',outline:'rgb(255,255,255)'},
-        spans:[{begin:0,end:2,transmitted:true},{begin:2,end:4,authenticated:true},{begin:4,end:12,authenticated:false}]};
+    const styled={...control,text:'éCQ<script>SOS',readOnly:true,styledText:true,cursorEnd:'7',
+        textPalette:{authenticated:'rgb(0,114,178)',unsigned:'rgb(213,94,0)',background:'rgb(0,0,0)',outline:'rgb(255,255,255)',sos:'rgb(255,255,255)'},
+        spans:[{begin:0,end:2,transmitted:true},{begin:2,end:4,authenticated:true},{begin:4,end:12,authenticated:false},
+            {begin:12,end:15,sos:true}]};
     r.apply({...snapshot,controls:[styled]});const view=r.views.get('1'),parts=view.input.children;
     assert.equal(parts[0].style.color,'rgb(213,94,0)');
     assert.equal(parts.map(part=>part.textContent).join(''),styled.text);
     assert.equal(parts[1].style.color,'rgb(0,114,178)');assert.match(parts[1].style.textShadow,/rgb\(255,255,255\)/);
     assert.equal(parts[2].style.color,'rgb(213,94,0)');assert.equal(parts[2].style.textShadow,undefined);
     parts[1].dispatch('pointerenter');assert.deepEqual([events[0].kind,events[0].amount,events[0].value],[eventKinds.text_hover,2,'7']);
-    const old=parts[1];r.apply({...snapshot,controls:[{...styled,text:'new',cursorEnd:'8',spans:[]}]});
-    old.dispatch('pointerenter');assert.equal(events.length,1,'A withdrawn signed range hovered a different key');
+    assert.equal(parts[3].style.color,'rgb(255,255,255)');assert.equal(parts[3].style.textShadow,undefined);
+    assert.equal(view.input.style.backgroundColor,'rgb(0,0,0)');
+    parts[3].dispatch('pointerenter');assert.deepEqual([events[1].kind,events[1].amount,events[1].value],[eventKinds.text_hover,12,'7']);
+    const old=parts[1],oldSos=parts[3];r.apply({...snapshot,controls:[{...styled,text:'new',cursorEnd:'8',spans:[]}]});
+    old.dispatch('pointerenter');oldSos.dispatch('pointerenter');
+    assert.equal(events.length,2,'A withdrawn signed or SOS range hovered a different key');
     assert.throws(()=>r.apply({...snapshot,controls:[{...styled,spans:[{begin:1,end:3}]}]}));r.destroy();
 }
 // A blocked popup leaves a functional independent monitor in the current

@@ -15,7 +15,7 @@ void styled_segments(const ui::FieldState& state,std::size_t begin,std::size_t e
         if(span.end<=position||span.begin>=end||span.end<=span.begin)continue;
         const auto first=std::max(position,span.begin),last=std::min(end,span.end);
         if(first>position)emit(position,first,Tone::normal);
-        if(last>first)emit(first,last,span.key.empty()?Tone::unsigned_message:Tone::authenticated);
+        if(last>first)emit(first,last,span.sos?Tone::sos:span.key.empty()?Tone::unsigned_message:Tone::authenticated);
         position=last;
         if(position==end)break;
     }

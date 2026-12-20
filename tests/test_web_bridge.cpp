@@ -174,18 +174,21 @@ void envelopes_and_edits() {
 void bitmap_pointer_and_styled_text() {
     Application app({});app.select(ui::Field::fast_mode,"legacy");web::Bridge bridge(app);
     auto& transcript=const_cast<ui::FieldState&>(app.field(ui::Field::legacy_transcript));
-    transcript.text="CQ TEST";transcript.spans={{0,7,"a-local-stable-key-id",false}};
+    transcript.text="CQ TEST SOS";transcript.spans={{0,7,"a-local-stable-key-id",false},{8,11,"",false,true}};
     transcript.text_cursor_end_revision=7;
     auto snapshot=bridge.snapshot();
     check(snapshot.find("\"styledText\":true")!=std::string::npos&&
           snapshot.find("\"begin\":0,\"end\":7,\"authenticated\":true,\"transmitted\":false")!=std::string::npos,
           "Web transcript lost authentication ranges");
+    check(snapshot.find("\"sos\":\"rgb(255,255,255)\"")!=std::string::npos&&
+          snapshot.find("\"begin\":8,\"end\":11,\"authenticated\":false,\"transmitted\":false,\"sos\":true")!=std::string::npos,
+          "Web transcript lost the white, unauthenticated SOS range");
     check(snapshot.find("a-local-stable-key-id")==std::string::npos,"Web presentation leaked internal signer handles");
     const auto hover_target=id(snapshot,"Received and transmitted text");
     auto hover=event(bridge,web::EventKind::text_hover,hover_target,1);hover.amount=2;hover.value="7";
     check(bridge.accept(hover).accepted,"Current bounded text hover rejected");
     hover.sequence=2;hover.value="6";check(!bridge.accept(hover).accepted,"Stale text hover accepted");
-    hover.sequence=3;hover.value="7";hover.amount=7;check(!bridge.accept(hover).accepted,"Out-of-range text hover accepted");
+    hover.sequence=3;hover.value="7";hover.amount=11;check(!bridge.accept(hover).accepted,"Out-of-range text hover accepted");
     snapshot=bridge.snapshot();const auto plot_target=id(snapshot,"Waterfall");
     const auto label=snapshot.find("\"label\":\"Waterfall\"");check(label!=std::string::npos,"Waterfall missing");
     const auto object=snapshot.substr(label);std::smatch raster,revision;

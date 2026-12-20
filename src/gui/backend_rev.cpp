@@ -176,7 +176,7 @@ struct Editor : theme::RevText {
     std::string transient_text;
     bool styled_text=false;
     std::vector<ui::TextSpan> spans;
-    std::array<std::unique_ptr<Rev::Primitives::Text>,4> styled_glyphs;
+    std::array<std::unique_ptr<Rev::Primitives::Text>,5> styled_glyphs;
     std::function<void(std::size_t,std::uint64_t)> hovered;
     std::uint64_t styled_revision=0;
     RevPlatform& platform;
@@ -282,7 +282,8 @@ struct Editor : theme::RevText {
         styled_glyphs[0]->data->color=text->data->color;
         styled_glyphs[1]->data->color=rgba(theme::unsigned_text);
         styled_glyphs[2]->data->color=rgba(theme::auth_text);
-        styled_glyphs[3]->data->color=rgba(theme::auth_outline);
+        styled_glyphs[3]->data->color=rgba(theme::sos_text);
+        styled_glyphs[4]->data->color=rgba(theme::auth_outline);
         const auto saved_cursor=cursor;
         const float outline=1.0f/std::max(.25f,shared->canvas->details.scale);
         for(const auto& row:text->lines) {
@@ -295,7 +296,7 @@ struct Editor : theme::RevText {
                     if(span.end<=at||span.begin>=row_end||span.begin>=span.end)continue;
                     if(span.begin>at) {end=std::min(end,span.begin);continue;}
                     end=std::min(end,span.end);
-                    group=span.key.empty()?1:2;break;
+                    group=span.sos?3:span.key.empty()?1:2;break;
                 }
                 end=static_cast<std::size_t>(ui::text_boundary(content.get(),static_cast<int>(end)));
                 if(end<=at)break;
@@ -306,7 +307,7 @@ struct Editor : theme::RevText {
                 styled_glyphs[group]->lines.push_back(piece);
                 if(group==2)for(const auto offset:std::array<std::pair<int,int>,8>{{{-1,-1},{0,-1},{1,-1},{-1,0},{1,0},{-1,1},{0,1},{1,1}}}) {
                     auto edge=piece;edge.rect.x+=offset.first*outline;edge.rect.y+=offset.second*outline;
-                    styled_glyphs[3]->lines.push_back(std::move(edge));
+                    styled_glyphs[4]->lines.push_back(std::move(edge));
                 }
                 at=end;
             }
@@ -320,8 +321,8 @@ struct Editor : theme::RevText {
             re::Box::draw(event);text->draw();if(targetFlags.focus)line->draw();return;
         }
         re::Box::draw(event);
-        styled_glyphs[3]->draw();
-        for(std::size_t i=0;i<3;++i)styled_glyphs[i]->draw();
+        styled_glyphs.back()->draw(); // Draw the authenticated outline beneath the text.
+        for(std::size_t i=0;i+1<styled_glyphs.size();++i)styled_glyphs[i]->draw();
         if(targetFlags.focus)line->draw();
     }
     void mouseMove(re::Event& event) override {

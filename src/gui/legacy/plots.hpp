@@ -39,6 +39,8 @@ struct Annotation {
         bool operator==(const TimingSource&) const=default;
     };
     std::vector<TimingSource> timing_sources{};
+    // A possible Morse distress signal is never a signing identity.
+    std::optional<int> sos_snr_db{};
 };
 class Waterfall {
 public:
@@ -75,6 +77,7 @@ public:
     bool has_verified() const;
     bool find_verified();
     bool replay_verified(std::uint64_t serial,Clock::time_point now=Clock::now());
+    bool replay_sos(std::uint64_t serial,Clock::time_point now=Clock::now());
     bool on_verification(std::uint64_t serial,Clock::time_point now=Clock::now());
     bool advance_replay(Clock::time_point now=Clock::now());
     bool replaying() const {return replay_.has_value();}
@@ -95,14 +98,17 @@ private:
     bool have_audio_revision_=false;
     struct Drag {std::uint64_t row;int maximum,position;};
     std::optional<Drag> drag_;
+    enum class ReplayKind {verified,packet_end,sos};
     struct Replay {
         std::uint64_t serial,first_row;
         int slow_rows;
         Clock::time_point started;
-        bool fallback,fast=false;
+        ReplayKind kind;
+        bool fast=false;
         std::uint64_t pending=0;
     };
     std::optional<Replay> replay_;
+    bool begin_replay(std::uint64_t serial,Clock::time_point now,int start,int finish,ReplayKind kind);
     bool set_offset(int offset,bool admit);
 };
 }

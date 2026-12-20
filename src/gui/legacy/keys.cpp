@@ -346,7 +346,7 @@ bool Keys::enabled(C command) const {
     case C::legacy_send_selected:return p.can_sign&&p.signer_ready()&&!p.checked.empty();
     case C::legacy_check_all:case C::legacy_uncheck_all:return !p.f(F::legacy_key_list).records.empty();
     case C::legacy_quarantine_all:return !p.candidates().empty();
-    case C::legacy_quarantine_key: {const auto* key=p.find(p.hovered);return key&&!key->has_private;}
+    case C::legacy_quarantine_key: {const auto* key=p.hovered.empty()?nullptr:p.find(p.hovered);return key&&!key->has_private;}
     case C::legacy_approve_key:return !p.offers.empty()&&!p.offers.front().protected_key;
     default:return false;
     }
@@ -499,6 +499,14 @@ void Keys::hover(std::string_view id) {
     auto& p=*impl_;const auto* key=p.find(id);if(!key||!key->trusted)return;
     if(p.hovered==id)return;
     p.cancel_confirmation();p.hovered=key->id;p.f(F::legacy_hovered_key).text=key->filename;p.refresh();
+}
+void Keys::hover_sos() {
+    // SOS is display text only. Revoke the previous target and any pending
+    // single-key quarantine before showing it in the copyable field.
+    auto& display=impl_->f(F::legacy_hovered_key).text;
+    if(display=="SOS")return;
+    clear_hover();
+    display="SOS";
 }
 bool Keys::trusted(std::string_view id) const {const auto* key=impl_->find(id);return key&&key->trusted;}
 std::string Keys::trusted_filename(std::string_view id) const {

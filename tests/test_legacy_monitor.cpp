@@ -11,6 +11,80 @@
 #include <stdexcept>
 #include <thread>
 
+namespace {
+using namespace datapump::legacy;
+// Continuous nine-element prosign with independent timing, away from the
+// default carrier. Only PCM enters the monitor. Never use an audio device.
+std::vector<float> distress_pcm(unsigned rate) {
+    const auto dot=rate*60/1000;
+    std::vector<float> pcm(rate/2);
+    for(unsigned mark:{1,1,1,3,3,3,1,1,1}) {
+        for(unsigned i=0;i<mark*dot;++i)
+            pcm.push_back(static_cast<float>(.35*std::sin(2*std::numbers::pi*983.25*pcm.size()/rate)));
+        pcm.resize(pcm.size()+dot);
+    }
+    pcm.resize(3*rate);
+    return pcm;
+}
+void historical_sos(unsigned rate) {
+    using namespace std::chrono_literals;
+    Monitor monitor;
+    monitor.configure(true,2,false);
+    const auto observe=monitor.observer();
+    observe({},rate);
+    const auto segment=monitor.poll().segment;
+    const auto pcm=distress_pcm(rate);
+    std::vector<SosMatch> hits;
+    const auto wait=[&](auto done) {
+        const auto deadline=std::chrono::steady_clock::now()+5s;
+        for(;;) {
+            const auto status=monitor.poll();
+            if(status.loss)throw std::runtime_error("SOS capture loss - "+status.status);
+            for(const auto& d:status.detections)if(d.sos) {
+                if(status.segment!=segment||d.observation||d.time||d.text!="SOS"||
+                   d.config.mode!=Mode::morse||d.config.carrier_hz!=d.sos->carrier_hz||
+                   d.sample_end!=d.sos->sample_end||std::abs(d.config.carrier_hz-983.25)>12)
+                    throw std::runtime_error("SOS lost its source segment, carrier or classification");
+                hits.push_back(*d.sos);
+            }
+            if(done(status))return;
+            if(std::chrono::steady_clock::now()>deadline)throw std::runtime_error("SOS history timeout - "+status.status);
+            std::this_thread::sleep_for(1ms);
+        }
+    };
+    const auto feed=[&](unsigned prior) {
+        for(unsigned i=0;i<3;++i) {
+            observe(std::span(pcm).subspan(i*rate,rate),rate);
+            wait([&](const auto& status) {
+                if(status.segment!=segment)throw std::runtime_error("SOS toggle changed capture continuity");
+                return status.sample_end+128>=(prior+i+1)*sample_rate;
+            });
+        }
+    };
+    feed(0);
+    if(!hits.empty())throw std::runtime_error("SOS search was enabled by default");
+    monitor.sos_search(true);
+    // No additional PCM to wake the worker, and the last mark is already
+    // outside the display snapshot. Its timestamp must remain historical.
+    wait([&](const auto&){return !hits.empty();});
+    monitor.sos_search(false);
+    feed(3);
+    if(hits.size()!=1)throw std::runtime_error("Disabled SOS search emitted a result");
+    monitor.discard_detections();
+    monitor.sos_search(true);
+    feed(6);
+    observe({},0);
+    wait([&](const auto& status){return status.segment>segment&&!status.active;});
+    if(hits.size()!=2)throw std::runtime_error("SOS search replayed cleared audio or missed a later call");
+    for(unsigned i=0;i<2;++i) {
+        const double start=(6*i+.5)*sample_rate;
+        if(std::abs(hits[i].sample_begin-start)>.06*sample_rate||
+           std::abs(hits[i].sample_end-(start+23*.06*sample_rate))>.06*sample_rate)
+            throw std::runtime_error("SOS search reset or shifted the original 8 kHz sample clock");
+    }
+}
+}
+
 #ifndef DATAPUMP_LEGACY_MONITOR_NATIVE
 #include "legacy_wwv_fixture.hpp"
 // Substitute the chat and FT receivers only. The radio observation bank,
@@ -138,6 +212,35 @@ void clear_deliveries() {
     const auto resumed=monitor.poll();
     check(resumed.detections.size()==1&&resumed.segment==cleared.segment&&!resumed.loss,
           "Clear interrupted monitor reception or replayed a cleared segment");
+    close(monitor);
+}
+void sos_delivery_boundaries() {
+    fixture::reset();Monitor monitor;monitor.configure(true,1,false);
+    const auto observe=monitor.observer();
+    const auto pcm=distress_pcm(sample_rate);
+    const auto first=std::span(pcm).first(pcm.size()/2),last=std::span(pcm).last(pcm.size()/2);
+    // Start a new physical segment between the long marks. A detector
+    // retaining the first half across this boundary would see a complete call.
+    observe(first,sample_rate);monitor.poll();
+    until([&]{return monitor.poll().sample_end==first.size();});
+    monitor.retune();monitor.sos_search(true);
+    observe(last,sample_rate);observe({},0);
+    until([&]{return fixture::samples==pcm.size()&&!fixture::browsers;});
+    for(const auto& d:monitor.poll().detections)
+        check(!d.sos,"SOS history joined marks across a retune");
+    // Drain a complete call before polling. Turning search off must revoke
+    // the queued SOS alone, retaining ordinary text from the same segment.
+    observe(first,sample_rate);
+    until([&]{return fixture::samples==pcm.size()+first.size();});
+    observe(last,sample_rate);observe({},0);
+    until([&]{return fixture::samples==2*pcm.size()&&!fixture::browsers;});
+    monitor.sos_search(false);
+    bool chat=false;
+    for(const auto& d:monitor.poll().detections) {
+        check(!d.sos,"Disabled SOS search delivered a pending result");
+        chat|=d.text=="DPF1.literal\n";
+    }
+    check(chat,"Disabling SOS search discarded unrelated messages");
     close(monitor);
 }
 void clean_end_drains_admitted_pcm() {
@@ -343,6 +446,8 @@ int main() {
         run("lifecycle",lifecycle_and_drain);
         run("gap deliveries",published_text_survives_gap);
         run("clear deliveries",clear_deliveries);
+        run("SOS history",[]{fixture::reset();historical_sos(sample_rate);});
+        run("SOS boundaries",sos_delivery_boundaries);
         run("clean end drain",clean_end_drains_admitted_pcm);
         run("resampling",resampled_audio);
         run("broadcast time",broadcast_times);
@@ -362,6 +467,7 @@ int main() {
 using namespace datapump::legacy;
 int main() {
     try {
+        historical_sos(16000);
         const Config first{Mode::bpsk31,737.25},second{Mode::bpsk125,2813.6};
         const std::string alpha="CQ monitor alpha 123\n",beta="CQ monitor beta 456\n";
         const auto make=[](Config config,const std::string& text) {

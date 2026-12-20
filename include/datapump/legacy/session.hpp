@@ -3,6 +3,7 @@
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/monitor.hpp"
 #include <memory>
+#include <optional>
 #include "datapump/legacy/auth.hpp"
 namespace datapump::legacy {
 struct SignedTransmission {
@@ -35,6 +36,9 @@ struct TextEvent {
     // End of the block supplied to the tuned decoder, on the same
     // continuous 8 kHz clock as the spectrum. Zero denotes no sample date.
     std::uint64_t sample_end=0;
+    // Locally measured pattern, supplied by the monitor for presentation.
+    // No received text or key contributes to a distress label.
+    std::optional<SosMatch> sos={};
 };
 struct Snapshot {
     bool active=false,listening=false,transmitting=false;

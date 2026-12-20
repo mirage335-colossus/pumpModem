@@ -50,14 +50,15 @@ void styled_text_presentation() {
     control.placement={0,0,0,0,600,90};
     ui::OverlayDefinition overlay;overlay.controls={control};app.show_overlay(overlay);
     auto& state=const_cast<ui::FieldState&>(app.field(control.field));
-    state.text="plain signed unsigned";
-    state.spans={{6,12,"public-id",false},{13,21,"",false}};
+    state.text="plain signed unsigned SOS";
+    state.spans={{6,12,"public-id",false},{13,21,"",false},{22,25,"",false,true}};
     terminal::Session session(app);session.resize({100,40,{1,1}});
     check(find(session,"plain ").tone==terminal::Tone::normal,"Unmarked text acquired a signature");
     const auto& signed_text=find(session,"signed");
     check(signed_text.tone==terminal::Tone::authenticated&&signed_text.bold,"Authenticated text lost its presentation");
     check(find(session," ").tone==terminal::Tone::normal,"Span separator changed presentation");
     check(find(session,"unsigned").tone==terminal::Tone::unsigned_message,"Unsigned text acquired authentication");
+    check(find(session,"SOS").tone==terminal::Tone::sos,"SOS was treated as ordinary or authenticated traffic");
     app.close();
 }
 void disabled_editor_presentation() {

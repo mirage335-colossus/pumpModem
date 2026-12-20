@@ -347,11 +347,13 @@ public:
         for(const auto& span:spans_) {
             const auto begin=std::min(span.begin,styles.size()),end=std::min(span.end,styles.size());
             if(begin>=end)continue;
-            std::fill(styles.begin()+static_cast<std::ptrdiff_t>(begin),styles.begin()+static_cast<std::ptrdiff_t>(end),span.key.empty()?'B':'C');
+            const char style=span.sos?'D':span.key.empty()?'B':'C';
+            std::fill(styles.begin()+static_cast<std::ptrdiff_t>(begin),styles.begin()+static_cast<std::ptrdiff_t>(end),style);
         }
         style_table_[0]={theme::fltk_color(theme::WidgetRole::data),textfont(),textsize(),0,theme::fltk_color(theme::auth_background)};
         style_table_[1]={theme::fltk_color(theme::unsigned_text),textfont(),textsize(),Fl_Text_Display::ATTR_BGCOLOR,theme::fltk_color(theme::auth_background)};
         style_table_[2]={theme::fltk_color(theme::auth_text),textfont(),textsize(),Fl_Text_Display::ATTR_BGCOLOR,theme::fltk_color(theme::auth_background)};
+        style_table_[3]={theme::fltk_color(theme::sos_text),textfont(),textsize(),Fl_Text_Display::ATTR_BGCOLOR,theme::fltk_color(theme::auth_background)};
         // Install matching lengths before FLTK measures wrapping or requests
         // style bytes while redisplaying the new transcript.
         style_buffer_.text(styles.c_str());
@@ -415,7 +417,7 @@ private:
             fl_push_clip(text_area.x,text_area.y,text_area.w,text_area.h);
             fl_font(textfont(),textsize());
             for(const auto& span:spans_) {
-                if(span.key.empty())continue;
+                if(span.sos||span.key.empty())continue;
                 const int begin=std::max(mFirstChar,static_cast<int>(std::min(span.begin,static_cast<std::size_t>(buffer_.length()))));
                 const int end=std::min(mLastChar+1,static_cast<int>(std::min(span.end,static_cast<std::size_t>(buffer_.length()))));
                 for(int position=begin;position<end;) {
@@ -445,7 +447,7 @@ private:
     }
     Fl_Text_Buffer buffer_;
     Fl_Text_Buffer style_buffer_;
-    std::array<Fl_Text_Display::Style_Table_Entry,3> style_table_{};
+    std::array<Fl_Text_Display::Style_Table_Entry,4> style_table_{};
     std::vector<ui::TextSpan> spans_;
     bool styled_=false;
     int style_size_=0;

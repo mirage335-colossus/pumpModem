@@ -270,6 +270,7 @@ struct Bridge::Impl {
         if(c.styled_text) {
             out<<",\"textPalette\":{\"authenticated\":"<<json_string(css_rgb(theme::auth_text))
                <<",\"unsigned\":"<<json_string(css_rgb(theme::unsigned_text))
+               <<",\"sos\":"<<json_string(css_rgb(theme::sos_text))
                <<",\"background\":"<<json_string(css_rgb(theme::auth_background))
                <<",\"outline\":"<<json_string(css_rgb(theme::auth_outline))<<"},\"spans\":[";
             bool first_span=true;
@@ -278,8 +279,9 @@ struct Bridge::Impl {
                 if(!first_span)out<<',';
                 first_span=false;
                 out<<"{\"begin\":"<<span.begin<<",\"end\":"<<span.end
-                   <<",\"authenticated\":"<<(!span.key.empty()?"true":"false")
-                   <<",\"transmitted\":"<<(span.transmitted?"true":"false")<<'}';
+                   <<",\"authenticated\":"<<(!span.sos&&!span.key.empty()?"true":"false")
+                   <<",\"transmitted\":"<<(span.transmitted?"true":"false")
+                   <<",\"sos\":"<<(span.sos?"true":"false")<<'}';
             }
             out<<']';
         }

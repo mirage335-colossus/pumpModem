@@ -61,6 +61,7 @@ void legacy_compact_geometry() {
           "Legacy window defaults or minimum size changed");
     for(const auto size:{Rect{0,0,legacy_min_width,legacy_min_height},
                          Rect{0,0,legacy_default_width,legacy_default_height},
+                         Rect{0,0,1109,760},Rect{0,0,1110,760},
                          Rect{0,0,1244,800},
                          Rect{0,0,1920,1080}}) {
         const DesktopLayout layout(size.w,size.h);
@@ -111,7 +112,7 @@ void legacy_compact_geometry() {
                              Slot::legacy_waterfall,Slot::legacy_device,Slot::legacy_squelch,
                              Slot::legacy_status,Slot::legacy_volume,Slot::legacy_exclusive,
                              Slot::legacy_callsign,Slot::legacy_signature,Slot::legacy_receive_keys,
-                             Slot::legacy_historical_search,Slot::legacy_send_key,Slot::legacy_send_selected,
+                             Slot::legacy_historical_search,Slot::legacy_sos_search,Slot::legacy_send_key,Slot::legacy_send_selected,
                              Slot::legacy_hide_messages,Slot::legacy_block_unsigned,Slot::legacy_monitor,
                              Slot::legacy_hovered_key,Slot::legacy_quarantine_key,
                              Slot::legacy_keys_directory,Slot::legacy_open_keys,Slot::legacy_identity,
@@ -222,6 +223,20 @@ void legacy_compact_geometry() {
         check(profile.w>=185&&profile.x+profile.w<carrier.x&&carrier.x+carrier.w<shift.x&&
               shift.y==carrier.y&&shift.w>=125&&shift.x+shift.w<send.x,
               "Legacy modulation, carrier, RF shift and send controls overlap");
+        const std::array options{layout[Slot::legacy_signature],layout[Slot::legacy_receive_keys],
+            layout[Slot::legacy_historical_search],layout[Slot::legacy_sos_search]};
+        const auto call=layout[Slot::legacy_callsign];
+        for(std::size_t i=0;i<options.size();++i) {
+            const auto r=options[i];
+            check(r.x>call.x+call.w&&r.x+r.w<=size.w-margin&&r.y>send.y+send.h&&
+                  r.y+r.h<layout[Slot::legacy_monitor].y&&(i<2||r.w>=250),
+                  "Legacy key and historical search checkboxes need room for their captions");
+            for(std::size_t j=0;j<i;++j) {
+                const auto p=options[j];
+                check(r.x>p.x+p.w||p.x>r.x+r.w||r.y>p.y+p.h||p.y>r.y+r.h,
+                      "Legacy key and historical search checkboxes overlap");
+            }
+        }
     }
 }
 void fast_responsive_geometry() {

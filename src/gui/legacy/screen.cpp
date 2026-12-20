@@ -28,7 +28,7 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_suite_received);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_sos_search);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
@@ -56,10 +56,14 @@ const std::vector<Control>& screen() {
             "Allow verified Legacy key announcements and endorsements to be considered for import."),
         placed(Kind::toggle,Field::legacy_historical_search,"FT8 / FT4 historical search",Slot::legacy_historical_search,Page::console,
             "Re-examine retained observations for weaker standard signals. Deep searches can increase false decodes."),
+        placed(Kind::toggle,Field::legacy_sos_search,"Morse SOS historical search",Slot::legacy_sos_search,Page::console,
+            "Search recent and incoming audio for the Morse SOS rhythm. Combine weak repeats on the same carrier. "
+            "White detections are unverified and remain visible with Block Unsigned. False alarms are possible. "
+            "The signed dB value estimates SNR against noise and interference across the full audio band."),
         action(Command::legacy_hide_messages,"Hide Messages",Slot::legacy_hide_messages,Page::console,
             "Hide decoded text overlays while keeping the spectrum visible."),
         action(Command::legacy_block_unsigned,"Block Unsigned",Slot::legacy_block_unsigned,Page::console,
-            "Hide messages without an accepted Legacy signature. The spectrum remains visible."),
+            "Hide messages without an accepted Legacy signature. Possible Morse SOS detections and the spectrum remain visible."),
         action(Command::legacy_monitor,"Open Legacy Monitor Window",Slot::legacy_monitor,Page::console,
             "Keep monitoring available while another modem is selected."),
         action(Command::legacy_send_selected,"Transmit Signed Selected Public Keys",Slot::legacy_send_selected),
@@ -79,7 +83,7 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::bitmap,Field::count,"Waterfall",Slot::legacy_waterfall);c.bitmap=Bitmap::legacy_waterfall;
             c.pointer_coordinates=true;
             c.wheel_up=Command::legacy_wheel_newer;c.wheel_down=Command::legacy_wheel_older;
-            c.help="Click a blue check to replay its message. Click the words to tune. Scroll to stop replay or choose Live to catch up immediately. Time, beacon and squelch labels are receive-only.";return c;}(),
+            c.help="Click a blue check or a white SOS signal-to-noise estimate to replay the message. Click the words to tune. Scroll to stop replay or choose Live to catch up immediately. Time, beacon and squelch labels are receive-only.";return c;}(),
         [] {auto c=placed(Kind::scrollbar,Field::legacy_history_scroll,"Waterfall history",Slot::legacy_history_scroll,
                 Page::console,"Drag down for older audio. Return to the top to follow live audio.");
             c.hide_label=true;c.prominent_scrollbar=true;c.purpose=ControlPurpose::presentation;
@@ -95,6 +99,7 @@ const std::vector<Control>& screen() {
         placed(Kind::label,Field::legacy_duration,"",Slot::legacy_duration,Page::console,
             "Approximate airtime. Signed drafts include estimated signature and error correction. FT slot waiting is additional."),
         [] {auto c=placed(Kind::text,Field::legacy_hovered_key,"Last hovered public key",Slot::legacy_hovered_key);
+            c.help="Hover over a verified message for the public key filename. SOS identifies an unverified Morse pattern and has no key.";
             c.read_only=true;c.byte_limit=256;return c;}(),
         action(Command::legacy_quarantine_key,"Quarantine Public Key",Slot::legacy_quarantine_key,Page::console,
             "Move the displayed public key and keys trusted exclusively through it into .quarantine. Keys with private counterparts are protected."),

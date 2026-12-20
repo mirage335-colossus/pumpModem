@@ -46,6 +46,9 @@ struct Input {
     std::uint32_t rate=0;
     std::uint64_t segment=0;
     std::chrono::steady_clock::time_point captured{};
+    // A block admitted before Clear received must not repopulate SOS history
+    // when the worker catches up. Other decoders still consume its audio.
+    std::uint64_t sos_clear=0;
 };
 // Relate the decoders' common sample clock to capture, never to the time
 // at which the worker or GUI happens to consume a completed frame.
@@ -133,6 +136,9 @@ struct State {
     std::atomic<std::uint64_t> configuration=1;
     std::atomic<unsigned> squelch=1;
     std::atomic<bool> historical=false;
+    // Odd requests enable the search. Unlike FT settings, these revisions
+    // leave the capture segment and the other decoders untouched.
+    std::atomic<std::uint64_t> sos_request=0,sos_clear=0;
     std::atomic<TimePreset> time_preset=TimePreset::automatic;
     std::atomic<bool> enabled=false,closing=false,running=false,input_lost=false,faulted=false;
     std::atomic<std::uint64_t> segment=1,minimum_valid_segment=1;
@@ -174,6 +180,7 @@ struct State {
     }
     void observe(std::span<const float> pcm,std::uint32_t rate,std::chrono::steady_clock::time_point captured) noexcept {
         if(!enabled.load(std::memory_order_acquire)||closing.load(std::memory_order_relaxed)||faulted.load(std::memory_order_relaxed))return;
+        const auto clear=sos_clear.load(std::memory_order_acquire);
         // Ordinary observer callbacks are serial under the single audio-owner
         // contract. Fail visibly if a provider violates that contract.
         if(producer_busy.test_and_set(std::memory_order_acquire)) {
@@ -218,7 +225,7 @@ struct State {
                write-head.load(std::memory_order_acquire)>=input.size()) {
                 invalidate(Reason::input_loss);changed.notify_all();return;
             }
-            Input next{std::vector<float>(pcm.begin(),pcm.end()),rate,segment.load(std::memory_order_acquire),captured};
+            Input next{std::vector<float>(pcm.begin(),pcm.end()),rate,segment.load(std::memory_order_acquire),captured,clear};
             input[write%input.size()]=std::move(next);
             queued_samples.fetch_add(pcm.size(),std::memory_order_relaxed);
             tail.store(write+1,std::memory_order_release);changed.notify_all();
@@ -227,16 +234,18 @@ struct State {
         }
     }
     void detection(std::uint64_t epoch,Config config,std::string_view text,bool observation=false,
-                   std::optional<TimeFix> time={},std::uint64_t sample_end=0) {
+                   std::optional<TimeFix> time={},std::uint64_t sample_end=0,
+                   std::optional<SosMatch> sos={},std::uint64_t request=0,std::uint64_t clear=0) {
         if(text.empty()||!valid(epoch))return;
         std::lock_guard lock(output_mutex);
         if(!enabled.load(std::memory_order_acquire)||closing.load(std::memory_order_relaxed)||!valid(epoch))return;
+        if(sos&&(request!=sos_request.load()||clear!=sos_clear.load()||!(request&1)))return;
         sync_output(epoch);
         if(text.size()>Monitor::text_queue_limit-retained_text||retained_events>=4096) {
             pending.clear();output.detections.clear();retained_text=retained_events=0;
             invalidate(Reason::text_loss);changed.notify_all();return;
         }
-        output.detections.push_back({config,std::string(text),observation,std::move(time),sample_end});
+        output.detections.push_back({config,std::string(text),observation,std::move(time),sample_end,sos});
         retained_text+=text.size();++retained_events;
     }
     // Publish the sample clock before processing this block. A decoder can
@@ -261,6 +270,42 @@ struct State {
             output.recent_samples.insert(output.recent_samples.end(),pcm.begin(),pcm.end());
         }
         ++output.audio_revision;
+    }
+};
+
+// Worker-owned, scoped to a single continuous segment. Each search quantum
+// returns to the input queue before looking further back in history.
+struct SosHistory {
+    State& state;
+    std::uint64_t request=0,clear=0;
+    bool more=false;
+    SosSearch search;
+    SosHistory(State& owner,std::uint64_t epoch,unsigned level)
+        :state(owner),search([this,epoch,level](const SosMatch& match) {
+            state.detection(epoch,{Mode::morse,match.carrier_hz,level},"SOS",false,{},
+                            match.sample_end,match,request,clear);
+        }) {}
+    bool changed() const {
+        return request!=state.sos_request.load()||clear!=state.sos_clear.load();
+    }
+    void push(std::span<const float> pcm,std::uint64_t admitted) {
+        // Pre-clear blocks advance the sample clock, then step() drops
+        // their audio before searching. Never drop a post-clear block.
+        if(admitted!=clear) {search.clear();clear=admitted;}
+        search.push(pcm);more=true;
+    }
+    bool step() {
+        if(!more&&!changed())return false;
+        const auto revision=state.sos_clear.load();
+        if(revision!=clear) {search.clear();clear=revision;}
+        const auto desired=state.sos_request.load();
+        if(desired!=request) {
+            if(request&1)search.enable(false);
+            request=desired;
+            if(request&1)search.enable(true);
+        }
+        more=(request&1)&&search.step();
+        return more;
     }
 };
 }
@@ -296,6 +341,7 @@ struct Monitor::Impl {
                 std::unique_ptr<SignalBrowser> browser;
                 std::unique_ptr<FtxBrowser> ftx;
                 std::unique_ptr<RadioSignals> radio;
+                std::unique_ptr<SosHistory> sos;
                 std::unique_ptr<audio::Resampler> resampler;
                 std::uint64_t local_segment=0;
                 std::uint32_t local_rate=0;
@@ -307,15 +353,16 @@ struct Monitor::Impl {
                         if(!s->pop(next)) {
                             if(!s->valid(local_segment)) {
                                 local_segment=s->minimum_valid_segment.load(std::memory_order_acquire);
-                                browser.reset();ftx.reset();radio.reset();resampler.reset();local_rate=0;
+                                browser.reset();ftx.reset();radio.reset();sos.reset();resampler.reset();local_rate=0;
                             }
+                            if(sos&&sos->step())continue;
                             std::unique_lock lock(s->wait_mutex);
                             // Producer notification needs no mutex. The short
                             // timed wait also closes its check/wait wake race.
                             s->changed.wait_for(lock,stop,std::chrono::milliseconds(10),[&] {
                                 return !s->enabled.load()||s->closing.load()||
                                     s->head.load(std::memory_order_acquire)!=s->tail.load(std::memory_order_acquire)||
-                                    !s->valid(local_segment);
+                                    !s->valid(local_segment)||(sos&&sos->changed());
                             });
                             if(!s->enabled.load()||s->closing.load())break;
                             continue;
@@ -324,15 +371,18 @@ struct Monitor::Impl {
                         const auto historical=s->historical.load(std::memory_order_acquire);
                         if(!s->valid(next.segment))continue;
                         if(next.samples.empty()) {
-                            if(!next.rate&&browser)browser->flush();
-                            browser.reset();ftx.reset();radio.reset();resampler.reset();local_rate=next.rate;local_segment=next.segment;
+                            if(!next.rate&&browser) {
+                                browser->flush();
+                                while(!stop.stop_requested()&&s->valid(local_segment)&&sos->step())execution::checkpoint();
+                            }
+                            browser.reset();ftx.reset();radio.reset();sos.reset();resampler.reset();local_rate=next.rate;local_segment=next.segment;
                             std::lock_guard lock(s->output_mutex);
                             s->sync_output(local_segment);s->output.active=false;
                             s->output.status=reason_text(next.rate?Reason::stream_start:Reason::stream_end);
                             continue;
                         }
                         if(next.segment!=local_segment||next.rate!=local_rate) {
-                            browser.reset();ftx.reset();radio.reset();resampler.reset();local_rate=next.rate;local_segment=next.segment;
+                            browser.reset();ftx.reset();radio.reset();sos.reset();resampler.reset();local_rate=next.rate;local_segment=next.segment;
                         }
                         if(std::any_of(next.samples.begin(),next.samples.end(),[](float sample){return !std::isfinite(sample);})) {
                             s->invalidate(Reason::input_loss);continue;
@@ -345,6 +395,7 @@ struct Monitor::Impl {
                             };
                             browser=std::make_unique<SignalBrowser>(level,SignalBrowser::Callback{},timed);
                             ftx=std::make_unique<FtxBrowser>(historical,decoded);
+                            sos=std::make_unique<SosHistory>(*s,epoch,level);
                             radio=std::make_unique<RadioSignals>([s,epoch](double hz,std::string_view label,std::optional<TimeFix> time){
                                 Config location;location.carrier_hz=hz;
                                 s->detection(epoch,location,label,true,std::move(time));
@@ -361,6 +412,7 @@ struct Monitor::Impl {
                                 if(stop.stop_requested()||!s->valid(local_segment))break;
                                 ftx->push(part);
                                 radio->push(part);
+                                sos->push(part,next.sos_clear);
                                 s->audio(local_segment,part,browser->overloaded());pcm=pcm.subspan(part.size());
                             }
                         };
@@ -379,6 +431,7 @@ struct Monitor::Impl {
                                 if(source.empty()&&progress.produced<converted.size())break;
                             }
                         }
+                        if(!stop.stop_requested()&&s->valid(local_segment))sos->step();
                     }
                 }catch(const std::exception& e) {
                     {std::lock_guard lock(s->output_mutex);s->error=e.what();}
@@ -404,12 +457,33 @@ Monitor::TimedObserver Monitor::timed_observer() const {
         if(auto state=weak.lock())state->observe(pcm,rate,end);
     };
 }
+void Monitor::sos_search(bool enabled) {
+    auto& s=*impl_->state;
+    std::lock_guard lock(s.output_mutex);
+    if(s.closing.load()||bool(s.sos_request.load()&1)==enabled)return;
+    ++s.sos_request;
+    if(!enabled) {
+        // Serialize with publication, including the pending old segments.
+        // The revision check also rejects a result still in flight.
+        const auto remove=[&](const Detection& event) {
+            if(!event.sos)return false;
+            s.retained_text-=event.text.size();--s.retained_events;
+            return true;
+        };
+        std::erase_if(s.output.detections,remove);
+        for(auto& delivery:s.pending)std::erase_if(delivery.detections,remove);
+        std::erase_if(s.pending,[](const Delivery& delivery){return delivery.detections.empty();});
+    }
+    s.changed.notify_all();
+}
 void Monitor::discard_detections() {
     auto& s=*impl_->state;
     std::lock_guard lock(s.output_mutex);
     s.pending.clear();
     s.output.detections.clear();
     s.retained_text=s.retained_events=0;
+    ++s.sos_clear;
+    s.changed.notify_all();
 }
 void Monitor::retune(TimePreset preset) {
     auto& s=*impl_->state;

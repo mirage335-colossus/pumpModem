@@ -2,8 +2,10 @@
 #include "../ui_contract.hpp"
 #include "../text_policy.hpp"
 #include "datapump/legacy/session.hpp"
+#include "datapump/legacy/sos.hpp"
 #include "datapump/received_text.hpp"
 #include <algorithm>
+#include <cmath>
 #include <string>
 namespace datapump::gui::legacy_ui {
 // Session event serials preserve RX/TX order and survive bounded history trims.
@@ -48,6 +50,16 @@ public:
                 // Received bytes never enter the UTF-8 decoder or a native
                 // editor. Keep only the two bounded ASCII presentations.
                 if(!pending_.empty()) {append_transmitted("\xEF\xBF\xBD");pending_.clear();}
+                if(event.sos) {
+                    // Render only local measurements. The sign of the SNR
+                    // belongs to the UI, never to an unfiltered wire string.
+                    const auto& match=*event.sos;
+                    const auto label="\nMorse "+std::to_string(std::lround(match.carrier_hz))+
+                        " Hz  SOS "+legacy::sos_snr_label(match.snr_db)+"\n";
+                    span(false,{},label.size(),0,true);
+                    restricted_transcript_+=label;shellcode_transcript_+=label;
+                    changed=true;continue;
+                }
                 if(event.record&&event.key.empty()&&continue_record(event.record,event.text)) {
                     changed=true;continue;
                 }
@@ -121,6 +133,7 @@ private:
         std::string key;
         bool transmitted;
         std::uint64_t record;
+        bool sos;
     };
     std::vector<Segment> spans_;
     bool block_unsigned_=false;
@@ -139,24 +152,25 @@ private:
         for(auto it=at.base();it!=spans_.end();++it) {it->begin+=text.size();it->end+=text.size();}
         return true;
     }
-    void span(bool sent,const std::string& key,std::size_t count,std::uint64_t record=0) {
+    void span(bool sent,const std::string& key,std::size_t count,std::uint64_t record=0,bool sos=false) {
         if(!count)return;
         const auto start=restricted_transcript_.size();
-        if(!spans_.empty()&&spans_.back().key==key&&spans_.back().transmitted==sent&&spans_.back().record==record)
+        if(!spans_.empty()&&spans_.back().key==key&&spans_.back().transmitted==sent&&
+           spans_.back().record==record&&spans_.back().sos==sos)
             spans_.back().end+=count;
-        else spans_.push_back({start,start+count,key,sent,record});
+        else spans_.push_back({start,start+count,key,sent,record,sos});
     }
     void render(ui::FieldState& transcript) {
         const auto& source=shellcode_mode_?shellcode_transcript_:restricted_transcript_;
         transcript.text.clear();transcript.spans.clear();
         for(const auto& item:spans_) {
-            if(block_unsigned_&&!item.transmitted&&item.key.empty())continue;
+            if(block_unsigned_&&!item.transmitted&&item.key.empty()&&!item.sos)continue;
             const auto begin=transcript.text.size();
             transcript.text.append(source,item.begin,item.end-item.begin);
             if(!transcript.spans.empty()&&transcript.spans.back().key==item.key&&
-               transcript.spans.back().transmitted==item.transmitted)
+               transcript.spans.back().transmitted==item.transmitted&&transcript.spans.back().sos==item.sos)
                 transcript.spans.back().end=transcript.text.size();
-            else transcript.spans.push_back({begin,transcript.text.size(),item.key,item.transmitted});
+            else transcript.spans.push_back({begin,transcript.text.size(),item.key,item.transmitted,item.sos});
         }
         ++transcript.text_cursor_end_revision;
     }

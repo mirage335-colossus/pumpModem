@@ -261,6 +261,7 @@ private:
             if(primitive.tone==Tone::authenticated)color=9;
             if(primitive.tone==Tone::unsigned_message)color=6;
         }
+        if(primitive.tone==Tone::sos)color=15;
         if(!primitive.enabled||primitive.tone==Tone::muted)color=8;
         if(!colors_&&primitive.tone==Tone::discouraged)color=8;
         if((primitive.focused||primitive.bold)&&primitive.tone!=Tone::discouraged)color|=8;

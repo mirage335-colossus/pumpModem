@@ -106,9 +106,9 @@ confirm remote reception.
 
 **Hide Messages** hides the labels while leaving the spectrum visible.
 **Block Unsigned** hides unverified received chat, map reports and labels, including FT and
-Morse. It preserves your outgoing text and the underlying receiver work.
+ordinary Morse. It preserves possible Morse SOS alerts, your outgoing text and the underlying receiver work.
 Turning the option off restores retained text. Accepted signatures use blue
-`#0072B2` on black with a white outline. Other messages use orange `#D55E00`
+`#0072B2` on black with a white outline. Ordinary unsigned messages use orange `#D55E00`
 on black with no outline. The terminal uses an additional underline cue where
 glyph outlines are unavailable. Hover over authenticated chat or a waterfall
 label to read and copy its public key's short filename. The last identified
@@ -128,6 +128,42 @@ framebuffer adapters use a monitor view with a return action. In these
 two views, Tab to the scrollbar and use Up/Down for individual rows,
 Page Up/Page Down for pages, Home for live and End for the oldest view.
 The browser does not get host filesystem access for Legacy keys.
+
+## Look for a Morse SOS
+
+Select **Morse SOS historical search** on **Console** to check up to
+4 minutes 22 seconds of uninterrupted receiver audio, then keep checking
+as new audio arrives. It starts off. You can leave the modem tuned to a
+different mode or frequency. The detached monitor can also listen while
+Fast or Matrix owns the input. Turning the search off leaves existing
+results visible. Turning it back on resumes with unexamined audio.
+**Clear received** discards the search history and results and leaves the
+checkbox as set. Starting a new capture, retuning or losing input starts
+a new history.
+
+A **white SOS** marks a possible call. The deep search looks directly for
+the keyed tone and gaps of the continuous nine-mark signal or separately
+keyed S O S. It can combine weak repetitions at a similar speed on the same
+carrier even when no single copy would trigger an alert. A combined result
+marks the most recent contributing call. Its time, frequency and dB reading
+refer to that copy. Strong calls can still appear separately.
+
+The receiver cannot determine intent, identity or whether help is needed.
+Practice audio picked up by a microphone can match. Noise and similar
+patterns can cause false alerts. Weak, irregular or widely separated
+calls can be missed. Listen to the channel and check the surrounding traffic.
+
+In the transcript and **Read labels**, look for the audio frequency and
+a signed SNR such as `-12dB`. On the waterfall the white dB badge takes
+the place of a blue check. Click the badge to review the signal in the
+waterfall or click **SOS** to tune. Hovering shows `SOS` in the public key
+field and disables key quarantine. No key or trusted identity is assigned.
+
+The [SNR estimate](legacy-morse.md#historical-sos-search) compares key-down
+tone power with the rest of the full 0–4 kHz audio band. Other stations,
+receiver filtering and gain control can affect the reading. Keep receiver
+settings consistent when comparing antenna orientations. The display does
+not calculate a bearing.
 
 ## Calling frequencies and receive-only signals
 

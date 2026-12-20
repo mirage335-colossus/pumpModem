@@ -51,6 +51,7 @@ theme::Rgb foreground(surface::Tone tone,bool color,bool enabled) {
     case surface::Tone::discouraged:return theme::discouraged_rgb(color);
     case surface::Tone::authenticated:return color?theme::auth_text:theme::grayscale(theme::text);
     case surface::Tone::unsigned_message:return color?theme::unsigned_text:theme::grayscale(theme::muted);
+    case surface::Tone::sos:return theme::sos_text;
     case surface::Tone::inverse:return theme::grayscale(theme::background);
     case surface::Tone::normal:return theme::text_rgb(color);
     }

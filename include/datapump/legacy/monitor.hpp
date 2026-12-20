@@ -3,6 +3,7 @@
 #include "datapump/legacy/modem.hpp"
 #include "datapump/legacy/clock.hpp"
 #include "datapump/legacy/frequencies.hpp"
+#include "datapump/legacy/sos.hpp"
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -20,6 +21,8 @@ struct Detection {
     std::optional<TimeFix> time={};
     // End index on the segment's 8 kHz input clock. Zero means unavailable.
     std::uint64_t sample_end=0;
+    // An acoustic pattern match, independent of chat and authentication.
+    std::optional<SosMatch> sos={};
 };
 struct MonitorSnapshot {
     // Fresh incremental text only. Each poll consumes one segment's events.
@@ -68,7 +71,11 @@ public:
     TimedObserver timed_observer() const;
     // The dial or mode changed without the audio device being reopened.
     void retune(TimePreset preset=TimePreset::automatic);
-    // Drop unpublished display events without resetting capture or demodulators.
+    // Search this capture's retained 8 kHz history, then new input. Off by
+    // default. Changing this setting does not interrupt ordinary reception.
+    void sos_search(bool enabled);
+    // Drop unpublished display events and SOS history without resetting
+    // capture or demodulators.
     void discard_detections();
     void configure(bool enabled,unsigned squelch,bool historical_search);
     MonitorSnapshot poll();

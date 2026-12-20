@@ -6,6 +6,7 @@
 #include "morse_suite.hpp"
 #include "morse_simulation.hpp"
 #include "datapump/legacy/practice.hpp"
+#include "datapump/legacy/sos.hpp"
 #include "datapump/legacy/fec.hpp"
 #include "datapump/received_text.hpp"
 #include "datapump/runtime.hpp"
@@ -98,17 +99,19 @@ struct Controller::Impl {
         auto messages=waterfall.retained_labels();
         for(auto it=messages.rbegin();it!=messages.rend();++it) {
             const auto& message=*it;
-            const auto filename=message.key.empty()?std::string{}:keys.trusted_filename(message.key);
-            if(blocked&&filename.empty())continue;
+            const bool sos=message.sos_snr_db.has_value();
+            const auto filename=sos||message.key.empty()?std::string{}:keys.trusted_filename(message.key);
+            if(blocked&&!sos&&filename.empty())continue;
             const auto heading=message.observation?"Receive only":std::string(legacy::mode_name(message.config.mode));
             const auto prefix=heading+" | "+std::to_string(std::lround(message.config.carrier_hz))+" Hz | "+
                 (filename.empty()?"Unverified":"Verified "+filename)+"\n";
+            const auto snr=sos?" "+legacy::sos_snr_label(*message.sos_snr_db):std::string{};
             constexpr std::size_t limit=512*1024;
-            if(prefix.size()+message.text.size()+2>limit-labels.text.size())break;
+            if(prefix.size()+message.text.size()+snr.size()+2>limit-labels.text.size())break;
             labels.text+=prefix;
             const auto begin=labels.text.size();
-            labels.text+=message.text;
-            if(begin<labels.text.size())labels.spans.push_back({begin,labels.text.size(),filename.empty()?std::string{}:message.key,false});
+            labels.text+=message.text;labels.text+=snr;
+            if(begin<labels.text.size())labels.spans.push_back({begin,labels.text.size(),filename.empty()?std::string{}:message.key,false,sos});
             labels.text+="\n\n";
         }
         if(labels.text.empty())labels.text="No visible waterfall labels.";
@@ -365,6 +368,7 @@ struct Controller::Impl {
         f(F::legacy_exclusive).enabled=edit&&audio::exclusive_supported();
         f(F::legacy_text).enabled=!closing;
         f(F::legacy_historical_search).enabled=edit;
+        f(F::legacy_sos_search).enabled=!closing;
         for(auto id:{F::legacy_frequencies,F::legacy_dial,F::legacy_sideband,F::legacy_shift_oscillator})
             f(id).enabled=edit;
         f(F::legacy_practice_device).enabled=edit&&!practice.audio_active()&&!suite_running;
@@ -745,6 +749,9 @@ void Controller::toggle(F field,bool value) {
     if(field==F::legacy_historical_search) {
         p.settings.config.historical_search=value;p.f(field).checked=value;p.configure_monitor();++p.revision;return;
     }
+    if(field==F::legacy_sos_search) {
+        p.monitor.sos_search(value);p.f(field).checked=value;++p.revision;return;
+    }
     if(field!=F::legacy_exclusive)return;
     p.settings.exclusive=value;p.f(field).checked=value;p.changed_settings();p.refresh();
 }
@@ -908,15 +915,18 @@ void Controller::pointer(unsigned x,unsigned y,unsigned width,unsigned height,bo
     const auto shown=std::ranges::find(p.presented,revision,&Waterfall::revision);
     if(shown==p.presented.end())return;
     const auto label=shown->hit(x,y,width,height);
-    if(label&&!label->key.empty()) {p.keys.hover(label->key);++p.revision;}
-    // Replay immediately moves the check away from the pointer. Keep the
+    if(label&&label->sos_snr_db) {p.keys.hover_sos();++p.revision;}
+    else if(label&&!label->key.empty()) {p.keys.hover(label->key);++p.revision;}
+    // Replay immediately moves the badge away from the pointer. Keep the
     // rest of that press from dragging the carrier on the new frame.
     if(click&&!dragging)p.check_pressed=label&&label->confirmation;
     if(dragging&&(p.check_pressed||(label&&label->confirmation)))return;
     if(click&&label&&label->confirmation) {
         // Resolve the mark in the painted frame, then find that exact
         // message in current history. A stale mark must never tune audio.
-        if(p.keys.trusted(label->key)&&p.waterfall.replay_verified(label->serial)) {
+        const bool started=label->sos_snr_db?p.waterfall.replay_sos(label->serial):
+            p.keys.trusted(label->key)&&p.waterfall.replay_verified(label->serial);
+        if(started) {
             p.history_state();++p.revision;
         }
         return;
@@ -940,8 +950,10 @@ void Controller::text_hover(std::size_t offset,std::uint64_t revision,F field) {
     if(field!=F::legacy_transcript&&field!=F::legacy_labels)return;
     auto& p=*impl_;const auto& transcript=p.f(field);
     if(p.closing||!transcript.visible||revision!=transcript.text_cursor_end_revision||offset>=transcript.text.size())return;
-    for(const auto& span:transcript.spans)if(offset>=span.begin&&offset<span.end&&!span.key.empty()) {
-        p.keys.hover(span.key);++p.revision;return;
+    for(const auto& span:transcript.spans)if(offset>=span.begin&&offset<span.end&&(span.sos||!span.key.empty())) {
+        if(span.sos)p.keys.hover_sos();
+        else p.keys.hover(span.key);
+        ++p.revision;return;
     }
 }
 const ui::FieldState& Controller::field(F field) const {return impl_->f(field);}

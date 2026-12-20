@@ -751,6 +751,75 @@ void observation_history() {
           "Waterfall history did not retain the newest bounded annotations");
 }
 
+void distress_history() {
+    legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
+    legacy_ui::Stations stations(fields);legacy_ui::Traffic traffic(keys,stations);
+    ui::FieldState transcript,draft,status;
+    const legacy::Config cw{legacy::Mode::morse,702},tuned{legacy::Mode::ft8,1500};
+    legacy::MonitorSnapshot monitor;monitor.segment=monitor.capture_segment=15;
+    monitor.detections={{cw,"SOS",false,{},16001}};
+    traffic.consume(monitor,tuned,true,7);
+    const auto original=traffic.annotations(false);
+    check(original.size()==1&&original[0].visible&&!original[0].sos_snr_db,
+          "Ordinary CW text impersonated a measured distress signal");
+
+    // A historical match arrives after the ordinary label has been displayed.
+    // Its attached string is deliberately unrelated and must never be used.
+    legacy::Detection alert{cw,"DE W1TEST QTH FN42\nDPL1.x\n",false,{},16000,
+                            legacy::SosMatch{4000,16000,700.1,-18}};
+    monitor.detections={alert,{tuned,"SOS +14dB"}};
+    traffic.consume(monitor,tuned,true,7);
+    traffic.present(transcript,draft,status,true);
+    const auto labels=traffic.annotations(false);
+    check(labels.size()==3&&labels[1].text=="SOS"&&labels[1].sos_snr_db==-18&&labels[1].key.empty()&&
+          labels[1].config.carrier_hz==700.1&&labels[1].visible&&!labels[1].observation&&
+          !labels[2].visible&&!labels[2].sos_snr_db&&labels[2].serial==original[0].serial,
+          "Historical SOS did not supersede just the matching unsigned label");
+    const auto& times=labels[1].arrivals;
+    check(times.size()==3&&times.front().segment==legacy_ui::AudioSegment{7}&&times.front().sample_end==4000&&
+          times.back().sample_end==16000&&times.back().end==3,
+          "Historical SOS lost the physical sample interval");
+    check(transcript.text.starts_with("\nMorse 700 Hz  SOS -18dB\n")&&transcript.text.ends_with("SOS _14dB\n")&&
+          transcript.spans.size()==2&&transcript.spans[0].sos&&transcript.spans[0].key.empty()&&
+          !transcript.spans[0].transmitted&&!transcript.spans[1].sos&&traffic.verification().empty()&&
+          traffic.receiving_status().empty()&&stations.empty()&&!keys.busy(),
+          "Acoustic alert promoted received bytes or entered authentication or map processing");
+    traffic.block_unsigned(true,transcript);
+    const auto filtered=traffic.annotations(false);
+    check(filtered[1].visible&&!filtered[0].visible&&!filtered[2].visible&&
+          transcript.text=="\nMorse 700 Hz  SOS -18dB\n"&&transcript.spans.size()==1&&
+          !traffic.annotations(true)[1].visible,"Filtering concealed the alert or exposed other unsigned traffic");
+    traffic.block_unsigned(false,transcript);
+    monitor.detections={{cw," DE TEST\n",false,{},23000}};
+    traffic.consume(monitor,tuned,true,7);
+    const auto extended=traffic.annotations(false);
+    check(extended.front().visible&&extended.front().text=="SOS DE TEST",
+          "Matching an SOS suppressed an extended CW message");
+
+    traffic.clear_received(transcript);
+    alert.sos->snr_db=14;monitor.detections={alert};
+    traffic.consume(monitor,tuned,false);
+    traffic.present(transcript,draft,status,false);
+    traffic.set_shellcode(true,transcript);traffic.set_shellcode(false,transcript);
+    traffic.refresh_trust(transcript);
+    const auto borrowed=traffic.annotations(false);
+    check(transcript.text=="\nMorse 700 Hz  SOS +14dB\n"&&transcript.spans.size()==1&&transcript.spans[0].sos&&
+          borrowed.size()==1&&borrowed.front().arrivals.size()==3&&
+          borrowed.front().arrivals.back().segment==legacy_ui::AudioSegment{15,true},
+          "Borrowed PCM lost the SOS clock, local positive SNR sign or styling");
+    traffic.clear_received(transcript);
+    monitor.capture_segment=16;traffic.consume(monitor,tuned,true,8);
+    const auto delayed=traffic.annotations(false);
+    check(delayed.size()==1&&delayed[0].arrivals.size()==3&&
+          delayed[0].arrivals.back().segment==legacy_ui::AudioSegment{15,true},
+          "A delayed SOS lost its previously known capture clock");
+    monitor.segment=17;monitor.capture_segment=18;traffic.consume(monitor,tuned,true,8);
+    check(traffic.annotations(false).front().arrivals.empty(),"A past SOS was stamped on the next capture's clock");
+    traffic.clear_received(transcript);traffic.present(transcript,draft,status,false);
+    check(transcript.text.empty()&&transcript.spans.empty()&&traffic.annotations(false).empty(),
+          "Clear received retained a pending SOS");
+}
+
 void ui_workflow() {
     Scratch scratch;legacy_ui::Keys::Fields fields;legacy_ui::Keys keys(fields);
     check(field(fields,F::legacy_filter_text).text=="party-*"&&!field(fields,F::legacy_filter).checked&&
@@ -833,6 +902,14 @@ void ui_workflow() {
     check(!keys.busy()&&keys.label(C::legacy_quarantine_key).starts_with("Confirm"),
           "Quarantine executed before its preview was confirmed");
     check(keys.label(C::legacy_quarantine_key).size()<=18,"Quarantine confirmation label exceeds its compact button");
+    keys.hover_sos();
+    check(field(fields,F::legacy_hovered_key).text=="SOS"&&!keys.enabled(C::legacy_quarantine_key)&&
+          !keys.label(C::legacy_quarantine_key).starts_with("Confirm"),
+          "Hovering SOS retained a quarantine target");
+    keys.hover(other.id);
+    check(keys.enabled(C::legacy_quarantine_key)&&!keys.label(C::legacy_quarantine_key).starts_with("Confirm"),
+          "Returning to a real signer restored stale confirmation");
+    keys.activate(C::legacy_quarantine_key);
     keys.hover(local_id);
     check(keys.label(C::legacy_quarantine_key).empty()&&!keys.enabled(C::legacy_quarantine_key),
           "Changing hovered identity retained an unsafe confirmation");
@@ -876,6 +953,6 @@ void ui_workflow() {
 }
 }
 int main() {
-    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();interrupted_observations();nearby_qpsk_labels();simultaneous_records();olivia_browser_alias();receiving_signature_status();observation_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
+    try {ui_workflow();corrected_framing();verification_between_directory_scans();chat_after_endorsement();unterminated_attachment();readable_attachment();preview_timing_association();clear_received();interrupted_observations();nearby_qpsk_labels();simultaneous_records();olivia_browser_alias();receiving_signature_status();observation_history();distress_history();live_directory();std::cout<<"Legacy key GUI workflow checks passed\n";}
     catch(const std::exception& error) {std::cerr<<error.what()<<'\n';return 1;}
 }

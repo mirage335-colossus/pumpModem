@@ -29,6 +29,7 @@ inline constexpr Rgb discouraged_tint{156, 100, 94};
 // Authentication remains distinguishable through the outline as well as color.
 inline constexpr Rgb auth_text{0, 114, 178};
 inline constexpr Rgb unsigned_text{213, 94, 0};
+inline constexpr Rgb sos_text{255, 255, 255};
 inline constexpr Rgb auth_outline{255, 255, 255};
 inline constexpr Rgb auth_background{0, 0, 0};
 

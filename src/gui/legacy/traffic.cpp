@@ -1,6 +1,8 @@
 #include "traffic.hpp"
 #include "datapump/legacy/fec.hpp"
+#include "datapump/legacy/sos.hpp"
 #include <cmath>
+#include <numeric>
 #include <utility>
 
 namespace datapump::gui::legacy_ui {
@@ -72,10 +74,31 @@ void Traffic::clear_received(ui::FieldState& transcript) {
 void Traffic::chat(std::string_view text,bool tx,const std::string& key,std::uint64_t record) {
     if(text.empty())return;
     if(std::exchange(separate_cw_,false)&&text.front()!='\n')chat("\n");
-    if(!pending_.events.empty()&&pending_.events.back().transmitted==tx&&pending_.events.back().key==key&&
+    if(!pending_.events.empty()&&!pending_.events.back().sos&&pending_.events.back().transmitted==tx&&pending_.events.back().key==key&&
        pending_.events.back().record==record)
         pending_.events.back().text+=text;
     else pending_.events.push_back({++serial_,tx,std::string(text),key,record});
+}
+void Traffic::sos(Config config,const SosMatch& match) {
+    if(config.mode!=Mode::morse||!(match.carrier_hz>0&&match.carrier_hz<sample_rate/2)||
+       match.sample_begin>=match.sample_end)return;
+    config.carrier_hz=match.carrier_hz;
+    // Never pass the alert through the wire assembler, keyring or map.
+    // The display event carries only the typed local observation.
+    separate_cw_=false;
+    pending_.events.push_back({++serial_,false,{},{},0,match.sample_end,match});
+    messages_.push_front({{config,"SOS",{},++annotation_serial_}});
+    auto& line=messages_.front();
+    line.sos_snr_db=match.snr_db;
+    if(monitor_origin_) {
+        // Zero means undated. A call starting at capture sample zero
+        // belongs on the first spectrum row of this segment.
+        line.arrivals={{1,*monitor_origin_,match.sample_begin?match.sample_begin:1},
+                       {2,*monitor_origin_,std::midpoint(match.sample_begin,match.sample_end)},
+                       {3,*monitor_origin_,match.sample_end}};
+        line.last=line.arrivals.back();
+    }
+    annotation_bytes_+=line.text.size();trim_annotations();
 }
 void Traffic::trim_annotations() {
     while(messages_.size()>Waterfall::annotation_capacity||annotation_bytes_>Waterfall::text_budget) {
@@ -89,7 +112,8 @@ void Traffic::plot(Config config,std::string_view text,const std::string& key,st
     // Keep the entire filtered signed body. Wire bytes never gain trust.
     const auto preview=received_row_text(text.substr(0,Waterfall::message_limit),shellcode_);
     if(preview.find_first_not_of(' ')==std::string::npos)return;
-    const auto stamp=[&](Annotation& message) {
+    const auto stamp=[&](Message& message) {
+        message.last=arrival;
         if(!arrival.sample_end)return;
         auto& arrivals=message.arrivals;
         if(!arrivals.empty()&&arrivals.back().sample_end==arrival.sample_end)arrivals.back().end=preview.size();
@@ -129,7 +153,7 @@ void Traffic::plot(Config config,std::string_view text,const std::string& key,st
             return;
         }
     }
-    messages_.push_front({config,preview,key,++annotation_serial_,true,0,false,received_at});
+    messages_.push_front({{config,preview,key,++annotation_serial_,true,0,false,received_at}});
     stamp(messages_.front());
     annotation_bytes_+=preview.size();
     if(active)*active=annotation_serial_;
@@ -392,14 +416,23 @@ void Traffic::consume(const Snapshot& snapshot,Config config) {
 }
 void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_active,
                       std::optional<std::uint64_t> session_segment) {
-    if(snapshot.segment!=segment_) {tracks_.clear();segment_=snapshot.segment;}
+    if(snapshot.segment!=segment_) {tracks_.clear();segment_=snapshot.segment;monitor_origin_.reset();}
+    const AudioSegment segment=session_segment?AudioSegment{*session_segment}:AudioSegment{snapshot.segment,true};
+    // Remember the original waterfall clock for delayed results drained
+    // after a clean capture end. Never borrow the *next* session's clock.
+    if(session_segment&&snapshot.loss)monitor_origin_.reset();
+    else if(!snapshot.capture_segment||snapshot.segment==snapshot.capture_segment)monitor_origin_=segment;
     for(const auto& detection:snapshot.detections) {
         const auto config=detection.config;
         if(!std::isfinite(config.carrier_hz))continue;
+        if(detection.sos) {
+            sos(config,*detection.sos);
+            continue;
+        }
         if(detection.observation) {
             const auto label=received_row_text(std::string_view(detection.text).substr(0,256));
             if(!label.empty()) {
-                messages_.push_front({config,label,{},++annotation_serial_,true,0,true});
+                messages_.push_front({{config,label,{},++annotation_serial_,true,0,true}});
                 annotation_bytes_+=label.size();trim_annotations();
             }
             continue;
@@ -423,7 +456,6 @@ void Traffic::consume(const MonitorSnapshot& snapshot,Config tuned,bool tuned_ac
         // The shared capture starts both decoders on the same sample.
         // After a monitor overrun their segment origins may differ.
         const auto end=session_segment&&snapshot.loss?0:detection.sample_end;
-        const AudioSegment segment=session_segment?AudioSegment{*session_segment}:AudioSegment{snapshot.segment,true};
         push(tracks_[id],config,detection.text,false,off_channel,{0,segment,end},
              tuned_active&&comparable_channel(config,tuned));
     }
@@ -569,9 +601,24 @@ std::string Traffic::receiving_status() const {
     return busy_||!queue_.empty()?"Checking received signature or key · unverified":std::string{};
 }
 std::vector<Annotation> Traffic::annotations(bool hidden) {
-    std::vector<Annotation> result(messages_.begin(),messages_.end());
-    for(auto& message:messages_)message.arrivals.clear();
-    for(auto& message:result)message.visible=!hidden&&(!blocked_||!message.key.empty());
+    std::vector<Annotation> result;
+    result.reserve(messages_.size());
+    for(auto& message:messages_) {
+        auto& displayed=result.emplace_back(message);
+        message.arrivals.clear();
+        displayed.visible=!hidden&&(!blocked_||!message.key.empty()||message.sos_snr_db);
+        // Keep ordinary text unmodified. Hide only an exact, co-timed CW
+        // duplicate. If that line grows into a longer report it reappears.
+        if(displayed.visible&&!message.sos_snr_db&&message.key.empty()&&!message.observation&&
+           message.config.mode==Mode::morse&&message.text=="SOS"&&message.last.sample_end) {
+            displayed.visible=!std::ranges::any_of(messages_,[&](const Message& other){
+                if(!other.sos_snr_db||!other.last.sample_end||other.last.segment!=message.last.segment||
+                   !same_channel(other.config,message.config))return false;
+                const auto [a,b]=std::minmax(other.last.sample_end,message.last.sample_end);
+                return b-a<=2*Waterfall::row_samples;
+            });
+        }
+    }
     return result;
 }
 void Traffic::close() {closing_=true;queue_.clear();worker_.request_stop();}

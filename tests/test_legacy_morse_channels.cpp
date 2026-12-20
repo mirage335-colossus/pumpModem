@@ -9,6 +9,7 @@
 #include "datapump/fast/simulation.hpp"
 #include "datapump/legacy/browser.hpp"
 #include "datapump/legacy/practice.hpp"
+#include "datapump/legacy/sos.hpp"
 #include "datapump/tuning.hpp"
 #include "legacy_morse_fixture.hpp"
 
@@ -58,7 +59,7 @@ Samples practice(unsigned wpm,double hz) {
 }
 
 enum class Link {cable,room};
-enum class Carrier {keyed,irregular,steady};
+enum class Carrier {keyed,irregular,steady,distress};
 void run(Link link,unsigned wpm,double hz,std::string_view preset="none",bool noise=true,
          Carrier carrier=Carrier::keyed) {
     const bool cable=link==Link::cable;
@@ -89,8 +90,10 @@ void run(Link link,unsigned wpm,double hz,std::string_view preset="none",bool no
         sent.resize(13*legacy::sample_rate);
         for(unsigned i=0;i<10*legacy::sample_rate;++i)
             sent[legacy::sample_rate/2+i]=static_cast<float>(.18*std::sin(2*std::numbers::pi*hz*i/legacy::sample_rate));
-    } else if(carrier==Carrier::irregular) {
-        sent=morse_fixture::key("CQTEST",wpm,{.hand=true,.carrier=hz}).pcm;
+    } else if(carrier==Carrier::irregular||carrier==Carrier::distress) {
+        const bool distress=carrier==Carrier::distress;
+        sent=morse_fixture::key(distress?"SOS":"CQTEST",wpm,
+                                {.character_gap=distress?1.:3.,.hand=!distress,.carrier=hz}).pcm;
         for(float& sample:sent)sample*=.18f/.7f;
     } else sent=practice(wpm,hz);
     Samples pcm;
@@ -109,6 +112,23 @@ void run(Link link,unsigned wpm,double hz,std::string_view preset="none",bool no
     const auto delay=std::ceil(settings.delay_ms*rate/1000.);
     require((cable?report.propagation_tail_samples==delay:report.propagation_tail_samples>delay)&&
             report.output_samples==report.source_samples+report.propagation_tail_samples,"CW fixture lost the delayed audio tail");
+    if(preset=="none") {
+        // Review only the bridge's received PCM, including its measured
+        // filter tail. The detector never sees the pitch or source symbols.
+        std::vector<legacy::SosMatch> alerts;
+        legacy::SosSearch search([&](const auto& match){alerts.push_back(match);});
+        search.push(pcm);
+        search.enable(true);
+        while(search.step()){}
+        if(carrier==Carrier::distress) {
+            std::cout<<(cable?"cable ":"room ")<<wpm<<" WPM "<<hz<<" Hz SOS matches "<<alerts.size()<<'\n';
+            require(alerts.size()==1&&std::abs(alerts.front().carrier_hz-hz)<5&&
+                    alerts.front().sample_begin<alerts.front().sample_end&&alerts.front().sample_end<=pcm.size(),
+                    "Missing, duplicate or misplaced SOS on a measured audio path");
+            return;
+        }
+        require(alerts.empty(),"Ordinary measured-channel CW traffic triggered an SOS");
+    }
     const bool diffuse=cable&&spread.doppler_hz>0;
     std::map<double,std::string> heard;
     std::uint64_t last=0;
@@ -193,6 +213,10 @@ int main() {
         run(Link::cable,15,800.);
         run(Link::room,15,800.);
         run(Link::room,60,700.);
+        for(const auto path:{Link::cable,Link::room}) {
+            run(path,15,800.,"none",true,Carrier::distress);
+            run(path,30,700.,"none",true,Carrier::distress);
+        }
         // Keep an exact, deterministic propagation regression alongside
         // the same room and fading process with fresh microphone noise.
         run(Link::room,15,800.,"acoustic-worst",false);

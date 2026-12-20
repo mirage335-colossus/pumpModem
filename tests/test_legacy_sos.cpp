@@ -1,0 +1,275 @@
+#include "datapump/legacy/sos.hpp"
+#include "legacy_morse_fixture.hpp"
+#include "legacy_recordings.hpp"
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <numbers>
+#include <random>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace datapump::legacy;
+using morse_fixture::key;
+void check(bool ok,const std::string& message) {if(!ok)throw std::runtime_error(message);}
+
+// Independent keying supplies only audio to the search, never the tuned
+// frequency, WPM, timing, alphabet or output of the regular Morse receiver.
+struct Scan {
+    std::vector<SosMatch> found;
+    SosSearch search{[this](const SosMatch& match){found.push_back(match);}};
+    void drain() {while(search.step()){}}
+    void feed(std::span<const float> audio) {
+        while(!audio.empty()) {
+            const auto n=std::min<std::size_t>(137,audio.size());
+            search.push(audio.first(n));
+            drain();
+            audio=audio.subspan(n);
+        }
+    }
+};
+
+SosMatch single(std::span<const float> audio,const std::string& name) {
+    Scan scan;
+    scan.search.enable(true);
+    scan.feed(audio);
+    check(scan.found.size()==1,name+" produced "+std::to_string(scan.found.size())+" matches");
+    return scan.found.front();
+}
+void timing() {
+    for(double wpm:{5.,18.,35.,50.})for(bool spelled:{false,true}) {
+        const double hz=spelled?2371.3:681.7;
+        const unsigned lead=1200;
+        const auto source=key("SOS",wpm,{.character_gap=spelled?3.:1.,.carrier=hz,.lead=lead});
+        const auto name=std::to_string(wpm)+" WPM "+(spelled?"spelled":"joined");
+        const auto match=single(source.pcm,name);
+        const auto tolerance=sample_rate*(.6/wpm+.010);
+        check(std::abs(match.carrier_hz-hz)<8,name+" located wrong frequency");
+        check(std::abs(double(match.sample_begin)-lead)<tolerance&&
+              std::abs(double(match.sample_end)-source.ends.back())<tolerance,
+              name+" misplaced audio interval "+std::to_string(match.sample_begin)+".."+
+              std::to_string(match.sample_end));
+    }
+    single(key("SOS",16,{.character_gap=1,.hand=true,.reset_phase=true}).pcm,"uneven keying");
+
+    // Three dots between complete prosigns and just over three dots of
+    // actual silence at the end. The detector receives no EOF notification.
+    auto repeated=key("SOS SOS",20,{.character_gap=1,.word_gap=3,.carrier=975.5});
+    repeated.pcm.resize(repeated.ends.back()+3*480+sample_rate/10);
+    Scan scan;
+    scan.search.enable(true);
+    scan.feed(repeated.pcm);
+    check(scan.found.size()==2&&scan.found.front().sample_end<scan.found.back().sample_begin,
+          "repeated prosigns merged, duplicated or missed");
+}
+
+void history() {
+    const auto call=key("SOS",22,{.character_gap=1});
+    Scan scan;
+    scan.search.push(call.pcm);
+    scan.drain();
+    check(scan.found.empty(),"SOS search enabled by default");
+    scan.search.enable(true);
+    scan.drain();
+    check(scan.found.size()==1,"idle enable missed earlier PCM");
+    scan.search.enable(false);
+    scan.search.push(call.pcm);
+    scan.drain();
+    check(scan.found.size()==1,"SOS search ran while disabled");
+    scan.search.enable(true);
+    scan.drain();
+    check(scan.found.size()==2&&scan.found.back().sample_begin>=call.pcm.size(),
+          "resume skipped new history or replayed an old match");
+    const auto halves=std::span(call.pcm);
+    scan.feed(halves.first(call.ends[1]));
+    scan.search.clear();
+    scan.feed(halves.subspan(call.ends[1]));
+    check(scan.found.size()==2,"call crossed clear boundary");
+    scan.feed(call.pcm);
+    check(scan.found.size()==3&&scan.found.back().sample_begin>=3*call.pcm.size(),
+          "clear reset the clock or disabled search");
+
+    // Overwrite the old call while disabled. One more call straddles
+    // the physical wrap point, well outside a display snapshot.
+    Scan ring;
+    constexpr std::size_t horizon=8192*256;
+    ring.search.push(call.pcm);
+    const std::vector<float> silence(horizon-call.pcm.size()-call.ends[1]);
+    ring.search.push(silence);
+    ring.search.push(call.pcm);
+    ring.search.push(std::span(silence).first(10*sample_rate));
+    ring.search.enable(true);
+    check(ring.search.step()&&ring.found.empty(),"history scan took over the worker");
+    ring.drain();
+    check(ring.found.size()==1&&ring.found.front().sample_begin<horizon&&ring.found.front().sample_end>horizon,
+          "expired audio was replayed or the surviving call was split at ring wrap");
+}
+
+void levels() {
+    const auto clean=key("SOS",15,{.character_gap=1,.carrier=873.4});
+    // The fixture's key-down sine has amplitude 0.7. Set its RMS relative
+    // to all 0-4 kHz white noise samples, and add a far-off tone with the
+    // same RMS as the signal for the interference case.
+    for(int db:{-10,10}) {
+        std::mt19937 rng(5726);
+        std::normal_distribution<double> noise(0,.08);
+        const double rms=.08*std::pow(10.,db/20.);
+        std::vector<float> pcm;
+        for(auto sample:clean.pcm)pcm.push_back(static_cast<float>(sample*rms*std::sqrt(2.)/.7+noise(rng)));
+        const auto measured=single(pcm,"broadband SNR").snr_db;
+        check(std::abs(measured-db)<=2,"expected "+std::to_string(db)+" dB, got "+std::to_string(measured));
+        if(db<0)continue;
+        for(auto& sample:pcm)sample*=.01f;
+        check(std::abs(single(pcm,"input gain").snr_db-measured)<=1,"gain changed SNR");
+        for(std::size_t n=0;n<pcm.size();++n)
+            pcm[n]+=static_cast<float>(.01*rms*std::sqrt(2.)*std::cos(2*std::numbers::pi*3012*n/sample_rate));
+        // P / (P + P/10) = -0.41 dB, even though the local noise floor
+        // around the keyed carrier is unchanged.
+        check(std::abs(single(pcm,"distant tone").snr_db)<=2,"SNR missed full-band interference");
+    }
+    check(sos_snr_label(0)=="+00dB"&&sos_snr_label(7)=="+07dB"&&
+          sos_snr_label(-12)=="-12dB"&&sos_snr_label(-100)=="-99dB"&&
+          sos_snr_label(105)=="+99dB","incorrect signed dB badge");
+}
+
+void noisy(std::vector<float>& pcm,std::mt19937& rng,int db) {
+    // Reproducible, approximately Gaussian reference with unit variance.
+    const double gain=std::sqrt(2.)/.7*std::pow(10.,db/20.);
+    for(auto& x:pcm) {
+        double noise=-6;
+        for(int i=0;i<12;++i)noise+=rng()/4294967296.;
+        x=static_cast<float>(.08*(noise+x*gain));
+    }
+}
+void weak_history() {
+    std::mt19937 rng(1683);
+    auto call=key("SOS",15,{.character_gap=1,.carrier=1287.5,.reset_phase=true});
+    noisy(call.pcm,rng,-13);
+    const auto hit=single(call.pcm,"weak historical match");
+    check(std::abs(hit.carrier_hz-1287.5)<4&&std::abs(hit.snr_db+13)<=3,
+          "weak match lost its carrier or full-band SNR");
+
+    // Strong central dashes must not conceal missing or extra marks.
+    Scan scan;
+    scan.search.enable(true);
+    for(auto word:{"ESOS","SOSE","EOS","SMS","SOSM","SOSG","EE EEE TTT EEE TETE E ETEE E EEE"})
+        for(int speed:{18,30})for(int db:{-10,-5}) {
+            auto other=key(word,speed,{.character_gap=1,.word_gap=3,.hand=db==-10,.carrier=951.37});
+            noisy(other.pcm,rng,db);
+            scan.search.clear();
+            scan.feed(other.pcm);
+            check(scan.found.empty(),std::string("noisy near miss reported SOS in ")+word);
+        }
+}
+
+void weak_repeats() {
+    // The complete stream and every isolated copy have the same noise,
+    // FFT alignment, lead and tail. No speed or carrier is supplied.
+    for(bool spaced:{false,true}) {
+        auto source=key("SOS SOS SOS SOS",15,{.character_gap=spaced?3.:1.,.word_gap=9.,
+                        .carrier=1287.5,.lead=3072,.reset_phase=true});
+        constexpr unsigned dot=640;
+        const auto stride=(spaced?36:32)*dot;
+        std::mt19937 rng(32487),reference(rng);
+        noisy(source.pcm,rng,-16);
+        std::vector<float> floor(source.pcm.size());
+        noisy(floor,reference,-16);
+        Scan cleared;
+        cleared.search.enable(true);
+        for(unsigned i=0;i<4;++i) {
+            auto isolated=floor;
+            std::copy_n(source.pcm.begin()+i*stride,stride,isolated.begin()+i*stride);
+            Scan one;
+            one.search.push(isolated);
+            one.search.enable(true);
+            one.drain();
+            check(one.found.empty(),"isolated copy already detected in weak repeat control");
+            cleared.search.clear();
+            cleared.feed(std::span(source.pcm).subspan(i*stride,i==3?std::dynamic_extent:stride));
+        }
+        check(cleared.found.empty(),"repeat evidence survived a clear");
+
+        Scan history;
+        history.search.push(source.pcm);
+        history.search.enable(true);
+        history.drain();
+        check(history.found.size()==1,"missed or duplicated a weak SOS sequence");
+        const auto& hit=history.found.front();
+        const auto copy=hit.sample_begin/stride;
+        check(copy>0&&copy<4&&std::abs(double(hit.sample_begin)-(copy*stride+3072))<dot/2&&
+              std::abs(double(hit.sample_end)-source.ends[3*copy+2])<dot/2&&
+              std::abs(hit.carrier_hz-1287.5)<2&&std::abs(hit.snr_db+16)<=3,
+              "pooled SOS lost its location or reported integration gain as SNR");
+        const auto live=single(source.pcm,"streamed weak repeats");
+        check(live.sample_begin==hit.sample_begin&&live.sample_end==hit.sample_end&&
+              live.carrier_hz==hit.carrier_hz&&live.snr_db==hit.snr_db,
+              "PCM chunking changed weak SOS result");
+    }
+    // Alternating missing or extra elements must not repair each other.
+    for(auto text:{"EETTTEEE EEETTTEE EETTTEEE EEETTTEE",
+                   "EEEETTTEEE EEETTTEEEE EEEETTTEEE EEETTTEEEE",
+                   "EEETTEEE EEETETEEE EEETTEEE EEETETEEE"}) {
+        auto partial=key(text,15,{.character_gap=1,.word_gap=5,.carrier=1172.35,
+                                  .lead=3711,.reset_phase=true});
+        std::mt19937 rng(899150);
+        noisy(partial.pcm,rng,-14);
+        Scan scan;
+        scan.search.enable(true);
+        scan.feed(partial.pcm);
+        check(scan.found.empty(),"partial calls combined into SOS");
+    }
+}
+
+void simultaneous() {
+    auto a=key("SOS",16,{.character_gap=1,.carrier=495.3});
+    const auto b=key("SOS",20,{.carrier=1572.5});
+    a.pcm.resize(std::max(a.pcm.size(),b.pcm.size()));
+    for(std::size_t i=0;i<a.pcm.size();++i)a.pcm[i]=.5f*(a.pcm[i]+(i<b.pcm.size()?b.pcm[i]:0.f));
+    Scan scan;
+    scan.search.enable(true);
+    scan.feed(a.pcm);
+    for(auto hz:{495.3,1572.5})
+        check(std::count_if(scan.found.begin(),scan.found.end(),[&](const auto& match){
+            return std::abs(match.carrier_hz-hz)<8;
+        })==1,"missing or duplicate overlapping SOS at "+std::to_string(hz)+" Hz");
+    check(scan.found.size()==2,"phantom overlapping SOS");
+}
+
+void negatives() {
+    Scan scan;
+    scan.search.enable(true);
+    std::mt19937 rng(197201);
+    std::normal_distribution<float> noise(0,.08f);
+    std::vector<float> pcm(20*sample_rate);
+    for(std::size_t i=0;i<pcm.size();++i) {
+        pcm[i]=noise(rng);
+        if(i>=pcm.size()/2)pcm[i]+=static_cast<float>(.45*std::cos(2*std::numbers::pi*837*i/sample_rate));
+    }
+    scan.feed(pcm);
+    check(scan.found.empty(),"noise or sustained carrier reported SOS");
+    for(auto message:{"SMS","SOTS","ESOS","SOSE","SOE","SOSO","SSS","CQ CQ TEST"}) {
+        scan.feed(key(message,20,{.character_gap=1}).pcm);
+        check(scan.found.empty(),"near miss reported SOS in "+std::string(message));
+    }
+    // ISOSCELES keyed with E/T standing for individual dots and dashes.
+    scan.feed(key("EE EEE TTT EEE TETE E ETEE E EEE",17,{.character_gap=1,.word_gap=3}).pcm);
+    check(scan.found.empty(),"embedded letters in ISOSCELES reported standalone SOS");
+    // See tests/fixtures/legacy/WIKIMEDIA.md and README.md for provenance.
+    // The 40 m excerpt triggered an early loose template on an adjacent bin.
+    for(auto file:{"2022-11-06-40m-cw.s16le","NonDirectional-Beacon-WG.s16le","hand-sending-we-do.s16le"}) {
+        scan.search.clear();
+        scan.feed(legacy_test::fixture(file,32768.));
+        check(scan.found.empty(),std::string("unexpected SOS in ")+file);
+    }
+}
+}
+
+int main() {
+    try {
+        timing();history();levels();weak_history();weak_repeats();simultaneous();negatives();
+        std::cout<<"Legacy historical SOS checks passed\n";
+    } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
+}

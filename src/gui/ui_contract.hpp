@@ -83,7 +83,7 @@ enum class Field {
     legacy_practice_decoded, legacy_practice_scroll, legacy_verification, legacy_labels, legacy_suite_status,
     legacy_suite_test_to_fail, legacy_suite_log,
     legacy_suite_mode, legacy_suite_preset, legacy_suite_power, legacy_suite_loss,
-    legacy_suite_noise, legacy_suite_spread, legacy_suite_received, count
+    legacy_suite_noise, legacy_suite_spread, legacy_suite_received, legacy_sos_search, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -275,6 +275,7 @@ struct TextSpan {
     std::size_t begin=0,end=0;
     std::string key;
     bool transmitted=false;
+    bool sos=false;
     bool operator==(const TextSpan&) const = default;
 };
 struct FieldState {

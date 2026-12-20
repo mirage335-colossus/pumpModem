@@ -119,7 +119,7 @@ enum class Slot {
     legacy_suite_test_to_fail, legacy_suite_save, legacy_suite_log,
     legacy_suite_mode, legacy_suite_preset, legacy_suite_power, legacy_suite_loss,
     legacy_suite_noise, legacy_suite_spread, legacy_suite_received,
-    legacy_suite_input, legacy_suite_squelch,
+    legacy_suite_input, legacy_suite_squelch, legacy_sos_search,
     count
 };
 // Reserved slot values retain their numeric identities. Only surviving
@@ -747,8 +747,21 @@ struct DesktopLayout {
                         {Slot::legacy_console_dial,130+extra_width/4}});
         out[Slot::legacy_send_key]={width-margin-390,111,230,action_height};
         out[Slot::legacy_transmit]={width-margin-150,111,150,action_height};
-        legacy_row(162,{{Slot::legacy_callsign,190},{Slot::legacy_signature,108},
-            {Slot::legacy_receive_keys,240},{Slot::legacy_historical_search,250}});
+        // Stack both search options beside the key settings on compact
+        // consoles so their full captions fit without shortening the plot.
+        if(legacy_width>=190+108+240+250+250+4*legacy_gap) {
+            legacy_row(162,{{Slot::legacy_callsign,190},{Slot::legacy_signature,108},
+                {Slot::legacy_receive_keys,240},{Slot::legacy_historical_search,250},
+                {Slot::legacy_sos_search,250}});
+        } else {
+            out[Slot::legacy_callsign]={margin,162,190,field_height};
+            const int sign_x=margin+190+legacy_gap;
+            const int search_x=sign_x+(legacy_width-190)/2;
+            out[Slot::legacy_signature]={sign_x,143,250,field_height};
+            out[Slot::legacy_receive_keys]={sign_x,173,250,field_height};
+            out[Slot::legacy_historical_search]={search_x,143,250,field_height};
+            out[Slot::legacy_sos_search]={search_x,173,250,field_height};
+        }
         legacy_row(203,{{Slot::legacy_hide_messages,126},{Slot::legacy_block_unsigned,146},
             {Slot::legacy_monitor,232},{Slot::legacy_send_selected,310}});
         constexpr int legacy_body_y=258;

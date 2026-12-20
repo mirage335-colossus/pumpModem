@@ -93,12 +93,16 @@ private:
         Annotation::Arrival arrival;
         Waterfall::Clock::time_point seen;
     };
+    // The plot consumes the arrival list once. Keep the last sample date
+    // for matching an independently discovered historical SOS later.
+    struct Message : Annotation {Arrival last{};};
     Copy duplicate_tuned(legacy::Config,std::string_view bytes,Annotation::Arrival,std::string_view preview={}) const;
     void remember_tuned(legacy::Config,std::string_view,Annotation::Arrival);
     void finish_copy(Line&,legacy::Config,Annotation::Arrival,bool force=false);
     void push(Line&,legacy::Config,std::string_view,bool tuned,bool off_channel=false,Annotation::Arrival arrival={},
               bool compare_tuned=false);
     void chat(std::string_view text,bool tx=false,const std::string& key={},std::uint64_t record=0);
+    void sos(legacy::Config,const legacy::SosMatch&);
     void plot(legacy::Config,std::string_view,const std::string& key={},std::uint64_t* active=nullptr,
               std::optional<Waterfall::Clock::time_point> received_at={},Annotation::Arrival arrival={},
               Source source=Source::independent);
@@ -113,8 +117,9 @@ private:
     legacy::Snapshot pending_;
     Line tuned_;
     bool separate_cw_=false;
+    std::optional<AudioSegment> monitor_origin_;
     std::map<std::pair<legacy::Mode,double>,Line> tracks_;
-    std::deque<Annotation> messages_;
+    std::deque<Message> messages_;
     std::deque<Unpaired> unpaired_;
     std::string tuned_wire_;
     std::uint64_t tuned_offset_=0,tuned_minimum_=0;
