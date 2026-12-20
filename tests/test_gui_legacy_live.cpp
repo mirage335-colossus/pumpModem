@@ -242,6 +242,53 @@ std::vector<float> distress_audio() {
     }
     return pcm;
 }
+void practice_during_distress_replay(datapump::gui::legacy_ui::Controller& rx) {
+    using namespace datapump::gui;
+    using F=ui::Field;using C=ui::Command;
+    // Exercise the same controller and live capture that produced the SOS.
+    // The practice output is a mock speaker and is never sent to a radio.
+    const auto starts=fixture::capture_starts.load();
+    rx.console_page(false);rx.practice_page(true);
+    rx.set_devices({{"speakers","Practice speakers"}});
+    rx.select(F::legacy_practice_device,"speakers");
+    rx.select(F::legacy_practice_wpm,"20");
+    clear_output();
+    rx.toggle(F::legacy_practice_audio,true);
+    until(rx,"opening practice output during SOS replay",[&] {
+        return fixture::outputs==1&&recorded_output().size()>=160;
+    });
+    // Three quick clicks queue three full dashes. Wait for their audible
+    // output and additional silence before starting a fresh straight key.
+    for(int i=0;i<3;++i)rx.activate(C::legacy_practice_dash);
+    until(rx,"draining queued practice dashes",[]{return recorded_output().size()>=8000;});
+    const auto queued=recorded_output();
+    auto audible=[](float sample) {return std::abs(sample)>.04f;};
+    unsigned runs=0;
+    bool sounding=false;
+    for(std::size_t i=0;i+40<=queued.size();i+=40) {
+        const bool tone=std::ranges::any_of(std::span(queued).subspan(i,40),audible);
+        if(tone&&!sounding)++runs;
+        sounding=tone;
+    }
+    check(runs==3&&std::ranges::none_of(std::span(queued).last(800),audible),
+          "Queued dashes were erased or did not finish before the new key");
+    const auto down=recorded_output().size();
+    rx.practice_key({ui::Key::down},true,false);
+    until(rx,"recording the fresh straight key",[&] {return recorded_output().size()>=down+1000;});
+    const auto held=recorded_output();
+    check(std::ranges::any_of(std::span(held).subspan(down,640),audible),
+          "Fresh practice key waited behind completed dashes");
+    const auto up=recorded_output().size();
+    rx.practice_key({ui::Key::down},false,false);
+    until(rx,"recording straight key release",[&] {return recorded_output().size()>=up+800;});
+    const auto released=recorded_output();
+    check(std::ranges::none_of(std::span(released).subspan(up+160),audible),
+          "Straight key release continued beyond 20 ms of mock output");
+    check(rx.sos_alert()&&rx.replaying()&&fixture::inputs==1&&fixture::capture_starts==starts,
+          "Practice disrupted the received SOS or capture");
+    rx.practice_page(false);rx.console_page(true);
+}
+
 void morse_sos_history(bool detached) {
     using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
     constexpr unsigned rate=8000,hz=700;
@@ -317,6 +364,7 @@ void morse_sos_history(bool detached) {
               "Clicking the SOS body failed to tune the originating Morse signal");
         rx.selected(true);
     } else {
+        practice_during_distress_replay(rx);
         rx.activate(C::legacy_live);
         check(!rx.replaying(),"Live did not cancel automatic distress replay");
         rx.text_hover(words,chat.text_cursor_end_revision);
@@ -872,8 +920,11 @@ void buffered_practice(datapump::gui::legacy_ui::Controller& controller) {
         practice.key(true,at);practice.key(false,at+60ms);
         practice.key(true,at+120ms);practice.key(false,at+300ms);
         practice.element(false,at+360ms);practice.element(true,at+360ms);
+        // The pair above sounds through 660 ms. Preserve the deliberate
+        // pause until 900 ms even though the whole batch arrives late.
+        practice.element(false,at+900ms);
         fixture::pause_sidetone=false;
-        until(controller,"playing queued practice marks",[&]{return recorded_output().size()>=5600;});
+        until(controller,"playing queued practice marks",[&]{return recorded_output().size()>=8000;});
         practice.stop_audio();
         const auto audio=recorded_output();
         const auto tone=[&](unsigned begin,unsigned end) {
@@ -881,7 +932,8 @@ void buffered_practice(datapump::gui::legacy_ui::Controller& controller) {
             return std::ranges::any_of(samples,[](float v){return std::abs(v)>.04f;});
         };
         check(tone(40,440)&&!tone(520,920)&&tone(1000,2360)&&!tone(2440,2840)&&
-              tone(2920,3320)&&!tone(3400,3800)&&tone(3880,5240)&&!tone(5320,5600),
+              tone(2920,3320)&&!tone(3400,3800)&&tone(3880,5240)&&!tone(5320,7160)&&
+              tone(7240,7640)&&!tone(7720,8000),
               "Buffered practice lost a tap, an explicit element or its inter-element gap");
     }
     fixture::sidetone_frames=40;clear_output();

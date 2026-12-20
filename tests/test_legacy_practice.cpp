@@ -454,6 +454,50 @@ void changing_speed() {
     if(tuned!=expected||blind!=expected||key.text()!="CQ TEST 73 RADIO CHECK NORTH 8")
         throw std::runtime_error("Changing Morse speed, key ["+key.text()+"], tuned ["+tuned+"], untuned ["+blind+"]");
 }
+void practice_after_bursts() {
+    const auto start=MorsePractice::Clock::time_point{1s};
+    for(bool automatic:{false,true}) {
+        std::vector<float> pcm;
+        MorsePractice practice;
+        if(automatic)practice.configure_auto(700);else practice.configure(15,700);
+        practice.observe([&](auto block,auto,auto){pcm.insert(pcm.end(),block.begin(),block.end());},start);
+        const auto tone=[&](std::size_t ms,std::size_t length) {
+            require(pcm.size()>=8*(ms+length),"Missing practice PCM");
+            return std::ranges::any_of(std::span(pcm).subspan(ms*8,length*8),[](float x){return std::abs(x)>.02f;});
+        };
+        // At 15 WPM these three dots occupy [0,80), [160,240), [320,400).
+        // An early fourth tap must keep the remaining element gap, whether
+        // it arrives during the third dot or just after that dot ends.
+        for(int n=0;n<2;++n) {
+            const auto at=start+n*2s;
+            for(int j=0;j<3;++j)practice.element(false,at);
+            practice.element(false,at+(n?420ms:350ms));
+            practice.tick(at+1s);
+            const auto base=n*2000;
+            for(int i=0;i<4;++i)
+                require(tone(base+i*160+5,68)&&!tone(base+i*160+86,72),
+                        "Queued element delayed or missing its one-dot gap");
+        }
+        // A rushed nine-element group used to shift every subsequent input
+        // by 1440 ms, even with an empty queue and seconds of real silence.
+        for(int n=0;n<2;++n) {
+            const auto at=start+4s+n*3s;
+            int i=0;
+            for(char mark:std::string_view("...---..."))practice.element(mark=='-',at+40ms*i++);
+            practice.tick(at+1500ms);practice.tick(at+3s);
+            require(tone(4000+n*3000,5)&&tone(4000+n*3000+1760,75)&&!tone(4000+n*3000+1850,1100),
+                    "Previous burst delayed an isolated group");
+        }
+        practice.element(false,start+10s);
+        practice.tick(start+10350ms);
+        require(tone(10000,5)&&!tone(10090,250)&&practice.text().ends_with("SOS SOS E"),
+                "Fresh dot or timing readout waited behind an old queue");
+        practice.key(true,start+11s);practice.key(false,start+11080ms);
+        practice.tick(start+11200ms);
+        require(tone(11000,5)&&!tone(11090,100),"Straight key inherited old button latency");
+        practice.observe({},start+11200ms);
+    }
+}
 void observed_pcm() {
     MorsePractice practice;
     practice.configure(20,700);
@@ -526,7 +570,7 @@ void observation_resets() {
 }
 }
 int main() {
-    try {straight_key();explicit_elements();blind_elements();safety();inverted_mark();fast_keying();automatic_keying();automatic_buttons();hesitant_dots();hand_sent_phrases();changing_speed();observed_pcm();observation_resets();}
+    try {straight_key();explicit_elements();blind_elements();safety();inverted_mark();fast_keying();automatic_keying();automatic_buttons();hesitant_dots();hand_sent_phrases();changing_speed();practice_after_bursts();observed_pcm();observation_resets();}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Legacy Morse practice checks passed\n";
 }

@@ -331,8 +331,10 @@ work on terminals that cannot deliver key-up events. In Auto, these buttons
 start at 15 WPM and follow the measured speed once you have used the
 straight key. Button-generated marks do not teach Auto your speed.
 Auto measures the silence after a button's scheduled tone ends, including
-the minimum gap between queued taps. Allow time for a dash to finish
-before counting the pause between characters. The joined nine-mark
+the minimum gap between queued taps. Quick taps play in order. Let the
+last dash finish before counting the pause between characters. Once
+those marks and the required gap have played, you can use the straight
+key immediately, including during a received message replay. The joined nine-mark
 distress signal can appear as ordinary `SOS` text. Practice timing and
 generated sidetone alone never issue alerts. The live input can hear
 practice audio through a microphone or loopback and flag it.

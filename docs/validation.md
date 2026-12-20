@@ -60,6 +60,45 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Morse practice response after queued marks, 20 December 2026
+
+At `2572db08`, the practice renderer added the operator's entire pause
+to the end of a delayed mark. Even after the queue emptied, the next
+mark inherited the old delay. The Auto timing readout did the same.
+The renderer now preserves the spacing of still-buffered marks, then
+counts silence already played toward the gap before a new press.
+The [keying timing notes](../_ref/decoder-Morse_code/Opus-5.5/research_notes/11-keying-instruments-and-motor-timing.md)
+distinguish onset delay from changes to the lengths of marks and gaps.
+
+In a native sample-clock check, key `...---...` with 40 ms between
+presses, then allow seven seconds of quiet after each group. With
+15 WPM or untrained Auto at 700 Hz, the first sample above 0.02 in
+absolute amplitude for a new dot or straight key followed the press
+by 1, 1441 and 4321 ms after zero, one and three groups. The corrected
+result was 1 ms in all cases. [Practice tests](../tests/test_legacy_practice.cpp)
+also exercise taps just before and after an element finishes.
+
+On the local Ryzen 5 PRO 5650U, a separate Release build comparison
+used the [mock playback fixture](../tests/test_gui_legacy_live.cpp) with
+40-sample callbacks at 8 kHz. After three rapid 20 WPM dashes, wait
+1.3 seconds, then use Down for two 90 ms marks, 800 ms apart. From
+the mock output position at each press to the first sample above 0.04
+in magnitude, the original delay was 490–512 ms across quiet capture,
+received BPSK31 `CQ TEST` and a received SOS during replay. It was
+1.75–6.75 ms after the change. The alert, replay and capture remained
+active during the SOS case.
+
+A repeat timed the edges in the controller against the steady clock
+when the mock received each output block, plus the sample offset in
+that block. After the dashes, onset took 506–531 ms before the fix and
+2.3–5.9 ms after it. The last audible sample followed release by
+508–532 ms and 2.3–6.6 ms respectively. Each comparison covers six
+observations per build. These exclude native keyboard dispatch, GUI
+drawing, driver buffers and physical speaker delay. All 43 Legacy
+checks passed, including buffered taps and deliberate pauses at both
+5 and 64 ms callback sizes. The desktop Legacy presentation check,
+26 shared contracts and four focused web-worker build checks passed.
+
 ### Focused Morse practice keys, 19 December 2026
 
 The [shared input checks](../tests/test_gui_legacy.cpp) cover individual

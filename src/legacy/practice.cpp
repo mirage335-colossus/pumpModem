@@ -48,7 +48,7 @@ struct MorsePractice::Impl {
     double tone=700;
     bool held=false,inverted_mark=false,have_release=false,word_pending=false,overflow=false,clock_seen=false;
     bool pulse_scheduled=false;
-    std::int64_t pulse_end=0,pulse_original_end=0;
+    std::int64_t pulse_end=0;
     Clock::time_point released{},pressed{},renewed{},latest{};
     std::string decoded,sequence;
     detail::MorseKeyTiming timing{[this](std::string_view text) {
@@ -148,10 +148,8 @@ struct MorsePractice::Impl {
         // of rapid button presses. A dash is still sounding after the
         // button event has arrived, even when the UI has already ticked.
         const auto at=audio_time(now);
-        const auto start=pulse_scheduled?
-            std::max(at,pulse_end+std::max({std::int64_t{0},at-pulse_original_end,gap})):at;
+        const auto start=pulse_scheduled?std::max(at,pulse_end+gap):at;
         pulse_end=start+duration;
-        pulse_original_end=at+duration;
         pulse_scheduled=true;
         released=sample_time(pulse_end);
     }
@@ -248,11 +246,15 @@ struct MorsePractice::Impl {
                             consume();
                             if(item.edge==Edge::release||item.edge==Edge::extend)continue;
                             pulse=item.edge==Edge::pulse;
-                            const auto gap=previous?std::max({std::int64_t{0},item.at-original_end,
-                                (pulse||previous_pulse)?item.gap:std::int64_t{0}}):std::int64_t{0};
+                            // Schedule generated elements on the input timeline
+                            // first. A rapid tap can use up the remaining gap,
+                            // but cannot push that same gap onto later taps.
+                            const auto minimum=(pulse||previous_pulse)?item.gap:0;
+                            const auto scheduled=previous?std::max(item.at,original_end+minimum):item.at;
                             start=std::max(cursor,item.at);
-                            if(previous)start=std::max(start,last_end+gap);
-                            original_start=item.at;
+                            if(previous)start=std::max(start,last_end+(scheduled-original_end));
+                            // Straight-key releases measure the physical hold.
+                            original_start=pulse?scheduled:item.at;
                             waiting_release=!pulse;
                             end=start+(pulse?item.duration:rate*3);
                             active=true;
@@ -266,6 +268,10 @@ struct MorsePractice::Impl {
                         active=waiting_release=false;
                         continue;
                     }
+                    // Keep timestamped gaps within a batch delivered late.
+                    // Once both the mark and queue drain, any playback delay
+                    // has already elapsed. Only the minimum gap still applies.
+                    if(!active)original_end=last_end;
                     break;
                 }
                 // A large non-interactive request could otherwise stretch a
