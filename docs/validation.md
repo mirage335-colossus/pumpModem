@@ -60,6 +60,45 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Legacy signal browser and authenticated text
 
+### Morse sending check, 20 December 2026
+
+The [practice checks](../tests/test_legacy_practice.cpp) key five minutes
+of `PARIS` at both 20 and 40 WPM on a virtual clock. [Controller tests](../tests/test_gui_legacy.cpp)
+also follow the actual **Fill 5 min** preview with Classic taps. Both mixed
+passages passed at their indicated speeds without errors. The separate
+**From key timing** readout initially split `CQ TEST` even when the
+score was correct. It counted the duration of a generated dash as silence.
+It now uses the scheduled end of each Classic mark in ordinary practice
+and during the check. Both cases verify the first two words at 20 and
+40 WPM. The queued-tap tests also check that a letter stays pending while
+its dash is sounding, then completes after the required quiet. The prompts
+include all letters, digits, a period, comma, slash and question mark.
+Passage timing counts marks and intervening gaps, with no trailing silence.
+The boundary tests include a passage one dot short of five minutes.
+
+Selecting 20 WPM and sending accurately at 16 WPM did not pass. A later
+full-speed minute earned clean time despite that slow start, while the
+overall average remained too low. A single growing average had obscured
+such later intervals. The scorer now considers each correct character
+as a possible start. At 25 WPM a substitution every 24 seconds prevented
+a pass even with net speed above 20 WPM. A misplaced word break counted
+as an error. Idle time, example playback and interrupted attempts did
+not earn a pass. The single-lever check holds through the third dot onset
+at 240 ms at 20 WPM. The initial 190 ms fixture only requested two dots.
+
+The [mock playback test](../tests/test_gui_legacy_live.cpp) delayed a
+callback by 230 ms between two keyed letters. Counting only delivered
+frames would omit that pause. The renderer clock includes it. Closing
+the output interrupts scoring. The [desktop check](../tests/test_fltk_adapter.cpp)
+at 880 × 600 advanced the prompt and reported one error after keying
+`E` for `C`. One run missed the editor on a fixed 100 ms refresh after
+**End check**. The test now checks that the controller accepts an edit
+immediately, then waits up to two seconds for an editable widget showing
+that draft. It passed twice, including alongside the mock playback test.
+These are local timing and presentation checks. They
+do not measure human proficiency, acoustic reception or key-to-speaker
+latency. See the [scoring rule and its limits](legacy-modem.md#check-your-sending-speed).
+
 ### Morse practice paddles, 20 December 2026
 
 The [native keyer checks](../tests/test_legacy_practice.cpp) measure

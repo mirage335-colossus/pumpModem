@@ -110,6 +110,7 @@ enum class Slot {
     legacy_practice_key, legacy_practice_dot, legacy_practice_dash, legacy_practice_clear,
     legacy_practice_marks, legacy_practice_text, legacy_practice_status, legacy_practice_help,
     legacy_practice_example, legacy_practice_preview, legacy_practice_transmit,
+    legacy_sending_help, legacy_sending_status, legacy_fill_practice, legacy_sending_check,
     legacy_console_dial, legacy_history_scroll,
     legacy_practice_decoded, legacy_practice_waterfall, legacy_practice_scroll, legacy_verification, legacy_read_labels,
     legacy_find_verified,
@@ -870,13 +871,17 @@ struct DesktopLayout {
         out[Slot::legacy_practice_transmit]={width-margin-170,245,170,action_height};
         out[Slot::legacy_practice_preview]={margin,300,legacy_width-180,field_height};
         out[Slot::legacy_practice_marks]={width-margin-170,300,170,field_height};
-        const int practice_height=height-414,practice_width=(legacy_width-legacy_gap)*42/100;
+        out[Slot::legacy_sending_help]={margin,330,legacy_width,21};
+        out[Slot::legacy_sending_status]={margin,353,legacy_width-300,action_height};
+        out[Slot::legacy_fill_practice]={width-margin-290,353,130,action_height};
+        out[Slot::legacy_sending_check]={width-margin-150,353,150,action_height};
+        const int practice_height=height-468,practice_width=(legacy_width-legacy_gap)*42/100;
         const int practice_half=(practice_height-30)/2;
         const int practice_x=margin+practice_width+legacy_gap;
-        out[Slot::legacy_practice_text]={margin,357,practice_width,practice_half};
-        out[Slot::legacy_practice_decoded]={margin,387+practice_half,practice_width,practice_height-practice_half-30};
-        out[Slot::legacy_practice_waterfall]={practice_x,357,width-margin-practice_x-history_bar_width-2,practice_height};
-        out[Slot::legacy_practice_scroll]={width-margin-history_bar_width,357,history_bar_width,practice_height};
+        out[Slot::legacy_practice_text]={margin,411,practice_width,practice_half};
+        out[Slot::legacy_practice_decoded]={margin,441+practice_half,practice_width,practice_height-practice_half-30};
+        out[Slot::legacy_practice_waterfall]={practice_x,411,width-margin-practice_x-history_bar_width-2,practice_height};
+        out[Slot::legacy_practice_scroll]={width-margin-history_bar_width,411,history_bar_width,practice_height};
         out[Slot::legacy_practice_status]={margin,height-42,legacy_width,26};
         // Only the live output or the simulation preset is visible at a time.
         const int cw_x=margin+12, suite_w=std::max(0,legacy_width-24);

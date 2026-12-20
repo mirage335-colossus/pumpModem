@@ -42,19 +42,38 @@ void straight_key() {
     require(practice.text()=="A E","Idle must not append trailing spaces");
 }
 void explicit_elements() {
+    // Follow the same timed phrase as a sending check, in ordinary
+    // Classic practice. Counting from key-down splits C after its dash.
+    for(const unsigned speed:{20u,40u}) {
+        MorsePractice fixed;
+        fixed.configure(speed,700);
+        auto at=MorsePractice::Clock::time_point{1s};
+        const auto dot=std::chrono::milliseconds(1200/speed);
+        for(char c:std::string_view("-.-. --.-/- . ... -")) {
+            if(c==' ')at+=2*dot;
+            else if(c=='/')at+=6*dot;
+            else {fixed.element(c=='-',at);at+=dot*(c=='-'?4:2);}
+        }
+        fixed.tick(at+2*dot);
+        require(fixed.text()=="CQ TEST","Fixed Classic practice split correct words outside a check");
+    }
     MorsePractice practice;
     const auto start=MorsePractice::Clock::time_point{1s};
     practice.element(false,start);
     practice.element(true,start+60ms);
+    // The second tap queues a dash from 120 to 300 ms. It cannot
+    // complete the letter until a further 150 ms of quiet.
     practice.tick(start+210ms);
+    require(practice.text().empty()&&practice.marks()==".-","A committed during its dash");
+    practice.tick(start+450ms);
     require(practice.text()=="A","Explicit elements");
-    practice.element(true,start+500ms);
-    practice.tick(start+650ms);
+    practice.element(true,start+720ms);
+    practice.tick(start+1050ms);
     require(practice.text()=="A T","Explicit word gap");
     practice.clear();
     require(practice.text().empty()&&practice.marks().empty()&&!practice.down(),"Clear");
     for(int i=0;i<12;++i)practice.element(false,start+10ms*i);
-    practice.tick(start+300ms);
+    practice.tick(start+1530ms); // Twelve dots with eleven gaps, plus 2.5 dots of quiet.
     require(practice.text()=="?","Oversized mark sequence must remain bounded");
 }
 void blind_elements() {
@@ -173,13 +192,15 @@ void fast_keying() {
     practice.element(true,start);
     practice.element(false,start);
     practice.tick(start+50ms);
+    require(practice.text().empty()&&practice.marks()==".-.","R committed during its queued dash");
+    practice.tick(start+190ms);
     require(practice.text()=="R","Rapid explicit elements");
     // A new press immediately after clearing must belong to the new text.
-    practice.key(true,start+100ms);
+    practice.key(true,start+200ms);
     practice.clear();
-    practice.key(true,start+101ms);
-    practice.key(false,start+121ms);
-    practice.tick(start+171ms);
+    practice.key(true,start+201ms);
+    practice.key(false,start+221ms);
+    practice.tick(start+271ms);
     require(practice.text()=="E"&&!practice.down(),"Fresh key after clear");
 }
 void automatic_keying() {
@@ -591,6 +612,48 @@ void practice_example() {
             "Old example queued more audio after takeover");
     key.observe({},start+20s);
 }
+void passage_timing() {
+    const auto plan=MorsePractice::passage_at(" \ta\r\n  b  ",20);
+    require(plan.text=="A B"&&plan.spans.size()==3&&plan.dot_samples==480&&plan.samples==10080,
+            "Passage did not normalize words or use 20 WPM timing");
+    require(plan.spans[0].begin==0&&plan.spans[0].end==2400&&
+            plan.spans[1].begin==2400&&plan.spans[1].end==5760&&
+            plan.spans[2].begin==5760&&plan.spans[2].end==10080,
+            "Passage character boundaries differ from Morse spacing");
+    require(MorsePractice::preview(" \ta\r\n b\t") == ".- / -... /",
+            "Preview did not preserve normalized word gaps");
+    require(MorsePractice::passage_at(" \r\n\t",20).samples==0,
+            "Whitespace acquired a passage duration");
+    std::string words;
+    for(int i=0;i<99;++i)words+="PARIS ";
+    const auto below=MorsePractice::passage_at(words+"PARIST",20);
+    const auto above=MorsePractice::passage_at(words+"PARIS E",20);
+    constexpr std::uint64_t five_minutes=300*8000;
+    require(below.samples==five_minutes-480&&above.samples==five_minutes+480,
+            "Five-minute passage threshold does not follow PARIS timing");
+    require(above.text.size()>512&&above.spans.size()==above.text.size(),
+            "Long passage lacks character boundaries");
+    MorsePractice practice;
+    practice.configure_auto(700);
+    require(practice.passage("E").samples==640&&practice.passage("E").dot_samples==640,
+            "Auto passage did not use 15 WPM fallback");
+    practice.configure(60,700);
+    require(practice.passage("E").samples==160&&practice.passage("E").dot_samples==160,
+            "Fixed passage did not use selected WPM");
+    const auto maximum=MorsePractice::passage_at(std::string(MorsePractice::example_limit,'E'),40);
+    require(maximum.spans.size()==MorsePractice::example_limit,
+            "Maximum length passage was truncated");
+    for(const auto& invalid:{std::string("A#"),std::string(MorsePractice::example_limit+1,'E')}) {
+        bool rejected=false;
+        try {MorsePractice::passage_at(invalid,20);}catch(const std::invalid_argument&) {rejected=true;}
+        require(rejected,"Invalid passage accepted");
+    }
+    for(unsigned speed:{0u,4u,61u}) {
+        bool rejected=false;
+        try {MorsePractice::passage_at("E",speed);}catch(const std::invalid_argument&) {rejected=true;}
+        require(rejected,"Invalid passage speed accepted");
+    }
+}
 void observation_resets() {
     MorsePractice practice;
     const auto start=MorsePractice::Clock::time_point{1s};
@@ -781,9 +844,156 @@ void paddle_keyers() {
             [](float x){return std::abs(x)<.001f;}),"Changing keyers left a paddle sounding");
     }
 }
+// PARIS is 50 Morse timing units including the following word space.
+// The fixture supplies physical key edges and an independently written alphabet.
+struct SendingRun {
+    MorsePractice key;
+    MorsePractice::Clock::time_point now{1s};
+    std::chrono::microseconds dot;
+    explicit SendingRun(unsigned speed):dot(1200000/speed) {
+        key.configure(speed,700);
+        key.observe([](auto,auto,auto) {},now);
+    }
+    void wait(std::chrono::microseconds duration) {
+        // Service long silences often enough to keep the audio clock alive.
+        const auto end=now+duration;
+        while(now+1s<end) {now+=1s;key.tick(now);}
+        now=end;
+    }
+    void letter(char c) {
+        std::string_view code;
+        switch(c) {
+        case 'P': code=".--.";break;
+        case 'A': code=".-";break;
+        case 'R': code=".-.";break;
+        case 'I': code="..";break;
+        case 'S': code="...";break;
+        case 'E': code=".";break;
+        default: throw std::runtime_error("Unknown sending fixture letter");
+        }
+        for(std::size_t i=0;i<code.size();++i) {
+            key.key(true,now);
+            wait(dot*(code[i]=='-'?3:1));
+            key.key(false,now);
+            if(i+1<code.size())wait(dot);
+        }
+    }
+    void word(std::string_view word) {
+        for(std::size_t i=0;i<word.size();++i) {
+            letter(word[i]);
+            if(i+1<word.size())wait(3*dot);
+        }
+    }
+};
+std::string paris_passage(unsigned words) {
+    std::string result;
+    for(unsigned i=0;i<words;++i) {
+        if(i)result+=' ';
+        result+="PARIS";
+    }
+    return result;
+}
+void sending_proficiency() {
+    {
+        SendingRun run(20);
+        bool rejected=false;
+        try {run.key.start_sending_check("PARIS",run.now);}catch(const std::invalid_argument&){rejected=true;}
+        require(rejected&&!run.key.sending_check().active,"Short sending target accepted");
+        run.key.start_sending_check(paris_passage(105),run.now);
+        rejected=false;
+        try {run.key.play_example("PARIS",run.now);}catch(const std::logic_error&){rejected=true;}
+        require(rejected&&!run.key.example_active(),"Reference playback was allowed to earn credit");
+        run.letter('P');run.wait(7*run.dot);run.letter('A');run.wait(3*run.dot);run.key.tick(run.now);
+        require(run.key.sending_check().errors==1,"An extra word space got credit");
+        run.key.tick(run.now+4s);
+        require(run.key.sending_check().interrupted&&!run.key.sending_check().passed,
+                "Lost practice audio left an eligible score");
+    }
+    {
+        SendingRun run(20);
+        run.key.start_sending_check(paris_passage(105),run.now);
+        run.dot=75ms; // 16 WPM despite the selected 20 WPM character speed.
+        for(int i=0;i<82;++i) {run.word("PARIS");run.wait(7*run.dot);}
+        run.key.tick(run.now);
+        auto slow=run.key.sending_check();
+        require(!slow.passed&&!slow.errors&&slow.elapsed_samples>=300*8000&&slow.clean_samples==0&&
+                std::abs(slow.wpm-16)<.01,"Slow but accurate sending received the selected speed");
+        run.dot=60ms;
+        for(int i=0;i<21;++i) {run.word("PARIS");run.wait(7*run.dot);}
+        run.key.tick(run.now);
+        const auto late=run.key.sending_check();
+        require(!late.passed&&late.clean_samples>=60*8000&&!late.errors,
+                "A correct slow start hid a later full-speed clean minute");
+    }
+    {
+        SendingRun run(25);
+        run.key.start_sending_check(paris_passage(130),run.now);
+        for(int i=0;i<128;++i) {
+            // Every 24 s a substitution breaks the clean interval.
+            run.word(i%10?"PARIS":"EARIS");run.wait(7*run.dot);
+        }
+        run.key.tick(run.now);
+        const auto errors=run.key.sending_check();
+        require(!errors.passed&&errors.wpm>20&&errors.elapsed_samples>=300*8000&&
+                errors.clean_samples<60*8000&&errors.errors==13,"Unconnected correct fragments earned a pass");
+    }
+    // A fixed speed is a training condition. The report must use the
+    // elapsed time of actual marks and gaps, including the word spaces.
+    for(unsigned speed:{20u,40u}) {
+        SendingRun run(speed);
+        const auto passage=paris_passage(speed==20?105:205);
+        run.key.start_sending_check(passage,run.now);
+        require(run.key.sending_check().active&&!run.key.sending_check().passed,
+                "Sending check started as a pass");
+        for(std::size_t i=0;i<passage.size();i+=6) {
+            run.word("PARIS");
+            if(i+6<passage.size())run.wait(7*run.dot);
+        }
+        run.wait(8*run.dot);run.key.tick(run.now);
+        const auto report=run.key.sending_check();
+        require(report.passed&&!report.interrupted&&report.errors==0,
+                "Correct sustained sending did not pass");
+        require(report.target_wpm==speed&&std::abs(report.wpm-speed)<1.0&&
+                report.elapsed_samples>=300*8000&&report.clean_samples>=60*8000&&
+                report.next==speed*5*6+1,"Sending report has incorrect timing or progress");
+    }
+    {
+        SendingRun run(20);
+        const auto passage=paris_passage(105);
+        run.key.start_sending_check(passage,run.now);
+        // Deliberately send E for the first P, then send the remainder.
+        run.letter('E');run.wait(3*run.dot);run.word("ARIS");
+        for(unsigned i=1;i<105;++i) {run.wait(7*run.dot);run.word("PARIS");}
+        run.wait(8*run.dot);run.key.tick(run.now);
+        const auto report=run.key.sending_check();
+        require(report.errors>0,"A wrong letter was counted as correct");
+    }
+    {
+        SendingRun run(20);
+        run.key.start_sending_check(paris_passage(105),run.now);
+        run.wait(10s);run.key.tick(run.now);
+        require(!run.key.sending_check().passed&&run.key.sending_check().elapsed_samples==0,
+                "Idle time counted as sending");
+        run.letter('P');run.key.stop_sending_check();
+        const auto report=run.key.sending_check();
+        require(!report.active&&!report.passed,"Stopped sending check passed");
+    }
+    {
+        SendingRun run(20);
+        run.key.select_keyer(MorseKeyer::single);
+        run.key.start_sending_check(paris_passage(105),run.now);
+        // At 20 WPM the three onsets are 0, 120 and 240 ms.
+        run.key.paddle(false,true,run.now);run.wait(260ms);
+        run.key.paddle(false,false,run.now);run.wait(500ms);run.key.tick(run.now);
+        const auto report=run.key.sending_check();
+        require(!report.passed&&report.next==1&&report.errors==1&&report.elapsed_samples==5*480,
+                "The paddle score did not measure the three rendered dots");
+        run.key.stop_sending_check();
+    }
+}
 }
 int main() {
-    try {straight_key();explicit_elements();blind_elements();safety();inverted_mark();fast_keying();automatic_keying();automatic_buttons();hesitant_dots();hand_sent_phrases();changing_speed();practice_after_bursts();observed_pcm();observation_resets();practice_example();paddle_keyers();}
+    try {straight_key();explicit_elements();blind_elements();safety();inverted_mark();fast_keying();automatic_keying();automatic_buttons();hesitant_dots();hand_sent_phrases();changing_speed();practice_after_bursts();observed_pcm();observation_resets();practice_example();passage_timing();paddle_keyers();sending_proficiency();}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Legacy Morse practice checks passed\n";
 }

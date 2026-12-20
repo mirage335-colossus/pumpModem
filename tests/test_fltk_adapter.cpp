@@ -856,19 +856,56 @@ void practice_key_presentation() {
     require(app.application.field(ui::Field::legacy_practice_keyer).selected=="classic"&&
             !app.application.field(ui::Field::legacy_practice_reverse).checked,"Could not restore classic keying");
     capture_fast_layout(*window,"legacy-practice-keyer");
-    // Editing text must retain ordinary navigation even on a keying page.
-    app.application.edit(ui::Field::legacy_practice_example,"CQ TEST");refresh();
-    const auto find_example=[&](auto&& self,Fl_Group& group) -> NativeInput* {
-        for(int i=0;i<group.children();++i) {
-            auto* child=group.child(i);
-            if(!child->visible_r())continue;
-            if(auto* input=dynamic_cast<NativeInput*>(child);input&&std::string(input->value())=="CQ TEST")return input;
-            if(auto* nested=dynamic_cast<Fl_Group*>(child))if(auto* input=self(self,*nested))return input;
-        }
-        return nullptr;
+    // The native controls support preparing and starting a sending check
+    // without exposing an editable prompt while the check is running.
+    using PF=ui::Field;
+    const auto select_speed=[&](std::string_view id) {
+        app.application.select(PF::legacy_practice_wpm,std::string(id));refresh();
     };
-    auto* example=find_example(find_example,*window);
-    require(example,"Practice example editor missing");
+    select_speed("40");
+    app.application.edit(PF::legacy_practice_example,"CQ TEST");refresh();
+    auto* fill=find_button(*window,"Fill 5 min",true);
+    auto* start=find_button(*window,"Start check",true);
+    require(fill&&start&&fill->active_r()&&!start->active_r(),
+            "Short passage unexpectedly allowed a sending check");
+    fill->do_callback();refresh();
+    const auto passage=app.application.field(PF::legacy_practice_example).text;
+    require(passage.starts_with("CQ TEST")&&passage.size()>512&&start->active_r(),
+            "Fill 5 min did not preserve and extend the example");
+    capture_fast_layout(*window,"legacy-practice-setup");
+    start->do_callback();refresh();
+    auto* prompt=widget_for_field.template operator()<NativeInput>(PF::legacy_practice_prompt);
+    auto* end_check=find_button(*window,"End check",true);
+    require(prompt&&prompt->readonly()&&end_check&&end_check->active_r()&&
+            !app.application.field(PF::legacy_sending_status).text.empty(),
+            "Sending check did not show a read-only prompt and live status");
+    capture_fast_layout(*window,"legacy-practice-sending");
+    // Key E instead of C. Even a wrong character advances the prompt
+    // without moving focus to the text editor.
+    send(FL_Left,FL_KEYDOWN);send(FL_Left,FL_KEYUP);refresh();refresh();
+    require(app.application.field(PF::legacy_practice_prompt).text.starts_with("Q TEST")&&
+            app.application.field(PF::legacy_sending_status).text.ends_with("1 error"),
+            "Keying did not advance the cue and update the sending score");
+    capture_fast_layout(*window,"legacy-practice-progress");
+    end_check->do_callback();refresh();
+    require(!app.application.field(PF::legacy_practice_prompt).visible,
+            "Ending a sending check retained the prompt");
+    select_speed("auto");
+    app.application.activate(ui::Command::legacy_practice_clear);
+    // Editing text must retain ordinary navigation even on a keying page.
+    app.application.edit(PF::legacy_practice_example,"CQ TEST");
+    require(app.application.field(PF::legacy_practice_example).text=="CQ TEST",
+            "Ending the check did not restore editing");
+    // Wait for the adapter to replace its cue with the editable draft.
+    NativeInput* example=nullptr;
+    const auto editor_deadline=Clock::now()+std::chrono::seconds(2);
+    while(Clock::now()<editor_deadline) {
+        Fl::wait(.005);
+        example=widget_for_field.template operator()<NativeInput>(PF::legacy_practice_example);
+        if(example&&!example->readonly()&&std::string_view(example->value())=="CQ TEST")break;
+    }
+    require(example&&!example->readonly()&&std::string_view(example->value())=="CQ TEST",
+            "Practice example editor did not show the edited draft");
     window->resize(window->x(),window->y(),ui::legacy_min_width,ui::legacy_min_height);
     refresh();capture_fast_layout(*window,"legacy-practice-example");
     send(FL_Up,FL_KEYDOWN);send(FL_Up,FL_KEYUP);

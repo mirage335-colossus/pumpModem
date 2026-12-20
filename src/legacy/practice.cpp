@@ -2,6 +2,7 @@
 #include "datapump/legacy/modem.hpp"
 #include "morse_timing.hpp"
 #include "paddle_keyer.hpp"
+#include "sending_check.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/execution.hpp"
 
@@ -29,6 +30,51 @@ MorsePractice::Clock::time_point sample_time(std::int64_t sample) {
     return MorsePractice::Clock::time_point{
         std::chrono::duration_cast<MorsePractice::Clock::duration>(std::chrono::nanoseconds(sample*125000))};
 }
+struct PlannedMark {std::uint64_t at,duration;};
+struct PassagePlan {
+    MorsePassage passage;
+    std::vector<PlannedMark> marks;
+    std::string notation;
+};
+// One clock and spacing rule for the preview, playback and passage analysis.
+// Spaces, tabs and line breaks all separate words. Leading and trailing
+// whitespace never changes the duration of the transmitted passage.
+PassagePlan plan_passage(std::string_view text,std::uint64_t dot) {
+    if(text.size()>MorsePractice::example_limit)throw std::invalid_argument("Morse example is too long");
+    PassagePlan plan;
+    bool space=false;
+    std::uint64_t at=0;
+    for(std::size_t i=0;i<text.size();++i) {
+        const char c=text[i];
+        if(c==' '||c=='\r'||c=='\n'||c=='\t') {space=true;continue;}
+        const auto code=detail::morse_code(c);
+        if(code.empty())throw std::invalid_argument("No Morse code for character "+std::to_string(i+1));
+        if(!plan.passage.text.empty()) {
+            const auto end=at+(space?7:3)*dot;
+            if(space) {
+                plan.passage.text+=' ';
+                plan.passage.spans.push_back({at,end});
+            }
+            at=end;
+            plan.notation+=space?" / ":" ";
+        }
+        const auto begin=at;
+        for(std::size_t j=0;j<code.size();++j) {
+            const auto duration=(code[j]=='-'?3:1)*dot;
+            plan.marks.push_back({at,duration});
+            plan.notation+=code[j];
+            at+=duration;
+            if(j+1<code.size())at+=dot;
+        }
+        plan.passage.text+=c>='a'&&c<='z'?static_cast<char>(c-'a'+'A'):c;
+        plan.passage.spans.push_back({begin,at});
+        space=false;
+    }
+    if(space&&!plan.notation.empty())plan.notation+=" /";
+    plan.passage.samples=at;
+    plan.passage.dot_samples=at?dot:0;
+    return plan;
+}
 }
 
 struct MorsePractice::Impl {
@@ -50,22 +96,41 @@ struct MorsePractice::Impl {
     bool paddle_session=false;
     // Reverse SPSC queue. Only completed marks and spacing decisions cross
     // back to the UI. Even 60 WPM produces at most 25 dots per second.
-    struct Feedback {std::uint64_t generation,consumed;char token;};
+    std::optional<detail::SendingCheck> check;
+    std::atomic<std::uint64_t> measuring{0},lost_feedback{0};
+    struct Feedback {std::uint64_t generation,consumed;char token;std::uint64_t begin,end;};
     std::array<Feedback,capacity> feedback{};
     std::atomic<std::uint64_t> taken{0},published{0},paddle_tone{0};
-    void publish(std::uint64_t id,char token) {
+    void publish(std::uint64_t id,char token,std::uint64_t begin=0,std::uint64_t end=0) {
         const auto w=published.load(std::memory_order_relaxed);
-        if(w-taken.load(std::memory_order_acquire)>=capacity)return;
-        feedback[w%capacity]={id,read.load(std::memory_order_relaxed),token};
+        if(w-taken.load(std::memory_order_acquire)>=capacity) {
+            lost_feedback.store(id+1,std::memory_order_release);return;
+        }
+        feedback[w%capacity]={id,read.load(std::memory_order_relaxed),token,begin,end};
         published.store(w+1,std::memory_order_release);
     }
-    void read_paddles() {
+    bool checking() const {return check&&check->result.active;}
+    void interrupt_check() {
+        if(checking()) {
+            check->result.active=false;
+            check->result.interrupted=true;
+        }
+        measuring.store(0,std::memory_order_release);
+    }
+    void read_feedback() {
         auto r=taken.load(std::memory_order_relaxed);
         const auto w=published.load(std::memory_order_acquire);
+        if(lost_feedback.load(std::memory_order_acquire)==generation.load()+1)interrupt_check();
         while(r<w) {
             const auto message=feedback[r++%capacity];
             if(message.generation!=generation.load(std::memory_order_relaxed))continue;
-            if(message.token=='|')commit();
+            if(message.token=='M'||message.token=='G') {
+                if(!checking())continue;
+                if(message.token=='M')check->mark(message.begin,message.end);
+                else check->finish_letter();
+                if(!checking())measuring.store(0,std::memory_order_release);
+            }
+            else if(message.token=='|')commit();
             else if(message.token==' ') {
                 word_pending=!decoded.empty();
                 // End ownership only if there is no newer gesture. A later
@@ -200,7 +265,7 @@ struct MorsePractice::Impl {
     Observer observer;
     bool silent_open=false;
     void event(Edge edge,Clock::time_point now,std::int64_t duration=0) {
-        if(!playing.load(std::memory_order_acquire)&&!observer&&edge!=Edge::paddle)return;
+        if(!playing.load(std::memory_order_acquire)&&!observer&&edge!=Edge::paddle&&!checking())return;
         const auto w=write.load(std::memory_order_relaxed);
         if(w-read.load(std::memory_order_acquire)>=capacity) {
             // Revoke pending sound on overflow. The callback never waits for
@@ -212,6 +277,7 @@ struct MorsePractice::Impl {
         write.store(w+1,std::memory_order_release);
     }
     void silence() {
+        interrupt_check();
         pulse_scheduled=false;
         contacts=0;paddle_session=false;
         generation.fetch_add(1,std::memory_order_release);
@@ -259,6 +325,27 @@ struct MorsePractice::Impl {
     // always leave at least one dot of space.
     struct Renderer {
         detail::PaddleKeyer paddles;
+        // Observe actual key closures on the rendered sample clock. This
+        // excludes UI scheduling, pre-key idle, the fade and trailing quiet.
+        std::uint64_t onset=0,letter_end=0,check_dot=0;
+        bool keyed=false;
+        void measure(Impl& p,bool sounding) {
+            // Use the renderer timeline, including time lost to a late
+            // callback. Counting emitted frames alone can inflate speed.
+            const auto frame=static_cast<std::uint64_t>(cursor-origin);
+            if(letter_end&&frame>=letter_end) {
+                p.publish(generation,'G');
+                letter_end=0;
+            }
+            if(sounding!=keyed) {
+                keyed=sounding;
+                if(sounding) {onset=frame;letter_end=0;}
+                else {
+                    p.publish(generation,'M',onset,frame);
+                    letter_end=frame+2*check_dot;
+                }
+            }
+        }
         std::int64_t paddle_delay=0;
         std::int64_t cursor=0,start=0,end=0,original_start=0,last_end=0,original_end=0;
         std::int64_t origin=0;
@@ -270,6 +357,7 @@ struct MorsePractice::Impl {
         void reset(std::uint64_t id) {
             active=waiting_release=previous=false;
             paddles={};paddle_delay=0;generation=id;
+            keyed=false;check_dot=letter_end=0;
         }
         void render(Impl& p,std::span<float> out,Clock::time_point at,bool interactive=true,
                     const AlphabetPlan* plan=nullptr) {
@@ -279,6 +367,8 @@ struct MorsePractice::Impl {
                 // A delayed device callback must not skip the unrendered
                 // portion of a mark.
                 const auto delay=now-cursor;
+                if(check_dot&&delay>2*rate)
+                    p.lost_feedback.store(generation+1,std::memory_order_release);
                 if(active) {start+=delay;end+=delay;}
                 if(paddle_delay)paddle_delay+=delay;
                 cursor=now;
@@ -297,7 +387,12 @@ struct MorsePractice::Impl {
                         if(plan) {item.at+=origin;item.generation=generation;}
                         const auto consume=[&] {
                             if(plan)++plan_index;
-                            else p.read.store(r+1,std::memory_order_release);
+                            else {
+                                if(item.generation==generation)
+                                    check_dot=p.measuring.load(std::memory_order_acquire)==generation+1?
+                                        static_cast<std::uint64_t>(item.gap):0;
+                                p.read.store(r+1,std::memory_order_release);
+                            }
                         };
                         if(item.generation!=generation) {
                             // A reset may have occurred after the generation
@@ -385,6 +480,7 @@ struct MorsePractice::Impl {
                 }
                 const bool sounding=paddles.dot?paddles.sample([&](char mark){p.publish(generation,mark);}):
                     active&&cursor>=start&&cursor<end;
+                if(check_dot)measure(p,sounding);
                 envelope=std::clamp(envelope+(sounding?1.:-1.)/32.,0.,1.);
                 sample=static_cast<float>(.10*envelope*std::sin(phase));
                 phase+=step;if(phase>=2*std::numbers::pi)phase-=2*std::numbers::pi;
@@ -404,7 +500,7 @@ struct MorsePractice::Impl {
         silent_renderer={};
     }
     void begin_silent(Clock::time_point now) {
-        if((!observer&&!paddle_session)||silent_open)return;
+        if((!observer&&!paddle_session&&!checking())||silent_open)return;
         silent_renderer={};
         silent_renderer.cursor=audio_time(now);
         silent_renderer.initialized=true;
@@ -412,7 +508,7 @@ struct MorsePractice::Impl {
         silent_open=true;
     }
     void observe_until(Clock::time_point now) {
-        if(!observer&&!paddle_session)return;
+        if(!observer&&!paddle_session&&!checking())return;
         if(playing.load(std::memory_order_acquire))return;
         if(playback.joinable()) {
             playback.join();
@@ -459,8 +555,8 @@ struct MorsePractice::Impl {
     }
     void advance(Clock::time_point now) {
         if(example) {advance_example(now);return;}
+        if(paddle_session||checking())read_feedback();
         if(paddle_session) {
-            read_paddles();
             if(contacts&&now-renewed>=watchdog) {
                 silence();sequence.clear();overflow=false;
             } else if(contacts&&now-renewed>=std::chrono::seconds(1)) {
@@ -543,7 +639,7 @@ void MorsePractice::paddle(bool dash,bool down,Clock::time_point now) {
         p.have_release=false;
         p.paddle_session=true;
         if(!p.playing.load(std::memory_order_acquire)) {
-            if(!p.observer)p.end_silent();
+            if(!p.observer&&!p.checking())p.end_silent();
             p.begin_silent(now);
         }
     }
@@ -598,30 +694,47 @@ void MorsePractice::element(bool dash,Clock::time_point now) {
     }
     const auto dot=p.dot_samples(),duration=dot*(dash?3:1);
     p.add(dash?'-':'.');
-    if(p.automatic)p.schedule_readout(now,duration,dot);
-    else p.released=now;
+    // Counting a dash itself as silence splits a correctly keyed C.
+    p.schedule_readout(now,duration,dot);
     p.have_release=true;
     p.event(Impl::Edge::pulse,now,duration);
 }
 std::string MorsePractice::preview(std::string_view text) {
-    if(text.size()>example_limit)throw std::invalid_argument("Morse example is too long");
-    std::string result;
-    bool space=false;
-    for(std::size_t i=0;i<text.size();++i) {
-        if(text[i]==' ') {space=true;continue;}
-        const auto code=detail::morse_code(text[i]);
-        if(code.empty())throw std::invalid_argument("No Morse code for character "+std::to_string(i+1));
-        if(!result.empty())result+=space?" / ":" ";
-        result+=code;
-        space=false;
+    return plan_passage(text,1).notation;
+}
+MorsePassage MorsePractice::passage(std::string_view text) const {
+    return plan_passage(text,impl_->dot_samples()).passage;
+}
+MorsePassage MorsePractice::passage_at(std::string_view text,unsigned wpm) {
+    if(wpm<5||wpm>60)throw std::invalid_argument("Practice speed must be 5–60 WPM");
+    return plan_passage(text,std::llround(1.2*rate/wpm)).passage;
+}
+void MorsePractice::start_sending_check(std::string_view text,Clock::time_point now) {
+    auto& p=*impl_;
+    if(p.automatic||p.wpm<20)throw std::invalid_argument("Choose a fixed speed of at least 20 WPM");
+    auto source=passage(text);
+    if(source.samples<300*rate)throw std::invalid_argument("Add enough text for five minutes");
+    clear();
+    p.check.emplace(std::move(source),p.wpm>=40?40:20);
+    p.measuring.store(p.generation.load()+1,std::memory_order_release);
+    if(!p.playing.load(std::memory_order_acquire))p.begin_silent(now);
+}
+void MorsePractice::stop_sending_check() {
+    auto& p=*impl_;
+    if(p.checking()) {
+        p.check->result.active=false;
+        cancel_key();
     }
-    if(space&&!result.empty())result+=" /";
-    return result;
+}
+MorseSendingReport MorsePractice::sending_check() const {
+    return impl_->check?impl_->check->result:MorseSendingReport{};
 }
 void MorsePractice::play_example(std::string_view text,Clock::time_point now) {
-    const auto code=preview(text);
-    if(code.empty())throw std::invalid_argument("Enter a Morse example");
     auto& p=*impl_;
+    if(p.checking())throw std::logic_error("End the sending check before playing an example");
+    const auto dot=p.dot_samples();
+    const auto passage=plan_passage(text,dot);
+    if(passage.marks.empty())throw std::invalid_argument("Enter a Morse example");
     if(!p.observer&&!audio_active())throw std::logic_error("Open Morse practice before playing an example");
     now=p.ordered(now);p.observe_until(now);p.advance(now);
     if(p.held||p.example)throw std::logic_error("Release the practice key or stop the example first");
@@ -631,17 +744,12 @@ void MorsePractice::play_example(std::string_view text,Clock::time_point now) {
     // consecutive examples so a late final decode can still be delivered.
     if(p.have_release||p.paddle_session)p.silence();
     p.have_release=false;p.word_pending=!p.decoded.empty();
-    const auto dot=p.dot_samples();
-    std::int64_t at=audio_time(now),gap=0;
+    const auto at=audio_time(now);
     Impl::Example plan{{},p.write.load(std::memory_order_relaxed)};
-    for(char token:code) {
-        if(token==' ') {gap=std::max(gap,3*dot);continue;}
-        if(token=='/') {gap=7*dot;continue;}
-        at+=gap;
-        const auto duration=token=='-'?3*dot:dot;
-        plan.marks.push_back({Impl::Edge::pulse,at,duration,dot,p.generation.load(std::memory_order_relaxed)});
-        at+=duration;gap=dot;
-    }
+    plan.marks.reserve(passage.marks.size());
+    for(const auto& mark:passage.marks)
+        plan.marks.push_back({Impl::Edge::pulse,at+static_cast<std::int64_t>(mark.at),
+            static_cast<std::int64_t>(mark.duration),dot,p.generation.load(std::memory_order_relaxed)});
     p.example=std::move(plan);
     p.advance_example(now);
 }
@@ -654,6 +762,7 @@ void MorsePractice::cancel_key() {
 }
 void MorsePractice::clear() {
     impl_->reset_input();
+    impl_->check.reset();
     impl_->decoded.clear();
 }
 void MorsePractice::observe(Observer observer,Clock::time_point now) {

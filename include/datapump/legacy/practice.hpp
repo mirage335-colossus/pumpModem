@@ -21,6 +21,21 @@ struct MorseAlphabet {
     std::vector<float> pcm;
     std::vector<MorseAlphabetWindow> windows;
 };
+// Character boundaries are measured in 8 kHz samples from the first mark.
+// A space spans the word gap between its neighboring characters.
+struct MorsePassage {
+    struct Span { std::uint64_t begin,end; };
+    std::string text;
+    std::vector<Span> spans;
+    std::uint64_t samples=0,dot_samples=0;
+};
+struct MorseSendingReport {
+    bool active=false,passed=false,interrupted=false;
+    unsigned target_wpm=0,errors=0;
+    double wpm=0;
+    std::uint64_t elapsed_samples=0,clean_samples=0;
+    std::size_t next=0; // Next non-space character of the normalized passage.
+};
 // Render the same 8 kHz sidetone sequence used by start_alphabet, including
 // its leading, inter-rate and trailing quiet. Zero WPM selects all rates.
 // Cancellation returns an empty result.
@@ -61,8 +76,17 @@ public:
     void element(bool dash,Clock::time_point now=Clock::now());
     // Local examples use the same marks for the as-you-type preview and the
     // timed keyer. A space divides letters and " / " divides words.
-    static constexpr std::size_t example_limit=512;
+    static constexpr std::size_t example_limit=4096;
     static std::string preview(std::string_view text);
+    // Uses the current effective speed, including Auto's learned/fallback WPM.
+    MorsePassage passage(std::string_view text) const;
+    // Uses a fixed 5–60 WPM speed.
+    static MorsePassage passage_at(std::string_view text,unsigned wpm);
+    // Local sending exercise. Score the emitted key envelope, including
+    // automatic paddle timing and manually spaced letters and words.
+    void start_sending_check(std::string_view text,Clock::time_point now=Clock::now());
+    void stop_sending_check();
+    MorseSendingReport sending_check() const;
     void play_example(std::string_view text,Clock::time_point now=Clock::now());
     bool example_active() const;
     void stop_example();

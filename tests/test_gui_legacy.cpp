@@ -2,8 +2,10 @@
 #include "../src/gui/legacy/controller.hpp"
 #include "../src/gui/legacy/presentation.hpp"
 #include "../src/gui/legacy/plots.hpp"
+#include "datapump/legacy/practice.hpp"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -311,6 +313,99 @@ void practice_paddles() {
         app.key_edge({K::right},true);app.release_keys();
         check(!sounding()&&!app.key_edge({K::right},false),"Focus loss retained a paddle");
     }
+    app.close();
+}
+// Follow the displayed notation with Classic taps on a virtual clock.
+// A mixed drill must be possible to pass at exactly the indicated pace.
+void key_practice_preview(unsigned speed,const std::string& passage,const std::string& preview) {
+    legacy::MorsePractice key;
+    key.configure(speed,700);
+    const auto dot=std::chrono::microseconds(1200000/speed);
+    auto now=legacy::MorsePractice::Clock::now();
+    key.start_sending_check(passage,now);
+    bool checked_readout=false;
+    for(char c:preview) {
+        // Every mark includes the first quiet dot. A space adds two,
+        // so the three tokens in " / " bring a word gap to seven.
+        if(c==' '||c=='/')now+=2*dot;
+        else {
+            key.element(c=='-',now);
+            now+=(c=='-'?4:2)*dot;
+        }
+        const auto progress=key.sending_check();
+        if(!checked_readout&&progress.next>=8) {
+            check(key.text().starts_with("CQ TEST"),"Practice timing split the first correctly keyed words");
+            checked_readout=true;
+        }
+        if(!progress.active)break;
+    }
+    const auto score=key.sending_check();
+    check(checked_readout&&score.passed&&!score.errors&&score.target_wpm==speed&&std::abs(score.wpm-speed)<.01,
+          "Following the generated Morse preview did not pass the sending check");
+}
+void practice_proficiency() {
+    using F=ui::Field;using C=ui::Command;using P=ui::Page;
+    Application app({.simulation=true});
+    app.select(F::fast_mode,"legacy");
+    app.toggle(F::developer_mode,true);
+    app.select_page(P::legacy_practice);
+    const auto& controls=ui::console_screen();
+    const auto prompt=std::ranges::find(controls,F::legacy_practice_prompt,&ui::Control::field);
+    const auto status=std::ranges::find(controls,F::legacy_sending_status,&ui::Control::field);
+    const auto fill=std::ranges::find(controls,C::legacy_fill_practice,&ui::Control::command);
+    const auto check_button=std::ranges::find(controls,C::legacy_sending_check,&ui::Control::command);
+    check(prompt!=controls.end()&&status!=controls.end()&&fill!=controls.end()&&check_button!=controls.end(),
+          "Sending check controls missing");
+    check(prompt->read_only&&!app.control(*prompt).visible&&app.control(*status).visible&&
+          !app.enabled(C::legacy_fill_practice)&&!app.enabled(C::legacy_sending_check),
+          "Sending check should require a fixed speed and a passage");
+    app.edit(F::legacy_practice_example,"CQ TEST");
+    app.select(F::legacy_practice_wpm,"15");
+    check(!app.enabled(C::legacy_fill_practice)&&!app.enabled(C::legacy_sending_check),
+          "A speed below the benchmark admitted a check");
+    for(const unsigned speed:{20u,40u,60u}) {
+        app.select(F::legacy_practice_wpm,std::to_string(speed));
+        app.edit(F::legacy_practice_example,"CQ TEST");
+        check(app.enabled(C::legacy_fill_practice)&&!app.enabled(C::legacy_sending_check),
+              "Short passage admitted a five-minute check");
+        app.activate(C::legacy_fill_practice);
+        const auto passage=app.field(F::legacy_practice_example).text;
+        const auto normalized=legacy::MorsePractice::passage_at(passage,speed).text;
+        for(char symbol:std::string_view("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,?/"))
+            check(normalized.find(symbol)!=std::string::npos,"Generated exercise omitted a practice symbol");
+        check(passage.starts_with("CQ TEST")&&passage.size()>7&&
+              legacy::MorsePractice::passage_at(passage,speed).samples>=300*8000ULL&&
+              app.field(F::legacy_practice_preview).text.starts_with("-.-. --.- / - . ... -"),
+              "Fill did not preserve the draft and provide five minutes of correctly timed text");
+        check(app.enabled(C::legacy_sending_check),"Sufficient passage did not enable the sending check");
+        if(speed==20||speed==40)
+            key_practice_preview(speed,passage,app.field(F::legacy_practice_preview).text);
+        app.activate(C::legacy_fill_practice);
+        check(app.field(F::legacy_practice_example).text==passage,"Fill changed an already sufficient passage");
+        app.activate(C::legacy_sending_check);
+        check(app.control(*prompt).visible&&!app.control(*fill).enabled&&
+              !app.enabled(C::legacy_practice_transmit)&&app.control(*check_button).label.find("End")!=std::string::npos,
+              "Active check did not expose a prompt or prevent automatic playback");
+        app.activate(C::legacy_practice_dot);
+        app.activate(C::legacy_sending_check);
+        check(!app.control(*prompt).visible&&app.field(F::legacy_sending_status).text.find("PASS")==std::string::npos,
+              "An incomplete check appeared to pass");
+        check(app.field(F::legacy_practice_example).text==passage,"Ending a check lost the draft");
+        app.activate(C::legacy_sending_check);
+        app.select(F::legacy_practice_wpm,"auto");
+        check(!app.control(*prompt).visible&&!app.enabled(C::legacy_sending_check)&&
+              !app.enabled(C::legacy_fill_practice),"Changing speed left an active check");
+    }
+    app.select(F::legacy_practice_wpm,"20");
+    app.edit(F::legacy_practice_example,"Bad # text");
+    check(!app.enabled(C::legacy_fill_practice)&&!app.enabled(C::legacy_sending_check),
+          "Invalid Morse text was admitted to a check");
+    app.edit(F::legacy_practice_example,"CQ");
+    app.activate(C::legacy_fill_practice);
+    app.activate(C::legacy_sending_check);
+    app.activate(C::legacy_practice_clear);
+    check(!app.control(*prompt).visible&&app.field(F::legacy_sending_status).text.find("PASS")==std::string::npos,
+          "Clear left a stale sending result");
     app.close();
 }
 void radio_and_keying() {
@@ -784,6 +879,6 @@ void detached_history_warning() {
 }
 }
 int main() {
-    try {practice_arrows();practice_paddles();radio_and_keying();audio_settings();presentation_and_isolation();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
+    try {practice_arrows();practice_paddles();practice_proficiency();radio_and_keying();audio_settings();presentation_and_isolation();shared_distress_header();progress_and_bounded_text();clear_during_utf8_transmission();received_character_boundary();send_shortcut_and_cancel();distress_confirmation();deferred_ownership();waterfall();detached_history_warning();std::cout<<"Legacy GUI checks passed\n";}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

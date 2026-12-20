@@ -134,6 +134,8 @@ void legacy_compact_geometry() {
                              Slot::legacy_dial,Slot::legacy_sideband,Slot::legacy_rf_detail,Slot::legacy_practice_help,
                              Slot::legacy_practice_wpm,Slot::legacy_practice_pitch,Slot::legacy_practice_device,
                              Slot::legacy_practice_keyer,Slot::legacy_practice_reverse,Slot::legacy_practice_guide,
+                             Slot::legacy_sending_help,Slot::legacy_sending_status,
+                             Slot::legacy_fill_practice,Slot::legacy_sending_check,
                              Slot::legacy_practice_audio,Slot::legacy_practice_key,Slot::legacy_practice_dot,Slot::legacy_practice_dash,
                              Slot::legacy_practice_clear,Slot::legacy_practice_marks,Slot::legacy_practice_text,Slot::legacy_practice_status,
                              Slot::legacy_practice_example,Slot::legacy_practice_preview,Slot::legacy_practice_transmit,
@@ -155,6 +157,13 @@ void legacy_compact_geometry() {
               example.y+example.h<=preview.label_above().y&&
               preview.x+preview.w<layout[Slot::legacy_practice_marks].x&&
               preview.y+preview.h<=timing.label_above().y,"Practice example fields overlap keying or reception");
+        const auto sending_help=layout[Slot::legacy_sending_help],sending_status=layout[Slot::legacy_sending_status],
+            fill=layout[Slot::legacy_fill_practice],sending_check=layout[Slot::legacy_sending_check];
+        check(preview.y+preview.h<=sending_help.y&&sending_help.y+sending_help.h<=sending_status.y&&
+              sending_status.x+sending_status.w<fill.x&&fill.x+fill.w<sending_check.x&&
+              sending_status.y==fill.y&&fill.y==sending_check.y&&
+              sending_check.y+sending_check.h<=timing.label_above().y,
+              "Sending check controls overlap the practice editor or receiver");
         check(timing.y+timing.h<=decoded.label_above().y&&decoded.x+decoded.w<practice_plot.x&&
               practice_plot.y==timing.y&&decoded.y+decoded.h==practice_plot.y+practice_plot.h&&
               practice_scroll.x>practice_plot.x+practice_plot.w&&practice_scroll.h==practice_plot.h&&

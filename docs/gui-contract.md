@@ -234,6 +234,17 @@ practice releases the key and stops its monitor. **Example text** updates
 the Morse preview locally. Enter and the practice **Transmit** button play
 the example through the practice keyer, with the same opt-in sidetone.
 Keep the example, key timing, receiver output and Console draft separate.
+
+Use the same 8 kHz mark and gap schedule to size a passage, render an example
+and prepare the [sending check](legacy-modem.md#check-your-sending-speed).
+**Fill 5 min** preserves existing text. **Start check** requires a fixed
+speed of at least 20 WPM and five minutes of valid text. While scoring,
+replace the editor with a read-only cue, update its Morse preview and
+disable example playback. Score completed manual or paddle marks on the
+renderer clock, independently of the audio decoder. Show net and target
+WPM, time, clean interval and errors. Interrupt the check on key cancellation,
+audio discontinuity or lost feedback. Keep the passage for another attempt.
+
 The radio clock controls accept
 only decoded observations. A user must hold one before requesting a write
 through the shared dated platform service.

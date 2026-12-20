@@ -15,6 +15,7 @@
 #include <deque>
 #include "plots.hpp"
 #include "practice_display.hpp"
+#include "practice_text.hpp"
 #include "../audio_controls.hpp"
 #include <array>
 #include <optional>
@@ -51,6 +52,10 @@ std::string duration_text(std::uint64_t samples) {
     if(seconds>=60)out+=std::to_string(seconds/60%60)+"m ";
     return out+std::to_string(seconds%60)+"s";
 }
+std::string practice_time(std::uint64_t samples) {
+    const auto seconds=samples/8000;
+    return std::to_string(seconds/60)+(seconds%60<10?":0":":")+std::to_string(seconds%60);
+}
 }
 struct Controller::Impl {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields;
@@ -72,6 +77,9 @@ struct Controller::Impl {
         bool paddles() const {return left||right||left_button||right_button;}
     } held;
     bool example_valid=false;
+    legacy::MorsePassage passage;
+    bool show_result=false;
+    std::string preview_text;
     bool practicing=false,suite=false,suite_running=false;
     MorseSuiteLog report;
     MorseSimulation simulation{fields};
@@ -254,6 +262,33 @@ struct Controller::Impl {
         (button?mouse:key)=down;
         if(before!=(key||mouse))practice.paddle(dash,down);
     }
+    unsigned fixed_speed() const {
+        const auto& id=f(F::legacy_practice_wpm).selected;
+        return id=="auto"?0u:static_cast<unsigned>(std::stoul(id));
+    }
+    void prepare_check() {
+        show_result=false;
+        passage=example_valid?practice.passage(f(F::legacy_practice_example).text):legacy::MorsePassage{};
+    }
+    std::string check_status(const legacy::MorseSendingReport& score) const {
+        if(show_result) {
+            std::string text=score.passed?"PASS on this text":score.interrupted?"Interrupted":!score.active?"Not passed":"Sending";
+            if(score.active&&!score.elapsed_samples)return "Ready · key the first character to start the clock";
+            const auto tenths=static_cast<unsigned>(std::floor(score.wpm*10+.00001));
+            return text+" · "+practice_time(score.elapsed_samples)+" · "+std::to_string(tenths/10)+"."+
+                std::to_string(tenths%10)+"/"+std::to_string(score.target_wpm)+" WPM · clean "+
+                practice_time(score.clean_samples)+" · "+std::to_string(score.errors)+(score.errors==1?" error":" errors");
+        }
+        const auto speed=fixed_speed();
+        if(speed<20)return "Choose 20 or 40 WPM, then enter text or click Fill 5 min";
+        if(!example_valid&&!f(F::legacy_practice_example).text.empty())
+            return "Check the example text and its Morse preview";
+        const auto duration=passage.samples;
+        if(duration<300*8000)
+            return "Text "+practice_time(duration)+" · add "+practice_time(300*8000-duration+7999)+
+                " or click Fill 5 min";
+        return "Ready · "+practice_time(duration)+" of text · target "+(speed>=40?"40":"20")+" WPM";
+    }
     void update_practice() {
         if(practicing) {
             practice.tick();
@@ -267,6 +302,28 @@ struct Controller::Impl {
         auto set=[&](F id,std::string value){
             if(f(id).text!=value) {f(id).text=std::move(value);++revision;}
         };
+        const auto score=practice.sending_check();
+        auto& prompt=f(F::legacy_practice_prompt);
+        if(prompt.visible!=score.active) {
+            prompt.visible=score.active;
+            f(F::legacy_practice_example).visible=!score.active;
+            if(!score.active) {
+                prompt.text.clear();
+                set(F::legacy_practice_preview,preview_text);
+            }
+            refresh();++revision;
+        }
+        if(score.active) {
+            // Keep the following words in view without moving the cursor or
+            // giving the text editor ownership of the paddle shortcuts.
+            auto cue=passage.text.substr(score.next,64);
+            if(cue.size()<32)cue+=" "+passage.text.substr(0,32);
+            if(prompt.text!=cue) {
+                set(F::legacy_practice_prompt,cue);
+                set(F::legacy_practice_preview,legacy::MorsePractice::preview(cue.substr(0,12)));
+            }
+        }
+        set(F::legacy_sending_status,check_status(score));
         set(F::legacy_practice_marks,practice.marks());
         set(F::legacy_practice_text,practice.text());
         auto& decoded=f(F::legacy_practice_decoded);
@@ -428,7 +485,7 @@ struct Controller::Impl {
         f(F::legacy_practice_audio).enabled=edit&&practicing;
         f(F::legacy_practice_keyer).enabled=edit&&practicing;
         f(F::legacy_practice_reverse).enabled=edit&&practicing;
-        f(F::legacy_practice_example).enabled=edit&&practicing;
+        f(F::legacy_practice_example).enabled=edit&&practicing&&!practice.sending_check().active;
         keys.refresh(edit,legacy::carries_signed_text(settings.config.mode));
     }
     void overlay() {
@@ -550,7 +607,7 @@ void Controller::release_practice_keys() {
         p.practice.stop_example();
         p.update_practice();
     }
-    if(!p.held.inverted&&!p.held.down&&!p.held.up&&!p.held.button&&
+    if(!p.practice.sending_check().active&&!p.held.inverted&&!p.held.down&&!p.held.up&&!p.held.button&&
        !p.held.paddles()&&!p.practice.paddles_active()&&!p.practice.down()&&p.practice.marks().empty())return;
     p.practice.cancel_key();
     p.held={};
@@ -745,7 +802,9 @@ void Controller::edit(F field,std::string value) {
             preview.text=e.what();p.example_valid=false;
         }
         ++preview.text_cursor_end_revision;
+        p.preview_text=preview.text;
         p.f(field).text=std::move(value);
+        p.prepare_check();
         p.update_practice();++p.revision;return;
     }
     if(field==F::legacy_dial) {
@@ -797,6 +856,7 @@ void Controller::select(F field,std::string value) {
         if(selected==std::end(keyers)||p.f(field).selected==value)return;
         release_practice_keys();
         p.practice.select_keyer(selected->keyer);
+        p.show_result=false;
         p.f(field).selected=value;
         p.update_practice();++p.revision;return;
     }
@@ -810,6 +870,7 @@ void Controller::select(F field,std::string value) {
         const auto& speed=p.f(F::legacy_practice_wpm).selected;
         if(speed=="auto")p.practice.configure_auto(pitch);
         else p.practice.configure(std::stoul(speed),pitch);
+        p.prepare_check();
         if(field!=F::legacy_practice_device)p.exercise.tune(pitch);
         p.update_practice();++p.revision;return;
     }
@@ -876,7 +937,7 @@ void Controller::toggle(F field,bool value) {
     if(field==F::legacy_practice_reverse) {
         release_practice_keys();
         p.f(field).checked=value;
-        ++p.revision;return;
+        p.show_result=false;p.update_practice();++p.revision;return;
     }
     if(field==F::legacy_practice_audio&&p.practicing) {
         release_practice_keys();
@@ -961,6 +1022,23 @@ void Controller::activate(C command) {
             }
             return;
         }
+        if(command==C::legacy_fill_practice) {
+            const auto& input=p.f(F::legacy_practice_example).text;
+            auto longer=fill_practice_text(input,p.fixed_speed());
+            if(longer==input) {report_error("No room for another sentence. Shorten the example first.");return;}
+            edit(F::legacy_practice_example,std::move(longer));
+            return;
+        }
+        if(command==C::legacy_sending_check) {
+            p.held={};
+            if(p.practice.sending_check().active)p.practice.stop_sending_check();
+            else {
+                p.exercise.clear();p.history_state();
+                p.practice.start_sending_check(p.passage.text);
+                p.show_result=true;
+            }
+            p.update_practice();++p.revision;return;
+        }
         if(command==C::legacy_practice_transmit) {
             if(p.practice.example_active())p.practice.stop_example();
             else {
@@ -978,6 +1056,7 @@ void Controller::activate(C command) {
         if(command>=C::legacy_practice_key&&command<=C::legacy_practice_clear) {
             if(command==C::legacy_practice_clear) {
                 p.held={};
+                p.show_result=false;
                 p.practice.clear();p.exercise.clear();p.history_state();++p.revision;
             }
             else {
@@ -1094,8 +1173,17 @@ bool Controller::enabled(C command) const {
     if(command==C::legacy_newer)return p.waterfall.pages_back()!=0;
     if(command==C::legacy_hold_time)return !p.clock.busy()&&(p.clock.held()||p.clock.can_hold());
     if(command==C::legacy_sync_clock)return p.clock.can_sync()&&!p.pending_tx&&!p.snapshot.transmitting;
+    if(command==C::legacy_fill_practice||command==C::legacy_sending_check) {
+        if(!p.practicing)return false;
+        if(p.practice.sending_check().active)return command==C::legacy_sending_check;
+        if(p.fixed_speed()<20||p.practice.example_active()||p.held.inverted||p.held.paddles()||
+           p.practice.down()||p.pending_tx||p.snapshot.transmitting||p.cancelling)return false;
+        if(command==C::legacy_fill_practice)
+            return p.passage.samples<315*8000&&(p.example_valid||p.f(F::legacy_practice_example).text.empty());
+        return p.passage.samples>=300*8000;
+    }
     if(command==C::legacy_practice_transmit)
-        return p.practicing&&p.example_valid&&!p.held.inverted&&!p.held.paddles()&&!p.practice.down()&&
+        return p.practicing&&!p.practice.sending_check().active&&p.example_valid&&!p.held.inverted&&!p.held.paddles()&&!p.practice.down()&&
                !p.pending_tx&&!p.snapshot.transmitting&&!p.cancelling;
     if(command==C::legacy_practice_guide)return p.practicing;
     if((command>=C::legacy_practice_key&&command<=C::legacy_practice_clear)||
@@ -1113,6 +1201,7 @@ bool Controller::enabled(C command) const {
 std::string Controller::command_label(C command) const {
     const auto& p=*impl_;
     if(command==C::legacy_practice_transmit)return p.practice.example_active()?"Stop":"Transmit";
+    if(command==C::legacy_sending_check)return p.practice.sending_check().active?"End check":"Start check";
     if(command==C::legacy_practice_dot||command==C::legacy_practice_dash) {
         const bool right=command==C::legacy_practice_dash;
         std::string label=right?"Right · ":"Left · ";

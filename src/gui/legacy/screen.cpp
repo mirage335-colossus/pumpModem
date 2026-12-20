@@ -29,11 +29,11 @@ Control action(Command command,const char* label,Slot slot,Page page=Page::conso
 }
 bool owns(Field field) {
     return (field>=Field::legacy_profile&&field<=Field::legacy_mono)||
-        (field>=Field::legacy_callsign&&field<=Field::legacy_practice_reverse);
+        (field>=Field::legacy_callsign&&field<=Field::legacy_sending_status);
 }
 bool owns(Command command) {
     return command==Command::legacy_transmit||
-        (command>=Command::legacy_open_keys&&command<=Command::legacy_practice_guide);
+        (command>=Command::legacy_open_keys&&command<=Command::legacy_sending_check);
 }
 OverlayDefinition practice_guide(bool reversed) {
     OverlayDefinition view;
@@ -62,10 +62,12 @@ OverlayDefinition practice_guide(bool reversed) {
     line("Sideswiper   Key both paddles by hand. Hold and release each mark yourself.",302);
     line("Down = straight key. Hold for a mark, release for silence.",348);
     line("Up = inverted key. Hold for silence, release for a mark. Press Down to exit.",376);
-    line("Click the practice waterfall to return arrow control after editing text.",416);
-    line("Auto uses your straight-key speed or 15 WPM. Pause longer between words than letters.",444);
+    line("Click the waterfall after editing. Auto uses your straight-key speed or 15 WPM.",404);
     line(reversed?"Try Iambic A at 15 WPM. Hold Right, add Left, then release both during the dash for A (.-).":
-                  "Try Iambic A at 15 WPM. Hold Left, add Right, then release both during the dash for A (.-).",488);
+                  "Try Iambic A at 15 WPM. Hold Left, add Right, then release both during the dash for A (.-).",430);
+    line("Sending check · Choose 20 or 40 WPM, enter text or use Fill 5 min, then Start check.",465);
+    line("Key the prompt for 5 min at target pace, including 1 clean minute. Errors cost speed.",490);
+    line("Practice only. Extra no longer tests Morse. The ARRL code award tests copying by ear.",515);
     add(Kind::action,"Close · Esc",{.right=inset,.bottom=22,.width=144,.height=38,
         .anchor_right=true,.anchor_bottom=true}).command=Command::dismiss_overlay;
     return view;
@@ -277,6 +279,9 @@ const std::vector<Control>& screen() {
         [] {auto c=placed(Kind::text,Field::legacy_practice_example,"Example text",Slot::legacy_practice_example,Page::legacy_practice,
                 "Type a phrase and press Enter to play it locally. Enable Local sidetone to hear it. Click the waterfall to use the arrows for keying again.");
             c.byte_limit=legacy::MorsePractice::example_limit;c.submit=Command::legacy_practice_transmit;return c;}(),
+        [] {auto c=placed(Kind::text,Field::legacy_practice_prompt,"Send from here · next character first",
+                          Slot::legacy_practice_example,Page::legacy_practice);
+            c.read_only=true;c.byte_limit=128;c.font_size=17;return c;}(),
         action(Command::legacy_practice_transmit,"Transmit",Slot::legacy_practice_transmit,Page::legacy_practice,
             "Send the example to the practice waterfall. To hear it, enable Local sidetone with speakers or headphones. Keep VOX off."),
         [] {auto c=placed(Kind::text,Field::legacy_practice_preview,"Morse code · / separates words",Slot::legacy_practice_preview,Page::legacy_practice,
@@ -284,6 +289,14 @@ const std::vector<Control>& screen() {
             c.read_only=true;c.byte_limit=legacy::MorsePractice::example_limit*8;c.font_size=17;return c;}(),
         [] {auto c=placed(Kind::text,Field::legacy_practice_marks,"Current character",Slot::legacy_practice_marks,Page::legacy_practice);
             c.read_only=true;return c;}(),
+        placed(Kind::label,Field::count,"Key 5 min with 1 clean minute · 20 WPM former Extra · 40 WPM ARRL pace · sending practice only",
+               Slot::legacy_sending_help,Page::legacy_practice),
+        placed(Kind::label,Field::legacy_sending_status,"",Slot::legacy_sending_status,Page::legacy_practice,
+            "Net WPM credits correct characters and spacing over actual sending time. The result measures sending only."),
+        action(Command::legacy_fill_practice,"Fill 5 min",Slot::legacy_fill_practice,Page::legacy_practice,
+            "Append practice sentences to Example text with some extra time. Choose a fixed speed of at least 20 WPM first."),
+        action(Command::legacy_sending_check,"Start check",Slot::legacy_sending_check,Page::legacy_practice,
+            "Send the scrolling prompt with the practice keys. Your first mark starts the clock. Playback cannot count."),
         [] {auto c=placed(Kind::text,Field::legacy_practice_text,"From key timing",Slot::legacy_practice_text,Page::legacy_practice);
             c.read_only=true;c.multiline=true;c.follow_tail=true;c.font_size=18;c.byte_limit=4096;return c;}(),
         [] {auto c=placed(Kind::text,Field::legacy_practice_decoded,"Decoded from audio",Slot::legacy_practice_decoded,Page::legacy_practice,

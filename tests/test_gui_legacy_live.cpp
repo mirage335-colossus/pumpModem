@@ -961,6 +961,28 @@ void buffered_practice(datapump::gui::legacy_ui::Controller& controller) {
             std::to_string(frames)+" frames was ["+practice.text()+"] marks ["+practice.marks()+"]");
     }
     fixture::sidetone_frames=40;clear_output();
+    // A late playback callback during a word space must remain in the
+    // elapsed time. Counting generated samples alone would erase this gap.
+    MorsePractice practice;
+    practice.configure(20,800);practice.start_audio("speakers");
+    practice.start_sending_check("E E "+std::string(1500,'T'));
+    practice.element(false);
+    until(controller,"scoring the first practice dot",[&] {
+        practice.tick();return practice.sending_check().next==2;
+    });
+    fixture::pause_sidetone=true;
+    until(controller,"pausing the sending clock",[&]{return fixture::sidetone_paused.load();});
+    std::this_thread::sleep_for(230ms);
+    practice.element(false);
+    fixture::pause_sidetone=false;
+    until(controller,"including the paused callback in the score",[&] {
+        practice.tick();return practice.sending_check().next==4;
+    });
+    const auto report=practice.sending_check();
+    check(report.elapsed_samples>=3600&&!report.errors&&!report.passed,"A delayed device inflated sending speed");
+    practice.stop_audio();
+    check(practice.sending_check().interrupted,"Closing the sidetone device preserved an active check");
+    clear_output();
 }
 void automatic_practice_display() {
     using namespace datapump::gui;

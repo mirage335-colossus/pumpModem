@@ -303,7 +303,7 @@ example playback.
 Type a phrase such as `CQ TEST` in **Example text**. **Morse code** updates
 as you type. A space separates letters and `/` marks a word gap. A literal
 slash in the input has its own code, `-..-.`. The field accepts up to
-512 bytes. If a character has no Morse code, the preview gives its position
+4096 bytes. If a character has no Morse code, the preview gives its position
 and **Transmit** stays disabled until you edit it.
 
 Choose your headphones or speakers and check **Local sidetone** to hear
@@ -378,8 +378,9 @@ or to interpret isolated taps at a known speed. In Auto, generated elements
 start at 15 WPM and follow the measured speed once you have used the
 straight key or sideswiper. Generated marks do not teach Auto your speed.
 Changing keyers keeps the learned speed. **Clear practice** resets it.
-Auto measures the silence after a button's scheduled tone ends, including
-the minimum gap between queued taps. Quick taps play in order. Let the
+In both Auto and fixed-speed practice, the key timing readout measures
+silence from the end of the scheduled tone. Quick taps play in order,
+with a minimum one-dot gap. Let the
 last dash finish before counting the pause between characters. Once
 those marks and the required gap have played, you can use the straight
 key immediately, including during a received message replay. The joined nine-mark
@@ -412,6 +413,39 @@ Practice requests short playback
 buffers. Actual key-to-speaker delay also depends on the audio driver, mixer
 and output device. For ordinary Morse chat,
 select Morse on **Console** and send a text draft.
+
+### Check your sending speed
+
+1. Choose **20 WPM** for the former US Amateur Extra pace or **40 WPM**
+   for the top ARRL code endorsement pace. A faster keyer setting gives
+   you some margin for pauses. Settings from 20 through 39 target 20 WPM,
+   and settings from 40 through 60 target 40 WPM.
+2. Click **Fill 5 min** to append practice sentences to **Example text**.
+   Start from an empty field for a mix of letters, digits and punctuation.
+   You can also paste your own passage. The duration uses the Morse timing
+   of that text at the selected speed. Have at least five minutes ready.
+3. Click **Start check**. Send the leftmost character with the practice
+   keys, then follow the moving prompt. Leave three dots between letters
+   and seven between words. Each completed attempt advances one character
+   even if you miss it. The passage repeats if you reach the end.
+
+**PASS on this text** requires at least five minutes of sending at or
+above the target net WPM, including a continuous error-free minute at that
+pace. Watch the elapsed time, net/target WPM, best clean interval and
+error count. Time runs from the first mark through the latest completed
+character, including pauses. Only correct characters and correctly spaced
+adjacent matches earn [standard Morse timing credit](https://www.arrl.org/files/file/Technology/x9004008.pdf)
+(50 dot units per word). A wrong word break counts as an error. You can
+keep sending to improve your average or use **End check** to stop early.
+**Clear practice** clears the score and keeps the passage.
+
+This is a local sending exercise. It cannot establish copying ability or
+award a credential. The [former FCC exam](https://www.govinfo.gov/content/pkg/CFR-1996-title47-vol5/pdf/CFR-1996-title47-vol5-part97.pdf#page=32)
+used 20 WPM for Extra and [at least five minutes of unfamiliar text](https://www.govinfo.gov/content/pkg/CFR-1996-title47-vol5/pdf/CFR-1996-title47-vol5-part97.pdf#page=34).
+[Today's US Extra license](https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97/subpart-F/section-97.501)
+has no Morse requirement. The [ARRL Code Proficiency Certificate](https://www.arrl.org/code-proficiency-certificate)
+requires one minute of solid copy from a [qualifying run](https://www.arrl.org/qualifying-run-schedule)
+and offers endorsements through 40 WPM.
 
 ## Test the Morse receiver
 
