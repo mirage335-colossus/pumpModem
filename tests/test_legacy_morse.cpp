@@ -234,6 +234,15 @@ void message_separation() {
         audio.insert(audio.end(),next.begin(),next.end());
         check(decode(audio)=="FIRST MESSAGE\nSECOND MESSAGE","Morse separate transmissions did not start a new row");
     }
+    // A different operator can be much quieter on exactly the same
+    // carrier. The previous call's peak must not swallow their prefix.
+    for(float gain:{.1f,.01f}) {
+        auto audio=transmit("CQ CQ DE K1ABC");
+        auto reply=transmit("RADIO");
+        for(auto& sample:reply)sample*=gain;
+        audio.insert(audio.end(),reply.begin(),reply.end());
+        check(decode(audio)=="CQ CQ DE K1ABC\nRADIO","Morse lost the quieter reply after idle");
+    }
     // An ordinary seven-dot word gap remains a space. Even the 8 WPM
     // fixture has a word gap longer than one second.
     for(double speed:{8.,20.,50.})

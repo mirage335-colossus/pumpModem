@@ -237,6 +237,67 @@ void hesitant_dots() {
         require(std::abs(practice.estimated_wpm()-12)<2,"Hesitant dots lost the mark speed");
     }
 }
+void hand_sent_phrases() {
+    using namespace datapump::legacy;
+    // Independent mark strings. A space separates letters, a slash words.
+    // Supply the audio receivers with PCM only, including the initial silence.
+    struct Exercise {
+        std::string_view marks,text;
+        int beat=0;       // Key-down to key-down, in dots. Zero uses ITU gaps.
+        int held=-1;      // Zero-based mark held for six dots.
+        bool buttons=false;
+        bool irregular=false;
+    };
+    for(const auto& ex:{
+            Exercise{".-. .- -.. .. ---","RADIO",4},
+            Exercise{"-.-. --.-/- . ... -","CQ TEST",5},
+            Exercise{".-. .- -.. .. ---","RADIO",4,-1,true},
+            Exercise{"-.. ./.-- .---- .- .--","DE W1AW",0,0},
+            Exercise{"-.-. --.-/- . ... -","CQ TEST",0,8},
+            Exercise{"-.-. --.-/-.-. --.-/-.. ./-.- .---- .- -... -.-.","CQ CQ DE K1ABC",0,-1,false,true},
+            // Regular dash groups ending in a dot also have some equal
+            // onset intervals. A word gap alone must not join the letters.
+            Exercise{"--. --/--- --","GM OM"}}) {
+        MorsePractice key;
+        key.configure_auto(750);
+        auto at=MorsePractice::Clock::time_point{1s};
+        std::string tuned,blind;
+        Receiver rx({Mode::morse,750},[&](auto text){tuned+=text;});
+        SignalBrowser browser(1,{},[&](Config c,std::string_view text,std::uint64_t) {
+            if(c.mode==Mode::morse&&std::abs(c.carrier_hz-750)<5)blind+=text;
+        });
+        key.observe([&](auto block,auto,auto) {
+            if(!block.empty()){rx.push(block);browser.push(block);}
+        },at);
+        const auto wait=[&](auto delay) {
+            const auto end=at+delay;
+            while(at<end) {at=std::min(at+10ms,end);key.tick(at);}
+        };
+        wait(500ms);
+        // Vary the duration of marks and pauses independently. Use
+        // reproducible integer ticks, including some quite close letters.
+        std::mt19937 timing(1388);
+        const auto dot=[&] {return ex.irregular?(12+int(timing()%9))*5ms:80ms;};
+        int index=0;
+        for(std::size_t i=0;i<ex.marks.size();++i) {
+            const auto mark=ex.marks[i];
+            if(mark!='.'&&mark!='-')continue;
+            const int length=index++==ex.held?6:mark=='-'?3:1;
+            if(ex.buttons)key.element(mark=='-',at);
+            else key.key(true,at);
+            wait(length*dot());
+            if(!ex.buttons)key.key(false,at);
+            if(i+1==ex.marks.size())break;
+            const auto next=ex.marks[i+1];
+            const int gap=next=='/'?7:next==' '?std::max(3,ex.beat):std::max(1,ex.beat-length);
+            wait(gap*dot());
+        }
+        wait(2s);
+        if((!ex.buttons&&key.text()!=ex.text)||tuned!=ex.text||blind!=ex.text)
+            throw std::runtime_error("Expected "+std::string(ex.text)+", key ["+key.text()+
+                "], tuned ["+tuned+"], untuned ["+blind+"]");
+    }
+}
 void observed_pcm() {
     MorsePractice practice;
     practice.configure(20,700);
@@ -309,7 +370,7 @@ void observation_resets() {
 }
 }
 int main() {
-    try {straight_key();explicit_elements();blind_elements();safety();fast_keying();automatic_keying();hesitant_dots();observed_pcm();observation_resets();}
+    try {straight_key();explicit_elements();blind_elements();safety();fast_keying();automatic_keying();hesitant_dots();hand_sent_phrases();observed_pcm();observation_resets();}
     catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
     std::cout<<"Legacy Morse practice checks passed\n";
 }

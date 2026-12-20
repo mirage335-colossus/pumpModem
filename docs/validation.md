@@ -461,6 +461,97 @@ final build passed all five WebAssembly checks outside the separate Fast
 live suite with the same test and deadline. The cause of the earlier
 timeout was not established.
 
+### Ordinary Morse practice, 19 December 2026
+
+Local native CPU comparisons against `302d8c57` used the Ryzen 5 PRO 5650U.
+The [shared timing changes](legacy-morse.md#hand-key-spacing) use the same
+contact or audio observations for any message. No SOS template, expected
+text, word list or known sending speed enters the ordinary decoder.
+
+**Straight-key variation.** Use the odd-numbered lines of the
+[practice list](../_appraisal/decoder-Morse_code/exampleMessageList/messages.txt)
+as a separate evaluation set after developing on the even lines.
+These 200 phrases contain 5,409 characters including spaces. Key the
+actual Auto practice control at 883.25 Hz, cycling 9, 14, 18, 22 and
+28 WPM by one-based line number modulo five. Independently vary every
+hold and silence by a uniform fraction of its nominal duration. Use
+`mt19937` seeded with 15874 + 31 times the line number + 107 times the
+row index starting at zero, a 4,000–4,399 sample lead, and two seconds
+of final silence. Compare the contact readout and tuned 8 kHz sidetone
+copy separately. Each cell gives earlier → revised results.
+
+| Variation | Exact contacts / 200 | Contact edits | Exact audio / 200 | Audio edits |
+| --- | ---: | ---: | ---: | ---: |
+| None | 200 → 200 | 0 → 0 | 200 → 200 | 0 → 0 |
+| ±25% | 69 → 171 | 736 → 206 | 75 → 145 | 674 → 300 |
+| ±35% | 41 → 79 | 903 → 439 | 32 → 57 | 1,444 → 1,325 |
+
+Count single-character insertions, deletions and substitutions, including
+spacing. Uniform jitter is a controlled stressor. Real hands can have
+correlated errors. In a separate 25-phrase development set, three
+held-dash schedules (one early dash, every sixth dash or the first
+dash, nominally 6–6.8 dots, ±13% variation) improved from 31 to 73
+exact tuned copies out of 75. Acceleration by 28% over a phrase cost
+two exact contact copies (22 → 20 of 25) with tuned copy unchanged at 22.
+Occasional pauses of about 2.15 dots among otherwise short elements
+remain hard (2 → 4 exact tuned copies of 25 with ±13% variation).
+Accepting a single such gap throughout a mixed prefix damaged the
+recorded hand-key passage below, so repeated support remains necessary.
+
+**Tapping and audio paths.** Six Auto dit/dah exercises at each of
+160, 240, 320 and 400 ms nominal press intervals gave 6, 3, 0 and 0
+exact copies respectively before the change and six at every interval
+afterward, both tuned and untuned. Replaying all 24 without flushing
+the browser gave exact text, with each reported character end within
+40 samples (5 ms) of the actual key-up. The 480 ms exercise with 10% jitter
+and the same nominal pause for letters and words still gave zero exact
+phrases. Press timing and the renderer's minimum space both matter.
+The local explicit button display uses its own known input events.
+Only received audio was scored for the button exercises.
+
+For straight-key audio, replay 12 exercises (six varied hands at
+12–25 WPM and six steady press rhythms at 15 WPM) directly and through
+the measured 48 kHz cable and room simulations. Both receivers were
+exact on 15 of 36 matched clips before the change and 36 of 36 after,
+including word spacing. A room clip of `HELLO WORLD` at 700 Hz yielded
+mostly separate Es on the 698.57 Hz browser track. The same failure at
+that tuned frequency ruled out a browser-only problem. Changing only
+the power gate threshold traded failures between noisy and quiet
+captures. Refining carrier estimates within marks helped that browser
+case, but added search work and left tuned reception unaddressed.
+Waiting for the narrow reading within the existing deadline restored
+the phrase. The fixed contact schedule in `test_legacy_morse_channels`
+also checks room simulation with added noise off, untuned reception and
+offsets of −2 and +3 Hz. Insisting on mixed marks before trusting
+agreeing envelopes initially delayed `TOM E` beyond its test recording.
+The final check accepts two matching, low-residual fits there.
+
+**Level changes and independent audio.** Follow a loud call at 735.7 Hz
+with `RADIO` or `CQ TEST` at 20 or 40 dB lower signal power. Compare
+8, 15 and 30 WPM, both receivers and 0.1, 0.5, 1, 2.1, 4 or 8 seconds
+of silence. Exact reply suffixes improved from 46 to 88 of 144, with
+all 72 cases from 2.1 seconds onward recovered. All 144 isolated replies
+decoded. Short changes inside the preceding call's timing window remain
+unreliable. Zeroing the peaks lost a station in the Wikimedia recording.
+Keeping a noise-relative limit preserved both required partial copies.
+
+Repeat the [NW6V comparison](#slow-and-irregular-morse-19-december-2026)
+with the same MP3 hash and quotation. This paired run used libsndfile
+and libsamplerate's best-quality sinc conversion to mono 8 kHz float.
+Edits over the 349-character passage were 82 → 82 tuned and 80 → 79
+on the acquired track. The different conversion and acquisition preclude
+direct comparison with the earlier FFmpeg counts. This operator still
+has many merged letters and words. The new results support improvements
+on the tested practice patterns, with little change on that recording.
+The audio remained local to this check. No physical RF or sound-device
+loopback was used.
+
+The rebuilt desktop version passed the Legacy group (43/43) including
+the GUI, SOS, simultaneous signals, spreading and recording checks.
+The shared contract group with the web worker passed 26/26. The Morse
+and practice tests also passed with the changed receiver instrumented
+by GCC AddressSanitizer and UndefinedBehaviorSanitizer together.
+
 ### Automatic Morse timing, 19 December 2026
 
 The reported waterfall crop has no corresponding PCM, time scale or known

@@ -171,6 +171,7 @@ public:
     bool fast_clock() const {return unit_<8;}
     bool repeated() const {return count_>=6;}
     bool mixed_rhythm() const {return ready_&&supported_&&mixed_&&repeated();}
+    bool pending_rhythm() const {return !ready_&&fitted_>=6&&score_<.025;}
     bool smeared() const {return bias_>.70*unit_;}
     bool isolated_group() const {return group_wait_>0;}
     bool long_marks() const {return longest_>=24;}
@@ -261,8 +262,14 @@ private:
                         const double miss=std::abs(duration-expected)/scale;
                         if(miss<error) {error=miss;kind=multiple;}
                     }
-                    if(mark) {dot|=kind==1;dash|=kind==3;}
-                    else {
+                    if(mark) {
+                        // A single held dash must not stretch the clock for
+                        // every other mark. Keep a penalty, and let longer
+                        // carriers count against a candidate at full cost.
+                        if(kind==3&&duration>3*u+bias&&duration<=max_dash*u+bias)
+                            error=std::min(error,.55);
+                        dot|=kind==1;dash|=kind==3;
+                    } else {
                         inner|=kind==1;
                         // A stretched boundary supplies little information
                         // about mark speed. Keep the short gaps informative.
@@ -286,12 +293,13 @@ private:
         }
         score_=best/std::max(1u,count_-1);
         bool distinct=alternate>best+.025;
-        letter_gap_=2;
+        letter_gap_=2;dash_gap_=0;
         // The ordinary fit assumes standard 1:3:7 spaces. In particular
         // a slow hand can produce several 2-dot gaps inside one letter.
         // Compare a clock measured from marks alone before committing
         // the prefix to a string of separate characters.
-        const bool grouped=agree&&hand_spacing(mixed,short_gap);
+        bool wait_for_beat=false;
+        const bool grouped=agree&&hand_spacing(mixed,short_gap,wait_for_beat);
         if(grouped)distinct=true;
         // A single long gap might be a word boundary or the first
         // Farnsworth character space. Wait for a second boundary where
@@ -300,17 +308,18 @@ private:
         unsigned boundaries=0;
         for(unsigned i=2;i<count_;i+=2) {
             const double gap=(double(edges_[i].at-edges_[i-1].at)+bias_)/unit_;
-            if(gap<letter_gap_)continue;
+            const auto length=double(edges_[i-1].at-edges_[i-2].at)-bias_;
+            if(gap<letter_limit(length>std::sqrt(3.)*unit_))continue;
             shortest=std::min(shortest,gap);
             ++boundaries;
         }
         // Ordinary hand spacing can approach the five-unit midpoint.
         // Allow modest jitter around five dots, with two boundaries.
-        const bool stretched=shortest>4.7&&shortest<6.5;
+        const bool stretched=shortest>4.3&&shortest<6.5;
         spacing_=stretched&&boundaries>=2?shortest/3:1;
         word_gap_=(3*spacing_+7)/2;
         track_spacing_=mixed&&short_gap&&!grouped&&spacing_==1;
-        if(mixed&&!short_gap&&shortest>=2.8)letter_gap_=2.55;
+        if(mixed&&!short_gap&&shortest>=2.8&&score_<.01)letter_gap_=2.55;
         // Repeated dots with three-unit spaces support a keyed carrier
         // even if a competing echo fit would add spaces between the Es.
         // Equal marks and gaps (H vs four faster Ts) lack this evidence.
@@ -326,10 +335,57 @@ private:
         group_wait_=supported_&&single_run?(mixed||longest_-bias_>2*unit_?3:5)*unit_:0;
         mixed_=mixed;
         learned_=distinct&&count_>=4;
-        ready_=force||(distinct&&count_>=6&&((mixed&&short_gap)||count_>=12)&&!(stretched&&boundaries==1));
+        // Power detection can lengthen a string of dots until they look
+        // like faster dashes. If the fit has no supporting rhythm, give
+        // the following marks a chance to resolve the uniform prefix.
+        const bool enough=count_>=12&&(!fading_||mixed||supported_);
+        ready_=force||(!wait_for_beat&&distinct&&count_>=6&&
+                       ((mixed&&short_gap)||enough)&&!(stretched&&boundaries==1));
         if(ready_)ready_at_=tick_;
     }
-    bool hand_spacing(bool& mixed,bool& inner) {
+    double letter_limit(bool dash)const {
+        return dash&&dash_gap_?dash_gap_:letter_gap_;
+    }
+    // Some hands keep a steady interval between presses. A dot then
+    // leaves two more units of silence than a dash. Compare onset times
+    // (insensitive to a common release delay) before splitting either.
+    bool tapping(unsigned marks,double unit,double offset,bool& wait_for_beat) {
+        if(marks<4)return false;
+        double beat=std::numeric_limits<double>::infinity();
+        const double split=offset+std::sqrt(3.)*unit;
+        for(unsigned i=1;i<marks;++i) {
+            const auto start=edges_[2*i-2].at;
+            if(edges_[2*i-1].at-start<=split)
+                beat=std::min(beat,(edges_[2*i].at-start)/unit);
+        }
+        if(beat<2.75||beat>6.25)return false;
+        // A generated dash occupies three units plus a minimum one-unit
+        // space even when the operator presses the next button sooner.
+        const double dash_beat=std::max(4.,beat);
+        unsigned dot_links=0,dash_links=0;
+        double boundary=std::numeric_limits<double>::infinity();
+        for(unsigned i=1;i<marks;++i) {
+            const auto start=edges_[2*i-2].at,end=edges_[2*i-1].at;
+            const bool dash=end-start>split;
+            const double period=(edges_[2*i].at-start)/unit;
+            const double delta=period-(dash?dash_beat:beat);
+            if(delta<-.65)return false;
+            if(delta<.65) {++(dash?dash_links:dot_links);continue;}
+            boundary=std::min(boundary,(edges_[2*i].at-end+offset)/unit);
+        }
+        // Repeated onsets alone also occur across ordinary letters.
+        // Require both mark types and a separate character gap, not just
+        // a word break. The normal silence and prefix deadlines still apply.
+        if(!dot_links||boundary<beat-.6)return false;
+        if(!dash_links||dot_links+dash_links<3||boundary>6.25) {
+            wait_for_beat=true;
+            return false;
+        }
+        letter_gap_=.5*(beat-1+boundary);
+        dash_gap_=.5*(dash_beat-3+boundary);
+        return true;
+    }
+    bool hand_spacing(bool& mixed,bool& inner,bool& wait_for_beat) {
         const unsigned marks=count_/2;
         if(marks<3)return false;
         std::array<double,64> lengths{};
@@ -361,6 +417,10 @@ private:
             if(lengths[i]<3||std::abs(residual)>.4)return false;
             cost+=residual*residual;
         }
+        if(cost<.017*marks&&tapping(marks,unit,offset,wait_for_beat)) {
+            unit_=unit;bias_=offset;score_=cost/marks;mixed=inner=true;
+            return true;
+        }
         // Seek a repeatable inner rhythm with room for a distinct longer
         // gap. A lone long interval is insufficient evidence of a new
         // rhythm. Preserve ordinary three-dot E E E and word spacing.
@@ -375,7 +435,8 @@ private:
                 ++inside;
             } else shortest_outer=std::min(shortest_outer,gap);
         }
-        const bool spaced=prolonged>=2&&2*prolonged>inside&&shortest_outer-longest_inner>=.35;
+        const bool clear_letters=both&&cost<.02*marks&&inside>=3&&shortest_outer>=2.65&&shortest_outer<3.6;
+        const bool spaced=prolonged>=2&&(2*prolonged>inside||clear_letters)&&shortest_outer-longest_inner>=.35;
         // With no mark variety a shorter clock with a large echo delay
         // can fit three-dot gaps as word breaks. Prefer the unshifted
         // explanation when repeated gaps already match letter spacing.
@@ -404,7 +465,21 @@ private:
         std::sort(sorted.begin(),sorted.end());
         auto cut=[&](double limit){return std::lower_bound(sorted.begin(),sorted.end(),limit);};
         const auto elements=cut(.5),letters=cut(1.55),words=cut(3.35),end=cut(4.8);
-        if(letters-elements<3||letters==words)return;
+        if(letters-elements<3)return;
+        if(letters==words) {
+            // The first mixed character may have settled the mark clock
+            // before we saw any complete character spaces. Allow the
+            // same stretched spacing here, once two such gaps recur
+            // without evidence of an ordinary or compressed boundary.
+            const auto first=cut(4.3),last=cut(6.5);
+            if(first==letters&&last-first>=2) {
+                const double gap=.5*(first[0]+first[1]);
+                spacing_=gap/3;
+                word_gap_=(gap+7)/2;
+            }
+            return;
+        }
+        spacing_=1;
         const auto median=[](auto first,auto last) {
             return .5*(first[(last-first-1)/2]+first[(last-first)/2]);
         };
@@ -418,10 +493,17 @@ private:
         const bool word=units>=6&&units<=8;
         const bool ordinary_word=word&&outer>=2.75;
         const bool ordinary_letters=words-letters>=2&&*letters>=2.75;
-        if(inner<1.3&&(ordinary_word||ordinary_letters)) {
+        // With irregular short pauses the lower end of the *letter*
+        // distribution can overlap a hesitant element. Only extend the
+        // cutoff for a tight inner rhythm. Trim the outer sixths so a
+        // single hesitation cannot cancel an established rhythm.
+        const auto n=letters-elements;
+        const bool regular=elements[n-1-n/6]-elements[n/6]<.24;
+        if(regular&&inner<1.3&&(ordinary_word||ordinary_letters)) {
             letter_gap_=2.55;
             return;
         }
+        if(!regular)letter_gap_=2;
         if(letter_gap_>2) {
             const auto longer=cut(6.);
             const bool recent_word=longer!=sorted.end()&&*longer<=8;
@@ -437,21 +519,26 @@ private:
         }
         if(outer<2.8&&inner<1.3) {
             letter_gap_=std::clamp(std::sqrt(inner*outer),1.55,2.);
-            if(end-words>=2)word_gap_=std::max(3.25,.5*(outer+median(words,end)));
+            // A long letter can land in the short-word group. If normal
+            // word gaps are present, require compressed letters too.
+            if(end-words>=2&&(end==sorted.end()||outer<2.35*inner))
+                word_gap_=std::max(3.25,.5*(outer+median(words,end)));
         } else {letter_gap_=2;word_gap_=5;}
     }
     double pause() const {return std::max(12*spacing_*unit_-bias_,200.);}
+    void check_letter(double gap) {
+        if(emitted_)return;
+        const bool dash=!sequence_.empty()&&sequence_.back()=='-';
+        if(gap>=letter_limit(dash)*unit_-bias_) {emit_letter();emitted_=true;}
+    }
     void advance(std::uint64_t at) {
-        if(!mark_&&!pending_&&have_mark_) {
-            const auto gap=static_cast<double>(at-edge_);
-            if(gap>=letter_gap_*unit_-bias_&&!emitted_){emit_letter();emitted_=true;}
-        }
+        if(!mark_&&!pending_&&have_mark_)check_letter(static_cast<double>(at-edge_));
     }
     void transition(bool on,std::uint64_t at) {
         if(on) {
             if(have_mark_) {
                 const auto gap=static_cast<double>(at-edge_);
-                if(!emitted_&&gap>=letter_gap_*unit_-bias_){emit_letter();emitted_=true;}
+                check_letter(gap);
                 const double units=(gap+bias_)/unit_;
                 if(track_spacing_)observe_gap(units);
                 if(units>=word_gap_&&emitted_&&have_letter_&&callback_) {
@@ -469,14 +556,17 @@ private:
             // A 20 ms dot can lose one hop on each edge. Require a
             // supported fast clock before accepting such a short mark.
             const double minimum=supported_&&unit_<6?2.:3.;
-            if(at-edge_<minimum||duration<std::max(minimum,.45*unit_)||duration>5.5*unit_)sequence_.clear();
+            const double maximum=(mixed_?max_dash:5.5)*unit_;
+            if(at-edge_<minimum||duration<std::max(minimum,.45*unit_)||duration>maximum)sequence_.clear();
             else {
                 const bool dash=duration>std::sqrt(3.)*unit_;
-                const double estimate=duration/(dash?3.:1.);
+                // Recognize a held dash without teaching its duration as
+                // the new speed of subsequent dots and spaces.
+                const double estimate=duration>4.5*unit_?unit_:duration/(dash?3.:1.);
                 // Preserve a measured clock exactly when the next mark
                 // agrees. A one-ulp drift can erase a five-unit word gap.
                 // Slow the clock correction when fades perturb individual edges.
-                const double gain=fading_?.04:.2;
+                const double gain=fading_?.04:.12;
                 unit_=std::clamp(unit_+gain*(estimate-unit_),std::max(4.,bias_/.85),max_unit);
                 if(sequence_.size()<8)sequence_+=dash?'-':'.';else sequence_="?";
             }
@@ -502,7 +592,8 @@ private:
     std::array<double,64> gaps_{};
     std::size_t next_gap_=0;
     bool track_spacing_=false;
-    double group_wait_=0;
+    static constexpr double max_dash=8;
+    double group_wait_=0,dash_gap_=0;
     bool supported_=false,learned_=false,direct_=false,fading_=false,mixed_=false;
     std::string sequence_;
     std::string_view separator_;
@@ -652,6 +743,11 @@ private:
         }
         if((selected_>=0&&timing_[static_cast<unsigned>(selected_)].long_pause())||
            (last_tone_&&tick_-last_tone_>2000)) {
+            // A new sender may be far quieter. Release the old peaks
+            // together, keeping up to 20 dB over the local noise floor
+            // to avoid keying on other stations during reacquisition.
+            const double limit=100*noise_estimate_;
+            for(double* peak:{&peak_,&line_peak_,&slow_peak_,&energy_peak_})*peak=std::min(*peak,limit);
             timing_={};selected_=-1;last_tone_=0;separator_after_reset_=have_text_;
             near_energy_=total_energy_=aligned_energy_=marked_energy_=background_energy_=0;strong_=0;
         }
@@ -694,15 +790,22 @@ private:
             }
             // A fragmented mark can make the other clocks ready first.
             // Wait within the normal deadline for a credible power fit.
-            // Two agreeing readings of a uniform group should not have
-            // to wait for a mixed pattern that may never arrive.
-            const bool corroborated=high.supported()&&low.supported()&&
-                (noisy||!high.mixed_rhythm())&&high.agrees_with(low);
+            // Two close fits with matching edges can resolve a run of
+            // dash-only letters before there is a mixed rhythm to score.
+            const bool matching_prefix=high.ready()&&low.ready()&&
+                std::max(high.residual(),low.residual())<.01;
+            const bool supported=high.supported()&&low.supported()&&(noisy||!high.mixed_rhythm());
+            const bool corroborated=(matching_prefix||supported)&&high.agrees_with(low);
             // If only the fast, low gate has a clear rhythm and the sum
             // has merged its gaps, waiting can erase that initial fit.
             const bool fast_copy=low.fast_clock()&&low.mixed_rhythm()&&!high.supported();
             if(!expired&&!timed_out&&!corroborated&&!energy.ready()&&
                (energy.repeated()||(energy.long_marks()&&!fast_copy)))return;
+            // A small carrier error can weaken phase alignment while
+            // room reflections fragment both envelope readings. A ready
+            // but ambiguous integrated-power fit need not preempt a
+            // cleaner narrow reading still waiting for a mixed prefix.
+            if(!expired&&!timed_out&&!corroborated&&narrow.pending_rhythm())return;
             if(narrow_fit) {selected_=narrow_power;return;}
         }
         // Smoothing also lengthens edges. Preserve a clean, corroborated

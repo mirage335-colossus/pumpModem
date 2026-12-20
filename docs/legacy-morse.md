@@ -466,6 +466,23 @@ require a strong, locally dominant tone and evidence for both dots and
 dashes. An isolated group of equal marks still uses the earlier detectors.
 Only the selected timing decoder continues after acquisition.
 
+On a reverberant path the two amplitude thresholds can disagree even
+when the carrier estimate is within a few hertz. A uniform prefix can
+also fit faster dashes after power integration has stretched the marks.
+If this reading lacks support, keep the power fit open for more evidence.
+When the envelopes do not corroborate one another, a promising narrow
+power fit can use the remaining acquisition time, including when the
+integrated fit has already finished. Two close envelope fits with the same
+edges can still resolve a dash-only prefix. The existing prefix, silence
+and overall deadlines still apply. This uses the same six readings and
+no new frequency search.
+
+After a long pause resets the clock, limit the four retained power peaks
+to 20 dB above the local background estimate. An old loud signal could
+otherwise hide the first characters of a weaker reply on the same pitch.
+Clearing the peaks completely also admitted neighboring traffic in the
+multi-station recording. Keep the measured noise and neighbor history.
+
 When fitting power edges, a nearly closed gap gets at least one dot in
 the error denominator. Otherwise a 5 ms edge discrepancy could outweigh
 many accurately timed marks. After lock, debounce depends on the fitted
@@ -531,9 +548,11 @@ annotations alone cannot validate a detector working from microphone audio.
 [Farnsworth practice](https://www.arrl.org/files/file/Technology/x9004008.pdf)
 can lengthen character and word spacing while preserving the element
 clock. Limit the influence of long gaps on that clock. When there are
-at least two boundaries and the shortest is between 4.7 and 6.5 dots,
+at least two boundaries and the shortest is between 4.3 and 6.5 dots,
 place the word boundary halfway from that gap to seven dots, and scale
-the message threshold by that shortest gap divided by three. This
+the message threshold by that shortest gap divided by three. If the
+mark clock settles first, two later gaps in the same range can establish
+stretched spacing when no shorter character gap has appeared. This
 covers the tested six-dot letter and fourteen-dot word gaps.
 It cannot infer every spacing style from a short prefix.
 
@@ -557,13 +576,27 @@ distribution assumptions do not establish thresholds for radio audio.
   next longer group. A short isolated group of similar marks can contain
   a single hesitation. The candidate inner gaps must be under 2.55 dots.
   This is a heuristic. Shortened letter gaps can cross the same boundary.
+* A steady tapping rhythm needs a separate check. With 80 ms dots and
+  240 ms dashes, a press every 320 ms leaves 240 ms of silence after a
+  dot but only 80 ms after a dash. Measure press intervals and require
+  at least three matching intervals, including both mark types, plus
+  evidence of a separate, longer character space. Set the two cutoffs
+  independently. An ordinary word break alone cannot establish this
+  rhythm. Auto key contacts and the audio receiver use the same test.
+* Bound the cost of a held dash in the initial fit. Once both mark
+  classes are present, a dash can last up to eight dots. Beyond 4.5
+  dots it carries no weight in the speed update. The ordinary clock
+  now moves 12 percent toward each new estimate, falling to 4 percent
+  on the fading path. This trades some response to acceleration for
+  stability under irregular keying.
 * For mixed keying with ordinary inner gaps, use the last 64 completed
   pauses to follow compressed spacing. Measure short and medium medians
   independently, then use their geometric mean to separate elements
   from letters when the letter spacing contracts. Look for a longer group
   before lowering the word threshold. An individual long pause cannot
   change the speed of the marks.
-* Two well-separated character gaps or one character gap followed by a
+* With a consistent short-gap rhythm, two well-separated character gaps
+  or one character gap followed by a
   six- to eight-dot word gap can establish ordinary spacing. In that
   case allow up to 2.55 dots before committing a character. Otherwise
   a single hesitation after a clean `CQ` can immediately teach the
@@ -571,9 +604,19 @@ distribution assumptions do not establish thresholds for radio audio.
   Once established, look for continuing evidence from clear letter
   or word gaps. Hesitations can become numerous enough to pull down
   the median without changing the actual letter or word spacing.
+  For more variable hands, shortened letter gaps overlap the same
+  interval. Test the spread of the short gaps after trimming the outer
+  sixths. Avoid stretching the cutoff when that spread reaches 0.24
+  dots. Where ordinary word gaps already exist, require compressed
+  letters as well before lowering the word threshold.
   No transcript or dictionary enters the fit.
 
-See the [straight-key and recording checks](validation.md#slow-and-irregular-morse-19-december-2026)
+Separating tone and silence learning also appears in work on
+[adaptive Morse input](https://www.sciencedirect.com/science/article/abs/pii/S0378475400001804)
+and [variable timing ratios](https://pubmed.ncbi.nlm.nih.gov/11001520/).
+These input studies do not establish radio thresholds. See the
+[straight-key and recording checks](validation.md#slow-and-irregular-morse-19-december-2026)
+and [ordinary practice measurements](validation.md#ordinary-morse-practice-19-december-2026)
 for the limits of these choices.
 
 Merely raising the old gate from 9 to 30 percent of recent peak power fixed

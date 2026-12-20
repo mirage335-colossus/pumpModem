@@ -59,8 +59,37 @@ Samples practice(unsigned wpm,double hz) {
     return pcm;
 }
 
+Samples straight_key(double hz) {
+    // HELLO WORLD. Freeze a 12 WPM exercise with independent 10% variation
+    // in key holds and silences, nominal five-dot letter gaps. Each pair
+    // gives press/release positions on the 8 kHz practice clock.
+    constexpr struct {int down,up;} contacts[]={
+        {4000,4826},{5654,6519},{7353,8083},{8842,9704}, {13463,14195},
+        {17958,18703},{19543,22052},{22790,23669},{24544,25418},
+        {29226,30086},{30833,33080},{33898,34710},{35521,36355},
+        {40218,42657},{43443,46043},{46767,49398},
+        {55134,55888},{56638,59272},{60013,62231},
+        {66537,69104},{69916,72278},{73092,75442},
+        {79648,80397},{81185,83594},{84315,85113},
+        {88741,89578},{90440,92872},{93747,94601},{95373,96195},
+        {99932,102259},{103133,103951},{104820,105634}};
+    Samples pcm;
+    legacy::MorsePractice key;
+    key.configure_auto(hz);
+    const auto start=legacy::MorsePractice::Clock::time_point{1s};
+    key.observe([&](auto block,auto,auto){pcm.insert(pcm.end(),block.begin(),block.end());},start);
+    for(const auto& [down,up]:contacts) {
+        key.key(true,start+down*125us);
+        key.key(false,start+up*125us);
+    }
+    const auto end=start+std::span(contacts).back().up*125us;
+    for(int i=1;i<=4;++i)key.tick(end+i*500ms);
+    key.observe({},end+2s);
+    require(key.text()=="HELLO WORLD","Auto lost an uneven straight-key phrase");
+    return pcm;
+}
 enum class Link {cable,room};
-enum class Carrier {keyed,irregular,steady,distress,practice_spaced,practice_uneven,practice_held};
+enum class Carrier {keyed,irregular,straight,steady,distress,practice_spaced,practice_uneven,practice_held};
 void run(Link link,unsigned wpm,double hz,std::string_view preset="none",bool noise=true,
          Carrier carrier=Carrier::keyed) {
     const bool cable=link==Link::cable;
@@ -91,6 +120,8 @@ void run(Link link,unsigned wpm,double hz,std::string_view preset="none",bool no
         sent.resize(13*legacy::sample_rate);
         for(unsigned i=0;i<10*legacy::sample_rate;++i)
             sent[legacy::sample_rate/2+i]=static_cast<float>(.18*std::sin(2*std::numbers::pi*hz*i/legacy::sample_rate));
+    } else if(carrier==Carrier::straight) {
+        sent=straight_key(hz);
     } else if(carrier==Carrier::practice_held) {
         sent=morse_fixture::held_dash(hz).pcm;
     } else if(carrier==Carrier::practice_spaced||carrier==Carrier::practice_uneven) {
@@ -167,6 +198,16 @@ void run(Link link,unsigned wpm,double hz,std::string_view preset="none",bool no
         // A 35 ms diffuse echo overlaps a substantial part of an 80 ms
         // dot. This case checks blind acquisition and initial copy only.
         require(decoded.starts_with(message.substr(0,2)),"Lost first CW letters under acoustic spread");
+    } else if(carrier==Carrier::straight) {
+        require(decoded=="HELLO WORLD","Untuned room reception split hand-sent letters or words");
+        // A plausible sub-bin offset must not let a fragmented envelope
+        // win before a slower power reading has established its clock.
+        for(double offset:{-2.,3.}) {
+            std::string tuned;
+            legacy::Receiver rx({legacy::Mode::morse,hz+offset},[&](auto text){tuned+=text;});
+            rx.push(pcm);
+            require(tuned=="HELLO WORLD","Small carrier error fragmented hand-sent room audio");
+        }
     } else require(decoded==(carrier==Carrier::irregular?"CQTEST":message),
                    "CW text changed on a measured audio path");
 }
@@ -222,6 +263,7 @@ int main() {
         run(Link::cable,15,800.);
         run(Link::room,15,800.);
         run(Link::room,60,700.);
+        run(Link::room,12,700.,"none",false,Carrier::straight);
         for(const auto path:{Link::cable,Link::room}) {
             run(path,15,800.,"none",true,Carrier::distress);
             run(path,30,700.,"none",true,Carrier::distress);
