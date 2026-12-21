@@ -1,0 +1,30 @@
+Satellite station time
+
+The geographic lookup table is derived from Timezone Boundary Builder
+2026f, © OpenStreetMap contributors and Timezone Boundary Builder
+contributors. The derived geographic database is available under the
+Open Data Commons Open Database License 1.0. The complete license is in
+station-time-boundary-license.txt.
+
+https://www.openstreetmap.org/copyright
+https://github.com/evansiroky/timezone-boundary-builder/releases/tag/2026f
+https://opendatacommons.org/licenses/odbl/1-0/
+
+Zone offsets and abbreviations come from IANA tzdata 2026f. These data
+are in the public domain. See station-time-iana-license.txt.
+
+https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz
+
+The distribution includes the full transformation as station-time-method.txt
+in the software notices. The equivalent source file is
+_ref/satellite/Astra-6.3/tools/station-time-data.py. The transformation
+subdivides geographic cells, compacts repeated subtrees and joins zone
+identifiers to time transitions covering 1970 through 2100.
+
+To reproduce the tables with Python 3.13 and Shapely 2.1.2, supply the
+timezones.geojson.zip asset from the release above and a local 2026f
+zoneinfo tree containing its tzdata.zi source and compiled zones.
+
+python3 -B station-time-method.txt timezones.geojson.zip station_time_data.inc --zoneinfo /path/to/zoneinfo
+
+The running application uses the compiled tables directly.

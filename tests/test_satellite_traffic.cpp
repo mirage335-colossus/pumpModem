@@ -122,7 +122,11 @@ void gain(const Mode& mode) {
     reference.gain_db=40;
     const auto b=traffic_budget(reference);
     const double expected=std::pow(10.,(b.cn0_db_hz-a.cn0_db_hz)/20);
-    check(std::abs(rms(40)/nominal-expected)<.001&&expected<100&&expected>60,
+    // The common payload gain implies a weaker caller input than the
+    // prior 40 W reference, so RX gain reaches forwarded noise earlier.
+    check(std::abs(a.spacecraft_input_dbm+116)<1e-8&&
+          std::abs(a.carrier_eirp_dbw+30-a.spacecraft_input_dbm-transponder(mode).gain_db())<1e-8&&
+          std::abs(rms(40)/nominal-expected)<.001&&expected>17&&expected<20,
           "audio gain disagrees with the forwarded-noise thermal limit");
 }
 void burst_levels(const Mode& mode) {

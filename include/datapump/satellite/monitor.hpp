@@ -4,6 +4,7 @@
 #include "datapump/satellite/rig.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -29,6 +30,8 @@ struct Reception {
 class Monitor {
 public:
     Monitor();
+    // Local byte-transport factory for deterministic device-free checks.
+    explicit Monitor(std::function<std::unique_ptr<CivTransport>()> transport_factory);
     ~Monitor();
     Monitor(const Monitor&) = delete;
     Monitor& operator=(const Monitor&) = delete;
@@ -38,6 +41,12 @@ public:
     // Wait for the serial worker to relinquish the port. During an active
     // Matrix transmission pass false to skip any restoration commands.
     void stop(bool restore_radio = true);
+    // Keep power and VFO assignment fixed while tuning through local TX.
+    // begin_transmit waits for in-flight configuration and atomically checks
+    // the acknowledged active mode and ceiling. It never keys the radio.
+    bool begin_transmit(std::size_t mode_index, double maximum_watts);
+    void transmitting(bool active);
+    bool power_ready(std::size_t mode_index, double maximum_watts) const;
     // Empty input or rate zero marks a discontinuity. Safe on a capture thread.
     void audio(std::span<const float> samples, std::uint32_t sample_rate) noexcept;
     std::vector<Reception> take();

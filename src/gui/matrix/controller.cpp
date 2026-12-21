@@ -11,6 +11,7 @@
 #include "pending_updates.hpp"
 #include "screen.hpp"
 #include "satellite_panel.hpp"
+#include "satellite_calibration.hpp"
 #include "satellite_capture.hpp"
 #include "test_suite_batch.hpp"
 #include "test_suite_failures.hpp"
@@ -729,13 +730,42 @@ struct Controller::Impl {
     }
     std::optional<launch_command::MatrixLinkPatch> before_satellite;
     struct SatelliteLink {
-        double carrier, gain, watts, margin;
+        double carrier, gain, watts, margin, requested_watts;
+        bool automatic_power;
         std::optional<double> loss;
         std::string noise;
         bool operator==(const SatelliteLink&) const = default;
     };
     std::optional<SatelliteLink> satellite_attempt;
     std::optional<double> satellite_carrier;
+    SatelliteCalibrationBinding satellite_calibration;
+    bool automatic_satellite_calibration() const {
+        return on_satellite&&live_selected()&&fields[index(Field::satellite_rig)].selected=="auto"&&
+            fields[index(Field::satellite_operation)].selected=="track"&&
+            fields[index(Field::matrix_radio_mode)].selected=="calibrated";
+    }
+    std::optional<SatelliteCalibration> satellite_calibration_key(bool verified=false) const {
+        if(!automatic_satellite_calibration())return {};
+        const auto context=satellites.calibration_context(verified);
+        const auto pep=unit_value_to_watts(fields[index(Field::matrix_radio_reference)].text,
+            fields[index(Field::matrix_radio_reference_unit)].selected,false);
+        if(!context||!pep||!std::isfinite(*pep)||*pep<=0)return {};
+        return SatelliteCalibration{*context,fields[index(Field::matrix_device)].selected,
+            fields[index(Field::satellite_gain)].selected,fields[index(Field::satellite_power)].selected,*pep};
+    }
+    bool satellite_calibration_current() const {
+        const auto current=satellite_calibration_key();
+        return satellite_calibration.matches(current);
+    }
+    void satellite_calibration_notice() {
+        auto& text=fields[index(Field::satellite_status)].text;
+        constexpr std::string_view marker="\nRadio PEP ";
+        if(const auto at=text.find(marker);at!=std::string::npos)text.erase(at);
+        if(!automatic_satellite_calibration())return;
+        if(satellite_calibration_current())
+            text+="\nRadio PEP confirmed for this RF setting and audio device.";
+        else text+="\nRadio PEP unconfirmed. Measure the Transmission PEP reference at this RF setting, then Apply + PEP. Manual dials or calibration Off are available.";
+    }
     std::uint64_t satellite_open_id=0;
     audio::CaptureMonitor capture_stream() {
         return [shared=capture_observer.stream(),passive=satellites.stream()]
@@ -2250,7 +2280,7 @@ struct Controller::Impl {
             auto& text=fields[index(Field::matrix_operation_status)].text;
             if(const auto* t=satellites.pending()) {
                 text="Scheduled · "+launch_command::format_number(std::round(10*(t->end_utc-t->start_utc))/10)+" s";
-            } else text="10b at next shared peak";
+            } else text="10b time or sensitivity gap";
             return;
         }
         std::ostringstream label;
@@ -3902,6 +3932,11 @@ void Controller::satellite_page(bool shown) {
         if(!p.listen_after_tx)select(Field::satellite_operation,"listen");
     } else {
         const bool passive=p.survey_selected();
+        // A pending audio handoff must not outlive the rig that authorized it.
+        if(p.queued_transmit) {
+            p.queued_transmit.reset();p.queued_words.clear();
+            p.live_start_pending=p.live_selected();
+        }
         if(p.pass_launched)p.request_stop(false);
         p.clear_pass();
         p.satellites.stop();
@@ -3933,6 +3968,7 @@ void Controller::update_satellite(bool visible) {
         ++p.revision;
         if(p.survey_listener||p.satellites.simulated_survey())++p.bitmap_revision;
     }
+    p.satellite_calibration_notice();
     if(p.satellites.pending()) {
         if(p.satellites.ready()&&!p.pass_launched&&p.on_satellite&&!p.live_selected()) {
             p.pass_launched=true;
@@ -3957,7 +3993,8 @@ void Controller::update_satellite(bool visible) {
             return value;
         };
         request=Impl::SatelliteLink{*desired,choice(Field::satellite_gain),
-            choice(Field::satellite_power),choice(Field::satellite_margin),p.satellites.path_loss(),
+            p.satellites.effective_watts().value_or(choice(Field::satellite_power)),choice(Field::satellite_margin),
+            choice(Field::satellite_power),p.fields[index(Field::satellite_rig)].selected=="auto",p.satellites.path_loss(),
             p.fields[index(Field::satellite_noise)].selected};
     }
     if(request==p.satellite_attempt&&(!p.satellite_carrier||desired))return;
@@ -4212,6 +4249,7 @@ void Controller::poll(bool satellite_visible) {
         }
         impl_->pending_playback.reset();
         impl_->transmit_worker=false;
+        impl_->satellites.end_transmit();
         const bool was_noise=std::exchange(impl_->noise_worker,false);
         impl_->transmit_console_link.reset();
         impl_->transmit_fhss_key.reset();
@@ -4850,8 +4888,15 @@ void Controller::activate(Command command) {
                 "Open local Gpredict .sat or TLE file (up to 4 MiB)",{}};
             impl_->file_requests.push_back(*impl_->pending_file);
         } else {
-            impl_->satellites.activate(command);
+            const auto confirmation=command==Command::satellite_set_site?
+                impl_->satellite_calibration_key(true):std::nullopt;
+            const bool applied=impl_->satellites.activate(command);
             update_satellite(true);
+            if(command==Command::satellite_set_site&&impl_->automatic_satellite_calibration()) {
+                const auto after=impl_->satellite_calibration_key();
+                impl_->satellite_calibration.confirm(applied,confirmation,after);
+                impl_->satellite_calibration_notice();
+            }
         }
         ++impl_->revision;
         return;
@@ -5054,6 +5099,11 @@ void Controller::activate(Command command) {
     if(!impl_->selected||impl_->closing||impl_->suite_active())return;
     // Clear received may need to reopen only the input during duplex TX.
     if(impl_->transmit_worker&&!(command==Command::matrix_start&&impl_->duplex_selected()))return;
+    if(transmit&&impl_->automatic_satellite_calibration()&&!impl_->satellite_calibration_current()) {
+        const std::string message="Radio PEP reference is unconfirmed for this satellite RF setting. Measure it at the displayed power and choose Apply + PEP, or use Manual dials or calibration Off.";
+        impl_->satellites.error(message);report_error(message);
+        return;
+    }
     if(command!=Command::matrix_preview&&(!impl_->live_selected()||transmit))
         apply_pending_link(true);
     // Also guard direct dispatch and queued operations, independently of the
@@ -5061,6 +5111,14 @@ void Controller::activate(Command command) {
     if((command==Command::matrix_preview||!impl_->live_selected())&&!impl_->channel_ready())return;
     if(transmit&&impl_->transmit_blocked())return;
     if(transmit&&impl_->tx_quiet_wait(Impl::ReplayClock::now()))return;
+    // Reject an unconfigured automatic handoff before pausing passive RX.
+    // The radio owner must still verify the actual setting before playback.
+    if(transmit&&impl_->on_satellite&&impl_->live_selected()&&
+       !impl_->satellites.transmit_configured(impl_->applied_fsk_watts.value_or(0))) {
+        const std::string message="Select Track Matrix and configure IC-7100 USB, or set power with Manual dials.";
+        impl_->satellites.error(message);report_error(message);
+        return;
+    }
     const bool duplex_tx=transmit&&impl_->duplex_selected();
     if(duplex_tx&&!listening()) {
         report_error("Wait for live duplex reception before transmitting");
@@ -5500,6 +5558,12 @@ void Controller::activate(Command command) {
             ++impl_->revision;return;
         }
     }
+    if(transmit&&impl_->on_satellite&&source=="live"&&
+       !impl_->satellites.begin_transmit(impl_->applied_fsk_watts.value_or(0))) {
+        const std::string message="IC-7100 TX power could not be verified. Check the radio or select Manual dials.";
+        impl_->satellites.error(message);report_error(message);
+        return;
+    }
     impl_->error.clear();
     if(transmit) {
         impl_->transmit_console_link=impl_->console_link(profile);
@@ -5810,6 +5874,7 @@ bool Controller::enabled(Command command) const {
 }
 bool Controller::qr_available() const { return impl_->qr_drawable; }
 std::string Controller::command_label(Command command) const {
+    if(command==Command::satellite_set_site&&impl_->automatic_satellite_calibration())return "Apply + PEP";
     if(command==Command::satellite_listen)return impl_->survey_selected()?"Stop listening":"Listen only";
     if(command==Command::satellite_show_pass&&impl_->fields[index(Field::satellite_status)].visible)return "[ Pass and radio ]";
     if(command==Command::satellite_show_gpredict&&impl_->fields[index(Field::satellite_import)].visible)return "[ Gpredict ]";

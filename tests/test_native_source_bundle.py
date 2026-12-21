@@ -44,6 +44,9 @@ class NativeSourceBundleTests(unittest.TestCase):
             "include/datapump/matrix/modem.hpp": "#pragma once\n",
             "src/satellite/orbit.cpp": "// satellite orbit\n",
             "src/satellite/catalog.cpp": "// satellite catalog\n",
+            "src/satellite/station_time.cpp": '#include "station_time_data.inc"\n',
+            "src/satellite/station_time_data.inc": "// station time tables\n",
+            "include/datapump/satellite/station_time.hpp": "#pragma once\n",
             "include/datapump/satellite/orbit.hpp": "#pragma once\n",
             "include/datapump/satellite/catalog.hpp": "#pragma once\n",
             "src/decoder.cpp": "int decode() { return 0; }\n",
@@ -65,6 +68,7 @@ class NativeSourceBundleTests(unittest.TestCase):
             **{name: "Fixture license\n" for name in bundle._SIGNATURE_METADATA},
             **{name: "Fixture FT dependency\n" for name in (*bundle._FT_METADATA, *bundle._FT_BUILD_FILES)},
             **{name: "Fixture SGP4 dependency\n" for name in bundle._SGP4_FILES},
+            **{name: "Fixture station time dependency\n" for name in bundle._STATION_TIME_FILES},
             "third_party/sqisign/src/sqisign.c": "int fixture(void) { return 0; }\n",
             "third_party/sqisign/src/signature/ref/lvlx/encode_secret.c": "/* vendored implementation */\n",
             "third_party/fast-signatures/ml-dsa/mldsa/mldsa_native.c": "int fixture(void) { return 0; }\n",
@@ -174,8 +178,13 @@ class NativeSourceBundleTests(unittest.TestCase):
         self.assertIn("src/satellite/orbit.cpp", names)
         for source in (*bundle._FT_METADATA, *bundle._FT_BUILD_FILES):
             self.assertIn(source, names)
-        for source in bundle._SGP4_FILES:
+        for source in (*bundle._SGP4_FILES, *bundle._STATION_TIME_FILES, "src/satellite/station_time_data.inc"):
             self.assertIn(source, names)
+
+    def test_rejects_missing_station_time_data(self):
+        (self.root / "src/satellite/station_time_data.inc").unlink()
+        with self.assertRaisesRegex(bundle.BundleError, "station_time_data.inc"):
+            bundle.create_bundle(self.root, self.base / "missing-station-time.tar.gz")
 
     def test_rejects_incomplete_sgp4_dependency(self):
         (self.root / "third_party/sgp4/NOTICE").unlink()
@@ -201,7 +210,8 @@ class NativeSourceBundleTests(unittest.TestCase):
     def test_native_entrypoints_have_their_quoted_header_closure(self):
         out = self.base / "project.tar.gz"
         bundle.create_bundle(MODULE.parents[1], out)
-        pending = ["tools/matrix-simulation.cpp", "src/satellite/orbit.cpp", *bundle._TEST_SOURCES]
+        pending = ["tools/matrix-simulation.cpp", "src/satellite/orbit.cpp",
+                   "src/satellite/station_time.cpp", *bundle._TEST_SOURCES]
         seen = set()
         with tarfile.open(out, "r:gz") as tar:
             names = set(tar.getnames())

@@ -9,6 +9,12 @@ cover the signal model, sources, catalog and limitations.
 
 ## Work on the Satellite tab
 
+Select **Satellite Modem** immediately below **Matrix Modem** in the modem
+menu to open this tab directly. The selected modem remains Matrix. On first
+use the station is **Cedar Park TX** unless the latest valid local prediction
+snapshot already names a station. Confirm your own location before using
+the dials. Save predictions to remember a different station.
+
 The lower right corner opens on **Pass and radio**. Choose **Gpredict** there
 to manage predictions. Return to **Pass and radio** to hide the directory and
 editor. The send draft, received signals, selected text or file details,
@@ -63,8 +69,15 @@ station. Right-clicking the current map returns to map coordinates.
 In Simulation, **Nearby** places the destination three degrees of latitude
 toward the equator, about 330 km away.
 
-**Now** above the map gives the computer's date and time in UTC. **Sim**
-gives the date and time reached by the simulation. Drag the scrollbar under
+**Now** and **Sim** above the map show the current and completed simulation
+times at the station. History, reception markers and scheduled openings
+use the same station, with daylight saving evaluated at each instant.
+**Pass and radio** includes the UTC offset. The [offline timezone map](../_ref/satellite/Astra-6.3/station-time.md)
+uses bundled OpenStreetMap-derived timezone boundaries and IANA rules.
+Unresolved border or ocean locations fall back to UTC. Orbital calculations,
+waveform timing and prediction filenames continue to use UTC.
+
+Drag the scrollbar under
 either map to see a previous position, track, footprint, evidence marker or
 reported grid. The caption shows the time under review. Move the thumb to
 the far right to **follow the latest** again. Both sizes share the same
@@ -84,15 +97,26 @@ predictions clears this history. The scrollbar does not replay audio.
   threshold without altering which satellites the radio can use. **Always**
   indicates continuously visible qualifying geometry. **None** means no
   qualifying peak in the cached six-to-seven-day forecast.
-- **10b** estimates one raw ten-bit word at the next common peak, including
-  automatic acquisition repeats, their gaps and default closing silence.
-  For Live audio the remote location is unknown, so this uses local return
-  geometry. A star means even that duration exceeds the predicted window.
-  **No path** means there is no shared peak in the forecast. **No fit**
-  means the planner found no supported waveform at the requested reserve.
-  **Off band** means the center falls outside that nominal transponder.
-  The two readouts can refer to different passes. A text or file transfer
-  usually takes more than one word.
+- **Orb ~** shows a [raw downlink Doppler sensitivity estimate](../_ref/satellite/Astra-6.3/pass-readouts.md).
+  Assume an along-track displacement of 1 km plus 1 km per day from the
+  element epoch. A current direct-reference correction replaces this label
+  with **Fit**, the absolute difference between raw and adjusted Doppler.
+  Both are evaluated at the common peak, or now if it has passed. Without
+  common visibility the comparison uses the next local peak or now.
+  Neither gives a confidence bound or includes the site's uncertainty.
+- **10b** tests one raw ten-bit word in the current or next common window,
+  including automatic acquisition repeats, gaps and closing silence. Live
+  audio uses local return geometry because the remote station is unknown.
+  **−3 dB** means the planner found a whole train with 3 dB better downlink
+  sensitivity at the selected reserve and unchanged uplink noise. It is a [modeled shortfall](../_ref/satellite/Astra-6.3/pass-deficit.md),
+  not an instruction to increase output. It may include the cost of needing
+  a faster waveform to finish before the pass ends. **No fit** means the
+  bounded check found no workable train even with extra sensitivity or
+  that automatic power could not reach a low enough setting. **No path**
+  means shared visibility is missing. **Off band** flags a center outside
+  the relay. **High** can refer to a different pass. A real draft usually
+  needs more than one word. During a pass the list refreshes this estimate
+  roughly every ten seconds of station time.
 - Green map dots are centers of reported four-character Maidenhead grids
   decoded in the previous 24 hours. They indicate potential coverage. An
   FT report or free-text imitation of a grid cannot add a point. Nearby
@@ -119,15 +143,17 @@ scheduled time and reserve, including repetitions. A wide carrier search
 can make the closer spacing ineligible even with a small instantaneous
 Doppler residual.
 
-For the bundled RS-44 example at 1797778980 UTC seconds, Cedar Park to
-a station 3° south, Typical noise, 40 W, 0 dBi and 13 dB reserve, Auto
-quotes 64 positions at 31.25 Hz, 3.125 Bd and **266.24 s**. That includes
-13 copies and one quiet closing slot. The 15.625 Hz alternative takes
-786.43 s. At 3 dBi the 31.25 Hz plan uses 6.25 Bd and takes 40.96 s.
-At 6 dBi the 62.5 Hz plan takes 16.38 s. These are instantaneous estimates.
-In a complete pass replay the scheduler found no 0 dBi plan meeting
-the reserve over the full train. Both the 3 and 6 dBi plans delivered
-the test word and its quiet closing slot in simulation.
+For the bundled RS-44 example at Unix second 1797778980, Cedar Park to
+a station 3° south, Typical noise, 0 dBi and 13 dB reserve, automatic
+power gives a nominal **3 W** at that instant. In this scenario the
+uplink is strong and the modeled downlink sets the limit. Auto selects
+31.25 Bd at **62.5 Hz spacing**. A raw ten-bit word plus closure takes
+**12.29 s**. Starting the pass search 20 minutes earlier gives a
+**2.5 W** setting held through closest approach with the same overall
+duration. At a manually declared 1 W the instantaneous quote becomes
+6.25 Bd at 31.25 Hz and 40.96 s. A complete pass check can require more
+time as the path varies. See the [amplifier assumptions and gain sensitivity](../_ref/satellite/Astra-6.3/transponder-budget.md).
+Earlier 266.24 s examples used a different transponder model.
 Both endpoints must agree on a supported profile. See the
 [matched comparisons](../_ref/satellite/Astra-6.3/matched-spacing.md) and
 [earlier noise assumptions](../_ref/satellite/Astra-6.3/spacing-grids-and-corrections.md).
@@ -206,8 +232,11 @@ Use a short text such as “Hi”, then **Run simulation**. This reserves the
 virtual radio. The scheduler looks for one continuous window with both
 stations at least 5° above the horizon, a supported waveform and room for
 the complete draft. It tries enabled modes or just the pinned one. An
-excellent local pass is not required. For an easier test, try RS-44 with
-**18 dB** gain and **8 dB** reserve. These settings are for a simulation.
+excellent local pass is not required. One tested setup uses Cedar Park,
+**Nearby**, **RS-44**, **IC-7100 USB** in Simulation, 0 dBi and 13 dB
+reserve. It runs without opening a serial port. The separate high-gain
+simulation uses **Manual dials**, **40 W**, **18 dB** gain and **8 dB**
+reserve. Neither example prescribes an on-air power setting.
 
 The clock advances to the chosen UTC opening and through the whole train.
 **Cancel** releases a queued attempt. At the end the clock holds while
@@ -235,25 +264,65 @@ link settings. This scheduler does not queue or initiate a live transmission.
    Disable RTS/DTR keying on the serial port. Some drivers can change these
    lines on opening a port. Check the station in a nonradiating setup first.
    Satellite control sets VFO frequencies, modes and split. It queries
-   transmit status, never commands PTT and does not set physical RF power.
+   transmit status and never commands PTT. **Track Matrix** with automatic
+   USB control also sets and reads back the TX band's RF POWER setting.
+   Receive-only operations do not set TX power.
 4. For QO-100, enter the actual low-side RX and TX converter oscillator
    frequencies in Hz. Zero means direct RF. The IC-7100 alone cannot cover the
    microwave links. Check converter sign, frequency limits, full-duplex
    monitoring and current band-plan restrictions before using the mode.
 
 The antenna gain, TX power and margin menus default to **0 dB**, **40 W** and
-**13 dB**. The [two-leg budget](../_ref/satellite/Astra-6.3/pass-link-budget.md)
+**13 dB**. The [two-leg budget](../_ref/satellite/Astra-6.3/transponder-budget.md)
 uses both slant ranges, actual nominal frequencies, a low-elevation allowance
 and a finite per-signal relay gain with a power cap. Gain is in dBi at each
-ground end. Passive simulation applies it to the local receiver only. TX power
-is a declared budget value. Set the radio's actual output separately. Leaving
-tracking restores Console settings. If Radio
-calibration is enabled, the declared TX power also influences the existing
-calibrated audio scaling. Verify the actual station output. The
-[IC-7100 specifications](https://www.icomjapan.com/lineup/products/129/)
-give a maximum of 35 W on the 430 MHz band for SSB. Choose the actual
-supported value and check transponder loading. A single gain or loss
-entry cannot describe a two-leg satellite path and a shared amplifier.
+ground end. Passive listening simulation applies it to the local receiver
+only. Use net gain toward the spacecraft, including any feed loss.
+
+**Manual dials** uses your declared watts for planning. Set and measure the
+actual radio output yourself. **IC-7100 USB** treats that selection as a
+ceiling up to **4 W**. A closer pass or positive antenna gain can lower the
+target further. The forecast uses the same policy in Simulation without
+opening the port. Choose Manual dials to compare with older 40 W forecasts.
+
+In **Pass and radio**, read **Sat RX** and **Sat S/N** for the signal
+reaching the satellite. The estimated gain translates that input into
+**Carrier**, the EIRP of this signal alone. The shared rating is for
+all users. **Ground RX** includes the separate downlink loss. **Net RF
+loss** includes the relay gain. **Combined** accounts for noise at both
+receivers. A stronger uplink can help until the carrier reaches its
+modeled output limit. Beyond that, extra drive can interfere with others
+while adding little to the distant signal. The displayed target is an
+estimate. Most of the catalog lacks measured input-to-output curves.
+
+The [automatic power model](../_ref/satellite/Astra-6.3/transponder-budget.md#how-automatic-drive-is-chosen)
+targets a strong satellite input using the mode, uplink range and
+antenna gain. It does not increase power in response to a weak downlink
+or a missed decode. The additional modeled EIRP ceilings are 10 W for LEO
+and 100 W for QO-100. It chooses a whole percentage at or below the limit
+for the remaining pass. **USB target** gives that percentage and nominal
+watts. The [IC-7100 specifications](https://www.icomjapan.com/lineup/products/129/)
+rate the SSB output at up to 50 W on 144 MHz and 35 W on 430 MHz.
+At 1% the nominal values are 0.50 and 0.35 W respectively. Below one
+percent, use a measured manual setup. On QO-100 the radio controls the
+exciter only. Check converter and amplifier gain separately.
+
+For a live automatic transmission, including **Transmit noise**, select
+**Track Matrix**, apply a local USB port and wait for the verified split
+and power setting. A fresh readback precedes playback. Frequency tracking
+continues with power held steady during playback. Leaving tracking attempts
+to restore the previous settings when safe. Verify the dials, split and RF
+POWER after an interrupted handoff. [CI-V readback](../_ref/satellite/Astra-6.3/ic7100-power.md)
+confirms a control setting. Check forward power with a meter and monitor
+the return against the relay's actual limits. The software cannot measure
+transponder headroom or guarantee linear operation.
+
+With **Radio calibration** enabled for live automatic tracking, first
+verify the indicated setting, measure the PEP reference at that setting
+and enter it on Transmission. Use **Apply + PEP** on Satellite to confirm
+it. Changing the USB or audio device, band, mode, power setting, gain,
+limit or measured reference requires a matching confirmation. Ordinary
+Doppler changes within the band preserve the confirmation.
 
 **RX noise** defaults to **Typical**. **Quiet** and **Noisy** divide
 or multiply the assumed local terrestrial noise contribution by ten.
@@ -356,7 +425,7 @@ clock discontinuities and changes of source can clear history. Return to
 
 The list uses a red **X** for unconfirmed, a yellow **+** for excess power and
 a green **+** for an FT4 or FT8 decode near the predicted band. Evidence
-expires after 24 hours on the active clock. The displayed time is UTC. The dB value for a power hit
+expires after 24 hours on the active clock. The displayed time is local to the station. The dB value for a power hit
 compares a tracked spectral peak with the median in-band bin. It does not
 measure absolute RF power or a WSJT-X signal report. The power counter counts
 observations, so one sustained carrier can contribute many hits.

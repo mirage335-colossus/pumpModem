@@ -58,6 +58,53 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix satellite drive, sensitivity and station time, 20 December 2026
+
+The [current terminal budget and gain perturbations](../_ref/satellite/Astra-6.3/transponder-budget.md)
+supersede the common relay gain and the 0 dBi pass conclusion below.
+The native Release build on a Ryzen 5 PRO 5650U with 15 GiB RAM exercised
+the Cedar Park to Nearby case at 0 dBi, 13 dB reserve and Typical noise.
+The automatic RS-44 plan held 2.5 W nominal through closest approach and
+admitted a 12.288 s single word including closure. The scheduled “Hi”
+panel simulation decoded two of two words and scored closure without
+requesting a hardware device. The prior manual high-gain case still ran.
+The transfer check also reproduces a 3 W instantaneous quote and weaker
+carrier scenarios, including a 10 dB reduction from 35.83 to 25.84 dB-Hz
+at unchanged uplink strength. These are conditional simulations.
+
+A first pass at row diagnostics credited both legs and applied the synthetic
+mode calendar to live predictions. The [revised sensitivity check](../_ref/satellite/Astra-6.3/pass-deficit.md#correction-for-live-availability-and-receiver-sensitivity)
+changes the downlink alone and conditions live forecasts on relay operation.
+Initial checks tied to the earlier gain model failed on drive, waveform,
+calendar and traffic amplitude expectations. The current tests retain the
+dense and narrow waveform comparisons at matched link conditions, include
+a weaker non-fitting case, and verify a caller's actual input and gain
+before checking the audio ratio. A forwarded-noise check initially compared
+two different receiving environments. It now holds the environment fixed.
+
+The [USB tests and calibration binding](../_ref/satellite/Astra-6.3/ic7100-power.md)
+exercise one-percent settings, TX-band readback, rejected and changed
+settings, operator intervention, Doppler updates during output, conditional
+restoration, and refusal to reuse an unconfirmed PEP reference. An early
+duplex test selected a disabled noise button and missed the intended guard.
+The final test dispatches Transmit, checks preservation of capture and
+exercises the binding separately for both accepted and invalid contexts.
+Fake serial transports cannot establish radio output, power linearity,
+return strength or a real spacecraft overload limit. No radio was keyed.
+
+The native Matrix group passed 31/31. A prior concurrent run failed the
+host-pause case in matrix_assignment. It passed in isolation and in the
+final complete group without changing that test. Additional fixed-geometry
+gain checks passed on a subsequent rebuild of satellite_transfer. Contract
+passed 26/26. The focused GUI native policy, layout, overlay, self-check,
+Legacy and Fast checks passed 6/6. Native source bundle and web package
+tests passed 14/14 and 3/3. The satellite offline source check passed.
+An isolated 1260 × 840 native display showed the Cedar Park default, local
+wall and simulated clocks, and eight complete rows with distinct airtime,
+shortfall, no-path and no-fit outcomes. [Station clock checks](../_ref/satellite/Astra-6.3/station-time.md)
+cover seasonal and fractional offsets, the named presets and explicit UTC
+fallback. These checks do not qualify an on-air link or a hardware device.
+
 ## Matrix satellite planning and passive tracking, 20 December 2026
 
 On the local Ryzen 5 PRO 5650U with 15 GiB RAM, the native Release build

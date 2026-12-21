@@ -3,6 +3,7 @@
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/orbit.hpp"
 #include "datapump/satellite/path_loss.hpp"
+#include "datapump/satellite/transponder.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -105,20 +106,25 @@ inline double combine_cn0_db_hz(double up,double down) {
     return std::min(up,down)-10*std::log10(1+std::pow(10.,-std::abs(up-down)/10));
 }
 
-// Wanted carrier EIRP follows drive up to an explicitly assumed output share.
-// Reference range/EIRP express transfer gain, independent of noise temperature.
+// Input to the shared two-leg budget. All powers use the reference
+// planes specified by the selected transponder profile.
 struct RelaySignal {
     double uplink_eirp_dbw;
-    double reference_uplink_eirp_dbw;
-    double reference_uplink_km;
-    double reference_downlink_eirp_dbw;
+    Transponder payload;
 };
 struct RelayBudget {
     double cn0_db_hz=-std::numeric_limits<double>::infinity();
     double uplink_cn0_db_hz=cn0_db_hz;
     double downlink_cn0_db_hz=cn0_db_hz;
     double carrier_eirp_dbw=cn0_db_hz;
+    double uplink_loss_db=0,downlink_loss_db=0;
+    double spacecraft_input_dbm=cn0_db_hz;
+    double ground_input_dbm=cn0_db_hz;
     NoiseBudget noise;
+    double with_rx_improvement(double db) const {
+        if(!std::isfinite(cn0_db_hz)||!std::isfinite(db))return -std::numeric_limits<double>::infinity();
+        return combine_cn0_db_hz(uplink_cn0_db_hz,downlink_cn0_db_hz+db);
+    }
 };
 inline RelayBudget relay_budget(const Mode& mode,const Position& up,const Position& down,
                                 RelaySignal signal,double ground_gain_db=0,
@@ -126,24 +132,25 @@ inline RelayBudget relay_budget(const Mode& mode,const Position& up,const Positi
     RelayBudget result;
     result.noise=noise_budget(mode,down.elevation_deg,down.altitude_km,environment);
     if(!(up.elevation_deg>0&&down.elevation_deg>0&&up.range_km>0&&down.range_km>0&&
-         signal.reference_uplink_km>0&&mode.uplink_hz>0&&mode.downlink_hz>0&&
+         mode.uplink_hz>0&&mode.downlink_hz>0&&
          std::isfinite(up.elevation_deg)&&std::isfinite(down.elevation_deg)&&
          std::isfinite(up.range_km)&&std::isfinite(down.range_km)&&
-         std::isfinite(signal.reference_uplink_km)&&
+         std::isfinite(signal.payload.input_dbm)&&
          std::isfinite(mode.uplink_hz)&&std::isfinite(mode.downlink_hz)&&
-         std::isfinite(signal.uplink_eirp_dbw)&&std::isfinite(signal.reference_uplink_eirp_dbw)&&
-         std::isfinite(signal.reference_downlink_eirp_dbw)&&std::isfinite(ground_gain_db)))return result;
-    const double reference=signal.reference_uplink_eirp_dbw-
-                          free_space_loss_db(mode.uplink_hz,signal.reference_uplink_km)-3;
-    const double received=signal.uplink_eirp_dbw-
-                         path_loss_db(mode.uplink_hz,up.range_km,up.elevation_deg)-
-                         noise_detail::atmospheric_loss_db(mode.uplink_hz,up.elevation_deg);
-    result.carrier_eirp_dbw=signal.reference_downlink_eirp_dbw+std::min(0.,received-reference);
+         std::isfinite(signal.uplink_eirp_dbw)&&
+         std::isfinite(signal.payload.carrier_eirp_dbw)&&std::isfinite(ground_gain_db)&&
+         std::isfinite(signal.payload.receive_dbi)))return result;
+    result.uplink_loss_db=path_loss_db(mode.uplink_hz,up.range_km,up.elevation_deg)+
+        noise_detail::atmospheric_loss_db(mode.uplink_hz,up.elevation_deg);
+    result.downlink_loss_db=path_loss_db(mode.downlink_hz,down.range_km,down.elevation_deg)+
+        noise_detail::atmospheric_loss_db(mode.downlink_hz,down.elevation_deg);
+    const double received=signal.uplink_eirp_dbw+signal.payload.receive_dbi-result.uplink_loss_db;
+    result.spacecraft_input_dbm=received+30;
+    result.carrier_eirp_dbw=std::min(signal.payload.carrier_eirp_dbw,received+signal.payload.gain_db());
+    result.ground_input_dbm=result.carrier_eirp_dbw+30-result.downlink_loss_db+ground_gain_db;
     constexpr double inverse_boltzmann=228.59916717321767;
     result.uplink_cn0_db_hz=received-10*std::log10(result.noise.spacecraft_system_kelvin)+inverse_boltzmann;
-    result.downlink_cn0_db_hz=result.carrier_eirp_dbw-
-        path_loss_db(mode.downlink_hz,down.range_km,down.elevation_deg)+ground_gain_db-
-        noise_detail::atmospheric_loss_db(mode.downlink_hz,down.elevation_deg)-
+    result.downlink_cn0_db_hz=result.ground_input_dbm-30-
         10*std::log10(result.noise.ground_system_kelvin)+inverse_boltzmann;
     result.cn0_db_hz=combine_cn0_db_hz(result.uplink_cn0_db_hz,result.downlink_cn0_db_hz);
     return result;

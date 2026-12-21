@@ -5,6 +5,8 @@
 #include <cmath>
 #include <iostream>
 #include <numbers>
+#include <deque>
+#include <mutex>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -14,8 +16,93 @@ namespace {
 void check(bool ok,const char* message) {
     if(!ok)throw std::runtime_error(message);
 }
+struct FakeRadio {
+    using Bytes=std::vector<std::uint8_t>;
+    std::mutex mutex;
+    std::array<Bytes,2> frequency{Bytes{0,0x40,0x07,0x14,0},Bytes{0,0,0x52,0x46,1}};
+    std::array<Bytes,2> mode{Bytes{1,0,2},Bytes{0,0,2}};
+    std::array<Bytes,2> power{Bytes{1,0x80},Bytes{1,0x60}};
+    std::vector<Bytes> commands;
+    std::uint8_t split=0,keyed=0;
+};
+class LocalRadio final:public CivTransport {
+    std::shared_ptr<FakeRadio> radio;
+    std::deque<std::uint8_t> input;
+public:
+    explicit LocalRadio(std::shared_ptr<FakeRadio> r):radio(std::move(r)) {}
+    bool open(std::string&) override {return true;}
+    void close() noexcept override {input.clear();}
+    bool write(std::span<const std::uint8_t> frame,Deadline) override {
+        std::lock_guard lock(radio->mutex);
+        using Bytes=FakeRadio::Bytes;
+        Bytes c(frame.begin()+4,frame.end()-1),r;
+        radio->commands.push_back(c);
+        const int band=radio->frequency[0].back()>=4?1:0;
+        if(c==Bytes{0x1c,0})r={0x1c,0,radio->keyed};
+        else if(c==Bytes{0x0f})r={0x0f,radio->split};
+        else if(c.size()==2&&c[0]==0x0f){radio->split=c[1];r={0xfb};}
+        else if(c==Bytes{7,0xb0}) {
+            std::swap(radio->frequency[0],radio->frequency[1]);std::swap(radio->mode[0],radio->mode[1]);r={0xfb};
+        } else if(c==Bytes{0x14,0x0a}) {
+            r=c;r.insert(r.end(),radio->power[band].begin(),radio->power[band].end());
+        } else if(c.size()==4&&c[0]==0x14) {radio->power[band]={c[2],c[3]};r={0xfb};}
+        else if(c.size()>=2&&(c[0]==0x25||c[0]==0x26)&&c[1]<=1) {
+            auto& value=c[0]==0x25?radio->frequency[c[1]]:radio->mode[c[1]];
+            if(c.size()==2){r=c;r.insert(r.end(),value.begin(),value.end());}
+            else {value=c[0]==0x26&&c.size()==3?Bytes{c[2],0,2}:Bytes(c.begin()+2,c.end());r={0xfb};}
+        } else throw std::runtime_error("unexpected fake monitor CI-V command");
+        for(auto b:{0xfe,0xfe,0xe0,0x88})input.push_back(b);
+        input.insert(input.end(),r.begin(),r.end());input.push_back(0xfd);return true;
+    }
+    bool read(std::uint8_t& b,Deadline) override {
+        if(input.empty())return false;b=input.front();input.pop_front();return true;
+    }
+};
+void powered_monitor() {
+    const auto radio=std::make_shared<FakeRadio>();
+    const auto original_power=radio->power;
+    const auto original_frequency=radio->frequency;
+    Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+    RigPlan plan{435612123,145965123,true,false,.5};
+    monitor.tune(0,plan,0,true,0,"fake-local");
+    check(monitor.begin_transmit(0,.5)&&monitor.power_ready(0,.5),"fresh powered monitor failed to arm");
+    {
+        std::lock_guard lock(radio->mutex);radio->keyed=1;radio->commands.clear();
+    }
+    plan.rx_dial_hz+=50;plan.tx_dial_hz-=20;
+    monitor.tune(0,plan,0,true,0,"fake-local");
+    bool followed=false;
+    for(int i=0;i<200&&!followed;++i) {
+        {std::lock_guard lock(radio->mutex);followed=radio->frequency[1][0]==3;}
+        if(!followed)std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(followed,"powered monitor stopped TX Doppler tracking");
+    {
+        std::lock_guard lock(radio->mutex);
+        for(const auto& c:radio->commands)check(c[0]!=7&&c[0]!=0x14,"powered TX exchanged VFOs or touched drive");
+        radio->keyed=0;
+    }
+    monitor.transmitting(false);
+    {
+        std::lock_guard lock(radio->mutex);radio->power[0]={0,4};radio->commands.clear();
+    }
+    check(!monitor.begin_transmit(0,.5),"fresh begin ignored an operator power increase");
+    {
+        std::lock_guard lock(radio->mutex);
+        check(radio->power[0]==FakeRadio::Bytes({0,4}),"operator power was overwritten while arming");
+    }
+    monitor.stop();
+    // A clean independent session keeps the original snapshot through TX.
+    radio->power=original_power;radio->frequency=original_frequency;radio->split=0;
+    Monitor clean([radio]{return std::make_unique<LocalRadio>(radio);});
+    clean.tune(0,{435612123,145965123,true,false,.5},0,true,0,"fake-local");
+    check(clean.begin_transmit(0,.5),"second powered monitor failed to arm");
+    clean.transmitting(false);clean.stop();
+    check(radio->power==original_power&&radio->frequency==original_frequency,"TX interval lost original power snapshot");
+}
 void unavailable_radio() {
     Monitor monitor;
+    check(!monitor.begin_transmit(0,.5)&&!monitor.power_ready(0,.5),"unconfigured radio accepted TX ownership");
     monitor.tune(0,{435600000,0,true,true},0,true,0,"/tmp/not-a-radio");
     bool failed=false;
     for(int i=0;i<200&&!failed;++i) {
@@ -26,6 +113,8 @@ void unavailable_radio() {
     std::vector<float> samples(1024,.1f);
     monitor.audio(samples,8000);
     check(monitor.take().empty(),"audio accepted after radio failure");
+    check(!monitor.begin_transmit(0,.5)&&!monitor.power_ready(0,.5),"failed radio accepted power readiness");
+    monitor.transmitting(false);
     monitor.stop();
 }
 void ft_dial_history() {
@@ -67,6 +156,7 @@ void stepped_dial() {
     std::uint32_t random=441;
     double phase=0;
     monitor.tune(7,{initial,0,true,true},0,false,slew);
+    check(!monitor.begin_transmit(7,.5)&&!monitor.power_ready(7,.5),"manual receive dial authorized automatic TX");
     for(int part=0;part<20;++part) {
         const int step=part/blocks_per_step;
         if(part&&part%blocks_per_step==0)
@@ -162,6 +252,7 @@ int main() {
         monitor.tune(5,{0,0,true,true},0,false);
         check(monitor.status().find("Invalid")!=std::string::npos,"invalid plan");
         unavailable_radio();
+        powered_monitor();
         stepped_dial();
         ft_dial_history();
         std::cout<<"Satellite monitor passed\n";

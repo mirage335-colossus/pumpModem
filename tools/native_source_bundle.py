@@ -44,6 +44,12 @@ _SGP4_FILES = (
     "third_party/sgp4/SGP4.cpp", "third_party/sgp4/SGP4.h",
     "third_party/sgp4/README.md", "third_party/sgp4/NOTICE",
 )
+_STATION_TIME_FILES = (
+    "_ref/satellite/Astra-6.3/station-time-NOTICE.txt",
+    "_ref/satellite/Astra-6.3/station-time-boundary-license.txt",
+    "_ref/satellite/Astra-6.3/station-time-iana-license.txt",
+    "_ref/satellite/Astra-6.3/tools/station-time-data.py",
+)
 _SIGNATURE_METADATA = (
     "third_party/sqisign/LICENSE", "third_party/sqisign/NOTICE",
     "third_party/fast-signatures/README.datapump.md",
@@ -73,10 +79,12 @@ _TEST_SOURCES = (
     "tests/test_satellite_map.cpp", "tests/test_satellite_monitor.cpp",
     "tests/test_satellite_orbit.cpp", "tests/test_satellite_recovery.cpp",
     "tests/test_satellite_rig.cpp", "tests/test_satellite_storage.cpp",
+    "tests/test_satellite_station_time.cpp", "tests/test_satellite_planning.cpp",
     "tests/test_satellite_link.cpp", "tests/test_satellite_passes.cpp", "tests/test_satellite_transfer.cpp",
     "tests/test_satellite_region.cpp", "tests/test_satellite_traffic.cpp", "tests/test_satellite_simulation.cpp",
 )
-_EXACT_FILES = (*_TOP_FILES, *_SIGNATURE_METADATA, *_FT_METADATA, *_SGP4_FILES, "src/pump.manifest", "tools/build_capacity.py",
+_EXACT_FILES = (*_TOP_FILES, *_SIGNATURE_METADATA, *_FT_METADATA, *_SGP4_FILES, *_STATION_TIME_FILES,
+                "src/pump.manifest", "tools/build_capacity.py",
                 *("tools/" + name for name in _PROBE_TOOLS),
                 *_TEST_SOURCES, *_SATELLITE_FIXTURES,
                 "third_party/xz/README.datapump.md", "third_party/vkfft/README.datapump.md",
@@ -230,6 +238,8 @@ def _collect(root_fd: int) -> list[tuple[str, os.stat_result, str | None]]:
                 "third_party/vkfft/vkFFT/vkFFT.h", "third_party/vkfft/LICENSE",
                 "src/matrix/scoring_vulkan.cpp", "include/datapump/matrix/modem.hpp",
                 "src/satellite/orbit.cpp", "src/satellite/catalog.cpp",
+                "src/satellite/station_time.cpp", "src/satellite/station_time_data.inc",
+                "include/datapump/satellite/station_time.hpp",
                 "include/datapump/satellite/orbit.hpp", "include/datapump/satellite/catalog.hpp"}
     absent = sorted(required - selected.keys())
     if absent:

@@ -1,0 +1,46 @@
+#pragma once
+
+#include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/orbit.hpp"
+#include "datapump/satellite/transponder.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace datapump::satellite {
+
+// Nominal IC-7100 full output in SSB. These are scaling references for
+// the RF POWER control, never measurements of forward antenna power.
+inline double ic7100_rated_watts(double hz) {
+    if(hz>=420e6&&hz<=450e6)return 35;
+    if(hz>=144e6&&hz<=148e6)return 50;
+    if((hz>=1.8e6&&hz<=30e6)||(hz>=50e6&&hz<=54e6))return 100;
+    return 0;
+}
+
+inline int ic7100_power_percent(double hz,double watts) {
+    const double rated=ic7100_rated_watts(hz);
+    if(!(rated>0&&std::isfinite(watts)&&watts>0))return 0;
+    // Compare watts at each small step directly. A divide and floor can
+    // spuriously discard a step when given a previously quantized value.
+    const double limit=std::min(watts,4.);
+    int percent=0;
+    while((percent+1)*rated/100.<=limit)++percent;
+    return percent;
+}
+
+// A conservative open-loop illumination target, not a receiver overload
+// threshold. Limit both conducted power and modeled flux at the satellite.
+// An unachievable sub-percent request must never be rounded up to 1%.
+inline double uplink_watts(const Mode& mode,const Position& up,double requested_watts,double gain_dbi) {
+    if(!(std::isfinite(up.range_km)&&up.range_km>0&&std::isfinite(requested_watts)&&
+         requested_watts>0&&std::isfinite(gain_dbi)))return 0;
+    const bool geo=mode.norad==43700;
+    const double target=transponder(mode).target_eirp_dbw(mode,up.range_km);
+    const double eirp=std::pow(10.,std::min(geo?20.:10.,target)/10.);
+    const double watts=std::min({requested_watts,4.,eirp*std::pow(10.,-gain_dbi/10.)});
+    const double rated=ic7100_rated_watts(mode.uplink_hz);
+    if(!rated)return watts; // External microwave chain, forecast only.
+    return ic7100_power_percent(mode.uplink_hz,watts)*rated/100.;
+}
+} // namespace datapump::satellite

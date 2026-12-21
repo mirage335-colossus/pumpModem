@@ -1,5 +1,7 @@
 # Satellite link budgets and shared transponder power
 
+**Current implementation.** Read the [per-mode amplifier and carrier calculation](transponder-budget.md) before using the historical scenarios below. The shared ratings, gain assumptions, automatic drive and Matrix pass examples have changed.
+
 ## Scope and evidence
 
 A pass prediction gives range and line of sight, not received power. A linear transponder is an active shared relay. Its total rated output is neither the wanted signal's output nor a guaranteed budget for any one station. The [catalog](compiled-catalog.md) contains seven objects and eight frequency plans, with AO-7 A/B mutually exclusive. The [coexistence analysis](link-and-coexistence.md) treats receiver noise, occupancy and impact on other users in detail. The [traffic study](traffic-power.md) separates actual observations from illustrative traffic assumptions.

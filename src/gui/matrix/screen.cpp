@@ -240,7 +240,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::satellite_gain,{541,22,111,28},"Antenna gain",
         "Antenna gain in dBi at each ground station. Also sets the local gain for simulated listening.");
     setting(Kind::choice,F::satellite_power,{652,22,86,28},"TX power",
-        "Declared FSK power. Affects calibrated audio. Set radio power separately and check transponder limits.");
+        "USB uses up to 4 W or your lower limit. Range and antenna gain can reduce it further. Verify actual output and relay level. Manual dials use the declared power.");
     setting(Kind::choice,F::satellite_margin,{738,22,84,28},"Margin",
         "Required additional link margin for Matrix planning while tracking.");
     setting(Kind::choice,F::satellite_noise,{822,22,102,28},"RX noise",
@@ -251,7 +251,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Show the interactive map across the whole window. Back or Escape returns here.");
 
     auto clocks=matrix_page(Kind::label,F::satellite_utc,C::none,page,0,"",
-        "Current UTC and completed simulation UTC. The map caption identifies a historical view.");
+        "Station time now and at the last completed simulation step. See Pass and radio for the UTC offset or fallback.");
     clocks.purpose=ControlPurpose::presentation;clocks.font_size=12;
     add(clocks,{43,52,502,22});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
@@ -263,7 +263,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     history.purpose=ControlPurpose::presentation;history.horizontal_scrollbar=true;
     add(history,{0,328,545,19});
     auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
-        "X none, yellow + power, green + FT4/8 within 24 h. High counts to the next qualifying local peak. 10b includes acquisition and closing silence at the next shared peak. * exceeds the pass length. Assumes an active relay.");
+        "X none, yellow + power, green + FT4/8 in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler error from 1 km along track plus 1 km/day. Fit compares raw and corrected predictions. 10b includes acquisition and closure in the current or next shared pass. Negative dB estimates the downlink sensitivity shortfall.");
     list.scrollable=true;list.list_row_height=34;
     add(list,{545,76,408,272});
     setting(Kind::text,F::satellite_latitude,{953,76,123,28},"Latitude °");
@@ -280,7 +280,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::satellite_speed,{1076,235,124,28},"Sim speed",
         "Target speed of the satellite clock. Listening advances only as fast as the receiver can process the audio.");
     button(C::satellite_set_site,{953,281,123,28},"Apply station",
-        "Apply station coordinates, USB port, converter oscillators and channel offset.");
+        "Apply station, USB port, converter and offset. Apply + PEP also confirms the entered full-scale reference at this verified radio power.");
     button(C::satellite_listen,{1076,281,124,28},"Listen only",
         "Listen for FT4, FT8 and spectrum activity on a diagnostic downlink. Simulation uses generated audio. Stop returns to Map only.");
     shared(F::matrix_operation_status,C::none,{953,315,247,30});

@@ -1,6 +1,7 @@
 #include "satellite_link.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/satellite/path_loss.hpp"
+#include "datapump/satellite/uplink.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -31,20 +32,19 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
     return plan;
 }
 }
+namespace {
+satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::Position& up,
+                                  const satellite::Position& down,SatelliteSettings settings,double watts) {
+    if(!(watts>0&&std::isfinite(watts)))return {};
+    const satellite::RelaySignal signal{10*std::log10(watts)+settings.gain_db,satellite::transponder(mode)};
+    return satellite::relay_budget(mode,up,down,signal,settings.gain_db,settings.noise);
+}
+}
 double satellite_cn0(const satellite::Mode& mode,const satellite::Position& up,
-                     const satellite::Position& down,SatelliteSettings settings) {
-    if(!(up.elevation_deg>0&&down.elevation_deg>0&&up.range_km>0&&down.range_km>0&&
-         settings.watts>0&&mode.uplink_hz>0&&mode.downlink_hz>0))
-        return -std::numeric_limits<double>::infinity();
-    // Conditional transparent-relay scenario. See the assumptions and sensitivity
-    // calculations in _ref/satellite/Astra-6.3/pass-link-budget.md. The reference
-    // uplink just reaches an assumed per-carrier allocation. Weaker inputs lose
-    // output one-for-one, stronger ones cannot take the entire transponder.
-    const bool geo=mode.norad==43700;
-    const double reference_dbw=geo?10*std::log10(5.)+21:10*std::log10(40.);
-    const satellite::RelaySignal signal{10*std::log10(settings.watts)+settings.gain_db,
-                                       reference_dbw,geo?38000.:1000.,geo?-10.:-20.};
-    return satellite::relay_budget(mode,up,down,signal,settings.gain_db,settings.noise).cn0_db_hz;
+                     const satellite::Position& down,SatelliteSettings settings,double rx_improvement_db) {
+    const double watts=settings.automatic_power?
+        satellite::uplink_watts(mode,up,settings.watts,settings.gain_db):settings.watts;
+    return path_budget(mode,up,down,settings,watts).with_rx_improvement(rx_improvement_db);
 }
 double satellite_airtime(const matrix::Profile& p,std::size_t payload_words,unsigned repeats,
                          unsigned quiet_slots,std::uint64_t first_ordinal) {
@@ -58,13 +58,16 @@ double satellite_airtime(const matrix::Profile& p,std::size_t payload_words,unsi
 SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Position& up,
                              const satellite::Position& down,SatelliteSettings settings,double offset) {
     SatelliteLink result;
-    result.cn0_db_hz=satellite_cn0(mode,up,down,settings);
+    result.effective_watts=settings.automatic_power?
+        satellite::uplink_watts(mode,up,settings.watts,settings.gain_db):settings.watts;
+    result.relay=path_budget(mode,up,down,settings,result.effective_watts);
+    result.cn0_db_hz=result.relay.cn0_db_hz;
     if(!std::isfinite(result.cn0_db_hz)) {
-        result.plan.limit="Both stations must have a visible satellite path.";
+        result.plan.limit=result.effective_watts>0?"Both stations must have a visible satellite path.":"Transmit power is unavailable.";
         return result;
     }
     auto& in=result.inputs;
-    in.transmit_dbm=30+10*std::log10(settings.watts);
+    in.transmit_dbm=30+10*std::log10(result.effective_watts);
     // The system temperature has already been charged. Use the default Matrix
     // reference noise density only to express this C/N0 as an equivalent loss.
     result.path_loss_db=in.path_loss_db=std::ceil(in.transmit_dbm-in.noise_dbm_hz-result.cn0_db_hz);
@@ -82,6 +85,24 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
         result.ten_seconds=satellite_airtime(p,1,repeats);
     }
     return result;
+}
+SatelliteLink detail::sensitivity_quote(SatelliteLink quote,double rx_improvement_db) {
+    if(!(std::isfinite(quote.cn0_db_hz)&&std::isfinite(rx_improvement_db)&&rx_improvement_db>=0))
+        throw std::invalid_argument("Invalid satellite sensitivity comparison");
+    quote.cn0_db_hz=quote.relay.with_rx_improvement(rx_improvement_db);
+    quote.path_loss_db=quote.inputs.path_loss_db=
+        std::ceil(quote.inputs.transmit_dbm-quote.inputs.noise_dbm_hz-quote.cn0_db_hz);
+    if(quote.path_loss_db<0||quote.path_loss_db>matrix::max_link_path_loss_db) {
+        quote.plan={};
+        quote.plan.limit="Sensitivity comparison exceeds the supported link range.";
+        quote.ten_seconds=0;
+        return quote;
+    }
+    quote.plan=cached_plan(quote.inputs);
+    quote.ten_seconds=quote.plan.fits?satellite_airtime(quote.plan.profile,1,
+        quote.plan.profile.wide_eme_capture&&quote.plan.profile.eme_rolling_waveform()?
+            quote.plan.recommended_lead_in_repeats:0):0;
+    return quote;
 }
 std::optional<double> satellite_15hz_seconds(const SatelliteLink& quote) {
     if(!quote.plan.fits||quote.plan.profile.tone_spacing_hz()<=15.625||!quote.inputs.carrier_hz)return {};

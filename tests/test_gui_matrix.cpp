@@ -3736,7 +3736,7 @@ void simulation_through_application() {
 
     app.select(F::fast_mode, "matrix");
     check(app.field(F::fast_mode).selected == "matrix" &&
-          app.field(F::fast_mode).options.size() == 4,
+          app.field(F::fast_mode).options.size() == 5,
           "Matrix Modem is missing from the modem dropdown");
     check(app.page() == ui::Page::console,
           "Selecting Matrix Modem did not open its Console");

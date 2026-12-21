@@ -146,8 +146,7 @@ RelayBudget traffic_budget(const TrafficFrame& f,bool digital) {
     // Per-carrier EIRP assumptions, with no claim to measured allocation.
     // QO-100 includes payload beam gain and an equipped uplink station.
     double watts=geo?1.:.001*levels[peer]*levels[peer];
-    double eirp=geo?10*std::log10(5.)+21:10*std::log10(40.);
-    const double reference_eirp=eirp;
+    double control_db=0;
     const bool controlled=digital&&peer!=2&&
         (f.mode.norad==44909||f.mode.norad==43803||f.mode.norad==39444);
     if(controlled) {
@@ -157,12 +156,19 @@ RelayBudget traffic_budget(const TrafficFrame& f,bool digital) {
         const double required=20*std::log10(range/reference_up)+
             path_loss_db(f.mode.uplink_hz,range,f.uplink_elevation_deg)-
             free_space_loss_db(f.mode.uplink_hz,range)-3;
-        eirp+=std::min(required,20*std::log10(reach/reference_up));
+        control_db=std::min(required,20*std::log10(reach/reference_up));
     }
     const Position up{0,0,f.altitude_km,0,f.uplink_elevation_deg,range,0};
     const Position down{0,0,f.altitude_km,0,f.elevation_deg,f.range_km,0};
-    return relay_budget(f.mode,up,down,{eirp,reference_eirp,reference_up,10*std::log10(watts)},
-                        std::clamp(f.gain_db,-12.,40.),f.noise);
+    // Set the remote caller's operating level relative to the same linear
+    // gain used by Matrix. Reducing its allocation lowers input and output
+    // together, so a weak caller never creates a different amplifier.
+    auto relay=transponder(f.mode);
+    const double backoff=std::min(0.,10*std::log10(watts)-relay.carrier_eirp_dbw);
+    relay.input_dbm+=backoff;
+    relay.carrier_eirp_dbw+=backoff;
+    const double eirp=relay.target_eirp_dbw(f.mode,reference_up)+control_db;
+    return relay_budget(f.mode,up,down,{eirp,relay},std::clamp(f.gain_db,-12.,40.),f.noise);
 }
 
 std::string maidenhead4(Site site) {

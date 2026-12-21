@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -13,6 +14,10 @@ struct RigPlan {
     double tx_dial_hz = 0;
     bool tx_lsb = true;
     bool receive_only = false;
+    // Nominal IC-7100 RF ceiling, mapped down to a whole band-relative
+    // percentage. Physical output requires station calibration.
+    // Empty leaves the power setting alone. Ignored for receive-only plans.
+    std::optional<double> tx_power_watts{};
 };
 
 // Byte transport for the IC-7100 CI-V protocol. The interface also permits
@@ -39,9 +44,11 @@ public:
     Rig& operator=(const Rig&) = delete;
     // Empty on verified/acknowledged success, otherwise a diagnostic.
     // force_check reads back the complete radio state without rewriting an
-    // unchanged plan. The controller uses it for periodic static-dial checks.
-    std::string tune(RigPlan, bool force_check = false);
-    // Return the borrowed dials, modes (including DATA and filter) and split
+    // unchanged plan. During TX only same-band frequency corrections are
+    // allowed. Power inspection resumes in RX. The controller uses periodic
+    // checks to detect front-panel changes.
+    std::string tune(RigPlan, bool force_check = false, bool transmitting = false);
+    // Return borrowed dials, modes, split and the TX band's RF power level
     // only on this still-open connection, when unkeyed and unchanged by the
     // operator. Always close. Passing false explicitly relinquishes the port
     // without any further commands. Destruction defaults to best-effort restore.

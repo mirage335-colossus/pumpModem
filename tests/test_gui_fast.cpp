@@ -2606,8 +2606,9 @@ void presentation_and_retention() {
     check(mode.kind==ui::Kind::choice&&mode.persistent&&mode.scope==ui::ScreenScope::shared&&app.field(F::fast_mode).selected=="matrix",
           "Simulation launch must select Matrix Modem");
     const auto& options=app.field(F::fast_mode).options;
-    check(options.size()==4&&options[0].label=="Fast Modem"&&
-          options[1].label=="Matrix Modem"&&options[2].label=="Legacy Modem"&&options[3].label=="Legacy Monitor",
+    check(options.size()==5&&options[0].label=="Fast Modem"&&
+          options[1].label=="Matrix Modem"&&options[2].label=="Satellite Modem"&&
+          options[3].label=="Legacy Modem"&&options[4].label=="Legacy Monitor",
           "Modem selector labels changed");
     app.toggle(F::developer_mode,true);
     app.edit(F::matrix_message_bits,"00101011 0");

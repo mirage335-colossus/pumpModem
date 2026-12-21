@@ -10,6 +10,9 @@ struct SatelliteOpportunity {
     satellite::Adjustment correction;
     unsigned radius_miles=0;
 };
+// Conditional planning assumes the selected relay is available. Its actual
+// operational state must be confirmed separately from visibility or budget.
+enum class SatelliteSchedule { simulated, conditional };
 struct SatelliteTransfer {
     std::size_t index;
     SatelliteLink link;
@@ -18,11 +21,32 @@ struct SatelliteTransfer {
     unsigned repeats, quiet;
     std::vector<matrix::SimulationPathGain> gains;
     double residual_hz=0;
+    SatelliteSchedule schedule=SatelliteSchedule::simulated;
 };
-// Planning uses only the forecast. The physical receiver subsequently sees
-// an independently perturbed relay path, with no access to the forecast fit.
+// Minimum quantized automatic uplink target over the remaining predicted
+// pass, including any sampled closest-approach root. Zero is unachievable.
+// Set this power before a train and retain it until transmission ends.
+double satellite_pass_watts(const satellite::Orbit&,SatelliteOpportunity,
+    satellite::Site station,SatelliteSettings,double utc);
+// Planning uses only the forecast. Simulation adds an independently perturbed
+// physical path. Conditional live planning carries no simulated path data.
 std::optional<SatelliteTransfer> plan_transfer(const satellite::Orbit&,SatelliteOpportunity,
     satellite::Site station,satellite::Site peer,SatelliteSettings,double utc,
-    std::size_t payload_words,unsigned quiet,std::optional<unsigned> repeats={});
+    std::size_t payload_words,unsigned quiet,std::optional<unsigned> repeats={},
+    SatelliteSchedule schedule=SatelliteSchedule::simulated);
+struct SatellitePassAssessment {
+    std::optional<SatelliteTransfer> transfer;
+    // Positive extra downlink C/N0 which admitted a complete train on this
+    // same window after recombining uplink noise. Absent when sensitivity
+    // did not resolve the failure.
+    std::optional<double> sensitivity_deficit_db;
+    enum Failure { none, no_path, off_band, unsupported_or_timing } failure=none;
+};
+// Bounded diagnostic. Cache by pass, station and settings, not by UI frame.
+// Positive credits are used internally and never return a transmit plan.
+SatellitePassAssessment assess_transfer(const satellite::Orbit&,SatelliteOpportunity,
+    satellite::Site station,satellite::Site peer,SatelliteSettings,double utc,
+    std::size_t payload_words,unsigned quiet,std::optional<unsigned> repeats={},
+    SatelliteSchedule schedule=SatelliteSchedule::simulated);
 void apply_transfer(matrix::Simulation&,const SatelliteTransfer&);
 }

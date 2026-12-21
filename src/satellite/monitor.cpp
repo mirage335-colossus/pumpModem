@@ -29,7 +29,7 @@ bool valid(RigPlan p) {
 bool same(RigPlan a,RigPlan b) {
     return std::round(a.rx_dial_hz)==std::round(b.rx_dial_hz)&&
         a.receive_only==b.receive_only&&(a.receive_only||
-        (std::round(a.tx_dial_hz)==std::round(b.tx_dial_hz)&&a.tx_lsb==b.tx_lsb));
+        (std::round(a.tx_dial_hz)==std::round(b.tx_dial_hz)&&a.tx_lsb==b.tx_lsb&&a.tx_power_watts==b.tx_power_watts));
 }
 // Small tuning corrections within a receive window do not discard a partially
 // accumulated FT frame. A change of window starts a new observation.
@@ -58,12 +58,12 @@ struct Monitor::Impl {
     std::mutex control;
     std::condition_variable wake;
     std::atomic<bool> dropped{false};
-    bool closing=false, requested=false, automatic=false, ready=false;
+    bool closing=false, requested=false, automatic=false, ready=false, radio_busy=false, transmitting=false;
     bool detector_failed=false, radio_failed=false, radio_owned=false, restore_on_stop=true;
     std::size_t mode=0;
     RigPlan desired{}, applied{};
     double slope=0, dial_slope=0;
-    std::uint64_t generation=0, display_epoch=0, request=0, window=0;
+    std::uint64_t generation=0, display_epoch=0, request=0, window=0, verify_request=0, verify_done=0;
     std::array<Block,block_count> queue{};
     std::size_t head=0, count=0;
     std::deque<Dial> dials;
@@ -73,8 +73,9 @@ struct Monitor::Impl {
     std::string device;
     std::string state="Satellite listening is off";
     std::thread dsp, radio;
+    std::function<std::unique_ptr<CivTransport>()> transport_factory;
 
-    Impl() {
+    explicit Impl(std::function<std::unique_ptr<CivTransport>()> factory={}) : transport_factory(std::move(factory)) {
         dsp=std::thread([this]{dsp_loop();});
         try {radio=std::thread([this]{radio_loop();});}
         catch(...) {
@@ -150,25 +151,39 @@ struct Monitor::Impl {
                     continue;
                 }
                 if(rig&&device!=open_device)continue;
+                const auto verification=verify_request;
+                const bool arming=verification>verify_done;
                 const bool unchanged=rig&&ready&&same(desired,applied);
-                if(unchanged&&Steady::now()<next_check) {
+                if(unchanged&&!arming&&Steady::now()<next_check) {
                     wake.wait_until(lock,next_check,[&]{return closing||!requested||!automatic||
-                        detector_failed||device!=open_device||!ready||!same(desired,applied);});
+                        detector_failed||device!=open_device||!ready||verify_request>verify_done||!same(desired,applied);});
                     continue;
                 }
                 // Even a stationary GEO dial needs periodic readback. A
                 // silent serial failure or front-panel change invalidates
                 // audio association until the radio is reconciled.
-                const bool verify=unchanged;
+                // Rig performs periodic dial readback on its own timer.
+                // Checking split TX power requires exchanging VFOs. Reserve
+                // this interruption for setup, changes, arming and handoff.
                 open_device=device;
                 const auto plan=desired;
                 const auto rate=dial_slope;
                 const auto this_window=window;
-                radio_owned=true;
+                const auto keyed=transmitting;
+                radio_owned=true;radio_busy=true;
                 lock.unlock();
-                if(!rig)rig=std::make_unique<Rig>(open_device);
-                auto error=rig->tune(plan,verify);
+                if(!rig)rig=transport_factory?std::make_unique<Rig>(transport_factory()):std::make_unique<Rig>(open_device);
+                auto error=rig->tune(plan,arming,keyed);
                 lock.lock();
+                radio_busy=false;
+                if(arming) {
+                    verify_done=verification;
+                    // Fresh verification and the TX latch share this mutex.
+                    // No later power transaction may intervene before output.
+                    if(error.empty()&&requested&&automatic&&!detector_failed&&!radio_failed&&!closing&&window==this_window)
+                        transmitting=true;
+                }
+                wake.notify_all();
                 if(closing)break;
                 if(!requested||!automatic||window!=this_window)continue;
                 if(error.empty()) {
@@ -309,6 +324,7 @@ struct Monitor::Impl {
 };
 
 Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
+Monitor::Monitor(std::function<std::unique_ptr<CivTransport>()> factory):impl_(std::make_unique<Impl>(std::move(factory))) {}
 Monitor::~Monitor()=default;
 void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double dial_slope,const std::string& device) {
     auto& s=*impl_;
@@ -339,12 +355,45 @@ void Monitor::stop(bool restore_radio) {
     std::lock_guard control(s.control);
     std::unique_lock lock(s.mutex);
     s.restore_on_stop=restore_radio;
-    s.requested=false;++s.request;s.boundary();
+    s.requested=false;s.transmitting=false;++s.request;s.boundary();
     s.state="Satellite listening is off";
     s.wake.notify_all();
     // The GUI can give control back to another page as soon as we return.
     // The serial worker owns all in-flight exchanges and the bounded restore.
     s.wake.wait(lock,[&]{return !s.radio_owned||s.radio_failed||s.closing;});
+}
+bool Monitor::begin_transmit(std::size_t mode,double watts) {
+    auto& s=*impl_;
+    std::lock_guard control(s.control);
+    std::unique_lock lock(s.mutex);
+    if(s.transmitting||!std::isfinite(watts)||watts<=0||!s.requested||!s.automatic||
+       s.radio_failed||s.detector_failed||s.closing||s.mode!=mode||s.desired.receive_only||
+       !s.desired.tx_power_watts||*s.desired.tx_power_watts>watts)return false;
+    const auto ticket=++s.verify_request;
+    s.wake.notify_all();
+    s.wake.wait(lock,[&]{return s.verify_done>=ticket||s.radio_failed||s.detector_failed||s.closing;});
+    const bool verified=s.transmitting&&std::isfinite(watts)&&watts>0&&s.requested&&s.automatic&&s.ready&&
+        !s.radio_failed&&!s.detector_failed&&s.mode==mode&&!s.applied.receive_only&&
+        s.applied.tx_power_watts&&same(s.desired,s.applied)&&*s.applied.tx_power_watts<=watts;
+    if(!verified)s.transmitting=false;
+    return verified;
+}
+void Monitor::transmitting(bool active) {
+    auto& s=*impl_;
+    std::lock_guard control(s.control);
+    std::unique_lock lock(s.mutex);
+    s.transmitting=active;
+    // Stop a pre-TX configuration exchange before allowing physical output.
+    s.wake.notify_all();
+    s.wake.wait(lock,[&]{return !s.radio_busy||s.radio_failed||s.closing;});
+}
+bool Monitor::power_ready(std::size_t mode,double watts) const {
+    const auto& s=*impl_;
+    std::lock_guard lock(s.mutex);
+    return std::isfinite(watts)&&watts>0&&s.requested&&s.automatic&&s.ready&&
+        !s.radio_busy&&!s.radio_failed&&!s.detector_failed&&s.mode==mode&&
+        !s.applied.receive_only&&s.applied.tx_power_watts&&same(s.desired,s.applied)&&
+        *s.applied.tx_power_watts<=watts;
 }
 void Monitor::audio(std::span<const float> samples,std::uint32_t rate) noexcept {
     auto& s=*impl_;
@@ -394,9 +443,13 @@ std::string Monitor::status() const {
 #else
 struct Monitor::Impl {};
 Monitor::Monitor():impl_(std::make_unique<Impl>()) {}
+Monitor::Monitor(std::function<std::unique_ptr<CivTransport>()>):Monitor() {}
 Monitor::~Monitor()=default;
 void Monitor::tune(std::size_t,RigPlan,double,bool,double,const std::string&) {}
 void Monitor::stop(bool) {}
+bool Monitor::begin_transmit(std::size_t,double) {return false;}
+void Monitor::transmitting(bool) {}
+bool Monitor::power_ready(std::size_t,double) const {return false;}
 void Monitor::audio(std::span<const float>,std::uint32_t) noexcept {}
 std::vector<Reception> Monitor::take() {return {};}
 std::vector<SpectrumRow> Monitor::spectrum() const {return {};}

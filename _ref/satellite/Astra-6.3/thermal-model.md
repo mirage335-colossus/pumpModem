@@ -1,5 +1,7 @@
 # Satellite receiver noise and two-leg C/N₀
 
+**Current implementation.** The [per-mode transponder budget](transponder-budget.md) replaces the original carrier and uplink reference powers used below. The temperature model and independent noise combination still apply.
+
 This December 2026 update accompanies the native `satellite/noise.hpp` model, Matrix satellite planning and transfer levels, and passive traffic audio. It corrects the common 500 K ground temperature, fixed −30 dB/K spacecraft G/T, unrelated audio amplitudes and arbitrary +15 dB relay SNR ceiling previously used in different paths. Preserve the former numerical exercises in [pass-link-budget.md](pass-link-budget.md) and [traffic-power.md](traffic-power.md) as results under their stated assumptions. Their values do not describe the new defaults.
 
 The implementation provides bounded scenarios. Actual antenna patterns, front-end noise figure, payload gain, receiver temperature and loading remain unmeasured for these stations and spacecraft. Better models can be found. The parameters below should be replaced by independently calibrated equipment and observations when available. Neither a high simulated decode count nor agreement between planning and audio calibrates a physical link.

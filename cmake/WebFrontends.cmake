@@ -35,6 +35,10 @@ if(DATAPUMP_BUILD_WASM)
   file(GLOB _wasm_notices "${DATAPUMP_WASM_SDK_ROOT}/share/datapump-wasm-sdk/licenses/*")
   list(APPEND _wasm_notices "${CMAKE_SOURCE_DIR}/LICENSE"
     "${CMAKE_SOURCE_DIR}/third_party/sgp4/NOTICE"
+    "${CMAKE_SOURCE_DIR}/_ref/satellite/Astra-6.3/station-time-NOTICE.txt"
+    "${CMAKE_SOURCE_DIR}/_ref/satellite/Astra-6.3/station-time-boundary-license.txt"
+    "${CMAKE_SOURCE_DIR}/_ref/satellite/Astra-6.3/station-time-iana-license.txt"
+    "${CMAKE_SOURCE_DIR}/_ref/satellite/Astra-6.3/tools/station-time-data.py"
     "${CMAKE_SOURCE_DIR}/third_party/qrcodegen/LICENSE"
     "${CMAKE_SOURCE_DIR}/third_party/xz/COPYING.0BSD"
     "${CMAKE_SOURCE_DIR}/third_party/botan/LICENSE"

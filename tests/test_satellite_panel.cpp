@@ -1,3 +1,4 @@
+#include "datapump/satellite/station_time.hpp"
 #include "../src/gui/application.hpp"
 #include "fixture_keyfile.hpp"
 #include <chrono>
@@ -84,6 +85,9 @@ void model() {
     check(status.find("site error alone may exceed search")!=std::string::npos,
           "regional risk not reported against the Matrix search");
     check(status.find("Enter the IC-7100")!=std::string::npos,"accepted link did not advance to USB setup");
+    check(panel.effective_watts()&&*panel.effective_watts()<=4.&&
+          status.find("USB target "+std::to_string(int(2*panel.effective_watts().value()))+"%")!=std::string::npos&&
+          !panel.begin_transmit(*panel.effective_watts()),"unverified automatic output or wrong VHF power "+status);
     panel.select(F::satellite_power,"5");
     panel.poll(utc+3,true,true,false);
     check(status.find("Automatic tuning paused")!=std::string::npos,"changed budget used old approval");
@@ -115,6 +119,37 @@ auto map_pixels(const SatellitePanel& panel) {
         [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
     return image.pixels();
 }
+void row_diagnostics() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="simulation";
+    constexpr double t=1797777780.;
+    panel.poll(t,true,false,false);
+    const auto& rows=get(F::satellite_list).records;
+    for(const auto& row:rows) {
+        const auto& text=row.cells[3].text;
+        check(text.find("Orb ")!=std::string::npos&&text.find("Hz")!=std::string::npos,
+              "missing raw Doppler comparison "+text);
+    }
+    const auto line=[&](std::size_t i){return rows.at(i).cells[3].text;};
+    check(line(0).ends_with("10b 12.3s")&&line(1).ends_with("10b -0.25 dB"),
+          "wrong automatic duration or sensitivity shortfall "+line(0)+" / "+line(1));
+    check(line(2).ends_with("no path")&&line(7).ends_with("no fit"),"invented sensitivity for unusable pass");
+    panel.select(F::satellite_rig,"manual");panel.poll(t,true,false,false);
+    check(line(1).ends_with("10b 3.3min"),"stale automatic budget "+line(1));
+    panel.select(F::satellite_margin,"22");panel.poll(t,true,false,false);
+    check(line(0).ends_with("10b -1.5 dB"),"missing conditional reserve shortfall "+line(0));
+    panel.select(F::satellite_margin,"0");panel.poll(t,true,false,false);
+    check(!line(0).ends_with("dB")&&!line(0).ends_with("fit"),"row did not update after reserve changed");
+    panel.select(F::satellite_place,"London");panel.poll(t,true,false,false);
+    check(get(F::satellite_utc).text.find(" GMT")!=std::string::npos,"station time did not follow location");
+    panel.select(F::satellite_rig,"auto");panel.select(F::satellite_power,"0.1");
+    panel.select(F::satellite_target,"mode-0");panel.select(F::satellite_operation,"track");
+    panel.poll(t,true,false,false);
+    check(!panel.channel()&&!panel.begin_transmit(.1)&&get(F::satellite_status).text.find("below 1%")!=std::string::npos,
+          "silent upward rounding of low power");
+}
 void accelerated_map() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
@@ -123,48 +158,50 @@ void accelerated_map() {
     constexpr double t=1800000000.;
     check(get(F::satellite_speed).selected=="1000","wrong startup speed");
     panel.poll(t,true,false,false);
+    check(get(F::satellite_place).selected=="Cedar Park TX"&&get(F::satellite_latitude).text=="30.5129000"&&
+          get(F::satellite_longitude).text=="-97.8187000","wrong default station");
     const auto first=map_pixels(panel);
     auto& status=get(F::satellite_status).text;
-    check(status.find("08:00:00 UTC")!=std::string::npos,"wrong initial simulated clock "+status);
+    check(status.find("02:00:00 CST")!=std::string::npos,"wrong initial simulated clock "+status);
     panel.poll(t+.5,true,false,false);
-    check(status.find("08:08:20 UTC")!=std::string::npos,"map clock missed 1000× step "+status);
+    check(status.find("02:08:20 CST")!=std::string::npos,"map clock missed 1000× step "+status);
     const auto& clocks=get(F::satellite_utc).text;
     auto& bar=get(F::satellite_history);
-    check(clocks.find("2027-01-15 08:00:00 UTC")!=std::string::npos&&
-          clocks.find("2027-01-15 08:08:20 UTC")!=std::string::npos&&
+    check(clocks.find("2027-01-15 02:00:00 CST")!=std::string::npos&&
+          clocks.find("2027-01-15 02:08:20 CST")!=std::string::npos&&
           bar.enabled&&bar.scroll.maximum==500&&bar.scroll.position==500,"wrong clocks or playback bounds");
     check(first!=map_pixels(panel)&&panel.seek(0,true)&&first==map_pixels(panel),"map did not rewind");
     panel.click(170,80,440,220,panel.revision(),true);
-    check(get(F::satellite_latitude).text.empty(),"historical map edited the station");
+    check(get(F::satellite_latitude).text=="30.5129000","historical map edited the station");
     panel.poll(t+.75,true,false,false);
-    check(panel.map_caption().find("08:00:00 UTC")!=std::string::npos&&
-          clocks.find("08:12:30 UTC")!=std::string::npos&&map_pixels(panel)==first&&bar.scroll.maximum==500,
+    check(panel.map_caption().find("02:00:00 CST")!=std::string::npos&&
+          clocks.find("02:12:30 CST")!=std::string::npos&&map_pixels(panel)==first&&bar.scroll.maximum==500,
           "held map advanced, stopped processing or changed drag range");
-    check(panel.seek(250,false)&&panel.map_caption().find("08:04:10 UTC")!=std::string::npos&&
+    check(panel.seek(250,false)&&panel.map_caption().find("02:04:10 CST")!=std::string::npos&&
           bar.scroll.maximum==750&&bar.scroll.position==250,"intermediate map selection");
     check(panel.seek(bar.scroll.maximum,false)&&panel.map_caption().starts_with("Following latest")&&
           first!=map_pixels(panel),"right edge did not resume follow");
     panel.select(F::satellite_speed,"1");
     panel.poll(t+.75,true,false,false);
     panel.poll(t+1.75,true,false,false);
-    check(status.find("08:12:31 UTC")!=std::string::npos,"speed change lost clock "+status);
+    check(status.find("02:12:31 CST")!=std::string::npos,"speed change lost clock "+status);
     panel.source_changed();
     get(F::matrix_source).selected="live";
     panel.poll(t+2,true,false,false);
-    check(status.find("08:00:02 UTC")!=std::string::npos&&!get(F::satellite_speed).enabled&&
+    check(status.find("02:00:02 CST")!=std::string::npos&&!get(F::satellite_speed).enabled&&
           !bar.enabled&&!panel.seek(0,false)&&clocks.find("Sim")==std::string::npos,
           "simulated clock carried over to live");
     panel.source_changed();
     get(F::matrix_source).selected="simulation";
     panel.select(F::satellite_speed,"1000");
-    panel.poll(t+57590,true,false,false);
-    panel.poll(t+57590.5,true,false,false);
-    check(clocks.find("2027-01-15 23:59:50 UTC")!=std::string::npos&&
-          clocks.find("2027-01-16 00:08:10 UTC")!=std::string::npos,"UTC date rollover");
+    panel.poll(t+79190,true,false,false);
+    panel.poll(t+79190.5,true,false,false);
+    check(clocks.find("2027-01-15 23:59:50 CST")!=std::string::npos&&
+          clocks.find("2027-01-16 00:08:10 CST")!=std::string::npos,"local date rollover");
     check(panel.seek(0,true),"cannot hold oldest map");
-    for(int second=1;second<=605;++second)panel.poll(t+57590.5+second,true,false,false);
+    for(int second=1;second<=605;++second)panel.poll(t+79190.5+second,true,false,false);
     check(bar.enabled&&bar.scroll.maximum==7*86400&&bar.scroll.position==0&&
-          panel.map_caption().find("2027-01-16 00:11:30 UTC")!=std::string::npos,
+          panel.map_caption().find("2027-01-16 00:11:30 CST")!=std::string::npos,
           "expired drag range blocked review or exceeded the seven-day window");
     check(panel.seek(bar.scroll.maximum,false)&&panel.map_caption().starts_with("Following latest"),
           "cannot resume after seven-day window rollover");
@@ -220,6 +257,8 @@ void listening_forecast() {
     auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
     SatellitePanel panel(fields);
     get(F::matrix_source).selected="simulation";
+    panel.select(F::satellite_rig,"manual"); // Match the previous dense waveform bin.
+    panel.select(F::satellite_margin,"22");
     constexpr double t=1797778980;
     panel.poll(t,true,false,false);
     panel.select(F::satellite_place,"Cedar Park TX");
@@ -239,10 +278,13 @@ void listening_forecast() {
           status.find("Carrier search ±146.2 Hz")!=std::string::npos&&status.find("10b 266.2 s")!=std::string::npos&&
           status.find("15.625 Hz alternative · 10b 786.4 s")!=std::string::npos&&
           status.find("Est. Tsys · local 890 K · satellite 834 K")!=std::string::npos&&
+          status.find("Est. uplink 40 W")!=std::string::npos&&status.find("Sat RX ")!=std::string::npos&&
+          status.find("Carrier 50 mW EIRP")!=std::string::npos&&status.find("Downlink loss ")!=std::string::npos&&
           status.find("FT tracking · Listen RX only")!=std::string::npos&&
           status.find("0 usable passes (need 5)")!=std::string::npos,"missing waveform or fit explanation "+status);
     panel.source_changed();
     get(F::matrix_source).selected="live";
+    panel.select(F::satellite_rig,"auto");
     panel.select(F::satellite_operation,"listen");
     check(panel.select(F::satellite_radius,"0"),"missing precise coordinates option");
     // No port is configured. Exercise the dial plan without opening hardware.
@@ -258,7 +300,7 @@ const ui::Control& action(C command,P page=P::matrix_satellite) {
     for(const auto& c:ui::console_screen())if(c.command==command&&c.page==page)return c;
     throw std::runtime_error("action not found");
 }
-void scheduled_contact() {
+void scheduled_contact(bool automatic) {
     using namespace std::chrono_literals;
     // Keep this clock independent of the host date, USB and wall-clock jitter.
     double wall=1797778800;
@@ -268,10 +310,11 @@ void scheduled_contact() {
     session.selected(true);
     session.satellite_page(true);
     session.select(F::satellite_operation,"preview");
-    session.select(F::satellite_place,"Austin TX");
+    session.select(F::satellite_rig,automatic?"auto":"manual");
+    session.select(F::satellite_place,automatic?"Cedar Park TX":"Austin TX");
     session.select(F::satellite_target,"mode-0");
-    session.select(F::satellite_gain,"18");
-    session.select(F::satellite_margin,"8");
+    session.select(F::satellite_gain,automatic?"0":"18");
+    session.select(F::satellite_margin,automatic?"13":"8");
     session.select(F::satellite_speed,"1000");
     session.edit(F::matrix_message_text,"Hi");
     session.select(F::satellite_peer,"Sydney");
@@ -565,15 +608,18 @@ void application() {
     app.edit(F::matrix_fec_channel,"01");
     app.select(control(F::satellite_target),"mode-0");
     const auto elements=builtin_elements().at(44909);
+    app.select(control(F::satellite_rig),"manual");
     // The simulator may have progressed well beyond wall UTC by now.
     const auto& times=app.field(F::satellite_utc).text;
     int year,month,day,hour,minute,second;
     const auto at=times.find("Sim ");
-    check(at!=std::string::npos&&std::sscanf(times.c_str()+at,"Sim %d-%d-%d %d:%d:%d UTC",
+    check(at!=std::string::npos&&std::sscanf(times.c_str()+at,"Sim %d-%d-%d %d:%d:%d",
         &year,&month,&day,&hour,&minute,&second)==6,"missing processed time");
     const auto instant=std::chrono::sys_days{std::chrono::year{year}/month/day}+
         std::chrono::hours{hour}+std::chrono::minutes{minute}+std::chrono::seconds{second};
-    const auto above=Orbit(elements.line1,elements.line2).at(instant.time_since_epoch().count(),{});
+    const Site station{std::stod(app.field(F::satellite_latitude).text),std::stod(app.field(F::satellite_longitude).text)};
+    const auto local=instant.time_since_epoch().count();
+    const auto above=Orbit(elements.line1,elements.line2).at(local-station_clock(station,local).offset_seconds,{});
     app.edit(F::satellite_latitude,std::to_string(above->latitude_deg));
     app.edit(F::satellite_longitude,std::to_string(above->longitude_deg));
     app.activate(C::satellite_set_site);
@@ -629,7 +675,7 @@ void application() {
 }
 int main() {
     try {
-        places();scheduled_contact();model();accelerated_map();simulated_reception();listening_forecast();application();private_file();
+        places();scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();accelerated_map();simulated_reception();listening_forecast();application();private_file();
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

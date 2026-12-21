@@ -9,8 +9,10 @@ See [GUI architecture](gui-architecture.md) for shared-code structure.
 
 ## Modems and current availability
 
-The Modem dropdown offers **Fast Modem**, **Matrix Modem**, **Legacy
-Modem** and **Legacy Monitor**, in that order. The last entry opens or
+The Modem dropdown offers **Fast Modem**, **Matrix Modem**, **Satellite
+Modem**, **Legacy Modem** and **Legacy Monitor**, in that order.
+**Satellite Modem** selects Matrix and opens its Satellite page using the
+same settings, drafts and audio controller. The last entry opens or
 raises the monitor immediately. Show the choice for one second while the
 active modem and page continue unchanged. An explicit modem selection
 supersedes the confirmation.

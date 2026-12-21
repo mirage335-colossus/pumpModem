@@ -29,8 +29,9 @@ void supported_modem_launch_and_selection() {
     gui::Application desktop({});
     check(desktop.field(F::fast_mode).selected=="fast");
     const auto& choices=desktop.field(F::fast_mode).options;
-    check(choices.size()==4);
-    for (const auto* id:{"fast","matrix","legacy","legacy-monitor"})
+    check(choices.size()==5&&choices[1].id=="matrix"&&choices[2].id=="satellite"&&
+          choices[2].label=="Satellite Modem");
+    for (const auto* id:{"fast","matrix","satellite","legacy","legacy-monitor"})
         check(std::count_if(choices.begin(),choices.end(),[&](const auto& item) {
             return item.id==id && item.enabled;
         })==1);
@@ -51,6 +52,15 @@ void supported_modem_launch_and_selection() {
     check(desktop.field(F::fast_mode).selected=="matrix"&&desktop.detached_monitor());
     desktop.close_detached_monitor();
     check(!desktop.detached_monitor()&&desktop.field(F::fast_mode).selected=="matrix");
+    desktop.select(F::fast_mode,"satellite");
+    check(desktop.field(F::fast_mode).selected=="matrix"&&desktop.page()==gui::ui::Page::matrix_satellite);
+    desktop.select_page(gui::ui::Page::console);
+    desktop.select(F::fast_mode,"satellite");
+    check(desktop.page()==gui::ui::Page::matrix_satellite);
+    desktop.select(F::fast_mode,"fast");
+    desktop.select(F::fast_mode,"satellite");
+    check(desktop.field(F::fast_mode).selected=="matrix"&&desktop.page()==gui::ui::Page::matrix_satellite);
+    desktop.select_page(gui::ui::Page::console);
     gui::Application simulated({.simulation=true});
     check(simulated.field(F::fast_mode).selected=="matrix" &&
           simulated.field(F::matrix_source).selected=="simulation");
@@ -67,6 +77,8 @@ void supported_modem_launch_and_selection() {
         return item.id=="legacy-monitor";
     });
     check(monitor!=modes.end()&&!monitor->enabled);
+    lab.select(F::fast_mode,"satellite");
+    check(lab.field(F::fast_mode).selected=="matrix"&&lab.page()==gui::ui::Page::matrix_satellite);
     lab.select(F::fast_mode,"legacy-monitor");
     check(!lab.detached_monitor()&&lab.field(F::fast_mode).selected=="matrix");
     lab.select(F::fast_mode,"legacy");

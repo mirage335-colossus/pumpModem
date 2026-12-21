@@ -18,7 +18,13 @@ void check(bool ok, const char* message) {
 class FakeCiv final : public CivTransport {
 public:
     bool opened = false, reject_unselected = false, corrupt_readback = false, timeout = false;
-    bool recall_band_mode = false;
+    bool recall_band_mode = false, reject_power = false, ignore_power = false;
+    std::array<Bytes,5> power{Bytes{0,0x70},Bytes{0,0x80},Bytes{0,0x90},Bytes{1,0x80},Bytes{1,0x60}};
+    int band() const {
+        long hz=0,scale=1;
+        for (const auto b:freq[0]) {hz+=((b&15)+10*(b>>4))*scale;scale*=100;}
+        return hz<30000000?0:hz<60000000?1:hz<100000000?2:hz<200000000?3:4;
+    }
     std::uint8_t split = 0, keyed = 0;
     std::array<Bytes,2> mode{Bytes{1,1,3},Bytes{5,0,1}};
     std::array<Bytes,2> freq{Bytes{0,0x40,0x07,0x14,0},Bytes{0,0,0x52,0x46,1}};
@@ -27,7 +33,7 @@ public:
     std::vector<Bytes> commands;
     bool reads_only() const {
         return std::all_of(commands.begin(), commands.end(), [](const Bytes& cmd) {
-            return cmd == Bytes{0x0f} || cmd == Bytes{0x1c,0} ||
+            return cmd == Bytes{0x0f} || cmd == Bytes{0x1c,0} || cmd == Bytes{0x14,0x0a} ||
                 (cmd.size() == 2 && (cmd[0] == 0x25 || cmd[0] == 0x26));
         });
     }
@@ -49,7 +55,15 @@ public:
         if (timeout) return true;
         Bytes reply;
         auto ack = [&] { reply = {0xfb}; };
-        if (cmd == Bytes{0x0f, 0} || cmd == Bytes{0x0f, 1}) {
+        if (cmd == Bytes{0x07,0xb0}) {
+            std::swap(freq[0],freq[1]);std::swap(mode[0],mode[1]);ack();
+        } else if (cmd == Bytes{0x14,0x0a}) {
+            reply={0x14,0x0a};
+            reply.insert(reply.end(),power[band()].begin(),power[band()].end());
+        } else if (cmd.size()==4&&cmd[0]==0x14&&cmd[1]==0x0a) {
+            if (reject_power)reply={0xfa};
+            else {if(!ignore_power)power[band()]={cmd[2],cmd[3]};ack();}
+        } else if (cmd == Bytes{0x0f, 0} || cmd == Bytes{0x0f, 1}) {
             split = cmd[1]; ack();
         } else if (cmd == Bytes{0x0f}) {
             reply = {0x0f, split};
@@ -90,6 +104,89 @@ private:
     std::deque<std::uint8_t> input;
 };
 
+void controlled_power() {
+    const RigPlan plan{435612123,145965123,true,false,2.};
+    const auto writes_power=[](const Bytes& cmd){return cmd.size()==4&&cmd[0]==0x14;};
+    const auto exchanges=[](const Bytes& cmd){return cmd==Bytes{0x07,0xb0};};
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        const auto saved_power=f->power;const auto saved_freq=f->freq;const auto saved_mode=f->mode;
+        Rig rig(std::move(t));
+        check(rig.tune(plan).empty(),"power acquisition failed");
+        check(f->power[3]==Bytes({0,0x10})&&f->power[4]==saved_power[4],"power set wrong split band");
+        f->commands.clear();
+        check(rig.tune(plan).empty()&&f->commands.empty(),"stationary power update sent commands");
+        auto step=plan;step.rx_dial_hz++;step.tx_dial_hz++;
+        check(rig.tune(step).empty()&&std::none_of(f->commands.begin(),f->commands.end(),exchanges)&&
+              std::none_of(f->commands.begin(),f->commands.end(),writes_power),"Doppler tick exchanged or rewrote power");
+        f->commands.clear();
+        check(rig.tune(step,true).empty()&&std::count_if(f->commands.begin(),f->commands.end(),exchanges)==2&&
+              std::none_of(f->commands.begin(),f->commands.end(),writes_power),"requested power verification failed");
+        auto other=plan;other.rx_dial_hz=145875000;other.tx_dial_hz=435110000;other.tx_lsb=false;
+        check(rig.tune(other).empty()&&f->power[3]==saved_power[3]&&f->power[4]==Bytes({0,0x13}),
+              "band change lost borrowed power setting");
+        check(rig.release().empty()&&f->power==saved_power&&f->freq==saved_freq&&f->mode==saved_mode,
+              "radio power or dials not restored");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        Rig rig(std::move(t));
+        check(rig.tune({145965000,0,false,true,2.}).empty(),"passive optional power failed");
+        check(std::none_of(f->commands.begin(),f->commands.end(),[](const Bytes& c){return c[0]==0x14||c[0]==7;}),
+              "passive listener touched power");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        auto low=plan;low.tx_power_watts=.5; // 1% of the VHF rated output.
+        check(rig.tune(low).empty()&&f->power[3]==Bytes({0,3}),"one-percent control failed");
+        f->keyed=1;f->commands.clear();
+        low.rx_dial_hz+=50;low.tx_dial_hz-=20;
+        check(rig.tune(low,true,true).empty()&&f->freq[1][0]==3&&
+              std::none_of(f->commands.begin(),f->commands.end(),exchanges)&&
+              std::none_of(f->commands.begin(),f->commands.end(),writes_power),
+              "TX Doppler tracking exchanged VFOs or changed drive");
+        auto change=low;change.tx_power_watts=2.;f->commands.clear();
+        check(!rig.tune(change,true,true).empty()&&f->commands.empty(),"power changed during TX");
+        f->keyed=0;
+        check(rig.tune(change,true).empty()&&f->power[3]==Bytes({0,0x10}),"RX power update failed");
+        check(rig.release().empty(),"one-percent restoration failed");
+    }
+    for(int problem=0;problem<6;++problem) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        Rig rig(std::move(t));
+        check(rig.tune(plan).empty(),"power guard setup failed");
+        const auto saved=f->freq;
+        if(problem==0)f->power[3]={0,0x11}; // Front-panel change.
+        if(problem==1)f->keyed=1;
+        if(problem==2)f->power[3]={2,0x99}; // Invalid BCD range.
+        if(problem==3)f->timeout=true;
+        if(problem==5)f->power[3]={0,9}; // A lower front-panel limit stays authoritative.
+        f->commands.clear();
+        if(problem==4) {
+            check(rig.release(false).empty()&&f->commands.empty()&&f->power[3]==Bytes({0,0x10}),
+                  "nonrestoring TX handoff wrote power");
+            continue;
+        }
+        check(!rig.tune(plan,true).empty()&&std::none_of(f->commands.begin(),f->commands.end(),writes_power),
+              "unverified or manual power overwritten");
+        if(problem<2||problem==5)check(f->freq==saved,"manual power or PTT check left exchanged VFOs");
+        if(problem==5)check(f->power[3]==Bytes({0,9}),"lower operator limit was raised");
+    }
+    for(bool reject:{false,true}) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        f->reject_power=reject;f->ignore_power=!reject;
+        Rig rig(std::move(t));
+        check(!rig.tune(plan).empty(),"unverified power accepted");
+        check(f->freq[0]==Bytes({0x23,0x21,0x61,0x35,4}),"failed power write left VFOs exchanged");
+        f->commands.clear();
+        check(!rig.tune(plan).empty()&&f->commands.empty(),"partial power write retried");
+    }
+    for(double value:{0.,.1,4.1,std::numeric_limits<double>::infinity(),std::numeric_limits<double>::quiet_NaN()}) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        auto bad=plan;bad.tx_power_watts=value;
+        check(!rig.tune(bad).empty()&&!f->opens,"unsupported power requested hardware access");
+    }
+}
 void handoff() {
     const RigPlan split{435612123,145965123,true,false}, survey{145965000,0,false,true};
     {
@@ -176,6 +273,7 @@ void handoff() {
 int main() {
     try {
         handoff();
+        controlled_power();
         {
             auto transport = std::make_unique<FakeCiv>();
             auto* fake = transport.get();

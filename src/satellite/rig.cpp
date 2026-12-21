@@ -1,4 +1,5 @@
 #include "datapump/satellite/rig.hpp"
+#include "datapump/satellite/uplink.hpp"
 
 #include <algorithm>
 #include <array>
@@ -213,6 +214,14 @@ Bytes frequency_bytes(std::int64_t frequency) {
     }
     return result;
 }
+int power_band(const Bytes& frequency) {
+    std::int64_t hz = 0, scale = 1;
+    for (const auto byte : frequency) {
+        hz += ((byte & 15) + 10 * (byte >> 4)) * scale;
+        scale *= 100;
+    }
+    return hz < 30000000 ? 0 : hz < 60000000 ? 1 : hz < 100000000 ? 2 : hz < 200000000 ? 3 : 4;
+}
 bool valid_frequency(double f) {
     // The IC-7100 CI-V frequency field has nine decimal digits in this range.
     return std::isfinite(f) && f >= 1000 && f <= 499999999.;
@@ -229,6 +238,9 @@ struct Rig::Impl {
         bool operator==(const State&) const = default;
     };
     State original, applied;
+    struct Power { Bytes frequency, original, applied; };
+    std::optional<Power> power;
+
     bool opened = false, configured = false, uncertain = false;
     Deadline next_check{};
 
@@ -329,8 +341,65 @@ struct Rig::Impl {
         }
         return true;
     }
+    // The RF power memory belongs to the selected band. Exchange the two
+    // VFO contents while in RX to access the split transmitter's band, then
+    // exchange back and verify the complete saved dial/mode state.
+    bool other_power(Bytes& value, const Bytes* target, Deadline end, std::string& error) {
+        if (!receiving(end, error)) return false;
+        uncertain = true;
+        if (!set({0x07, 0xb0}, end, error)) return false;
+        State swapped;
+        auto expected = applied;
+        std::swap(expected.frequency[0], expected.frequency[1]);
+        std::swap(expected.mode[0], expected.mode[1]);
+        if (!read_state(swapped, end, error) || swapped != expected) {
+            if (error.empty()) error = "CI-V power VFO exchange mismatch";
+            return false;
+        }
+        const auto finish = [&](bool success, bool known_power) {
+            const auto previous_error = error;
+            if (!receiving(end, error) || !set({0x07, 0xb0}, end, error)) return false;
+            State returned;
+            if (!read_state(returned, end, error) || returned != applied) {
+                if (error.empty()) error = "CI-V power VFO return mismatch";
+                return false;
+            }
+            uncertain = !known_power;
+            if (!success) error = previous_error;
+            return success;
+        };
+        if (!get({0x14, 0x0a}, value, end, error)) return finish(false, false);
+        if (value.size() != 2 || value[0] > 2 || (value[1] >> 4) > 9 ||
+            (value[1] & 15) > 9 || (value[0] == 2 && value[1] > 0x55)) {
+            error = "Invalid CI-V power readback";
+            return finish(false, false);
+        }
+        bool matched = true;
+        if (power && value != power->applied) {
+            error = "Radio power changed outside Satellite";
+            matched = false;
+        }
+        if (matched && target && value != *target) {
+            if (!receiving(end, error)) return false;
+            Bytes command{0x14, 0x0a};
+            command.insert(command.end(), target->begin(), target->end());
+            Bytes actual;
+            if (!set(std::move(command), end, error) || !get({0x14, 0x0a}, actual, end, error))
+                return finish(false, false);
+            if (actual != *target) { error = "CI-V power readback mismatch"; return finish(false, false); }
+        }
+        return finish(matched, true);
+    }
+    bool restore_power(Deadline end, std::string& error) {
+        if (!power) return true;
+        Bytes value;
+        if (!other_power(value, &power->original, end, error)) return false;
+        power.reset();
+        return true;
+    }
     bool restore(Deadline end, std::string& error) {
         if (!unchanged(end, error) || !receiving(end, error)) return false;
+        if (!restore_power(end, error)) return false;
         if (original == applied) return true;
         if (applied.split[0] && !set({0x0f, 0}, end, error)) return false;
         for (std::uint8_t vfo : {0, 1}) {
@@ -365,12 +434,22 @@ std::string Rig::release(bool restore) {
     }
     r.disconnect();
     r.configured = r.uncertain = false;
+    r.power.reset();
     return error;
 }
 
-std::string Rig::tune(RigPlan plan, bool force_check) {
+std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     if (!valid_frequency(plan.rx_dial_hz) || (!plan.receive_only && !valid_frequency(plan.tx_dial_hz)))
         return "Invalid radio dial frequency";
+    std::optional<Bytes> wanted_power;
+    if (!plan.receive_only && plan.tx_power_watts) {
+        if (!std::isfinite(*plan.tx_power_watts) || *plan.tx_power_watts <= 0 || *plan.tx_power_watts > 4.)
+            return "Invalid IC-7100 satellite power ceiling";
+        const auto percent = ic7100_power_percent(plan.tx_dial_hz, *plan.tx_power_watts);
+        if (percent < 1) return "IC-7100 requested power is below one percent of this band";
+        const auto raw = (unsigned(percent) * 255 + 50) / 100;
+        wanted_power = Bytes{std::uint8_t(raw / 100), std::uint8_t((raw / 10 % 10) * 16 + raw % 10)};
+    }
     auto& r = *impl_;
     if (!r.transport) return "Serial transport is unavailable";
     // Once a write fails, automatic retries cannot assume which changes
@@ -396,17 +475,30 @@ std::string Rig::tune(RigPlan plan, bool force_check) {
         (split && (r.applied.mode[1][0] != tx_mode || r.applied.frequency[1].back() != tx.back()));
     const bool change_rx = setup || r.applied.frequency[0] != rx;
     const bool change_tx = split && (setup || r.applied.frequency[1] != tx);
+    const bool power_transition = r.power.has_value() != (!plan.receive_only && plan.tx_power_watts.has_value()) ||
+        (r.power && !tx.empty() && power_band(r.power->frequency) != power_band(tx));
+    const bool change_power = r.power && wanted_power && r.power->applied != *wanted_power;
+    const bool verify_power = r.power && !transmitting && (force_check || reopening);
+    if (transmitting && (!r.configured || setup || power_transition || change_power))
+        return "Return to RX before changing satellite mode, band or power";
     if (!r.configured) {
         if (!r.read_state(r.original, end, error)) return fail();
         r.applied = r.original;
-    } else if (change_rx || change_tx || reopening || force_check || Clock::now() >= r.next_check) {
+    } else if (change_rx || change_tx || power_transition || change_power || verify_power || reopening || force_check || Clock::now() >= r.next_check) {
         // Check before the next write, including after a read fault. Never
         // adopt a front-panel change as the new session's initial state.
         if (!r.unchanged(end, error)) return fail();
     } else return {};
     r.next_check = Clock::now() + std::chrono::seconds(5);
-    if (!change_rx && !change_tx) return {};
-    if (setup && !r.receiving(end, error)) return fail();
+    if (power_transition && r.power) {
+        if (!r.restore_power(end, error)) return fail();
+    } else if (verify_power || change_power) {
+        Bytes value;
+        if (!r.other_power(value, change_power ? &*wanted_power : nullptr, end, error)) return fail();
+        if (change_power) r.power->applied = *wanted_power;
+    }
+    if (!change_rx && !change_tx && !power_transition && !change_power) return {};
+    if (!transmitting && (setup || r.power || plan.tx_power_watts) && !r.receiving(end, error)) return fail();
     r.uncertain = true;
     if (setup) {
         // Use relative addressing without switching the operator's A/B
@@ -434,6 +526,11 @@ std::string Rig::tune(RigPlan plan, bool force_check) {
             if (actual != target) { error = "CI-V frequency readback mismatch"; return fail(); }
             r.applied.frequency[vfo] = target;
         }
+    }
+    if (!plan.receive_only && plan.tx_power_watts && !r.power) {
+        Bytes before;
+        if (!r.other_power(before, &*wanted_power, end, error)) return fail();
+        r.power = Impl::Power{tx, std::move(before), *wanted_power};
     }
     r.configured = true;
     r.uncertain = false;

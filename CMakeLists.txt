@@ -415,7 +415,7 @@ if(BUILD_TESTING AND NOT DATAPUMP_BUILD_WASM)
     add_test(NAME gui_legacy_${component} COMMAND test_gui_legacy_${component})
     set_tests_properties(gui_legacy_${component} PROPERTIES LABELS "gui")
   endforeach()
-  foreach(component catalog detector orbit recovery rig storage monitor map panel capture live region traffic simulation passes link transfer)
+  foreach(component catalog detector orbit recovery rig storage monitor map panel capture live region traffic simulation passes link transfer station_time planning)
     add_executable(test_satellite_${component} tests/test_satellite_${component}.cpp)
     target_link_libraries(test_satellite_${component} PRIVATE datapump_satellite)
     add_test(NAME satellite_${component} COMMAND test_satellite_${component})
@@ -1088,6 +1088,14 @@ else()
   install(DIRECTORY docs/ DESTINATION share/doc/datapump/docs PATTERN validation-data EXCLUDE)
 endif()
 install(FILES third_party/README.md third_party/FLTK-SOURCE.md DESTINATION share/doc/datapump/third_party)
+install(FILES
+  _ref/satellite/Astra-6.3/station-time-NOTICE.txt
+  _ref/satellite/Astra-6.3/station-time-boundary-license.txt
+  _ref/satellite/Astra-6.3/station-time-iana-license.txt
+  DESTINATION share/doc/datapump/third_party/station-time)
+# Distribute the data transformation alongside the notices as inert text.
+install(FILES _ref/satellite/Astra-6.3/tools/station-time-data.py
+  DESTINATION share/doc/datapump/third_party/station-time RENAME station-time-method.txt)
 foreach(dependency qrcodegen xz ldpc rev build-support vkfft sgp4)
   file(GLOB _dependency_notices "third_party/${dependency}/*.md"
     "third_party/${dependency}/*LICENSE*" "third_party/${dependency}/COPYING*"

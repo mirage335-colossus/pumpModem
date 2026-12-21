@@ -18,6 +18,10 @@ SDK_NOTICES = ('OpenSSL-LICENSE.txt', 'Emscripten-LICENSE.txt', 'Emscripten-AUTH
                'dlmalloc-NOTICE.txt')
 PROJECT_NOTICES = {'DataPump-LICENSE': 'LICENSE', 'QR-LICENSE': 'third_party/qrcodegen/LICENSE',
                    'SGP4-NOTICE': 'third_party/sgp4/NOTICE',
+                   'station-time-NOTICE.txt': '_ref/satellite/Astra-6.3/station-time-NOTICE.txt',
+                   'station-time-boundary-license.txt': '_ref/satellite/Astra-6.3/station-time-boundary-license.txt',
+                   'station-time-iana-license.txt': '_ref/satellite/Astra-6.3/station-time-iana-license.txt',
+                   'station-time-method.txt': '_ref/satellite/Astra-6.3/tools/station-time-data.py',
                    'XZ-LICENSE': 'third_party/xz/COPYING.0BSD',
                    'BOTAN-LICENSE': 'third_party/botan/LICENSE',
                    'LDPC-LICENSE': 'third_party/ldpc/LICENSE',

@@ -178,6 +178,8 @@ Application::Application(Launch options):launch(std::move(options)),impl_(std::m
         const bool supports_mode=!launch.simulation_only||modem.simulation_startup;
         if(!supports_mode)label+=" · live audio only";
         impl_->fast_mode.options.push_back({modem.id,std::move(label),supports_mode});
+        if(std::string_view(modem.id)=="matrix")
+            impl_->fast_mode.options.push_back({"satellite","Satellite Modem",supports_mode});
     }
     impl_->fast_mode.selected=starts_in_matrix(launch)?"matrix":"fast";
     impl_->fast_mode.options.push_back({"legacy-monitor",launch.simulation_only?
@@ -319,6 +321,13 @@ void Application::select(ui::Field field,std::string id) {
         const auto& mode=impl_->fast_mode;
         const auto option=std::ranges::find(mode.options,id,&ui::Option::id);
         if(!mode.enabled||option==mode.options.end()||!option->enabled)return;
+        if(id=="satellite") {
+            // This is a shortcut into the same Matrix controller. Keep its
+            // canonical modem selection and existing draft/audio ownership.
+            select(field,"matrix");
+            if(impl_->matrix_selected())select_page(ui::Page::matrix_satellite);
+            return;
+        }
         if(id=="legacy-monitor") {
             impl_->legacy_controller.open_monitor();
             ++impl_->monitor_request;

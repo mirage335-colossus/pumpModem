@@ -1,4 +1,5 @@
 #include "../src/gui/matrix/controller.hpp"
+#include "../src/gui/matrix/satellite_calibration.hpp"
 #include "datapump/audio.hpp"
 #include "datapump/crypto.hpp"
 #include "datapump/matrix/link_plan.hpp"
@@ -50,6 +51,30 @@ void wait_for(datapump::gui::matrix_ui::Controller& controller, Predicate predic
         std::this_thread::sleep_for(2ms);
     }
     throw std::runtime_error(message);
+}
+void calibration_binding() {
+    using namespace datapump::gui::matrix_ui;
+    const SatelliteCalibration measured{"mode/144/1/local-usb","output-1","0","4",.45};
+    SatelliteCalibrationBinding binding;
+    require(!binding.matches(measured),"new calibration was implicitly confirmed");
+    binding.confirm(true,measured,measured);
+    require(binding.matches(measured),"verified unchanged setting could not confirm measured PEP");
+    for(int field=0;field<5;++field) {
+        auto changed=measured;
+        if(field==0)changed.context="mode/430/1/another-usb";
+        if(field==1)changed.audio_device="output-2";
+        if(field==2)changed.gain="3";
+        if(field==3)changed.power_limit="1";
+        if(field==4)changed.pep_watts=.5;
+        require(!binding.matches(changed),"calibration transferred across a changed RF or audio setting");
+        binding.confirm(true,measured,changed);
+        require(!binding.matches(changed)&&!binding.matches(measured),"Apply silently rebound changed calibration");
+        binding.confirm(true,measured,measured);
+    }
+    binding.confirm(false,measured,measured);
+    require(!binding.matches(measured),"invalid station Apply confirmed unrelated calibration");
+    binding.confirm(true,{},measured);
+    require(!binding.matches(measured),"unverified RF power was affirmed");
 }
 void device_ownership() {
     const auto key=datapump::Crypto::amateur();
@@ -160,6 +185,7 @@ void capture(std::uint32_t rate, const std::string&, const CaptureCallback& chun
 
 int main(int argc,char** argv) {
     try {
+        calibration_binding();
         device_ownership();
         if(argc==2&&std::string_view(argv[1])=="--device-ownership") {
             std::cout<<"Matrix physical device ownership distinguishes live and simulation work\n";
@@ -371,6 +397,41 @@ int main(int argc,char** argv) {
                     "deferred passive start lost or applied after cancellation");
             if(action==Action::opt_out)handoff.satellite_page(false);
         }
+        // An automatic request from a passive profile with no powered
+        // split must preserve the input and must not start playback.
+        handoff.select(F::satellite_rig,"auto");
+        handoff.activate(C::matrix_transmit_noise);
+        require(!handoff.transmitting()&&!output_open&&handoff.listening(),
+                "unverified satellite noise interrupted RX or entered TX");
+        // A Console PEP measured at another RF POWER setting must not be
+        // reused when Satellite takes over the radio. A failed/unconfigured
+        // Apply cannot confirm the new setting or interrupt live capture.
+        handoff.select(F::matrix_radio_mode,"calibrated");
+        handoff.select(F::satellite_operation,"track");
+        handoff.edit(F::matrix_radio_reference,"100");
+        handoff.poll(true);
+        require(handoff.command_label(C::satellite_set_site)=="Apply + PEP",
+                "automatic calibrated station apply did not identify its confirmation");
+        handoff.activate(C::satellite_set_site);
+        const auto listening_before_calibration=handoff.listening();
+        handoff.activate(C::matrix_transmit);
+        const bool calibration_blocked=!handoff.transmitting()&&!output_open&&
+            handoff.listening()==listening_before_calibration&&
+            handoff.field(F::matrix_status).text.find("PEP reference is unconfirmed")!=std::string::npos;
+        require(calibration_blocked,"unverified automatic setting reused the Console PEP reference");
+        require(handoff.field(F::satellite_status).text.find("Radio PEP unconfirmed")!=std::string::npos,
+                "unconfirmed PEP setting was hidden from Satellite status");
+        handoff.select(F::satellite_gain,"3");
+        handoff.edit(F::satellite_serial,"/tmp/not-a-radio");
+        handoff.activate(C::satellite_set_site);
+        handoff.activate(C::matrix_transmit);
+        require(!handoff.transmitting()&&!output_open&&
+                handoff.field(F::matrix_status).text.find("PEP reference is unconfirmed")!=std::string::npos,
+                "port or gain apply silently confirmed calibration");
+        handoff.select(F::satellite_rig,"manual");
+        require(handoff.command_label(C::satellite_set_site)!="Apply + PEP",
+                "manual radio retained automatic PEP acknowledgment");
+        handoff.select(F::matrix_radio_mode,"off");
         handoff.close();
         wait_for(handoff,[&]{return handoff.ready_to_close()&&!capture_active;},"satellite handoff remained active");
         require(!capture_overlap,"capture overlap during satellite handoff");

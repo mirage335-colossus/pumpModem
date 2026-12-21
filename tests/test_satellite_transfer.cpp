@@ -1,4 +1,6 @@
 #include "../src/gui/matrix/satellite_transfer.hpp"
+#include "datapump/satellite/uplink.hpp"
+#include "datapump/satellite/traffic.hpp"
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -61,9 +63,9 @@ void test() {
     const auto windows=predict_common_passes(orbit,cedar,nearby,now,2400.);
     require(windows.size()==1,"missing Cedar Park common window");
     const SatelliteOpportunity rs{0,windows.front(),0,{},5};
-    const auto dense=plan_transfer(orbit,rs,cedar,nearby,{40,3,13},now,1,1);
+    const auto dense=plan_transfer(orbit,rs,cedar,nearby,{40,3,20},now,1,1);
     require(dense&&dense->link.plan.profile.position_count()==64&&
-            dense->link.plan.profile.mfsk_looks==5&&dense->link.plan.margin_db>=13&&
+            dense->link.plan.profile.mfsk_looks==5&&dense->link.plan.margin_db>=20&&
             std::abs(dense->end_utc-dense->start_utc-40.96)<1.e-5,
             "dense one-word calendar missing from satellite transfer");
     matrix::Simulation signal;
@@ -71,7 +73,123 @@ void test() {
     require(signal.scheduled_data_utc==dense->opening&&signal.path_gains.size()==9&&
             std::abs(signal.common_doppler_hz-7.56)<.02,
             "dense calendar lost path levels or independent Doppler residual");
+
+    const auto available=assess_transfer(orbit,rs,cedar,nearby,{40,3,20},now,1,1);
+    require(available.transfer&&!available.sensitivity_deficit_db&&
+            available.failure==SatellitePassAssessment::none&&
+            available.transfer->opening==dense->opening&&
+            available.transfer->end_utc==dense->end_utc,
+            "pass assessment disagreed with the real transfer planner");
+    const auto weak=assess_transfer(orbit,rs,cedar,nearby,{40,0,22},now,1,1);
+    require(!weak.transfer&&weak.sensitivity_deficit_db&&
+            *weak.sensitivity_deficit_db>0&&*weak.sensitivity_deficit_db<13,
+            "weak whole-pass margin did not produce a bounded sensitivity deficit");
+    require(!assess_transfer(orbit,rs,cedar,nearby,{40,3,13},now,10000,2).sensitivity_deficit_db,
+            "unaccommodated message duration was mislabeled sensitivity");
+    const auto absent=assess_transfer(orbit,rs,cedar,{-30,82},{40,0,13},now,1,1);
+    require(!absent.transfer&&!absent.sensitivity_deficit_db&&
+            absent.failure==SatellitePassAssessment::no_path,
+            "missing remote visibility was mislabeled sensitivity");
+    auto outside=rs;
+    outside.offset=catalog()[0].bandwidth_hz;
+    const auto unsupported=assess_transfer(orbit,outside,cedar,nearby,{40,0,13},now,1,1);
+    require(!unsupported.transfer&&!unsupported.sensitivity_deficit_db&&
+            unsupported.failure==SatellitePassAssessment::off_band,
+            "off-band carrier was mislabeled sensitivity");
+    const auto expired=assess_transfer(orbit,rs,cedar,nearby,{40,0,13},rs.window.end_utc,1,1);
+    require(!expired.transfer&&!expired.sensitivity_deficit_db&&
+            expired.failure==SatellitePassAssessment::no_path,
+            "completed pass was mislabeled sensitivity");
+
+    SatelliteSettings controlled{40,3,13,NoiseEnvironment::typical,true};
+    const double fixed=satellite_pass_watts(orbit,rs,cedar,controlled,now);
+    require(fixed>0&&fixed<=4,"automatic pass ignored its conducted power ceiling");
+    for(int k=0;k<=128;++k) {
+        const double at=rs.window.start_utc+.25+
+            (rs.window.end_utc-rs.window.start_utc-.5)*k/128.;
+        const auto up=orbit.at(at,cedar);
+        require(up&&fixed<=uplink_watts(catalog()[0],*up,40,3),
+                "frozen pass power exceeds a later illumination target");
+    }
+    const auto nominal=assess_transfer(orbit,rs,cedar,nearby,{40,0,13,NoiseEnvironment::typical,true},now,1,1);
+    require(nominal.transfer&&!nominal.sensitivity_deficit_db&&
+            nominal.transfer->link.effective_watts==2.5&&
+            std::abs(nominal.transfer->end_utc-nominal.transfer->start_utc-12.288)<1e-5,
+            "automatic common pass lost modeled linear amplification");
+    // At the study instant the radio could command a higher step than
+    // the remaining-pass minimum. Lower payload gain cannot change the uplink.
+    const auto up=orbit.at(now+1200,cedar),down=orbit.at(now+1200,nearby);
+    require(up&&down,"missing reference geometry");
+    const auto moment=satellite_link(catalog()[0],*up,*down,{40,0,13,NoiseEnvironment::typical,true});
+    require(moment.effective_watts==3&&std::abs(moment.relay.spacecraft_input_dbm+106.022)<.01&&
+            std::abs(moment.relay.ground_input_dbm+133.263)<.01&&
+            std::abs(moment.cn0_db_hz-35.835)<.01,"Cedar Park nominal reference planes");
+    const auto stress=[&](double backoff,double expected) {
+        auto relay=transponder(catalog()[0]);
+        relay.carrier_eirp_dbw-=backoff;
+        auto result=relay_budget(catalog()[0],*up,*down,{10*std::log10(moment.effective_watts),relay});
+        require(std::abs(result.cn0_db_hz-expected)<.01&&
+                result.uplink_cn0_db_hz==moment.relay.uplink_cn0_db_hz,
+                "Cedar Park output-share sensitivity");
+    };
+    stress(3,32.839);stress(10,25.842);stress(20,15.842);
+    const auto low_reserve=plan_transfer(orbit,rs,cedar,nearby,
+        {40,0,0,NoiseEnvironment::typical,true},now,1,1);
+    require(low_reserve&&low_reserve->link.effective_watts>0&&
+            low_reserve->link.effective_watts<=4&&
+            std::abs(low_reserve->link.inputs.transmit_dbm-
+                (30+10*std::log10(low_reserve->link.effective_watts)))<1.e-9&&
+            !low_reserve->gains.empty(),
+            "automatic transfer lost the actual frozen power in its link or physical path");
+    controlled.watts=1;
+    require(satellite_pass_watts(orbit,rs,cedar,controlled,now)<=1,
+            "automatic pass ignored a smaller user power limit");
+    controlled.watts=40;controlled.gain_db=36;
+    const auto no_control=assess_transfer(orbit,rs,cedar,nearby,controlled,now,1,1);
+    require(satellite_pass_watts(orbit,rs,cedar,controlled,now)==0&&
+            !no_control.transfer&&!no_control.sensitivity_deficit_db,
+            "unachievable sub-percent power was mislabeled receiver sensitivity");
+    const auto ge=builtin_elements().at(43700);
+    const Orbit geo(ge.line1,ge.line2);
+    const SatelliteOpportunity continuous{2,{now,now+7*86400,now,45,true},0,{}};
+    const auto geo_power=satellite_pass_watts(geo,continuous,{0,26,0},
+        {40,21,13,NoiseEnvironment::typical,true},now);
+    require(std::isfinite(geo_power)&&geo_power>0&&geo_power<=4,
+            "continuous-pass power target is invalid");
+}
+void conditional_schedule() {
+    // Put the station under a genuine AO-7 position while the illustrative
+    // alternating schedule has mode A off. The live forecast cannot infer
+    // an actual mode decision from that artificial simulation calendar.
+    constexpr double at=1797784380.;
+    const auto elements=builtin_elements().at(7530);
+    const Orbit orbit(elements.line1,elements.line2);
+    const auto p=orbit.at(at,{});
+    require(bool(p),"missing AO-7 geometry for conditional forecast");
+    const Site station{p->latitude_deg,p->longitude_deg,0};
+    const auto passes=predict_common_passes(orbit,station,station,at-600,1200.);
+    require(passes.size()==1,"missing overhead AO-7 conditional window");
+    const SatelliteOpportunity op{3,passes.front(),0,{}};
+    const SatelliteSettings settings{4,24,0};
+    const auto live=assess_transfer(orbit,op,station,station,settings,at-600,1,1,{},
+        SatelliteSchedule::conditional);
+    require(live.transfer&&!live.sensitivity_deficit_db&&
+            live.transfer->schedule==SatelliteSchedule::conditional&&
+            live.transfer->gains.empty()&&live.transfer->residual_hz==0,
+            "conditional AO-7 forecast inherited a simulated duty or physical path");
+    require(!simulated_relay_covers(catalog()[3],live.transfer->start_utc,
+                live.transfer->end_utc-live.transfer->start_utc),
+            "AO-7 regression did not exercise the suppressed simulation mode");
+    const auto simulated=assess_transfer(orbit,op,station,station,settings,at-600,1,1,{},
+        SatelliteSchedule::simulated);
+    require(!simulated.transfer&&!simulated.sensitivity_deficit_db,
+            "simulated AO-7 ignored its selected duty schedule");
+    matrix::Simulation signal;
+    bool rejected=false;
+    try {apply_transfer(signal,*live.transfer);}
+    catch(const std::invalid_argument&) {rejected=true;}
+    require(rejected,"conditional forecast supplied a simulated physical path");
 }
 }
-int main() try {test();std::cout<<"Satellite transfer checks passed\n";}
+int main() try {test();conditional_schedule();std::cout<<"Satellite transfer checks passed\n";}
 catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

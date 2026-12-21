@@ -7,6 +7,7 @@
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
 #include <deque>
+#include <tuple>
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
 #include <future>
 #endif
@@ -19,7 +20,7 @@ public:
     explicit SatellitePanel(std::span<ui::FieldState> fields);
     bool select(ui::Field,std::string_view);
     void filter_places(std::string text);
-    void activate(ui::Command);
+    bool activate(ui::Command);
     void import(std::string_view);
     void error(std::string message);
     void click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right,bool expanded=false);
@@ -35,6 +36,11 @@ public:
     bool seek(int position,bool dragging);
     const std::string& link_summary() const {return link_summary_;}
     std::optional<double> path_loss() const {return path_loss_;}
+    std::optional<double> effective_watts() const {return watts_;}
+    std::optional<std::string> calibration_context(bool require_verified=true) const;
+    bool transmit_configured(double applied_watts) const;
+    bool begin_transmit(double applied_watts);
+    void end_transmit();
     std::optional<double> cn0() const {return cn0_;}
     const std::string& tracking_error() const {return link_error_;}
     bool queue_transfer(std::size_t words,unsigned quiet,std::optional<unsigned> repeats={});
@@ -101,14 +107,19 @@ private:
     void forecast(double utc);
     struct Forecast {
         std::vector<satellite::Pass> local,common;
-        std::optional<double> reference;
+        std::optional<satellite::Adjustment> reference;
+        struct Row {
+            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned> key;
+            std::string duration;
+        };
+        std::map<std::size_t,Row> rows;
     };
     std::map<int,Forecast> forecasts_;
     double forecast_utc_=0;
     std::optional<SatelliteTransfer> transfer_;
     std::vector<satellite::Detection> fixes_;
     std::string link_summary_,handoff_warning_;
-    std::optional<double> cn0_;
+    std::optional<double> cn0_,watts_,transmitting_watts_;
     std::optional<double> path_loss_;
     unsigned excellent_=60;
     satellite::Predictions predictions_;
@@ -132,7 +143,7 @@ private:
     int fit_norad_=0;
     std::size_t fit_mode_=0;
 #endif
-    double rx_lo_=0,tx_lo_=0;
+    double rx_lo_=0,tx_lo_=0,tx_dial_=0;
     bool beacon_tile_=false,needs_converter_=false,radio_was_set_=false;
     satellite::ReferenceDwell dwell_;
     bool dirty_=true,initialized_=false,monitoring_=false;
