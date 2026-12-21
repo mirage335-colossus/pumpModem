@@ -18,13 +18,15 @@ namespace datapump::gui::matrix_ui {
 // Retain the difference between the 20- and 75-channel EME searches.
 inline constexpr int observer_ratio_digits=4;
 
+struct SatelliteHardware;
 class Controller {
 public:
     Controller(std::function<bool()> acquire_audio,
                std::function<std::optional<datapump::Crypto>()> selected_key = {},
                bool simulation_only = false,
                std::function<std::shared_ptr<const ResourceHistory>()> resource_history = {},
-               std::function<double()> satellite_clock = {});
+               std::function<double()> satellite_clock = {},
+               std::shared_ptr<const SatelliteHardware> station = {});
     ~Controller();
     void selected(bool);
     void satellite_page(bool);
@@ -84,6 +86,9 @@ public:
     std::uint64_t suite_activity_revision() const;
 private:
     void update_satellite(bool visible);
+    void poll_live_pass();
+    void restore_pass_operation();
+    void activate_impl(ui::Command,bool scheduled);
     void apply_pending_link(bool immediate = false);
     void apply_link_command(std::string_view);
     struct Impl;

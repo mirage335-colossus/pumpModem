@@ -174,7 +174,7 @@ bool owns(Field field) {
            (field>=Field::matrix_clock_accuracy&&field<=Field::matrix_audio_error);
 }
 bool owns(Command command) {
-    return command==Command::satellite_listen||command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model||
+    return command==Command::satellite_listen||command==Command::satellite_schedule||command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model||
            (command>=Command::satellite_set_site&&command<=Command::satellite_save)||
            (command >= Command::matrix_start && command <= Command::matrix_next)||
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
@@ -221,6 +221,8 @@ void add_satellite_screen(std::vector<Control>& controls) {
         });
         if(it==controls.end())throw std::logic_error("Missing Matrix transfer control");
         auto copy=*it;
+        if(cmd==C::matrix_run_operation)
+            copy.help="Switch to Track Matrix and send once on a fitting pass, now or later. Auto PTT keys the IC-7100 for a live message. Supervise the radio. Cancel disarms. Run simulation uses the virtual radio only.";
         if(f==F::matrix_key)copy.label="Key entry";
         if(f==F::matrix_source)copy.label="Matrix audio";
         if(f==F::matrix_signal_detail)copy.label="Received text / details";
@@ -291,7 +293,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::satellite_speed,{1076,217,124,28},"Sim speed",
         "Target speed of the satellite clock. Listening advances only as fast as the receiver can process the audio.");
     setting(Kind::choice,F::satellite_ptt,{1099,264,101,28},"PTT",
-        "Live IC-7100 Track Matrix only. Manual waits for you to press PTT after output opens. CI-V keys on explicit Send or Transmit noise and requests RX at finish. Supervise the radio. Leaving Satellite stops controlled TX.");
+        "Live IC-7100 only. Auto keys for messages, including future passes. Noise needs manual PTT. Manual waits for you on every transmission. CI-V also keys for noise. Supervise the radio. Leaving Satellite stops controlled TX.");
     setting(Kind::choice,F::satellite_courtesy,{953,264,146,28},"Average power courtesy",
         "Satellite TX only. Auto uses 20% average drive when AO-7, AO-73 or FO-29 could receive this uplink, including disabled targets. Otherwise 100%. Check actual RF and return level.");
     button(C::satellite_set_site,{953,297,123,28},"Apply station",
@@ -306,9 +308,11 @@ void add_satellite_screen(std::vector<Control>& controls) {
     input(F::matrix_fec_channel,469,110);
     action(C::matrix_run_operation,579,373,143);
     action(C::matrix_cancel,722,373,92);
-    button(C::satellite_show_pass,{814,373,140,28},"Pass and radio","Show pass, receive and tuning details.");
-    button(C::satellite_show_gpredict,{954,373,111,28},"Gpredict","Show local orbital data and prediction files.");
-    button(C::satellite_show_model,{1065,373,135,28},"Relay model","Compare independent simulated relay gain, receiver noise, shared power and loading.");
+    button(C::satellite_schedule,{814,373,110,28},"Schedule TX",
+        "In Live Track Matrix, reserve a window near pass peak with at least 30 seconds to prepare. Auto or CI-V PTT keys the radio. Stay on Satellite and supervise. Cancel disarms.");
+    button(C::satellite_show_pass,{924,373,108,28},"Pass and radio","Show pass, receive and tuning details.");
+    button(C::satellite_show_gpredict,{1032,373,76,28},"Gpredict","Show local orbital data and prediction files.");
+    button(C::satellite_show_model,{1108,373,92,28},"Relay model","Compare independent simulated relay gain, receiver noise, shared power and loading.");
 
     add(console_message_editor(F::matrix_message_text,"Send text"),{0,426,309,94});
     add(console_signals(),{309,426,226,94});

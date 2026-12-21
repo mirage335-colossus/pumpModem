@@ -428,8 +428,10 @@ std::string radio_report_text(const datapump::matrix::RadioPower& power,
 
 struct Controller::Impl {
     using ReplayClock=std::chrono::steady_clock;
-    explicit Impl(std::function<bool()> acquire,bool simulationOnly,SuiteResources resources):
-        acquire_audio(std::move(acquire)),resource_history(std::move(resources)),simulation_only(simulationOnly) {
+    explicit Impl(std::function<bool()> acquire,bool simulationOnly,SuiteResources resources,
+                  const std::shared_ptr<const SatelliteHardware>& station):
+        acquire_audio(std::move(acquire)),resource_history(std::move(resources)),simulation_only(simulationOnly),
+        satellites(fields,station?*station:SatelliteHardware{}) {
         auto& operation=fields[index(Field::matrix_source)];
         choice(operation,simulationOnly?"simulation":"live",
             {{"simulation","Simulation"},{"live","Live audio"},{"duplex","Live duplex audio"}});
@@ -719,12 +721,34 @@ struct Controller::Impl {
     SuiteResources resource_history;
     bool simulation_only=false;
     std::array<FieldState,field_count> fields{};
-    SatellitePanel satellites{fields};
+    SatellitePanel satellites;
     std::function<double()> satellite_clock=SatellitePanel::now;
     bool on_satellite=false,pass_launched=false,listen_after_tx=false;
     std::vector<std::uint16_t> pass_words;
     bool pass_private=false;
+    // Only a mode entered automatically is restored on completion.
+    std::string before_pass_operation;
+    // Session-only authorization for one frozen live message. The ordinary
+    // half-duplex queue may own the RX handoff, never a second copy of it.
+    struct ScheduledTx {
+        datapump::Crypto key;
+        std::optional<std::string> device;
+        double previous_tick, pair_until;
+        bool opening_seen=false;
+    };
+    std::optional<ScheduledTx> scheduled_tx;
     void clear_pass(std::string message={}) {
+        if(scheduled_tx) {
+            if(queued_transmit) {
+                queued_transmit.reset();
+                queued_words.clear();
+                live_start_pending=selected&&live_selected()&&!closing;
+                retry_live_at=ReplayClock::now();
+            }
+            if(transmit_worker)stop_playback();
+            scheduled_tx.reset();
+            satellite_attempt.reset();
+        }
         if(satellites.pending())satellites.finish_transfer(std::move(message));
         pass_words.clear();pass_launched=false;
     }
@@ -2296,6 +2320,16 @@ struct Controller::Impl {
     }
 
     void refresh_operation_status() {
+        if(scheduled_tx&&!transmit_worker) {
+            auto& status=fields[index(Field::matrix_operation_status)].text;
+            if(!scheduled_tx->device)status="Waiting for IC-7100 USB";
+            else if(queued_transmit)status="Scheduled TX · pausing RX";
+            else if(automatic_satellite_calibration()&&!satellite_calibration_current())
+                status="Scheduled · Apply + PEP needed";
+            else status=satellites.automatic_ptt()?
+                "CI-V TX scheduled · Cancel disarms":"TX scheduled · manual PTT";
+            return;
+        }
         if(on_satellite&&!live_selected()&&!running) {
             auto& text=fields[index(Field::matrix_operation_status)].text;
             if(const auto* t=satellites.pending()) {
@@ -3562,8 +3596,9 @@ struct Controller::Impl {
 
 Controller::Controller(std::function<bool()> acquire,
                        std::function<std::optional<datapump::Crypto>()> selected_key,
-                       bool simulation_only,SuiteResources resources,std::function<double()> satellite_clock)
-    :impl_(std::make_unique<Impl>(std::move(acquire),simulation_only,std::move(resources))) {
+                       bool simulation_only,SuiteResources resources,std::function<double()> satellite_clock,
+                       std::shared_ptr<const SatelliteHardware> station)
+    :impl_(std::make_unique<Impl>(std::move(acquire),simulation_only,std::move(resources),station)) {
     impl_->selected_key=std::move(selected_key);
     if(satellite_clock)impl_->satellite_clock=std::move(satellite_clock);
 }
@@ -3925,6 +3960,17 @@ bool Controller::satellite_owns(Field f) const {
             return f!=Field::satellite_speed&&f!=Field::satellite_excellent&&f!=Field::satellite_status&&
                    f!=Field::satellite_history&&f!=Field::satellite_utc&&f!=Field::satellite_map_filter;
         if(f==Field::matrix_fec_channel||f==Field::matrix_message_text||f==Field::matrix_editor_mode)return true;
+        if(impl_->scheduled_tx) {
+            if((f>=Field::matrix_source&&f<=Field::matrix_helper_stray_limit)||
+               (f>=Field::matrix_carrier_power&&f<=Field::matrix_aux_only)||
+               (f>=Field::matrix_clock_accuracy&&f<=Field::matrix_audio_error))return true;
+            switch(f) {
+            case Field::matrix_security:case Field::matrix_volume:case Field::matrix_message_bits:
+            case Field::matrix_quiet_slots:case Field::matrix_preamble_repeats:case Field::matrix_gpu:
+            case Field::matrix_fhss_list:case Field::matrix_observer_ratio:return true;
+            default:break;
+            }
+        }
     }
     if(!impl_->satellite_carrier)return false;
     if(manual_link_geometry(f))return true;
@@ -3958,6 +4004,7 @@ void Controller::satellite_page(bool shown) {
             p.live_start_pending=p.live_selected();
         }
         if(p.pass_launched)p.request_stop(false);
+        p.before_pass_operation.clear();
         p.clear_pass();
         if(p.satellites.radio_transmission())p.stop_playback();
         p.satellites.stop();
@@ -3986,6 +4033,10 @@ void Controller::update_satellite(bool visible) {
     }
     if(!transmitting()&&!p.suite_active()&&p.satellites.refresh_usb(p.direct_usb())) {
         ++p.audio_generation;
+        // An already paired rig must never be silently replaced. A fresh
+        // one-click request can still be waiting for its first discovery.
+        if(p.scheduled_tx&&p.scheduled_tx->device)
+            p.clear_pass("Scheduled TX cancelled · IC-7100 USB connection changed.");
         p.satellite_calibration={};
         restart_live();
     }
@@ -3996,7 +4047,7 @@ void Controller::update_satellite(bool visible) {
         if(p.survey_listener||p.satellites.simulated_survey())++p.bitmap_revision;
     }
     p.satellite_calibration_notice();
-    if(p.satellites.pending()) {
+    if(p.satellites.pending()&&!p.satellites.live_transfer()) {
         if(p.satellites.ready()&&!p.pass_launched&&p.on_satellite&&!p.live_selected()) {
             p.pass_launched=true;
             activate(Command::matrix_start);
@@ -4087,8 +4138,80 @@ void Controller::update_satellite(bool visible) {
         if(!desired) {p.satellite_carrier.reset();p.before_satellite.reset();}
     }
 }
+void Controller::restore_pass_operation() {
+    auto& p=*impl_;
+    if(p.before_pass_operation.empty()||p.satellites.pending()||transmitting())return;
+    auto prior=std::exchange(p.before_pass_operation,{});
+    if(!p.selected||!p.on_satellite||p.closing)return;
+    // Release and restart the same survey owners used by an operator edit.
+    // Preserve the result across the operation change that clears the panel.
+    auto outcome=p.satellites.notice();
+    select(Field::satellite_operation,std::move(prior));
+    if(!outcome.empty())p.satellites.error(std::move(outcome));
+    update_satellite(true);
+}
+void Controller::poll_live_pass() {
+    auto& p=*impl_;
+    if(!p.scheduled_tx||p.transmit_worker)return;
+    const auto* pass=p.satellites.live_transfer();
+    const double now=p.satellite_clock();
+    const double previous=std::exchange(p.scheduled_tx->previous_tick,now);
+    const auto cancel=[&](std::string reason) {
+        const auto message="Scheduled TX cancelled · "+reason;
+        p.clear_pass(message);
+        report_error(message);
+    };
+    if(!pass||!p.selected||p.closing||!p.on_satellite||!p.live_selected()||
+       (p.scheduled_tx->device&&p.audio_device()!=*p.scheduled_tx->device)) {
+        cancel("station or audio connection changed.");return;
+    }
+    if(!std::isfinite(now)||now<previous-.5) {
+        cancel("check the station clock.");return;
+    }
+    if(!p.scheduled_tx->device) {
+        if(!p.direct_usb()||now>p.scheduled_tx->pair_until) {
+            cancel("IC-7100 USB pairing timed out. Check the radio and USB cable.");return;
+        }
+        if(p.satellites.usb()&&*p.satellites.usb())p.scheduled_tx->device=p.audio_device();
+    }
+    if(now<pass->start_utc)return;
+    // A timely opening can use the original launch allowance for hardware
+    // setup and capture shutdown. Never catch up a missed opening on resume.
+    if(now-previous>5.||(!p.scheduled_tx->opening_seen&&now-pass->start_utc>5.)) {
+        cancel("missed the pass opening.");return;
+    }
+    p.scheduled_tx->opening_seen=true;
+    if(now>pass->start_utc+(pass->latest_end_utc-pass->end_utc)) {
+        cancel(p.automatic_satellite_calibration()&&!p.satellite_calibration_current()?
+            "radio PEP unconfirmed. Check Apply + PEP.":"radio or audio preparation exceeded the launch window.");
+        return;
+    }
+    if(p.queued_transmit||!p.scheduled_tx->device)return;
+    if(!p.satellites.live_transfer_valid(now)||p.satellite_carrier!=p.satellites.channel()||
+       !p.satellite_carrier||!p.satellites.tracking_error().empty()) {
+        cancel("pass geometry or tracking changed. Check Pass and radio.");return;
+    }
+    if(p.transmit_blocked()) {
+        cancel("Matrix link is not ready.");return;
+    }
+    // A mode change may still be draining the passive receiver. Wait for
+    // verified tracking before pausing Matrix capture. begin_transmit()
+    // independently reads back the radio again just before playback.
+    if(p.tx_quiet_wait(Impl::ReplayClock::now())||
+       (p.worker.joinable()&&(!p.running||p.worker.get_stop_token().stop_requested()))||
+       (p.duplex_selected()&&!listening())||
+       (p.automatic_satellite_calibration()&&!p.satellite_calibration_current())||
+       !p.satellites.transmit_ready(p.applied_fsk_watts.value_or(0)))return;
+    p.fields[index(Field::matrix_status)].text.clear();
+    activate_impl(Command::matrix_transmit,true);
+    if(!p.transmit_worker&&!p.queued_transmit) {
+        auto error=p.fields[index(Field::matrix_status)].text;
+        cancel(error.empty()?"live transmitter unavailable.":std::move(error));
+    }
+}
 void Controller::poll(bool satellite_visible) {
     update_satellite(satellite_visible);
+    poll_live_pass();
     std::unique_lock lock(impl_->mutex);
     if(std::exchange(impl_->pending_receive_overflow,false))impl_->receive_overflow=true;
     if(impl_->preset_reset_at&&Impl::ReplayClock::now()>=*impl_->preset_reset_at) {
@@ -4283,6 +4406,10 @@ void Controller::poll(bool satellite_visible) {
         }
         impl_->pending_playback.reset();
         impl_->transmit_worker=false;
+        if(impl_->scheduled_tx) {
+            impl_->clear_pass(!result.error.empty()?"Scheduled TX failed · "+result.error:
+                result.cancelled?"Scheduled TX cancelled.":"Scheduled TX playback complete · delivery unconfirmed.");
+        }
         const bool was_noise=std::exchange(impl_->noise_worker,false);
         impl_->transmit_console_link.reset();
         impl_->transmit_fhss_key.reset();
@@ -4398,6 +4525,7 @@ void Controller::poll(bool satellite_visible) {
         if(std::exchange(impl_->restart_after_playback,false)||!impl_->duplex_selected())
             restart_live();
     }
+    restore_pass_operation();
     // A Console transmission owns its dials and audio through the last
     // sample. Apply the Satellite entry default once the output releases.
     if(impl_->listen_after_tx&&!transmitting()&&!impl_->closing) {
@@ -4444,7 +4572,8 @@ void Controller::poll(bool satellite_visible) {
             const auto transmission=*impl_->queued_transmit;
             impl_->queued_transmit.reset();
             impl_->preserve_history_next_start=true;
-            activate(transmission);
+            if(impl_->scheduled_tx)poll_live_pass();
+            else activate(transmission);
             if(!impl_->transmit_worker&&impl_->selected&&impl_->live_selected()) {
                 impl_->live_start_pending=true;
                 impl_->retry_live_at=std::chrono::steady_clock::now()+std::chrono::seconds(2);
@@ -4465,6 +4594,7 @@ void Controller::poll(bool satellite_visible) {
 void Controller::close() {
     if(!impl_||impl_->closing)return;
     impl_->closing=true;
+    impl_->clear_pass();
     if(impl_->satellites.radio_transmission())impl_->stop_playback();
     impl_->satellites.stop();
     impl_->live_start_pending=false;
@@ -4890,6 +5020,7 @@ void Controller::select(Field field,std::string value) {
     ++impl_->revision;
 }
 void Controller::toggle(Field field,bool value) {
+    if(satellite_owns(field))return;
     if(field==Field::matrix_suite_test_to_fail) {
         auto& checked=impl_->fields[index(field)].checked;
         if(impl_->suite_active()||checked==value)return;
@@ -4915,6 +5046,10 @@ void Controller::end_history_drag() {
     if(impl_->history_dragging)impl_->move_history(impl_->plot_history().selected_row());
 }
 void Controller::activate(Command command) {
+    activate_impl(command,false);
+}
+void Controller::activate_impl(Command command,bool scheduled) {
+    if(impl_->scheduled_tx&&!scheduled&&!enabled(command))return;
     if(command==Command::satellite_listen) {
         if(enabled(command))select(Field::satellite_operation,impl_->survey_selected()?"preview":"listen");
         return;
@@ -4933,7 +5068,9 @@ void Controller::activate(Command command) {
         } else {
             const auto confirmation=command==Command::satellite_set_site?
                 impl_->satellite_calibration_key(true):std::nullopt;
-            const bool applied=impl_->satellites.activate(command);
+            // With the pass armed, Apply + PEP can only attest to the
+            // already verified, frozen hardware context. Never reapply edits.
+            const bool applied=impl_->scheduled_tx?confirmation.has_value():impl_->satellites.activate(command);
             update_satellite(true);
             if(command==Command::satellite_set_site&&impl_->automatic_satellite_calibration()) {
                 const auto after=impl_->satellite_calibration_key();
@@ -5029,25 +5166,51 @@ void Controller::activate(Command command) {
     }
     if(impl_->suite_active()&&(command==Command::matrix_start||command==Command::matrix_transmit||
        command==Command::matrix_preview||command==Command::matrix_replay||command==Command::matrix_cancel))return;
+    const bool primary=command==Command::matrix_run_operation&&impl_->on_satellite;
     if(command==Command::matrix_run_operation) {
-        command=impl_->console_operation();
         if(!enabled(command))return;
+        command=impl_->console_operation();
     }
-    if(command==Command::matrix_start&&impl_->on_satellite&&!impl_->live_selected()&&!impl_->pass_launched) {
-        if(!enabled(command)||impl_->editor_mode()=="bits")return;
+    const bool live_message=command==Command::satellite_schedule||
+        (primary&&command==Command::matrix_transmit);
+    const bool simulate_message=command==Command::matrix_start&&impl_->on_satellite&&
+        !impl_->live_selected()&&!impl_->pass_launched;
+    if(live_message||simulate_message) {
         auto& p=*impl_;
+        if((!primary&&!enabled(command))||p.editor_mode()=="bits")return;
         try {
+            // Compose before changing receiver ownership. A bad draft or
+            // unavailable key must not disturb the listening operation.
             auto payload=p.compose_message();
+            auto key=live_message&&p.selected_key?p.selected_key():std::nullopt;
+            if(live_message&&!key)throw std::invalid_argument("Select a loaded waveform key before transmitting.");
             const auto& lead=p.fields[index(Field::matrix_preamble_repeats)].selected;
             const auto repeats=lead=="auto"?std::optional<unsigned>{}:std::optional<unsigned>{unsigned(lead.front()-'0')};
             p.cancel_replay();
             p.fields[index(Field::matrix_status)].text.clear();
-            if(p.satellites.queue_transfer(payload.size(),p.quiet_slots(),repeats)) {
+            const auto operation=p.fields[index(Field::satellite_operation)].selected;
+            if(operation!="track") {
+                p.before_pass_operation=operation;
+                select(Field::satellite_operation,"track");
+            }
+            update_satellite(true);
+            p.satellites.activate(Command::satellite_show_pass);
+            if(live_message) {
+                const auto now=p.satellite_clock();
+                if(p.satellites.queue_live(now,payload.size(),p.quiet_slots(),repeats,primary)) {
+                    std::optional<std::string> device;
+                    if(!p.direct_usb()||(p.satellites.usb()&&*p.satellites.usb()))device=p.audio_device();
+                    p.scheduled_tx.emplace(Impl::ScheduledTx{*key,std::move(device),now,now+10.});
+                    p.satellite_attempt.reset();
+                }
+            } else p.satellites.queue_transfer(payload.size(),p.quiet_slots(),repeats);
+            if(p.satellites.pending()) {
                 p.pass_words=std::move(payload);p.pass_private=p.private_draft();
             }
         } catch(const std::exception& e) {
             p.clear_pass();p.satellites.error(e.what());
         }
+        restore_pass_operation();
         update_satellite(true);++p.revision;
         return;
     }
@@ -5067,7 +5230,10 @@ void Controller::activate(Command command) {
     }
     if(command==Command::matrix_cancel) {
         if(impl_->satellites.pending()&&!impl_->pass_launched) {
-            impl_->clear_pass("Scheduled simulation cancelled.");
+            if(impl_->scheduled_tx&&impl_->transmit_worker) {
+                impl_->stop_playback();
+            } else impl_->clear_pass(impl_->scheduled_tx?"Scheduled TX cancelled.":"Scheduled simulation cancelled.");
+            restore_pass_operation();
             update_satellite(true);++impl_->revision;return;
         }
         const auto now=Impl::ReplayClock::now();
@@ -5173,7 +5339,7 @@ void Controller::activate(Command command) {
             return;
         }
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
-        if(transmit&&ic7100_usb(usb->port,usb->serial)!=*usb) {
+        if(transmit&&!impl_->satellites.usb_current()) {
             report_error("IC-7100 USB connection changed. Wait for fresh verification before transmitting.");
             return;
         }
@@ -5187,7 +5353,7 @@ void Controller::activate(Command command) {
     if(transmit&&!duplex_tx&&impl_->running&&impl_->live_listener) {
         if(impl_->queued_transmit)return;
         try {
-            if(!noise)impl_->queued_words=impl_->compose_transmission(impl_->queued_inter_message_quiet_slots);
+            if(!noise&&!scheduled)impl_->queued_words=impl_->compose_transmission(impl_->queued_inter_message_quiet_slots);
         }
         catch(const std::exception& error) {report_error(error.what());return;}
         impl_->queued_transmit=command;
@@ -5197,8 +5363,8 @@ void Controller::activate(Command command) {
         ++impl_->revision;return;
     }
     if(!duplex_tx&&(impl_->worker.joinable()||impl_->running))return;
-    const auto* pass=command==Command::matrix_start&&impl_->pass_launched&&!impl_->live_selected()?
-        impl_->satellites.pending():nullptr;
+    const auto* pass=scheduled?impl_->satellites.live_transfer():
+        command==Command::matrix_start&&impl_->pass_launched&&!impl_->live_selected()?impl_->satellites.pending():nullptr;
     if(!pass&&command==Command::matrix_start&&!impl_->live_selected()&&impl_->link_draft_changed&&
        (!impl_->draft_link||!impl_->draft_link->fits)) {
         report_error("Simulation requires an accepted link or a manual waveform. "+impl_->link_error);
@@ -5596,7 +5762,8 @@ void Controller::activate(Command command) {
         audio_controls::volume_gain(impl_->fields[index(Field::matrix_volume)].selected):1.0;
     const auto selected_workspace_percent=impl_->configured_workspace_percent();
     std::optional<datapump::Crypto> key;
-    if(!noise&&impl_->selected_key)key=impl_->selected_key();
+    if(scheduled)key=impl_->scheduled_tx->key;
+    else if(!noise&&impl_->selected_key)key=impl_->selected_key();
     if(!noise&&!key) {
         impl_->fields[index(Field::matrix_status)].text="Select a loaded waveform key before starting Matrix";
         ++impl_->revision;return;
@@ -5733,9 +5900,15 @@ void Controller::activate(Command command) {
     if(transmit&&radio_power)
         impl_->fields[index(Field::matrix_radio_readout)].text=noise?
             "Checking and transmitting calibrated random DATA…":"Checking and transmitting the calibrated composite…";
+    auto courtesy=transmit&&impl_->on_satellite?impl_->satellites.transmit_power(noise):datapump::matrix::TransmitPower{};
+    if(scheduled) {
+        const auto deadline=datapump::matrix::UtcTime{std::chrono::floor<std::chrono::nanoseconds>(
+            std::chrono::duration<double>(pass->latest_end_utc))};
+        courtesy.window=datapump::matrix::TransmitWindow{pass->opening,deadline,pass->quiet};
+    }
     auto operation=[state=impl_.get(),profile,search,source,simulation,words=std::move(words),device,command,
         exclusive_audio,stream=impl_->capture_stream(),
-        courtesy=transmit&&impl_->on_satellite?impl_->satellites.transmit_power():datapump::matrix::TransmitPower{},
+        courtesy=std::move(courtesy),
         workspace_percent=selected_workspace_percent,
         radio_power,playback_gain,inter_message_quiet_slots,scheduled_address,noise,transmit,key=std::move(key)](std::stop_token stop) mutable {
         datapump::matrix::RadioDriveReport radio_report;
@@ -5865,8 +6038,24 @@ void Controller::activate(Command command) {
     ++impl_->revision;
 }
 bool Controller::enabled(Command command) const {
+    if(command==Command::satellite_schedule||
+       (command==Command::matrix_run_operation&&impl_->on_satellite&&impl_->live_selected()))
+        return impl_->on_satellite&&impl_->live_selected()&&impl_->preset_available()&&
+            (command==Command::matrix_run_operation||impl_->fields[index(Field::satellite_operation)].selected=="track")&&
+            !impl_->satellites.pending()&&!impl_->pending_file&&!impl_->preparing_file&&
+            impl_->editor_mode()!="bits"&&impl_->draft_count&&impl_->channel_ready();
     if(impl_->satellites.pending()) {
         if(command==Command::matrix_cancel)return true;
+        if(impl_->scheduled_tx) {
+            if(command==Command::satellite_set_site)return !transmitting()&&impl_->automatic_satellite_calibration();
+            if(command==Command::matrix_start)return !impl_->running&&!impl_->worker.joinable()&&!impl_->queued_transmit&&
+                (!impl_->transmit_worker||impl_->duplex_selected());
+            if(command==Command::matrix_transmit||command==Command::matrix_transmit_noise||
+               command==Command::matrix_preview||command==Command::matrix_replay||
+               command==Command::matrix_use_text_draft||command==Command::matrix_use_bits_draft||
+               command==Command::matrix_fhss_apply||command==Command::matrix_load_link_command||
+               selected_suite(command))return false;
+        }
         if(command==Command::matrix_run_operation||command==Command::matrix_start||
            command==Command::matrix_attach_file||command==Command::matrix_file_draft||
            command==Command::satellite_listen||
@@ -5945,6 +6134,7 @@ std::string Controller::command_label(Command command) const {
     if(command==Command::matrix_use_bits_draft&&impl_->editor_mode()=="bits")return "Use bits  +";
     if(command==Command::matrix_file_draft)return impl_->editor_mode()=="file"?"Remove file":"Use file";
     if(command==Command::matrix_transmit_noise)return impl_->noise_active()?"Stop noise":"Transmit noise";
+    if(command==Command::matrix_cancel&&impl_->scheduled_tx)return "Cancel";
     if(command==Command::matrix_run_operation&&impl_->satellites.pending())
         return impl_->pass_launched?"Decoding pass":"Scheduled";
     if(command==Command::matrix_run_operation)

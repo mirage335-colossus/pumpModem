@@ -9,6 +9,7 @@
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
 #include <deque>
+#include <functional>
 #include <chrono>
 #include <tuple>
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
@@ -16,12 +17,19 @@
 #endif
 
 namespace datapump::gui::matrix_ui {
+// All three endpoints belong to the same station. Empty hooks select the
+// native local devices. Tests supply an in-memory radio and paired audio.
+struct SatelliteHardware {
+    std::shared_ptr<satellite::Monitor> monitor;
+    std::function<Ic7100Usb(std::string_view,std::string_view)> discover;
+    std::function<Ic7100Playback(const Ic7100Usb&)> playback;
+};
+
 // One owner on the application thread. Capture sees only the passive tap.
 // Defer filesystem access, propagation and worker creation until first use.
 class SatellitePanel {
 public:
-    explicit SatellitePanel(std::span<ui::FieldState> fields,
-                            std::shared_ptr<satellite::Monitor> monitor={});
+    explicit SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardware hardware={});
     bool select(ui::Field,std::string_view);
     void filter_places(std::string text);
     void edit_position(ui::Field,std::string text);
@@ -36,6 +44,9 @@ public:
     // A single owner chooses the serial and PCM endpoints as a pair.
     // A changed pair requires a new input stream and a new CI-V session.
     bool refresh_usb(bool direct);
+    bool usb_current() const;
+    bool transmit_ready(double applied_watts) const;
+    const std::string& notice() const {return notice_;}
     const std::optional<Ic7100Usb>& usb() const {return usb_;}
     void source_changed();
     bool simulated_survey() const {return simulation_!=nullptr;}
@@ -50,14 +61,20 @@ public:
     bool transmit_configured(double applied_watts) const;
     bool begin_transmit(double applied_watts);
     bool radio_transmission() const {return transmitting_watts_.has_value();}
-    matrix::TransmitPower transmit_power() const;
+    bool automatic_ptt(bool noise=false) const;
+    matrix::TransmitPower transmit_power(bool noise=false) const;
     void update_transmit_power(double utc);
     std::string end_transmit();
     std::optional<double> cn0() const {return cn0_;}
     const std::string& tracking_error() const {return link_error_;}
     bool queue_transfer(std::size_t words,unsigned quiet,std::optional<unsigned> repeats={});
+    bool queue_live(double utc,std::size_t words,unsigned quiet,std::optional<unsigned> repeats={},bool prefer_current=false);
     const SatelliteTransfer* pending() const {return transfer_?&*transfer_:nullptr;}
-    bool ready() const {return transfer_&&simulated_utc_>=transfer_->end_utc;}
+    const SatelliteTransfer* live_transfer() const {
+        return transfer_&&transfer_->schedule==SatelliteSchedule::conditional?&*transfer_:nullptr;
+    }
+    bool live_transfer_valid(double utc) const;
+    bool ready() const {return transfer_&&!live_transfer()&&simulated_utc_>=transfer_->end_utc;}
     void finish_transfer(std::string message={});
     std::vector<satellite::SpectrumRow> spectrum() const {
         if(simulation_)return simulated_.rows;
@@ -157,6 +174,17 @@ private:
     std::map<int,Forecast> forecasts_;
     double forecast_utc_=0,last_live_utc_=0;
     std::optional<SatelliteTransfer> transfer_;
+    struct LiveTransferContext {
+        satellite::Site site;
+        satellite::Adjustment correction;
+        unsigned radius;
+        double offset,rx_lo,tx_lo,epoch,launch_slack;
+        std::vector<std::string> choices;
+    };
+    std::optional<LiveTransferContext> live_context_;
+    std::vector<std::string> live_choices() const;
+    bool schedule(SatelliteSchedule,double utc,std::size_t words,unsigned quiet,std::optional<unsigned> repeats,
+                  bool prefer_current);
     std::vector<satellite::Detection> fixes_;
     std::string link_summary_,handoff_warning_;
     std::optional<double> cn0_,watts_,transmitting_watts_;
@@ -192,6 +220,9 @@ private:
     bool dirty_=true,initialized_=false,monitoring_=false;
     bool height_edited_=false;
     std::shared_ptr<satellite::Monitor> monitor_;
+    decltype(SatelliteHardware::discover) discover_;
+    decltype(SatelliteHardware::playback) playback_;
+    Ic7100Playback read_playback(const Ic7100Usb&) const;
     std::unique_ptr<satellite::SurveySimulation> simulation_;
     satellite::SurveyState simulated_;
     unsigned speed_=1000;

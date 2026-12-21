@@ -101,9 +101,14 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
 
 std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpportunity op,
     Site station,Site peer,SatelliteSettings settings,double utc,std::size_t words,
-    unsigned quiet,std::optional<unsigned> repeats,double credit,SatelliteSchedule schedule) {
+    unsigned quiet,std::optional<unsigned> repeats,double credit,SatelliteSchedule schedule,
+    bool immediate=false) {
     if(!words||words>matrix::private_train_limit||op.index>=catalog().size()||!std::isfinite(utc)||
+       !std::isfinite(op.window.start_utc)||!std::isfinite(op.window.end_utc)||
+       !std::isfinite(op.window.peak_utc)||
        (quiet!=1&&quiet!=2)||(repeats&&*repeats>matrix::max_acquisition_repeats))return {};
+    const double slack=schedule==SatelliteSchedule::conditional?op.launch_slack_seconds:0.;
+    if(!std::isfinite(slack)||slack<0)return {};
     const auto& mode=catalog()[op.index];
     if(mode.receive_only()||orbit.norad()!=mode.norad)return {};
     // A simulated carrier outside this relay cannot produce a contact.
@@ -123,8 +128,9 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
             spacecraft_state(orbit,mode,at,settings.scenario):SpacecraftState{};
         return budget;
     };
-    auto p=legs(orbit,station,peer,peak,op.correction);
-    auto budget=condition(peak);
+    const auto reference=immediate?first:peak;
+    auto p=legs(orbit,station,peer,reference,op.correction);
+    auto budget=condition(reference);
     std::optional<CourtesyOverlap> affected;
     if(!p)return {};
     for(int iteration=0;iteration<8;++iteration) {
@@ -135,20 +141,20 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         const unsigned lead=profile.wide_eme_capture&&profile.eme_rolling_waveform()?
             repeats.value_or(link.plan.recommended_lead_in_repeats):0u;
         double duration=satellite_airtime(profile,words,lead,quiet);
-        const auto start=opening(std::max(first,pass.continuous?first:peak-duration*.5),profile);
+        const auto start=opening(std::max(first,immediate||pass.continuous?first:peak-(duration+slack)*.5),profile);
         const double begin=seconds(start);
         duration=satellite_airtime(profile,words,lead,quiet,matrix::utc_transmit_word_address(profile,start,0));
         // The illustrative relay duty belongs to simulation. Live forecasts
         // remain conditional on the actual spacecraft being in this mode.
         // A simulated TO-108 burst must still cover the entire train.
-        if(begin+duration>last||(schedule==SatelliteSchedule::simulated&&
+        if(begin+duration+slack>last||(schedule==SatelliteSchedule::simulated&&
             !spacecraft_covers(orbit,mode,begin,duration,settings.scenario)))return {};
         // Check this proposed emission interval, not a whole orbit or the
         // interval spent waiting for the pass. Replan at most once for the
         // shared 20% setting, even if several vulnerable relays are present.
         if(op.courtesy_orbits&&!affected) {
             affected=courtesy_overlap(op.index,op.offset,*op.courtesy_orbits,station,
-                                      op.radius_miles,begin,begin+duration,op.correction,op.courtesy_adjustments);
+                                      op.radius_miles,begin,begin+duration+slack,op.correction,op.courtesy_adjustments);
             if(affected) {
                 settings.courtesy=budget.courtesy=matrix::AveragePower::voice;
                 continue;
@@ -156,9 +162,9 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         }
         double lowest=link.cn0_db_hz;
         for(int i=0;i<=16;++i) {
-            const auto sample=legs(orbit,station,peer,begin+duration*i/16.,op.correction);
+            const auto sample=legs(orbit,station,peer,begin+(duration+slack)*i/16.,op.correction);
             if(!sample||std::min(sample->up.elevation_deg,sample->down.elevation_deg)<5.)return {};
-            const auto current=condition(begin+duration*i/16.);
+            const auto current=condition(begin+(duration+slack)*i/16.);
             const auto power=satellite_cn0(mode,sample->up,sample->down,current,credit);
             if(power<lowest) {p=sample;lowest=power;budget=current;}
         }
@@ -166,6 +172,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         SatelliteTransfer result{op.index,std::move(link),start,begin,begin+duration,lead,quiet,{}};
         result.schedule=schedule;
         result.affected=affected;
+        result.latest_end_utc=begin+duration+slack;
         return result;
     }
     return {};
@@ -177,6 +184,10 @@ std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteO
     const auto try_window=[&](SatelliteOpportunity window) {
         return forecast_window(orbit,window,station,peer,settings,utc,words,quiet,repeats,credit,schedule);
     };
+    if(op.prefer_current&&utc>=op.window.start_utc&&utc<op.window.end_utc) {
+        if(auto current=forecast_window(orbit,op,station,peer,settings,utc,words,quiet,repeats,credit,schedule,true))
+            return current;
+    }
     auto result=try_window(op);
     if(result||schedule!=SatelliteSchedule::simulated||op.index>=catalog().size())return result;
     const auto& mode=catalog()[op.index];

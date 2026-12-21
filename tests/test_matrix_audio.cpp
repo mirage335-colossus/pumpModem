@@ -761,6 +761,58 @@ void require_noise_playback() {
         throw std::runtime_error("Matrix disposable keys interfered with ordinary UTC scheduling");
 }
 
+void require_scheduled_transmit_window() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace std::chrono;
+    const auto saved_lead = std::exchange(playback_schedule_lead, .5);
+    enum Trial { raw, calibrated, early, expired, short_window, ordinal, noise, late_ready };
+    for (const auto trial : {raw, calibrated, early, expired, short_window, ordinal, noise, late_ready}) {
+        Profile profile{.copies = 1, .address_mode = trial == ordinal ? AddressMode::ordinal : AddressMode::utc,
+                        .waveform = Waveform::fast_62};
+        fixture_iq_rate = profile.iq_rate();
+        const auto now = time_point_cast<nanoseconds>(system_clock::now());
+        const auto before = transmitted.size(), epochs = playback_epochs.size();
+        unsigned ready = 0, finishes = 0, beats = 0;
+        TransmitPower tx;
+        tx.window = TransmitWindow{now - seconds(10), now + seconds(600), 2};
+        if (trial == early) tx.window->earliest = now + seconds(60);
+        if (trial == expired) tx.window->latest_end = now - seconds(1);
+        if (trial == short_window) tx.window->latest_end = now + milliseconds(1);
+        tx.ready = [&](std::stop_token) {
+            ++ready;
+            // The provider's required lead can change while manual PTT waits.
+            // The committed opening must still fit the original window.
+            if (trial == late_ready) playback_schedule_lead = 900;
+            return true;
+        };
+        tx.heartbeat = [&] { ++beats; return true; };
+        tx.finish = [&] { ++finishes; };
+        constexpr std::array<std::uint16_t, 1> words{713};
+        RadioDriveReport report;
+        std::stop_source stop;
+        bool failed = false;
+        try {
+            if (trial == noise)
+                transmit_noise(profile, "fixture", .22f, {}, report, stop.get_token(), {}, {}, {}, 1., {}, {}, tx);
+            else if (trial == calibrated)
+                transmit(profile, Crypto::temporary(), 0, words, "fixture", RadioPower{}, report,
+                         stop.get_token(), {}, {}, {}, 1., 0, {}, tx);
+            else
+                transmit(profile, Crypto::temporary(), 0, words, "fixture", .22f, stop.get_token(),
+                         {}, {}, {}, 1., 0, {}, {}, tx);
+        } catch (const Error&) { failed = true; }
+        const bool succeeds = trial == raw || trial == calibrated;
+        if (failed == succeeds || finishes != 1 || ready != unsigned(succeeds || trial == late_ready) ||
+            (succeeds ? !beats : beats != 0) || transmitted.size() != before + succeeds ||
+            playback_epochs.size() != epochs + succeeds)
+            throw std::runtime_error("Matrix scheduled window failed on trial " + std::to_string(trial));
+        transmitted.resize(before);
+        playback_schedule_lead = .5;
+    }
+    playback_schedule_lead = saved_lead;
+}
+
 void require_playback_interlock() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -3159,6 +3211,7 @@ int main(int argc, char* argv[]) {
         require_average_power_courtesy();
         require_live_average_power();
         require_playback_interlock();
+        require_scheduled_transmit_window();
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";
         return 0;
     } catch (const std::exception& error) {

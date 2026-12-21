@@ -5,6 +5,8 @@
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/matrix/message.hpp"
 #include "datapump/utc_timing.hpp"
+#include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/orbit.hpp"
 
 #include <algorithm>
 #include <array>
@@ -30,7 +32,7 @@ using C = ui::Command;
 
 std::atomic<unsigned> capture_opens{}, capture_active{}, output_attempts{};
 std::atomic<double> initial_energy{};
-std::atomic<bool> capture_overlap{}, fail_output{}, output_open{}, test_survey{};
+std::atomic<bool> capture_overlap{}, fail_output{}, output_open{}, test_survey{}, hold_capture_end{};
 bool finish_output{}, feed_peer{}, fail_capture{};
 std::mutex fixture_mutex;
 std::condition_variable_any fixture_changed;
@@ -159,6 +161,8 @@ void capture(std::uint32_t rate, const std::string&, const CaptureCallback& chun
         std::unique_lock lock(fixture_mutex);
         fixture_changed.wait(lock, stop, [] { return feed_peer || fail_capture; });
         if (fail_capture) throw std::runtime_error("fixture input disconnected");
+        if(stop.stop_requested()&&hold_capture_end)
+            fixture_changed.wait_for(lock,2s,[]{return !hold_capture_end;});
     }
     std::array<float, 2048> storage{};
     std::mt19937 random(846117);
@@ -188,12 +192,137 @@ void capture(std::uint32_t rate, const std::string&, const CaptureCallback& chun
 }
 }
 
+namespace {
+void scheduled_playback() {
+    // Use a moving test site under RS-44. The injected pass clock runs
+    // 36 s behind UTC while arming. DATA uses the real UTC reservation
+    // machinery and fake audio only, with no special scheduling bypass.
+    using datapump::gui::matrix_ui::Controller;
+    const auto now=[] {return std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();};
+    double wall=now()-36.;
+    const auto tle=datapump::satellite::builtin_elements().at(44909);
+    const auto point=datapump::satellite::Orbit(tle.line1,tle.line2).at(wall+14.,{});
+    require(point.has_value(),"No pass geometry for scheduled playback");
+    const auto before=output_attempts.load();
+    Controller session([]{return true;},[]{return datapump::Crypto::amateur();},false,{},[&]{return wall;});
+    session.selected(true);
+    session.select(F::satellite_rig,"manual");
+    require(session.field(F::satellite_rig).selected=="manual","Scheduled fixture requires fake audio only");
+    session.satellite_page(true);
+    session.toggle(F::matrix_gpu,false);
+    session.edit(F::satellite_latitude,std::to_string(point->latitude_deg));
+    session.edit(F::satellite_longitude,std::to_string(point->longitude_deg));
+    session.activate(C::satellite_set_site);
+    session.select(F::satellite_target,"mode-0");
+    session.select(F::satellite_gain,"18");
+    session.select(F::satellite_margin,"8");
+    session.edit(F::matrix_message_text,"e");
+    require(!session.enabled(C::satellite_schedule),"Listen only offered a scheduled transmission");
+    session.select(F::satellite_operation,"track");
+    const auto report=[&] {return session.field(F::matrix_status).text+" / "+
+        session.field(F::satellite_status).text;};
+    const auto check=[&](bool condition,const char* failure) {
+        if(!condition)throw std::runtime_error(std::string(failure)+" · "+report());
+    };
+    const auto arm=[&] {
+        check(session.enabled(C::satellite_schedule),"Live scheduling unavailable");
+        session.activate(C::satellite_schedule);
+        check(session.enabled(C::matrix_cancel)&&!session.enabled(C::satellite_schedule)&&
+              !session.enabled(C::matrix_transmit)&&!session.enabled(C::matrix_transmit_noise)&&
+              report().find("Live TX scheduled")!=std::string::npos,"Live pass was not armed");
+    };
+    arm();
+    session.edit(F::matrix_message_text,"other draft");
+    session.select(F::matrix_source,"simulation");
+    session.activate(C::matrix_transmit);
+    session.activate(C::matrix_transmit_noise);
+    check(!session.transmitting()&&session.field(F::matrix_message_text).text=="e"&&
+          session.field(F::matrix_source).selected=="live","Armed payload or mode changed");
+    session.activate(C::matrix_cancel);
+    check(!session.enabled(C::matrix_cancel),"Pass cancellation left the schedule armed");
+    arm();
+    session.satellite_page(false);
+    check(!session.enabled(C::satellite_schedule)&&!session.transmitting(),"Console kept scheduled authorization");
+    session.satellite_page(true);
+    session.select(F::satellite_operation,"track");
+    arm();
+    wall-=3.;
+    session.poll(true);
+    check(!session.enabled(C::matrix_cancel)&&!session.transmitting(),"Backward clock jump kept schedule");
+    arm();
+    wall+=600.;
+    session.poll(true);
+    check(!session.enabled(C::matrix_cancel)&&!session.transmitting(),"Missed pass attempted a catch-up");
+    wall=now()-36.;
+    arm();
+    const auto wait=[&](auto predicate,const char* failure) {
+        const auto until=std::chrono::steady_clock::now()+6s;
+        do {
+            session.poll(true);
+            if(predicate())return;
+            std::this_thread::sleep_for(5ms);
+        } while(std::chrono::steady_clock::now()<until);
+        check(false,failure);
+    };
+    wait([&]{return session.listening();},"No RX while waiting for the pass");
+    wall+=29.;
+    session.poll(true);
+    check(session.field(F::matrix_operation_status).text.find("manual PTT")!=std::string::npos,
+          "Scheduled TX hid manual keying");
+    check(output_attempts==before&&!session.transmitting(),"Early playback during pass wait");
+    wall+=4.5; // Include the UTC opening-grid alignment, still within the launch guard.
+    fail_output=true;
+    wait([&]{return output_attempts>before&&!session.transmitting()&&session.listening();},
+         "Scheduled audio failure did not release back to RX");
+    fail_output=false;
+    session.poll(true);
+    check(output_attempts==before+1&&session.enabled(C::satellite_schedule)&&
+          report().find("fixture output unavailable")!=std::string::npos,"Failed playback retried or lost its error");
+
+    wall=now()-36.;
+    arm();
+    wait([&]{return session.listening();},"No RX after rescheduling");
+    wall+=29.;
+    session.poll(true);
+    // A timely launch can take over five simulated seconds to drain
+    // capture. Stay within the original 15 s reservation in that case.
+    hold_capture_end=true;
+    wall+=4.5;
+    session.poll(true);
+    wall+=4.;
+    session.poll(true);
+    hold_capture_end=false;
+    fixture_changed.notify_all();
+    wait([&]{return output_open.load();},"Scheduled message did not reach live PCM");
+    check(output_attempts==before+2&&initial_energy>0&&!capture_active,"Bad scheduled half-duplex handoff");
+    {
+        std::lock_guard lock(fixture_mutex);
+        finish_output=true;
+    }
+    fixture_changed.notify_all();
+    wait([&]{return !session.transmitting()&&session.listening();},"Scheduled TX did not release back to RX");
+    wall+=2.;
+    session.poll(true);
+    check(output_attempts==before+2&&session.enabled(C::satellite_schedule)&&
+          report().find("Scheduled TX playback complete")!=std::string::npos,
+          "Live pass retried or lost playback outcome");
+    session.close();
+    wait([&]{return session.ready_to_close()&&!capture_active;},"Scheduled session did not close");
+}
+}
+
 int main(int argc,char** argv) {
     try {
         calibration_binding();
         device_ownership();
         if(argc==2&&std::string_view(argv[1])=="--device-ownership") {
             std::cout<<"Matrix physical device ownership distinguishes live and simulation work\n";
+            return 0;
+        }
+        if(argc==2&&std::string_view(argv[1])=="--satellite-schedule") {
+            test_survey=true;
+            scheduled_playback();
             return 0;
         }
         require(argc==1,"Unknown Matrix duplex test selector");
@@ -483,6 +612,7 @@ int main(int argc,char** argv) {
         handoff.select(F::matrix_radio_mode,"off");
         handoff.close();
         wait_for(handoff,[&]{return handoff.ready_to_close()&&!capture_active;},"satellite handoff remained active");
+        scheduled_playback();
         require(!capture_overlap,"capture overlap during satellite handoff");
         std::cout << "Matrix duplex capture, peer decode, output failure and cancellation passed\n";
     } catch (const std::exception& e) {

@@ -33,6 +33,11 @@ Use **Text** and **Info** to switch views when available. If Console has
 a raw bit draft selected, switch to text or an attachment to send here.
 The raw bit editor stays on Console.
 
+For a live message, click [**Transmit**](#schedule-a-live-message-for-a-future-pass)
+from **Listen only** or **Track Matrix**. With **Auto** PTT the IC-7100 can
+key as soon as a suitable pass is available. Keep the station supervised.
+Use **Run simulation** to try the same workflow with generated audio.
+
 **Transmit noise** shares Console's continuous random Matrix DATA generator.
 It requires Live audio and a ready transmit path. **Stop noise** or **Cancel**
 ends it. This is a sustained transmit action for testing, independent of any
@@ -47,10 +52,11 @@ and leave **Auto** selected, or pin one target. **Stop listening** returns to
 page. In Live audio it releases satellite tuning and resumes ordinary Matrix
 receive. A survey never opens an audio output or keys a transmitter.
 
-Leaving Satellite cancels its queued simulation, releases the satellite
-receiver and restores the preceding Matrix link controls. Leaving during
-direct IC-7100 transmission cancels playback and requests RX. Transmission
-under **Manual dials** keeps its configuration until it ends.
+Leaving Satellite cancels any scheduled message, releases the satellite
+receiver and restores the preceding Matrix link controls. During controlled
+IC-7100 transmission it stops playback and requests RX. With **Manual dials**,
+leaving stops scheduled playback. An immediate manual transmission retains
+its configuration until it ends.
 The radio handoff is best effort. Check the actual radio dials and split.
 
 ## Read the map and the list
@@ -419,8 +425,9 @@ Do not use a simulated success as an assurance of emergency delivery.
 
 ### Send a simulated Matrix message
 
-Use a short text such as “Hi”, then **Run simulation**. This reserves the
-virtual radio. The scheduler looks for one continuous window with both
+Use a short text such as “Hi”, then **Run simulation**. This selects **Track
+Matrix** and reserves the virtual radio. The scheduler tries the current pass
+first, then later passes. It looks for one continuous window with both
 stations at least 5° above the horizon, a supported waveform and room for
 the complete draft. It tries enabled modes or just the pinned one. An
 excellent local pass is not required. One tested setup uses Cedar Park,
@@ -435,7 +442,7 @@ the native Matrix receiver scores the simulated capture. Replay shows
 that earlier capture. The prior listening operation resumes. A forecast
 alone cannot create a successful receive. If no window fits, check the
 selected stations, enabled modes, predicted elements, draft length and
-link settings. This scheduler does not queue or initiate a live transmission.
+link settings. **Run simulation** never arms the live transmitter.
 
 ## Set up the station
 
@@ -511,18 +518,74 @@ link settings. This scheduler does not queue or initiate a live transmission.
    microwave links. Check converter sign, frequency limits, full-duplex
    monitoring and current band-plan restrictions before using the mode.
 
+### Schedule a live message for a future pass
+
+1. Confirm the station, enabled relays, antenna, power, courtesy and access
+   conditions. Choose **Live audio** or **Live duplex audio**. Leave the
+   radio on **IC-7100 USB** and PTT on **Auto** for automatic tuning and
+   message keying. Choose one relay or leave the target on **Auto**.
+2. Prepare text or an attachment and click **Transmit** once. From **Listen
+   only** this selects **Track Matrix** for the message. You can also select
+   **Track Matrix** yourself first. Data Pump tries the current pass and
+   queues a later window if necessary. **The radio can key later without
+   another click.** Check the relay, local opening time, countdown and latest
+   finish in **Pass and radio**. **Cancel** disarms the request. If no pass
+   fits, the message stays in the editor and nothing is armed.
+3. Stay on Satellite with the application running and the station supervised.
+   Matrix keeps listening on the selected path and tracks the relay. It
+   holds the planned radio power and continues updating Auto courtesy.
+   With radio calibration enabled, check the PEP confirmation for that
+   specific setting. While queued, **Apply + PEP** can confirm the existing
+   measured reference at the verified setting. Cancel first to edit it.
+4. At the opening, half-duplex operation releases capture for playback.
+   With Manual PTT under direct control, press only at the radio prompt.
+   With **Manual dials**, the application only schedules playback on the
+   selected audio output. You supply tuning, split, power and keying.
+   Check the playback result and return to RX. A completed playback cannot
+   establish delivery.
+
+The queue holds **one message in memory**. It freezes the composed words,
+key, relay, waveform, repetitions and quiet interval. **Cancel**, leaving
+Satellite, changing modems, replacing the key or closing Data Pump disarms
+it. There is no background service, restart recovery or automatic retry.
+After an interruption, check for possible partial transmission before
+scheduling again. If Data Pump selected tracking for you, the previous
+operation resumes after the attempt or cancellation. If you started in
+**Track Matrix**, it stays selected.
+
+If you prefer time to prepare, select **Track Matrix** and use **Schedule
+TX** instead. This allows at least 30 seconds and looks for a window near
+the peak of a fitting pass. Both actions search the cached seven-day forecast
+for the earliest finishing fit among enabled linear relays. The local station
+supplies both legs of the link estimate. The remote station's visibility,
+equipment and the relay's actual availability are unknown.
+The forecast checks the message plus a launch allowance of 15 seconds,
+or 60 seconds for manual PTT on the controlled radio. This includes time
+for UTC alignment and the 45-second manual keying prompt. The allowance
+is part of the checked path and courtesy interval.
+
+An IC-7100 still being discovered has up to ten seconds after the click
+to pair its serial port with its USB audio device. Once paired, the request
+is bound to that device. The first dispatch requires recent polling within
+five seconds of the opening. A slow capture handoff can use the remaining
+allowance. Missed openings, changed USB pairing, invalid tracking or an
+unconfirmed required PEP reference cancel the attempt. The audio worker checks timing before
+keying, after readiness and at the actual UTC opening. The whole train,
+including any Helper audio and closing quiet slots, must still fit.
+
 ### Transmitting under direct control
 
 With **Live audio**, **Track Matrix** and **IC-7100 USB**, check the split,
 antenna, selected path, duty setting, station authorization and actual output
-before initiating any transmission. **Manual** is the default PTT setting.
-Start a message or **Transmit noise** and wait for **waiting for manual PTT**
-in **Pass and radio**. Press PTT within 45 seconds. Keep it held through
-playback, then release promptly when asked. **CI-V** explicitly permits the
-radio worker to key for these same two operator actions. Both can radiate.
-Leaving tracking resets the selection to Manual. **Manual dials** leaves
-PTT and the entire radio with the operator. Passive operations and simulation
-do not request keying.
+before initiating any transmission. **Auto** is the default PTT setting.
+It uses CI-V for live messages and requires manual PTT for **Transmit noise**.
+Choose **Manual** to operate PTT yourself for all transmissions. Wait for the
+manual PTT prompt in **Pass and radio**, press within 45 seconds, hold through
+playback and release promptly when asked. **CI-V** also permits automatic
+keying for noise. Leaving controlled tracking resets explicit **CI-V** to
+**Auto**. An explicit **Manual** choice persists across operation changes.
+**Manual dials** leaves PTT and the entire radio with the operator. Listening
+and simulation never key the radio.
 
 The playback worker opens the selected output first. Direct control checks
 the radio in RX, verifies the split and power, and waits for TX readback
@@ -728,7 +791,7 @@ receive-only targets.
 **FO-29 starts off** because of
 [the published SSB/CW restriction](https://www.amsat.org/ans-081-amsat-news-service-bulletins/).
 Click its row or map marker to include it in Auto for listening, tracking
-and simulated messages. Selecting FO-29 in the target dropdown enables
+and simulated or scheduled messages. Selecting FO-29 in the target dropdown enables
 and pins it. Returning to Auto keeps it enabled until you toggle it off.
 The other plans start enabled. Check the operator's current instructions
 and your authorization before transmitting.

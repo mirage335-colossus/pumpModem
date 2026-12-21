@@ -38,6 +38,50 @@ void test() {
             "regional displacement did not affect physical tuning or leaked into planning");
     require(attempt->opening==matrix::utc_data_start_at_or_after(attempt->opening,attempt->link.plan.profile),
         "start not on waveform calendar");
+    // Live launch slack is reserved around culmination and must remain inside
+    // the same predicted pass. Simulation keeps its original timing.
+    auto delayed_window=window;
+    delayed_window.launch_slack_seconds=20;
+    const auto live=plan_transfer(orbit,delayed_window,station,peer,settings,t,6,2,{},SatelliteSchedule::conditional);
+    require(live&&live->latest_end_utc==live->end_utc+20&&live->start_utc>=high->start_utc&&
+            live->latest_end_utc<=high->end_utc,"live launch slack not reserved");
+    const auto sim_slack=plan_transfer(orbit,delayed_window,station,peer,settings,t,6,2);
+    require(sim_slack&&sim_slack->opening==attempt->opening&&sim_slack->end_utc==attempt->end_utc,
+            "live launch slack changed simulation");
+    // A visible pass can begin immediately when the full train fits.
+    // The default continues to aim around culmination.
+    const double during=high->peak_utc-120.;
+    require(during>high->start_utc,"fixture needs a sufficiently long rising pass");
+    auto current_window=window;
+    current_window.prefer_current=true;
+    current_window.launch_slack_seconds=15;
+    auto centered_window=current_window;
+    centered_window.prefer_current=false;
+    for(const auto kind:{SatelliteSchedule::simulated,SatelliteSchedule::conditional}) {
+        const auto centered=plan_transfer(orbit,centered_window,station,peer,settings,during,6,2,{},kind);
+        const auto current=plan_transfer(orbit,current_window,station,peer,settings,during,6,2,{},kind);
+        require(centered&&current&&current->start_utc>=during&&
+                current->start_utc-during<=std::chrono::duration<double>(
+                    current->link.plan.profile.utc_opening_period()).count()+.001&&
+                current->start_utc<centered->start_utc,"visible pass did not use earliest opening");
+        const auto before=plan_transfer(orbit,current_window,station,peer,settings,t,6,2,{},kind);
+        const auto future=plan_transfer(orbit,centered_window,station,peer,settings,t,6,2,{},kind);
+        require(before&&future&&before->opening==future->opening,"future pass changed with current preference");
+    }
+    require(!plan_transfer(orbit,current_window,station,peer,settings,high->end_utc-.01,6,2),
+            "current preference ignored loss of signal");
+    current_window.launch_slack_seconds=high->end_utc-during+1;
+    require(!plan_transfer(orbit,current_window,station,peer,settings,during,6,2,{},SatelliteSchedule::conditional),
+            "current preference ignored launch slack");
+    current_window.launch_slack_seconds=0;
+    require(!plan_transfer(orbit,current_window,station,{-30,82},settings,during,6,2),
+            "current preference ignored remote horizon");
+    delayed_window.launch_slack_seconds=high->end_utc-high->start_utc+1;
+    require(!plan_transfer(orbit,delayed_window,station,peer,settings,t,6,2,{},SatelliteSchedule::conditional),
+            "launch slack exceeded the pass");
+    delayed_window.launch_slack_seconds=std::numeric_limits<double>::quiet_NaN();
+    require(!plan_transfer(orbit,delayed_window,station,peer,settings,t,6,2,{},SatelliteSchedule::conditional),
+            "invalid launch slack accepted");
     require(!plan_transfer(orbit,window,station,peer,settings,high->end_utc-.01,6,2),"crossed loss of signal");
     require(!plan_transfer(orbit,window,station,peer,settings,t,10000,2),"very long payload fitted");
     require(!plan_transfer(orbit,window,station,{-30,82},settings,t,6,2),"ignored remote horizon");

@@ -215,10 +215,34 @@ void reserve_utc_transmit_address(const Profile& profile, const Bytes& fingerpri
 // The provider's lead starts at the first PCM frame. DATA starts on its
 // profile's UTC opening grid after any Helper lead. Its physical time
 // supplies the key address for each contiguous word.
+UtcTime transmit_window_end(const Profile& profile, UtcTime data_start, std::uint64_t address,
+                            std::size_t words, unsigned quiet, std::size_t helper_tail) {
+    using namespace std::chrono;
+    if (quiet > 2 || words > std::numeric_limits<std::size_t>::max() - quiet)
+        throw Error("Invalid Matrix scheduled quiet interval.");
+    const auto samples = profile.word_offset(address, words + quiet);
+    const auto period = profile.iq_sample_period_ns();
+    if (data_start < UtcTime{} || !period)
+        throw Error("Invalid Matrix scheduled UTC opening.");
+    const auto available = static_cast<std::uint64_t>((UtcTime::max() - data_start).count() / period);
+    if (samples > available || helper_tail > available - samples)
+        throw Error("Matrix scheduled transmission exceeds the UTC address range.");
+    return data_start + nanoseconds(static_cast<nanoseconds::rep>(samples + helper_tail) * period);
+}
+
+void check_transmit_window(const TransmitWindow& window, const Profile& profile, UtcTime first_pcm,
+                           UtcTime data_start, std::uint64_t address, std::size_t words, std::size_t tail) {
+    if (window.earliest < UtcTime{} || window.latest_end <= window.earliest ||
+        first_pcm < window.earliest || first_pcm > data_start ||
+        transmit_window_end(profile, data_start, address, words, window.quiet_slots, tail) > window.latest_end)
+        throw Error("Matrix transmission no longer fits its scheduled satellite window.");
+}
+
 template<class Prepare>
 void schedule_utc_transmission(const Profile& profile, const Crypto* reusable_key, std::size_t word_count,
                                std::size_t helper_lead, std::stop_token stop, Prepare&& prepare,
-                               const std::shared_ptr<const StreamReservationOwner>& owner = {}) {
+                               const std::shared_ptr<const StreamReservationOwner>& owner = {},
+                               const TransmitWindow* window = nullptr, std::size_t helper_tail = 0) {
     using namespace std::chrono;
     constexpr auto handoff_slack = milliseconds(50);
     // A fresh, private key per noise playback can never be scheduled again.
@@ -249,6 +273,8 @@ void schedule_utc_transmission(const Profile& profile, const Crypto* reusable_ke
         const auto first_pcm = data_start - helper_duration;
         const auto data_end = data_start + nanoseconds(static_cast<nanoseconds::rep>(samples) *
                                                        profile.iq_sample_period_ns());
+        if (window)
+            check_transmit_window(*window, profile, first_pcm, data_start, address, word_count, helper_tail);
         const auto began = steady_clock::now();
         prepare(address, utc_opening_address(data_start, profile));
         preparation = std::max(preparation, ceil<nanoseconds>(steady_clock::now() - began) + handoff_slack);
@@ -1304,6 +1330,23 @@ namespace {
 // before a scope observer or lookahead worker can delay shutdown.
 class PlaybackGate {
     bool armed_ = false, finished_ = false;
+    std::optional<UtcTime> wall_anchor_;
+    std::chrono::steady_clock::time_point steady_anchor_{}, last_block_{};
+    bool have_block_ = false;
+    static UtcTime wall_now() {
+        return std::chrono::time_point_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now());
+    }
+    void check_clock(bool block) {
+        if (!power.window || !wall_anchor_) return;
+        using namespace std::chrono;
+        const auto wall = wall_now();
+        const auto steady = steady_clock::now();
+        const auto drift = (wall - *wall_anchor_) - duration_cast<nanoseconds>(steady - steady_anchor_);
+        if (abs(drift) > seconds(1) || wall >= power.window->latest_end ||
+            (block && have_block_ && steady - last_block_ > seconds(3)))
+            throw Error("Matrix scheduled playback lost its UTC window or audio clock.");
+        if (block) { have_block_ = true; last_block_ = steady; }
+    }
     void finish() {
         if (!std::exchange(finished_, true) && power.finish) power.finish();
     }
@@ -1316,14 +1359,17 @@ public:
     PlaybackGate(const PlaybackGate&) = delete;
     ~PlaybackGate() { cleanup(); }
 
-    void ready(const Profile& profile, std::size_t helper_lead, std::stop_token stop) {
-        if (!power.ready) return;
+    void ready(const Profile& profile, std::size_t helper_lead, std::stop_token stop,
+               std::size_t words, bool noise, std::size_t helper_tail = 0) {
+        using namespace std::chrono;
+        if (power.window && (noise || profile.address_mode != AddressMode::utc || !words))
+            throw Error("Matrix scheduled transmission requires a finite UTC message.");
+        if (!power.ready && !power.window) return;
         if (armed_) throw Error("Matrix audio output was reopened during transmission.");
-        if (profile.address_mode == AddressMode::utc && audio::minimum_lead_seconds() == 0.) {
+        if (power.ready && profile.address_mode == AddressMode::utc && audio::minimum_lead_seconds() == 0.) {
             // Raw PCM providers wait synchronously for the opening. Approach
             // it unkeyed. The actual calendar and reservation are selected
             // after readiness, since manual keying may take much longer.
-            using namespace std::chrono;
             const auto target = time_point_cast<nanoseconds>(system_clock::now()) +
                 nanoseconds(helper_lead * profile.iq_sample_period_ns()) + milliseconds(500);
             auto delay = utc_data_start_at_or_after(target, profile) - target;
@@ -1333,9 +1379,32 @@ public:
                 delay -= step;
             }
         }
+        const auto preflight = [&] {
+            if (!power.window) return;
+            const auto now = wall_now();
+            const auto& window = *power.window;
+            if (now < window.earliest)
+                throw Error("Matrix scheduled transmission has not reached its satellite window.");
+            const auto helper = nanoseconds(helper_lead * profile.iq_sample_period_ns());
+            const auto lead = ceil<nanoseconds>(duration<double>(audio::minimum_lead_seconds())) + milliseconds(50);
+            if (now < UtcTime{} || lead < nanoseconds::zero() || helper < nanoseconds::zero() ||
+                lead + helper > UtcTime::max() - now)
+                throw Error("Invalid Matrix scheduled UTC window.");
+            const auto data_start = utc_data_start_at_or_after(now + lead + helper, profile);
+            check_transmit_window(window, profile, data_start - helper, data_start,
+                                  utc_transmit_word_address(profile, data_start, 0), words, helper_tail);
+        };
+        preflight();
+        if (power.window) {
+            wall_anchor_ = wall_now();
+            steady_anchor_ = steady_clock::now();
+        }
+        if (!power.ready) { armed_ = true; return; }
         if (stop.stop_requested() || !power.ready(stop) || stop.stop_requested())
             throw Error("Matrix transmitter did not confirm readiness.");
         armed_ = true;
+        check_clock(false);
+        preflight();
     }
 
     template<class Render, class Format>
@@ -1351,6 +1420,7 @@ public:
                 // observer must not send a stale block after losing control.
                 if (count && power.heartbeat && (stop.stop_requested() || !power.heartbeat()))
                     throw Error("Matrix transmitter lost readiness during playback.");
+                if (count) check_clock(true);
                 return count;
             }, stop, std::forward<Format>(format), gain, audio::ChannelMode::left_mono);
         } catch (...) {
@@ -1525,10 +1595,10 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
             if (format.logical_rate != audio_sample_rate ||
                 low_edge < 175 || format.usable_passband_hz < high_edge)
                 throw Error("Selected audio device cannot pass the configured Matrix transmit band");
-            gate.ready(profile, 0, stop);
+            gate.ready(profile, 0, stop, payloads.size(), noise);
             if (use_utc)
                 schedule_utc_transmission(profile, noise ? nullptr : &key, noise ? 1 : payloads.size(), 0, stop,
-                                          prepare, reservation_owner);
+                                          prepare, reservation_owner, courtesy.window ? &*courtesy.window : nullptr);
             if (playback_carrier && format.usable_passband_hz < playback_carrier->high_hz())
                 throw Error("Selected audio device cannot pass the configured Matrix carrier band");
             if (use_utc) publish_schedule();
@@ -2168,9 +2238,11 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
                 report.status = "Selected audio output cannot pass the configured Matrix transmit band.";
                 throw Error(report.status);
             }
-            gate.ready(profile, helper_lead, stop);
+            const auto helper_tail = power.helper ? power.helper->tail_samples() : 0;
+            gate.ready(profile, helper_lead, stop, payloads.size(), noise, helper_tail);
             if (use_utc) {
-                schedule_utc_transmission(profile, noise ? nullptr : &key, payloads.size(), helper_lead, stop, prepare);
+                schedule_utc_transmission(profile, noise ? nullptr : &key, payloads.size(), helper_lead, stop, prepare,
+                                          {}, courtesy.window ? &*courtesy.window : nullptr, helper_tail);
                 publish_schedule();
             }
             report.supported = true;

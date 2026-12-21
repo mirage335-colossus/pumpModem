@@ -1,5 +1,6 @@
 #include "../src/gui/matrix/controller.hpp"
 #include "datapump/audio.hpp"
+#include "datapump/utc_timing.hpp"
 #include "../src/gui/matrix/satellite_panel.hpp"
 #include "fixture_satellite_radio.hpp"
 #include <array>
@@ -24,7 +25,9 @@ using datapump::satellite::fixture::FakeRadio;
 using datapump::satellite::fixture::LocalRadio;
 std::shared_ptr<FakeRadio> tx_radio;
 bool reject_open=false;
-unsigned nonzero_blocks=0;
+std::atomic<unsigned> nonzero_blocks{};
+std::atomic<bool> fixture_usb_available{true};
+std::atomic<unsigned> fixture_discoveries{};
 bool keyed() {
     std::lock_guard lock(tx_radio->mutex);
     return tx_radio->keyed!=0;
@@ -40,7 +43,10 @@ void wait_for(datapump::gui::matrix_ui::Controller& controller,Predicate predica
         if(predicate())return;
         std::this_thread::sleep_for(20ms);
     }
-    throw std::runtime_error(message);
+    throw std::runtime_error(std::string(message)+" · "+controller.field(F::matrix_status).text+
+        " / "+controller.field(F::satellite_status).text+" / "+controller.field(F::matrix_operation_status).text+
+        " / capture opens "+std::to_string(opens.load())+", active "+std::to_string(active.load())+
+        ", unexpected "+std::to_string(unexpected_capture.load()));
 }
 }
 
@@ -53,6 +59,7 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
     if(!tx_radio||device!="fake-output")throw Error("Unexpected output in passive satellite test");
     check(!keyed(),"CI-V keyed before opening audio");
     if(reject_open)throw Error("Simulated playback failure");
+    detail::UtcPlaybackScope utc_scope(true);
     StreamFormat format;
     format.logical_rate=format.hardware_rate=rate;
     format.usable_passband_hz=rate/2.;
@@ -74,13 +81,40 @@ void playback(std::uint32_t rate,const std::string& device,const PlaybackCallbac
               std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options) {
     playback(rate,device,source,stop,std::move(format),1.0,channels);
 }
-void capture(std::uint32_t requested,const std::string&,const CaptureCallback& chunk,
+void capture(std::uint32_t requested,const std::string& device,const CaptureCallback& chunk,
              std::stop_token stop,StreamFormatCallback on_format,Options options) {
     ++opens;++active;
     struct Close {~Close(){--active;}} close;
-    if(requested!=48000||options.capture_rate_mode!=CaptureRateMode::native) {
+    // The survey consumes native PCM. Track Matrix requests dated PCM at
+    // its logical rate from the same USB sound card.
+    const auto mode=options.capture_timing?CaptureRateMode::logical:CaptureRateMode::native;
+    if(requested!=48000||options.capture_rate_mode!=mode||
+       (tx_radio&&device!="fake-output")||(options.capture_timing&&!tx_radio)) {
         ++unexpected_capture;
-        throw Error("Unexpected non-native satellite capture");
+        throw Error("Unexpected satellite capture format or endpoint");
+    }
+    if(options.capture_timing) {
+        StreamFormat format;
+        format.logical_rate=format.hardware_rate=requested;
+        format.usable_passband_hz=requested/2.;
+        format.capture_callback_may_block=true;
+        if(on_format)on_format(format);
+        constexpr std::size_t block=1024;
+        std::array<float,block> pcm{};
+        const auto utc=std::chrono::duration<long double>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        const auto start=std::chrono::steady_clock::now();
+        std::size_t cursor=0;
+        while(!stop.stop_requested()) {
+            options.capture_timing({utc+static_cast<long double>(cursor)/requested,
+                                    .0005,1./requested,TimingQuality::bounded});
+            if(options.capture_monitor)options.capture_monitor(pcm,requested);
+            if(!chunk(pcm))return;
+            cursor+=block;
+            std::this_thread::sleep_until(start+std::chrono::duration<double>(
+                static_cast<double>(cursor)/requested));
+        }
+        return;
     }
     StreamFormat format;
     format.logical_rate=format.hardware_rate=8000;
@@ -104,6 +138,195 @@ void capture(std::uint32_t requested,const std::string&,const CaptureCallback& c
 }
 
 namespace {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+enum class ClickStart { connecting, listening, tracking };
+
+void one_click_live_message(ClickStart start) {
+    using namespace datapump;
+    using namespace datapump::satellite;
+    using namespace datapump::gui::matrix_ui;
+    tx_radio=std::make_shared<FakeRadio>();
+    fixture_usb_available=start!=ClickStart::connecting;
+    fixture_discoveries=0;
+    nonzero_blocks=0;
+    const auto initial_outputs=output_attempts.load();
+    auto hardware=std::make_shared<SatelliteHardware>();
+    hardware->monitor=std::make_shared<Monitor>([]{
+        return std::make_unique<LocalRadio>(tx_radio);
+    });
+    hardware->discover=[](std::string_view,std::string_view) {
+        ++fixture_discoveries;
+        if(!fixture_usb_available.load())return Ic7100Usb{.error="Fixture USB is disconnected"};
+        return Ic7100Usb{.port="fake-port",.pcm="fake-output",.serial="fixture",.generation="1"};
+    };
+    hardware->playback=[](const Ic7100Usb& usb) {
+        check(usb.port=="fake-port"&&usb.pcm=="fake-output","Unexpected USB mixer endpoint");
+        return Ic7100Playback{.description="Fixture USB mixer"};
+    };
+    const auto utc=std::chrono::duration<double>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto elements=builtin_elements().at(44909);
+    const auto point=Orbit(elements.line1,elements.line2).at(utc+5.,{});
+    check(point.has_value(),"No RS-44 fixture geometry");
+    Controller controller([]{return true;},[]{return Crypto::amateur();},false,{},{},hardware);
+    controller.selected(true);
+    controller.satellite_page(true);
+    controller.toggle(F::matrix_gpu,false);
+    controller.edit(F::satellite_latitude,std::to_string(point->latitude_deg));
+    controller.edit(F::satellite_longitude,std::to_string(point->longitude_deg));
+    controller.activate(C::satellite_set_site);
+    controller.select(F::satellite_target,"mode-0");
+    controller.select(F::satellite_gain,"0");
+    controller.select(F::satellite_margin,"8");
+    controller.edit(F::matrix_message_text,"e");
+    const auto report=[&] {
+        return controller.field(F::matrix_status).text+" / "+controller.field(F::satellite_status).text;
+    };
+    const auto require=[&](bool ok,const char* message) {
+        if(!ok)throw std::runtime_error(std::string(message)+" · "+report());
+    };
+    require(controller.field(F::satellite_operation).selected=="listen",
+            "Satellite did not start in Listen only");
+    if(start!=ClickStart::connecting) {
+        wait_for(controller,[&]{return active!=0;},"IC-7100 survey never opened");
+        if(start==ClickStart::tracking) {
+            controller.select(F::satellite_operation,"track");
+            wait_for(controller,[&]{return controller.listening();},"Track Matrix never started receiving");
+        }
+    }
+    require(controller.enabled(C::matrix_run_operation),"Transmit unavailable before the click");
+    require(fixture_discoveries>0&&!keyed()&&!tx_radio->key_entered&&output_attempts==initial_outputs,
+            "Listening keyed the radio");
+    controller.activate(C::matrix_run_operation);
+    require(controller.field(F::satellite_operation).selected=="track",
+            "Transmit did not select Track Matrix");
+    require(controller.field(F::satellite_ptt).selected=="auto","Default PTT is not Auto");
+    if(start==ClickStart::connecting) {
+        for(int i=0;i<3;++i) {
+            controller.poll(true);
+            std::this_thread::sleep_for(20ms);
+        }
+        require(!keyed()&&!tx_radio->key_entered&&output_attempts==initial_outputs,
+                "Radio keyed before USB became available");
+        fixture_usb_available=true;
+    }
+    const auto expected=start==ClickStart::tracking?"track":"listen";
+    wait_for(controller,[&] {
+        return tx_radio->key_entered.load()&&!controller.transmitting()&&
+               controller.field(F::satellite_operation).selected==expected;
+    },"One-click transmission did not complete");
+    require(output_attempts==initial_outputs+1&&nonzero_blocks>0&&!keyed(),
+            "One-click message did not play once and return to RX");
+    for(int i=0;i<5;++i)controller.poll(true);
+    require(output_attempts==initial_outputs+1&&!keyed(),"Message was transmitted twice");
+    require(!unexpected_capture,"Capture used the wrong format or audio endpoint");
+    controller.select(F::satellite_operation,"track");
+    require(controller.enabled(C::matrix_run_operation)&&!keyed(),
+            "Track Matrix did not offer unkeyed Transmit");
+    controller.activate(C::matrix_run_operation);
+    require(controller.enabled(C::matrix_cancel)&&!controller.enabled(C::matrix_run_operation)&&
+            controller.field(F::satellite_operation).selected=="track",
+            "Transmit from Track Matrix did not reserve the message");
+    controller.activate(C::matrix_cancel);
+    require(controller.field(F::satellite_operation).selected=="track"&&
+            output_attempts==initial_outputs+1&&!keyed(),
+            "Cancel changed explicit tracking or sent another message");
+    controller.select(F::satellite_ptt,"manual");
+    controller.select(F::satellite_operation,"listen");
+    controller.select(F::satellite_operation,"track");
+    require(controller.field(F::satellite_ptt).selected=="manual"&&!keyed(),
+            "Explicit manual PTT did not survive the tracking transition");
+    controller.close();
+    wait_for(controller,[&]{return controller.ready_to_close()&&active==0;},
+             "One-click session failed to close");
+    tx_radio.reset();
+}
+#endif
+
+void scheduled_live_panel() {
+    using namespace datapump;
+    using namespace datapump::satellite;
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<std::size_t>(f)];};
+    tx_radio=std::make_shared<FakeRadio>();
+    auto owner=std::make_shared<Monitor>([]{return std::make_unique<LocalRadio>(tx_radio);});
+    gui::matrix_ui::SatellitePanel panel(fields,{.monitor=owner});
+    get(F::matrix_source).selected="live";
+    const auto elements=builtin_elements().at(44909);
+    const Orbit orbit(elements.line1,elements.line2);
+    const double epoch=orbit.epoch_utc();
+    const auto point=orbit.at(epoch,{});
+    check(point.has_value(),"missing scheduled test geometry");
+    const auto armed_at=epoch-1800.;
+    const auto below=orbit.at(armed_at,{point->latitude_deg,point->longitude_deg});
+    check(below&&below->elevation_deg<0,"fixture needs a future pass below the horizon");
+    panel.poll(armed_at-1,true,true,false);
+    get(F::satellite_latitude).text=std::to_string(point->latitude_deg);
+    get(F::satellite_longitude).text=std::to_string(point->longitude_deg);
+    get(F::satellite_serial).text="test-memory-radio";
+    check(panel.activate(C::satellite_set_site),"scheduled station not applied");
+    panel.select(F::satellite_target,"mode-0");
+    panel.select(F::satellite_operation,"track");
+    panel.select(F::satellite_gain,"0");
+    panel.select(F::satellite_margin,"8");
+    panel.poll(armed_at,true,true,false);
+    check(panel.select(F::satellite_ptt,"civ"),"scheduled CI-V choice unavailable");
+    check(panel.queue_live(armed_at,2,matrix::default_quiet_slots,{},true),"no automatic future live pass");
+    const auto* plan=panel.live_transfer();
+    check(plan&&plan->start_utc>armed_at+1200&&!panel.ready(),"live transfer did not wait for future visibility");
+    const double opening=plan->start_utc;
+    const double expiry=plan->latest_end_utc;
+    check(!panel.live_transfer_valid(opening-1)&&!panel.live_transfer_valid(expiry+1),
+          "live pass accepted an early or expired launch");
+    panel.poll(armed_at+1,true,true,false);
+    check(panel.channel().has_value()&&panel.effective_watts().has_value()&&!keyed()&&!tx_radio->key_entered,
+          "waiting live pass did not configure unkeyed channel and power");
+    panel.commit_link(panel.channel());
+    auto wait_tuned=[&] {
+        const auto deadline=std::chrono::steady_clock::now()+3s;
+        while(std::chrono::steady_clock::now()<deadline) {
+            if(panel.effective_watts()&&owner->power_ready(plan->index,*panel.effective_watts()))return;
+            std::this_thread::sleep_for(5ms);
+        }
+        throw std::runtime_error("scheduled radio did not verify its tuned power");
+    };
+    panel.poll(opening-10,true,true,false);
+    panel.commit_link(panel.channel());
+    panel.poll(opening-9,true,true,false);
+    wait_tuned();
+    FakeRadio::Bytes prior_frequency;
+    {
+        std::lock_guard lock(tx_radio->mutex);
+        prior_frequency=tx_radio->frequency[0];
+    }
+    panel.poll(opening+.3,true,true,false);
+    wait_tuned();
+    {
+        std::lock_guard lock(tx_radio->mutex);
+        check(tx_radio->frequency[0]!=prior_frequency,"scheduled Doppler did not follow the pass");
+    }
+    check(panel.live_transfer_valid(opening+.3),"scheduled live pass rejected at opening");
+    check(panel.effective_watts().has_value()&&panel.begin_transmit(*panel.effective_watts())&&!keyed(),
+          "scheduled live handoff could not arm unkeyed radio");
+    auto power=panel.transmit_power();
+    check(power.ready&&power.ready({})&&keyed()&&power.heartbeat&&power.heartbeat(),
+          "scheduled CI-V handoff did not key the verified radio");
+    {
+        std::lock_guard lock(tx_radio->mutex);
+        check(tx_radio->split==1,"scheduled satellite did not configure split");
+    }
+    power.finish();
+    check(panel.end_transmit().empty()&&!keyed(),"scheduled handoff did not return to RX");
+    panel.finish_transfer("Scheduled test complete");
+    check(!panel.pending()&&!panel.live_transfer(),"completed live pass remained armed");
+    check(panel.queue_live(expiry+30,1,matrix::default_quiet_slots),"could not queue a second pass");
+    panel.finish_transfer("Scheduled test cancelled");
+    check(!panel.pending()&&!keyed(),"cancelled live pass remained armed");
+    panel.stop();
+    check(!keyed()&&tx_radio->split==0,"scheduled pass left radio keyed or split");
+    tx_radio.reset();
+}
+
 void controlled_playback() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -112,7 +335,7 @@ void controlled_playback() {
     auto get=[&](F f)->ui::FieldState& {return fields[static_cast<std::size_t>(f)];};
     tx_radio=std::make_shared<FakeRadio>();
     auto owner=std::make_shared<Monitor>([]{return std::make_unique<LocalRadio>(tx_radio);});
-    gui::matrix_ui::SatellitePanel panel(fields,owner);
+    gui::matrix_ui::SatellitePanel panel(fields,{.monitor=owner});
     get(F::matrix_source).selected="live";
     const auto elements=builtin_elements().at(44909);
     const auto epoch=Orbit(elements.line1,elements.line2).epoch_utc();
@@ -213,6 +436,12 @@ int main() {
         check(controller.ready_to_close()&&active==0&&output_attempts==0&&unexpected_capture==0,
               "passive survey did not close cleanly");
         controlled_playback();
+        scheduled_live_panel();
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        one_click_live_message(ClickStart::connecting);
+        one_click_live_message(ClickStart::listening);
+        one_click_live_message(ClickStart::tracking);
+#endif
         std::cout<<"Satellite passive and controlled playback integration passed\n";
     } catch(const std::exception& e) {
         std::cerr<<e.what()<<'\n';return 1;

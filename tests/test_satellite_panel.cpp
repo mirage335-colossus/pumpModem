@@ -212,9 +212,10 @@ void model() {
           "wrong downlink "+status);
     panel.poll(utc+1,true,true,false);
     check(status.find("Automatic tuning paused")!=std::string::npos,"tuned before Matrix accepted the link");
-    check(get(F::satellite_ptt).enabled&&get(F::satellite_ptt).selected=="manual"&&
-          panel.select(F::satellite_ptt,"civ")&&!panel.transmit_power().ready,
-          "direct TX requires explicit keying choice plus verified hardware");
+    check(get(F::satellite_ptt).enabled&&get(F::satellite_ptt).selected=="auto"&&
+          panel.automatic_ptt()&&!panel.automatic_ptt(true)&&
+          panel.select(F::satellite_ptt,"civ")&&panel.automatic_ptt()&&panel.automatic_ptt(true)&&
+          !panel.transmit_power().ready,"incorrect Auto or CI-V keying policy before radio verification");
     panel.commit_link(panel.channel());
     panel.poll(utc+2,true,true,false,18.75);
     check(status.find("site error alone may exceed search")!=std::string::npos,
@@ -575,9 +576,19 @@ void listening_forecast() {
           !panel.transmit_power().ready,"passive survey armed PTT");
     panel.select(F::satellite_operation,"track");
     panel.poll(1797821641,true,true,false);
+    check(panel.select(F::satellite_ptt,"manual")&&!panel.automatic_ptt()&&!panel.automatic_ptt(true),"manual PTT not selected");
+    panel.select(F::satellite_operation,"listen");
+    panel.poll(1797821642,true,true,false);
+    panel.select(F::satellite_operation,"track");
+    panel.poll(1797821643,true,true,false);
+    check(get(F::satellite_ptt).selected=="manual"&&!panel.automatic_ptt(),"manual PTT lost on Track transition");
+    panel.stop();
+    check(get(F::satellite_ptt).selected=="manual","manual PTT lost on handoff");
+    panel.select(F::satellite_operation,"track");
+    panel.poll(1797821644,true,true,false);
     check(panel.select(F::satellite_ptt,"civ"),"missing opt-in PTT for controlled TX");
     panel.stop();
-    check(get(F::satellite_ptt).selected=="manual","PTT opt-in survived radio handoff");
+    check(get(F::satellite_ptt).selected=="auto","noise PTT opt-in survived radio handoff");
 }
 const ui::Control& action(C command,P page=P::matrix_satellite) {
     for(const auto& c:ui::console_screen())if(c.command==command&&c.page==page)return c;
@@ -687,13 +698,16 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     if(reduced)session.select(F::satellite_courtesy,"10");
     session.select(F::satellite_speed,"1000");
     session.edit(F::matrix_message_text,"Hi");
+    session.select(F::satellite_operation,"listen");
     session.select(F::satellite_peer,"Sydney");
     session.activate(C::matrix_run_operation);
     const auto report=[&]{return session.field(F::satellite_status).text+" "+session.field(F::matrix_status).text;};
-    check(report().find("No shared pass")!=std::string::npos&&!session.active(),"impossible path ran "+report());
+    check(report().find("No shared pass")!=std::string::npos&&!session.active()&&
+          session.field(F::satellite_operation).selected=="listen","impossible path ran or lost Listen "+report());
     session.select(F::satellite_peer,"nearby");
     session.activate(C::matrix_run_operation);
-    check(session.enabled(C::matrix_cancel)&&!session.enabled(C::matrix_run_operation)&&
+    check(session.field(F::satellite_operation).selected=="track"&&
+          session.enabled(C::matrix_cancel)&&!session.enabled(C::matrix_run_operation)&&
           report().find("Waiting for shared pass")!=std::string::npos,"no wait "+report());
     for(const auto& [field,value]:{std::pair{F::satellite_relay_gain,"10"},
           {F::satellite_relay_noise,"6"},{F::satellite_relay_output,"25"},{F::satellite_relay_load,"90"},
@@ -703,13 +717,15 @@ void scheduled_contact(bool automatic,bool reduced=false) {
         check(session.field(field).selected==before,"queued transfer accepted a relay model change");
     }
     session.activate(C::matrix_cancel);
-    check(!session.active()&&!session.enabled(C::matrix_cancel),"cancel left a pending simulation");
+    check(!session.active()&&!session.enabled(C::matrix_cancel)&&session.field(F::satellite_operation).selected=="listen",
+          "Cancel did not return to Listen");
     session.activate(C::matrix_run_operation);
     session.satellite_page(false);
     check(!session.active()&&!session.enabled(C::matrix_cancel),"switching page left a pending simulation");
     session.satellite_page(true);
-    session.select(F::satellite_operation,"preview");
+    if(automatic)session.select(F::satellite_operation,"track");
     session.activate(C::matrix_run_operation);
+    check(session.field(F::satellite_operation).selected=="track","Run did not track the simulated pass");
     check(report().find("Waiting for shared pass")!=std::string::npos,"no second wait "+report());
     if(reduced)check(report().find("TX courtesy 10%")!=std::string::npos,"queued TX lost courtesy "+report());
     for(int tick=0;tick<120&&session.command_label(C::matrix_run_operation)=="Scheduled";++tick) {
@@ -721,6 +737,7 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     }
     wall+=.2;session.poll(true);
     check(!session.active()&&device_requests==0,"scheduled run timed out or acquired audio "+report());
+    check(session.field(F::satellite_operation).selected==(automatic?"track":"listen"),"lost prior satellite mode after simulation");
     check(report().find("Recorded pass")!=std::string::npos&&report().find("failed")==std::string::npos&&
           report().find("cancelled")==std::string::npos,"native path failed "+report());
     check(session.field(F::matrix_console_status).text.find("Sim 2/2 words · closed")!=std::string::npos,
@@ -902,6 +919,9 @@ void application() {
         return c.page==P::matrix_satellite&&c.bitmap==ui::Bitmap::matrix_waterfall;
     });
     check(waterfall!=ui::console_screen().end()&&app.control(*waterfall).visible,"missing inline waterfall");
+    const auto& schedule=action(C::satellite_schedule);
+    check(app.control(schedule).visible&&!app.control(schedule).enabled&&app.control(schedule).label=="Schedule TX",
+          "live pass scheduling should be visible and disarmed in simulation");
     const auto& survey=action(C::satellite_listen);
     check(app.control(survey).visible&&app.control(survey).enabled&&app.control(survey).label=="Stop listening"&&
           app.field(F::satellite_operation).selected=="listen"&&app.control(control(F::satellite_speed)).enabled,"missing passive simulation controls");

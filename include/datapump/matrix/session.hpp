@@ -40,6 +40,13 @@ constexpr double average_fraction(AveragePower power) {
     throw std::invalid_argument("Invalid Matrix average power");
 }
 
+// Optional bounds for a single committed transmission, in absolute UTC.
+struct TransmitWindow {
+    UtcTime earliest, latest_end;
+    // Silence needed to score physical message completion is included in
+    // the window, even though playback itself ends after the final word.
+    unsigned quiet_slots = 0;
+};
 // The GUI updates the optional live power setting from geometry. Audio
 // never owns an orbit or UI.
 struct TransmitPower {
@@ -53,6 +60,7 @@ struct TransmitPower {
     std::function<bool(std::stop_token)> ready;
     std::function<bool()> heartbeat;
     std::function<void()> finish;
+    std::optional<TransmitWindow> window;
     TransmitPower(AveragePower level = AveragePower::full) : fixed(level) {}
     explicit TransmitPower(std::shared_ptr<const std::atomic<AveragePower>> live)
         : fixed(AveragePower::full), automatic(std::move(live)) {}

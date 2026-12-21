@@ -13,6 +13,10 @@ struct SatelliteOpportunity {
     // Borrowed only during the synchronous forecast. Includes disabled modes.
     const std::map<int,satellite::Orbit>* courtesy_orbits=nullptr;
     const std::map<int,satellite::Adjustment>* courtesy_adjustments=nullptr;
+    // Live callers may reserve extra time for audio preparation and manual PTT.
+    double launch_slack_seconds=0;
+    // Prefer an immediate aligned opening within an already visible pass.
+    bool prefer_current=false;
 };
 // Conditional planning assumes the selected relay is available. Its actual
 // operational state must be confirmed separately from visibility or budget.
@@ -29,6 +33,8 @@ struct SatelliteTransfer {
     std::vector<matrix::SimulationFrequency> frequencies{};
     std::optional<satellite::CourtesyOverlap> affected{};
     std::vector<matrix::SimulationInterval> full_drive_intervals{};
+    // Hard end of the forecast interval, including any live launch slack.
+    double latest_end_utc=0;
 };
 // Minimum quantized automatic uplink target over the remaining predicted
 // pass, including any sampled closest-approach root. Zero is unachievable.

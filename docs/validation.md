@@ -58,6 +58,58 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Scheduled live satellite messages, 21 December 2026 UTC
+
+[Transmit and Schedule TX](matrix-satellite.md#schedule-a-live-message-for-a-future-pass)
+each arm one message for this session. The [pass planner tests](../tests/test_satellite_transfer.cpp)
+check that the complete train plus launch allowance fits, including rejection
+of oversized and invalid allowances. The primary action prefers a fitting
+window now and can still use a later pass. [Panel coverage](../tests/test_satellite_panel.cpp)
+checks that **Run simulation** shows tracking, restores the prior operation
+on failure, cancellation and completion, and keeps live scheduling disabled.
+
+The [controller fixture](../tests/test_gui_matrix_duplex.cpp) places a test
+station under the propagated RS-44 track. It advances the pass clock and uses
+the native UTC addressing and fake PCM provider on the real system clock.
+It checks frozen text, source and exclusive TX, cancellation, Console handoff,
+clock rollback, a missed opening, RX while waiting, failed output without retry,
+slow capture release, nonzero scheduled playback exactly once and RX restart.
+The [fake CI-V radio](../tests/test_satellite_live.cpp) separately exercises
+unkeyed tracking, split, changing dials, verified power, keying, heartbeat and RX
+return. The Linux controller fixture tests the primary **Transmit** button
+with three initial states. USB arrives after the click, a survey is already
+capturing, or Track Matrix is already receiving. Each case requires one
+nonzero playback through the paired device, with automatic PTT only after
+output setup, RX on completion and restoration of the original operation.
+A second request followed by cancellation keeps explicit Track Matrix
+selected. Manual PTT survives an operation change. The fake audio provider
+initially rejected Matrix's timestamped logical-rate input by requiring
+the survey's native format on both paths. It now checks each separately.
+
+The future-pass fixture uses the primary action's planning preference 30
+minutes before overhead with RS-44 below the horizon. The initial fixture
+near culmination at 18 dBi offered no fit. At 0 dBi the same overhead
+geometry admitted a controllable setting. The timing comparison uses equal
+launch allowances for both planner choices.
+The minimum radio step and drive limits remain in effect.
+
+[Native playback tests](../tests/test_matrix_audio.cpp) cover direct and
+calibrated paths, early, late and undersized windows, changed lead after
+readiness and rejection of continuous noise or ordinal timing. The physical
+station was not keyed for this check. The tests do not measure RF, verify
+actual relay service or demonstrate remote reception.
+
+The original **Schedule TX** checks passed 28/28 contract, 39/39 Matrix
+and 44/44 overlapping GUI and satellite tests. The one-click change built
+the native GUI with offline boundary checks and passed 28/28 contract
+checks. The first Matrix run passed 38/39. The unshifted 40.96 s word in
+`matrix_simulation_replay` missed at reserve with propagation seed 15891.
+The unchanged full replay passed in isolation. This is a [documented
+fresh-noise case](matrix-modem.md#checks-of-calculated-link-settings)
+on the independent simulation path. No receiver thresholds were changed.
+After the final PTT policy and fixture changes, all 44 overlapping GUI
+and satellite checks passed, including the three IC-7100 start conditions.
+
 ## Satellite field integration and restart, 21 December 2026 UTC
 
 The [streaming CW check](../tests/test_satellite_cw.cpp) uses both retained

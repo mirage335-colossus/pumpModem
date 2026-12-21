@@ -129,6 +129,7 @@ struct Application::Impl {
     bool auxiliary_active() const {return fast_controller.active()||legacy_controller.using_device()||matrix_controller.active();}
     bool matrix_key_controls_available() const {
         return matrix_selected()&&!fast_controller.active()&&!legacy_controller.active()&&
+            !matrix_controller.satellite_owns(ui::Field::matrix_key)&&
             !matrix_controller.transmitting()&&(!matrix_controller.active()||matrix_controller.listening());
     }
     ui::FieldState matrix_security{.options={{"amateur","Public Amateur"},{"private","Private keyfile"}}};
