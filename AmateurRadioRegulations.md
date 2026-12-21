@@ -204,6 +204,18 @@ No one is going to be happy to find an unexpectedly strong tone in the neighborh
 
 
 
+# Morse for Aural vs Automatic Reception
+
+By design, the Morse code features included send messages with the audible clarity and variety of other keyers, and receive messages sent by other keyers, including straight key. Participants using the Morse code radiotelegraphy features can choose whether to use keyboard, text, and waterfall plot, with audiable output, or to use a keyer and speaker, or a combination of those.
+
+This is to increase the accessibility of specifically using Morse code to communicate with people who, in some situation or other, may not be able to send any other communications.
+
+Morse code remains the best, widely established, in a good way, 'dumb', signaling, requiring only the strict minimum of communicatons resources: something someone can do, and stop doing, repeatedly, that can be observed.
+
+That can be lifesaving, and this software is meant to make that practical for those who reasonably do not have the time to practice recognizing the tone patterns or adequate use of a keyer, etc.
+
+
+
 # Spread-Spectrum
 
 Spread-Spectrum carries some restrictions for US Part 97 amateur radio operators - 10W PEP, frequency at or above the 1.25 222MHz band.

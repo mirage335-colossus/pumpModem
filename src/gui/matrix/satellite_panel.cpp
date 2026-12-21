@@ -192,11 +192,15 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,std::shared_ptr<
     health.selected="typical";
     auto& callers=field(F::satellite_ft4_callers);
     callers.options={{"mixed","Sim FT4 · Mixed callers"},{"reference","Sim FT4 · Reference"},
-                     {"field","Sim FT4 · Field example"},{"strong","Sim FT4 · Strong caller"}};
+                     {"field","Sim FT4 · Field example"},{"strong","Sim FT4 · Strong caller"},
+                     {"four_watts","Sim FT4 · 4 W EIRP"}};
     callers.selected="mixed";callers.enabled=false;
     auto& relay_gain=field(F::satellite_relay_gain);
     for(int db:{-14,-10,-6,-3,0,3,6,7,10,13})
         relay_gain.options.push_back({std::to_string(db),(db>0?"+":"")+std::to_string(db)+" dB"});
+    relay_gain.options.push_back({"idle20","Idle noise −20 dB"});
+    relay_gain.options.push_back({"idle12","Idle noise −12 dB"});
+    relay_gain.options.push_back({"idle0","Idle noise 0 dB (stress)"});
     relay_gain.selected="0";
     auto& relay_noise=field(F::satellite_relay_noise);
     for(int db:{-3,0,3,6,10,14})
@@ -1001,7 +1005,11 @@ Site SatellitePanel::peer() const {
 RelayModel SatellitePanel::relay_model() const {
     if(field(F::matrix_source).selected!="simulation")return {};
     RelayModel model;
-    model.gain_delta_db=parse(field(F::satellite_relay_gain).selected,14,"relay gain change");
+    const auto& gain=field(F::satellite_relay_gain).selected;
+    if(gain=="idle20")model.gain_basis=RelayGainBasis::idle_minus20;
+    else if(gain=="idle12")model.gain_basis=RelayGainBasis::idle_minus12;
+    else if(gain=="idle0")model.gain_basis=RelayGainBasis::noise_limit;
+    else model.gain_delta_db=parse(gain,14,"relay gain change");
     model.noise_delta_db=parse(field(F::satellite_relay_noise).selected,14,"satellite noise change");
     model.output_fraction=parse(field(F::satellite_relay_output).selected,100,"shared output")/100.;
     const auto& load=field(F::satellite_relay_load).selected;
@@ -1032,25 +1040,29 @@ void SatellitePanel::update_relay_model(double utc) {
     }
     const auto payload=transponder(mode);
     out<<"Reference gain to EIRP "<<number(payload.gain_db(),1)<<" dB\n";
+    out<<"Chosen gain to EIRP "<<number(relay_gain_db(mode,payload,relay_model()),1)<<" dB\n";
+    std::ostringstream evidence;evidence.imbue(std::locale::classic());
+    evidence<<"Idle levels use nominal amplified passband noise relative to shared output. "
+            <<"Cross-relay examples are hypothetical.\n";
     if(mode.norad==7530)
-        out<<"AO-7 historical transfer point. Present gain and solar supply remain uncertain.\n";
+        evidence<<"AO-7 historical transfer point. Present gain and solar supply remain uncertain.\n";
     else if(mode.norad==43700)
-        out<<"QO-100 station study. Gain includes the spacecraft transmit beam.\n";
-    else out<<"Gain is provisional. Shared output ratings alone do not measure amplification.\n";
+        evidence<<"QO-100 station study. Gain includes the spacecraft transmit beam.\n";
+    else evidence<<"Gain is provisional. Shared output ratings alone do not measure amplification.\n";
     if(payload.shared_watts>0)
-        out<<"Design or reported shared RF "<<compact(payload.shared_watts)<<" W\n";
-    else out<<"Shared RF uses a scenario with no published total here.\n";
+        evidence<<"Design or reported shared RF "<<compact(payload.shared_watts)<<" W\n";
+    else evidence<<"Shared RF uses a scenario with no published total here.\n";
     if(payload.historical_pep_watts>0)
-        out<<"Historical PEP "<<compact(payload.historical_pep_watts)<<" W · "
-           <<(mode.inverting?"average reference 1.6 W":"ratings differ by source")<<"\n";
+        evidence<<"Historical PEP "<<compact(payload.historical_pep_watts)<<" W · "
+                <<(mode.inverting?"average reference 1.6 W":"ratings differ by source")<<"\n";
     if(mode.norad==7530&&!mode.inverting)
-        out<<"Historical reduced sensitivity · compare −14 dB gain and 0 or +14 dB RX noise. Current state unknown.\n";
-    out<<"Automatic RX target "<<number(target_input_dbm(mode),1)<<" dBm\n";
-    if(!predictions_.site) {text=out.str();return;}
+        evidence<<"Historical reduced sensitivity · compare −14 dB gain and 0 or +14 dB RX noise. Current state unknown.\n";
+    evidence<<"Automatic RX target "<<number(target_input_dbm(mode),1)<<" dBm\n";
+    if(!predictions_.site) {out<<evidence.str();text=out.str();return;}
     const auto up=position(i,utc);
     const auto down=adjusted_position(orbits_.at(mode.norad),utc,peer(),correction(mode.norad,utc));
     if(!up||!down||up->elevation_deg<=0||down->elevation_deg<=0) {
-        out<<"No shared path now. A comparison needs both ends above the horizon.\n";
+        out<<"No shared path now. A comparison needs both ends above the horizon.\n"<<evidence.str();
         text=out.str();return;
     }
     auto budget=settings();
@@ -1070,21 +1082,44 @@ void SatellitePanel::update_relay_model(double utc) {
     const auto base=satellite_link(mode,*up,*down,reference,offset(i));
     out<<"Local drive "<<compact(quote.effective_watts)<<" W peak / "<<compact(quote.mean_watts())<<" W mean\n";
     if(!std::isfinite(quote.cn0_db_hz)||!std::isfinite(base.cn0_db_hz)) {
-        out<<"No usable modeled relay path or output at this instant.\n";
+        out<<"No usable modeled relay path or output at this instant.\n"<<evidence.str();
         text=out.str();return;
     }
     const auto& legs=quote.relay;
-    out<<"Combined C/N₀ reference "<<number(base.cn0_db_hz,1)<<" dB-Hz\n"
+    if(simulate) {
+        auto comparison=budget;
+        comparison.watts=quote.effective_watts;
+        comparison.automatic_power=false;
+        comparison.relay_model.gain_delta_db=0;
+        out<<"At fixed drive · C/N₀ (dB-Hz)\n";
+        for(const auto& [basis,label]:{
+            std::pair{RelayGainBasis::profile,"Profile"},
+            std::pair{RelayGainBasis::idle_minus20,"Idle −20"},
+            std::pair{RelayGainBasis::idle_minus12,"Idle −12"},
+            std::pair{RelayGainBasis::noise_limit,"Idle 0"}}) {
+            comparison.relay_model.gain_basis=basis;
+            const auto estimate=satellite_budget(mode,*up,*down,comparison);
+            out<<label<<" ";
+            if(std::isfinite(estimate.cn0_db_hz))out<<number(estimate.cn0_db_hz,1);
+            else out<<"unavailable";
+            out<<'\n';
+        }
+    }
+    out<<"Operating gain before compression "<<number(legs.linear_gain_db,1)<<" dB\n"
+       <<"Combined C/N₀ reference "<<number(base.cn0_db_hz,1)<<" dB-Hz\n"
        <<"Selected model "<<number(quote.cn0_db_hz,1)<<" dB-Hz\n"
        <<"Spacecraft RX noise "<<number(legs.noise.spacecraft_system_kelvin)<<" K\n"
        <<"Available shared output "<<compact(legs.available_eirp_watts)<<" W EIRP\n"
        <<"Wanted "<<compact(std::pow(10.,legs.carrier_eirp_dbw/10.))
        <<" W · other "<<compact(legs.other_eirp_watts)<<" W\n"
        <<"Forwarded noise "<<compact(legs.noise_eirp_watts)<<" W EIRP\n"
-       <<"Shared gain reduction "<<number(legs.compression_db,1)<<" dB\n";
+       <<"Shared gain reduction "<<number(legs.compression_db,1)<<" dB\n"
+       <<"Ideal single-user ceiling "<<number(legs.solo_ceiling_cn0_db_hz,1)<<" dB-Hz\n"
+       <<"Ceiling carrier "<<compact(legs.solo_ceiling_eirp_watts)
+       <<" W EIRP · enough gain, translated noise, no background or companion\n";
     if(quote.plan.fits)out<<"10 bits "<<number(quote.ten_seconds,1)<<" s · margin "<<number(quote.plan.margin_db,1)<<" dB\n";
     else out<<"Matrix no fit · "<<quote.plan.limit<<'\n';
-    out<<"Conditional estimates. Local FT4 receptions do not determine absolute relay gain.";
+    out<<evidence.str()<<"Conditional estimates. Local FT4 receptions do not determine absolute relay gain.";
     text=out.str();
 }
 SatelliteSettings SatellitePanel::settings() const {
@@ -1341,7 +1376,8 @@ void SatellitePanel::advance_simulation(double wall) {
             setup.scenario=settings().scenario;
             setup.relay_model=settings().relay_model;
             const auto& callers=field(F::satellite_ft4_callers).selected;
-            setup.ft4_callers=callers=="strong"?Ft4Callers::strong:
+            setup.ft4_callers=callers=="four_watts"?Ft4Callers::four_watts:
+                              callers=="strong"?Ft4Callers::strong:
                               callers=="field"?Ft4Callers::field:
                               callers=="reference"?Ft4Callers::reference:Ft4Callers::mixed;
             setup.radius_miles=predictions_.radius_miles;

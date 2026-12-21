@@ -172,7 +172,8 @@ RelayBudget traffic_budget(const TrafficFrame& f,TrafficSignal signal) {
     double control_db=0;
     const bool controlled=signal!=TrafficSignal::analog&&peer!=2&&
         (f.mode.norad==44909||f.mode.norad==43803||f.mode.norad==39444);
-    if(controlled) {
+    const bool fixed_ft4=!geo&&signal==TrafficSignal::ft4&&f.ft4_callers==Ft4Callers::four_watts;
+    if(controlled&&!fixed_ft4) {
         const bool stronger=peer==1;
         watts=(f.mode.norad==44909?.005:.0005)*(stronger?2.:1.);
         // The Cedar Park recordings constrain the *received* FT4 level.
@@ -204,7 +205,9 @@ RelayBudget traffic_budget(const TrafficFrame& f,TrafficSignal signal) {
     // Interpret the caller example at reference gain, then hold the
     // station's drive fixed when experimenting with the spacecraft.
     const auto relay=transponder(f.mode);
-    const double eirp=10*std::log10(watts)-relay.gain_db()-relay.receive_dbi+
+    // The matched LEO case starts at the distant antenna. No range control.
+    const double eirp=fixed_ft4?10*std::log10(4.):
+                      10*std::log10(watts)-relay.gain_db()-relay.receive_dbi+
                       free_space_loss_db(f.mode.uplink_hz,reference_up)+3+control_db;
     const double other=geo?demand_watts(geo_beacon_budget(f,0)):
         signal==TrafficSignal::ft4?f.companion_eirp_watts:0;

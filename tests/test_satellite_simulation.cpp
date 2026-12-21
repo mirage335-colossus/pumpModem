@@ -369,6 +369,19 @@ void caller_scenarios() {
           activity[0].in_band_ft4==activity[2].in_band_ft4&&
           activity[0].in_band_ft4==activity[3].in_band_ft4,
           "unmeasured AO-73 caller levels changed");
+    // Instead compare the same illustrative ground station through two
+    // different relay responses. Reuse the native survey and FT4 calendar.
+    s.ft4_callers=Ft4Callers::four_watts;
+    const auto fixed=[&](RelayGainBasis basis) {
+        s.relay_model.gain_basis=basis;
+        SurveyScene scene(s,epoch);
+        for(int i=0;i<30*8;++i)scene.step();
+        return scene.state().activity.at(5);
+    };
+    const auto standard=fixed(RelayGainBasis::profile),high=fixed(RelayGainBasis::idle_minus12);
+    check(standard.peak_ft4_db&&high.peak_ft4_db&&*high.peak_ft4_db>*standard.peak_ft4_db+1&&
+          standard.in_band_ft4==activity[0].in_band_ft4&&high.in_band_ft4==standard.in_band_ft4,
+          "AO-73 matched caller failed to exercise relay gain at fixed opportunities");
 }
 void drift() {
     // The only change is along-track error. A direct CW beacon avoids

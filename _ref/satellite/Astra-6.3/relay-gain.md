@@ -18,6 +18,11 @@ The operator can now vary four uncertain quantities in **Satellite → Relay
 model**. The controls affect simulation. Experiments never command the radio
 to compensate for reduced gain or to exploit assumed headroom.
 
+The [cross-relay extension](relay-envelope.md) adds comparisons at
+equal relative idle noise, a single-user limit and matched remote EIRP
+experiments. The original reference slopes and calculations below remain
+the baseline.
+
 ## What is actually constrained?
 
 1. **Measured audio** constrains the combined path of particular calls. The

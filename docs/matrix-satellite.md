@@ -253,11 +253,16 @@ and JO-97, **Mixed callers** assigns the stronger class of FT4 callers a
 repeatable mix of the original and higher levels. **Reference** restores
 the original traffic levels. **Field example** uses the drives that reproduced
 the two recorded frame levels in the fixed replay. **Strong caller** puts
-that class at the upper example. Weak users and quiet periods remain
-possible in all four settings. Other paths and fading will give different
-levels, even with the same caller setting.
-This control changes simulated listening only. FT8, the other satellites,
-Matrix power and courtesy settings stay the same.
+that class at the upper example. These four choices leave other relays
+alone. Geometry, fading and the other users still matter.
+
+**4 W EIRP** starts every simulated LEO FT4 caller at the same radiated
+power, including antenna gain, without range compensation. Compare RS-44,
+JO-97 and AO-73 under the same **Relay gain model**. This also works for
+the separate historical FO-29 simulation if enabled. It does not add
+transmissions to quiet slots or satellites without FT4 traffic. It is a
+hypothetical distant station. FT8, voice, CW, GEO callers, live audio,
+local Matrix power and courtesy stay the same.
 
 Changing the caller setting clears the current survey, map history and
 simulated learning. The clock continues. For a direct comparison at
@@ -295,10 +300,26 @@ a different answer from the instantaneous quote.
 
 | Control | What changes |
 |---|---|
-| Relay gain change | Adds −14 to +13 dB to that mode's small-signal gain. Start at 0 dB. |
+| Relay gain model | Start at 0 dB for the catalog gain. Apply a change from −14 to +13 dB, or select an idle noise comparison below. |
 | Satellite RX noise | Scales spacecraft system noise from −3 to +14 dB. A +3 dB change roughly doubles the temperature. The ground noise control is separate. |
 | Shared RF available | Scales the power remaining after the spacecraft condition model. At 100% that model still applies. |
 | Other users' demand | Auto follows the scheduled load. A fixed percentage requests that fraction of the reference output before limiting. At 0% the signal still shares power with forwarded noise and any explicitly simulated companion. |
+
+**At fixed drive** compares the profile and three choices of gain for
+the current path. The figures keep the same station watts, courtesy,
+spacecraft condition, noise and load. **Idle noise −20 dB** assumes that
+amplifying the nominal receiver noise across the whole passband would
+request 1% of the shared output. **−12 dB** uses about 6.3%. **0 dB
+(stress)** asks what happens if noise alone reaches the limiter. None
+of these percentages reserves a share for an individual carrier.
+A gain comparison can make the link weaker on a high-gain relay.
+
+**Ideal single-user ceiling** assumes sufficient gain and excludes competing
+traffic. It still charges both receivers' noise and the current output
+limit. Even that ceiling can fall short. A higher ceiling does not guarantee
+that the relay will supply the gain, remain linear or stay powered for a
+message. Only the selected model is used to quote a rate. See the
+[comparison across eight modes](../_ref/satellite/Astra-6.3/relay-envelope.md).
 
 These choices apply to all relays in this simulation session, each with
 its own reference. They also affect the survey audio. Changing them

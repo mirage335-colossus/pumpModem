@@ -241,6 +241,63 @@ void independent_limits() {
     settings.relay_model.gain_delta_db=NAN;
     check(!std::isfinite(satellite_cn0(rs,p,p,settings)),"invalid gain produced a link");
 }
+void gain_envelope() {
+    using namespace satellite;
+    for(const auto& m:catalog()) {
+        const auto payload=transponder(m);
+        const auto p=path(m.norad==43700?38000.:1700.,30);
+        const auto budget=[&](RelayModel model,SpacecraftState health={},double drive=0.) {
+            return relay_budget(m,p,p,{drive,payload},0,NoiseEnvironment::typical,health,model);
+        };
+        RelayModel model;
+        if(m.receive_only()) {
+            model.gain_basis=RelayGainBasis::noise_limit;
+            check(!std::isfinite(budget(model).solo_ceiling_cn0_db_hz),"receive-only ceiling");
+            continue;
+        }
+        const auto base=budget(model);
+        const double u=std::pow(10.,base.uplink_cn0_db_hz/10.);
+        const double cap=payload.shared_eirp_watts()*u/(u+m.bandwidth_hz);
+        check(std::isfinite(base.cn0_db_hz)&&std::abs(base.solo_ceiling_eirp_watts/cap-1)<1e-9&&
+              base.cn0_db_hz<=base.solo_ceiling_cn0_db_hz+1e-9&&
+              base.solo_ceiling_cn0_db_hz<=base.uplink_cn0_db_hz,"solo uplink/noise bound");
+        for(const auto& [basis,db]:{std::pair{RelayGainBasis::idle_minus20,-20.},
+                  std::pair{RelayGainBasis::idle_minus12,-12.},std::pair{RelayGainBasis::noise_limit,0.}}) {
+            model={};
+            model.gain_basis=basis;
+            const auto b=budget(model);
+            check(std::abs(10*std::log10(b.noise_demand_eirp_watts/b.available_eirp_watts)-db)<1e-9&&
+                  b.solo_ceiling_cn0_db_hz==base.solo_ceiling_cn0_db_hz&&
+                  b.cn0_db_hz<=base.solo_ceiling_cn0_db_hz+1e-9,"idle anchor or ceiling changed");
+            if(db==0)check(std::abs(b.cn0_db_hz-base.solo_ceiling_cn0_db_hz)<1e-9,
+                           "noise knee did not reach solo limit");
+            model.background=.9;
+            model.output_fraction=.25;
+            const auto loaded=budget(model);
+            check(loaded.linear_gain_db==b.linear_gain_db&&loaded.cn0_db_hz<=b.cn0_db_hz&&
+                  std::abs(loaded.solo_ceiling_eirp_watts/cap-.25)<1e-9&&
+                  std::abs((std::pow(10.,loaded.carrier_eirp_dbw/10.)+loaded.noise_eirp_watts+
+                            loaded.other_eirp_watts)/loaded.available_eirp_watts-1)<1e-9,
+                  "load renormalized gain or violated shared capacity");
+            model.noise_delta_db=6;
+            const auto noisy=budget(model);
+            check(noisy.linear_gain_db==b.linear_gain_db&&
+                  std::abs(loaded.uplink_cn0_db_hz-noisy.uplink_cn0_db_hz-6)<1e-9&&
+                  noisy.solo_ceiling_cn0_db_hz<loaded.solo_ceiling_cn0_db_hz&&
+                  noisy.cn0_db_hz<=noisy.solo_ceiling_cn0_db_hz+1e-9,"hotter payload retuned gain");
+            SpacecraftState health;
+            health.gain_db=-2;health.available=.5;health.fade_db=-3;
+            const auto changed=budget(model,health,-5.);
+            check(changed.linear_gain_db==b.linear_gain_db-2&&
+                  changed.solo_ceiling_cn0_db_hz<noisy.solo_ceiling_cn0_db_hz,
+                  "health or weaker station canceled by comparison");
+            health.relay=false;
+            check(!std::isfinite(budget(model,health).solo_ceiling_cn0_db_hz),"ceiling through outage");
+        }
+        model.gain_basis=static_cast<RelayGainBasis>(99);
+        check(!std::isfinite(budget(model).cn0_db_hz),"invalid gain case admitted");
+    }
+}
 void planning() {
     const auto& rs=mode(44909);
     const auto high=path(1300,75),low=path(2100,10);
@@ -337,6 +394,7 @@ int main() {
         thermal();
         amplification();
         independent_limits();
+        gain_envelope();
         planning();
         receive_only_targets();
         waveform_tradeoff();

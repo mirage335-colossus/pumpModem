@@ -48,7 +48,8 @@ struct BeaconUplink {
 
 // Synthetic receive traffic only. Mixed assigns a repeatable level to each
 // eligible caller. Strong exercises the upper case with the same schedule.
-enum class Ft4Callers { reference, mixed, strong, field };
+// Four watts fixes distant LEO FT4 EIRP before either path loss or relay gain.
+enum class Ft4Callers { reference, mixed, strong, field, four_watts };
 enum class TrafficSignal { analog, ft4, ft8 };
 
 // All dials are true RF in Hz. Rates are positive for recession. The geometry

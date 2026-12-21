@@ -413,8 +413,28 @@ void relay_hypotheses() {
     const auto& report=get(F::satellite_relay_status).text;
     check(report.find("Gain is provisional")!=std::string::npos&&
           report.find("Reference gain to EIRP")!=std::string::npos&&
-          report.find("Combined C/N₀ reference")!=std::string::npos,
+          report.find("Chosen gain to EIRP")!=std::string::npos&&
+          report.find("Combined C/N₀ reference")!=std::string::npos&&
+          report.find("Ideal single-user ceiling")!=std::string::npos&&
+          report.find("no background or companion")!=std::string::npos&&
+          report.find("nominal amplified passband noise")!=std::string::npos&&
+          report.find("At fixed drive · C/N₀ (dB-Hz)")!=std::string::npos&&
+          report.find("Idle −20 ")!=std::string::npos&&
+          report.find("Idle −12 ")!=std::string::npos&&
+          report.find("Idle 0 ")!=std::string::npos,
           "relay model omitted provenance or actual Matrix comparison");
+    for(const auto id:{"idle20","idle12","idle0"}) {
+        check(panel.select(F::satellite_relay_gain,id),"idle noise hypothesis unavailable");
+        panel.poll(utc,true,false,false);
+        check(panel.cn0()&&panel.effective_watts()==watts&&
+              report.find("Chosen gain to EIRP")!=std::string::npos,
+              "idle noise hypothesis changed drive or omitted chosen gain");
+        if(std::string_view(id)=="idle12")
+            check(*panel.cn0()>baseline+6,"idle noise hypothesis did not reach the Matrix budget");
+    }
+    panel.select(F::satellite_relay_gain,"0");panel.poll(utc,true,false,false);
+    check(panel.cn0()&&std::abs(*panel.cn0()-baseline)<1e-8&&panel.effective_watts()==watts,
+          "numeric reference failed to restore the original budget");
     panel.select(F::satellite_relay_gain,"10");panel.poll(utc,true,false,false);
     check(panel.cn0()&&*panel.cn0()>baseline+6&&panel.effective_watts()==watts&&
           get(F::satellite_power).selected=="40","relay gain hypothesis changed drive or missed Matrix");
@@ -438,12 +458,17 @@ void relay_hypotheses() {
     panel.poll(utc,true,false,false);
     check(get(F::satellite_relay_gain).selected=="-14"&&get(F::satellite_relay_noise).selected=="14",
           "AO-7 sensitivity alternatives unavailable");
+    panel.select(F::satellite_relay_gain,"idle12");
+    panel.select(F::satellite_relay_noise,"0");
+    panel.select(F::satellite_relay_output,"100");
+    panel.select(F::satellite_relay_load,"auto");
     panel.source_changed();get(F::matrix_source).selected="live";
     panel.select(F::satellite_target,"mode-0");panel.select(F::satellite_operation,"track");
     panel.poll(utc,true,false,false);
     for(const auto f:{F::satellite_relay_gain,F::satellite_relay_noise,F::satellite_relay_output,F::satellite_relay_load})
         check(!get(f).enabled&&!panel.select(f,"0"),"live receiver accepted a relay hypothesis");
-    check(panel.cn0()&&report.find("controls inactive in live audio")!=std::string::npos,
+    check(panel.cn0()&&report.find("controls inactive in live audio")!=std::string::npos&&
+          report.find("At fixed drive")==std::string::npos,
           "live comparison omitted its inactive simulation state");
     const double live_cn0=*panel.cn0();
     get(F::satellite_relay_gain).selected="0";get(F::satellite_relay_noise).selected="0";
@@ -911,9 +936,9 @@ void application() {
     check(app.field(F::satellite_health).selected=="stressed","spacecraft scenario change failed");
     app.select(control(F::satellite_health),"reference");
     check(app.field(F::satellite_ft4_callers).selected=="mixed"&&
-          app.field(F::satellite_ft4_callers).options.size()==4&&
+          app.field(F::satellite_ft4_callers).options.size()==5&&
           app.control(control(F::satellite_ft4_callers)).enabled,"missing FT4 caller scenarios");
-    for(const auto id:{"strong","field","reference","mixed"}) {
+    for(const auto id:{"four_watts","strong","field","reference","mixed"}) {
         app.select(control(F::satellite_ft4_callers),id);
         check(app.field(F::satellite_ft4_callers).selected==id&&
               app.field(F::satellite_health).selected=="reference"&&

@@ -298,6 +298,34 @@ void physical_scenarios() {
         }
     }
 }
+void comparative_passes() {
+    // Frozen Cedar Park geometry, default reserve, one word. The first
+    // common window changes viability for several unrelated spacecraft.
+    const Site cedar{30.5129,-97.8187,0},nearby{27.5129,-97.8187,0};
+    constexpr double now=1797778980.-1200;
+    for(unsigned i:{1u,5u,6u,7u}) {
+        const auto elements=builtin_elements().at(catalog()[i].norad);
+        const Orbit orbit(elements.line1,elements.line2);
+        const auto passes=predict_common_passes(orbit,cedar,nearby,now,86400.);
+        require(!passes.empty(),"comparison has no common pass");
+        const SatelliteOpportunity op{i,passes.front(),0,{},5};
+        SatelliteSettings s{40,0,13,NoiseEnvironment::typical,true};
+        const double power=satellite_pass_watts(orbit,op,cedar,s,now);
+        const auto reference=assess_transfer(orbit,op,cedar,nearby,s,now,1,1);
+        require(!reference.transfer&&bool(reference.sensitivity_deficit_db)==(i!=7),
+                "profile comparison changed or timing penalty became sensitivity");
+        s.relay_model.gain_basis=RelayGainBasis::idle_minus12;
+        const auto alternate=plan_transfer(orbit,op,cedar,nearby,s,now,1,1);
+        require(satellite_pass_watts(orbit,op,cedar,s,now)==power&&power>0&&
+                bool(alternate)==(i!=7),"gain changed station power or bypassed TO-108 gaps");
+        if(alternate)require(alternate->link.effective_watts==power&&!alternate->gains.empty()&&
+                alternate->end_utc<=op.window.end_utc&&
+                alternate->link.cn0_db_hz<=alternate->link.relay.solo_ceiling_cn0_db_hz+1e-8,
+                "modeled pass exceeded frozen drive, duration or noise bound");
+        if(i!=7)require(!plan_transfer(orbit,op,cedar,nearby,s,now,1,1,{},SatelliteSchedule::conditional),
+                "simulation comparison admitted a conditional live train");
+    }
+}
 void conditional_schedule() {
     // Put the station under a genuine AO-7 position while the illustrative
     // alternating schedule has mode A off. The live forecast cannot infer
@@ -332,5 +360,5 @@ void conditional_schedule() {
     require(rejected,"conditional forecast supplied a simulated physical path");
 }
 }
-int main() try {test();conditional_schedule();physical_scenarios();std::cout<<"Satellite transfer checks passed\n";}
+int main() try {test();comparative_passes();conditional_schedule();physical_scenarios();std::cout<<"Satellite transfer checks passed\n";}
 catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

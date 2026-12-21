@@ -282,6 +282,36 @@ void cedar_park_levels(const Mode& mode) {
         } else check(pcm<(rs?-20.:-13.),"lost weak example");
     }
 }
+void matched_station(std::span<const Mode> modes) {
+    for(unsigned i:{0u,1u,2u,5u,6u}) {
+        const auto& m=modes[i];
+        for(unsigned peer=0;peer<3;++peer) {
+            TrafficFrame f{m,epoch+1,listening_center_hz(m)-1500,0,0,1700,30,true,0,0};
+            f.peer=peer;f.uplink_range_km=2400;f.uplink_elevation_deg=10;
+            auto fixed=f;fixed.ft4_callers=Ft4Callers::four_watts;
+            for(auto kind:{TrafficSignal::analog,TrafficSignal::ft8})
+                check(traffic_budget(f,kind).cn0_db_hz==traffic_budget(fixed,kind).cn0_db_hz,
+                      "LEO FT4 drive changed unrelated modulation");
+            if(i==2) {
+                check(traffic_budget(f).cn0_db_hz==traffic_budget(fixed).cn0_db_hz,
+                      "LEO example applied to GEO");
+                continue;
+            }
+            const auto low=traffic_budget(fixed);
+            fixed.relay_model.gain_basis=RelayGainBasis::idle_minus12;
+            const auto high=traffic_budget(fixed);
+            check(std::abs(high.spacecraft_input_dbm-30+high.uplink_loss_db-
+                        transponder(m).receive_dbi-10*std::log10(4.))<1e-9&&
+                  low.spacecraft_input_dbm==high.spacecraft_input_dbm&&high.cn0_db_hz>low.cn0_db_hz&&
+                  high.cn0_db_hz<=high.solo_ceiling_cn0_db_hz+1e-9,"matched FT4 EIRP or bound");
+            fixed.uplink_range_km*=.5;
+            check(std::abs(traffic_budget(fixed).spacecraft_input_dbm-high.spacecraft_input_dbm-
+                           20*std::log10(2.))<1e-8,"matched FT4 silently compensated range");
+            fixed.health.relay=false;
+            check(!std::isfinite(traffic_budget(fixed).cn0_db_hz),"matched station ignored relay outage");
+        }
+    }
+}
 void boundaries(const Mode& mode) {
     // Different block sizes represent the same simulated time at any wall speed.
     auto slow=scene(mode,800,epoch,2);
@@ -645,6 +675,7 @@ int main() {
         burst_levels(modes[0]);
         cedar_park_levels(modes[0]);
         cedar_park_levels(modes[1]);
+        matched_station(modes);
         boundaries(modes[0]);
         sideband(modes[0]);
         curved(modes[0]);

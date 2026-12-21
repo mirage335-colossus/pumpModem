@@ -261,7 +261,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     filter.hide_label=true;
     add(filter,{545,51,184,24});
     auto callers=matrix_page(Kind::choice,F::satellite_ft4_callers,C::none,page,0,"Simulated FT4 callers",
-        "Simulation only. Compare mixed, reference, recording-based or strong RS-44 and JO-97 FT4 examples. Weaker stations remain. No change to your TX power or Matrix link plan.");
+        "Simulation only. The 4 W option fixes simulated remote station EIRP for LEO FT4. Other choices model mixed, reference, recording-based or strong callers. No effect on live reception or Matrix link planning.");
     callers.hide_label=true;
     add(callers,{733,51,216,24});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
@@ -329,8 +329,8 @@ void add_satellite_screen(std::vector<Control>& controls) {
     auto status=readout(F::satellite_status,"Pass and radio",page,0);
     status.scrollable=true;status.hide_label=true;
     add(status,{814,411,386,272});
-    setting(Kind::choice,F::satellite_relay_gain,{814,426,193,28},"Relay gain change",
-        "Simulation only. Change small-signal transponder gain at fixed local radio drive. The reference comes from the displayed evidence.");
+    setting(Kind::choice,F::satellite_relay_gain,{814,426,193,28},"Relay gain model",
+        "Simulation only. Numeric choices change gain at fixed radio drive. Idle noise is nominal amplified passband noise relative to reference shared output before loading. These options are conditional across spacecraft, unmeasured and unguaranteed.");
     setting(Kind::choice,F::satellite_relay_noise,{1007,426,193,28},"Satellite RX noise",
         "Simulation only. Scale effective spacecraft receiver noise temperature. This also changes forwarded passband noise.");
     setting(Kind::choice,F::satellite_relay_output,{814,473,193,28},"Shared RF available",

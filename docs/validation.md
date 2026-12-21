@@ -58,6 +58,39 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Cross-relay simulation bounds, 21 December 2026 UTC
+
+The [comparison across eight linear modes](../_ref/satellite/Astra-6.3/relay-envelope.md)
+holds station drive fixed and computes three gain alternatives from nominal
+passband noise. The [native calculations](../_ref/satellite/Astra-6.3/calculations/relay-envelope.cpp)
+reproduce 96 conditional cases and eight matched received levels. The 82
+prior relay-gain rows are unchanged. [Link checks](../tests/test_satellite_link.cpp)
+independently calculate the optimistic carrier limit from uplink C/N₀,
+exercise load, heat and outages, and exclude receive-only targets. The
+limit is conditional on a common linear gain and the modeled RF budget.
+It does not qualify hardware, transient AGC or operation under distortion.
+
+[Whole-pass checks](../tests/test_satellite_transfer.cpp) preserve the
+automatic drive on JO-97, AO-73, FO-29 and TO-108. Three frozen windows
+admit a simulated train at the −12 dB comparison where the profile had a
+sensitivity deficit. The interrupted TO-108 window still fails. Tests
+keep these gains out of live planning. [Traffic](../tests/test_satellite_traffic.cpp)
+and [survey](../tests/test_satellite_simulation.cpp) checks exercise a
+4 W distant FT4 station, range loss and unchanged opportunities. The
+recorded-level and mixed scenarios remain specific to RS-44 and JO-97.
+The [panel regression](../tests/test_satellite_panel.cpp) checks numeric
+and idle choices, fixed power, ceiling labels and live isolation.
+
+On the local Linux Release build, `./build.sh test contract` passed 28/28
+and `./build.sh test matrix` passed 39/39. The rebuilt native GUI and
+targeted CTest selection passed 43/43 (26 satellites and 17 GUI, with
+overlap between selections). The offline source and serial boundary
+checks passed. [Recording replay](../tests/test_satellite_detector.cpp)
+gave −3.232 dB on RS-44 and −6.328 dB on JO-97 with correction. The
+controlled synthetic field examples yielded −3.232 and −6.323 dB in the
+isolated audio. The latter are deliberately matched examples. No new
+on-air measurements or radio commands were involved.
+
 ## Satellite gain and shared output, 21 December 2026 UTC
 
 The [relay study](../_ref/satellite/Astra-6.3/relay-gain.md)

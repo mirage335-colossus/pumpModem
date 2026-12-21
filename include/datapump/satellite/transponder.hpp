@@ -8,6 +8,10 @@
 
 namespace datapump::satellite {
 
+// Choose the catalog slope, or compare an idle passband noise demand
+// relative to the nominal shared output. These are gain hypotheses.
+enum class RelayGainBasis { profile, idle_minus20, idle_minus12, noise_limit };
+
 // Simulation hypotheses, independent of the station's drive policy.
 // Background is requested output as a fraction of design capacity. An
 // unset value follows the spacecraft scenario, including scheduled load.
@@ -16,6 +20,7 @@ struct RelayModel {
     double noise_delta_db=0;
     double output_fraction=1;
     std::optional<double> background{};
+    RelayGainBasis gain_basis=RelayGainBasis::profile;
     bool operator==(const RelayModel&) const = default;
 };
 

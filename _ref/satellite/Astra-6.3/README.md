@@ -2,6 +2,12 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+**Comparing eight linear modes.** The [cross-relay study](relay-envelope.md)
+uses measured and historical constraints to compare gain at fixed station
+power and derive a noise-limited single-user ceiling. The
+[96 scenarios](calculations/relay-envelope.csv) and [two recording comparisons](calculations/relay-field.csv)
+distinguish hypothetical bounds from calibrated performance.
+
 **Relay gain and shared power.** The [current calculation](relay-gain.md)
 separates small-signal gain, receive noise, total output and station
 drive. It revisits AO-7 average and peak power, the two Cedar Park

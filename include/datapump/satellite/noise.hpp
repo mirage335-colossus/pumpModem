@@ -62,6 +62,24 @@ inline double altitude(const Mode& mode,double km) {
     default:return 600;
     }
 }
+inline constexpr double inverse_boltzmann=228.59916717321767;
+inline double spacecraft_kelvin(const Mode& mode,double altitude_km) {
+    // An isotropic LEO antenna sees an altitude-dependent Earth solid angle.
+    // GEO uses an Earth-pointing payload beam. The footprint noise is an
+    // independent scenario and must not inherit the listener's local setting.
+    const double ratio=6371./(6371.+altitude(mode,altitude_km));
+    const double earth=mode.norad==43700?1.:(1-std::sqrt(std::max(0.,1-ratio*ratio)))/2;
+    const double earth_noise=290+interpolate(mode.uplink_hz,
+                                                         {10000.,300.,100.,30.,10.,3.});
+    const double antenna=earth*earth_noise+(1-earth)*sky_kelvin(mode.uplink_hz);
+    // Unmeasured payload electronics. VHF/UHF/HF use 4 dB NF and 0.5 dB feed.
+    // Microwave payload scenario uses 3 dB NF with the same feeder assumption.
+    return antenna+receiver_noise_kelvin(mode.uplink_hz>=2e9?3.:4.,.5);
+}
+// Input noise integrated over the full translated passband in dBW.
+inline double passband_noise_dbw(double kelvin,double hz) {
+    return 10*std::log10(kelvin*hz)-inverse_boltzmann;
+}
 }
 
 inline NoiseBudget noise_budget(const Mode& mode,double downlink_elevation_deg,
@@ -95,23 +113,34 @@ inline NoiseBudget noise_budget(const Mode& mode,double downlink_elevation_deg,
         result.spacecraft_system_kelvin=std::numeric_limits<double>::quiet_NaN();
         return result;
     }
-    // An isotropic LEO antenna sees an altitude-dependent Earth solid angle.
-    // GEO uses an Earth-pointing payload beam. The footprint noise is an
-    // independent scenario and must not inherit the listener's local setting.
-    const double ratio=6371./(6371.+noise_detail::altitude(mode,altitude_km));
-    const double earth=mode.norad==43700?1.:(1-std::sqrt(std::max(0.,1-ratio*ratio)))/2;
-    const double earth_noise=290+noise_detail::interpolate(mode.uplink_hz,
-                                                         {10000.,300.,100.,30.,10.,3.});
-    const double antenna=earth*earth_noise+(1-earth)*noise_detail::sky_kelvin(mode.uplink_hz);
-    // Unmeasured payload electronics. VHF/UHF/HF use 4 dB NF and 0.5 dB feed.
-    // Microwave payload scenario uses 3 dB NF with the same feeder assumption.
-    result.spacecraft_system_kelvin=antenna+receiver_noise_kelvin(mode.uplink_hz>=2e9?3.:4.,.5);
-    result.spacecraft_system_kelvin*=std::pow(10.,noise_delta_db/10.);
+    result.spacecraft_system_kelvin=noise_detail::spacecraft_kelvin(mode,altitude_km)*
+                                    std::pow(10.,noise_delta_db/10.);
     return result;
 }
 
 inline double combine_cn0_db_hz(double up,double down) {
     return std::min(up,down)-10*std::log10(1+std::pow(10.,-std::abs(up-down)/10));
+}
+
+// Noise-only comparison at nominal altitude, temperature and shared
+// output. Freeze this slope before applying variable noise, electrical
+// availability or loading. The beam is already included in shared EIRP.
+// See _ref/satellite/Astra-6.3/relay-envelope.md for evidence and limits.
+inline double relay_gain_db(const Mode& mode,const Transponder& payload,const RelayModel& model) {
+    constexpr double invalid=std::numeric_limits<double>::quiet_NaN();
+    if(mode.receive_only()||!(mode.uplink_hz>0&&mode.bandwidth_hz>0&&
+       std::isfinite(payload.gain_db())))return invalid;
+    double relative_db;
+    switch(model.gain_basis) {
+    case RelayGainBasis::profile:return payload.gain_db()+model.gain_delta_db;
+    case RelayGainBasis::idle_minus20:relative_db=-20;break;
+    case RelayGainBasis::idle_minus12:relative_db=-12;break;
+    case RelayGainBasis::noise_limit:relative_db=0;break;
+    default:return invalid;
+    }
+    const double reference=noise_detail::spacecraft_kelvin(mode,0);
+    return 10*std::log10(payload.shared_eirp_watts())+relative_db-
+           noise_detail::passband_noise_dbw(reference,mode.bandwidth_hz)+model.gain_delta_db;
 }
 
 // Input to the shared two-leg budget. All powers use the reference
@@ -128,6 +157,10 @@ struct RelayBudget {
     double demand_eirp_dbw=cn0_db_hz; // wanted, before common gain reduction
     double carrier_eirp_dbw=cn0_db_hz;
     double available_eirp_watts=0;
+    double noise_demand_eirp_watts=0; // before common limiting
+    // Optimistic comparison with sufficient gain, no other signals.
+    // Never used to choose a rate, schedule a pass or drive a transmitter.
+    double solo_ceiling_eirp_watts=0,solo_ceiling_cn0_db_hz=cn0_db_hz;
     double other_eirp_watts=0,noise_eirp_watts=0; // delivered, same beam as wanted
     double uplink_loss_db=0,downlink_loss_db=0;
     double spacecraft_input_dbm=cn0_db_hz;
@@ -168,17 +201,17 @@ inline RelayBudget relay_budget(const Mode& mode,const Position& up,const Positi
         noise_detail::atmospheric_loss_db(mode.downlink_hz,down.elevation_deg);
     const double received=signal.uplink_eirp_dbw+signal.payload.receive_dbi-result.uplink_loss_db;
     result.spacecraft_input_dbm=received+30;
-    constexpr double inverse_boltzmann=228.59916717321767;
-    const double gain=signal.payload.gain_db()+health.gain_db+model.gain_delta_db;
+    using noise_detail::inverse_boltzmann;
+    const double gain=relay_gain_db(mode,signal.payload,model)+health.gain_db;
     const double total=signal.payload.shared_eirp_watts();
     const double available=total*health.available*model.output_fraction;
     // Sum demands in the same beam, in watts. Only translated noise
     // within the entire passband consumes headroom. The link C/N0 below
     // uses spectral density, so that forwarded noise is counted once.
-    const double noise=10*std::log10(result.noise.spacecraft_system_kelvin*mode.bandwidth_hz)
-                       -inverse_boltzmann+gain;
+    const double noise_in=noise_detail::passband_noise_dbw(result.noise.spacecraft_system_kelvin,
+                                                          mode.bandwidth_hz);
     const double wanted=std::pow(10.,(received+gain)/10);
-    const double translated=std::pow(10.,noise/10);
+    const double translated=std::pow(10.,(noise_in+gain)/10);
     const double other=total*background+signal.companion_eirp_watts;
     const double requested=wanted+translated+other;
     if(!(std::isfinite(available)&&available>0&&std::isfinite(requested)&&
@@ -192,6 +225,7 @@ inline RelayBudget relay_budget(const Mode& mode,const Position& up,const Positi
     result.linear_gain_db=gain;
     result.available_eirp_watts=available;
     result.other_eirp_watts=other*scale;
+    result.noise_demand_eirp_watts=translated;
     result.noise_eirp_watts=translated*scale;
     result.demand_eirp_dbw=received+gain;
     result.compression_db=scale<1?-10*std::log10(scale):0;
@@ -202,6 +236,13 @@ inline RelayBudget relay_budget(const Mode& mode,const Position& up,const Positi
     result.downlink_cn0_db_hz=result.ground_input_dbm-30-
         10*std::log10(result.noise.ground_system_kelvin)+inverse_boltzmann;
     result.cn0_db_hz=combine_cn0_db_hz(result.uplink_cn0_db_hz,result.downlink_cn0_db_hz);
+    // Even alone with unlimited gain, a transparent repeater must amplify
+    // the uplink noise along with the signal. The optimistic carrier share
+    // is C/(C+kTB) at the input. Remove competing demand, not the noise.
+    result.solo_ceiling_eirp_watts=available/(1+std::pow(10.,(noise_in-received)/10.));
+    const double best_down=10*std::log10(result.solo_ceiling_eirp_watts)-result.downlink_loss_db+
+        ground_gain_db-10*std::log10(result.noise.ground_system_kelvin)+inverse_boltzmann;
+    result.solo_ceiling_cn0_db_hz=combine_cn0_db_hz(result.uplink_cn0_db_hz,best_down);
     return result;
 }
 }
