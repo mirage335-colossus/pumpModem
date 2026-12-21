@@ -79,7 +79,7 @@ requested W = min(radio ceiling W, min(EIRP ceiling W, 10^(nominal EIRP/10)) / 1
 
 A 10 W LEO or 100 W GEO EIRP ceiling is an additional modeling choice. For comparison [FUNcube's RF board guidance](https://funcube.org.uk/space-segment/rf-board/) specifies a maximum of 5 W into 7 dBi, about 25 W EIRP, for that spacecraft. No such comparison guarantees safe levels for another payload. The inverse omits the low-elevation and weather penalties. Increasing power to overcome local obstruction, an antenna null, fading or a weak downlink could overdrive a relay when conditions change. A polarization match better than the assumed 3 dB, inaccurate gain, an external amplifier, oscillator error, satellite AGC, sunlight or a shared transponder already near compression can all defeat a feed-forward estimate.
 
-At 1,000 km the unconstrained targets are 2.73 dBW (1.88 W) for RS-44 and 9.22 dBW (8.36 W) for JO-97. At 0 dBi the former 4 W ceiling gave 1.50 W (3% on 2 m) and 3.85 W (11% on 70 cm). Selecting exactly 4 W still gives those values. With the 40 W default or any other selection above 4 W, the same geometry now gives 1.50 W and 8.05 W (23% on 70 cm). These are instantaneous values before freezing the pass setting. The [IC-7100 control study](ic7100-power.md) explains whole percentages, calibration and readback. A [declared station output below the first step](ic7100-power.md#station-output-at-the-minimum-setting) requests 1% while retaining the declared watts for planning. For such declarations a lower illumination target triggers an advisory. Ordinary selections still require a step within the target. External IF settings require separate verification. A manual estimate can deliberately explore a different power. The model flags exceeding its target but cannot detect actual distortion. Use the minimum effective monitored level consistent with applicable guidance, with independent return monitoring where needed.
+At 1,000 km the unconstrained targets are 2.73 dBW (1.88 W) for RS-44 and 9.22 dBW (8.36 W) for JO-97. At 0 dBi the former 4 W ceiling gave 1.50 W (3% on 2 m) and 3.85 W (11% on 70 cm). Selecting exactly 4 W still gives those values. With **Auto** (the former 40 W default), the same geometry now gives 1.50 W and 8.05 W (23% on 70 cm). These are instantaneous values before freezing the pass setting. The [IC-7100 control study](ic7100-power.md) explains whole percentages, calibration and readback. A [declared station output below the first step](ic7100-power.md#station-output-at-the-minimum-setting) requests 1% while retaining the declared watts for planning. For such declarations a lower illumination target triggers an advisory. Ordinary selections still require a step within the target. External IF settings require separate verification. A manual estimate can deliberately explore a different power. The model flags exceeding its target but cannot detect actual distortion. Use the minimum effective monitored level consistent with applicable guidance, with independent return monitoring where needed.
 
 A receive-only instantaneous quote can change with range. The [transfer planner](../../../src/gui/matrix/satellite_transfer.cpp) samples 32 intervals of the remaining window and refines closest approach for a fixed setting. Live tracking uses the local pass and the automatic transmit path holds the verified level during playback. A significant change in gain, an unknown antenna orientation or leaving the selected area invalidates the physical estimate. A single radio tracking its own TX cannot infer present headroom from an unrelated caller. [AMSAT describes RS-44 rotation fades](https://www.amsat.org/two-way-satellites/rs-44/). The [AG7NR FT4 experiments](https://www.bester.com/ag7nr/AG7NR%20-%20Experimenting%20with%20Digital%20Mode%20FT4%20via%20Satellite%2020211020.pdf#page=20) include low-power contacts. Neither supplies a current small-signal gain calibration.
 
@@ -111,7 +111,7 @@ the minimum over the remaining pass. A deficit is the extra receiver
 sensitivity that would permit the modeled train. A missing fit can
 also reflect timing or the simulated relay state.
 
-| Mode | 4 W selection | 40 W selection, full range | Whole train or sensitivity deficit |
+| Mode | 4 W selection | Auto (40 W planner input), full range | Whole train or sensitivity deficit |
 |---|---:|---:|---|
 | RS-44 | 2.5 W | 2.5 W | 12.288 s in both cases |
 | JO-97 | 2.10 W | 2.10 W | 0.25 dB short in both |
@@ -127,7 +127,7 @@ uses a different timer and reset history. A change in mode cannot be
 credited to the larger power range. Power alone also cannot activate
 an unavailable relay. For a second [RS-44 check](../../../tests/test_satellite_transfer.cpp)
 with −6 dBi gain and zero reserve, the simulated and conditional live
-forecasts both held 11.5 W across the train with a 5 W selection.
+forecasts both held 11.5 W across the train with the former 5 W Auto input.
 The 4 W selection held 4 W. None of these computations measured RF
 or demonstrated a real contact.
 

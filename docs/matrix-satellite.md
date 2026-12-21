@@ -767,7 +767,7 @@ elevate. Run from a normal local desktop or grant access to the current
 device in an authorized terminal. Reconnection can replace the node.
 See [offline startup and local permissions](security.md#offline-native-operation).
 
-The antenna gain, TX power and margin menus default to **0 dB**, **40 W** and
+The antenna gain, TX power and margin menus default to **0 dB**, **Auto** and
 **13 dB**. The [two-leg budget](../_ref/satellite/Astra-6.3/transponder-budget.md)
 uses both slant ranges, actual nominal frequencies, a low-elevation allowance
 and a linear relay gain with a shared power limit. Gain is in dBi at each
@@ -777,12 +777,13 @@ only. Use net gain toward the spacecraft, including any feed loss.
 
 ### Choosing TX power
 
-With **IC-7100 USB**, **TX power** tells Auto how much control it has.
-The same rule applies to simulation, extended dials and converter IFs.
+With **IC-7100 USB**, leave **TX power** on **Auto** to let Data Pump
+choose the drive for the pass. Choose a numeric limit if you want a
+lower ceiling. Simulation, extended dials and converter IFs use the same rule.
 
 | Selection | What Auto can request |
 |---|---|
-| **Above 4 W**, including the default **Auto 40W** | Up to **100%** of the radio’s range. Even **Auto 5W** can produce a request above 5 W. |
+| **Auto** (default) | Up to **100%** of the radio’s range, subject to the modeled satellite drive target. |
 | **4 W or less** | At most the selected station power in the model. Auto can reduce it further for a closer pass or higher antenna gain. |
 | **Below the first radio step** | The radio uses **1%**. The selection declares the station output you expect at that setting. |
 
@@ -794,8 +795,11 @@ lowest required drive across the remaining pass so the setting can
 stay fixed while transmitting.
 
 **Manual dials** uses the selected watts directly for planning. Set
-and measure the radio output yourself. Matrix Console keeps its own
-fixed power and unit when you leave Satellite.
+and measure the radio output yourself. When switching from **Auto** to
+**Manual dials**, the last manual wattage returns (initially **40 W**).
+Values through **4 W** carry over in either direction. A higher manual
+setting becomes **Auto** under USB control. Matrix Console keeps its
+own fixed power and unit when you leave Satellite.
 
 **For power below the radio’s first step**, choose the output you expect
 from your station at **1% RF POWER**. For example, selecting **2 mW** on

@@ -242,7 +242,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::satellite_gain,{494,22,101,28},"Antenna gain",
         "Antenna gain in dBi at each ground station for other satellites. QO-100 uses separate TX and RX settings in Relay model.");
     setting(Kind::choice,F::satellite_power,{595,22,81,28},"TX power",
-        "USB Auto can use up to 100% for any selection above 4 W. At 4 W or below, your choice limits station power. Auto can reduce drive further to protect the satellite. Below the first step, declare output at 1%. Manual dials uses the selected watts directly.");
+        "With USB control, Auto allows up to 100% radio power. Choose a value through 4 W to limit station power. USB control can reduce drive further to protect the satellite. Below the first step, declare output at 1%. Manual dials uses the selected watts directly.");
     setting(Kind::choice,F::satellite_margin,{676,22,73,28},"Margin",
         "Required additional link margin for Matrix planning while tracking.");
     setting(Kind::choice,F::satellite_noise,{749,22,88,28},"RX noise",

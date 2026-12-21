@@ -243,7 +243,7 @@ double satellite_pass_watts(const Orbit& orbit,SatelliteOpportunity op,Site stat
     if(!(first<last))return 0;
     const auto& mode=catalog()[op.index];
     // Each sample applies the operator policy and actual exciter scale.
-    // A menu selection above 4 W must not cap the minimum over the pass.
+    // The nominal watts representing Auto must not cap the minimum over the pass.
     double watts=std::numeric_limits<double>::infinity();
     const auto sample=[&](double t) {
         const auto p=adjusted_position(orbit,t,station,op.correction);

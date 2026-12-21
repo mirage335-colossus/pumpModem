@@ -164,6 +164,42 @@ const ui::Control& control(F f,P page=P::matrix_satellite) {
     for(const auto& c:ui::console_screen())if(c.field==f&&c.page==page)return c;
     throw std::runtime_error("control not found");
 }
+void power_menu() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    SatellitePanel panel(fields);
+    const auto& power=fields[static_cast<unsigned>(F::satellite_power)];
+    const auto auto_id=power.selected;
+    auto selected_label=[&] {
+        const auto it=std::ranges::find(power.options,power.selected,&ui::Option::id);
+        check(it!=power.options.end()&&it->enabled,"missing current TX power");
+        return it->label;
+    };
+    check(selected_label()=="Auto"&&std::ranges::count(power.options,"Auto",&ui::Option::label)==1,
+          "expected one default USB Auto choice");
+    std::set<std::string> limits;
+    for(const auto& option:power.options)if(option.id!=auto_id) {
+        check(option.enabled&&std::stod(option.id)<=4.&&!option.label.starts_with("Auto"),
+              "redundant USB Auto choice");
+        limits.insert(option.id);
+    }
+    check(limits.size()==13&&limits.contains("0.000001")&&limits.contains("4")&&
+          !panel.select(F::satellite_power,"5")&&!panel.select(F::satellite_power,"100"),
+          "incorrect USB station limits");
+    check(panel.select(F::satellite_rig,"manual")&&selected_label()=="40 W"&&
+          std::ranges::none_of(power.options,[](const auto& o){return o.label.starts_with("Auto");}),
+          "manual wattage replaced by Auto");
+    for(auto watts:{"5","15","100"}) {
+        check(panel.select(F::satellite_power,watts)&&panel.select(F::satellite_rig,"auto")&&
+              selected_label()=="Auto"&&panel.select(F::satellite_rig,"manual")&&power.selected==watts,
+              "USB Auto lost the manual wattage");
+    }
+    check(panel.select(F::satellite_power,"4")&&panel.select(F::satellite_rig,"auto")&&
+          selected_label()=="4 W"&&panel.select(F::satellite_power,"0.002")&&
+          panel.select(F::satellite_rig,"manual")&&selected_label()=="2 mW"&&
+          panel.select(F::satellite_rig,"auto")&&panel.select(F::satellite_power,auto_id)&&
+          panel.select(F::satellite_rig,"manual")&&selected_label()=="2 mW",
+          "a station limit was silently raised during a rig change");
+}
 void model() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
@@ -232,10 +268,10 @@ void model() {
           "regional risk not reported against the Matrix search");
     check(status.find("Enter the IC-7100")!=std::string::npos,"accepted link did not advance to USB setup");
     check(panel.effective_watts()&&*panel.effective_watts()<=10.&&
-          status.find("40 W selection allows up to 100%")!=std::string::npos&&
+          status.find("USB Auto · up to 100%")!=std::string::npos&&
           status.find("USB target "+std::to_string(int(2*panel.effective_watts().value()))+"%")!=std::string::npos&&
           !panel.begin_transmit(*panel.effective_watts()),"unverified automatic output or wrong VHF power "+status);
-    panel.select(F::satellite_power,"5");
+    check(panel.select(F::satellite_power,"4"),"could not switch from Auto to a station limit");
     panel.poll(utc+3,true,true,false);
     check(status.find("Automatic tuning paused")!=std::string::npos,"changed budget used old approval");
     panel.commit_link({},"Rejected test budget");
@@ -1014,10 +1050,9 @@ void geo_equipment() {
     check(panel.queue_live(t,1,1,{},true),"attended QO-100 transmission refused");
     panel.finish_transfer();
     panel.select(F::satellite_qo_tx_gain,"-3");
-    panel.select(F::satellite_power,"5");
     panel.poll(t+.1,true,false,false);
     check(panel.effective_watts()==50.&&status.find("USB target 100%")!=std::string::npos&&
-          status.find("5 W selection allows up to 100%")!=std::string::npos&&
+          status.find("USB Auto · up to 100%")!=std::string::npos&&
           panel.queue_live(t+.1,1,1,{},true)&&panel.pending()->link.effective_watts==50.,
           "full VHF exciter range was lost in an attended forecast "+status);
     panel.finish_transfer();
@@ -1635,7 +1670,7 @@ void application() {
 }
 int main() {
     try {
-        courtesy();scheduled_contact(false,true);
+        power_menu();courtesy();scheduled_contact(false,true);
         console_power_handoff();places();station_height();geo_availability();geo_equipment();geo_contact(false);geo_contact(true);scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();map_coverage_history();global_map_coverage();transient_map_coverage();accelerated_map();simulated_reception();relay_hypotheses();listening_forecast();application();private_file();saved_height();
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

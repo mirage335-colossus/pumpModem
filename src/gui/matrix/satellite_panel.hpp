@@ -152,6 +152,8 @@ private:
     void remember(const satellite::Detection&);
     satellite::Site peer() const;
     SatelliteBands bands() const;
+    void power_options();
+    std::string manual_power_;
     void target_options();
     bool eligible(std::size_t index) const;
     std::string leo_target_="auto";

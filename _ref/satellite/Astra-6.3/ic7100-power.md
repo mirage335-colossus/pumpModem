@@ -17,10 +17,12 @@ The radio's power-meter command is a separate relative indication. A correct con
 The [station selector](../../../src/gui/matrix/satellite_panel.cpp)
 and the [power controller](../../../include/datapump/satellite/uplink.hpp)
 distinguish a **menu selection** from the **computed drive**. With USB
-control, selecting more than 4 W enables the full 1–100% range. Selecting
-4 W or less imposes a station limit. Exactly 4 W remains a limit. The
-gate applies once, when interpreting the operator selection. The former
-fixed 4 W cap on all USB operation is superseded.
+control, **Auto** enables the full 1–100% range. Numeric choices through
+4 W impose a station limit. The earlier menu offered several equivalent
+Auto choices above 4 W. The single entry keeps the original 40 W numeric
+identifier for the planner and calibration. That identifier represents
+the full range only under USB control. Manual dials still uses literal
+watts. The former fixed 4 W cap on all USB operation is superseded.
 
 The caller supplies `RigPlan::tx_power_watts` as the literal planned drive after applying the station limit, spacecraft illumination policy and exciter scale. Empty means the power control is left alone. Receive-only plans do not read or change RF POWER. The [uplink policy](../../../include/datapump/satellite/uplink.hpp) maps the actual TX dial to a nominal power scale and rounds the allowed fraction down to whole percentage points with a 1% minimum. An external converter requires using the IC-7100's actual IF transmit band for its control setting, while accounting for the converter separately in the link model.
 
@@ -50,9 +52,10 @@ the radio stays at 1%, the planner uses the declared 100 mW and the
 panel flags the overrun. The difference is advisory. A 1% command
 cannot promise 70 mW. Check actual output and the downlink level.
 
-An ordinary 40 W setting supplies no evidence of extra attenuation at
-1%. With a selection at or above the nominal first step, the original
-automatic policy still excludes a path requiring less than that step.
+**Auto** (formerly the default 40 W setting) supplies no evidence of
+extra attenuation at 1%. With Auto or a limit at or above the nominal
+first step, the automatic policy still excludes a path requiring less
+than that step.
 The radio layer rejects nonfinite, nonpositive and above-scale
 requests. Failing to decode a signal never authorizes increased drive.
 
@@ -89,7 +92,7 @@ the smallest sampled setting. Doppler crossing a nominal band edge
 does not change control ownership. The radio stays at one verified
 setting during playback. Courtesy can reduce the waveform's mean power.
 
-At a nominal 50 W exciter the selection **Auto 5W** permits 100%.
+On a nominal 50 W exciter, **Auto** permits 100%, as the former **Auto 5W** choice did.
 If the planner computes 5 W, the [serial driver](../../../src/satellite/rig.cpp)
 requests **10%** (raw 26), and if it computes 50 W it requests **100%**
 (raw 255, packed as `02 55`). An ordinary 4 W limit permits 8% on this

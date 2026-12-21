@@ -29,17 +29,9 @@ using Tone=ui::TextTone;
 constexpr double c=299792.458; // km/s
 constexpr double day=86400;
 constexpr double audio_hz=matrix::grid_center_hz;
-// Keep the numeric selection for a return to Manual dials. Under USB
-// control higher choices all grant the same automatic range.
-void power_options(ui::FieldState& power,bool automatic) {
-    power.options={{"0.000001","1 µW"},{"0.00003","30 µW"},{"0.001","1 mW"},{"0.002","2 mW"},
-        {"0.01","10 mW"},{"0.05","50 mW"},{"0.1","100 mW"},{"0.35","350 mW"},{"0.5","500 mW"}};
-    for(int watts:{1,2,3,4,5,10,15,20,25,30,35,40,50,75,100}) {
-        const auto id=std::to_string(watts);
-        const bool full=automatic&&watts>satellite_power_limit_threshold_watts;
-        power.options.push_back({id,full?"Auto "+id+"W":id+" W"});
-    }
-}
+// Preserve the default numeric ID used by the link planner and calibration.
+// Under USB control it denotes the full range, independent of the band's scale.
+constexpr char auto_power_id[]="40";
 bool direct_radio(const Mode& mode) {
     return satellite_dials(mode,0,{}).supported;
 }
@@ -220,9 +212,8 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
     for(int db:{-12,-9,-6,-3,0,1,2,3,4,5,6,7,8,9,10,12,15,18,20,24,30,36,40})
         gain.options.push_back({std::to_string(db),std::to_string(db)+" dB"});
     gain.selected="0";
-    auto& power=field(F::satellite_power);
-    power_options(power,true);
-    power.selected="40";
+    field(F::satellite_power).selected=auto_power_id;
+    power_options();
     auto& courtesy=field(F::satellite_courtesy);
     courtesy.options={{"auto","Auto"},{"10","10%"},{"50","50%"},{"100","100%"}};
     courtesy.selected="auto";
@@ -847,6 +838,25 @@ bool SatellitePanel::activate(C command) {
 bool SatellitePanel::geo_only() const {
     return field(F::satellite_orbit).selected=="geo";
 }
+void SatellitePanel::power_options() {
+    auto& power=field(F::satellite_power);
+    const bool automatic=field(F::satellite_rig).selected=="auto";
+    power.options={{"0.000001","1 µW"},{"0.00003","30 µW"},{"0.001","1 mW"},{"0.002","2 mW"},
+        {"0.01","10 mW"},{"0.05","50 mW"},{"0.1","100 mW"},{"0.35","350 mW"},{"0.5","500 mW"}};
+    for(int watts:{1,2,3,4,5,10,15,20,25,30,35,40,50,75,100}) {
+        if(automatic&&watts>satellite_power_limit_threshold_watts)continue;
+        const auto id=std::to_string(watts);
+        power.options.push_back({id,id+" W"});
+    }
+    // Low limits carry across both ways. Auto hides the manual wattage
+    // until the operator returns to Manual dials.
+    if(automatic) {
+        power.options.insert(power.options.begin(),ui::Option{auto_power_id,"Auto"});
+        manual_power_=power.selected;
+        if(parse(power.selected,100,"power")>satellite_power_limit_threshold_watts)
+            power.selected=auto_power_id;
+    } else if(power.selected==auto_power_id)power.selected=manual_power_;
+}
 void SatellitePanel::target_options() {
     auto& target=field(F::satellite_target);
     target.options={{"auto",geo_only()?"Select GEO":"Auto"}};
@@ -892,7 +902,7 @@ bool SatellitePanel::select(F f,std::string_view id) {
         viewed_utc_.reset();drag_end_.reset();
     }
     state.selected=id;
-    if(f==F::satellite_rig)power_options(field(F::satellite_power),id=="auto");
+    if(f==F::satellite_rig)power_options();
     if(f==F::satellite_orbit)target_options();
     if(f==F::satellite_target) {
         for(std::size_t i=0;i<entries_.size();++i) {
@@ -1978,7 +1988,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         if(field(F::satellite_rig).selected=="auto"&&operation=="track") {
             const auto selected=parse(field(F::satellite_power).selected,100,"power");
             if(selected>satellite_power_limit_threshold_watts)
-                s<<"USB Auto · "<<drive_text(selected)<<" selection allows up to 100%\n";
+                s<<"USB Auto · up to 100%\n";
             else s<<"USB Auto · station limit "<<drive_text(selected)<<"\n";
         }
         if(geo_only())s<<"QO-100 · monitor your own downlink in full duplex\nStay below beacon level. No unattended TX.\n";

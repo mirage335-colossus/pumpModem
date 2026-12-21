@@ -60,17 +60,20 @@ already overlap, so Helper overlap is inapplicable to that profile.
 
 ## Satellite USB power range, 21 December 2026 UTC
 
-The [operator selection](matrix-satellite.md#choosing-tx-power) at or
-below 4 W limits the station. Higher selections permit Auto to use up
-to 100% of the exciter scale. The previous universal 4 W limit is
+The [USB power menu](matrix-satellite.md#choosing-tx-power) has one
+**Auto** choice for up to 100% of the exciter scale. Numeric choices
+through 4 W limit the station. The previous universal 4 W limit is
 superseded. [Drive calculations](../tests/test_satellite_planning.cpp)
 exercise both sides of the threshold, every whole percentage and the
 immediately smaller floating-point values on HF, VHF, extended VHF and
 UHF. The independent 1% station declaration remains in effect.
 
-- In the [RS-44 test](../tests/test_satellite_transfer.cpp), a −6 dBi
-  station with 5 W or 40 W selected obtained the same frozen 11.5 W
-  request. The 4 W selection capped that drive at 4 W. At 0 dBi,
+- The [panel test](../tests/test_satellite_panel.cpp) checks the single
+  default Auto entry, all 13 lower limits, restoration of manual wattages
+  and transfer of low limits in both directions.
+- In the [RS-44 test](../tests/test_satellite_transfer.cpp), the former
+  5 W and 40 W Auto inputs to the planner both gave a −6 dBi station
+  the same frozen 11.5 W request. The 4 W selection capped that drive at 4 W. At 0 dBi,
   the original automatic 2.5 W and 12.288 s train remained unchanged.
   See the [comparison across relays](../_ref/satellite/Astra-6.3/transponder-budget.md#how-automatic-drive-is-chosen).
 - A [constructed converter path](../tests/test_satellite_panel.cpp) with
@@ -109,7 +112,7 @@ earlier QO-100 record.
   keeps those watts in the estimate. Zero and invalid inputs cannot
   acquire the minimum setting. With a 100 mW declaration, 600 km range
   and +10 dBi, the planner retains 100 mW at 1% even when it computes
-  a lower target. The same geometry with a 40 W selection still has
+  a lower target. The same geometry with Auto (40 W in the fixture) still has
   no available step. The panel test also checks the advisory and an
   attended transfer forecast above the modeled target.
 - The [transfer fixture](../tests/test_satellite_transfer.cpp) places
