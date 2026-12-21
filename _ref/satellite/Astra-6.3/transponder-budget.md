@@ -73,12 +73,13 @@ The [power controller](../../../include/datapump/satellite/uplink.hpp) inverts *
 
 ```
 nominal EIRP, dBW = target input dBm − 30 − Gsat_rx + FSPL(up) + 3
-requested W = min(user watts, 4, min(EIRP ceiling W, 10^(nominal EIRP/10)) / 10^(Gground_tx/10))
+radio ceiling W = selected W if selected W <= 4, otherwise exciter full scale W
+requested W = min(radio ceiling W, min(EIRP ceiling W, 10^(nominal EIRP/10)) / 10^(Gground_tx/10))
 ```
 
 A 10 W LEO or 100 W GEO EIRP ceiling is an additional modeling choice. For comparison [FUNcube's RF board guidance](https://funcube.org.uk/space-segment/rf-board/) specifies a maximum of 5 W into 7 dBi, about 25 W EIRP, for that spacecraft. No such comparison guarantees safe levels for another payload. The inverse omits the low-elevation and weather penalties. Increasing power to overcome local obstruction, an antenna null, fading or a weak downlink could overdrive a relay when conditions change. A polarization match better than the assumed 3 dB, inaccurate gain, an external amplifier, oscillator error, satellite AGC, sunlight or a shared transponder already near compression can all defeat a feed-forward estimate.
 
-At 1,000 km the unconstrained targets are 2.73 dBW (1.88 W) for RS-44 and 9.22 dBW (8.36 W) for JO-97. At 0 dBi and a 40 W menu setting the respective automatic nominal radio values are 1.50 W (3% on 2 m) and 3.85 W (11% on 70 cm). The [IC-7100 control study](ic7100-power.md) explains whole percentages, calibration and readback. A [declared station output below the first step](ic7100-power.md#station-output-at-the-minimum-setting) requests 1% while retaining the declared watts for planning. For such declarations a lower illumination target triggers an advisory. Ordinary selections still require a step within the target. External IF settings require separate verification. A manual estimate can deliberately explore a different power. The model flags exceeding its target but cannot detect actual distortion. Use the minimum effective monitored level consistent with applicable guidance, with independent return monitoring where needed.
+At 1,000 km the unconstrained targets are 2.73 dBW (1.88 W) for RS-44 and 9.22 dBW (8.36 W) for JO-97. At 0 dBi the former 4 W ceiling gave 1.50 W (3% on 2 m) and 3.85 W (11% on 70 cm). Selecting exactly 4 W still gives those values. With the 40 W default or any other selection above 4 W, the same geometry now gives 1.50 W and 8.05 W (23% on 70 cm). These are instantaneous values before freezing the pass setting. The [IC-7100 control study](ic7100-power.md) explains whole percentages, calibration and readback. A [declared station output below the first step](ic7100-power.md#station-output-at-the-minimum-setting) requests 1% while retaining the declared watts for planning. For such declarations a lower illumination target triggers an advisory. Ordinary selections still require a step within the target. External IF settings require separate verification. A manual estimate can deliberately explore a different power. The model flags exceeding its target but cannot detect actual distortion. Use the minimum effective monitored level consistent with applicable guidance, with independent return monitoring where needed.
 
 A receive-only instantaneous quote can change with range. The [transfer planner](../../../src/gui/matrix/satellite_transfer.cpp) samples 32 intervals of the remaining window and refines closest approach for a fixed setting. Live tracking uses the local pass and the automatic transmit path holds the verified level during playback. A significant change in gain, an unknown antenna orientation or leaving the selected area invalidates the physical estimate. A single radio tracking its own TX cannot infer present headroom from an unrelated caller. [AMSAT describes RS-44 rotation fades](https://www.amsat.org/two-way-satellites/rs-44/). The [AG7NR FT4 experiments](https://www.bester.com/ag7nr/AG7NR%20-%20Experimenting%20with%20Digital%20Mode%20FT4%20via%20Satellite%2020211020.pdf#page=20) include low-power contacts. Neither supplies a current small-signal gain calibration.
 
@@ -97,7 +98,38 @@ Raising drive from 4 to 40 W buys only about 0.005 dB of modeled combined densit
 
 The [earlier coexistence study](link-and-coexistence.md) gives a useful cross-check. In the 3 W case, the ratio of forwarded to locally added noise density is 10^((35.842 − 63.365)/10) ≈ 0.00177. With no other signals, the predicted noise increase inside the passband would be only 10 log10(1 + 0.00177) ≈ 0.008 dB. Yet this single signal at the spacecraft exceeds the assumed thermal noise across the entire 60 kHz passband by 63.365 − 10 log10(60000) ≈ 15.6 dB. A silent-looking waterfall gives little evidence of unused amplifier headroom. A small fraction of shared output power also need not sound weak in another user's narrow filter. Neither comparison establishes compression. [Quintana-Díaz et al.](https://doi.org/10.1016/j.asr.2021.10.017) measured spacecraft-side interference in the UHF amateur band, a reason to test departures from thermal noise on other modes without importing that survey as a VHF measurement of RS-44.
 
-For a **complete** ten-bit train, start the search 1,200 seconds before the above instant, select the first common window, 5 mi radius, automatic power, one raw word and one closing slot. The nominal simulated planner held 2.5 W on RS-44 through closest approach and found 12.288 s there and 10.24 s on AO-7 A. JO-97 and AO-73 required 0.25 and 1.25 dB of additional receive sensitivity. The historical FO-29 scenario required 19.25 dB. AO-7 B and TO-108 had no admitted train in that simulated window. QO-100 had no shared path. Live admission is conditional on operation and ignores the illustrative relay calendar. These results do not compare actual spacecraft availability.
+**Earlier 4 W comparison.** For a **complete** ten-bit train, start the search 1,200 seconds before the above instant, select the first common window, 5 mi radius, automatic power, one raw word and one closing slot. The nominal simulated planner held 2.5 W on RS-44 through closest approach and found 12.288 s there and 10.24 s on AO-7 A. JO-97 and AO-73 required 0.25 and 1.25 dB of additional receive sensitivity. The historical FO-29 scenario required 19.25 dB. AO-7 B and TO-108 had no admitted train in that simulated window. QO-100 had no shared path. Live admission is conditional on operation and ignores the illustrative relay calendar. These results do not compare actual spacecraft availability.
+
+**Recheck with full automatic range.** The following native comparison
+uses `predict_common_passes` and `assess_transfer` from Unix second
+1797777780 with the same Cedar Park and peer sites, first shared
+window, 5 mi uncertainty, Typical noise, Reference spacecraft, neutral
+relay model, full average power, zero offset, one raw word and one
+closing slot. It uses the [test elements](../../../tests/satellite_fixture_elements.cpp)
+and the simulated service calendar. The frozen exciter setting is
+the minimum over the remaining pass. A deficit is the extra receiver
+sensitivity that would permit the modeled train. A missing fit can
+also reflect timing or the simulated relay state.
+
+| Mode | 4 W selection | 40 W selection, full range | Whole train or sensitivity deficit |
+|---|---:|---:|---|
+| RS-44 | 2.5 W | 2.5 W | 12.288 s in both cases |
+| JO-97 | 2.10 W | 2.10 W | 0.25 dB short in both |
+| AO-7 A | 4 W | 10 W | No admitted train in either |
+| AO-7 B | 2.80 W | 2.80 W | 196.608 s in both |
+| AO-73 | 2.80 W | 2.80 W | 1.25 dB short in both |
+| FO-29, historical digital case | 4 W | 10 W | 19.25 dB short, reduced to 15.25 dB |
+| TO-108 | 3.85 W | 9.80 W | No admitted train in either |
+
+AO-7's active mode differs from the earlier example even at the same
+4 W limit. The current [illumination and mode model](spacecraft-health.md)
+uses a different timer and reset history. A change in mode cannot be
+credited to the larger power range. Power alone also cannot activate
+an unavailable relay. For a second [RS-44 check](../../../tests/test_satellite_transfer.cpp)
+with −6 dBi gain and zero reserve, the simulated and conditional live
+forecasts both held 11.5 W across the train with a 5 W selection.
+The 4 W selection held 4 W. None of these computations measured RF
+or demonstrated a real contact.
 
 The earlier automatic RS-44 estimate of a 12.25 dB deficit used a common 40 W reference and 10 mW carrier scale. The changed result comes from different assumptions and the receiver-only test, **not** new field evidence. The [scheduled panel replay](../../../tests/test_satellite_panel.cpp) starts at 1797778800 and separately sends “Hi” to the nearby peer. It requires two decoded words and scored closure with no hardware request. Synthetic traffic from other callers uses the [same transfer gain](../../../src/gui/satellite_traffic.cpp) with separate drive and allocation scenarios. Scaling their assumed input and output down together preserves the translator gain. Successful reception in either scenario does not validate the assumed traffic rate.
 

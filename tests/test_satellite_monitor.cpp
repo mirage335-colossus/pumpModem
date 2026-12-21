@@ -11,6 +11,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace datapump::satellite;
@@ -269,6 +270,48 @@ void minimum_power_monitor() {
               "minimum setting did not restore original radio state");
     }
 }
+void full_power_monitor() {
+    const auto radio=std::make_shared<FakeRadio>();
+    const auto original_power=radio->power;
+    const auto original_frequency=radio->frequency;
+    Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+    RigPlan plan{435612123,145965123,true,false,5.};
+    for(const auto& [watts,raw]:std::vector<std::pair<double,int>>{
+            {5.,26},{6.,31},{40.,204},{50.,255}}) {
+        plan.tx_power_watts=watts;
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,watts)&&monitor.power_ready(0,watts)&&
+              monitor.rf_power_level()==raw,"planned high power was not verified literally");
+        check(!monitor.power_ready(0,watts/2),"high power passed a lower planning limit");
+        check(monitor.key_transmit(TransmitKeying::civ),"verified high power could not key");
+        monitor.transmitting(false);
+    }
+    {
+        std::lock_guard lock(radio->mutex);
+        check(std::find(radio->commands.begin(),radio->commands.end(),
+                        FakeRadio::Bytes{0x14,0x0a,2,0x55})!=radio->commands.end(),
+              "100 percent RF POWER was not written");
+    }
+    monitor.stop();
+    {
+        std::lock_guard lock(radio->mutex);
+        check(radio->power==original_power&&radio->frequency==original_frequency,
+              "high power session did not restore radio state");
+    }
+    Monitor guarded([radio]{return std::make_unique<LocalRadio>(radio);});
+    guarded.tune(0,plan,0,true,0,"fake-local");
+    check(guarded.begin_transmit(0,50.),"full-power guard setup failed");
+    {
+        std::lock_guard lock(radio->mutex);
+        radio->power[0]={2,0x54};
+    }
+    check(!guarded.key_transmit(TransmitKeying::civ),
+          "changed full-power control passed preflight");
+    guarded.stop();
+    std::lock_guard lock(radio->mutex);
+    check(radio->power[0]==FakeRadio::Bytes({2,0x54}),
+          "operator power change was overwritten");
+}
 void powered_monitor() {
     const auto radio=std::make_shared<FakeRadio>();
     const auto original_power=radio->power;
@@ -470,6 +513,7 @@ int main() {
         powered_monitor();
         extended_power_monitor();
         minimum_power_monitor();
+        full_power_monitor();
         explicit_transmission();
         stepped_dial();
         ft_dial_history();

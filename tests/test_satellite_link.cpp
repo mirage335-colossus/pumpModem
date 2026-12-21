@@ -135,7 +135,7 @@ void microwave_chain() {
         auto general=s;
         general.bands=SatelliteBands::extended;
         const auto output=satellite_drive_watts(custom,p,general);
-        check(satellite_in_bands(custom,general.bands)&&output>0&&output<=4&&
+        check(satellite_in_bands(custom,general.bands)&&output>4&&output<=10&&
               !satellite_in_bands(geo,general.bands),"general-coverage planning");
     }
     // Either side of the signal can cross the edge. The selected satellite
@@ -423,7 +423,13 @@ void planning() {
     check(controlled.effective_watts>0&&controlled.effective_watts<=4&&
           controlled.cn0_db_hz==limited.cn0_db_hz&&
           controlled.inputs.transmit_dbm==limited.inputs.transmit_dbm,
-          "automatic satellite quote retained a power declaration above 4 W");
+          "a full-range selection increased power past the illumination target");
+    const auto full=satellite_link(rs,low,low,{5,0,13,satellite::NoiseEnvironment::typical,true});
+    const auto capped=satellite_link(rs,low,low,{4,0,13,satellite::NoiseEnvironment::typical,true});
+    const auto manual=satellite_link(rs,low,low,{5});
+    check(full.effective_watts>5&&full.effective_watts<=10&&capped.effective_watts==4&&
+          full.cn0_db_hz>capped.cn0_db_hz&&manual.effective_watts==5,
+          "full-range selection, 4 W ceiling and manual watts did not remain distinct");
     const auto unachievable=satellite_link(rs,high,high,
         {40,36,13,satellite::NoiseEnvironment::typical,true});
     check(!unachievable.effective_watts&&!unachievable.plan.fits&&!std::isfinite(unachievable.cn0_db_hz),

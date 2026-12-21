@@ -155,7 +155,7 @@ void test() {
 
     SatelliteSettings controlled{40,3,13,NoiseEnvironment::typical,true};
     const double fixed=satellite_pass_watts(orbit,rs,cedar,controlled,now);
-    require(fixed>0&&fixed<=4,"automatic pass ignored its conducted power ceiling");
+    require(fixed>0&&fixed<=10/std::pow(10.,controlled.gain_db/10.),"pass exceeded modeled EIRP");
     for(int k=0;k<=128;++k) {
         const double at=rs.window.start_utc+.25+
             (rs.window.end_utc-rs.window.start_utc-.5)*k/128.;
@@ -208,11 +208,26 @@ void test() {
     const auto low_reserve=plan_transfer(orbit,rs,cedar,nearby,
         {40,0,0,NoiseEnvironment::typical,true},now,1,1);
     require(low_reserve&&low_reserve->link.effective_watts>0&&
-            low_reserve->link.effective_watts<=4&&
+            low_reserve->link.effective_watts==2.5&&
             std::abs(low_reserve->link.inputs.transmit_dbm-
                 (30+10*std::log10(low_reserve->link.effective_watts)))<1.e-9&&
             !low_reserve->gains.empty(),
             "automatic transfer lost the actual frozen power in its link or physical path");
+    auto full=controlled;
+    full.gain_db=-6;full.margin_db=0;full.watts=5;
+    const double expanded=satellite_pass_watts(orbit,rs,cedar,full,now);
+    full.watts=40;
+    require(expanded==11.5&&expanded==satellite_pass_watts(orbit,rs,cedar,full,now),
+            "a full-range selection capped the pass at the menu value");
+    full.watts=4;
+    require(satellite_pass_watts(orbit,rs,cedar,full,now)==4,"4 W limit was ignored");
+    full.watts=5;
+    for(auto kind:{SatelliteSchedule::simulated,SatelliteSchedule::conditional}) {
+        const auto plan=plan_transfer(orbit,rs,cedar,nearby,full,now,1,1,{},kind);
+        require(plan&&plan->link.effective_watts==expanded&&
+                std::abs(plan->link.inputs.transmit_dbm-30-10*std::log10(expanded))<1.e-9,
+                "scheduled transfer lost its literal full-range drive");
+    }
     controlled.watts=1;
     require(satellite_pass_watts(orbit,rs,cedar,controlled,now)<=1,
             "automatic pass ignored a smaller user power limit");

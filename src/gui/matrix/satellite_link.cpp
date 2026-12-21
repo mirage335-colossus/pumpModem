@@ -30,7 +30,10 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
     matrix::Profile base;
     base.address_mode=matrix::AddressMode::utc;
     auto plan=matrix::plan_link(in,base,waveform);
-    if(quotes.size()>=128)quotes.pop_front();
+    // Full-range Auto visits many more distinct drive/loss combinations
+    // across the relays. Keep enough exact quotes for a moving map and
+    // its history view without discarding the last sweep on every tick.
+    if(quotes.size()>=512)quotes.pop_front();
     quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,
         in.receive_tuned_rf_error_hz,in.carrier_slew_hz_per_second,waveform,plan});
     return plan;

@@ -29,6 +29,17 @@ using Tone=ui::TextTone;
 constexpr double c=299792.458; // km/s
 constexpr double day=86400;
 constexpr double audio_hz=matrix::grid_center_hz;
+// Keep the numeric selection for a return to Manual dials. Under USB
+// control higher choices all grant the same automatic range.
+void power_options(ui::FieldState& power,bool automatic) {
+    power.options={{"0.000001","1 µW"},{"0.00003","30 µW"},{"0.001","1 mW"},{"0.002","2 mW"},
+        {"0.01","10 mW"},{"0.05","50 mW"},{"0.1","100 mW"},{"0.35","350 mW"},{"0.5","500 mW"}};
+    for(int watts:{1,2,3,4,5,10,15,20,25,30,35,40,50,75,100}) {
+        const auto id=std::to_string(watts);
+        const bool full=automatic&&watts>satellite_power_limit_threshold_watts;
+        power.options.push_back({id,full?"Auto "+id+"W":id+" W"});
+    }
+}
 bool direct_radio(const Mode& mode) {
     return satellite_dials(mode,0,{}).supported;
 }
@@ -210,10 +221,7 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
         gain.options.push_back({std::to_string(db),std::to_string(db)+" dB"});
     gain.selected="0";
     auto& power=field(F::satellite_power);
-    power.options={{"0.000001","1 µW"},{"0.00003","30 µW"},{"0.001","1 mW"},{"0.002","2 mW"},
-        {"0.01","10 mW"},{"0.05","50 mW"},{"0.1","100 mW"},{"0.35","350 mW"},{"0.5","500 mW"},{"1","1 W"},
-        {"2","2 W"},{"4","4 W"},{"5","5 W"},{"10","10 W"},{"15","15 W"},{"20","20 W"},
-        {"25","25 W"},{"30","30 W"},{"35","35 W"},{"40","40 W"},{"50","50 W"},{"75","75 W"},{"100","100 W"}};
+    power_options(power,true);
     power.selected="40";
     auto& courtesy=field(F::satellite_courtesy);
     courtesy.options={{"auto","Auto"},{"10","10%"},{"50","50%"},{"100","100%"}};
@@ -884,6 +892,7 @@ bool SatellitePanel::select(F f,std::string_view id) {
         viewed_utc_.reset();drag_end_.reset();
     }
     state.selected=id;
+    if(f==F::satellite_rig)power_options(field(F::satellite_power),id=="auto");
     if(f==F::satellite_orbit)target_options();
     if(f==F::satellite_target) {
         for(std::size_t i=0;i<entries_.size();++i) {
@@ -1965,6 +1974,12 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 else s<<" · no valid fit";
                 s<<'\n';
             }
+        }
+        if(field(F::satellite_rig).selected=="auto"&&operation=="track") {
+            const auto selected=parse(field(F::satellite_power).selected,100,"power");
+            if(selected>satellite_power_limit_threshold_watts)
+                s<<"USB Auto · "<<drive_text(selected)<<" selection allows up to 100%\n";
+            else s<<"USB Auto · station limit "<<drive_text(selected)<<"\n";
         }
         if(geo_only())s<<"QO-100 · monitor your own downlink in full duplex\nStay below beacon level. No unattended TX.\n";
         if(!notice_.empty())s<<notice_<<'\n';

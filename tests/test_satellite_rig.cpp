@@ -411,7 +411,7 @@ void extended_radio() {
     }
     {
         auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
-        auto invalid=extended;invalid.tx_power_watts=4.01;
+        auto invalid=extended;invalid.tx_power_watts=50.01;
         check(!rig.tune(invalid).empty()&&f->opens==0,"excess power accepted");
         invalid.tx_power_watts=std::numeric_limits<double>::quiet_NaN();
         check(!rig.tune(invalid).empty()&&f->opens==0,"NaN power accepted");
@@ -527,6 +527,42 @@ void controlled_power() {
         check(rig.release().empty()&&f->power==saved_power&&f->freq==saved_freq&&f->mode==saved_mode,
               "minimum setting did not restore the original radio state");
     }
+    // RigPlan carries the already planned power. Even values above 4 W
+    // are literal watts here; only the satellite planner interprets the
+    // operator's full-range selection.
+    struct PowerCase {double dial,watts;int band;Bytes raw;};
+    for(const auto& c:std::vector<PowerCase>{
+            {145965123,5.,3,{0,0x26}}, {145965123,6.,3,{0,0x31}},
+            {145965123,40.,3,{2,0x04}}, {145965123,50.,3,{2,0x55}},
+            {435110000,35.,4,{2,0x55}}, {14200000,100.,0,{2,0x55}}}) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        const auto saved_power=f->power;const auto saved_freq=f->freq;const auto saved_mode=f->mode;
+        RigPlan high{435612123,c.dial,true,false,c.watts};
+        check(rig.tune(high).empty()&&f->power[c.band]==c.raw,
+              "planned high power did not set the expected RF control");
+        check(rig.tune(high,true).empty()&&rig.key_transmit().empty()&&f->keyed,
+              "verified high power could not key");
+        f->commands.clear();high.rx_dial_hz+=10;high.tx_dial_hz-=10;
+        check(rig.tune(high,true,true).empty()&&
+              std::none_of(f->commands.begin(),f->commands.end(),writes_power)&&
+              std::none_of(f->commands.begin(),f->commands.end(),exchanges),
+              "high-power Doppler update changed the RF control");
+        check(rig.finish_transmit().empty()&&rig.release().empty()&&
+              f->power==saved_power&&f->freq==saved_freq&&f->mode==saved_mode,
+              "high-power session did not restore the original radio state");
+    }
+    for(const auto& c:std::vector<PowerCase>{
+            {145965123,50.01,3,{}}, {435110000,35.01,4,{}}, {14200000,100.01,0,{}}}) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        check(!rig.tune({435612123,c.dial,true,false,c.watts}).empty()&&!f->opens,
+              "power beyond the nominal radio scale was accepted");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        check(rig.tune({435612123,145965123,true,false,50.}).empty(),"full-power guard setup failed");
+        f->power[3]={2,0x54};
+        check(!rig.key_transmit().empty()&&!f->keyed,"full-power preflight ignored changed RF control");
+    }
     for(int problem=0;problem<6;++problem) {
         auto t=std::make_unique<FakeCiv>();auto* f=t.get();
         Rig rig(std::move(t));
@@ -557,7 +593,7 @@ void controlled_power() {
         f->commands.clear();
         check(!rig.tune(plan).empty()&&f->commands.empty(),"partial power write retried");
     }
-    for(double value:{0.,-1.,4.1,std::numeric_limits<double>::infinity(),
+    for(double value:{0.,-1.,50.01,std::numeric_limits<double>::infinity(),
                       -std::numeric_limits<double>::infinity(),std::numeric_limits<double>::quiet_NaN()}) {
         auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
         auto bad=plan;bad.tx_power_watts=value;

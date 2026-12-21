@@ -58,6 +58,40 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Satellite USB power range, 21 December 2026 UTC
+
+The [operator selection](matrix-satellite.md#choosing-tx-power) at or
+below 4 W limits the station. Higher selections permit Auto to use up
+to 100% of the exciter scale. The previous universal 4 W limit is
+superseded. [Drive calculations](../tests/test_satellite_planning.cpp)
+exercise both sides of the threshold, every whole percentage and the
+immediately smaller floating-point values on HF, VHF, extended VHF and
+UHF. The independent 1% station declaration remains in effect.
+
+- In the [RS-44 test](../tests/test_satellite_transfer.cpp), a −6 dBi
+  station with 5 W or 40 W selected obtained the same frozen 11.5 W
+  request. The 4 W selection capped that drive at 4 W. At 0 dBi,
+  the original automatic 2.5 W and 12.288 s train remained unchanged.
+  See the [comparison across relays](../_ref/satellite/Astra-6.3/transponder-budget.md#how-automatic-drive-is-chosen).
+- A [constructed converter path](../tests/test_satellite_panel.cpp) with
+  −3 dB TX gain and a 2 m IF requested 50 W at 100%, then 4 W at 8%.
+  Manual dials preserved the literal 5 W declaration. The [fake radio](../tests/test_satellite_rig.cpp)
+  and [monitor](../tests/test_satellite_monitor.cpp) verified intermediate
+  settings, packed 255 at 100%, preflight, changed-control rejection,
+  keyed tracking and restoration. These checks used no actual radio.
+- The initial panel test reached its 60 s timeout. A native replay of
+  the first 60 accelerated map updates compared the same 11,656 quote
+  lookups using 128, 256, 512 and 1,024 cached entries per thread.
+  The counts of full planner evaluations were 1,086, 431, 215 and 215.
+  Local times were about 1.49, 0.60, 0.39 and 0.39 s respectively.
+  The revised cache keeps 512 exact quotes. The original panel test
+  then passed in 47.98 s with its original timeout. These timings
+  describe this local build and workload.
+
+The rebuilt native GUI passed the offline boundary checks. All 47
+satellite and GUI tests and all 28 shared contract tests passed.
+No on-air transmission or calibrated power measurement was performed.
+
 ## Satellite tuning and automatic power, 21 December 2026 UTC
 
 The [frequency selection](matrix-satellite.md#choose-a-satellite-frequency-range)
@@ -444,7 +478,7 @@ controls, provenance, pending transfers and live isolation. Earlier
 failures at the former 50 mW and 200 mW plateaus exposed obsolete
 high-drive expectations. The dense and wide waveform checks now use
 lower, unclipped drive while separate assertions check the changed
-high-drive result and the 4 W automatic limit.
+high-drive result and the then-current 4 W automatic limit.
 
 [Traffic checks](../tests/test_satellite_traffic.cpp) include simultaneous
 FT4 users sharing one power budget, a hidden peer, QO-100 beacon and

@@ -231,7 +231,8 @@ void model() {
     check(status.find("site error alone may exceed search")!=std::string::npos,
           "regional risk not reported against the Matrix search");
     check(status.find("Enter the IC-7100")!=std::string::npos,"accepted link did not advance to USB setup");
-    check(panel.effective_watts()&&*panel.effective_watts()<=4.&&
+    check(panel.effective_watts()&&*panel.effective_watts()<=10.&&
+          status.find("40 W selection allows up to 100%")!=std::string::npos&&
           status.find("USB target "+std::to_string(int(2*panel.effective_watts().value()))+"%")!=std::string::npos&&
           !panel.begin_transmit(*panel.effective_watts()),"unverified automatic output or wrong VHF power "+status);
     panel.select(F::satellite_power,"5");
@@ -1012,6 +1013,24 @@ void geo_equipment() {
           "QO-100 was admitted to future scheduling");
     check(panel.queue_live(t,1,1,{},true),"attended QO-100 transmission refused");
     panel.finish_transfer();
+    panel.select(F::satellite_qo_tx_gain,"-3");
+    panel.select(F::satellite_power,"5");
+    panel.poll(t+.1,true,false,false);
+    check(panel.effective_watts()==50.&&status.find("USB target 100%")!=std::string::npos&&
+          status.find("5 W selection allows up to 100%")!=std::string::npos&&
+          panel.queue_live(t+.1,1,1,{},true)&&panel.pending()->link.effective_watts==50.,
+          "full VHF exciter range was lost in an attended forecast "+status);
+    panel.finish_transfer();
+    panel.select(F::satellite_power,"4");
+    panel.poll(t+.2,true,false,false);
+    check(panel.effective_watts()==4.&&status.find("USB target 8%")!=std::string::npos&&
+          status.find("station limit 4 W")!=std::string::npos,"4 W ceiling lost "+status);
+    panel.select(F::satellite_rig,"manual");
+    panel.select(F::satellite_power,"5");
+    panel.poll(t+.3,true,false,false);
+    check(panel.effective_watts()==5.&&status.find("USB Auto")==std::string::npos,
+          "manual 5 W turned into full-range automatic power");
+    panel.select(F::satellite_rig,"auto");
     get(F::satellite_tx_lo).text="2230000000";
     panel.activate(C::satellite_set_site);
     panel.select(F::satellite_power,"0.002");

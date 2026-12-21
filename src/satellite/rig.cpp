@@ -723,8 +723,8 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     std::optional<Bytes> wanted_power;
     if (!plan.receive_only && plan.tx_power_watts) {
         if (!std::isfinite(*plan.tx_power_watts) || *plan.tx_power_watts <= 0 ||
-            *plan.tx_power_watts > 4.)
-            return "Invalid IC-7100 satellite power ceiling";
+            *plan.tx_power_watts > ic7100_power_scale_watts(plan.tx_dial_hz))
+            return "Invalid IC-7100 satellite output for this dial";
         const auto percent = ic7100_power_percent(plan.tx_dial_hz, *plan.tx_power_watts);
         if (percent < 1) return "Invalid IC-7100 RF POWER setting";
         const auto raw = (unsigned(percent) * 255 + 50) / 100;

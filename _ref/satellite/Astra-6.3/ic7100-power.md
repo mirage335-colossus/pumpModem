@@ -14,7 +14,15 @@ The radio's power-meter command is a separate relative indication. A correct con
 
 ## Implemented control interpretation
 
-The caller supplies `RigPlan::tx_power_watts` as an effective power ceiling after the satellite illumination policy, four-watt ceiling and any smaller user limit. Empty means the power control is left alone. Receive-only plans do not read or change RF POWER. The [uplink policy](../../../include/datapump/satellite/uplink.hpp) maps the actual TX dial to a nominal power scale and rounds the allowed fraction down to whole percentage points with a 1% minimum. An external converter requires using the IC-7100's actual IF transmit band for its control setting, while accounting for the converter separately in the link model.
+The [station selector](../../../src/gui/matrix/satellite_panel.cpp)
+and the [power controller](../../../include/datapump/satellite/uplink.hpp)
+distinguish a **menu selection** from the **computed drive**. With USB
+control, selecting more than 4 W enables the full 1–100% range. Selecting
+4 W or less imposes a station limit. Exactly 4 W remains a limit. The
+gate applies once, when interpreting the operator selection. The former
+fixed 4 W cap on all USB operation is superseded.
+
+The caller supplies `RigPlan::tx_power_watts` as the literal planned drive after applying the station limit, spacecraft illumination policy and exciter scale. Empty means the power control is left alone. Receive-only plans do not read or change RF POWER. The [uplink policy](../../../include/datapump/satellite/uplink.hpp) maps the actual TX dial to a nominal power scale and rounds the allowed fraction down to whole percentage points with a 1% minimum. An external converter requires using the IC-7100's actual IF transmit band for its control setting, while accounting for the converter separately in the link model.
 
 The [CI-V layer](../../../src/satellite/rig.cpp) converts that chosen whole percentage to the nearest register with `floor((255 × percent + 50) / 100)` and packs the result as two decimal bytes. For example, the raw value for one percent is 3, encoded as `00 03`. The percentage itself is rounded down before encoding. Choosing the nearest raw representation avoids moving below that display step merely because 255 is not divisible by 100. The raw fraction is about 1.176%, which must not be presented as a measured one-percent RF power bound. The display and actual output still depend on the firmware and station. One percent of the nominal band outputs corresponds to 1 W, 0.5 W and 0.35 W for HF/50, 144 and 430 MHz respectively. These watt values are references for planning and calibration. The [Hamlib Icom backend](https://raw.githubusercontent.com/Hamlib/Hamlib/master/rigs/icom/icom.c), inspected on this date, likewise represents normalized controls through the nearest integer code on its 0–255 scale. Its returned normalized level divides the read code by 255. This corroborates the register interpretation, without calibrating the IC-7100's power output or display rounding.
 
@@ -45,7 +53,7 @@ cannot promise 70 mW. Check actual output and the downlink level.
 An ordinary 40 W setting supplies no evidence of extra attenuation at
 1%. With a selection at or above the nominal first step, the original
 automatic policy still excludes a path requiring less than that step.
-The radio layer rejects nonfinite, nonpositive and above-four-watt
+The radio layer rejects nonfinite, nonpositive and above-scale
 requests. Failing to decode a signal never authorizes increased drive.
 
 ## Extended dials
@@ -72,13 +80,23 @@ another group and requires a matching calibration.
 
 For each sampled geometry the [uplink model](../../../include/datapump/satellite/uplink.hpp)
 computes the spacecraft illumination target at RF, accounts for net
-transmit chain gain and takes the minimum of that drive, the operator
-limit and 4 W. For ordinary selections it rounds down once on the **exciter** scale. A 1.25 W
+transmit chain gain and takes the lowest of that drive, the exciter's
+full scale and any operator limit. For ordinary selections it rounds
+down once on the **exciter** scale. A 1.25 W
 limit at a 170.1 MHz IF permits at most 2% (nominal 1 W). At closer
 range or higher gain the result can be lower. The pass planner keeps
 the smallest sampled setting. Doppler crossing a nominal band edge
 does not change control ownership. The radio stays at one verified
 setting during playback. Courtesy can reduce the waveform's mean power.
+
+At a nominal 50 W exciter the selection **Auto 5W** permits 100%.
+If the planner computes 5 W, the [serial driver](../../../src/satellite/rig.cpp)
+requests **10%** (raw 26), and if it computes 50 W it requests **100%**
+(raw 255, packed as `02 55`). An ordinary 4 W limit permits 8% on this
+exciter and 11% (3.85 W) on a nominal 35 W exciter. Applying the menu
+threshold again to a computed drive could turn a modest command into
+full output. The controller, simulation, pass forecast and calibration
+all use the actual planned drive after selection.
 
 The coverage and transfer calculations cannot bound actual RF from
 a modified transmitter. Verify output, spectral purity and converter

@@ -41,8 +41,15 @@ void power() {
     const auto& uhf=catalog()[1];
     Position p{0,0,600,0,30,1000,0};
     check(uplink_watts(vhf,p,40,0)==1.5&&uplink_watts(vhf,p,1,0)==1,"power ceiling");
-    check(uplink_watts(vhf,p,40,3)==.5&&uplink_watts(vhf,p,40,-6)==4,"antenna gain");
-    check(uplink_watts(uhf,p,40,0)==3.85&&uplink_watts(uhf,p,.5,0)==.35,"UHF percentage steps");
+    const double boosted=uplink_watts(vhf,p,5,-6);
+    check(uplink_watts(vhf,p,40,3)==.5&&boosted>5&&boosted==uplink_watts(vhf,p,40,-6)&&
+          boosted<=target_drive_watts(vhf,p.range_km,-6)&&boosted+.5>target_drive_watts(vhf,p.range_km,-6),
+          "automatic antenna loss compensation or illumination limit");
+    check(uplink_watts(uhf,p,40,0)==8.05&&uplink_watts(uhf,p,4,0)==3.85&&
+          uplink_watts(uhf,p,.5,0)==.35,"UHF percentage steps");
+    check(uplink_watts(vhf,p,2,3)==.5&&uplink_watts(vhf,p,3,-6)==3&&
+          uplink_watts(vhf,p,4,-6)==4&&uplink_watts(vhf,p,std::nextafter(4.,5.),-6)==boosted,
+          "the controller must reduce a low ceiling and honor the exact 4 W boundary");
     p.range_km=600;
     check(uplink_watts(vhf,p,40,0)==.5&&uplink_watts(uhf,p,40,0)==2.8,"near pass");
     check(target_drive_watts(vhf,p.range_km,10)<.1&&uplink_watts(vhf,p,40,10)==0&&
@@ -54,7 +61,20 @@ void power() {
           "AO-7 channel-specific power targets");
     p.range_km=3000;
     check(uplink_watts(vhf,p,40,10)==1,"far pass EIRP limit");
-    for(const auto& mode:{vhf,uhf})for(int i=1;i<=5000;++i) {
+    for(double dial:{28e6,144e6,170e6,430e6}) {
+        const double scale=ic7100_power_scale_watts(dial);
+        for(double selected:{5.,10.,40.,100.})
+            check(uplink_watts(vhf,p,selected,-12,dial)==scale&&
+                  ic7100_power_percent(dial,scale)==100,"auto did not reach the actual exciter scale");
+        for(int n=1;n<=100;++n) {
+            const double w=n*scale/100.;
+            check(ic7100_power_percent(dial,w)==n&&
+                  ic7100_power_percent(dial,std::nextafter(w,0.))==std::max(n-1,1),
+                  "percentage boundary rounded an actual drive incorrectly");
+        }
+        check(ic7100_power_percent(dial,1.e250)==100,"a radio setting exceeded 100%");
+    }
+    for(const auto& mode:{vhf,uhf})for(int i=1;i<=4000;++i) {
         const double requested=i/1000.;
         const double watts=uplink_watts(mode,p,requested,0);
         const auto percent=ic7100_power_percent(mode.uplink_hz,watts);
@@ -72,7 +92,7 @@ void power() {
         for(double limit:{.002,.35,.5,1.,1.1,2.,4.,40.}) {
             const double output=uplink_watts(vhf,p,limit,0,dial);
             const auto percent=ic7100_power_percent(dial,output);
-            check(output<=std::min(limit,4.)&&percent>=1&&
+            check(output<=(limit<=4?limit:10.)&&percent>=1&&
                   (limit<step?(output==limit&&percent==1):
                       output==percent*ic7100_power_scale_watts(dial)/100.),
                   "extended dial power ceiling or quantization");

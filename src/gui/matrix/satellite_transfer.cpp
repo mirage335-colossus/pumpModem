@@ -5,6 +5,7 @@
 #include "datapump/satellite/uplink.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -241,7 +242,9 @@ double satellite_pass_watts(const Orbit& orbit,SatelliteOpportunity op,Site stat
     const double first=std::max(utc,op.window.start_utc+.25),last=op.window.end_utc-.25;
     if(!(first<last))return 0;
     const auto& mode=catalog()[op.index];
-    double watts=std::min(settings.watts,4.);
+    // Each sample applies the operator policy and actual exciter scale.
+    // A menu selection above 4 W must not cap the minimum over the pass.
+    double watts=std::numeric_limits<double>::infinity();
     const auto sample=[&](double t) {
         const auto p=adjusted_position(orbit,t,station,op.correction);
         if(p)watts=std::min(watts,satellite_drive_watts(mode,*p,settings,op.offset));

@@ -775,12 +775,27 @@ ground end. Passive listening simulation applies it to the local receiver
 only. Use net gain toward the spacecraft, including any feed loss.
 [QO-100](#qo-100-narrowband) uses its own two gain controls in **Relay model**.
 
-**Manual dials** uses your declared watts for planning. Set and measure the
-actual radio output yourself. **IC-7100 USB** plans with the lower of
-**TX power** and **4 W** on every dial, including extended frequencies.
-A closer pass or positive antenna gain can reduce the target further.
-Simulation uses the same policy without opening the port. Matrix Console
-keeps its own fixed power and unit when you leave Satellite.
+### Choosing TX power
+
+With **IC-7100 USB**, **TX power** tells Auto how much control it has.
+The same rule applies to simulation, extended dials and converter IFs.
+
+| Selection | What Auto can request |
+|---|---|
+| **Above 4 W**, including the default **Auto 40W** | Up to **100%** of the radio’s range. Even **Auto 5W** can produce a request above 5 W. |
+| **4 W or less** | At most the selected station power in the model. Auto can reduce it further for a closer pass or higher antenna gain. |
+| **Below the first radio step** | The radio uses **1%**. The selection declares the station output you expect at that setting. |
+
+For example, if you normally use 2 W with a directional antenna, select
+**2 W** and enter its net gain toward the spacecraft. Auto can select a
+lower setting to protect the relay. **Pass and radio** shows the actual
+requested percentage and estimated watts. The calculation uses the
+lowest required drive across the remaining pass so the setting can
+stay fixed while transmitting.
+
+**Manual dials** uses the selected watts directly for planning. Set
+and measure the radio output yourself. Matrix Console keeps its own
+fixed power and unit when you leave Satellite.
 
 **For power below the radio’s first step**, choose the output you expect
 from your station at **1% RF POWER**. For example, selecting **2 mW** on

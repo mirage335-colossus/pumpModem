@@ -43,16 +43,18 @@ inline double ic7100_power_scale_watts(double hz) {
     return group<3?100.:group==3?50.:35.;
 }
 
+// Convert an already planned drive, never the menu selection. In
+// particular a calculated 5 W still means 5 W on the exciter.
 inline int ic7100_power_percent(double hz,double watts) {
     const double rated=ic7100_power_scale_watts(hz);
     if(!(rated>0&&std::isfinite(watts)&&watts>0))return 0;
     // Compare watts at each small step directly. A divide and floor can
     // spuriously discard a step when given a previously quantized value.
-    const double limit=std::min(watts,4.);
-    // The radio's minimum setting is 1%. A smaller positive value can
-    // describe the station output after attenuation at that setting.
-    int percent=1;
-    while((percent+1)*rated/100.<=limit)++percent;
+    // A smaller positive value can describe station output at 1%.
+    if(watts>=rated)return 100;
+    int percent=std::max(1,static_cast<int>(100.*watts/rated));
+    if(percent>1&&percent*rated/100.>watts)--percent;
+    if(percent<100&&(percent+1)*rated/100.<=watts)++percent;
     return percent;
 }
 
@@ -82,6 +84,8 @@ inline double target_drive_watts(const Mode& mode,double range_km,double gain_db
     const double eirp=std::pow(10.,std::min(mode.norad==43700?20.:10.,target)/10.);
     return eirp*std::pow(10.,-gain_dbi/10.);
 }
+// Only the operator's automatic satellite selection has this meaning.
+inline constexpr double satellite_power_limit_threshold_watts=4.;
 inline double uplink_watts(const Mode& mode,const Position& up,double requested_watts,
                            double gain_dbi,double tx_dial_hz) {
     if(mode.receive_only()||!(mode.uplink_hz>0)||
@@ -92,7 +96,8 @@ inline double uplink_watts(const Mode& mode,const Position& up,double requested_
     // No lower control exists. Keep the declared watts even when the
     // recommended drive is smaller, and show that difference to the user.
     if(requested_watts<scale/100.)return requested_watts;
-    const double watts=std::min({requested_watts,4.,target_drive_watts(mode,up.range_km,gain_dbi)});
+    const double ceiling=requested_watts>satellite_power_limit_threshold_watts?scale:requested_watts;
+    const double watts=std::min(ceiling,target_drive_watts(mode,up.range_km,gain_dbi));
     // A larger selection supplies no evidence of external attenuation.
     if(watts<scale/100.)return 0;
     return ic7100_power_percent(tx_dial_hz,watts)*scale/100.;

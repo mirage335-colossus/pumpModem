@@ -15,8 +15,8 @@ struct RigPlan {
     double tx_dial_hz = 0;
     bool tx_lsb = true;
     bool receive_only = false;
-    // Planned station output. Positive targets map to whole percentages
-    // with a 1% minimum. Actual RF after attenuation must be measured.
+    // Literal planned output, independent of the menu threshold. The
+    // control spans 1–100%. Actual RF after attenuation must be measured.
     // Empty leaves power alone and cannot arm a transmission.
     // Ignored for receive-only plans.
     std::optional<double> tx_power_watts{};
