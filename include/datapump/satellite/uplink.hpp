@@ -29,6 +29,25 @@ inline int ic7100_power_percent(double hz,double watts) {
     return percent;
 }
 
+// Fixed operating policy. A more favorable gain hypothesis, different
+// traffic or a revised shared RF rating must never increase this request.
+inline double target_input_dbm(const Mode& mode) {
+    if(mode.receive_only()||!(mode.uplink_hz>0))return std::numeric_limits<double>::quiet_NaN();
+    if(mode.norad==7530) {
+        // Retain the 200 mW historical beacon comparison as a drive target.
+        if(mode.uplink_hz<200e6)return -100.+10*std::log10(.2);
+        return 10*std::log10(50.)+30-free_space_loss_db(mode.uplink_hz,3218.688)-3+
+               10*std::log10(.2/3.);
+    }
+    if(mode.norad==43700)return -123.45;
+    return mode.uplink_hz<200e6?-106.:-109.;
+}
+inline double target_eirp_dbw(const Mode& mode,double range_km) {
+    // No boost to chase fades, low-elevation clutter or weather.
+    return target_input_dbm(mode)-30-transponder(mode).receive_dbi+
+           free_space_loss_db(mode.uplink_hz,range_km)+3.;
+}
+
 // A conservative open-loop illumination target, not a receiver overload
 // threshold. Limit both conducted power and modeled flux at the satellite.
 // An unachievable sub-percent request must never be rounded up to 1%.
@@ -37,7 +56,7 @@ inline double uplink_watts(const Mode& mode,const Position& up,double requested_
        !(std::isfinite(up.range_km)&&up.range_km>0&&std::isfinite(requested_watts)&&
          requested_watts>0&&std::isfinite(gain_dbi)))return 0;
     const bool geo=mode.norad==43700;
-    const double target=transponder(mode).target_eirp_dbw(mode,up.range_km);
+    const double target=target_eirp_dbw(mode,up.range_km);
     const double eirp=std::pow(10.,std::min(geo?20.:10.,target)/10.);
     const double watts=std::min({requested_watts,4.,eirp*std::pow(10.,-gain_dbi/10.)});
     const double rated=ic7100_rated_watts(mode.uplink_hz);

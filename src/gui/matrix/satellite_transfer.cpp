@@ -114,6 +114,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
     // The short fixed search deliberately makes no global optimum claim.
     const auto condition=[&](double at) {
         auto budget=settings;
+        if(schedule!=SatelliteSchedule::simulated)budget.relay_model={};
         budget.health=schedule==SatelliteSchedule::simulated?
             spacecraft_state(orbit,mode,at,settings.scenario):SpacecraftState{};
         return budget;

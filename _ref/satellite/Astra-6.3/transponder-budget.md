@@ -1,5 +1,13 @@
 # How much signal reaches the spacecraft and the distant receiver?
 
+**21 December correction.** The [relay gain study](relay-gain.md)
+supersedes the individual cap, the gain calculation from an assumed
+share, and the affected high-drive examples below. The old 1% points
+explain the origin of five provisional slopes. The current calculation
+limits the sum of carrier, other demand and passband noise in all
+scenarios. The automatic input targets and weak-input comparisons remain
+useful. This page retains the original calculation and supporting sources.
+
 **Spacecraft condition update.** The [illumination, supply, sharing and drift study](spacecraft-health.md) describes the Variable simulation default. Earlier fixed-gain examples and duty cycles are retained under their original assumptions. Simulated hardware condition is independent of TLE age and is never a live service prediction.
 
 20 December 2026 in Cedar Park. This update supersedes the generic carrier scale in the [first pass study](pass-link-budget.md), the original drive rule in [pass diagnostics](pass-readouts.md) and the worked examples in the [receiver shortfall study](pass-deficit.md). Their original assumptions and results remain available for comparison. The implementation is an engineering scenario for an analog frequency-translating repeater. **No satellite in this table has a verified current compression curve in Data Pump.** A catalog entry, predicted path or strong modeled input cannot establish that a relay is operating.

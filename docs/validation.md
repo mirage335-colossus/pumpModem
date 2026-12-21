@@ -58,6 +58,55 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Satellite gain and shared output, 21 December 2026 UTC
+
+The [relay study](../_ref/satellite/Astra-6.3/relay-gain.md)
+and its [82 conditional calculations](../_ref/satellite/Astra-6.3/calculations/relay-gain.csv)
+separate the station input policy, spacecraft gain, effective temperature,
+shared output and load. The native calculator checks inverse demand,
+power conservation and the two noise limits. The old 1% assumptions still
+explain five provisional slopes. A quiet amplifier no longer stops a
+carrier at that fraction. Historical AO-7 A and B peaks reproduce 1 W
+and 3 W. The sustained B scenario scales 3 W demand to about 1.51 W
+with the rest of the 1.6 W shared reference consumed by translated noise.
+The −14 dB Mode A comparisons bracket two receiver interpretations.
+They do not identify the active command or today's RF limits.
+
+[Whole-pass tests](../tests/test_satellite_transfer.cpp) cover a frozen
+2.5 W RS-44 pass at five gain settings, including no fit. The same
+variants leave the conditional live quote unchanged. Tests of the
+[shared budget](../tests/test_satellite_link.cpp) cover finite headroom,
+noise and ground gain, outage, beam gain, automatic drive and courtesy.
+The [panel checks](../tests/test_satellite_panel.cpp) exercise independent
+controls, provenance, pending transfers and live isolation. Earlier
+failures at the former 50 mW and 200 mW plateaus exposed obsolete
+high-drive expectations. The dense and wide waveform checks now use
+lower, unclipped drive while separate assertions check the changed
+high-drive result and the 4 W automatic limit.
+
+[Traffic checks](../tests/test_satellite_traffic.cpp) include simultaneous
+FT4 users sharing one power budget, a hidden peer, QO-100 beacon and
+caller key-up gaps, and the field example
+at the two recorded geometries. With the ordinary filter and receiver the
+isolated frame levels were −3.232 and −6.323 dB in 2,500 Hz. Both decoded
+from the noisy mixture. The [real recordings](../_ref/satellite/Astra-6.3/ft4-received-levels.md)
+replayed at −3.232 and −6.328 dB. The match is by construction under
+the selected synthetic fade. It does not independently verify the
+amplification or the distant station's EIRP. No new on-air trial,
+actual hardware power calibration or relay availability estimate was made.
+
+Local Linux Release checks passed **28/28** in the contract group.
+A Matrix build overlapped the field-example edit and linked the new
+test against the earlier traffic generator. It returned the reference
+level for the field case and failed one check. Rebuilding that generator
+and test restored the field levels. The rebuilt Matrix group passed
+**39/39**. After extending the Mode A sensitivity endpoints and key-up
+checks, the rebuilt application passed **43/43** focused checks, covering
+all 26 satellite cases and 17 shared GUI checks. Both relinked Matrix
+GUI tests also passed on the final build. The calculator compiled
+with warnings treated as errors and reproduced the CSV byte for byte.
+The build checked the native offline, serial and GUI adapter boundaries.
+
 ## Satellite FT4 signal levels, 21 December 2026 UTC
 
 The [received-level study](../_ref/satellite/Astra-6.3/ft4-received-levels.md)

@@ -84,6 +84,7 @@ struct SurveySetup {
     NoiseEnvironment noise=NoiseEnvironment::typical;
     SpacecraftScenario scenario=SpacecraftScenario::typical;
     Ft4Callers ft4_callers=Ft4Callers::mixed;
+    RelayModel relay_model{};
 };
 struct RelayActivity {
     std::uint64_t decoded_ft4=0,decoded_ft8=0;

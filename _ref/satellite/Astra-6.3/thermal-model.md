@@ -8,6 +8,13 @@ This December 2026 update accompanies the native `satellite/noise.hpp` model, Ma
 
 The implementation provides bounded scenarios. Actual antenna patterns, front-end noise figure, payload gain, receiver temperature and loading remain unmeasured for these stations and spacecraft. Better models can be found. The parameters below should be replaced by independently calibrated equipment and observations when available. Neither a high simulated decode count nor agreement between planning and audio calibrates a physical link.
 
+**21 December update.** The [revised relay calculation](relay-gain.md)
+supersedes the per-carrier caps and the earlier audio power assumptions
+below. It retains the reciprocal noise combination and adds independent
+spacecraft temperature variation. The AO-7 G/T discrepancy and the
+distinction between passband noise power and noise density are discussed
+there. The original comparisons below retain their stated assumptions.
+
 ## What the literature supports
 
 [ITU-R P.372-17, August 2024](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.372-17-202408-I%21%21PDF-E.pdf) describes external radio noise and its variability. Its outdoor man-made AWGN curve applies over 0.3–250 MHz for the specified environmental categories. Its simple galactic reference below about 100 MHz assumes a vertical antenna and neglects ionospheric shielding. Extending either reference without qualification to all antenna patterns, UHF, or the spacecraft footprint is unsupported. [ITU-R SM.2212](https://www.itu.int/dms_pub/itu-r/opb/rep/R-REP-SM.2212-2011-PDF-E.pdf) provides VHF/UHF amateur weak-signal noise reference values near 144 and 432 MHz. A reference level does not determine a particular antenna's sky-integrated temperature.

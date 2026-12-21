@@ -27,7 +27,7 @@ void budget() {
     const auto& rs=mode(44909);
     const auto reference=path(1000,45),distant=path(2000,45),horizon=path(2000,0);
     const auto x=satellite_cn0(rs,reference,reference,{});
-    check(std::abs(x-37.86386)<.0001,"LEO thermal budget or RF units changed");
+    check(std::abs(x-51.140125)<.0001,"LEO thermal budget or RF units changed");
     const auto uncapped=satellite_cn0(rs,reference,reference,{1});
     for(auto level:{matrix::AveragePower::tenth,matrix::AveragePower::voice,
                     matrix::AveragePower::half,matrix::AveragePower::full}) {
@@ -39,18 +39,22 @@ void budget() {
               reduced.inputs.transmit_dbm==30&&std::abs(reduced.cn0_db_hz-uncapped-10*std::log10(fraction))<1e-7,
               "mean-power loss charged twice or compensated by higher drive");
         cfg.watts=40;
-        const auto capped=satellite_link(rs,reference,reference,cfg);
-        check(std::abs(capped.cn0_db_hz-satellite_cn0(rs,reference,reference,{40*fraction}))<1e-8,
-              "courtesy applied after the carrier cap");
+        const auto driven=satellite_link(rs,reference,reference,cfg);
+        check(std::abs(driven.cn0_db_hz-satellite_cn0(rs,reference,reference,{40*fraction}))<1e-8,
+              "courtesy not applied at the transmitter");
     }
     const auto weak=satellite_cn0(rs,distant,reference,{1});
     check(std::abs((uncapped-weak)-6.0206)<.001,"unsaturated uplink failed to track inverse-square power");
     check(std::abs(satellite_cn0(rs,reference,reference,{.25})-weak)<1.e-9,
           "a fourfold power reduction should match doubling the unsaturated uplink range");
-    check(std::abs(x-satellite_cn0(rs,reference,distant,{})-6.0206)<.001,
-          "downlink range not charged");
+    const auto near_leg=satellite_budget(rs,reference,reference,{});
+    const auto far_leg=satellite_budget(rs,reference,distant,{});
+    check(std::abs(near_leg.downlink_cn0_db_hz-far_leg.downlink_cn0_db_hz-6.0206)<.001&&
+          near_leg.uplink_cn0_db_hz==far_leg.uplink_cn0_db_hz&&
+          std::abs(x-far_leg.cn0_db_hz-6.01149)<.001,
+          "downlink range or uplink noise not charged");
     const auto strong=satellite_cn0(rs,path(500,45),reference,{});
-    check(strong>x&&strong-x<.01,"output cap or forwarded uplink noise missing");
+    check(std::abs(strong-x-6.0206)<.001,"idle amplifier was capped below its available power");
     check(satellite_cn0(rs,reference,reference,{40,3})>x+2.99,"antenna gain missing");
     check(satellite_cn0(rs,reference,path(1000,5),{})<x-4,"low angle allowance missing");
     check(satellite_cn0(rs,horizon,reference,{})< -1.e6&&
@@ -99,16 +103,17 @@ void thermal() {
     const auto high=relay_budget(rs,p,p,signal,100,NoiseEnvironment::quiet);
     check(std::abs(a.with_rx_improvement(100)-high.cn0_db_hz)<1e-9&&
           high.with_rx_improvement(20)-high.cn0_db_hz<.001&&
-          a.with_rx_improvement(3)-a.cn0_db_hz>2.99,"RX credit bypassed the uplink noise floor");
+          a.with_rx_improvement(3)-a.cn0_db_hz>2.98,"RX credit bypassed the uplink noise floor");
     check(high.cn0_db_hz<=high.uplink_cn0_db_hz&&
           high.uplink_cn0_db_hz-high.cn0_db_hz<.001,
           "receive gain escaped forwarded spacecraft noise");
     auto overdriven=signal;
     overdriven.uplink_eirp_dbw+=40;
     const auto close=relay_budget(rs,path(100,90),p,overdriven);
-    check(close.carrier_eirp_dbw==signal.payload.carrier_eirp_dbw&&
+    check(close.compression_db>30&&
+          std::abs(std::pow(10.,close.carrier_eirp_dbw/10)+close.noise_eirp_watts-5)<1.e-9&&
           close.uplink_cn0_db_hz>high.uplink_cn0_db_hz,
-          "strong/close uplink escaped its assumed per-carrier EIRP cap");
+          "strong/close uplink escaped the shared amplifier limit");
     check(!std::isfinite(relay_budget(rs,path(INFINITY,45),p,signal).cn0_db_hz),
           "nonfinite range produced a usable thermal link");
 }
@@ -125,8 +130,8 @@ void amplification() {
             if(nominal_uplink)beacon.uplink_hz=rs.uplink_hz;
             const auto unavailable=transponder(beacon);
             check(unavailable.shared_watts==0&&!std::isfinite(unavailable.gain_db())&&
-                  !std::isfinite(unavailable.target_eirp_dbw(beacon,p.range_km))&&
-                  !std::isfinite(payload.target_eirp_dbw(beacon,p.range_km))&&
+                  !std::isfinite(target_input_dbm(beacon))&&
+                  !std::isfinite(target_eirp_dbw(beacon,p.range_km))&&
                   uplink_watts(beacon,p,40,0)==0,"receive-only helper fabricated a transmit path");
             check(!std::isfinite(relay_budget(beacon,p,p,{0,payload}).cn0_db_hz),
                   "receive-only helper fabricated a relay budget");
@@ -142,37 +147,113 @@ void amplification() {
           "lost spacecraft gain or charged a path twice");
     check(r.uplink_cn0_db_hz>55&&r.downlink_cn0_db_hz<r.uplink_cn0_db_hz&&
           std::abs(payload.gain_db()-122.9897)<.001,"RS-44 terminal references");
-    const auto limit=satellite_link(rs,p,p,{40});
-    check(std::abs(limit.relay.carrier_eirp_dbw-10*std::log10(.05))<1e-9,
-          "full transponder power assigned to one signal");
+    const auto driven=satellite_link(rs,p,p,{40});
+    check(std::abs(driven.relay.carrier_eirp_dbw-r.carrier_eirp_dbw-10*std::log10(40.))<1e-9&&
+          driven.relay.compression_db==0&&driven.relay.carrier_eirp_dbw>10*std::log10(.5),
+          "unloaded amplifier failed to scale beyond the old 1% cap");
     auto lower=payload;
-    lower.input_dbm+=10;
+    lower.conversion_gain_db-=10;
     const auto changed=relay_budget(rs,p,p,{0,lower});
     check(std::abs(changed.carrier_eirp_dbw-r.carrier_eirp_dbw+10)<1e-9&&
           changed.uplink_cn0_db_hz==r.uplink_cn0_db_hz,"amplifier gain changed input noise or carrier");
     for(auto i:{3,4}) {
         const auto ao=transponder(catalog()[i]);
-        const auto scale=std::pow(10.,ao.target_eirp_dbw(catalog()[i],3218.688)/10.);
+        const auto scale=std::pow(10.,target_eirp_dbw(catalog()[i],3218.688)/10.);
         check(std::abs(scale-(i==3?18.:50./15))<1e-8,"AO-7 reference EIRP lost its polarization plane");
+        const auto geometry=path(3218.688,30);
+        const auto eirp=10*std::log10(i==3?90.:50.);
+        auto peak=ao;
+        peak.shared_watts=ao.historical_pep_watts;
+        const auto point=relay_budget(catalog()[i],geometry,p,{eirp,peak});
+        const auto sustained=relay_budget(catalog()[i],geometry,p,{eirp,ao});
+        check(sustained.demand_eirp_dbw==point.demand_eirp_dbw&&
+              sustained.available_eirp_watts==(i==3?1.3:1.6)&&
+              point.available_eirp_watts==(i==3?2.:8.)&&
+              (i==3?sustained.compression_db==0:sustained.compression_db>2.7),
+              "historical peak rating was treated as continuous power");
+        check(std::abs(std::pow(10.,point.carrier_eirp_dbw/10.)-(i==3?1.:3.))<1.e-8&&
+              point.compression_db==0,"limited AO-7 to its beacon drive target");
         if(i==3)check(std::abs(ao.gain_db()-130.)<1e-8,"AO-7 A terminal gain");
     }
+    // Two interpretations of AO-7 A's historical -14 dB sensitivity
+    // command. The same weaker carrier can have different forwarded noise.
+    const auto& a_mode=catalog()[3];
+    const RelaySignal one_watt{0,transponder(a_mode)};
+    const auto full=relay_budget(a_mode,p,p,one_watt);
+    const auto reduced=relay_budget(a_mode,p,p,one_watt,0,NoiseEnvironment::typical,{}, {-14});
+    const auto lossy=relay_budget(a_mode,p,p,one_watt,0,NoiseEnvironment::typical,{}, {-14,14});
+    check(std::abs(full.carrier_eirp_dbw-reduced.carrier_eirp_dbw-14)<1e-8&&
+          reduced.carrier_eirp_dbw==lossy.carrier_eirp_dbw&&
+          full.uplink_cn0_db_hz==reduced.uplink_cn0_db_hz&&
+          std::abs(reduced.uplink_cn0_db_hz-lossy.uplink_cn0_db_hz-14)<1e-8&&
+          std::abs(lossy.noise_eirp_watts-full.noise_eirp_watts)<1e-9,
+          "AO-7 historical sensitivity hypotheses collapsed");
     const auto geo=transponder(catalog()[2]);
     check(geo.receive_dbi==24&&std::abs(geo.gain_db()-157.3)<1.e-8&&
-          std::abs(geo.carrier_eirp_dbw-3.85)<1e-8,"QO-100 beam gains");
+          std::abs(target_input_dbm(catalog()[2])-30+geo.gain_db()-3.85)<1e-8,"QO-100 beam gains");
+}
+void independent_limits() {
+    using namespace satellite;
+    const auto& rs=mode(44909);
+    const Position p{0,0,1300,0,65,1300,0};
+    SatelliteSettings settings{40,0,13,NoiseEnvironment::typical,true};
+    const auto baseline=satellite_link(rs,p,p,settings);
+    const auto reference=baseline.relay;
+    check(baseline.effective_watts==3&&reference.other_eirp_watts==0&&
+          reference.available_eirp_watts==5&&reference.noise_eirp_watts>0,
+          "unexpected automatic drive or implicit other users");
+    settings.relay_model.gain_delta_db=10;
+    const auto plus=satellite_link(rs,p,p,settings);
+    check(plus.effective_watts==baseline.effective_watts&&
+          plus.relay.spacecraft_input_dbm==reference.spacecraft_input_dbm&&
+          plus.relay.uplink_cn0_db_hz==reference.uplink_cn0_db_hz&&
+          std::abs(plus.relay.carrier_eirp_dbw-reference.carrier_eirp_dbw-10)<1e-9&&
+          std::abs(plus.relay.noise_eirp_watts/reference.noise_eirp_watts-10)<1e-9,
+          "gain failed to amplify the carrier and the input noise together");
+    settings.relay_model.noise_delta_db=10;
+    const auto hot=satellite_budget(rs,p,p,settings);
+    check(hot.carrier_eirp_dbw==plus.relay.carrier_eirp_dbw&&
+          std::abs(hot.uplink_cn0_db_hz-reference.uplink_cn0_db_hz+10)<1e-9&&
+          hot.downlink_cn0_db_hz==plus.relay.downlink_cn0_db_hz&&
+          hot.noise.ground_system_kelvin==reference.noise.ground_system_kelvin,
+          "spacecraft sensitivity changed conversion gain or terrestrial noise");
+    settings.relay_model.output_fraction=.25;
+    const auto quiet=satellite_budget(rs,p,p,settings);
+    check(quiet.carrier_eirp_dbw==hot.carrier_eirp_dbw&&quiet.available_eirp_watts==1.25,
+          "capacity reduction changed weak-input gain");
+    settings.relay_model.background=.5;
+    const auto loaded=satellite_budget(rs,p,p,settings);
+    const double delivered=std::pow(10.,loaded.carrier_eirp_dbw/10.);
+    check(loaded.compression_db>3&&loaded.uplink_cn0_db_hz==hot.uplink_cn0_db_hz&&
+          std::abs(delivered+loaded.noise_eirp_watts+loaded.other_eirp_watts-1.25)<1.e-9&&
+          std::abs(loaded.other_eirp_watts/2.5-loaded.noise_eirp_watts/hot.noise_eirp_watts)<1.e-9,
+          "shared headroom violated or unequal common limiting");
+    settings.relay_model.background=0;
+    settings.health.background=1;
+    check(satellite_budget(rs,p,p,settings).cn0_db_hz==quiet.cn0_db_hz,
+          "explicit quiet background did not override the schedule");
+    settings.health.relay=false;
+    check(!std::isfinite(satellite_cn0(rs,p,p,settings)),"model override restored a failed relay");
+    settings.health={};
+    settings.relay_model.output_fraction=0;
+    check(!std::isfinite(satellite_cn0(rs,p,p,settings)),"zero available output produced a link");
+    settings.relay_model={};
+    settings.relay_model.gain_delta_db=NAN;
+    check(!std::isfinite(satellite_cn0(rs,p,p,settings)),"invalid gain produced a link");
 }
 void planning() {
     const auto& rs=mode(44909);
     const auto high=path(1300,75),low=path(2100,10);
-    const auto quote=satellite_link(rs,high,high,{});
+    const auto quote=satellite_link(rs,high,high,{4});
     check(quote.inputs.path_loss_db==quote.path_loss_db&&quote.inputs.reserve_db==13&&
           quote.inputs.shift_oscillator=="ic-7100"&&quote.inputs.spread=="hf-best","satellite declarations");
     check(quote.plan.fits&&quote.plan.margin_db>=13&&quote.plan.cn0_db_hz<=quote.cn0_db_hz&&
           quote.cn0_db_hz-quote.plan.cn0_db_hz<1,"conservative equivalent C/N0");
-    const auto strong=satellite_link(rs,high,high,{40,16},500);
+    const auto strong=satellite_link(rs,high,high,{4,6},500);
     check(strong.plan.fits&&strong.plan.profile.fsk_rate_hz()>quote.plan.profile.fsk_rate_hz()&&
           strong.ten_seconds<quote.ten_seconds,"Auto did not respond to the improved satellite path");
     check(strong.plan.profile.absolute_carrier_hz==rs.uplink_hz+500,"offset omitted from profile");
-    const auto shifted=satellite_link(rs,high,high,{},500);
+    const auto shifted=satellite_link(rs,high,high,{4},500);
     check(shifted.plan.profile.absolute_carrier_hz==rs.uplink_hz+500,"cache lost RF carrier");
     const auto weak=satellite_link(rs,low,low,{.1});
     check(!weak.plan.fits&&!weak.ten_seconds,"inadequate energy quoted as a usable duration");
@@ -192,7 +273,7 @@ void planning() {
         {40,36,13,satellite::NoiseEnvironment::typical,true});
     check(!unachievable.effective_watts&&!unachievable.plan.fits&&!std::isfinite(unachievable.cn0_db_hz),
           "sub-percent automatic power produced a fictitious usable link");
-    const auto relaxed=satellite_link(rs,high,high,{40,0,3});
+    const auto relaxed=satellite_link(rs,high,high,{4,0,3});
     check(relaxed.plan.fits&&relaxed.ten_seconds<quote.ten_seconds,"requested margin ignored");
     const auto& p=quote.plan.profile;
     const auto raw=matrix::encode_message(matrix::MessageKind::raw_bits,std::array<std::uint8_t,10>{});
@@ -227,26 +308,25 @@ void waveform_tradeoff() {
     const satellite::Orbit orbit(el.line1,el.line2);
     const auto tx=*orbit.at(1797778980.,{30.5129,-97.8187,0});
     const auto rx=*orbit.at(1797778980.,{27.5129,-97.8187,0});
-    // Match the prior spacing decision bins under the updated amplifier
-    // model. A stronger downlink needs a larger reserve for the slow bin.
-    const auto link=satellite_link(rs,tx,rx,{40,0,22});
+    // Exercise the same dense and wide profiles at unsaturated 1 W drive.
+    const auto link=satellite_link(rs,tx,rx,{1,0,18});
     const auto& p=link.plan.profile;
     check(link.plan.fits&&p.coded_mfsk&&p.position_count()==64&&p.tone_spacing_hz()==31.25&&
           p.fsk_rate_hz()==3.125&&std::abs(link.ten_seconds-266.24)<.001&&
-          std::abs(link.cn0_db_hz-35.86345)<.001&&link.plan.margin_db>=22,
+          std::abs(link.cn0_db_hz-31.063544)<.001&&link.plan.margin_db>=18,
           "RS-44 Auto quote lost its denser qualified profile");
-    const auto stronger=satellite_link(rs,tx,rx,{40,3,20});
+    const auto stronger=satellite_link(rs,tx,rx,{1,3,19});
     const auto& fast=stronger.plan.profile;
-    check(stronger.plan.fits&&stronger.plan.margin_db>=20&&fast.coded_mfsk&&
+    check(stronger.plan.fits&&stronger.plan.margin_db>=19&&fast.coded_mfsk&&
           fast.position_count()==64&&fast.tone_spacing_hz()==31.25&&fast.fsk_rate_hz()==6.25&&
           std::abs(stronger.ten_seconds-40.96)<.001,"lost faster five-look RS-44 forecast");
-    const auto wider=satellite_link(rs,tx,rx,{40,6,20});
-    check(wider.plan.fits&&wider.plan.margin_db>=20&&wider.plan.profile.position_count()==32&&
+    const auto wider=satellite_link(rs,tx,rx,{1,6,22});
+    check(wider.plan.fits&&wider.plan.margin_db>=22&&wider.plan.profile.position_count()==32&&
           wider.plan.profile.tone_spacing_hz()==62.5&&wider.plan.profile.fsk_rate_hz()==15.625&&
           std::abs(wider.ten_seconds-16.384)<.001,"forced narrower spacing on a faster wide path");
     const auto alternate=satellite_15hz_seconds(link);
     check(alternate&&std::abs(*alternate-786.432)<.001&&
-          satellite_link(rs,tx,rx,{40,0,22}).ten_seconds==link.ten_seconds,"comparison polluted Auto cache");
+          satellite_link(rs,tx,rx,{1,0,18}).ten_seconds==link.ten_seconds,"comparison polluted Auto cache");
     check(!satellite_15hz_seconds(satellite_link(rs,tx,path(1000,0),{})),
           "alternative advertised without a shared path");
 }
@@ -256,6 +336,7 @@ int main() {
         budget();
         thermal();
         amplification();
+        independent_limits();
         planning();
         receive_only_targets();
         waveform_tradeoff();

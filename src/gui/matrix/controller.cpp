@@ -4919,7 +4919,7 @@ void Controller::activate(Command command) {
         if(enabled(command))select(Field::satellite_operation,impl_->survey_selected()?"preview":"listen");
         return;
     }
-    if(command==Command::satellite_show_pass||command==Command::satellite_show_gpredict) {
+    if(command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model) {
         if(enabled(command)) {impl_->satellites.activate(command);++impl_->revision;}
         return;
     }
@@ -5874,7 +5874,7 @@ bool Controller::enabled(Command command) const {
     }
     if(command==Command::satellite_listen)
         return impl_->selected&&!impl_->closing&&!transmitting()&&!impl_->suite_active();
-    if(command==Command::satellite_show_pass||command==Command::satellite_show_gpredict)
+    if(command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model)
         return impl_->selected&&!impl_->closing;
     if(command>=Command::satellite_open&&command<=Command::satellite_save&&
        !impl_->fields[index(Field::satellite_import)].visible)return false;
@@ -5939,6 +5939,7 @@ std::string Controller::command_label(Command command) const {
     if(command==Command::satellite_listen)return impl_->survey_selected()?"Stop listening":"Listen only";
     if(command==Command::satellite_show_pass&&impl_->fields[index(Field::satellite_status)].visible)return "[ Pass and radio ]";
     if(command==Command::satellite_show_gpredict&&impl_->fields[index(Field::satellite_import)].visible)return "[ Gpredict ]";
+    if(command==Command::satellite_show_model&&impl_->fields[index(Field::satellite_relay_status)].visible)return "[ Relay model ]";
     if(command==Command::matrix_toggle_signal_text)return impl_->messages.showing_text()?"Info":"Text";
     if(command==Command::matrix_use_text_draft&&impl_->editor_mode()=="text")return "Use text  +";
     if(command==Command::matrix_use_bits_draft&&impl_->editor_mode()=="bits")return "Use bits  +";

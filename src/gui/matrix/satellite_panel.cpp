@@ -10,6 +10,7 @@
 #include "datapump/satellite/region.hpp"
 #include "datapump/satellite/traffic.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -27,6 +28,9 @@ using Tone=ui::TextTone;
 constexpr double c=299792.458; // km/s
 constexpr double day=86400;
 constexpr double audio_hz=matrix::grid_center_hz;
+constexpr std::array relay_controls{F::satellite_relay_gain,F::satellite_relay_noise,
+    F::satellite_relay_output,F::satellite_relay_load};
+bool relay_control(F field) {return std::ranges::find(relay_controls,field)!=relay_controls.end();}
 std::string number(double x,int digits=0) {
     std::ostringstream s;s.imbue(std::locale::classic());
     s<<std::fixed<<std::setprecision(digits)<<x;
@@ -188,8 +192,25 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,std::shared_ptr<
     health.selected="typical";
     auto& callers=field(F::satellite_ft4_callers);
     callers.options={{"mixed","Sim FT4 · Mixed callers"},{"reference","Sim FT4 · Reference"},
-                     {"strong","Sim FT4 · Strong caller"}};
+                     {"field","Sim FT4 · Field example"},{"strong","Sim FT4 · Strong caller"}};
     callers.selected="mixed";callers.enabled=false;
+    auto& relay_gain=field(F::satellite_relay_gain);
+    for(int db:{-14,-10,-6,-3,0,3,6,7,10,13})
+        relay_gain.options.push_back({std::to_string(db),(db>0?"+":"")+std::to_string(db)+" dB"});
+    relay_gain.selected="0";
+    auto& relay_noise=field(F::satellite_relay_noise);
+    for(int db:{-3,0,3,6,10,14})
+        relay_noise.options.push_back({std::to_string(db),(db>0?"+":"")+std::to_string(db)+" dB"});
+    relay_noise.selected="0";
+    auto& relay_output=field(F::satellite_relay_output);
+    for(int percent:{100,75,50,25,10})
+        relay_output.options.push_back({std::to_string(percent),std::to_string(percent)+"%"});
+    relay_output.selected="100";
+    auto& relay_load=field(F::satellite_relay_load);
+    relay_load.options={{"auto","Auto"},{"0","0%"},{"25","25%"},{"50","50%"},{"90","90%"},{"100","100%"}};
+    relay_load.selected="auto";
+    for(auto f:relay_controls) {field(f).visible=false;field(f).enabled=false;}
+    field(F::satellite_relay_status).visible=false;
     for(auto f:{F::satellite_directory,F::satellite_import,F::satellite_feedback})field(f).visible=false;
     field(F::satellite_altitude).text="Auto";
     field(F::satellite_rx_lo).text="0";
@@ -600,10 +621,13 @@ void SatellitePanel::import(std::string_view text) {
 bool SatellitePanel::activate(C command) {
     try {
         if(command!=C::satellite_set_site)initialize();
-        if(command==C::satellite_show_pass||command==C::satellite_show_gpredict) {
-            const bool files=command==C::satellite_show_gpredict;
+        if(command==C::satellite_show_pass||command==C::satellite_show_gpredict||command==C::satellite_show_model) {
+            const bool files=command==C::satellite_show_gpredict,model=command==C::satellite_show_model;
             for(auto f:{F::satellite_directory,F::satellite_import,F::satellite_feedback})field(f).visible=files;
-            field(F::satellite_status).visible=!files;
+            field(F::satellite_status).visible=!files&&!model;
+            for(auto f:relay_controls)field(f).visible=model;
+            field(F::satellite_relay_status).visible=model;
+            if(model) {dirty_=true;update_relay_model(simulating_?simulated_utc_:now());}
             if(field(F::satellite_feedback).text.empty())
                 field(F::satellite_feedback).text=notice_.empty()?"Open or paste elements. Save to keep changes.":notice_;
             return true;
@@ -652,6 +676,7 @@ bool SatellitePanel::activate(C command) {
 }
 bool SatellitePanel::select(F f,std::string_view id) {
     if(f==F::satellite_ptt&&!field(f).enabled)return false;
+    if(relay_control(f)&&(field(F::matrix_source).selected!="simulation"||transfer_))return false;
     if(f==F::satellite_ft4_callers&&(field(F::matrix_source).selected!="simulation"||transfer_))return false;
     if(f==F::satellite_list) {
         for(std::size_t i=0;i<entries_.size();++i)if(id==key(i)) {
@@ -703,7 +728,7 @@ bool SatellitePanel::select(F f,std::string_view id) {
         set_radius(static_cast<unsigned>(std::stoul(state.selected)));
         return true;
     }
-    if(f==F::satellite_health||f==F::satellite_ft4_callers) {
+    if(f==F::satellite_health||f==F::satellite_ft4_callers||relay_control(f)) {
         // Changing the physical world invalidates its diagnostic history.
         rebuild();
         rate_start_=0;
@@ -973,6 +998,95 @@ Site SatellitePanel::peer() const {
     }
     return site;
 }
+RelayModel SatellitePanel::relay_model() const {
+    if(field(F::matrix_source).selected!="simulation")return {};
+    RelayModel model;
+    model.gain_delta_db=parse(field(F::satellite_relay_gain).selected,14,"relay gain change");
+    model.noise_delta_db=parse(field(F::satellite_relay_noise).selected,14,"satellite noise change");
+    model.output_fraction=parse(field(F::satellite_relay_output).selected,100,"shared output")/100.;
+    const auto& load=field(F::satellite_relay_load).selected;
+    if(load!="auto")model.background=parse(load,100,"other users' demand")/100.;
+    return model;
+}
+void SatellitePanel::update_relay_model(double utc) {
+    auto& text=field(F::satellite_relay_status).text;
+    std::ostringstream out;out.imbue(std::locale::classic());
+    const bool simulate=field(F::matrix_source).selected=="simulation";
+    out<<(simulate?"Simulation assumptions":"Simulation controls inactive in live audio")<<'\n';
+    std::optional<std::size_t> selected=active_;
+    const auto& target=field(F::satellite_target).selected;
+    if(target!="auto")for(std::size_t i=0;i<entries_.size();++i)
+        if(target==key(i)) {selected=i;break;}
+    if(!selected||*selected>=entries_.size()) {
+        out<<"Select a relay or wait for a pass to compare its local Matrix budget.\n"
+           <<"Gain, spacecraft RX noise, available RF and other demand are independent.\n"
+           <<"The choices affect simulation. Radio power limits and courtesy have their own controls.";
+        text=out.str();return;
+    }
+    const auto i=*selected;
+    const auto& mode=catalog()[i];
+    out<<mode.name<<'\n';
+    if(mode.receive_only()) {
+        out<<"Receive-only target. No linear transponder, Matrix uplink or relay gain comparison.";
+        text=out.str();return;
+    }
+    const auto payload=transponder(mode);
+    out<<"Reference gain to EIRP "<<number(payload.gain_db(),1)<<" dB\n";
+    if(mode.norad==7530)
+        out<<"AO-7 historical transfer point. Present gain and solar supply remain uncertain.\n";
+    else if(mode.norad==43700)
+        out<<"QO-100 station study. Gain includes the spacecraft transmit beam.\n";
+    else out<<"Gain is provisional. Shared output ratings alone do not measure amplification.\n";
+    if(payload.shared_watts>0)
+        out<<"Design or reported shared RF "<<compact(payload.shared_watts)<<" W\n";
+    else out<<"Shared RF uses a scenario with no published total here.\n";
+    if(payload.historical_pep_watts>0)
+        out<<"Historical PEP "<<compact(payload.historical_pep_watts)<<" W · "
+           <<(mode.inverting?"average reference 1.6 W":"ratings differ by source")<<"\n";
+    if(mode.norad==7530&&!mode.inverting)
+        out<<"Historical reduced sensitivity · compare −14 dB gain and 0 or +14 dB RX noise. Current state unknown.\n";
+    out<<"Automatic RX target "<<number(target_input_dbm(mode),1)<<" dBm\n";
+    if(!predictions_.site) {text=out.str();return;}
+    const auto up=position(i,utc);
+    const auto down=adjusted_position(orbits_.at(mode.norad),utc,peer(),correction(mode.norad,utc));
+    if(!up||!down||up->elevation_deg<=0||down->elevation_deg<=0) {
+        out<<"No shared path now. A comparison needs both ends above the horizon.\n";
+        text=out.str();return;
+    }
+    auto budget=settings();
+    if(simulate)budget.health=spacecraft_state(orbits_.at(mode.norad),mode,utc,budget.scenario);
+    if(automatic_courtesy()&&exposure(i,offset(i),*predictions_.site,predictions_.radius_miles,utc))
+        budget.courtesy=matrix::AveragePower::voice;
+    if(transfer_) {
+        budget.watts=transfer_->link.effective_watts;
+        budget.automatic_power=false;
+    }
+    const auto quote=satellite_link(mode,*up,*down,budget,offset(i));
+    // Hold the very same local drive for the comparison. A better gain
+    // hypothesis cannot improve the estimate by commanding more watts.
+    auto reference=budget;
+    reference.watts=quote.effective_watts;reference.automatic_power=false;
+    reference.relay_model={};
+    const auto base=satellite_link(mode,*up,*down,reference,offset(i));
+    out<<"Local drive "<<compact(quote.effective_watts)<<" W peak / "<<compact(quote.mean_watts())<<" W mean\n";
+    if(!std::isfinite(quote.cn0_db_hz)||!std::isfinite(base.cn0_db_hz)) {
+        out<<"No usable modeled relay path or output at this instant.\n";
+        text=out.str();return;
+    }
+    const auto& legs=quote.relay;
+    out<<"Combined C/N₀ reference "<<number(base.cn0_db_hz,1)<<" dB-Hz\n"
+       <<"Selected model "<<number(quote.cn0_db_hz,1)<<" dB-Hz\n"
+       <<"Spacecraft RX noise "<<number(legs.noise.spacecraft_system_kelvin)<<" K\n"
+       <<"Available shared output "<<compact(legs.available_eirp_watts)<<" W EIRP\n"
+       <<"Wanted "<<compact(std::pow(10.,legs.carrier_eirp_dbw/10.))
+       <<" W · other "<<compact(legs.other_eirp_watts)<<" W\n"
+       <<"Forwarded noise "<<compact(legs.noise_eirp_watts)<<" W EIRP\n"
+       <<"Shared gain reduction "<<number(legs.compression_db,1)<<" dB\n";
+    if(quote.plan.fits)out<<"10 bits "<<number(quote.ten_seconds,1)<<" s · margin "<<number(quote.plan.margin_db,1)<<" dB\n";
+    else out<<"Matrix no fit · "<<quote.plan.limit<<'\n';
+    out<<"Conditional estimates. Local FT4 receptions do not determine absolute relay gain.";
+    text=out.str();
+}
 SatelliteSettings SatellitePanel::settings() const {
     const auto& noise=field(F::satellite_noise).selected;
     const auto& health=field(F::satellite_health).selected;
@@ -982,7 +1096,7 @@ SatelliteSettings SatellitePanel::settings() const {
         noise=="quiet"?NoiseEnvironment::quiet:noise=="noisy"?NoiseEnvironment::noisy:NoiseEnvironment::typical,
         field(F::satellite_rig).selected=="auto",
         !simulating_||health=="reference"?SpacecraftScenario::reference:
-        health=="stressed"?SpacecraftScenario::stressed:SpacecraftScenario::typical,{},manual_courtesy()};
+        health=="stressed"?SpacecraftScenario::stressed:SpacecraftScenario::typical,{},manual_courtesy(),relay_model()};
 }
 void SatellitePanel::forecast(double utc) {
     if(!predictions_.site)return;
@@ -1080,7 +1194,7 @@ void SatellitePanel::refresh_map(double utc) {
                 auto& row=f.rows[i];
                 const auto time_bin=utc<pass.start_utc?0.:std::floor(utc/10.);
                 const auto inputs=std::tuple{pass.start_utc,time_bin,offset(i),budget.watts,
-                    budget.gain_db,budget.margin_db,budget.noise,budget.automatic_power,predictions_.radius_miles,budget.scenario};
+                    budget.gain_db,budget.margin_db,budget.noise,budget.automatic_power,predictions_.radius_miles,budget.scenario,budget.relay_model};
                 if(row.duration.empty()||inputs!=row.key) {
                     const SatelliteOpportunity op{i,pass,offset(i),correction(m.norad,pass.peak_utc),
                                                   predictions_.radius_miles,automatic_courtesy()?&orbits_:nullptr,&adjustments()};
@@ -1225,8 +1339,10 @@ void SatellitePanel::advance_simulation(double wall) {
             setup.gain_db=settings().gain_db;
             setup.noise=settings().noise;
             setup.scenario=settings().scenario;
+            setup.relay_model=settings().relay_model;
             const auto& callers=field(F::satellite_ft4_callers).selected;
             setup.ft4_callers=callers=="strong"?Ft4Callers::strong:
+                              callers=="field"?Ft4Callers::field:
                               callers=="reference"?Ft4Callers::reference:Ft4Callers::mixed;
             setup.radius_miles=predictions_.radius_miles;
             setup.operation=operation;
@@ -1281,6 +1397,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
     field(F::satellite_speed).enabled=simulate;
     field(F::satellite_health).enabled=simulate&&!transfer_;
     field(F::satellite_ft4_callers).enabled=simulate&&!transfer_;
+    for(auto f:relay_controls)field(f).enabled=simulate&&!transfer_;
     field(F::satellite_courtesy).enabled=!transmitting&&!transfer_;
     auto& ptt=field(F::satellite_ptt);
     const bool controlled_track=live&&visible&&operation=="track"&&field(F::satellite_rig).selected=="auto";
@@ -1477,9 +1594,11 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     else if(h.dynamic)s<<" · battery "<<number(100*h.charge)<<"%";
                     if(h.beacon&&!h.relay)s<<" · beacon on";
                     s<<'\n';
+                    if(h.relay)
+                        s<<"Output available "<<number(100*h.available*budget.relay_model.output_fraction)
+                         <<"% · other demand "<<number(100*budget.relay_model.background.value_or(h.background))<<"%\n";
                     if(h.dynamic&&h.relay) {
-                        s<<"Output available "<<number(100*h.available)<<"% · load "<<number(100*h.background)<<"%\n"
-                         <<"Relay shift "<<number(h.frequency_hz,1)<<" Hz · "<<number(h.frequency_rate_hz_s,2)<<" Hz/s\n";
+                        s<<"Relay shift "<<number(h.frequency_hz,1)<<" Hz · "<<number(h.frequency_rate_hz_s,2)<<" Hz/s\n";
                         if(h.fade_db<-.1)s<<"Pattern fade "<<number(h.fade_db,1)<<" dB\n";
                     }
                 }
@@ -1516,7 +1635,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     if(tx_lo!=0)s<<"External converter · check gain and actual uplink power.\n";
                 } else if(power_unavailable)
                     s<<"USB target below 1% or unsupported IF · use Manual dials and verify output.\n";
-                const auto noise=noise_budget(m,p.elevation_deg,p.altitude_km,budget.noise);
+                const auto noise=noise_budget(m,p.elevation_deg,p.altitude_km,budget.noise,budget.relay_model.noise_delta_db);
                 s<<"Est. Tsys · local "<<number(noise.ground_system_kelvin)<<" K · satellite "
                  <<number(noise.spacecraft_system_kelvin)<<" K\n";
                 if(transfer_||(budget.health.relay&&budget.watts>0&&rx&&p.elevation_deg>0&&rx->elevation_deg>0)) {
@@ -1557,9 +1676,12 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                      <<"Ground RX "<<number(legs.ground_input_dbm,1)<<" dBm\n"
                      <<"Net RF loss "<<number(30+10*std::log10(quote.mean_watts())-legs.ground_input_dbm,1)<<" dB\n"
                      <<"Combined "<<number(quote.cn0_db_hz,1)<<" dB-Hz\n";
-                    if(relay.shared_watts>0)s<<"* Design or reported total · share modeled\n";
-                    if(legs.spacecraft_input_dbm>relay.input_dbm+.1)
-                        s<<"Above modeled target by "<<number(legs.spacecraft_input_dbm-relay.input_dbm,1)
+                    if(relay.shared_watts>0)s<<"* Design or reported total · shared limiting\n";
+                    s<<"Available "<<compact(legs.available_eirp_watts)<<" W EIRP · other "
+                     <<compact(legs.other_eirp_watts)<<" W\nForwarded passband noise "
+                     <<compact(legs.noise_eirp_watts)<<" W EIRP\n";
+                    if(legs.spacecraft_input_dbm>target_input_dbm(m)+.1)
+                        s<<"Above modeled target by "<<number(legs.spacecraft_input_dbm-target_input_dbm(m),1)
                          <<" dB · check return level\n";
                     link_summary_=std::string(m.name)+(transfer_?" · planned ":" · forecast ");
                     if(quote.plan.fits) {
@@ -1710,6 +1832,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         if(simulate&&predictions_.site)s<<"\nSimulation destination · "<<field(F::satellite_peer).selected<<" (full map)";
         s<<"\nSignals can match multiple satellites. Verify mode, permissions and actual tuning.";
         field(F::satellite_status).text=s.str();
+        if(field(F::satellite_relay_status).visible)update_relay_model(utc);
         if(visible&&(dirty_||utc<last_map_||utc-last_map_>=1.))refresh_map(utc);
         dirty_=false;
     } catch(const std::exception& e) {

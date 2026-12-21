@@ -250,9 +250,14 @@ void row_diagnostics() {
     panel.select(F::satellite_rig,"manual");panel.poll(t,true,false,false);
     check(line(1).ends_with("10b 3.3min"),"stale automatic budget "+line(1));
     panel.select(F::satellite_margin,"22");panel.poll(t,true,false,false);
-    check(line(0).ends_with("10b -1.5 dB"),"missing conditional reserve shortfall "+line(0));
+    check(!line(0).ends_with("dB")&&!line(0).ends_with("fit"),
+          "manual drive retained the former individual carrier clamp "+line(0));
+    panel.select(F::satellite_power,"1");panel.poll(t,true,false,false);
+    check(line(0).find("10b -")!=std::string::npos&&line(0).ends_with("dB"),
+          "missing low-drive reserve shortfall "+line(0));
     panel.select(F::satellite_margin,"0");panel.poll(t,true,false,false);
     check(!line(0).ends_with("dB")&&!line(0).ends_with("fit"),"row did not update after reserve changed");
+    panel.select(F::satellite_power,"40");
     panel.select(F::satellite_place,"London");panel.poll(t,true,false,false);
     check(get(F::satellite_utc).text.find(" GMT")!=std::string::npos,"station time did not follow location");
     panel.select(F::satellite_rig,"auto");panel.select(F::satellite_power,"0.1");
@@ -388,12 +393,73 @@ void simulated_reception() {
     for(int s=2;s<=88;++s)panel.poll(wall+s,true,false,false);
     check(rows[2].cells[0].text=="X"&&report.find("Recent ")==std::string::npos,"simulation evidence did not expire");
 }
+void relay_hypotheses() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="simulation";
+    constexpr double utc=1797778980.;
+    panel.poll(utc,true,false,false);
+    panel.select(F::satellite_place,"Cedar Park TX");
+    panel.select(F::satellite_health,"reference");
+    panel.select(F::satellite_courtesy,"100");
+    panel.select(F::satellite_rig,"auto");
+    panel.select(F::satellite_target,"mode-0");
+    panel.select(F::satellite_operation,"track");
+    panel.activate(C::satellite_show_model);
+    panel.poll(utc,true,false,false);
+    check(panel.cn0()&&panel.effective_watts(),"missing baseline local relay comparison");
+    const double baseline=*panel.cn0(),watts=*panel.effective_watts();
+    const auto& report=get(F::satellite_relay_status).text;
+    check(report.find("Gain is provisional")!=std::string::npos&&
+          report.find("Reference gain to EIRP")!=std::string::npos&&
+          report.find("Combined C/N₀ reference")!=std::string::npos,
+          "relay model omitted provenance or actual Matrix comparison");
+    panel.select(F::satellite_relay_gain,"10");panel.poll(utc,true,false,false);
+    check(panel.cn0()&&*panel.cn0()>baseline+6&&panel.effective_watts()==watts&&
+          get(F::satellite_power).selected=="40","relay gain hypothesis changed drive or missed Matrix");
+    panel.select(F::satellite_relay_gain,"0");
+    panel.select(F::satellite_relay_noise,"10");panel.poll(utc,true,false,false);
+    check(panel.cn0()&&*panel.cn0()<baseline&&panel.effective_watts()==watts&&
+          report.find("Spacecraft RX noise")!=std::string::npos,"spacecraft noise did not reach Matrix");
+    panel.select(F::satellite_relay_noise,"0");
+    panel.select(F::satellite_relay_output,"10");
+    panel.select(F::satellite_relay_load,"100");panel.poll(utc,true,false,false);
+    check(panel.cn0()&&*panel.cn0()<baseline-5&&panel.effective_watts()==watts&&
+          report.find("Shared gain reduction")!=std::string::npos&&
+          get(F::satellite_status).text.find("Output available 10% · other demand 100%")!=std::string::npos,
+          "independent shared capacity and other demand did not reach Matrix");
+    panel.select(F::satellite_target,"mode-8");panel.poll(utc,true,false,false);
+    check(report.find("Receive-only target")!=std::string::npos,"receive-only relay comparison invented");
+    panel.select(F::satellite_target,"mode-3");panel.poll(utc,true,false,false);
+    check(report.find("AO-7 historical transfer point")!=std::string::npos&&
+          report.find("reduced sensitivity")!=std::string::npos,"AO-7 evidence omitted");
+    panel.select(F::satellite_relay_gain,"-14");panel.select(F::satellite_relay_noise,"14");
+    panel.poll(utc,true,false,false);
+    check(get(F::satellite_relay_gain).selected=="-14"&&get(F::satellite_relay_noise).selected=="14",
+          "AO-7 sensitivity alternatives unavailable");
+    panel.source_changed();get(F::matrix_source).selected="live";
+    panel.select(F::satellite_target,"mode-0");panel.select(F::satellite_operation,"track");
+    panel.poll(utc,true,false,false);
+    for(const auto f:{F::satellite_relay_gain,F::satellite_relay_noise,F::satellite_relay_output,F::satellite_relay_load})
+        check(!get(f).enabled&&!panel.select(f,"0"),"live receiver accepted a relay hypothesis");
+    check(panel.cn0()&&report.find("controls inactive in live audio")!=std::string::npos,
+          "live comparison omitted its inactive simulation state");
+    const double live_cn0=*panel.cn0();
+    get(F::satellite_relay_gain).selected="0";get(F::satellite_relay_noise).selected="0";
+    get(F::satellite_relay_output).selected="100";get(F::satellite_relay_load).selected="auto";
+    panel.select(F::satellite_margin,"12");panel.select(F::satellite_margin,"13");
+    panel.poll(utc,true,false,false);
+    check(panel.cn0()&&std::abs(*panel.cn0()-live_cn0)<1e-8&&panel.effective_watts()==watts,
+          "simulation relay hypothesis changed the live Matrix budget");
+    panel.stop();
+}
 void listening_forecast() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
     SatellitePanel panel(fields);
     get(F::matrix_source).selected="simulation";
-    panel.select(F::satellite_rig,"manual"); // Match the previous dense waveform bin.
+    panel.select(F::satellite_rig,"manual"); // Exercise the uncapped 40 W forecast.
     panel.select(F::satellite_margin,"22");
     panel.select(F::satellite_health,"reference");
     constexpr double t=1797778980;
@@ -410,13 +476,20 @@ void listening_forecast() {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         panel.poll(t+i*.1,true,false,false);
     }
+    const auto carrier_at=status.find("\nCarrier ");
+    double carrier_mw=0;
+    // The DSP worker can advance a fraction of a second before this
+    // snapshot. With a linear transfer, output follows that range change.
+    check(carrier_at!=std::string::npos&&
+          std::sscanf(status.c_str()+carrier_at,"\nCarrier %lf mW EIRP",&carrier_mw)==1&&
+          carrier_mw>600&&carrier_mw<750,"wrong local linear output "+status);
     check(!panel.channel()&&status.find("Matrix forecast · coded MFSK")!=std::string::npos&&
-          status.find("64 tones · 31.25 Hz spacing · 1968.75 Hz span")!=std::string::npos&&
-          status.find("Carrier search ±146.2 Hz")!=std::string::npos&&status.find("10b 266.2 s")!=std::string::npos&&
-          status.find("15.625 Hz alternative · 10b 786.4 s")!=std::string::npos&&
+          status.find("32 tones · 62.5 Hz spacing · 1937.5 Hz span")!=std::string::npos&&
+          status.find("Carrier search ±146.2 Hz")!=std::string::npos&&status.find("10b 6.1 s")!=std::string::npos&&
+          status.find("15.625 Hz alternative · 10b 262.1 s")!=std::string::npos&&
           status.find("Est. Tsys · local 890 K · satellite 834 K")!=std::string::npos&&
           status.find("Est. uplink 40 W")!=std::string::npos&&status.find("Sat RX ")!=std::string::npos&&
-          status.find("Carrier 50 mW EIRP")!=std::string::npos&&status.find("Downlink loss ")!=std::string::npos&&
+          status.find("Available 5 W EIRP")!=std::string::npos&&status.find("Downlink loss ")!=std::string::npos&&
           status.find("FT tracking · Listen RX only")!=std::string::npos&&
           status.find("0 usable passes (need 5)")!=std::string::npos,"missing waveform or fit explanation "+status);
     panel.source_changed();
@@ -518,6 +591,12 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     session.activate(C::matrix_run_operation);
     check(session.enabled(C::matrix_cancel)&&!session.enabled(C::matrix_run_operation)&&
           report().find("Waiting for shared pass")!=std::string::npos,"no wait "+report());
+    for(const auto& [field,value]:{std::pair{F::satellite_relay_gain,"10"},
+          {F::satellite_relay_noise,"6"},{F::satellite_relay_output,"25"},{F::satellite_relay_load,"90"}}) {
+        const auto before=session.field(field).selected;
+        session.select(field,value);
+        check(session.field(field).selected==before,"queued transfer accepted a relay model change");
+    }
     session.activate(C::matrix_cancel);
     check(!session.active()&&!session.enabled(C::matrix_cancel),"cancel left a pending simulation");
     session.activate(C::matrix_run_operation);
@@ -773,7 +852,8 @@ void application() {
           "missing noise control or playback allowed in simulation");
     check(!app.enabled(C::matrix_attach_file),"file attachment bypassed private mode");
     check(app.control(control(F::satellite_status)).visible&&!app.control(control(F::satellite_import)).visible&&
-          !app.control(control(F::satellite_directory)).visible,"wrong default subtab");
+          !app.control(control(F::satellite_directory)).visible&&
+          !app.control(control(F::satellite_relay_status)).visible,"wrong default subtab");
     app.edit(control(F::satellite_import),"hidden edit");
     check(app.field(F::satellite_import).text.empty(),"hidden import accepted edit");
     app.activate(action(C::satellite_show_gpredict));
@@ -790,7 +870,22 @@ void application() {
     app.activate(action(C::satellite_show_gpredict));
     check(app.field(F::satellite_import).text=="pending elements"&&
           app.field(F::matrix_message_text).text=="Orbital test","switching subtabs discarded drafts");
+    app.activate(action(C::satellite_show_model));
+    check(app.control(control(F::satellite_relay_status)).visible&&
+          !app.control(control(F::satellite_import)).visible&&
+          !app.control(control(F::satellite_status)).visible&&
+          app.control(action(C::satellite_show_model)).label=="[ Relay model ]",
+          "relay subtab did not isolate its controls");
+    for(auto f:{F::satellite_relay_gain,F::satellite_relay_noise,F::satellite_relay_output,F::satellite_relay_load})
+        check(app.control(control(f)).visible&&app.control(control(f)).enabled&&
+              !app.field(f).options.empty(),"missing independent relay choice");
+    check(app.field(F::satellite_relay_gain).selected=="0"&&
+          app.field(F::satellite_relay_noise).selected=="0"&&
+          app.field(F::satellite_relay_output).selected=="100"&&
+          app.field(F::satellite_relay_load).selected=="auto","non-neutral relay defaults");
     app.activate(action(C::satellite_show_pass));
+    check(!app.control(control(F::satellite_relay_status)).visible&&
+          !app.control(control(F::satellite_relay_gain)).visible,"relay controls leaked into Pass");
     check(std::ranges::none_of(ui::console_screen(),[](const auto& c) {
         return c.page==P::matrix_satellite&&(c.field==F::matrix_message_bits||c.command==C::matrix_use_bits_draft);
     }),"binary editor exposed");
@@ -816,9 +911,9 @@ void application() {
     check(app.field(F::satellite_health).selected=="stressed","spacecraft scenario change failed");
     app.select(control(F::satellite_health),"reference");
     check(app.field(F::satellite_ft4_callers).selected=="mixed"&&
-          app.field(F::satellite_ft4_callers).options.size()==3&&
+          app.field(F::satellite_ft4_callers).options.size()==4&&
           app.control(control(F::satellite_ft4_callers)).enabled,"missing FT4 caller scenarios");
-    for(const auto id:{"strong","reference","mixed"}) {
+    for(const auto id:{"strong","field","reference","mixed"}) {
         app.select(control(F::satellite_ft4_callers),id);
         check(app.field(F::satellite_ft4_callers).selected==id&&
               app.field(F::satellite_health).selected=="reference"&&
@@ -907,7 +1002,7 @@ void application() {
 int main() {
     try {
         courtesy();scheduled_contact(false,true);
-        places();station_height();scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();accelerated_map();simulated_reception();listening_forecast();application();private_file();saved_height();
+        places();station_height();scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();accelerated_map();simulated_reception();relay_hypotheses();listening_forecast();application();private_file();saved_height();
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

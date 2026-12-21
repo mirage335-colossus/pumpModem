@@ -200,8 +200,16 @@ void cedar_park_levels(const Mode& mode) {
           "strong scenario changed gain or bypassed the uplink");
     check(traffic_budget(f,TrafficSignal::analog).cn0_db_hz==analog.cn0_db_hz&&
           traffic_budget(f,TrafficSignal::ft8).cn0_db_hz==original.cn0_db_hz&&
-          std::abs(transponder(mode).carrier_eirp_dbw-10*std::log10(rs?.05:.005))<1e-9,
+          std::abs(transponder(mode).gain_db()-(rs?122.9897:115.9897))<1e-5,
           "FT4 case leaked into other modes or local planning");
+    f.relay_model.gain_delta_db=10;
+    const auto hot=traffic_budget(f);
+    check(hot.spacecraft_input_dbm==high.spacecraft_input_dbm&&
+          std::abs(hot.demand_eirp_dbw-high.demand_eirp_dbw-10)<1.e-8&&
+          (rs?hot.compression_db>2:hot.compression_db==0)&&
+          hot.cn0_db_hz>high.cn0_db_hz,
+          "gain experiment changed the distant station drive or lost common saturation");
+    f.relay_model={};
     f.ft4_callers=Ft4Callers::mixed;
     std::set<double> levels;
     for(unsigned id=1;id<=64;++id) {
@@ -230,7 +238,7 @@ void cedar_park_levels(const Mode& mode) {
     f.uplink_accel_km_s2=rs?.0188221:.0373002;
     f.altitude_km=rs?1324.96:452.413;
     f.caller_id=0;
-    for(auto profile:{Ft4Callers::reference,Ft4Callers::strong}) {
+    for(auto profile:{Ft4Callers::reference,Ft4Callers::field,Ft4Callers::strong}) {
         f.ft4_callers=profile;
         Traffic transmitter,muted;
         Detector receiver;
@@ -256,11 +264,18 @@ void cedar_park_levels(const Mode& mode) {
                     measured=d.level;
         }
         const double pcm=10*std::log10(energy/(40320*.06*.06*2500/4000));
-        std::cout<<mode.name<<" FT4 "<<(profile==Ft4Callers::strong?"strong":"reference")
+        std::cout<<mode.name<<" FT4 "<<(profile==Ft4Callers::strong?"strong":profile==Ft4Callers::field?"field":"reference")
                  <<" PCM "<<pcm<<" dB, estimate "<<(measured?std::to_string(measured->snr_2500_db):"unavailable")<<'\n';
         check(burst.in_band&&std::abs(pcm-burst.snr_db)<.08,
               "low-elevation generated FT4 level disagrees with filtered PCM");
-        if(profile==Ft4Callers::strong) {
+        if(profile==Ft4Callers::field) {
+            const auto b=traffic_budget(f);
+            const double eirp=b.spacecraft_input_dbm-30+b.uplink_loss_db-transponder(mode).receive_dbi;
+            check(std::abs(std::pow(10.,eirp/10.)-(rs?80.07756:8.061235))<.001&&
+                  std::abs(pcm-(rs?-3.23:-6.33))<.1&&measured&&
+                  std::abs(measured->snr_2500_db-pcm)<1.5,
+                  "field example lost its conditional uplink, frame energy or decode");
+        } else if(profile==Ft4Callers::strong) {
             check(pcm>(rs?-3.:-5.)&&pcm<(rs?0.:-2.),"upper case missed the strong field example");
             check(measured&&std::abs(measured->snr_2500_db-pcm)<1.5,
                   "Doppler-corrected receiver missed strong synthetic FT4 audio or mismeasured it");
@@ -404,6 +419,36 @@ void beacon_paths(const std::span<const Mode> modes) {
     check(render(modes[0],h)==render(modes[0],shifted),
           "onboard RS-44 beacon inherited transponder drift");
     const auto& geo=modes[2];
+    // A ground-fed beacon draws on the same beam as a second uplink.
+    // Load the amplifier enough to make even the small beacon share visible.
+    TrafficFrame caller{geo,epoch+1,geo.downlink_hz-1500,0,0,38000.,60,true,0,0};
+    caller.relay_model={10,0,.1,0.};
+    const auto together=traffic_budget(caller);
+    caller.health.beacon=false;
+    const auto alone=traffic_budget(caller);
+    const double wanted=std::pow(10.,together.carrier_eirp_dbw/10.);
+    check(alone.other_eirp_watts==0&&together.other_eirp_watts>0&&
+          together.demand_eirp_dbw==alone.demand_eirp_dbw&&
+          together.compression_db>alone.compression_db&&
+          std::abs(wanted+together.other_eirp_watts+together.noise_eirp_watts-
+                   together.available_eirp_watts)<1.e-8,
+          "QO-100 beacon did not compete with the translated caller in beam EIRP");
+    // Compare isolated beacon audio before the first FT key-down,
+    // and during it. Then tune to the caller and test the reciprocal gap.
+    auto keyed=[&](bool listen_beacon,double dt,bool companion) {
+        auto f=caller;
+        f.utc=epoch+dt;f.gain_db=36;
+        f.dial_hz=(listen_beacon?geo.beacon_hz:listening_center_hz(geo))-1500;
+        f.health.beacon=listen_beacon||companion;
+        f.sender_visible=!listen_beacon||companion;
+        Traffic tx;
+        std::array<float,400> pcm{};
+        tx.render(f,pcm);
+        return pcm;
+    };
+    check(keyed(true,.1,true)==keyed(true,.1,false)&&keyed(true,.55,true)!=keyed(true,.55,false)&&
+          keyed(false,.8,true)==keyed(false,.8,false)&&keyed(false,.55,true)!=keyed(false,.55,false),
+          "QO-100 beacon or caller consumed headroom during key-up");
     const auto floor=render(geo,muted);
     auto off=h;off.relay=false;
     check(render(geo,off)==floor,"QO-100 beacon bypassed an unavailable relay");
@@ -486,6 +531,26 @@ void fm_receive(const std::span<const Mode> modes) {
         check(std::isfinite(noise.ground_system_kelvin)&&
               !std::isfinite(noise.spacecraft_system_kelvin),"FM acquired spacecraft noise");
     }
+}
+void concurrent_load(const Mode& mode) {
+    TrafficFrame first{mode,epoch+1,listening_center_hz(mode)-1500,0,0,1300,60,true,0,0};
+    first.relay_model={10,0,.1,0.};
+    first.ft4_callers=Ft4Callers::strong;
+    auto second=first;
+    second.auxiliary=true;second.peer=1;
+    const auto solo=traffic_budget(first);
+    share_ft4_load(first,second);
+    const auto a=traffic_budget(first),b=traffic_budget(second);
+    const auto watts=[](const RelayBudget& r){return std::pow(10.,r.carrier_eirp_dbw/10.);};
+    check(a.compression_db>10&&a.cn0_db_hz<solo.cn0_db_hz-10&&
+          std::abs(a.compression_db-b.compression_db)<1e-9&&
+          std::abs(a.other_eirp_watts-watts(b))<1e-9&&
+          std::abs(watts(a)+watts(b)+a.noise_eirp_watts-.5)<1e-9,
+          "simultaneous callers each spent the same output headroom");
+    second.sender_visible=false;
+    share_ft4_load(first,second);
+    check(traffic_budget(first).cn0_db_hz==solo.cn0_db_hz,
+          "caller beyond the horizon still compressed the other signal");
 }
 void shared_load(const Mode& mode) {
     // Compare the same received samples with identical noise. Competing
@@ -590,6 +655,7 @@ int main() {
         fm_receive(modes);
         hardware_drift(modes[0]);
         shared_load(modes[0]);
+        concurrent_load(modes[0]);
         std::cout<<"Satellite traffic checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

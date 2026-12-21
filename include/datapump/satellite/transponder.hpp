@@ -4,55 +4,63 @@
 #include "datapump/satellite/path_loss.hpp"
 #include <cmath>
 #include <limits>
+#include <optional>
 
 namespace datapump::satellite {
 
-// Reference planes are spacecraft RX terminals and wanted carrier EIRP.
-// A published total is never assigned to one carrier. For provenance and
-// unmeasured gain/share assumptions see the transponder budget study.
+// Simulation hypotheses, independent of the station's drive policy.
+// Background is requested output as a fraction of design capacity. An
+// unset value follows the spacecraft scenario, including scheduled load.
+struct RelayModel {
+    double gain_delta_db=0;
+    double noise_delta_db=0;
+    double output_fraction=1;
+    std::optional<double> background{};
+    bool operator==(const RelayModel&) const = default;
+};
+
+// From spacecraft RX terminals to TX terminals, then to beam EIRP.
+// The small-signal slope and shared output limit are independent.
 struct Transponder {
-    double shared_watts;       // design or reported total, 0 if unknown
+    double shared_watts;       // design or reported RF, 0 if unknown
     double receive_dbi;
-    double input_dbm;          // input at the modeled operating point
-    double carrier_eirp_dbw;   // share at that point, including TX antenna
-    double gain_db() const {return carrier_eirp_dbw+30-input_dbm;}
-    double target_eirp_dbw(const Mode& mode,double range_km) const {
-        if(mode.receive_only()||!(mode.uplink_hz>0))return std::numeric_limits<double>::quiet_NaN();
-        // No power boost to chase fades, low-elevation clutter or weather.
-        return input_dbm-30-receive_dbi+free_space_loss_db(mode.uplink_hz,range_km)+3.;
+    double conversion_gain_db;
+    double transmit_dbi=0;
+    double assumed_shared_eirp_watts=0; // EIRP scenario if RF is unknown
+    double historical_pep_watts=0; // separate from the sustained planning reference
+    double gain_db() const {return conversion_gain_db+transmit_dbi;}
+    double shared_eirp_watts() const {
+        return shared_watts>0?shared_watts*std::pow(10.,transmit_dbi/10.):assumed_shared_eirp_watts;
     }
 };
 inline Transponder transponder(const Mode& mode) {
-    if(mode.receive_only()||!(mode.uplink_hz>0)) {
-        const double unavailable=std::numeric_limits<double>::quiet_NaN();
-        return {0,0,unavailable,unavailable};
-    }
+    const Transponder unknown{0,0,std::numeric_limits<double>::quiet_NaN()};
+    if(mode.receive_only()||!(mode.uplink_hz>0))return unknown;
     if(mode.norad==7530) {
-        // Historical AMSAT ground checks at 2000 miles, 3 dB polarization
-        // mismatch, with 1 W (A) or 3 W (B) output. Aim at the original
-        // 200 mW beacon comparison level, never the shared PEP rating.
+        // AMSAT historical link examples at 2,000 miles with 3 dB mismatch.
+        // A: -100 dBm at RX gives 1 W. B: 50 W ground EIRP gives 3 W
+        // assuming a 0 dBi RX antenna. Neither point is a modern PEP rating.
         const bool a=mode.uplink_hz<200e6;
         const double at_rx=10*std::log10(a?90.:50.)+30-free_space_loss_db(mode.uplink_hz,3218.688)-3;
-        const double receive=a?-100.-at_rx:0.;
-        return {a?1.3:8.,receive,at_rx+receive+10*std::log10(.2/(a?1.:3.)),10*std::log10(.2)};
+        // Mode A has differing published ratings. Mode B's historical
+        // 1.6 W average and 8 W PEP serve different purposes (King et al.,
+        // 2024, p. 11). Do not plan sustained carriers against peak power.
+        if(a)return {1.3,-100.-at_rx,130.,0,0,2.};
+        return {1.6,0,10*std::log10(3.)+30-at_rx,0,0,8.};
     }
-    if(mode.norad==43700) {
-        // Scenario from Sensors 26 (2026) 1515 Table 2. Inferred payload
-        // gains. -123.45 dBm + 120.3 dB conversion + 37 dBi TX antenna.
-        return {0,24,-123.45,3.85};
-    }
-    double total=0.;
+    // Unmeasured LEO slopes preserve the old weak-input predictions.
+    // See the relay gain study for their derivation and alternate cases.
+    // Changing an output rating here cannot change small-signal gain.
     switch(mode.norad) {
-    case 44909:total=5.;break;   // RS-44
-    case 43803:total=.5;break;   // JY1SAT coordination ceiling
-    case 39444:total=.3;break;   // FUNcube-1 transponder PEP
-    case 24278:total=1.;break;   // Fuji-3 analog relay
-    case 44881:total=.1;break;   // CAS-6 linear downlink
+    case 44909:return {5.,0,122.98970004336};  // RS-44
+    case 43803:return {.5,0,115.98970004336};  // JY1SAT
+    case 39444:return {.3,0,113.77121254720};  // FUNcube-1
+    case 24278:return {1.,0,116.};             // Fuji-3
+    case 44881:return {.1,0,109.};             // CAS-6
+    // QO-100 NB. Sensors 26 (2026) 1515 Table 2 estimates the gains.
+    // Retain the illustrative shared beam budget of 80 x 3.85 dBW.
+    case 43700:return {0,24,120.3,37,80*std::pow(10.,3.85/10.)};
+    default:return unknown;
     }
-    // No calibrated gain curve. Assume a 1% carrier share at strong drive
-    // (~60 dB-Hz or more at the modeled spacecraft receiver), 0 dBi antennas.
-    // Keep this fixed as noise changes. It is not the compression threshold.
-    return {total,0,mode.uplink_hz<200e6?-106.:-109.,
-            10*std::log10(total>0?.01*total:.001)};
 }
 }

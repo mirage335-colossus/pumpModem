@@ -2,6 +2,12 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+**Relay gain and shared power.** The [current calculation](relay-gain.md)
+separates small-signal gain, receive noise, total output and station
+drive. It revisits AO-7 average and peak power, the two Cedar Park
+recordings and the former 1% ceiling. The [native calculator](calculations/relay-gain.cpp)
+reproduces the [sensitivity table](calculations/relay-gain.csv).
+
 **Station elevation.** The [Doppler calculation](height-sensitivity.md), [terrain lookup and errors](terrain/README.md) and [geoid correction](geoid.md) explain how much a better height helps and when to replace the estimate.
 
 **FT4 levels.** The [Cedar Park signal study](ft4-received-levels.md)

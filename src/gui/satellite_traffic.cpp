@@ -1,4 +1,5 @@
 #include "datapump/satellite/traffic.hpp"
+#include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/recovery.hpp"
 #include "datapump/satellite/path_loss.hpp"
 #include "datapump/satellite/places.hpp"
@@ -112,6 +113,13 @@ Slot slot(const Mode& mode,bool historical,double utc) {
     if(t<77)return {Signal::cw,cycle+65,12};
     return {Signal::quiet,cycle,120};
 }
+double cw_envelope(double elapsed) {
+    const double t=wrap(elapsed,2.4);
+    const double start=t<.9?0:t<1.26?.9:1.26;
+    const double length=t<.9?.72:t<1.26?.18:.72;
+    const double k=t-start;
+    return std::clamp(std::min(k,length-k)/.008,0.,1.);
+}
 double tone_offset(const TrafficFrame& f,double dt,double target,Signal kind) {
     const auto& m=f.mode;
     const double vd=f.downlink_rate_km_s+dt*f.downlink_accel_km_s2;
@@ -137,6 +145,18 @@ double tone_offset(const TrafficFrame& f,double dt,double target,Signal kind) {
     return down*(1-vd/c)-dial+f.health.frequency_hz+dt*f.health.frequency_rate_hz_s;
 }
 
+}
+
+namespace {
+constexpr double busy_background=.72;
+RelayBudget geo_beacon_budget(const TrafficFrame& f,double other_watts) {
+    if(!f.health.beacon)return {};
+    const Position tx{0,0,f.altitude_km,0,f.beacon_up.elevation_deg,f.beacon_up.range_km,0};
+    const Position rx{0,0,f.altitude_km,0,f.elevation_deg,f.range_km,0};
+    return relay_budget(f.mode,tx,rx,{target_eirp_dbw(f.mode,38000.),transponder(f.mode),other_watts},
+                        std::clamp(f.gain_db,-12.,40.),f.noise,f.health,f.relay_model);
+}
+double demand_watts(const RelayBudget& b) {return std::pow(10.,b.demand_eirp_dbw/10.);}
 }
 
 RelayBudget traffic_budget(const TrafficFrame& f,TrafficSignal signal) {
@@ -165,9 +185,13 @@ RelayBudget traffic_budget(const TrafficFrame& f,TrafficSignal signal) {
             const double low=rs?.2:.005,high=rs?.8:.0125;
             // Fixed by caller rather than draw per block, retry or decode.
             // Zero is the original fixed example in standalone replays.
+            // The middle field case reproduces the two retained frame
+            // levels after the synthetic fade. It is not a fitted gain.
+            const double field=rs?.520:.006;
             const auto tier=f.ft4_callers==Ft4Callers::strong?3u:
+                f.ft4_callers==Ft4Callers::field?2u:
                 f.caller_id?unsigned(hash(f.caller_id)%4):0u;
-            if(tier)watts=tier==1?low:tier==2?std::sqrt(low*high):high;
+            if(tier)watts=tier==1?low:tier==2?field:high;
         }
         const double reach=reference_up*(stronger?2.:1.5);
         const double required=20*std::log10(range/reference_up)+
@@ -177,16 +201,29 @@ RelayBudget traffic_budget(const TrafficFrame& f,TrafficSignal signal) {
     }
     const Position up{0,0,f.altitude_km,0,f.uplink_elevation_deg,range,0};
     const Position down{0,0,f.altitude_km,0,f.elevation_deg,f.range_km,0};
-    // Move the *remote* user's input and output operating point together.
-    // Keep gain, bounded uplink control, shared compression, pattern loss
-    // and outages. The Matrix planner's smaller local share never changes.
-    auto relay=transponder(f.mode);
-    const double change=10*std::log10(watts)-relay.carrier_eirp_dbw;
-    const double drive=controlled?change:std::min(0.,change);
-    relay.input_dbm+=drive;
-    relay.carrier_eirp_dbw+=drive;
-    const double eirp=relay.target_eirp_dbw(f.mode,reference_up)+control_db;
-    return relay_budget(f.mode,up,down,{eirp,relay},std::clamp(f.gain_db,-12.,40.),f.noise,f.health);
+    // Interpret the caller example at reference gain, then hold the
+    // station's drive fixed when experimenting with the spacecraft.
+    const auto relay=transponder(f.mode);
+    const double eirp=10*std::log10(watts)-relay.gain_db()-relay.receive_dbi+
+                      free_space_loss_db(f.mode.uplink_hz,reference_up)+3+control_db;
+    const double other=geo?demand_watts(geo_beacon_budget(f,0)):
+        signal==TrafficSignal::ft4?f.companion_eirp_watts:0;
+    return relay_budget(f.mode,up,down,{eirp,relay,other},std::clamp(f.gain_db,-12.,40.),
+                        f.noise,f.health,f.relay_model);
+}
+
+void share_ft4_load(TrafficFrame& a,TrafficFrame& b) {
+    if(slot(a.mode,a.historical_digital,a.utc).kind!=Signal::ft4)return;
+    // The busy schedule sets aside part of its load for the second caller.
+    // Explicit load overrides refer to *unrendered* demand and remain intact.
+    const auto prepare=[](TrafficFrame& frame) {
+        if(!frame.relay_model.background)
+            frame.relay_model.background=frame.health.background*busy_background;
+        return frame.sender_visible?demand_watts(traffic_budget(frame)):0.;
+    };
+    const double first=prepare(a),second=prepare(b);
+    a.companion_eirp_watts=second;
+    b.companion_eirp_watts=first;
 }
 
 std::string maidenhead4(Site site) {
@@ -261,7 +298,7 @@ double traffic_demand(const Mode& mode,double utc) {
     case Load::silent:return 0;
     case Load::sparse:return .08;
     case Load::regular:return .38;
-    case Load::busy:return .72+(concurrent_caller(mode,utc)?.28:0);
+    case Load::busy:return concurrent_caller(mode,utc)?1.:busy_background;
     }
     return 0;
 }
@@ -520,7 +557,8 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
     const auto analog_budget=traffic_budget(f,TrafficSignal::analog);
     // At most 125 ms per block, with >450 ms from each slot boundary
     // until modulation begins. No block can contain both FT modes.
-    const auto digital_budget=traffic_budget(f,slot(f.mode,f.historical_digital,origin).kind==Signal::ft8?
+    const auto active_slot=slot(f.mode,f.historical_digital,origin);
+    const auto digital_budget=traffic_budget(f,active_slot.kind==Signal::ft8?
                                              TrafficSignal::ft8:TrafficSignal::ft4);
     const double relay=peak(analog_budget.cn0_db_hz);
     const double digital=peak(digital_budget.cn0_db_hz);
@@ -529,15 +567,16 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
     const auto temperatures=noise_budget(f.mode,f.elevation_deg,f.altitude_km,f.noise);
     double beacon=.045*down*std::sqrt(elevation*500/temperatures.ground_system_kelvin)*
         std::pow(10.,std::min(0.,f.health.fade_db)/20.);
+    double beacon_shared=beacon,caller_alone=relay;
     if(geo&&!f.auxiliary&&f.health.beacon) {
-        // Use one reference carrier as an illustrative beacon allocation.
-        // Its own uplink, shared gain and downlink are each charged once.
-        const Position tx{0,0,f.altitude_km,0,f.beacon_up.elevation_deg,f.beacon_up.range_km,0};
-        const Position rx{0,0,f.altitude_km,0,f.elevation_deg,f.range_km,0};
-        const auto payload=transponder(f.mode);
-        const auto link=relay_budget(f.mode,tx,rx,{payload.target_eirp_dbw(f.mode,38000.),payload},
-                                     std::clamp(f.gain_db,-12.,40.),f.noise,f.health);
-        beacon=peak(link.cn0_db_hz);
+        // QO-100 uses the same caller drive in the FT and analog slots.
+        // Precompute each keyed combination once, then select by sample,
+        // even when the competing signal falls outside the USB window.
+        auto alone=f;
+        alone.health.beacon=false;
+        caller_alone=peak(traffic_budget(alone,TrafficSignal::analog).cn0_db_hz);
+        beacon=peak(geo_beacon_budget(f,0).cn0_db_hz);
+        beacon_shared=peak(geo_beacon_budget(f,demand_watts(analog_budget)).cn0_db_hz);
     }
     struct Polynomial {
         double a,b,c2;
@@ -573,6 +612,8 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
         // Unit-variance triangular noise. RMS is defined across 0–4 kHz.
         const double noise=f.auxiliary?0.:noise_rms*std::sqrt(6.)*(uniform(index*2)-uniform(index*2+1));
         IQ signal{};
+        const double beacon_envelope=geo?cw_envelope(utc):0.;
+        double beacon_level=beacon;
         auto s=slot(f.mode,f.historical_digital,utc);
         if(f.auxiliary&&s.kind!=Signal::ft4)s.kind=Signal::quiet;
         if(!f.health.relay&&s.kind!=Signal::interference)s.kind=Signal::quiet;
@@ -608,19 +649,19 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
             }
             double envelope=1;
             if(s.kind==Signal::cw) {
-                const double key=wrap(t,2.4);
-                const double start=key<.9?0:key<1.26?.9:1.26;
-                const double length=key<.9?.72:key<1.26?.18:.72;
-                const double k=key-start;
-                envelope=std::clamp(std::min(k,length-k)/.008,0.,1.);
+                envelope=cw_envelope(t);
             } else if(s.kind==Signal::voice) {
                 envelope=(.45+.35*std::sin(tau*2.3*t)+.2*std::sin(tau*3.7*t));
             }
             const double cycles=advance(osc,poly,dt);
             const double fade=.75+.25*std::sin(tau*(.19*utc+f.peer/3.));
-            const double amplitude=s.kind==Signal::interference?.04:(ft?digital:relay)*fade;
+            const bool other_keyed=geo&&beacon_envelope>0;
+            const double level=geo&&!other_keyed?caller_alone:(ft?digital:relay);
+            const double amplitude=s.kind==Signal::interference?.04:level*fade;
             const double audio_hz=poly.a+poly.b*dt+poly.c2*dt*dt;
             const auto n=static_cast<std::size_t>(std::llround(t*fs));
+            if(other_keyed&&s.kind!=Signal::interference&&envelope>0&&
+               (!ft||n<state.symbols.size()))beacon_level=beacon_shared;
             if(ft) {
                 // Count a complete path only if this listener stayed with
                 // the relay from the first sample. Check the lowest and
@@ -651,7 +692,6 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
         // The beacon is independent of the selected traffic sender.
         // Only the ground-generated QO-100 beacon needs a powered relay.
         if(!f.auxiliary&&f.elevation_deg>0&&f.mode.beacon_hz>0&&f.health.beacon) {
-            const double t=wrap(utc,2.4);
             // The two TO-108 carriers cannot both enter this USB window.
             const auto& poly=for_signal(nearest_beacon_hz(f.mode,f.dial_hz+1550.),Signal::beacon);
             const double hz=poly.a+poly.b*dt+poly.c2*dt*dt;
@@ -659,16 +699,14 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
             if(!osc.valid)osc={0,0,Signal::beacon,true};
             const double phase=advance(osc,poly,dt);
             if(hz>=-1200&&hz<=4200) {
-                const double start=t<.9?0:t<1.26?.9:1.26;
-                const double length=t<.9?.72:t<1.26?.18:.72;
-                const double k=t-start;
-                const double env=(f.mode.norad==39444||f.mode.norad==44881)?1.:std::clamp(std::min(k,length-k)/.008,0.,1.);
+                const double env=(f.mode.norad==39444||f.mode.norad==44881)?1.:
+                    geo?beacon_envelope:cw_envelope(utc);
                 if(f.mode.norad==39444) {
                     // Approximate 1200 baud BPSK telemetry with deterministic
                     // symbols. This is an energy reference, not decodable telemetry.
                     const auto bit=static_cast<std::uint64_t>(std::floor(utc*1200));
-                    signal+=float((hash(bit)&1)?1.:-1.)*std::polar(float(beacon*env),float(tau*phase));
-                } else signal+=std::polar(float(beacon*env),float(tau*phase));
+                    signal+=float((hash(bit)&1)?1.:-1.)*std::polar(float(beacon_level*env),float(tau*phase));
+                } else signal+=std::polar(float(beacon_level*env),float(tau*phase));
             }
         } else state.beacon.valid=false;
         audio[i]=static_cast<float>(noise)+state.receive(signal,waves);

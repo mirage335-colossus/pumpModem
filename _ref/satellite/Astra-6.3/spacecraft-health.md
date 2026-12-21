@@ -2,6 +2,14 @@
 
 20 December 2026, Cedar Park date. The [operating guide](../../../docs/matrix-satellite.md#compare-spacecraft-conditions) describes the three choices. **Variable** is the new simulation default. **Reference** isolates the earlier nominal link budget. **Stressed** challenges the same station and orbit with less favorable hardware. None is a probability distribution, a health report or a guarantee of emergency service. The native application uses only local data.
 
+**21 December update.** The [revised shared-output calculation](relay-gain.md)
+removes the individual comparison cap in the examples below. The B
+power scale now uses 1.6 W average for sustained planning, with the
+8 W PEP example checked separately. At the 4 W equal-geometry test
+point B now leads A by 1.19 dB combined. The original reversal below
+documents the effect of the old 200 mW limit. The supply and service
+history scenarios remain applicable.
+
 ## Findings that change the previous model
 
 The former 5,400 s AO-7 mode clock and independent fixed output caps could turn nearly ideal delivery into a scheduling artifact. Conversely, simply subtracting a fixed age penalty from every link would miss the case of a receiver with increased gain and a power amplifier with less available energy. A direct beacon, a working translator, audible activity, an in-band FT decode and a successful Matrix transfer are separate observations.
@@ -68,6 +76,10 @@ Each pair is **Variable / Stressed**. All are selected engineering assumptions. 
 A buffered supply multiplies P by 1 − 0.45 max(0, 1 − q/0.5). AO-7 instead multiplies by visible sunlight, A and an assumed orientation factor 0.89 + 0.11 sin(2πt/48). Below the solar cutoff it is off. Following recent darkness its illustrative reset selects B. During sustained illumination the two modes share one UTC day parity. Phase is unknown and the first transition after the 24 h reset window is a scenario convention. AO-73 illustrates telemetry-only maintenance for the first hour of a seven-day UTC cycle or four hours per day under stress. FO-29 waits for commands for the first hour in twelve or five hours in six. These convenient phase choices are not predictions of operators' commands or probabilities of service.
 
 ## Shared output, fading and frequency errors
+
+The following equations describe the earlier capped comparison. For the
+current equations and simultaneous carrier accounting, see the
+[shared limiter](relay-gain.md#calculation-and-bounds).
 
 The [common budget](../../../include/datapump/satellite/noise.hpp) retains separate satellite input, satellite noise, small-signal gain, wanted-carrier EIRP, ground noise and receive power. The original [transponder study](transponder-budget.md) documents the reference planes and candidate gain curves. Setting receiver sensitivity higher can never remove forwarded uplink noise. Changing simulated condition cannot command a power increase.
 

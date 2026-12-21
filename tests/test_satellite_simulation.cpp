@@ -312,12 +312,12 @@ void caller_scenarios() {
     auto s=setup();
     s.site={30.5129,-97.8187,0};
     s.gain_db=0;s.radius_miles=5;
-    constexpr std::array profiles{Ft4Callers::reference,Ft4Callers::mixed,Ft4Callers::strong};
+    constexpr std::array profiles{Ft4Callers::reference,Ft4Callers::mixed,Ft4Callers::strong,Ft4Callers::field};
     for(const auto& [index,start]:{std::pair{0u,1797779040.},
                                    std::pair{1u,1797828720.}}) {
         s.enabled.assign(catalog().size(),false);
         s.enabled[index]=true;s.target=index;
-        std::array<RelayActivity,3> activity;
+        std::array<RelayActivity,profiles.size()> activity;
         for(unsigned n=0;n<activity.size();++n) {
             s.ft4_callers=profiles[n];
             SurveyScene scene(s,start);
@@ -335,6 +335,10 @@ void caller_scenarios() {
         const auto& ref=activity[0];
         const auto& mixed=activity[1];
         const auto& strong=activity[2];
+        const auto& field=activity[3];
+        check(field.in_band_ft4==ref.in_band_ft4&&field.in_band_ft8==ref.in_band_ft8&&
+              *field.peak_ft4_db>*ref.peak_ft4_db&&*field.peak_ft4_db<*strong.peak_ft4_db,
+              "field example did not interpolate at the same opportunities");
         check(ref.in_band_ft4==mixed.in_band_ft4&&ref.in_band_ft4==strong.in_band_ft4&&
               ref.in_band_ft8==mixed.in_band_ft8&&ref.in_band_ft8==strong.in_band_ft8,
               "caller power changed traffic cadence or visibility");
@@ -350,7 +354,7 @@ void caller_scenarios() {
     s.radius_miles=0;s.aging=false;s.scenario=SpacecraftScenario::reference;
     s.enabled.assign(catalog().size(),false);
     s.enabled[5]=true;s.target=5;
-    std::array<RelayActivity,3> activity;
+    std::array<RelayActivity,profiles.size()> activity;
     for(unsigned n=0;n<activity.size();++n) {
         s.ft4_callers=profiles[n];
         SurveyScene scene(s,epoch);
@@ -360,8 +364,10 @@ void caller_scenarios() {
     check(activity[0].peak_ft4_db&&activity[0].in_band_ft4>0&&
           activity[0].peak_ft4_db==activity[1].peak_ft4_db&&
           activity[0].peak_ft4_db==activity[2].peak_ft4_db&&
+          activity[0].peak_ft4_db==activity[3].peak_ft4_db&&
           activity[0].in_band_ft4==activity[1].in_band_ft4&&
-          activity[0].in_band_ft4==activity[2].in_band_ft4,
+          activity[0].in_band_ft4==activity[2].in_band_ft4&&
+          activity[0].in_band_ft4==activity[3].in_band_ft4,
           "unmeasured AO-73 caller levels changed");
 }
 void drift() {

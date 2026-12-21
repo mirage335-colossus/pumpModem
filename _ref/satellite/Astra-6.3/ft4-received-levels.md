@@ -8,6 +8,11 @@ moves the RS-44 result by about 4 dB. Only two of the eight FT4 receptions
 are available as audio. Repeated calls, successful decodes and a receiver
 tuned to a particular part of a pass are a highly selected sample.
 
+**Relay update.** The [inverse link calculation](relay-gain.md)
+distinguishes conditional remote EIRP, the reversed local path and
+available shared power. The original 50 and 5 mW planning comparisons
+below no longer cap individual carriers.
+
 ## What the recordings support
 
 Both slots came from the IC-7100 USB path and vertical antennas in Central
@@ -74,7 +79,7 @@ comparison independently of changing TLEs.
 | Conditional result before fast fading | RS-44 | JO-97 |
 |---|---:|---:|
 | Original stronger caller, equivalent EIRP | 10 mW | 1 mW |
-| Local Matrix planning share | 50 mW | 5 mW |
+| Former local Matrix planning share | 50 mW | 5 mW |
 | Additional receive loss above free space | 6.78 dB | 5.83 dB |
 | Typical modeled ground temperature | 890 K | 1,210 K |
 | Uplink C/N0 | 56.40 dB-Hz | 54.49 dB-Hz |
@@ -136,9 +141,9 @@ audio gain is unreliable.
 ## How the simulator uses the evidence
 
 Only the stronger controlled **FT4** class on these two relays gets new
-operating points. Holding the physical gain constant while moving the
-remote drive and carrier limit together is one way to reproduce a range
-of received levels. The observations do not uniquely select this
+operating points. The original implementation moved the remote drive and its carrier
+limit together. The revised model selects the equivalent remote drive
+at reference gain and then lets all carriers compete for shared output. The observations do not uniquely select this
 explanation over antenna pattern, polarization, different losses, reduced
 noise or different gain. The upper values are deliberately round scenario
 values near the strong end of the recorded examples, not statistical
@@ -148,7 +153,8 @@ limits, target powers for operators or measurements of either satellite.
 |---|---:|---:|
 | Original stronger caller | 10 mW | 1 mW |
 | Lower field example | 200 mW | 5 mW |
-| Geometric midpoint of the two field examples | 400 mW | 7.91 mW |
+| Earlier geometric midpoint, superseded | 400 mW | 7.91 mW |
+| Field example in the current simulator | 520 mW | 6 mW |
 | Upper field example | 800 mW | 12.5 mW |
 | Published shared power used for scale | [5 W, RAC](https://www.rac.ca/mivahih/2023/10/November2023TCA-medium.pdf#page=26) | [Up to 0.5 W, IARU coordination](https://iaru.amsat-uk.org/finished_detail.php?serialnum=554) |
 
@@ -162,11 +168,13 @@ represents other users statistically. The generator does not reconstruct
 a simultaneous, power-conserving RF spectrum of the whole transponder.
 
 * **Mixed callers** is the default. A deterministic hash of each eligible
-  synthetic station ID selects one of the four rows above the shared rating.
+  synthetic station ID selects one of the four current levels. The field
+  example replaces the geometric midpoint.
   Equal-sized hash buckets provide test coverage. They imply no measured
   frequencies of occurrence. The fixed fallback station with no catalog
   identity keeps its original level.
-* **Reference** reproduces the prior allocation. **Strong caller** uses the
+* **Reference** reproduces the prior example. **Field example** uses the
+  level matched to the retained slot. **Strong caller** uses the
   upper example for that class, including a fallback station. The other
   controlled class and the weak fixed-drive class stay unchanged.
 * Traffic opportunities, visibility, tuning, service interruptions, FT8,

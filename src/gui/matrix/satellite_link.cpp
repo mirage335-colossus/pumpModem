@@ -39,7 +39,7 @@ satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::
     // both noise contributions and shared limiting at this operating point.
     watts*=matrix::average_fraction(settings.courtesy);
     const satellite::RelaySignal signal{10*std::log10(watts)+settings.gain_db,satellite::transponder(mode)};
-    return satellite::relay_budget(mode,up,down,signal,settings.gain_db,settings.noise,settings.health);
+    return satellite::relay_budget(mode,up,down,signal,settings.gain_db,settings.noise,settings.health,settings.relay_model);
 }
 }
 satellite::RelayBudget satellite_budget(const satellite::Mode& mode,const satellite::Position& up,

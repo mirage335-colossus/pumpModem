@@ -66,7 +66,8 @@ inline double altitude(const Mode& mode,double km) {
 
 inline NoiseBudget noise_budget(const Mode& mode,double downlink_elevation_deg,
                                double altitude_km=0,
-                               NoiseEnvironment environment=NoiseEnvironment::typical) {
+                               NoiseEnvironment environment=NoiseEnvironment::typical,
+                               double noise_delta_db=0) {
     if(!((mode.receive_only()||mode.uplink_hz>0)&&mode.downlink_hz>0&&std::isfinite(downlink_elevation_deg))) {
         const double bad=std::numeric_limits<double>::quiet_NaN();
         return {bad,bad,bad,bad};
@@ -105,6 +106,7 @@ inline NoiseBudget noise_budget(const Mode& mode,double downlink_elevation_deg,
     // Unmeasured payload electronics. VHF/UHF/HF use 4 dB NF and 0.5 dB feed.
     // Microwave payload scenario uses 3 dB NF with the same feeder assumption.
     result.spacecraft_system_kelvin=antenna+receiver_noise_kelvin(mode.uplink_hz>=2e9?3.:4.,.5);
+    result.spacecraft_system_kelvin*=std::pow(10.,noise_delta_db/10.);
     return result;
 }
 
@@ -117,12 +119,16 @@ inline double combine_cn0_db_hz(double up,double down) {
 struct RelaySignal {
     double uplink_eirp_dbw;
     Transponder payload;
+    double companion_eirp_watts=0; // other explicitly rendered demand, before compression
 };
 struct RelayBudget {
     double cn0_db_hz=-std::numeric_limits<double>::infinity();
     double uplink_cn0_db_hz=cn0_db_hz;
     double downlink_cn0_db_hz=cn0_db_hz;
+    double demand_eirp_dbw=cn0_db_hz; // wanted, before common gain reduction
     double carrier_eirp_dbw=cn0_db_hz;
+    double available_eirp_watts=0;
+    double other_eirp_watts=0,noise_eirp_watts=0; // delivered, same beam as wanted
     double uplink_loss_db=0,downlink_loss_db=0;
     double spacecraft_input_dbm=cn0_db_hz;
     double ground_input_dbm=cn0_db_hz;
@@ -137,18 +143,24 @@ struct RelayBudget {
 inline RelayBudget relay_budget(const Mode& mode,const Position& up,const Position& down,
                                 RelaySignal signal,double ground_gain_db=0,
                                 NoiseEnvironment environment=NoiseEnvironment::typical,
-                                SpacecraftState health={}) {
+                                SpacecraftState health={},RelayModel model={}) {
     RelayBudget result;
     if(mode.receive_only()||!health.relay||!(health.available>0))return result;
-    result.noise=noise_budget(mode,down.elevation_deg,down.altitude_km,environment);
+    const double background=model.background.value_or(health.background);
+    if(!(model.gain_delta_db>=-14&&model.gain_delta_db<=13&&
+         model.noise_delta_db>=-3&&model.noise_delta_db<=14&&
+         model.output_fraction>0&&model.output_fraction<=1&&
+         std::isfinite(background)&&background>=0&&signal.companion_eirp_watts>=0&&
+         std::isfinite(health.fade_db)))return result;
+    result.noise=noise_budget(mode,down.elevation_deg,down.altitude_km,environment,model.noise_delta_db);
     if(!(up.elevation_deg>0&&down.elevation_deg>0&&up.range_km>0&&down.range_km>0&&
          mode.uplink_hz>0&&mode.downlink_hz>0&&
          std::isfinite(up.elevation_deg)&&std::isfinite(down.elevation_deg)&&
          std::isfinite(up.range_km)&&std::isfinite(down.range_km)&&
-         std::isfinite(signal.payload.input_dbm)&&
+         std::isfinite(signal.payload.gain_db())&&
          std::isfinite(mode.uplink_hz)&&std::isfinite(mode.downlink_hz)&&
          std::isfinite(signal.uplink_eirp_dbw)&&
-         std::isfinite(signal.payload.carrier_eirp_dbw)&&std::isfinite(ground_gain_db)&&
+         mode.bandwidth_hz>0&&std::isfinite(ground_gain_db)&&
          std::isfinite(signal.payload.receive_dbi)))return result;
     result.uplink_loss_db=path_loss_db(mode.uplink_hz,up.range_km,up.elevation_deg)+
         noise_detail::atmospheric_loss_db(mode.uplink_hz,up.elevation_deg);
@@ -157,27 +169,33 @@ inline RelayBudget relay_budget(const Mode& mode,const Position& up,const Positi
     const double received=signal.uplink_eirp_dbw+signal.payload.receive_dbi-result.uplink_loss_db;
     result.spacecraft_input_dbm=received+30;
     constexpr double inverse_boltzmann=228.59916717321767;
-    const double gain=signal.payload.gain_db()+health.gain_db;
+    const double gain=signal.payload.gain_db()+health.gain_db+model.gain_delta_db;
+    const double total=signal.payload.shared_eirp_watts();
+    const double available=total*health.available*model.output_fraction;
+    // Sum demands in the same beam, in watts. Only translated noise
+    // within the entire passband consumes headroom. The link C/N0 below
+    // uses spectral density, so that forwarded noise is counted once.
+    const double noise=10*std::log10(result.noise.spacecraft_system_kelvin*mode.bandwidth_hz)
+                       -inverse_boltzmann+gain;
+    const double wanted=std::pow(10.,(received+gain)/10);
+    const double translated=std::pow(10.,noise/10);
+    const double other=total*background+signal.companion_eirp_watts;
+    const double requested=wanted+translated+other;
+    if(!(std::isfinite(available)&&available>0&&std::isfinite(requested)&&
+         wanted>0&&translated>0))return {};
+    // A shared linear limiter also applies in the hardware reference case.
+    // Unused capacity stays unused. No independent per-station clipping.
+    const double scale=std::min(1.,available/requested);
+    const double stress=std::min(1.,wanted/available);
+    result.pulling_hz=health.load_response_hz*stress;
+    result.pulling_hz_s=health.load_response_hz_s*stress;
     result.linear_gain_db=gain;
-    const double demand=received+gain;
-    if(health.dynamic) {
-        // Common gain reduction on the sum of *linear* demands, including
-        // translated passband noise. A hot input can consume headroom even
-        // when the independent single-user planning cap limits its credit.
-        const double noise=10*std::log10(result.noise.spacecraft_system_kelvin*mode.bandwidth_hz)
-                           -inverse_boltzmann+gain;
-        // QO-100 has a beam EIRP example but no published shared power here.
-        // Express its illustrative budget in 80 reference-carrier units.
-        const double total=signal.payload.shared_watts>0?signal.payload.shared_watts:
-            80*std::pow(10.,transponder(mode).carrier_eirp_dbw/10);
-        const double wanted=std::pow(10.,demand/10)/total;
-        const double requested=health.background+wanted+std::pow(10.,noise/10)/total;
-        const double stress=std::min(1.,wanted/health.available);
-        result.pulling_hz=health.load_response_hz*stress;
-        result.pulling_hz_s=health.load_response_hz_s*stress;
-        result.compression_db=10*std::log10(std::max(1.,requested/health.available));
-    }
-    result.carrier_eirp_dbw=std::min(signal.payload.carrier_eirp_dbw,demand)-result.compression_db;
+    result.available_eirp_watts=available;
+    result.other_eirp_watts=other*scale;
+    result.noise_eirp_watts=translated*scale;
+    result.demand_eirp_dbw=received+gain;
+    result.compression_db=scale<1?-10*std::log10(scale):0;
+    result.carrier_eirp_dbw=result.demand_eirp_dbw-result.compression_db;
     result.downlink_loss_db-=health.fade_db;
     result.ground_input_dbm=result.carrier_eirp_dbw+30-result.downlink_loss_db+ground_gain_db;
     result.uplink_cn0_db_hz=received-10*std::log10(result.noise.spacecraft_system_kelvin)+inverse_boltzmann;

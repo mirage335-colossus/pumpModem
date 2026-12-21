@@ -170,8 +170,9 @@ uplink is strong and the modeled downlink sets the limit. Auto selects
 **2.5 W** setting held through closest approach with the same overall
 duration. At a manually declared 1 W the instantaneous quote becomes
 6.25 Bd at 31.25 Hz and 40.96 s. A complete pass check can require more
-time as the path varies. See the [amplifier assumptions and gain sensitivity](../_ref/satellite/Astra-6.3/transponder-budget.md).
-Earlier 266.24 s examples used a different transponder model.
+time as the path varies. See the [gain sensitivity calculations](../_ref/satellite/Astra-6.3/relay-gain.md).
+With 1 W and 18 dB reserve, the instantaneous quote takes 266.24 s.
+A complete train at those settings fails to fit this pass.
 Both endpoints must agree on a supported profile. See the
 [matched comparisons](../_ref/satellite/Astra-6.3/matched-spacing.md) and
 [earlier noise assumptions](../_ref/satellite/Astra-6.3/spacing-grids-and-corrections.md).
@@ -250,8 +251,11 @@ See [pass replay and limits](../_ref/satellite/Astra-6.3/pass-replay.md).
 In **Simulation**, use **Sim FT4** above the satellite list. On RS-44
 and JO-97, **Mixed callers** assigns the stronger class of FT4 callers a
 repeatable mix of the original and higher levels. **Reference** restores
-the original traffic levels. **Strong caller** puts that class at the
-upper example. Weak users and quiet periods remain possible in all three.
+the original traffic levels. **Field example** uses the drives that reproduced
+the two recorded frame levels in the fixed replay. **Strong caller** puts
+that class at the upper example. Weak users and quiet periods remain
+possible in all four settings. Other paths and fading will give different
+levels, even with the same caller setting.
 This control changes simulated listening only. FT8, the other satellites,
 Matrix power and courtesy settings stay the same.
 
@@ -278,6 +282,44 @@ Neither measurement identifies the satellite on its own or calibrates
 the transmitter. The [recording analysis](../_ref/satellite/Astra-6.3/ft4-received-levels.md)
 shows how different noise references affected the same signal.
 
+### Compare relay assumptions
+
+Open **Relay model** beside **Pass and radio** in the lower right. In
+**Simulation**, pick a linear relay and a destination. When both ends
+are above the horizon, the panel compares the same local drive under
+the reference and selected assumptions. It shows the estimated combined
+carrier-to-noise density ratio, spacecraft receiver temperature, available
+shared power, delivered carrier, background and forwarded noise. Scroll
+for the ten-bit quote. The list checks the whole pass, which can give
+a different answer from the instantaneous quote.
+
+| Control | What changes |
+|---|---|
+| Relay gain change | Adds −14 to +13 dB to that mode's small-signal gain. Start at 0 dB. |
+| Satellite RX noise | Scales spacecraft system noise from −3 to +14 dB. A +3 dB change roughly doubles the temperature. The ground noise control is separate. |
+| Shared RF available | Scales the power remaining after the spacecraft condition model. At 100% that model still applies. |
+| Other users' demand | Auto follows the scheduled load. A fixed percentage requests that fraction of the reference output before limiting. At 0% the signal still shares power with forwarded noise and any explicitly simulated companion. |
+
+These choices apply to all relays in this simulation session, each with
+its own reference. They also affect the survey audio. Changing them
+clears simulated observations and learned corrections while the clock
+continues. They are locked during a pending transfer and inactive in
+live audio. **Sim FT4** changes distant callers separately. None of these
+choices increases a radio power setting.
+
+Try Reference spacecraft conditions and vary only gain first. For the
+RS-44 pass above, −10 dB gave a **3.75 dB shortfall**, −6 dB took
+**122.88 s**, 0 dB took **12.29 s** and +10 dB took **2.05 s** at
+the same 2.5 W automatic drive. These are examples of uncertainty.
+A received call does not determine which gain fits your own uplink.
+The [relay study](../_ref/satellite/Astra-6.3/relay-gain.md) explains
+which values have measurement support.
+
+For AO-7 A, the historical reduced-sensitivity setting is one reason to
+try −14 dB gain. Compare 0 and +14 dB spacecraft noise at that gain to
+see how the location of the lost sensitivity could matter. The present
+setting is unknown. Restore both changes to 0 dB after the comparison.
+
 ### Compare spacecraft conditions
 
 **Spacecraft** is available in Simulation. **Variable** is the default.
@@ -296,7 +338,7 @@ The modeled schedules have no control over live reception, RF POWER or
 transmission. A live forecast assumes the selected service is operating.
 
 **Pass and radio** reports the simulated relay state, sunlight, and battery
-estimate for a buffered spacecraft. **Output available** and **load** are
+estimate for a buffered spacecraft. **Output available** and **other demand** are
 percentages of the assumed full shared output. Load is background demand
 before limiting. **Shared gain reduction** also accounts for the wanted
 carrier and forwarded passband noise. **Relay shift** is the simulated
@@ -446,7 +488,7 @@ See [offline startup and local permissions](security.md#offline-native-operation
 The antenna gain, TX power and margin menus default to **0 dB**, **40 W** and
 **13 dB**. The [two-leg budget](../_ref/satellite/Astra-6.3/transponder-budget.md)
 uses both slant ranges, actual nominal frequencies, a low-elevation allowance
-and a finite per-signal relay gain with a power cap. Gain is in dBi at each
+and a linear relay gain with a shared power limit. Gain is in dBi at each
 ground end. Passive listening simulation applies it to the local receiver
 only. Use net gain toward the spacecraft, including any feed loss.
 
@@ -461,10 +503,17 @@ reaching the satellite. The estimated gain translates that input into
 **Carrier**, the EIRP of this signal alone. The shared rating is for
 all users. **Ground RX** includes the separate downlink loss. **Net RF
 loss** includes the relay gain. **Combined** accounts for noise at both
-receivers. A stronger uplink can help until the carrier reaches its
-modeled output limit. Beyond that, extra drive can interfere with others
-while adding little to the distant signal. The displayed target is an
-estimate. Most of the catalog lacks measured input-to-output curves.
+receivers. The wanted signal can grow past the former 1% comparison
+when there is room. When the sum of demands exceeds available power,
+the model reduces gain for everyone. Spare capacity does not increase
+a weak signal automatically. Excessive drive can interfere with other
+users. Most of the catalog lacks measured input-to-output curves.
+
+For AO-7 B the sustained reference uses the historical 1.6 W average.
+The 8 W figure is peak envelope power. AO-7 A uses a 1.3 W reference.
+Illumination, loading and the selected hardware scenario can lower these
+figures. Neither the quoted gain nor the power limit describes measured
+present-day headroom.
 
 The [automatic power model](../_ref/satellite/Astra-6.3/transponder-budget.md#how-automatic-drive-is-chosen)
 targets a strong satellite input using the mode, uplink range and

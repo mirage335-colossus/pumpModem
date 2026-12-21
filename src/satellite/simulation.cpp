@@ -298,16 +298,18 @@ struct SurveyScene::Impl {
                                 (bn->range_rate_km_s-b->range_rate_km_s)/step_seconds};
             else beacon_up.elevation_deg=-90;
         }
-        const auto render=[&](Traffic& channel,unsigned who,bool extra,std::span<float> out) {
+        const auto source=[&](unsigned who,bool extra)->std::optional<TrafficFrame> {
             const auto caller=senders.caller(m,t,who);
             const auto sender=caller.site;
             const auto tx=actual(t,sender),tx_next=actual(t+step_seconds,sender);
-            if(!tx||!tx_next)return false;
-            const auto frame=channel.render({m,t,dial+oscillator_hz,rx->range_rate_km_s,rx_accel,
+            if(!tx||!tx_next)return {};
+            return TrafficFrame{m,t,dial+oscillator_hz,rx->range_rate_km_s,rx_accel,
                 rx->range_km,rx->elevation_deg,tx->elevation_deg>=0,tx->range_rate_km_s,
                 (tx_next->range_rate_km_s-tx->range_rate_km_s)/step_seconds,scan?0:slew,
                 historical,sender,who,config.gain_db,tx->range_km,extra,caller.id,
-                config.noise,rx->altitude_km,tx->elevation_deg,health,beacon_up,config.ft4_callers},out);
+                config.noise,rx->altitude_km,tx->elevation_deg,health,beacon_up,config.ft4_callers,config.relay_model};
+        };
+        const auto record=[&](const BurstCoverage& frame) {
             view.complete_visible+=frame.complete;
             view.complete_in_band+=frame.in_band;
             if(frame.in_band) {
@@ -320,7 +322,6 @@ struct SurveyScene::Impl {
                 }
                 if(frame.snr_db<-20)++counts.below_minus20_db;
             }
-            return true;
         };
         if(m.receive_only()) {
             // Direct spacecraft signals have no linear uplink or caller.
@@ -331,11 +332,17 @@ struct SurveyScene::Impl {
             frame.altitude_km=rx->altitude_km;
             frame.health=health;
             traffic.render(frame,samples);
-        } else if(!render(traffic,peer,false,samples)){boundary();return;}
-        if(!m.receive_only()&&concurrent_caller(m,t)) {
-            std::array<float,1000> second;
-            if(render(auxiliary,(peer+1)%3,true,second))
+        } else {
+            auto main=source(peer,false);
+            if(!main){boundary();return;}
+            auto extra=concurrent_caller(m,t)?source((peer+1)%3,true):std::nullopt;
+            if(extra)share_ft4_load(*main,*extra);
+            record(traffic.render(*main,samples));
+            if(extra) {
+                std::array<float,1000> second;
+                record(auxiliary.render(*extra,second));
                 for(std::size_t j=0;j<samples.size();++j)samples[j]+=second[j];
+            }
         }
         // Only receiver audio and the scheduled compensation enter the DSP.
         // No generated message, level or contact event enters this path.

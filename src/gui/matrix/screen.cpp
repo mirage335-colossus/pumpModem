@@ -174,7 +174,7 @@ bool owns(Field field) {
            (field>=Field::matrix_clock_accuracy&&field<=Field::matrix_audio_error);
 }
 bool owns(Command command) {
-    return command==Command::satellite_listen||command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||
+    return command==Command::satellite_listen||command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model||
            (command>=Command::satellite_set_site&&command<=Command::satellite_save)||
            (command >= Command::matrix_start && command <= Command::matrix_next)||
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
@@ -261,7 +261,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     filter.hide_label=true;
     add(filter,{545,51,184,24});
     auto callers=matrix_page(Kind::choice,F::satellite_ft4_callers,C::none,page,0,"Simulated FT4 callers",
-        "Simulation only. Compare the original levels with a mix or the strong end of the RS-44 and JO-97 FT4 examples. Weaker stations remain. No change to your TX power or Matrix link plan.");
+        "Simulation only. Compare mixed, reference, recording-based or strong RS-44 and JO-97 FT4 examples. Weaker stations remain. No change to your TX power or Matrix link plan.");
     callers.hide_label=true;
     add(callers,{733,51,216,24});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
@@ -306,8 +306,9 @@ void add_satellite_screen(std::vector<Control>& controls) {
     input(F::matrix_fec_channel,469,110);
     action(C::matrix_run_operation,579,373,143);
     action(C::matrix_cancel,722,373,92);
-    button(C::satellite_show_pass,{814,373,193,28},"Pass and radio","Show pass, receive and tuning details.");
-    button(C::satellite_show_gpredict,{1007,373,193,28},"Gpredict","Show local orbital data and prediction files.");
+    button(C::satellite_show_pass,{814,373,140,28},"Pass and radio","Show pass, receive and tuning details.");
+    button(C::satellite_show_gpredict,{954,373,111,28},"Gpredict","Show local orbital data and prediction files.");
+    button(C::satellite_show_model,{1065,373,135,28},"Relay model","Compare independent simulated relay gain, receiver noise, shared power and loading.");
 
     add(console_message_editor(F::matrix_message_text,"Send text"),{0,426,309,94});
     add(console_signals(),{309,426,226,94});
@@ -328,6 +329,17 @@ void add_satellite_screen(std::vector<Control>& controls) {
     auto status=readout(F::satellite_status,"Pass and radio",page,0);
     status.scrollable=true;status.hide_label=true;
     add(status,{814,411,386,272});
+    setting(Kind::choice,F::satellite_relay_gain,{814,426,193,28},"Relay gain change",
+        "Simulation only. Change small-signal transponder gain at fixed local radio drive. The reference comes from the displayed evidence.");
+    setting(Kind::choice,F::satellite_relay_noise,{1007,426,193,28},"Satellite RX noise",
+        "Simulation only. Scale effective spacecraft receiver noise temperature. This also changes forwarded passband noise.");
+    setting(Kind::choice,F::satellite_relay_output,{814,473,193,28},"Shared RF available",
+        "Simulation only. Scale the RF output available from the selected spacecraft health scenario. Individual carriers share this physical limit.");
+    setting(Kind::choice,F::satellite_relay_load,{1007,473,193,28},"Other users' demand",
+        "Simulation only. Auto uses the traffic and health scenario. A percentage fixes the other users' requested output relative to the design total before compression.");
+    auto relay=readout(F::satellite_relay_status,"Relay model",page,0);
+    relay.scrollable=true;relay.hide_label=true;
+    add(relay,{814,514,386,169});
     auto dir=matrix_page(Kind::text,F::satellite_directory,C::none,page,0,"Predictions directory",
         "Save creates this directory. At first use Matrix opens the newest valid snapshot. ~/ means your home directory.");
     dir.read_only=true;dir.purpose=ControlPurpose::presentation;dir.byte_limit=32768;

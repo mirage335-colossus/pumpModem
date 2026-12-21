@@ -48,7 +48,7 @@ struct BeaconUplink {
 
 // Synthetic receive traffic only. Mixed assigns a repeatable level to each
 // eligible caller. Strong exercises the upper case with the same schedule.
-enum class Ft4Callers { reference, mixed, strong };
+enum class Ft4Callers { reference, mixed, strong, field };
 enum class TrafficSignal { analog, ft4, ft8 };
 
 // All dials are true RF in Hz. Rates are positive for recession. The geometry
@@ -82,7 +82,13 @@ struct TrafficFrame {
     SpacecraftState health{};
     BeaconUplink beacon_up{};
     Ft4Callers ft4_callers=Ft4Callers::mixed;
+    RelayModel relay_model{};
+    double companion_eirp_watts=0; // pre-limiter demand of a simultaneous FT4 caller
 };
+
+// For a simultaneously rendered pair in the same UTC slot. Replace the
+// automatic proxy for the second caller with its actual linear demand.
+void share_ft4_load(TrafficFrame&,TrafficFrame&);
 
 // Conditional wanted-carrier scenario using the same two-leg thermal model
 // as Matrix planning. Digital callers include bounded uplink power control.

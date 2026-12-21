@@ -121,6 +121,8 @@ private:
     void remember(const satellite::Detection&);
     satellite::Site peer() const;
     SatelliteSettings settings() const;
+    satellite::RelayModel relay_model() const;
+    void update_relay_model(double utc);
     bool automatic_courtesy() const;
     matrix::AveragePower manual_courtesy() const;
     std::optional<satellite::CourtesyOverlap> exposure(std::optional<std::size_t> target,
@@ -139,7 +141,7 @@ private:
         std::vector<satellite::Pass> local,common;
         std::optional<satellite::Adjustment> reference;
         struct Row {
-            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned,satellite::SpacecraftScenario> key;
+            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned,satellite::SpacecraftScenario,satellite::RelayModel> key;
             std::string duration;
         };
         std::map<std::size_t,Row> rows;

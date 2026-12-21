@@ -114,7 +114,9 @@ void contrasts() {
     };
     const auto a=leg(3,.05),b=leg(4,.05);
     check(std::abs(b.downlink_cn0_db_hz-a.downlink_cn0_db_hz-3.843)<.01&&
-          std::abs(b.cn0_db_hz-a.cn0_db_hz-1.191)<.01&&leg(3,4).cn0_db_hz>leg(4,4).cn0_db_hz,
+          std::abs(b.cn0_db_hz-a.cn0_db_hz-1.191)<.01&&leg(3,4).cn0_db_hz<leg(4,4).cn0_db_hz&&
+          leg(4,4).compression_db==0&&leg(4,100).compression_db>0&&
+          leg(4,100).cn0_db_hz<leg(3,100).cn0_db_hz,
           "AO-7 mode comparison lost its operating-point dependence");
     const auto variable=spacecraft_state(ao,modes[4],epoch+200,typical);
     const auto worse=spacecraft_state(ao,modes[4],epoch+200,stressed);

@@ -63,9 +63,9 @@ void test() {
     const auto windows=predict_common_passes(orbit,cedar,nearby,now,2400.);
     require(windows.size()==1,"missing Cedar Park common window");
     const SatelliteOpportunity rs{0,windows.front(),0,{},5};
-    const auto dense=plan_transfer(orbit,rs,cedar,nearby,{40,3,20},now,1,1);
+    const auto dense=plan_transfer(orbit,rs,cedar,nearby,{1,6,24},now,1,1);
     require(dense&&dense->link.plan.profile.position_count()==64&&
-            dense->link.plan.profile.mfsk_looks==5&&dense->link.plan.margin_db>=20&&
+            dense->link.plan.profile.mfsk_looks==5&&dense->link.plan.margin_db>=24&&
             std::abs(dense->end_utc-dense->start_utc-40.96)<1.e-5,
             "dense one-word calendar missing from satellite transfer");
     matrix::Simulation signal;
@@ -74,13 +74,13 @@ void test() {
             std::abs(signal.common_doppler_hz-7.56)<.02,
             "dense calendar lost path levels or independent Doppler residual");
 
-    const auto available=assess_transfer(orbit,rs,cedar,nearby,{40,3,20},now,1,1);
+    const auto available=assess_transfer(orbit,rs,cedar,nearby,{1,6,24},now,1,1);
     require(available.transfer&&!available.sensitivity_deficit_db&&
             available.failure==SatellitePassAssessment::none&&
             available.transfer->opening==dense->opening&&
             available.transfer->end_utc==dense->end_utc,
             "pass assessment disagreed with the real transfer planner");
-    const auto weak=assess_transfer(orbit,rs,cedar,nearby,{40,0,22},now,1,1);
+    const auto weak=assess_transfer(orbit,rs,cedar,nearby,{2.5,0,22},now,1,1);
     require(!weak.transfer&&weak.sensitivity_deficit_db&&
             *weak.sensitivity_deficit_db>0&&*weak.sensitivity_deficit_db<13,
             "weak whole-pass margin did not produce a bounded sensitivity deficit");
@@ -116,6 +116,26 @@ void test() {
             nominal.transfer->link.effective_watts==2.5&&
             std::abs(nominal.transfer->end_utc-nominal.transfer->start_utc-12.288)<1e-5,
             "automatic common pass lost modeled linear amplification");
+    // Same geometry, 13 dB reserve and frozen automatic radio drive.
+    // The unresolved gain can change eligibility and the whole train.
+    for(const auto [gain,duration]:{std::pair{-10.,0.},{-6.,122.88},{7.,3.072},{10.,2.048}}) {
+        SatelliteSettings choice{40,0,13,NoiseEnvironment::typical,true};
+        choice.relay_model.gain_delta_db=gain;
+        const auto forecast=assess_transfer(orbit,rs,cedar,nearby,choice,now,1,1);
+        const auto& train=forecast.transfer;
+        require(satellite_pass_watts(orbit,rs,cedar,choice,now)==2.5&&
+                (duration?(train&&train->link.effective_watts==2.5&&
+                  std::abs(train->end_utc-train->start_utc-duration)<1.e-5&&
+                  !train->gains.empty()&&std::abs(train->link.relay.linear_gain_db-
+                      transponder(catalog()[0]).gain_db()-gain)<1.e-6):
+                  (!train&&forecast.sensitivity_deficit_db&&
+                   std::abs(*forecast.sensitivity_deficit_db-3.75)<.01)),
+                "relay hypothesis did not reach the whole pass at fixed drive");
+        const auto live=plan_transfer(orbit,rs,cedar,nearby,choice,now,1,1,{},SatelliteSchedule::conditional);
+        require(live&&live->link.effective_watts==2.5&&
+                live->link.cn0_db_hz==nominal.transfer->link.cn0_db_hz,
+                "simulation hypothesis escaped into the conditional live forecast");
+    }
     // At the study instant the radio could command a higher step than
     // the remaining-pass minimum. Lower payload gain cannot change the uplink.
     const auto up=orbit.at(now+1200,cedar),down=orbit.at(now+1200,nearby);
@@ -126,11 +146,11 @@ void test() {
             std::abs(moment.cn0_db_hz-35.835)<.01,"Cedar Park nominal reference planes");
     const auto stress=[&](double backoff,double expected) {
         auto relay=transponder(catalog()[0]);
-        relay.carrier_eirp_dbw-=backoff;
+        relay.conversion_gain_db-=backoff;
         auto result=relay_budget(catalog()[0],*up,*down,{10*std::log10(moment.effective_watts),relay});
         require(std::abs(result.cn0_db_hz-expected)<.01&&
                 result.uplink_cn0_db_hz==moment.relay.uplink_cn0_db_hz,
-                "Cedar Park output-share sensitivity");
+                "Cedar Park small-signal gain sensitivity");
     };
     stress(3,32.839);stress(10,25.842);stress(20,15.842);
     const auto low_reserve=plan_transfer(orbit,rs,cedar,nearby,

@@ -93,7 +93,7 @@ enum class Field {
     satellite_gain, satellite_power, satellite_margin, satellite_directory, satellite_list, satellite_status, satellite_feedback,
     satellite_radius, satellite_speed, satellite_import, satellite_place, satellite_peer, satellite_excellent,
     satellite_area, satellite_country, satellite_region, satellite_place_filter, satellite_matches,
-    satellite_utc, satellite_noise, satellite_health, satellite_ft4_callers, satellite_courtesy, satellite_ptt, satellite_map_filter, satellite_history, count
+    satellite_utc, satellite_noise, satellite_health, satellite_ft4_callers, satellite_relay_gain, satellite_relay_noise, satellite_relay_output, satellite_relay_load, satellite_relay_status, satellite_courtesy, satellite_ptt, satellite_map_filter, satellite_history, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -146,7 +146,7 @@ enum class Command {
     legacy_suite_all, legacy_suite_stop, legacy_suite_save, legacy_confirm_distress,
     legacy_practice_dot_release, legacy_practice_dash_release, legacy_practice_guide,
     legacy_fill_practice, legacy_sending_check,
-    satellite_set_site, satellite_open, satellite_load, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict,
+    satellite_set_site, satellite_open, satellite_load, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict, satellite_show_model,
     satellite_listen
 };
 enum class Bitmap {
