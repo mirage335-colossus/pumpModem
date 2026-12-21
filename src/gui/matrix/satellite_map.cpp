@@ -69,24 +69,26 @@ RadiusDisplay radius_display(Rect r,const satellite::Site& site,unsigned miles) 
     return {true,std::min(dx,dy)<8.,
             static_cast<unsigned>(std::clamp(std::ceil(2*std::numbers::pi*extent/2),32.,360.))};
 }
-void site_radius(std::vector<Segment>& out,Rect r,const satellite::Site& site,unsigned miles,
-                 unsigned steps) {
-    if(miles<=5||!valid(site.latitude_deg,site.longitude_deg))return;
-    // Great-circle destination on a sphere. A vector basis remains defined
-    // at either pole, where longitude is arbitrary. The map and its horizon
-    // circles use the same mean Earth radius.
-    const double distance=miles*km_per_mile/earth_km;
-    if(distance>=std::numbers::pi||!steps)return;
-    const double lat=site.latitude_deg*rad,lon=site.longitude_deg*rad;
+// Great-circle destination. The vector basis stays defined at either pole,
+// where longitude is arbitrary.
+auto circle_points(Rect r,double latitude,double longitude,double distance) {
+    const double lat=latitude*rad,lon=longitude*rad;
     const double cl=std::cos(lat),sl=std::sin(lat),co=std::cos(lon),so=std::sin(lon);
     const double cd=std::cos(distance),sd=std::sin(distance);
-    auto point=[&](double bearing) {
+    return [=](double bearing) {
         const double north=std::cos(bearing)*sd,east=std::sin(bearing)*sd;
         const double x=cl*co*cd-sl*co*north-so*east;
         const double y=cl*so*cd-sl*so*north+co*east;
         const double z=sl*cd+cl*north;
         return project(r,std::atan2(z,std::hypot(x,y))/rad,std::atan2(y,x)/rad);
     };
+}
+void site_radius(std::vector<Segment>& out,Rect r,const satellite::Site& site,unsigned miles,
+                 unsigned steps) {
+    if(miles<=5||!valid(site.latitude_deg,site.longitude_deg))return;
+    const double distance=miles*km_per_mile/earth_km;
+    if(distance>=std::numbers::pi||!steps)return;
+    const auto point=circle_points(r,site.latitude_deg,site.longitude_deg,distance);
     // Two strokes keep the selected area distinct from orbital tracks and
     // footprints even on a monochrome display. The seam is split by segment().
     for(const bool outline:{true,false}) {
@@ -100,19 +102,11 @@ void site_radius(std::vector<Segment>& out,Rect r,const satellite::Site& site,un
     }
 }
 void footprint(std::vector<Segment>& out,Rect r,const MapSatellite& s) {
-    // Geometric horizon for a spherical Earth. This is a visibility bound,
-    // not a radio link budget or a terrain prediction.
-    if(!std::isfinite(s.altitude_km)||s.altitude_km<=0||s.altitude_km>100000)return;
-    const double theta=std::acos(6371./(6371.+s.altitude_km));
-    const double lat=s.latitude_deg*rad,lon=s.longitude_deg*rad;
-    auto point=[&](double bearing) {
-        const double y=std::asin(std::clamp(std::sin(lat)*std::cos(theta)+
-             std::cos(lat)*std::sin(theta)*std::cos(bearing),-1.,1.));
-        double x=lon+std::atan2(std::sin(bearing)*std::sin(theta)*std::cos(lat),
-                               std::cos(theta)-std::sin(lat)*std::sin(y));
-        x=std::remainder(x,2*std::numbers::pi);
-        return project(r,y/rad,x/rad);
-    };
+    // The planner supplies usable coverage. A missing or invalid estimate
+    // must never be expanded to a geometric horizon.
+    if(!valid(s.latitude_deg,s.longitude_deg)||!std::isfinite(s.coverage_rad)||
+       s.coverage_rad<=0||s.coverage_rad>std::numbers::pi/2)return;
+    const auto point=circle_points(r,s.latitude_deg,s.longitude_deg,s.coverage_rad);
     Point prev=point(0);
     for(int i=1;i<=120;++i) {
         const Point next=point(i*2*std::numbers::pi/120);

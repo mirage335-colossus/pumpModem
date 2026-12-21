@@ -267,7 +267,8 @@ void add_satellite_screen(std::vector<Control>& controls) {
     callers.hide_label=true;
     add(callers,{733,51,216,24});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
-        "Ground tracks and horizon footprints","Click to toggle a satellite. Right-click for a station. Repeat nearby to change radius.");
+        "Future tracks and Matrix FSK reach",
+        "Satellite rings estimate where a receiver like yours could hear your FSK now. A whole message may need a longer pass. Click to toggle a satellite. Right-click for a station. Repeat nearby to change radius.");
     map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=map.hide_label=true;
     add(map,{0,76,545,249});
     auto history=matrix_page(Kind::scrollbar,F::satellite_history,C::none,page,0,"Simulation map history",

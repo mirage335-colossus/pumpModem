@@ -97,6 +97,51 @@ int main() {
         check(rgb(crossing,mid,eq)==rgb(empty,mid,eq),"Date-line track crossed map");
         const auto [edge,eq2]=project(0,-179,w,h);
         check(satellite_hit(seam,edge,eq2,w,h)==0,"Date-line hit failed");
+        // The supplied FSK radius controls the footprint independently of
+        // satellite altitude. Missing and invalid radii must draw no ring.
+        const double degree=std::acos(-1.)/180.;
+        std::vector<MapSatellite> coverage{{"S",0,179,800,true,true,0,{}}};
+        const auto no_coverage=render(satellite_map(coverage,{}),w,h,PixelFormat::rgb24,false);
+        for(const double invalid:{-1.,std::numeric_limits<double>::quiet_NaN(),
+                                  std::numeric_limits<double>::infinity(),2.}) {
+            coverage[0].coverage_rad=invalid;
+            check(render(satellite_map(coverage,{}),w,h,PixelFormat::rgb24,false).pixels()==
+                  no_coverage.pixels(),"Invalid coverage produced a footprint");
+        }
+        coverage[0].coverage_rad=10*degree;
+        const auto coverage_source=satellite_map(coverage,{});
+        const auto usable=render(coverage_source,w,h,PixelFormat::rgb24,false);
+        for(const auto [lat,lon]:std::array<std::pair<double,double>,3>{{
+                {10,179},{0,169},{0,-171}}}) {
+            const auto [px,py]=project(lat,lon,w,h);
+            check(difference_near(usable,no_coverage,px,py)>60,"Usable coverage missing");
+        }
+        check(rgb(usable,mid,eq)==rgb(no_coverage,mid,eq),"Coverage crossed Greenwich");
+        const auto [outside_x,outside_y]=project(20,179,w,h);
+        check(rgb(usable,outside_x,outside_y)==rgb(no_coverage,outside_x,outside_y),
+              "Footprint extended beyond supplied radius");
+        for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1})
+            check(render(coverage_source,w,h,format,false).pixels()==
+                  render(coverage_source,w,h,format,true).pixels(),"Partial coverage repaint mismatch");
+        // Pole-centered circles retain the same latitude at every longitude.
+        for(const double pole:{-90.,90.}) {
+            coverage[0].latitude_deg=pole;
+            coverage[0].longitude_deg=40;
+            const auto polar=render(satellite_map(coverage,{}),w,h,PixelFormat::rgb24,false);
+            coverage[0].coverage_rad=0;
+            const auto polar_base=render(satellite_map(coverage,{}),w,h,PixelFormat::rgb24,false);
+            for(const double lon:{-120.,-20.,80.,160.}) {
+                const auto [px,py]=project(pole>0?80.:-80.,lon,w,h);
+                check(difference_near(polar,polar_base,px,py)>60,"Polar coverage missing");
+            }
+            coverage[0].coverage_rad=10*degree;
+        }
+        coverage[0].latitude_deg=89.;
+        coverage[0].longitude_deg=179.;
+        const auto near_pole=satellite_map(coverage,{},5,{},true);
+        for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1})
+            check(render(near_pole,1000,300,format,false).pixels()==
+                  render(near_pole,1000,300,format,true).pixels(),"Expanded polar repaint mismatch");
         // The five-mile choice is a point. Larger choices follow great-circle
         // distance and wrap at the date line, including at high latitudes.
         using datapump::satellite::Site;

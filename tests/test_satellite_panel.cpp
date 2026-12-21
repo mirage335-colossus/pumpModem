@@ -255,6 +255,39 @@ auto map_pixels(const SatellitePanel& panel) {
         [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
     return image.pixels();
 }
+void map_coverage_history() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="simulation";
+    const auto elements=builtin_elements().at(44909);
+    const Orbit orbit(elements.line1,elements.line2);
+    const double utc=orbit.epoch_utc();
+    const auto overhead=orbit.at(utc,{});
+    check(overhead.has_value(),"missing map coverage test geometry");
+    panel.poll(utc,true,false,false);
+    get(F::satellite_latitude).text=std::to_string(overhead->latitude_deg);
+    get(F::satellite_longitude).text=std::to_string(overhead->longitude_deg);
+    check(panel.activate(C::satellite_set_site),"map station was not applied");
+    panel.select(F::satellite_health,"reference");
+    panel.select(F::satellite_margin,"8");
+    panel.select(F::satellite_speed,"10");
+    panel.select(F::satellite_target,"mode-0");
+    panel.poll(utc,true,false,false);
+    const auto first=map_pixels(panel);
+    // Changing only drive below the minimum IC-7100 step must remove
+    // coverage. Retain the earlier settings when reviewing the same pass.
+    check(panel.select(F::satellite_power,"0.000001"),"missing low drive");
+    panel.poll(utc+1,true,false,false);
+    const auto low=map_pixels(panel);
+    auto& bar=get(F::satellite_history);
+    check(bar.enabled&&panel.seek(0,false)&&map_pixels(panel)==first,
+          "map rewind used the newer uplink power");
+    check(panel.seek(bar.scroll.maximum,false)&&map_pixels(panel)==low,"map lost the latest budget");
+    check(panel.select(F::satellite_power,"40"),"missing normal drive");
+    panel.poll(utc+1,true,false,false);
+    check(map_pixels(panel)!=low,"map ignored the uplink power limit at unchanged geometry");
+}
 void row_diagnostics() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
@@ -1137,7 +1170,7 @@ void application() {
 int main() {
     try {
         courtesy();scheduled_contact(false,true);
-        places();station_height();scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();accelerated_map();simulated_reception();relay_hypotheses();listening_forecast();application();private_file();saved_height();
+        places();station_height();scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();map_coverage_history();accelerated_map();simulated_reception();relay_hypotheses();listening_forecast();application();private_file();saved_height();
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

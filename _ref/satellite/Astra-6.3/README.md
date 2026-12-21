@@ -48,6 +48,9 @@ The [IC-7100 field log](ic7100-field-log.md) records the other passes, competing
 
 **20 December implementation update.** The [Satellite operating guide](../../../docs/matrix-satellite.md) describes the native tab. See the [compiled frequency plans and element epochs](compiled-catalog.md), [evidence, error budget and validation limits](implementation-evidence.md) and [one-radio recovery implementation](recovery-implementation.md). The application propagates user-supplied or built-in elements locally. Direct IC-7100 USB CI-V replaces the need for an external control service. Earlier experiments with Gpredict and Hamlib remain comparison evidence. The working catalog is a dated survey, and the additional TO-108 search entry remains unconfirmed.
 
+**Where could a Matrix message be heard?** The [satellite map calculation](matrix-coverage.md)
+bounds one-way FSK reach from the selected station at the displayed time.
+
 **How much of the uplink comes back?** The [amplified transponder budget](transponder-budget.md) gives mode-specific evidence, assumptions, the current automatic drive rule and a Cedar Park replay across a range of payload gains. It supersedes the common 40 W reference used in earlier estimates.
 
 **Spacecraft condition update.** The [illumination, supply, sharing and drift study](spacecraft-health.md) describes the Variable simulation default. Earlier fixed-gain examples and duty cycles are retained under their original assumptions. Simulated hardware condition is independent of TLE age and is never a live service prediction.

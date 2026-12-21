@@ -61,10 +61,26 @@ The radio handoff is best effort. Check the actual radio dials and split.
 
 ## Read the map and the list
 
+A **satellite ring** estimates where a station like yours could receive your
+Matrix FSK through that relay at the displayed time. It uses your station for
+the uplink and the selected gain and noise environment for a potential receiver.
+Both stations need at least 5° elevation and a supported FSK setting must meet
+your requested margin. Lowering power, applying courtesy or increasing the
+margin can shrink the ring or remove it. The amber circle around your station
+shows location uncertainty, independent of the satellite rings.
+
+The estimate is **one-way and instantaneous**. A receiver inside the ring
+may lack a return path or enough time to finish a message. Live estimates
+assume an operating relay. Simulation includes the selected spacecraft
+health and loading model. The [coverage calculation](../_ref/satellite/Astra-6.3/matrix-coverage.md)
+explains the geometry and limitations. The pass scheduler still checks the
+complete message separately.
+
 Both maps start with **Linear SSB only**. Choose **All satellites** to include
-receive-only targets, their future tracks and their horizon footprints. The
-setting follows you into full screen and applies to historical views too.
-It leaves reception, relay selection and the playback cursor unchanged.
+receive-only markers and their future tracks. Disabled or receive-only targets
+and relays without a usable path have no FSK ring. The filter follows you into
+full screen and applies to historical views too. It leaves reception, relay
+selection and the playback cursor unchanged.
 
 The **Receive only** section at the bottom of the list stays available in
 either view. Select **LASARsat CW** as the target to follow its 436.925 MHz
@@ -111,8 +127,8 @@ toggle a relay.
 
 History is local to the session. The display retains up to seven simulated
 days or 32,768 changes, whichever fills first. Positions are recalculated
-for the requested second. Markers reflect what the display knew at that
-time. A result first seen on a later refresh stays off earlier maps.
+for the requested second. Rings use the link settings in effect at the
+displayed time. Markers reflect what the display knew at that time. A result first seen on a later refresh stays off earlier maps.
 Leaving Satellite, moving the station, switching audio source or replacing
 predictions clears this history. The scrollbar does not replay audio.
 
@@ -779,9 +795,9 @@ delivery. Keep an accurate, fixed station for fitting a beacon track.
 
 ## Select a relay
 
-**Map only** displays predicted subpoints, tracks and approximate horizon
-footprints. The footprint assumes an unobstructed horizon and does not account
-for antenna patterns, terrain, polarization, interference or relay availability.
+**Map only** displays predicted subpoints, future tracks and estimated
+Matrix FSK reach. Local obstructions, antenna nulls, polarization, interference
+or relay outages can make the actual usable area smaller.
 Click a satellite or a list row to toggle that frequency plan. Use the list
 for overlapping markers and co-located modes. **Auto** schedules enabled
 visible plans on one radio. Automatic listening gives relay candidates

@@ -14,13 +14,16 @@ struct MapSatellite {
     bool enabled=false,active=false;
     int evidence=0; // 0 unconfirmed, 1 power, 2 decoded FT4/FT8
     std::vector<satellite::Site> track;
+    // Usable Matrix coverage radius between geodetic normals, in radians.
+    // Zero suppresses the footprint.
+    double coverage_rad=0;
 };
 // Sample only the path ahead of the displayed instant, including the
 // satellite's current position. The projector may apply time-dependent fits.
 std::vector<satellite::Site> future_track(double utc,double period_seconds,
     const std::function<std::optional<satellite::Position>(double)>& project);
-// Snapshots use geodetic coordinates. Footprints show geometric horizon
-// coverage on a spherical Earth and do not include terrain or link margins.
+// Snapshots use geodetic coordinates. Footprints use the supplied Matrix
+// link-budget radius on a spherical Earth.
 // A five-mile location uses the point marker. Larger radii show a geographic
 // circle around the selected site on the same spherical map as the footprints.
 BitmapSource satellite_map(std::vector<MapSatellite>,std::optional<satellite::Site>,

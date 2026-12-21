@@ -122,17 +122,24 @@ private:
     void set_radius(unsigned);
     void advance_simulation(double wall_utc);
     void refresh_map(double utc);
-    // Only changes to the displayed observations are retained. Reconstruct
-    // orbital geometry at the viewed UTC without rewinding the DSP owner.
+    // Retain changes to observations and link settings. Reconstruct the
+    // geometry and relay state at the viewed UTC without rewinding the DSP.
     struct MapState {
         double utc;
         unsigned radius;
         std::vector<unsigned char> modes;
         std::vector<satellite::Site> grids;
         std::map<int,satellite::Adjustment> adjustments;
+        SatelliteSettings budget;
+        bool auto_courtesy;
+        std::optional<double> offset;
+        double rx_lo,tx_lo;
+        std::optional<std::pair<std::size_t,double>> held_watts;
         bool same_as(const MapState&) const;
     };
     void reset_history();
+    double map_coverage(std::size_t,double utc,const satellite::Position&,const MapState&,
+                        satellite::Adjustment) const;
     void render_map(double utc,const MapState&);
     void update_history(double utc);
     void update_scroll();

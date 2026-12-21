@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <numbers>
 #include <stdexcept>
 
 namespace {
@@ -387,6 +388,102 @@ void waveform_tradeoff() {
     check(!satellite_15hz_seconds(satellite_link(rs,tx,path(1000,0),{})),
           "alternative advertised without a shared path");
 }
+// Great-circle displacement of a zero-height receiver in geodetic coordinates.
+// The vector form also works at either pole and across the date line.
+satellite::Site destination(double lat_deg,double lon_deg,double angle,double bearing) {
+    constexpr double rad=std::numbers::pi/180.;
+    const double lat=lat_deg*rad,lon=lon_deg*rad;
+    const double cl=std::cos(lat),sl=std::sin(lat),co=std::cos(lon),so=std::sin(lon);
+    const double north=std::cos(bearing)*std::sin(angle);
+    const double east=std::sin(bearing)*std::sin(angle);
+    const double center=std::cos(angle);
+    const double x=cl*co*center-sl*co*north-so*east;
+    const double y=cl*so*center-sl*so*north+co*east;
+    const double z=sl*center+cl*north;
+    return {std::atan2(z,std::hypot(x,y))/rad,std::atan2(y,x)/rad,0};
+}
+void coverage() {
+    using namespace satellite;
+    const auto& rs=mode(44909);
+    const auto elements=builtin_elements().at(rs.norad);
+    const Orbit orbit(elements.line1,elements.line2);
+    // Find representative real propagated subpoints, including a date-line
+    // crossing. The finite search is independent of the machine's clock.
+    struct Snapshot {double utc=0,score=1e9;Position sub{};};
+    std::array<Snapshot,3> snapshots{};
+    for(unsigned n=0;n<480;++n) {
+        const double utc=orbit.epoch_utc()+n*30.;
+        const auto sub=orbit.at(utc,{});
+        if(!sub)continue;
+        const std::array scores{std::abs(sub->latitude_deg),
+            std::abs(std::abs(sub->latitude_deg)-75.),
+            std::abs(180.-std::abs(sub->longitude_deg))};
+        for(std::size_t i=0;i<scores.size();++i)
+            if(scores[i]<snapshots[i].score)snapshots[i]={utc,scores[i],*sub};
+    }
+    SatelliteSettings cfg{4,0,13};
+    for(const auto& s:snapshots) {
+        check(s.score<5,"coverage fixture missed its latitude or seam");
+        const auto local=destination(s.sub.latitude_deg,s.sub.longitude_deg,.1,1.);
+        const auto up=orbit.at(s.utc,local);
+        check(up&&up->elevation_deg>5,"coverage fixture local uplink");
+        const double radius=satellite_coverage_rad(rs,*up,cfg);
+        check(radius>0&&radius<1.,"no usable Matrix coverage");
+        for(unsigned i=0;i<12;++i) {
+            const double bearing=i*2*std::numbers::pi/12.;
+            // Check the exact computed edge against the real WGS-84
+            // observer geometry and the same planner used for transmissions.
+            const auto site=destination(s.sub.latitude_deg,s.sub.longitude_deg,radius,bearing);
+            const auto down=orbit.at(s.utc,site);
+            check(down&&down->elevation_deg>=5&&satellite_link(rs,*up,*down,cfg).plan.fits,
+                  "coverage includes an unusable WGS-84 destination");
+        }
+    }
+    const auto& s=snapshots[0];
+    const auto local=destination(s.sub.latitude_deg,s.sub.longitude_deg,.1,1.);
+    const auto up=*orbit.at(s.utc,local);
+    const double broad=satellite_coverage_rad(rs,up,cfg);
+    check(satellite_coverage_rad(rs,up,cfg,rs.bandwidth_hz/2)==0&&
+          satellite_coverage_rad(rs,up,cfg,NAN)==0,"off-band coverage");
+    auto below=up;
+    below.elevation_deg=4.99;
+    check(satellite_coverage_rad(rs,below,cfg)==0,"uplink below planning horizon");
+    check(satellite_coverage_rad(mode(62391),up,cfg)==0,"receive-only Matrix coverage");
+    auto off=cfg;
+    off.health.relay=false;
+    check(satellite_coverage_rad(rs,up,off)==0,"coverage through an inactive relay");
+    off=cfg;
+    off.watts=0;
+    check(satellite_coverage_rad(rs,up,off)==0,"coverage without uplink power");
+    off=cfg;
+    off.watts=.000001;
+    off.automatic_power=true;
+    check(satellite_coverage_rad(rs,up,off)==0,"unavailable automatic drive produced coverage");
+    // A larger requested reserve must eventually limit the downlink before
+    // the geometric horizon. Keep this independent of a particular FSK rate.
+    bool limited=false;
+    for(double margin:{20.,25.,30.}) {
+        auto demanding=cfg;
+        demanding.margin_db=margin;
+        const double reach=satellite_coverage_rad(rs,up,demanding);
+        if(reach>0&&reach<broad*.9) {
+            limited=true;
+            const auto site=destination(s.sub.latitude_deg,s.sub.longitude_deg,reach,2.);
+            const auto down=orbit.at(s.utc,site);
+            check(down&&satellite_link(rs,up,*down,demanding).plan.fits,
+                  "sensitivity-limited edge fails the planner");
+            const auto outside=orbit.at(s.utc,destination(s.sub.latitude_deg,s.sub.longitude_deg,
+                                                          (reach+broad)*.5,2.));
+            check(outside&&outside->elevation_deg>=5&&
+                  !satellite_link(rs,up,*outside,demanding).plan.fits,
+                  "sensitivity-limited coverage discarded a usable outer band");
+            demanding.courtesy=matrix::AveragePower::voice;
+            check(satellite_coverage_rad(rs,up,demanding)<reach,"reduced drive did not shrink the footprint");
+            break;
+        }
+    }
+    check(limited,"increased reserve never reduced usable coverage");
+}
 }
 int main() {
     try {
@@ -398,6 +495,7 @@ int main() {
         planning();
         receive_only_targets();
         waveform_tradeoff();
+        coverage();
         std::cout<<"Satellite link checks passed\n";
         return 0;
     } catch(const std::exception& e) {

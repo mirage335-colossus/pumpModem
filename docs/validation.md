@@ -58,6 +58,26 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix FSK map coverage, 21 December 2026 UTC
+
+The [link tests](../tests/test_satellite_link.cpp) evaluate the calculated
+edge on 12 bearings at each of three propagated RS-44 positions near the
+equator, at high latitude and near the date line. Receivers at those
+coordinates passed the WGS 84 elevation and Matrix link checks. A larger
+reserve shortened the radius and excluded a still-visible destination
+that failed the planner. Reduced drive shortened it again. Tests also cover
+an unavailable relay, a receive-only mode, an off-band carrier, an uplink
+below 5° and unavailable drive.
+
+[Map tests](../tests/test_satellite_map.cpp) checked supplied and absent
+radii, seam and polar rendering, both map sizes and partial repaints.
+The [panel test](../tests/test_satellite_panel.cpp) changed the power at
+fixed geometry and checked the map before and after reviewing history.
+The native GUI built with the offline checks. All 44 satellite and GUI
+checks and all 28 contract checks passed. These compare software with its
+[link and geometry assumptions](../_ref/satellite/Astra-6.3/matrix-coverage.md).
+No physical coverage boundary or completed contact was measured.
+
 ## Scheduled live satellite messages, 21 December 2026 UTC
 
 [Transmit and Schedule TX](matrix-satellite.md#schedule-a-live-message-for-a-future-pass)

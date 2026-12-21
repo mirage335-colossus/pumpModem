@@ -7,6 +7,7 @@
 #include <cmath>
 #include <deque>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 namespace datapump::gui::matrix_ui {
@@ -100,6 +101,44 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
         result.ten_seconds=satellite_airtime(p,1,repeats);
     }
     return result;
+}
+double satellite_coverage_rad(const satellite::Mode& mode,const satellite::Position& up,
+                              SatelliteSettings settings,double offset) {
+    if(mode.receive_only()||!(std::abs(offset)<mode.bandwidth_hz*.5)||
+       !(up.elevation_deg>=5.&&up.elevation_deg<=90.&&up.altitude_km>0&&up.altitude_km<=100000.)||
+       !settings.health.relay)return 0;
+
+    // Geodetic latitude/longitude describe surface normals. The largest
+    // WGS-84 radius of curvature is below 6400 km. At a fixed angle between
+    // normals this enclosing sphere overestimates range and underestimates
+    // elevation. Use one conservative circle for all bearings.
+    constexpr double radius=6400.,rad=std::numbers::pi/180.;
+    const double orbital=radius+up.altitude_km;
+    const auto fits=[&](double angle) {
+        const double vertical=orbital*std::cos(angle)-radius;
+        const double horizontal=orbital*std::sin(angle);
+        auto down=up;
+        down.elevation_deg=std::atan2(vertical,horizontal)/rad;
+        down.range_km=std::hypot(vertical,horizontal);
+        if(down.elevation_deg<5.)return false;
+        try {
+            return satellite_link(mode,up,down,settings,offset).plan.fits;
+        } catch(const std::invalid_argument&) {
+            // A quote outside Matrix's supported range must not interrupt
+            // tracking another radio channel just to paint the map.
+            return false;
+        }
+    };
+    // Only downlink loss/temperature vary with angle under this model.
+    // Keep the passing endpoint, including the planner's whole-dB rounding.
+    // Sixteen steps bound the search interval to <0.16 km on the surface.
+    if(!fits(0))return 0;
+    double lower=0,upper=std::acos(radius/orbital);
+    for(int step=0;step<16;++step) {
+        const auto middle=(lower+upper)*.5;
+        if(fits(middle))lower=middle;else upper=middle;
+    }
+    return lower;
 }
 SatelliteLink detail::sensitivity_quote(SatelliteLink quote,double rx_improvement_db) {
     if(!(std::isfinite(quote.cn0_db_hz)&&std::isfinite(rx_improvement_db)&&rx_improvement_db>=0))
