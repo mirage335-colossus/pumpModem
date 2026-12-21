@@ -721,15 +721,24 @@ footprints. The footprint assumes an unobstructed horizon and does not account
 for antenna patterns, terrain, polarization, interference or relay availability.
 Click a satellite or a list row to toggle that frequency plan. Use the list
 for overlapping markers and co-located modes. **Auto** schedules enabled
-visible plans on one radio. They start enabled. Automatic listening gives
-relay candidates priority over receive-only targets. Automatic Matrix
-tracking skips receive-only targets. Automatic Matrix tracking and
-automatic simulated message scheduling also skip FO-29 because of
+visible plans on one radio. Automatic listening gives relay candidates
+priority over receive-only targets. Automatic Matrix tracking skips
+receive-only targets.
+
+**FO-29 starts off** because of
 [the published SSB/CW restriction](https://www.amsat.org/ans-081-amsat-news-service-bulletins/).
-It remains available for listening and explicit selection. Pinning a plan
-does not grant permission to transmit. Overlap with a different plan
-still counts for courtesy. Auto favors the least
-recently served plan, using elevation to break ties. It can change targets
+Click its row or map marker to include it in Auto for listening, tracking
+and simulated messages. Selecting FO-29 in the target dropdown enables
+and pins it. Returning to Auto keeps it enabled until you toggle it off.
+The other plans start enabled. Check the operator's current instructions
+and your authorization before transmitting.
+
+**Average power courtesy** still considers FO-29 while it is off in the
+list. With courtesy set to **Auto**, a possible overlap with its visible
+uplink reduces mean signal power to 20% even when using another relay.
+This can reduce power supply stress but cannot guarantee protection.
+
+Auto favors the least recently served plan, using elevation to break ties. It can change targets
 after 180 seconds or on loss of visibility. If the center is below the
 horizon but part of the region might still see the relay, Auto reconsiders
 the target after 40 seconds of service. It holds the target during a

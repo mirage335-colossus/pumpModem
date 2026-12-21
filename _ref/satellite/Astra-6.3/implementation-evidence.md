@@ -324,10 +324,22 @@ evidence limits.
   signal can fall outside the capture band or receiver search. Planning
   assumptions and receiver search limits are unchanged.
 * **Deliberate target selection.** The [AMSAT notice](https://www.amsat.org/ans-081-amsat-news-service-bulletins/)
-  identifies FO-29 as SSB/CW only. Automatic Matrix targeting skips it.
-  Listening, explicitly selected plans and courtesy calculations for
-  overlapping inputs remain distinct. Historical test traffic is not
-  evidence of an operating permission. There is no online lookup.
+  identifies FO-29 as SSB/CW only. The first implementation skipped
+  FO-29 during automatic Matrix targeting even after explicit enablement.
+  The revised panel starts it off in the list. Enabling it admits it to
+  automatic listening, tracking and simulated scheduling under the same
+  conditions as other relays. Courtesy still considers its input when
+  disabled. This reduces modeled average loading without establishing a
+  safe power limit. Historical test traffic is not evidence of an operating
+  permission. There is no online lookup.
+
+The [FO-29 selection regression](../../../tests/test_satellite_panel.cpp)
+uses the fixed test elements at Cedar Park. At UTC epoch 1797902710 the
+RS-44 plan with a +15 kHz offset puts the nominal uplink at 145.980 MHz,
+within FO-29's input and above AO-7 A's input. Auto courtesy selects 20%
+even with FO-29 off. A separate simulated message uses FO-29 after opt-in.
+These are software checks. They measure neither delivered RF nor spacecraft
+power supply behavior.
 
 See the [operating guide](../../../docs/matrix-satellite.md) for the
 controls and [validation record](../../../docs/validation.md) for scope.

@@ -286,6 +286,16 @@ void row_diagnostics() {
     panel.select(F::satellite_margin,"0");panel.poll(t,true,false,false);
     check(!line(0).ends_with("dB")&&!line(0).ends_with("fit"),"row did not update after reserve changed");
     panel.select(F::satellite_power,"40");
+    // This simulated station has enough link margin for FO-29. Leave
+    // receive-only plans enabled to check they cannot take a message.
+    for(std::size_t i=0;i<catalog().size();++i)
+        if(!catalog()[i].receive_only()&&i!=6)panel.select(F::satellite_list,"mode-"+std::to_string(i));
+    check(!panel.queue_transfer(1,2),"simulation used an unselected or receive-only mode");
+    panel.select(F::satellite_list,"mode-6");
+    check(panel.queue_transfer(1,2)&&panel.pending()->index==6&&
+          panel.pending()->link.courtesy==matrix::AveragePower::voice,
+          "Auto simulation did not schedule selected FO-29 with courtesy");
+    panel.finish_transfer();
     panel.select(F::satellite_place,"London");panel.poll(t,true,false,false);
     check(get(F::satellite_utc).text.find(" GMT")!=std::string::npos,"station time did not follow location");
     panel.select(F::satellite_rig,"auto");panel.select(F::satellite_power,"0.1");
@@ -587,7 +597,8 @@ void courtesy() {
     panel.select(F::satellite_target,"mode-0");
     panel.select(F::satellite_operation,"track");
     panel.select(F::satellite_list,"mode-3"); // AO-7 A disabled as a target
-    panel.select(F::satellite_list,"mode-6"); // FO-29 disabled as a target
+    check(get(F::satellite_list).records.at(6).cells[1].text.ends_with("OFF"),
+          "FO-29 must start unselected");
     auto& status=get(F::satellite_status).text;
     panel.poll(t,true,false,false);
     check(status.find("Auto · 100%")!=std::string::npos,"unrelated RF attenuated "+status);
@@ -618,24 +629,45 @@ void courtesy() {
         check(panel.select(F::satellite_courtesy,value)&&panel.transmit_power().current()==level,
               "manual courtesy not respected");
     }
-    // Leave only FO-29 enabled during a visible pass. Auto Matrix selection
-    // respects the published mode request without suppressing passive RX
-    // or precluding an explicit operator selection.
-    for(std::size_t i=0;i<catalog().size();++i)
-        if(i!=3)panel.select(F::satellite_list,"mode-"+std::to_string(i));
-    panel.select(F::satellite_target,"auto");
+    // RS-44 and FO-29 are both visible over Cedar Park. A 145.980 MHz
+    // uplink reaches FO-29's input and clears AO-7 A's upper band edge.
+    const double pass=1797902710.;
+    panel.select(F::satellite_courtesy,"auto");
     panel.select(F::satellite_operation,"track");
-    const double pass=1797730500.;
+    get(F::satellite_offset).text="15000";
+    panel.activate(C::satellite_set_site);
     panel.poll(pass,true,false,false);
-    check(!panel.channel()&&status.find("Auto skips FO-29")!=std::string::npos,"Auto targeted FO-29 "+status);
+    check(status.find("RS-44 V/u")!=std::string::npos&&status.find("Auto · 20% · FO-29")!=std::string::npos&&
+          panel.begin_transmit(40)&&panel.transmit_power().current()==Power::voice,
+          "disabled FO-29 lost overlap courtesy "+status);
+    panel.end_transmit();
+
+    // The same list switch as every other relay must admit FO-29 to
+    // Auto, retain courtesy and remove it again on demand.
+    for(std::size_t i=0;i<catalog().size();++i)
+        if(i!=3&&i!=6)panel.select(F::satellite_list,"mode-"+std::to_string(i));
+    panel.select(F::satellite_target,"auto");
+    panel.poll(pass,true,false,false);
+    check(!panel.channel(),"Auto targeted an unselected relay "+status);
+    check(panel.select(F::satellite_list,"mode-6"),"could not enable FO-29");
+    panel.poll(pass,true,false,false);
+    check(panel.channel()&&status.find("FO-29 V/u")!=std::string::npos&&
+          status.find("Auto · 20%")!=std::string::npos,"Auto did not track FO-29 with courtesy "+status);
     panel.select(F::satellite_operation,"listen");
     panel.poll(pass,true,false,false);
     check(status.find("FO-29 V/u")!=std::string::npos,"FO-29 missing from passive survey "+status);
     panel.select(F::satellite_operation,"track");
+    panel.select(F::satellite_list,"mode-6");
+    panel.poll(pass,true,false,false);
+    check(!panel.channel(),"disabled FO-29 retained automatic channel "+status);
     panel.select(F::satellite_target,"mode-6");
     panel.poll(pass,true,false,false);
     check(panel.channel().has_value()&&status.find("FO-29 V/u")!=std::string::npos,
           "explicit operator selection unavailable "+status);
+    panel.select(F::satellite_target,"auto");
+    panel.poll(pass,true,false,false);
+    check(panel.channel()&&status.find("FO-29 V/u")!=std::string::npos,
+          "FO-29 selection lost after returning to Auto "+status);
 }
 void scheduled_contact(bool automatic,bool reduced=false) {
     using namespace std::chrono_literals;

@@ -159,8 +159,11 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,std::shared_ptr<
     target.selected="auto";
     for(bool receive_only:{false,true})for(std::size_t i=0;i<entries_.size();++i) {
         const auto& mode=catalog()[i];
-        if(mode.receive_only()==receive_only)
-            target.options.push_back({key(i),std::string(mode.name)+(receive_only?" · RX only":"")});
+        if(mode.receive_only()!=receive_only)continue;
+        // FO-29's published SSB/CW notice warrants an initial opt-in.
+        // All subsequent targeting follows the ordinary list selection.
+        entries_[i].enabled=mode.norad!=24278;
+        target.options.push_back({key(i),std::string(mode.name)+(receive_only?" · RX only":"")});
     }
     auto& filter=field(F::satellite_map_filter);
     filter.options={{"linear","Linear SSB only"},{"all","All satellites"}};
@@ -889,11 +892,6 @@ std::optional<Position> SatellitePanel::position(std::size_t i,double utc) const
 double SatellitePanel::offset(std::size_t i) const {
     return custom_offset_.value_or(catalog()[i].norad==43700?-150000.:0.);
 }
-// FO-29's published SSB/CW-only notice applies to deliberate selection.
-// Keep passive monitoring, manual target selection, and overlapping plans.
-static bool automatic_matrix_target(const Mode& m) {
-    return !m.receive_only()&&m.norad!=24278;
-}
 void SatellitePanel::choose(double utc,bool transmitting,bool automatic_usb) {
     // Never hand a queued or in-progress Matrix transmission to a different relay.
     if(transmitting)return;
@@ -905,14 +903,14 @@ void SatellitePanel::choose(double utc,bool transmitting,bool automatic_usb) {
     if(predictions_.site)for(std::size_t i=0;i<entries_.size();++i) {
         const auto& e=entries_[i];
         if(!e.enabled||!e.position||(target!="auto"&&key(i)!=target))continue;
-        if(beacon&&catalog()[i].beacon_hz==0)continue;
-        if(operation=="track"&&target=="auto"&&!automatic_matrix_target(catalog()[i]))continue;
+        const auto& m=catalog()[i];
+        if(beacon&&m.beacon_hz==0)continue;
+        if(operation=="track"&&target=="auto"&&m.receive_only())continue;
         const auto bounds=region_bounds(*e.position,predictions_.radius_miles);
         const double allowance=(listen||beacon)?bounds.elevation_error_deg:0.;
         if(!survey&&target=="auto"&&e.position->elevation_deg+allowance<0)continue;
         // Direct microwave dials cannot be commanded on this radio. Leave
         // manual and explicitly pinned choices to the operator.
-        const auto& m=catalog()[i];
         if(automatic_usb&&target=="auto"&&m.norad==43700) {
             const auto covered=[](double hz) {
                 return (hz>=30000&&hz<200000000)||(hz>=400000000&&hz<=470000000);
@@ -1269,7 +1267,6 @@ bool SatellitePanel::queue_transfer(std::size_t words,unsigned quiet,std::option
     const auto& target=field(F::satellite_target).selected;
     for(std::size_t i=0;i<entries_.size();++i) {
         if(!entries_[i].enabled||(target!="auto"&&key(i)!=target))continue;
-        if(target=="auto"&&!automatic_matrix_target(catalog()[i]))continue;
         if(catalog()[i].receive_only()) {
             if(target!="auto") {error("Receive-only target · select a linear relay for a Matrix transfer.");return false;}
             continue;
@@ -1992,8 +1989,6 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             s<<clock_text(utc)<<"   ";
             if(!predictions_.site)s<<"Right-click the map or enter station coordinates and apply.";
             else s<<"No eligible pass. Select a target or search beyond predicted visibility.";
-            if(operation=="track"&&field(F::satellite_target).selected=="auto")
-                s<<"\nAuto skips FO-29 for Matrix · published SSB/CW only.";
             if(!simulate&&predictions_.site&&field(F::satellite_rig).selected=="manual") {
                 s<<"\nTX courtesy ";
                 if(automatic_courtesy()) {
