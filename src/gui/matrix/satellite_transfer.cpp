@@ -114,7 +114,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
     const double slack=schedule==SatelliteSchedule::conditional?op.launch_slack_seconds:0.;
     if(!std::isfinite(slack)||slack<0)return {};
     const auto& mode=catalog()[op.index];
-    if(mode.receive_only()||orbit.norad()!=mode.norad||!satellite_in_bands(mode,op.offset,settings.bands))return {};
+    if(mode.receive_only()||orbit.norad()!=mode.norad||!satellite_in_bands(mode,settings.bands))return {};
     // A simulated carrier outside this relay cannot produce a contact.
     // Live transmission decisions remain entirely with the operator.
     if(!std::isfinite(op.offset)||std::abs(op.offset)>=mode.bandwidth_hz*.5)return {};
@@ -233,7 +233,7 @@ double satellite_pass_watts(const Orbit& orbit,SatelliteOpportunity op,Site stat
     if(op.index>=catalog().size()||catalog()[op.index].receive_only())return 0;
     if(catalog()[op.index].geostationary()&&
        (!std::isfinite(utc)||utc<op.window.start_utc||utc>=op.window.end_utc))return 0;
-    if(!satellite_in_bands(catalog()[op.index],op.offset,settings.bands))return 0;
+    if(!satellite_in_bands(catalog()[op.index],settings.bands))return 0;
     if(!settings.automatic_power)return settings.watts;
     if(op.index>=catalog().size()||orbit.norad()!=catalog()[op.index].norad||
        !std::isfinite(utc)||!std::isfinite(op.window.start_utc)||
@@ -241,14 +241,10 @@ double satellite_pass_watts(const Orbit& orbit,SatelliteOpportunity op,Site stat
     const double first=std::max(utc,op.window.start_utc+.25),last=op.window.end_utc-.25;
     if(!(first<last))return 0;
     const auto& mode=catalog()[op.index];
-    const auto nominal=satellite_dials(mode,op.offset,settings);
-    if(!nominal.supported)return 0;
-    double watts=nominal.external_power?settings.watts:std::min(settings.watts,4.);
+    double watts=std::min(settings.watts,4.);
     const auto sample=[&](double t) {
         const auto p=adjusted_position(orbit,t,station,op.correction);
-        // A pass must not hand power control to or from the operator mid-train.
-        if(p&&satellite_dials(mode,op.offset,settings,p->range_rate_km_s).external_power==nominal.external_power)
-            watts=std::min(watts,satellite_drive_watts(mode,*p,settings,op.offset));
+        if(p)watts=std::min(watts,satellite_drive_watts(mode,*p,settings,op.offset));
         else watts=0;
         return p;
     };
@@ -301,7 +297,7 @@ SatellitePassAssessment assess_transfer(const Orbit& orbit,SatelliteOpportunity 
         result.failure=SatellitePassAssessment::no_path;
         return result;
     }
-    if(!satellite_in_bands(mode,op.offset,settings.bands)||std::abs(op.offset)>=mode.bandwidth_hz*.5) {
+    if(!satellite_in_bands(mode,settings.bands)||std::abs(op.offset)>=mode.bandwidth_hz*.5) {
         result.failure=SatellitePassAssessment::off_band;
         return result;
     }

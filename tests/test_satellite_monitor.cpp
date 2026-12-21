@@ -221,20 +221,53 @@ void explicit_transmission() {
               "fault left TX active or retried keying");
     }
 }
-void external_power_monitor() {
+void extended_power_monitor() {
     const auto radio=std::make_shared<FakeRadio>();
+    const auto original_power=radio->power;
     Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
-    const RigPlan plan{145965000,170100000,false,false,.002,true};
+    const RigPlan plan{145965000,170100000,false,false,2.};
     monitor.tune(2,plan,0,true,0,"fake-local");
-    check(monitor.begin_transmit(2,.002)&&monitor.power_ready(2,.002)&&
-          monitor.rf_power_level().has_value(),"extended TX did not retain the power declaration and control readback");
+    check(monitor.begin_transmit(2,2.)&&monitor.power_ready(2,2.)&&
+          monitor.rf_power_level().has_value(),"extended TX failed automatic power setup");
     check(monitor.key_transmit(TransmitKeying::civ),"extended frequency failed final radio preflight");
     monitor.transmitting(false);
     monitor.stop();
     check(!monitor.rf_power_level(),"released monitor retained RF setting");
     std::lock_guard lock(radio->mutex);
-    for(const auto& c:radio->commands)
-        check(!(c.size()==4&&c[0]==0x14&&c[1]==0x0a),"external power was written during USB control");
+    check(radio->power==original_power,"extended power setting was not restored");
+    check(std::any_of(radio->commands.begin(),radio->commands.end(),[](const auto& c){
+        return c.size()==4&&c[0]==0x14&&c[1]==0x0a;
+    }),"extended power was never set");
+}
+void minimum_power_monitor() {
+    using Bytes=FakeRadio::Bytes;
+    for(double watts:{.000001,.002}) {
+        const auto radio=std::make_shared<FakeRadio>();
+        const auto original_power=radio->power;
+        const auto original_frequency=radio->frequency;
+        Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        RigPlan plan{435612123,145965123,true,false,watts};
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,watts)&&monitor.power_ready(0,watts)&&
+              monitor.rf_power_level()==3,"minimum setting did not retain the station power declaration");
+        check(!monitor.power_ready(0,watts/2),"minimum setting exceeded the declared planning limit");
+        {
+            std::lock_guard lock(radio->mutex);
+            check(std::find(radio->commands.begin(),radio->commands.end(),Bytes{0x14,0x0a,0,3})!=radio->commands.end(),
+                  "minimum RF POWER was not written");
+        }
+        check(monitor.key_transmit(TransmitKeying::civ),"verified minimum setting could not key");
+        monitor.transmitting(false);
+        plan.tx_power_watts=1.;
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,1.)&&monitor.power_ready(0,1.)&&monitor.rf_power_level()==5,
+              "higher power did not replace the minimum setting");
+        monitor.transmitting(false);
+        monitor.stop();
+        std::lock_guard lock(radio->mutex);
+        check(radio->power==original_power&&radio->frequency==original_frequency,
+              "minimum setting did not restore original radio state");
+    }
 }
 void powered_monitor() {
     const auto radio=std::make_shared<FakeRadio>();
@@ -428,11 +461,15 @@ int main() {
         check(monitor.spectrum().empty(),"gap clears spectrum");
         monitor.stop();
         check(monitor.status().find("off")!=std::string::npos,"stop");
+        monitor.tune(2,{10489598450.,2400098450.,false,false},0,false);
+        check(monitor.status().find("operator")!=std::string::npos,"manual RF inherited the CI-V encoding limit");
+        monitor.stop();
         monitor.tune(5,{0,0,true,true},0,false);
         check(monitor.status().find("Invalid")!=std::string::npos,"invalid plan");
         unavailable_radio();
         powered_monitor();
-        external_power_monitor();
+        extended_power_monitor();
+        minimum_power_monitor();
         explicit_transmission();
         stepped_dial();
         ft_dial_history();

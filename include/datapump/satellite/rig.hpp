@@ -15,15 +15,11 @@ struct RigPlan {
     double tx_dial_hz = 0;
     bool tx_lsb = true;
     bool receive_only = false;
-    // Nominal IC-7100 RF ceiling, mapped down to a whole band-relative
-    // percentage. Physical output requires station calibration.
-    // With modified_ic7100 this is an operator-declared planning value and
-    // the radio power setting is left untouched. Empty leaves power alone.
+    // Planned station output. Positive targets map to whole percentages
+    // with a 1% minimum. Actual RF after attenuation must be measured.
+    // Empty leaves power alone and cannot arm a transmission.
     // Ignored for receive-only plans.
     std::optional<double> tx_power_watts{};
-    // Explicit opt-in for a radio with extended tuning. The operator controls
-    // RF power externally. Both dials must remain within the radio's RX range.
-    bool modified_ic7100 = false;
 };
 struct TransmitMeters {
     std::optional<unsigned> forward, alc;

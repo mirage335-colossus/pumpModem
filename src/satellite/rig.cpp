@@ -262,7 +262,7 @@ int power_band(const Bytes& frequency) {
         hz += ((byte & 15) + 10 * (byte >> 4)) * scale;
         scale *= 100;
     }
-    return hz < 30000000 ? 0 : hz < 60000000 ? 1 : hz < 100000000 ? 2 : hz < 200000000 ? 3 : 4;
+    return ic7100_power_group(hz);
 }
 }
 
@@ -276,10 +276,8 @@ struct Rig::Impl {
         bool operator==(const State&) const = default;
     };
     State original, applied;
-    struct Power { Bytes frequency, original, applied; bool external = false; };
+    struct Power { Bytes frequency, original, applied; };
     std::optional<Power> power;
-    bool modified_ic7100 = false;
-    std::optional<double> external_watts;
     // 1A 03 belongs to the selected mode/filter. The 1A 05 connector
     // settings persist independently of VFO changes. Borrow them only
     // while the verified USB-D profile is selected.
@@ -574,7 +572,7 @@ struct Rig::Impl {
     bool restore_power(Deadline end, std::string& error) {
         if (!power) return true;
         Bytes value;
-        if (!other_power(value, power->external ? nullptr : &power->original, end, error)) return false;
+        if (!other_power(value, &power->original, end, error)) return false;
         power.reset();
         return true;
     }
@@ -711,8 +709,6 @@ std::string Rig::release(bool restore) {
     r.disconnect();
     r.configured = r.uncertain = false;
     r.power.reset();
-    r.modified_ic7100=false;
-    r.external_watts.reset();
     r.audio.clear();
     r.manual_session=false;
     r.key_failed=false;
@@ -721,21 +717,18 @@ std::string Rig::release(bool restore) {
 }
 
 std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
-    if (!ic7100_receive_hz(plan.rx_dial_hz) ||
-        (!plan.receive_only && (plan.modified_ic7100 ? !ic7100_extended_tx_hz(plan.tx_dial_hz) :
-                                                       !ic7100_rated_watts(plan.tx_dial_hz))))
+    if (!civ_dial_hz(plan.rx_dial_hz) ||
+        (!plan.receive_only && !civ_dial_hz(plan.tx_dial_hz)))
         return "Invalid radio dial frequency";
     std::optional<Bytes> wanted_power;
     if (!plan.receive_only && plan.tx_power_watts) {
         if (!std::isfinite(*plan.tx_power_watts) || *plan.tx_power_watts <= 0 ||
-            *plan.tx_power_watts > (plan.modified_ic7100?100.:4.))
+            *plan.tx_power_watts > 4.)
             return "Invalid IC-7100 satellite power ceiling";
-        if(!plan.modified_ic7100) {
-            const auto percent = ic7100_power_percent(plan.tx_dial_hz, *plan.tx_power_watts);
-            if (percent < 1) return "IC-7100 requested power is below one percent of this band";
-            const auto raw = (unsigned(percent) * 255 + 50) / 100;
-            wanted_power = Bytes{std::uint8_t(raw / 100), std::uint8_t((raw / 10 % 10) * 16 + raw % 10)};
-        }
+        const auto percent = ic7100_power_percent(plan.tx_dial_hz, *plan.tx_power_watts);
+        if (percent < 1) return "Invalid IC-7100 RF POWER setting";
+        const auto raw = (unsigned(percent) * 255 + 50) / 100;
+        wanted_power = Bytes{std::uint8_t(raw / 100), std::uint8_t((raw / 10 % 10) * 16 + raw % 10)};
     }
     auto& r = *impl_;
     if (!r.transport) return "Serial transport is unavailable";
@@ -777,33 +770,29 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     const auto tx = plan.receive_only ? Bytes{} : frequency_bytes(std::llround(plan.tx_dial_hz));
     const std::uint8_t split = plan.receive_only ? 0 : 1;
     const std::uint8_t tx_mode = plan.tx_lsb ? 0 : 1;
-    // CI-V may recall a different band mode. The high packed BCD digit
-    // distinguishes this catalog's HF, VHF and UHF dials. Reassert and
-    // read back the mode after a band change, retaining the initial snapshot.
+    // A change of power group can recall a different radio mode.
+    // Reassert and verify the mode on that transition. Doppler crossing
+    // a decimal digit boundary in the same group needs only a dial update.
     const auto split_matches=[&](std::uint8_t value) {
         return value==split || (!split && value==0x10);
     };
     const bool setup = !r.configured || !split_matches(r.applied.split[0]) ||
-        r.applied.frequency[0].back() != rx.back() ||
-        (split && (r.applied.mode[1][0] != tx_mode || r.applied.frequency[1].back() != tx.back()));
+        power_band(r.applied.frequency[0]) != power_band(rx) ||
+        (split && (r.applied.mode[1][0] != tx_mode || power_band(r.applied.frequency[1]) != power_band(tx)));
     const bool change_rx = setup || r.applied.frequency[0] != rx;
     const bool change_tx = split && (setup || r.applied.frequency[1] != tx);
-    const bool profile_transition = r.configured && r.modified_ic7100!=plan.modified_ic7100;
     const bool power_transition = r.power.has_value() != (!plan.receive_only && plan.tx_power_watts.has_value()) ||
-        (r.power && r.power->external!=plan.modified_ic7100) ||
         (r.power && !tx.empty() && power_band(r.power->frequency) != power_band(tx));
     const bool change_power = r.power && wanted_power && r.power->applied != *wanted_power;
-    const bool change_declaration = plan.modified_ic7100 && !plan.receive_only &&
-        r.external_watts != plan.tx_power_watts;
     const bool verify_power = r.power && !transmitting && (force_check || reopening);
-    if (transmitting && (!r.configured || setup || profile_transition || power_transition || change_power || change_declaration))
+    if (transmitting && (!r.configured || setup || power_transition || change_power))
         return "Return to RX before changing satellite mode, band or power";
     const bool check_audio = setup || force_check || reopening || Clock::now() >= r.next_check;
     if (!r.configured) {
         if (!r.read_state(r.original, end, error, reopening && !transmitting)) return fail();
         r.applied = r.original;
-    } else if (change_rx || change_tx || profile_transition || power_transition || change_power ||
-               change_declaration || verify_power || check_audio) {
+    } else if (change_rx || change_tx || power_transition || change_power ||
+               verify_power || check_audio) {
         // Check before the next write, including after a read fault. Never
         // adopt a front-panel change as the new session's initial state.
         if (!r.unchanged(end, error) || (check_audio && !r.audio_unchanged(end, error))) return fail();
@@ -820,8 +809,6 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     if (!change_rx && !change_tx && !power_transition && !change_power) {
         if (split && !transmitting && (force_check || reopening) &&
             !r.verify_tx_frequency(end, error)) return fail();
-        r.modified_ic7100=plan.modified_ic7100;
-        r.external_watts=plan.modified_ic7100&&!plan.receive_only?plan.tx_power_watts:std::nullopt;
         return {};
     }
     if (!transmitting && (setup || r.power || plan.tx_power_watts) && !r.receiving(end, error)) return fail();
@@ -871,13 +858,10 @@ std::string Rig::tune(RigPlan plan, bool force_check, bool transmitting) {
     if (!plan.receive_only && plan.tx_power_watts && !r.power) {
         Bytes before;
         if (!r.other_power(before, wanted_power?&*wanted_power:nullptr, end, error)) return fail();
-        auto applied=wanted_power?*wanted_power:before;
-        r.power = Impl::Power{tx, std::move(before), std::move(applied),plan.modified_ic7100};
+        r.power = Impl::Power{tx, std::move(before), *wanted_power};
     }
     r.configured = true;
     r.uncertain = false;
-    r.modified_ic7100=plan.modified_ic7100;
-    r.external_watts=plan.modified_ic7100&&!plan.receive_only?plan.tx_power_watts:std::nullopt;
     if (split && !transmitting && (setup || force_check || reopening) &&
         !r.verify_tx_frequency(end, error)) {
         std::string rollback;

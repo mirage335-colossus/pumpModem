@@ -138,42 +138,45 @@ and [Icom's specifications](https://www.icomjapan.com/lineup/products/131/?open=
 distinguish general receive coverage from the narrower amateur transmit
 bands. The [service manual, section 1](https://xlx508.hb9gfx.ch/downloads/Icom/IC-7100/icom_ic-7100_sm.pdf#page=4)
 lists high limits to the individual hertz where the brochure rounds
-to kilohertz. The [radio checks](../../../include/datapump/satellite/uplink.hpp)
-use the US profile. For example 170 MHz can be an RX IF but cannot serve
-as the exciter in the stock profile. Regional versions, local channel restrictions, the
-occupied signal near a band edge and installed hardware need separate
-verification. Nominal tuning limits do not establish sensitivity or
-licensed operation.
+to kilohertz. For example 170 MHz is within published US receive
+coverage and outside the stock transmit bands. These are useful station
+planning data. Regional versions, occupied bandwidth, actual performance
+and permission to transmit need separate verification.
 
-For the optional wider setting, the broadest configuration in
+The broadest configuration in
 [Icom America's 2013 frequency table, p. 1](https://www.472khz.org/media/IC_7100mod.pdf#page=1)
-covers 0.1–199.999999 MHz and 400–470 MHz. Other configurations in that
-table cover fewer frequencies and the manufacturer does not warrant
-performance after modification. The generic **HF/VHF/UHF** choice
-represents that broad envelope. **Incl. microwave** also admits RF pairs
-involving frequencies at or above 1 GHz. Both choices leave the actual
-USB radio limited to its tuning range. No radio modification, detection
-of a modification or programming of extended bands is performed.
+covers 0.1–199.999999 MHz and 400–470 MHz. Other configurations cover
+fewer frequencies and the manufacturer does not warrant performance
+after modification. An earlier implementation used those intervals
+as limits. This excluded other equipment, even when it could tune a
+requested IF. The scheduler now uses only the catalog RF pair to
+select modes. **Amateur HF/VHF/UHF** uses the US amateur profile,
+**HF/VHF/UHF** includes general coverage below 1 GHz and **Incl.
+microwave** adds higher frequencies. With converters, QO-100 still
+requires the microwave selection. Data Pump makes no radio modifications.
 
-The scheduler checks the RF pair before translation and the radio dials
-after translation. This keeps **Amateur HF/VHF/UHF** from choosing a
-microwave link merely because converters happen to be configured. A
-converted 144.1 MHz exciter uses the standard percentage model. With
-a 2.230 GHz LO and the same 2400.100 MHz target, the 170.1 MHz exciter
-is outside those stock bands. Here the operator declares the output.
-The [serial driver](../../../src/satellite/rig.cpp) reads the setting
-and checks for changes without commanding an RF level. The 2 mW test
-is a software declaration. No measured watts, spurious-emission result
-or permission to transmit follows from a successful CI-V exchange.
+The [planner](../../../src/gui/matrix/satellite_link.cpp) applies the
+passband offset and Doppler at RF before subtracting low-side LOs.
+It adds 1550 Hz to obtain an inverted LSB transmit dial and subtracts
+1550 Hz on USB. Neither this dial nor the shifted signal is checked
+against a stock band table. A zero LO means direct RF. For USB control,
+the [encoding check](../../../include/datapump/satellite/uplink.hpp)
+requires a positive dial that rounds to at most ten decimal digits.
+A 739.6 MHz IF can be requested even though it exceeds the published
+stock coverage. A direct 10.4896 GHz downlink needs another command
+format or a converter. Only successful radio readback confirms tuning.
+Passive listening requires just the receive side.
 
-The [planner](../../../src/gui/matrix/satellite_link.cpp) applies Doppler
-at RF before subtracting low-side LOs. It checks the carrier and the
-rounded SSB dial, adding 1550 Hz on an inverted LSB uplink and subtracting
-it on USB. A zero LO means direct RF. A supported downlink alone allows
-passive observation. USB-controlled Matrix contacts require both legs. On standard
-bands a feasible RF power step is also necessary. The live radio also rechecks the final dials before serial
-access. Manual dials represent independently controlled external equipment.
-The GUI retains converter settings and selection with each map snapshot.
+For the same 2400.100 MHz target, a 2.230 GHz LO gives a 170.1 MHz
+exciter. The old extended-dial path left the RF POWER control untouched
+and could discard an entire pass at a band crossing. Both 144.1 and
+170.1 MHz exciters now use the [same automatic drive policy](ic7100-power.md#extended-dials).
+A compatible [serial radio](../../../src/satellite/rig.cpp) must confirm
+the requested power setting before transmission. **Manual dials** leaves
+tuning and power to independent equipment. With USB control a [2 mW declaration](ic7100-power.md#station-output-at-the-minimum-setting)
+requests 1% on either IF and retains 2 mW in the budget. No measured watts or spectral purity follow from
+a successful CI-V exchange. The GUI retains converter settings and
+selection with each map snapshot.
 
 The [transfer simulation](../../../src/gui/matrix/satellite_transfer.cpp)
 uses the two perturbed slant ranges at the midpoint of the train to set

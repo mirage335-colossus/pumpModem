@@ -752,7 +752,13 @@ struct Controller::Impl {
         if(satellites.pending())satellites.finish_transfer(std::move(message));
         pass_words.clear();pass_launched=false;
     }
-    std::optional<launch_command::MatrixLinkPatch> before_satellite;
+    struct ConsoleSnapshot {
+        launch_command::MatrixLinkPatch link;
+        // The editor may contain a recently typed or incomplete power.
+        // It must survive even when the accepted plan uses another value.
+        std::string power_text,power_unit;
+    };
+    std::optional<ConsoleSnapshot> before_satellite;
     struct SatelliteLink {
         double carrier, gain, watts, margin, requested_watts;
         bool automatic_power;
@@ -4088,13 +4094,18 @@ void Controller::update_satellite(bool visible) {
         auto changing=*p.satellite_attempt;changing.loss=request->loss;
         if(changing==*request)return;
     }
+    // A switch to tracking can beat the normal 350 ms typing delay.
+    // Commit a valid Console edit before borrowing its link controls.
+    if(desired&&!p.satellite_carrier)apply_pending_link(true);
     p.satellite_attempt=request;
     if(!request&&!p.satellite_carrier) {
         p.before_satellite.reset();p.satellites.commit_link({});return;
     }
     auto next=p.accepted_link_settings;
     if(desired) {
-        if(!p.satellite_carrier)p.before_satellite=next;
+        if(!p.satellite_carrier)p.before_satellite=Impl::ConsoleSnapshot{
+            next,p.fields[index(Field::matrix_radio_fsk)].text,
+            p.fields[index(Field::matrix_radio_fsk_unit)].selected};
         next.transmit_power=launch_command::MatrixPower{request->watts,"w"};
         // No predicted path may still be an operator-pinned dial. Retain
         // manual control there, without publishing a fictitious link margin.
@@ -4102,9 +4113,9 @@ void Controller::update_satellite(bool visible) {
             next.path_loss_db=request->loss;next.noise_dbm_hz=-174.;
             next.baseband_oscillator="crystal";
         } else {
-            next.path_loss_db=p.before_satellite->path_loss_db;
-            next.noise_dbm_hz=p.before_satellite->noise_dbm_hz;
-            next.baseband_oscillator=p.before_satellite->baseband_oscillator;
+            next.path_loss_db=p.before_satellite->link.path_loss_db;
+            next.noise_dbm_hz=p.before_satellite->link.noise_dbm_hz;
+            next.baseband_oscillator=p.before_satellite->link.baseband_oscillator;
         }
         next.reserve_db=request->margin;
         next.shift_hz=*desired-datapump::matrix::grid_center_hz;
@@ -4122,7 +4133,7 @@ void Controller::update_satellite(bool visible) {
         next.wide_eme_capture.reset();next.wide_eme_coarse.reset();next.ordinary_eme_capture.reset();
     } else if(p.before_satellite) {
         // Restore tracking declarations. Keep the operator’s FEC and timing.
-        const auto& saved=*p.before_satellite;
+        const auto& saved=p.before_satellite->link;
         next.transmit_power=saved.transmit_power;next.path_loss_db=saved.path_loss_db;
         next.noise_dbm_hz=saved.noise_dbm_hz;next.baseband_oscillator=saved.baseband_oscillator;
         next.reserve_db=saved.reserve_db;
@@ -4141,11 +4152,23 @@ void Controller::update_satellite(bool visible) {
            (desired&&(!p.applied_link||p.applied_link->profile.absolute_carrier_hz!=desired)))
             throw std::invalid_argument("Check the Console link budget and active waveform");
         p.satellite_carrier=desired;p.satellite_attempt=request;
-        if(!desired)p.before_satellite.reset();
         p.satellites.commit_link(desired);
     } catch(const std::exception& e) {
         p.satellites.commit_link({},std::string("Matrix link unchanged · ")+e.what());
-        if(!desired) {p.satellite_carrier.reset();p.before_satellite.reset();}
+        if(!desired)p.satellite_carrier.reset();
+    }
+    if(!desired&&p.before_satellite) {
+        auto& text=p.fields[index(Field::matrix_radio_fsk)].text;
+        auto& unit=p.fields[index(Field::matrix_radio_fsk_unit)].selected;
+        const auto& saved=*p.before_satellite;
+        if(text!=saved.power_text||unit!=saved.power_unit) {
+            text=saved.power_text;unit=saved.power_unit;
+            // Revalidate the exact draft with the normal Console rules.
+            // An invalid edit must remain visible and unable to authorize TX.
+            p.refresh_link_draft(Field::matrix_radio_fsk,false);
+            apply_pending_link(true);
+        }
+        p.before_satellite.reset();
     }
 }
 void Controller::restore_pass_operation() {

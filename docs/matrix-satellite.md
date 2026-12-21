@@ -88,22 +88,21 @@ in Matrix Console, Fast or Legacy.
 | Selection | Matrix tracking, scheduling and coverage |
 |---|---|
 | **Amateur HF/VHF/UHF** | Uses the standard US amateur transceiver bands. This covers the built-in VHF/UHF and 10 m linear modes. |
-| **HF/VHF/UHF** | Uses the wider equipment range of 0.100 to just below 200 MHz and 400 through 470 MHz. Check what your station supports. |
+| **HF/VHF/UHF** | Includes general coverage below 1 GHz, including gaps between published radio bands. |
 | **Incl. microwave** | Includes microwave RF pairs. For USB control, configure compatible converter frequencies. For a separately controlled station, use **Manual dials**. |
 
 **Outside range** keeps the satellite in the list without a coverage
-ring or send time. **Needs converter** means the selected RF path is
-in range but the resulting radio dials are unavailable. Switching ranges
-does not enable a disabled satellite or change the radio hardware.
+ring or send time. The filter uses the two catalog center frequencies.
+An offset within the passband, SSB audio placement, Doppler or an IF
+after conversion can take the dial or signal across a band edge. Data Pump
+keeps tracking and lets the radio confirm the requested dials. A failed
+command or unexpected readback stops automatic operation.
 
-For an extended transmit dial outside the standard bands, **TX power**
-declares the operator-set output for planning. Set and verify RF power
-externally before arming a pass. USB can still track the dial, check
-the RF POWER control for changes and handle PTT. It cannot infer output
-watts from that control. The normal automatic power policy still applies
-on standard transmit bands. The ranges describe equipment capabilities.
-They do not establish authorization or predict a particular radio's
-output. See [frequency and power assumptions](../_ref/satellite/Astra-6.3/qo100-matrix.md#station-frequency-ranges).
+**Needs converter** means a required dial cannot be encoded for USB
+control. Check the LO settings or use **Manual dials** with independent
+equipment. A displayed footprint or a successful dial readback cannot
+establish actual RF coverage, output power or permission to transmit.
+See [frequency and power assumptions](../_ref/satellite/Astra-6.3/qo100-matrix.md#station-frequency-ranges).
 
 ## Read the map and the list
 
@@ -125,10 +124,9 @@ simulated fades and low battery states leave the potential range visible.
 A dashed ring indicates a simulated relay outage. The simulated signal
 and transfer checks still account for changing spacecraft conditions.
 
-Faint rings indicate disabled targets within the radio's direct bands.
-**Needs converter** means at least one required frequency is outside the
-IC-7100's bands. The marker stays available for selection, without a ring
-or a message duration. A receive-only target has no FSK ring.
+Faint rings indicate disabled LEO targets in the selected range.
+A target marked **Needs converter** stays available for selection without
+a ring or a message duration. A receive-only target has no FSK ring.
 **Linear SSB only** is the default in both views. **All satellites**
 adds receive-only markers and tracks within the chosen orbit, including when reviewing history.
 The filter leaves listening and selection unchanged.
@@ -620,9 +618,9 @@ checks local visibility. Simulation checks both endpoints.
 
 For the RF path, select **Incl. microwave**. A working downconverter alone
 permits listening. USB-controlled Matrix tracking and coverage require
-compatible frequencies on both sides, including in Simulation. The
-IC-7100 cannot tune the microwave frequencies directly. **Manual dials**
-leaves tuning and power to an independently equipped station.
+encodable dials on both sides, including in Simulation. A direct
+10.4896 GHz downlink exceeds the ten digits in this CI-V command.
+**Manual dials** leaves tuning and power to an independently equipped station.
 
 To try this without hardware, select **Simulation**, **GEO only**, **Incl. microwave**,
 **QO-100 NB** and **IC-7100 USB**. On the full map choose **London** for the station and
@@ -657,8 +655,8 @@ an LNB automatically. The preview never qualifies a live transmission.
   For example, 10345000000 and 2256000000 translate the default downlink
   and uplink to 144.600 and 144.100 MHz respectively, before subtracting
   the USB audio center and applying Doppler. A 9.75 GHz LNB by itself
-  gives a 739.6 MHz receive IF outside IC-7100 coverage. Additional
-  conversion or a different receiver is necessary.
+  gives a 739.6 MHz receive IF. Data Pump can request this dial.
+  A stock IC-7100 needs further conversion to receive it.
 - The [operator's band plan](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/)
   requires simultaneous monitoring of your own downlink. A split IC-7100
   alone cannot provide this. Arrange an independent receive path. Keep
@@ -778,10 +776,19 @@ only. Use net gain toward the spacecraft, including any feed loss.
 [QO-100](#qo-100-narrowband) uses its own two gain controls in **Relay model**.
 
 **Manual dials** uses your declared watts for planning. Set and measure the
-actual radio output yourself. On standard bands **IC-7100 USB** treats
-that selection as a ceiling up to **4 W**. A closer pass or positive antenna gain can lower the
-target further. The forecast uses the same policy in Simulation without
-opening the port. Choose Manual dials to compare with older 40 W forecasts.
+actual radio output yourself. **IC-7100 USB** plans with the lower of
+**TX power** and **4 W** on every dial, including extended frequencies.
+A closer pass or positive antenna gain can reduce the target further.
+Simulation uses the same policy without opening the port. Matrix Console
+keeps its own fixed power and unit when you leave Satellite.
+
+**For power below the radio’s first step**, choose the output you expect
+from your station at **1% RF POWER**. For example, selecting **2 mW** on
+2 m commands **1%** and uses **2 mW** in the link estimate. The nominal
+radio output at that setting is **500 mW**. No extra attenuation setting
+or confirmation is needed. Verify actual output with your equipment.
+Data Pump cannot tell how much attenuation is present. If you included
+antenna losses in TX power, avoid counting them again in antenna gain.
 
 In **Pass and radio**, read **Sat RX** and **Sat S/N** for the signal
 reaching the satellite. The estimated gain translates that input into
@@ -800,17 +807,26 @@ Illumination, loading and the selected hardware scenario can lower these
 figures. Neither the quoted gain nor the power limit describes measured
 present-day headroom.
 
-On standard transmit bands the [automatic power model](../_ref/satellite/Astra-6.3/transponder-budget.md#how-automatic-drive-is-chosen)
+The [automatic power model](../_ref/satellite/Astra-6.3/transponder-budget.md#how-automatic-drive-is-chosen)
 targets a strong satellite input using the mode, uplink range and
 antenna gain. It does not increase power in response to a weak downlink
 or a missed decode. The additional modeled EIRP ceilings are 10 W for LEO
-and 100 W for QO-100. It chooses a whole percentage at or below the limit
-for the remaining pass. **USB target** gives that percentage and nominal
-watts. The [IC-7100 specifications](https://www.icomjapan.com/lineup/products/131/?open=4)
+and 100 W for QO-100. It rounds down to whole percentages with a 1%
+minimum. **USB target** shows the control setting and distinguishes a
+lower declared output from the nominal radio output. The [IC-7100 specifications](https://www.icomjapan.com/lineup/products/131/?open=4)
 rate the SSB output at up to 50 W on 144 MHz and 35 W on 430 MHz.
-At 1% the nominal values are 0.50 and 0.35 W respectively. Below one
-percent, use a measured manual setup. On QO-100 the radio controls the
-exciter only. Check converter and amplifier gain separately.
+At 1% the nominal values are 0.50 and 0.35 W respectively. These scales
+also apply just below 144 and 430 MHz. On extended frequencies the
+[scale is an estimate](../_ref/satellite/Astra-6.3/ic7100-power.md#extended-dials).
+If you selected an output below the nominal first step, 1% remains
+available even if the model recommends still less power. **Pass and
+radio** warns when your declaration exceeds the current target. Check
+attenuation and your return level. The planner keeps the declared
+output in the estimate. With ordinary power selections, Auto still
+skips paths that would require a setting below 1%. A weak link may
+lack a usable pass even when the radio can supply the requested setting.
+On QO-100 the radio controls the exciter only. Check converter and
+amplifier gain separately.
 
 For a live automatic transmission, including **Transmit noise**, select
 **Track Matrix**, apply a local USB port and wait for the verified split
@@ -963,11 +979,10 @@ after 180 seconds or on loss of visibility. If the center is below the
 horizon but part of the region might still see the relay, Auto reconsiders
 the target after 40 seconds of service. It holds the target during a
 queued or ongoing transmission. Pin a specific target for a long reception.
-This can hold a plan below its predicted horizon. Pinning a relay does
-not override the selected radio's tuning limits. The automatic profile
-uses the [US IC-7100 frequency ranges](https://icomamerica.com/uploads/support/catalog/download/IC-7100_USA.pdf#page=4).
-Regional models can differ. Check your radio and the occupied bandwidth
-near a band edge. Live QO-100 transmission also requires a verified reference.
+This can hold a plan below its predicted horizon. Pinning keeps the
+selected frequency range in effect. The [US IC-7100 specifications](https://icomamerica.com/uploads/support/catalog/download/IC-7100_USA.pdf#page=4)
+describe one regional model. Check your equipment and the full occupied
+bandwidth near an edge. Live QO-100 transmission also requires a verified reference.
 
 **Track Matrix** calculates the uplink and downlink dials with signed Doppler
 correction and configures Matrix's nominal channel. Select Live audio for

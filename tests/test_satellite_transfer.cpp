@@ -216,6 +216,17 @@ void test() {
     controlled.watts=1;
     require(satellite_pass_watts(orbit,rs,cedar,controlled,now)<=1,
             "automatic pass ignored a smaller user power limit");
+    // The same effective station power is used for timing, link and
+    // propagation. A stronger antenna makes this small drive test usable.
+    controlled.watts=.002;controlled.gain_db=30;
+    require(satellite_pass_watts(orbit,rs,cedar,controlled,now)==.002,
+            "pass discarded the operator's low output at 1%");
+    for(auto kind:{SatelliteSchedule::simulated,SatelliteSchedule::conditional}) {
+        const auto tiny=plan_transfer(orbit,rs,cedar,nearby,controlled,now,1,1,{},kind);
+        require(tiny&&tiny->link.effective_watts==.002&&
+                std::abs(tiny->link.inputs.transmit_dbm-10*std::log10(2.))<1.e-9,
+                "2 mW pass was lost or inflated by the minimum setting");
+    }
     controlled.watts=40;controlled.gain_db=36;
     const auto no_control=assess_transfer(orbit,rs,cedar,nearby,controlled,now,1,1);
     require(satellite_pass_watts(orbit,rs,cedar,controlled,now)==0&&
@@ -485,10 +496,32 @@ void geo_transfer() {
             "automatic schedule accepted direct microwave dials");
     settings.bands=SatelliteBands::microwave;
     settings.qo100->tx_lo_hz=2256e6;
-    settings.qo100->rx_lo_hz=9750e6;
     require(!plan_transfer(orbit,op,london,amsterdam,settings,now,1,2)&&
             !assess_transfer(orbit,op,london,amsterdam,settings,now,1,2).sensitivity_deficit_db,
-            "unreachable RX IF treated as a viable or sensitivity-limited pass");
+            "unencodable direct downlink treated as a viable or sensitivity-limited pass");
+    settings.qo100->rx_lo_hz=9750e6;
+    require(plan_transfer(orbit,op,london,amsterdam,settings,now,1,2).has_value(),
+            "representable 739.6 MHz IF rejected by stock tuning table");
+    for(double edge:{144e6,430e6}) {
+        auto converted=settings;
+        converted.qo100->tx_lo_hz=2400100000.-edge-1550;
+        bool below=false,above=false;
+        const double fixed=satellite_pass_watts(orbit,op,london,converted,now);
+        require(fixed>0&&fixed<4,"converted pass lost the automatic illumination limit");
+        for(int k=0;k<96;++k) {
+            const auto p=orbit.at(now+900*k,london);
+            require(bool(p),"missing converter test geometry");
+            const auto dial=satellite_dials(catalog()[2],op.offset,converted,p->range_rate_km_s);
+            below|=dial.tx_hz<edge;above|=dial.tx_hz>edge;
+            require(dial.supported&&fixed<=satellite_drive_watts(catalog()[2],*p,converted,op.offset),
+                    "edge crossing escaped drive limit");
+        }
+        require(below&&above,"Doppler did not cross the test edge");
+        for(auto kind:{SatelliteSchedule::simulated,SatelliteSchedule::conditional}) {
+            auto plan=plan_transfer(orbit,op,london,amsterdam,converted,now,1,2,{},kind);
+            require(plan&&plan->link.effective_watts==fixed,"edge crossing changed power policy or lost the pass");
+        }
+    }
     settings.qo100->rx_lo_hz=10345e6;
     auto limited=settings;
     limited.automatic_power=false;

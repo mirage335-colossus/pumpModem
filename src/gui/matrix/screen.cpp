@@ -242,7 +242,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::satellite_gain,{494,22,101,28},"Antenna gain",
         "Antenna gain in dBi at each ground station for other satellites. QO-100 uses separate TX and RX settings in Relay model.");
     setting(Kind::choice,F::satellite_power,{595,22,81,28},"TX power",
-        "Standard USB bands use up to 4 W or your lower limit. On extended TX dials and Manual dials, set hardware power yourself and enter the actual power here for planning.");
+        "USB control uses up to 4 W and may reduce drive to protect the satellite. Below the first step, your value declares station output at 1% RF POWER. Verify actual output. Manual dials leaves power to you.");
     setting(Kind::choice,F::satellite_margin,{676,22,73,28},"Margin",
         "Required additional link margin for Matrix planning while tracking.");
     setting(Kind::choice,F::satellite_noise,{749,22,88,28},"RX noise",
@@ -263,7 +263,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     orbit.hide_label=true;
     add(orbit,{445,51,97,24});
     auto bands=matrix_page(Kind::choice,F::satellite_bands,C::none,page,0,"Frequency range",
-        "Satellite RF bands for Matrix scheduling and coverage. Extended ranges require capable equipment. Set RF power yourself on extended transmit dials. Microwave needs converters or Manual dials. Passive listening is independent.");
+        "Filters nominal satellite RF pairs for planning and coverage. HF/VHF/UHF includes general coverage below 1 GHz. Doppler, SSB offsets and converter dials follow the radio’s actual response. Passive listening is independent.");
     bands.hide_label=true;bands.font_size=12;
     add(bands,{544,51,160,24});
     auto filter=matrix_page(Kind::choice,F::satellite_map_filter,C::none,page,0,"Satellites on map",
@@ -294,7 +294,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::text,F::satellite_offset,{1076,123,124,28},"Uplink Δ Hz",
         "Offset from passband center in the spacecraft frame. Auto uses the digital segment on QO-100 and center elsewhere.");
     setting(Kind::text,F::satellite_rx_lo,{953,170,123,28},"QO RX LO Hz",
-        "Actual low-side downconverter LO in Hz. A 9.75 GHz LNB gives about 740 MHz IF, outside IC-7100 coverage. Use a compatible additional converter or receiver.");
+        "Actual low-side downconverter LO in Hz. A 9.75 GHz LNB gives about 740 MHz IF. Check that your receiver or second converter covers it.");
     setting(Kind::text,F::satellite_tx_lo,{1076,170,124,28},"QO TX LO Hz",
         "Actual low-side upconverter LO in Hz. The radio supplies IF to the converter. Set the measured converter and antenna gain in Relay model.");
     setting(Kind::choice,F::satellite_radius,{953,217,123,28},"Site radius",

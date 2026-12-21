@@ -36,7 +36,7 @@ bool survey_radio(const Mode& mode,std::string_view operation,double rx_lo) {
     const double rf=operation=="listen"?listening_center_hz(mode):
                     operation=="beacon"?mode.beacon_hz:mode.downlink_hz;
     const double center=rf-(mode.norad==43700?rx_lo:0.);
-    return ic7100_receive_hz(center)&&ic7100_receive_hz(std::round(center-audio_hz));
+    return civ_dial_hz(center-audio_hz);
 }
 double passband_offset(const Mode& mode,std::optional<double> custom) {
     return custom.value_or(mode.norad==43700?-150000.:0.);
@@ -79,6 +79,11 @@ std::string compact(double x) {
     while(text.ends_with('0'))text.pop_back();
     if(text.ends_with('.'))text.pop_back();
     return text;
+}
+std::string drive_text(double watts) {
+    if(watts>0&&watts<.001)return compact(watts*1e6)+" µW";
+    if(watts>0&&watts<1)return compact(watts*1e3)+" mW";
+    return compact(watts)+" W";
 }
 double parse(std::string_view text,double limit,const char* label) {
     if(text.starts_with('+'))text.remove_prefix(1);
@@ -458,17 +463,10 @@ bool SatellitePanel::refresh_usb(bool direct) {
 std::optional<std::string> SatellitePanel::calibration_context(bool require_verified) const {
     if(!channel_||!watts_||!active_||field(F::satellite_rig).selected!="auto"||
        !transmit_configured(*watts_)||(require_verified&&!monitor_->power_ready(*active_,*watts_)))return {};
-    std::string control;
-    if(external_power_) {
-        const auto level=monitor_->rf_power_level();
-        if(!level)return {};
-        control="external-"+std::to_string(*level);
-    } else {
-        const int percent=ic7100_power_percent(tx_dial_,*watts_);
-        if(!percent)return {};
-        control=std::to_string(percent);
-    }
-    const auto band=tx_dial_>=420e6?"430":tx_dial_>=144e6?"144":tx_dial_>=50e6?"50":"HF";
+    const int percent=ic7100_power_percent(tx_dial_,*watts_);
+    if(!percent)return {};
+    const auto control=std::to_string(percent);
+    const auto band=std::to_string(ic7100_power_group(tx_dial_));
     const auto level=monitor_->usb_mod_level();
     if(!level||usb_mixer_.muted)return {};
     // A failed mixer read must not match a prior failure and thereby
@@ -483,7 +481,7 @@ bool SatellitePanel::transmit_configured(double applied_watts) const {
     if(active_&&catalog()[*active_].receive_only())return false;
     return field(F::satellite_rig).selected!="auto"||
         (monitoring_&&channel_&&accepted_channel_==channel_&&active_&&watts_&&
-         *watts_>0&&std::isfinite(applied_watts)&&std::abs(*watts_-applied_watts)<1e-6);
+         *watts_>0&&std::isfinite(applied_watts)&&std::abs(*watts_-applied_watts)<*watts_*1.e-6);
 }
 bool SatellitePanel::transmit_ready(double applied_watts) const {
     return transmit_configured(applied_watts)&&(field(F::satellite_rig).selected!="auto"||
@@ -1034,7 +1032,7 @@ void SatellitePanel::choose(double utc,bool transmitting,bool automatic_usb) {
         if(operation=="track"&&m.geostationary()&&e.position->elevation_deg<5.)continue;
         if(beacon&&m.beacon_hz==0)continue;
         if(operation=="track"&&target=="auto"&&m.receive_only())continue;
-        if(!listen&&!survey&&!beacon&&!m.receive_only()&&!satellite_in_bands(m,offset(i),bands()))continue;
+        if(!listen&&!survey&&!beacon&&!m.receive_only()&&!satellite_in_bands(m,bands()))continue;
         const auto bounds=region_bounds(*e.position,predictions_.radius_miles);
         const double allowance=(listen||beacon)?bounds.elevation_error_deg:0.;
         if(!survey&&target=="auto"&&e.position->elevation_deg+allowance<0)continue;
@@ -1313,7 +1311,7 @@ void SatellitePanel::update_relay_model(double utc) {
     reference.watts=quote.effective_watts;reference.automatic_power=false;
     reference.relay_model={};
     const auto base=satellite_link(mode,*up,*down,reference,offset(i));
-    out<<"Local drive "<<compact(quote.effective_watts)<<" W peak / "<<compact(quote.mean_watts())<<" W mean\n";
+    out<<"Local drive "<<drive_text(quote.effective_watts)<<" peak / "<<drive_text(quote.mean_watts())<<" mean\n";
     if(!std::isfinite(quote.cn0_db_hz)||!std::isfinite(base.cn0_db_hz)) {
         out<<"No usable modeled relay path or output at this instant.\n"<<evidence.str();
         text=out.str();return;
@@ -1453,7 +1451,7 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
             continue;
         }
         const double x=offset(i);
-        if(!satellite_in_bands(mode,x,budget.bands)) {
+        if(!satellite_in_bands(mode,budget.bands)) {
             if(target!="auto") {
                 error(std::string(mode.name)+" is outside the selected frequency range.");
                 return false;
@@ -1462,7 +1460,7 @@ bool SatellitePanel::schedule(SatelliteSchedule kind,double utc,std::size_t word
         }
         if(controlled&&!satellite_dials(mode,x,budget).supported) {
             if(mode.norad==43700&&target!="auto") {
-                error("QO-100 needs compatible RX and TX converter IFs. Check the LOs and Apply station.");
+                error("QO-100 dial cannot be encoded for CI-V. Check converter LOs and Apply station.");
                 return false;
             }
             continue;
@@ -1557,7 +1555,7 @@ void SatellitePanel::refresh_map(double utc) {
         const std::string title=(i==active_?"> ":"")+std::string(m.name)+(e.enabled?"  ON":"  OFF");
         row.cells.push_back({title,30,0,136,20,13,e.enabled?Tone::normal:Tone::muted,true});
         std::string detail=e.evidence?e.source+" "+local_label(*predictions_.site,e.observed,false):"Unconfirmed";
-        const bool excluded=!m.receive_only()&&!satellite_in_bands(m,offset(i),reference.bands);
+        const bool excluded=!m.receive_only()&&!satellite_in_bands(m,reference.bands);
         const bool unsupported=reference.automatic_power&&!satellite_dials(m,offset(i),reference).supported;
         const bool opt_in=!e.enabled&&(m.geostationary()||!direct_radio(m));
         if(!m.receive_only()&&e.position) {
@@ -1975,7 +1973,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
         if(operation=="track"&&field(F::satellite_target).selected!="auto"&&!active_) {
             for(std::size_t i=0;i<entries_.size();++i)
                 if(key(i)==field(F::satellite_target).selected&&!catalog()[i].receive_only()&&
-                   !satellite_in_bands(catalog()[i],offset(i),bands()))
+                   !satellite_in_bands(catalog()[i],bands()))
                     s<<catalog()[i].name<<" · outside the selected frequency range.\n";
         }
         if(needs_converter_)s<<"Check converter LOs for USB control or choose Manual dials.\n";
@@ -2026,7 +2024,6 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
             auto budget=settings();
             const auto matrix_dials=satellite_dials(m,x,budget,p.range_rate_km_s);
             RigPlan plan{std::round(dial-rx_lo),matrix_dials.tx_hz,m.inverting,m.receive_only()||scan||beacon||listen};
-            plan.modified_ic7100=budget.automatic_power&&!plan.receive_only&&matrix_dials.external_power;
             bool power_unavailable=false;
             if(m.receive_only()) {
                 link_summary_=std::string(m.name)+" · RX only";
@@ -2102,12 +2099,6 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                             break;
                         }
                     }
-                    if(channel_&&tx_lo!=0&&!plan.modified_ic7100) {
-                        // Only the exciter is controlled. Converter gain and any
-                        // external amplifier remain the operator's responsibility.
-                        const double rated=ic7100_rated_watts(plan.tx_dial_hz);
-                        watts=ic7100_power_percent(plan.tx_dial_hz,watts)*rated/100.;
-                    }
                     budget.watts=watts;budget.automatic_power=false;
                     if(channel_&&watts>0)plan.tx_power_watts=watts;
                 }
@@ -2119,17 +2110,23 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 }
                 if(channel_) {
                     watts_=budget.watts;tx_dial_=plan.tx_dial_hz;
-                    external_power_=plan.modified_ic7100;
                 }
                 power_unavailable=channel_&&!(budget.watts>0);
-                if(plan.tx_power_watts&&plan.modified_ic7100) {
-                    s<<"Extended TX · operator sets RF power · "<<compact(budget.watts)<<" W declared\n";
-                } else if(plan.tx_power_watts) {
+                if(plan.tx_power_watts) {
                     const auto percent=ic7100_power_percent(plan.tx_dial_hz,budget.watts);
-                    s<<"USB target "<<percent<<"% · "<<compact(budget.watts)<<" W nominal · verify output\n";
+                    s<<"USB target "<<percent<<"% · "<<drive_text(budget.watts);
+                    const auto minimum=ic7100_power_scale_watts(plan.tx_dial_hz)/100.;
+                    if(budget.watts<minimum) {
+                        s<<" declared · "<<drive_text(minimum)<<" nominal at 1%\nVerify station output after attenuation.\n";
+                        const double gain=m.norad==43700?budget.qo100->tx_gain_db:budget.gain_db;
+                        const double target=target_drive_watts(m,p.range_km,gain);
+                        if(budget.watts>target)
+                            s<<"1% exceeds modeled target of "<<drive_text(target)<<" · check attenuation\n";
+                    } else s<<" nominal · verify output\n";
+                    if(!amateur_rf_hz(plan.tx_dial_hz))s<<"Extended dial · nominal scale only. Measure RF output.\n";
                     if(tx_lo!=0)s<<"External converter · check gain and actual uplink power.\n";
                 } else if(power_unavailable)
-                    s<<"USB target below 1% or unsupported IF · use Manual dials and verify output.\n";
+                    s<<"No USB drive within satellite limits · check station power and gain.\n";
                 const auto noise=noise_budget(m,p.elevation_deg,p.altitude_km,budget.noise,budget.relay_model.noise_delta_db);
                 s<<"Est. Tsys · local "<<number(noise.ground_system_kelvin)<<" K · satellite "
                  <<number(noise.spacecraft_system_kelvin)<<" K\n";
@@ -2153,12 +2150,12 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     const auto relay=transponder(m);
                     const auto eirp_mw=1000*std::pow(10.,legs.carrier_eirp_dbw/10.);
                     if(quote.courtesy!=matrix::AveragePower::full)
-                        s<<"Full drive "<<compact(quote.effective_watts)
-                         <<(transfer_?" W · plan avg ":" W · avg ")<<compact(quote.mean_watts())<<" W\n";
+                        s<<"Full drive "<<drive_text(quote.effective_watts)
+                         <<(transfer_?" · plan avg ":" · avg ")<<drive_text(quote.mean_watts())<<"\n";
                     if(m.norad==43700)
-                        s<<"Est. uplink EIRP "<<compact(quote.mean_watts()*std::pow(10.,budget.qo100->tx_gain_db/10.))<<" W\n";
-                    s<<(transfer_?"Planned train · ":"")<<(m.norad==43700?"Exciter ":"Est. uplink ")<<compact(quote.mean_watts())
-                     <<" W · loss "<<number(legs.uplink_loss_db,1)<<" dB\n"
+                        s<<"Est. uplink EIRP "<<drive_text(quote.mean_watts()*std::pow(10.,budget.qo100->tx_gain_db/10.))<<"\n";
+                    s<<(transfer_?"Planned train · ":"")<<(m.norad==43700?"Exciter ":"Est. uplink ")<<drive_text(quote.mean_watts())
+                     <<" · loss "<<number(legs.uplink_loss_db,1)<<" dB\n"
                      <<"Sat RX "<<number(legs.spacecraft_input_dbm,1)<<" dBm · "
                      <<number(legs.uplink_cn0_db_hz,1)<<" dB-Hz\n"
                      <<"Sat S/N "<<number(legs.uplink_cn0_db_hz-10*std::log10(2500.),1)<<" dB in 2.5 kHz\n"
@@ -2205,7 +2202,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                 } else if(!m.receive_only()&&!budget.health.relay) {
                     link_summary_=std::string(m.name)+" · simulated "+service_description(budget.health.service);
                 } else if(power_unavailable) {
-                    link_summary_="No USB power setting within the requested limit";
+                    link_summary_="No USB drive within satellite limits";
                     channel_.reset();watts_.reset();
                 } else if(channel_) {
                     // A manually pinned, below-horizon dial remains usable. It has
@@ -2279,9 +2276,9 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                     s<<"FO-29 · historical FT4/FT8 test only.\n";
             } else if(!m.receive_only()&&!budget.health.relay) {
                 link_summary_=std::string(m.name)+" · simulated "+service_description(budget.health.service);
-            } else if(controlled&&(!ic7100_receive_hz(plan.rx_dial_hz)||(!plan.receive_only&&!matrix_dials.supported))) {
+            } else if(controlled&&(!civ_dial_hz(plan.rx_dial_hz)||(!plan.receive_only&&!matrix_dials.supported))) {
                 release();channel_.reset();watts_.reset();
-                s<<"Dial outside IC-7100 coverage · check converter LOs and Apply station.\n";
+                s<<"Dial cannot be encoded for CI-V · check converter LOs and Apply station.\n";
             } else if(power_unavailable) {
                 release();
             } else if(live&&channel_&&accepted_channel_!=channel_) {

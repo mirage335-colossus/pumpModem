@@ -56,7 +56,8 @@ tests a converted London–Amsterdam path. The default orbit selection
 covers LEO passes. QO-100 is a separate attended GEO contact because of
 the operator's monitoring, signal level and automatic operation rules.
 The [station frequency range](qo100-matrix.md#station-frequency-ranges)
-describes equipment capability independently.
+filters nominal RF pairs independently. [Automatic power](ic7100-power.md#extended-dials)
+uses the actual exciter dial, including on extended frequencies.
 
 **How much of the uplink comes back?** The [amplified transponder budget](transponder-budget.md) gives mode-specific evidence, assumptions, the current automatic drive rule and a Cedar Park replay across a range of payload gains. It supersedes the common 40 W reference used in earlier estimates.
 

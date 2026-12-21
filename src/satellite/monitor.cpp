@@ -1,4 +1,5 @@
 #include "datapump/satellite/monitor.hpp"
+#include "datapump/satellite/uplink.hpp"
 #include "dial_history.hpp"
 #include <algorithm>
 #include <array>
@@ -22,13 +23,16 @@ using Steady = std::chrono::steady_clock;
 double utc_now() {
     return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
-bool valid(RigPlan p) {
-    const auto hz=[](double f){return std::isfinite(f)&&f>=1000&&f<=100000000000.;};
-    return hz(p.rx_dial_hz)&&(p.receive_only||hz(p.tx_dial_hz));
+bool valid(RigPlan p,bool automatic) {
+    // A manually tuned station may monitor the actual 10 GHz downlink.
+    const auto dial=[automatic](double hz) {
+        return automatic?civ_dial_hz(hz):std::isfinite(hz)&&hz>0&&hz<=1e11;
+    };
+    return dial(p.rx_dial_hz)&&(p.receive_only||dial(p.tx_dial_hz));
 }
 bool same(RigPlan a,RigPlan b) {
     return std::round(a.rx_dial_hz)==std::round(b.rx_dial_hz)&&
-        a.receive_only==b.receive_only&&a.modified_ic7100==b.modified_ic7100&&(a.receive_only||
+        a.receive_only==b.receive_only&&(a.receive_only||
         (std::round(a.tx_dial_hz)==std::round(b.tx_dial_hz)&&a.tx_lsb==b.tx_lsb&&a.tx_power_watts==b.tx_power_watts));
 }
 // Small tuning corrections within a receive window do not discard a partially
@@ -453,7 +457,7 @@ void Monitor::tune(std::size_t mode,RigPlan p,double slope,bool automatic,double
     std::lock_guard control(s.control);
     std::lock_guard lock(s.mutex);
     if(s.detector_failed||(automatic&&s.radio_failed))return;
-    if(!valid(p)||!std::isfinite(slope)||std::abs(slope)>1000.||
+    if(!valid(p,automatic)||!std::isfinite(slope)||std::abs(slope)>1000.||
        !std::isfinite(dial_slope)||std::abs(dial_slope)>2000.||
        !std::isfinite(beacon_hz)||beacon_hz<0||beacon_hz>1e11||!std::isfinite(beacon_utc)) {
         s.requested=false;s.boundary();s.state="Invalid satellite tuning plan";

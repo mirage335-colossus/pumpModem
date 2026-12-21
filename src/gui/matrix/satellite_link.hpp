@@ -24,9 +24,9 @@ inline std::optional<Qo100Limits> qo100_limits(Qo100Reference reference) {
     return {};
 }
 
-// Applies to the satellite RF pair, before any station converters.
+// Select catalog modes independently of passband offsets, Doppler and station converters.
 enum class SatelliteBands { amateur, extended, microwave };
-bool satellite_in_bands(const satellite::Mode&,double offset,SatelliteBands);
+bool satellite_in_bands(const satellite::Mode&,SatelliteBands);
 
 struct SatelliteSettings {
     double watts=40,gain_db=0,margin_db=13;
@@ -58,7 +58,7 @@ satellite::RelayBudget satellite_budget(const satellite::Mode&,const satellite::
 // Matrix SSB dials, including the audio offset and any low-side converters.
 struct SatelliteDials {
     double rx_hz,tx_hz;
-    bool supported,external_power;
+    bool supported; // The requested dials fit CI-V. Hardware readback is still required.
 };
 SatelliteDials satellite_dials(const satellite::Mode&,double offset,const SatelliteSettings&,
                                double range_rate_km_s=0);

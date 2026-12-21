@@ -249,16 +249,21 @@ void model() {
     panel.select(F::satellite_orbit,"geo");
     panel.select(F::satellite_target,"mode-2");
     panel.select(F::satellite_bands,"microwave");
-    get(F::satellite_rx_lo).text="9750000000";get(F::satellite_tx_lo).text="2256000000";
+    get(F::satellite_rx_lo).text="0";get(F::satellite_tx_lo).text="2256000000";
     panel.activate(C::satellite_set_site);
     panel.poll(utc+86400*31,true,false,false);
     check(!panel.channel()&&mode_row(rows,2).cells[2].text.starts_with("Needs converter"),
-          "QO-100 accepted the 739 MHz IF "+status);
+          "QO-100 downlink exceeded the CI-V frequency representation "+status);
+    get(F::satellite_rx_lo).text="9750000000";
+    panel.activate(C::satellite_set_site);
+    panel.poll(utc+86400*31,true,false,false);
+    check(!mode_row(rows,2).cells[2].text.starts_with("Needs converter"),
+          "739 MHz receive IF was rejected by a stock tuning table "+status);
     check(status.find("import a new Gpredict")!=std::string::npos,"missing stale warning");
     panel.select(F::satellite_operation,"scan");
     panel.poll(utc+86400*31,true,false,false);
-    check(!panel.channel()&&status.find("Check converter LOs")!=std::string::npos,
-          "unsupported IF used for survey "+status);
+    check(!panel.channel()&&status.find("Check converter LOs")==std::string::npos,
+          "representable 739 MHz IF was rejected during survey "+status);
     panel.select(F::satellite_target,"auto");
     panel.poll(utc+86400*31+40,true,true,false);
     check(!panel.channel()&&status.find("Select a GEO target")!=std::string::npos&&
@@ -495,8 +500,13 @@ void row_diagnostics() {
     panel.select(F::satellite_rig,"auto");panel.select(F::satellite_power,"0.1");
     panel.select(F::satellite_target,"mode-0");panel.select(F::satellite_operation,"track");
     panel.poll(t,true,false,false);
-    check(!panel.channel()&&!panel.begin_transmit(.1)&&get(F::satellite_status).text.find("below 1%")!=std::string::npos,
-          "silent upward rounding of low power");
+    check(panel.channel()&&panel.effective_watts()==.1&&!panel.begin_transmit(.1)&&
+          get(F::satellite_status).text.find("USB target 1% · 100 mW declared · 500 mW nominal")!=std::string::npos,
+          "low declared power lost tracking, omitted the minimum or keyed without verification");
+    panel.select(F::satellite_power,"0.000001");panel.poll(t,true,false,false);
+    check(panel.effective_watts()==1.e-6&&
+          get(F::satellite_status).text.find("USB target 1% · 1 µW declared")!=std::string::npos,
+          "microwatt declaration displayed as zero or replaced by the nominal 1% power");
     panel.select(F::satellite_place,"Cedar Park TX");
     panel.select(F::satellite_power,"40");
     panel.select(F::satellite_target,"mode-8");
@@ -916,11 +926,13 @@ void geo_availability() {
     panel.poll(t+.25,true,false,false);
     check(!panel.channel()&&!panel.queue_transfer(1,1)&&!ring()&&
           mode_row(rows,2).cells[2].text.starts_with("Needs converter")&&mode_row(rows,2).cells[3].text.ends_with("no IF"),
-          "microwave selection changed IC-7100 tuning limits");
+          "microwave selection bypassed CI-V encoding");
     get(F::satellite_rx_lo).text="10345000000";
     panel.activate(C::satellite_set_site);
     panel.poll(t+.3,true,false,false);
-    check(!ring()&&!panel.queue_transfer(1,1),"one LO supplied both sides of a simulated transfer");
+    check(ring()&&panel.channel()==2400100000.&&panel.queue_transfer(1,1),
+          "representable 2.4 GHz uplink required an unnecessary TX converter");
+    panel.finish_transfer();
     panel.select(F::satellite_list,"mode-2");
     get(F::satellite_tx_lo).text="2256000000";
     panel.activate(C::satellite_set_site);
@@ -1003,23 +1015,80 @@ void geo_equipment() {
     get(F::satellite_tx_lo).text="2230000000";
     panel.activate(C::satellite_set_site);
     panel.select(F::satellite_power,"0.002");
+    panel.select(F::satellite_qo_tx_gain,"40");
+    panel.select(F::satellite_margin,"0");
     panel.poll(t+.5,true,false,false);
-    check(panel.channel()==2400100000.&&panel.effective_watts()==.002&&
-          status.find("operator sets RF power")!=std::string::npos&&status.find("USB target")==std::string::npos,
-          "extended converter IF lost external power declaration "+status);
+    check(panel.effective_watts()==.002&&
+          status.find("USB target 1% · 2 mW declared · 500 mW nominal")!=std::string::npos&&
+          panel.queue_live(t+.5,1,1,{},true)&&panel.pending()->link.effective_watts==.002,
+          "extended IF did not retain the declared output at 1% "+status);
+    panel.finish_transfer();
+    panel.select(F::satellite_power,"0.1");
+    panel.select(F::satellite_qo_tx_gain,"28");
+    panel.poll(t+.6,true,false,false);
+    check(panel.effective_watts()==.1&&status.find("USB target 1% · 100 mW declared")!=std::string::npos&&
+          status.find("1% exceeds modeled target")!=std::string::npos&&
+          panel.queue_live(t+.6,1,1,{},true)&&panel.pending()->link.effective_watts==.1,
+          "minimum control hid a target overrun or prevented a declared low power transfer "+status);
+    panel.finish_transfer();
+    panel.select(F::satellite_qo_tx_gain,"12");
+    panel.select(F::satellite_margin,"13");
+    panel.select(F::satellite_power,"2");
+    panel.poll(t+.7,true,false,false);
+    check(panel.channel()==2400100000.&&panel.effective_watts()&&*panel.effective_watts()>0&&
+          *panel.effective_watts()<=2.&&status.find("USB target")!=std::string::npos&&
+          status.find("operator sets RF power")==std::string::npos,
+          "extended IF bypassed the user's automatic power ceiling "+status);
     get(F::satellite_rx_lo).text="9750000000";
     panel.activate(C::satellite_set_site);
+    panel.select(F::satellite_power,"40");
     panel.poll(t+1,true,false,false);
-    check(!panel.queue_live(t+1,1,1,{},true)&&get(F::satellite_feedback).text.find("converter IF")!=std::string::npos,
-          "unsupported QO-100 RX IF scheduled");
+    check(panel.channel()==2400100000.&&status.find("USB target 6%")!=std::string::npos&&
+          panel.effective_watts()==3.&&panel.queue_live(t+1,1,1,{},true),
+          "739 MHz RX and 170 MHz TX were not automatically controlled "+status);
+    panel.finish_transfer();
+    panel.select(F::satellite_rig,"manual");
+    panel.select(F::satellite_power,"0.002");
+    panel.poll(t+1.2,true,false,false);
+    check(panel.effective_watts()==.002,"manual station power declaration changed");
 }
-void geo_contact() {
+void console_power_handoff() {
+    double wall=1797778800.;
+    matrix_ui::Controller session([]{return false;},[]{return std::optional{Crypto::amateur()};},
+                                  true,{},[&]{return wall;});
+    session.selected(true);
+    const auto& text=session.field(F::matrix_radio_fsk).text;
+    const auto& unit=session.field(F::matrix_radio_fsk_unit).selected;
+    const auto& command=session.field(F::matrix_link_command).text;
+    const auto trip=[&](std::string value) {
+        session.edit(F::matrix_radio_fsk,value);
+        // No poll or wait between typing and taking over the link.
+        session.satellite_page(true);
+        session.select(F::satellite_target,"mode-0");
+        session.select(F::satellite_rig,"manual");
+        session.select(F::satellite_operation,"track");
+        check(unit=="w"&&text=="40","Satellite did not take over the test link");
+        session.satellite_page(false);
+        check(unit=="mw"&&text==value,"Satellite replaced a Console power draft");
+    };
+    trip("17.00");
+    check(command.find("--tx-power 17mW")!=std::string::npos,"restored the previous accepted power");
+    trip("");
+    check(command.find("--tx-power 17mW")!=std::string::npos&&
+          session.field(F::matrix_link_status).text.starts_with("Rejected"),
+          "incomplete Console power authorized a satellite setting");
+    trip("1.7");
+    check(command.find("--tx-power 1.7mW")!=std::string::npos,"new fixed power did not replace prior draft");
+    session.close();
+}
+void geo_contact(bool minimum_power) {
     using namespace std::chrono_literals;
     double wall=1797778800.;
     unsigned devices=0;
     matrix_ui::Controller session([&]{++devices;return false;},[]{return std::optional{Crypto::amateur()};},
                                   true,{},[&]{return wall;});
     session.selected(true);
+    session.edit(F::matrix_radio_fsk,"13");
     session.satellite_page(true);
     session.select(F::satellite_operation,"preview");
     session.select(F::satellite_bands,"microwave");
@@ -1029,6 +1098,12 @@ void geo_contact() {
     session.select(F::satellite_peer,"Amsterdam");
     session.edit(F::satellite_rx_lo,"10345000000");
     session.edit(F::satellite_tx_lo,"2256000000");
+    if(minimum_power) {
+        // This converted station has enough modeled gain for 2 mW.
+        session.select(F::satellite_qo_tx_gain,"40");
+        session.select(F::satellite_qo_rx_gain,"40");
+        session.select(F::satellite_power,"0.002");
+    }
     session.activate(C::satellite_set_site);
     session.select(F::satellite_operation,"track");
     const auto& error=session.field(F::matrix_link_tuned_rf_error).text;
@@ -1037,6 +1112,11 @@ void geo_contact() {
     check(std::stod(session.field(F::matrix_link_carrier).text)==2400100000.&&
           error=="100"&&slew=="0.5"&&status.find("USB target 0%")==std::string::npos,
           "QO-100 carrier or combined motion declaration "+status);
+    if(minimum_power)
+        check(status.find("USB target 1% · 2 mW declared")!=std::string::npos&&
+              session.field(F::matrix_radio_fsk_unit).selected=="w"&&
+              std::stod(session.field(F::matrix_radio_fsk).text)==.002,
+              "minimum control changed the applied Matrix power "+status);
     session.select(F::satellite_qo_reference,"tracked");
     check(error=="250"&&slew=="1.5","stale QO-100 controller profile");
     session.select(F::satellite_qo_reference,"model");
@@ -1054,6 +1134,10 @@ void geo_contact() {
           "Sim 2/2 words · closed")!=std::string::npos,"QO-100 DATA or closure failed "+status);
     session.satellite_page(false);
     check(error=="Auto"&&slew=="preset","QO-100 calibration leaked into the Console");
+    check(session.field(F::matrix_radio_fsk).text=="13"&&
+          session.field(F::matrix_radio_fsk_unit).selected=="mw"&&
+          session.field(F::matrix_link_command).text.find("--tx-power 13mW")!=std::string::npos,
+          "satellite transfer changed the fixed Console power");
     session.close();
 }
 void scheduled_contact(bool automatic,bool reduced=false) {
@@ -1410,6 +1494,10 @@ void application() {
         return c.page==P::matrix_satellite&&(c.field==F::matrix_message_bits||c.command==C::matrix_use_bits_draft);
     }),"binary editor exposed");
     app.select_page(P::console);
+    app.select(control(F::matrix_radio_fsk_unit,P::console),"w");
+    app.edit(control(F::matrix_radio_fsk,P::console),"17");
+    check(app.field(F::matrix_radio_fsk).text=="17"&&app.field(F::matrix_radio_fsk_unit).selected=="w",
+          "non-default Console power fixture not set");
     app.edit(control(F::matrix_message_bits,P::console),"0101010101");
     check(app.field(F::matrix_editor_mode).selected=="bits","Console bit fixture not selected");
     app.select_page(P::matrix_satellite);
@@ -1529,7 +1617,7 @@ void application() {
 int main() {
     try {
         courtesy();scheduled_contact(false,true);
-        places();station_height();geo_availability();geo_equipment();geo_contact();scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();map_coverage_history();global_map_coverage();transient_map_coverage();accelerated_map();simulated_reception();relay_hypotheses();listening_forecast();application();private_file();saved_height();
+        console_power_handoff();places();station_height();geo_availability();geo_equipment();geo_contact(false);geo_contact(true);scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();map_coverage_history();global_map_coverage();transient_map_coverage();accelerated_map();simulated_reception();relay_hypotheses();listening_forecast();application();private_file();saved_height();
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

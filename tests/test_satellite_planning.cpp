@@ -13,16 +13,11 @@ void check(bool ok,const char* why) {
     if(!ok)throw std::runtime_error(why);
 }
 void radio_coverage() {
-    check(ic7100_receive_hz(30000)&&ic7100_receive_hz(199999999)&&
-          ic7100_receive_hz(400000000)&&ic7100_receive_hz(470000000),
-          "IC-7100 RX boundary");
-    for(double hz:{29999.,200000000.,399999999.,470000001.,
-                   std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity()})
-        check(!ic7100_receive_hz(hz),"IC-7100 RX gap");
-    check(ic7100_extended_tx_hz(100000)&&ic7100_extended_tx_hz(12345000)&&
-          ic7100_extended_tx_hz(199999999)&&ic7100_extended_tx_hz(400e6)&&ic7100_extended_tx_hz(470e6)&&
-          !ic7100_extended_tx_hz(99999)&&!ic7100_extended_tx_hz(200e6)&&!ic7100_extended_tx_hz(399999999)&&
-          !ic7100_extended_tx_hz(470000001)&&!ic7100_extended_tx_hz(2400e6),"extended tuning envelope");
+    for(double hz:{1.,29999.,199999999.,200000000.,399999999.,470000001.,739600000.,9999999999.})
+        check(civ_dial_hz(hz),"representable dial was rejected");
+    for(double hz:{-1.,0.,.49,9999999999.5,1e10,1e300,std::numeric_limits<double>::quiet_NaN(),
+                   std::numeric_limits<double>::infinity()})
+        check(!civ_dial_hz(hz)&&!ic7100_power_percent(hz,4),"invalid dial");
     struct Band {double low,high,watts;};
     constexpr std::array bands{
         Band{1800000,1999999,100},Band{3500000,3999999,100},
@@ -33,13 +28,13 @@ void radio_coverage() {
         Band{50000000,54000000,100},Band{144000000,148000000,50},
         Band{430000000,450000000,35}};
     for(const auto& band:bands) {
-        check(ic7100_rated_watts(band.low)==band.watts&&
-              ic7100_rated_watts(band.high)==band.watts,"IC-7100 TX boundary");
-        check(!ic7100_rated_watts(band.low-1)&&!ic7100_rated_watts(band.high+1),
-              "IC-7100 TX band edge");
+        check(amateur_rf_hz(band.low)&&amateur_rf_hz(band.high)&&
+              !amateur_rf_hz(band.low-1)&&!amateur_rf_hz(band.high+1),"nominal amateur filter");
+        for(double hz:{band.low-1,band.low,band.high,band.high+1})
+            check(ic7100_power_scale_watts(hz)==band.watts,"power scale changed at an amateur edge");
     }
     for(double hz:{30e6,100e6,200e6,400e6,420e6,425e6,739.6e6,2400.1e6})
-        check(!ic7100_rated_watts(hz),"IC-7100 TX gap");
+        check(!amateur_rf_hz(hz)&&ic7100_power_percent(hz,4)>0,"extended TX lost power control");
 }
 void power() {
     const auto& vhf=catalog()[0];
@@ -50,7 +45,10 @@ void power() {
     check(uplink_watts(uhf,p,40,0)==3.85&&uplink_watts(uhf,p,.5,0)==.35,"UHF percentage steps");
     p.range_km=600;
     check(uplink_watts(vhf,p,40,0)==.5&&uplink_watts(uhf,p,40,0)==2.8,"near pass");
-    check(uplink_watts(vhf,p,.1,0)==0&&uplink_watts(vhf,p,40,10)==0,"rounded below 1% upward");
+    check(target_drive_watts(vhf,p.range_km,10)<.1&&uplink_watts(vhf,p,40,10)==0&&
+          uplink_watts(vhf,p,.1,0)==.1&&uplink_watts(vhf,p,.1,10)==.1&&
+          ic7100_power_percent(vhf.uplink_hz,.1)==1&&uplink_watts(vhf,p,.002,10)==.002,
+          "minimum setting lost the declared drive or assumed undeclared attenuation");
     p.range_km=1450;
     check(uplink_watts(catalog()[3],p,40,0)==3.5&&uplink_watts(catalog()[4],p,40,0)==.35,
           "AO-7 channel-specific power targets");
@@ -60,10 +58,28 @@ void power() {
         const double requested=i/1000.;
         const double watts=uplink_watts(mode,p,requested,0);
         const auto percent=ic7100_power_percent(mode.uplink_hz,watts);
-        check(watts<=requested&&watts<=4&&percent*ic7100_rated_watts(mode.uplink_hz)/100.==watts,
+        const double step=ic7100_power_scale_watts(mode.uplink_hz)/100.;
+        check(watts<=requested&&watts<=4&&percent>=1&&
+              (requested<step?(percent==1&&watts==requested):
+                  percent*ic7100_power_scale_watts(mode.uplink_hz)/100.==watts),
               "unstable power quantization");
     }
-    check(ic7100_power_percent(2400e6,4)==0&&ic7100_power_percent(145e6,NAN)==0,"unknown dial or limit");
+    for(double invalid:{-1.,0.,std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity()})
+        check(!ic7100_power_percent(145e6,invalid)&&!uplink_watts(vhf,p,invalid,0),
+              "invalid power limit acquired a minimum radio setting");
+    for(double dial:{12345000.,143998450.,170e6,220e6,399999980.,429998450.,470001550.,739600000.}) {
+        const double step=ic7100_power_scale_watts(dial)/100.;
+        for(double limit:{.002,.35,.5,1.,1.1,2.,4.,40.}) {
+            const double output=uplink_watts(vhf,p,limit,0,dial);
+            const auto percent=ic7100_power_percent(dial,output);
+            check(output<=std::min(limit,4.)&&percent>=1&&
+                  (limit<step?(output==limit&&percent==1):
+                      output==percent*ic7100_power_scale_watts(dial)/100.),
+                  "extended dial power ceiling or quantization");
+        }
+        check(uplink_watts(vhf,p,40,10,dial)<uplink_watts(vhf,p,40,0,dial),
+              "extended dial bypassed satellite illumination protection");
+    }
 }
 void doppler() {
     const auto& mode=catalog().front();

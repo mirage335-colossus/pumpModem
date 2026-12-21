@@ -58,6 +58,54 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Satellite tuning and automatic power, 21 December 2026 UTC
+
+The [frequency selection](matrix-satellite.md#choose-a-satellite-frequency-range)
+now applies to nominal catalog modes. These checks supersede the
+stock-dial rejection and extended-frequency power exception in the
+earlier QO-100 record.
+
+- The [link](../tests/test_satellite_link.cpp) and
+  [power](../tests/test_satellite_planning.cpp) checks cover both
+  sidebands, offsets, positive and negative range rates, the 144 and
+  430 MHz lower edges, general coverage, operator ceilings and
+  illumination reductions. A valid positive TX power below the nominal
+  first step now specifies the expected station output at **1%**.
+  The [control calculation](../_ref/satellite/Astra-6.3/ic7100-power.md#station-output-at-the-minimum-setting)
+  keeps those watts in the estimate. Zero and invalid inputs cannot
+  acquire the minimum setting. With a 100 mW declaration, 600 km range
+  and +10 dBi, the planner retains 100 mW at 1% even when it computes
+  a lower target. The same geometry with a 40 W selection still has
+  no available step. The panel test also checks the advisory and an
+  attended transfer forecast above the modeled target.
+- The [transfer fixture](../tests/test_satellite_transfer.cpp) places
+  converter IFs at both edges and samples each trajectory 96 times.
+  Simulated and conditional plans retained the same bounded power
+  through the crossing. A second RS-44 fixture with 30 dB gain kept
+  2 mW (about 3.01 dBm) in both scheduled forecasts. These are
+  constructed station conditions.
+- The [fake CI-V radio](../tests/test_satellite_rig.cpp) accepted a
+  230 MHz RX dial and a 170.1 MHz exciter. It exercised automatic power
+  writes, readback, changed settings, return to RX and restoration.
+  Keyed Doppler updates across 144, 400 and 430 MHz required no power
+  change or VFO exchange. The [monitor](../tests/test_satellite_monitor.cpp)
+  checked the serial worker and preflight. For 1 µW, 2 mW and 100 mW
+  declarations the fake radio accepted raw control 3, keyed, returned
+  to receive and restored its settings after a higher-power request.
+- A [Console handoff](../tests/test_satellite_panel.cpp) immediately
+  after editing 17 mW originally restored 2 mW. Tracking now commits a
+  valid edit before takeover and restores the exact text and units,
+  including incomplete edits without authorizing them. A completed
+  simulated GEO contact also returned the Console to 13 mW. The test
+  repeated this with a 2 mW declaration, 1% USB target and 40 dB
+  gain on each side of the ground station. Both runs delivered two
+  simulated words and closure without opening an audio device.
+
+The native GUI built with the offline boundary checks. All 45 satellite
+and GUI checks, 28 shared contract checks and the additional `gui_fast`
+and `gui_legacy_stations` tests passed. No real radio or RF path was
+exercised. See the [limits of the power scale](../_ref/satellite/Astra-6.3/ic7100-power.md#extended-dials).
+
 ## Attended GEO selection, 21 December 2026 UTC
 
 The [orbit selection](matrix-satellite.md#choose-an-orbit) separates
@@ -115,9 +163,10 @@ contract checks also passed.
   disabled accepted compatible converter IFs and a declared reference,
   rejected the preview and an unsupported IF, and froze the settings while
   queued. Simulated FT4 reception used only the receive converter.
-- [Radio limits](../tests/test_satellite_planning.cpp) check US receive
+- Earlier [radio limits](../tests/test_satellite_planning.cpp) checked US receive
   and transmit band edges and gaps. The [fake CI-V transport](../tests/test_satellite_rig.cpp)
-  checks rejection of unsupported dials before opening the serial port.
+  then checked rejection of unsupported dials before opening the serial port.
+  The tuning update above supersedes these checks.
 - **Historical Auto-target test, superseded by attended GEO selection.**
   A simulation at UTC epoch 1797778800, London to Amsterdam,
   left QO-100 as the only enabled linear relay with **Incl. microwave**.
@@ -130,10 +179,10 @@ contract checks also passed.
 - The [panel](../tests/test_satellite_panel.cpp) and transfer tests
   apply the frequency range to both automatic and pinned targets, retain
   it in history and exclude microwave links under both narrower settings.
-  [Fake radio tests](../tests/test_satellite_rig.cpp) exercise a 2 mW
+  Earlier [fake radio tests](../tests/test_satellite_rig.cpp) exercised a 2 mW
   declaration on an extended frequency, preflight, keying, changed
   settings, release and return to standard power control. The radio
-  received no RF POWER writes during externally managed operation.
+  received no RF POWER writes during that superseded USB policy.
   The [monitor test](../tests/test_satellite_monitor.cpp) repeated
   preflight, simulated keying and release through the serial worker.
 - [Matrix Console](../tests/test_gui_matrix.cpp), [Fast](../tests/test_gui_fast.cpp)

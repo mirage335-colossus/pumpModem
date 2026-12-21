@@ -75,11 +75,13 @@ void microwave_chain() {
     check(!satellite_dials(geo,-150000,s).supported&&!satellite_drive_watts(geo,p,s)&&
           !satellite_coverage_rad(geo,35786,s,-150000),"bare IC-7100 acquired a microwave footprint");
     s.qo100->rx_lo_hz=10345e6;
-    check(!satellite_dials(geo,-150000,s).supported,"receiver LO implied an exciter");
+    check(satellite_dials(geo,-150000,s).supported&&satellite_dials(geo,-150000,s).tx_hz==2400098450.,
+          "representable direct exciter required an LO");
     s.qo100->tx_lo_hz=2256e6;
     const auto dials=satellite_dials(geo,-150000,s);
     check(dials.supported&&dials.rx_hz==144598450&&dials.tx_hz==144098450,"incorrect converted USB dials");
-    check(!satellite_dials(geo,-249000,s).supported,"SSB dial straddled lower TX band edge");
+    const auto edge=satellite_dials(geo,-249000,s);
+    check(edge.supported&&edge.tx_hz==143999450,"USB dial below the nominal 144 MHz edge was rejected");
     check(!satellite_coverage_rad(geo,35786,s,-150000),"converter silently expanded satellite RF range");
     s.bands=SatelliteBands::microwave;
     const auto nominal=satellite_link(geo,p,q,s,-150000.);
@@ -109,21 +111,46 @@ void microwave_chain() {
     check(satellite_drive_watts(geo,p,s)==0,"QO-100 sub-percent drive rounded up");
     s.qo100->tx_gain_db=12;
     s.qo100->tx_lo_hz=2230e6;
-    s.watts=.002;
     const auto extended=satellite_dials(geo,-150000,s);
-    check(extended.supported&&extended.external_power&&satellite_drive_watts(geo,p,s,-150000)==.002,
-          "extended exciter quantized operator-managed power");
+    check(extended.supported&&extended.tx_hz==170098450&&satellite_drive_watts(geo,p,s,-150000)==3.,
+          "extended exciter escaped the illumination ceiling");
+    s.watts=1.25;
+    check(satellite_drive_watts(geo,p,s,-150000)==1.,"extended exciter exceeded the lower user limit");
+    s.watts=.002;
+    const auto declared=satellite_link(geo,p,q,s,-150000);
+    auto manual=s;manual.automatic_power=false;
+    check(declared.effective_watts==.002&&
+          declared.cn0_db_hz==satellite_link(geo,p,q,manual,-150000).cn0_db_hz&&
+          std::abs(declared.inputs.transmit_dbm-10*std::log10(2.))<1.e-10,
+          "minimum USB control inflated the declared 2 mW link budget");
     s.bands=SatelliteBands::amateur;
-    check(!satellite_dials(geo,-150000,s).supported&&!satellite_drive_watts(geo,p,s,-150000),
-          "stock exciter acquired an extended band");
+    s.watts=40;
+    check(satellite_dials(geo,-150000,s).supported&&!satellite_drive_watts(geo,p,s,-150000),
+          "nominal RF filter was confused with CI-V encoding");
     auto custom=mode(44909);
-    custom.uplink_hz=12345000;
-    check(!satellite_in_bands(custom,0,s.bands)&&!satellite_dials(custom,0,s).supported,
-          "amateur range accepted an extended uplink");
-    s.bands=SatelliteBands::extended;
-    check(satellite_in_bands(custom,0,s.bands)&&satellite_dials(custom,0,s).supported&&
-          satellite_drive_watts(custom,p,s)==.002&&!satellite_in_bands(geo,0,s.bands),
-          "extended HF/VHF/UHF profile failed");
+    for(double hz:{12345000.,143999000.,220e6,399999900.,475e6}) {
+        custom.uplink_hz=hz;
+        check(!satellite_in_bands(custom,s.bands)&&satellite_dials(custom,0,s).supported,
+              "nominal amateur filter disabled the general-coverage dial");
+        auto general=s;
+        general.bands=SatelliteBands::extended;
+        const auto output=satellite_drive_watts(custom,p,general);
+        check(satellite_in_bands(custom,general.bands)&&output>0&&output<=4&&
+              !satellite_in_bands(geo,general.bands),"general-coverage planning");
+    }
+    // Either side of the signal can cross the edge. The selected satellite
+    // remains in the nominal RF profile throughout the pass.
+    for(double hz:{144e6,430e6})for(bool inverting:{false,true}) {
+        custom.uplink_hz=custom.downlink_hz=hz;
+        custom.inverting=inverting;
+        for(double velocity:{-7.,0.,7.}) {
+            const auto d=satellite_dials(custom,0,s,velocity);
+            auto pos=p;pos.range_rate_km_s=velocity;
+            check(d.supported&&satellite_drive_watts(custom,pos,s)>0&&
+                  satellite_drive_watts(custom,pos,s,-1000)>0&&satellite_drive_watts(custom,pos,s,1000)>0,
+                  "Doppler or SSB offset turned a selected RF pair into a no-fit");
+        }
+    }
     s.bands=SatelliteBands::amateur;
     s.watts=40;
     const auto& rs=mode(44909);

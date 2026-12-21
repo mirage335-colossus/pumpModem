@@ -49,15 +49,13 @@ satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::
     return satellite::relay_budget(mode,up,down,signal,rx,settings.noise,settings.health,settings.relay_model);
 }
 }
-bool satellite_in_bands(const satellite::Mode& mode,double offset,SatelliteBands bands) {
+bool satellite_in_bands(const satellite::Mode& mode,SatelliteBands bands) {
     const auto included=[bands](double hz) {
         if(!(std::isfinite(hz)&&hz>0))return false;
-        if(bands==SatelliteBands::amateur)return satellite::ic7100_rated_watts(hz)>0;
-        if(bands==SatelliteBands::extended)return satellite::ic7100_extended_tx_hz(hz);
-        return satellite::ic7100_extended_tx_hz(hz)||hz>=1e9;
+        if(bands==SatelliteBands::amateur)return satellite::amateur_rf_hz(hz);
+        return bands==SatelliteBands::microwave||hz<1e9;
     };
-    return included(mode.downlink_hz+(mode.inverting?-offset:offset))&&
-           (mode.receive_only()||included(mode.uplink_hz+offset));
+    return included(mode.downlink_hz)&&(mode.receive_only()||included(mode.uplink_hz));
 }
 SatelliteDials satellite_dials(const satellite::Mode& mode,double offset,const SatelliteSettings& settings,
                                double rate) {
@@ -67,24 +65,16 @@ SatelliteDials satellite_dials(const satellite::Mode& mode,double offset,const S
     const double tx=(mode.uplink_hz+offset)/q-(chain?chain->tx_lo_hz:0.);
     const double rx_dial=std::round(rx-matrix::grid_center_hz);
     const double tx_dial=mode.receive_only()?0.:std::round(tx+(mode.inverting?1:-1)*matrix::grid_center_hz);
-    // A tunable dial alone is insufficient when the audio offset puts
-    // the actual signal across a band edge. RX-only needs no TX range.
-    const bool external=!mode.receive_only()&&
-        (!satellite::ic7100_rated_watts(tx_dial)||!satellite::ic7100_rated_watts(tx));
-    const bool tx_ok=!external||(settings.bands!=SatelliteBands::amateur&&
-        satellite::ic7100_extended_tx_hz(tx_dial)&&satellite::ic7100_extended_tx_hz(tx));
-    return {rx_dial,tx_dial,tx_ok&&satellite::ic7100_receive_hz(rx_dial)&&satellite::ic7100_receive_hz(rx),
-            external};
+    return {rx_dial,tx_dial,q>0&&std::isfinite(q)&&satellite::civ_dial_hz(rx_dial)&&
+            (mode.receive_only()||satellite::civ_dial_hz(tx_dial))};
 }
 double satellite_drive_watts(const satellite::Mode& mode,const satellite::Position& up,
                              const SatelliteSettings& settings,double offset) {
     if(!settings.automatic_power)return settings.watts;
     const auto dials=satellite_dials(mode,offset,settings,up.range_rate_km_s);
-    if(!dials.supported||mode.receive_only()||!satellite_in_bands(mode,offset,settings.bands))return 0;
-    if(dials.external_power)return settings.watts;
+    if(!dials.supported||mode.receive_only()||!satellite_in_bands(mode,settings.bands))return 0;
     const auto gain=mode.norad==43700&&settings.qo100?settings.qo100->tx_gain_db:settings.gain_db;
-    const auto limit=satellite::uplink_watts(mode,up,settings.watts,gain);
-    return satellite::ic7100_power_percent(dials.tx_hz,limit)*satellite::ic7100_rated_watts(dials.tx_hz)/100.;
+    return satellite::uplink_watts(mode,up,settings.watts,gain,dials.tx_hz);
 }
 satellite::RelayBudget satellite_budget(const satellite::Mode& mode,const satellite::Position& up,
                     const satellite::Position& down,SatelliteSettings settings) {
@@ -154,7 +144,7 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
 }
 double satellite_coverage_rad(const satellite::Mode& mode,double altitude_km,
                               SatelliteSettings settings,double offset) {
-    if(mode.receive_only()||!satellite_in_bands(mode,offset,settings.bands)||
+    if(mode.receive_only()||!satellite_in_bands(mode,settings.bands)||
        !(std::abs(offset)<mode.bandwidth_hz*.5)||
        !(altitude_km>0&&altitude_km<=100000.)||!settings.health.relay)return 0;
 

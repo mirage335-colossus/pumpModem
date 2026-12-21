@@ -155,7 +155,6 @@ private:
     void target_options();
     bool eligible(std::size_t index) const;
     std::string leo_target_="auto";
-    bool external_power_=false;
     SatelliteSettings settings() const;
     satellite::RelayModel relay_model() const;
     void update_relay_model(double utc);
