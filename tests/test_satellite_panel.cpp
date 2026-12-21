@@ -304,7 +304,52 @@ const ui::Control& action(C command,P page=P::matrix_satellite) {
     for(const auto& c:ui::console_screen())if(c.command==command&&c.page==page)return c;
     throw std::runtime_error("action not found");
 }
-void scheduled_contact(bool automatic) {
+void courtesy() {
+    using Power=matrix::AveragePower;
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    const auto elements=builtin_elements().at(44909);
+    const double t=Orbit(elements.line1,elements.line2).epoch_utc()+50;
+    get(F::matrix_source).selected="live";
+    panel.poll(t,true,false,false);
+    panel.select(F::satellite_place,"Cedar Park TX");
+    panel.select(F::satellite_rig,"manual");
+    panel.select(F::satellite_target,"mode-0");
+    panel.select(F::satellite_operation,"track");
+    panel.select(F::satellite_list,"mode-3"); // AO-7 A disabled as a target
+    panel.select(F::satellite_list,"mode-6"); // FO-29 disabled as a target
+    auto& status=get(F::satellite_status).text;
+    panel.poll(t,true,false,false);
+    check(status.find("Auto · 100%")!=std::string::npos,"unrelated RF attenuated "+status);
+    get(F::satellite_offset).text="-15000";
+    panel.activate(C::satellite_set_site);
+    panel.poll(t,true,false,false);
+    check(status.find("Auto · 20% · AO-7 A")!=std::string::npos&&panel.begin_transmit(40),
+          "disabled overlapping uplink missed or blocked "+status);
+    const auto stream=panel.transmit_power();
+    check(stream.current()==Power::voice,"missing live courtesy");
+    panel.stop(); // A still-playing satellite stream can outlive the visible tab.
+    panel.update_transmit_power(t+4950);
+    check(stream.current()==Power::full,"courtesy did not clear after setting");
+    panel.update_transmit_power(1797730500.); // both AO-7 and FO-29 visible
+    check(stream.current()==Power::voice,"multiple sensitive satellites compounded reduction");
+    panel.end_transmit();
+    check(!panel.transmit_power().enabled()&&stream.current()==Power::voice,"control leaked or reset prematurely");
+    panel.select(F::satellite_operation,"preview");
+    panel.poll(t,true,false,false);
+    check(!panel.channel()&&status.find("manual TX frequency unknown")!=std::string::npos&&
+          panel.begin_transmit(40)&&panel.transmit_power().current()==Power::voice,
+          "untracked manual TX ignored a sensitive satellite in view "+status);
+    panel.update_transmit_power(t+4950);
+    check(panel.transmit_power().current()==Power::full,"manual TX reduced with no sensitive satellite in view");
+    panel.end_transmit();
+    for(const auto& [value,level]:{std::pair{"10",Power::tenth},{"50",Power::half},{"100",Power::full}}) {
+        check(panel.select(F::satellite_courtesy,value)&&panel.transmit_power().current()==level,
+              "manual courtesy not respected");
+    }
+}
+void scheduled_contact(bool automatic,bool reduced=false) {
     using namespace std::chrono_literals;
     // Keep this clock independent of the host date, USB and wall-clock jitter.
     double wall=1797778800;
@@ -319,6 +364,7 @@ void scheduled_contact(bool automatic) {
     session.select(F::satellite_target,"mode-0");
     session.select(F::satellite_gain,automatic?"0":"18");
     session.select(F::satellite_margin,automatic?"13":"8");
+    if(reduced)session.select(F::satellite_courtesy,"10");
     session.select(F::satellite_speed,"1000");
     session.edit(F::matrix_message_text,"Hi");
     session.select(F::satellite_peer,"Sydney");
@@ -338,6 +384,7 @@ void scheduled_contact(bool automatic) {
     session.select(F::satellite_operation,"preview");
     session.activate(C::matrix_run_operation);
     check(report().find("Waiting for shared pass")!=std::string::npos,"no second wait "+report());
+    if(reduced)check(report().find("TX courtesy 10%")!=std::string::npos,"queued TX lost courtesy "+report());
     for(int tick=0;tick<120&&session.command_label(C::matrix_run_operation)=="Scheduled";++tick) {
         wall+=.25;session.poll(true);
     }
@@ -604,11 +651,13 @@ void application() {
     app.select(control(F::satellite_health),"stressed");
     check(app.field(F::satellite_health).selected=="stressed","spacecraft scenario change failed");
     app.select(control(F::satellite_health),"reference");
-    for(auto f:{F::satellite_gain,F::satellite_power,F::satellite_margin,F::satellite_noise})
+    for(auto f:{F::satellite_gain,F::satellite_power,F::satellite_margin,F::satellite_noise,F::satellite_courtesy})
         check(control(f).kind==ui::Kind::choice&&!app.field(f).options.empty(),"missing satellite dropdown");
     check(app.field(F::satellite_gain).selected=="0"&&app.field(F::satellite_power).selected=="40"&&
           app.field(F::satellite_margin).selected=="13"&&app.field(F::satellite_noise).selected=="typical",
           "wrong satellite link defaults");
+    check(app.field(F::satellite_courtesy).selected=="auto"&&app.field(F::satellite_courtesy).options.size()==4,
+          "missing average-power presets");
     const auto directory=app.field(F::satellite_directory).text;
     check(control(F::satellite_directory).read_only&&directory==display_prediction_directory()&&
           directory.ends_with("/satellites-predictions"),"predictions directory missing");
@@ -684,6 +733,7 @@ void application() {
 }
 int main() {
     try {
+        courtesy();scheduled_contact(false,true);
         places();scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();accelerated_map();simulated_reception();listening_forecast();application();private_file();
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

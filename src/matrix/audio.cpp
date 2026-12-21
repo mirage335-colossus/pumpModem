@@ -13,6 +13,7 @@
 #include "message_train.hpp"
 #include "observation.hpp"
 #include "pilot_tuner.hpp"
+#include "power_envelope.hpp"
 #include "search_fft.hpp"
 #include "tone_observation.hpp"
 #include "tone_transition.hpp"
@@ -1301,7 +1302,8 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                      float amplitude, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
                      const PlaybackProgress& observe_progress, double playback_gain,
                      unsigned inter_message_quiet_slots, bool noise, const ObservePlaybackFhss& observe_fhss,
-                     const std::optional<CarrierSettings>& carrier = {}, bool calibrated = false) {
+                     const std::optional<CarrierSettings>& carrier = {}, bool calibrated = false,
+                     TransmitPower courtesy = {}) {
     profile.validate();
     const bool use_utc = profile.address_mode == AddressMode::utc;
     if (!noise) {
@@ -1314,6 +1316,7 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     if (!std::isfinite(amplitude) || amplitude <= 0 || amplitude > 1)
         throw Error("Matrix transmit amplitude must be in (0, 1]");
     std::vector<std::optional<AudioWaveform>> waveforms;
+    std::vector<std::uint8_t> phases;
     // Only the current word is retained for unbounded playback. Its single-use
     // key cannot be reused by a later session, even if the clock rolls back.
     const bool streamed = !noise && payloads.size() > max_transmit_words;
@@ -1321,6 +1324,7 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     const auto reservation_fingerprint = reservation_owner ? transmit_reservation_fingerprint(key) : Bytes{};
     const auto prepared_words = noise || streamed ? std::size_t{1} : payloads.size();
     waveforms.reserve(prepared_words);
+    if (courtesy.enabled()) phases.reserve(prepared_words);
     std::optional<std::uint64_t> opening;
     std::uint64_t prepared_address = ordinal;
     std::optional<PlaybackMonitor> monitor;
@@ -1347,14 +1351,17 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
             if (!calibrated) data_gain = amplitude / (1 + playback_carrier->peak());
         }
         waveforms.clear();
+        phases.clear();
         tone_context.emplace(profile, key, address, opening_address, payloads, noise);
         for (std::size_t i = 0; i < prepared_words; ++i) {
             if (stop.stop_requested()) throw Error("Matrix transmission stopped");
             if (!noise && payloads[i] == quiet_transmit_slot) {
                 waveforms.emplace_back(std::nullopt);
+                if (courtesy.enabled()) phases.push_back(0);
                 continue;
             }
             const auto word = tone_context->prepare(i);
+            if (courtesy.enabled()) phases.push_back(word.schedule.tones.front().phase_quarters);
             const auto carrier_frame = profile.fhss.enabled() || profile.smooth_tones()
                 ? detail::pcm_frame_at_iq(profile, profile.word_offset(address, i)) : 0;
             waveforms.emplace_back(std::in_place, profile, word.schedule, word.payload,
@@ -1373,6 +1380,7 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     if (!use_utc) { prepare(ordinal); publish_schedule(); }
     std::size_t word_index = 0;
     std::size_t word_cursor = 0;
+    detail::PlaybackPower playback(courtesy, audio_sample_rate);
     audio::playback(audio_sample_rate, std::string(device),
         [&](std::span<float> output) {
             if (stop.stop_requested()) return std::size_t{0};
@@ -1398,6 +1406,7 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                         waveforms.front().reset();
                     } else {
                         const auto word = tone_context->prepare(word_index);
+                        if (courtesy.enabled()) phases.front() = word.schedule.tones.front().phase_quarters;
                         const auto carrier_frame = profile.fhss.enabled() || profile.smooth_tones()
                             ? detail::pcm_frame_at_iq(profile, profile.word_offset(prepared_address, word_index)) : 0;
                         waveforms.front().emplace(profile, word.schedule, word.payload, static_cast<float>(data_gain),
@@ -1424,6 +1433,13 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
                         destination[i] += static_cast<float>(gain * playback_carrier->sample(first + position));
                     }
                 }
+                playback.refresh();
+                if (waveform && playback.active()) {
+                    const detail::PowerEnvelope envelope(courtesy.envelope(), phases[noise || streamed ? 0 : word_index]);
+                    for (std::size_t i = 0; i < count; ++i)
+                        destination[i] *= static_cast<float>(playback.mix(envelope.gain(word_cursor + i, word_frames), i));
+                }
+                playback.advance(count);
                 produced += count;
                 word_cursor += count;
                 if (word_cursor == word_frames) {
@@ -1459,9 +1475,11 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               float amplitude, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
               const PlaybackProgress& observe_progress, double playback_gain, unsigned inter_message_quiet_slots,
-              const ObservePlaybackFhss& observe_fhss, const std::optional<CarrierSettings>& carrier) {
+              const ObservePlaybackFhss& observe_fhss, const std::optional<CarrierSettings>& carrier,
+              TransmitPower courtesy) {
     transmit_direct(profile, key, ordinal, payloads, device, amplitude, stop, observe,
-                    observe_tone, observe_progress, playback_gain, inter_message_quiet_slots, false, observe_fhss, carrier);
+                    observe_tone, observe_progress, playback_gain, inter_message_quiet_slots, false, observe_fhss,
+                    carrier, false, courtesy);
 }
 
 namespace {
@@ -1564,7 +1582,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
                          const RadioPower& power, RadioDriveReport& report, std::stop_token stop,
                          const Observe& observe, const ObserveTone& observe_tone, const PlaybackProgress& observe_progress,
                          double playback_gain, unsigned inter_message_quiet_slots, bool noise,
-                         const ObservePlaybackFhss& observe_fhss) {
+                         const ObservePlaybackFhss& observe_fhss, TransmitPower courtesy) {
     profile.validate();
     report = {};
     report.calibrated_pep_watts = power.calibrated_pep_watts;
@@ -1619,7 +1637,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         transmit_direct(profile, key, ordinal, noise ? std::span<const std::uint16_t>{} : payloads, device,
                         static_cast<float>(std::sqrt(power.fsk_watts / power.calibrated_pep_watts)),
                         stop, observe, observe_tone, observe_progress, playback_gain, inter_message_quiet_slots,
-                        noise, observe_fhss, carrier, true);
+                        noise, observe_fhss, carrier, true, courtesy);
         report.supported = true;
         return;
     }
@@ -1653,7 +1671,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         report.status = "Modeled constant-envelope Matrix Sub9 FSK fits the calibrated PEP reference.";
         transmit_direct(profile, key, ordinal, noise ? std::span<const std::uint16_t>{} : payloads,
                         device, static_cast<float>(peak), stop, observe, observe_tone,
-                        observe_progress, playback_gain, inter_message_quiet_slots, noise, observe_fhss);
+                        observe_progress, playback_gain, inter_message_quiet_slots, noise, observe_fhss, {}, false, courtesy);
         report.supported = true;
         return;
     }
@@ -1697,7 +1715,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         report.supported = true;
         transmit_direct(profile, key, ordinal, noise ? std::span<const std::uint16_t>{} : payloads,
                         device, static_cast<float>(peak), stop, observe, observe_tone,
-                        observe_progress, playback_gain, inter_message_quiet_slots, noise, observe_fhss);
+                        observe_progress, playback_gain, inter_message_quiet_slots, noise, observe_fhss, {}, false, courtesy);
         return;
     }
     const double cover_ratio = power.cover_watts / power.fsk_watts;
@@ -1758,8 +1776,13 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     // the next. The disposable key, address calendar and cover filter all
     // belong to the stream, never to a slab.
     struct Slab {
+        struct EnvelopeWord {
+            std::size_t start, size;
+            std::uint8_t phase;
+        };
         std::vector<Sample> iq;
         std::vector<std::uint16_t> long_cell_ids;
+        std::vector<EnvelopeWord> envelopes;
         std::uint64_t samples = 0;
     };
     Slab current, next;
@@ -1798,6 +1821,12 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     const auto schedule_for = [&](std::size_t word) {
         return detail::transmission_word_schedule(profile, key, prepared_address, first_word + word, prepared_opening);
     };
+    const auto remember_envelope = [&](std::size_t i, std::uint64_t address, const Schedule& schedule) {
+        if (courtesy.enabled()) {
+            next.envelopes.push_back({lead + static_cast<std::size_t>(profile.word_offset(address, i)),
+                profile.word_samples(address + i * profile.address_step()), schedule.tones.front().phase_quarters});
+        }
+    };
     auto& iq = next.iq;
     auto& long_cell_ids = next.long_cell_ids;
     const auto fill_regular = [&](std::uint64_t address) {
@@ -1807,6 +1836,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             if (stop.stop_requested()) throw Error("Matrix calibrated transmission stopped");
             if (payloads[i] == quiet_transmit_slot) continue;
             const auto word = tone_context.prepare(first_word + i);
+            remember_envelope(i, address, word.schedule);
             const auto offset = static_cast<std::size_t>(profile.word_offset(address, i));
             modulate_into(profile, word.schedule, word.payload, data.subspan(offset, profile.word_samples(word.schedule.ordinal)),
                           1.f, word.adjacent);
@@ -1856,6 +1886,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             // radio reconstruction measurement quiet at this address.
             if (payloads[word] == quiet_transmit_slot) continue;
             const auto schedule = schedule_for(word);
+            remember_envelope(word, prepared_address + first_word * profile.address_step(), schedule);
             const auto data = payload(word);
             for (std::size_t tone = 0; tone < profile.tone_count(); ++tone) {
                 const auto& scheduled_tone = schedule.tones[tone];
@@ -1885,6 +1916,8 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
             data_sample_count = static_cast<std::size_t>(samples);
         }
         if (power.helper) prepare_helper(result);
+        next.envelopes.clear();
+        if (courtesy.enabled()) next.envelopes.reserve(payloads.size());
         iq.assign(power.helper ? helper_iq.size() : long_hold ? stored_data_samples : data_sample_count, Sample{});
         long_cell_ids.assign(long_cell_count, 0);
         if (long_hold) fill_long();
@@ -1972,6 +2005,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     audio::Resampler imag(profile.iq_rate(), audio_sample_rate);
     const double phase_step = 2 * std::numbers::pi * profile.transmit_audio_center_hz() / audio_sample_rate;
     const double drive = std::sqrt(.5) / std::sqrt(power.calibrated_pep_watts);
+    detail::PlaybackPower playback(courtesy, profile.iq_rate_hz());
     audio::playback(audio_sample_rate, std::string(device),
         [&](std::span<float> output) {
             if (!monitor) throw Error("Matrix audio playback did not report its negotiated format");
@@ -1985,6 +2019,14 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
                     source_index = 0;
                 }
                 const auto count = std::min<std::size_t>(4096, current.samples - source_index);
+                // Each slab carries the schedule used to create it. The
+                // lookahead worker may be preparing the following slab.
+                auto entry = current.envelopes.end();
+                if (courtesy.enabled()) {
+                    entry = std::upper_bound(current.envelopes.begin(), current.envelopes.end(), source_index,
+                        [](std::uint64_t index, const auto& word) { return index < word.start; });
+                    if (entry != current.envelopes.begin()) --entry;
+                }
                 for (std::size_t i = 0; i < count; ++i) {
                     const auto index = source_index + i;
                     const auto stored = long_hold
@@ -1994,6 +2036,28 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
                     real_input[i] = current.iq[stored].real();
                     imag_input[i] = current.iq[stored].imag();
                 }
+                playback.refresh();
+                if (playback.active()) {
+                    for (std::size_t i = 0; i < count;) {
+                        const auto index = source_index + i;
+                        while (entry != current.envelopes.end() && index >= entry->start + entry->size)
+                            ++entry;
+                        const bool in_word = entry != current.envelopes.end() && index >= entry->start;
+                        const auto limit = entry == current.envelopes.end() ? source_index + count :
+                            in_word ? entry->start + entry->size : entry->start;
+                        const auto n = static_cast<std::size_t>(std::min<std::uint64_t>(count - i, limit - index));
+                        const detail::PowerEnvelope envelope(courtesy.envelope(), in_word ? entry->phase : 0);
+                        for (std::size_t j = 0; j < n; ++j) {
+                            const auto gain = static_cast<float>(in_word ?
+                                envelope.gain(double(index - entry->start + j), double(entry->size)) :
+                                envelope.gain(0, 1));
+                            const auto mixed = static_cast<float>(playback.mix(gain, i+j));
+                            real_input[i+j] *= mixed;
+                            imag_input[i+j] *= mixed;
+                        }
+                        i += n;
+                    }
+                }
                 const bool end = !noise && source_index + count == current.samples;
                 const auto rp = real.process(std::span(real_input).first(count), std::span(real_output).first(
                     std::min(real_output.size(), output.size() - produced)), end);
@@ -2001,6 +2065,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
                     std::min(imag_output.size(), output.size() - produced)), end);
                 if (rp.consumed != ip.consumed || rp.produced != ip.produced)
                     throw Error("Matrix transmit interpolator lost I/Q alignment");
+                playback.advance(rp.consumed);
                 source_index += rp.consumed;
                 for (std::size_t i = 0; i < rp.produced; ++i) {
                     // Independent finite preflights cannot see a slab join.
@@ -2050,22 +2115,25 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               const RadioPower& power, RadioDriveReport& report, std::stop_token stop,
               const Observe& observe, const ObserveTone& observe_tone, const PlaybackProgress& observe_progress,
-              double playback_gain, unsigned inter_message_quiet_slots, const ObservePlaybackFhss& observe_fhss) {
+              double playback_gain, unsigned inter_message_quiet_slots, const ObservePlaybackFhss& observe_fhss,
+              TransmitPower courtesy) {
     transmit_calibrated(profile, key, ordinal, payloads, device, power, report, stop, observe,
-                        observe_tone, observe_progress, playback_gain, inter_message_quiet_slots, false, observe_fhss);
+                        observe_tone, observe_progress, playback_gain, inter_message_quiet_slots, false, observe_fhss,
+                        courtesy);
 }
 
 void transmit_noise(const Profile& profile, std::string_view device, float amplitude,
                     const std::optional<RadioPower>& power, RadioDriveReport& report, std::stop_token stop,
                     const Observe& observe, const ObserveTone& observe_tone,
                     const PlaybackProgress& observe_progress, double playback_gain,
-                    const ObservePlaybackFhss& observe_fhss, const std::optional<CarrierSettings>& carrier) {
+                    const ObservePlaybackFhss& observe_fhss, const std::optional<CarrierSettings>& carrier,
+                    TransmitPower courtesy) {
     if (!stop.stop_possible()) throw Error("Matrix noise transmission needs a stop control");
     if (stop.stop_requested()) return;
     profile.validate();
     if (!power) {
         transmit_direct(profile, Crypto::temporary(), 0, {}, device, amplitude, stop, observe, observe_tone,
-                        observe_progress, playback_gain, 0, true, observe_fhss, carrier);
+                        observe_progress, playback_gain, 0, true, observe_fhss, carrier, false, courtesy);
         return;
     }
     auto calibrated = *power;
@@ -2076,7 +2144,7 @@ void transmit_noise(const Profile& profile, std::string_view device, float ampli
         const auto key = Crypto::temporary();
         const std::array first{detail::noise_word(key, 0)};
         transmit_calibrated(profile, key, 0, first, device, calibrated, report, stop, observe, observe_tone,
-                            observe_progress, playback_gain, 0, true, observe_fhss);
+                            observe_progress, playback_gain, 0, true, observe_fhss, courtesy);
         return;
     }
 
@@ -2095,7 +2163,7 @@ void transmit_noise(const Profile& profile, std::string_view device, float ampli
     // source and monitor derive random words from the absolute index.
     const std::vector<std::uint16_t> words(count);
     transmit_calibrated(profile, key, 0, words, device, calibrated, report, stop, observe, observe_tone,
-                        observe_progress, playback_gain, 0, true, observe_fhss);
+                        observe_progress, playback_gain, 0, true, observe_fhss, courtesy);
 }
 
 } // namespace datapump::matrix

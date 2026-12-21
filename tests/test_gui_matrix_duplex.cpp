@@ -29,6 +29,7 @@ using F = ui::Field;
 using C = ui::Command;
 
 std::atomic<unsigned> capture_opens{}, capture_active{}, output_attempts{};
+std::atomic<double> initial_energy{};
 std::atomic<bool> capture_overlap{}, fail_output{}, output_open{}, test_survey{};
 bool finish_output{}, feed_peer{}, fail_capture{};
 std::mutex fixture_mutex;
@@ -111,7 +112,11 @@ void playback(std::uint32_t rate, const std::string&, const PlaybackCallback& ne
     detail::UtcPlaybackScope utc_scope(true);
     if (on_format) on_format(format);
     std::array<float, 4096> samples{};
-    if (!next(samples)) return;
+    const auto frames=next(samples);
+    if (!frames) return;
+    double energy=0;
+    for(std::size_t i=0;i<frames;++i)energy+=double(samples[i])*samples[i];
+    initial_energy=energy;
     output_open = true;
     fixture_changed.notify_all();
     // Keep the output owner open while the independent input stream delivers
@@ -376,16 +381,21 @@ int main(int argc,char** argv) {
             feed_peer=false;
         }
         test_survey=true;
-        datapump::gui::matrix_ui::Controller handoff([] {return true;},[key]{return key;});
+        datapump::gui::matrix_ui::Controller handoff([] {return true;},[key]{return key;},false,{},
+                                                     []{return 1797690692.;});
         handoff.selected(true);
         handoff.select(F::matrix_link_preset,"acoustic");
         handoff.select(F::satellite_rig,"manual");
+        double console_energy=0;
         enum class Action { leave, opt_out, stay };
         for(auto action:{Action::leave,Action::opt_out,Action::stay}) {
             wait_for(handoff,[&]{return handoff.listening()&&handoff.enabled(C::matrix_transmit_noise);},
                      "handoff live input did not open");
             handoff.activate(C::matrix_transmit_noise);
             wait_for(handoff,[&]{return output_open.load();},"handoff TX unavailable");
+            if(action==Action::leave)console_energy=initial_energy;
+            require(console_energy>0&&std::abs(initial_energy/console_energy-1.)<.08,
+                    "Satellite control leaked into new Console output");
             handoff.satellite_page(true);
             require(handoff.transmitting()&&!capture_active&&handoff.field(F::satellite_operation).selected=="preview",
                     "entering Satellite disturbed TX");
@@ -395,7 +405,25 @@ int main(int argc,char** argv) {
             wait_for(handoff,[&]{return handoff.listening()&&!handoff.transmitting();},"handoff did not reopen audio");
             require(handoff.field(F::satellite_operation).selected==(action==Action::stay?"listen":"preview"),
                     "deferred passive start lost or applied after cancellation");
-            if(action==Action::opt_out)handoff.satellite_page(false);
+            if(action==Action::opt_out) {
+                // Manual preview has no guaranteed TX band. AO-7 is up
+                // at Cedar Park and should affect only the Satellite TX.
+                handoff.select(F::satellite_place,"Cedar Park TX");
+                handoff.poll(true);
+                for(const auto& [choice,fraction]:{std::pair{"auto",.2},{"10",.1}}) {
+                    handoff.select(F::satellite_courtesy,choice);
+                    wait_for(handoff,[&]{return handoff.enabled(C::matrix_transmit_noise);},
+                             "manual Satellite TX unavailable");
+                    handoff.activate(C::matrix_transmit_noise);
+                    wait_for(handoff,[&]{return output_open.load();},"Satellite noise did not reach audio");
+                    require(std::abs(initial_energy/console_energy/fraction-1.)<.15,
+                            "Satellite courtesy did not reach controller playback");
+                    handoff.activate(C::matrix_cancel);
+                    wait_for(handoff,[&]{return handoff.listening()&&!handoff.transmitting();},
+                             "manual Satellite noise did not release playback");
+                }
+                handoff.satellite_page(false);
+            }
         }
         // An automatic request from a passive profile with no powered
         // split must preserve the input and must not start playback.

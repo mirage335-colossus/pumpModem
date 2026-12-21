@@ -270,22 +270,24 @@ void add_satellite_screen(std::vector<Control>& controls) {
     add(list,{545,76,408,272});
     setting(Kind::text,F::satellite_latitude,{953,76,123,28},"Latitude °");
     setting(Kind::text,F::satellite_longitude,{1076,76,124,28},"East lon. °");
-    setting(Kind::text,F::satellite_altitude,{953,129,123,28},"Height m");
-    setting(Kind::text,F::satellite_offset,{1076,129,124,28},"Uplink Δ Hz",
+    setting(Kind::text,F::satellite_altitude,{953,123,123,28},"Height m");
+    setting(Kind::text,F::satellite_offset,{1076,123,124,28},"Uplink Δ Hz",
         "Offset from passband center in the spacecraft frame. Auto uses the digital segment on QO-100 and center elsewhere.");
-    setting(Kind::text,F::satellite_rx_lo,{953,182,123,28},"QO RX LO Hz",
+    setting(Kind::text,F::satellite_rx_lo,{953,170,123,28},"QO RX LO Hz",
         "Low-side downconverter oscillator. Zero uses direct microwave RF.");
-    setting(Kind::text,F::satellite_tx_lo,{1076,182,124,28},"QO TX LO Hz",
+    setting(Kind::text,F::satellite_tx_lo,{1076,170,124,28},"QO TX LO Hz",
         "Low-side upconverter oscillator. Zero uses direct microwave RF.");
-    setting(Kind::choice,F::satellite_radius,{953,235,123,28},"Site radius",
+    setting(Kind::choice,F::satellite_radius,{953,217,123,28},"Site radius",
         "Position uncertainty in miles. The point represents 5 miles. Listen only visits extra frequency windows when needed.");
-    setting(Kind::choice,F::satellite_speed,{1076,235,124,28},"Sim speed",
+    setting(Kind::choice,F::satellite_speed,{1076,217,124,28},"Sim speed",
         "Target speed of the satellite clock. Listening advances only as fast as the receiver can process the audio.");
-    button(C::satellite_set_site,{953,281,123,28},"Apply station",
+    setting(Kind::choice,F::satellite_courtesy,{953,264,247,28},"Average power courtesy",
+        "Satellite TX only. Auto uses 20% average drive when AO-7, AO-73 or FO-29 could receive this uplink, including disabled targets. Otherwise 100%. Check actual RF and return level.");
+    button(C::satellite_set_site,{953,297,123,28},"Apply station",
         "Apply station, USB port, converter and offset. Apply + PEP also confirms the entered full-scale reference at this verified radio power.");
-    button(C::satellite_listen,{1076,281,124,28},"Listen only",
+    button(C::satellite_listen,{1076,297,124,28},"Listen only",
         "Listen for FT4, FT8 and spectrum activity on a diagnostic downlink. Simulation uses generated audio. Stop returns to Map only.");
-    shared(F::matrix_operation_status,C::none,{953,315,247,30});
+    shared(F::matrix_operation_status,C::none,{953,326,247,22});
 
     input(F::matrix_source,0,157);
     input(F::matrix_security,157,153);

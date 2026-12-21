@@ -733,7 +733,7 @@ struct Controller::Impl {
         double carrier, gain, watts, margin, requested_watts;
         bool automatic_power;
         std::optional<double> loss;
-        std::string noise;
+        std::string noise,courtesy;
         bool operator==(const SatelliteLink&) const = default;
     };
     std::optional<SatelliteLink> satellite_attempt;
@@ -940,6 +940,7 @@ struct Controller::Impl {
     struct PendingRadioReport {
         datapump::matrix::RadioPower power;
         datapump::matrix::RadioDriveReport report;
+        bool courtesy=false;
     };
     std::optional<PendingRadioReport> pending_radio_report;
     datapump::matrix::Processing processing;
@@ -3958,6 +3959,7 @@ void Controller::satellite_history(int position,bool dragging) {
 void Controller::update_satellite(bool visible) {
     auto& p=*impl_;
     if(p.closing)return;
+    if(p.transmit_worker)p.satellites.update_transmit_power(p.satellite_clock());
     if(!p.selected) {
         if(visible&&p.satellites.poll(p.satellite_clock(),true,false,false))++p.revision;
         return;
@@ -3995,7 +3997,7 @@ void Controller::update_satellite(bool visible) {
         request=Impl::SatelliteLink{*desired,choice(Field::satellite_gain),
             p.satellites.effective_watts().value_or(choice(Field::satellite_power)),choice(Field::satellite_margin),
             choice(Field::satellite_power),p.fields[index(Field::satellite_rig)].selected=="auto",p.satellites.path_loss(),
-            p.fields[index(Field::satellite_noise)].selected};
+            p.fields[index(Field::satellite_noise)].selected,p.fields[index(Field::satellite_courtesy)].selected};
     }
     if(request==p.satellite_attempt&&(!p.satellite_carrier||desired))return;
     // Preserve continuous live acquisition. A changing slant range still
@@ -4093,7 +4095,8 @@ void Controller::poll(bool satellite_visible) {
         ++impl_->revision;
     }
     if(impl_->pending_radio_report) {
-        impl_->fields[index(Field::matrix_radio_readout)].text=radio_report_text(
+        impl_->fields[index(Field::matrix_radio_readout)].text=
+            std::string(impl_->pending_radio_report->courtesy?"Full drive before satellite courtesy\n":"")+radio_report_text(
             impl_->pending_radio_report->power,impl_->pending_radio_report->report);
         impl_->pending_radio_report.reset();
         ++impl_->revision;
@@ -5675,6 +5678,7 @@ void Controller::activate(Command command) {
         impl_->fields[index(Field::matrix_radio_readout)].text=noise?
             "Checking and transmitting calibrated random DATA…":"Checking and transmitting the calibrated composite…";
     auto operation=[state=impl_.get(),profile,search,source,simulation,words=std::move(words),device,command,
+        courtesy=transmit&&impl_->on_satellite?impl_->satellites.transmit_power():datapump::matrix::TransmitPower{},
         workspace_percent=selected_workspace_percent,
         radio_power,playback_gain,inter_message_quiet_slots,scheduled_address,noise,transmit,key=std::move(key)](std::stop_token stop) mutable {
         datapump::matrix::RadioDriveReport radio_report;
@@ -5731,18 +5735,18 @@ void Controller::activate(Command command) {
                 if(noise) {
                     datapump::matrix::transmit_noise(profile,device,.7f,radio_power,radio_report,stop,
                         observe_transmit,observe_tones,observe_playback,playback_gain,observe_fhss,
-                        simulation.carrier);
+                        simulation.carrier,courtesy);
                 } else if(radio_power) {
                     datapump::matrix::transmit(profile,*key,0,words,device,*radio_power,
                         radio_report,stop,observe_transmit,observe_tones,observe_playback,playback_gain,
-                        inter_message_quiet_slots,observe_fhss);
+                        inter_message_quiet_slots,observe_fhss,courtesy);
                 } else {
                     datapump::matrix::transmit(profile,*key,0,words,device,.7f,stop,
-                        observe_transmit,observe_tones,observe_playback,playback_gain,inter_message_quiet_slots,observe_fhss,simulation.carrier);
+                        observe_transmit,observe_tones,observe_playback,playback_gain,inter_message_quiet_slots,observe_fhss,simulation.carrier,courtesy);
                 }
                 if(radio_power) {
                     std::lock_guard lock(state->mutex);
-                    state->pending_radio_report=Impl::PendingRadioReport{*radio_power,radio_report};
+                    state->pending_radio_report=Impl::PendingRadioReport{*radio_power,radio_report,courtesy.enabled()};
                 }
             } else if(source=="simulation") {
                 datapump::matrix::simulate(profile,*key,search,words,simulation,[state](datapump::matrix::SessionUpdate update) {
@@ -5784,7 +5788,7 @@ void Controller::activate(Command command) {
                 state->pending_receive_overflow=true;
             if(radio_power) {
                 if(radio_report.status.empty())radio_report.status=error.what();
-                state->pending_radio_report=Impl::PendingRadioReport{*radio_power,std::move(radio_report)};
+                state->pending_radio_report=Impl::PendingRadioReport{*radio_power,std::move(radio_report),courtesy.enabled()};
             }
             if(transmit)state->pending_playback=Impl::PlaybackResult{stop.stop_requested(),stop.stop_requested()?"":error.what()};
             else {

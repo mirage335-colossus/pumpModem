@@ -160,6 +160,27 @@ void test() {
 void physical_scenarios() {
     constexpr double midnight=1797724800.;
     const auto elements=builtin_elements();
+    std::map<int,Orbit> all;
+    for(const auto& [id,e]:elements)all.emplace(id,Orbit(e.line1,e.line2));
+    {
+        // Relative Doppler moves the uplink out of the AO-7 A input
+        // near the peak of this RS-44 pass at Cedar Park.
+        const Site site{30.5129,-97.8187};
+        const auto& o=all.at(44909);
+        const double t=1798035170.;
+        const auto passes=predict_common_passes(o,site,site,t,1100);
+        require(!passes.empty(),"missing overlap transition geometry");
+        const SatelliteOpportunity op{0,passes.front(),-15000,{},5,&all};
+        const auto mixed=plan_transfer(o,op,site,site,{2,16,8},t,6,2);
+        require(mixed&&mixed->affected&&mixed->link.courtesy==matrix::AveragePower::voice&&
+                mixed->full_drive_intervals.size()==1&&mixed->full_drive_intervals[0].start_seconds>0,
+                "Auto did not restore full drive after the uplink cleared the other relay");
+        matrix::Simulation sim;
+        apply_transfer(sim,*mixed);
+        const auto clear=sim.full_drive_intervals.at(0);
+        require(std::abs(clear.start_seconds+clear.duration_seconds-(mixed->end_utc-mixed->start_utc))<1e-6,
+                "missing clear interval at end of mixed-power transfer");
+    }
     const auto modes=catalog();
     for(std::size_t i=0;i<modes.size();++i) {
         const auto& m=modes[i];
@@ -174,6 +195,24 @@ void physical_scenarios() {
         const SatelliteOpportunity op{i,windows.front(),0,{},0};
         SatelliteSettings settings{i==2?.01:.1,i==2?36.:16.,8};
         const auto live=plan_transfer(o,op,site,site,settings,t-330,1,1,0,SatelliteSchedule::conditional);
+        if(i==3) {
+            auto automatic=op;
+            automatic.courtesy_orbits=&all;
+            auto reduced=plan_transfer(o,automatic,site,site,settings,t-330,1,1,0);
+            require(reduced&&reduced->affected&&reduced->link.courtesy==matrix::AveragePower::voice&&
+                    std::abs(reduced->link.mean_watts()-.02)<1e-9,"AO-7 Auto missing in scheduled transfer");
+            auto manual=settings;
+            manual.courtesy=matrix::AveragePower::voice;
+            const auto control=plan_transfer(o,op,site,site,manual,t-330,1,1,0);
+            require(control&&control->start_utc==reduced->start_utc&&control->link.cn0_db_hz==reduced->link.cn0_db_hz&&
+                    control->gains.size()==reduced->gains.size(),"Auto changed fixed-voice link");
+            for(std::size_t k=0;k<control->gains.size();++k)
+                require(control->gains[k].gain_db==reduced->gains[k].gain_db,
+                        "physical path restored the unreduced drive");
+            matrix::Simulation sim;
+            apply_transfer(sim,*reduced);
+            require(sim.courtesy==matrix::AveragePower::voice,"scheduled waveform lost emitted envelope");
+        }
         for(auto scenario:{SpacecraftScenario::reference,SpacecraftScenario::typical,SpacecraftScenario::stressed}) {
             settings.scenario=scenario;
             const auto transfer=plan_transfer(o,op,site,site,settings,t-330,1,1,0);

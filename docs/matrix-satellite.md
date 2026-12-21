@@ -353,7 +353,8 @@ exciter only. Check converter and amplifier gain separately.
 For a live automatic transmission, including **Transmit noise**, select
 **Track Matrix**, apply a local USB port and wait for the verified split
 and power setting. A fresh readback precedes playback. Frequency tracking
-continues with power held steady during playback. Leaving tracking attempts
+continues with the radio's RF POWER control held steady during playback.
+The courtesy setting below can still vary the audio drive. Leaving tracking attempts
 to restore the previous settings when safe. Verify the dials, split and RF
 POWER after an interrupted handoff. [CI-V readback](../_ref/satellite/Astra-6.3/ic7100-power.md)
 confirms a control setting. Check forward power with a meter and monitor
@@ -380,6 +381,50 @@ Satellite link planning and synthetic relay audio now use the same
 These are scenarios, without measurements of your radio or the payload.
 The menu changes the forecast and simulated signal levels. It does not
 alter the live radio's noise figure or detector threshold.
+
+### Average power courtesy
+
+On **Satellite**, **Average power courtesy** defaults to **Auto**. It changes
+the transmitted audio for text, files and **Transmit noise**. The setting
+does not carry into a new Console transmission. Receive processing is the
+same at every setting.
+
+| Selection | Mean drive relative to the usual signal |
+|---|---|
+| Auto | **20%** if at least one power-sensitive relay could receive the uplink, **100%** otherwise |
+| 10% | One tenth, about −10 dB |
+| 50% | One half, about −3 dB |
+| 100% | Ordinary Matrix waveform |
+
+Auto counts **AO-7** (both modes), **AO-73** and **FO-29** because of
+[reported power limitations](../_ref/satellite/Astra-6.3/courtesy-operators.md).
+Several matches still give **20%**. This comparison uses conversational
+SSB without speech processing. It costs about **7 dB** on a linear path
+at equal airtime. The link estimate accounts for the lower input before
+calculating relay gain, limiting and noise. Allow for a slower rate or
+reduced margin.
+
+Check **TX courtesy** in **Pass and radio**. Auto includes disabled targets,
+the station radius, predicted horizon and Doppler at each input passband.
+It assumes a tracked manual dial follows the displayed RF plan. Without a
+tracked channel, a manual transmitter could be on any frequency, so every
+sensitive relay in view counts. A **possible** match includes uncertain
+geometry or tuning. Old predictions can miss a pass. Neither a disabled
+target nor an absent beacon proves a relay is off.
+
+During live playback Auto follows changing overlap, even for a long noise
+transmission. The simulator reserves link margin for the lowest planned
+drive and restores full drive in clear time intervals. The setting never
+prohibits a digital transmission. The existing radio setup and calibration
+checks still apply.
+
+These percentages describe **mean signal power over active words**.
+At 4 W full drive, 20% aims for 0.8 W. The tones stay on their ordinary
+schedule. No extra silent slots are inserted. The radio setting and peak
+calibration remain at full drive. Check actual peak and mean output into a
+load with compression, ALC and any converter or amplifier accounted for.
+Monitor the return and follow the operator's limits. Software cannot set a
+satellite's duty cycle or guarantee its power supply is safe.
 
 ### Work within an area
 

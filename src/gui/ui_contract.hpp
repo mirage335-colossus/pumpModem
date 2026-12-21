@@ -93,7 +93,7 @@ enum class Field {
     satellite_gain, satellite_power, satellite_margin, satellite_directory, satellite_list, satellite_status, satellite_feedback,
     satellite_radius, satellite_speed, satellite_import, satellite_place, satellite_peer, satellite_excellent,
     satellite_area, satellite_country, satellite_region, satellite_place_filter, satellite_matches,
-    satellite_utc, satellite_noise, satellite_health, satellite_history, count
+    satellite_utc, satellite_noise, satellite_health, satellite_courtesy, satellite_history, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

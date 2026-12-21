@@ -16,6 +16,7 @@
 #include "matrix/fractional.hpp"
 #include "matrix/fhss_loss.hpp"
 #include "matrix/frequency_path.hpp"
+#include "matrix/power_envelope.hpp"
 #include "matrix/message_train.hpp"
 #include "matrix/observation.hpp"
 #include "matrix/scoring.hpp"
@@ -630,11 +631,17 @@ const auto& long_tone_interpolation() {
     return response;
 }
 
+struct PowerWord {
+    SampleIndex begin, end;
+    detail::PowerEnvelope envelope;
+};
+
 class LongSource {
 public:
     LongSource(const Profile& profile, const Crypto& key, std::uint64_t first_ordinal,
                std::optional<std::uint64_t> utc_opening, std::span<const std::uint16_t> payloads,
-               std::span<const SimulationDataOutage> outages, std::stop_token stop)
+               std::span<const SimulationDataOutage> outages, std::stop_token stop,
+               AveragePower courtesy = AveragePower::full, std::vector<PowerWord>* power_words = nullptr)
         : profile_(profile), layout_(profile.dwell_layout()), first_ordinal_(first_ordinal),
           extent_(profile.word_offset(first_ordinal, payloads.size())), tone_samples_(profile.tone_samples()),
           transition_samples_(detail::transition_support(profile)),
@@ -659,6 +666,10 @@ public:
                 continue;
             }
             const auto schedule = detail::transmission_word_schedule(profile, key, first_ordinal, word, utc_opening);
+            if (power_words) {
+                power_words->push_back({profile.word_offset(first_ordinal,word),
+                    profile.word_offset(first_ordinal,word+1), {courtesy,schedule.tones.front().phase_quarters}});
+            }
             const auto selected = payloads[word] ^ schedule.word_mask;
             for (const auto& tone : schedule.tones)
                 tones_.push_back(tone.position[selected] | (std::uint32_t(tone.phase_quarters) << tone_phase_shift));
@@ -911,6 +922,9 @@ private:
 
 struct RenderedSource {
     std::vector<Sample> samples;
+    std::vector<PowerWord> power_words;
+    std::span<const SimulationInterval> full_drive;
+    double sample_seconds = 0;
     std::optional<LongSource> long_source;
     // The independent carrier is added before propagation, including in
     // random-access and streamed sources. Quiet placeholders remain silent.
@@ -922,6 +936,27 @@ struct RenderedSource {
     SampleIndex horizon = 0; // Includes logical DATA quiet slots, not stored zeros.
 
     std::complex<double> sample(double index) const {
+        auto value = composite(index);
+        if (power_words.empty()) return value;
+        // The envelope belongs to the emission, including each delayed
+        // copy. Keep the same phase tag and normalized word time as audio.
+        const auto it = std::upper_bound(power_words.begin(),power_words.end(),index,
+            [](double t,const PowerWord& w) {return t < double(w.begin);});
+        const auto& word = it == power_words.begin() ? *it : *std::prev(it);
+        const auto reduced = word.envelope.gain(index - double(word.begin),double(word.end - word.begin));
+        if (full_drive.empty()) return value * reduced;
+        const double t = (index - double(data_start)) * sample_seconds;
+        const auto next = std::upper_bound(full_drive.begin(),full_drive.end(),t,
+            [](double at,const SimulationInterval& w) {return at < w.start_seconds;});
+        if (next == full_drive.begin()) return value * reduced;
+        const auto& clear = *std::prev(next);
+        const double left = t - clear.start_seconds, right = clear.duration_seconds - left;
+        if (right <= 0) return value * reduced;
+        const double edge = clear.start_seconds == 0 ? right : std::min(left,right);
+        return value * detail::smooth_power_mix(reduced,1.,std::min(1.,edge/detail::power_transition_seconds));
+    }
+
+    std::complex<double> composite(double index) const {
         auto value = long_source ? long_source->sample(index) : detail::sample_bandlimited(samples, index);
         if (!carrier || index < 0 || index >= double(physical_end)) return value;
         double gain = 1;
@@ -1961,7 +1996,7 @@ void observe_transmitted_tail(RenderedSource& source, const Profile& profile, co
             }
             row.sample_count = std::min<std::size_t>(cell_samples, source.physical_end - row.first_sample);
             if (long_hold) row.snapshot_step_samples = row_step;
-            if (source.long_source || source.carrier) {
+            if (source.long_source || source.carrier || !source.power_words.empty()) {
                 for (unsigned i = 0; i < row.sample_count; ++i)
                     row.iq[i] = Sample(source.sample(double(row.first_sample + i)));
             } else {
@@ -2043,15 +2078,36 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
         source_bytes = simulation_carrier_workspace_bytes(source_bytes, quiet, bool(settings.oscillators),
             profile.fhss.enabled(), monitor_auxiliary, search.carrier_radius_hz);
     }
+    const bool courtesy = settings.courtesy != AveragePower::full;
+    if (!settings.full_drive_intervals.empty()) {
+        if (settings.courtesy != AveragePower::voice || settings.full_drive_intervals.size() > 64)
+            throw std::invalid_argument("Invalid satellite Auto power schedule");
+        double end = 0;
+        for (auto w : settings.full_drive_intervals) {
+            if (!(w.start_seconds >= end && w.duration_seconds > 0 &&
+                  std::isfinite(w.start_seconds + w.duration_seconds)))
+                throw std::invalid_argument("Invalid satellite Auto power interval");
+            end = w.start_seconds + w.duration_seconds;
+        }
+        rendered.full_drive = settings.full_drive_intervals;
+        rendered.sample_seconds = 1. / profile.iq_rate_hz();
+    }
+    if (courtesy) {
+        if (payloads.size() > (std::numeric_limits<std::uint64_t>::max()-source_bytes)/sizeof(PowerWord))
+            throw std::length_error("Matrix power envelope exceeds the source workspace");
+        source_bytes += payloads.size()*sizeof(PowerWord);
+    }
     if (!search.workspace_bytes && source_bytes > 512ULL * 1024 * 1024)
         throw std::length_error("Matrix simulation source exceeds its 512 MiB bound");
     if (uses_streamed_source(profile)) {
-        const bool device_render = !profile.sub9() && !profile.fhss.enabled() && settings.oscillators &&
+        const bool device_render = !courtesy && !profile.sub9() && !profile.fhss.enabled() && settings.oscillators &&
             (settings.channel == Channel::diffuse || settings.channel == Channel::flat) &&
             settings.path_gains.empty() && settings.impulses.empty() && !settings.radio_restart;
         check_operation_workspace(profile, search, source_bytes, device_render);
         setup_carrier();
-        rendered.long_source.emplace(profile, key, first_ordinal, utc_opening, payloads, settings.data_outages, stop);
+        if (courtesy) rendered.power_words.reserve(payloads.size());
+        rendered.long_source.emplace(profile, key, first_ordinal, utc_opening, payloads, settings.data_outages, stop,
+                                     settings.courtesy,courtesy ? &rendered.power_words : nullptr);
         observe_transmitted_tail(rendered, profile, key, first_ordinal, utc_opening, payloads, data_start,
                                  !settings.data_outages.empty(), observe, observe_tone, stop);
         return rendered;
@@ -2060,6 +2116,7 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
         throw std::length_error("Matrix simulation source exceeds the platform sample range");
     check_operation_workspace(profile, search, source_bytes);
     setup_carrier();
+    if (courtesy) rendered.power_words.reserve(payloads.size());
     source.reserve(physical_end + sinc_padding);
     source.resize(data_start);
     detail::TransmissionWordContext transmission(profile, key, first_ordinal, utc_opening, payloads);
@@ -2073,6 +2130,8 @@ RenderedSource render_source(const Profile& profile, const Crypto& key,
         }
         const auto word = transmission.prepare(message);
         const auto first = source.size();
+        if (courtesy) rendered.power_words.push_back({first,first+word_samples,
+            {settings.courtesy,word.schedule.tones.front().phase_quarters}});
         source.resize(first + word_samples);
         modulate_into(profile, word.schedule, word.payload, std::span(source).subspan(first, word_samples),
                       1.f, word.adjacent);
@@ -2711,7 +2770,10 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     }
     work.channel_center_fading_db = sample_channel_center_fading(profile, settings, payloads, source.data_start,
                                                                  schedule.first_ordinal, static_direct, static_delayed);
-    const auto noise_variance = profile.data_energy_samples() /
+    // block_en0_db is the received ratio *after* the two-leg budget has
+    // priced the mean drive. Match noise to the emitted energy units so
+    // the reduced uplink is charged exactly once, even under compression.
+    const auto noise_variance = average_fraction(settings.courtesy) * profile.data_energy_samples() /
                                 std::pow(10.0, settings.block_en0_db / 10.0);
     // At low C/N0 a +90 dB dwell can exceed the input guard in units
     // where the wanted amplitude is one. Set a single capture gain before
@@ -3228,7 +3290,8 @@ Processing simulate(const Profile& profile, const Crypto& key, const Search& req
     const bool gpu_required = search.compute == Compute::gpu;
     if (!restart && search.compute != Compute::cpu && use_batches && source.long_source && !profile.fhss.enabled() &&
         (gpu_required || output_count >= 3 * buffer_samples)) {
-        if (settings.channel == Channel::bounded_rays || !path_levels.empty() || !impulse_levels.empty() || !emitted_frequency.empty()) {
+        if (settings.channel == Channel::bounded_rays || !path_levels.empty() || !impulse_levels.empty() ||
+            !emitted_frequency.empty() || !source.power_words.empty()) {
             work.render_status = "CPU renderer for the selected channel effects";
         } else if (static_cast<long double>(source.physical_end) <= detail::simulation_vulkan_maximum_source_samples &&
                    static_cast<long double>(output_count) <= detail::simulation_vulkan_coordinate_limit &&

@@ -12,6 +12,7 @@ struct SatelliteSettings {
     bool automatic_power=false;
     satellite::SpacecraftScenario scenario=satellite::SpacecraftScenario::reference;
     satellite::SpacecraftState health{};
+    matrix::AveragePower courtesy=matrix::AveragePower::full;
 };
 
 struct SatelliteLink {
@@ -22,6 +23,8 @@ struct SatelliteLink {
     double path_loss_db=0; // Equivalent Matrix loss, rounded up to the next dB.
     double effective_watts=0;
     satellite::RelayBudget relay;
+    matrix::AveragePower courtesy=matrix::AveragePower::full;
+    double mean_watts() const {return effective_watts*matrix::average_fraction(courtesy);}
 };
 
 satellite::RelayBudget satellite_budget(const satellite::Mode&,const satellite::Position& up,

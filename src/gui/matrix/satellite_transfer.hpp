@@ -1,6 +1,7 @@
 #pragma once
 #include "satellite_link.hpp"
 #include "datapump/satellite/passes.hpp"
+#include "datapump/satellite/courtesy.hpp"
 
 namespace datapump::gui::matrix_ui {
 struct SatelliteOpportunity {
@@ -9,6 +10,9 @@ struct SatelliteOpportunity {
     double offset;
     satellite::Adjustment correction;
     unsigned radius_miles=0;
+    // Borrowed only during the synchronous forecast. Includes disabled modes.
+    const std::map<int,satellite::Orbit>* courtesy_orbits=nullptr;
+    const std::map<int,satellite::Adjustment>* courtesy_adjustments=nullptr;
 };
 // Conditional planning assumes the selected relay is available. Its actual
 // operational state must be confirmed separately from visibility or budget.
@@ -23,6 +27,8 @@ struct SatelliteTransfer {
     double residual_hz=0;
     SatelliteSchedule schedule=SatelliteSchedule::simulated;
     std::vector<matrix::SimulationFrequency> frequencies{};
+    std::optional<satellite::CourtesyOverlap> affected{};
+    std::vector<matrix::SimulationInterval> full_drive_intervals{};
 };
 // Minimum quantized automatic uplink target over the remaining predicted
 // pass, including any sampled closest-approach root. Zero is unachievable.

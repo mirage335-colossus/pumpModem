@@ -40,6 +40,8 @@ public:
     std::optional<std::string> calibration_context(bool require_verified=true) const;
     bool transmit_configured(double applied_watts) const;
     bool begin_transmit(double applied_watts);
+    matrix::TransmitPower transmit_power() const;
+    void update_transmit_power(double utc);
     void end_transmit();
     std::optional<double> cn0() const {return cn0_;}
     const std::string& tracking_error() const {return link_error_;}
@@ -104,6 +106,19 @@ private:
     void remember(const satellite::Detection&);
     satellite::Site peer() const;
     SatelliteSettings settings() const;
+    bool automatic_courtesy() const;
+    matrix::AveragePower manual_courtesy() const;
+    std::optional<satellite::CourtesyOverlap> exposure(std::optional<std::size_t> target,
+        double offset_hz,satellite::Site site,unsigned radius,double utc) const;
+    struct LiveCourtesy {
+        std::optional<std::size_t> target;
+        double offset;
+        satellite::Site site;
+        unsigned radius;
+        std::shared_ptr<std::atomic<matrix::AveragePower>> level;
+        double updated;
+    };
+    std::optional<LiveCourtesy> live_courtesy_;
     void forecast(double utc);
     struct Forecast {
         std::vector<satellite::Pass> local,common;

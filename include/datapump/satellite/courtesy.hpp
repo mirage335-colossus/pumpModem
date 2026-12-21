@@ -1,0 +1,117 @@
+#pragma once
+
+#include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/recovery.hpp"
+#include "datapump/satellite/region.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <numbers>
+#include <optional>
+
+namespace datapump::satellite {
+
+// A possible overlap selects one voice-equivalent level, irrespective of
+// how many affected spacecraft are present. It never vetoes transmission.
+struct CourtesyOverlap {
+    std::size_t index;
+    bool uncertain;
+};
+
+// Evidence of solar-only operation or depleted battery / undervoltage.
+// See _ref/satellite/Astra-6.3/courtesy-operators.md for the distinctions.
+inline bool power_sensitive(const Mode& mode) {
+    return mode.norad==7530 || mode.norad==39444 || mode.norad==24278;
+}
+
+// Check the target itself and every potentially illuminated sensitive
+// receiver, even when disabled as a target. A missing operating schedule
+// and an absent beacon do not establish that a relay is off.
+inline std::optional<CourtesyOverlap> courtesy_overlap(
+    std::size_t target, double offset_hz, const std::map<int,Orbit>& orbits,
+    Site site, unsigned radius_miles, double first_utc, double last_utc,
+    Adjustment correction={},const std::map<int,Adjustment>* adjustments=nullptr) {
+    constexpr double c=299792.458, vmax=12.1, accel=.04, step=10.;
+    constexpr double rad=std::numbers::pi/180.;
+    constexpr double day=86400.;
+    const auto modes=catalog();
+    if(target>=modes.size() || !std::isfinite(offset_hz) || !std::isfinite(first_utc) ||
+       !std::isfinite(last_utc) || last_utc<first_utc) return {};
+    const auto& selected=modes[target];
+    const double rf=selected.uplink_hz+offset_hz;
+    if(!std::isfinite(rf)||rf<=0) return {};
+    const auto current=[&](const Orbit& orbit) {
+        const double epoch=orbit.epoch_utc();
+        return first_utc>=epoch-day&&last_utc<=epoch+7*day;
+    };
+    const auto tx=orbits.find(selected.norad);
+    // Input passband translation is not a guaranteed bound. AO-73's
+    // operator reports an uplink shift up to 15 kHz when cold.
+    const auto thermal=[](const Mode& m) {return m.norad==39444?15000.:0.;};
+    for(std::size_t i=0;i<modes.size();++i) {
+        const auto& candidate=modes[i];
+        if(!power_sensitive(candidate)) continue;
+        // Two legs can differ by up to twice the assumed Earth-fixed speed.
+        // Exclude distant bands even when elements or time are unavailable.
+        const double center=candidate.uplink_hz+.5*thermal(candidate);
+        const double half=candidate.bandwidth_hz*.5+1600.+.5*thermal(candidate);
+        const double max_doppler=rf*(2*vmax/c)/(1-vmax/c);
+        if(std::abs(rf-center)>half+max_doppler+500.) continue;
+        const auto other=orbits.find(candidate.norad);
+        if(tx==orbits.end()||other==orbits.end()||tx->second.norad()!=selected.norad||
+           other->second.norad()!=candidate.norad)
+            return CourtesyOverlap{i,true};
+        // Old elements still predict a horizon. Flag the confidence loss,
+        // but don't attenuate every pass for weeks solely due to TLE age.
+        const bool stale=!current(tx->second)||!current(other->second);
+        const auto intervals=static_cast<int>(std::clamp(std::ceil((last_utc-first_utc)/step),1.,720.));
+        const double dt=(last_utc-first_utc)/intervals;
+        Adjustment fit{};
+        if(adjustments) {
+            const auto it=adjustments->find(candidate.norad);
+            if(it!=adjustments->end())fit=it->second;
+        }
+        for(int j=0;j<=intervals;++j) {
+            const double t=first_utc+dt*j;
+            const auto a=adjusted_position(tx->second,t,site,correction);
+            const auto b=candidate.norad==selected.norad?a:
+                adjusted_position(other->second,t,site,fit.current(t)?fit:Adjustment{});
+            if(!a||!b||a->altitude_km<100||b->altitude_km<100||
+               !std::isfinite(a->range_rate_km_s)||!std::isfinite(b->range_rate_km_s))
+                return CourtesyOverlap{i,true};
+            // The nearest sample is no farther than half an interval.
+            // Shrink range before computing the station-area bound so a
+            // horizon crossing between samples is retained.
+            const double half_dt=dt*.5;
+            const double travel=vmax*half_dt;
+            Position ap=*a,bp=*b;
+            ap.range_km-=travel;bp.range_km-=travel;
+            ap.fixed_speed_km_s=bp.fixed_speed_km_s=vmax;
+            const auto ab=region_bounds(ap,radius_miles);
+            const auto bb=region_bounds(bp,radius_miles);
+            if(!std::isfinite(ab.rate_error_km_s)||!std::isfinite(bb.rate_error_km_s))
+                return CourtesyOverlap{i,true};
+            const double angular=b->range_km>travel?
+                std::asin(std::min(1.,travel/b->range_km))/rad:180.;
+            if(b->elevation_deg+bb.elevation_error_deg+angular<0) continue;
+            // Bound the change in projected speed using a conservative
+            // range floor and acceleration. The area bound is instantaneous.
+            const double displacement=radius_miles*1.609344*1.002;
+            const double ar=std::max(1.,ap.range_km-displacement);
+            const double br=std::max(1.,bp.range_km-displacement);
+            const double da=ab.rate_error_km_s+half_dt*(accel+vmax*vmax/ar);
+            const double db=bb.rate_error_km_s+half_dt*(accel+vmax*vmax/br);
+            const double ground=rf/(1-a->range_rate_km_s/c);
+            const double incoming=ground*(1-b->range_rate_km_s/c);
+            const double uncertainty=500.+rf*(da+db)/c/(1-vmax/c);
+            if(std::abs(incoming-center)<=half+uncertainty) {
+                const bool only_guard=stale||b->elevation_deg<0||
+                    std::abs(incoming-candidate.uplink_hz)>candidate.bandwidth_hz*.5+1600.;
+                return CourtesyOverlap{i,only_guard};
+            }
+        }
+    }
+    return {};
+}
+} // namespace datapump::satellite

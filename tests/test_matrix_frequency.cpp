@@ -1,5 +1,6 @@
 #include "datapump/matrix/session.hpp"
 #include "matrix/frequency_path.hpp"
+#include "matrix/power_envelope.hpp"
 #include <array>
 #include <cmath>
 #include <complex>
@@ -13,6 +14,24 @@
 using namespace datapump::matrix;
 namespace {
 void check(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
+void envelope() {
+    constexpr int n=8192;
+    const detail::PowerEnvelope a(AveragePower::voice,0), b(AveragePower::voice,1);
+    double energy=0,dc=0;
+    std::array<std::complex<double>,7> harmonics{};
+    for(int i=0;i<n;++i) {
+        const auto g=a.gain(i,n);
+        check(g>0&&g<1&&std::abs(g-b.gain(n-i,n))<1e-13,"tone schedule envelope lost symmetry");
+        energy+=g*g/n;
+        dc+=g/n;
+        for(std::size_t j=0;j<harmonics.size();++j)
+            harmonics[j]+=std::polar(g/n,2*std::numbers::pi*(j+1)*i/n);
+    }
+    double near=dc*dc;
+    for(auto c:harmonics)near+=2*std::norm(c);
+    check(std::abs(energy-.2)<1e-12&&dc*dc/energy>.9994&&dc*dc/energy<.9995&&
+          (energy-near)/energy<1e-7,"changed envelope energy or coherent response");
+}
 void curve() {
     const std::array knots{SimulationFrequency{0,2}, SimulationFrequency{2,6}, SimulationFrequency{4,-2}};
     detail::FrequencyPath path(knots);
@@ -60,6 +79,27 @@ void sampled() {
         return out;
     };
     const auto ordinary=capture(channel);
+    channel.courtesy=AveragePower::voice;
+    const auto voice=capture(channel);
+    check(voice.size()==ordinary.size()&&data==1&&complete==1,"courtesy lost DATA or physical closure");
+    double full_energy=0,reduced_energy=0;
+    for(std::size_t i=0;i<ordinary.size();++i) {
+        full_energy+=std::norm(ordinary[i]);
+        reduced_energy+=std::norm(voice[i]);
+    }
+    check(std::abs(reduced_energy/full_energy-.2)<.001,"courtesy did not reach the sampled signal");
+    const double seconds=profile.block_samples()/profile.iq_rate_hz();
+    channel.full_drive_intervals={{0,seconds/2}};
+    const auto changed=capture(channel);
+    check(changed.size()==ordinary.size()&&data==1&&complete==1,"Auto transition lost DATA or closure");
+    double early=0,late=0;
+    for(std::size_t i=0;i<profile.block_samples();++i) {
+        if(i<profile.block_samples()/4)early+=std::norm(changed[i]-ordinary[i]);
+        if(i>3*profile.block_samples()/4)late+=std::norm(changed[i]-voice[i]);
+    }
+    check((early+late)/full_energy<1e-6,"Auto failed to change the emitted signal within a train");
+    channel.full_drive_intervals.clear();
+    channel.courtesy=AveragePower::full;
     channel.path_frequencies={{0,17.},{1,23.},{2,-11.}};
     const detail::FrequencyPath path(channel.path_frequencies);
     auto shifted=capture(channel);
@@ -106,5 +146,5 @@ void sampled() {
 }
 }
 int main() try {
-    curve();sampled();std::cout<<"Matrix emitted frequency checks passed\n";
+    curve();envelope();sampled();std::cout<<"Matrix emitted frequency checks passed\n";
 } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

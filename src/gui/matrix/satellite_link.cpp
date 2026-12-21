@@ -34,6 +34,10 @@ matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::
 satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::Position& up,
                                   const satellite::Position& down,SatelliteSettings settings,double watts) {
     if(!(watts>0&&std::isfinite(watts)))return {};
+    // Keep the radio setting and PEP calibration at the original drive.
+    // Only the reduced mean uplink reaches the spacecraft input. Recompute
+    // both noise contributions and shared limiting at this operating point.
+    watts*=matrix::average_fraction(settings.courtesy);
     const satellite::RelaySignal signal{10*std::log10(watts)+settings.gain_db,satellite::transponder(mode)};
     return satellite::relay_budget(mode,up,down,signal,settings.gain_db,settings.noise,settings.health);
 }
@@ -60,6 +64,7 @@ double satellite_airtime(const matrix::Profile& p,std::size_t payload_words,unsi
 SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Position& up,
                              const satellite::Position& down,SatelliteSettings settings,double offset) {
     SatelliteLink result;
+    result.courtesy=settings.courtesy;
     result.effective_watts=settings.automatic_power?
         satellite::uplink_watts(mode,up,settings.watts,settings.gain_db):settings.watts;
     result.relay=path_budget(mode,up,down,settings,result.effective_watts);
@@ -72,6 +77,8 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
     in.transmit_dbm=30+10*std::log10(result.effective_watts);
     // The system temperature has already been charged. Use the default Matrix
     // reference noise density only to express this C/N0 as an equivalent loss.
+    // Reference the original watts so the Console cannot compensate by
+    // raising calibrated drive, and the mean-power cost is included once.
     result.path_loss_db=in.path_loss_db=std::ceil(in.transmit_dbm-in.noise_dbm_hz-result.cn0_db_hz);
     in.reserve_db=settings.margin_db;
     in.carrier_hz=mode.uplink_hz+offset;

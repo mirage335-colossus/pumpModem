@@ -28,6 +28,20 @@ void budget() {
     const auto x=satellite_cn0(rs,reference,reference,{});
     check(std::abs(x-37.86386)<.0001,"LEO thermal budget or RF units changed");
     const auto uncapped=satellite_cn0(rs,reference,reference,{1});
+    for(auto level:{matrix::AveragePower::tenth,matrix::AveragePower::voice,
+                    matrix::AveragePower::half,matrix::AveragePower::full}) {
+        SatelliteSettings cfg{1,0,3};
+        cfg.courtesy=level;
+        const auto reduced=satellite_link(rs,reference,reference,cfg);
+        const double fraction=matrix::average_fraction(level);
+        check(reduced.effective_watts==1&&reduced.mean_watts()==fraction&&
+              reduced.inputs.transmit_dbm==30&&std::abs(reduced.cn0_db_hz-uncapped-10*std::log10(fraction))<1e-7,
+              "mean-power loss charged twice or compensated by higher drive");
+        cfg.watts=40;
+        const auto capped=satellite_link(rs,reference,reference,cfg);
+        check(std::abs(capped.cn0_db_hz-satellite_cn0(rs,reference,reference,{40*fraction}))<1e-8,
+              "courtesy applied after the carrier cap");
+    }
     const auto weak=satellite_cn0(rs,distant,reference,{1});
     check(std::abs((uncapped-weak)-6.0206)<.001,"unsaturated uplink failed to track inverse-square power");
     check(std::abs(satellite_cn0(rs,reference,reference,{.25})-weak)<1.e-9,

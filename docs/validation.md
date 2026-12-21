@@ -58,6 +58,49 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix satellite average power courtesy, 20 December 2026
+
+The [operator and waveform study](../_ref/satellite/Astra-6.3/courtesy-operators.md)
+records the 20% voice assumption and its limits. The native fake audio
+provider checks ordinary versus explicit 100% PCM, direct and calibrated
+output, coded MFSK, physical quiet, noise, retained peak-drive checks and
+live transitions. The constant-tone check separates the intended energy
+reduction from the envelope's additional 0.00251 dB coherent loss. A
+high-SNR sampled message and a directional 10% simulated RS-44 message
+recovered DATA and confirmed closure. Neither is a sensitivity curve.
+
+Cedar Park checks cover an offset into a disabled AO-7 input, no relevant
+input, two visible sensitive spacecraft, untracked manual tuning and an
+independently corrected AO-7 horizon. A first version only applied the
+selected satellite's local correction. The current version uses current
+fits of other inputs too and drops expired ones. The original stale-orbit
+test assumption was too broad. An old epoch alone no longer implies
+permanent exposure. For one 8.192 s train, five-second path intervals
+missed the clear part of a Doppler crossing. Short crossings now use
+roughly half-second intervals, still within the 64-interval cap.
+
+The first Matrix group passed 33/34. The new quiet-slot fixture reused a
+future public UTC reservation. Giving that fixture an independent test
+key fixed it without weakening reservation checks. The next group passed
+31/34. The panel showed the planned 10% but a revised label dropped
+“TX”. The queued label now says “Planned TX courtesy”. The assignment
+fixture also missed its idle-lane host-pause criterion under parallel
+testing, and one fresh-noise 164 dB reserve replay missed at 8.458704
+versus 8.5 with no wrong DATA. Both tests passed in the first run.
+No scheduling or receiver thresholds were changed.
+
+The serial rerun passed all six checks, including all three misses,
+the corrected horizon, the transfer crossing and GUI duplex audio.
+The latter measures noise at the controller's output for untracked
+Satellite Auto and 10%, then checks full drive on the next Console
+transmission. The final focused group passed 27/27 (21 satellite,
+Matrix frequency and five GUI checks). Contract passed 26/26. The
+offline source guard, 14 native source bundle and three WebAssembly
+packaging checks passed. An isolated 1260 × 840 simulated view showed
+the selector and resolved drive alongside the existing controls.
+These runs use synthetic signals and local audio fixtures. No live RF,
+onboard supply response or on-air safety threshold was measured.
+
 ## Matrix satellite spacecraft conditions, 20 December 2026
 
 The [spacecraft study](../_ref/satellite/Astra-6.3/spacecraft-health.md)

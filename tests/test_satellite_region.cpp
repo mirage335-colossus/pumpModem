@@ -1,4 +1,5 @@
 #include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/courtesy.hpp"
 #include "datapump/satellite/recovery.hpp"
 #include "datapump/satellite/region.hpp"
 
@@ -87,12 +88,69 @@ void containment() {
     p.range_km=0;
     check(std::isinf(region_bounds(p,5).elevation_error_deg), "zero range");
 }
+
+void courtesy() {
+    std::map<int,Orbit> orbits;
+    for(const auto& [id,e]:builtin_elements()) orbits.emplace(id,Orbit(e.line1,e.line2));
+    const Site site{30.5129,-97.8187,0};
+    const double t=orbits.at(44909).epoch_utc()+50.;
+    // The selected RS-44 uplink is near the AO-7 A band edge only
+    // after the offset is applied. Both spacecraft are above the horizon.
+    const auto selected=orbits.at(44909).at(t,site),other=orbits.at(7530).at(t,site);
+    check(selected&&other&&selected->elevation_deg>5&&other->elevation_deg>5,
+          "overlap geometry fixture");
+    const auto hit=courtesy_overlap(0,-15000,orbits,site,5,t,t+10);
+    check(hit&&hit->index==3&&!hit->uncertain,"actual uplink overlap");
+    check(!courtesy_overlap(0,0,orbits,site,5,t,t+10),"offset ignored");
+    check(!courtesy_overlap(2,0,orbits,site,5,t,t+10),"unrelated GEO band");
+    // Just after the nominal AO-7 set, a still-current fit for AO-7
+    // alone puts it above the horizon. RS-44's own track is unchanged.
+    const double after=1797698132.;
+    std::map<int,Adjustment> fits{{7530,{-120,0,after}}};
+    const auto& ao7=orbits.at(7530);
+    check(ao7.at(after,site)->elevation_deg<0&&
+          adjusted_position(ao7,after,site,fits.at(7530))->elevation_deg>0&&
+          !courtesy_overlap(0,-24500,orbits,site,5,after,after+.5)&&
+          courtesy_overlap(0,-24500,orbits,site,5,after,after+.5,{},&fits),
+          "candidate's independent phase correction ignored");
+    fits.at(7530).reference_utc-=Adjustment::lifetime+1.;
+    check(!courtesy_overlap(0,-24500,orbits,site,5,after,after+.5,{},&fits),
+          "expired candidate adjustment changed exposure");
+    const auto during=courtesy_overlap(0,-15000,orbits,site,5,t-600,t);
+    check(during&&during->index==3,"overlap later in the window missed");
+    const auto hidden=courtesy_overlap(0,-15000,orbits,site,5,t+4950,t+4960);
+    check(!hidden,"below-horizon spacecraft counted as illuminated");
+    check(!courtesy_overlap(0,-15000,orbits,site,5,t+8*86400.,t+8*86400.),
+          "stale elements alone triggered attenuation below the horizon");
+    check(!courtesy_overlap(0,0,orbits,site,5,t,std::numeric_limits<double>::infinity()),
+          "unbounded time accepted as a physical sweep");
+    const auto modes=catalog();
+    for(std::size_t i=0;i<modes.size();++i) {
+        const bool sensitive=i>=3&&i<=6;
+        check(power_sensitive(modes[i])==sensitive,"power concern classification");
+        const auto& orbit=orbits.at(modes[i].norad);
+        const auto p=orbit.at(t,{});
+        const Site overhead{p->latitude_deg,p->longitude_deg,0};
+        const auto self=courtesy_overlap(i,0,orbits,overhead,5,t,t);
+        if(sensitive)check(self.has_value(),"sensitive target itself was ignored");
+        else if(i!=0)check(!self,"unaffected isolated target triggered courtesy");
+    }
+    const auto late=t+8*86400.;
+    const auto p=orbits.at(7530).at(late,{});
+    const auto old=courtesy_overlap(4,0,orbits,{p->latitude_deg,p->longitude_deg,0},5,late,late);
+    check(old&&old->uncertain,"stale visible mode omitted or treated as certain");
+    orbits.erase(7530);
+    const auto missing=courtesy_overlap(0,-15000,orbits,site,5,t,t);
+    check(missing&&missing->index==3&&missing->uncertain,"missing disabled candidate");
+    check(!courtesy_overlap(999,0,orbits,site,5,t,t),"invalid target");
+}
 }
 
 int main() {
     try {
         clicks();
         containment();
+        courtesy();
         std::cout<<"Satellite region checks passed\n";
     } catch (const std::exception& e) {
         std::cerr<<e.what()<<'\n';

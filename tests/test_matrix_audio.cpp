@@ -50,6 +50,7 @@ struct NoisePlaybackFixture {
     std::stop_source stop;
 };
 std::optional<NoisePlaybackFixture> noise_playback;
+std::function<void(std::size_t)> playback_power_update;
 struct CaptureFixtureSegment {
     std::size_t first_frame;
     std::optional<datapump::matrix::UtcTime> utc;
@@ -208,6 +209,7 @@ void playback(std::uint32_t logical_rate, const std::string& device,
     std::vector<float> rendered;
     for (;;) {
         if (stop.stop_requested()) throw datapump::Error("fixture playback cancelled");
+        if (playback_power_update) playback_power_update(rendered.size());
         const auto count = next(samples);
         if (!count) break;
         output.pack_s16(std::span(samples).first(count), pcm, 1, channels);
@@ -757,6 +759,253 @@ void require_noise_playback() {
     transmit(profile, Crypto::temporary(), 0, std::uint16_t{173}, "fixture", .7f);
     if (playback_epochs.size() != openings + 67 || transmitted.back().size() != frames)
         throw std::runtime_error("Matrix disposable keys interfered with ordinary UTC scheduling");
+}
+
+void require_average_power_courtesy() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const auto key = Crypto::amateur();
+    constexpr std::array<std::uint16_t, 2> words{713, 714};
+    const Profile ordinary{.copies = 1, .waveform = Waveform::fast_62};
+    Profile coded{.copies = 1, .waveform = Waveform::mid_15_62, .coded_mfsk = true, .mfsk_looks = 1};
+    coded.validate();
+    const auto take = [&] {
+        auto pcm = std::move(transmitted.back());
+        transmitted.pop_back();
+        return pcm;
+    };
+    const auto energy = [](std::span<const float> pcm) {
+        double sum = 0;
+        for (float x : pcm) sum += double(x) * x;
+        return sum;
+    };
+    const auto peak = [](std::span<const float> pcm) {
+        float p = 0;
+        for (float x : pcm) p = std::max(p, std::abs(x));
+        return p;
+    };
+    const auto check = [&](bool ok, const char* message) {
+        if (!ok) throw std::runtime_error(message);
+    };
+    // Exercise uncalibrated direct PCM, calibrated interpolated IQ, and
+    // calibrated coded-MFSK direct PCM through the same fake device.
+    for (unsigned path = 0; path < 3; ++path) {
+        const auto& profile = path == 2 ? coded : ordinary;
+        fixture_iq_rate = profile.iq_rate();
+        const auto render = [&](std::optional<AveragePower> courtesy) {
+            RadioDriveReport report;
+            const RadioPower power;
+            if (path == 0) {
+                if (courtesy)
+                    transmit(profile, key, 0, words, "fixture", .22f, {}, {}, {}, {}, 1., 0, {}, {}, *courtesy);
+                else transmit(profile, key, 0, words, "fixture", .22f);
+            } else {
+                if (courtesy)
+                    transmit(profile, key, 0, words, "fixture", power, report, {}, {}, {}, {}, 1., 0, {}, *courtesy);
+                else transmit(profile, key, 0, words, "fixture", power, report);
+                check(report.supported && report.reconstructed_pep_watts > 0 &&
+                      report.reconstructed_pep_watts <= power.calibrated_pep_watts,
+                      "Courtesy playback lost the calibrated PEP check");
+            }
+            return take();
+        };
+        const auto full = render({});
+        check(!full.empty() && energy(full) > 0 && full == render(AveragePower::full),
+              "Explicit full courtesy changed ordinary PCM");
+        for (const auto [setting, fraction] : std::array{
+                std::pair{AveragePower::tenth, .1}, std::pair{AveragePower::voice, .2},
+                std::pair{AveragePower::half, .5}}) {
+            const auto reduced = render(setting);
+            check(reduced.size() == full.size(), "Courtesy changed the physical word calendar");
+            const double ratio = energy(reduced) / energy(full);
+            check(std::abs(ratio - fraction) < .008 * fraction + .0002,
+                  "Courtesy PCM mean power missed its requested fraction");
+            check(peak(reduced) <= peak(full) * std::sqrt(fraction) * 1.20 + 1.e-5,
+                  "Courtesy increased the expected peak drive");
+            bool varies = false;
+            // Compare two well-separated parts of the same keyed word.
+            // The envelope varies smoothly with its scheduled phase.
+            const auto word = full.size() / words.size();
+            for (unsigned w = 0; w < words.size(); ++w) {
+                const auto a = w * word + word / 5;
+                const auto b = w * word + 3 * word / 5;
+                const auto n = word / 5;
+                const auto ea = energy(std::span(full).subspan(a, n));
+                const auto eb = energy(std::span(full).subspan(b, n));
+                if (ea > 0 && eb > 0) {
+                    const auto ra = energy(std::span(reduced).subspan(a, n)) / ea;
+                    const auto rb = energy(std::span(reduced).subspan(b, n)) / eb;
+                    varies |= std::abs(ra - rb) > fraction * .02;
+                }
+            }
+            check(varies, "Courtesy did not follow the scheduled waveform envelope");
+        }
+        check(full == render({}), "Courtesy persisted into subsequent ordinary playback");
+    }
+    {
+        // A lower average must not bypass the existing peak-drive preflight.
+        RadioPower power;
+        power.fsk_watts = 1.;
+        power.calibrated_pep_watts = .01;
+        RadioDriveReport report;
+        const auto calls = playback_calls.load();
+        bool rejected = false;
+        try {
+            transmit(coded, key, 0, words, "fixture", power, report, {}, {}, {}, {}, 1., 0, {},
+                     AveragePower::tenth);
+        } catch (const Error&) {
+            rejected = true;
+        }
+        check(rejected && !report.supported && playback_calls.load() == calls,
+              "Courtesy bypassed calibrated peak-drive limits");
+    }
+    // Scheduled quiet slots must remain physically quiet. Muting whole
+    // additional slots to reduce average power would end a message early.
+    {
+        const Profile profile{.copies = 1, .cells_per_tone = short_wide_offset_hold,
+            .position_pool = PositionPool::hf_wide_offset, .address_mode = AddressMode::utc,
+            .waveform = Waveform::fast_62, .wide_eme_capture = true};
+        constexpr std::array<std::uint16_t, 3> train{713, quiet_transmit_slot, 714};
+        const auto frames = profile.audio_samples(profile.block_samples());
+        fixture_iq_rate = profile.iq_rate();
+        // Other UTC fixtures deliberately reserve future public-key slots.
+        // Use an independent test key for this separate quiet-slot train.
+        transmit(profile, Crypto::temporary(), 0, train, "fixture", .22f, {}, {}, {}, {}, 1., 1, {}, {},
+                 AveragePower::tenth);
+        const auto pcm = take();
+        check(pcm.size() == 3 * frames && energy(std::span(pcm).first(frames)) > 0 &&
+              energy(std::span(pcm).subspan(frames, frames)) == 0 &&
+              energy(std::span(pcm).last(frames)) > 0,
+              "Courtesy changed the physical quiet-slot calendar");
+    }
+    // Random noise has different keys on every run, so compare integrated
+    // energy over several complete words instead of matching samples.
+    for (bool calibrated : {false, true}) {
+        const Profile profile{.copies = 1, .waveform = Waveform::fast_62};
+        fixture_iq_rate = profile.iq_rate();
+        const auto frames = profile.audio_samples(profile.block_samples());
+        const auto noise = [&](AveragePower setting) {
+            RadioDriveReport report;
+            noise_playback.emplace(3 * frames);
+            const std::optional<RadioPower> power = calibrated ? std::optional{RadioPower{}} : std::nullopt;
+            transmit_noise(profile, "fixture", .7f, power, report, noise_playback->stop.get_token(),
+                           {}, {}, {}, 1., {}, {}, setting);
+            check(noise_playback->stop.stop_requested(), "Courtesy noise ignored stop");
+            if (calibrated) check(report.supported, "Courtesy noise bypassed calibration");
+            noise_playback.reset();
+            return take();
+        };
+        const auto full = noise(AveragePower::full);
+        const auto reduced = noise(AveragePower::half);
+        check(full.size() == reduced.size() && energy(full) > 0 &&
+              std::abs(energy(reduced) / energy(full) - .5) < .015,
+              "Courtesy noise average power missed its target");
+    }
+    fixture_iq_rate = sample_rate;
+}
+
+void require_live_average_power() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    const Profile profile{.copies = 1, .waveform = Waveform::fast_62};
+    const auto key = Crypto::amateur();
+    constexpr std::array<std::uint16_t, 4> words{713, 714, 715, 716};
+    constexpr std::size_t lower = 3 * 4096, restore = 12 * 4096;
+    constexpr std::size_t fade = rate / 20;
+    fixture_iq_rate = profile.iq_rate();
+    struct ClearUpdate {
+        ~ClearUpdate() { playback_power_update = {}; }
+    } clear;
+    const auto take = [] {
+        auto result = std::move(transmitted.back());
+        transmitted.pop_back();
+        return result;
+    };
+    const auto power_ratio = [](std::span<const float> actual, std::span<const float> reference) {
+        double a = 0, b = 0;
+        for (std::size_t i = 0; i < actual.size(); ++i) {
+            a += double(actual[i]) * actual[i];
+            b += double(reference[i]) * reference[i];
+        }
+        if (!(b > 0)) throw std::runtime_error("Missing Matrix reference audio");
+        return a / b;
+    };
+    for (bool calibrated : {false, true}) {
+        const auto control = std::make_shared<std::atomic<AveragePower>>(AveragePower::full);
+        const auto render = [&](bool live) {
+            RadioDriveReport report;
+            const auto setting = live ? TransmitPower{control} : TransmitPower{};
+            if (calibrated) {
+                transmit(profile, key, 0, words, "fixture", RadioPower{}, report,
+                         {}, {}, {}, {}, 1., 0, {}, setting);
+                if (!report.supported) throw std::runtime_error("Live courtesy calibration failed");
+            } else {
+                transmit(profile, key, 0, words, "fixture", .22f,
+                         {}, {}, {}, {}, 1., 0, {}, {}, setting);
+            }
+            return take();
+        };
+        const auto reference = render(false);
+        control->store(AveragePower::full);
+        playback_power_update = [control](std::size_t frames) {
+            if (frames >= restore) control->store(AveragePower::full);
+            else if (frames >= lower) control->store(AveragePower::voice);
+        };
+        const auto actual = render(true);
+        playback_power_update = {};
+        if (actual.size() != reference.size() || actual.size() <= restore + 2 * fade)
+            throw std::runtime_error("Live courtesy changed the word calendar");
+        const auto ratio = [&](std::size_t first, std::size_t count) {
+            return power_ratio(std::span(actual).subspan(first, count),
+                               std::span(reference).subspan(first, count));
+        };
+        // Check both settled levels and the middle of each 50 ms fade.
+        // The calibrated path also includes the reconstruction filter delay.
+        const auto early_down = ratio(lower, rate / 200);
+        const auto mid_down = ratio(lower + fade * 2 / 5, fade / 5);
+        const auto low = ratio(lower + 2 * fade, restore - lower - 3 * fade);
+        const auto early_up = ratio(restore, rate / 200);
+        const auto mid_up = ratio(restore + fade * 2 / 5, fade / 5);
+        const auto high = ratio(restore + 2 * fade, fade);
+        if (!(early_down > .85 && mid_down > .40 && mid_down < .68 &&
+              low > .18 && low < .22 && early_up > .17 && early_up < .24 &&
+              mid_up > .40 && mid_up < .68 && std::abs(high - 1.) < .02))
+            throw std::runtime_error("Live Matrix courtesy did not fade down and back up");
+        if (reference != render(false))
+            throw std::runtime_error("Live Matrix courtesy leaked into ordinary playback");
+
+        // Continuous noise uses disposable keys, so compare mean energy in
+        // settled time windows within the same stream.
+        control->store(AveragePower::full);
+        playback_power_update = [control](std::size_t frames) {
+            if (frames >= restore) control->store(AveragePower::full);
+            else if (frames >= lower) control->store(AveragePower::voice);
+        };
+        const auto frames = profile.audio_samples(profile.block_samples());
+        noise_playback.emplace(4 * frames);
+        RadioDriveReport report;
+        const std::optional<RadioPower> power = calibrated ? std::optional{RadioPower{}} : std::nullopt;
+        transmit_noise(profile, "fixture", .7f, power, report, noise_playback->stop.get_token(),
+                       {}, {}, {}, 1., {}, {}, TransmitPower{control});
+        const bool stopped = noise_playback->stop.stop_requested();
+        noise_playback.reset();
+        playback_power_update = {};
+        const auto noise = take();
+        if (!stopped || noise.size() < restore + rate / 3 || (calibrated && !report.supported))
+            throw std::runtime_error("Live Matrix noise did not complete its bounded playback");
+        const auto mean = [&](std::size_t first, std::size_t count) {
+            double sum = 0;
+            for (float sample : std::span(noise).subspan(first, count)) sum += double(sample) * sample;
+            return sum / count;
+        };
+        const auto initial = mean(rate / 12, rate / 12);
+        const auto reduced = mean(lower + 3 * fade, rate / 3);
+        const auto final = mean(restore + 2 * fade, rate / 3);
+        if (!(initial > 0 && reduced / initial > .16 && reduced / initial < .24 &&
+              final / initial > .85 && final / initial < 1.15))
+            throw std::runtime_error("Live Matrix noise did not track its power setting");
+    }
+    fixture_iq_rate = sample_rate;
 }
 
 void require_private_streamed_playback() {
@@ -2310,6 +2559,12 @@ int main(int argc, char* argv[]) {
     using namespace datapump;
     using namespace datapump::matrix;
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--average-power") {
+            require_average_power_courtesy();
+            require_live_average_power();
+            std::cout << "Matrix satellite courtesy PCM passed.\n";
+            return 0;
+        }
         if (argc == 2 && std::string_view(argv[1]) == "--capture-observer") {
             require_passive_capture_observer();
             std::cout << "Matrix passive capture observer passed.\n";
@@ -2837,6 +3092,8 @@ int main(int argc, char* argv[]) {
         require_fhss_audio();
         require_carrier_audio();
         require_noise_playback();
+        require_average_power_courtesy();
+        require_live_average_power();
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";
         return 0;
     } catch (const std::exception& error) {

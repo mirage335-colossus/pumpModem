@@ -10,16 +10,47 @@
 #include "datapump/audio.hpp"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace datapump::matrix {
 
 enum class Channel { flat, two_ray, diffuse, bounded_rays };
+
+// Transmit-side mean power relative to normal Matrix drive. The receiver
+// has no such setting.
+enum class AveragePower : unsigned { tenth=10, voice=20, half=50, full=100 };
+
+constexpr double average_fraction(AveragePower power) {
+    switch (power) {
+    case AveragePower::tenth: return .1;
+    case AveragePower::voice: return .2;
+    case AveragePower::half: return .5;
+    case AveragePower::full: return 1.;
+    }
+    throw std::invalid_argument("Invalid Matrix average power");
+}
+
+// Only a Satellite Auto transmission receives a live control. The GUI
+// updates this single value from geometry. Audio never owns an orbit or UI.
+struct TransmitPower {
+    AveragePower fixed;
+    std::shared_ptr<const std::atomic<AveragePower>> automatic;
+    TransmitPower(AveragePower level = AveragePower::full) : fixed(level) {}
+    explicit TransmitPower(std::shared_ptr<const std::atomic<AveragePower>> live)
+        : fixed(AveragePower::full), automatic(std::move(live)) {}
+    bool enabled() const { return automatic || fixed != AveragePower::full; }
+    AveragePower current() const { return automatic ? automatic->load(std::memory_order_relaxed) : fixed; }
+    AveragePower envelope() const { return automatic ? AveragePower::voice : fixed; }
+};
 
 struct SimulationAdapter {
     std::array<std::uint8_t, 16> uuid{};
@@ -235,6 +266,11 @@ struct Simulation {
     // Offset path_gains (only) from nominal first DATA arrival. This includes
     // any Helper lead and propagation delay already in the capture timeline.
     bool path_gains_from_data = false;
+    // Source waveform. block_en0_db already includes the mean uplink cost.
+    AveragePower courtesy = AveragePower::full;
+    // Satellite Auto only. Clear intervals in an otherwise voice-level
+    // train, in emitted seconds from the first DATA sample.
+    std::vector<SimulationInterval> full_drive_intervals{};
 };
 
 struct SessionUpdate {
@@ -323,17 +359,19 @@ void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
               float amplitude, std::stop_token = {}, const Observe& = {}, const ObserveTone& = {},
               const PlaybackProgress& = {}, double playback_gain = 1.0,
               unsigned inter_message_quiet_slots = 0, const ObservePlaybackFhss& = {},
-              const std::optional<CarrierSettings>& carrier = {});
+              const std::optional<CarrierSettings>& carrier = {},
+              TransmitPower courtesy = {});
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, float amplitude, std::stop_token = {}, const Observe& = {},
               const ObserveTone& = {}, const PlaybackProgress& = {}, double playback_gain = 1.0);
 // Calibrated transmission. The report describes the requested
-// component powers and the generated finite waveform at unity playback gain.
+// component powers and full-drive waveform before any courtesy attenuation.
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal,
               std::span<const std::uint16_t> payloads, std::string_view device,
               const RadioPower&, RadioDriveReport&, std::stop_token = {}, const Observe& = {},
               const ObserveTone& = {}, const PlaybackProgress& = {}, double playback_gain = 1.0,
-              unsigned inter_message_quiet_slots = 0, const ObservePlaybackFhss& = {});
+              unsigned inter_message_quiet_slots = 0, const ObservePlaybackFhss& = {},
+              TransmitPower courtesy = {});
 void transmit(const Profile&, const Crypto&, std::uint64_t ordinal, std::uint16_t payload,
               std::string_view device, const RadioPower&, RadioDriveReport&,
               std::stop_token = {}, const Observe& = {}, const ObserveTone& = {},
@@ -347,6 +385,7 @@ void transmit_noise(const Profile&, std::string_view device, float amplitude,
                     const std::optional<RadioPower>&, RadioDriveReport&, std::stop_token,
                     const Observe& = {}, const ObserveTone& = {}, const PlaybackProgress& = {},
                     double playback_gain = 1.0, const ObservePlaybackFhss& = {},
-                    const std::optional<CarrierSettings>& carrier = {});
+                    const std::optional<CarrierSettings>& carrier = {},
+                    TransmitPower courtesy = {});
 
 } // namespace datapump::matrix

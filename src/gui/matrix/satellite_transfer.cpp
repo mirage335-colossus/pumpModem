@@ -23,15 +23,33 @@ std::optional<Legs> legs(const Orbit& orbit,Site station,Site peer,double t,Adju
 }
 void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOpportunity op,
                    Site station,Site peer,SatelliteSettings settings) {
+    settings.courtesy=transfer.link.courtesy;
     const auto& mode=catalog()[op.index];
     const auto physical=simulated_station(station,op.radius_miles);
     const auto duration=transfer.end_utc-transfer.start_utc;
     const bool fades=mode.norad==44909&&settings.scenario!=SpacecraftScenario::reference;
-    const int n=static_cast<int>(std::clamp(std::ceil(duration/(fades?.5:5.)),1.,64.));
+    const bool crossing=transfer.affected&&!power_sensitive(mode);
+    const int n=static_cast<int>(std::clamp(std::ceil(duration/((fades||crossing)?.5:5.)),1.,64.));
     // Apply relative signal levels as amplitude changes in the
     // existing native channel. A missing line of sight is a hard dropout.
     for(int i=0;i<n;++i) {
         const auto a=duration*i/n,b=duration*(i+1)/n;
+        // The planner reserves margin for the lowest drive anywhere in
+        // the train. Restore full drive in each clear physical interval.
+        if(transfer.affected&&op.courtesy_orbits) {
+            const bool exposed=courtesy_overlap(op.index,op.offset,*op.courtesy_orbits,station,
+                    op.radius_miles,transfer.start_utc+a,transfer.start_utc+b,op.correction,op.courtesy_adjustments).has_value();
+            if(!exposed) {
+                auto& clear=transfer.full_drive_intervals;
+                if(settings.courtesy!=matrix::AveragePower::full)clear.push_back({a,b-a});
+                else clear.back().duration_seconds=b-clear.back().start_seconds;
+            }
+            settings.courtesy=exposed?matrix::AveragePower::voice:matrix::AveragePower::full;
+        }
+        // The waveform already carries the drive change. Leave only the
+        // residual path response, including any transponder compression.
+        const double drive_db=10*std::log10(matrix::average_fraction(settings.courtesy)/
+                                             matrix::average_fraction(transfer.link.courtesy));
         // Keep the native 64-interval bound. Preserve brief pattern nulls
         // conservatively in a long interval, rather than sampling over them.
         const int probes=fades?std::clamp(int(std::ceil((b-a)/.5)),1,64):1;
@@ -43,7 +61,7 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
             if(!actual||!settings.health.relay) {db.reset();break;}
             const double level=satellite_cn0(mode,actual->up,actual->down,settings);
             if(!std::isfinite(level)) {db.reset();break;}
-            db=std::min(db.value_or(100.),std::clamp(level-transfer.link.cn0_db_hz,-100.,100.));
+            db=std::min(db.value_or(100.),std::clamp(level-transfer.link.cn0_db_hz-drive_db,-100.,100.));
         }
         transfer.gains.push_back({{a,b-a},db});
     }
@@ -102,6 +120,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
     };
     auto p=legs(orbit,station,peer,peak,op.correction);
     auto budget=condition(peak);
+    std::optional<CourtesyOverlap> affected;
     if(!p)return {};
     for(int iteration=0;iteration<8;++iteration) {
         auto link=satellite_link(mode,p->up,p->down,budget,op.offset);
@@ -119,6 +138,17 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         // A simulated TO-108 burst must still cover the entire train.
         if(begin+duration>last||(schedule==SatelliteSchedule::simulated&&
             !spacecraft_covers(orbit,mode,begin,duration,settings.scenario)))return {};
+        // Check this proposed emission interval, not a whole orbit or the
+        // interval spent waiting for the pass. Replan at most once for the
+        // shared 20% setting, even if several vulnerable relays are present.
+        if(op.courtesy_orbits&&!affected) {
+            affected=courtesy_overlap(op.index,op.offset,*op.courtesy_orbits,station,
+                                      op.radius_miles,begin,begin+duration,op.correction,op.courtesy_adjustments);
+            if(affected) {
+                settings.courtesy=budget.courtesy=matrix::AveragePower::voice;
+                continue;
+            }
+        }
         double lowest=link.cn0_db_hz;
         for(int i=0;i<=16;++i) {
             const auto sample=legs(orbit,station,peer,begin+duration*i/16.,op.correction);
@@ -130,6 +160,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         if(lowest+1e-8<link.plan.cn0_db_hz)continue;
         SatelliteTransfer result{op.index,std::move(link),start,begin,begin+duration,lead,quiet,{}};
         result.schedule=schedule;
+        result.affected=affected;
         return result;
     }
     return {};
@@ -280,6 +311,8 @@ void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
         throw std::invalid_argument("Conditional satellite forecast has no simulated physical path.");
     const auto& profile=transfer.link.plan.profile;
     sim.scheduled_data_utc=transfer.opening;
+    sim.courtesy=transfer.link.courtesy;
+    sim.full_drive_intervals=transfer.full_drive_intervals;
     sim.block_en0_db=transfer.link.cn0_db_hz+10*std::log10(profile.data_energy_samples()/profile.iq_rate_hz());
     sim.path_gains_from_data=true;
     sim.path_gains=transfer.gains;

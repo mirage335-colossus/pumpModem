@@ -2,6 +2,8 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+**Average power courtesy.** The [voice comparison, spacecraft evidence and implementation limits](courtesy-operators.md) explain why one or more potentially exposed AO-7, AO-73 or FO-29 inputs select 20% in Auto, and why a clear uplink retains 100%.
+
 **20 December implementation update.** The [Satellite operating guide](../../../docs/matrix-satellite.md) describes the native tab. See the [compiled frequency plans and element epochs](compiled-catalog.md), [evidence, error budget and validation limits](implementation-evidence.md) and [one-radio recovery implementation](recovery-implementation.md). The application propagates user-supplied or built-in elements locally. Direct IC-7100 USB CI-V replaces the need for an external control service. Earlier experiments with Gpredict and Hamlib remain comparison evidence. The working catalog is a dated survey, and the additional TO-108 search entry remains unconfirmed.
 
 **How much of the uplink comes back?** The [amplified transponder budget](transponder-budget.md) gives mode-specific evidence, assumptions, the current automatic drive rule and a Cedar Park replay across a range of payload gains. It supersedes the common 40 W reference used in earlier estimates.
