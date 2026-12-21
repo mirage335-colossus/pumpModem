@@ -1,6 +1,7 @@
 #pragma once
 
 #include "datapump/satellite/detector.hpp"
+#include "datapump/satellite/beacon_track.hpp"
 #include "datapump/satellite/recovery.hpp"
 #include "datapump/satellite/relay_tracking.hpp"
 #include "datapump/satellite/traffic.hpp"
@@ -38,9 +39,6 @@ std::optional<double> ft_receive_center(const Orbit&,Site,double utc,double rf_h
 // A rotating set of overlapping diagnostic windows. The center correction
 // stays unchanged. This offset only affects the listening dial.
 double listening_offset(double uncertainty_hz,double utc);
-// A simple narrow carrier measurement does not identify a telemetry
-// sideband or a ground-originated transponder reference.
-bool direct_carrier(const Mode&);
 bool listening_reference(const Mode&,const Orbit&,Site,double utc,Adjustment={});
 
 // Latch the reference decision until the next slot. A correction may be
@@ -55,7 +53,7 @@ private:
 };
 
 // Synthetic along-track error for both links, independent of fitted corrections.
-Adjustment simulated_orbit_error(const Orbit&,double utc);
+Adjustment simulated_orbit_error(const Orbit&,double utc,OrbitScenario=OrbitScenario::standard);
 // Same physical local endpoint for the survey receiver and the Matrix uplink.
 Site simulated_station(Site nominal,unsigned radius_miles);
 
@@ -63,6 +61,9 @@ struct ReferenceProgress {
     std::vector<std::pair<double,double>> samples; // UTC, measured RF Hz
     std::size_t passes=0;
     enum Result { collecting, accepted, retained, rejected } result=collecting;
+    // Retain only simulated receiver state between visits. No on-air data.
+    BeaconTrack center;
+    Adjustment center_parent{};
 };
 
 struct SurveySetup {
@@ -85,6 +86,8 @@ struct SurveySetup {
     SpacecraftScenario scenario=SpacecraftScenario::typical;
     Ft4Callers ft4_callers=Ft4Callers::mixed;
     RelayModel relay_model{};
+    FtUplink ft_uplink=FtUplink::mixed;
+    OrbitScenario orbit_scenario=OrbitScenario::standard;
 };
 struct RelayActivity {
     std::uint64_t decoded_ft4=0,decoded_ft8=0;
@@ -98,6 +101,7 @@ struct SurveyState {
     double utc=0;
     Selection selection;
     double rx_hz=0;
+    std::optional<double> beacon_center_hz{}; // frozen during the current dwell
     // Simulated downlink-only frequency slope relative to the virtual dial.
     // Excludes uplink, LO drift and modulation. Zero while idle.
     double residual_hz_s=0;

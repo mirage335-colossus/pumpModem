@@ -465,7 +465,8 @@ void relay_hypotheses() {
     panel.source_changed();get(F::matrix_source).selected="live";
     panel.select(F::satellite_target,"mode-0");panel.select(F::satellite_operation,"track");
     panel.poll(utc,true,false,false);
-    for(const auto f:{F::satellite_relay_gain,F::satellite_relay_noise,F::satellite_relay_output,F::satellite_relay_load})
+    for(const auto f:{F::satellite_relay_gain,F::satellite_relay_noise,F::satellite_relay_output,F::satellite_relay_load,
+                      F::satellite_ft_uplink,F::satellite_orbit_scenario})
         check(!get(f).enabled&&!panel.select(f,"0"),"live receiver accepted a relay hypothesis");
     check(panel.cn0()&&report.find("controls inactive in live audio")!=std::string::npos&&
           report.find("At fixed drive")==std::string::npos,
@@ -617,7 +618,8 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     check(session.enabled(C::matrix_cancel)&&!session.enabled(C::matrix_run_operation)&&
           report().find("Waiting for shared pass")!=std::string::npos,"no wait "+report());
     for(const auto& [field,value]:{std::pair{F::satellite_relay_gain,"10"},
-          {F::satellite_relay_noise,"6"},{F::satellite_relay_output,"25"},{F::satellite_relay_load,"90"}}) {
+          {F::satellite_relay_noise,"6"},{F::satellite_relay_output,"25"},{F::satellite_relay_load,"90"},
+          {F::satellite_ft_uplink,"stepped"},{F::satellite_orbit_scenario,"late"}}) {
         const auto before=session.field(field).selected;
         session.select(field,value);
         check(session.field(field).selected==before,"queued transfer accepted a relay model change");
@@ -901,13 +903,23 @@ void application() {
           !app.control(control(F::satellite_status)).visible&&
           app.control(action(C::satellite_show_model)).label=="[ Relay model ]",
           "relay subtab did not isolate its controls");
-    for(auto f:{F::satellite_relay_gain,F::satellite_relay_noise,F::satellite_relay_output,F::satellite_relay_load})
+    for(auto f:{F::satellite_relay_gain,F::satellite_relay_noise,F::satellite_relay_output,F::satellite_relay_load,
+                      F::satellite_ft_uplink,F::satellite_orbit_scenario})
         check(app.control(control(f)).visible&&app.control(control(f)).enabled&&
               !app.field(f).options.empty(),"missing independent relay choice");
     check(app.field(F::satellite_relay_gain).selected=="0"&&
           app.field(F::satellite_relay_noise).selected=="0"&&
           app.field(F::satellite_relay_output).selected=="100"&&
-          app.field(F::satellite_relay_load).selected=="auto","non-neutral relay defaults");
+          app.field(F::satellite_relay_load).selected=="auto"&&
+          app.field(F::satellite_ft_uplink).selected=="mixed"&&
+          app.field(F::satellite_orbit_scenario).selected=="standard","non-neutral relay defaults");
+    for(const auto& [field,value]:{std::pair{F::satellite_ft_uplink,"fixed"},
+          {F::satellite_ft_uplink,"stepped"},{F::satellite_ft_uplink,"compensated"},{F::satellite_ft_uplink,"mixed"},
+          {F::satellite_orbit_scenario,"early"},{F::satellite_orbit_scenario,"late"},
+          {F::satellite_orbit_scenario,"exact"},{F::satellite_orbit_scenario,"standard"}}) {
+        app.select(control(field),value);
+        check(app.field(field).selected==value,"simulation comparison control not routed");
+    }
     app.activate(action(C::satellite_show_pass));
     check(!app.control(control(F::satellite_relay_status)).visible&&
           !app.control(control(F::satellite_relay_gain)).visible,"relay controls leaked into Pass");

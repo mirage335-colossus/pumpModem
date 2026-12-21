@@ -78,6 +78,8 @@ private:
         std::string decoded;
         double decoded_utc=0, fixed_utc=0, moving_utc=0;
         satellite::BeaconTrack beacon, auxiliary;
+        satellite::Adjustment beacon_parent{};
+        bool restored_center=false;
         satellite::Recovery recovery;
         satellite::RelayTracking relay_track;
         satellite::ReferenceProgress::Result fit_result=satellite::ReferenceProgress::collecting;
@@ -88,7 +90,9 @@ private:
     void initialize();
     void rebuild();
     void reset_observations();
-    void reset_receiver();
+    void reset_receiver(bool hardware_changed=true);
+    void restore_centers(double utc);
+    void bind_beacon(std::size_t,double utc);
     void store_relay(std::size_t);
     void restart_survey();
     const std::map<int,satellite::Adjustment>& adjustments() const;

@@ -22,6 +22,13 @@ void test() {
     auto attempt=plan_transfer(orbit,window,station,peer,settings,t,6,2);
     require(attempt&&attempt->start_utc>t&&attempt->end_utc<=high->end_utc,"missing scheduled train");
     require(attempt->end_utc-attempt->start_utc>=attempt->link.ten_seconds,"missing payload duration");
+    auto shifted=settings;
+    shifted.orbit_scenario=OrbitScenario::early;
+    const auto stressed_orbit=plan_transfer(orbit,window,station,peer,shifted,t,6,2);
+    require(stressed_orbit&&stressed_orbit->start_utc==attempt->start_utc&&stressed_orbit->end_utc==attempt->end_utc&&
+            stressed_orbit->link.cn0_db_hz==attempt->link.cn0_db_hz&&stressed_orbit->frequencies.size()>=2&&
+            stressed_orbit->frequencies.front().hz!=stressed_orbit->frequencies.back().hz,
+            "simulated orbit leaked into planning or omitted the changing physical residual");
     auto regional=window;
     regional.radius_miles=25;
     auto displaced=plan_transfer(orbit,regional,station,peer,settings,t,6,2);

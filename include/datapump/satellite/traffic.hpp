@@ -6,6 +6,7 @@
 #include "datapump/satellite/health.hpp"
 #include <array>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -50,6 +51,8 @@ struct BeaconUplink {
 // eligible caller. Strong exercises the upper case with the same schedule.
 // Four watts fixes distant LEO FT4 EIRP before either path loss or relay gain.
 enum class Ft4Callers { reference, mixed, strong, field, four_watts };
+// The remote station's uplink frequency policy, independent of its power.
+enum class FtUplink { mixed, compensated, fixed, stepped };
 enum class TrafficSignal { analog, ft4, ft8 };
 
 // All dials are true RF in Hz. Rates are positive for recession. The geometry
@@ -85,6 +88,10 @@ struct TrafficFrame {
     Ft4Callers ft4_callers=Ft4Callers::mixed;
     RelayModel relay_model{};
     double companion_eirp_watts=0; // pre-limiter demand of a simultaneous FT4 caller
+    FtUplink ft_uplink=FtUplink::mixed;
+    // Physical sender range rate at the start of the current 30 s UTC step.
+    // When absent, use the frame's locally linear rate to estimate that value.
+    std::optional<double> uplink_step_rate_km_s{};
 };
 
 // For a simultaneously rendered pair in the same UTC slot. Replace the

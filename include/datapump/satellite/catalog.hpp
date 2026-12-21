@@ -32,6 +32,11 @@ struct Mode {
     constexpr bool receive_only() const {return beacon_only||fm_only;}
 };
 
+// Excludes ground-fed beacons, telemetry and FM voice repeaters.
+inline bool direct_carrier(const Mode& m) {
+    return m.beacon_hz>0 && (m.beacon_only||m.norad==44909||m.norad==7530||m.norad==24278);
+}
+
 struct Elements {
     std::string line1, line2;
 };

@@ -141,7 +141,7 @@ std::array<double,3> subpoint(Vec p) {
 struct Orbit::Impl {
     elsetrec record{};
     int id;
-    double epoch;
+    double epoch,half_ndot;
 };
 
 Orbit::Orbit(std::string_view line1, std::string_view line2) {
@@ -171,6 +171,7 @@ Orbit::Orbit(std::string_view line1, std::string_view line2) {
     auto model = std::make_shared<Impl>();
     model->id = id;
     model->epoch = when;
+    model->half_ndot = ndot;
     constexpr double xpdotp = 1440.0 / (2*pi);
     std::string label(a.substr(2,5));
     bool ok = SGP4Funcs::sgp4init(wgs72, 'i', label.c_str(), when/seconds_day + 7306.0,
@@ -183,6 +184,7 @@ Orbit::Orbit(std::string_view line1, std::string_view line2) {
 
 int Orbit::norad() const { return impl_->id; }
 double Orbit::epoch_utc() const { return impl_->epoch; }
+double Orbit::tle_half_ndot() const { return impl_->half_ndot; }
 double Orbit::period_seconds() const { return 2*pi*60 / impl_->record.no_unkozai; }
 
 std::optional<Position> Orbit::at(double unix_time, Site site) const {

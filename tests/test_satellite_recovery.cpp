@@ -456,8 +456,132 @@ void relay_learning() {
               "adverse FT evidence did not retire an old correction");
     }
 }
+
+void recorded_trajectories() {
+    // Rounded dial+audio measurements from rs44-live-reception.md. Give
+    // both examples the same illustrative slope uncertainty for this gate.
+    const Site rx{30.5129,-97.8187,0};
+    const Orbit rs("1 44909U 19096E   26354.85551647  .00000034  00000-0  82694-4 0  9992",
+                   "2 44909  82.5202 215.6597 0218417  68.0069 294.4082 12.79750881326226");
+    const double times[]{1797828467.981,1797828482.984,1797828497.978};
+    const double slopes[]{-15.31,-14.80,-15.02},rf[]{435610477,435610251,435610028};
+    const Site dm13{33.5,-117.,0};
+    for(int grid:{0,1,2}) {
+        RelayTracking stable;
+        for(int i:{1,0,2}) { // out-of-order decoder delivery
+            Detection d{Detection::ft4,times[i],0,0};
+            d.track=FrequencyTrack{slopes[i],.15,0,0,1};
+            if(grid==i)d.qth=dm13;
+            stable.observe(rs,rx,catalog()[0],5,d,0,rf[i]);
+        }
+        check(stable.motion_summary().downlink==1&&stable.samples()==3,
+              "measured RS-44 sequence lost across retunes or partial grids");
+        stable.advance(times[2]+3600);
+        check(!stable.correction(times[2]+3600)&&!stable.passes(),"one caller generated a fit");
+        stable.advance(times[2]+8*86400);
+        check(!stable.motion_summary().downlink,"old caller diagnosis did not expire");
+    }
+    RelayTracking conflict;
+    for(int i:{0,1,2}) {
+        Detection d{Detection::ft4,times[i],0,0,i==2?Site{32.5,-117.,0}:dm13};
+        d.track=FrequencyTrack{slopes[i],.15,0,0,1};
+        conflict.observe(rs,rx,catalog()[0],5,d,0,rf[i]);
+    }
+    check(conflict.motion_summary().ambiguous==1&&!conflict.motion_summary().downlink,
+          "caller with conflicting locators supported a downlink");
+    // JO-97 post-decode approximations were not accepted native slopes.
+    // Even granting them good formal uncertainty must not produce a vote.
+    const Orbit jo("1 43803U 18099AX  26354.41881063  .00007959  00000-0  20451-3 0  9991",
+                   "2 43803  97.3908  58.4078 0004220 336.2762  23.8289 15.39557772442222");
+    const double slot[]{0,15,105,120},rate[]{-14,-16,-34,-34};
+    const double carrier[]{145858300,145858240,145858030,145857880};
+    RelayTracking varying;
+    for(int i=0;i<4;++i) {
+        const double t=1797828738.+slot[i];
+        Detection d{Detection::ft4,t,0,0,Site{31.5,-107.,0}};
+        d.track=FrequencyTrack{rate[i],.15,0,0,2};
+        varying.observe(jo,rx,catalog()[1],5,d,0,carrier[i]*(1-jo.at(t,rx)->range_rate_km_s/c));
+    }
+    check(varying.samples()==4&&varying.motion_summary().inconsistent==1&&
+          !varying.motion_summary().downlink,"unstable JO-97 caller accepted as a downlink");
+}
+void caller_motion() {
+    const auto& mode=catalog()[1];
+    const auto el=builtin_elements().at(mode.norad);
+    const Orbit orbit(el.line1,el.line2);
+    const Site site{30.5129,-97.8187,0};
+    const double peaks[]={1800031720.,1800074765.,1800115950.,1800159000.,1800205740.,1800243240.};
+    enum class Scene { compensated, fixed, stepped, no_grid, mixed_protocol };
+    const auto feed=[&](RelayTracking& tracker,Scene scene,int pass,int burst,unsigned caller) {
+        const double t=peaks[pass]-80.+burst*20.;
+        const double h=2.;
+        const auto rate=[&](double at,Site s) {
+            return adjusted_position(orbit,at,s,Adjustment{5.,0,t})->range_rate_km_s;
+        };
+        const double sign=mode.inverting?1.:-1.;
+        const auto frequency=[&](double at) {
+            double hz=mode.downlink_hz*(1-rate(at,site)/c);
+            if(scene==Scene::fixed)hz+=sign*mode.uplink_hz*rate(at,site)/c;
+            return hz+10.*(caller%10);
+        };
+        const double slope=(frequency(t+h)-frequency(t-h))/(2*h);
+        const auto a=orbit.at(t-h,site),b=orbit.at(t+h,site);
+        const double dial=-mode.downlink_hz*(b->range_rate_km_s-a->range_rate_km_s)/(2*h*c);
+        Detection d{scene==Scene::mixed_protocol&&burst%2?Detection::ft8:Detection::ft4,t,1000,0};
+        if(d.kind==Detection::ft8) {
+            const auto p=orbit.at(t-5,site),q=orbit.at(t+5,site);
+            d.track=FrequencyTrack{(frequency(t+5)-frequency(t-5))/10.,.06,20,10,caller};
+            const double rate8=-mode.downlink_hz*(q->range_rate_km_s-p->range_rate_km_s)/(10*c);
+            d.track->drift_hz_s-=rate8;
+            if(scene!=Scene::no_grid)d.qth=site;
+            tracker.observe(orbit,site,mode,5,d,rate8,frequency(t));
+            return;
+        }
+        d.track=FrequencyTrack{slope-dial,.06,20,4,caller};
+        if(scene!=Scene::no_grid)d.qth=site;
+        const double step=scene==Scene::stepped&&burst>0?200.:0.;
+        tracker.observe(orbit,site,mode,5,d,dial,frequency(t)+step);
+    };
+    for(const auto scene:{Scene::compensated,Scene::fixed,Scene::stepped,
+                          Scene::no_grid,Scene::mixed_protocol}) {
+        RelayTracking tracker;
+        for(int k=0;k<(scene==Scene::mixed_protocol?2:3);++k)feed(tracker,scene,0,k,42);
+        const auto m=tracker.motion_summary();
+        if(scene==Scene::compensated)check(m.downlink==1&&!m.fixed_uplink&&!m.inconsistent,
+                                           "compensated caller lost relative trajectory");
+        if(scene==Scene::fixed)check(m.fixed_uplink==1&&!m.downlink,
+                                    "fixed-ground uplink mistaken for compensated");
+        if(scene==Scene::stepped)check(m.inconsistent==1&&!m.downlink,
+                                      "stepped caller passed relative trajectory");
+        if(scene==Scene::no_grid)check(m.pending==1&&!m.downlink,
+                                      "unknown grid claimed fixed uplink discrimination");
+        if(scene==Scene::mixed_protocol)check(m.pending==2&&!m.downlink,
+                                             "different protocols created a relative pair");
+        const auto records=tracker.observations();
+        RelayTracking replay;
+        replay.seed(orbit,site,mode,5,records,peaks[0]+3000);
+        const auto restored=replay.motion_summary();
+        check(restored.downlink==m.downlink&&restored.fixed_uplink==m.fixed_uplink&&
+              restored.ambiguous==m.ambiguous&&restored.inconsistent==m.inconsistent&&
+              restored.pending==m.pending&&!replay.correction(peaks[0]+3000),
+              "RF diagnostic replay changed evidence or bypassed phase gates");
+    }
+    RelayTracking tracker;
+    for(int j=0;j<5;++j) {
+        for(int k=0;k<8;++k)feed(tracker,Scene::compensated,j,k,100+j*10+k%2);
+        tracker.advance(peaks[j]+3000);
+        if(j<4)check(!tracker.correction(peaks[j]+3000),"RF alone passed phase holdouts");
+    }
+    const auto fit=tracker.correction(peaks[5]);
+    check(fit&&fit->shift_seconds==5.,"repeated compensated RF did not retain the slope fit");
+    const auto records=tracker.observations();
+    RelayTracking replay;
+    replay.seed(orbit,site,mode,5,records,peaks[4]+3000);
+    check(replay.correction(peaks[5])&&replay.motion_summary().downlink==10,
+          "relative trajectory and phase did not survive chronological replay");
+}
 }
 int main() {
-    try { scan(); recovery(); better_baseline(); false_association(); long_passes(); restored_rejection(); regional_validation(); persistence(); relay_learning(); std::cout << "Satellite recovery checks passed\n"; }
+    try { scan(); recovery(); better_baseline(); false_association(); long_passes(); restored_rejection(); regional_validation(); persistence(); relay_learning(); caller_motion(); recorded_trajectories(); std::cout << "Satellite recovery checks passed\n"; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

@@ -14,6 +14,7 @@ struct SatelliteSettings {
     satellite::SpacecraftState health{};
     matrix::AveragePower courtesy=matrix::AveragePower::full;
     satellite::RelayModel relay_model{};
+    satellite::OrbitScenario orbit_scenario=satellite::OrbitScenario::standard;
 };
 
 struct SatelliteLink {

@@ -1,5 +1,9 @@
 # LASARsat receive-only CW investigation
 
+The [chronological tuning experiment](passive-tuning.md) reuses the two
+retained recordings below. It freezes the first arc's result, scores the
+second, tests restart and repeats the experiment with six older TLEs.
+
 On 21 December 2026 UTC, a single IC-7100 and a fixed vertical antenna were used for a receive-only observation in Central Texas. The recording covered approximately **04:23:07.711339–04:30:42 UTC**. The radio was tuned for the predicted LASARsat downlink. A direct USB CI-V controller recorded tuning changes and restored the original state after the sweep. No transmission was made.
 
 The signal followed a plausible Doppler trajectory with a local frequency correction near **+290 Hz**. The original narrowband analysis produced a first identifier of `DE OK0LSR` with a −38 dBFS amplitude gate. A −34 dBFS gate produced `DE OK0LSA N I S3 FROM LASARSAT AR`. These are separate decoder outputs. The second differs in the identifier and includes uncertain characters. They should never be joined into a single supposedly certain message.

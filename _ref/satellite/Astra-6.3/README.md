@@ -2,6 +2,13 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+**Passive prediction checks, 21 December.** The [two-pass beacon and FT4 study](passive-tuning.md)
+tests a frozen center on independent audio, replays older elements,
+compares competing uplink models and reports when a listener would have
+missed the signal entirely. See the [beacon](calculations/beacon-holdout.csv),
+[FT4](calculations/ft-epoch-replay.csv) and [synthetic pass](calculations/caller-validation.csv)
+results.
+
 **Comparing eight linear modes.** The [cross-relay study](relay-envelope.md)
 uses measured and historical constraints to compare gain at fixed station
 power and derive a noise-limited single-user ceiling. The

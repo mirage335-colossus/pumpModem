@@ -6,18 +6,20 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace datapump::satellite {
 
 // A decoded burst's measured downlink slope, including the virtual dial rate.
-// No text or absolute transmitter frequency is retained. The optional grid
-// is only a visibility plausibility check.
+// The optional RF is the received burst frequency, never a transmitter
+// frequency. The reported grid is unverified.
 struct RelayObservation {
     double utc = 0, rf_drift_hz_s = 0, uncertainty_hz_s = 0;
     std::uint32_t caller = 0;
     Detection::Kind kind = Detection::ft4;
     std::optional<Site> qth{};
+    std::optional<double> rf_hz{};
 };
 
 // A local Listen-only aid. One instance per station, parent orbit and mode.
@@ -27,11 +29,17 @@ public:
     static constexpr unsigned required_passes=5;
     static constexpr double lifetime=86400.;
     enum Result { collecting, accepted, retained, rejected };
+    // One count per caller, protocol and pass. RF evidence is diagnostic only
+    // and never supplies independent votes to the phase fit.
+    struct MotionSummary {
+        unsigned downlink=0, fixed_uplink=0, ambiguous=0, inconsistent=0, pending=0;
+    };
     // The virtual dial rate is measured over the same centered interval
     // as the decoded burst. Include every applied correction exactly once.
     static double half_interval(Detection::Kind kind) {return kind==Detection::ft8?5.:2.;}
     void observe(const Orbit&, Site, const Mode&, unsigned radius_miles,
-                 const Detection&, double virtual_dial_rate_hz_s);
+                 const Detection&, double virtual_dial_rate_hz_s,
+                 std::optional<double> rf_hz={});
     // Close a whole pass after a long gap, even when no more signals arrive.
     void advance(double utc);
     std::optional<Adjustment> correction(double utc) const;
@@ -43,6 +51,7 @@ public:
     void seed(const Orbit&, Site, const Mode&, unsigned radius_miles,
               std::span<const RelayObservation>, double now);
     Result result() const {return result_;}
+    MotionSummary motion_summary() const;
 private:
     struct Burst {
         double utc;
@@ -50,6 +59,9 @@ private:
         double measured;
         // Predicted downlink slope for phase offsets -12, -9, ..., 12 s.
         std::array<double,9> predictions;
+        std::array<double,9> downlink{};
+        std::array<std::array<double,5>,9> fixed_uplink{},fixed_slope{};
+        bool slope_valid=false, eligible=false;
         RelayObservation observation;
         double expected(double shift) const;
     };
@@ -59,6 +71,9 @@ private:
     double last_=0,gap_=0;
     std::optional<Adjustment> fit_;
     Result result_=collecting;
+    std::vector<std::pair<double,MotionSummary>> motion_history_;
+    MotionSummary open_motion_{};
+    MotionSummary classify(Pass&) const;
     void evaluate();
 };
 }

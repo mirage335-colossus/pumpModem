@@ -341,6 +341,31 @@ try −14 dB gain. Compare 0 and +14 dB spacecraft noise at that gain to
 see how the location of the lost sensitivity could matter. The present
 setting is unknown. Restore both changes to 0 dB after the comparison.
 
+### Compare tuning errors
+
+The **Relay model** subtab also has two simulation controls.
+
+* **FT caller uplink tuning** changes the frequency sent by other FT4
+  and FT8 stations. **Mixed compensation** uses three levels of tracking.
+  Compare **Fully compensated**, **Fixed ground frequency** and **Retune
+  every 30 s**. A steady ground transmitter can move rapidly across the
+  downlink. A scheduled burst can miss the satellite passband, the USB
+  filter or the decoder. The detector sees audio without the sender setting.
+* **Simulated orbit** defaults to **Standard aging**, a modest timing drift.
+  **No aging** removes only this timing error. **Early pass** and **Late
+  pass** put the physical LEO ahead of or behind its predicted position.
+  Errors can grow to many minutes with stale elements. Both the simulated
+  survey and Matrix transfer use the chosen physical trajectory. The map,
+  planning and receiver continue to work from the available prediction.
+  GEO is unchanged. These are stress tests with no assigned likelihood.
+
+To compare runs, keep the same site, antenna, relay, elements and start
+time. A missing pass can be a real consequence of choosing the wrong time
+to listen. **Search bands** can sample outside predicted visibility. One
+narrow receiver cannot cover all times and frequencies at once. The
+[recording study](../_ref/satellite/Astra-6.3/passive-tuning.md) compares
+the scenarios with older element sets.
+
 ### Compare spacecraft conditions
 
 **Spacecraft** is available in Simulation. **Variable** is the default.
@@ -785,7 +810,11 @@ candidate direct-beacon measurements. Automatic USB control supplies
 the dial history. The live listener compares the absolute RF track with
 both the predicted trajectory and a stationary interferer. Repeated
 consistent moving peaks can recenter just that beacon's receive window for
-up to a day. The offset combines several possible errors. It is never
+up to a day. **RX center** shows the offset in Hz. A later moving arc
+after a gap of at least 30 minutes checks the previous center before updating
+it. An error over 24 Hz drops the center and blocks reuse for 90 seconds.
+A single beacon cannot isolate the radio oscillator from timing, orbit or
+spacecraft errors. The offset is never
 subtracted from the observations used for fitting. Old or poor predictions
 can also cause this filter to miss real carriers. Search bands admits a
 broader falling track for collection. The orbit fit still needs at least three training passes
@@ -803,7 +832,18 @@ data. Reloading an already complete validation group waits for another pass
 before trying again. A retained fit keeps its original expiration. The **TLE** age always
 counts from the original element epoch, even with a validated local correction.
 A snapshot keeps the original TLE and can also
-store measurements and a validated correction. Changing the station or
+store measurements and a validated correction. With automatic USB control,
+**Save predictions** can also preserve recent moving peaks for the same
+receiver. At Exact site or 5 miles, the app can reconstruct a center
+from these observations on restart. Look for **(restored)**. This requires
+a matching USB serial fingerprint, station, radius, mode, beacon, elements
+and enough motion after thinning the data. Search hits and older untagged
+samples cannot restore a center. Changing receiver hardware or the site
+radius clears active learned corrections. A recalibration of the same
+receiver may be invisible to the app. Check the reported error on the next
+pass. Neither this center nor a simulated signal can retune the uplink.
+
+Changing the station or
 importing revised elements invalidates
 incompatible observations. Corrections expire after seven days or on
 rejection by a completed later fit. Save again to persist a change. Relayed FT
@@ -816,10 +856,22 @@ interference and sparse passes can defeat the fit.
 
 Leave **Listen only** running with **Exact site** or a **5 mile** radius.
 For live learning select automatic USB control so the receiver knows the
-dial history. **FT tracks** counts usable drift measurements from decoded
+dial history. **FT tracks** counts retained drift measurements from decoded
 FT4 or FT8 audio. Some decodes have no reliable slope or identifiable
 sender. The tab also counts completed usable passes per relay. A pass
 closes after a long gap, so its count can lag the map dots and decodes.
+
+**Caller motion** counts caller and protocol groups by pass. **Downlink**
+means repeated frequencies and slopes agree with a compensated sender
+and the sampled fixed-uplink alternatives did not fit. **Fixed uplink**
+fits a fixed ground frequency. **Ambiguous** includes conflicting grids or
+two plausible models. **Inconsistent** can indicate retuning, drift,
+attribution errors or a poor prediction. Those last three classes cannot
+support a timing estimate. **Pending** means the receiver lacks a repeat or a
+reported grid to distinguish the models fully. Such bursts can still
+contribute slopes under the original pass checks. Counts include recent
+diagnostic groups that lacked enough usable callers to keep the pass.
+A repeated caller has only one vote per pass. No class proves identity.
 
 The receiver tests a small orbital timing shift against at least three
 training passes with several callers on different parts of the passes.
@@ -829,9 +881,10 @@ estimate on **each of two later passes**, with independent caller support.
 withdraw it. It expires within 24 hours of the last validating observation.
 A current direct beacon correction takes priority. **Save predictions**
 can retain up to seven days of qualifying live burst observations for each
-mode, including UTC, measured drift, uncertainty, a caller fingerprint
-and any reported grid. Treat these records and the station coordinates
-as private. Neither message text nor a trusted FT correction is saved.
+mode, including UTC, measured drift, received RF when available,
+uncertainty, a caller fingerprint and any reported grid. Treat these
+records, station coordinates and the receiver fingerprint as private.
+Neither message text nor a trusted FT correction is saved.
 On load the receiver checks the exact parent elements, site, radius and
 mode, then repeats the pass validation. Reopening the app does not refresh
 an expired result. This affects automatic listening only. Transmit tuning,

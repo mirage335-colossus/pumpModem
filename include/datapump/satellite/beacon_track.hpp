@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <deque>
 #include <optional>
+#include <utility>
 
 namespace datapump::satellite {
 
@@ -27,7 +28,20 @@ public:
         return bias_;
     }
 
+    // A later arc checks the old center before updating it. This is a
+    // frequency innovation in Hz, not an independent orbit measurement.
+    std::optional<double> previous_error(double utc) const {
+        if(!innovation_||utc<checked_utc_||utc>=checked_utc_+86400.)return {};
+        return innovation_;
+    }
+    bool disputed(double utc) const {return utc<ambiguous_until_;}
+
+    // First measured peak of the newly confirmed narrow arc. Preserve
+    // short-pass coverage without accepting an isolated early detection.
+    std::optional<std::pair<double,double>> onset() const {return onset_;}
+
     Motion observe(double utc, double rf, double predicted, bool wide_scan=false) {
+        onset_.reset();
         if (!std::isfinite(utc) || utc<0 || !valid_rf(rf) || !valid_rf(predicted))
             return Motion::provisional;
         if (!history_.empty() && utc<history_.back().utc) reset();
@@ -54,6 +68,9 @@ public:
         } else if (moving.count>=3 && moving.expected_span>=excursion &&
                    moving.rf_span>=excursion && moving.interior()) {
             result=Motion::moving;
+            if(!wide_scan && utc-last_moving_>window && std::abs(now.residual())<=500.)
+                onset_={{moving.earliest.utc,moving.earliest.rf}};
+            last_moving_=utc;
             if (!wide_scan && moving.count>=4 && std::abs(now.residual())<=500.)
                 learn(utc,moving.median());
         } else if (wide_scan && falling_arc(now)) {
@@ -74,14 +91,15 @@ private:
         double residual() const { return rf-predicted; }
     };
     struct Support {
-        Sample current;
+        Sample current,earliest;
         std::array<double,max_samples+1> residuals;
         std::size_t count=1;
         double last,seconds=0,rf_span=0,expected_span=0,near_span=0;
-        explicit Support(Sample now):current(now),last(now.utc) { residuals[0]=now.residual(); }
+        explicit Support(Sample now):current(now),earliest(now),last(now.utc) { residuals[0]=now.residual(); }
         void add(Sample prior) {
             if (last-prior.utc<.9) return;
             last=prior.utc;
+            if(current.utc-prior.utc<=10.)earliest=prior;
             seconds=current.utc-last;
             const double step=std::abs(current.rf-prior.rf);
             rf_span=std::max(rf_span,step);
@@ -102,8 +120,14 @@ private:
     }
     void learn(double utc, double center) {
         if (std::abs(center)>500.) return;
-        if (bias_ && utc-bias_utc_<=window && std::abs(center-*bias_)>2*tolerance) {
-            // Two independently moving candidates. Neither owns the dial.
+        const double gap=utc-bias_utc_;
+        if (bias_ && gap>=1800 && gap<86400.) {
+            innovation_=center-*bias_;
+            checked_utc_=utc;
+        }
+        if (bias_ && gap<86400. && std::abs(center-*bias_)>2*tolerance) {
+            // Simultaneous moving candidates or a later arc incompatible
+            // with the old center. Return to the geometric dial first.
             bias_.reset();
             ambiguous_until_=utc+window;
         } else if (utc>=ambiguous_until_) {
@@ -135,7 +159,9 @@ private:
     }
 
     std::deque<Sample> history_;
-    std::optional<double> bias_;
+    std::optional<double> bias_,innovation_;
+    double checked_utc_=0,last_moving_=-window;
+    std::optional<std::pair<double,double>> onset_;
     double bias_utc_=0, ambiguous_until_=0;
     bool scanning_=false;
 };

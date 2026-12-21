@@ -56,7 +56,7 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
         std::optional<double> db;
         for(int j=0;j<probes;++j) {
             const auto t=transfer.start_utc+a+(b-a)*(j+.5)/probes;
-            const auto actual=legs(orbit,physical,peer,t,simulated_orbit_error(orbit,t));
+            const auto actual=legs(orbit,physical,peer,t,simulated_orbit_error(orbit,t,settings.orbit_scenario));
             settings.health=spacecraft_state(orbit,mode,t,settings.scenario);
             if(!actual||!settings.health.relay) {db.reset();break;}
             const double level=satellite_cn0(mode,actual->up,actual->down,settings);
@@ -65,33 +65,36 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
         }
         transfer.gains.push_back({{a,b-a},db});
     }
-    // Apply hardware translation at emission time, separately from orbit
-    // error. Do not put the simulated oscillator into the receive search.
-    if(settings.scenario!=SpacecraftScenario::reference) {
+    const auto residual=[&](double utc,const std::optional<Legs>& actual) {
+        const auto predicted=legs(orbit,station,peer,utc,op.correction);
+        if(!actual||!predicted)return 0.;
+        const double up=(mode.uplink_hz+op.offset)*(actual->up.range_rate_km_s-predicted->up.range_rate_km_s);
+        const double down=(mode.downlink_hz+(mode.inverting?-op.offset:op.offset))*
+            (actual->down.range_rate_km_s-predicted->down.range_rate_km_s);
+        return -(down+(mode.inverting?-up:up))/299792.458;
+    };
+    const auto t=(transfer.start_utc+transfer.end_utc)*.5;
+    const auto actual=legs(orbit,physical,peer,t,simulated_orbit_error(orbit,t,settings.orbit_scenario));
+    transfer.residual_hz=residual(t,actual);
+    // The existing channel carries the midpoint as a common offset. The
+    // stress runs also integrate deviations over the entire emitted train.
+    const bool variable=settings.orbit_scenario==OrbitScenario::early||
+                        settings.orbit_scenario==OrbitScenario::late;
+    if(variable||settings.scenario!=SpacecraftScenario::reference) {
         const int count=static_cast<int>(std::clamp(std::ceil(duration/.25),1.,1024.));
         for(int i=0;i<=count;++i) {
             const double dt=duration*i/count;
             const double utc=transfer.start_utc+dt;
             settings.health=spacecraft_state(orbit,mode,utc,settings.scenario);
             double hz=settings.health.frequency_hz;
-            if(settings.health.load_response_hz!=0) {
-                const auto path=legs(orbit,physical,peer,utc,simulated_orbit_error(orbit,utc));
-                if(path)hz+=satellite_budget(mode,path->up,path->down,settings).pulling_hz;
+            if(variable||settings.health.load_response_hz!=0) {
+                const auto path=legs(orbit,physical,peer,utc,simulated_orbit_error(orbit,utc,settings.orbit_scenario));
+                if(path&&settings.health.load_response_hz!=0)
+                    hz+=satellite_budget(mode,path->up,path->down,settings).pulling_hz;
+                if(variable)hz+=residual(utc,path)-transfer.residual_hz;
             }
             transfer.frequencies.push_back({dt,hz});
         }
-    }
-    // The simulator currently accepts a single common propagation offset.
-    // Use the residual after predicted uplink and downlink corrections at
-    // mid DATA, reversing the uplink sense on inverting transponders.
-    const double t=(transfer.start_utc+transfer.end_utc)*.5;
-    const auto actual=legs(orbit,physical,peer,t,simulated_orbit_error(orbit,t));
-    const auto predicted=legs(orbit,station,peer,t,op.correction);
-    if(actual&&predicted) {
-        const double up=(mode.uplink_hz+op.offset)*(actual->up.range_rate_km_s-predicted->up.range_rate_km_s);
-        const double down=(mode.downlink_hz+(mode.inverting?-op.offset:op.offset))*
-            (actual->down.range_rate_km_s-predicted->down.range_rate_km_s);
-        transfer.residual_hz=-(down+(mode.inverting?-up:up))/299792.458;
     }
 }
 

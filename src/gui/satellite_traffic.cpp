@@ -55,6 +55,7 @@ bool finite(const TrafficFrame& f) {
       std::isfinite(f.dial_rate_hz_s)&&std::abs(f.sender.latitude_deg)<=90&&
       std::abs(f.sender.longitude_deg)<=180&&std::isfinite(f.gain_db)&&
       std::isfinite(f.uplink_range_km)&&f.uplink_range_km>=0&&
+      (!f.uplink_step_rate_km_s||std::isfinite(*f.uplink_step_rate_km_s))&&
       std::isfinite(f.altitude_km)&&f.altitude_km>=0&&
       std::isfinite(f.uplink_elevation_deg)&&std::isfinite(f.health.frequency_hz)&&
       std::isfinite(f.health.frequency_rate_hz_s)&&std::isfinite(f.health.fade_db);
@@ -120,7 +121,8 @@ double cw_envelope(double elapsed) {
     const double k=t-start;
     return std::clamp(std::min(k,length-k)/.008,0.,1.);
 }
-double tone_offset(const TrafficFrame& f,double dt,double target,Signal kind) {
+double tone_offset(const TrafficFrame& f,double dt,double target,Signal kind,
+                   double step_age=0,bool next_step=false) {
     const auto& m=f.mode;
     const double vd=f.downlink_rate_km_s+dt*f.downlink_accel_km_s2;
     const double vu=f.uplink_rate_km_s+dt*f.uplink_accel_km_s2;
@@ -139,7 +141,31 @@ double tone_offset(const TrafficFrame& f,double dt,double target,Signal kind) {
     constexpr double tracking[]={.999,.998,.94};
     const double correction=kind==Signal::voice?0.:kind==Signal::cw?.60:tracking[f.peer%3];
     const double desired=m.uplink_hz+sign*(target-m.downlink_hz);
-    const double sent=desired*(1+correction*vu/c);
+    double sent=desired*(1+correction*vu/c);
+    if(kind==Signal::ft4||kind==Signal::ft8) {
+        switch(f.ft_uplink) {
+        case FtUplink::mixed: break; // Preserve the original peer-dependent model.
+        case FtUplink::compensated:
+            sent=desired/(1-vu/c);
+            break;
+        case FtUplink::fixed:
+            sent=desired;
+            break;
+        case FtUplink::stepped: {
+            // Hold the last 30-second frequency command. Derivative probes
+            // must use the same command even when dt crosses a step.
+            const double step_v=next_step?
+                f.uplink_rate_km_s+(30-step_age)*f.uplink_accel_km_s2:
+                f.uplink_step_rate_km_s.value_or(
+                    f.uplink_rate_km_s-step_age*f.uplink_accel_km_s2);
+            // A bounded, slowly varying ground-oscillator error is separate
+            // from the command. It is illustrative and caller dependent.
+            const double drift=2*std::sin(tau*(wrap(f.utc+dt,600.)/600.+(f.peer%3)/3.));
+            sent=desired/(1-step_v/c)+drift;
+            break;
+        }
+        }
+    }
     const double at_sat=sent*(1-vu/c);
     const double down=m.downlink_hz+sign*(at_sat-m.uplink_hz);
     return down*(1-vd/c)-dial+f.health.frequency_hz+dt*f.health.frequency_rate_hz_s;
@@ -587,9 +613,11 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
             return (y-x)*(a+.5*b*(x+y)+c2*(x*x+x*y+y*y)/3);
         }
     };
-    auto polynomial=[&](double target,Signal kind) {
-        const double a=tone_offset(f,0,target,kind);
-        const double plus=tone_offset(f,1,target,kind),minus=tone_offset(f,-1,target,kind);
+    const double step_age=wrap(f.utc,30.);
+    auto polynomial=[&](double target,Signal kind,bool next_step) {
+        const double a=tone_offset(f,0,target,kind,step_age,next_step);
+        const double plus=tone_offset(f,1,target,kind,step_age,next_step),
+                     minus=tone_offset(f,-1,target,kind,step_age,next_step);
         Polynomial p{a,(plus-minus)*.5,(plus+minus)*.5-a};
         if(kind!=Signal::beacon&&kind!=Signal::interference) {
             const auto& link=kind==Signal::ft4||kind==Signal::ft8?digital_budget:analog_budget;
@@ -603,10 +631,10 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
         osc.phase=wrap(phase+p.integral(dt,dt+1/fs),1);
         return phase;
     };
-    std::array<std::optional<Polynomial>,7> polys;
-    auto for_signal=[&](double target,Signal kind)->const Polynomial& {
-        auto& p=polys[static_cast<std::size_t>(kind)];
-        if(!p)p=polynomial(target,kind);
+    std::array<std::optional<Polynomial>,14> polys;
+    auto for_signal=[&](double target,Signal kind,bool next_step=false)->const Polynomial& {
+        auto& p=polys[static_cast<std::size_t>(kind)+(next_step?7:0)];
+        if(!p)p=polynomial(target,kind,next_step);
         return *p;
     };
     for(std::size_t i=0;i<audio.size();++i) {
@@ -637,7 +665,8 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
                 f.mode.norad==43700&&s.kind==Signal::cw?10489530000.:
                 s.kind==Signal::interference?center+400:
                 s.kind==Signal::voice?center-1100:f.auxiliary?center+350:center-300;
-            const auto& poly=for_signal(target,s.kind);
+            const bool next_step=ft&&f.ft_uplink==FtUplink::stepped&&dt>=30-step_age;
+            const auto& poly=for_signal(target,s.kind,next_step);
             auto& osc=state.main;
             if(!osc.valid||osc.slot!=slot_sample||osc.kind!=s.kind) {
                 if(ft) {

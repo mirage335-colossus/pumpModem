@@ -58,6 +58,39 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Passive satellite prediction and tuning, 21 December 2026 UTC
+
+The [chronological experiment](../_ref/satellite/Astra-6.3/passive-tuning.md)
+used two retained LASARsat beacon clips, one RS-44 FT4 slot, one JO-97 FT4
+slot and twelve earlier element sets. At the public preset the frozen
+LASARsat receive center lowered later RMS from 305.20 to 3.00 Hz.
+Replaying four sparse measurements gave 4.70 Hz. The two-day parent
+improved in-session but failed sparse restoration. At five days the
+nominal passband missed the reference peaks. This is conditional tuning
+evidence. No independent new orbit or oscillator calibration was obtained.
+
+The [beacon](../tests/test_satellite_beacon_track.cpp) and
+[snapshot](../tests/test_satellite_storage.cpp) tests cover receiver
+matching, disagreement, malformed data, context checks and expiry.
+[Tracking tests](../tests/test_satellite_recovery.cpp) include reported
+RS-44 and approximate JO-97 sequences, caller diversity, order,
+relative-frequency screening and held-out passes. [Synthetic audio](../tests/test_satellite_traffic.cpp),
+[the survey](../tests/test_satellite_simulation.cpp) and
+[the channel](../tests/test_satellite_transfer.cpp) exercise uplink
+policies, the common beacon motion gate, realistic acquisition failures,
+both LEO timing directions, GEO exclusion and separation of the physical
+path from the prediction. [Panel tests](../tests/test_satellite_panel.cpp)
+check the simulation controls. The 11 beacon, 10 FT4 and 56 simulated
+visit rows reproduced exactly in a second native run.
+
+The local Linux Release build linked `datapump-gui`. The focused satellite
+and GUI selection passed 43/43. After widening the optional stress cases,
+the survey and transfer checks passed again. The named `contract` group
+passed 28/28 and `matrix` passed 39/39, including the satellite tests.
+The final beacon and recovery binaries also passed with the existing test
+fixture and a conflicting-grid example. Counts overlap. These checks
+used no live RF and establish no new hardware or FT8 field result.
+
 ## Cross-relay simulation bounds, 21 December 2026 UTC
 
 The [comparison across eight linear modes](../_ref/satellite/Astra-6.3/relay-envelope.md)

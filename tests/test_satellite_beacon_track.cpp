@@ -1,4 +1,4 @@
-#include "datapump/satellite/beacon_track.hpp"
+#include "datapump/satellite/beacon_history.hpp"
 
 #include <cmath>
 #include <iostream>
@@ -97,6 +97,48 @@ void stale_prediction() {
     check(!track.bias(start+15),"scan trained receiver on apparent agreement");
 }
 
+void restart() {
+    using namespace datapump::satellite;
+    const auto modes=catalog();
+    const auto it=std::ranges::find(modes,62391,&Mode::norad);
+    check(it!=modes.end(),"LASARsat missing from catalog");
+    const auto& m=*it;
+    const auto tle=builtin_elements().at(m.norad);
+    Orbit orbit(tle.line1,tle.line2);
+    const Site site{30.5129,-97.8187,0};
+    const auto tag=beacon_receiver_tag("receiver A");
+    const auto arc=[&](double t,double delta) {
+        std::vector<BeaconSample> samples;
+        for(int i=0;i<6;++i) {
+            const auto u=t+i*4;
+            auto p=orbit.at(u,site);
+            check(p&&p->elevation_deg>0,"reference pass unavailable");
+            samples.push_back({uhf,u,uhf*(1-p->range_rate_km_s/299792.458)+delta,tag});
+        }
+        return samples;
+    };
+    auto training=arc(1797827064.001339,290);
+    const auto restore=[&](auto id,double utc,unsigned miles=5) {
+        return restore_beacon_track(orbit,site,m,miles,training,id,{},utc);
+    };
+    auto track=restore(tag,start);
+    check(track.bias(start)==290&&!track.previous_error(start),"missing receiver-specific offset");
+    check(!restore(beacon_receiver_tag("receiver B"),start).bias(start)&&
+          !restore(beacon_receiver_tag(""),start).bias(start)&&
+          !restore(tag,start,25).bias(start)&&!restore(tag,start+86400).bias(start+86400)&&
+          !restore(tag,training.front().utc+6).bias(start),"wrong context/age supported tuning");
+    for(auto delta:{288.,220.}) {
+        auto current=track;
+        for(const auto& point:arc(start,delta))
+            current.observe(point.utc,point.received_rf_hz,point.received_rf_hz-delta);
+        check(current.previous_error(start+21)==delta-290,"did not score frozen prior before update");
+        if(delta==288.)check(current.bias(start+21)==delta,"compatible later arc lost");
+        else check(!current.bias(start+21)&&current.disputed(start+21),"conflict did not retire offset");
+    }
+    for(auto& point:training)point.receiver_tag=0;
+    check(!restore(tag,start).bias(start),"legacy observations restored calibration");
+}
+
 void competing_offsets() {
     BeaconTrack track;
     for (int i=0;i<10;++i) {
@@ -124,6 +166,7 @@ int main() try {
     insufficient_evidence();
     stale_prediction();
     competing_offsets();
+    restart();
     std::cout<<"Satellite beacon motion checks passed\n";
 } catch (const std::exception& e) {
     std::cerr<<e.what()<<'\n';

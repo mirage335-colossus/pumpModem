@@ -2,6 +2,7 @@
 #include "datapump/satellite/region.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -80,6 +81,26 @@ bool same_site(const Site& a, const Site& b) {
         a.altitude_m == b.altitude_m;
 }
 
+std::string radius_line(unsigned radius) {
+    return "RADIUS " + (radius ? std::to_string(radius) : "exact");
+}
+
+// Stream extraction into an unsigned integer accepts a leading minus.
+std::uint64_t receiver_tag_value(const std::string& token) {
+    std::uint64_t value = 0;
+    const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), value);
+    if (error != std::errc{} || end != token.data() + token.size() || !value)
+        invalid("Invalid satellite receiver tag");
+    return value;
+}
+
+bool direct_beacon(int id, double frequency) {
+    const auto modes = catalog();
+    return std::any_of(modes.begin(), modes.end(), [&](const Mode& m) {
+        return m.norad == id && m.beacon_hz == frequency && direct_carrier(m);
+    });
+}
+
 Site parse_site_line(std::string_view line) {
     std::istringstream in{std::string(line)};
     in.imbue(std::locale::classic());
@@ -101,7 +122,8 @@ void validate_samples(int id, const std::vector<BeaconSample>& samples) {
             return m.norad == id && m.beacon_hz >= 1000000 &&
                 m.beacon_hz == sample.beacon_hz;
         });
-        if (!known_beacon || !std::isfinite(sample.utc) || sample.utc < 0 ||
+        if (!known_beacon || (sample.receiver_tag && !direct_beacon(id, sample.beacon_hz)) ||
+            !std::isfinite(sample.utc) || sample.utc < 0 ||
             sample.utc >= 253402300800.0 || sample.utc <= previous ||
             !std::isfinite(sample.received_rf_hz) ||
             std::abs(sample.received_rf_hz - sample.beacon_hz) >
@@ -114,11 +136,11 @@ void validate_samples(int id, const std::vector<BeaconSample>& samples) {
 using RelayKey = std::pair<int,std::int64_t>;
 void validate_relay(RelayKey key, const std::vector<RelayObservation>& samples) {
     const auto modes = catalog();
-    const bool known = std::any_of(modes.begin(), modes.end(), [&](const Mode& m) {
+    const auto mode = std::find_if(modes.begin(), modes.end(), [&](const Mode& m) {
         return m.norad == key.first && !m.receive_only() &&
             std::isfinite(m.downlink_hz) && m.downlink_hz == double(key.second);
     });
-    if (!known || samples.empty() || samples.size() > max_relay_samples)
+    if (mode == modes.end() || samples.empty() || samples.size() > max_relay_samples)
         invalid("Invalid satellite relay observation count or mode");
     double previous = 0;
     std::set<std::tuple<double,std::uint32_t,int>> seen;
@@ -135,6 +157,11 @@ void validate_relay(RelayKey key, const std::vector<RelayObservation>& samples) 
             !std::isfinite(r.qth->longitude_deg) || std::abs(r.qth->latitude_deg) > 90 ||
             std::abs(r.qth->longitude_deg) > 180 || r.qth->altitude_m != 0))
             invalid("Invalid satellite relay grid");
+        // Receive RF includes the local Doppler shift and tuning error.
+        if (r.rf_hz && (!std::isfinite(*r.rf_hz) ||
+            std::abs(*r.rf_hz - mode->downlink_hz) >
+                mode->bandwidth_hz * .5 + mode->downlink_hz * 30e-6 + 1000))
+            invalid("Invalid satellite relay RF");
         previous = r.utc;
     }
 }
@@ -217,7 +244,7 @@ Predictions parse_snapshot(std::string_view text) {
             const auto& e = p.elements.at(id);
             if (ls[++i] != e.line1 || ls[++i] != e.line2 ||
                 !same_site(parse_site_line(ls[++i]), *p.site) ||
-                ls[++i] != "RADIUS " + (p.radius_miles ? std::to_string(p.radius_miles) : "exact"))
+                ls[++i] != radius_line(p.radius_miles))
                 invalid("Satellite relay context does not match TLE, site or radius");
             std::vector<RelayObservation> samples;
             bool closed = false;
@@ -234,7 +261,7 @@ Predictions parse_snapshot(std::string_view text) {
                 RelayObservation r{};
                 std::int64_t caller = 0;
                 int kind = 0, grid = -1;
-                if (record != "RELAY" ||
+                if ((record != "RELAY" && record != "RELAYRF") ||
                     !(row >> r.utc >> r.rf_drift_hz_s >> r.uncertainty_hz_s >> caller >> kind >> grid) ||
                     caller <= 0 || caller > std::numeric_limits<std::uint32_t>::max() ||
                     (kind != 4 && kind != 8) || (grid != 0 && grid != 1) ||
@@ -246,6 +273,11 @@ Predictions parse_snapshot(std::string_view text) {
                     Site s{};
                     if (!(row >> s.latitude_deg >> s.longitude_deg)) invalid("Invalid satellite relay grid");
                     r.qth = s;
+                }
+                if (record == "RELAYRF") {
+                    double rf = 0;
+                    if (!(row >> rf)) invalid("Invalid satellite relay RF");
+                    r.rf_hz = rf;
                 }
                 if (row >> extra) invalid("Invalid satellite relay observation");
                 samples.push_back(r);
@@ -262,6 +294,12 @@ Predictions parse_snapshot(std::string_view text) {
             if (ls[++i] != e.line1 || ls[++i] != e.line2 ||
                 !same_site(parse_site_line(ls[++i]), *p.site))
                 invalid("Satellite observation context does not match TLE and site");
+            bool bound_radius = false;
+            if (i + 1 < ls.size() && ls[i + 1].starts_with("RADIUS ")) {
+                if (!radius_seen || ls[++i] != radius_line(p.radius_miles))
+                    invalid("Satellite observation context does not match radius");
+                bound_radius = true;
+            }
             std::vector<BeaconSample> samples;
             bool closed = false;
             while (++i < ls.size()) {
@@ -275,10 +313,16 @@ Predictions parse_snapshot(std::string_view text) {
                     break;
                 }
                 BeaconSample sample{};
-                if (record != "OBS" ||
+                if ((record != "OBS" && record != "OBSRX") ||
                     !(row >> sample.beacon_hz >> sample.utc >> sample.received_rf_hz) ||
-                    (row >> extra) || samples.size() >= max_samples)
+                    samples.size() >= max_samples)
                     invalid("Invalid satellite beacon observation");
+                if (record == "OBSRX") {
+                    std::string tag;
+                    if (!bound_radius || !(row >> tag)) invalid("Missing satellite receiver context");
+                    sample.receiver_tag = receiver_tag_value(tag);
+                }
+                if (row >> extra) invalid("Invalid satellite beacon observation");
                 samples.push_back(sample);
             }
             if (!closed) invalid("Incomplete satellite observation context");
@@ -332,9 +376,14 @@ std::string serialize(const Predictions& p) {
         out << "OBSCTX " << id << '\n' << e.line1 << '\n' << e.line2 << '\n';
         out << "SITE " << p.site->latitude_deg << ' ' << p.site->longitude_deg
             << ' ' << p.site->altitude_m << '\n';
-        for (const auto& sample : samples)
-            out << "OBS " << sample.beacon_hz << ' ' << sample.utc << ' '
-                << sample.received_rf_hz << '\n';
+        if (std::any_of(samples.begin(), samples.end(), [](const auto& s) { return s.receiver_tag != 0; }))
+            out << radius_line(p.radius_miles) << '\n';
+        for (const auto& sample : samples) {
+            out << (sample.receiver_tag ? "OBSRX " : "OBS ") << sample.beacon_hz << ' ' << sample.utc << ' '
+                << sample.received_rf_hz;
+            if (sample.receiver_tag) out << ' ' << sample.receiver_tag;
+            out << '\n';
+        }
         out << "ENDOBS\n";
     }
     std::size_t relay_total = 0;
@@ -348,12 +397,13 @@ std::string serialize(const Predictions& p) {
         out << "RELAYCTX " << id << ' ' << downlink << '\n' << e.line1 << '\n' << e.line2 << '\n';
         out << "SITE " << p.site->latitude_deg << ' ' << p.site->longitude_deg << ' '
             << p.site->altitude_m << '\n';
-        out << "RADIUS " << (p.radius_miles ? std::to_string(p.radius_miles) : "exact") << '\n';
+        out << radius_line(p.radius_miles) << '\n';
         for (const auto& r : samples) {
-            out << "RELAY " << r.utc << ' ' << r.rf_drift_hz_s << ' ' << r.uncertainty_hz_s
+            out << (r.rf_hz ? "RELAYRF " : "RELAY ") << r.utc << ' ' << r.rf_drift_hz_s << ' ' << r.uncertainty_hz_s
                 << ' ' << r.caller << ' ' << (r.kind == Detection::ft4 ? 4 : 8)
                 << ' ' << (r.qth ? 1 : 0);
             if (r.qth) out << ' ' << r.qth->latitude_deg << ' ' << r.qth->longitude_deg;
+            if (r.rf_hz) out << ' ' << *r.rf_hz;
             out << '\n';
         }
         out << "ENDRELAY\n";

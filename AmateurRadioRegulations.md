@@ -212,7 +212,7 @@ This is to increase the accessibility of specifically using Morse code to commun
 
 Morse code remains the best, widely established, in a good way, 'dumb', signaling, requiring only the strict minimum of communicatons resources: something someone can do, and stop doing, repeatedly, that can be observed.
 
-That can be lifesaving, and this software is meant to make that practical for those who reasonably do not have the time to practice recognizing the tone patterns or adequate use of a keyer, etc.
+That can be lifesaving, and this software is meant to make it practical for those who reasonably do not have the time to practice recognizing the tone patterns or adequate use of a keyer, etc - to help others whose only option is morse, or to begin practicing themselves.
 
 
 

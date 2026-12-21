@@ -20,6 +20,9 @@ struct BeaconSample {
     double beacon_hz = 0;
     double utc = 0;
     double received_rf_hz = 0;
+    // Opaque local receiver configuration tag. Zero means legacy or
+    // ineligible for tuning reuse. No device identity is stored.
+    std::uint64_t receiver_tag = 0;
 };
 
 struct Predictions {

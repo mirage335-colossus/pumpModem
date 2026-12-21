@@ -231,6 +231,11 @@ The CW tests repeat both update intervals on each clip.
   location, beacon and orbit error. It recenters only the same beacon
   within 24 hours. The fit receives original RF, never pre-adjusted data.
   The two passes cannot independently qualify an orbital update.
+* **Chronological replay.** The [later measurement study](passive-tuning.md)
+  scores the first center against a withheld pass and tests sparse
+  restoration from tagged direct-beacon observations. The same study
+  compares earlier real elements with the optional stress cases and
+  tests repeated FT frequencies against independent uplink hypotheses.
 * **Beyond a single session.** Saved live FT observations bind to the
   exact parent element lines, station, radius, mode and nominal downlink.
   The [storage test](../../../tests/test_satellite_storage.cpp) checks

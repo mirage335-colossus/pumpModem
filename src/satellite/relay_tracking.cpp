@@ -65,29 +65,35 @@ void RelayTracking::seed(const Orbit& orbit, Site site, const Mode& mode,
                       r.qth->altitude_m != 0)) continue;
         Detection event{r.kind, r.utc, 0, 0, r.qth,
                         FrequencyTrack{r.rf_drift_hz_s,r.uncertainty_hz_s,0,0,r.caller}};
-        observe(orbit,site,mode,radius,event,0.);
+        observe(orbit,site,mode,radius,event,0.,r.rf_hz);
     }
     advance(now);
 }
 void RelayTracking::observe(const Orbit& orbit,Site site,const Mode& mode,unsigned radius,
-                            const Detection& d,double dial_rate) {
+                            const Detection& d,double dial_rate,std::optional<double> rf_hz) {
     if((d.kind!=Detection::ft4&&d.kind!=Detection::ft8)||!d.track||!d.track->caller||
        !std::isfinite(d.utc)||d.utc<=0||!std::isfinite(dial_rate)||radius>5||
-       orbit.norad()!=mode.norad||orbit.period_seconds()>7200||
+       orbit.norad()!=mode.norad||mode.receive_only()||!(mode.uplink_hz>0)||orbit.period_seconds()>7200||
        !(d.track->uncertainty_hz_s>0&&d.track->uncertainty_hz_s<=.20))return;
     const double measured=d.track->drift_hz_s+dial_rate;
     if(!std::isfinite(measured)||!std::isfinite(mode.downlink_hz))return;
     // A reported grid is only a plausibility check. A whole four-character
     // cell and a stale parent can straddle a predicted horizon.
+    if(rf_hz&&(!std::isfinite(*rf_hz)||*rf_hz<1e6||*rf_hz>1e11||
+       std::abs(*rf_hz-mode.downlink_hz)>mode.bandwidth_hz*.5+mode.downlink_hz*30e-6+1000))return;
     if(d.qth) {
+        if(!std::isfinite(d.qth->latitude_deg)||!std::isfinite(d.qth->longitude_deg)||
+           std::abs(d.qth->latitude_deg)>90||std::abs(d.qth->longitude_deg)>180||
+           d.qth->altitude_m!=0)return;
         const auto sender=orbit.at(d.utc,*d.qth);
         if(!sender||sender->elevation_deg< -5)return;
     }
     advance(d.utc);
     // Different FT banks can report bursts slightly out of order, but a
     // closed pass cannot be reopened by replaying a delayed decoder batch.
+    // Allow a 15 s slot plus modest decoder timestamp jitter.
     if((open_.empty()&&last_>0&&d.utc<=last_+gap_)||
-       d.utc+15<last_||open_.size()>=32)return;
+       d.utc+16<last_||open_.size()>=32)return;
     int repeats=0;
     for(const auto& b:open_)if(b.caller==d.track->caller) {
         if(std::abs(d.utc-b.utc)<4)return;
@@ -95,9 +101,31 @@ void RelayTracking::observe(const Orbit& orbit,Site site,const Mode& mode,unsign
     }
     if(repeats>=4)return;
     if (std::abs(measured)>1000) return;
-    Burst b{d.utc,d.track->caller,measured,{},
-            {d.utc,measured,d.track->uncertainty_hz_s,d.track->caller,d.kind,d.qth}};
+    Burst b{};
+    b.utc=d.utc;b.caller=d.track->caller;b.measured=measured;
+    b.observation={d.utc,measured,d.track->uncertainty_hz_s,d.track->caller,d.kind,d.qth,rf_hz};
     const auto h=half_interval(d.kind);
+    const auto fixed_prediction=[&](Burst& burst,Site cell) {
+        std::array<Site,5> grid{cell};
+        // Four-character Maidenhead cells cover 2 degrees longitude and
+        // 1 degree latitude. The center and corners sample their uncertainty.
+        for(int k=1;k<5;++k) grid[k]={
+            std::clamp(cell.latitude_deg+(k&1?.5:-.5),-90.,90.),
+            std::remainder(cell.longitude_deg+(k&2?1.:-1.),360.),0};
+        const double t=burst.utc;
+        const double factor=(mode.inverting?1.:-1.)*mode.uplink_hz/c;
+        for(int j=0;j<9;++j)for(int k=0;k<5;++k) {
+            const Adjustment a{3.*(j-4),0,t};
+            const auto m=adjusted_position(orbit,t,grid[k],a);
+            const auto l=adjusted_position(orbit,t-h,grid[k],a);
+            const auto r=adjusted_position(orbit,t+h,grid[k],a);
+            if(!m||!l||!r)return false;
+            burst.fixed_uplink[j][k]=factor*m->range_rate_km_s;
+            burst.fixed_slope[j][k]=burst.predictions[j]+
+                factor*(r->range_rate_km_s-l->range_rate_km_s)/(2*h);
+        }
+        return true;
+    };
     for(int j=0;j<9;++j) {
         const Adjustment a{3.*(j-4),0,d.utc};
         const auto p=adjusted_position(orbit,d.utc-h,site,a);
@@ -105,16 +133,128 @@ void RelayTracking::observe(const Orbit& orbit,Site site,const Mode& mode,unsign
         if(!p||!q||std::min(p->elevation_deg,q->elevation_deg)<5)return;
         b.predictions[j]=-mode.downlink_hz*(q->range_rate_km_s-p->range_rate_km_s)/(2*h*c);
         if(!std::isfinite(b.predictions[j]))return;
+        if(rf_hz) {
+            const auto middle=adjusted_position(orbit,d.utc,site,a);
+            if(!middle)return;
+            b.downlink[j]=-mode.downlink_hz*middle->range_rate_km_s/c;
+        }
     }
+    if(rf_hz&&d.qth&&!fixed_prediction(b,*d.qth))return;
     // A flat or turning arc cannot resolve the sign of a phase error.
-    // Discard grossly inconsistent tracks before they can consume the cap.
+    // Keep a separate slope gate for RF-bearing diagnostics.
     const auto [lo,hi]=std::ranges::minmax(b.predictions);
-    if(std::abs(b.predictions[5]-b.predictions[3])<.12||
+    b.slope_valid=!(std::abs(b.predictions[5]-b.predictions[3])<.12||
        !((b.predictions[4]-b.predictions[0])*(b.predictions[8]-b.predictions[4])>0)||
-       measured<lo-1||measured>hi+1)return;
-    open_.push_back(b);
+       measured<lo-1||measured>hi+1);
+    // Keep inconsistent RF observations for diagnostics. Slope-only records
+    // preserve the original screening behavior.
+    if(!b.slope_valid&&!rf_hz)return;
+    // Repeated CQ and directed messages need not all contain a locator.
+    // Use one consistent reported cell for the entire caller/protocol group.
+    // Conflicting cells make the attribution ambiguous, even if slopes fit.
+    if(rf_hz) {
+        const auto related=[&](const Burst& x) {
+            return x.observation.rf_hz&&x.caller==b.caller&&x.observation.kind==d.kind;
+        };
+        if(!d.qth) {
+            for(const auto& a:open_)if(related(a)&&a.observation.qth) {
+                if(!fixed_prediction(b,*a.observation.qth))return;
+                break;
+            }
+        } else for(auto& a:open_)if(related(a)&&!a.observation.qth)
+            if(!fixed_prediction(a,*d.qth))return;
+    }
+    open_.insert(std::ranges::upper_bound(open_,b.utc,{},&Burst::utc),std::move(b));
+    open_motion_=classify(open_);
     last_=std::max(last_,d.utc);
     gap_=std::max(1800.,.4*orbit.period_seconds());
+}
+
+RelayTracking::MotionSummary RelayTracking::classify(Pass& pass) const {
+    MotionSummary counts;
+    using Key=std::pair<std::uint32_t,Detection::Kind>;
+    std::map<Key,std::vector<Burst*>> groups;
+    for(auto& b:pass) {
+        // Older observations retain the original slope screening and gates.
+        b.eligible=b.slope_valid;
+        if(b.observation.rf_hz)groups[{b.caller,b.observation.kind}].push_back(&b);
+    }
+    for(auto& [key,group]:groups) {
+        (void)key;
+        const auto& first=*group.front();
+        std::optional<Site> cell;
+        bool conflict=false;
+        for(auto* b:group)if(const auto& q=b->observation.qth) {
+            if(cell&&(cell->latitude_deg!=q->latitude_deg||cell->longitude_deg!=q->longitude_deg))conflict=true;
+            cell=q;
+        }
+        if(conflict) {
+            for(auto* b:group)b->eligible=false;
+            ++counts.ambiguous;
+            continue;
+        }
+        const bool have_grid=cell.has_value();
+        bool down=false,fixed=false;
+        // Interpolate the phase grid. A single candidate phase and grid
+        // sample must explain the whole group. Caller carrier intercepts
+        // cancel in differences from the first burst.
+        for(int step=0;step<=96&&!(down&&fixed);++step) {
+            const double shift=-12.+step*.25;
+            const double x=(shift+12.)/3.;
+            const int lo=std::min(7,static_cast<int>(x));
+            const double f=x-lo;
+            const auto interp=[&](const auto& v) {return v[lo]+f*(v[lo+1]-v[lo]);};
+            bool d_ok=true;
+            for(const auto* b:group) {
+                const double tol=std::max(.4,3*b->observation.uncertainty_hz_s);
+                const double dt=b->utc-first.utc;
+                const double measured=*b->observation.rf_hz-*first.observation.rf_hz;
+                const double expected=interp(b->downlink)-interp(first.downlink);
+                d_ok&=std::abs(b->measured-b->expected(shift))<=tol&&
+                      std::abs(measured-expected)<=3.+.05*std::abs(dt);
+            }
+            down|=d_ok;
+            if(!have_grid)continue;
+            for(int k=0;k<5&&!fixed;++k) {
+                bool f_ok=true;
+                for(const auto* b:group) {
+                    const double tol=std::max(.4,3*b->observation.uncertainty_hz_s);
+                    const double dt=b->utc-first.utc;
+                    const double measured=*b->observation.rf_hz-*first.observation.rf_hz;
+                    const auto at=[&](const Burst& z) {
+                        return interp(z.downlink)+z.fixed_uplink[lo][k]+
+                            f*(z.fixed_uplink[lo+1][k]-z.fixed_uplink[lo][k]);
+                    };
+                    const double slope=b->fixed_slope[lo][k]+
+                        f*(b->fixed_slope[lo+1][k]-b->fixed_slope[lo][k]);
+                    f_ok&=std::abs(b->measured-slope)<=tol&&
+                        std::abs(measured-(at(*b)-at(first)))<=3.+.05*std::abs(dt);
+                }
+                fixed|=f_ok;
+            }
+        }
+        // A singleton remains usable under the original slope gates unless
+        // the fixed-ground hypothesis also explains it. Missing grids cannot
+        // discriminate uplink behavior. Both plausible cases are excluded.
+        const bool usable=down&&!fixed;
+        for(auto* b:group)b->eligible=usable&&b->slope_valid;
+        if(down&&fixed)++counts.ambiguous;
+        else if(fixed)++counts.fixed_uplink;
+        else if(down&&group.size()>1&&have_grid)++counts.downlink;
+        else if(down)++counts.pending;
+        else ++counts.inconsistent;
+    }
+    return counts;
+}
+
+RelayTracking::MotionSummary RelayTracking::motion_summary() const {
+    MotionSummary total=open_motion_;
+    for(const auto& [utc,s]:motion_history_) {
+        total.downlink+=s.downlink;total.fixed_uplink+=s.fixed_uplink;
+        total.ambiguous+=s.ambiguous;total.inconsistent+=s.inconsistent;
+        total.pending+=s.pending;
+    }
+    return total;
 }
 
 void RelayTracking::advance(double utc) {
@@ -125,15 +265,21 @@ void RelayTracking::advance(double utc) {
     }
     if(!closed_.empty()&&utc-closed_.front().front().utc>max_history)
         std::erase_if(closed_,[&](const Pass& p){return utc-p.front().utc>max_history;});
+    std::erase_if(motion_history_,[&](const auto& item){return utc-item.first>max_history;});
     if(open_.empty()||utc-last_<=gap_)return;
     std::set<std::uint32_t> callers;
-    for(const auto& b:open_)callers.insert(b.caller);
+    for(const auto& b:open_)if(b.eligible)callers.insert(b.caller);
+    if(utc-open_.front().utc<=max_history) {
+        if(motion_history_.size()==8)motion_history_.erase(motion_history_.begin());
+        motion_history_.emplace_back(open_.front().utc,open_motion_);
+    }
     if(callers.size()>=2&&utc-open_.front().utc<=max_history) {
         if(closed_.size()==8)closed_.erase(closed_.begin());
         closed_.push_back(std::move(open_));
         evaluate();
     }
     open_.clear();
+    open_motion_={};
 }
 
 void RelayTracking::evaluate() {
@@ -141,16 +287,38 @@ void RelayTracking::evaluate() {
     // Score whole passes once. A fit can't see the two held-out groups.
     const auto score=[](const Pass& p,double phase,double bias=0.) {
         std::map<std::uint32_t,std::vector<double>> costs;
-        for(const auto& b:p)costs[b.caller].push_back(
+        for(const auto& b:p)if(b.eligible)costs[b.caller].push_back(
             std::min(1.,std::abs(b.measured-b.expected(phase)-bias)));
         std::vector<double> per_caller;
         for(auto& [id,v]:costs)per_caller.push_back(median(std::move(v)));
-        return median(std::move(per_caller));
+        return per_caller.empty()?1.:median(std::move(per_caller));
+    };
+    // Relative RF is a consistency veto only. It never improves the slope
+    // score or supplies a vote. Require the proposed phase to explain the
+    // same relative trajectories used to screen each caller.
+    const auto compatible=[](const Pass& p,double phase) {
+        const double x=(phase+12.)/3.;
+        const int lo=std::clamp(static_cast<int>(x),0,7);
+        const double f=x-lo;
+        using Key=std::pair<std::uint32_t,Detection::Kind>;
+        std::map<Key,const Burst*> first;
+        for(const auto& b:p)if(b.eligible&&b.observation.rf_hz) {
+            const auto [it,inserted]=first.emplace(Key{b.caller,b.observation.kind},&b);
+            if(inserted)continue;
+            const auto& a=*it->second;
+            const auto frequency=[&](const Burst& z) {
+                return z.downlink[lo]+f*(z.downlink[lo+1]-z.downlink[lo]);
+            };
+            const double difference=*b.observation.rf_hz-*a.observation.rf_hz;
+            if(std::abs(difference-(frequency(b)-frequency(a)))>3.+.05*std::abs(b.utc-a.utc))
+                return false;
+        }
+        return true;
     };
     const auto wins=[&](const Pass& p,double phase,double bias) {
         const double cost=score(p,phase);
         const double baseline=std::min(score(p,0),score(p,0,bias));
-        return cost<.30&&cost+.035<baseline&&cost<.75*baseline;
+        return compatible(p,phase)&&cost<.30&&cost+.035<baseline&&cost<.75*baseline;
     };
     // A later adverse group retires a previously helpful dial. Merely
     // confirming it never extends its lifetime.
@@ -167,7 +335,7 @@ void RelayTracking::evaluate() {
     std::vector<double> null_bias;
     for(std::size_t i=0;i<count;++i) {
         std::map<std::uint32_t,std::vector<double>> residuals;
-        for(const auto& b:closed_[i]) {
+        for(const auto& b:closed_[i])if(b.eligible) {
             training.insert(b.caller);
             (b.predictions[5]>b.predictions[3]?positive:negative).insert(b.caller);
             residuals[b.caller].push_back(b.measured-b.expected(0));
@@ -182,7 +350,8 @@ void RelayTracking::evaluate() {
     const auto bias=median(std::move(null_bias));
     auto training_cost=[&](double phase,double drift) {
         double sum=0;
-        for(std::size_t i=0;i<count;++i)sum+=score(closed_[i],phase,drift);
+        for(std::size_t i=0;i<count;++i)
+            sum+=phase!=0&&!compatible(closed_[i],phase)?1.:score(closed_[i],phase,drift);
         return sum/count;
     };
     double phase=0,best=training_cost(0,0);
@@ -195,7 +364,7 @@ void RelayTracking::evaluate() {
     bool unseen=false;
     for(std::size_t i=count;i<closed_.size();++i) {
         if(!wins(closed_[i],phase,bias))return;
-        for(const auto& b:closed_[i])if(!training.contains(b.caller)) {
+        for(const auto& b:closed_[i])if(b.eligible&&!training.contains(b.caller)) {
             // An unseen *outlier* is no independent confirmation.
             const double cost=std::abs(b.measured-b.expected(phase));
             unseen|=cost<.30&&cost+.035<std::abs(b.measured-b.expected(0));

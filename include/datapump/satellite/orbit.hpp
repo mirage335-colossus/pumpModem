@@ -6,6 +6,9 @@
 
 namespace datapump::satellite {
 
+// Physical-path simulations only. Never adjust the prediction with this.
+enum class OrbitScenario { standard, exact, early, late };
+
 // Geodetic WGS-84, east-positive longitude, ellipsoid height.
 struct Site {
     double latitude_deg = 0;
@@ -33,6 +36,9 @@ public:
     int norad() const;
     double epoch_utc() const;       // Unix seconds, UTC
     double period_seconds() const;  // recovered mean period
+    // TLE field 1.9, half the first derivative in revolutions/day².
+    // Available to sensitivity experiments. SGP4 does not integrate it.
+    double tle_half_ndot() const;
     std::optional<Position> at(double unix_utc, Site site) const;
 private:
     struct Impl;

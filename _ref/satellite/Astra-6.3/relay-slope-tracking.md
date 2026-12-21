@@ -1,5 +1,10 @@
 # Learning a listening correction from other stations
 
+**21 December update.** The [new replay and simulation](passive-tuning.md) add
+relative RF, competing fixed-uplink and downlink hypotheses and four
+sender policies. The original experiment below describes the earlier
+slope-only implementation.
+
 20 December 2026. This experiment extends [the previous beacon and spacing study](spacing-grids-and-corrections.md). It addresses a narrower question than [recovering orbital elements](passive-orbit-estimation.md). Can a single, offline USB receiver predict a more useful **downlink frequency trajectory at its own station** after hearing several independent groups of FT signals through the same relay?
 
 ## Why burst stability helps and where the inference fails

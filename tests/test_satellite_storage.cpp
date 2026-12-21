@@ -365,10 +365,75 @@ void relay_persistence() {
                 "Changed relay context was not rejected");
     }
 }
+
+void tagged_observations() {
+    TemporaryDirectory tmp;
+    Predictions p;
+    p.elements = builtin_elements();
+    p.site = Site{40, -78, 123};
+    p.radius_miles = 25;
+    p.observations[44909] = {{435605000, 1700000000, 435605100},
+                             {435605000, 1700000005, 435605101, UINT64_MAX}};
+    const auto key = std::pair{43803, std::int64_t{145865000}};
+    p.relay_observations[key] = {{1700000010, -.5, .1, 123, Detection::ft4, Site{40,-78,0}, 145865123.5},
+                                 {1700000020, -.4, .1, 456, Detection::ft8, {}, {}}};
+    const auto file = save_predictions(tmp.path, p, 1700000100);
+    const auto loaded = load_latest(tmp.path);
+    require(loaded.observations.at(44909)[0].receiver_tag == 0 &&
+            loaded.observations.at(44909)[1].receiver_tag == UINT64_MAX &&
+            loaded.relay_observations.at(key)[0].rf_hz == 145865123.5 &&
+            !loaded.relay_observations.at(key)[1].rf_hz, "Tagged observation round trip");
+    auto invalid = p;
+    invalid.observations[43700] = {{10489500000., 1700000000, 10489500100., 1}};
+    require_error([&] { save_predictions(tmp.path, invalid, 1700000100); }, "Ground-fed beacon tagged");
+    invalid = p;
+    for (double rf : {0., 145900000., std::numeric_limits<double>::quiet_NaN()}) {
+        invalid.relay_observations[key][0].rf_hz = rf;
+        require_error([&] { save_predictions(tmp.path, invalid, 1700000100); }, "Invalid relay RF saved");
+    }
+    std::ifstream input(file);
+    const std::string original{std::istreambuf_iterator<char>(input), {}};
+    const auto obs = original.find("OBSRX ");
+    const auto ctx = original.find("OBSCTX 44909");
+    const auto relay = original.find("RELAYRF ");
+    require(obs != original.npos && ctx != original.npos && relay != original.npos, "Missing tagged rows");
+    auto rejected = [&](std::string bad) {
+        {
+            std::ofstream out(tmp.path / "2099-01-01-00_00.satpred");
+            out << bad;
+        }
+        const auto fallback = load_latest(tmp.path);
+        require(!fallback.warnings.empty() && fallback.observations.at(44909)[1].receiver_tag == UINT64_MAX &&
+                fallback.relay_observations.at(key)[0].rf_hz == 145865123.5,
+                "Malformed tagged snapshot accepted");
+    };
+    for (const std::string tag : {"0", "-1", "+1", "18446744073709551616", "1 extra", ""}) {
+        auto bad = original;
+        const auto end = bad.find('\n', obs);
+        const auto last = bad.rfind(' ', end);
+        require(last != bad.npos && last > obs, "Missing receiver tag");
+        bad.replace(last + 1, end - last - 1, tag);
+        rejected(bad);
+    }
+    for (const std::string replacement : {"RADIUS 5", "RADIUS 25 extra", ""}) {
+        auto bad = original;
+        const auto pos = bad.find("RADIUS 25", ctx);
+        require(pos != bad.npos && pos < obs, "Missing beacon radius");
+        bad.replace(pos, std::string("RADIUS 25").size() + (replacement.empty() ? 1 : 0), replacement);
+        rejected(bad);
+    }
+    for (const std::string suffix : {"0", "145900000", "NaN", "145865123.5 extra"}) {
+        auto bad = original;
+        const auto end = bad.find('\n', relay);
+        const auto last = bad.rfind(' ', end);
+        bad.replace(last + 1, end - last - 1, suffix);
+        rejected(bad);
+    }
+}
 } // namespace
 
 int main() {
-    try { paths(); mixed_beacons(); radii(); exercise(); relay_persistence(); }
+    try { paths(); mixed_beacons(); radii(); exercise(); relay_persistence(); tagged_observations(); }
     catch (const std::exception& e) {
         std::cerr << "Satellite storage test failed: " << e.what() << '\n';
         return 1;

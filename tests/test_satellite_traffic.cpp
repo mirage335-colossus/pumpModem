@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <complex>
 #include <iostream>
+#include <numbers>
 #include <set>
 #include <stdexcept>
 #include <vector>
@@ -311,6 +313,133 @@ void matched_station(std::span<const Mode> modes) {
             check(!std::isfinite(traffic_budget(fixed).cn0_db_hz),"matched station ignored relay outage");
         }
     }
+}
+
+void uplink_policies(std::span<const Mode> modes) {
+    // Compare actual filtered audio against the compensated reference.
+    // The same sample-grid noise is removed with the relay disabled.
+    constexpr double fs=8000,c=299792.458,tau=2*std::numbers::pi;
+    for(unsigned which:{0u,1u,2u}) {
+        auto m=modes[0];
+        if(which==1)m=modes[1];
+        if(which==2) {
+            // Synthetic non-inverting linear translation with the same
+            // traffic calendar. No claim about RS-44's actual mode.
+            m.inverting=false;
+        }
+        for(double slot_start:{epoch+.7,epoch+15.7}) {
+            const auto render=[&](FtUplink policy,double speed,std::size_t block,
+                                  bool relay=true,std::optional<double> step={}) {
+                Traffic traffic;
+                std::vector<float> out(8000);
+                for(std::size_t i=0;i<out.size();i+=block) {
+                    const double t=slot_start+double(i)/fs;
+                    TrafficFrame f{m,t,listening_center_hz(m)-1500,0,0,1000,90,true,speed,0};
+                    f.health.beacon=false;f.health.relay=relay;
+                    f.ft_uplink=policy;f.uplink_step_rate_km_s=step;
+                    traffic.render(f,std::span<float>(out).subspan(i,std::min(block,out.size()-i)));
+                }
+                return out;
+            };
+            const auto noise=render(FtUplink::mixed,0,1000,false);
+            const auto reference=render(FtUplink::compensated,.2,1000);
+            const auto fixed=render(FtUplink::fixed,.2,1000);
+            const auto stepped=render(FtUplink::stepped,.2,1000,true,.1);
+            const auto split=render(FtUplink::stepped,.2,800,true,.1);
+            for(std::size_t i=0;i<split.size();++i)
+                check(std::abs(split[i]-stepped[i])<.0001,"stepped uplink depends on block size");
+            const auto mixed=render(FtUplink::mixed,.2,1000);
+            check(mixed!=fixed&&mixed!=reference,"default lost independent peer compensation");
+            auto analytic=[&](const std::vector<float>& x) {
+                std::vector<std::complex<double>> out(x.size());
+                for(std::size_t n=32;n+32<x.size();++n) {
+                    double q=0;
+                    for(int k=1;k<32;k+=2) {
+                        const double w=2./(std::numbers::pi*k)*(.5+.5*std::cos(std::numbers::pi*k/32));
+                        q+=w*((x[n-k]-noise[n-k])-(x[n+k]-noise[n+k]));
+                    }
+                    out[n]={x[n]-noise[n],q};
+                }
+                return out;
+            };
+            const auto ref=analytic(reference);
+            const auto correlation=[&](const std::vector<float>& audio,double hz) {
+                const auto y=analytic(audio);
+                std::complex<double> sum{};
+                double a=0,b=0;
+                for(std::size_t i=32;i+32<y.size();++i) {
+                    sum+=std::conj(ref[i])*y[i]*std::polar(1.,-tau*hz*double(i)/fs);
+                    a+=std::norm(ref[i]);b+=std::norm(y[i]);
+                }
+                return std::abs(sum)/std::sqrt(a*b);
+            };
+            const double sign=m.inverting?-1.:1.;
+            const double center=m.norad==43803?145858000.:435613000.;
+            const double desired=m.uplink_hz+sign*(center-300-m.downlink_hz);
+            const double fixed_shift=sign*(-desired*.2/c);
+            const double step_shift=sign*(desired*(-.1/c)/(1-.1/c))*(1-.2/c);
+            check(correlation(fixed,fixed_shift)>.8&&correlation(fixed,-fixed_shift)<.25&&
+                  correlation(fixed,0)<.25,"fixed uplink lost signed geometric Doppler");
+            check(correlation(stepped,step_shift)>.8&&correlation(stepped,0)<.25,
+                  "stepped uplink ignored held command or inversion");
+        }
+    }
+}
+
+void decode_policies(std::span<const Mode> modes) {
+    // Only the generated audio reaches the production detector. Small
+    // geometric changes keep the complete FT frames in the listening band.
+    const auto& mode=modes[0];
+    for(auto policy:{FtUplink::mixed,FtUplink::compensated,FtUplink::fixed,FtUplink::stepped}) {
+        Traffic traffic;
+        Detector detector;
+        std::array<float,1000> audio{};
+        bool ft4=false,ft8=false;
+        unsigned complete=0;
+        for(std::size_t i=0;i<30*8000;i+=audio.size()) {
+            const double utc=epoch+double(i)/8000;
+            TrafficFrame f{mode,utc,listening_center_hz(mode)-1500,0,0,1000,90,true,.03,0};
+            f.health.beacon=false;f.ft_uplink=policy;
+            f.uplink_step_rate_km_s=.03;
+            const auto coverage=traffic.render(f,audio);
+            complete+=coverage.complete&&coverage.in_band;
+            for(const auto& d:detector.push(audio,8000,utc,0)) {
+                ft4|=d.kind==Detection::ft4;
+                ft8|=d.kind==Detection::ft8;
+            }
+        }
+        check(ft4&&ft8&&complete>=2,"uplink policy lost complete decoded FT traffic");
+    }
+    // Policies apply only to FT signals. Voice, CW and the independent
+    // ground-fed QO-100 beacon retain their existing signal paths.
+    for(unsigned index:{0u,2u})for(double t:{46.,66.}) {
+        const auto sample=[&](FtUplink policy) {
+            Traffic traffic;
+            std::array<float,1000> audio{};
+            const auto& m=modes[index];
+            TrafficFrame f{m,epoch+t,listening_center_hz(m)-1500,0,0,1000,90,true,.2,0};
+            f.ft_uplink=policy;
+            traffic.render(f,audio);
+            return audio;
+        };
+        const auto base=sample(FtUplink::mixed);
+        for(auto policy:{FtUplink::compensated,FtUplink::fixed,FtUplink::stepped})
+            check(sample(policy)==base,"FT uplink policy changed analog or beacon audio");
+    }
+    // A fixed UHF ground uplink can leave the USB passband altogether.
+    Traffic traffic;
+    Detector detector;
+    std::array<float,1000> audio{};
+    unsigned in_band=0,decoded=0;
+    for(std::size_t i=0;i<6*8000;i+=audio.size()) {
+        const double utc=epoch+double(i)/8000;
+        TrafficFrame f{modes[1],utc,listening_center_hz(modes[1])-1500,0,0,1000,90,true,2.,0};
+        f.health.beacon=false;f.ft_uplink=FtUplink::fixed;
+        const auto coverage=traffic.render(f,audio);
+        in_band+=coverage.complete&&coverage.in_band;
+        for(const auto& d:detector.push(audio,8000,utc,0))decoded+=d.kind==Detection::ft4;
+    }
+    check(!in_band&&!decoded,"out-of-band fixed uplink aliased to a valid FT4");
 }
 void boundaries(const Mode& mode) {
     // Different block sizes represent the same simulated time at any wall speed.
@@ -676,6 +805,8 @@ int main() {
         cedar_park_levels(modes[0]);
         cedar_park_levels(modes[1]);
         matched_station(modes);
+        uplink_policies(modes);
+        decode_policies(modes);
         boundaries(modes[0]);
         sideband(modes[0]);
         curved(modes[0]);

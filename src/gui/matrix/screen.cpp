@@ -337,9 +337,13 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Simulation only. Scale the RF output available from the selected spacecraft health scenario. Individual carriers share this physical limit.");
     setting(Kind::choice,F::satellite_relay_load,{1007,473,193,28},"Other users' demand",
         "Simulation only. Auto uses the traffic and health scenario. A percentage fixes the other users' requested output relative to the design total before compression.");
+    setting(Kind::choice,F::satellite_ft_uplink,{814,520,193,28},"FT caller uplink tuning",
+        "Simulation only. Compare the usual mixture with full Doppler compensation, a fixed ground frequency or a new setting every 30 seconds. The receiver must infer the caller’s behavior from audio.");
+    setting(Kind::choice,F::satellite_orbit_scenario,{1007,520,193,28},"Simulated orbit",
+        "Simulate an earlier or later LEO pass as the elements age. These stress cases use the TLE’s mean motion derivative for scale. The receiver still has to learn from audio. No live changes.");
     auto relay=readout(F::satellite_relay_status,"Relay model",page,0);
     relay.scrollable=true;relay.hide_label=true;
-    add(relay,{814,514,386,169});
+    add(relay,{814,558,386,125});
     auto dir=matrix_page(Kind::text,F::satellite_directory,C::none,page,0,"Predictions directory",
         "Save creates this directory. At first use Matrix opens the newest valid snapshot. ~/ means your home directory.");
     dir.read_only=true;dir.purpose=ControlPurpose::presentation;dir.byte_limit=32768;

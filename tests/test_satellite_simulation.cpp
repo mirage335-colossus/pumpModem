@@ -217,7 +217,9 @@ void passive_learning() {
         s.references=weak.state().references;
         check(weak.state().adjustments.empty(),"insufficient weak beacon data authorized a correction");
     }
-    check(s.references[0].passes==3&&s.references[0].samples.size()==23,
+    // Three verified moving arcs. Two isolated peaks accepted by the
+    // earlier unqualified simulation are no longer supplied to the fit.
+    check(s.references[0].passes==3&&s.references[0].samples.size()==21,
           "weak beacon fixture changed its usable pass count");
     s.references.clear();
     s.gain_db=2.5;
@@ -234,8 +236,11 @@ void passive_learning() {
             const auto nominal=*orbit.at(t,s.site);
             const auto truth=*adjusted_position(orbit,t,s.site,simulated_orbit_error(orbit,t));
             const auto dial=[&](Position p){return mode.beacon_hz*(1-p.range_rate_km_s/299792.458)-1550;};
-            check(std::abs(dial(nominal)-dial(truth))>50&&std::abs(state.rx_hz-dial(truth))<5,
-                  "accepted correction did not improve the next actual dial");
+            const double oscillator=mode.beacon_hz*1e-6*(.045+.005*std::sin(t/120.));
+            check(std::abs(dial(nominal)-dial(truth))>50&&state.beacon_center_hz&&
+                  std::abs(state.rx_hz-*state.beacon_center_hz-dial(truth))<5&&
+                  std::abs(state.rx_hz+oscillator-dial(truth))<5,
+                  "accepted phase or independently learned RX center missed the later pass");
         }
         for(int i=1;i<30*8;++i)visit.step();
         const auto& ref=state.references.at(0);
@@ -429,6 +434,44 @@ void drift() {
     check(ridge(a,true)-ridge(a,false)>1&&std::abs(ridge(b,true)-ridge(b,false))<.5,
           "aged orbit did not shift the actual waterfall ridge");
 }
+void aging_cases() {
+    const auto all=orbits();
+    for(const auto& [id,orbit]:all) {
+        const double now=orbit.epoch_utc()+20*86400.;
+        const auto early=simulated_orbit_error(orbit,now,OrbitScenario::early);
+        const auto late=simulated_orbit_error(orbit,now,OrbitScenario::late);
+        check(simulated_orbit_error(orbit,now,OrbitScenario::exact)==Adjustment{}&&
+              simulated_orbit_error(orbit,orbit.epoch_utc(),OrbitScenario::late).shift_seconds==0,
+              "exact or epoch case added a phase error");
+        if(orbit.period_seconds()>7200) {
+            check(early==Adjustment{}&&late==Adjustment{},"GEO acquired LEO aging");
+            continue;
+        }
+        const auto before=simulated_orbit_error(orbit,now-1,OrbitScenario::early);
+        const auto after=simulated_orbit_error(orbit,now+1,OrbitScenario::early);
+        check(early.shift_seconds>0&&early.shift_seconds==-late.shift_seconds&&early.rate==-late.rate&&
+              early.shift_seconds<=orbit.period_seconds()*.2&&
+              std::abs(early.rate-(after.shift_seconds-before.shift_seconds)*.5)<1.e-8,
+              "aged phase or derivative inconsistent");
+    }
+    const Orbit old("1 62391U 24247Q   26350.23543742  .00050874  00000-0  58631-3 0  9996",
+                    "2 62391  44.9702 309.3338 0007739  91.5795 268.5987 15.61206588111617");
+    check(std::abs(old.tle_half_ndot()-.00050874)<1e-12&&
+          simulated_orbit_error(old,1797827064.,OrbitScenario::early).shift_seconds>42,
+          "historical LASARsat short-arc stress missing");
+    // A month-old LASARsat parent predicted a below-horizon pass. The
+    // physical scenario must be able to put the signal into a different
+    // pass window by more than a full receiver bandwidth.
+    const Orbit stale("1 62391U 24247Q   26330.25717157  .00036221  00000-0  45761-3 0  9999",
+                      "2 62391  44.9705  63.9290 0009694 309.6550  50.3489 15.58918589108497");
+    const Site rx{30.5129,-97.8187,0};
+    const double t=1797832955.5;
+    const auto parent=stale.at(t,rx);
+    const auto shifted=adjusted_position(stale,t,rx,simulated_orbit_error(stale,t,OrbitScenario::early));
+    check(parent&&shifted&&parent->elevation_deg<0&&shifted->elevation_deg>0&&
+          std::abs(parent->range_rate_km_s-shifted->range_rate_km_s)*436925000./299792.458>11000,
+          "aged stress missed the observed scale of the 25-day error");
+}
 void direct_beacon() {
     auto s=setup();
     const auto modes=catalog();
@@ -444,6 +487,8 @@ void direct_beacon() {
     s.target=index;
     s.operation="listen";
     s.aging=false;
+    s.scenario=SpacecraftScenario::typical;
+    s.radius_miles=0;
     s.gain_db=0; // Direct VHF/UHF receive fixture uses an omnidirectional antenna.
     SurveyScene scene(s,start);
     for(int i=0;i<80;++i)scene.step();
@@ -452,6 +497,14 @@ void direct_beacon() {
           state.rx_hz>436920000&&state.rx_hz<436930000&&state.power&&
           !state.ft4&&!state.ft8&&state.locations.empty()&&state.complete_in_band==0,
           "direct beacon failed to produce receive-only evidence");
+    for(int i=80;i<240;++i)scene.step();
+    const auto bias=state.references[index].center.bias(state.utc);
+    check(bias&&std::abs(*bias-290)<12,"LASARsat moving beacon did not teach the observed-scale offset");
+    s.references=state.references;
+    SurveyScene revisit(s,start+35);
+    revisit.step();
+    check(revisit.state().beacon_center_hz==bias&&revisit.state().adjustments.empty(),
+          "beacon centering unavailable on revisit or promoted to orbital fit");
 }
 void fm_receive() {
     const auto modes=catalog();
@@ -593,6 +646,7 @@ int main() {
     try {
         selection();
         ft_hold();
+        aging_cases();
         direct_beacon();
         fm_receive();
         scene();
