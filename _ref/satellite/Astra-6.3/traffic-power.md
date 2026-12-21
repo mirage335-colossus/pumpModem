@@ -1,5 +1,10 @@
 # Traffic power and passive satellite evidence
 
+**21 December 2026 update.** The [Cedar Park recordings and level checks](ft4-received-levels.md)
+now support additional FT4 cases for RS-44 and JO-97. Earlier traffic
+levels remain available under Reference. The post-decode audio SNR is
+separate from the spectral power indicator discussed below.
+
 ## Scope and strength of evidence
 
 This note supports the satellite simulator and passive receiver. It does not establish a universal traffic distribution or a calibrated signal level for any satellite. See [operational status](operational-ssb-satellites.md), [FT4 evidence](ft4-satellite-evidence.md), [signal model](signal-model.md), and [link and coexistence](link-and-coexistence.md). Operational availability, legality of a mode, and evidence that it was actually heard are separate questions. The simulator should distinguish a reported waveform from a hypothetical scenario.

@@ -260,9 +260,10 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Show linear SSB transponders or include receive-only targets. Listening and target selection stay unchanged.");
     filter.hide_label=true;
     add(filter,{545,51,184,24});
-    auto instruction=matrix_page(Kind::label,F::count,C::none,page,0,"Click a row to toggle a target");
-    instruction.font_size=12;
-    add(instruction,{733,52,220,22});
+    auto callers=matrix_page(Kind::choice,F::satellite_ft4_callers,C::none,page,0,"Simulated FT4 callers",
+        "Simulation only. Compare the original levels with a mix or the strong end of the RS-44 and JO-97 FT4 examples. Weaker stations remain. No change to your TX power or Matrix link plan.");
+    callers.hide_label=true;
+    add(callers,{733,51,216,24});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
         "Ground tracks and horizon footprints","Click to toggle a satellite. Right-click for a station. Repeat nearby to change radius.");
     map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=map.hide_label=true;

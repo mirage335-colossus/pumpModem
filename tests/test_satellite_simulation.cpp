@@ -2,6 +2,7 @@
 #include "datapump/satellite/traffic.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -9,6 +10,7 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 using namespace datapump::satellite;
 namespace {
@@ -37,6 +39,9 @@ void ft_hold() {
 }
 SurveySetup setup() {
     SurveySetup s;
+    // Historical geometry and decode regressions use the original caller
+    // powers. The default mixed population is exercised separately below.
+    s.ft4_callers=Ft4Callers::reference;
     s.orbits=orbits();
     const auto p=s.orbits.at(43700).at(epoch,{0,0,0});
     check(p.has_value(),"QO-100 position unavailable");
@@ -299,6 +304,66 @@ void ordinary_pass() {
         check(at(32.5,-103)||at(29.5,-95)||at(28.5,-107),"grid did not match sender");
     }
 }
+void caller_scenarios() {
+    // Fixed test elements reproduce the Cedar Park passes. Compare the
+    // generator's complete in-band FT4 frames before receiver filtering and
+    // interference. Receiver decode counts need not increase with power.
+    check(SurveySetup{}.ft4_callers==Ft4Callers::mixed,"default caller scenario");
+    auto s=setup();
+    s.site={30.5129,-97.8187,0};
+    s.gain_db=0;s.radius_miles=5;
+    constexpr std::array profiles{Ft4Callers::reference,Ft4Callers::mixed,Ft4Callers::strong};
+    for(const auto& [index,start]:{std::pair{0u,1797779040.},
+                                   std::pair{1u,1797828720.}}) {
+        s.enabled.assign(catalog().size(),false);
+        s.enabled[index]=true;s.target=index;
+        std::array<RelayActivity,3> activity;
+        for(unsigned n=0;n<activity.size();++n) {
+            s.ft4_callers=profiles[n];
+            SurveyScene scene(s,start);
+            for(int i=0;i<30*8;++i)scene.step();
+            const auto& state=scene.state();
+            check(state.selection.index==index&&state.receiver_visible,
+                  "caller comparison lost the selected pass");
+            activity[n]=state.activity.at(index);
+            check(activity[n].peak_ft4_db&&activity[n].in_band_ft4>0,
+                  "missing complete in-band FT4 level");
+            for(std::size_t j=0;j<state.activity.size();++j)
+                if(j!=index)check(!state.activity[j].peak_ft4_db,
+                                  "unobserved relay acquired a peak level");
+        }
+        const auto& ref=activity[0];
+        const auto& mixed=activity[1];
+        const auto& strong=activity[2];
+        check(ref.in_band_ft4==mixed.in_band_ft4&&ref.in_band_ft4==strong.in_band_ft4&&
+              ref.in_band_ft8==mixed.in_band_ft8&&ref.in_band_ft8==strong.in_band_ft8,
+              "caller power changed traffic cadence or visibility");
+        check(*mixed.peak_ft4_db>*ref.peak_ft4_db+3&&
+              *strong.peak_ft4_db>=*mixed.peak_ft4_db&&ref.decoded_ft4>0,
+              "strong FT4 scenario did not broaden the reference exposure");
+    }
+    // AO-73 has no corresponding measured FT4 level. The scenario must
+    // leave its actual complete-frame power and traffic unchanged.
+    const auto point=s.orbits.at(39444).at(epoch,{});
+    check(point.has_value(),"AO-73 comparison orbit unavailable");
+    s.site={point->latitude_deg,point->longitude_deg,0};
+    s.radius_miles=0;s.aging=false;s.scenario=SpacecraftScenario::reference;
+    s.enabled.assign(catalog().size(),false);
+    s.enabled[5]=true;s.target=5;
+    std::array<RelayActivity,3> activity;
+    for(unsigned n=0;n<activity.size();++n) {
+        s.ft4_callers=profiles[n];
+        SurveyScene scene(s,epoch);
+        for(int i=0;i<30*8;++i)scene.step();
+        activity[n]=scene.state().activity.at(5);
+    }
+    check(activity[0].peak_ft4_db&&activity[0].in_band_ft4>0&&
+          activity[0].peak_ft4_db==activity[1].peak_ft4_db&&
+          activity[0].peak_ft4_db==activity[2].peak_ft4_db&&
+          activity[0].in_band_ft4==activity[1].in_band_ft4&&
+          activity[0].in_band_ft4==activity[2].in_band_ft4,
+          "unmeasured AO-73 caller levels changed");
+}
 void drift() {
     // The only change is along-track error. A direct CW beacon avoids
     // confusing residual uplink motion with downlink prediction error.
@@ -515,6 +580,7 @@ int main() {
         cedar_park_pass();
         passive_learning();
         ordinary_pass();
+        caller_scenarios();
         regional_pass();
         drift();
         retune();

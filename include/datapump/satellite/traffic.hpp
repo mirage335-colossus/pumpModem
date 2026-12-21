@@ -46,6 +46,11 @@ struct BeaconUplink {
     double range_km=38000,elevation_deg=30,rate_km_s=0,accel_km_s2=0;
 };
 
+// Synthetic receive traffic only. Mixed assigns a repeatable level to each
+// eligible caller. Strong exercises the upper case with the same schedule.
+enum class Ft4Callers { reference, mixed, strong };
+enum class TrafficSignal { analog, ft4, ft8 };
+
 // All dials are true RF in Hz. Rates are positive for recession. The geometry
 // and dial describe the start of the block and may vary linearly within it.
 struct TrafficFrame {
@@ -76,11 +81,12 @@ struct TrafficFrame {
     // of orbit Doppler and is deliberately unknown to the receiver.
     SpacecraftState health{};
     BeaconUplink beacon_up{};
+    Ft4Callers ft4_callers=Ft4Callers::mixed;
 };
 
 // Conditional wanted-carrier scenario using the same two-leg thermal model
 // as Matrix planning. Digital callers include bounded uplink power control.
-RelayBudget traffic_budget(const TrafficFrame&,bool digital=true);
+RelayBudget traffic_budget(const TrafficFrame&,TrafficSignal=TrafficSignal::ft4);
 
 // Offline synthetic 8 kHz USB receiver audio. The UTC sample grid determines
 // the scene regardless of wall-clock speed. Render contiguous blocks of up to

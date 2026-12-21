@@ -73,18 +73,28 @@ void decode(bool ft4,int fs,double slope,const char* message="CQ K1ABC FN42",boo
     double midpoint=1+(ft4?5.04:12.64)/2;
     check(std::abs(it->utc-(epoch+midpoint))<.35,"FT timestamp is not waveform midpoint");
     check(std::abs(it->audio_hz-(1200+slope*midpoint))<15,"FT audio frequency not restored");
-    check(std::isnan(it->snr_db),"FT SNR must remain unknown");
+    check(std::isnan(it->snr_db),"FT level overwrote the peak-bin power field");
     check(it->qth.has_value()==expect_grid,"incorrect FT grid presence");
     if(!expect_grid)check(!it->track,"unverified sender produced a carrier track");
     if(expect_grid)check(std::abs(it->qth->latitude_deg-42.5)<1e-9 &&
                          std::abs(it->qth->longitude_deg+71)<1e-9,"incorrect FT grid center");
 }
-// The receiver is told zero slope. The residual drift, carrier and RMS
-// level are properties of the audio only. Use the shaped transmitter here
-// in addition to the rectangular pulses and independent captures.
-void residual_drift(bool ft4,double drift,double snr_db,double carrier,
-                    double curvature=0,double jump=0,bool expect_track=true,
-                    double predicted_drift=0,unsigned seed=0) {
+enum class LevelCheck { calibrated, absent, optional };
+struct DriftCase {
+    double curvature=0,jump=0;
+    bool expect_track=true;
+    double predicted_drift=0;
+    unsigned seed=0;
+    LevelCheck level=LevelCheck::calibrated;
+    bool interference=false;
+    double virtual_shift=0;
+    bool delayed_shift=false;
+};
+// Shaped transmitter with independently controlled physical drift, noise,
+// search prediction and receiver-side frequency translation.
+void residual_drift(bool ft4,double drift,double snr_db,double carrier,DriftCase test={}) {
+    const auto& [curvature,jump,expect_track,predicted_drift,seed,level_expected,
+                 interference,virtual_shift,delayed_shift]=test;
     constexpr int fs=8000;
     constexpr double epoch=1800000000.,sigma=.06,tau=2*std::numbers::pi;
     const auto tx=legacy::ftx_baseband(ft4?legacy::Mode::ft4:legacy::Mode::ft8,"CQ K1ABC FN42");
@@ -103,18 +113,29 @@ void residual_drift(bool ft4,double drift,double snr_db,double carrier,
         satellite::Detector detector;
         int count=0;
         for(std::size_t i=0;i<pcm.size();i+=1000)
-            for(const auto& event:detector.push(std::span<const float>(pcm).subspan(i,1000),fs,epoch+double(i)/fs,predicted_drift)) {
+            for(const auto& event:detector.push(std::span<const float>(pcm).subspan(i,1000),fs,epoch+double(i)/fs,
+                    predicted_drift,delayed_shift&&i<2000?0.:virtual_shift)) {
                 if(event.kind==satellite::Detection::power)continue;
                 check(expect,"noise produced a decoded message");
                 check(event.kind==(ft4?satellite::Detection::ft4:satellite::Detection::ft8),"residual drift mode");
                 check(event.qth&&event.qth->latitude_deg==42.5&&event.qth->longitude_deg==-71.,"residual drift grid");
-                check(std::abs(event.utc-midpoint)<.2&&std::abs(event.audio_hz-carrier)<5,"residual drift midpoint");
+                check(std::abs(event.utc-midpoint)<.2&&std::abs(event.audio_hz-carrier-virtual_shift)<5,"residual drift midpoint");
                 check(event.track.has_value()==expect_track,"incorrect carrier track qualification");
                 if(event.track) {
                     check(std::abs(event.track->drift_hz_s-drift)<(ft4?.15:.08),"measured carrier drift incorrect");
                     check(event.track->uncertainty_hz_s>0&&event.track->uncertainty_hz_s<.2&&
                           event.track->duration_s>(ft4?4:11)&&event.track->caller!=0,
                           "carrier track metadata incomplete");
+                }
+                if(level_expected!=LevelCheck::optional)
+                    check(event.level.has_value()==(level_expected==LevelCheck::calibrated),"incorrect FT SNR availability");
+                if(event.level&&level_expected==LevelCheck::calibrated) {
+                    const auto& level=*event.level;
+                    check(std::abs(level.snr_2500_db-snr_db)<1.2&&
+                          level.lower_db<=snr_db&&level.upper_db>=snr_db,
+                          "FT SNR estimate or diagnostic envelope missed injected power");
+                    check(level.noise_spread_db<1&&level.noise_bandwidth_hz>500&&
+                          level.duration_s>(ft4?4:11),"FT SNR omitted noise support");
                 }
                 ++count;
             }
@@ -134,6 +155,8 @@ void residual_drift(bool ft4,double drift,double snr_db,double carrier,
     // Reference the actual real waveform to noise in 2,500 Hz.
     const double scale=sigma*std::sqrt((2500./(fs/2))*std::pow(10.,snr_db/10)*tx.size()/energy);
     for(std::size_t i=0;i<tx.size();++i)pcm[start+i]+=static_cast<float>(scale*signal[i]);
+    if(interference)for(std::size_t i=0;i<pcm.size();++i)
+        pcm[i]+=.3f*static_cast<float>(std::sin(tau*(carrier+260)*i/fs));
     check_audio(true);
 }
 void virtual_dial() {
@@ -243,6 +266,12 @@ void observed_ft4(const std::filesystem::path& measurements) {
                       event.qth->latitude_deg==37.5&&event.qth->longitude_deg==-81.&&
                       std::abs(event.utc-1797823406.33)<.15&&std::abs(event.audio_hz-2117)<10,
                       "live FT4 timing, frequency or grid");
+                check(!event.track,"JO-97 amplitude estimate granted an unqualified track");
+                check(event.level&&event.level->snr_2500_db> -9&&event.level->snr_2500_db< -3&&
+                      event.level->noise_spread_db>2&&event.level->noise_spread_db<6,
+                      "JO-97 audio SNR or colored-noise diagnostic missing");
+                std::cout<<"JO-97 SNR2500 "<<event.level->snr_2500_db<<" envelope "
+                         <<event.level->lower_db<<".."<<event.level->upper_db<<" dB\n";
                 ++hits;
             }
         check(hits==1,"live FT4 missing or duplicated");
@@ -283,6 +312,10 @@ void observed_rs44(const std::filesystem::path& measurements) {
                 if(correction_rate)
                     check(event.track&&std::abs(event.track->drift_hz_s)<.5,
                           "RS-44 corrected residual drift");
+                check(event.level&&event.level->snr_2500_db> -5&&event.level->snr_2500_db< -1&&
+                      event.level->noise_spread_db<3,"RS-44 audio SNR missing");
+                std::cout<<"RS-44 SNR2500 "<<event.level->snr_2500_db<<" envelope "
+                         <<event.level->lower_db<<".."<<event.level->upper_db<<" dB\n";
             }
             i+=n;
         }
@@ -331,10 +364,20 @@ int main(int argc,char** argv) {
         residual_drift(false,2,-12,1249.37);residual_drift(false,-2,-10,1945.52);
         residual_drift(true,.5,-13,1057.7);
         residual_drift(true,-.5,-10,1857.7);
-        residual_drift(true,12.5,-13,1057.7,0,0,true,12);
-        residual_drift(false,-8.4,-10,1945.52,0,0,true,-8);
-        residual_drift(false,0,-12,1500,0,3,false);
-        residual_drift(true,0,-5,1500,1,0,false);
+        residual_drift(true,12.5,-13,1057.7,{.predicted_drift=12});
+        residual_drift(false,-8.4,-10,1945.52,{.predicted_drift=-8});
+        residual_drift(false,0,-12,1500,{.jump=3,.expect_track=false,.level=LevelCheck::optional});
+        residual_drift(true,0,-5,1500,{.curvature=1,.expect_track=false,.level=LevelCheck::optional});
+        // A physical band edge still decodes. Translation cannot recover the missing noise.
+        residual_drift(true,0,-5,600,{.level=LevelCheck::absent});
+        residual_drift(true,0,-5,600,{.level=LevelCheck::absent,.virtual_shift=900});
+        // Valid input remains usable even if the virtual dial is outside the guard.
+        residual_drift(true,0,-5,1500,{.virtual_shift=900});
+        residual_drift(true,0,-5,1500,{.virtual_shift=900,.delayed_shift=true});
+        residual_drift(true,0,-5,1500,{.level=LevelCheck::absent,.interference=true});
+        // Other noise draws near the recorded FT4 levels with a known ground truth.
+        residual_drift(true,-15,-3,1024,{.predicted_drift=-15,.seed=217});
+        residual_drift(true,-10.7,-6,2116,{.predicted_drift=-10.7,.seed=810});
         virtual_dial();observed_ft4(measurements);observed_rs44(measurements);
         independent_capture(true);independent_capture(false);bank_rollover();
         std::cout<<"satellite detector checks passed\n";

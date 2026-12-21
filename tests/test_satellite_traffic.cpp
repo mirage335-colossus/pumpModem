@@ -173,6 +173,100 @@ void burst_levels(const Mode& mode) {
     check(quiet>nominal&&noisy<nominal&&std::abs(quiet-noisy-3.491)<.02,
           "selected physical noise environment did not reach receive audio");
 }
+// Reproduce the published Cedar Park comparison and then exercise the
+// actual filtered, noisy audio with a fixed dial and the measured geometry.
+// This is a controlled FT4 slot, not a claim about the historical schedule.
+void cedar_park_levels(const Mode& mode) {
+    const bool rs=mode.norad==44909;
+    const double start=epoch+7.5;
+    const double target=rs?435612700.:145857700.;
+    const double rate=rs?.865756:4.40125,acceleration=rs?.010343:.0220609;
+    const double slope=-target*acceleration/299792.458;
+    TrafficFrame f{mode,start,target*(1-rate/299792.458)-(rs?1024.:2116.),
+                   rate,acceleration,rs?3683.:1613.,rs?6.2:9.4,true,0,0};
+    f.peer=traffic_peer(mode,start);
+    f.uplink_elevation_deg=30;
+    f.ft4_callers=Ft4Callers::reference;
+    const auto original=traffic_budget(f);
+    check(f.peer==1&&std::abs(original.cn0_db_hz-10*std::log10(2500.)-(rs?-18.205:-11.918))<.02,
+          "original low-elevation reference changed");
+    const auto analog=traffic_budget(f,TrafficSignal::analog);
+    f.ft4_callers=Ft4Callers::strong;
+    const auto high=traffic_budget(f);
+    check(std::abs(std::pow(10.,high.carrier_eirp_dbw/10)-(rs?.8:.0125))<1e-7&&
+          std::abs(high.linear_gain_db-original.linear_gain_db)<1e-9&&
+          std::abs(high.carrier_eirp_dbw-original.carrier_eirp_dbw-
+                  (high.spacecraft_input_dbm-original.spacecraft_input_dbm))<1e-9,
+          "strong scenario changed gain or bypassed the uplink");
+    check(traffic_budget(f,TrafficSignal::analog).cn0_db_hz==analog.cn0_db_hz&&
+          traffic_budget(f,TrafficSignal::ft8).cn0_db_hz==original.cn0_db_hz&&
+          std::abs(transponder(mode).carrier_eirp_dbw-10*std::log10(rs?.05:.005))<1e-9,
+          "FT4 case leaked into other modes or local planning");
+    f.ft4_callers=Ft4Callers::mixed;
+    std::set<double> levels;
+    for(unsigned id=1;id<=64;++id) {
+        f.caller_id=id;
+        const double level=traffic_budget(f).cn0_db_hz;
+        f.utc+=120;
+        check(level==traffic_budget(f).cn0_db_hz,"caller level changed on a repeat");
+        levels.insert(level);
+    }
+    check(levels.size()==4&&*levels.begin()==original.cn0_db_hz&&*levels.rbegin()==high.cn0_db_hz,
+          "mixed population lost its reference or strong endpoint");
+    f.ft4_callers=Ft4Callers::strong;
+    f.health.dynamic=true;f.health.available=.1;f.health.background=1;
+    check(traffic_budget(f).compression_db>10,"strong user bypassed shared loading");
+    f.health={};f.health.relay=false;
+    check(!std::isfinite(traffic_budget(f).cn0_db_hz),"strong caller bypassed an outage");
+    f.health={};f.uplink_range_km=rs?6000.:4000.;
+    check(traffic_budget(f).cn0_db_hz<high.cn0_db_hz-5,"strong user has unlimited control");
+
+    // Rounded values from the archived element pairs at the reported
+    // midpoint and the center of DM13 or EM97. Never use a fitted receiver
+    // level or synthetic message to steer the detector.
+    f.sender=rs?Site{33.5,-117.,0}:Site{37.5,-81.,500};
+    f.uplink_range_km=rs?2025.82:890.847;
+    f.uplink_elevation_deg=rs?34.276:27.092;
+    f.uplink_accel_km_s2=rs?.0188221:.0373002;
+    f.altitude_km=rs?1324.96:452.413;
+    f.caller_id=0;
+    for(auto profile:{Ft4Callers::reference,Ft4Callers::strong}) {
+        f.ft4_callers=profile;
+        Traffic transmitter,muted;
+        Detector receiver;
+        std::array<float,1000> audio{},floor{};
+        BurstCoverage burst;
+        std::optional<SignalLevel> measured;
+        double energy=0;
+        for(int block=0;block<60;++block) {
+            const double dt=block*.125-2.972;
+            f.utc=start+block*.125;
+            f.downlink_rate_km_s=rate+acceleration*dt;
+            f.uplink_rate_km_s=(rs?1.97026:4.65229)+f.uplink_accel_km_s2*dt;
+            const auto b=transmitter.render(f,audio);
+            if(b.complete)burst=b;
+            auto quiet=f;quiet.sender_visible=false;
+            muted.render(quiet,floor);
+            for(std::size_t j=0;j<audio.size();++j) {
+                const double x=audio[j]-floor[j];
+                energy+=x*x;
+            }
+            for(const auto& d:receiver.push(audio,8000,f.utc,slope))
+                if(d.kind==Detection::ft4&&d.qth&&maidenhead4(*d.qth)==maidenhead4(f.sender))
+                    measured=d.level;
+        }
+        const double pcm=10*std::log10(energy/(40320*.06*.06*2500/4000));
+        std::cout<<mode.name<<" FT4 "<<(profile==Ft4Callers::strong?"strong":"reference")
+                 <<" PCM "<<pcm<<" dB, estimate "<<(measured?std::to_string(measured->snr_2500_db):"unavailable")<<'\n';
+        check(burst.in_band&&std::abs(pcm-burst.snr_db)<.08,
+              "low-elevation generated FT4 level disagrees with filtered PCM");
+        if(profile==Ft4Callers::strong) {
+            check(pcm>(rs?-3.:-5.)&&pcm<(rs?0.:-2.),"upper case missed the strong field example");
+            check(measured&&std::abs(measured->snr_2500_db-pcm)<1.5,
+                  "Doppler-corrected receiver missed strong synthetic FT4 audio or mismeasured it");
+        } else check(pcm<(rs?-20.:-13.),"lost weak example");
+    }
+}
 void boundaries(const Mode& mode) {
     // Different block sizes represent the same simulated time at any wall speed.
     auto slow=scene(mode,800,epoch,2);
@@ -484,6 +578,8 @@ int main() {
         callers(modes);
         gain(modes[0]);
         burst_levels(modes[0]);
+        cedar_park_levels(modes[0]);
+        cedar_park_levels(modes[1]);
         boundaries(modes[0]);
         sideband(modes[0]);
         curved(modes[0]);

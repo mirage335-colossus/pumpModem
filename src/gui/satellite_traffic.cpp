@@ -139,7 +139,7 @@ double tone_offset(const TrafficFrame& f,double dt,double target,Signal kind) {
 
 }
 
-RelayBudget traffic_budget(const TrafficFrame& f,bool digital) {
+RelayBudget traffic_budget(const TrafficFrame& f,TrafficSignal signal) {
     if(f.mode.receive_only())return {};
     const bool geo=f.mode.norad==43700;
     const double reference_up=geo?38000.:(f.mode.norad==44909?1500.:1000.);
@@ -150,11 +150,25 @@ RelayBudget traffic_budget(const TrafficFrame& f,bool digital) {
     // QO-100 includes payload beam gain and an equipped uplink station.
     double watts=geo?1.:.001*levels[peer]*levels[peer];
     double control_db=0;
-    const bool controlled=digital&&peer!=2&&
+    const bool controlled=signal!=TrafficSignal::analog&&peer!=2&&
         (f.mode.norad==44909||f.mode.norad==43803||f.mode.norad==39444);
     if(controlled) {
         const bool stronger=peer==1;
         watts=(f.mode.norad==44909?.005:.0005)*(stronger?2.:1.);
+        // The Cedar Park recordings constrain the *received* FT4 level.
+        // Represent the spread as equivalent drive under the reference
+        // losses. These are scenarios, not measured spacecraft allocations.
+        // See _ref/satellite/Astra-6.3/ft4-received-levels.md.
+        if(stronger&&signal==TrafficSignal::ft4&&f.ft4_callers!=Ft4Callers::reference&&
+           (f.mode.norad==44909||f.mode.norad==43803)) {
+            const bool rs=f.mode.norad==44909;
+            const double low=rs?.2:.005,high=rs?.8:.0125;
+            // Fixed by caller rather than draw per block, retry or decode.
+            // Zero is the original fixed example in standalone replays.
+            const auto tier=f.ft4_callers==Ft4Callers::strong?3u:
+                f.caller_id?unsigned(hash(f.caller_id)%4):0u;
+            if(tier)watts=tier==1?low:tier==2?std::sqrt(low*high):high;
+        }
         const double reach=reference_up*(stronger?2.:1.5);
         const double required=20*std::log10(range/reference_up)+
             path_loss_db(f.mode.uplink_hz,range,f.uplink_elevation_deg)-
@@ -163,13 +177,14 @@ RelayBudget traffic_budget(const TrafficFrame& f,bool digital) {
     }
     const Position up{0,0,f.altitude_km,0,f.uplink_elevation_deg,range,0};
     const Position down{0,0,f.altitude_km,0,f.elevation_deg,f.range_km,0};
-    // Set the remote caller's operating level relative to the same linear
-    // gain used by Matrix. Reducing its allocation lowers input and output
-    // together, so a weak caller never creates a different amplifier.
+    // Move the *remote* user's input and output operating point together.
+    // Keep gain, bounded uplink control, shared compression, pattern loss
+    // and outages. The Matrix planner's smaller local share never changes.
     auto relay=transponder(f.mode);
-    const double backoff=std::min(0.,10*std::log10(watts)-relay.carrier_eirp_dbw);
-    relay.input_dbm+=backoff;
-    relay.carrier_eirp_dbw+=backoff;
+    const double change=10*std::log10(watts)-relay.carrier_eirp_dbw;
+    const double drive=controlled?change:std::min(0.,change);
+    relay.input_dbm+=drive;
+    relay.carrier_eirp_dbw+=drive;
     const double eirp=relay.target_eirp_dbw(f.mode,reference_up)+control_db;
     return relay_budget(f.mode,up,down,{eirp,relay},std::clamp(f.gain_db,-12.,40.),f.noise,f.health);
 }
@@ -502,7 +517,11 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
     const auto peak=[](double cn0) {
         return std::sqrt(2*noise_2500*std::pow(10.,(cn0-10*std::log10(2500.))/10.));
     };
-    const auto analog_budget=traffic_budget(f,false),digital_budget=traffic_budget(f,true);
+    const auto analog_budget=traffic_budget(f,TrafficSignal::analog);
+    // At most 125 ms per block, with >450 ms from each slot boundary
+    // until modulation begins. No block can contain both FT modes.
+    const auto digital_budget=traffic_budget(f,slot(f.mode,f.historical_digital,origin).kind==Signal::ft8?
+                                             TrafficSignal::ft8:TrafficSignal::ft4);
     const double relay=peak(analog_budget.cn0_db_hz);
     const double digital=peak(digital_budget.cn0_db_hz);
     // Direct beacon retains its illustrative reference amplitude but its

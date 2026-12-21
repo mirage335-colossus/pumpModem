@@ -4,6 +4,11 @@
 
 **Station elevation.** The [Doppler calculation](height-sensitivity.md), [terrain lookup and errors](terrain/README.md) and [geoid correction](geoid.md) explain how much a better height helps and when to replace the estimate.
 
+**FT4 levels.** The [Cedar Park signal study](ft4-received-levels.md)
+replays the two retained calls, checks the 2,500 Hz normalization, compares
+the former simulation with filtered audio, and explains the conditional
+stronger-caller examples and the limits of the downlink evidence.
+
 **21 December UTC field observations.** The [JO-97 study](jo97-live-reception.md)
 includes a 7.5-second recording and four more FT4 calls during a later
 pass. Two decoders recovered the messages. The satellite identification

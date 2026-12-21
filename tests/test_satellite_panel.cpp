@@ -372,6 +372,8 @@ void simulated_reception() {
     check(report.find("By relay · decoded / in band")!=std::string::npos&&
           report.find(std::string(catalog()[2].name)+" · FT4 ")!=std::string::npos&&
           report.find("In band below −20 dB (2500 Hz)")!=std::string::npos&&
+          report.find("Modeled max FT4 · ")!=std::string::npos&&
+          report.find("Audio S/N ≈ ")!=std::string::npos&&
           report.find("distinct grids / 24 h · one dot per grid")!=std::string::npos&&
           report.find("Recent ")!=std::string::npos&&
           report.find("No direct CW reference")!=std::string::npos,
@@ -430,6 +432,8 @@ void listening_forecast() {
           status.find("Enter the IC-7100")!=std::string::npos,"missing automatic reference visit "+status);
     panel.poll(1797821640,true,true,false);
     check(status.find("listening")!=std::string::npos,"did not return to FT after beacon");
+    check(!get(F::satellite_ft4_callers).enabled&&!panel.select(F::satellite_ft4_callers,"strong"),
+          "live radio accepted a synthetic caller change");
     check(!get(F::satellite_ptt).enabled&&!panel.select(F::satellite_ptt,"civ")&&
           !panel.transmit_power().ready,"passive survey armed PTT");
     panel.select(F::satellite_operation,"track");
@@ -811,6 +815,15 @@ void application() {
     app.select(control(F::satellite_health),"stressed");
     check(app.field(F::satellite_health).selected=="stressed","spacecraft scenario change failed");
     app.select(control(F::satellite_health),"reference");
+    check(app.field(F::satellite_ft4_callers).selected=="mixed"&&
+          app.field(F::satellite_ft4_callers).options.size()==3&&
+          app.control(control(F::satellite_ft4_callers)).enabled,"missing FT4 caller scenarios");
+    for(const auto id:{"strong","reference","mixed"}) {
+        app.select(control(F::satellite_ft4_callers),id);
+        check(app.field(F::satellite_ft4_callers).selected==id&&
+              app.field(F::satellite_health).selected=="reference"&&
+              app.field(F::satellite_power).selected=="40","caller level changed spacecraft or local power");
+    }
     for(auto f:{F::satellite_gain,F::satellite_power,F::satellite_margin,F::satellite_noise,F::satellite_courtesy})
         check(control(f).kind==ui::Kind::choice&&!app.field(f).options.empty(),"missing satellite dropdown");
     check(app.field(F::satellite_gain).selected=="0"&&app.field(F::satellite_power).selected=="40"&&

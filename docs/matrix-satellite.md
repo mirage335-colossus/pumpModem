@@ -245,6 +245,39 @@ do not determine the rate a particular station will hear. The simulator
 cannot establish permission or current activity.
 See [pass replay and limits](../_ref/satellite/Astra-6.3/pass-replay.md).
 
+### Compare FT4 signal levels
+
+In **Simulation**, use **Sim FT4** above the satellite list. On RS-44
+and JO-97, **Mixed callers** assigns the stronger class of FT4 callers a
+repeatable mix of the original and higher levels. **Reference** restores
+the original traffic levels. **Strong caller** puts that class at the
+upper example. Weak users and quiet periods remain possible in all three.
+This control changes simulated listening only. FT8, the other satellites,
+Matrix power and courtesy settings stay the same.
+
+Changing the caller setting clears the current survey, map history and
+simulated learning. The clock continues. For a direct comparison at
+identical times, see the [fixed pass replays](../_ref/satellite/Astra-6.3/ft4-received-levels.md).
+The scenarios explore two unusually strong receptions. They give no
+frequency of occurrence or minimum transmit power.
+
+In **Pass and radio**, distinguish the following two readings.
+
+* **Modeled max FT4** is the strongest complete in-band FT4 frame average
+  for that satellite during the simulation run. It includes fading before
+  the receiver filter and excludes competing signals. It can appear even
+  when the receiver has decoded nothing.
+* **Audio S/N** accompanies a recent FT4 or FT8 decode in live or simulated
+  listening when enough of the waveform and adjacent noise are usable.
+  It refers to 2,500 Hz of noise. The range shows how the estimate
+  changes with neighboring noise and short-term variation. A filter
+  edge or nearby interferer can leave a valid decode with no estimate.
+  A report need not be for the strongest simulated frame.
+
+Neither measurement identifies the satellite on its own or calibrates
+the transmitter. The [recording analysis](../_ref/satellite/Astra-6.3/ft4-received-levels.md)
+shows how different noise references affected the same signal.
+
 ### Compare spacecraft conditions
 
 **Spacecraft** is available in Simulation. **Variable** is the default.

@@ -26,6 +26,13 @@ struct FrequencyTrack {
     // This identifier has no authentication or satellite association meaning.
     std::uint32_t caller=0;
 };
+// Audio SNR referenced to 2,500 Hz of locally estimated noise. Bounds span
+// accepted nearby noise bands and a sampling allowance. This diagnostic
+// envelope is not a confidence interval or an absolute RF calibration.
+struct SignalLevel {
+    double snr_2500_db=0, lower_db=0, upper_db=0;
+    double noise_spread_db=0, noise_bandwidth_hz=0, duration_s=0;
+};
 // Evidence describes audio, not an identification of a spacecraft. The caller
 // must associate it with the actual dial, sideband, time and predicted RF.
 struct Detection {
@@ -44,6 +51,9 @@ struct Detection {
     std::optional<FrequencyTrack> track{};
     // Bounded, printable over-the-air text. CW is an unverified transcription.
     std::string text{};
+    // Missing for an incomplete fit, poor noise support, strong noise-band
+    // disagreement or a signal near the modeled audio edge.
+    std::optional<SignalLevel> level{};
 };
 
 // Single DSP-owner object. push() accepts contiguous, mono real audio at

@@ -32,6 +32,15 @@ std::string number(double x,int digits=0) {
     s<<std::fixed<<std::setprecision(digits)<<x;
     return s.str();
 }
+std::string decoded_text(const std::string& source,const Detection& detection) {
+    std::string text=source+" "+detection.text;
+    if(detection.level) {
+        const auto& v=*detection.level;
+        text+="\nAudio S/N ≈ "+number(v.snr_2500_db,1)+" dB / 2500 Hz\n  Estimate range "+
+              number(v.lower_db,1)+" to "+number(v.upper_db,1)+" dB";
+    }
+    return text;
+}
 std::string compact(double x) {
     auto text=number(x,3);
     while(text.ends_with('0'))text.pop_back();
@@ -177,6 +186,10 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,std::shared_ptr<
     auto& health=field(F::satellite_health);
     health.options={{"reference","Reference"},{"typical","Variable"},{"stressed","Stressed"}};
     health.selected="typical";
+    auto& callers=field(F::satellite_ft4_callers);
+    callers.options={{"mixed","Sim FT4 · Mixed callers"},{"reference","Sim FT4 · Reference"},
+                     {"strong","Sim FT4 · Strong caller"}};
+    callers.selected="mixed";callers.enabled=false;
     for(auto f:{F::satellite_directory,F::satellite_import,F::satellite_feedback})field(f).visible=false;
     field(F::satellite_altitude).text="Auto";
     field(F::satellite_rx_lo).text="0";
@@ -639,6 +652,7 @@ bool SatellitePanel::activate(C command) {
 }
 bool SatellitePanel::select(F f,std::string_view id) {
     if(f==F::satellite_ptt&&!field(f).enabled)return false;
+    if(f==F::satellite_ft4_callers&&(field(F::matrix_source).selected!="simulation"||transfer_))return false;
     if(f==F::satellite_list) {
         for(std::size_t i=0;i<entries_.size();++i)if(id==key(i)) {
             restart_survey();
@@ -689,7 +703,7 @@ bool SatellitePanel::select(F f,std::string_view id) {
         set_radius(static_cast<unsigned>(std::stoul(state.selected)));
         return true;
     }
-    if(f==F::satellite_health) {
+    if(f==F::satellite_health||f==F::satellite_ft4_callers) {
         // Changing the physical world invalidates its diagnostic history.
         rebuild();
         rate_start_=0;
@@ -900,7 +914,7 @@ void SatellitePanel::observe(double utc) {
             e.source=d.kind==Detection::ft8?"FT8":d.kind==Detection::ft4?"FT4":
                 morse?(identified?"CW ID":"CW ?"):motion==BeaconTrack::Motion::moving?"Doppler":"Power "+number(d.snr_db)+" dB";
             if(!d.text.empty()&&!power) {
-                e.decoded=e.source+" "+d.text;e.decoded_utc=d.utc;
+                e.decoded=decoded_text(e.source,d);e.decoded_utc=d.utc;
             }
         }
         // A relayed FT signal has an unknown transmitting station, its own
@@ -1211,6 +1225,9 @@ void SatellitePanel::advance_simulation(double wall) {
             setup.gain_db=settings().gain_db;
             setup.noise=settings().noise;
             setup.scenario=settings().scenario;
+            const auto& callers=field(F::satellite_ft4_callers).selected;
+            setup.ft4_callers=callers=="strong"?Ft4Callers::strong:
+                              callers=="reference"?Ft4Callers::reference:Ft4Callers::mixed;
             setup.radius_miles=predictions_.radius_miles;
             setup.operation=operation;
             setup.orbits=orbits_;
@@ -1244,7 +1261,7 @@ void SatellitePanel::advance_simulation(double wall) {
             e.evidence=level;e.observed=d->utc;
             e.source=d->kind==Detection::ft4?"Sim FT4":d->kind==Detection::ft8?"Sim FT8":
                 cw?(id?"Sim CW ID":"Sim CW ?"):"Sim "+number(d->snr_db)+" dB";
-            if(!d->text.empty()) {e.decoded=e.source+" "+d->text;e.decoded_utc=d->utc;}
+            if(!d->text.empty()) {e.decoded=decoded_text(e.source,*d);e.decoded_utc=d->utc;}
         }
     } else simulated_utc_+=elapsed*speed_;
     if(!rate_start_||wall<rate_start_) {
@@ -1263,6 +1280,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
     if(simulate)live=false;
     field(F::satellite_speed).enabled=simulate;
     field(F::satellite_health).enabled=simulate&&!transfer_;
+    field(F::satellite_ft4_callers).enabled=simulate&&!transfer_;
     field(F::satellite_courtesy).enabled=!transmitting&&!transfer_;
     auto& ptt=field(F::satellite_ptt);
     const bool controlled_track=live&&visible&&operation=="track"&&field(F::satellite_rig).selected=="auto";
@@ -1320,6 +1338,7 @@ bool SatellitePanel::poll(double utc,bool visible,bool live,bool transmitting,
                         weak+=r.below_minus20_db;
                         s<<catalog()[i].name<<" · FT4 "<<r.decoded_ft4<<"/"<<r.in_band_ft4
                          <<" · FT8 "<<r.decoded_ft8<<"/"<<r.in_band_ft8<<'\n';
+                        if(r.peak_ft4_db)s<<"  Modeled max FT4 · "<<number(*r.peak_ft4_db,1)<<" dB / 2500 Hz\n";
                     }
                     s<<"In band below −20 dB (2500 Hz) · "<<weak<<'\n';
                 }

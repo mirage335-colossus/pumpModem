@@ -58,6 +58,50 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Satellite FT4 signal levels, 21 December 2026 UTC
+
+The [received-level study](../_ref/satellite/Astra-6.3/ft4-received-levels.md)
+reproduces the two pre-fade budgets, a separate symbol projection and
+native detector measurements. On the retained slots, the corrected native
+audio SNR was −3.23 dB for the RS-44 candidate and −6.33 dB for JO-97,
+referred to 2,500 Hz. The JO-97 reception retained no eligible orbit track.
+RS-44 yielded no decode in the uncorrected control. The two files do not
+establish calibrated RF power, typical traffic, successful uplink or FT8
+reception. On RS-44, changing to an off-burst noise reference moved the
+estimate by roughly 4 dB.
+
+The [traffic test](../tests/test_satellite_traffic.cpp) compares the
+isolated filtered PCM with the programmed burst energy and sends the
+noisy mixture through the ordinary receiver. With borrowed low-elevation
+geometry, the original and upper FT4 cases gave −20.39 and −1.36 dB
+on RS-44, −14.10 and −3.14 dB on JO-97. Both strong calls decoded at
+the expected grids with estimated levels within 0.36 dB of the injected
+ratios on these cases. [Survey comparisons](../tests/test_satellite_simulation.cpp)
+keep traffic opportunities fixed across caller settings, preserve the
+weak baseline and check an unchanged AO-73 pass. The new points are
+conditional scenarios. The tests do not estimate success probabilities.
+
+The native [detector fixtures](../tests/test_satellite_detector.cpp)
+check shaped FT4 and FT8 with known noise, edge and interference rejection,
+the physical input frequency during virtual translation, and separate
+eligibility for a frequency track. A standalone warning-clean build of
+the research calculator required replacing a continued line comment.
+A separate manual detector build initially omitted the FT library's
+include directory. Both compiled and passed after correction. The
+[operator guide](matrix-satellite.md#compare-ft4-signal-levels) distinguishes
+the modeled peak from the last qualified audio measurement.
+
+Local Linux Release checks passed **28/28** in the contract group and
+**39/39** in the serial Matrix group. After the final separation of
+measurement and tracking eligibility, panel line wrapping and two
+additional seeded noise cases, the rebuilt application passed **43/43**
+focused checks. These covered all 26 satellite tests and 17 shared GUI
+tests including layout, contracts, native policy and GUI self-check.
+The original groups and focused run overlap. The full GUI group and
+unrelated Matrix tests were not rerun after those final edits. The
+offline source and serial boundary checks passed. No new RF transmission,
+live reception, remote compute or network dependency was involved.
+
 ## Satellite field integration, 21 December 2026 UTC
 
 [Receiver evidence and limitations](../_ref/satellite/Astra-6.3/implementation-evidence.md#field-recordings-in-the-application)

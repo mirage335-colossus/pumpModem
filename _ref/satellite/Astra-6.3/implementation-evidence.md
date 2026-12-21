@@ -130,6 +130,12 @@ only the receive path.
 
 ## Field recordings in the application
 
+The [received-level comparison](ft4-received-levels.md) adds a separate
+diagnostic on qualified FT4 and FT8 decodes. Its two observed levels come
+from the retained FT4 recordings. **Sim FT4** compares caller levels
+under the same schedule. Earlier counts below describe the scenario
+at the time of each test.
+
 **21 December 2026 UTC.** The [operator guide](../../../docs/matrix-satellite.md)
 describes the current controls. This section supersedes the older ordinary
 USB, command, volatile-history and laboratory-only descriptions above.

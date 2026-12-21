@@ -307,13 +307,17 @@ struct SurveyScene::Impl {
                 rx->range_km,rx->elevation_deg,tx->elevation_deg>=0,tx->range_rate_km_s,
                 (tx_next->range_rate_km_s-tx->range_rate_km_s)/step_seconds,scan?0:slew,
                 historical,sender,who,config.gain_db,tx->range_km,extra,caller.id,
-                config.noise,rx->altitude_km,tx->elevation_deg,health,beacon_up},out);
+                config.noise,rx->altitude_km,tx->elevation_deg,health,beacon_up,config.ft4_callers},out);
             view.complete_visible+=frame.complete;
             view.complete_in_band+=frame.in_band;
             if(frame.in_band) {
                 auto& counts=view.activity[i];
                 if(frame.ft8)++counts.in_band_ft8;
-                else ++counts.in_band_ft4;
+                else {
+                    ++counts.in_band_ft4;
+                    if(!counts.peak_ft4_db||frame.snr_db>*counts.peak_ft4_db)
+                        counts.peak_ft4_db=frame.snr_db;
+                }
                 if(frame.snr_db<-20)++counts.below_minus20_db;
             }
             return true;

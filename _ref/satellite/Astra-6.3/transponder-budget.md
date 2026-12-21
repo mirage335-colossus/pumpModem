@@ -32,6 +32,12 @@ The spacecraft receive sensitivity for a **specified** desired uplink S/N and no
 
 **Net RF loss** uses actual modeled terminal powers. Internally the [Matrix adapter](../../../src/gui/matrix/satellite_link.cpp) rounds up an equivalent loss given by transmit dBm minus the Matrix reference noise density in dBm/Hz minus combined C/N₀. This expresses both noises once in the existing planner. Do not add satellite gain or receiver temperature again to that equivalent figure.
 
+**21 December 2026 field comparison.** The [new FT4 examples](ft4-received-levels.md)
+move the simulated remote caller's drive and operating limit together,
+including cases above the small local planning share. They preserve the
+gain used here. The two selected recordings do not provide a new measured
+gain, local power target or safe single-user ceiling.
+
 ## Which numbers are known?
 
 The [mode lookup](../../../include/datapump/satellite/transponder.hpp) keeps reported or design RF output separate from the modeled EIRP of one carrier. Each row gives a distinct operating point. A shared PEP figure and an average single-carrier power are different quantities. A 0 dBi spacecraft TX antenna is assumed for the LEO comparisons. Gain to EIRP includes the TX antenna, so there is no second antenna credit. The table rounds for readability.

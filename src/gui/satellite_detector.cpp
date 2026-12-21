@@ -70,12 +70,109 @@ std::uint32_t explicit_sender(std::string_view text,bool standard_grid) {
 // in nonoverlapping 320 ms intervals. Local coherent sums tolerate independent
 // interval phases. A bounded timing search uses the complete decoded waveform.
 // No transmitter, orbital model or simulated channel state enters this fit.
-struct TrackFit {FrequencyTrack track; double frequency=0,midpoint_samples=0;};
+struct TrackFit {
+    std::optional<FrequencyTrack> track;
+    double frequency=0,midpoint_samples=0;
+    std::optional<SignalLevel> level;
+};
+std::optional<SignalLevel> fit_level(std::span<const std::complex<float>> pcm,
+    std::span<const std::complex<float>> source,std::span<const float> offsets,
+    std::span<const float> input_offsets,std::int64_t at,double carrier,double intercept,double slope,int period) {
+    constexpr int size=1024,half=size/2;
+    // Exclude shaping at each end and never pad unavailable samples.
+    if(at<0||at>=static_cast<std::int64_t>(pcm.size()))return {};
+    const int first=period,last=static_cast<int>(std::min<std::int64_t>(source.size()-period,pcm.size()-at));
+    const int blocks=(last-first)/size;
+    if(blocks<20||blocks*size<.9*(source.size()-2*period))return {};
+    std::array<std::complex<double>,half> twiddle;
+    std::array<double,size> window{},spectrum{};
+    double window_power=0;
+    for(int j=0;j<size;++j) {
+        window[j]=.5-.5*std::cos(tau*j/size);window_power+=window[j]*window[j];
+        if(j<half)twiddle[j]=std::polar(1.,-tau*j/size);
+    }
+    double phase=0,matched=0,center_sum=0,center_square=0;
+    int chunks=0;
+    for(int b=0;b<blocks;++b) {
+        std::array<std::complex<double>,size> data;
+        std::complex<double> sum{};
+        for(int j=0;j<size;++j) {
+            const auto n=first+b*size+j,index=static_cast<int>(at+n);
+            const double t=(n-.5*source.size())/rate;
+            const double f=carrier+intercept+slope*t-offsets[index];
+            // Leave space for the signal's modulation and both noise bands.
+            const double input_f=f+offsets[index]-(input_offsets.empty()?0.:input_offsets[index]);
+            if(input_f<850.||input_f>2200.)return {};
+            const auto z=std::complex<double>(pcm[index])*
+                std::conj(std::complex<double>(source[static_cast<std::size_t>(n)]))*std::polar(1.,-phase);
+            const double offset_step=index+1<static_cast<int>(offsets.size())?offsets[index+1]-offsets[index]:0;
+            phase=std::remainder(phase+tau*(f+.5*(slope/rate-offset_step))/rate,tau);
+            data[j]=z*window[j];sum+=z;
+            if(j==half-1||j==size-1) {
+                const double p=std::norm(sum/double(half));
+                matched+=p;++chunks;sum={};
+            }
+        }
+        transform(data,twiddle);
+        double center=0;
+        for(int j=0;j<size;++j) {
+            const auto psd=std::norm(data[j])/(rate*window_power);
+            if(!std::isfinite(psd))return {};
+            spectrum[j]+=psd/blocks;
+            if(j<=6||j>=size-6)center+=psd*rate/size;
+        }
+        center_sum+=center;center_square+=center*center;
+    }
+    // Analytic signal and one-sided noise powers have the same conversion
+    // factor. Their ratio needs no additional factor of two.
+    constexpr std::array<std::pair<double,double>,4> bands{{{-550,-325},{-325,-100},{100,325},{325,550}}};
+    std::array<double,4> noise{};
+    double bandwidth=0;
+    for(std::size_t band=0;band<bands.size();++band) {
+        std::vector<double> bins;
+        for(int bin=-half;bin<half;++bin) {
+            const double hz=bin*double(rate)/size;
+            if(hz>=bands[band].first&&hz<bands[band].second)
+                bins.push_back(spectrum[static_cast<std::size_t>((bin+size)%size)]);
+        }
+        if(bins.size()<20)return {};
+        double mean=0;for(double p:bins)mean+=p;mean/=bins.size();
+        std::ranges::sort(bins);
+        const auto trim=bins.size()/5;
+        double robust=0;for(std::size_t j=trim;j<bins.size()-trim;++j)robust+=bins[j];
+        robust/=bins.size()-2*trim;
+        if(!(robust>1e-20)||!std::isfinite(robust)||mean>robust*1.8)return {};
+        noise[band]=robust;bandwidth+=(bins.size()-2*trim)*double(rate)/size;
+    }
+    auto ordered=noise;std::ranges::sort(ordered);
+    const double spread=10*std::log10(ordered.back()/ordered.front());
+    if(!std::isfinite(spread)||spread>6.)return {};
+    const double density=.5*(ordered[1]+ordered[2]);
+    constexpr double signal_bandwidth=13.*rate/size;
+    const double signal=center_sum/blocks-density*signal_bandwidth;
+    const double lower_signal=center_sum/blocks-ordered.back()*signal_bandwidth;
+    const double upper_signal=center_sum/blocks-ordered.front()*signal_bandwidth;
+    if(!(lower_signal>0))return {};
+    const double coherent=matched/chunks-density*rate/half;
+    if(coherent<.45*signal||coherent>1.4*signal)return {};
+    if(!(signal>0)||!std::isfinite(signal))return {};
+    const double variance=std::max(0.,center_square/blocks-std::pow(center_sum/blocks,2));
+    // This allowance is conditional on the analysis windows. It does not
+    // cover receiver calibration, fading correlation or selection bias.
+    const double allowance=std::max(.75,20/std::log(10.)*std::sqrt(variance/blocks)/signal);
+    const double snr=10*std::log10(signal/(2500*density));
+    if(!std::isfinite(snr)||snr< -30||snr>40)return {};
+    return SignalLevel{snr,10*std::log10(lower_signal/(2500*ordered.back()))-allowance,
+        10*std::log10(upper_signal/(2500*ordered.front()))+allowance,spread,bandwidth,
+        blocks*double(size)/rate};
+}
+
 std::optional<TrackFit> fit_track(std::span<const std::complex<float>> pcm,
-    std::span<const float> offsets,std::int64_t start,legacy::Config config,
+    std::span<const float> offsets,std::span<const float> input_offsets,
+    std::int64_t start,legacy::Config config,
     std::string_view text,bool standard_grid) {
     const auto caller=explicit_sender(text,standard_grid);
-    if(!caller)return {};
+    if(text.empty()||text.size()>37||text=="[unsupported format]")return {};
     std::vector<std::complex<float>> source;
     try {source=legacy::ftx_baseband(config.mode,text);}catch(const std::invalid_argument&) {return {};}
     const bool ft4=config.mode==legacy::Mode::ft4;
@@ -165,17 +262,26 @@ std::optional<TrackFit> fit_track(std::span<const std::complex<float>> pcm,
     const auto second=regress(std::span<const Point>(points).subspan(half));
     const double floor=ft4?.05:.01;
     const double uncertainty=std::max(floor,std::sqrt(fit.variance));
-    if(!std::isfinite(fit.slope)||!std::isfinite(uncertainty)||uncertainty>(ft4?.4:.15)||
-       fit.error>(ft4?1.2:.7)||std::abs(first.slope-second.slope)>
-       std::max(ft4?.4:.15,3*std::sqrt(first.variance+second.variance)))return {};
-    double coherence=0;
-    for(auto point:points)coherence+=point.coherence;
-    coherence/=points.size();
+    const bool tracking=caller&&std::isfinite(fit.slope)&&std::isfinite(uncertainty)&&uncertainty<=(ft4?.4:.15)&&
+       fit.error<=(ft4?1.2:.7)&&std::abs(first.slope-second.slope)<=
+       std::max(ft4?.4:.15,3*std::sqrt(first.variance+second.variance));
     TrackFit result;
-    result.track={fit.slope,uncertainty,10*std::log10(std::max(.01,(cells*coherence-1)/(1-coherence+1e-6))),
-                  points.back().t-points.front().t,caller};
-    result.frequency=config.carrier_hz+fit.intercept;
-    result.midpoint_samples=best_start+.5*duration;
+    if(tracking) {
+        double coherence=0;
+        for(auto point:points)coherence+=point.coherence;
+        coherence/=points.size();
+        result.track=FrequencyTrack{fit.slope,uncertainty,
+            10*std::log10(std::max(.01,(cells*coherence-1)/(1-coherence+1e-6))),
+            points.back().t-points.front().t,caller};
+        result.frequency=config.carrier_hz+fit.intercept;
+        result.midpoint_samples=best_start+.5*duration;
+    }
+    // Integrating a 102 Hz band tolerates more scatter than learning a
+    // drift. Neither decision may grant or veto the other.
+    if(std::isfinite(fit.slope)&&std::isfinite(fit.intercept)&&uncertainty<=3&&
+       fit.error<=10&&std::abs(first.slope-second.slope)<=20)
+        result.level=fit_level(pcm,source,offsets,input_offsets,best_start,
+                               config.carrier_hz,fit.intercept,fit.slope,period);
     return result;
 }
 
@@ -338,7 +444,7 @@ struct Detector::Impl {
     struct Bank {
         double origin,offset,phase=0;
         int count=0, length;
-        std::vector<float> offsets;
+        std::vector<float> offsets,input_offsets;
         std::vector<std::complex<float>> received;
         legacy::FtxBrowser browser;
         Bank(Impl& owner,double start,double slope,double center,int duration)
@@ -366,14 +472,23 @@ struct Detector::Impl {
                      std::all_of(text.begin(),text.end(),[](unsigned char c){return c>=32&&c<=126;}))
                       event.text=std::string(text);
                   if(owner.already_seen(event))return;
-                  if(const auto fit=fit_track(received,offsets,start_sample,config,text,standard_grid)) {
-                      event.track=fit->track;event.audio_hz=fit->frequency;
-                      event.utc=origin+fit->midpoint_samples/rate;
+                  if(const auto fit=fit_track(received,offsets,input_offsets,start_sample,config,text,standard_grid)) {
+                      event.level=fit->level;
+                      if(fit->track) {
+                          event.track=fit->track;event.audio_hz=fit->frequency;
+                          event.utc=origin+fit->midpoint_samples/rate;
+                      }
                   }
                   owner.emit(event);
               },true) {offsets.reserve(bank_length);received.reserve(bank_length);}
-        void push(std::complex<float> z,double slope) {
+        void push(std::complex<float> z,double slope,double input_shift) {
             offsets.push_back(static_cast<float>(offset));
+            // Most simulation banks never translate input audio. Materialize
+            // this history only if a physical-to-virtual shift is introduced.
+            if(input_shift!=0||!input_offsets.empty()) {
+                if(input_offsets.empty()) {input_offsets.reserve(bank_length);input_offsets.resize(count,0);}
+                input_offsets.push_back(static_cast<float>(input_shift));
+            }
             auto v=z*std::polar(1.f,static_cast<float>(-phase));
             received.push_back(v);
             phase=std::remainder(phase+tau*(offset+.5*slope/rate)/rate,tau);
@@ -438,7 +553,7 @@ struct Detector::Impl {
             banks[0]=std::make_unique<Bank>(*this,at,slope,15,bank_length);
         for(auto& bank:banks)if(bank&&bank->count>=bank->length)
             bank=std::make_unique<Bank>(*this,at,slope,15,bank_length);
-        for(auto& bank:banks)if(bank)bank->push(z,slope);
+        for(auto& bank:banks)if(bank)bank->push(z,slope,shift);
     }
 };
 Detector::Detector():impl_(std::make_unique<Impl>()){}

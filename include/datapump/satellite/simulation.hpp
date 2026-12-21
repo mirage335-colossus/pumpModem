@@ -3,7 +3,7 @@
 #include "datapump/satellite/detector.hpp"
 #include "datapump/satellite/recovery.hpp"
 #include "datapump/satellite/relay_tracking.hpp"
-#include "datapump/satellite/noise.hpp"
+#include "datapump/satellite/traffic.hpp"
 #include <map>
 #include <memory>
 #include <optional>
@@ -83,11 +83,15 @@ struct SurveySetup {
     std::vector<RelayTracking> relay_tracks;
     NoiseEnvironment noise=NoiseEnvironment::typical;
     SpacecraftScenario scenario=SpacecraftScenario::typical;
+    Ft4Callers ft4_callers=Ft4Callers::mixed;
 };
 struct RelayActivity {
     std::uint64_t decoded_ft4=0,decoded_ft8=0;
     std::uint64_t in_band_ft4=0,in_band_ft8=0;
     std::uint64_t below_minus20_db=0;
+    // Highest complete in-band FT4 frame average before filtering or
+    // interference. Kept separate from the detector's estimate on PCM.
+    std::optional<double> peak_ft4_db;
 };
 struct SurveyState {
     double utc=0;
