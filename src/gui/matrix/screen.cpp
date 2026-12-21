@@ -156,7 +156,7 @@ Control suite_activity(Slot slot,Bitmap bitmap,const char* label,const char* hel
 }
 }
 bool owns(Field field) {
-    return (field>=Field::satellite_operation&&field<=Field::satellite_bands)||
+    return (field>=Field::satellite_operation&&field<=Field::satellite_orbit)||
            (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
@@ -234,7 +234,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::choice,F::satellite_operation,{0,22,120,28},"Operation",
         "Track follows a pass. Search sweeps the receive bands. Beacon follows a direct reference. Selecting an operation never keys the radio.");
     setting(Kind::choice,F::satellite_target,{120,22,127,28},"Target",
-        "Auto schedules enabled modes on one radio. Choose one to hold it even below the predicted horizon.");
+        "Auto rotates through enabled LEO modes. Select a GEO target explicitly for an attended contact in current coverage.");
     setting(Kind::choice,F::satellite_rig,{247,22,126,28},"Radio control",
         "IC-7100 USB serial, CI-V address 88h, 19200 baud. Linux pairs the radio with its USB audio. Manual displays dials only.");
     setting(Kind::text,F::satellite_serial,{373,22,121,28},"USB port",
@@ -258,18 +258,22 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Station time now and at the last completed simulation step. See Pass and radio for the UTC offset or fallback.");
     clocks.purpose=ControlPurpose::presentation;clocks.font_size=12;
     add(clocks,{0,52,443,22});
+    auto orbit=matrix_page(Kind::choice,F::satellite_orbit,C::none,page,0,"Orbit",
+        "LEO only uses moving passes. GEO only requires an explicit target and a current path. For QO-100, monitor your downlink in full duplex and keep it below beacon level. No unattended operation.");
+    orbit.hide_label=true;
+    add(orbit,{445,51,97,24});
     auto bands=matrix_page(Kind::choice,F::satellite_bands,C::none,page,0,"Frequency range",
         "Satellite RF bands for Matrix scheduling and coverage. Extended ranges require capable equipment. Set RF power yourself on extended transmit dials. Microwave needs converters or Manual dials. Passive listening is independent.");
-    bands.hide_label=true;
-    add(bands,{445,51,189,24});
+    bands.hide_label=true;bands.font_size=12;
+    add(bands,{544,51,160,24});
     auto filter=matrix_page(Kind::choice,F::satellite_map_filter,C::none,page,0,"Satellites on map",
         "Show linear SSB transponders or include receive-only targets. Listening and target selection stay unchanged.");
-    filter.hide_label=true;
-    add(filter,{636,51,139,24});
+    filter.hide_label=true;filter.font_size=12;
+    add(filter,{706,51,117,24});
     auto callers=matrix_page(Kind::choice,F::satellite_ft4_callers,C::none,page,0,"Simulated FT4 callers",
         "Simulation only. The 4 W option fixes simulated remote station EIRP for LEO FT4. Other choices model mixed, reference, recording-based or strong callers. No effect on live reception or Matrix link planning.");
-    callers.hide_label=true;
-    add(callers,{777,51,172,24});
+    callers.hide_label=true;callers.font_size=12;
+    add(callers,{825,51,124,24});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
         "Future tracks and predicted Matrix FSK range",
         "Rings show nominal FSK range for two stations like yours. Fades affect reception and scheduling. Faint rings are disabled targets. Dashed rings show simulated outages. Click to toggle a satellite. Right-click to set a station or change its radius.");
@@ -314,7 +318,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     action(C::matrix_run_operation,579,373,143);
     action(C::matrix_cancel,722,373,92);
     button(C::satellite_schedule,{814,373,110,28},"Schedule TX",
-        "In Live Track Matrix, reserve a window near pass peak with at least 30 seconds to prepare. Auto or CI-V PTT keys the radio. Stay on Satellite and supervise. Cancel disarms.");
+        "In Live Track Matrix, reserve a LEO pass with at least 30 seconds to prepare. Stay on Satellite and supervise. Cancel disarms. For an attended GEO contact use Transmit now.");
     button(C::satellite_show_pass,{924,373,108,28},"Pass and radio","Show pass, receive and tuning details.");
     button(C::satellite_show_gpredict,{1032,373,76,28},"Gpredict","Show local orbital data and prediction files.");
     button(C::satellite_show_model,{1108,373,92,28},"Relay model","Set QO-100 converter reference and station gains. Compare simulated relay gain, receiver noise, shared power and loading.");

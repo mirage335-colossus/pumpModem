@@ -225,9 +225,20 @@ void scheduled_playback() {
     const auto check=[&](bool condition,const char* failure) {
         if(!condition)throw std::runtime_error(std::string(failure)+" · "+report());
     };
+    session.select(F::satellite_orbit,"geo");
+    session.select(F::satellite_target,"mode-2");
+    session.select(F::satellite_bands,"microwave");
+    check(!session.enabled(C::satellite_schedule),"GEO offered a future reservation");
+    session.activate(C::satellite_schedule);
+    check(!session.enabled(C::matrix_cancel)&&output_attempts==before,"GEO armed deferred TX");
+    session.select(F::satellite_orbit,"leo");
+    session.select(F::satellite_bands,"amateur");
+    check(session.field(F::satellite_target).selected=="mode-0","GEO lost the LEO target");
     const auto arm=[&] {
         check(session.enabled(C::satellite_schedule),"Live scheduling unavailable");
         session.activate(C::satellite_schedule);
+        session.select(F::satellite_orbit,"geo");
+        check(session.field(F::satellite_orbit).selected=="leo","queued message changed orbit");
         check(session.enabled(C::matrix_cancel)&&!session.enabled(C::satellite_schedule)&&
               !session.enabled(C::matrix_transmit)&&!session.enabled(C::matrix_transmit_noise)&&
               report().find("Live TX scheduled")!=std::string::npos,"Live pass was not armed");
@@ -307,6 +318,24 @@ void scheduled_playback() {
     check(output_attempts==before+2&&session.enabled(C::satellite_schedule)&&
           report().find("Scheduled TX playback complete")!=std::string::npos,
           "Live pass retried or lost playback outcome");
+
+    // Use the same live controller with fake PCM and a manually equipped
+    // GEO station. Only the primary action may arm the current opening.
+    session.select(F::satellite_operation,"listen");
+    session.select(F::satellite_place,"London");
+    session.select(F::satellite_orbit,"geo");
+    session.select(F::satellite_bands,"microwave");
+    session.select(F::satellite_power,"2");
+    session.select(F::satellite_qo_reference,"stable");
+    session.select(F::satellite_target,"mode-2");
+    session.activate(C::matrix_run_operation);
+    check(session.enabled(C::matrix_cancel)&&!session.enabled(C::satellite_schedule)&&
+          session.field(F::satellite_operation).selected=="track"&&
+          report().find("Attended GEO TX")!=std::string::npos,
+          "Transmit from Listen only did not arm the current GEO contact");
+    session.activate(C::matrix_cancel);
+    check(!session.enabled(C::matrix_cancel)&&!session.transmitting()&&output_attempts==before+2,
+          "GEO cancellation started playback");
     session.close();
     wait([&]{return session.ready_to_close()&&!capture_active;},"Scheduled session did not close");
 }

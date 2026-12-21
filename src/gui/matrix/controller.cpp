@@ -2324,9 +2324,11 @@ struct Controller::Impl {
         if(scheduled_tx&&!transmit_worker) {
             auto& status=fields[index(Field::matrix_operation_status)].text;
             if(!scheduled_tx->device)status="Waiting for IC-7100 USB";
-            else if(queued_transmit)status="Scheduled TX · pausing RX";
+            else if(queued_transmit)status="Preparing TX · pausing RX";
             else if(automatic_satellite_calibration()&&!satellite_calibration_current())
-                status="Scheduled · Apply + PEP needed";
+                status="Preparing TX · Apply + PEP needed";
+            else if(satellites.geo_only())status=satellites.automatic_ptt()?
+                "GEO · CI-V TX armed · Cancel disarms":"GEO · manual PTT";
             else status=satellites.automatic_ptt()?
                 "CI-V TX scheduled · Cancel disarms":"TX scheduled · manual PTT";
             return;
@@ -2334,7 +2336,7 @@ struct Controller::Impl {
         if(on_satellite&&!live_selected()&&!running) {
             auto& text=fields[index(Field::matrix_operation_status)].text;
             if(const auto* t=satellites.pending()) {
-                text="Scheduled · "+launch_command::format_number(std::round(10*(t->end_utc-t->start_utc))/10)+" s";
+                text=std::string(satellites.geo_only()?"GEO · ":"Scheduled · ")+launch_command::format_number(std::round(10*(t->end_utc-t->start_utc))/10)+" s";
             } else text="10b time or sensitivity gap";
             return;
         }
@@ -3957,7 +3959,7 @@ void Controller::set_capture_observer(audio::CaptureMonitor observer) {
 }
 bool Controller::satellite_owns(Field f) const {
     if(impl_->satellites.pending()) {
-        if(f>=Field::satellite_operation&&f<=Field::satellite_bands)
+        if(f>=Field::satellite_operation&&f<=Field::satellite_orbit)
             return f!=Field::satellite_speed&&f!=Field::satellite_excellent&&f!=Field::satellite_status&&
                    f!=Field::satellite_history&&f!=Field::satellite_utc&&f!=Field::satellite_map_filter;
         if(f==Field::matrix_fec_channel||f==Field::matrix_message_text||f==Field::matrix_editor_mode)return true;
@@ -4649,7 +4651,7 @@ void Controller::suggest_fec_channel() {
 }
 void Controller::edit(Field field,std::string value) {
     if(satellite_owns(field))return;
-    if(field>=Field::satellite_operation&&field<=Field::satellite_bands) {
+    if(field>=Field::satellite_operation&&field<=Field::satellite_orbit) {
         if(field==Field::satellite_place_filter) {
             if(value.size()>128)return;
             impl_->satellites.filter_places(std::move(value));
@@ -4778,7 +4780,7 @@ void Controller::preset_transmit_power(std::string value) {
 }
 void Controller::select(Field field,std::string value) {
     if(satellite_owns(field))return;
-    if(field>=Field::satellite_operation&&field<=Field::satellite_bands) {
+    if(field>=Field::satellite_operation&&field<=Field::satellite_orbit) {
         if(!impl_->selected||impl_->closing)return;
         if(field==Field::satellite_operation&&impl_->listen_after_tx&&value!="listen"&&
            std::ranges::any_of(impl_->fields[index(field)].options,[&](const auto& opt){return opt.enabled&&opt.id==value;}))
@@ -6046,6 +6048,7 @@ void Controller::activate_impl(Command command,bool scheduled) {
     ++impl_->revision;
 }
 bool Controller::enabled(Command command) const {
+    if(command==Command::satellite_schedule&&impl_->satellites.geo_only())return false;
     if(command==Command::satellite_schedule||
        (command==Command::matrix_run_operation&&impl_->on_satellite&&impl_->live_selected()))
         return impl_->on_satellite&&impl_->live_selected()&&impl_->preset_available()&&
@@ -6144,7 +6147,7 @@ std::string Controller::command_label(Command command) const {
     if(command==Command::matrix_transmit_noise)return impl_->noise_active()?"Stop noise":"Transmit noise";
     if(command==Command::matrix_cancel&&impl_->scheduled_tx)return "Cancel";
     if(command==Command::matrix_run_operation&&impl_->satellites.pending())
-        return impl_->pass_launched?"Decoding pass":"Scheduled";
+        return impl_->pass_launched?"Decoding pass":impl_->satellites.geo_only()?"GEO contact":"Scheduled";
     if(command==Command::matrix_run_operation)
         return impl_->console_operation()==Command::matrix_transmit?"Transmit":"Run simulation";
     if(command==Command::matrix_cancel) {

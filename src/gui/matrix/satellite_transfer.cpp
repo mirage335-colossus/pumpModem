@@ -188,6 +188,11 @@ std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteO
     const auto try_window=[&](SatelliteOpportunity window) {
         return forecast_window(orbit,window,station,peer,settings,utc,words,quiet,repeats,credit,schedule);
     };
+    // GEO has a single attended opportunity, with no later peak or pass fallback.
+    if(op.index<catalog().size()&&catalog()[op.index].geostationary()) {
+        if(utc<op.window.start_utc||utc>=op.window.end_utc)return {};
+        return forecast_window(orbit,op,station,peer,settings,utc,words,quiet,repeats,credit,schedule,true);
+    }
     if(op.prefer_current&&utc>=op.window.start_utc&&utc<op.window.end_utc) {
         if(auto current=forecast_window(orbit,op,station,peer,settings,utc,words,quiet,repeats,credit,schedule,true))
             return current;
@@ -198,9 +203,8 @@ std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteO
     const double first=std::max(op.window.start_utc,utc),last=op.window.end_utc;
     // When the best geometry crossed an outage, try the separate powered
     // portions of this LEO pass. A complete train stays inside one portion.
-    // GEO has no command cycle here. The TO-108 on interval is shorter
-    // than a minimum Matrix word and physical closure.
-    if(mode.norad==43700||mode.norad==44881||!(last>first&&last-first<7200)||
+    // The TO-108 on interval is shorter than a minimum Matrix word and physical closure.
+    if(mode.norad==44881||!(last>first&&last-first<7200)||
        !std::isfinite(first)||std::abs(first)>1.e10)return {};
     std::optional<double> start;
     constexpr auto step=satellite::spacecraft_step_seconds;
@@ -227,6 +231,8 @@ std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteO
 double satellite_pass_watts(const Orbit& orbit,SatelliteOpportunity op,Site station,
                             SatelliteSettings settings,double utc) {
     if(op.index>=catalog().size()||catalog()[op.index].receive_only())return 0;
+    if(catalog()[op.index].geostationary()&&
+       (!std::isfinite(utc)||utc<op.window.start_utc||utc>=op.window.end_utc))return 0;
     if(!satellite_in_bands(catalog()[op.index],op.offset,settings.bands))return 0;
     if(!settings.automatic_power)return settings.watts;
     if(op.index>=catalog().size()||orbit.norad()!=catalog()[op.index].norad||
@@ -246,8 +252,8 @@ double satellite_pass_watts(const Orbit& orbit,SatelliteOpportunity op,Site stat
         else watts=0;
         return p;
     };
-    // A LEO visibility window has one range minimum. A continuous GEO
-    // window may contain several. Keep work bounded for either case.
+    // Keep the conservative power limit across the remaining window even
+    // for an immediate contact. GEO may have several range minima.
     auto previous=sample(first);
     for(int i=1;i<=32&&watts>0;++i) {
         const double a=first+(last-first)*(i-1)/32.,b=first+(last-first)*i/32.;
@@ -291,6 +297,10 @@ SatellitePassAssessment assess_transfer(const Orbit& orbit,SatelliteOpportunity 
         return result;
     }
     const auto& mode=catalog()[op.index];
+    if(mode.geostationary()&&(utc<op.window.start_utc||utc>=op.window.end_utc)) {
+        result.failure=SatellitePassAssessment::no_path;
+        return result;
+    }
     if(!satellite_in_bands(mode,op.offset,settings.bands)||std::abs(op.offset)>=mode.bandwidth_hz*.5) {
         result.failure=SatellitePassAssessment::off_band;
         return result;
@@ -300,7 +310,8 @@ SatellitePassAssessment assess_transfer(const Orbit& orbit,SatelliteOpportunity 
         result.failure=SatellitePassAssessment::no_path;
         return result;
     }
-    const auto p=legs(orbit,station,peer,std::clamp(op.window.peak_utc,first,last),op.correction);
+    const auto p=legs(orbit,station,peer,mode.geostationary()?first:
+        std::clamp(op.window.peak_utc,first,last),op.correction);
     if(!p||std::min(p->up.elevation_deg,p->down.elevation_deg)<5) {
         result.failure=SatellitePassAssessment::no_path;
         return result;

@@ -68,6 +68,7 @@ public:
     std::optional<double> cn0() const {return cn0_;}
     const std::string& tracking_error() const {return link_error_;}
     bool queue_transfer(std::size_t words,unsigned quiet,std::optional<unsigned> repeats={});
+    bool geo_only() const;
     bool queue_live(double utc,std::size_t words,unsigned quiet,std::optional<unsigned> repeats={},bool prefer_current=false);
     const SatelliteTransfer* pending() const {return transfer_?&*transfer_:nullptr;}
     const SatelliteTransfer* live_transfer() const {
@@ -151,6 +152,9 @@ private:
     void remember(const satellite::Detection&);
     satellite::Site peer() const;
     SatelliteBands bands() const;
+    void target_options();
+    bool eligible(std::size_t index) const;
+    std::string leo_target_="auto";
     bool external_power_=false;
     SatelliteSettings settings() const;
     satellite::RelayModel relay_model() const;

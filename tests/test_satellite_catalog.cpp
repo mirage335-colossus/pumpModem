@@ -52,6 +52,7 @@ int main() {
     std::set<std::string_view> names;
     std::set<int> used;
     for (const auto& m : modes) {
+        if (m.geostationary() != (m.norad == 43700)) return 12;
         if (!names.insert(m.name).second || !expected.contains(m.name) ||
             expected.at(m.name) != m.norad || !elements.contains(m.norad) ||
             !std::isfinite(m.uplink_hz) || !std::isfinite(m.downlink_hz) ||

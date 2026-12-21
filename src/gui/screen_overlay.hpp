@@ -66,19 +66,23 @@ inline OverlayDefinition satellite_map_overlay_definition() {
     region.placement={.left=543,.top=24,.width=180,.height=30};region.instance=6;
     Control filter_label{Kind::label};
     filter_label.scope=ScreenScope::matrix;filter_label.label="Filter locations";
-    filter_label.placement={.left=8,.top=57,.width=150,.height=24};filter_label.instance=10;
+    filter_label.placement={.left=8,.top=57,.width=115,.height=24};filter_label.instance=10;
     Control filter{Kind::text,Field::satellite_place_filter};
     filter.scope=ScreenScope::matrix;filter.label="Filter locations";filter.hide_label=true;
     filter.help="Type part of a city, region or country. Quick picks searches worldwide. Clear the text to reset.";
     filter.byte_limit=128;
-    filter.placement={.left=168,.top=57,.width=165,.height=24};filter.instance=11;
+    filter.placement={.left=125,.top=57,.width=155,.height=24};filter.instance=11;
     Control matches{Kind::label,Field::satellite_matches};
     matches.scope=ScreenScope::matrix;matches.purpose=ControlPurpose::presentation;
-    matches.placement={.left=338,.top=57,.width=174,.height=24};matches.instance=12;matches.font_size=12;
+    matches.placement={.left=285,.top=57,.width=166,.height=24};matches.instance=12;matches.font_size=12;
+    Control orbit{Kind::choice,Field::satellite_orbit};
+    orbit.scope=ScreenScope::matrix;orbit.label="Orbit";orbit.hide_label=true;
+    orbit.help="Switch the list, map and radio between LEO passes and attended GEO operation. Select the GEO target explicitly.";
+    orbit.placement={.left=455,.top=57,.width=96,.height=24};orbit.instance=14;
     Control satellites{Kind::choice,Field::satellite_map_filter};
     satellites.scope=ScreenScope::matrix;satellites.label="Satellites on map";satellites.hide_label=true;
     satellites.help="Show linear SSB transponders or include receive-only targets. Listening and target selection stay unchanged.";
-    satellites.placement={.left=515,.top=57,.width=158,.height=24};satellites.instance=13;
+    satellites.placement={.left=553,.top=57,.width=123,.height=24};satellites.instance=13;satellites.font_size=12;
     Control clocks{Kind::label,Field::satellite_utc};
     clocks.scope=ScreenScope::matrix;clocks.purpose=ControlPurpose::presentation;
     clocks.placement={.top=57,.right=8,.width=510,.height=24,.anchor_right=true};clocks.instance=7;
@@ -87,7 +91,7 @@ inline OverlayDefinition satellite_map_overlay_definition() {
     history.horizontal_scrollbar=true;history.label="Simulation map history";
     history.help="Move to the right end to follow the latest map. Reviewing earlier times leaves the receiver running.";
     history.placement={.left=8,.right=8,.bottom=7,.height=21,.anchor_bottom=true};history.instance=8;
-    view.controls={map,back,area,country,region,place,peer,filter_label,filter,matches,satellites,clocks,history};
+    view.controls={map,back,area,country,region,place,peer,filter_label,filter,matches,orbit,satellites,clocks,history};
     return view;
 }
 }

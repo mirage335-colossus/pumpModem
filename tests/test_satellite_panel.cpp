@@ -31,6 +31,12 @@ using C=ui::Command;
 using P=ui::Page;
 namespace {
 void check(bool ok,std::string message) {if(!ok)throw std::runtime_error(message);}
+const ui::Record& mode_row(const std::vector<ui::Record>& rows,std::size_t index) {
+    const auto id="mode-"+std::to_string(index);
+    const auto it=std::ranges::find(rows,id,&ui::Record::id);
+    if(it==rows.end())throw std::runtime_error("Missing satellite row "+id);
+    return *it;
+}
 void places() {
     std::set<std::string_view> names,countries,areas,states,provinces;
     std::set<std::pair<double,double>> coordinates;
@@ -167,9 +173,12 @@ void model() {
     const auto utc=orbit.epoch_utc()+360;
     panel.poll(utc,true,false,false);
     auto& rows=get(F::satellite_list).records;
-    check(rows.size()==catalog().size()+1&&rows[8].id=="receive-only"&&!rows[8].enabled&&
-          rows[9].id=="mode-8"&&rows[9].cells[1].text.find("LASARsat")!=std::string::npos&&
-          !panel.select(F::satellite_list,"receive-only"),"receive-only section missing or interactive");
+    const auto section=std::ranges::find(rows,"receive-only",&ui::Record::id);
+    check(rows.size()==catalog().size()&&section!=rows.end()&&!section->enabled&&
+          mode_row(rows,8).cells[1].text.find("LASARsat")!=std::string::npos&&
+          !panel.select(F::satellite_list,"receive-only")&&
+          std::ranges::find(rows,"mode-2",&ui::Record::id)==rows.end(),
+          "LEO scope or receive-only section missing or interactive");
     const auto beacon=builtin_elements().at(62391);
     const auto reference=Orbit(beacon.line1,beacon.line2).at(utc,{});
     const auto frame=legacy_ui::map_viewport(2400,1200);
@@ -178,25 +187,25 @@ void model() {
     const auto hidden=panel.revision();
     panel.click(bx,by,2400,1200,hidden,false);
     panel.poll(utc,true,false,false);
-    check(rows.at(9).cells[1].text.ends_with("ON"),"hidden beacon responded to pointer");
+    check(mode_row(rows,8).cells[1].text.ends_with("ON"),"hidden beacon responded to pointer");
     panel.select(F::satellite_map_filter,"all");
     panel.poll(utc,true,false,false);
     panel.click(bx,by,2400,1200,hidden,false);
     panel.poll(utc,true,false,false);
-    check(rows.at(9).cells[1].text.ends_with("ON"),"stale click toggled revealed beacon");
+    check(mode_row(rows,8).cells[1].text.ends_with("ON"),"stale click toggled revealed beacon");
     panel.click(bx,by,2400,1200,panel.revision(),false);
     panel.poll(utc,true,false,false);
-    check(rows.at(9).cells[1].text.ends_with("OFF"),"revealed beacon marker did not match its row");
+    check(mode_row(rows,8).cells[1].text.ends_with("OFF"),"revealed beacon marker did not match its row");
     panel.select(F::satellite_map_filter,"linear");
     panel.poll(utc,true,false,false);
-    check(rows.at(9).cells[1].text.ends_with("OFF"),"map scope changed beacon enablement");
+    check(mode_row(rows,8).cells[1].text.ends_with("OFF"),"map scope changed beacon enablement");
     const auto p=orbit.at(utc,{});
     const auto rect=legacy_ui::map_viewport(800,400);
     const auto x=unsigned(std::lround(rect.x+(p->longitude_deg+180)*(rect.width-1)/360.));
     const auto y=unsigned(std::lround(rect.y+(90-p->latitude_deg)*(rect.height-1)/180.));
     panel.click(x,y,800,400,panel.revision(),false);
     panel.poll(utc,true,false,false);
-    check(rows[0].cells[1].text.find("OFF")!=std::string::npos,"left click did not disable RS-44");
+    check(mode_row(rows,0).cells[1].text.find("OFF")!=std::string::npos,"left click did not disable RS-44");
     panel.select(F::satellite_list,"mode-0");
     panel.poll(utc,true,false,false);
     panel.click(x,y,800,400,panel.revision(),true);
@@ -235,20 +244,25 @@ void model() {
     panel.commit_link(panel.channel());
     panel.poll(utc+189,true,false,true);
     check(panel.channel()==145965000.,"changed during TX");
+    check(!panel.select(F::satellite_target,"mode-2"),
+          "GEO target was offered in LEO scope");
+    panel.select(F::satellite_orbit,"geo");
     panel.select(F::satellite_target,"mode-2");
     panel.select(F::satellite_bands,"microwave");
     get(F::satellite_rx_lo).text="9750000000";get(F::satellite_tx_lo).text="2256000000";
     panel.activate(C::satellite_set_site);
     panel.poll(utc+86400*31,true,false,false);
-    check(!panel.channel()&&status.find("skips QO-100")!=std::string::npos,
+    check(!panel.channel()&&mode_row(rows,2).cells[2].text.starts_with("Needs converter"),
           "QO-100 accepted the 739 MHz IF "+status);
     check(status.find("import a new Gpredict")!=std::string::npos,"missing stale warning");
     panel.select(F::satellite_operation,"scan");
     panel.poll(utc+86400*31,true,false,false);
-    check(!panel.channel()&&status.find("skips QO-100")!=std::string::npos,"unsupported IF used for survey");
+    check(!panel.channel()&&status.find("Check converter LOs")!=std::string::npos,
+          "unsupported IF used for survey "+status);
     panel.select(F::satellite_target,"auto");
     panel.poll(utc+86400*31+40,true,true,false);
-    check(status.find("skips QO-100")!=std::string::npos,"unsupported automatic QO-100 IF");
+    check(!panel.channel()&&status.find("Select a GEO target")!=std::string::npos&&
+          status.find("Check converter LOs")==std::string::npos,"unselected GEO target used automatically");
     panel.stop();
 }
 auto map_pixels(const SatellitePanel& panel) {
@@ -388,7 +402,7 @@ void transient_map_coverage() {
                 return out.pixels();
             };
             auto detail=[&]() -> const std::string& {
-                return get(F::satellite_list).records.at(it-modes.begin()).cells[2].text;
+                return mode_row(get(F::satellite_list).records,it-modes.begin()).cells[2].text;
             };
             const auto viewport=legacy_ui::map_viewport(width,height,expanded);
             auto outline_count=[&](const auto& low,const auto& high) {
@@ -448,13 +462,13 @@ void row_diagnostics() {
         check(text.find("Orb ")!=std::string::npos&&text.find("Hz")!=std::string::npos,
               "missing raw Doppler comparison "+text);
     }
-    const auto line=[&](std::size_t i){return rows.at(i).cells[3].text;};
+    const auto line=[&](std::size_t i){return mode_row(rows,i).cells[3].text;};
     check(line(0).ends_with("10b 12.3s")&&line(1).ends_with("10b -0.75 dB"),
           "variable payload did not affect the JO-97 sensitivity estimate "+line(1));
     panel.select(F::satellite_health,"reference");panel.poll(t,true,false,false);
     check(line(0).ends_with("10b 12.3s")&&line(1).ends_with("10b -0.25 dB"),
           "wrong automatic duration or sensitivity shortfall "+line(0)+" / "+line(1));
-    check(line(2).ends_with("10b off")&&line(7).ends_with("no fit"),"invented sensitivity for unusable pass");
+    check(line(7).ends_with("no fit"),"invented sensitivity for unusable pass");
     panel.select(F::satellite_rig,"manual");panel.poll(t,true,false,false);
     check(line(1).ends_with("10b 3.3min"),"stale automatic budget "+line(1));
     panel.select(F::satellite_margin,"22");panel.poll(t,true,false,false);
@@ -489,14 +503,14 @@ void row_diagnostics() {
     panel.poll(t+1,true,false,false);
     check(!panel.channel()&&!panel.effective_watts()&&!panel.begin_transmit(.5)&&!panel.queue_transfer(1,2)&&
           get(F::satellite_status).text.find("LASARsat CW · RX only")!=std::string::npos&&
-          rows.at(9).cells[3].text.ends_with("RX only")&&!rows.at(9).cells[2].text.starts_with("R "),
+          mode_row(rows,8).cells[3].text.ends_with("RX only")&&!mode_row(rows,8).cells[2].text.starts_with("R "),
           "direct beacon offered a relay path");
     for(unsigned i:{9u,10u}) {
         panel.select(F::satellite_target,"mode-"+std::to_string(i));
         panel.poll(t+i,true,false,false);
         const auto& status=get(F::satellite_status).text;
-        check(rows.at(i+1).cells[1].text.find(catalog()[i].name)!=std::string::npos&&
-              rows.at(i+1).cells[3].text.ends_with("RX only")&&
+        check(mode_row(rows,i).cells[1].text.find(catalog()[i].name)!=std::string::npos&&
+              mode_row(rows,i).cells[3].text.ends_with("RX only")&&
               status.find("Narrow SSB activity")!=std::string::npos&&status.find(" TX ")==std::string::npos&&
               !panel.channel()&&!panel.effective_watts()&&!panel.begin_transmit(.5)&&!panel.queue_transfer(1,2),
               "FM target exposed an uplink or wrong row "+status);
@@ -578,6 +592,7 @@ void simulated_reception() {
     get(F::satellite_longitude).text=std::to_string(satellite->longitude_deg);
     get(F::satellite_rx_lo).text="10345000000"; // A receive-only station needs no upconverter.
     panel.activate(C::satellite_set_site);
+    panel.select(F::satellite_orbit,"geo");
     panel.select(F::satellite_target,"mode-2");
     panel.select(F::satellite_qo_rx_gain,"36");
     panel.select(F::satellite_operation,"listen");
@@ -586,12 +601,12 @@ void simulated_reception() {
     const auto& rows=get(F::satellite_list).records;
     const auto deadline=std::chrono::steady_clock::now()+8s;
     double wall=t;
-    while(std::chrono::steady_clock::now()<deadline&&rows[2].cells[0].tone!=ui::TextTone::positive) {
+    while(std::chrono::steady_clock::now()<deadline&&mode_row(rows,2).cells[0].tone!=ui::TextTone::positive) {
         std::this_thread::sleep_for(5ms);
         panel.poll(wall+=.1,true,true,false);
     }
-    check(rows[2].cells[0].tone==ui::TextTone::positive&&
-          rows[2].cells[2].text.find("Sim FT4")!=std::string::npos&&
+    check(mode_row(rows,2).cells[0].tone==ui::TextTone::positive&&
+          mode_row(rows,2).cells[2].text.find("Sim FT4")!=std::string::npos&&
           !panel.spectrum().empty()&&!panel.channel(),"no green FT4 evidence from simulated audio");
     const auto& report=get(F::satellite_status).text;
     check(report.find("By relay · decoded / in band")!=std::string::npos&&
@@ -609,9 +624,9 @@ void simulated_reception() {
     panel.select(F::satellite_speed,"1000");
     panel.poll(wall,true,false,false);
     panel.poll(wall+1,true,false,false);
-    check(rows[2].cells[0].text=="+"&&panel.spectrum().empty(),"recent evidence vanished");
+    check(mode_row(rows,2).cells[0].text=="+"&&panel.spectrum().empty(),"recent evidence vanished");
     for(int s=2;s<=88;++s)panel.poll(wall+s,true,false,false);
-    check(rows[2].cells[0].text=="X"&&report.find("Recent ")==std::string::npos,"simulation evidence did not expire");
+    check(mode_row(rows,2).cells[0].text=="X"&&report.find("Recent ")==std::string::npos,"simulation evidence did not expire");
 }
 void relay_hypotheses() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
@@ -789,7 +804,7 @@ void courtesy() {
     panel.select(F::satellite_target,"mode-0");
     panel.select(F::satellite_operation,"track");
     panel.select(F::satellite_list,"mode-3"); // AO-7 A disabled as a target
-    check(get(F::satellite_list).records.at(6).cells[1].text.ends_with("OFF"),
+    check(mode_row(get(F::satellite_list).records,6).cells[1].text.ends_with("OFF"),
           "FO-29 must start unselected");
     auto& status=get(F::satellite_status).text;
     panel.poll(t,true,false,false);
@@ -797,7 +812,7 @@ void courtesy() {
     get(F::satellite_offset).text="-15000";
     panel.activate(C::satellite_set_site);
     panel.poll(t,true,false,false);
-    check(get(F::satellite_list).records.at(7).cells[2].text.starts_with("Off band"),
+    check(mode_row(get(F::satellite_list).records,7).cells[2].text.starts_with("Off band"),
           "TO-108 advertised coverage outside its passband");
     check(status.find("Auto · 20% · AO-7 A")!=std::string::npos&&panel.begin_transmit(40),
           "disabled overlapping uplink missed or blocked "+status);
@@ -875,11 +890,23 @@ void geo_availability() {
     panel.select(F::satellite_health,"reference");
     panel.poll(t,true,false,false);
     const auto& rows=get(F::satellite_list).records;
-    const auto ring=[&]{return rows.at(2).cells[2].text.starts_with("R ");};
-    check(get(F::satellite_bands).selected=="amateur"&&get(F::satellite_bands).options.size()==3&&
-          rows.at(2).cells[1].text.ends_with("OFF")&&!ring()&&
-          rows.at(2).cells[2].text.starts_with("Outside range")&&rows.at(2).cells[3].text.ends_with("10b off"),
-          "bare IC-7100 advertised microwave coverage or a duration");
+    const auto& target=get(F::satellite_target);
+    const auto& orbit=get(F::satellite_orbit);
+    check(orbit.selected=="leo"&&orbit.options.size()==2&&
+          get(F::satellite_bands).selected=="amateur"&&get(F::satellite_bands).options.size()==3&&
+          std::ranges::find(rows,"mode-2",&ui::Record::id)==rows.end()&&
+          std::ranges::find(target.options,"mode-2",&ui::Option::id)==target.options.end()&&
+          !panel.select(F::satellite_target,"mode-2")&&!panel.select(F::satellite_list,"mode-2"),
+          "default LEO scope includes GEO");
+    panel.select(F::satellite_target,"mode-0");
+    check(panel.select(F::satellite_orbit,"geo"),"GEO scope not selectable");
+    panel.poll(t,true,false,false);
+    const auto ring=[&]{return mode_row(rows,2).cells[2].text.starts_with("R ");};
+    check(mode_row(rows,2).cells[1].text.ends_with("OFF")&&!ring()&&
+          mode_row(rows,2).cells[3].text.ends_with("10b off")&&
+          mode_row(rows,2).cells[2].text.find("Select for attended use")!=std::string::npos&&
+          std::ranges::find(rows,"mode-0",&ui::Record::id)==rows.end()&&
+          !panel.channel()&&!panel.queue_transfer(1,1),"GEO was automatically selected");
     const auto initial=map_pixels(panel);
     panel.select(F::satellite_target,"mode-2");
     panel.poll(t+.2,true,false,false);
@@ -888,7 +915,7 @@ void geo_availability() {
     panel.select(F::satellite_bands,"microwave");
     panel.poll(t+.25,true,false,false);
     check(!panel.channel()&&!panel.queue_transfer(1,1)&&!ring()&&
-          rows.at(2).cells[2].text.starts_with("Needs converter")&&rows.at(2).cells[3].text.ends_with("no IF"),
+          mode_row(rows,2).cells[2].text.starts_with("Needs converter")&&mode_row(rows,2).cells[3].text.ends_with("no IF"),
           "microwave selection changed IC-7100 tuning limits");
     get(F::satellite_rx_lo).text="10345000000";
     panel.activate(C::satellite_set_site);
@@ -898,7 +925,7 @@ void geo_availability() {
     get(F::satellite_tx_lo).text="2256000000";
     panel.activate(C::satellite_set_site);
     panel.poll(t+.4,true,false,false);
-    check(rows.at(2).cells[1].text.ends_with("OFF")&&!ring(),"converter edits enabled a disabled relay");
+    check(mode_row(rows,2).cells[1].text.ends_with("OFF")&&!ring(),"converter edits enabled a disabled relay");
     panel.select(F::satellite_target,"mode-2");
     panel.poll(t+.5,true,false,false);
     check(ring()&&panel.channel()==2400100000.,"explicit converted station has no microwave path");
@@ -923,6 +950,17 @@ void geo_availability() {
     panel.select(F::satellite_power,"2");
     panel.poll(t+.6,true,false,false);
     check(ring()&&panel.channel()==2400100000.,"Manual dials ignored explicitly selected external hardware");
+    panel.select(F::satellite_place,"Cedar Park TX");
+    panel.poll(t+.65,true,false,false);
+    check(ring()&&!panel.channel()&&!panel.queue_transfer(1,1)&&
+          mode_row(rows,2).cells[3].text.find("Below 5°")!=std::string::npos,
+          "out-of-coverage station lost the global GEO ring or obtained a local path");
+    check(panel.select(F::satellite_orbit,"leo")&&target.selected=="mode-0",
+          "LEO selection was not restored after GEO");
+    check(panel.select(F::satellite_orbit,"geo"),"cannot return to GEO");
+    panel.poll(t+.7,true,false,false);
+    check(target.selected=="auto"&&!panel.channel()&&mode_row(rows,2).cells[1].text.ends_with("OFF"),
+          "GEO was automatically reselected after returning");
 }
 void geo_equipment() {
     // Exercise the conditional schedule only. No audio, USB or PTT is opened.
@@ -933,6 +971,7 @@ void geo_equipment() {
     constexpr double t=1797850000.;
     panel.poll(t,true,false,false);
     panel.select(F::satellite_place,"London");
+    panel.select(F::satellite_orbit,"geo");
     panel.select(F::satellite_target,"mode-2");
     panel.select(F::satellite_operation,"track");
     get(F::satellite_rx_lo).text="10345000000";
@@ -942,16 +981,24 @@ void geo_equipment() {
     panel.poll(t,true,false,false);
     const auto& status=get(F::satellite_status).text;
     const auto& rows=get(F::satellite_list).records;
-    check(rows[2].cells[2].text.starts_with("R ")&&rows[2].cells[2].text.find("model")!=std::string::npos&&
-          !panel.queue_live(t,1,1),"preview qualified live transmission");
+    check(mode_row(rows,2).cells[2].text.starts_with("R ")&&mode_row(rows,2).cells[2].text.find("model")!=std::string::npos&&
+          !panel.queue_live(t,1,1,{},true),"preview qualified live transmission");
     panel.select(F::satellite_qo_reference,"stable");
     panel.poll(t,true,false,false);
+    check(status.find("full duplex")!=std::string::npos&&status.find("below beacon")!=std::string::npos&&
+          status.find("No unattended TX")!=std::string::npos,"missing QO-100 operating guidance");
     check(panel.channel()==2400100000.&&status.find("USB RX 144598")!=std::string::npos&&status.find("USB TX 144098")!=std::string::npos&&
           status.find("USB target 6%")!=std::string::npos&&
-          panel.queue_live(t,1,1)&&panel.pending()->link.inputs.receive_tuned_rf_error_hz==100.,
+          panel.queue_live(t,1,1,{},true)&&panel.pending()->link.inputs.receive_tuned_rf_error_hz==100.,
           "QO-100 calibrated IF forecast "+status);
-    check(!panel.select(F::satellite_bands,"amateur")&&!panel.select(F::satellite_qo_tx_gain,"20")&&!panel.select(F::satellite_qo_reference,"tracked"),
+    check(!panel.select(F::satellite_orbit,"leo")&&!panel.select(F::satellite_bands,"amateur")&&
+          !panel.select(F::satellite_qo_tx_gain,"20")&&!panel.select(F::satellite_qo_reference,"tracked"),
           "calibration changed under pending forecast");
+    panel.finish_transfer();
+    check(!panel.queue_live(t,1,1,{},false)&&
+          get(F::satellite_feedback).text.find("Use Transmit now for attended GEO operation")!=std::string::npos,
+          "QO-100 was admitted to future scheduling");
+    check(panel.queue_live(t,1,1,{},true),"attended QO-100 transmission refused");
     panel.finish_transfer();
     get(F::satellite_tx_lo).text="2230000000";
     panel.activate(C::satellite_set_site);
@@ -963,7 +1010,7 @@ void geo_equipment() {
     get(F::satellite_rx_lo).text="9750000000";
     panel.activate(C::satellite_set_site);
     panel.poll(t+1,true,false,false);
-    check(!panel.queue_live(t+1,1,1)&&get(F::satellite_feedback).text.find("converter IF")!=std::string::npos,
+    check(!panel.queue_live(t+1,1,1,{},true)&&get(F::satellite_feedback).text.find("converter IF")!=std::string::npos,
           "unsupported QO-100 RX IF scheduled");
 }
 void geo_contact() {
@@ -976,6 +1023,7 @@ void geo_contact() {
     session.satellite_page(true);
     session.select(F::satellite_operation,"preview");
     session.select(F::satellite_bands,"microwave");
+    session.select(F::satellite_orbit,"geo");
     session.select(F::satellite_target,"mode-2");
     session.select(F::satellite_place,"London");
     session.select(F::satellite_peer,"Amsterdam");
@@ -994,7 +1042,9 @@ void geo_contact() {
     session.select(F::satellite_qo_reference,"model");
     session.edit(F::matrix_message_text,"Hi");
     session.activate(C::matrix_run_operation);
-    check(status.find("Waiting for shared pass")!=std::string::npos,"QO-100 not scheduled "+status);
+    check(session.active()&&status.find("QO-100")!=std::string::npos&&
+          status.find("Waiting for shared pass")==std::string::npos,
+          "QO-100 attended transmission did not start immediately "+status);
     const auto deadline=std::chrono::steady_clock::now()+20s;
     while(session.active()&&std::chrono::steady_clock::now()<deadline) {
         wall+=.25;session.poll(true);std::this_thread::sleep_for(10ms);
@@ -1185,6 +1235,14 @@ void application() {
         const auto& options=app.field(field).options;
         return std::ranges::find(options,name,&ui::Option::id)!=options.end();
     };
+    const auto& orbit=expanded(F::satellite_orbit);
+    check(app.field(orbit.field).selected=="leo","expanded map lost default orbit");
+    app.select(orbit,"geo");
+    check(app.field(F::satellite_list).records.size()==1&&
+          app.field(F::satellite_list).records.front().id=="mode-2","expanded GEO selection kept LEO rows");
+    app.select(orbit,"leo");
+    check(app.field(F::satellite_orbit).selected=="leo"&&app.field(F::satellite_list).records.size()>1,
+          "expanded map did not restore LEO");
     const auto& filter=expanded(F::satellite_place_filter);
     check(filter.kind==ui::Kind::text&&!filter.read_only&&filter.byte_limit==128,"city filter input");
     app.edit(filter,"  ONTario   waterl");
@@ -1361,7 +1419,7 @@ void application() {
           app.field(F::matrix_editor_mode).selected=="text","satellite draft inaccessible");
     auto& list=control(F::satellite_list);
     app.select(list,"mode-0");
-    check(app.field(F::satellite_list).records.at(0).cells[1].text.find("OFF")!=std::string::npos,"list click ignored");
+    check(mode_row(app.field(F::satellite_list).records,0).cells[1].text.find("OFF")!=std::string::npos,"list click ignored");
     const auto old=app.field(F::matrix_link_rf_shift).text;
     const auto old_loss=std::stod(app.field(F::matrix_link_loss).text);
     const auto old_power=app.field(F::matrix_radio_fsk).text;
@@ -1372,6 +1430,8 @@ void application() {
     app.select(control(F::satellite_health),"stressed");
     check(app.field(F::satellite_health).selected=="stressed","spacecraft scenario change failed");
     app.select(control(F::satellite_health),"reference");
+    check(app.control(control(F::satellite_orbit)).visible&&app.control(control(F::satellite_orbit)).enabled&&
+          app.field(F::satellite_orbit).selected=="leo","missing default orbit choice");
     check(app.control(control(F::satellite_bands)).visible&&app.control(control(F::satellite_bands)).enabled&&
           app.field(F::satellite_bands).selected=="amateur"&&app.field(F::satellite_bands).options.size()==3,
           "missing satellite frequency range");

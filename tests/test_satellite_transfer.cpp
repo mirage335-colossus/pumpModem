@@ -519,6 +519,30 @@ void geo_transfer() {
                                   SatelliteSchedule::conditional);
     require(live&&live->link.plan.fits&&live->gains.empty(),
             "verified QO-100 conditional forecast failed");
+    // GEO contacts start at the next waveform opening, even if the supplied
+    // visibility window has a later peak and is not marked continuous.
+    auto current=op;
+    current.window.start_utc=now-60;
+    current.window.peak_utc=now+3600;
+    current.window.continuous=false;
+    auto future=current;
+    future.window.start_utc=now+60;
+    future.prefer_current=true;
+    for(const auto kind:{SatelliteSchedule::simulated,SatelliteSchedule::conditional}) {
+        const auto immediate=plan_transfer(orbit,current,london,amsterdam,settings,now,1,2,{},kind);
+        const auto assessed=assess_transfer(orbit,current,london,amsterdam,settings,now,1,2,{},kind);
+        require(immediate&&assessed.transfer,"current GEO contact failed");
+        const auto period=std::chrono::duration<double>(immediate->link.plan.profile.utc_opening_period()).count();
+        require(immediate->start_utc>=now&&immediate->start_utc-now<=period+.001,
+                "GEO contact waited for a later peak");
+        require(!plan_transfer(orbit,future,london,amsterdam,settings,now,1,2,{},kind),
+                "GEO contact reserved a future window");
+        const auto absent=assess_transfer(orbit,future,london,amsterdam,settings,now,1,2,{},kind);
+        require(!absent.transfer&&!absent.sensitivity_deficit_db&&
+                absent.failure==SatellitePassAssessment::no_path,"future GEO window appeared usable");
+    }
+    require(satellite_pass_watts(orbit,future,london,settings,now)==0,
+            "future GEO window supplied a current drive limit");
     bool rejected=false;
     try {apply_transfer(sim,*live);} catch(const std::invalid_argument&) {rejected=true;}
     require(rejected,"conditional QO-100 forecast supplied a simulated path");

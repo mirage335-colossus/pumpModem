@@ -8,10 +8,12 @@ element epoch, the native propagator gave 26.3° elevation in London,
 27.1° in Amsterdam and −35.5° at the Cedar Park test station. The last
 station cannot use this path by waiting for a high pass. A map showing
 the potential footprint is still useful there for a configured station.
-The default IC-7100 profile leaves the relay off and omits its outline.
+QO-100 is deliberately outside the default **LEO only** work list.
+Its operating conditions call for an attended contact on a chosen target.
+**GEO only** opens with no relay enabled, whatever the station can tune.
 
 The [AMSAT-DL operating plan](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/)
-is the frequency reference for operation. Auto uses a −150 kHz displacement
+is the frequency reference for operation. The **Auto** uplink offset uses a −150 kHz displacement
 from the 2400.250 MHz uplink center. This places the carrier at 2400.100 MHz
 up and 10489.600 MHz down. The surrounding digital segment allows up to
 2.7 kHz. The adjacent 2400.040–2400.080 MHz segment allows only 500 Hz.
@@ -20,14 +22,31 @@ segment. The software warns on a custom placement outside the two wider
 candidate regions, allowing 1,350 Hz either side. This cannot measure
 spectral regrowth, identify other occupants or certify an emission.
 
-The operator requires simultaneous downlink monitoring during transmission.
-Keep the return no stronger than the beacons and reduce drive immediately
-if LEILA marks the signal. A single IC-7100 using a transmit/receive split
-needs a separate monitor to meet this requirement. Check the operator's
-restrictions on unattended use, relaying and gateways before considering
-automated traffic. A scheduled opening is a supervised station function.
-See also [operating boundaries](operating-boundaries.md). This work makes
-no live contact or regulatory qualification claim.
+The [current operator guidance](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/)
+requires full-duplex monitoring of one's own downlink throughout TX.
+Keep the return below beacon level and reduce drive immediately upon a
+LEILA indication. A single split IC-7100 needs a separate receive path.
+A power declaration, the modeled drive ceiling and software PTT cannot
+verify the return level or supply that monitoring.
+
+The operator restricts automatic and unmanned stations to specially
+approved humanitarian disaster communications. Both AMSAT-DL acting for
+the operator and the responsible national authorities must consent in
+advance. The plan also restricts gateways and relaying. See
+[operating boundaries](operating-boundaries.md). The software makes no
+determination of authorization.
+
+The [panel](../../../src/gui/matrix/satellite_panel.cpp) and
+[planner](../../../src/gui/matrix/satellite_transfer.cpp) implement a
+conservative workflow for ordinary contacts. Choose one GEO target and
+initiate a current transmission under supervision. Alignment to the next
+Matrix waveform opening and assisted tuning remain available. A failed
+attempt cannot fall through to another relay, later culmination or
+future visibility window. This is a design choice given the large,
+nearly fixed footprint and supervision requirement. The operator's text
+does not specify Data Pump's UI or forbid clock alignment. A continuous
+forecast window describes visibility over a finite interval. Only the
+catalog orbit class determines which workflow applies.
 
 ### Ground and spacecraft equipment
 
@@ -151,7 +170,7 @@ The [planner](../../../src/gui/matrix/satellite_link.cpp) applies Doppler
 at RF before subtracting low-side LOs. It checks the carrier and the
 rounded SSB dial, adding 1550 Hz on an inverted LSB uplink and subtracting
 it on USB. A zero LO means direct RF. A supported downlink alone allows
-passive observation. Automatic transfers require both legs. On standard
+passive observation. USB-controlled Matrix contacts require both legs. On standard
 bands a feasible RF power step is also necessary. The live radio also rechecks the final dials before serial
 access. Manual dials represent independently controlled external equipment.
 The GUI retains converter settings and selection with each map snapshot.
@@ -191,7 +210,11 @@ words, closure, restoration of the ordinary Console and zero device
 requests. [Link checks](../../../tests/test_satellite_link.cpp) isolate
 RF gain, power steps, residual declarations and LEO behavior.
 [Transfer checks](../../../tests/test_satellite_transfer.cpp) exercise
-both station locations, timing, conditional scheduling and negative cases.
+both station locations and timing. They check that a current GEO window
+with a later peak still uses the next UTC opening, that a future window
+cannot be reserved, and that these results agree in conditional live and
+simulation forecasts. The power calculation retains the conservative
+drive limit over the remaining window.
 
 A successful simulated decode demonstrates wiring and one possible operating
 point. It cannot establish availability, delivery probability or the minimum

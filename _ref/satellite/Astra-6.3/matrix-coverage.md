@@ -6,12 +6,12 @@ The [map owner](../../../src/gui/matrix/satellite_panel.cpp) uses orbital
 position and altitude at the displayed time, independent of the operator's
 current view of the satellite. This fixes a limitation of the first
 implementation, which suppressed otherwise useful rings between local
-passes. A disabled mode inside the direct radio bands retains a faint
-outline. Modes outside those bands start deselected and have no ring
-until explicitly selected with suitable equipment and an eligible
-[frequency range](qo100-matrix.md#station-frequency-ranges). In automatic IC-7100
-mode both converted dials must work. Receive-only targets have no Matrix
-relay budget.
+passes. A disabled LEO mode inside the direct radio bands retains a
+faint outline. [QO-100](qo100-matrix.md) is an attended GEO target and
+needs explicit selection before its outline is shown. The separate
+[frequency range](qo100-matrix.md#station-frequency-ranges) and equipment
+checks apply to either orbit. In automatic IC-7100 mode both converted
+dials must work. Receive-only targets have no Matrix relay budget.
 
 The reference link has two comparable ground stations at the same angular
 distance from the subpoint. Each has zero ellipsoid height and the selected

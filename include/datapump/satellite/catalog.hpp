@@ -7,6 +7,9 @@
 
 namespace datapump::satellite {
 
+// Operational orbit class is independent of RF bands and local visibility.
+enum class OrbitClass { leo, geo };
+
 // Nominal spacecraft-frame frequencies, in Hz. A mode covers a symmetric
 // passband centered on each frequency. Positive uplink displacement maps to
 // negative downlink displacement when inverting is true. Beacon 0 means no
@@ -29,6 +32,8 @@ struct Mode {
     // Separated from the primary by more than one USB passband and its
     // Doppler range. A telemetry carrier is activity evidence only.
     double auxiliary_beacon_hz = 0;
+    OrbitClass orbit_class = OrbitClass::leo;
+    constexpr bool geostationary() const {return orbit_class==OrbitClass::geo;}
     constexpr bool receive_only() const {return beacon_only||fm_only;}
 };
 

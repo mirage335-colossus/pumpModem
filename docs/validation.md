@@ -58,6 +58,35 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Attended GEO selection, 21 December 2026 UTC
+
+The [orbit selection](matrix-satellite.md#choose-an-orbit) separates
+attended GEO operation from automatic LEO passes. It supersedes the earlier
+Auto-target QO-100 test below. The station's RF range remains independent.
+
+- [Panel checks](../tests/test_satellite_panel.cpp) cover the LEO default,
+  both map controls, the separate target lists, fresh GEO opt-in, restoration
+  of the LEO pin, an RX-only converter and a simulated London–Amsterdam
+  contact. A separate native map check from Cedar Park at Unix time
+  1797850155 showed a single GEO marker, no ring before selection and a
+  modeled 8,485 km ring with the sample IFs. At about −36° local elevation,
+  the global outline supplied neither a tracking channel nor a transfer.
+- [Planner checks](../tests/test_satellite_transfer.cpp) use a GEO window
+  marked noncontinuous with its peak one hour away. The conditional and
+  simulated openings fall within one waveform period. Both reject a
+  future-only window. [Controller checks](../tests/test_gui_matrix_duplex.cpp)
+  exercise the disabled GEO scheduling command and preserve the LEO
+  reservation when a conflicting orbit change is attempted. With fake
+  audio, **Transmit** from Listen only armed the current London GEO
+  contact. **Cancel** disarmed it before any playback attempt.
+
+The native FLTK build passed all 45 satellite and GUI checks and all 28
+shared contract checks. A separate marker-click check at 545 × 249 and
+1200 × 650 selected QO-100 exclusively and cleared it on the second click.
+The build passed the offline boundary checks. These software checks do not verify a
+full-duplex monitoring path, a return below beacon level, actual RF output
+or delivery.
+
 ## QO-100 narrowband Matrix path, 21 December 2026 UTC
 
 The earlier full-RF IC-7100 oscillator declaration failed the Matrix
@@ -89,7 +118,8 @@ contract checks also passed.
 - [Radio limits](../tests/test_satellite_planning.cpp) check US receive
   and transmit band edges and gaps. The [fake CI-V transport](../tests/test_satellite_rig.cpp)
   checks rejection of unsupported dials before opening the serial port.
-- An Auto-target simulation at UTC epoch 1797778800, London to Amsterdam,
+- **Historical Auto-target test, superseded by attended GEO selection.**
+  A simulation at UTC epoch 1797778800, London to Amsterdam,
   left QO-100 as the only enabled linear relay with **Incl. microwave**.
   Direct RF, an RX LO alone and a 739.6 MHz receiver IF all produced
   no channel or transfer under USB control. With a 10.345 GHz RX LO,
