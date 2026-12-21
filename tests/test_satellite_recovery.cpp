@@ -1,6 +1,7 @@
 #include "datapump/satellite/recovery.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
+#include "datapump/satellite/traffic.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -340,8 +341,97 @@ void persistence() {
     r.reset();
     check(r.samples().empty(),"reset clears persisted samples");
 }
+void relay_learning() {
+    // Real JO-97 geometry, with controlled, decoded-like slope measurements.
+    // No CW reference exists here. Each sender is free to change its absolute
+    // tuning, and the observing dial moves on every burst.
+    const auto& mode=catalog()[1];
+    const auto el=builtin_elements().at(mode.norad);
+    const Orbit orbit(el.line1,el.line2);
+    const Site site{30.5129,-97.8187,0};
+    const double peaks[]={1800031720.,1800074765.,1800115950.,1800159000.,1800205740.,1800243240.};
+    enum Scene { diverse, one_sender, seen_only, bias, one_side, wrong_fourth,
+                 wrong_fifth, distant_site, impossible_grid, uncertain, no_fit, reversed };
+    const auto trial=[&](Scene scene) {
+        RelayTracking tracker;
+        for(int j=0;j<5;++j) {
+            for(int k=0;k<9;++k) {
+                const double t=peaks[j]+(scene==one_side?-140.:-80.)+k*(scene==one_side?9.:20.);
+                const auto kind=k%2?Detection::ft4:Detection::ft8;
+                const double h=RelayTracking::half_interval(kind);
+                const auto slope=[&](double seconds) {
+                    const auto a=Adjustment{seconds,0,t};
+                    const auto before=adjusted_position(orbit,t-h,site,a);
+                    const auto after=adjusted_position(orbit,t+h,site,a);
+                    return -mode.downlink_hz*(after->range_rate_km_s-before->range_rate_km_s)/(2*h*c);
+                };
+                const bool altered=(j==3&&scene==wrong_fourth)||(j==4&&scene==wrong_fifth);
+                // The same bad caller repeats four times per pass. All other
+                // calls on a usable shoulder get equal weight per caller.
+                const auto caller=k%2||scene==one_sender?1u:unsigned((scene==seen_only?0:j)*10+k+2);
+                const double shift=scene==bias?0.:altered?-4.:scene==reversed?-5.:5.;
+                const double dial=slope(0)+.1*k;
+                const double error=scene==bias?.24:k%2?.85:.01*std::sin(t);
+                Detection d{kind,t,900.+120*k,0};
+                if(scene==impossible_grid)d.qth=Site{-30,82,0};
+                d.track=FrequencyTrack{slope(shift)+error-dial,scene==uncertain?.3:.06,20,4,caller};
+                if(scene==no_fit)d.track.reset();
+                for(int duplicate=0;duplicate<3;++duplicate)
+                    tracker.observe(orbit,site,mode,scene==distant_site?25:5,d,dial);
+            }
+            check(!tracker.correction(peaks[j]+500),"partial FT pass leaked into its own forecast");
+            tracker.advance(peaks[j]+3000);
+            if(j<4)check(!tracker.correction(peaks[j]+3000),"FT training or single holdout authorized tuning");
+        }
+        return tracker;
+    };
+    for(const auto scene:{one_sender,seen_only,bias,one_side,wrong_fourth,wrong_fifth,distant_site,
+                         impossible_grid,uncertain,no_fit})
+        check(!trial(scene).correction(peaks[5]),"ambiguous, contaminated or repeated FT evidence changed tuning");
+    for(const auto scene:{diverse,reversed}) {
+        auto tracker=trial(scene);
+        const auto fit=tracker.correction(peaks[5]);
+        check(fit&&fit->shift_seconds==(scene==diverse?5.:-5.)&&fit->rate==0&&tracker.passes()==5,
+              "could not separate common FT phase from repeated biased caller");
+        check(!tracker.correction(fit->reference_utc+RelayTracking::lifetime),"FT fit outlived local horizon");
+        SurveySetup setup;
+        setup.operation="listen";
+        setup.site=site;
+        setup.enabled.resize(catalog().size());
+        setup.enabled[1]=true;
+        setup.target=1;
+        setup.orbits.emplace(mode.norad,orbit);
+        setup.relay_tracks.resize(catalog().size());
+        setup.relay_tracks[1]=tracker;
+        const auto dial=[&](Adjustment a) {
+            auto pos=adjusted_position(orbit,peaks[5],site,a);
+            return listening_center_hz(mode)*(1-pos->range_rate_km_s/c)-1550.;
+        };
+        SurveyScene listening(setup,peaks[5]);
+        listening.step();
+        check(listening.state().adjustments.empty()&&std::abs(dial(*fit)-dial({}))>20&&
+              std::abs(listening.state().rx_hz-dial(*fit))<.01,
+              "verified FT fit failed to move only the listening dial");
+        const Adjustment direct{.25,0,peaks[5]-120};
+        setup.adjustments[mode.norad]=direct;
+        SurveyScene anchored(setup,peaks[5]);
+        anchored.step();
+        check(std::abs(anchored.state().rx_hz-dial(direct))<.01,
+              "FT estimate overrode a current direct reference");
+        for(int k=0;k<3;++k) {
+            const double t=peaks[5]+50+k*8;
+            const auto a=orbit.at(t-2,site),b=orbit.at(t+2,site);
+            Detection d{Detection::ft4,t,1000,0};
+            d.track=FrequencyTrack{0.,.05,20.,4.,unsigned(500+k)};
+            tracker.observe(orbit,site,mode,5,d,-mode.downlink_hz*(b->range_rate_km_s-a->range_rate_km_s)/(4*c));
+        }
+        tracker.advance(peaks[5]+3000);
+        check(!tracker.correction(peaks[5]+3000)&&tracker.result()==RelayTracking::rejected,
+              "adverse FT evidence did not retire an old correction");
+    }
+}
 }
 int main() {
-    try { scan(); recovery(); better_baseline(); false_association(); long_passes(); restored_rejection(); regional_validation(); persistence(); std::cout << "Satellite recovery checks passed\n"; }
+    try { scan(); recovery(); better_baseline(); false_association(); long_passes(); restored_rejection(); regional_validation(); persistence(); relay_learning(); std::cout << "Satellite recovery checks passed\n"; }
     catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

@@ -183,9 +183,9 @@ inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const 
         static_cast<std::size_t>(tone.if_timebase.period_samples() / samples_per_cycle));
     const auto trace_stride = std::max(nominal_trace_stride, 1 + (data.size() - 1) / maximum_trace_points);
     const auto first_trace_center = std::min(trace_stride / 2, data.size() - 1);
-    constexpr auto look = Profile::mfsk_look_samples;
+    const auto look = data.size() == 256 ? 256u : Profile::mfsk_look_samples;
     const bool filter_excerpt = reference.mfsk_excerpt && data.size() == look;
-    std::array<Sample, look> baseband;
+    std::array<Sample, 256> baseband;
     tone.if_filter_radius = filter_excerpt ? look / 2 : 0;
     tone.if_sample_stride = static_cast<std::uint32_t>(trace_stride);
     tone.if_samples.resize(1 + (data.size() - 1 - first_trace_center) / trace_stride);
@@ -265,18 +265,22 @@ inline std::complex<double> project_scope_tone(ScopeTone& tone, std::span<const 
     }
     tone.if_samples.back() = Sample(current_if_sum / current_if_weight);
     if (filter_excerpt) {
-        // The four-sample decimator alone passes pilots into a 16 ms
+        // The four-sample decimator alone passes pilots into a short
         // MFSK trace. Smooth the measured complex envelope before placing
         // it at the display IF. Taper the edges of the observation too,
         // so truncating the moving window does not admit strong sidelobes.
-        static const auto weights = [] {
-            std::array<float, look> result{};
-            for (unsigned i=0; i<look/2; ++i) {
-                const double angle = 2 * std::numbers::pi * i / look;
-                result[i] = float(.42 + .5 * std::cos(angle) + .08 * std::cos(2 * angle));
+        static const auto all_weights = [] {
+            std::array<std::array<float, 256>, 2> result{};
+            for (unsigned variant = 0; variant < 2; ++variant) {
+                const auto n = variant ? 256u : Profile::mfsk_look_samples;
+                for (unsigned i = 0; i < n / 2; ++i) {
+                    const double angle = 2 * std::numbers::pi * i / n;
+                    result[variant][i] = float(.42 + .5 * std::cos(angle) + .08 * std::cos(2 * angle));
+                }
             }
             return result;
         }();
+        const auto& weights = all_weights[look == 256];
         for (std::size_t bin=0; bin<tone.if_samples.size(); ++bin) {
             const auto center = tone.if_sample_center(bin);
             Sample sum{};

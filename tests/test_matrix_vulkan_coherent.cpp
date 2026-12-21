@@ -712,7 +712,7 @@ void check_long_diffuse_receiver_projection() {
               << " receiver_cells=" << work.projection_vulkan.units << '\n';
 }
 void check_mfsk_projection(unsigned index) {
-    constexpr unsigned bins = 2 * Profile::mfsk_look_samples;
+    for (const unsigned bins : {256u, 512u}) {
     std::string error, device_name;
     auto device = make_projection_device(error,index);
     require(bool(device),"Cannot open MFSK projection adapter: " + error);
@@ -723,7 +723,7 @@ void check_mfsk_projection(unsigned index) {
     for (const auto count : {1u,37u,64u,125u,1024u,1031u}) {
         std::vector<Sample> input(count*bins);
         for (unsigned row=0; row<count; ++row)
-            for (unsigned i=0; i<Profile::mfsk_look_samples; ++i) {
+            for (unsigned i=0; i<bins/2; ++i) {
                 const float scale=row%3==0 ? 100.f : 1.f;
                 input[row*bins+i]={gaussian(random)*scale,gaussian(random)*scale};
             }
@@ -739,7 +739,8 @@ void check_mfsk_projection(unsigned index) {
         maximum_error=std::max(maximum_error,double(error_max/peak));
         require(error_max/peak<.00001f,"MFSK Vulkan FFT differs from native projection");
     }
-    std::cout<<"MFSK FFT device="<<device_name<<" max_relative_error="<<maximum_error<<'\n';
+    std::cout<<"MFSK FFT bins="<<bins<<" device="<<device_name<<" max_relative_error="<<maximum_error<<'\n';
+    }
 }
 
 void check_mfsk_receiver_projection() {

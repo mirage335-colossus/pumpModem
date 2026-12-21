@@ -4606,7 +4606,7 @@ struct Receiver::Impl {
                 std::vector<detail::ProjectionAssignment> assignments;
                 std::string device, error;
                 const bool completed = projection_device.project(apertures, device, error, assignments,
-                    energy_search.available_coordinators(), 2 * Profile::mfsk_look_samples);
+                    energy_search.available_coordinators(), 2 * profile.mfsk_base_look_samples());
                 if (!completed) {
                     if (forced) throw Error("Required Vulkan MFSK projection unavailable · " + error);
                     failed = true;
@@ -4616,12 +4616,12 @@ struct Receiver::Impl {
                 }
                 mfsk_projection_retry_after = 0;
                 stats.projection_device = std::move(device);
-                record(stats.projection_vulkan, started_device, apertures.size() / (2 * Profile::mfsk_look_samples));
+                record(stats.projection_vulkan, started_device, apertures.size() / (2 * profile.mfsk_base_look_samples()));
                 record_projection_adapters(assignments);
                 stats.projection_input_bytes += apertures.size_bytes();
                 stats.projection_output_bytes += apertures.size_bytes();
                 stats.projection_route = "Vulkan MFSK FFT + CPU power";
-                stats.projection_status = forced ? "Required Vulkan FFT · 256 bins" : "Automatic Vulkan FFT · 256 bins";
+                stats.projection_status = forced ? "Required Vulkan FFT · " + std::to_string(2 * profile.mfsk_base_look_samples()) + " bins" : "Automatic Vulkan FFT · " + std::to_string(2 * profile.mfsk_base_look_samples()) + " bins";
                 stats.route = "CPU + GPU";
                 return true;
             };
@@ -4630,8 +4630,8 @@ struct Receiver::Impl {
         if (forced) throw Error("Matrix MFSK Vulkan projection is unavailable in this build.");
 #endif
         const auto looks = mfsk->update(first,input,stop,projector);
-        if (!mfsk->retain_iq(search) && input.size() > Profile::mfsk_look_samples)
-            input.erase(input.begin(), input.end() - Profile::mfsk_look_samples);
+        if (!mfsk->retain_iq(search) && input.size() > profile.mfsk_base_look_samples())
+            input.erase(input.begin(), input.end() - profile.mfsk_base_look_samples());
         if (looks) {
             const auto elapsed = seconds(projection);
             if (!failed) mfsk_projection_costs.record(shape,strategy,elapsed);
@@ -5627,10 +5627,10 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
         search.drift_trial_hz_per_second || search.long_carrier_wander_hz || search.long_diffuse_projection ||
         search.wide_offset_flat_spread || search.clock_trial_ppm > 100.f))
         throw Error("Coded MFSK requires native short-look scoring within 100 ppm and supports CPU or Vulkan FFT projection.");
-    if (profile.coded_mfsk && (search.carrier_radius_hz > Profile::mfsk_bin_hz ||
+    if (profile.coded_mfsk && (search.carrier_radius_hz > profile.mfsk_frequency_bin_hz() ||
         (search.spread && search.spread_bins > 1)) &&
         (!search.spread || !search.carrier_slew_hz_per_second || search.wide_offset_guard_hz < 50.f ||
-         search.carrier_radius_hz > search.spread_bins * Profile::mfsk_bin_hz))
+         search.carrier_radius_hz > search.spread_bins * profile.mfsk_frequency_bin_hz()))
         throw Error("Coded MFSK spectral window does not cover the declared carrier radius.");
     if (search.carrier_restart_bins && (!profile.supports_carrier_restart() ||
         2 * std::ceil(search.carrier_radius_hz / (profile.bin_spacing_hz() / 2.)) + 1 > projection_bins ||
@@ -5646,7 +5646,7 @@ Receiver::Receiver(Profile profile, const Crypto& key, Search search) {
             std::max(std::abs(first), std::abs(last)) + guard > profile.capture_iq_edge_hz())
             throw Error("Matrix wide-offset reception exceeds its qualified real-audio or I/Q capture span.");
         if (profile.coded_mfsk && (!search.spread ||
-            guard < search.spread_bins * Profile::mfsk_bin_hz + 50.))
+            guard < search.spread_bins * profile.mfsk_frequency_bin_hz() + 50.))
             throw Error("Coded MFSK spectral window exceeds the guarded receive band.");
     } else if (search.wide_offset_guard_hz != 0.f || search.carrier_slew_hz_per_second) {
         throw Error("Matrix wide-offset search requires its guarded tone pool.");

@@ -107,10 +107,30 @@ centers and **span** as the distance from the first center to the last.
 Actual occupied bandwidth also depends on the pulse shape and motion.
 **Carrier search** is a separate receiver allowance. Where the same link
 and reserve admit a 15.625 Hz option, the panel compares its ten-bit duration
-without changing Auto. For example, one RS-44 forecast uses 32 positions at
-62.5 Hz for 81.9 s. The 15.625 Hz alternative uses 128 positions and needs
-262.1 s. A closer spacing can still span more spectrum or require more
-receiver work. See the [measured trade-offs](../_ref/satellite/Astra-6.3/spacing-grids-and-corrections.md).
+without changing Auto.
+
+Satellite Auto also compares **64 coded positions at 31.25 Hz** where the
+entire carrier search fits. A 32 ms coherent observation separates those
+tones, so this family tops out at 31.25 Bd. At 62.5 Bd the standard family
+fits two selections in that time. The 64 positions give each keyed
+selection more possible frequencies. They do not change the ten-bit payload
+or automatically halve the number of selections. Auto compares total
+scheduled time and reserve, including repetitions. A wide carrier search
+can make the closer spacing ineligible even with a small instantaneous
+Doppler residual.
+
+For the bundled RS-44 example at 1797778980 UTC seconds, Cedar Park to
+a station 3° south, Typical noise, 40 W, 0 dBi and 13 dB reserve, Auto
+quotes 64 positions at 31.25 Hz, 3.125 Bd and **266.24 s**. That includes
+13 copies and one quiet closing slot. The 15.625 Hz alternative takes
+786.43 s. At 3 dBi the 31.25 Hz plan uses 6.25 Bd and takes 40.96 s.
+At 6 dBi the 62.5 Hz plan takes 16.38 s. These are instantaneous estimates.
+In a complete pass replay the scheduler found no 0 dBi plan meeting
+the reserve over the full train. Both the 3 and 6 dBi plans delivered
+the test word and its quiet closing slot in simulation.
+Both endpoints must agree on a supported profile. See the
+[matched comparisons](../_ref/satellite/Astra-6.3/matched-spacing.md) and
+[earlier noise assumptions](../_ref/satellite/Astra-6.3/spacing-grids-and-corrections.md).
 
 ## Try a pass without radio hardware
 
@@ -143,7 +163,7 @@ the serial port or used for a saved orbit correction. RS-44, JO-97 and AO-73
 rotate synthetic callers among regional grid squares when the catalog has
 enough locations. The scenario does not assign real operators to those places.
 Changing gain, switching between surveys or scheduling a Matrix attempt
-keeps simulated beacon learning within the same station and element set.
+keeps simulated beacon and FT learning within the same station and element set.
 Changing the radius moves the synthetic station and clears that learning.
 
 **Zero decodes with many power hits** can occur. The run counts accumulate
@@ -234,6 +254,20 @@ calibrated audio scaling. Verify the actual station output. The
 give a maximum of 35 W on the 430 MHz band for SSB. Choose the actual
 supported value and check transponder loading. A single gain or loss
 entry cannot describe a two-leg satellite path and a shared amplifier.
+
+**RX noise** defaults to **Typical**. **Quiet** and **Noisy** divide
+or multiply the assumed local terrestrial noise contribution by ten.
+**Est. Tsys** shows the estimated receiving system temperatures at the
+local station on the downlink and at the satellite on the uplink. These
+vary with frequency and include electronic and feeder noise. The satellite
+estimate also depends on how much Earth its antenna sees. The stationary
+listener's noise selection leaves that component alone. For example, the
+Typical ground estimate is about 890 K on RS-44 and 1,210 K on JO-97.
+Satellite link planning and synthetic relay audio now use the same
+[two-leg noise model](../_ref/satellite/Astra-6.3/thermal-model.md).
+These are scenarios, without measurements of your radio or the payload.
+The menu changes the forecast and simulated signal levels. It does not
+alter the live radio's noise figure or detector threshold.
 
 ### Work within an area
 
@@ -377,6 +411,31 @@ signals have unknown sender frequency and are not treated as direct beacons.
 This procedure cannot in general recover a unique new TLE or guarantee
 contact from a month-old prediction. Oscillator error, beacon drift, timing,
 interference and sparse passes can defeat the fit.
+
+### Learn from other stations without a beacon
+
+Leave **Listen only** running with **Exact site** or a **5 mile** radius.
+For live learning select automatic USB control so the receiver knows the
+dial history. **FT tracks** counts usable drift measurements from decoded
+FT4 or FT8 audio. Some decodes have no reliable slope or identifiable
+sender. The tab also counts completed usable passes per relay. A pass
+closes after a long gap, so its count can lag the map dots and decodes.
+
+The receiver tests a small orbital timing shift against at least three
+training passes with several callers on different parts of the passes.
+It must then improve on the original prediction and a constant drift
+estimate on **each of two later passes**, with independent caller support.
+**RX only** gives the accepted shift in seconds. A conflicting pass can
+withdraw it. It expires within 24 hours of the last validating observation.
+A current direct beacon correction takes priority. The FT result stays in
+memory and affects only automatic listening. It cannot change transmit
+tuning, scheduled contacts, the map, a saved prediction or the TLE epoch.
+
+Even a very stable ground transmitter can contribute a large uplink drift.
+Shared errors in how operators track the satellite can masquerade as an
+orbital shift. More accurate centering need not increase decode counts.
+See [how FT audio is measured](../_ref/satellite/Astra-6.3/ft-slope.md) and
+[the held-out pass results](../_ref/satellite/Astra-6.3/relay-slope-tracking.md).
 
 ## Operating limits
 

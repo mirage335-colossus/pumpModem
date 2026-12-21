@@ -9,6 +9,8 @@
 #include <deque>
 #include <limits>
 #include <numbers>
+#include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace datapump::satellite {
@@ -19,6 +21,162 @@ constexpr int fft_size = 1024;
 constexpr int hilbert_delay = 31;
 constexpr int bank_length = 30 * rate;
 constexpr int bank_step = 15 * rate;
+
+template<class Real,std::size_t size>
+void transform(std::array<std::complex<Real>,size>& data,
+               const std::array<std::complex<Real>,size/2>& twiddle) {
+    static_assert(size>1&&(size&(size-1))==0);
+    for(std::size_t i=1,j=0;i<size;++i) {
+        auto bit=size>>1;
+        for(;j&bit;bit>>=1)j^=bit;
+        j^=bit;
+        if(i<j)std::swap(data[i],data[j]);
+    }
+    for(std::size_t length=2;length<=size;length*=2)
+        for(std::size_t base=0;base<size;base+=length)
+            for(std::size_t j=0;j<length/2;++j) {
+                const auto a=data[base+j],b=data[base+j+length/2]*twiddle[j*(size/length)];
+                data[base+j]=a+b;data[base+j+length/2]=a-b;
+            }
+}
+
+std::uint32_t explicit_sender(std::string_view text,bool standard_grid) {
+    if(!standard_grid||text.size()>34)return 0;
+    std::array<std::string_view,6> words{};
+    std::size_t count=0;
+    for(std::size_t at=0;at<text.size();) {
+        const auto end=text.find(' ',at);
+        if(count==words.size())return 0;
+        words[count++]=text.substr(at,end==text.npos?text.size()-at:end-at);
+        if(end==text.npos)break;
+        at=end+1;
+    }
+    if(count<3)return 0;
+    const auto call=words[0]=="CQ"?words[count-2]:words[1];
+    if(call.size()<3||call.size()>12)return 0;
+    bool letter=false,digit=false;
+    std::uint32_t hash=2166136261u;
+    for(const char c:call) {
+        if(c>='A'&&c<='Z')letter=true;
+        else if(c>='0'&&c<='9')digit=true;
+        else if(c!='/')return 0;
+        hash=(hash^static_cast<unsigned char>(c))*16777619u;
+    }
+    return letter&&digit?(hash?hash:1):0;
+}
+
+// Remove decoded Gaussian FSK modulation, then estimate frequency separately
+// in nonoverlapping 320 ms intervals. Local coherent sums tolerate independent
+// interval phases. A bounded timing search uses the complete decoded waveform.
+// No transmitter, orbital model or simulated channel state enters this fit.
+struct TrackFit {FrequencyTrack track; double frequency=0,midpoint_samples=0;};
+std::optional<TrackFit> fit_track(std::span<const std::complex<float>> pcm,
+    std::span<const float> offsets,std::int64_t start,legacy::Config config,
+    std::string_view text,bool standard_grid) {
+    const auto caller=explicit_sender(text,standard_grid);
+    if(!caller)return {};
+    std::vector<std::complex<float>> source;
+    try {source=legacy::ftx_baseband(config.mode,text);}catch(const std::invalid_argument&) {return {};}
+    const bool ft4=config.mode==legacy::Mode::ft4;
+    const int period=ft4?384:1280, decimation=32,cells=80;
+    const int duration=static_cast<int>(source.size()), intervals=(duration-2*period)/(decimation*cells);
+    if(intervals<12)return {};
+    std::array<std::complex<double>,128> twiddle;
+    for(int j=0;j<128;++j)twiddle[j]=std::polar(1.,-tau*j/256);
+    struct Point {double t,f,weight,coherence;};
+    struct Candidate {double score=-1;std::vector<Point> points;};
+    auto evaluate=[&](std::int64_t at) {
+        Candidate result;
+        // Some CRC-valid decodes arrive before the final sync/ramp. Only the
+        // complete central intervals actually used below need be retained.
+        if(at<0||at+period+intervals*decimation*cells>static_cast<std::int64_t>(pcm.size()))return result;
+        result.score=0;
+        const auto step=std::polar(1.,-tau*config.carrier_hz/rate);
+        std::complex<double> carrier=std::polar(1.,-tau*config.carrier_hz*period/rate);
+        for(int block=0;block<intervals;++block) {
+            std::array<std::complex<double>,256> data{};
+            double energy=0;
+            for(int j=0;j<cells;++j) {
+                std::complex<double> sum{};
+                for(int k=0;k<decimation;++k) {
+                    const auto n=period+(block*cells+j)*decimation+k;
+                    sum+=std::complex<double>(pcm[static_cast<std::size_t>(at+n)])*
+                         std::conj(std::complex<double>(source[static_cast<std::size_t>(n)]))*carrier;
+                    carrier*=step;
+                }
+                data[j]=sum/double(decimation);energy+=std::norm(data[j]);
+            }
+            if(!(energy>1e-20))continue;
+            transform(data,twiddle);
+            std::array<double,65> power{};
+            int peak=0;
+            for(int bin=0;bin<65;++bin) {
+                power[bin]=std::norm(data[static_cast<std::size_t>((bin-32+256)%256)]);
+                if(power[bin]>power[peak])peak=bin;
+            }
+            const double coherence=power[peak]/(cells*energy);
+            result.score+=coherence;
+            if(peak==0||peak==64||coherence<.12)continue;
+            const double a=std::log(std::max(power[peak-1],1e-30));
+            const double b=std::log(std::max(power[peak],1e-30));
+            const double c=std::log(std::max(power[peak+1],1e-30));
+            const double denominator=a-2*b+c;
+            const double delta=denominator<0?std::clamp(.5*(a-c)/denominator,-.5,.5):0;
+            const auto center=period+(block*cells+cells/2)*decimation;
+            result.points.push_back({(center-.5*duration)/rate,
+                (peak-32+delta)*rate/(256.*decimation)+offsets[static_cast<std::size_t>(at+center)],
+                std::clamp(coherence/(1-coherence+1e-6),.1,30.),coherence});
+        }
+        return result;
+    };
+    Candidate best;std::int64_t best_start=start;
+    // Decoder alignments are approximate. Gaussian shaping makes a data-aided
+    // timing refinement necessary before interpreting tone slopes.
+    const int coarse=period/8;
+    for(int shift=-period/2;shift<=period/2;shift+=coarse) {
+        auto candidate=evaluate(start+shift);
+        if(candidate.score>best.score){best=std::move(candidate);best_start=start+shift;}
+    }
+    const auto origin=best_start;
+    for(int shift=-coarse;shift<=coarse;shift+=std::max(1,coarse/8)) {
+        auto candidate=evaluate(origin+shift);
+        if(candidate.score>best.score){best=std::move(candidate);best_start=origin+shift;}
+    }
+    auto& points=best.points;
+    if(points.size()<static_cast<std::size_t>(std::max(12,(intervals*4+4)/5))||
+       points.back().t-points.front().t<.8*(intervals-1)*cells*decimation/rate)return {};
+    struct Line {double intercept=0,slope=0,error=0,variance=0;};
+    auto regress=[](std::span<const Point> values) {
+        Line fit;double w=0,t=0,f=0;
+        for(auto p:values){w+=p.weight;t+=p.weight*p.t;f+=p.weight*p.f;}
+        t/=w;f/=w;double tf=0,tt=0;
+        for(auto p:values){tf+=p.weight*(p.t-t)*(p.f-f);tt+=p.weight*(p.t-t)*(p.t-t);}
+        fit.slope=tf/tt;fit.intercept=f-fit.slope*t;
+        for(auto p:values)fit.error+=p.weight*std::pow(p.f-fit.intercept-fit.slope*p.t,2);
+        fit.variance=fit.error/(std::max<std::size_t>(3,values.size())-2)/tt;
+        fit.error=std::sqrt(fit.error/w);return fit;
+    };
+    auto fit=regress(points);
+    // Isolated interfering intervals must not supply a measurement. Require
+    // the whole burst and its two disjoint halves to support the same slope.
+    const auto half=points.size()/2;
+    const auto first=regress(std::span<const Point>(points).first(half));
+    const auto second=regress(std::span<const Point>(points).subspan(half));
+    const double floor=ft4?.05:.01;
+    const double uncertainty=std::max(floor,std::sqrt(fit.variance));
+    if(!std::isfinite(fit.slope)||!std::isfinite(uncertainty)||uncertainty>(ft4?.4:.15)||
+       fit.error>(ft4?1.2:.7)||std::abs(first.slope-second.slope)>
+       std::max(ft4?.4:.15,3*std::sqrt(first.variance+second.variance)))return {};
+    double coherence=0;
+    for(auto point:points)coherence+=point.coherence;
+    coherence/=points.size();
+    TrackFit result;
+    result.track={fit.slope,uncertainty,10*std::log10(std::max(.01,(cells*coherence-1)/(1-coherence+1e-6))),
+                  points.back().t-points.front().t,caller};
+    result.frequency=config.carrier_hz+fit.intercept;
+    result.midpoint_samples=best_start+.5*duration;
+    return result;
+}
 
 class Spectrum {
     using Complex = std::complex<float>;
@@ -46,18 +204,7 @@ public:
         if(filled_!=fft_size)return;
         filled_=0;
         for(int i=0;i<fft_size;++i)data_[i]=frame_[i]*window_[i];
-        for(int i=1,j=0;i<fft_size;++i) {
-            int bit=fft_size>>1;
-            for(;j&bit;bit>>=1)j^=bit;
-            j^=bit;
-            if(i<j)std::swap(data_[i],data_[j]);
-        }
-        for(int len=2;len<=fft_size;len*=2)
-            for(int base=0;base<fft_size;base+=len)
-                for(int j=0;j<len/2;++j) {
-                    auto a=data_[base+j],b=data_[base+j+len/2]*twiddle_[j*(fft_size/len)];
-                    data_[base+j]=a+b;data_[base+j+len/2]=a-b;
-                }
+        transform(data_,twiddle_);
         constexpr int lo=39,hi=352; // 305–2750 Hz, typical voice passband
         std::array<float,hi-lo+1> floor{};
         for(int i=lo;i<=hi;++i)floor[i-lo]=std::norm(data_[i]);
@@ -191,6 +338,7 @@ struct Detector::Impl {
         double origin,offset,phase=0;
         int count=0, length;
         std::vector<float> offsets;
+        std::vector<std::complex<float>> received;
         legacy::FtxBrowser browser;
         Bank(Impl& owner,double start,double slope,double center,int duration)
             : origin(start),offset(-center*slope),length(duration),
@@ -208,12 +356,19 @@ struct Detector::Impl {
                                    -180.+20*(grid[0]-'A')+2*(grid[2]-'0')+1.,0};
                       }
                   }
-                  owner.emit({kind,origin+double(mid)/rate,config.carrier_hz+offsets[static_cast<std::size_t>(mid)],
-                              std::numeric_limits<double>::quiet_NaN(),qth});
-              },true) {offsets.reserve(bank_length);}
+                  Detection event{kind,origin+double(mid)/rate,config.carrier_hz+offsets[static_cast<std::size_t>(mid)],
+                              std::numeric_limits<double>::quiet_NaN(),qth};
+                  if(owner.already_seen(event))return;
+                  if(const auto fit=fit_track(received,offsets,start_sample,config,text,standard_grid)) {
+                      event.track=fit->track;event.audio_hz=fit->frequency;
+                      event.utc=origin+fit->midpoint_samples/rate;
+                  }
+                  owner.emit(event);
+              },true) {offsets.reserve(bank_length);received.reserve(bank_length);}
         void push(std::complex<float> z,double slope) {
             offsets.push_back(static_cast<float>(offset));
             auto v=z*std::polar(1.f,static_cast<float>(-phase));
+            received.push_back(v);
             phase=std::remainder(phase+tau*(offset+.5*slope/rate)/rate,tau);
             offset+=slope/rate;
             ++count;
@@ -234,11 +389,14 @@ struct Detector::Impl {
         input_rate=0;input_count=0;mix_phase=0;banks_started=false;analytic.reset();spectrum.reset();recent.clear();
         for(auto& bank:banks)bank.reset();
     }
+    bool already_seen(const Detection& d) const {
+        return std::any_of(recent.begin(),recent.end(),[&](auto old) {
+            return old.kind==d.kind&&std::abs(old.utc-d.utc)<1.0&&std::abs(old.audio_hz-d.audio_hz)<20.;
+        });
+    }
     void emit(Detection d) {
         while(!recent.empty()&&d.utc-recent.front().utc>40)recent.pop_front();
-        if(std::any_of(recent.begin(),recent.end(),[&](auto old) {
-            return old.kind==d.kind&&std::abs(old.utc-d.utc)<1.0&&std::abs(old.audio_hz-d.audio_hz)<20.;
-        }))return;
+        if(already_seen(d))return;
         recent.push_back(d);
         if(recent.size()>256)recent.pop_front();
         if(output&&output->size()<256)output->push_back(d);

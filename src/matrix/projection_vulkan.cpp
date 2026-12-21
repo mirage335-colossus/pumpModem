@@ -234,7 +234,7 @@ struct ProjectionSession {
     std::unique_ptr<vk::Buffer> input;
     std::unique_ptr<vk::Buffer> temporary;
     std::unique_ptr<vk::FftPlan> plan;
-    std::array<std::unique_ptr<vk::FftPlan>,11> mfsk_plans;
+    std::array<std::array<std::unique_ptr<vk::FftPlan>,11>,2> mfsk_plans;
     std::unique_ptr<LongPowerSession> long_power;
     std::unique_ptr<LongDiffuseSession> long_diffuse;
     std::size_t maximum_charged_bytes = 0;
@@ -263,13 +263,13 @@ struct ProjectionSession {
         const auto capacity = rows * batch_capacity / fft_bins;
         for (std::size_t first = 0; first < count; first += capacity) {
             const auto active = std::min(capacity, count - first);
-            const auto padded = fft_bins == mfsk_bins ? std::bit_ceil(active) : capacity;
+            const auto padded = fft_bins != rows ? std::bit_ceil(active) : capacity;
             if (!plan && fft_bins == rows)
                 plan = context.make_plan(rows,batch_capacity,false,*input,*temporary,{},true);
             auto* fft = plan.get();
-            if (fft_bins == mfsk_bins) {
-                auto& selected = mfsk_plans[std::countr_zero(padded)];
-                if (!selected) selected = context.make_plan(mfsk_bins,padded,false,*input,*temporary,{},true);
+            if (fft_bins != rows) {
+                auto& selected = mfsk_plans[fft_bins == 512][std::countr_zero(padded)];
+                if (!selected) selected = context.make_plan(fft_bins,padded,false,*input,*temporary,{},true);
                 fft = selected.get();
             }
             std::copy_n(apertures.data() + first * fft_bins, active * fft_bins, mapped);
@@ -407,8 +407,8 @@ bool ProjectionDevice::project(std::span<Sample> apertures, std::string& route_d
                                unsigned fft_bins) {
     route_device.clear();
     error.clear();
-    if ((fft_bins != rows && fft_bins != mfsk_bins) || apertures.empty() || apertures.size() % fft_bins != 0) {
-        error = "Matrix Vulkan projection requires nonempty whole 1024-bin or 256-bin apertures";
+    if ((fft_bins != rows && fft_bins != mfsk_bins && fft_bins != 512) || apertures.empty() || apertures.size() % fft_bins != 0) {
+        error = "Matrix Vulkan projection requires nonempty whole 1024-bin, 512-bin or 256-bin apertures";
         return false;
     }
     std::lock_guard lock(impl_->project_mutex);
@@ -462,7 +462,8 @@ struct ProjectionPool::Impl {
         std::array<std::uint8_t, 16> uuid;
         std::string name;
         std::optional<execution::PciAddress> pci_address;
-        double seconds_per_batch = 0., mfsk_seconds_per_batch = 0.;
+        double seconds_per_batch = 0.;
+        std::array<double, 2> mfsk_seconds_per_batch{};
         std::array<double, rolling_route_count> long_seconds_per_checkpoint{};
         std::array<bool, rolling_route_count> long_failed{};
     };
@@ -610,8 +611,8 @@ bool ProjectionPool::project(std::span<Sample> apertures, std::string& route_dev
     assignments.clear();
     route_device.clear();
     error.clear();
-    if (!coordinators || (fft_bins != rows && fft_bins != mfsk_bins) || apertures.empty() || apertures.size() % fft_bins != 0) {
-        error = "Matrix Vulkan projection needs a coordinator and whole 1024-bin or 256-bin apertures";
+    if (!coordinators || (fft_bins != rows && fft_bins != mfsk_bins && fft_bins != 512) || apertures.empty() || apertures.size() % fft_bins != 0) {
+        error = "Matrix Vulkan projection needs a coordinator and whole 1024-bin, 512-bin or 256-bin apertures";
         return false;
     }
     auto& state = *impl_;
@@ -645,10 +646,10 @@ bool ProjectionPool::project(std::span<Sample> apertures, std::string& route_dev
     for (unsigned i = 0; i < state.active; ++i)
         if (route & (1u << i)) shards[width++].adapter = i;
     const auto rate = [&](unsigned i) {
-        const auto measured = fft_bins == mfsk_bins ? state.adapters[shards[i].adapter].mfsk_seconds_per_batch :
+        const auto measured = fft_bins != rows ? state.adapters[shards[i].adapter].mfsk_seconds_per_batch[fft_bins == 512] :
             state.adapters[shards[i].adapter].seconds_per_batch;
         if (measured > 0.) return measured;
-        const auto first = fft_bins == mfsk_bins ? state.adapters[0].mfsk_seconds_per_batch : state.adapters[0].seconds_per_batch;
+        const auto first = fft_bins != rows ? state.adapters[0].mfsk_seconds_per_batch[fft_bins == 512] : state.adapters[0].seconds_per_batch;
         return first > 0. ? first : 1.;
     };
     // Keep whole VkFFT batches together to avoid padding additional FFT
@@ -730,7 +731,7 @@ bool ProjectionPool::project(std::span<Sample> apertures, std::string& route_dev
     for (unsigned i = 0; i < width; ++i) {
         const auto& shard = shards[i];
         auto& adapter = state.adapters[shard.adapter];
-        auto& seconds = fft_bins == mfsk_bins ? adapter.mfsk_seconds_per_batch : adapter.seconds_per_batch;
+        auto& seconds = fft_bins != rows ? adapter.mfsk_seconds_per_batch[fft_bins == 512] : adapter.seconds_per_batch;
         seconds = update(seconds, shard.seconds / shard.batches);
         assignments.push_back({adapter.uuid, adapter.name, shard.apertures.size() / fft_bins, shard.seconds,
                                adapter.pci_address});

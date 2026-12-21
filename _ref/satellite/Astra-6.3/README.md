@@ -20,6 +20,8 @@ This collection studies a transparent linear frequency converter in space. Two s
 
 ## Passive simulation and location uncertainty
 
+**20 December follow-up.** [Matched tone spacing](matched-spacing.md) compares the 64-position coded receiver with the wider alphabet under the same assumptions. [Receiver temperature and two-leg noise](thermal-model.md) replaces the common 500 K assumption in both planning and synthetic traffic. [Frequency slopes from FT audio](ft-slope.md) and [learning a listening correction from other stations](relay-slope-tracking.md) separate burst measurements from a forecast tested on later passes. Earlier results below describe their original model versions.
+
 The [spacing, grid and correction study](spacing-grids-and-corrections.md) compares native receiver costs at two tone spacings, checks how decoded stations reach the map, and tests automatic beacon learning against a later pass with and without a station error.
 
 The [Cedar Park reception study](cedar-park-reception.md) separates reported activity, simulated coverage, received level and actual FT4/FT8 decoding. It compares identical schedules and tests blind drift recovery. The [regional search update](region-replay-update.md) compares 5 and 250 mile replays, including misses, power-only observations, whole bursts within the filter and achieved processing speed. The [offline location catalog](place-catalog.md) explains the map presets, editable filter and coordinate limits.

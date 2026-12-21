@@ -2193,7 +2193,8 @@ RF dwell calendar. It considers one-cell alternatives, then compares
 coded MFSK at each eligible cadence. The entered reserve remains a
 minimum. Explicit waveforms, Sub9, wide IF, automatic receiver tuning,
 experimental daily motion and unsupported channel declarations keep
-their dedicated paths.
+their dedicated paths. The table below describes the original 62.5 Hz
+and 125 Hz coded spacing families.
 
 | Symbols/s | Time on one keyed selection | 16 ms looks | Projection step | Acquisition step |
 |---:|---:|---:|---:|---:|
@@ -2202,11 +2203,24 @@ their dedicated paths.
 | 15.625 | 64 ms | 4 | 8 ms | 8 ms |
 | 6.25 | 160 ms | 10 | 8 ms | 16 ms |
 
+Satellite Auto also opts into a **31.25 Hz, 64-position** candidate
+on non-hopping HF Best links. The native planner also supports this
+comparison with spread off. Ordinary Console Auto retains its existing
+choices. These additional profiles use 32 ms looks. One, two, four,
+five and ten looks give 31.25, 15.625, 7.8125, 6.25 and 3.125 Bd.
+Longer holds can use 20, 40, 80 or 160 looks. The projection step is
+8 ms with one look, 16 ms with two through ten, and 32 ms above ten.
+Acquisition steps by one projection below ten looks and a tenth of a
+symbol thereafter. The longer observation separates adjacent tones.
+It also halves the maximum symbol rate. The
+[matched study](../_ref/satellite/Astra-6.3/matched-spacing.md) describes
+the search, trade-offs and current qualification limits.
+
 For each rate, try whole copy counts from 1 through 256. Keep the
 shortest scheduled ten-bit word among qualifying preferred rates,
 breaking ties by emitted energy then faster cadence. An already
 preferred reference only changes for a lower cost in **both** measures.
-When necessary, try 320, 640, 1,280 and 2,560 ms per selection in
+For the original families, when necessary try 320, 640, 1,280 and 2,560 ms per selection in
 that order, with 16 ms projection steps and ten starts per symbol.
 Each symbol must still fit the selected dwell. Delay, Doppler, guard
 bands, clock uncertainty and the cost of the complete search constrain
@@ -2234,8 +2248,8 @@ the receiver keeps spectral history and only the raw overlap needed
 for the next projection.
 
 **Coded MFSK.** Each symbol carries one independently permuted
-label on 32 positions spaced by 62.5 Hz, or 16 spaced by 125 Hz on wider
-compatible channels. A keyed shuffle interleaves copies of 32 label
+label on 64 positions spaced by 31.25 Hz, 32 spaced by 62.5 Hz or 16
+spaced by 125 Hz on wider compatible channels. A keyed shuffle interleaves copies of 32 label
 equations over the 1,024 possible words. Every occurrence has its own
 frequency permutation. Adjacent symbols may coincide naturally. There
 is no repeating pair, per-symbol oscillator reset, filler or extra gap.
@@ -2337,7 +2351,12 @@ measurement placement. Radio filters, keying transients and amplifier
 distortion require measurement at the transmitter output.
 
 **Receiver.** On the 8 kHz IQ stream the native CPU projects 128 samples
-coherently at a time on a 256-point FFT. Overlapping start hypotheses share
+coherently at a time on a 256-point FFT for the original coded families.
+The 64-position receiver projects 256 samples on a 512-point FFT. Its
+frequency step is 15.625 Hz. The half-bin and guarded search boundaries
+are therefore 7.8125 and 15.625 Hz. The full ±19 bins reach ±296.875 Hz.
+A wider required search excludes that candidate. The numerical examples
+below use the original 16 ms family unless otherwise indicated. Overlapping start hypotheses share
 projections. A single symbol sum uses disjoint looks of one timing
 phase. The narrow search considers adding complex coefficients before
 squaring when carrier uncertainty spans at most half a cycle from the
@@ -2380,12 +2399,12 @@ choices and displaced a useful weak-signal FHSS prediction, so those
 links retain the original single window and prediction retry.
 After admission, the receiver aligns the
 interior spectra of each decoded symbol and reports the aggregate peak
-in 31.25 Hz steps. A required GPU search reports unavailable for coded
+in 31.25 Hz steps (15.625 Hz for 64 positions). A required GPU search reports unavailable for coded
 MFSK. Automatic can use Vulkan projection and CPU scoring.
 
 **FHSS obstruction tolerance.** During both acquisition and tracking,
-the coded MFSK receiver normalizes the 128 complex samples in each
-16 ms look to unit RMS before the FFT. This bounds each look's contribution
+the coded MFSK receiver normalizes the 128 or 256 complex samples in each
+look to unit RMS before the FFT. This bounds each look's contribution
 to the sliding power or complex sum. It preserves phase within the look.
 An empty look contributes zero. A completely attenuated hop that still
 contains ordinary background noise can contribute noise.
@@ -5426,7 +5445,7 @@ generate the pilots and beacon from bounded batches of host-encoded APSK
 records in the existing channel model buffer. The simulator
 reports render routing separately from receiver compute. Hopping and
 unsupported channel effects use CPU rendering. With or without hopping,
-the coded MFSK receiver can batch zero-padded 256-bin short-look FFTs on
+the coded MFSK receiver can batch zero-padded 256-bin or 512-bin FFTs on
 Vulkan. Automatic compares elapsed projection time including packing,
 transfer and ordered host processing. Power history, measured interference
 rejection, word scoring and physical quiet decisions stay on the CPU.
@@ -5730,11 +5749,11 @@ Software rendering establishes neither physical GPU throughput nor utilization.
 For 8 kHz coded MFSK, a strong carrier can leak into DATA projections.
 The old Blackman window reduced sidelobes but still weighted DATA according
 to the fading pilots. The receiver now fits cubic complex envelopes around
-−1250, +1250 and +1500 Hz in each 16 ms look. It subtracts the fitted
+−1250, +1250 and +1500 Hz in each 16 or 32 ms look. It subtracts the fitted
 components and normalizes the residual before combining looks. The
 subtraction fades in as a measured guard bin rises from 1/16 to 1/8 of
-look power. The full DATA search must end at least three 31.25 Hz bins
-inside the pilot frequency. Wider searches lack this protection. The fit
+look power. The full DATA search must end at least three FFT bins
+inside the pilot frequency (31.25 or 15.625 Hz per bin). Wider searches lack this protection. The fit
 needs no decoded beacon, transmitter settings or change to the DATA calendar.
 
 The short 32 kHz FSK grid uses the same cubic fit on 512

@@ -10,9 +10,6 @@
 
 namespace datapump::gui::matrix_ui {
 namespace {
-double leg_loss(double hz,const satellite::Position& p) {
-    return satellite::path_loss_db(hz,p.range_km,p.elevation_deg);
-}
 matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::Waveform> waveform={}) {
     // A full Auto search costs roughly a millisecond on the desktop. Forecasts
     // and moving readouts revisit the same conservative bins many times. Only
@@ -45,14 +42,9 @@ double satellite_cn0(const satellite::Mode& mode,const satellite::Position& up,
     // output one-for-one, stronger ones cannot take the entire transponder.
     const bool geo=mode.norad==43700;
     const double reference_dbw=geo?10*std::log10(5.)+21:10*std::log10(40.);
-    const double reference=reference_dbw-satellite::free_space_loss_db(mode.uplink_hz,geo?38000:1000)-3;
-    const double received=10*std::log10(settings.watts)+settings.gain_db-leg_loss(mode.uplink_hz,up);
-    const double signal_dbw=(geo?-10.:-20.)+std::min(0.,received-reference);
-    const double uplink=received-30+228.6; // Illustrative spacecraft G/T = -30 dB/K.
-    const double downlink=signal_dbw-leg_loss(mode.downlink_hz,down)+
-                          settings.gain_db-10*std::log10(500.)+228.6;
-    // Add the independent uplink and downlink noise-to-carrier densities.
-    return std::min(uplink,downlink)-10*std::log10(1+std::pow(10.,-std::abs(uplink-downlink)/10));
+    const satellite::RelaySignal signal{10*std::log10(settings.watts)+settings.gain_db,
+                                       reference_dbw,geo?38000.:1000.,geo?-10.:-20.};
+    return satellite::relay_budget(mode,up,down,signal,settings.gain_db,settings.noise).cn0_db_hz;
 }
 double satellite_airtime(const matrix::Profile& p,std::size_t payload_words,unsigned repeats,
                          unsigned quiet_slots,std::uint64_t first_ordinal) {
@@ -82,6 +74,7 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
     in.nominal_rf_shift_hz=in.shift_hz;
     in.shift_oscillator="ic-7100";
     in.spread="hf-best";
+    in.allow_dense_mfsk=true;
     result.plan=cached_plan(in);
     if(result.plan.fits) {
         const auto& p=result.plan.profile;

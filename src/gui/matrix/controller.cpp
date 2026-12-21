@@ -731,6 +731,7 @@ struct Controller::Impl {
     struct SatelliteLink {
         double carrier, gain, watts, margin;
         std::optional<double> loss;
+        std::string noise;
         bool operator==(const SatelliteLink&) const = default;
     };
     std::optional<SatelliteLink> satellite_attempt;
@@ -1608,7 +1609,7 @@ struct Controller::Impl {
         }
         return runs;
     }
-    static datapump::matrix::LinkInputs link_inputs(const launch_command::MatrixLinkPatch& settings) {
+    datapump::matrix::LinkInputs link_inputs(const launch_command::MatrixLinkPatch& settings) const {
         if(!settings.transmit_power||!settings.path_loss_db||!settings.noise_dbm_hz||!settings.reserve_db||
            !settings.shift_hz||!settings.baseband_oscillator||!settings.shift_oscillator||!settings.spread)
             throw std::invalid_argument("Matrix link declaration is incomplete");
@@ -1627,6 +1628,10 @@ struct Controller::Impl {
         if(inputs.fhss.mode==datapump::matrix::FhssMode::list&&inputs.fhss.shifts_hz.empty())
             throw std::invalid_argument("Enter RF Shift frequencies on the FHSS tab and choose Apply list.");
         if(settings.carrier)inputs.carrier_hz=settings.carrier->hz;
+        // The active radio and the pass forecast must compare the same
+        // alphabet choices. Do not change restored Console declarations.
+        inputs.allow_dense_mfsk=satellite_attempt&&satellite_attempt->loss&&
+            inputs.carrier_hz==satellite_attempt->carrier;
         if(settings.receive_tuned_rf_error_hz&&*settings.receive_tuned_rf_error_hz!=0.)
             inputs.receive_tuned_rf_error_hz=settings.receive_tuned_rf_error_hz;
         if(settings.if_frequency_hz&&*settings.if_frequency_hz!=0.) {
@@ -1742,8 +1747,8 @@ struct Controller::Impl {
         fields[index(Field::matrix_link_status)].text=std::move(link_feedback_result);
         ++revision;
     }
-    static datapump::matrix::LinkPlan plan_for(const launch_command::MatrixLinkPatch& settings,
-                                               datapump::matrix::Profile profile) {
+    datapump::matrix::LinkPlan plan_for(const launch_command::MatrixLinkPatch& settings,
+                                        datapump::matrix::Profile profile) const {
         return datapump::matrix::plan_link(link_inputs(settings),profile,
             waveform_choice(settings.waveform.value_or("auto")));
     }
@@ -1911,7 +1916,7 @@ struct Controller::Impl {
                         <<" s per tone\n";
                 if(plan.profile.coded_mfsk) {
                     const auto symbol_ms=1000.*plan.profile.tone_samples()/plan.profile.iq_rate_hz();
-                    const auto look_ms=1000.*datapump::matrix::Profile::mfsk_look_samples/
+                    const auto look_ms=1000.*plan.profile.mfsk_base_look_samples()/
                         plan.profile.iq_rate_hz();
                     display<<plan.profile.tone_count()<<" symbols · "
                         <<launch_command::format_number(symbol_ms)<<" ms each · ";
@@ -3777,7 +3782,7 @@ void Controller::load_link_settings(const launch_command::MatrixLinkPatch& patch
     if(settings.if_frequency_hz&&*settings.if_frequency_hz!=0.&&!settings.if_oscillator)
         settings.if_oscillator=impl_->fields[index(Field::matrix_link_if_oscillator)].selected;
     const auto shifts=settings.fhss_list?fhss::parse_matrix_list(*settings.fhss_list):std::vector<double>{};
-    const auto plan=Impl::plan_for(settings,impl_->configured_profile());
+    const auto plan=impl_->plan_for(settings,impl_->configured_profile());
     if(!plan.fits)throw std::invalid_argument(plan.limit);
     const auto imported_clock=clock_sync::parse(settings.clock_sync.value_or("default"));
     const auto imported_audio=settings.audio_error.value_or("default");
@@ -3952,7 +3957,8 @@ void Controller::update_satellite(bool visible) {
             return value;
         };
         request=Impl::SatelliteLink{*desired,choice(Field::satellite_gain),
-            choice(Field::satellite_power),choice(Field::satellite_margin),p.satellites.path_loss()};
+            choice(Field::satellite_power),choice(Field::satellite_margin),p.satellites.path_loss(),
+            p.fields[index(Field::satellite_noise)].selected};
     }
     if(request==p.satellite_attempt&&(!p.satellite_carrier||desired))return;
     // Preserve continuous live acquisition. A changing slant range still
@@ -4702,7 +4708,7 @@ void Controller::select(Field field,std::string value) {
                     throw std::invalid_argument("The current long-tone hold cannot be divided into that many supported visits. Change the cells per tone visit first.");
             }
             if(impl_->accepted_link_settings.fhss) {
-                const auto inputs=Impl::link_inputs(impl_->accepted_link_settings);
+                const auto inputs=impl_->link_inputs(impl_->accepted_link_settings);
                 inputs.apply_channel(proposed);
                 datapump::matrix::configure_fhss(proposed,inputs.fhss,
                     inputs.transmit_dbm-inputs.path_loss_db-inputs.noise_dbm_hz,inputs.spread);
@@ -5173,7 +5179,7 @@ void Controller::activate(Command command) {
             search.long_carrier_wander_hz=0.;
         }
         const auto maximum_radius=profile.coded_mfsk&&search.wide_offset_guard_hz>0?
-            datapump::matrix::Profile::mfsk_bin_hz*datapump::matrix::Profile::mfsk_max_side_bins:31.25;
+            profile.mfsk_frequency_bin_hz()*datapump::matrix::Profile::mfsk_max_side_bins:31.25;
         if(!std::isfinite(search.carrier_radius_hz)||search.carrier_radius_hz<0||search.carrier_radius_hz>maximum_radius) {
             impl_->fields[index(Field::matrix_status)].text="Carrier search radius must be from 0 through "+
                 launch_command::format_number(maximum_radius)+" Hz";
@@ -5292,7 +5298,7 @@ void Controller::activate(Command command) {
         if(declared) {
             try {
                 const auto plan=pass?pass->link.plan:impl_->applied_link?*impl_->applied_link:
-                    Impl::plan_for(impl_->accepted_link_settings,profile);
+                    impl_->plan_for(impl_->accepted_link_settings,profile);
                 datapump::matrix::apply_declared_simulation(simulation,plan,pass||model!="stationary");
                 simulation.automatic_tuning=plan.requires_automatic_tuning;
                 if(!pass&&model=="restart") {

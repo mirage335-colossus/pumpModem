@@ -260,6 +260,7 @@ struct Profile {
     Fhss fhss{};
     static constexpr unsigned mfsk_look_samples = 128;
     static constexpr std::array mfsk_lengths{1u, 2u, 4u, 10u, 20u, 40u, 80u, 160u};
+    static constexpr std::array mfsk_dense_lengths{1u, 2u, 4u, 5u, 10u, 20u, 40u, 80u, 160u};
     // At 8 kHz each short look is padded to twice its length for the FFT.
     static constexpr double mfsk_bin_hz = 8000. / (2 * mfsk_look_samples);
     static constexpr unsigned mfsk_standard_side_bins = 16;
@@ -268,13 +269,18 @@ struct Profile {
     static constexpr unsigned mfsk_max_side_bins = 19;
     static_assert(mfsk_max_side_bins * mfsk_bin_hz + 1050. <= wide_offset_iq_edge_hz);
     static constexpr unsigned mfsk_clock_trials = 9;
-    // One keyed placement spans whole 16 ms FFT intervals. Ten is the
-    // original 6.25-symbol/s wire format.
+    // One keyed placement spans whole FFT looks. The 62.5/125 Hz
+    // lattices use 16 ms, the 31.25 Hz lattice 32 ms. Ten 16 ms looks
+    // retain the original 6.25-symbol/s wire format.
     bool coded_mfsk = false;
     unsigned mfsk_looks = 10;
+    constexpr unsigned mfsk_base_look_samples() const {
+        return waveform == Waveform::mid_15_31 ? 256u : mfsk_look_samples;
+    }
+    constexpr double mfsk_frequency_bin_hz() const { return 8000. / (2 * mfsk_base_look_samples()); }
     constexpr unsigned mfsk_projection_step() const {
-        return mfsk_looks == 1 ? mfsk_look_samples / 4 :
-               mfsk_looks <= 10 ? mfsk_look_samples / 2 : mfsk_look_samples;
+        return mfsk_looks == 1 ? mfsk_base_look_samples() / 4 :
+               mfsk_looks <= 10 ? mfsk_base_look_samples() / 2 : mfsk_base_look_samples();
     }
     // Short words incur less than an eighth of a projection step of
     // displacement even at full clock error. Charge that error directly.
@@ -442,7 +448,7 @@ struct Profile {
     }
     constexpr std::size_t tone_count() const { return symbols * std::size_t(copies); }
     constexpr std::size_t tone_samples() const {
-        return coded_mfsk ? std::size_t(mfsk_looks) * mfsk_look_samples : cell_samples * std::size_t(cells_per_tone);
+        return coded_mfsk ? std::size_t(mfsk_looks) * mfsk_base_look_samples() : cell_samples * std::size_t(cells_per_tone);
     }
     // Illustrated RF hops use the guarded renderer. Rolling holds retain their
     // checkpoint geometry.
@@ -632,7 +638,7 @@ struct Profile {
     constexpr unsigned acquisition_step_samples() const {
         if (sub9()) return 8;
         if (coded_mfsk)
-            return mfsk_looks < 10 ? mfsk_projection_step() : mfsk_look_samples * (mfsk_looks / 10);
+            return mfsk_looks < 10 ? mfsk_projection_step() : mfsk_base_look_samples() * (mfsk_looks / 10);
         return long_tone_energy() ? rolling_checkpoint_cells() * long_checkpoint_factor() * cell_samples : cell_samples / 8;
     }
     constexpr unsigned short_ssb_confirmation_starts() const {
@@ -731,7 +737,7 @@ struct Schedule {
 namespace detail {
 struct MfskCode {
     struct Placement {
-        std::array<std::uint8_t, symbols> position{};
+        std::array<std::uint8_t, 64> position{};
         std::uint8_t symbol{};
         std::uint16_t fhss_channel{};
         std::uint32_t offset{};

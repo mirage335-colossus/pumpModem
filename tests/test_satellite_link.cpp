@@ -26,7 +26,7 @@ void budget() {
     const auto& rs=mode(44909);
     const auto reference=path(1000,45),distant=path(2000,45),horizon=path(2000,0);
     const auto x=satellite_cn0(rs,reference,reference,{});
-    check(std::abs(x-33.38)<.01,"LEO reference budget or RF units changed");
+    check(std::abs(x-30.87462)<.0001,"LEO thermal budget or RF units changed");
     const auto weak=satellite_cn0(rs,distant,reference,{});
     check(std::abs((x-weak)-6.0206)<.001,"unsaturated uplink failed to track inverse-square power");
     check(std::abs(satellite_cn0(rs,reference,reference,{10})-weak)<1.e-9,
@@ -42,7 +42,56 @@ void budget() {
     const auto unavailable=satellite_link(rs,reference,horizon,{});
     check(!unavailable.plan.fits&&!unavailable.ten_seconds,"unavailable path quoted as usable");
     const auto geo=path(38000,30);
-    check(std::abs(satellite_cn0(mode(43700),geo,geo,{})+27.82)<.01,"microwave transfer reference");
+    check(std::abs(satellite_cn0(mode(43700),geo,geo,{})+29.92)<.03,"microwave transfer reference");
+}
+void thermal() {
+    using namespace satellite;
+    check(std::abs(receiver_noise_kelvin(0,3)-(std::pow(10.,.3)-1)*290)<1e-9,
+          "passive feeder emission has the wrong reference plane");
+    check(std::abs(receiver_noise_kelvin(3,0)-(std::pow(10.,.3)-1)*290)<1e-9,
+          "noise figure to temperature conversion");
+    check(std::abs(combine_cn0_db_hz(40,40)-(40-10*std::log10(2.)))<1e-10,
+          "independent equal relay noises were not combined in linear units");
+    const auto& rs=mode(44909);
+    const auto quiet=noise_budget(rs,45,1300,NoiseEnvironment::quiet);
+    const auto normal=noise_budget(rs,45,1300,NoiseEnvironment::typical);
+    const auto noisy=noise_budget(rs,45,1300,NoiseEnvironment::noisy);
+    check(std::abs(normal.ground_system_kelvin-890.03953)<.001&&
+          std::abs(normal.spacecraft_system_kelvin-833.49394)<.001,
+          "documented receiver/spacecraft thermal reference changed");
+    check(normal.ground_system_kelvin==normal.ground_antenna_kelvin+normal.ground_receiver_kelvin&&
+          quiet.ground_system_kelvin<normal.ground_system_kelvin&&
+          normal.ground_system_kelvin<noisy.ground_system_kelvin,
+          "environment noise or reference plane missing");
+    check(quiet.spacecraft_system_kelvin==noisy.spacecraft_system_kelvin,
+          "listener environment changed the spacecraft footprint noise");
+    const auto vhf=noise_budget(mode(43803),45,600);
+    const auto hf=noise_budget(mode(7530),45,1450);
+    check(hf.ground_system_kelvin>10*vhf.ground_system_kelvin&&
+          vhf.ground_system_kelvin>normal.ground_system_kelvin,
+          "HF/VHF/UHF antenna temperatures collapsed to one value");
+    check(noise_budget(rs,45,600).spacecraft_system_kelvin>
+          noise_budget(rs,45,2000).spacecraft_system_kelvin,
+          "spacecraft Earth filling omitted altitude");
+    const auto p=path(1000,45);
+    const RelaySignal signal{10*std::log10(40.),10*std::log10(40.),1000,-20};
+    const auto a=relay_budget(rs,p,p,signal,0,NoiseEnvironment::quiet);
+    const auto b=relay_budget(rs,p,p,signal,0,NoiseEnvironment::noisy);
+    check(a.cn0_db_hz>b.cn0_db_hz&&a.carrier_eirp_dbw==b.carrier_eirp_dbw&&
+          a.uplink_cn0_db_hz==b.uplink_cn0_db_hz,
+          "ground noise changed transfer gain or uplink noise");
+    const auto high=relay_budget(rs,p,p,signal,100);
+    check(high.cn0_db_hz<=high.uplink_cn0_db_hz&&
+          high.uplink_cn0_db_hz-high.cn0_db_hz<.001,
+          "receive gain escaped forwarded spacecraft noise");
+    auto overdriven=signal;
+    overdriven.uplink_eirp_dbw+=40;
+    const auto close=relay_budget(rs,path(100,90),p,overdriven);
+    check(close.carrier_eirp_dbw==signal.reference_downlink_eirp_dbw&&
+          close.uplink_cn0_db_hz>high.uplink_cn0_db_hz,
+          "strong/close uplink escaped its assumed per-carrier EIRP cap");
+    check(!std::isfinite(relay_budget(rs,path(INFINITY,45),p,signal).cn0_db_hz),
+          "nonfinite range produced a usable thermal link");
 }
 void planning() {
     const auto& rs=mode(44909);
@@ -78,11 +127,21 @@ void waveform_tradeoff() {
     const auto rx=*orbit.at(1797778980.,{27.5129,-97.8187,0});
     const auto link=satellite_link(rs,tx,rx,{});
     const auto& p=link.plan.profile;
-    check(link.plan.fits&&p.coded_mfsk&&p.position_count()==32&&p.tone_spacing_hz()==62.5&&
-          p.fsk_rate_hz()==6.25&&std::abs(link.ten_seconds-81.92)<.001,
-          "strong RS-44 Auto quote lost its faster supported profile");
+    check(link.plan.fits&&p.coded_mfsk&&p.position_count()==64&&p.tone_spacing_hz()==31.25&&
+          p.fsk_rate_hz()==3.125&&std::abs(link.ten_seconds-266.24)<.001&&
+          std::abs(link.cn0_db_hz-26.8142)<.001&&link.plan.margin_db>=13,
+          "RS-44 Auto quote lost its denser qualified profile");
+    const auto stronger=satellite_link(rs,tx,rx,{40,3,13});
+    const auto& fast=stronger.plan.profile;
+    check(stronger.plan.fits&&stronger.plan.margin_db>=13&&fast.coded_mfsk&&
+          fast.position_count()==64&&fast.tone_spacing_hz()==31.25&&fast.fsk_rate_hz()==6.25&&
+          std::abs(stronger.ten_seconds-40.96)<.001,"lost faster five-look RS-44 forecast");
+    const auto wider=satellite_link(rs,tx,rx,{40,6,13});
+    check(wider.plan.fits&&wider.plan.margin_db>=13&&wider.plan.profile.position_count()==32&&
+          wider.plan.profile.tone_spacing_hz()==62.5&&wider.plan.profile.fsk_rate_hz()==15.625&&
+          std::abs(wider.ten_seconds-16.384)<.001,"forced narrower spacing on a faster wide path");
     const auto alternate=satellite_15hz_seconds(link);
-    check(alternate&&std::abs(*alternate-262.144)<.001&&
+    check(alternate&&std::abs(*alternate-786.432)<.001&&
           satellite_link(rs,tx,rx,{}).ten_seconds==link.ten_seconds,"comparison polluted Auto cache");
     check(!satellite_15hz_seconds(satellite_link(rs,tx,path(1000,0),{})),
           "alternative advertised without a shared path");
@@ -91,6 +150,7 @@ void waveform_tradeoff() {
 int main() {
     try {
         budget();
+        thermal();
         planning();
         waveform_tradeoff();
         std::cout<<"Satellite link checks passed\n";

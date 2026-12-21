@@ -2554,13 +2554,79 @@ void check_coded_mfsk_wire(const datapump::Crypto& key) {
         for (std::size_t b = a + 1; b < signatures.size(); ++b)
             require(signatures[a] != signatures[b],
                     "Coded MFSK wire scheduling did not distinguish two symbol cadences");
-    for (const unsigned invalid_looks : {0u, 3u, 161u}) {
+    for (const unsigned invalid_looks : {0u, 3u, 5u, 161u}) {
         auto invalid = profile;
         invalid.mfsk_looks = invalid_looks;
         try { invalid.validate(); }
         catch (const std::invalid_argument&) { continue; }
         throw std::runtime_error("Coded MFSK accepted an unsupported number of coherent FFT looks");
     }
+}
+
+void check_denser_mfsk_wire(const datapump::Crypto& key) {
+    const Profile p{.copies = 2, .waveform = Waveform::mid_15_31, .coded_mfsk = true, .mfsk_looks = 1};
+    p.validate();
+    require(p.position_count() == 64 && p.tone_spacing_hz() == 31.25 &&
+            p.mfsk_base_look_samples() == 256 && p.mfsk_frequency_bin_hz() == 15.625 &&
+            p.fsk_rate_hz() == 31.25 && p.tone_samples() == 256,
+            "Denser MFSK did not retain its orthogonal 32 ms alphabet");
+    auto hopping = p;
+    hopping.fhss = {.mode = FhssMode::list, .dwell_ms = 1000, .shifts_hz = {1e6, 2e6, 3e6, 4e6}};
+    bool rejected = false;
+    try { hopping.validate(); }
+    catch (const std::invalid_argument&) { rejected = true; }
+    require(rejected, "64-position MFSK enabled an unsupported hopping predictor");
+    std::uint16_t mask{};
+    const auto compact = make_mfsk_code(p, key, 17, mask);
+    const auto expanded = make_schedule(p, key, 17);
+    for (std::size_t slot = 0; slot < compact.tones.size(); ++slot) {
+        const auto& placement = compact.tones[slot];
+        std::array<bool, 64> used{};
+        for (unsigned label = 0; label < 64; ++label) {
+            require(placement.position[label] < 64, "Denser MFSK position escaped its bounded alphabet");
+            used[placement.position[label]] = true;
+        }
+        require(std::ranges::all_of(used, [](bool x) { return x; }), "Denser MFSK lost a physical position");
+        std::array<unsigned, 64> counts{};
+        for (unsigned word = 0; word < words; ++word) {
+            const auto label = compact.labels[placement.symbol][word];
+            require(label < 64 && p.position_begin() + p.position_stride() * placement.position[label] ==
+                    expanded.tones[slot].position[word], "Denser MFSK compact and expanded schedules disagree");
+            ++counts[label];
+        }
+        require(std::ranges::all_of(counts, [](unsigned n) { return n == words / 64; }),
+                "Denser MFSK did not use its full balanced physical alphabet");
+    }
+    LinkInputs in{.transmit_dbm = 46.020599913279625, .path_loss_db = 196.020599913279625,
+        .noise_dbm_hz = -174., .reserve_db = 13., .shift_hz = 145950000.,
+        .shift_oscillator = "ic-7100", .spread = "hf-best", .carrier_slew_hz_per_second = 1.};
+    in.allow_dense_mfsk = true;
+    const auto plan = plan_link(in, {.address_mode = AddressMode::utc});
+    require(plan.fits && plan.profile.coded_mfsk && plan.profile.tone_spacing_hz() == 31.25 &&
+            plan.word_seconds <= 307.2 && plan.margin_db >= 13. && plan.estimated_receiver_work <= 1.,
+            "Auto did not admit the shorter qualified dense MFSK calendar");
+    auto overhead = in;
+    overhead.path_loss_db = 189.;
+    overhead.carrier_hz = 145965000.;
+    overhead.shift_hz = *overhead.carrier_hz - grid_center_hz;
+    overhead.nominal_rf_shift_hz = overhead.shift_hz;
+    const auto faster = plan_link(overhead, {.address_mode = AddressMode::utc});
+    require(faster.fits && faster.profile.tone_spacing_hz() == 31.25 &&
+            faster.profile.fsk_rate_hz() == 6.25 && faster.profile.mfsk_looks == 5 &&
+            faster.profile.copies == 4 && faster.word_seconds <= 20.48 &&
+            faster.margin_db >= overhead.reserve_db && faster.estimated_receiver_work <= 1.,
+            "Auto missed the matched five-look satellite DATA calendar");
+    auto broad = in;
+    broad.shift_hz = 435110000.;
+    const auto uhf = plan_link(broad, {.address_mode = AddressMode::utc});
+    require(uhf.profile.coded_mfsk && uhf.profile.tone_spacing_hz() == 62.5 &&
+            uhf.search.carrier_radius_hz >= 435. && uhf.profile.mfsk_base_look_samples() == 128,
+            "Auto clipped a UHF carrier search to obtain a denser alphabet");
+    broad = in;
+    broad.spread = "aurora-worst";
+    const auto aurora = plan_link(broad, {.address_mode = AddressMode::utc});
+    require(aurora.profile.tone_spacing_hz() >= 110. || !aurora.fits,
+            "Auto narrowed below the declared diffuse Doppler width");
 }
 
 } // namespace
@@ -2640,6 +2706,7 @@ int main() {
     check_observer_presets();
     check_fhss(key);
     check_coded_mfsk_wire(key);
+    check_denser_mfsk_wire(key);
     check_guarded_mfsk_aperture();
     check_low_band_auto();
     check_preferred_rates();

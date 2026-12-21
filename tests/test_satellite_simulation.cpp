@@ -135,12 +135,15 @@ void cedar_park_pass() {
           std::ranges::any_of(state.locations,[](const Detection& d) {
               return d.kind==Detection::ft8&&d.qth&&d.qth->latitude_deg==20.5&&d.qth->longitude_deg==-101.;
           }),"Cedar Park FT8 did not yield the sender's grid");
+    check(state.relay_tracks[0].samples()>=2&&state.relay_tracks[0].passes()==0&&
+          !state.relay_tracks[0].correction(state.utc),"single-pass audio lost tracks or changed forecasts");
     // At 01:04 UTC the next day the new FT8 sender is below its horizon.
     // It cannot be counted just because the receiver sees RS-44.
     SurveyScene missing(s,1797815040.);
     for(int i=0;i<30*8;++i)missing.step();
     const auto& other=missing.state().activity.at(0);
-    check(other.in_band_ft4==2&&other.below_minus20_db==1&&!other.in_band_ft8&&
+    // Both weak transmissions now fall below -20 dB at the modeled UHF Tsys.
+    check(other.in_band_ft4==2&&other.below_minus20_db==2&&!other.in_band_ft8&&
           !other.decoded_ft8,"incorrect visibility or weak-signal accounting");
     SurveyScene rotated(s,1797828720.);
     for(int i=0;i<300*8;++i)rotated.step();
@@ -173,6 +176,18 @@ void passive_learning() {
     const auto& orbit=s.orbits.at(mode.norad);
     check(direct_carrier(mode)&&!direct_carrier(catalog()[1])&&!direct_carrier(catalog()[2])&&
           !direct_carrier(catalog()[5])&&!direct_carrier(catalog()[7]),"ineligible reference accepted");
+    // The earlier 500 K fixture is about 2.5 dB quieter. Keep both the
+    // weaker 0 dBi control and the matched-SNR success/retirement checks.
+    for(double t:{1800138450.,1800145260.,1800183570.,1800190350.,1800226290.}) {
+        SurveyScene weak(s,t);
+        for(int i=0;i<30*8;++i)weak.step();
+        s.references=weak.state().references;
+        check(weak.state().adjustments.empty(),"insufficient weak beacon data authorized a correction");
+    }
+    check(s.references[0].passes==3&&s.references[0].samples.size()==23,
+          "weak beacon fixture changed its usable pass count");
+    s.references.clear();
+    s.gain_db=2.5;
     unsigned passes=0;
     for(double t:{1800138450.,1800145260.,1800183570.,1800190350.,1800226290.}) {
         check(listening_reference(mode,orbit,s.site,t)&&!listening_reference(mode,orbit,s.site,t-1)&&

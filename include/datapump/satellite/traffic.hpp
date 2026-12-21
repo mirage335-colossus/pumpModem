@@ -2,6 +2,7 @@
 
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/orbit.hpp"
+#include "datapump/satellite/noise.hpp"
 #include <array>
 #include <memory>
 #include <span>
@@ -63,7 +64,14 @@ struct TrafficFrame {
     double uplink_range_km=0; // Zero uses the reference uplink.
     bool auxiliary=false; // Additional relayed signal, no second noise or beacon.
     unsigned caller_id=0; // Synthetic identity, independent of the RF profile.
+    NoiseEnvironment noise=NoiseEnvironment::typical;
+    double altitude_km=0; // Zero uses the mode's stated reference altitude.
+    double uplink_elevation_deg=90;
 };
+
+// Conditional wanted-carrier scenario using the same two-leg thermal model
+// as Matrix planning. Digital callers include bounded uplink power control.
+RelayBudget traffic_budget(const TrafficFrame&,bool digital=true);
 
 // Offline synthetic 8 kHz USB receiver audio. The UTC sample grid determines
 // the scene regardless of wall-clock speed. Render contiguous blocks of up to

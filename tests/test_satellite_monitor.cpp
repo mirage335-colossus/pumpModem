@@ -1,4 +1,5 @@
 #include "datapump/satellite/monitor.hpp"
+#include "../src/satellite/dial_history.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -26,6 +27,37 @@ void unavailable_radio() {
     monitor.audio(samples,8000);
     check(monitor.take().empty(),"audio accepted after radio failure");
     monitor.stop();
+}
+void ft_dial_history() {
+    constexpr double center=145865000;
+    for(double sign:{1.,-1.}) {
+        // The virtual dial moves at 2 Hz/s for the first 5 seconds,
+        // 6 Hz/s for three and then reverses. Physical steps are rounded.
+        const std::deque<detail::Dial> history{
+            {100,center,center,sign*2},
+            {105,center+sign*9,center+sign*10,sign*6},
+            {108,center+sign*27,center+sign*28,-sign*4},
+            {113,center+sign*8,center+sign*8,sign*40}};
+        for(const auto kind:{Detection::ft4,Detection::ft8}) {
+            Detection d{kind,106,1300,0};
+            d.track=FrequencyTrack{-.25,.06,20,4,42};
+            const auto r=detail::associate(history,1,d,120,true);
+            // FT4 endpoints 104/108 yield (28-8)/4. FT8 endpoints
+            // 101/111 yield (16-2)/10. Neither uses the latest dial.
+            const auto expected=sign*(kind==Detection::ft4?5.:1.4);
+            check(r&&r->mode_index==1&&r->dial_hz==center+sign*9&&
+                  r->detection.audio_hz==1300+sign*7&&r->virtual_rate_hz_s&&
+                  std::abs(*r->virtual_rate_hz_s+r->detection.track->drift_hz_s-(expected-.25))<1.e-8,
+                  "wrong FT midpoint, chord or signed RF slope");
+            check(!detail::associate(history,1,d,120,false)->virtual_rate_hz_s&&
+                  !detail::associate(history,1,d,107,true)->virtual_rate_hz_s,
+                  "manual or incomplete FT history trained a slope");
+            auto partial=history;
+            partial.pop_front();
+            check(!detail::associate(partial,1,d,120,true)->virtual_rate_hz_s&&
+                  !detail::associate({},1,d,120,true),"missing acknowledged history trained a slope");
+        }
+    }
 }
 void stepped_dial() {
     Monitor monitor;
@@ -131,6 +163,7 @@ int main() {
         check(monitor.status().find("Invalid")!=std::string::npos,"invalid plan");
         unavailable_radio();
         stepped_dial();
+        ft_dial_history();
         std::cout<<"Satellite monitor passed\n";
     } catch(const std::exception& e) {
         std::cerr<<e.what()<<'\n';return 1;

@@ -110,6 +110,7 @@ struct SurveyScene::Impl {
     ReferenceDwell dwell;
     Site receiver;
     double since=0,previous_dial=0,scan_slope=0;
+    Adjustment previous_track{};
     Traffic traffic,auxiliary;
     Detector detector;
     std::vector<Candidate> candidates;
@@ -126,6 +127,9 @@ struct SurveyScene::Impl {
         view.adjustments=std::move(config.adjustments);
         view.references=std::move(config.references);
         view.references.resize(catalog().size());
+        view.relay_tracks=std::move(config.relay_tracks);
+        view.relay_tracks.resize(catalog().size());
+        for(auto& r:view.relay_tracks)r.advance(view.utc);
         for(std::size_t i=0;i<catalog().size();++i) {
             const auto& m=catalog()[i];
             auto& r=view.references[i];
@@ -206,13 +210,21 @@ struct SurveyScene::Impl {
     }
     void receive(std::size_t i,double t) {
         const auto& m=catalog()[i];
-        const auto p=position(i,t),next=position(i,t+step_seconds);
-        if(!p||!next){boundary();return;}
         const auto& orbit=config.orbits.at(m.norad);
         const bool scan=config.operation=="scan";
         if(config.operation=="listen")
             view.selection.beacon_tile=dwell.visit(m,orbit,config.site,t,correction(m.norad,t));
         const bool beacon=config.operation=="beacon"||(!scan&&view.selection.beacon_tile);
+        // A direct reference takes precedence. FT learning never modifies
+        // beacon visits, the pass list, the map or either Matrix endpoint.
+        auto track=correction(m.norad,t);
+        if(!scan&&!beacon&&track==Adjustment{})
+            track=view.relay_tracks[i].correction(t).value_or(Adjustment{});
+        const auto tuned=[&](double utc){return adjusted_position(orbit,utc,config.site,track);};
+        const auto p=tuned(t),next=tuned(t+step_seconds);
+        if(!p||!next){boundary();return;}
+        if(previous_dial!=0&&track!=previous_track)boundary();
+        previous_track=track;
         const double base=beacon?m.beacon_hz:listening_center_hz(m);
         const auto& choice=view.selection;
         const double down=scan?(choice.beacon_tile?scan_beacon_hz(m,choice.tile_time):
@@ -252,7 +264,8 @@ struct SurveyScene::Impl {
             const auto frame=channel.render({m,t,dial+oscillator_hz,rx->range_rate_km_s,rx_accel,
                 rx->range_km,rx->elevation_deg,tx->elevation_deg>=0,tx->range_rate_km_s,
                 (tx_next->range_rate_km_s-tx->range_rate_km_s)/step_seconds,scan?0:slew,
-                historical,sender,who,config.gain_db,tx->range_km,extra,caller.id},out);
+                historical,sender,who,config.gain_db,tx->range_km,extra,caller.id,
+                config.noise,rx->altitude_km,tx->elevation_deg},out);
             view.complete_visible+=frame.complete;
             view.complete_in_band+=frame.in_band;
             if(frame.in_band) {
@@ -272,7 +285,7 @@ struct SurveyScene::Impl {
         // Only receiver audio and the scheduled compensation enter the DSP.
         // No generated message, level or contact event enters this path.
         for(const auto& d:detector.push(samples,8000,t,scan_slope)) {
-            const auto when=position(i,d.utc);
+            const auto when=tuned(d.utc);
             if(!when)continue;
             const double q=1-when->range_rate_km_s/light;
             const double rf=(scan?dial:base*q-1550+offset)+d.audio_hz;
@@ -281,6 +294,12 @@ struct SurveyScene::Impl {
             const bool reference=m.beacon_hz&&d.kind==Detection::power&&
                 std::abs(rf-m.beacon_hz*(scan?1.:q))<=(scan?m.beacon_hz*30e-6+500:500.);
             if(!relay&&!reference)continue;
+            if(relay&&!scan&&!beacon&&d.track) {
+                const double h=RelayTracking::half_interval(d.kind);
+                const auto left=tuned(d.utc-h),right=tuned(d.utc+h);
+                if(left&&right)view.relay_tracks[i].observe(orbit,config.site,m,config.radius_miles,d,
+                    -base*(right->range_rate_km_s-left->range_rate_km_s)/(2*h*light));
+            }
             if(reference&&direct_carrier(m)&&(beacon||(scan&&choice.beacon_tile)))
                 observe_reference(i,d.utc,rf);
             if(d.kind==Detection::ft4) {++view.ft4;++view.activity[i].decoded_ft4;}
@@ -300,6 +319,7 @@ struct SurveyScene::Impl {
     }
     void step() {
         const double t=view.utc;
+        if(std::fmod(t,1.)==0)for(auto& track:view.relay_tracks)track.advance(t);
         // No sampling is skipped for a scheduled window, including a scan
         // below the predicted horizon. Idle periods still evaluate geometry.
         const auto choice=select(t);

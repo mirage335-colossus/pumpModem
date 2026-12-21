@@ -15,6 +15,9 @@ struct Reception {
     std::size_t mode_index;
     double dial_hz;
     Detection detection;
+    // Chord of the actual virtual dial history over the FT fit. Absent
+    // when the history is incomplete or the physical dial was assumed.
+    std::optional<double> virtual_rate_hz_s{};
 };
 
 // A passive listener. The capture callback only copies into a bounded queue.

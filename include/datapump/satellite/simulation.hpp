@@ -2,6 +2,8 @@
 
 #include "datapump/satellite/detector.hpp"
 #include "datapump/satellite/recovery.hpp"
+#include "datapump/satellite/relay_tracking.hpp"
+#include "datapump/satellite/noise.hpp"
 #include <map>
 #include <memory>
 #include <optional>
@@ -74,6 +76,8 @@ struct SurveySetup {
     double gain_db=0;
     // Resume simulated measurements only within this station/element context.
     std::vector<ReferenceProgress> references;
+    std::vector<RelayTracking> relay_tracks;
+    NoiseEnvironment noise=NoiseEnvironment::typical;
 };
 struct RelayActivity {
     std::uint64_t decoded_ft4=0,decoded_ft8=0;
@@ -95,6 +99,7 @@ struct SurveyState {
     // Synthetic receiver learning stays separate from the saved predictions.
     std::map<int,Adjustment> adjustments;
     std::vector<ReferenceProgress> references; // per mode, including AO-7 A/B
+    std::vector<RelayTracking> relay_tracks; // local listening only, never exported
     // Synthetic scene diagnostics only. Never used for scheduling or DSP.
     bool receiver_visible=false;
     std::uint64_t complete_in_band=0,complete_visible=0;

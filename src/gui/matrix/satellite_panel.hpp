@@ -58,6 +58,7 @@ private:
         double observed=0;
         std::string source;
         satellite::Recovery recovery;
+        satellite::RelayTracking relay_track;
         satellite::ReferenceProgress::Result fit_result=satellite::ReferenceProgress::collecting;
         double last_use=0;
     };

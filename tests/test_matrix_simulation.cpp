@@ -2572,6 +2572,87 @@ void console_beacon_simulations() {
         for(bool beacon:{false,true})cb_ssb_without_pilots(hopping,beacon);
 }
 
+void denser_mfsk_carrier_boundaries() {
+    using namespace datapump::matrix;
+    const auto key = datapump::Crypto::amateur();
+    for (const auto waveform : {Waveform::mid_15_62, Waveform::mid_15_31}) {
+        Profile p{.copies = 2, .nominal_shift_hz = wide_offset_nominal_shift_hz, .address_mode = AddressMode::utc, .waveform = waveform, .coded_mfsk = true, .mfsk_looks = 2};
+        for (double radius : {8., 14., 16., 24., 31., 145., 290.})
+        for (bool moving : {false, true}) {
+            LinkInputs in{.transmit_dbm = 46., .path_loss_db = 185., .noise_dbm_hz = -174.,
+                .shift_hz = 435e6, .shift_oscillator = "ic-7100", .spread = "hf-best"};
+            in.receive_tuned_rf_error_hz = radius;
+            if (moving) in.carrier_slew_hz_per_second = .5;
+            auto search = plan_search_for_profile(in, p);
+            search.workers = 1;
+            search.compute = Compute::cpu;
+            search.keep_tone_scope = search.keep_detector = false;
+            const Receiver receiver(p, key, search);
+            require(search.carrier_radius_hz >= radius &&
+                    (search.carrier_radius_hz <= p.mfsk_frequency_bin_hz() ||
+                        (search.wide_offset_guard_hz >= 50 && search.spread &&
+                         search.spread_bins * p.mfsk_frequency_bin_hz() >= search.carrier_radius_hz)),
+                    "Dense MFSK carrier boundary failed to cover the declared interval");
+        }
+    }
+    LinkInputs narrow{.transmit_dbm = 46., .path_loss_db = 175., .noise_dbm_hz = -174.,
+        .shift_hz = 145e6, .shift_oscillator = "ic-7100", .spread = "hf-best"};
+    narrow.receive_tuned_rf_error_hz = 20.;
+    narrow.allow_dense_mfsk = true;
+    const auto plan = plan_link(narrow, {.address_mode = AddressMode::utc});
+    require(plan.fits, "An optional dense candidate discarded a viable ordinary carrier interval");
+    Receiver actual(plan.profile, key, plan.search);
+}
+
+void denser_mfsk_preserves_data_and_physical_quiet() {
+    using namespace datapump::matrix;
+    const auto key = datapump::Crypto::amateur();
+    // Match 64/160 ms symbols, power, DATA and receive noise at both spacings.
+    for (const unsigned looks : {2u, 5u})
+    for (const auto waveform : {Waveform::mid_15_62, Waveform::mid_15_31}) {
+        const Profile p{.copies = 4, .waveform = waveform, .coded_mfsk = true,
+            .mfsk_looks = waveform == Waveform::mid_15_31 ? looks : 2 * looks};
+        require(p.tone_samples() == 256 * looks && p.fsk_rate_hz() == 31.25 / looks,
+                "Denser MFSK changed the matched signaling rate");
+        for (const double carrier : {0., 129.}) {
+            Search search{.first_ordinal = 17, .ordinal_count = 1, .quiet_slots = 1,
+                .carrier_radius_hz = float(carrier ? 150 : 0), .workers = 1, .compute = Compute::cpu};
+            search.keep_detector = search.keep_tone_scope = false;
+            search.spread = carrier != 0.;
+            search.mfsk_coherent_symbol = !search.spread;
+            if (search.spread) {
+                search.spread_bins = unsigned(std::ceil(150 / p.mfsk_frequency_bin_hz())) + 1;
+                search.carrier_slew_hz_per_second = .5f;
+                search.wide_offset_guard_hz = search.spread_bins * p.mfsk_frequency_bin_hz() + 50 - 150;
+            }
+            const auto word = modulate(p, make_schedule(p, key, 17), 173);
+            std::vector<Sample> samples(2 * word.size() + p.tone_samples() + 2048);
+            std::mt19937 random(8917);
+            std::normal_distribution<float> gaussian(0, .3f);
+            for (auto& z : samples) z = {gaussian(random), gaussian(random)};
+            const auto noise_only = samples;
+            for (std::size_t i = 0; i < word.size(); ++i)
+                samples[i] += word[i] * Sample(std::polar(1., 2 * std::numbers::pi * carrier * i / p.iq_rate()));
+            Receiver receiver(p, key, search);
+            const auto early = receiver.push(std::span(samples).first(word.size()));
+            require(std::ranges::none_of(early, [](const Receipt& r) { return r.decision == Decision::complete; }),
+                    "Denser MFSK completed before observing physical quiet");
+            auto receipts = early;
+            for (auto& r : receiver.push(std::span(samples).subspan(word.size()))) receipts.push_back(std::move(r));
+            require(receipts.size() == 2 && receipts[0].decision == Decision::data &&
+                    receipts[0].payload == 173 && receipts[0].ordinal == 17 &&
+                    receipts[1].decision == Decision::complete && receipts[1].ordinal == 18 &&
+                    receiver.processing().input_gaps == 0,
+                    "Denser MFSK lost independently checked DATA or scored quiet completion");
+            Receiver empty(p, key, search);
+            const auto absent = empty.push(noise_only);
+            require(std::ranges::none_of(absent, [](const Receipt& r) {
+                    return r.decision == Decision::data || r.decision == Decision::complete;
+                }), "Denser MFSK admitted a message from noise");
+        }
+    }
+}
+
 void mfsk_strong_carrier_keeps_data_sensitivity() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -9142,6 +9223,8 @@ int main(int argc, const char* const* argv) {
         }
         if (argc == 2 && std::string_view(argv[1]) == "--helper-carrier") {
             console_beacon_simulations();
+            denser_mfsk_carrier_boundaries();
+            denser_mfsk_preserves_data_and_physical_quiet();
             mfsk_strong_carrier_keeps_data_sensitivity();
             console_carrier_simulation_and_preview();
             console_carrier_observed_after_channel();
@@ -9297,6 +9380,8 @@ int main(int argc, const char* const* argv) {
         console_beacon_simulations();
         console_carrier_simulation_and_preview();
         console_carrier_observed_after_channel();
+        denser_mfsk_carrier_boundaries();
+        denser_mfsk_preserves_data_and_physical_quiet();
         mfsk_strong_carrier_keeps_data_sensitivity();
         console_carrier_power_and_timing();
         console_carrier_preserves_quiet_slots();

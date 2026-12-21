@@ -54,6 +54,23 @@ void test() {
     auto stale=plan_transfer(orbit,wrong,station,peer,settings,t-shift,6,2);
     require(bool(stale),"incorrect forecast could not be tested");
     for(const auto& g:stale->gains)require(!g.gain_db,"prediction supplied its own physical truth");
+
+    // Exercise an actual common window, not just the instantaneous peak.
+    const Site cedar{30.5129,-97.8187,0},nearby{27.5129,-97.8187,0};
+    constexpr double now=1797778980.-1200;
+    const auto windows=predict_common_passes(orbit,cedar,nearby,now,2400.);
+    require(windows.size()==1,"missing Cedar Park common window");
+    const SatelliteOpportunity rs{0,windows.front(),0,{},5};
+    const auto dense=plan_transfer(orbit,rs,cedar,nearby,{40,3,13},now,1,1);
+    require(dense&&dense->link.plan.profile.position_count()==64&&
+            dense->link.plan.profile.mfsk_looks==5&&dense->link.plan.margin_db>=13&&
+            std::abs(dense->end_utc-dense->start_utc-40.96)<1.e-5,
+            "dense one-word calendar missing from satellite transfer");
+    matrix::Simulation signal;
+    apply_transfer(signal,*dense);
+    require(signal.scheduled_data_utc==dense->opening&&signal.path_gains.size()==9&&
+            std::abs(signal.common_doppler_hz-7.56)<.02,
+            "dense calendar lost path levels or independent Doppler residual");
 }
 }
 int main() try {test();std::cout<<"Satellite transfer checks passed\n";}

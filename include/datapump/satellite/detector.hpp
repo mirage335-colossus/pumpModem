@@ -13,6 +13,18 @@ namespace datapump::satellite {
 // -5..35 dB relative to the median in-band bin power onto 0..255.
 using SpectrumRow = std::array<std::uint8_t,314>;
 inline constexpr std::size_t spectrum_history_rows=96;
+// A data-aided fit to independent intervals of one decoded standard burst.
+// Drift is signed virtual USB audio Hz/s, including the correction passed to
+// push(). It includes sender tuning and transponder drift. The uncertainty is
+// a conservative fit standard error, not an orbit or oscillator uncertainty.
+struct FrequencyTrack {
+    double drift_hz_s=0, uncertainty_hz_s=0;
+    // Matched interval diagnostic, not a calibrated 2,500 Hz FT SNR report.
+    double coherent_snr_db=0, duration_s=0;
+    // Stable hash of the explicitly decoded standard sender. Zero is unknown.
+    // This identifier has no authentication or satellite association meaning.
+    std::uint32_t caller=0;
+};
 // Evidence describes audio, not an identification of a spacecraft. The caller
 // must associate it with the actual dial, sideband, time and predicted RF.
 struct Detection {
@@ -27,6 +39,8 @@ struct Detection {
     // Center of a validated four-character standard FT grid, when present.
     // This is a reported grid, not a verified transmitter position.
     std::optional<Site> qth{};
+    // Missing when the waveform, sender, time coverage or fit is ambiguous.
+    std::optional<FrequencyTrack> track{};
 };
 
 // Single DSP-owner object. push() accepts contiguous, mono real audio at

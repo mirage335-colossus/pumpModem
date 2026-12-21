@@ -1,0 +1,46 @@
+#pragma once
+
+#include "datapump/satellite/detector.hpp"
+#include "datapump/satellite/recovery.hpp"
+#include <array>
+#include <cstdint>
+#include <vector>
+
+namespace datapump::satellite {
+
+// A local Listen-only aid. One instance per station, parent orbit and mode.
+// No absolute FT transmitter frequency, position correction or TX solution.
+class RelayTracking {
+public:
+    static constexpr unsigned required_passes=5;
+    static constexpr double lifetime=86400.;
+    enum Result { collecting, accepted, retained, rejected };
+    // The virtual dial rate is measured over the same centered interval
+    // as the decoded burst. Include every applied correction exactly once.
+    static double half_interval(Detection::Kind kind) {return kind==Detection::ft8?5.:2.;}
+    void observe(const Orbit&, Site, const Mode&, unsigned radius_miles,
+                 const Detection&, double virtual_dial_rate_hz_s);
+    // Close a whole pass after a long gap, even when no more signals arrive.
+    void advance(double utc);
+    std::optional<Adjustment> correction(double utc) const;
+    std::size_t passes() const {return closed_.size();}
+    std::size_t samples() const;
+    Result result() const {return result_;}
+private:
+    struct Burst {
+        double utc;
+        std::uint32_t caller;
+        double measured;
+        // Predicted downlink slope for phase offsets -12, -9, ..., 12 s.
+        std::array<double,9> predictions;
+        double expected(double shift) const;
+    };
+    using Pass=std::vector<Burst>;
+    std::vector<Pass> closed_;
+    Pass open_;
+    double last_=0,gap_=0;
+    std::optional<Adjustment> fit_;
+    Result result_=collecting;
+    void evaluate();
+};
+}

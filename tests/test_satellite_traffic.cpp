@@ -117,13 +117,20 @@ void gain(const Mode& mode) {
     const double six=rms(6)/nominal;
     check(nominal>.005&&six>1.95&&six<2.01,"receive gain did not scale amplitude once");
     check(rms(-6)/nominal>.49&&rms(-6)/nominal<.52,"negative receive gain");
-    check(rms(40)/nominal<15,"relay-limited SNR grew without bound");
+    TrafficFrame reference{mode,epoch,listening_center_hz(mode)-1500,0,0,1000,90,true,0,0};
+    const auto a=traffic_budget(reference);
+    reference.gain_db=40;
+    const auto b=traffic_budget(reference);
+    const double expected=std::pow(10.,(b.cn0_db_hz-a.cn0_db_hz)/20);
+    check(std::abs(rms(40)/nominal-expected)<.001&&expected<100&&expected>60,
+          "audio gain disagrees with the forwarded-noise thermal limit");
 }
 void burst_levels(const Mode& mode) {
     // One isolated RS-44 FT4 call, centered well inside the flat part of
     // the USB filter. Include the filter tail in the energy measurement.
     const auto noise=scene(mode,1000,epoch,6,false);
-    auto measure=[&](unsigned peer,double up,double down,double elevation) {
+    auto measure=[&](unsigned peer,double up,double down,double elevation,
+                     NoiseEnvironment environment=NoiseEnvironment::typical) {
         Traffic traffic;
         std::array<float,1000> audio;
         double energy=0;
@@ -132,6 +139,7 @@ void burst_levels(const Mode& mode) {
             TrafficFrame f{mode,epoch+double(i)/8000,listening_center_hz(mode)-1500,
                            0,0,down,elevation,true,0,0};
             f.peer=peer;f.uplink_range_km=up;
+            f.noise=environment;
             const auto result=traffic.render(f,audio);
             if(result.complete) {
                 check(!burst.complete&&result.in_band&&!result.ft8,"isolated FT4 coverage");
@@ -148,7 +156,7 @@ void burst_levels(const Mode& mode) {
         return snr;
     };
     const double nominal=measure(0,1500,1000,90);
-    check(nominal>-7&&nominal<-4.5,"RS-44 reference carrier share");
+    check(std::abs(nominal+8.48401)<.02,"RS-44 reference carrier share and thermal budget");
     check(std::abs(measure(0,2250,1000,90)-nominal)<.05,"caller lost drive within reach");
     check(std::abs(measure(0,4500,1000,90)-nominal+6)<.15,"unlimited uplink compensation");
     check(std::abs(measure(0,1500,2000,90)-nominal+6)<.15,"downlink distance loss");
@@ -156,6 +164,10 @@ void burst_levels(const Mode& mode) {
     const double fixed=measure(2,1500,1000,90);
     check(fixed<nominal-3&&std::abs(measure(2,3000,1000,90)-fixed+6)<.15,
           "weak fixed-drive station lost its uplink loss");
+    const auto quiet=measure(0,1500,1000,90,NoiseEnvironment::quiet);
+    const auto noisy=measure(0,1500,1000,90,NoiseEnvironment::noisy);
+    check(quiet>nominal&&noisy<nominal&&std::abs(quiet-noisy-3.491)<.02,
+          "selected physical noise environment did not reach receive audio");
 }
 void boundaries(const Mode& mode) {
     // Different block sizes represent the same simulated time at any wall speed.
@@ -218,7 +230,7 @@ void sideband(const Mode& mode) {
         check(rms(carrier)<.02*reference,"out-of-band image or alias in SSB audio");
 }
 void power(const Mode& mode) {
-    auto pcm=scene(mode,1000,epoch+65,5);
+    auto pcm=scene(mode,1000,epoch+65,5,true,90,false,6);
     Detector detector;
     bool power=false,decoded=false;
     for(std::size_t i=0;i<pcm.size();i+=1000) {

@@ -1,0 +1,151 @@
+#pragma once
+
+#include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/orbit.hpp"
+#include "datapump/satellite/path_loss.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+
+namespace datapump::satellite {
+// Bounded broadband scenarios, not measurements or ITU environment categories.
+enum class NoiseEnvironment { quiet, typical, noisy };
+
+struct NoiseBudget {
+    double ground_antenna_kelvin=0;
+    // Feeder emission and receiver noise, referred to the antenna terminals.
+    double ground_receiver_kelvin=0;
+    double ground_system_kelvin=0;
+    double spacecraft_system_kelvin=0;
+};
+
+inline double receiver_noise_kelvin(double noise_figure_db,double feed_loss_db,
+                                   double physical_kelvin=290.) {
+    const double loss=std::pow(10.,feed_loss_db/10.);
+    return (loss-1)*physical_kelvin+loss*290*(std::pow(10.,noise_figure_db/10.)-1);
+}
+
+namespace noise_detail {
+inline double atmosphere_opacity(double hz) {return hz>=2e9?.008:0.;}
+inline double elevation_sine(double degrees) {
+    return std::max(.05,std::sin(std::clamp(degrees,0.,90.)*std::numbers::pi/180));
+}
+inline double atmospheric_loss_db(double hz,double elevation_deg) {
+    return 10/std::log(10.)*atmosphere_opacity(hz)/elevation_sine(elevation_deg);
+}
+inline double interpolate(double hz,const std::array<double,6>& values) {
+    constexpr std::array<double,6> frequencies{29e6,100e6,144e6,435e6,1e9,10e9};
+    if(hz<=frequencies.front())return values.front();
+    for(std::size_t i=1;i<frequencies.size();++i)if(hz<=frequencies[i]) {
+        const double t=std::log(hz/frequencies[i-1])/std::log(frequencies[i]/frequencies[i-1]);
+        return std::exp(std::log(values[i-1])*(1-t)+std::log(values[i])*t);
+    }
+    return values.back();
+}
+inline double sky_kelvin(double hz) {
+    // HF P.372 galactic reference and VHF/UHF SM.2212 reference anchors.
+    // Log interpolation is a scenario without a sky map or antenna pattern.
+    return interpolate(hz,{290*std::pow(10.,(52-23*std::log10(29.))/10.),
+                           290*std::pow(10.,.6),290.,36.5,6.,2.73});
+}
+inline double altitude(const Mode& mode,double km) {
+    if(std::isfinite(km)&&km>0)return km;
+    switch(mode.norad) {
+    case 43700:return 35786;
+    case 44909:return 1300;
+    case 7530:return 1450;
+    case 24278:return 1000;
+    case 39444:return 630;
+    default:return 600;
+    }
+}
+}
+
+inline NoiseBudget noise_budget(const Mode& mode,double downlink_elevation_deg,
+                               double altitude_km=0,
+                               NoiseEnvironment environment=NoiseEnvironment::typical) {
+    if(!(mode.uplink_hz>0&&mode.downlink_hz>0&&std::isfinite(downlink_elevation_deg))) {
+        const double bad=std::numeric_limits<double>::quiet_NaN();
+        return {bad,bad,bad,bad};
+    }
+    // These additions are deliberately band-bounded assumptions. Extending
+    // the P.372 0.3--250 MHz outdoor man-made curve to UHF is unsupported.
+    const double terrestrial=noise_detail::interpolate(mode.downlink_hz,
+                                                       {3000.,800.,300.,100.,30.,10.});
+    const double scale=environment==NoiseEnvironment::quiet?.1:
+                       environment==NoiseEnvironment::noisy?10.:1.;
+    const double sky=noise_detail::sky_kelvin(mode.downlink_hz);
+    // Fixed broad antenna, half Earth/half sky. Gain alone cannot specify
+    // noise pickup. Microwave atmospheric emission uses an assumed dry zenith
+    // opacity, and does not purport to model rain or a particular converter.
+    const double sine=noise_detail::elevation_sine(downlink_elevation_deg);
+    const double opacity=noise_detail::atmosphere_opacity(mode.downlink_hz);
+    const double transmission=std::exp(-opacity/sine);
+    NoiseBudget result;
+    result.ground_antenna_kelvin=.5*290+.5*(sky*transmission+275*(1-transmission))+
+                                  terrestrial*scale;
+    result.ground_receiver_kelvin=receiver_noise_kelvin(4.,1.);
+    result.ground_system_kelvin=result.ground_antenna_kelvin+result.ground_receiver_kelvin;
+    // An isotropic LEO antenna sees an altitude-dependent Earth solid angle.
+    // GEO uses an Earth-pointing payload beam. The footprint noise is an
+    // independent scenario and must not inherit the listener's local setting.
+    const double ratio=6371./(6371.+noise_detail::altitude(mode,altitude_km));
+    const double earth=mode.norad==43700?1.:(1-std::sqrt(std::max(0.,1-ratio*ratio)))/2;
+    const double earth_noise=290+noise_detail::interpolate(mode.uplink_hz,
+                                                         {10000.,300.,100.,30.,10.,3.});
+    const double antenna=earth*earth_noise+(1-earth)*noise_detail::sky_kelvin(mode.uplink_hz);
+    // Unmeasured payload electronics. VHF/UHF/HF use 4 dB NF and 0.5 dB feed.
+    // Microwave payload scenario uses 3 dB NF with the same feeder assumption.
+    result.spacecraft_system_kelvin=antenna+receiver_noise_kelvin(mode.uplink_hz>=2e9?3.:4.,.5);
+    return result;
+}
+
+inline double combine_cn0_db_hz(double up,double down) {
+    return std::min(up,down)-10*std::log10(1+std::pow(10.,-std::abs(up-down)/10));
+}
+
+// Wanted carrier EIRP follows drive up to an explicitly assumed output share.
+// Reference range/EIRP express transfer gain, independent of noise temperature.
+struct RelaySignal {
+    double uplink_eirp_dbw;
+    double reference_uplink_eirp_dbw;
+    double reference_uplink_km;
+    double reference_downlink_eirp_dbw;
+};
+struct RelayBudget {
+    double cn0_db_hz=-std::numeric_limits<double>::infinity();
+    double uplink_cn0_db_hz=cn0_db_hz;
+    double downlink_cn0_db_hz=cn0_db_hz;
+    double carrier_eirp_dbw=cn0_db_hz;
+    NoiseBudget noise;
+};
+inline RelayBudget relay_budget(const Mode& mode,const Position& up,const Position& down,
+                                RelaySignal signal,double ground_gain_db=0,
+                                NoiseEnvironment environment=NoiseEnvironment::typical) {
+    RelayBudget result;
+    result.noise=noise_budget(mode,down.elevation_deg,down.altitude_km,environment);
+    if(!(up.elevation_deg>0&&down.elevation_deg>0&&up.range_km>0&&down.range_km>0&&
+         signal.reference_uplink_km>0&&mode.uplink_hz>0&&mode.downlink_hz>0&&
+         std::isfinite(up.elevation_deg)&&std::isfinite(down.elevation_deg)&&
+         std::isfinite(up.range_km)&&std::isfinite(down.range_km)&&
+         std::isfinite(signal.reference_uplink_km)&&
+         std::isfinite(mode.uplink_hz)&&std::isfinite(mode.downlink_hz)&&
+         std::isfinite(signal.uplink_eirp_dbw)&&std::isfinite(signal.reference_uplink_eirp_dbw)&&
+         std::isfinite(signal.reference_downlink_eirp_dbw)&&std::isfinite(ground_gain_db)))return result;
+    const double reference=signal.reference_uplink_eirp_dbw-
+                          free_space_loss_db(mode.uplink_hz,signal.reference_uplink_km)-3;
+    const double received=signal.uplink_eirp_dbw-
+                         path_loss_db(mode.uplink_hz,up.range_km,up.elevation_deg)-
+                         noise_detail::atmospheric_loss_db(mode.uplink_hz,up.elevation_deg);
+    result.carrier_eirp_dbw=signal.reference_downlink_eirp_dbw+std::min(0.,received-reference);
+    constexpr double inverse_boltzmann=228.59916717321767;
+    result.uplink_cn0_db_hz=received-10*std::log10(result.noise.spacecraft_system_kelvin)+inverse_boltzmann;
+    result.downlink_cn0_db_hz=result.carrier_eirp_dbw-
+        path_loss_db(mode.downlink_hz,down.range_km,down.elevation_deg)+ground_gain_db-
+        noise_detail::atmospheric_loss_db(mode.downlink_hz,down.elevation_deg)-
+        10*std::log10(result.noise.ground_system_kelvin)+inverse_boltzmann;
+    result.cn0_db_hz=combine_cn0_db_hz(result.uplink_cn0_db_hz,result.downlink_cn0_db_hz);
+    return result;
+}
+}

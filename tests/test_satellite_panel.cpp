@@ -235,9 +235,11 @@ void listening_forecast() {
         panel.poll(t+i*.1,true,false,false);
     }
     check(!panel.channel()&&status.find("Matrix forecast · coded MFSK")!=std::string::npos&&
-          status.find("32 tones · 62.5 Hz spacing · 1937.5 Hz span")!=std::string::npos&&
-          status.find("Carrier search ±")!=std::string::npos&&status.find("10b 81.9 s")!=std::string::npos&&
-          status.find("15.625 Hz alternative · 10b 262.1 s")!=std::string::npos&&
+          status.find("64 tones · 31.25 Hz spacing · 1968.75 Hz span")!=std::string::npos&&
+          status.find("Carrier search ±146.2 Hz")!=std::string::npos&&status.find("10b 266.2 s")!=std::string::npos&&
+          status.find("15.625 Hz alternative · 10b 786.4 s")!=std::string::npos&&
+          status.find("Est. Tsys · local 890 K · satellite 834 K")!=std::string::npos&&
+          status.find("FT tracking · Listen RX only")!=std::string::npos&&
           status.find("0 usable passes (need 5)")!=std::string::npos,"missing waveform or fit explanation "+status);
     panel.source_changed();
     get(F::matrix_source).selected="live";
@@ -550,10 +552,11 @@ void application() {
     const auto old_power=app.field(F::matrix_radio_fsk).text;
     const auto old_unit=app.field(F::matrix_radio_fsk_unit).selected;
     const auto old_margin=app.field(F::matrix_link_reserve).text;
-    for(auto f:{F::satellite_gain,F::satellite_power,F::satellite_margin})
+    for(auto f:{F::satellite_gain,F::satellite_power,F::satellite_margin,F::satellite_noise})
         check(control(f).kind==ui::Kind::choice&&!app.field(f).options.empty(),"missing satellite dropdown");
     check(app.field(F::satellite_gain).selected=="0"&&app.field(F::satellite_power).selected=="40"&&
-          app.field(F::satellite_margin).selected=="13","wrong satellite link defaults");
+          app.field(F::satellite_margin).selected=="13"&&app.field(F::satellite_noise).selected=="typical",
+          "wrong satellite link defaults");
     const auto directory=app.field(F::satellite_directory).text;
     check(control(F::satellite_directory).read_only&&directory==display_prediction_directory()&&
           directory.ends_with("/satellites-predictions"),"predictions directory missing");
@@ -582,6 +585,15 @@ void application() {
           std::stod(app.field(F::matrix_link_loss).text)!=old_loss&&std::stod(app.field(F::matrix_link_reserve).text)==13,
           "satellite defaults not transferred to Matrix");
     const double sat_loss=std::stod(app.field(F::matrix_link_loss).text);
+    app.select(control(F::satellite_noise),"noisy");
+    check(std::stod(app.field(F::matrix_link_loss).text)>sat_loss&&
+          app.field(F::satellite_status).text.find("local 1788 K")!=std::string::npos,
+          "ground noise setting did not reach the Matrix plan and temperature readout");
+    app.select(control(F::satellite_noise),"quiet");
+    check(std::stod(app.field(F::matrix_link_loss).text)<=sat_loss&&
+          app.field(F::satellite_status).text.find("local 800 K")!=std::string::npos,
+          "quiet ground noise setting did not update the plan");
+    app.select(control(F::satellite_noise),"typical");
     app.select(control(F::satellite_gain),"3");
     app.select(control(F::satellite_gain),"6");
     app.select(control(F::satellite_margin),"9");

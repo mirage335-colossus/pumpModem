@@ -58,6 +58,56 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Matrix satellite planning and passive tracking, 20 December 2026
+
+On the local Ryzen 5 PRO 5650U with 15 GiB RAM, the native Release build
+compared the 31.25 Hz, 64-position coded receiver against established
+profiles. In two fixed RS-44 planning bins at equal reserve, ten-bit airtime
+including closure fell from 276.48 to 266.24 s and from 45.056 to 40.960 s.
+The complete 72.49° pass simulation found no usable 0 dBi train at 13 dB
+reserve. At 3 dBi and 6 dBi the actual receiver recovered DATA 341 and
+physical closure, using 31.25 Hz and 62.5 Hz respectively. See the
+[matched controls and scheduled replay](../_ref/satellite/Astra-6.3/matched-spacing.md).
+These results describe fixed geometry and synthetic noise.
+
+The initial general Auto change displaced the long diffuse, supplied-list
+and unshifted replay plans. The final automatic comparison is satellite
+specific. The original wire check also exposed a rejected Doppler/delay
+combination. Profile-specific guard thresholds and explicit eligibility
+now keep the wider candidate available. After restoring the established
+40.96 s, 164 dB unshifted case, one fresh reserve replay missed at 8.4673
+against 8.50. The unchanged replay subsequently passed. On 12 paired
+post-channel IQ records, the baseline at `19735c55` and the revised native
+receiver gave identical printed peak scores and decisions. Both completed
+11 and missed the same one, with no wrong DATA or input gaps. The
+original failing noise was unavailable. No acquisition threshold changed.
+
+The [two-leg temperature model](../_ref/satellite/Astra-6.3/thermal-model.md)
+reduced the number of usable 0 dBi direct-beacon groups to three in the
+five-visit RS-44 fixture. A 2.5 dBi matched-level check retained the
+exact-site acceptance and regional rejection. In a separate JO-97
+[14-window FT replay](../_ref/satellite/Astra-6.3/relay-slope-tracking.md),
+two 0 dBi visits began with a validated correction. Geometric downlink RMS
+error improved from 226.9 to 40.6 Hz and 276.0 to 39.0 Hz. Paired
+decodes changed from 10 to 9 and 11 to 11. Neither an accurate-parent
+control at the exact site nor one with a five-mile radius accepted a
+shift. The estimator changes only the listening dial. It has no authority
+over saved elements or transmission. The native monitor check covers
+midpoint timing, signed dial motion, incomplete history and manual tuning.
+
+The final `./build.sh test matrix` run passed all 29 cases and
+`./build.sh test contract` passed all 26. The six direct sanitizer checks
+covered satellite recovery, detector, traffic, simulation, monitor and
+Matrix wire vectors (ASan and UBSan with leak detection off). GUI layout,
+interface, native policy, overlay, bitmap, interaction and self-check
+passed. The 13 native source-bundle checks and offline source guard passed.
+These passing checks do not supersede the earlier reserve miss.
+
+Hardware validation remains open. No physical USB radio or on-air payload
+was exercised. The optional Vulkan MFSK check built, but reported no
+compatible physical adapter. There is no hardware result for the new
+512-point projection.
+
 ## Legacy signal browser and authenticated text
 
 ### Short interruptions and message brightness, 20 December 2026

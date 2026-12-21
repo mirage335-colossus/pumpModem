@@ -1,4 +1,5 @@
 #include "datapump/satellite/monitor.hpp"
+#include "dial_history.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -43,16 +44,11 @@ struct Block {
     double end_utc=0;
     std::uint64_t generation=0;
 };
-struct Dial {
-    double utc, hz, virtual_hz, virtual_rate;
-};
+using detail::Dial;
 struct SpectrumSnapshot {
     std::uint64_t display_epoch;
     std::vector<SpectrumRow> rows;
 };
-double virtual_at(const Dial& d,double utc) {
-    return d.virtual_hz+d.virtual_rate*(utc-d.utc);
-}
 }
 
 struct Monitor::Impl {
@@ -295,14 +291,10 @@ struct Monitor::Impl {
                 else if(reset_spectrum)stale.swap(spectrum_snapshot);
                 for(const auto& event:events) {
                     if(!std::isfinite(event.utc)||event.utc<listen_after||!std::isfinite(event.audio_hz))continue;
-                    // Look up the radio dial in force at the event time. Ignore
-                    // events older than retained history rather than guessing.
-                    auto it=std::find_if(dials.rbegin(),dials.rend(),[&](const Dial& d){return d.utc<=event.utc;});
-                    if(it==dials.rend())continue;
+                    auto mapped=detail::associate(dials,current_mode,event,next_utc,automatic);
+                    if(!mapped)continue;
                     if(results.size()==max_results)results.erase(results.begin());
-                    auto physical=event;
-                    physical.audio_hz+=virtual_at(*it,event.utc)-it->hz;
-                    results.push_back({current_mode,it->hz,physical});
+                    results.push_back(std::move(*mapped));
                 }
                 lock.unlock(); // Release the previous snapshot outside the capture lock.
             }

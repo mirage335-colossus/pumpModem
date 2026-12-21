@@ -51,7 +51,9 @@ bool finite(const TrafficFrame& f) {
       std::isfinite(f.uplink_rate_km_s)&&std::isfinite(f.uplink_accel_km_s2)&&
       std::isfinite(f.dial_rate_hz_s)&&std::abs(f.sender.latitude_deg)<=90&&
       std::abs(f.sender.longitude_deg)<=180&&std::isfinite(f.gain_db)&&
-      std::isfinite(f.uplink_range_km)&&f.uplink_range_km>=0;
+      std::isfinite(f.uplink_range_km)&&f.uplink_range_km>=0&&
+      std::isfinite(f.altitude_km)&&f.altitude_km>=0&&
+      std::isfinite(f.uplink_elevation_deg);
 }
 struct Slot {Signal kind;double start,duration;};
 enum class Load { silent, sparse, regular, busy };
@@ -133,21 +135,34 @@ double tone_offset(const TrafficFrame& f,double dt,double target,Signal kind) {
     return down*(1-vd/c)-dial;
 }
 
-// Two LEO stations adjust uplink drive to hold a small, bounded carrier
-// share until their available EIRP runs out. The third retains the weak,
-// fixed-drive path. These are illustrative callers, not operating targets.
-double digital_peak(const TrafficFrame& f,double fixed_peak,double reference_up) {
-    if((f.mode.norad!=44909&&f.mode.norad!=43803&&f.mode.norad!=39444)||f.peer%3==2)
-        return fixed_peak;
-    const bool stronger=f.peer%3==1;
-    const double watts=(f.mode.norad==44909?.005:.0005)*(stronger?2.:1.);
-    const double reach=reference_up*(stronger?2.:1.5);
-    const double drive=f.uplink_range_km>reach?reach/f.uplink_range_km:1.;
-    const double loss=path_loss_db(f.mode.downlink_hz,f.range_km,f.elevation_deg);
-    const double received=watts*std::pow(10.,(std::clamp(f.gain_db,-12.,40.)-loss)/10.);
-    constexpr double thermal=1.380649e-23*500*2500;
-    return drive*std::sqrt(2*noise_2500*received/thermal);
 }
+
+RelayBudget traffic_budget(const TrafficFrame& f,bool digital) {
+    const bool geo=f.mode.norad==43700;
+    const double reference_up=geo?38000.:(f.mode.norad==44909?1500.:1000.);
+    const double range=f.uplink_range_km>0?f.uplink_range_km:reference_up;
+    const unsigned peer=f.peer%3;
+    constexpr double levels[]={1.,1.5,.8};
+    // Per-carrier EIRP assumptions, with no claim to measured allocation.
+    // QO-100 includes payload beam gain and an equipped uplink station.
+    double watts=geo?1.:.001*levels[peer]*levels[peer];
+    double eirp=geo?10*std::log10(5.)+21:10*std::log10(40.);
+    const double reference_eirp=eirp;
+    const bool controlled=digital&&peer!=2&&
+        (f.mode.norad==44909||f.mode.norad==43803||f.mode.norad==39444);
+    if(controlled) {
+        const bool stronger=peer==1;
+        watts=(f.mode.norad==44909?.005:.0005)*(stronger?2.:1.);
+        const double reach=reference_up*(stronger?2.:1.5);
+        const double required=20*std::log10(range/reference_up)+
+            path_loss_db(f.mode.uplink_hz,range,f.uplink_elevation_deg)-
+            free_space_loss_db(f.mode.uplink_hz,range)-3;
+        eirp+=std::min(required,20*std::log10(reach/reference_up));
+    }
+    const Position up{0,0,f.altitude_km,0,f.uplink_elevation_deg,range,0};
+    const Position down{0,0,f.altitude_km,0,f.elevation_deg,f.range_km,0};
+    return relay_budget(f.mode,up,down,{eirp,reference_eirp,reference_up,10*std::log10(watts)},
+                        std::clamp(f.gain_db,-12.,40.),f.noise);
 }
 
 std::string maidenhead4(Site site) {
@@ -341,25 +356,23 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
     }
     state.mode_down=f.mode.downlink_hz;state.mode_up=f.mode.uplink_hz;
     state.next=first+static_cast<std::int64_t>(audio.size());
-    // Illustrative active signals. Nominal -8 dB in 2500 Hz (0.02671 peak
-    // into 0.06 RMS white noise over 4000 Hz). The GEO reference includes a
-    // 45 cm dish at 55% efficiency. Relative gain is applied exactly once.
+    // Map physical C/N0 onto normalized receiver audio. The scalar ratio
+    // includes independent spacecraft and ground noise exactly once.
+    // The normalized floor is fixed so AGC/display gain cannot improve SNR.
     const bool geo=f.mode.norad==43700;
     const double gain=std::pow(10.,(std::clamp(f.gain_db,-12.,40.)-(geo?31.3:0.))/20);
     const double distance=std::clamp((geo?40000.:1000.)/f.range_km,.05,2.);
     const double elevation=std::max(0.,std::sin(f.elevation_deg*std::numbers::pi/180));
     const double down=gain*distance;
-    const double reference_up=geo?40000.:(f.mode.norad==44909?1500.:1000.);
-    const double up=f.uplink_range_km>0?std::min(1.,reference_up/f.uplink_range_km):1.;
-    constexpr double levels[]={1.,1.5,.8}; // nominal, +3.52 and -1.94 dB
-    const double peak=.02671*levels[f.peer%3]*up*down*std::sqrt(std::max(.04,elevation));
-    // Independent downlink noise plus a finite +15 dB (2500 Hz) relay
-    // limit. Normalize their sum to the same noise RMS, avoiding unbounded
-    // improvement at large receive gain. The direct beacon has no uplink.
-    const auto limited=[](double amplitude){return amplitude/std::hypot(1.,amplitude/.377);};
-    const double relay=limited(peak);
-    const double digital=limited(digital_peak(f,peak,reference_up));
-    const double beacon=.045*down*std::sqrt(elevation);
+    const auto peak=[](double cn0) {
+        return std::sqrt(2*noise_2500*std::pow(10.,(cn0-10*std::log10(2500.))/10.));
+    };
+    const double relay=peak(traffic_budget(f,false).cn0_db_hz);
+    const double digital=peak(traffic_budget(f,true).cn0_db_hz);
+    // Direct beacon retains its illustrative reference amplitude but its
+    // ground thermal temperature follows the selected receiver scenario.
+    const auto temperatures=noise_budget(f.mode,f.elevation_deg,f.altitude_km,f.noise);
+    const double beacon=.045*down*std::sqrt(elevation*500/temperatures.ground_system_kelvin);
     struct Polynomial {
         double a,b,c2;
         double integral(double x,double y) const {

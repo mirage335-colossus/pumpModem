@@ -613,13 +613,17 @@ void Profile::validate() const {
     if (wide_if_capture && (!wide_offset_pool() || iq_rate() != 8000))
         throw std::invalid_argument("Matrix wide IF capture requires the 8 kHz wide-offset tone pool");
     if (coded_mfsk && (position_pool != PositionPool::hf_wide_352 || wide_audio_capture() || hopping ||
-                       (waveform != Waveform::mid_15_62 && waveform != Waveform::wide_125) ||
-                       cells_per_tone != 1 || std::ranges::find(mfsk_lengths, mfsk_looks) == mfsk_lengths.end()))
+                       (waveform != Waveform::mid_15_31 && waveform != Waveform::mid_15_62 && waveform != Waveform::wide_125) ||
+                       cells_per_tone != 1 || (waveform == Waveform::mid_15_31 ?
+                           std::ranges::find(mfsk_dense_lengths, mfsk_looks) == mfsk_dense_lengths.end() :
+                           std::ranges::find(mfsk_lengths, mfsk_looks) == mfsk_lengths.end())))
         throw std::invalid_argument("Coded Matrix MFSK requires the 8 kHz HF-wide profile and a supported symbol duration");
     if (copies == 0 || copies > (coded_mfsk ? 256u : 64u))
         throw std::invalid_argument(coded_mfsk ? "Coded Matrix MFSK supports 1–256 copies" :
                                                   "Matrix copies must be from 1 through 64");
     if (fhss.enabled()) {
+        if (coded_mfsk && waveform == Waveform::mid_15_31)
+            throw std::invalid_argument("64-position coded Matrix MFSK requires RF hopping off.");
         if (hopping || sub9())
             throw std::invalid_argument("Matrix RF hopping is incompatible with Sub9 and experimental two-tone hopping.");
         const auto limit = fhss.mode == FhssMode::list ? max_fhss_list_size : original_hop_limit;

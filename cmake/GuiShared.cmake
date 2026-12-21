@@ -8,7 +8,7 @@ if(NOT TARGET datapump_gui_application)
     COMMENT "Checking the shared GUI/native adapter boundary" VERBATIM)
   add_library(datapump_satellite STATIC EXCLUDE_FROM_ALL
     third_party/sgp4/SGP4.cpp src/satellite/orbit.cpp src/satellite/passes.cpp src/satellite/catalog.cpp
-    src/satellite/storage.cpp src/satellite/recovery.cpp src/satellite/rig.cpp
+    src/satellite/storage.cpp src/satellite/recovery.cpp src/satellite/relay_tracking.cpp src/satellite/rig.cpp
     src/satellite/monitor.cpp src/satellite/region.cpp src/satellite/simulation.cpp
     src/gui/satellite_detector.cpp src/gui/satellite_traffic.cpp)
   add_custom_target(datapump_satellite_offline

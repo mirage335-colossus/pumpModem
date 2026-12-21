@@ -64,6 +64,10 @@ struct LinkInputs {
     std::optional<double> nominal_rf_shift_hz{};
     std::optional<FecChannel> fec_channel{};
     Fhss fhss{};
+    // Qualified satellite-style stable SSB searches may compare a 64-position,
+    // 31.25 Hz alphabet using 32 ms looks. Keep established Console plans
+    // until their separate operating configurations have been qualified.
+    bool allow_dense_mfsk = false;
 
     // Resolve the same nominal channel for manual and planned waveforms.
     void apply_channel(Profile&) const;

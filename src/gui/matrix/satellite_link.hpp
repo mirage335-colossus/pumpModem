@@ -3,10 +3,12 @@
 #include "datapump/matrix/link_plan.hpp"
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/orbit.hpp"
+#include "datapump/satellite/noise.hpp"
 
 namespace datapump::gui::matrix_ui {
 struct SatelliteSettings {
     double watts=40,gain_db=0,margin_db=13;
+    satellite::NoiseEnvironment noise=satellite::NoiseEnvironment::typical;
 };
 
 struct SatelliteLink {

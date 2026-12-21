@@ -52,6 +52,7 @@ class MfskFrequency {
 
 public:
     static bool eligible(const Profile& p, const Search& s) {
+        if (p.mfsk_base_look_samples() != Profile::mfsk_look_samples) return false;
         if (!p.fhss.enabled() || !s.mfsk_fhss_doppler_hz || !s.carrier_slew_hz_per_second ||
             !s.spread || s.spread_bins <= 1 || s.wide_offset_guard_hz <= 0) return false;
         // Do not reserve a retry bank if even a perfect measurement
