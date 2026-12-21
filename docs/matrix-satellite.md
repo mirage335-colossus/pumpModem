@@ -150,7 +150,32 @@ repeater. Use an FM receiver and suitable bandwidth for speech. Neither entry
 produces FT reports, orbit corrections or a Matrix path. Simulated CW and
 FM timing and strength are illustrative.
 
-**Full screen map** can stretch the 2:1 map by up to 50% along either axis.
+The view selector below the map starts at **2D map**. In **Full screen map**
+this flat view can stretch the 2:1 map by up to 50% along either axis.
+
+Choose **3D globe** to see satellites above a round Earth. The first view
+centers on your station. Drag to turn the globe, or use **Rotate** to
+step north, south, east or west, see the opposite side or return to your
+station. Both map sizes share the orientation, altitude setting and history
+position. Rotation works while reviewing a pass.
+
+**Altitude** starts at **1×**. The **10×**, **1000×** and **10000×** settings
+multiply only the height above a spherical Earth of radius 6,371 km.
+Each point of the future track uses its own predicted altitude. Spacecraft
+labels give actual altitude in kilometres where space permits. The cyan
+ruler gives distances in the scaled orbit view. The globe hides the far
+side, though a high spacecraft can still appear beyond the limb.
+
+When fitting the orbits would make Earth small, **Orbit** and **Surface**
+turn together. At high magnification the cross at the center of **Orbit**
+marks an Earth smaller than a few pixels. The **Surface** globe shows
+the points directly below the satellites, FSK footprints, station, RX
+area and decoded locations. Use this globe for station and RX placement.
+Click a spacecraft or its surface marker to toggle it. Use the list for
+overlapping modes. Camera settings leave predictions, coverage calculations,
+scheduling and the radio unchanged. Shading helps show the shape of Earth
+and does not indicate daylight or satellite power.
+
 Use **Filter locations** to narrow both the **Station** and **RX
 destination** dropdowns as you type. With **Quick picks** selected, a blank
 field shows ten shortcuts. Typing searches the [whole offline catalog](../_ref/satellite/Astra-6.3/place-catalog.md).

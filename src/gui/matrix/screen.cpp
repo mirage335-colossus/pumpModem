@@ -194,6 +194,23 @@ bool owns(Command command) {
            (command>=Command::matrix_run_false_hf&&command<=Command::matrix_run_false_all_suites);
 }
 
+std::array<Control,3> satellite_view_choices() {
+    auto choice=[](Field f,const char* label,const char* help) {
+        Control c{Kind::choice,f};
+        c.label=label;c.help=help;c.scope=ScreenScope::matrix;
+        c.hide_label=true;c.font_size=12;c.purpose=ControlPurpose::presentation;
+        return c;
+    };
+    return {
+        choice(Field::satellite_projection,"Map view",
+            "Choose 2D map or 3D globe. Drag to rotate the globe or use Rotate. Click a satellite to toggle it."),
+        choice(Field::satellite_exaggeration,"Altitude exaggeration",
+            "Multiply height above Earth for display only. Labels show actual kilometres. At large scales use the Surface globe to place stations."),
+        choice(Field::satellite_rotation,"Rotate globe",
+            "Turn the view in steps or center on your station. You can also drag either globe.")
+    };
+}
+
 namespace {
 void add_satellite_screen(std::vector<Control>& controls) {
     using F=Field;
@@ -293,7 +310,11 @@ void add_satellite_screen(std::vector<Control>& controls) {
     auto history=matrix_page(Kind::scrollbar,F::satellite_history,C::none,page,0,"Simulation map history",
         "Drag to review completed simulation time. Move to the right end to follow the latest map. Listening continues.");
     history.purpose=ControlPurpose::presentation;history.horizontal_scrollbar=true;
-    add(history,{0,328,545,19});
+    auto [projection,exaggeration,rotate]=satellite_view_choices();
+    add(projection,{0,326,105,22});
+    add(exaggeration,{105,326,141,22});
+    add(rotate,{246,326,100,22});
+    add(history,{346,328,199,19});
     auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
         "R is nominal FSK radius in km. No FSK fit means no reference link with these settings. X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler error from 1 km along track plus 1 km/day. Fit compares raw and corrected predictions. 10b includes acquisition and closure in the current or next shared pass. Negative dB estimates the downlink sensitivity shortfall.");
     list.scrollable=true;list.list_row_height=34;list.hide_label=true;

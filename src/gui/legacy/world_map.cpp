@@ -4,7 +4,9 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
+#include <utility>
 
 namespace datapump::gui::legacy_ui {
 namespace {
@@ -113,6 +115,99 @@ private:
     std::vector<const Edge*> active_;
     std::vector<double> intersections_;
 };
+
+// The globe uses a fixed, offline equirectangular texture made from the same
+// coastline as the flat map. Scan conversion happens once, independently of
+// camera orientation, and retains holes and small islands where resolvable.
+struct EarthTexture {
+    static constexpr unsigned width=1440,height=720;
+    struct Texel {unsigned char land,grid;};
+    std::vector<Texel> pixels;
+    EarthTexture():pixels(width*height) {
+        const MapRect rect{0,0,width+1,height+1};
+        std::vector<float> coverage(width);
+        CoastSweep coast;
+        for(unsigned y=0;y<height;++y) {
+            std::fill(coverage.begin(),coverage.end(),0);
+            const double lat=90.-180.*y/height;
+            for(const double offset:{-.25,.25})
+                coast.accumulate(lat-180.*offset/height,rect,0,width,coverage);
+            for(unsigned x=0;x<width;++x) {
+                const double lon=-180.+360.*x/width;
+                // A narrow graticule baked into the texture stays continuous
+                // through the date line and foreshortens at the limb.
+                const double grid=std::min(grid_distance(lon,30.,1.),grid_distance(lat,30.,1.));
+                pixels[y*width+x]={byte(255.*coverage[x]),byte(255.*std::clamp(1.-grid/.42,0.,1.))};
+            }
+        }
+    }
+    std::pair<double,double> sample(double lat,double lon) const {
+        double px=(lon+180.)*(width/360.);
+        px-=std::floor(px/width)*width;
+        const double py=std::clamp((90.-lat)*(height/180.),0.,double(height-1));
+        const auto whole_x=static_cast<unsigned>(px);
+        const auto x0=whole_x%width,x1=(x0+1)%width;
+        const auto y0=static_cast<unsigned>(py),y1=std::min(y0+1,height-1);
+        const double fx=px-whole_x,fy=py-y0;
+        const auto a=pixels[y0*width+x0],b=pixels[y0*width+x1];
+        const auto c=pixels[y1*width+x0],d=pixels[y1*width+x1];
+        auto interpolate=[&](double aa,double bb,double cc,double dd) {
+            return ((aa+(bb-aa)*fx)*(1.-fy)+(cc+(dd-cc)*fx)*fy)/255.;
+        };
+        return {interpolate(a.land,b.land,c.land,d.land),
+                interpolate(a.grid,b.grid,c.grid,d.grid)};
+    }
+};
+const EarthTexture& earth_texture() {
+    static const EarthTexture texture;
+    return texture;
+}
+}
+
+void earth_row(const EarthDisk& disk,unsigned left,unsigned y,std::span<unsigned char> rgb) {
+    // Radius and coordinates may be fractional for strongly exaggerated
+    // orbits. Bound them before the projection to keep all arithmetic finite.
+    if(!std::isfinite(disk.x)||!std::isfinite(disk.y)||!std::isfinite(disk.radius)||
+       !std::isfinite(disk.latitude_deg)||!std::isfinite(disk.longitude_deg)||
+       disk.radius<1e-9||disk.radius>1e6||std::abs(disk.x)>1e7||std::abs(disk.y)>1e7||
+       std::abs(disk.latitude_deg)>90||std::abs(disk.longitude_deg)>180)return;
+    const double dy=double(y)-disk.y,r=disk.radius;
+    if(std::abs(dy)>r+3.)return;
+    const double lat0=disk.latitude_deg*std::numbers::pi/180.;
+    const double sl=std::sin(lat0),cl=std::cos(lat0);
+    constexpr double degrees=180./std::numbers::pi;
+    const auto& texture=earth_texture();
+    for(std::size_t i=0;i<rgb.size()/3;++i) {
+        const double dx=double(left)+double(i)-disk.x;
+        if(std::abs(dx)>r+3.)continue;
+        const double distance=std::hypot(dx,dy);
+        if(distance>=r+3.)continue;
+        Color old{double(rgb[3*i]),double(rgb[3*i+1]),double(rgb[3*i+2])};
+        // A very small Earth can be smaller than a pixel. Limit its total
+        // coverage rather than turning it into an oversized opaque marker.
+        const double area_scale=std::min(1.,std::numbers::pi*r*r);
+        const double coverage=std::clamp(r+.5-distance,0.,1.)*area_scale;
+        const double rim=std::clamp(1.-std::max(0.,distance-r)/3.,0.,1.);
+        Color pixel=blend(old,{64,176,224},.42*rim*rim*area_scale);
+        if(coverage>0) {
+            const double scale=std::max(r,distance);
+            const double ex=dx/scale,ny=-dy/scale;
+            const double z=std::sqrt(std::max(0.,1.-ex*ex-ny*ny));
+            const double lat=std::asin(std::clamp(ny*cl+z*sl,-1.,1.))*degrees;
+            double lon=disk.longitude_deg+std::atan2(ex,z*cl-ny*sl)*degrees;
+            if(lon>=180.)lon-=360.;
+            if(lon< -180.)lon+=360.;
+            const auto [land,grid]=texture.sample(lat,lon);
+            Color surface=blend({23,67,96},{89,128,110},land);
+            surface=blend(surface,{139,181,185},.24*grid);
+            // Fixed, soft screen-space illumination gives depth without
+            // implying a simulation of solar illumination.
+            const double light=std::clamp(.43+.50*z-.14*ex+.17*ny,.28,1.12);
+            surface={surface.r*light,surface.g*light,surface.b*light};
+            pixel=blend(pixel,surface,coverage);
+        }
+        rgb[3*i]=byte(pixel.r);rgb[3*i+1]=byte(pixel.g);rgb[3*i+2]=byte(pixel.b);
+    }
 }
 
 MapViewport map_viewport(unsigned width,unsigned height,bool expanded) {

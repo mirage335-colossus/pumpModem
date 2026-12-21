@@ -1,4 +1,5 @@
 #include "../src/gui/matrix/satellite_map.hpp"
+#include "../src/gui/matrix/satellite_globe.hpp"
 #include "../src/gui/legacy/world_map.hpp"
 #include <algorithm>
 #include <cmath>
@@ -40,9 +41,72 @@ int difference_near(const BitmapImage& a,const BitmapImage& b,unsigned x,unsigne
     }
     return best;
 }
+void globe() {
+    using datapump::satellite::Site;
+    constexpr unsigned w=601,h=321;
+    constexpr double pi=std::numbers::pi;
+    const auto pixel=[](double v){return unsigned(std::lround(v));};
+    // At 100 degrees the subpoint is behind Earth. An 800 km spacecraft
+    // still clears the limb. At 180 degrees it is occulted at every scale.
+    std::vector<MapSatellite> pins{{"hidden",0,180,800,true,false,1,{}},
+                                   {"limb",0,100,800,true,true,2,{{0,100,800000},{20,100,700000}}},
+                                   {"front",25,-35,625,true,false,1,{}}};
+    pins[1].coverage_rad=.52;
+    for(const auto scale:{1u,10u,1000u,10000u}) {
+        const MapView view{true,0,0,scale};
+        const SatelliteGlobe camera(w,h,view,pins);
+        const auto& d=camera.orbit;
+        check(camera.split==(scale>1),"Globe framing lost the surface");
+        const auto pin=camera.project(d,0,100,800);
+        check(std::abs((pin.x-d.x)/d.radius-std::sin(100*pi/180)*(1+scale*800./6371))<1e-8&&
+              std::abs(pin.y-d.y)<1e-8&&pin.z<0,"Incorrect 3D radial exaggeration");
+        check(satellite_hit(pins,pixel(pin.x),pixel(pin.y),w,h,false,view)==1&&
+              !satellite_hit(pins,pixel(d.x),pixel(d.y),w,h,false,view),"Earth occlusion or elevated hit testing");
+        const auto& s=camera.surface;
+        check(!satellite_site(0,0,w,h,false,view,pins)&&
+              (!camera.split||!satellite_site(pixel(d.x),pixel(d.y),w,h,false,view,pins)),
+              "Space or separate orbital view accepted as a station");
+        const auto p=camera.project(s,25,-35);
+        const auto at=satellite_site(pixel(p.x),pixel(p.y),w,h,false,view,pins);
+        check(at&&std::abs(at->latitude_deg-25)<.6&&std::abs(at->longitude_deg+35)<.6,"Surface pick mismatch");
+        if(camera.split)check(satellite_hit(pins,pixel(p.x),pixel(p.y),w,h,true,view)==2,"Subpoint hit mismatch");
+        const auto image=render(satellite_map(pins,{},5,{},false,{},view),w,h,PixelFormat::rgb24,false);
+        check(rgb(image,pixel(pin.x),pixel(pin.y))==std::array<int,3>{71,224,129},"Limb marker missing");
+        const auto no_hidden=render(satellite_map({pins[1],pins[2]}, {},5,{},true,{},view),w,h,PixelFormat::rgb24,false);
+        check(image.pixels()==no_hidden.pixels(),"Occulted satellite painted through Earth");
+    }
+    const MapView polar{true,78,175,1000};
+    const SatelliteGlobe vertical(260,475,polar,pins);
+    const auto pt=vertical.project(vertical.surface,62,-150);
+    const auto inv=vertical.location(pt.x,pt.y);
+    check(vertical.split&&!vertical.side_by_side&&inv&&std::abs(inv->latitude_deg-62)<1e-8&&
+          std::abs(inv->longitude_deg+150)<1e-8,"Tilted polar date line projection");
+    const std::array<Site,2> reports{{{50,140,0},{-70,-5,0}}};
+    const auto source=satellite_map(pins,Site{65,-170,0},250,reports,true,MapReception{{50,-139,0},200},polar);
+    for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1})
+        check(render(source,260,475,format,false).pixels()==render(source,260,475,format,true).pixels(),
+              "Partial damage changed globe rendering");
+    const MapView geo{true,0,0,10000};
+    const std::vector<MapSatellite> high{{"GEO",0,90,35786,true,false,0,{}}};
+    const SatelliteGlobe large(w,h,geo,high);
+    const auto point=large.project(large.orbit,0,90,35786);
+    check(large.split&&large.orbit.radius<1&&point.x<w/2&&
+          satellite_hit(high,pixel(point.x),pixel(point.y),w,h,true,geo)==0,"Extreme GEO scale clipped satellite");
+    check(!satellite_site(1,1,20000,20000,false,geo,high),"Oversized globe pick");
+    // A track crossing behind Earth must be clipped even if both endpoints
+    // are visible above opposite limbs.
+    std::vector<MapSatellite> crossing{{"back",0,180,800,true,false,0,{{0,105,800000},{0,-105,800000}}}};
+    const MapView flat_on{true,0,0,1};
+    auto with_track=render(satellite_map(crossing,{},5,{},false,{},flat_on),w,h,PixelFormat::rgb24,false);
+    crossing[0].track.clear();
+    auto without=render(satellite_map(crossing,{},5,{},false,{},flat_on),w,h,PixelFormat::rgb24,false);
+    check(difference_near(with_track,without,w/2,h/2)==0&&with_track.pixels()!=without.pixels(),
+          "Back arc not clipped to Earth");
+}
 }
 int main() {
     try {
+        globe();
         // Live and historical views both pass the displayed UTC. No points
         // may precede it, even when the simulation has advanced since seek.
         for(const double displayed:{1800000000.,1800000500.,1799990000.}) {
@@ -52,6 +116,7 @@ int main() {
                 return std::optional<datapump::satellite::Position>{
                     {t-displayed,0,500,0,0,0,0}};
             });
+            check(track.front().altitude_m==500000&&track.back().altitude_m==500000,"Future orbit heights lost");
             check(track.size()==91&&samples.front()==displayed&&samples.back()==displayed+4500.,
                   "Track does not start at displayed UTC or preserve future extent");
             check(std::is_sorted(samples.begin(),samples.end())&&track.front().latitude_deg==0,

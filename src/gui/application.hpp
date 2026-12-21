@@ -33,6 +33,9 @@ struct BitmapPresentation {
     std::uint64_t revision=0;
     std::string title,caption;
     ui::TextTone caption_tone=ui::TextTone::muted;
+    // Delay left clicks until release. A drag sends its origin first
+    // (dragging, !click), followed by absolute samples (dragging, click).
+    bool pannable=false;
 };
 struct DetachedMonitorPresentation {
     ui::Control plot;

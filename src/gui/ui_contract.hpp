@@ -95,7 +95,8 @@ enum class Field {
     satellite_area, satellite_country, satellite_region, satellite_place_filter, satellite_matches,
     satellite_utc, satellite_noise, satellite_health, satellite_ft4_callers, satellite_relay_gain, satellite_relay_noise, satellite_relay_output, satellite_relay_load, satellite_relay_status, satellite_courtesy, satellite_ptt, satellite_ft_uplink, satellite_orbit_scenario, satellite_map_filter, satellite_history,
     satellite_qo_reference, satellite_qo_tx_gain, satellite_qo_rx_gain, satellite_bands,
-    satellite_rx_radius, satellite_rx_latitude, satellite_rx_longitude, satellite_rx_status, satellite_orbit, count
+    satellite_rx_radius, satellite_rx_latitude, satellite_rx_longitude, satellite_rx_status,
+    satellite_projection, satellite_exaggeration, satellite_rotation, satellite_orbit, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,

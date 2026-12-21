@@ -1,4 +1,5 @@
 #include "satellite_panel.hpp"
+#include "satellite_globe.hpp"
 #include "datapump/satellite/beacon_history.hpp"
 #include "datapump/satellite/geoid.hpp"
 #include "datapump/satellite/places.hpp"
@@ -214,6 +215,19 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
     auto& filter=field(F::satellite_map_filter);
     filter.options={{"linear","Linear SSB only"},{"all","All satellites"}};
     filter.selected="linear";
+    auto& projection=field(F::satellite_projection);
+    projection.options={{"flat","2D map"},{"globe","3D globe"}};
+    projection.selected="flat";
+    auto& scale=field(F::satellite_exaggeration);
+    for(const auto factor:{1,10,1000,10000}) {
+        const auto id=std::to_string(factor);
+        scale.options.push_back({id,"Altitude "+id+"×"});
+    }
+    scale.selected="1";scale.enabled=false;
+    auto& rotate=field(F::satellite_rotation);
+    rotate.options={{"rotate","Rotate"},{"home","Center station"},{"east","East 30°"},{"west","West 30°"},
+                    {"north","North 20°"},{"south","South 20°"},{"opposite","Other side"}};
+    rotate.selected="rotate";rotate.enabled=false;
     auto& gain=field(F::satellite_gain);
     for(int db:{-12,-9,-6,-3,0,1,2,3,4,5,6,7,8,9,10,12,15,18,20,24,30,36,40})
         gain.options.push_back({std::to_string(db),std::to_string(db)+" dB"});
@@ -954,6 +968,36 @@ bool SatellitePanel::select(F f,std::string_view id) {
     auto& state=field(f);
     if(std::ranges::none_of(state.options,[&](const auto& o){return o.enabled&&o.id==id;}))return false;
     if(state.selected==id&&f!=F::satellite_place&&f!=F::satellite_peer)return false;
+    if(view_control(f)) {
+        if(!state.enabled)return false;
+        rotation_.reset();
+        if(f==F::satellite_projection) {
+            state.selected=id;
+            view_.globe=id=="globe";
+            field(F::satellite_exaggeration).enabled=field(F::satellite_rotation).enabled=view_.globe;
+        } else if(f==F::satellite_exaggeration) {
+            state.selected=id;
+            view_.exaggeration=static_cast<unsigned>(std::stoul(state.selected));
+        } else {
+            // A momentary choice also works on hosts without pointer drag.
+            if(id=="east")view_.longitude_deg+=30;
+            if(id=="west")view_.longitude_deg-=30;
+            if(id=="north")view_.latitude_deg+=20;
+            if(id=="south")view_.latitude_deg-=20;
+            if(id=="opposite") {
+                view_.longitude_deg+=180;view_.latitude_deg=-view_.latitude_deg;
+            }
+            view_.latitude_deg=std::clamp(view_.latitude_deg,-90.,90.);
+            view_.longitude_deg=std::remainder(view_.longitude_deg,360.);
+        }
+        if(view_.globe&&(!oriented_||id=="home")) {
+            const auto site=predictions_.site.value_or(Site{});
+            view_.latitude_deg=site.latitude_deg;view_.longitude_deg=site.longitude_deg;
+            oriented_=true;
+        }
+        ++revision_;
+        return true;
+    }
     if(f==F::satellite_peer) {
         if(id=="nearby")set_reception({});
         else if(id=="map"&&reception_)set_reception(reception_->center);
@@ -1062,14 +1106,56 @@ bool SatellitePanel::select(F f,std::string_view id) {
     release();active_.reset();notice_.clear();dirty_=true;
     return true;
 }
+bool SatellitePanel::drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded) {
+    if(!view_.globe||!initialized_||x>=w||y>=h||w>16384||h>16384)return false;
+    if(!motion) {
+        rotation_.reset();
+        const SatelliteGlobe camera(w,h,view_,pins_);
+        // One diameter sweeps a hemisphere, even when the fitted Earth in
+        // the orbital view is smaller than a pixel.
+        rotation_=Rotation{x,y,w,h,expanded,view_,90./std::max(1.,camera.surface.radius),picking_rx_,
+                           revision==revision_&&!dirty_&&!viewed_utc_&&!transfer_&&!transmitting_watts_,{}};
+        if(rotation_->editable&&!picking_rx_)
+            if(const auto pin=satellite_hit(pins_,x,y,w,h,expanded,view_))rotation_->target=pin_indices_.at(*pin);
+        return false;
+    }
+    if(!rotation_||rotation_->w!=w||rotation_->h!=h||rotation_->expanded!=expanded)return false;
+    rotation_->editable=false;
+    const auto& a=*rotation_;
+    view_.longitude_deg=std::remainder(a.start.longitude_deg-(double(x)-a.x)*a.degrees_per_pixel,360.);
+    view_.latitude_deg=std::clamp(a.start.latitude_deg+(double(y)-a.y)*a.degrees_per_pixel,-90.,90.);
+    ++revision_;
+    return true;
+}
 void SatellitePanel::click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool right,bool expanded) {
     if(revision!=revision_||dirty_||!initialized_||viewed_utc_||transfer_||transmitting_watts_)return;
+    // A quick press and release can span several simulated frames. Require
+    // the same target under both painted points. Direct clicks from hosts
+    // without drag support still use the single displayed revision above.
+    if(view_.globe&&!right&&rotation_) {
+        const auto a=*rotation_;
+        rotation_.reset();
+        if(!a.editable||a.pick_rx!=picking_rx_||x!=a.x||y!=a.y||w!=a.w||h!=a.h||expanded!=a.expanded)return;
+        if(!picking_rx_) {
+            const auto pin=satellite_hit(pins_,x,y,w,h,expanded,view_);
+            if(!pin||a.target!=pin_indices_.at(*pin))return;
+        }
+    }
     if(picking_rx_&&!right) {
-        if(const auto site=satellite_site(x,y,w,h,expanded))set_reception(*site);
+        if(const auto site=satellite_site(x,y,w,h,expanded,view_,pins_))set_reception(*site);
     } else if(right) {
-        if(auto site=satellite_site(x,y,w,h,expanded)) {
+        if(auto site=satellite_site(x,y,w,h,expanded,view_,pins_)) {
             const auto viewport=legacy_ui::map_viewport(w,h,expanded);
-            if(predictions_.site&&same_region_click(*predictions_.site,*site,viewport.width,viewport.height)) {
+            const auto near_station=[&](Site previous) {
+                if(!view_.globe)return same_region_click(previous,*site,viewport.width,viewport.height);
+                const SatelliteGlobe camera(w,h,view_,pins_);
+                const auto p=camera.project(camera.surface,previous.latitude_deg,previous.longitude_deg);
+                const auto q=camera.project(camera.surface,site->latitude_deg,site->longitude_deg);
+                const double five_miles=5*1.609344;
+                const double chord=2*camera.surface.radius*std::sin(five_miles/(2*SatelliteGlobe::earth_km));
+                return p.z>=0&&(std::hypot(p.x-x,p.y-y)<=4.||std::hypot(p.x-q.x,p.y-q.y,p.z-q.z)<=chord);
+            };
+            if(predictions_.site&&near_station(*predictions_.site)) {
                 auto it=std::ranges::find(region_miles,predictions_.radius_miles);
                 if(it==region_miles.end()||++it==region_miles.end())it=region_miles.begin();
                 set_radius(*it);
@@ -1079,10 +1165,10 @@ void SatellitePanel::click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint
             set_radius(region_miles.front());
             error("Map position applied. Refine coordinates and height for tracking.");
         }
-    } else if(auto pin=satellite_hit(pins_,x,y,w,h,expanded))select(F::satellite_list,key(pin_indices_.at(*pin)));
+    } else if(auto pin=satellite_hit(pins_,x,y,w,h,expanded,view_))select(F::satellite_list,key(pin_indices_.at(*pin)));
 }
 BitmapSource SatellitePanel::map(bool expanded) const {
-    return satellite_map(pins_,predictions_.site,map_radius_,map_grids_,expanded,reception_);
+    return satellite_map(pins_,predictions_.site,map_radius_,map_grids_,expanded,reception_,view_);
 }
 void SatellitePanel::remember(const Detection& d) {
     if(!d.qth||d.kind==Detection::power)return;

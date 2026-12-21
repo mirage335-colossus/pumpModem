@@ -291,6 +291,7 @@ export class Renderer {
         const enabled=Boolean(c.enabled&&layerEnabled);
         if(!enabled)view.releaseKey?.();
         view.enabled=enabled;
+        if(!enabled||!c.pannable)view.panGesture=null;
         if(view.input)view.input.disabled=!enabled;
         if(!enabled&&this.doc.activeElement===view.input)view.input.blur?.();
         if(c.kind==='text'&&view.styled) {
@@ -532,11 +533,43 @@ export class Renderer {
                 if(view.enabled&&this.lastSnapshot?.keyEdgesActive&&(!('button' in event)||event.button===0))
                     canvas.focus({preventScroll:true});
                 if(view.data.pointerCoordinates&&(!('button' in event)||event.button===0)) {
+                    if(view.data.pannable) {
+                        const frame=this.panFrame(view,event);
+                        if(frame) {
+                            view.lastPointer=null;
+                            this.bitmapPointer(view,event,false,true);
+                            view.panGesture={frame,x:event.clientX,y:event.clientY,
+                                id:event.pointerId,dragging:false};
+                            canvas.setPointerCapture?.(event.pointerId);
+                        }
+                        return;
+                    }
                     this.bitmapPointer(view,event,true);canvas.setPointerCapture?.(event.pointerId);
                 }
             });
             canvas.addEventListener('contextmenu',event=>{if(view.data.secondaryPointer)event.preventDefault();});
-            canvas.addEventListener('pointermove',event=>{if(view.data.pointerCoordinates)this.bitmapPointer(view,event,Boolean(event.buttons&1),Boolean(event.buttons&1));});
+            canvas.addEventListener('pointermove',event=>{
+                if(view.data.pannable||view.panGesture) {
+                    this.panMove(view,event);
+                    return;
+                }
+                if(view.data.pointerCoordinates)this.bitmapPointer(view,event,Boolean(event.buttons&1),Boolean(event.buttons&1));
+            });
+            canvas.addEventListener('pointerup',event=>{
+                const gesture=view.panGesture;
+                if(!gesture||gesture.id!==event.pointerId||('button' in event&&event.button!==0))return;
+                this.panMove(view,event);
+                if(view.panGesture===gesture&&!gesture.dragging&&view.data.pannable&&
+                   this.panFrame(view,event)===gesture.frame) {
+                    view.lastPointer=null;
+                    this.bitmapPointer(view,{clientX:gesture.x,clientY:gesture.y},true);
+                }
+                view.panGesture=null;
+            });
+            for(const type of ['pointercancel','lostpointercapture'])
+                canvas.addEventListener(type,event=>{
+                    if(view.panGesture?.id===event.pointerId)view.panGesture=null;
+                });
             canvas.addEventListener('dblclick',()=>{if(view.data.doubleClick)this.controlEvent(view,'double_click',view.data.id);});
             canvas.addEventListener('wheel',event=>{
                 const ctrl=Boolean(event.ctrlKey),up=event.deltaY<0,d=view.data;
@@ -583,6 +616,25 @@ export class Renderer {
         children(view.input,nodes);view.input.style.backgroundColor=palette.background||'';
         view.input.scrollTop=follow?view.input.scrollHeight:scroll;
         view.styledKey=key;
+    }
+    panFrame(view,event) {
+        const picture=view.data.bitmap,rect=view.input.getBoundingClientRect();
+        if(!view.enabled||!view.data.pannable||!picture||!decimal(view.data.pointerRevision)||
+           ![rect.left,rect.top,rect.width,rect.height,event.clientX,event.clientY].every(Number.isFinite)||
+           rect.width<=0||rect.height<=0||event.clientX<rect.left||event.clientY<rect.top||
+           event.clientX>=rect.left+rect.width||event.clientY>=rect.top+rect.height)return null;
+        return [rect.left,rect.top,rect.width,rect.height,picture.width,picture.height].join(':');
+    }
+    panMove(view,event) {
+        const gesture=view.panGesture;
+        if(!gesture||gesture.id!==event.pointerId)return;
+        if(this.panFrame(view,event)!==gesture.frame) {
+            view.panGesture=null;
+            return;
+        }
+        if(!gesture.dragging&&Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)<4)return;
+        gesture.dragging=true;
+        this.bitmapPointer(view,event,true,true);
     }
     bitmapPointer(view,event,click,dragging=false,right=false) {
         const c=view.data,picture=c.bitmap;

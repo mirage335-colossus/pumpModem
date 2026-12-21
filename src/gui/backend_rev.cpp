@@ -1,4 +1,5 @@
 #include "application.hpp"
+#include "bitmap_gesture.hpp"
 #include "binding_state.hpp"
 #include "presentation_palette.hpp"
 #include "text_policy.hpp"
@@ -471,7 +472,10 @@ struct BitmapView : theme::RevBox {
     std::function<float()> scale;
     std::function<void()> focus_key_surface;
     std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t,bool,bool)> pointer;
+    bool pannable=false;
     bool secondary_pointer=false;
+    BitmapGesture pan;
+    std::array<float,4> pan_bounds{};
     BitmapView(re::Element* parent,bool colored,std::function<float()> dpi)
         :theme::RevBox(parent),video(new Rev::Primitives::Video(shared->canvas)),color(colored),scale(std::move(dpi)) {}
     ~BitmapView() override {delete video;}
@@ -485,15 +489,50 @@ struct BitmapView : theme::RevBox {
         pointer(static_cast<unsigned>(x),static_cast<unsigned>(y),static_cast<unsigned>(area.w),static_cast<unsigned>(area.h),click,revision,dragging,right);
         return true;
     }
+    std::optional<std::pair<unsigned,unsigned>> pan_point(re::Event& event,bool start=false) {
+        if(!pointer||targetFlags.disabled||needs_upload)return {};
+        const auto area=pixel_rect();const float dpi=scale();
+        const std::array bounds{area.x,area.y,area.w,area.h};
+        if(start)pan_bounds=bounds;
+        else if(bounds!=pan_bounds) {pan.cancel();return {};}
+        const double x=event.mouse.pos.x*dpi-area.x,y=event.mouse.pos.y*dpi-area.y;
+        if(!std::isfinite(x)||!std::isfinite(y)||x<0||y<0||x>=area.w||y>=area.h||
+           area.w!=static_cast<float>(width)||area.h!=static_cast<float>(height))return {};
+        return std::pair{static_cast<unsigned>(x),static_cast<unsigned>(y)};
+    }
     void mouseDown(re::Event& event) override {
         if(event.mouse.lb&&focus_key_surface)focus_key_surface();
+        if(event.mouse.lb&&pannable) {
+            pan.cancel();
+            if(const auto p=pan_point(event,true)) {
+                pan.press(p->first,p->second,width,height,revision,pointer);event.propagate=false;return;
+            }
+        }
         if(event.mouse.lb&&send_pointer(event,true,false)) {event.propagate=false;return;}
         if(event.mouse.rb&&secondary_pointer&&send_pointer(event,true,false,true)) {event.propagate=false;return;}
         theme::RevBox::mouseDown(event);
     }
     void mouseMove(re::Event& event) override {
         theme::RevBox::mouseMove(event);
+        if(pannable) {
+            if(event.mouse.lb) {
+                if(const auto p=pan_point(event))
+                    pan.move(p->first,p->second,width,height,revision,pointer);
+                else if(!needs_upload)pan.cancel();
+                event.propagate=false;
+            }
+            return;
+        }
+        pan.cancel();
         if(send_pointer(event,event.mouse.lb,event.mouse.lb))event.propagate=false;
+    }
+    void mouseUp(re::Event& event) override {
+        if(pannable) {
+            if(const auto p=pan_point(event))
+                pan.release(p->first,p->second,width,height,revision,pointer);
+            else pan.cancel();
+        } else pan.cancel();
+        theme::RevBox::mouseUp(event);
     }
     Rev::Core::Rect drawing_rect() const {
         return {rect.x+resolved.pad.l.val,rect.y+resolved.pad.t.val,
@@ -1895,6 +1934,7 @@ public:
             const auto geometry=application.control_layout(binding.control,details.size.width,details.size.height,controls);
             if(!ui::drawable(geometry.widget))continue;
             const auto presentation=application.bitmap(binding.control,binding.bitmap->sample_width(),binding.bitmap->sample_height());
+            binding.bitmap->pannable=presentation.pannable;
             if(binding.presentation.update_bitmap(binding.control.bitmap,presentation.revision))binding.bitmap->set(presentation.source,presentation.revision);
             if(binding.label)binding.label->content=presentation.title;
             if(binding.caption) {

@@ -291,8 +291,14 @@ continue to address the displayed map during accelerated playback.
 a local synthetic audio worker for simulated surveys. Switching sources
 clears evidence and starts a new passive session. Leaving the page cancels
 a queued simulated pass and releases its tuning and Matrix declarations.
-The expanded map uses the same projection for clicks, tracks, footprints
-and decoded grid dots, with up to 50% stretch. Its local geographic
+Clicks, tracks, footprints and decoded grid dots use the displayed
+projection. The expanded flat map allows up to 50% stretch. The optional
+orthographic globe stays round. Both sizes share camera direction and altitude
+exaggeration. On a pannable bitmap, native desktop and web adapters send
+a press anchor and then either drag positions or a deferred click. Recheck
+the painted target on release because the simulation can advance during a
+click. The **Rotate** selector also works on click-only hosts. Camera changes
+do not restart the survey. The expanded map's local geographic
 selectors and editable location filter narrow both endpoint lists without
 moving either endpoint. Both map sizes share the current and processed UTC
 readout and a horizontal simulation history control. Review leaves processing

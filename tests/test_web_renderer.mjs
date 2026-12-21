@@ -265,6 +265,46 @@ const snapshot={version:1,generation:'1',ack:'0',title:'Fixture',tabs:[],control
     r.apply({...snapshot,controls:[]});canvas.dispatch('pointerdown',{clientX:125,clientY:75,button:0});
     assert.equal(events.length,5,'A withdrawn bitmap emitted coordinates');r.destroy();
 }
+// Pan gestures wait for release to distinguish a click from rotation.
+// The model checks both the press and release frames as the display advances.
+{
+    const events=[],r=new Renderer(doc.root,e=>events.push(e));
+    const plot={id:'42',kind:'bitmap',label:'Satellite pan',enabled:true,pointerCoordinates:true,
+        secondaryPointer:true,pannable:true,pointerRevision:'17',
+        bitmap:{revision:'2',width:200,height:100,rgb:btoa('\0'.repeat(200*100*3))}};
+    const apply=p=>r.apply({...snapshot,controls:[p]});
+    apply(plot);const canvas=r.views.get(plot.id).input;
+    let rect={left:100,top:50,width:200,height:100};
+    canvas.getBoundingClientRect=()=>rect;
+    const at=(clientX,clientY,extra={})=>({clientX,clientY,pointerId:1,...extra});
+    canvas.dispatch('pointerdown',at(150,75,{button:0}));
+    canvas.dispatch('pointermove',at(152,76,{buttons:1}));
+    assert.equal(events.length,1);
+    assert.deepEqual([events[0].value,events[0].checked,events[0].amount],['17 50 25 200 100',false,1]);
+    apply({...plot,pointerRevision:'18'});
+    canvas.dispatch('pointerup',at(152,76,{button:0}));
+    assert.deepEqual([events[1].value,events[1].checked,events[1].amount],['18 50 25 200 100',true,0]);
+    events.length=0;
+    canvas.dispatch('pointerdown',at(150,75,{button:0}));
+    apply({...plot,pointerRevision:'18'});
+    canvas.dispatch('pointermove',at(170,85,{buttons:1}));
+    assert.deepEqual([events[0].value,events[0].checked,events[0].amount],['18 50 25 200 100',false,1]);
+    assert.deepEqual([events[1].value,events[1].checked,events[1].amount],['18 70 35 200 100',true,1]);
+    canvas.dispatch('pointermove',at(180,90,{buttons:1}));
+    canvas.dispatch('pointerup',at(180,90,{button:0}));
+    assert.equal(events.length,3,'Rotation release produced a click');
+    events.length=0;
+    canvas.dispatch('pointerdown',at(150,75,{button:0}));
+    canvas.dispatch('pointercancel',at(150,75));
+    canvas.dispatch('pointerup',at(150,75,{button:0}));
+    canvas.dispatch('pointerdown',at(150,75,{button:0}));
+    rect={...rect,width:220};
+    canvas.dispatch('pointerup',at(150,75,{button:0}));
+    assert.ok(events.length===2&&events.every(e=>!e.checked&&e.amount===1),'Cancelled or resized gesture emitted a click');
+    canvas.dispatch('pointerdown',at(150,75,{button:2}));
+    assert.equal(events.at(-1).amount,2,'Secondary click remains available');
+    r.destroy();
+}
 // Signed-text ranges use UTF-8 bytes. Literal rendering, selection and hover
 // never reinterpret received content as markup or expose a key identity.
 {

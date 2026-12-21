@@ -514,9 +514,12 @@ void Application::set_local_key_files_available(bool available) {
 void Application::bitmap_pointer(const ui::Control& control,unsigned x,unsigned y,unsigned width,unsigned height,
         bool click,std::uint64_t revision,bool detached,bool dragging,bool right) {
     if(control.bitmap==ui::Bitmap::matrix_satellite_map) {
-        if(!detached&&click&&!dragging&&accepts_input(control)&&width&&height&&width<=16384&&height<=16384&&
+        if(!detached&&(click||dragging)&&accepts_input(control)&&width&&height&&width<=16384&&height<=16384&&
            x<width&&y<height) {
-            impl_->matrix_controller.satellite_click(x,y,width,height,revision,right,control.surface!=0);
+            if(dragging&&!right)
+                impl_->matrix_controller.satellite_drag(x,y,width,height,revision,click,control.surface!=0);
+            else if(!dragging)
+                impl_->matrix_controller.satellite_click(x,y,width,height,revision,right,control.surface!=0);
             impl_->next_presentation={};
         }
         return;
@@ -1040,6 +1043,8 @@ BitmapPresentation Application::bitmap(const ui::Control& control,unsigned width
         view.title=impl_->matrix_controller.bitmap_title(control.bitmap);
         if(view.title.empty())view.title=control.label;
         view.caption=impl_->matrix_controller.bitmap_caption(control.bitmap,width);
+        view.pannable=control.bitmap==ui::Bitmap::matrix_satellite_map&&
+            impl_->matrix_controller.field(ui::Field::satellite_projection).selected=="globe";
         if(control.bitmap==ui::Bitmap::matrix_qr)
             view.caption_tone=impl_->matrix_controller.field(ui::Field::matrix_qr_brightness).selected=="normal"?
                 ui::TextTone::inverse:ui::TextTone::muted;

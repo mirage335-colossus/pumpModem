@@ -200,6 +200,55 @@ void power_menu() {
           panel.select(F::satellite_rig,"manual")&&selected_label()=="2 mW",
           "a station limit was silently raised during a rig change");
 }
+void moving_globe() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    const auto el=builtin_elements().at(44909);
+    Orbit orbit(el.line1,el.line2);
+    const double utc=orbit.epoch_utc()+360;
+    panel.poll(utc,true,false,false);
+    const auto station=orbit.at(utc,{}).value();
+    panel.edit_position(F::satellite_latitude,std::to_string(station.latitude_deg));
+    panel.edit_position(F::satellite_longitude,std::to_string(station.longitude_deg));
+    check(panel.activate(C::satellite_set_site),"globe test station");
+    panel.poll(utc,true,false,false);
+    panel.select(F::satellite_projection,"globe");
+    const auto off=[&] {return mode_row(get(F::satellite_list).records,0).cells[1].text.ends_with("OFF");};
+    const auto center=[&](bool press) {
+        if(press)panel.drag(400,200,801,401,panel.revision(),false,false);
+        else panel.click(400,200,801,401,panel.revision(),false);
+    };
+    // A release on the same satellite remains valid after a map update.
+    center(true);
+    panel.poll(utc+2,true,false,false);
+    center(false);
+    panel.poll(utc+2,true,false,false);
+    check(off(),"a moving globe dropped a valid click");
+    // A long press in empty space must not select a spacecraft that moves
+    // under the pointer between the two paints.
+    panel.poll(utc-300,true,false,false);
+    center(true);
+    panel.poll(utc,true,false,false);
+    center(false);
+    panel.poll(utc,true,false,false);
+    check(off(),"a moving globe selected a different target");
+    panel.select(F::satellite_exaggeration,"1000");
+    check(panel.activate(C::satellite_pick_rx),"could not arm globe RX placement");
+    panel.poll(utc,true,false,false);
+    panel.drag(600,200,800,400,panel.revision(),false,false);
+    panel.drag(640,200,800,400,panel.revision(),true,false);
+    check(panel.picking_rx(),"rotating the globe placed an RX target");
+    panel.drag(200,200,800,400,panel.revision(),false,false);
+    panel.click(200,200,800,400,panel.revision(),false);
+    check(panel.picking_rx(),"orbit inset accepted RX placement");
+    panel.select(F::satellite_rotation,"home");
+    panel.drag(600,200,800,400,panel.revision(),false,false);
+    panel.click(600,200,800,400,panel.revision(),false);
+    check(!panel.picking_rx()&&get(F::satellite_peer).selected=="map"&&
+          std::abs(std::stod(get(F::satellite_rx_latitude).text)-station.latitude_deg)<.3,
+          "split globe did not accept the RX surface point");
+}
 void model() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
@@ -1342,7 +1391,31 @@ void application() {
               app.field(F::satellite_longitude).text==lon&&app.field(F::satellite_altitude).text==height,
               "nearby click changed center, height or skipped radius");
     }
+    const auto& projection=control(F::satellite_projection);
+    const auto& altitude=control(F::satellite_exaggeration);
+    const auto& rotation=control(F::satellite_rotation);
+    check(!view.pannable&&app.field(projection.field).selected=="flat"&&!app.control(altitude).enabled&&
+          !app.control(rotation).enabled,"flat map must remain the default");
+    app.select(projection,"globe");
+    auto globe=app.bitmap(*bitmap,801);
+    check(globe.pannable&&app.control(altitude).enabled&&app.control(rotation).enabled&&
+          app.field(altitude.field).selected=="1"&&app.field(altitude.field).options.size()==4,"globe controls");
+    app.bitmap_pointer(*bitmap,400,200,801,401,true,globe.revision,false,false,true);
+    check(app.field(F::satellite_radius).selected=="10"&&app.field(F::satellite_latitude).text==lat,
+          "globe did not center on the station or cycle radius");
     app.select(control(F::satellite_radius),"250");
+    const auto before_drag=app.bitmap(*bitmap,801).revision;
+    app.bitmap_pointer(*bitmap,400,200,801,401,false,before_drag,false,true);
+    app.bitmap_pointer(*bitmap,480,228,801,401,true,before_drag,false,true);
+    const auto after_drag=app.bitmap(*bitmap,801).revision;
+    check(after_drag>before_drag&&app.field(F::satellite_latitude).text==lat&&app.field(F::satellite_longitude).text==lon&&
+          app.field(F::satellite_radius).selected=="250","globe drag did not rotate safely");
+    app.bitmap_pointer(*bitmap,400,200,801,401,true,before_drag,false,false,true);
+    check(app.field(F::satellite_longitude).text==lon,"pre-rotation frame moved station");
+    app.select(rotation,"home");
+    app.select(altitude,"10000");
+    check(app.bitmap(*bitmap,801).revision>after_drag&&app.field(altitude.field).selected=="10000","globe camera controls");
+    app.select(projection,"flat");
     app.bitmap_pointer(*bitmap,300,110,800,400,true,view.revision,false,false,true);
     check(app.field(F::satellite_latitude).text==lat,"stale map changed station");
     const auto& pick=action(C::satellite_pick_rx);
@@ -1412,6 +1485,19 @@ void application() {
         const auto& options=app.field(field).options;
         return std::ranges::find(options,name,&ui::Option::id)!=options.end();
     };
+    const auto& full_projection=expanded(F::satellite_projection);
+    const auto& full_scale=expanded(F::satellite_exaggeration);
+    const auto& full_rotate=expanded(F::satellite_rotation);
+    app.select(full_projection,"globe");
+    check(app.bitmap(*map,800).pannable&&app.field(full_scale.field).selected=="10000","full map lost altitude");
+    for(auto scale:{"1","10","1000","10000"}) {
+        app.select(full_scale,scale);
+        check(app.field(altitude.field).selected==scale,"full map altitude control not shared");
+    }
+    const auto prior_rotation=app.bitmap(*map,800).revision;
+    app.select(full_rotate,"east");app.select(full_rotate,"east");
+    check(app.bitmap(*map,800).revision>=prior_rotation+2,"repeated rotation did not turn globe");
+    app.select(full_projection,"flat");
     const auto& orbit=expanded(F::satellite_orbit);
     check(app.field(orbit.field).selected=="leo","expanded map lost default orbit");
     app.select(orbit,"geo");
@@ -1534,6 +1620,11 @@ void application() {
     const auto& slider=expanded(F::satellite_history);
     check(slider.horizontal_scrollbar&&app.control(slider).enabled&&
           app.field(F::satellite_history).scroll.position==0,"expanded history did not share cursor");
+    app.select(expanded(F::satellite_projection),"globe");
+    app.select(expanded(F::satellite_rotation),"west");
+    app.select(expanded(F::satellite_exaggeration),"10");
+    check(app.field(F::satellite_history).scroll.position==0&&app.field(F::satellite_operation).selected=="listen"&&
+          app.field(F::satellite_exaggeration).selected=="10","camera movement interrupted history or listening");
     app.scroll(slider,app.field(F::satellite_history).scroll.maximum,false);
     check(app.overlay_key({ui::Key::escape})&&app.bitmap(*bitmap,800).caption.starts_with("Following latest"),
           "expanded map did not return inline map to latest");
@@ -1723,7 +1814,7 @@ void application() {
 int main() {
     try {
         power_menu();courtesy();scheduled_contact(false,true);
-        console_power_handoff();places();station_height();geo_availability();geo_equipment();geo_contact(false);geo_contact(true);scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();map_coverage_history();global_map_coverage();transient_map_coverage();accelerated_map();simulated_reception();relay_hypotheses();listening_forecast();application();private_file();saved_height();
+        console_power_handoff();places();station_height();geo_availability();geo_equipment();geo_contact(false);geo_contact(true);scheduled_contact(false);scheduled_contact(true);moving_globe();model();row_diagnostics();map_coverage_history();global_map_coverage();transient_map_coverage();accelerated_map();simulated_reception();relay_hypotheses();listening_forecast();application();private_file();saved_height();
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

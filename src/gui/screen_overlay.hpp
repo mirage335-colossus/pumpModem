@@ -1,5 +1,6 @@
 #pragma once
 #include "overlay.hpp"
+#include "matrix/screen.hpp"
 
 namespace datapump::gui::ui {
 // The expanded QR feature is composed here, on the insulated side. Additional
@@ -116,9 +117,13 @@ inline OverlayDefinition satellite_map_overlay_definition() {
     history.scope=ScreenScope::matrix;history.purpose=ControlPurpose::presentation;
     history.horizontal_scrollbar=true;history.label="Simulation map history";
     history.help="Move to the right end to follow the latest map. Reviewing earlier times leaves the receiver running.";
-    history.placement={.left=8,.right=8,.bottom=7,.height=21,.anchor_bottom=true};history.instance=8;
+    auto [projection,exaggeration,rotate]=matrix_ui::satellite_view_choices();
+    projection.placement={.left=8,.bottom=7,.width=97,.height=22,.anchor_bottom=true};projection.instance=23;
+    exaggeration.placement={.left=113,.bottom=7,.width=133,.height=22,.anchor_bottom=true};exaggeration.instance=24;
+    rotate.placement={.left=254,.bottom=7,.width=92,.height=22,.anchor_bottom=true};rotate.instance=25;
+    history.placement={.left=354,.right=8,.bottom=7,.height=21,.anchor_bottom=true};history.instance=8;
     view.controls={map,back,area,country,region,place,filter_label,filter,matches,orbit,satellites,clocks,
-                   pick,peer,radius,north,lat,east,lon,apply,status,history};
+                   pick,peer,radius,north,lat,east,lon,apply,status,projection,exaggeration,rotate,history};
     return view;
 }
 }

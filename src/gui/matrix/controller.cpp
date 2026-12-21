@@ -3964,6 +3964,7 @@ void Controller::set_capture_observer(audio::CaptureMonitor observer) {
     impl_->capture_observer.set(std::move(observer));
 }
 bool Controller::satellite_owns(Field f) const {
+    if(SatellitePanel::view_control(f))return false;
     if(impl_->satellites.pending()) {
         if(f>=Field::satellite_operation&&f<=Field::satellite_orbit)
             return f!=Field::satellite_speed&&f!=Field::satellite_excellent&&f!=Field::satellite_status&&
@@ -4022,6 +4023,10 @@ void Controller::satellite_page(bool shown) {
         if(passive&&p.live_selected())restart_live();
     }
     ++p.revision;
+}
+void Controller::satellite_drag(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t rev,bool motion,bool expanded) {
+    if(!impl_->selected||impl_->closing||!impl_->on_satellite)return;
+    if(impl_->satellites.drag(x,y,width,height,rev,motion,expanded))++impl_->revision;
 }
 void Controller::satellite_click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t rev,bool right,bool expanded) {
     if(!impl_->selected||impl_->closing||transmitting()||impl_->satellites.pending())return;
@@ -4809,6 +4814,10 @@ void Controller::select(Field field,std::string value) {
     if(satellite_owns(field))return;
     if(field>=Field::satellite_operation&&field<=Field::satellite_orbit) {
         if(!impl_->selected||impl_->closing)return;
+        if(SatellitePanel::view_control(field)) {
+            if(impl_->satellites.select(field,value))++impl_->revision;
+            return;
+        }
         if(field==Field::satellite_operation&&impl_->listen_after_tx&&value!="listen"&&
            std::ranges::any_of(impl_->fields[index(field)].options,[&](const auto& opt){return opt.enabled&&opt.id==value;}))
             impl_->listen_after_tx=false;

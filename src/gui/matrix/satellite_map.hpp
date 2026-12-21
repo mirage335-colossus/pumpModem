@@ -8,6 +8,12 @@
 #include <vector>
 
 namespace datapump::gui::matrix_ui {
+// Presentation only. Altitudes stay in physical units in the snapshot.
+struct MapView {
+    bool globe=false;
+    double latitude_deg=0,longitude_deg=0;
+    unsigned exaggeration=1;
+};
 struct MapSatellite {
     std::string name;
     double latitude_deg=0,longitude_deg=0,altitude_km=0;
@@ -35,8 +41,9 @@ std::vector<satellite::Site> future_track(double utc,double period_seconds,
 // circle around the selected site on the same spherical map as the footprints.
 BitmapSource satellite_map(std::vector<MapSatellite>,std::optional<satellite::Site>,
                            unsigned radius_miles=5,std::span<const satellite::Site> decoded={},
-                           bool expanded=false,std::optional<MapReception> reception={});
+                           bool expanded=false,std::optional<MapReception> reception={},MapView view={});
 std::optional<std::size_t> satellite_hit(std::span<const MapSatellite>,
-    unsigned x,unsigned y,unsigned width,unsigned height,bool expanded=false);
-std::optional<satellite::Site> satellite_site(unsigned x,unsigned y,unsigned width,unsigned height,bool expanded=false);
+    unsigned x,unsigned y,unsigned width,unsigned height,bool expanded=false,MapView view={});
+std::optional<satellite::Site> satellite_site(unsigned x,unsigned y,unsigned width,unsigned height,
+    bool expanded=false,MapView view={},std::span<const MapSatellite> satellites={});
 }

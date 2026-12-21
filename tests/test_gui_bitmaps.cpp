@@ -1,4 +1,5 @@
 #include "../src/gui/plot_render.hpp"
+#include "../src/gui/bitmap_gesture.hpp"
 #include "../src/gui/matrix/activity_window.hpp"
 #include "../src/gui/theme.hpp"
 #include "../src/gui/terminal_bitmap.hpp"
@@ -15,6 +16,43 @@ using namespace datapump::gui;
 using plots::PlotSnapshot;
 namespace {
 void check(bool value, const char* message) { if (!value) throw Error(message); }
+void bitmap_gestures() {
+    struct Event {unsigned x,y,w,h;bool click;std::uint64_t revision;bool drag,right;};
+    std::vector<Event> events;
+    auto send=[&](unsigned x,unsigned y,unsigned w,unsigned h,bool click,std::uint64_t revision,bool drag,bool right) {
+        events.push_back({x,y,w,h,click,revision,drag,right});
+    };
+    BitmapGesture g;
+    g.move(3,4,100,80,1,send);
+    check(events.empty(),"Unpressed pan moved");
+    g.press(20,30,100,80,1,send);
+    g.move(22,31,100,80,2,send);
+    g.release(22,31,100,80,3,send);
+    check(events.size()==2&&events[0].drag&&!events[0].click&&events[0].revision==1&&
+          events[1].x==20&&events[1].y==30&&events[1].click&&
+          !events[1].drag&&!events[1].right&&events[1].revision==3,
+          "A pan click must send both painted revisions and the original point");
+    events.clear();
+    g.press(20,30,100,80,4,send);
+    g.move(24,30,100,80,5,send);
+    g.move(26,35,100,80,6,send);
+    g.release(26,35,100,80,7,send);
+    check(events.size()==3&&events[0].x==20&&events[0].y==30&&!events[0].click&&events[0].drag&&
+          events[0].revision==4&&events[1].x==24&&events[1].click&&events[1].drag&&events[1].revision==5&&
+          events[2].x==26&&events[2].drag&&events[2].revision==6,
+          "Pan rotation must send a press anchor and movement without a click");
+    events.clear();
+    g.press(20,30,100,80,8,send);
+    g.release(25,30,100,80,9,send);
+    check(events.size()==2&&events[0].drag&&events[1].drag,"Release after movement became a click");
+    events.clear();
+    g.press(20,30,100,80,10,send);
+    g.move(25,30,101,80,11,send);
+    g.release(20,30,100,80,12,send);
+    check(events.size()==1&&!events.back().click,"A resized pan accepted a stale gesture");
+    g.press(20,30,100,80,13,send);g.cancel();g.release(20,30,100,80,14,send);
+    check(events.size()==2&&!events.back().click,"A canceled pan gesture produced a click");
+}
 template<class Operation> void rejected(Operation operation, const char* message) {
     bool caught = false;
     try { operation(); } catch (const std::exception&) { caught = true; }
@@ -727,7 +765,7 @@ int main(int argc,char** argv) {
             waterfall_resize();modeled_waterfall_timebase();simulated_waterfall_reference();detailed_waterfall_phase();
             std::cout<<"Focused waterfall display contracts passed\n";return 0;
         }
-        transfer_contract(); producer_lifetime(); tiled_replay(); measured_plots(); environmental_oscilloscope(); resource_charts(); resource_activity_timeline(); gpu_activity_uses_selected_device(); waterfall_resize(); modeled_waterfall_timebase(); simulated_waterfall_reference(); detailed_waterfall_phase(); fitted_history(); qr_rendering();
+        bitmap_gestures(); transfer_contract(); producer_lifetime(); tiled_replay(); measured_plots(); environmental_oscilloscope(); resource_charts(); resource_activity_timeline(); gpu_activity_uses_selected_device(); waterfall_resize(); modeled_waterfall_timebase(); simulated_waterfall_reference(); detailed_waterfall_phase(); fitted_history(); qr_rendering();
         std::cout << "GUI bitmap contract and shared producer tests passed\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

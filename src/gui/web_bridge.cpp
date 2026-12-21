@@ -347,6 +347,8 @@ struct Bridge::Impl {
                 target.pointer_width=static_cast<unsigned>(w);target.pointer_height=static_cast<unsigned>(h);
                 out<<",\"pointerCoordinates\":true,\"pointerRevision\":"<<identifier(picture.revision);
                 if(c.secondary_pointer)out<<",\"secondaryPointer\":true";
+                if(picture.pannable)
+                    out<<",\"pannable\":true";
             }
             out<<",\"click\":"<<(c.click!=ui::Command::none?"true":"false")
                <<",\"doubleClick\":"<<(c.double_click!=ui::Command::none?"true":"false")

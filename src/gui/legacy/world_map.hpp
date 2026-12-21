@@ -20,4 +20,11 @@ BitmapSource world_map(std::vector<MapPoint> points,bool expanded=false);
 // Uses the same pixel layout and marker radius as world_map.
 std::optional<std::size_t> map_hit(std::span<const MapPoint> points,
     unsigned x,unsigned y,unsigned width,unsigned height);
+
+// Orthographic globe in pixel coordinates. The center is the view direction,
+// with geographic north up and east to the right.
+struct EarthDisk {double x=0,y=0,radius=0,latitude_deg=0,longitude_deg=0;};
+// Paint Earth and its thin atmospheric limb into an existing RGB row. Pixels
+// in space outside the limb are left untouched. left is the row's global x.
+void earth_row(const EarthDisk& disk,unsigned left,unsigned y,std::span<unsigned char> rgb);
 }

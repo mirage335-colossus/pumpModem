@@ -1,4 +1,5 @@
 #include "satellite_map.hpp"
+#include "satellite_globe.hpp"
 #include "../legacy/world_map.hpp"
 #include <algorithm>
 #include <array>
@@ -11,9 +12,15 @@
 namespace datapump::gui::matrix_ui {
 namespace {
 constexpr double rad=std::numbers::pi/180.;
-constexpr std::size_t max_satellites=64,max_track=256;
-using Rect=legacy_ui::MapViewport;
-struct Point {double x,y;};
+constexpr auto max_satellites=SatelliteGlobe::max_satellites,max_track=SatelliteGlobe::max_track;
+using Point=MapPoint3;
+struct Rect:legacy_ui::MapViewport {
+    const SatelliteGlobe* globe;
+};
+Rect viewport(unsigned w,unsigned h,bool expanded,const SatelliteGlobe& camera) {
+    if(camera.surface.radius>0)return {{0,0,w,h},&camera};
+    return {legacy_ui::map_viewport(w,h,expanded),nullptr};
+}
 struct Color {double r,g,b;};
 constexpr Color dark{10,18,28},white{246,249,252},cyan{106,217,249};
 constexpr Color red{255,95,94},yellow{255,212,82},green{71,224,129};
@@ -30,6 +37,7 @@ bool valid(double lat,double lon) {
     return std::isfinite(lat)&&std::isfinite(lon)&&lat>=-90&&lat<=90&&lon>=-180&&lon<=180;
 }
 Point project(Rect r,double lat,double lon) {
+    if(r.globe)return r.globe->project(r.globe->surface,lat,lon);
     return {r.x+(lon+180)*(r.width-1)/360.,r.y+(90-lat)*(r.height-1)/180.};
 }
 bool inside(Rect r,int x,int y) {
@@ -37,9 +45,20 @@ bool inside(Rect r,int x,int y) {
         x<static_cast<int>(r.x+r.width)&&y<static_cast<int>(r.y+r.height);
 }
 Color status(int evidence) {return evidence>=2?green:evidence==1?yellow:red;}
-struct Segment {Point a,b;Color color;double opacity;double half_width=1.;};
+struct Segment {Point a,b;Color color;double opacity;double half_width=1.;bool elevated=false;};
 void segment(std::vector<Segment>& out,Rect r,Point a,Point b,Color color,double opacity,
              double half_width=1.) {
+    if(r.globe) {
+        // Surface arcs stop at the apparent horizon. A footprint may be
+        // partially visible even when the spacecraft itself is hidden.
+        if(a.z<0&&b.z<0)return;
+        if((a.z<0)!=(b.z<0)) {
+            const auto t=a.z/(a.z-b.z);
+            (a.z<0?a:b)=Point{std::lerp(a.x,b.x,t),std::lerp(a.y,b.y,t),0};
+        }
+        out.push_back({a,b,color,opacity,half_width});
+        return;
+    }
     // Shortest longitude difference. Duplicate a crossing at the opposite
     // edge so that no line crosses the entire map at the date line.
     const double period=r.width-1.;
@@ -61,6 +80,10 @@ RadiusDisplay radius_display(Rect r,const satellite::Site& site,unsigned miles) 
     if(distance>=std::numbers::pi)return {};
     // Estimate projected extent in pixels. Small circles receive a clearly
     // symbolic marker around the station, with the actual radius in the label.
+    if(r.globe) {
+        const double extent=std::sin(distance)*r.globe->surface.radius;
+        return {extent>=8,extent<8,180};
+    }
     const double dy=distance/rad*(r.height-1)/180.;
     const double cos_lat=std::abs(std::cos(site.latitude_deg*rad));
     const double dlon=cos_lat<=std::sin(distance)?std::numbers::pi:
@@ -125,6 +148,7 @@ void reception_radius(std::vector<Segment>& out,Rect r,const MapReception& recep
 }
 double footprint_pixels(Rect r,const MapSatellite& s) {
     if(!(s.coverage_rad>0&&s.coverage_rad<=std::numbers::pi/2))return 0;
+    if(r.globe)return std::sin(s.coverage_rad)*r.globe->surface.radius;
     return s.coverage_rad*std::min((r.width-1.)/2,r.height-1.)/std::numbers::pi;
 }
 void footprint(std::vector<Segment>& out,Rect r,const MapSatellite& s) {
@@ -181,14 +205,21 @@ struct Label {int x,y;std::string name;Color color;bool station=false;};
 bool overlap(int x,int y,int w,int h,const Label& l) {
     return x<l.x+static_cast<int>(l.name.size())*6+4&&x+w>l.x&&y<l.y+11&&y+h>l.y;
 }
-struct Marker {Point p;Color color;bool active,enabled;std::size_t index;};
+struct Marker {Point p;Color color;bool active,enabled;std::size_t index;bool subpoint=false;};
 std::vector<Marker> markers(std::span<const MapSatellite> sats,Rect r) {
     std::vector<Marker> out;
     if(!r.width)return out;
     for(std::size_t i=0;i<std::min(sats.size(),max_satellites);++i) {
         const auto& s=sats[i];
-        if(valid(s.latitude_deg,s.longitude_deg))
-            out.push_back({project(r,s.latitude_deg,s.longitude_deg),status(s.evidence),s.active,s.enabled,i});
+        if(!valid(s.latitude_deg,s.longitude_deg))continue;
+        const auto ground=project(r,s.latitude_deg,s.longitude_deg);
+        if(!r.globe)out.push_back({ground,status(s.evidence),s.active,s.enabled,i});
+        else if(SatelliteGlobe::altitude_valid(s.altitude_km)) {
+            const auto p=r.globe->project(r.globe->orbit,s.latitude_deg,s.longitude_deg,s.altitude_km);
+            if(r.globe->visible(p))out.push_back({p,status(s.evidence),s.active,s.enabled,i});
+            if(r.globe->split&&ground.z>=0)
+                out.push_back({ground,status(s.evidence),s.active,s.enabled,i,true});
+        }
     }
     return out;
 }
@@ -202,28 +233,36 @@ void draw_segment(const Segment& s,unsigned y,unsigned left,unsigned width,Rect 
                             static_cast<int>(std::ceil(std::max(s.a.x,s.b.x)+reach))});
     for(int x=start;x<end;++x) {
         const double t=len?std::clamp(((x-s.a.x)*dx+(y-s.a.y)*dy)/len,0.,1.):0.;
+        if(s.elevated&&std::lerp(s.a.z,s.b.z,t)<0) {
+            const auto& disk=r.globe->orbit;
+            if(std::hypot(x-disk.x,y-disk.y)<disk.radius)continue;
+        }
         const double d=std::hypot(x-s.a.x-t*dx,y-s.a.y-t*dy);
         if(d<reach)row[x-left]=blend(row[x-left],s.color,s.opacity*std::clamp(reach-d,0.,1.));
     }
 }
 }
 
-std::optional<satellite::Site> satellite_site(unsigned x,unsigned y,unsigned width,unsigned height,bool expanded) {
+std::optional<satellite::Site> satellite_site(unsigned x,unsigned y,unsigned width,unsigned height,bool expanded,
+                                              MapView view,std::span<const MapSatellite> sats) {
+    if(x>=width||y>=height)return {};
+    if(view.globe)return SatelliteGlobe(width,height,view,sats).location(x,y);
     const auto p=legacy_ui::map_location(x,y,width,height,expanded);
     if(!p)return {};
     return satellite::Site{p->latitude,p->longitude,0};
 }
 std::optional<std::size_t> satellite_hit(std::span<const MapSatellite> sats,unsigned x,unsigned y,
-                                         unsigned width,unsigned height,bool expanded) {
-    if(x>=width||y>=height)return {};
-    const auto r=legacy_ui::map_viewport(width,height,expanded);
+                                         unsigned width,unsigned height,bool expanded,MapView view) {
+    if(x>=width||y>=height||width>16384||height>16384)return {};
+    const SatelliteGlobe camera(width,height,view,sats);
+    const auto r=viewport(width,height,expanded,camera);
     if(!inside(r,static_cast<int>(x),static_cast<int>(y)))return {};
     std::optional<std::size_t> best;
     double dist=12.;
     bool active=false;
     for(const auto& m:markers(sats,r)) {
         const double dx=std::abs(m.p.x-x),period=r.width-1.;
-        const double d=std::hypot(std::min(dx,std::abs(period-dx)),m.p.y-y);
+        const double d=std::hypot(r.globe?dx:std::min(dx,std::abs(period-dx)),m.p.y-y);
         if(d<dist-1e-6||(std::abs(d-dist)<1e-6&&m.active&&!active)) {
             dist=d;best=m.index;active=m.active;
         }
@@ -238,14 +277,14 @@ std::vector<satellite::Site> future_track(double utc,double period_seconds,
     track.reserve(91);
     for(int j=0;j<=90;++j) {
         if(const auto pos=project_position(utc+j*dt))
-            track.push_back({pos->latitude_deg,pos->longitude_deg,0});
+            track.push_back({pos->latitude_deg,pos->longitude_deg,pos->altitude_km*1000.});
     }
     return track;
 }
 
 BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellite::Site> site,
                            unsigned radius_miles,std::span<const satellite::Site> decoded,bool expanded,
-                           std::optional<MapReception> reception) {
+                           std::optional<MapReception> reception,MapView view) {
     if(sats.size()>max_satellites)sats.resize(max_satellites);
     for(auto& s:sats)if(s.track.size()>max_track)s.track.resize(max_track);
     // The presentation owns a bounded snapshot. The caller may replace its
@@ -253,25 +292,55 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
     constexpr std::size_t max_decoded=256;
     if(decoded.size()>max_decoded)decoded=decoded.last(max_decoded);
     std::vector<satellite::Site> stations(decoded.begin(),decoded.end());
-    return BitmapSource([sats=std::move(sats),site,radius_miles,stations=std::move(stations),expanded,reception](const BitmapRequest& req,const BitmapSink& sink,bool preference) {
+    return BitmapSource([sats=std::move(sats),site,radius_miles,stations=std::move(stations),expanded,reception,view](const BitmapRequest& req,const BitmapSink& sink,bool preference) {
         const auto& d=req.damage;
         if(!req.width||!req.height||!d.width||!d.height||d.x>=req.width||d.y>=req.height)return;
-        const auto r=legacy_ui::map_viewport(req.width,req.height,expanded);
         if(req.width>16384||req.height>16384)throw std::invalid_argument("Satellite map exceeds display bounds");
         const unsigned width=std::min(d.width,req.width-d.x),height=std::min(d.height,req.height-d.y);
+        const SatelliteGlobe camera(req.width,req.height,view,sats);
+        const auto r=viewport(req.width,req.height,expanded,camera);
         const auto pins=markers(sats,r);
         std::vector<Segment> lines,rings;
         std::vector<Label> labels;
         const auto radius=site?radius_display(r,*site,radius_miles):RadiusDisplay{};
+        // Project all points once per paint, including reception reports.
+        const auto ground=[&](const satellite::Site& s)->std::optional<Point> {
+            if(!valid(s.latitude_deg,s.longitude_deg))return {};
+            const auto p=project(r,s.latitude_deg,s.longitude_deg);
+            if(p.z<0)return {};
+            return p;
+        };
+        const auto station=site?ground(*site):std::nullopt;
+        const auto rx=reception?ground(reception->center):std::nullopt;
+        std::vector<Point> dots;
+        for(const auto& s:stations)if(const auto p=ground(s))dots.push_back(*p);
         if(r.width) {
-            for(const auto& m:pins) {
-                const auto& s=sats[m.index];
+            // An orbit can come into view while its pin is behind Earth.
+            for(const auto& s:sats) {
+                if(!valid(s.latitude_deg,s.longitude_deg)||
+                   (r.globe&&!SatelliteGlobe::altitude_valid(s.altitude_km)))continue;
                 footprint(rings,r,s);
+                const auto color=s.active?cyan:Color{141,174,215};
+                const auto alpha=s.active?.94:s.enabled?.48:.16;
+                if(r.globe) {
+                    const auto base=camera.project(camera.orbit,s.latitude_deg,s.longitude_deg);
+                    const auto pin=camera.project(camera.orbit,s.latitude_deg,s.longitude_deg,s.altitude_km);
+                    // A fine radial line identifies the direction of the
+                    // subpoint, including in the separate orbital view.
+                    if(camera.visible(pin))lines.push_back({base,pin,color,alpha*.62,.65,true});
+                }
                 std::optional<Point> prev;
-                for(const auto p:s.track) {
-                    if(!valid(p.latitude_deg,p.longitude_deg)) {prev.reset();continue;}
-                    const auto next=project(r,p.latitude_deg,p.longitude_deg);
-                    if(prev)segment(lines,r,*prev,next,m.active?cyan:Color{141,174,215},m.active?.94:s.enabled?.48:.16);
+                for(const auto& p:s.track) {
+                    const double km=p.altitude_m/1000.;
+                    if(!valid(p.latitude_deg,p.longitude_deg)||(r.globe&&!SatelliteGlobe::altitude_valid(km))) {
+                        prev.reset();continue;
+                    }
+                    const auto next=r.globe?camera.project(camera.orbit,p.latitude_deg,p.longitude_deg,km):
+                        project(r,p.latitude_deg,p.longitude_deg);
+                    if(prev) {
+                        if(r.globe)lines.push_back({*prev,next,color,alpha,.85,true});
+                        else segment(lines,r,*prev,next,color,alpha);
+                    }
                     prev=next;
                 }
             }
@@ -279,8 +348,8 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
             if(reception)reception_radius(lines,r,*reception);
             // Place the station label first so satellite labels avoid it.
             // At the map seam, prefer the side that remains inside the map.
-            if(site&&valid(site->latitude_deg,site->longitude_deg)&&radius_miles>0) {
-                const auto p=project(r,site->latitude_deg,site->longitude_deg);
+            if(station&&radius_miles>0) {
+                const auto p=*station;
                 const auto name=std::to_string(radius_miles)+" MI";
                 const int w=static_cast<int>(name.size())*6+4;
                 const int mx=static_cast<int>(std::lround(p.x)),my=static_cast<int>(std::lround(p.y));
@@ -297,8 +366,8 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                     labels.push_back({x,y,name,site_amber,true});
                 }
             }
-            if(reception&&valid(reception->center.latitude_deg,reception->center.longitude_deg)) {
-                const auto p=project(r,reception->center.latitude_deg,reception->center.longitude_deg);
+            if(rx) {
+                const auto p=*rx;
                 const int mx=static_cast<int>(std::lround(p.x)),my=static_cast<int>(std::lround(p.y));
                 constexpr int w=16;
                 for(const auto& [x,y]:std::array<std::pair<int,int>,4>{{
@@ -308,13 +377,55 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                     labels.push_back({x,y,"RX",reception_violet,true});break;
                 }
             }
+            if(r.globe&&r.width>=155&&r.height>=50) {
+                const auto title="ORBIT  "+std::to_string(camera.exaggeration)+"X";
+                labels.push_back({6,5,title,cyan,true});
+                // A ruler in the orbital scene's exaggerated coordinates
+                // distinguishes auto-fitted views even for a subpixel Earth.
+                const auto& disk=camera.orbit;
+                if(disk.x>=118&&disk.y>=70) {
+                    const double km_per_pixel=earth_km/disk.radius;
+                    const double limit=std::min(85.,disk.x*.4)*km_per_pixel;
+                    const double decade=std::pow(10.,std::floor(std::log10(limit)));
+                    const double span=decade*(limit>=5*decade?5:limit>=2*decade?2:1);
+                    const double edge=8+span/km_per_pixel,y=2*disk.y-7;
+                    lines.push_back({{8,y},{edge,y},cyan,.9,.65});
+                    for(double x:{8.,edge})lines.push_back({{x,y-2},{x,y+2},cyan,.9,.65});
+                    labels.push_back({6,int(y)-14,std::to_string(std::llround(span))+" KM",cyan,true});
+                }
+                if(camera.split) {
+                    const int x=camera.side_by_side?int(r.width/2)+6:6;
+                    const int y=camera.side_by_side?5:int(r.height/2)+5;
+                    labels.push_back({x,y,"SURFACE",cyan,true});
+                    const double cut=camera.side_by_side?r.width*.5:r.height*.5;
+                    if(camera.side_by_side)lines.push_back({{cut,0},{cut,double(r.height)},cyan,.25,.5});
+                    else lines.push_back({{0,cut},{double(r.width),cut},cyan,.25,.5});
+                    // At extreme scales the physical Earth disk can be
+                    // subpixel. This small reference cross marks the origin.
+                    const auto& d=camera.orbit;
+                    if(d.radius<2.) {
+                        lines.push_back({{d.x-3,d.y},{d.x+3,d.y},cyan,1.,.75});
+                        lines.push_back({{d.x,d.y-3},{d.x,d.y+3},cyan,1.,.75});
+                    }
+                }
+            }
             auto ordered=pins;
             std::stable_sort(ordered.begin(),ordered.end(),[](const Marker& a,const Marker& b) {
                 if(a.active!=b.active)return a.active>b.active;
                 return a.enabled>b.enabled;
             });
+            std::vector<Point> labelled;
             for(const auto& m:ordered) {
+                if(m.subpoint)continue;
+                // Multiple transponder modes can share the same spacecraft.
+                if(r.globe&&std::ranges::any_of(labelled,[&](Point p) {
+                    return p.x==m.p.x&&p.y==m.p.y&&p.z==m.p.z;
+                }))continue;
                 auto name=sats[m.index].name.substr(0,20);
+                if(r.globe) {
+                    // Keep the physical altitude legible at every scale.
+                    name=name.substr(0,name.find(' '))+" "+std::to_string(std::lround(sats[m.index].altitude_km))+" KM";
+                }
                 if(name.empty())continue;
                 const int w=static_cast<int>(name.size())*6+4;
                 const int mx=static_cast<int>(std::lround(m.p.x)),my=static_cast<int>(std::lround(m.p.y));
@@ -322,6 +433,11 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                                                                        {mx+10,my+4},{mx-w-9,my+4}}}) {
                     if(!inside(r,x,y)||!inside(r,x+w-1,y+10))continue;
                     if(std::any_of(labels.begin(),labels.end(),[&](const Label& l){return overlap(x,y,w,11,l);}))continue;
+                    if(camera.split&&(camera.side_by_side?x+w>int(req.width/2):y+11>int(req.height/2)))continue;
+                    if(r.globe&&std::ranges::any_of(pins,[&](const Marker& other) {
+                        return other.p.x>=x-6&&other.p.x<x+w+6&&other.p.y>=y-6&&other.p.y<y+17;
+                    }))continue;
+                    if(r.globe)labelled.push_back(m.p);
                     labels.push_back({x,y,std::move(name),m.color});break;
                 }
             }
@@ -334,7 +450,9 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
         // Reuse the same coastline and projection as the legacy map. Request
         // RGB internally so the final conversion is identical for all hosts.
         BitmapRequest base{req.width,req.height,{d.x,d.y,width,height},1,false,true};
-        legacy_ui::world_map({},expanded).paint(base,[&](unsigned left,unsigned y,PixelBlock block) {
+        const std::array offsets{-double(r.width-1),0.,double(r.width-1)};
+        const auto wrap=std::span(offsets).subspan(r.globe?1:0,r.globe?1:3);
+        auto paint_row=[&](unsigned left,unsigned y,PixelBlock block) {
             for(unsigned i=0;i<width;++i)row[i]={double(block.pixels[3*i]),double(block.pixels[3*i+1]),double(block.pixels[3*i+2])};
             if(r.width&&y>=r.y&&y<r.y+r.height) {
                 for(const auto& line:lines)draw_segment(line,y,left,width,r,row);
@@ -344,7 +462,7 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                     // the geographic range to accommodate the symbol.
                     const double scale=extent>0?std::clamp((extent-1.25)/5.7,.45,1.):1.;
                     if(std::abs(m.y-y)>11)return;
-                    for(const double ox:{-double(r.width-1),0.,double(r.width-1)}) {
+                    for(const double ox:wrap) {
                         const double mx=m.x+ox,my=m.y;
                         const int start=std::max({int(left),int(r.x),int(std::floor(mx-11))});
                         const int end=std::min({int(left+width),int(r.x+r.width),int(std::ceil(mx+11))});
@@ -370,11 +488,11 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                 const auto satellites=[&](bool backing) {
                     for(const bool active:{false,true})for(const auto& m:pins)
                         if(m.active==active)marker(m.p,m.color,m.active,m.enabled,false,
-                                                  footprint_pixels(r,sats[m.index]),backing);
+                                                  r.globe&&!m.subpoint?0:footprint_pixels(r,sats[m.index]),backing);
                 };
                 satellites(true);
-                if(site&&valid(site->latitude_deg,site->longitude_deg))
-                    marker(project(r,site->latitude_deg,site->longitude_deg),white,false,true,true,0,true);
+                if(station)
+                    marker(*station,white,false,true,true,0,true);
                 for(const auto& ring:rings)draw_segment(ring,y,left,width,r,row);
                 for(const auto& l:labels) {
                     const int yy=static_cast<int>(y)-l.y;
@@ -390,12 +508,12 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                     }
                 }
                 satellites(false);
-                if(site&&valid(site->latitude_deg,site->longitude_deg)) {
-                    const auto p=project(r,site->latitude_deg,site->longitude_deg);
+                if(station) {
+                    const auto p=*station;
                     if(radius.symbol) {
                         // A symbolic ring denotes a radius smaller than the
                         // map can resolve. Its size is not a geographic scale.
-                        for(const double ox:{-double(r.width-1),0.,double(r.width-1)}) {
+                        for(const double ox:wrap) {
                             const int start=std::max({int(left),int(r.x),int(std::floor(p.x+ox-12))});
                             const int end=std::min({int(left+width),int(r.x+r.width),int(std::ceil(p.x+ox+12))});
                             for(int x=start;x<end;++x) {
@@ -409,12 +527,10 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                 }
                 // Recent decoded locations are small green dots, distinct
                 // from the plus and cross used for spacecraft evidence.
-                const auto center=site?project(r,site->latitude_deg,site->longitude_deg):Point{-1e6,-1e6};
-                for(const auto& s:stations) {
-                    if(!valid(s.latitude_deg,s.longitude_deg))continue;
-                    const auto p=project(r,s.latitude_deg,s.longitude_deg);
+                const auto center=station.value_or(Point{-1e6,-1e6});
+                for(const auto& p:dots) {
                     if(std::abs(p.y-y)>5)continue;
-                    for(const double ox:{-double(r.width-1),0.,double(r.width-1)}) {
+                    for(const double ox:wrap) {
                         const int start=std::max({int(left),int(r.x),int(std::floor(p.x+ox-5))});
                         const int end=std::min({int(left+width),int(r.x+r.width),int(std::ceil(p.x+ox+5))});
                         for(int x=start;x<end;++x) {
@@ -426,12 +542,12 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                         }
                     }
                 }
-                if(reception&&valid(reception->center.latitude_deg,reception->center.longitude_deg)) {
-                    const auto p=project(r,reception->center.latitude_deg,reception->center.longitude_deg);
+                if(rx) {
+                    const auto p=*rx;
                     if(std::abs(p.y-y)<=11) {
                         // A hollow diamond leaves an overlapping station
                         // marker visible. Duplicate at the map seam.
-                        for(const double ox:{-double(r.width-1),0.,double(r.width-1)}) {
+                        for(const double ox:wrap) {
                             const int start=std::max({int(left),int(r.x),int(std::floor(p.x+ox-11))});
                             const int end=std::min({int(left+width),int(r.x+r.width),int(std::ceil(p.x+ox+11))});
                             for(int x=start;x<end;++x) {
@@ -457,7 +573,19 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                 }
             }
             sink(left,y,{width,1,out.size(),format,out.data()});
-        });
+        };
+        if(!r.globe)legacy_ui::world_map({},expanded).paint(base,paint_row);
+        else {
+            std::vector<unsigned char> space(3*width);
+            for(unsigned y=d.y;y<d.y+height;++y) {
+                for(unsigned i=0;i<width;++i) {
+                    space[3*i]=7;space[3*i+1]=15;space[3*i+2]=26;
+                }
+                legacy_ui::earth_row(camera.orbit,d.x,y,space);
+                if(camera.split)legacy_ui::earth_row(camera.surface,d.x,y,space);
+                paint_row(d.x,y,{width,1,space.size(),PixelFormat::rgb24,space.data()});
+            }
+        }
     });
 }
 }

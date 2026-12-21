@@ -38,6 +38,10 @@ public:
     bool activate(ui::Command);
     void import(std::string_view);
     void error(std::string message);
+    static bool view_control(ui::Field f) {
+        return f==ui::Field::satellite_projection||f==ui::Field::satellite_exaggeration||f==ui::Field::satellite_rotation;
+    }
+    bool drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint64_t revision,bool motion,bool expanded);
     void click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right,bool expanded=false);
     // Returns true on a new presentation snapshot or tuning decision.
     bool poll(double utc,bool visible,bool live,bool transmitting,
@@ -222,6 +226,17 @@ private:
     Ic7100Playback usb_mixer_;
     std::optional<Ic7100Usb> usb_;
     std::chrono::steady_clock::time_point usb_check_{};
+    MapView view_;
+    struct Rotation {
+        unsigned x,y,w,h;
+        bool expanded;
+        MapView start;
+        double degrees_per_pixel;
+        bool pick_rx,editable;
+        std::optional<std::size_t> target;
+    };
+    std::optional<Rotation> rotation_;
+    bool oriented_=false;
     std::vector<MapSatellite> pins_;
     std::vector<std::size_t> pin_indices_;
     std::vector<satellite::Site> map_grids_;

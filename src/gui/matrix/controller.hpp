@@ -49,6 +49,7 @@ public:
     void set_capture_observer(audio::CaptureMonitor observer);
     void poll(bool satellite_visible=false);
     bool satellite_owns(ui::Field) const;
+    void satellite_drag(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool motion,bool expanded);
     void satellite_click(unsigned x,unsigned y,unsigned width,unsigned height,std::uint64_t revision,bool right,bool expanded=false);
     void close();
     bool ready_to_close() const;

@@ -1,4 +1,5 @@
 #include "application.hpp"
+#include "bitmap_gesture.hpp"
 #include "binding_state.hpp"
 #include "presentation_palette.hpp"
 #include "backend_fltk_document.hpp"
@@ -548,16 +549,31 @@ public:
     NativeBitmap():Fl_Widget(0,0,1,1) {}
     std::function<bool()> key_surface;
     std::function<void(unsigned,unsigned,unsigned,unsigned,bool,std::uint64_t,bool,bool)> pointer;
+    bool pannable=false;
     bool secondary_pointer=false;
     std::function<void(int)> wheel;
     void set(BitmapSource source,std::uint64_t revision=0) {
         display_ready_=false;++generation_;source_=std::move(source);revision_=revision;redraw();
     }
     void resize(int left,int top,int width,int height) override {
-        if(left!=x()||top!=y()||width!=w()||height!=h()) {display_ready_=false;++generation_;}
+        if(left!=x()||top!=y()||width!=w()||height!=h()) {display_ready_=false;++generation_;pan_.cancel();}
         Fl_Widget::resize(left,top,width,height);
     }
     int handle(int event) override {
+        const bool pan=pannable;
+        if(!pan)pan_.cancel();
+        if(event==FL_HIDE||event==FL_DEACTIVATE)pan_.cancel();
+        if(pan&&event==FL_RELEASE&&Fl::event_button()==FL_LEFT_MOUSE) {
+            if(pointer&&active_r()&&display_ready_&&displayed_bounds_==std::array{x(),y(),w(),h()}&&
+               w()>0&&h()>0&&Fl::event_inside(this)) {
+                const auto sample=[&](int origin,int extent) {
+                    return static_cast<unsigned>(widgets::bitmap_sample_extent(origin,extent,displayed_scale_));
+                };
+                pan_.release(sample(x(),Fl::event_x()-x()),sample(y(),Fl::event_y()-y()),
+                    sample(x(),w()),sample(y(),h()),displayed_revision_,pointer);
+            } else pan_.cancel();
+            return 1;
+        }
         // Leave the editor on a plot click, even before the first spectrum
         // has been painted. This is independent of coordinate interaction.
         if(event==FL_PUSH&&Fl::event_button()==FL_LEFT_MOUSE&&active_r()&&
@@ -577,6 +593,17 @@ public:
             const bool click=event==FL_PUSH&&Fl::event_button()==FL_LEFT_MOUSE;
             const bool right=event==FL_PUSH&&Fl::event_button()==FL_RIGHT_MOUSE&&secondary_pointer;
             const bool drag=event==FL_DRAG&&(Fl::event_state()&FL_BUTTON1);
+            if(pan&&(click||drag)) {
+                if(!Fl::event_inside(this)) {pan_.cancel();return 1;}
+                const auto sample=[&](int origin,int extent) {
+                    return static_cast<unsigned>(widgets::bitmap_sample_extent(origin,extent,displayed_scale_));
+                };
+                const auto px=sample(x(),Fl::event_x()-x()),py=sample(y(),Fl::event_y()-y());
+                const auto width=sample(x(),w()),height=sample(y(),h());
+                if(click)pan_.press(px,py,width,height,displayed_revision_,pointer);
+                else pan_.move(px,py,width,height,displayed_revision_,pointer);
+                return 1;
+            }
             if(event==FL_MOVE||event==FL_ENTER||click||right||drag) {
                 if(Fl::event_inside(this)) {
                     // Label boxes are laid out on the physical bitmap grid.
@@ -595,6 +622,7 @@ public:
         return Fl_Widget::handle(event);
     }
 private:
+    BitmapGesture pan_;
     BitmapSource source_;
     std::uint64_t revision_=0,generation_=0,displayed_revision_=0;
     std::array<int,4> displayed_bounds_{};
@@ -1562,6 +1590,7 @@ private:
                 const auto presentation=application.bitmap(c,
                     static_cast<unsigned>(std::max(1,widgets::bitmap_sample_extent(b.bitmap->x(),b.bitmap->w(),scale))),
                     static_cast<unsigned>(std::max(1,widgets::bitmap_sample_extent(b.bitmap->y(),b.bitmap->h(),scale))));
+                b.bitmap->pannable=presentation.pannable;
                 if(b.presentation.update_bitmap(c.bitmap,presentation.revision))b.bitmap->set(presentation.source,presentation.revision);
                 label(b.label,presentation.title);label(b.caption,presentation.caption);b.caption->labelcolor(text_color(presentation.caption_tone,b.group->active_r()));
                 visible(b.caption,!presentation.caption.empty()&&b.caption->w()>0&&b.caption->h()>0);
