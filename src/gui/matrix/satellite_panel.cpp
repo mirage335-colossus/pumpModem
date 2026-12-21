@@ -191,7 +191,7 @@ SatellitePanel::SatellitePanel(std::span<ui::FieldState> fields,SatelliteHardwar
     for(int mi:{5,10,25,50,100,150,250,500,750,1000,1500,2000,3000,4000,5000})
         rx_radius.options.push_back({std::to_string(mi),"RX radius "+std::to_string(mi)+" mi"});
     rx_radius.selected="0";rx_radius.enabled=false;
-    field(F::satellite_rx_status).text="Select a city, pick on the map or enter RX coordinates.";
+    field(F::satellite_rx_status).text="Pick a city, map point or coordinates.";
     place_options(F::satellite_area);
     reset_history();
     auto& rig=field(F::satellite_rig);
@@ -744,7 +744,7 @@ void SatellitePanel::edit_reception(F f,std::string text) {
     if(transfer_||transmitting_watts_||(f!=F::satellite_rx_latitude&&f!=F::satellite_rx_longitude))return;
     field(f).text=std::move(text);
     rx_draft_=true;picking_rx_=false;
-    field(F::satellite_rx_status).text="Apply RX to use these coordinates, or choose a destination.";
+    field(F::satellite_rx_status).text="Apply RX or choose a destination.";
 }
 std::string SatellitePanel::reception_label() const {
     if(!reception_)return simulating_?"Nearby (≈330 km)":"Local return";
@@ -757,8 +757,8 @@ void SatellitePanel::reception_changed() {
     ++revision_;dirty_=true;
     if(!rx_draft_&&!picking_rx_)
         field(F::satellite_rx_status).text=reception_?
-            "Schedule for "+reception_label()+(rx_miles()?" · "+std::to_string(rx_miles())+" mi radius":" · point"):
-            "Select a city, pick on the map or enter RX coordinates.";
+            reception_label()+(rx_miles()?" · "+std::to_string(rx_miles())+" mi":" · point"):
+            "Pick a city, map point or coordinates.";
 }
 void SatellitePanel::set_reception(std::optional<Site> site,std::string_view name) {
     picking_rx_=rx_draft_=false;
@@ -817,7 +817,7 @@ bool SatellitePanel::activate(C command) {
                 picking_rx_=!picking_rx_;
                 if(picking_rx_) {
                     viewed_utc_.reset();drag_end_.reset();last_map_=0;
-                    hint="Left-click the map to place the reception center.";
+                    hint="Left-click the map to place RX.";
                 } else hint=rx_draft_?"Apply RX or choose a destination.":"RX placement cancelled.";
                 dirty_=true;
             } else {

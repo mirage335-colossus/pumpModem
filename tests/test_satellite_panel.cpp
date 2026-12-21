@@ -1392,6 +1392,22 @@ void application() {
         check(c!=overlay->controls.end(),"missing expanded control");
         return *c;
     };
+    const auto& rx_radius=expanded(F::satellite_rx_radius);
+    check(peer->placement.left-map->placement.left==control(F::satellite_peer).page_cell.x-bitmap->page_cell.x&&
+          rx_radius.placement.left-map->placement.left==control(F::satellite_rx_radius).page_cell.x-bitmap->page_cell.x&&
+          peer->hide_label&&pick_rx<peer&&peer<apply_rx,"RX quick pick moved relative to the tab");
+    for(const auto width:{1194,1244,1920}) {
+        const auto layout=[&](const ui::Control& c){return app.control_layout(c,width,920,overlay->controls).frame;};
+        const auto row=layout(*pick_rx);
+        int right=row.x+row.w;
+        for(const auto* c:{&*peer,&rx_radius,&expanded(F::satellite_rx_latitude),&expanded(F::satellite_rx_longitude),
+                           &*apply_rx,&expanded(F::satellite_rx_status)}) {
+            const auto r=layout(*c);
+            check(r.y==row.y&&r.x>=right&&r.w>0&&r.x+r.w<=width&&r.y+r.h<=layout(*map).y,
+                  "expanded RX controls overlap or leave the row above the map");
+            right=r.x+r.w;
+        }
+    }
     auto offered=[&](F field,std::string_view name) {
         const auto& options=app.field(field).options;
         return std::ranges::find(options,name,&ui::Option::id)!=options.end();
