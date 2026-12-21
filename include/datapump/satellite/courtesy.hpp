@@ -22,7 +22,7 @@ struct CourtesyOverlap {
 // Evidence of solar-only operation or depleted battery / undervoltage.
 // See _ref/satellite/Astra-6.3/courtesy-operators.md for the distinctions.
 inline bool power_sensitive(const Mode& mode) {
-    return mode.norad==7530 || mode.norad==39444 || mode.norad==24278;
+    return !mode.receive_only()&&(mode.norad==7530 || mode.norad==39444 || mode.norad==24278);
 }
 
 // Check the target itself and every potentially illuminated sensitive
@@ -39,6 +39,7 @@ inline std::optional<CourtesyOverlap> courtesy_overlap(
     if(target>=modes.size() || !std::isfinite(offset_hz) || !std::isfinite(first_utc) ||
        !std::isfinite(last_utc) || last_utc<first_utc) return {};
     const auto& selected=modes[target];
+    if(selected.receive_only())return {};
     const double rf=selected.uplink_hz+offset_hz;
     if(!std::isfinite(rf)||rf<=0) return {};
     const auto current=[&](const Orbit& orbit) {

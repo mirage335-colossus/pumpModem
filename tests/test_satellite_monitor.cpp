@@ -1,6 +1,8 @@
+#include "fixture_satellite_radio.hpp"
 #include "datapump/satellite/monitor.hpp"
 #include "../src/satellite/dial_history.hpp"
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -16,48 +18,209 @@ namespace {
 void check(bool ok,const char* message) {
     if(!ok)throw std::runtime_error(message);
 }
-struct FakeRadio {
-    using Bytes=std::vector<std::uint8_t>;
-    std::mutex mutex;
-    std::array<Bytes,2> frequency{Bytes{0,0x40,0x07,0x14,0},Bytes{0,0,0x52,0x46,1}};
-    std::array<Bytes,2> mode{Bytes{1,0,2},Bytes{0,0,2}};
-    std::array<Bytes,2> power{Bytes{1,0x80},Bytes{1,0x60}};
-    std::vector<Bytes> commands;
-    std::uint8_t split=0,keyed=0;
-};
-class LocalRadio final:public CivTransport {
-    std::shared_ptr<FakeRadio> radio;
-    std::deque<std::uint8_t> input;
-public:
-    explicit LocalRadio(std::shared_ptr<FakeRadio> r):radio(std::move(r)) {}
-    bool open(std::string&) override {return true;}
-    void close() noexcept override {input.clear();}
-    bool write(std::span<const std::uint8_t> frame,Deadline) override {
+using fixture::FakeRadio;
+using fixture::LocalRadio;
+template<class Test> void await(Test test,const char* message,int limit=250) {
+    for(int i=0;i<limit;++i) {
+        if(test())return;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(false,message);
+}
+void explicit_transmission() {
+    using Bytes=FakeRadio::Bytes;
+    const RigPlan plan{435612123,145965123,true,false,.5};
+    const auto count_tx=[](const std::shared_ptr<FakeRadio>& r) {
+        std::lock_guard lock(r->mutex);
+        return std::count(r->commands.begin(),r->commands.end(),Bytes{0x1c,0,1});
+    };
+    {
+        const auto radio=std::make_shared<FakeRadio>();
+        Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,.5)&&monitor.key_transmit(TransmitKeying::civ),"meter preflight");
+        await([&]{monitor.transmit_heartbeat();return !monitor.meter_status().empty();},"raw meters unavailable");
+        check(monitor.meter_status().find("PO 0/255")!=std::string::npos&&
+              monitor.meter_status().find("ALC 38/255")!=std::string::npos,"raw meter readout");
+        {
+            std::lock_guard lock(radio->mutex);
+            radio->po_meter={0,5};radio->unsupported_alc=true;
+        }
+        await([&]{monitor.transmit_heartbeat();return monitor.meter_status().find("PO 5/255")!=std::string::npos;},
+              "independent raw meter peak not updated",400);
+        monitor.transmitting(false);
+        check(monitor.transmit_error().empty()&&monitor.meter_status().find("ALC 38/255")!=std::string::npos,
+              "normal finish lost raw peaks or reported fault");
+        check(monitor.begin_transmit(0,.5)&&monitor.meter_status().empty(),"new preflight retained prior raw peaks");
+        monitor.transmitting(false);
+    }
+    for(bool release:{true,false}) {
+        const auto radio=std::make_shared<FakeRadio>();
+        Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,.5),"manual drain preflight");
+        std::atomic<int> outcome=-1;
+        std::jthread output([&](std::stop_token stop){outcome=monitor.key_transmit(TransmitKeying::manual,stop);});
+        await([&]{return monitor.status().find("waiting for manual")!=std::string::npos;},"manual drain wait");
+        {std::lock_guard lock(radio->mutex);radio->keyed=1;radio->held_ptt=true;}
+        await([&]{return outcome!=-1;},"manual drain key not observed");
+        check(outcome==1&&monitor.transmit_heartbeat(),"manual drain source not ready");
+        std::atomic<bool> drained=false;
+        std::jthread drain([&]{monitor.transmitting(false);drained=true;});
+        await([&]{return monitor.status().find("Release manual PTT now")!=std::string::npos;},"manual release prompt missing");
+        if(release) {
+            std::lock_guard lock(radio->mutex);radio->held_ptt=false;radio->keyed=0;
+        }
+        await([&]{return drained.load();},"manual release did not finish within its bound",650);
+        drain.join();output.join();
+        check(monitor.transmit_error().empty()==release,"manual RX fault not retained correctly");
+        {std::lock_guard lock(radio->mutex);radio->held_ptt=false;radio->keyed=0;}
+        const auto error=monitor.transmit_error();
+        monitor.stop(false);
+        check(monitor.transmit_error()==error,"handoff erased an unconfirmed manual RX fault");
+    }
+    for(int ending=0;ending<4;++ending) {
+        const auto radio=std::make_shared<FakeRadio>();
+        {
+            Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+            monitor.tune(0,plan,0,true,0,"fake-local");
+            check(!monitor.key_transmit(TransmitKeying::civ),"PTT without logical approval");
+            check(monitor.begin_transmit(0,.5)&&count_tx(radio)==0,"preflight keyed output");
+            check(monitor.key_transmit(TransmitKeying::civ)&&monitor.transmit_heartbeat()&&count_tx(radio)==1,
+                  "ready output could not key");
+            if(ending==0)monitor.transmitting(false);
+            if(ending==1)monitor.stop(false);
+            if(ending==2) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(3150));
+                await([&]{return !monitor.transmit_ready();},"stalled output retained control");
+                check(!monitor.transmit_heartbeat(),"heartbeat revived expired transmission");
+            }
+            // ending==3 destroys an active session.
+        }
         std::lock_guard lock(radio->mutex);
-        using Bytes=FakeRadio::Bytes;
-        Bytes c(frame.begin()+4,frame.end()-1),r;
-        radio->commands.push_back(c);
-        const int band=radio->frequency[0].back()>=4?1:0;
-        if(c==Bytes{0x1c,0})r={0x1c,0,radio->keyed};
-        else if(c==Bytes{0x0f})r={0x0f,radio->split};
-        else if(c.size()==2&&c[0]==0x0f){radio->split=c[1];r={0xfb};}
-        else if(c==Bytes{7,0xb0}) {
-            std::swap(radio->frequency[0],radio->frequency[1]);std::swap(radio->mode[0],radio->mode[1]);r={0xfb};
-        } else if(c==Bytes{0x14,0x0a}) {
-            r=c;r.insert(r.end(),radio->power[band].begin(),radio->power[band].end());
-        } else if(c.size()==4&&c[0]==0x14) {radio->power[band]={c[2],c[3]};r={0xfb};}
-        else if(c.size()>=2&&(c[0]==0x25||c[0]==0x26)&&c[1]<=1) {
-            auto& value=c[0]==0x25?radio->frequency[c[1]]:radio->mode[c[1]];
-            if(c.size()==2){r=c;r.insert(r.end(),value.begin(),value.end());}
-            else {value=c[0]==0x26&&c.size()==3?Bytes{c[2],0,2}:Bytes(c.begin()+2,c.end());r={0xfb};}
-        } else throw std::runtime_error("unexpected fake monitor CI-V command");
-        for(auto b:{0xfe,0xfe,0xe0,0x88})input.push_back(b);
-        input.insert(input.end(),r.begin(),r.end());input.push_back(0xfd);return true;
+        check(!radio->keyed,"end, stop, timeout or shutdown left PTT keyed");
     }
-    bool read(std::uint8_t& b,Deadline) override {
-        if(input.empty())return false;b=input.front();input.pop_front();return true;
+    for(bool manual:{false,true}) {
+        const auto radio=std::make_shared<FakeRadio>();
+        Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,.5),"throwing transport preflight");
+        std::atomic<int> outcome=-1;
+        std::jthread output([&](std::stop_token stop){
+            outcome=monitor.key_transmit(manual?TransmitKeying::manual:TransmitKeying::civ,stop);
+        });
+        if(manual) {
+            await([&]{return monitor.status().find("waiting for manual")!=std::string::npos;},"throwing manual wait");
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            std::lock_guard lock(radio->mutex);radio->keyed=1;
+        }
+        await([&]{return outcome!=-1;},"throwing transport did not key");
+        check(outcome==1&&monitor.transmit_heartbeat(),"throwing fixture not ready");
+        radio->throw_vox=true;
+        await([&]{return monitor.status().find("injected local transport")!=std::string::npos;},
+              "transport exception not reported");
+        check(!monitor.transmit_heartbeat(),"exception retained logical TX control");
+        monitor.transmitting(false);output.join();
+        std::lock_guard lock(radio->mutex);
+        check(!radio->keyed,"exception unwind left opted-in physical PTT active");
     }
-};
+    {
+        const auto radio=std::make_shared<FakeRadio>();
+        Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,.5),"early manual exception preflight");
+        {
+            std::lock_guard lock(radio->mutex);
+            radio->throw_vox_query=radio->vox_queries+2;
+        }
+        check(!monitor.key_transmit(TransmitKeying::manual),"exception during manual preflight accepted output");
+        monitor.transmitting(false);
+        std::lock_guard lock(radio->mutex);
+        check(!radio->keyed,"early manual exception left external PTT active");
+    }
+    {
+        const auto radio=std::make_shared<FakeRadio>();
+        Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,.5),"final power cancellation preflight");
+        const auto configured=radio->frequency;
+        radio->pause_power=true;
+        std::atomic<int> outcome=-1;
+        std::jthread output([&](std::stop_token stop){outcome=monitor.key_transmit(TransmitKeying::civ,stop);});
+        await([&]{return radio->power_waiting.load();},"keying did not reach its final power read");
+        output.request_stop();
+        await([&]{return outcome!=-1;},"cancel blocked behind final power read");
+        check(outcome==0&&!radio->key_entered,"cancelled preflight started TX before readback resumed");
+        radio->pause_power=false;
+        output.join();monitor.transmitting(false);
+        std::lock_guard lock(radio->mutex);
+        check(!radio->keyed&&!radio->key_entered&&radio->frequency==configured,
+              "cancelled final power read keyed or left VFOs exchanged");
+    }
+    {
+        const auto radio=std::make_shared<FakeRadio>();
+        radio->key_delay_ms=100;
+        Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,.5),"delayed key preflight");
+        std::atomic<int> outcome=-1;
+        std::jthread output([&](std::stop_token stop){outcome=monitor.key_transmit(TransmitKeying::civ,stop);});
+        await([&]{return radio->key_entered.load();},"delayed key did not reach the serial owner");
+        output.request_stop();output.join();monitor.transmitting(false);
+        std::lock_guard lock(radio->mutex);
+        check(outcome==0&&!radio->keyed,"cancellation during key acknowledgement retained PTT");
+    }
+    {
+        const auto radio=std::make_shared<FakeRadio>();
+        Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,.5),"manual preflight");
+        std::atomic<int> outcome=-1;
+        std::jthread output([&](std::stop_token stop){outcome=monitor.key_transmit(TransmitKeying::manual,stop);});
+        await([&]{return monitor.status().find("waiting for manual")!=std::string::npos;},"manual wait unavailable");
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        check(outcome==-1&&count_tx(radio)==0,"manual mode started before external key");
+        {std::lock_guard lock(radio->mutex);radio->keyed=1;}
+        await([&]{return outcome!=-1;},"manual key not observed");
+        check(outcome==1&&monitor.transmit_heartbeat()&&count_tx(radio)==0,"manual key became automatic PTT");
+        monitor.transmitting(false);output.join();
+        {std::lock_guard lock(radio->mutex);check(!radio->keyed,"manual session did not request RX");}
+    }
+    {
+        const auto radio=std::make_shared<FakeRadio>();
+        Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,.5),"cancelled manual preflight");
+        std::atomic<int> outcome=-1;
+        std::jthread output([&](std::stop_token stop){outcome=monitor.key_transmit(TransmitKeying::manual,stop);});
+        await([&]{return monitor.status().find("waiting for manual")!=std::string::npos;},"cancel manual wait unavailable");
+        output.request_stop();output.join();monitor.transmitting(false);
+        check(outcome==0&&count_tx(radio)==0,"cancelled wait keyed");
+    }
+    {
+        const auto radio=std::make_shared<FakeRadio>();
+        Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,.5),"VOX preflight");
+        {std::lock_guard lock(radio->mutex);radio->vox=1;}
+        check(!monitor.key_transmit(TransmitKeying::civ)&&count_tx(radio)==0,"VOX enabled during direct keying");
+    }
+    {
+        const auto radio=std::make_shared<FakeRadio>();
+        Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+        monitor.tune(0,plan,0,true,0,"fake-local");
+        check(monitor.begin_transmit(0,.5)&&monitor.key_transmit(TransmitKeying::civ),"fault fixture");
+        {std::lock_guard lock(radio->mutex);radio->split=0;}
+        auto moving=plan;moving.rx_dial_hz+=20;
+        monitor.tune(0,moving,0,true,0,"fake-local");
+        await([&]{return !monitor.transmit_ready();},"lost split retained TX control");
+        check(!monitor.transmit_heartbeat(),"lost control accepted audio heartbeat");
+        monitor.stop(false);
+        std::lock_guard lock(radio->mutex);
+        check(!radio->keyed&&std::count(radio->commands.begin(),radio->commands.end(),Bytes{0x1c,0,1})==1,
+              "fault left TX active or retried keying");
+    }
+}
 void powered_monitor() {
     const auto radio=std::make_shared<FakeRadio>();
     const auto original_power=radio->power;
@@ -66,6 +229,7 @@ void powered_monitor() {
     RigPlan plan{435612123,145965123,true,false,.5};
     monitor.tune(0,plan,0,true,0,"fake-local");
     check(monitor.begin_transmit(0,.5)&&monitor.power_ready(0,.5),"fresh powered monitor failed to arm");
+    check(monitor.usb_mod_level()==128,"missing decoded USB MOD readback");
     {
         std::lock_guard lock(radio->mutex);radio->keyed=1;radio->commands.clear();
     }
@@ -253,9 +417,11 @@ int main() {
         check(monitor.status().find("Invalid")!=std::string::npos,"invalid plan");
         unavailable_radio();
         powered_monitor();
+        explicit_transmission();
         stepped_dial();
         ft_dial_history();
         std::cout<<"Satellite monitor passed\n";
+        return 0;
     } catch(const std::exception& e) {
         std::cerr<<e.what()<<'\n';return 1;
     }

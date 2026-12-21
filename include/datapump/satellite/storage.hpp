@@ -3,6 +3,8 @@
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/orbit.hpp"
 #include "datapump/satellite/recovery.hpp"
+#include "datapump/satellite/relay_tracking.hpp"
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -26,6 +28,9 @@ struct Predictions {
     // At most 96 samples per object, in strictly increasing UTC order.
     // Clear these and adjustments when the site changes.
     std::map<int, std::vector<BeaconSample>> observations;
+    // Key is {NORAD, nominal downlink Hz}. These records are RX-only.
+    // The snapshot binds them to its exact TLE, site and radius.
+    std::map<std::pair<int, std::int64_t>, std::vector<RelayObservation>> relay_observations;
     std::optional<Site> site;
     // Station position uncertainty in statute miles. The center remains
     // the coordinates in site. Older snapshots default to five miles.

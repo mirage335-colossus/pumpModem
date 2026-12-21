@@ -7,10 +7,12 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <vector>
 
 namespace datapump::satellite {
+enum class TransmitKeying { manual, civ };
 
 struct Reception {
     std::size_t mode_index;
@@ -22,8 +24,8 @@ struct Reception {
 };
 
 // A passive listener. The capture callback only copies into a bounded queue.
-// Radio control and detection each have a separate owner. No operation keys
-// the radio. With automatic=false, the displayed dial is assumed to be set by
+// Radio control and detection each have a separate owner. Only an explicitly
+// requested key_transmit can key the radio. With automatic=false, the dial is set by
 // the operator. slope_hz_s is the residual audio slope after any radio tuning.
 // dial_slope_hz_s describes the continuous predicted dial trajectory. It
 // smooths discrete tuning steps before detection when supplied.
@@ -37,16 +39,32 @@ public:
     Monitor& operator=(const Monitor&) = delete;
 
     void tune(std::size_t mode_index, RigPlan plan, double slope_hz_s, bool automatic,
-              double dial_slope_hz_s=0, const std::string& device={});
-    // Wait for the serial worker to relinquish the port. During an active
-    // Matrix transmission pass false to skip any restoration commands.
+              double dial_slope_hz_s=0, const std::string& device={},
+              double beacon_hz=0, double beacon_utc=0);
+    // Wait for the serial worker to relinquish the port. Passing false skips
+    // restoration, while still returning an opted-in keying session to RX.
     void stop(bool restore_radio = true);
     // Keep power and VFO assignment fixed while tuning through local TX.
     // begin_transmit waits for in-flight configuration and atomically checks
     // the acknowledged active mode and ceiling. It never keys the radio.
     bool begin_transmit(std::size_t mode_index, double maximum_watts);
+    // Playback worker only, after the output device and source are ready.
+    // Manual waits cancellably for physical PTT, with VOX disabled. CI-V
+    // verifies RX before keying. Neither may create a logical TX session.
+    bool key_transmit(TransmitKeying, std::stop_token = {});
+    // Call from playback callbacks while the keyed source is advancing.
+    // A stalled source expires after three seconds and requests RX.
+    bool transmit_heartbeat();
+    bool transmit_ready() const;
+    // Retained through completion so the GUI can report a failed handoff.
+    // Cleared by the next explicit transmission preflight or session reset.
+    std::string transmit_error() const;
+    // Optional raw, uncalibrated PO/ALC peaks from sparse bounded polling.
+    // Missing/unsupported readings never change drive or TX decisions.
+    std::string meter_status() const;
     void transmitting(bool active);
     bool power_ready(std::size_t mode_index, double maximum_watts) const;
+    std::optional<unsigned> usb_mod_level() const;
     // Empty input or rate zero marks a discontinuity. Safe on a capture thread.
     void audio(std::span<const float> samples, std::uint32_t sample_rate) noexcept;
     std::vector<Reception> take();

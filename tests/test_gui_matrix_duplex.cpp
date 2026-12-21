@@ -425,11 +425,28 @@ int main(int argc,char** argv) {
                 handoff.satellite_page(false);
             }
         }
-        // An automatic request from a passive profile with no powered
-        // split must preserve the input and must not start playback.
+        // Never discover a real radio on this test host. Selecting an
+        // unpaired direct radio must not keep the Console microphone.
+        handoff.edit(F::satellite_serial,"/tmp/not-a-radio");
+        handoff.activate(C::satellite_set_site);
         handoff.select(F::satellite_rig,"auto");
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        wait_for(handoff,[&]{return !capture_active&&!handoff.listening();},
+                 "unpaired USB selection retained the Console microphone");
+        const auto before_unpaired=capture_opens.load();
+        handoff.poll(true);
+        require(handoff.using_device()&&handoff.radio_audio()==std::optional<std::string>{""},
+                "unpaired automatic radio released the input to a standalone monitor");
+        require(handoff.field(F::satellite_status).text.find("IC-7100 A port unavailable")!=std::string::npos,
+                "unpaired USB selection did not identify the missing radio");
+#else
+        require(handoff.listening(),"manual audio endpoint unexpectedly closed");
+#endif
+        // Rejecting an automatic request without a powered split must
+        // preserve the current input state and must not start playback.
+        const bool before_noise=handoff.listening();
         handoff.activate(C::matrix_transmit_noise);
-        require(!handoff.transmitting()&&!output_open&&handoff.listening(),
+        require(!handoff.transmitting()&&!output_open&&handoff.listening()==before_noise,
                 "unverified satellite noise interrupted RX or entered TX");
         // A Console PEP measured at another RF POWER setting must not be
         // reused when Satellite takes over the radio. A failed/unconfigured
@@ -450,13 +467,17 @@ int main(int argc,char** argv) {
         require(handoff.field(F::satellite_status).text.find("Radio PEP unconfirmed")!=std::string::npos,
                 "unconfirmed PEP setting was hidden from Satellite status");
         handoff.select(F::satellite_gain,"3");
-        handoff.edit(F::satellite_serial,"/tmp/not-a-radio");
+        handoff.edit(F::satellite_serial,"/tmp/not-a-second-radio");
         handoff.activate(C::satellite_set_site);
         handoff.activate(C::matrix_transmit);
         require(!handoff.transmitting()&&!output_open&&
                 handoff.field(F::matrix_status).text.find("PEP reference is unconfirmed")!=std::string::npos,
                 "port or gain apply silently confirmed calibration");
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        require(capture_opens==before_unpaired,"unpaired USB fell back to default capture");
+#endif
         handoff.select(F::satellite_rig,"manual");
+        require(!handoff.radio_audio(),"manual station retained exclusive USB routing");
         require(handoff.command_label(C::satellite_set_site)!="Apply + PEP",
                 "manual radio retained automatic PEP acknowledgment");
         handoff.select(F::matrix_radio_mode,"off");

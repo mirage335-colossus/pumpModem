@@ -1,4 +1,5 @@
 #include "application.hpp"
+#include "local_access.hpp"
 #include "controller.hpp"
 #include "fast/clock_command.hpp"
 #include "fast/clock_control.hpp"
@@ -22,6 +23,7 @@
 #include "screen_overlay.hpp"
 #include "datapump/satellite/storage.hpp"
 #include "datapump/tuning.hpp"
+#include "datapump/offline.hpp"
 #include <algorithm>
 #include <chrono>
 #include <charconv>
@@ -236,9 +238,13 @@ bool Application::tick() {
     if(now>=impl_->next) {
         impl_->next=now+std::chrono::milliseconds(40);
         if(impl_->started_session&&impl_->matrix_selected()&&!closing())impl_->resources.start();
-        // Key generation may use the microphone only after all modem workers release it.
-        if(!impl_->controller.can_start_audio()&&!impl_->legacy_selected())impl_->legacy_controller.release_audio();
-        impl_->controller.poll(!impl_->auxiliary_active());
+        // A detached monitor consumes the radio's existing capture. Yield
+        // any older background input even when USB discovery has failed and
+        // no Matrix worker can get as far as acquiring audio.
+        const auto radio=impl_->matrix_controller.radio_audio();
+        if((radio||!impl_->controller.can_start_audio())&&!impl_->legacy_selected())
+            impl_->legacy_controller.release_audio();
+        impl_->controller.poll(!impl_->auxiliary_active(),radio);
         const auto& devices=impl_->controller.audio_devices();
         if(impl_->device_count!=devices.size()) {
             impl_->fast_controller.set_devices(devices);impl_->legacy_controller.set_devices(devices);
@@ -1080,6 +1086,10 @@ void gui_self_check() {
     std::cout<<"Data Pump shared GUI self-check passed; no display required.\n";
 }
 int gui_main(int argc,char** argv,const char* backend,const std::function<int(Launch)>& run,const char* program_name) {
+    local_access::start();
+    struct LocalAccessCleanup {~LocalAccessCleanup(){local_access::shutdown();}} local_access_cleanup;
+    try {offline::enforce();}
+    catch(const std::exception& error) {std::cerr<<"Data Pump offline startup: "<<error.what()<<'\n';return 1;}
 #if defined(_WIN32) || (defined(__linux__) && !defined(__EMSCRIPTEN__))
     if(const auto status=fast_ui::handle_clock_command(argc,argv))return *status;
 #endif

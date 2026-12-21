@@ -102,6 +102,7 @@ private: struct Impl;std::unique_ptr<Impl> impl_;
 };
 namespace detail {
 char morse_letter(std::string_view);
+std::string_view morse_code(char letter);
 std::uint64_t psk_samples(Config,std::string_view);
 class WaveTransmitter {public:virtual ~WaveTransmitter()=default;virtual std::size_t read(std::span<float>)=0;};
 class WaveReceiver {

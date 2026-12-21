@@ -2,6 +2,8 @@
 
 20 December 2026 · Local geographic reference for the [Satellite tab](../../../docs/matrix-satellite.md).
 
+**21 December update.** The zero heights and UTC-only clocks described in this original survey have since changed. The preset table still supplies just a horizontal location. The Satellite panel now estimates each endpoint's [ground elevation](terrain/README.md), converts it to [ellipsoid height](geoid.md) for orbit geometry and displays the [station's local time](station-time.md) where available. Check the antenna elevation above mean sea level before using an exact site.
+
 The [compiled table](../../../include/datapump/satellite/places.hpp) has 654 distinct labels in 235 countries and territories, with 517 combinations of country and region. It includes all 50 US states and the District of Columbia, all Canadian provinces and territories and the original ten shortcuts. This is a selection of useful map starting points. It is neither an exhaustive gazetteer nor a ranking of cities by population or technical employment.
 
 ## Why these points

@@ -44,6 +44,7 @@ satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::
 }
 satellite::RelayBudget satellite_budget(const satellite::Mode& mode,const satellite::Position& up,
                     const satellite::Position& down,SatelliteSettings settings) {
+    if(mode.receive_only())return {};
     const double watts=settings.automatic_power?
         satellite::uplink_watts(mode,up,settings.watts,settings.gain_db):settings.watts;
     return path_budget(mode,up,down,settings,watts);
@@ -65,6 +66,11 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
                              const satellite::Position& down,SatelliteSettings settings,double offset) {
     SatelliteLink result;
     result.courtesy=settings.courtesy;
+    if(mode.receive_only()) {
+        result.cn0_db_hz=result.relay.cn0_db_hz;
+        result.plan.limit="Receive-only target has no Matrix relay.";
+        return result;
+    }
     result.effective_watts=settings.automatic_power?
         satellite::uplink_watts(mode,up,settings.watts,settings.gain_db):settings.watts;
     result.relay=path_budget(mode,up,down,settings,result.effective_watts);

@@ -48,11 +48,28 @@ page. In Live audio it releases satellite tuning and resumes ordinary Matrix
 receive. A survey never opens an audio output or keys a transmitter.
 
 Leaving Satellite cancels its queued simulation, releases the satellite
-receiver and restores the preceding Matrix link controls. A transmission
-already under operator control keeps its configuration until it ends.
+receiver and restores the preceding Matrix link controls. Leaving during
+direct IC-7100 transmission cancels playback and requests RX. Transmission
+under **Manual dials** keeps its configuration until it ends.
 The radio handoff is best effort. Check the actual radio dials and split.
 
 ## Read the map and the list
+
+Both maps start with **Linear SSB only**. Choose **All satellites** to include
+receive-only targets, their future tracks and their horizon footprints. The
+setting follows you into full screen and applies to historical views too.
+It leaves reception, relay selection and the playback cursor unchanged.
+
+The **Receive only** section at the bottom of the list stays available in
+either view. Select **LASARsat CW** as the target to follow its 436.925 MHz
+beacon. It can help check reception and Doppler tracking. It has no Matrix
+uplink or message duration. **SO-50 FM** and **ISS FM** monitor 436.795 and
+437.800 MHz respectively. These are [FM repeaters](../_ref/satellite/Astra-6.3/fm-receive-targets.md).
+The narrow USB-D receiver can pick up a carrier or parts of the modulation
+as a tone or distorted sound. Yellow power evidence cannot identify a
+repeater. Use an FM receiver and suitable bandwidth for speech. Neither entry
+produces FT reports, orbit corrections or a Matrix path. Simulated CW and
+FM timing and strength are illustrative.
 
 **Full screen map** can stretch the 2:1 map by up to 50% along either axis.
 Use **Filter locations** to narrow both the **Station** and **Simulated
@@ -64,7 +81,7 @@ then narrows that selection. Clear it to restore that group's cities.
 Browsing leaves both endpoints in place, even when neither matches.
 Choose a city in the appropriate dropdown to move just that endpoint.
 
-City coordinates are approximate, at zero height. Refine them for your
+City coordinates and offline terrain heights are approximate. Refine them for your
 station. Right-clicking the current map returns to map coordinates.
 In Simulation, **Nearby** places the destination three degrees of latitude
 toward the equator, about 330 km away.
@@ -77,9 +94,10 @@ uses bundled OpenStreetMap-derived timezone boundaries and IANA rules.
 Unresolved border or ocean locations fall back to UTC. Orbital calculations,
 waveform timing and prediction filenames continue to use UTC.
 
-Drag the scrollbar under
-either map to see a previous position, track, footprint, evidence marker or
-reported grid. The caption shows the time under review. Move the thumb to
+Each track starts at the satellite marker and shows only the predicted
+path ahead. Drag the scrollbar under either map to see an earlier position,
+footprint, evidence marker or reported grid. Tracks then run forward from
+that earlier time. The caption shows the time under review. Move the thumb to
 the far right to **follow the latest** again. Both sizes share the same
 cursor. During review the receiver, clocks, list, radio status and waterfall
 keep advancing. Clicks on the historical map cannot move the station or
@@ -179,7 +197,8 @@ Both endpoints must agree on a supported profile. See the
    **Map only** for fast travel between passes. Changing speed keeps history.
    Changing receiver setup, site, radius, gain or target can start a new
    listening session. Switching between Simulation and live audio clears
-   observations and starts a fresh passive session on this page.
+   displayed marks and starts a fresh passive session on this page.
+   Previously collected live prediction evidence remains separate.
 
 During listening, completed signal processing sets the simulation clock.
 The native worker feeds synthetic 8 kHz USB audio through the detector,
@@ -291,29 +310,105 @@ link settings. This scheduler does not queue or initiate a live transmission.
 
 ## Set up the station
 
-1. Open Matrix Modem and select **Satellite**. Right-click the map to set the
-   station location, or enter latitude, east longitude and height in metres.
-   Select **Apply station** after editing the station, serial port or converter settings.
-   Refine the map location with the actual coordinates for tracking.
-2. Choose **Manual dials** to see the predicted radio settings without CAT
-   control. For automatic control, connect the IC-7100 by USB, enter the local
-   serial port and select **IC-7100 USB**. Common port names include
-   `/dev/ttyUSB0` and `COM4`. Select the radio's CI-V USB port, configured for
-   address `88h`, 19200 baud and 8N1. The control uses CI-V commands 25 and 26
-   and requires supporting firmware such as 1.10. Start in VFO mode and
-   keep the radio in receive during setup and handoff.
-3. Configure the radio's DATA OFF modulation input for USB audio as appropriate
-   for your station. Verify the selected audio devices and levels on Console.
-   Disable RTS/DTR keying on the serial port. Some drivers can change these
-   lines on opening a port. Check the station in a nonradiating setup first.
-   Satellite control sets VFO frequencies, modes and split. It queries
-   transmit status and never commands PTT. **Track Matrix** with automatic
-   USB control also sets and reads back the TX band's RF POWER setting.
-   Receive-only operations do not set TX power.
+1. Open **Satellite**. Right-click a location, choose a place or enter
+   latitude and east longitude. **Height m MSL** estimates the ground height
+   above mean sea level. Replace it with the antenna elevation above sea
+   level, including mast height. Clear it or type **Auto** to recalculate.
+   Choose **Apply station** after editing. The [offline terrain table](../_ref/satellite/Astra-6.3/terrain/README.md)
+   preserves roughly one-mile detail near preset cities and selected steep
+   terrain. Elsewhere the estimate can be much coarser. Mapped sea is zero.
+   A [geoid correction](../_ref/satellite/Astra-6.3/geoid.md) converts the displayed
+   value to the ellipsoid height stored with a station. Previously saved
+   ellipsoid heights retain their meaning. For a [week of modeled JO-97 passes](../_ref/satellite/Astra-6.3/height-sensitivity.md)
+   at Cedar Park, a 250 m difference changed RX by up to 0.78 Hz and TX by
+   2.33 Hz. The radius uses the center height throughout. Check local relief
+   separately, especially in mountains.
+2. Choose **IC-7100 USB** for automatic control. Under Linux, leave the
+   port blank for one connected radio or select its A interface explicitly,
+   for example `/dev/ttyUSB0`. Live direct control pairs that radio with
+   the input and output of the PCM2901 USB codec on the same internal hub.
+   It will wait if identification fails or is ambiguous. Blank-port selection
+   can follow a renumbered radio. **Legacy Monitor** shares this capture.
+   A missing radio or an input retry leaves the monitor waiting with no
+   fallback to the computer microphone. A prior capture is stopped on
+   takeover. Shared key generation also uses the paired input when directly
+   controlled. Console retains its own audio selection after handoff.
+   On other native systems select the radio's audio device and CI-V port
+   explicitly. **Manual dials** leaves tuning and audio selection with you.
+   Keep CI-V at address `88h`, 19,200 baud, 8N1, with firmware supporting
+   commands 25/26 (for example 1.10). Disable RTS/DTR keying before connecting.
+   Keep the radio in receive during setup and handoff. The tested repeater
+   memory allowed temporary retuning without writing channel memory.
+   If both selected frequency and mode report a blank memory on first
+   connection, Data Pump checks for receive, selects VFO mode once, then
+   reads both dials and the split again. It restores those VFOs on release
+   and leaves VFO mode selected. It never writes a memory channel.
+3. Direct tuning sets and checks **USB-D** with FIL1, at least 3 kHz
+   receive width, demodulated AF and open USB audio. It restores muted RX
+   audio to a working level for the session. It temporarily switches off
+   RIT, the noise blanker, noise reduction and both notch filters. These
+   can shift or suppress the tones being measured. It checks and restores
+   the borrowed settings on normal release. Split setup selects **LSB-D**
+   on an inverting uplink or **USB-D** otherwise, sets **DATA MOD** to USB,
+   and checks that USB MOD is unmuted. **DATA OFF MOD** for voice stays as
+   configured. Retain a measured USB drive setting and check it into a
+   dummy load. Split setup temporarily turns VOX off. A changed VOX,
+   dial, power or audio setting can invalidate the final preflight.
+   Track Matrix with automatic USB control also sets and verifies the TX
+   band's RF POWER setting. Receive-only surveys leave TX power and
+   modulation input alone.
+   In **Pass and radio**, check **Playback** for both channels of the
+   paired Linux USB codec. During split setup, compare **USB MOD** with
+   the radio's calibrated input level. The controls affect different
+   points along the path. The software reads the mixer without raising
+   its gain. A muted channel or a change since the last display check
+   prevents starting direct satellite playback. If the level is
+   unavailable, verify it separately. A missing readout cannot confirm
+   automatic Linux calibration.
 4. For QO-100, enter the actual low-side RX and TX converter oscillator
    frequencies in Hz. Zero means direct RF. The IC-7100 alone cannot cover the
    microwave links. Check converter sign, frequency limits, full-duplex
    monitoring and current band-plan restrictions before using the mode.
+
+### Transmitting under direct control
+
+With **Live audio**, **Track Matrix** and **IC-7100 USB**, check the split,
+antenna, selected path, duty setting, station authorization and actual output
+before initiating any transmission. **Manual** is the default PTT setting.
+Start a message or **Transmit noise** and wait for **waiting for manual PTT**
+in **Pass and radio**. Press PTT within 45 seconds. Keep it held through
+playback, then release promptly when asked. **CI-V** explicitly permits the
+radio worker to key for these same two operator actions. Both can radiate.
+Leaving tracking resets the selection to Manual. **Manual dials** leaves
+PTT and the entire radio with the operator. Passive operations and simulation
+do not request keying.
+
+The playback worker opens the selected output first. Direct control checks
+the radio in RX, verifies the split and power, and waits for TX readback
+before delivering audio. UTC waveform scheduling follows that check. A
+missed opening can delay or abort the transmission. The worker checks
+control on each audio block. Return to RX is requested on drain, cancellation,
+loss of control or a three-second playback stall. Leaving Satellite stops a
+directly controlled transmission. These are software safeguards. An in-flight
+serial transaction and cleanup can take additional time. A disconnected
+radio or a held physical PTT can prevent release. **Monitor the radio and
+be ready to stop TX independently.** A successful playback does not
+establish an RF level, linear operation, relay reception or delivery.
+
+Where available, raw PO and ALC peaks are sparse CI-V samples. A zero PO
+reading at low drive can accompany nonzero ALC. Neither is a calibrated
+power measurement. The software never increases drive from these readings.
+See the [attended test and mixer readings](../_ref/satellite/Astra-6.3/ic7100-field-log.md).
+
+On a Linux serial permission denial Data Pump automatically attempts
+`sudo -n` with `setfacl` for the current user's access to the verified
+IC-7100 A port, then retries the open. There is no password dialog. This
+requires local administrator policy to allow the command, both executables
+and ACLs to be available, and a launch context that allows elevation. If
+the session already has `no_new_privs`, even authorized sudo cannot
+elevate. Run from a normal local desktop or grant access to the current
+device in an authorized terminal. Reconnection can replace the node.
+See [offline startup and local permissions](security.md#offline-native-operation).
 
 The antenna gain, TX power and margin menus default to **0 dB**, **40 W** and
 **13 dB**. The [two-leg budget](../_ref/satellite/Astra-6.3/transponder-budget.md)
@@ -365,8 +460,16 @@ With **Radio calibration** enabled for live automatic tracking, first
 verify the indicated setting, measure the PEP reference at that setting
 and enter it on Transmission. Use **Apply + PEP** on Satellite to confirm
 it. Changing the USB or audio device, band, mode, power setting, gain,
-limit or measured reference requires a matching confirmation. Ordinary
+USB MOD, reported playback level, limit or measured reference requires
+a matching confirmation. Ordinary
 Doppler changes within the band preserve the confirmation.
+
+In USB-D or LSB-D, keying alone with silent audio does not generate the
+intended SSB signal. Confirm the correct USB source, nonzero waveform and
+clean modulation independently of the RF power setting. At low drive
+the transceiver can indicate zero forward power. Check the output with
+a suitable low-power meter and dummy load before considering an increase.
+See the [attended station check](../_ref/satellite/Astra-6.3/ic7100-field-log.md#rs-44-observation-and-attended-station-test).
 
 **RX noise** defaults to **Typical**. **Quiet** and **Noisy** divide
 or multiply the assumed local terrestrial noise contribution by ten.
@@ -470,7 +573,9 @@ footprints. The footprint assumes an unobstructed horizon and does not account
 for antenna patterns, terrain, polarization, interference or relay availability.
 Click a satellite or a list row to toggle that frequency plan. Use the list
 for overlapping markers and co-located modes. **Auto** schedules enabled
-visible plans on one radio. They start enabled. Auto favors the least
+visible plans on one radio. They start enabled. Automatic listening gives
+relay candidates priority over receive-only targets. Automatic Matrix
+tracking skips receive-only targets entirely. Auto favors the least
 recently served plan, using elevation to break ties. It can change targets
 after 180 seconds or on loss of visibility. If the center is below the
 horizon but part of the region might still see the relay, Auto reconsiders
@@ -487,12 +592,32 @@ in dB-Hz and a margin in dB. The rate can stay fixed for a range of levels.
 Live tracking holds the accepted waveform during reception as slant range
 changes. Its margin can change without restarting acquisition. A new relay
 or explicit change of budget can trigger a new plan. If a declaration is
-rejected, check the warning and verify the radio before use. Inverting relays use LSB transmit
-and USB receive to preserve tone order. Noninverting plans use USB for both.
+rejected, check the warning and verify the radio before use. Direct IC-7100 control uses LSB-D transmit
+and USB-D receive on inverting relays to preserve tone order. Noninverting
+plans use USB-D for both.
 The automatic uplink offset selects the catalog's default channel, including a
 digital-segment candidate for QO-100. An explicit offset is measured in Hz
 from the spacecraft's uplink center. Check the complete occupied bandwidth
 against the current allocation and band plan.
+
+The RS-44 **Listen only** window centers on 435.612400 MHz. A lower tone
+near 435.6115 MHz in the [recorded FT4 calls](../_ref/satellite/Astra-6.3/rs44-live-reception.md)
+then falls near 650 Hz audio instead of close to the low-frequency filter edge.
+The earlier 435.613 MHz channel still falls inside the passband.
+
+The JO-97 **Listen only** window centers on 145.857300 MHz in the
+spacecraft frame. This leaves useful audio on both sides for the earlier
+145.858 MHz example and a [captured FT4 signal](../_ref/satellite/Astra-6.3/jo97-live-reception.md)
+near 145.856560 MHz. This receive adjustment leaves the Matrix channel
+and simulated caller frequencies unchanged.
+
+During automatic live **Listen only**, one physical dial setting can cover
+one FT8 or two FT4 UTC slots. The software uses the predicted midpoint if
+the larger endpoint excursion plus the site allowance fits within a 200 Hz
+guard. Otherwise it follows the changing dial. In both cases the receiver
+continues Doppler compensation in the audio stream. The guard is an
+engineering choice. Instantaneous transmitter tuning, oscillator offsets
+and radio filter response can still move a caller out of the passband.
 
 **Search bands** uses 40-second UTC windows across enabled plans and
 their Doppler envelopes, even outside predicted passes. It alternates a
@@ -502,7 +627,10 @@ passive measurements. These and **Listen only** are receive-only surveys. A surv
 pauses during Matrix transmission. A single radio cannot observe every
 frequency or satellite simultaneously, and a signal may be missed while
 another window is being visited. Pin one target to revisit its windows more
-often. **Follow beacon** requires a cataloged reference frequency.
+often. **Follow beacon** requires a cataloged reference frequency. It visits
+the reported 145.910 and 145.890 MHz TO-108 carriers in alternating 30-second
+windows. Search bands covers the Doppler ranges of both. These are activity
+checks only. Neither TO-108 carrier is used to adjust the orbit.
 
 During live surveys Matrix message decoding pauses. The waterfall shows
 roughly 305–2,750 Hz of the detector's audio spectrum. Each 128 ms row shows
@@ -511,8 +639,13 @@ A horizontal separator marks a retune on the same receiver. Audio gaps,
 clock discontinuities and changes of source can clear history. Return to
 **Track Matrix** for the Matrix message receiver and its normal waterfall.
 
-The list uses a red **X** for unconfirmed, a yellow **+** for excess power and
-a green **+** for an FT4 or FT8 decode near the predicted band. Evidence
+The list uses a red **X** for unconfirmed, a yellow **+** for excess power
+or tentative Morse text and a green **+** for an FT4 or FT8 decode near
+the predicted band or a complete expected CW identifier in a beacon window.
+**Pass and radio** shows recent decoded text. Partial CW transcriptions can
+contain errors. The listener matches whole words for LASARsat, RS-44 and
+FO-29 after decoding. Seeing a beacon does not establish relay availability.
+Repeated messages from the same four-character grid share one dot. Evidence
 expires after 24 hours on the active clock. The displayed time is local to the station. The dB value for a power hit
 compares a tracked spectral peak with the median in-band bin. It does not
 measure absolute RF power or a WSJT-X signal report. The power counter counts
@@ -545,7 +678,14 @@ automounted shares and redirected home directories. The snapshot contains
 station coordinates even though the on-screen path abbreviates your home.
 
 The passive recovery path can estimate a bounded local phase correction from
-candidate direct-beacon measurements. It needs at least three training passes
+candidate direct-beacon measurements. Automatic USB control supplies
+the dial history. The live listener compares the absolute RF track with
+both the predicted trajectory and a stationary interferer. Repeated
+consistent moving peaks can recenter just that beacon's receive window for
+up to a day. The offset combines several possible errors. It is never
+subtracted from the observations used for fitting. Old or poor predictions
+can also cause this filter to miss real carriers. Search bands admits a
+broader falling track for collection. The orbit fit still needs at least three training passes
 followed by **two validation passes for an area** or **one for Exact site**.
 Both the default five-mile setting and larger areas therefore need at least
 five usable passes. **Beacon** counts samples and usable passes.
@@ -584,9 +724,16 @@ It must then improve on the original prediction and a constant drift
 estimate on **each of two later passes**, with independent caller support.
 **RX only** gives the accepted shift in seconds. A conflicting pass can
 withdraw it. It expires within 24 hours of the last validating observation.
-A current direct beacon correction takes priority. The FT result stays in
-memory and affects only automatic listening. It cannot change transmit
-tuning, scheduled contacts, the map, a saved prediction or the TLE epoch.
+A current direct beacon correction takes priority. **Save predictions**
+can retain up to seven days of qualifying live burst observations for each
+mode, including UTC, measured drift, uncertainty, a caller fingerprint
+and any reported grid. Treat these records and the station coordinates
+as private. Neither message text nor a trusted FT correction is saved.
+On load the receiver checks the exact parent elements, site, radius and
+mode, then repeats the pass validation. Reopening the app does not refresh
+an expired result. This affects automatic listening only. Transmit tuning,
+scheduled contacts, the map and the TLE epoch stay unchanged. Simulation
+has its own history and cannot train or save a live correction.
 
 Even a very stable ground transmitter can contribute a large uplink drift.
 Shared errors in how operators track the satellite can masquerade as an

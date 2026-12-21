@@ -12,7 +12,8 @@ struct SatellitePlace {
     std::string_view area;
 };
 
-// Approximate locations in east-positive degrees, zero height. See
+// Approximate locations in east-positive degrees. Zero is a placeholder
+// for height. The Satellite panel looks up terrain for each endpoint. See
 // _ref/satellite/Astra-6.3/place-catalog.md for provenance and limits.
 inline constexpr SatellitePlace satellite_places[]{
     {"Algiers", {36.783333, 3.050000, 0}, "Algeria", "Algiers", "Africa"},

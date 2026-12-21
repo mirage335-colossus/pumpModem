@@ -112,7 +112,7 @@ struct Controller::Impl {
         key_loading=true;key_failed=false;key_error.clear();++key_revision;
         notice(pending_key->generate?"Collecting microphone input and generating keyfile...":"Loading key entries...");
     }
-    void dispatch(bool audio_idle) {
+    void dispatch(bool audio_idle,std::optional<std::string> radio_audio) {
         if(!started||preparing||closing)return;
         Prepared result;
         if(pending_key) {
@@ -124,13 +124,15 @@ struct Controller::Impl {
         const bool keys=result.keys;
         preparing=true;
         try {
-            worker=execution::Task([this,result=std::move(result)](std::stop_token stop) mutable {
+            worker=execution::Task([this,result=std::move(result),radio_audio=std::move(radio_audio)](std::stop_token stop) mutable {
                 try {
                     if(stop.stop_requested())throw Error("Operation cancelled");
                     if(result.keys) {
                         if(result.generate) {
                             KeyfileGenerationOptions generation;
-                            generation.audio=audio::keyfile_audio_source("default",false);
+                            if(radio_audio&&radio_audio->empty())
+                                throw Error("IC-7100 USB audio unavailable. Reconnect the radio or leave direct control.");
+                            generation.audio=audio::keyfile_audio_source(radio_audio.value_or("default"),radio_audio.has_value());
                             generation.stop=stop;
                             generation.allow_audio_fallback=true;
                             generation.progress=[this](std::string_view stage) {
@@ -239,7 +241,7 @@ struct Controller::Impl {
 Controller::Controller(bool discover_devices):impl_(std::make_unique<Impl>(discover_devices)) {}
 Controller::~Controller()=default;
 void Controller::start() {if(!impl_->closing)impl_->started=true;}
-void Controller::poll(bool keyfile_audio_idle) {
+void Controller::poll(bool keyfile_audio_idle,std::optional<std::string> radio_audio) {
     auto& p=*impl_;
     std::optional<Impl::Prepared> prepared;
     std::optional<std::string> progress;
@@ -247,7 +249,7 @@ void Controller::poll(bool keyfile_audio_idle) {
     try {
         if(prepared)p.accept(std::move(*prepared));
         else if(progress&&!p.closing&&p.key_loading)p.notice(*progress+"...");
-        p.dispatch(keyfile_audio_idle);
+        p.dispatch(keyfile_audio_idle,std::move(radio_audio));
     } catch(const std::exception& error) {p.notice(error.what());}
     p.controls();
 }

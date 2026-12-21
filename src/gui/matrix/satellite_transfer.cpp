@@ -101,7 +101,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
     if(!words||words>matrix::private_train_limit||op.index>=catalog().size()||!std::isfinite(utc)||
        (quiet!=1&&quiet!=2)||(repeats&&*repeats>matrix::max_acquisition_repeats))return {};
     const auto& mode=catalog()[op.index];
-    if(orbit.norad()!=mode.norad)return {};
+    if(mode.receive_only()||orbit.norad()!=mode.norad)return {};
     // A simulated carrier outside this relay cannot produce a contact.
     // Live transmission decisions remain entirely with the operator.
     if(!std::isfinite(op.offset)||std::abs(op.offset)>=mode.bandwidth_hz*.5)return {};
@@ -206,6 +206,7 @@ std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteO
 
 double satellite_pass_watts(const Orbit& orbit,SatelliteOpportunity op,Site station,
                             SatelliteSettings settings,double utc) {
+    if(op.index>=catalog().size()||catalog()[op.index].receive_only())return 0;
     if(!settings.automatic_power)return settings.watts;
     if(op.index>=catalog().size()||orbit.norad()!=catalog()[op.index].norad||
        !std::isfinite(utc)||!std::isfinite(op.window.start_utc)||
@@ -259,7 +260,8 @@ SatellitePassAssessment assess_transfer(const Orbit& orbit,SatelliteOpportunity 
     SatellitePassAssessment result;
     if(op.index>=catalog().size()||!std::isfinite(utc)||
        !std::isfinite(op.window.start_utc)||!std::isfinite(op.window.end_utc)||
-       !std::isfinite(op.window.peak_utc)||orbit.norad()!=catalog()[op.index].norad) {
+       !std::isfinite(op.window.peak_utc)||catalog()[op.index].receive_only()||
+       orbit.norad()!=catalog()[op.index].norad) {
         result.failure=SatellitePassAssessment::unsupported_or_timing;
         return result;
     }

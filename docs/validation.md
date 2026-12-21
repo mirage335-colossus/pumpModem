@@ -58,6 +58,64 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Satellite field integration, 21 December 2026 UTC
+
+[Receiver evidence and limitations](../_ref/satellite/Astra-6.3/implementation-evidence.md#field-recordings-in-the-application)
+links the short recordings, timing treatment, independent decoders
+and full-stream observations. Native replay recovered the first JO-97 FT4,
+four later JO-97 calls, three RS-44 calls and the CW ID on two LASARsat
+passes. Repeated calls are not independent contacts. No FT8 was confirmed
+in these observations. TO-108 had stronger evidence of stationary RF.
+Neither a new TLE nor an independently verified live orbit correction was
+obtained. A separate attended FT4 CQ through the station harness had
+confirmed PTT and playback. Actual RF watts, return and delivery were
+not established. The [station log](../_ref/satellite/Astra-6.3/ic7100-field-log.md)
+records the meter results, interrupted sweeps and limits on association.
+
+The application changes have hardware-free tests for USB identity,
+permission retries, mixer readback, VFO, split, filters, DSP and audio
+routing, opt-in CI-V or manual keying, calibration, interrupted setup,
+delayed acknowledgements, playback and RX handoff. A late key after
+cancellation during the final power check and a missed cleanup after a
+manual-mode transport exception both failed targeted reproducers first.
+The unchanged checks passed after the fixes. The panel-to-PCM integration
+test uses fake CI-V and an in-memory audio provider. It verifies no key
+on a failed open, a nonzero Matrix word inside the keyed interval,
+release after drain and split restoration. This does not qualify hardware
+PTT latency, RF cleanliness or unattended operation.
+
+The Linux CLI help, GUI self-check and a five-second GUI startup under
+an isolated X display installed the synchronized socket filter. The trace
+saw no IP socket, bind, listen or accept. Local display IPC and failed
+local name-service cache lookups were visible. The window was intentionally
+stopped at five seconds and had no usable recording device. The source
+guard and negative socket tests are separate from that startup sample.
+See [offline native operation](security.md#offline-native-operation)
+for platform scope and external system policy limitations.
+
+During development a fresh-noise Matrix replay fell short of the 8.5
+decision threshold at 8.4964 and an isolated attempt at 8.4908. Eight
+further draws with the same settings passed, ranging from 8.9198 to
+10.5718. No threshold changed. The full GUI group passed 45/45 before
+the last CW, snapshot and PTT integration. A prior Matrix run failed
+the aggregate family replay wait, although the same GUI test passed
+in the GUI group. That correctness test now budgets time for the whole
+family, reports the last status on failure and retains its replay checks.
+An intermediate build also linked mismatched revisions of the dual-carrier
+search and its test during editing. Rebuilding both passed the targeted
+scan, recovery and waveform checks.
+
+The final serial Matrix group passed **39/39**, including all 26
+satellite tests, GUI Matrix, duplex handoff and the fresh-noise replay.
+The final contract group passed **28/28**. A separate focused set passed
+**19/19** (17 shared GUI checks and the rebuilt CW and mixer checks).
+All **14** source-bundle checks passed after making the CW and mixer
+fixtures' quoted paths explicit. The four retained WAV hashes match
+the recording studies. These are overlapping checks, not independent
+reception trials. The unrelated full GUI group was not repeated after
+the final integration. No remote compute or additional RF was used for
+these checks.
+
 ## Matrix satellite average power courtesy, 20 December 2026
 
 The [operator and waveform study](../_ref/satellite/Astra-6.3/courtesy-operators.md)

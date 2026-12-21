@@ -99,8 +99,14 @@ SpacecraftState at(const Orbit& orbit,const Mode& mode,double t,SpacecraftScenar
         h.service=why;h.relay=false;h.beacon=beacon&&mode.beacon_hz>0;
         return h;
     };
-    if(!std::isfinite(t)||t< -2208988800.||t>=4133980800.||orbit.norad()!=mode.norad||
-       !parameters(mode.norad,false).array)return stop(Service::unknown);
+    if(!std::isfinite(t)||t< -2208988800.||t>=4133980800.||orbit.norad()!=mode.norad)
+        return stop(Service::unknown);
+    // A direct beacon has no linear transponder or modeled relay bus.
+    if(mode.beacon_only)return orbit.at(t,{})?stop(Service::telemetry,true):stop(Service::unknown);
+    // A voice repeater can be quiet or unavailable even during a pass.
+    // There is no linear payload or continuously keyed frequency reference.
+    if(mode.fm_only)return orbit.at(t,{})?stop(Service::intermittent):stop(Service::unknown);
+    if(!parameters(mode.norad,false).array)return stop(Service::unknown);
     const auto& tile=history(orbit,mode,t,scenario);
     const double row=(t-tile.begin)/step;
     const auto i=std::min(int(row),block-1);

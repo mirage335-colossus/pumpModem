@@ -1,7 +1,9 @@
 #include "datapump/satellite/traffic.hpp"
+#include "datapump/satellite/recovery.hpp"
 #include "datapump/satellite/path_loss.hpp"
 #include "datapump/satellite/places.hpp"
 #include "datapump/legacy/ftx.hpp"
+#include "datapump/legacy/modem.hpp"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -138,6 +140,7 @@ double tone_offset(const TrafficFrame& f,double dt,double target,Signal kind) {
 }
 
 RelayBudget traffic_budget(const TrafficFrame& f,bool digital) {
+    if(f.mode.receive_only())return {};
     const bool geo=f.mode.norad==43700;
     const double reference_up=geo?38000.:(f.mode.norad==44909?1500.:1000.);
     const double range=f.uplink_range_km>0?f.uplink_range_km:reference_up;
@@ -233,11 +236,12 @@ unsigned traffic_peer(const Mode& mode,double utc,bool historical) {
 
 bool concurrent_caller(const Mode& mode,double utc) {
     // Selected active periods only. Keep the second station on its own RF.
+    if(mode.receive_only())return false;
     return load(mode,utc)==Load::busy&&wrap(utc,240)<120;
 }
 
 double traffic_demand(const Mode& mode,double utc) {
-    if(!std::isfinite(utc)||std::abs(utc)>=1e11)return 0;
+    if(mode.receive_only()||!std::isfinite(utc)||std::abs(utc)>=1e11)return 0;
     switch(load(mode,utc)) {
     case Load::silent:return 0;
     case Load::sparse:return .08;
@@ -249,8 +253,13 @@ double traffic_demand(const Mode& mode,double utc) {
 
 double listening_center_hz(const Mode& m) {
     switch(m.norad) {
-    case 44909:return 435613000;
-    case 43803:return 145858000;
+    // Cover the observed ~435.6115 MHz lower tone and the existing
+    // 435.613 MHz activity window without changing any uplink plan.
+    case 44909:return 435612400;
+    // Cover both the observed ~145.85656 MHz FT4 and the earlier
+    // 145.858 MHz example inside the useful SSB-D window (see the
+    // JO-97 live observation). This is a receive choice only.
+    case 43803:return 145857300;
     case 39444:return 145954000;
     case 43700:return 10489541550.; // 10489.540 MHz USB dial + 1550 Hz
     default:return m.downlink_hz;
@@ -261,6 +270,73 @@ namespace {
 // first would fold negative-frequency sidebands back into the passband.
 using IQ=std::complex<float>;
 constexpr int filter_size=129;
+struct KeyedMark {double start,end;};
+const std::vector<KeyedMark>& lasar_marks() {
+    // Illustrative CW message and cadence for the observed beacon. These
+    // timings are a simulation scenario, not a measured spacecraft schedule.
+    static const auto marks=[] {
+        constexpr std::string_view message="DE OK0LSR FROM LASARSAT AR";
+        std::vector<KeyedMark> result;
+        double t=0;
+        for(char c:message) {
+            if(c==' ') {t+=4;continue;} // previous character already added 3 units
+            const auto symbols=legacy::detail::morse_code(c);
+            for(std::size_t i=0;i<symbols.size();++i) {
+                const double length=symbols[i]=='-'?3:1;
+                result.push_back({t*.060,(t+length)*.060});
+                t+=length+(i+1==symbols.size()?3:1);
+            }
+        }
+        return result;
+    }();
+    return marks;
+}
+double lasar_envelope(double utc) {
+    const double cycle=wrap(utc,260.);
+    const double t=cycle<120?cycle:cycle-120;
+    const auto& marks=lasar_marks();
+    const auto next=std::upper_bound(marks.begin(),marks.end(),t,
+        [](double x,const KeyedMark& mark){return x<mark.start;});
+    if(next==marks.begin())return 0;
+    const auto& mark=*std::prev(next);
+    if(t>=mark.end)return 0;
+    return std::clamp(std::min(t-mark.start,mark.end-t)/.005,0.,1.);
+}
+double fm_occupancy(int norad,double utc) {
+    // Illustrative intermittent voice activity, not a measured schedule or
+    // assertion that a repeater is enabled. Smooth switching avoids clicks.
+    const double t=wrap(utc+norad%83,180.);
+    const double a=t<24?std::min(t,24-t):t>=67&&t<83?std::min(t-67,83-t):0;
+    return std::clamp(a/.02,0.,1.);
+}
+double fm_phase(double utc) {
+    // Speech-like modulation of a constant-envelope FM carrier. A narrow
+    // SSB filter receives only the portion of the FM spectrum in its passband.
+    // These tones and syllabic envelope are synthetic, with no decoded text.
+    const double t=wrap(utc,1.);
+    const double syllable=.35+.65*std::pow(std::sin(tau*t*3),2);
+    return syllable*(2*std::sin(tau*317*t)+1.4*std::sin(tau*537*t)+
+        std::sin(tau*907*t)+.5*std::sin(tau*1319*t)+.25*std::sin(tau*1831*t))/tau;
+}
+// A swept FM carrier can be an entire 8 kHz audio sample rate away.
+// Modulate and reject images at 32 kHz before projecting into the existing
+// narrow USB filter. Otherwise the search can "find" a carrier at ±8 kHz.
+constexpr int fm_factor=4, fm_rate=32000, fm_taps=65;
+struct FmWaveform {
+    std::array<IQ,fm_rate> modulation;
+    std::array<IQ,fm_taps> antialias;
+    FmWaveform() {
+        for(int i=0;i<fm_rate;++i)
+            modulation[i]=std::polar(1.f,float(tau*fm_phase(double(i)/fm_rate)));
+        for(int i=0;i<fm_taps;++i) {
+            const int k=i-fm_taps/2;
+            const double arg=tau*i/(fm_taps-1);
+            const double window=.42-.5*std::cos(arg)+.08*std::cos(2*arg);
+            const double sinc=k?std::sin(tau*4000*k/fm_rate)/(std::numbers::pi*k):8000./fm_rate;
+            antialias[i]=float(window*sinc)*std::polar(1.f,float(tau*1500*k/fm_rate));
+        }
+    }
+};
 struct Waveforms {
     struct Voice {float real,imag;};
     std::vector<Voice> voice;
@@ -331,6 +407,24 @@ struct Traffic::Impl {
         symbols=legacy::ftx_baseband(mode,"CQ "+call+" "+grid);
         sender=f.sender;peer=f.peer;caller_id=f.caller_id;encoded=kind;
     }
+    std::array<IQ,2*fm_taps> wide{};
+    int wide_head=0,wide_remaining=0;
+    IQ fm_sample(std::int64_t index,double amplitude,double phase,double hz) {
+        if(!amplitude&&!wide_remaining)return {};
+        static const FmWaveform fm;
+        if(amplitude)wide_remaining=fm_taps;
+        const auto start=(index%8000+8000)%8000*fm_factor;
+        for(int j=0;j<fm_factor;++j) {
+            const IQ signal=amplitude?fm.modulation[start+j]*
+                std::polar(float(amplitude),float(tau*(phase+hz*j/fm_rate))):IQ{};
+            if(--wide_head<0)wide_head=fm_taps-1;
+            wide[wide_head]=wide[wide_head+fm_taps]=signal;
+        }
+        wide_remaining=std::max(0,wide_remaining-fm_factor);
+        IQ sum{};
+        for(int j=0;j<fm_taps;++j)sum+=fm.antialias[j]*wide[wide_head+j];
+        return sum;
+    }
     std::array<IQ,2*filter_size> history{};
     int head=0,remaining=0;
     float receive(IQ sample,const Waveforms& waves) {
@@ -361,6 +455,42 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
     }
     state.mode_down=f.mode.downlink_hz;state.mode_up=f.mode.uplink_hz;
     state.next=first+static_cast<std::int64_t>(audio.size());
+    if(f.mode.receive_only()) {
+        // A directly radiated keyed carrier has no ground caller or
+        // transponder budget. Keep the direct path independent of relay
+        // state, and send only audio to the ordinary detector.
+        const double ground=noise_budget(f.mode,f.elevation_deg,0.,f.noise).ground_system_kelvin;
+        const double gain=std::pow(10.,std::clamp(f.gain_db,-12.,40.)/20);
+        const double distance=std::clamp(1000./f.range_km,.05,2.);
+        const double elevation=std::max(0.,std::sin(f.elevation_deg*std::numbers::pi/180));
+        const double amplitude=(f.mode.fm_only?.075:.045)*gain*distance*std::sqrt(elevation*500/ground);
+        const double a=tone_offset(f,0,f.mode.downlink_hz,Signal::beacon);
+        const double plus=tone_offset(f,1,f.mode.downlink_hz,Signal::beacon);
+        const double minus=tone_offset(f,-1,f.mode.downlink_hz,Signal::beacon);
+        const double b=(plus-minus)*.5, c2=(plus+minus)*.5-a;
+        auto& osc=state.beacon;
+        if(!osc.valid)osc={0,0,Signal::beacon,true};
+        for(std::size_t i=0;i<audio.size();++i) {
+            const double dt=double(i)/fs,utc=origin+dt;
+            const auto index=static_cast<std::uint64_t>(first+static_cast<std::int64_t>(i));
+            const double noise=f.auxiliary?0.:noise_rms*std::sqrt(6.)*(uniform(index*2)-uniform(index*2+1));
+            const double phase=osc.phase;
+            const double end=dt+1/fs;
+            osc.phase=wrap(phase+(end-dt)*(a+.5*b*(dt+end)+c2*(dt*dt+dt*end+end*end)/3),1);
+            const double hz=a+b*dt+c2*dt*dt;
+            const bool visible=!f.auxiliary&&f.elevation_deg>0;
+            IQ signal{};
+            if(f.mode.fm_only) {
+                const double env=visible&&hz>=-7500&&hz<=10500?fm_occupancy(f.mode.norad,utc):0;
+                signal=state.fm_sample(first+static_cast<std::int64_t>(i),amplitude*env,phase,hz);
+            } else if(visible&&f.health.beacon&&hz>=-1200&&hz<=4200) {
+                const double env=lasar_envelope(utc);
+                if(env)signal=std::polar(float(amplitude*env),float(tau*phase));
+            }
+            audio[i]=static_cast<float>(noise)+state.receive(signal,waves);
+        }
+        return {};
+    }
     // Map physical C/N0 onto normalized receiver audio. The scalar ratio
     // includes independent spacecraft and ground noise exactly once.
     // The normalized floor is fixed so AGC/display gain cannot improve SNR.
@@ -436,7 +566,10 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
         if(s.kind!=Signal::quiet&&active) {
             const bool ft=s.kind==Signal::ft4||s.kind==Signal::ft8;
             const double t=elapsed;
-            const double center=listening_center_hz(f.mode);
+            // Keep the synthetic population independent of the new
+            // receive alignment so changing a dial cannot move the callers.
+            const double center=f.mode.norad==43803?145858000.:
+                                f.mode.norad==44909?435613000.:listening_center_hz(f.mode);
             const double target=f.mode.norad==43700&&s.kind==Signal::voice?10489700000.:
                 f.mode.norad==43700&&s.kind==Signal::cw?10489530000.:
                 s.kind==Signal::interference?center+400:
@@ -500,7 +633,8 @@ BurstCoverage Traffic::render(const TrafficFrame& f,std::span<float> audio) {
         // Only the ground-generated QO-100 beacon needs a powered relay.
         if(!f.auxiliary&&f.elevation_deg>0&&f.mode.beacon_hz>0&&f.health.beacon) {
             const double t=wrap(utc,2.4);
-            const auto& poly=for_signal(f.mode.beacon_hz,Signal::beacon);
+            // The two TO-108 carriers cannot both enter this USB window.
+            const auto& poly=for_signal(nearest_beacon_hz(f.mode,f.dial_hz+1550.),Signal::beacon);
             const double hz=poly.a+poly.b*dt+poly.c2*dt*dt;
             auto& osc=state.beacon;
             if(!osc.valid)osc={0,0,Signal::beacon,true};

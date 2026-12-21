@@ -16,7 +16,7 @@ public:
     Controller& operator=(const Controller&) = delete;
     void start();
     // Entropy capture is admitted only while all modem audio is idle.
-    void poll(bool keyfile_audio_idle=true);
+    void poll(bool keyfile_audio_idle=true,std::optional<std::string> radio_audio={});
     void close();
     bool closing() const;
     bool ready_to_close() const;

@@ -114,3 +114,154 @@ pass panel, the Gpredict panel with an abbreviated home path, and the
 expanded map. The shared noise button was visible and disabled in simulation.
 No real audio output, serial device, antenna transmission or hardware-based
 satellite reception was used for these satellite checks.
+
+### 21 December 2026 UTC update
+
+The earlier ordinary USB and untested-radio description above predates [direct CI-V and USB-D work](ic-7100.md#21-december-2026-utc--direct-usb-station-checks). The [JO-97 field observation](jo97-live-reception.md) establishes a reproducibly decoded FT4 signal. Its relay attribution remains conditional. This observation does not validate the transmit path.
+
+The [field log](ic7100-field-log.md) records additional USB-D sweeps,
+[LASARsat CW](lasarsat-live-reception.md), a later [JO-97 pass](jo97-live-reception.md#second-pass-on-21-december-044947045850-utc)
+and [RS-44 FT4](rs44-live-reception.md). The retained short audio
+samples support repeatable detector checks. Longer sweeps include
+negative observations and incomplete coverage. The attended transmission
+used a separate station harness and does not demonstrate live Matrix
+delivery or automatic PTT. The [FM targets](fm-receive-targets.md) test
+only the receive path.
+
+## Field recordings in the application
+
+**21 December 2026 UTC.** The [operator guide](../../../docs/matrix-satellite.md)
+describes the current controls. This section supersedes the older ordinary
+USB, command, volatile-history and laboratory-only descriptions above.
+All network retrieval and comparison with reporting sites were research
+activities outside the application. The deployed listener uses local
+elements, the station and clock, direct serial control and PCM.
+
+### What survived uninterrupted playback
+
+The short [JO-97](jo97-live-reception.md), [RS-44](rs44-live-reception.md)
+and two [LASARsat](lasarsat-live-reception.md) WAVs are captured on-air
+audio, distinct from the synthetic survey. The [FT test](../../../tests/test_satellite_detector.cpp)
+and [CW test](../../../tests/test_satellite_cw.cpp) use the native streaming
+detector. The second RS-44 slot returns the expected text with a 15 Hz/s
+compensating ramp and fails that check without correction. The earlier
+JO-97 slot decodes over a wider range of compensation. A test receiver
+that sees no ordinary drift-dependent losses would overstate coverage.
+
+We also replayed the longer 48 kHz mono captures through the native detector,
+using their start times and logged IC-7100 dial changes. The harness integrated
+the centered one-second predicted range-rate difference, updated every
+200 ms and independently every 250 ms. It applied the signed physical-minus-
+virtual dial shift and negative virtual dial rate, split the PCM at each
+logged change and recovered RF from the virtual dial history at each event.
+The station was the local surveyed site, with 250 m used for the replay
+height. No sender text, measured residual or fitted identity was given to
+the decoder. The site-specific absolute frequency is not a portable preset.
+
+| Recording | 200 ms updates | 250 ms updates |
+|---|---|---|
+| Later JO-97 | 4 FT4, CQ KJ5PKU DM61 | Same four |
+| RS-44 after the attended test | 3 FT4, CQ WM6Y DM13 | Same three |
+| Earlier LASARsat | DE OK0LSR, 142 moving peaks | DE OK0LSR, 135 moving peaks |
+| Later LASARsat | DE OK0LSR, 17 moving peaks | DE OK0LSR, 19 moving peaks |
+| TO-108, both channels | 26 fixed, 21 tentative, 0 moving | 26 fixed, 20 tentative, 0 moving |
+
+No FT8 was recovered from those sweeps. These are observations of a few
+repeated callers and direct beacon transmissions. The two replays reuse
+identical audio and do not increase the number of independent passes.
+The spacecraft carrying an FT signal remains a conditional attribution.
+The peak counts use one detector and a shared screening history in the
+diagnostic harness. The panel maintains independent histories per carrier.
+The field log's screening spectra use different frequency bins, windows
+and admission rules, so their counts need not match.
+
+Rounding each dial change up to the next callback initially lost both
+complete IDs at 250 ms and one at 200 ms. Correcting the replay to use
+the recorded tune boundary, as in the [live worker](../../../src/satellite/monitor.cpp),
+restored both. CAT acknowledgement time still approximates physical
+actuation time. Successful replay does not bound latency or phase jumps
+on a future radio. Long captures and serial logs were temporary. The
+retained clips have timing inputs in the tests and hashes in their studies.
+The CW tests repeat both update intervals on each clip.
+
+### What the receiver infers
+
+* **Automatic FT listening.** The [listening plan](../../../src/satellite/simulation.cpp)
+  keeps a physical dial through a 15 s UTC window if the larger of the two
+  endpoint excursions from the midpoint plus the station allowance fits
+  inside 200 Hz. This is an empirical passband reserve for these dial centers.
+  The signed virtual correction continues throughout. Larger excursions,
+  the Matrix path and explicit band searches use their own schedules.
+  A full passband receiver or calibrated tuning latency could improve this.
+* **Beacon text.** The [CW front end](../../../src/gui/satellite_cw.cpp)
+  works on virtual analytic audio. It searches within 500 Hz of the expected
+  carrier using 1,024 samples at 8 kHz every 64 ms, tracks the measured
+  residual, retains at most 2.048 s for acquisition and uses a 40 ms
+  coherent envelope with the existing native Morse receiver. The empirical
+  acquisition regimes can fail in fades. A stationary tone followed by a
+  different keyed signal exposed a lock renewed by an unrelated peak.
+  Only a nearby peak now sustains the lock. Noise, an unkeyed tone, an
+  out-of-window keyed tone, a drifting test message and the carrier switch
+  are regression cases. Some post-ID words in the field replays were
+  corrupted. Never infer a message from a partial ID.
+* **Identification.** The display uses whole words in decoded text.
+  [AMSAT](https://www.amsat.org/two-way-satellites/rs-44/) gives RS44,
+  [JARL](https://www.jarl.org/Japanese/7_Technical/satellite/japanese-amateur-satellite.htm)
+  gives 8J1JCS, and the [LASARsat study](lasarsat-live-reception.md)
+  documents OK0LSR. These are comparisons after decoding. No matched
+  identifier supplies a frequency measurement to the orbit solver.
+* **Motion and bias.** The [trajectory screen](../../../include/datapump/satellite/beacon_track.hpp)
+  compares absolute RF with predicted motion and stationary RF over up to
+  90 s and 192 samples. It needs three separated epochs, 32 Hz motion
+  and a resolved intermediate level, with a 12 Hz matching tolerance.
+  Switching between two fixed carriers initially passed a looser test.
+  A competing stationary track now wins and the two-level regression is
+  checked. A stale search can admit a resolved falling arc with at least
+  four observations. Only ordinary tracking with at least four coherent
+  samples can learn a bounded median offset. Estimated offsets for the
+  earlier pass were +289 and +287 Hz. The later pass gave +286 Hz with
+  200 ms updates and no surviving estimate at 250 ms. The receiver
+  deliberately withholds a bias on conflict. This combines radio,
+  location, beacon and orbit error. It recenters only the same beacon
+  within 24 hours. The fit receives original RF, never pre-adjusted data.
+  The two passes cannot independently qualify an orbital update.
+* **Beyond a single session.** Saved live FT observations bind to the
+  exact parent element lines, station, radius, mode and nominal downlink.
+  The [storage test](../../../tests/test_satellite_storage.cpp) checks
+  replay, stale or mixed contexts, malformed records and partial validation.
+  At most eight closed passes and one open pass of up to 32 observations
+  each are retained per mode. The receiver rebuilds the geometry from the
+  measurements and repeats the [three training and two validation pass
+  procedure](relay-slope-tracking.md). A stored correction is never accepted
+  on trust from an FT message. Raw text is omitted. A stable caller hash
+  and a grid can still reveal activity and deserve local protection.
+  Sparse or correlated uplinks can leave no credible correction. Beacon
+  fits and listen-only FT timing corrections have separate scopes.
+
+### Playback and control evidence
+
+The [attended FT4 test](ic7100-field-log.md) used a separate harness.
+It motivated a verified playback boundary in the application. The
+[Matrix output path](../../../src/matrix/audio.cpp) asks for radio readiness
+after format admission and before selecting a UTC opening. The
+[serial owner](../../../src/satellite/monitor.cpp) checks manual PTT or
+uses an explicit CI-V opt-in on a requested transmission. The final
+authorization is checked again after the power read and VFO restoration.
+Cancelling during that read originally produced a late TX command followed
+by RX. The same delayed-read test now observes zero TX commands. Losing
+an acknowledgement after the TX write is a different case and demands
+RX cleanup without repeating TX. A thrown serial operation originally
+left the fake radio keyed in manual mode. Taking cleanup ownership before
+manual preflight restored RX in the same test.
+
+Playback renews a three-second lease with advancing PCM. This is a
+software timeout. A current serial exchange can take up to another two
+seconds. RX verification has its own bounded interval and an operator can
+physically hold PTT. Direct handoff stops playback. A failed return to RX
+is surfaced even if audio drained. Where available, opportunistic PO/ALC
+samples use a shared 100 ms read budget and are displayed as raw peaks.
+They do not adjust RF drive. The [fake-device integration](../../../tests/test_satellite_live.cpp)
+exercises a failed open and one complete Matrix word through the production
+panel, playback callback and serial owner. No real transmitter was keyed
+in these application checks. Neither the software watchdog nor a meter
+readback replaces independent supervision and RF measurement.

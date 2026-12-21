@@ -31,6 +31,10 @@ Selection select_window(std::span<const Candidate>,double utc,bool scan,
 // Search bands has its own independent 40 second tile schedule.
 inline constexpr double listening_dwell_seconds=30;
 double listening_anchor(double utc);
+// Physical USB receive center for one FT8 or two FT4 slots. No hold when
+// site uncertainty or the predicted excursion would consume the edge guard.
+std::optional<double> ft_receive_center(const Orbit&,Site,double utc,double rf_hz,
+                                        double site_error_hz,Adjustment={});
 // A rotating set of overlapping diagnostic windows. The center correction
 // stays unchanged. This offset only affects the listening dial.
 double listening_offset(double uncertainty_hz,double utc);

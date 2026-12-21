@@ -4,9 +4,21 @@
 #include "datapump/satellite/recovery.hpp"
 #include <array>
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <vector>
 
 namespace datapump::satellite {
+
+// A decoded burst's measured downlink slope, including the virtual dial rate.
+// No text or absolute transmitter frequency is retained. The optional grid
+// is only a visibility plausibility check.
+struct RelayObservation {
+    double utc = 0, rf_drift_hz_s = 0, uncertainty_hz_s = 0;
+    std::uint32_t caller = 0;
+    Detection::Kind kind = Detection::ft4;
+    std::optional<Site> qth{};
+};
 
 // A local Listen-only aid. One instance per station, parent orbit and mode.
 // No absolute FT transmitter frequency, position correction or TX solution.
@@ -25,6 +37,11 @@ public:
     std::optional<Adjustment> correction(double utc) const;
     std::size_t passes() const {return closed_.size();}
     std::size_t samples() const;
+    // The caller must bind these observations to this exact TLE, site, radius
+    // and mode when saving. Replay reconstructs all geometry and validation.
+    std::vector<RelayObservation> observations() const;
+    void seed(const Orbit&, Site, const Mode&, unsigned radius_miles,
+              std::span<const RelayObservation>, double now);
     Result result() const {return result_;}
 private:
     struct Burst {
@@ -33,6 +50,7 @@ private:
         double measured;
         // Predicted downlink slope for phase offsets -12, -9, ..., 12 s.
         std::array<double,9> predictions;
+        RelayObservation observation;
         double expected(double shift) const;
     };
     using Pass=std::vector<Burst>;

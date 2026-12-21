@@ -1,5 +1,7 @@
 #include "../src/gui/matrix/controller.hpp"
 #include "datapump/audio.hpp"
+#include "../src/gui/matrix/satellite_panel.hpp"
+#include "fixture_satellite_radio.hpp"
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -18,6 +20,15 @@ namespace ui=datapump::gui::ui;
 using F=ui::Field;
 using C=ui::Command;
 std::atomic<unsigned> opens{},active{},output_attempts{},unexpected_capture{};
+using datapump::satellite::fixture::FakeRadio;
+using datapump::satellite::fixture::LocalRadio;
+std::shared_ptr<FakeRadio> tx_radio;
+bool reject_open=false;
+unsigned nonzero_blocks=0;
+bool keyed() {
+    std::lock_guard lock(tx_radio->mutex);
+    return tx_radio->keyed!=0;
+}
 void check(bool ok,const char* message) {
     if(!ok)throw std::runtime_error(message);
 }
@@ -36,10 +47,28 @@ void wait_for(datapump::gui::matrix_ui::Controller& controller,Predicate predica
 namespace datapump::audio {
 // This test never opens a real audio endpoint. An unexpected operating
 // capture or playback is an error, including during a mode handoff.
-void playback(std::uint32_t,const std::string&,const PlaybackCallback&,std::stop_token,
-              StreamFormatCallback,double,ChannelMode) {
+void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& next,std::stop_token,
+              StreamFormatCallback on_format,double,ChannelMode) {
     ++output_attempts;
-    throw Error("Unexpected output in passive satellite test");
+    if(!tx_radio||device!="fake-output")throw Error("Unexpected output in passive satellite test");
+    check(!keyed(),"CI-V keyed before opening audio");
+    if(reject_open)throw Error("Simulated playback failure");
+    StreamFormat format;
+    format.logical_rate=format.hardware_rate=rate;
+    format.usable_passband_hz=rate/2.;
+    on_format(format);
+    check(keyed(),"CI-V did not wait for and key on format readiness");
+    std::array<float,2048> samples{};
+    for(unsigned i=0;i<4096;++i) {
+        const auto n=next(samples);
+        if(!n) {
+            check(keyed(),"CI-V released before playback drain");
+            return;
+        }
+        check(keyed()&&n<=samples.size(),"PCM escaped the verified TX interval");
+        if(std::any_of(samples.begin(),samples.begin()+n,[](auto x){return x!=0;}))++nonzero_blocks;
+    }
+    throw Error("Unbounded satellite playback");
 }
 void playback(std::uint32_t rate,const std::string& device,const PlaybackCallback& source,
               std::stop_token stop,StreamFormatCallback format,ChannelMode channels,Options) {
@@ -74,6 +103,50 @@ void capture(std::uint32_t requested,const std::string&,const CaptureCallback& c
 }
 }
 
+namespace {
+void controlled_playback() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    using namespace datapump::satellite;
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<std::size_t>(f)];};
+    tx_radio=std::make_shared<FakeRadio>();
+    auto owner=std::make_shared<Monitor>([]{return std::make_unique<LocalRadio>(tx_radio);});
+    gui::matrix_ui::SatellitePanel panel(fields,owner);
+    get(F::matrix_source).selected="live";
+    const auto elements=builtin_elements().at(44909);
+    const auto epoch=Orbit(elements.line1,elements.line2).epoch_utc();
+    const auto point=Orbit(elements.line1,elements.line2).at(epoch,{});
+    check(point.has_value(),"missing test geometry");
+    panel.poll(epoch,true,true,false);
+    get(F::satellite_latitude).text=std::to_string(point->latitude_deg);
+    get(F::satellite_longitude).text=std::to_string(point->longitude_deg);
+    get(F::satellite_serial).text="test-memory-radio";
+    check(panel.activate(C::satellite_set_site),"test radio not selected");
+    panel.select(F::satellite_target,"mode-0");
+    panel.select(F::satellite_operation,"track");
+    panel.poll(epoch+1,true,true,false);
+    check(panel.channel().has_value(),"missing test channel");
+    panel.commit_link(panel.channel());
+    panel.poll(epoch+2,true,true,false);
+    check(panel.select(F::satellite_ptt,"civ")&&panel.effective_watts().has_value(),"CI-V choice unavailable");
+    const Profile profile{.copies=1,.address_mode=AddressMode::ordinal,.waveform=Waveform::fast_62};
+    constexpr std::array<std::uint16_t,1> words{713};
+    for(bool denied:{true,false}) {
+        reject_open=denied;
+        check(panel.begin_transmit(*panel.effective_watts())&&!keyed(),"arming keyed radio prematurely");
+        bool failed=false;
+        try {
+            transmit(profile,Crypto::temporary(),0,words,"fake-output",.22f,{}, {},{}, {},1.,0,{}, {},panel.transmit_power());
+        } catch(const Error&) {failed=true;}
+        check(failed==denied&&panel.end_transmit().empty()&&!keyed(),"playback completion or RX verification failed");
+        check(tx_radio->key_entered==!denied&&(nonzero_blocks>0)==!denied,"failed open keyed or good playback emitted no PCM");
+    }
+    panel.stop();
+    check(!keyed()&&tx_radio->split==0,"direct handoff left TX or split active");
+    tx_radio.reset();
+}
+}
 int main() {
     try {
         // Avoid reading an operator's saved prediction files during the test.
@@ -139,7 +212,8 @@ int main() {
         controller.close();
         check(controller.ready_to_close()&&active==0&&output_attempts==0&&unexpected_capture==0,
               "passive survey did not close cleanly");
-        std::cout<<"Satellite passive controller integration passed\n";
+        controlled_playback();
+        std::cout<<"Satellite passive and controlled playback integration passed\n";
     } catch(const std::exception& e) {
         std::cerr<<e.what()<<'\n';return 1;
     }

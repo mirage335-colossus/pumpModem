@@ -206,6 +206,18 @@ std::optional<std::size_t> satellite_hit(std::span<const MapSatellite> sats,unsi
     return best;
 }
 
+std::vector<satellite::Site> future_track(double utc,double period_seconds,
+    const std::function<std::optional<satellite::Position>(double)>& project_position) {
+    std::vector<satellite::Site> track;
+    const double dt=std::min(7200.,period_seconds)/120;
+    track.reserve(91);
+    for(int j=0;j<=90;++j) {
+        if(const auto pos=project_position(utc+j*dt))
+            track.push_back({pos->latitude_deg,pos->longitude_deg,0});
+    }
+    return track;
+}
+
 BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellite::Site> site,
                            unsigned radius_miles,std::span<const satellite::Site> decoded,bool expanded) {
     if(sats.size()>max_satellites)sats.resize(max_satellites);

@@ -9,9 +9,11 @@
 #include <iomanip>
 #include <limits>
 #include <locale>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
+#include <tuple>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -24,6 +26,8 @@ namespace {
 constexpr std::size_t max_bytes = 4 * 1024 * 1024;
 constexpr std::size_t max_records = 8192;
 constexpr std::size_t max_samples = 96;
+constexpr std::size_t max_relay_samples = 9 * 32;
+constexpr std::size_t max_relay_total = 8192;
 constexpr std::string_view magic = "DATAPUMP-SATELLITES 1";
 
 [[noreturn]] void invalid(const char* message) {
@@ -107,6 +111,34 @@ void validate_samples(int id, const std::vector<BeaconSample>& samples) {
     }
 }
 
+using RelayKey = std::pair<int,std::int64_t>;
+void validate_relay(RelayKey key, const std::vector<RelayObservation>& samples) {
+    const auto modes = catalog();
+    const bool known = std::any_of(modes.begin(), modes.end(), [&](const Mode& m) {
+        return m.norad == key.first && !m.receive_only() &&
+            std::isfinite(m.downlink_hz) && m.downlink_hz == double(key.second);
+    });
+    if (!known || samples.empty() || samples.size() > max_relay_samples)
+        invalid("Invalid satellite relay observation count or mode");
+    double previous = 0;
+    std::set<std::tuple<double,std::uint32_t,int>> seen;
+    for (const auto& r : samples) {
+        if (!std::isfinite(r.utc) || r.utc <= 0 || r.utc >= 253402300800. ||
+            r.utc < previous || !std::isfinite(r.rf_drift_hz_s) ||
+            std::abs(r.rf_drift_hz_s) > 1000 ||
+            !std::isfinite(r.uncertainty_hz_s) || r.uncertainty_hz_s <= 0 ||
+            r.uncertainty_hz_s > .20 || !r.caller ||
+            (r.kind != Detection::ft4 && r.kind != Detection::ft8) ||
+            !seen.emplace(r.utc,r.caller,int(r.kind)).second)
+            invalid("Invalid or unordered satellite relay observation");
+        if (r.qth && (!std::isfinite(r.qth->latitude_deg) ||
+            !std::isfinite(r.qth->longitude_deg) || std::abs(r.qth->latitude_deg) > 90 ||
+            std::abs(r.qth->longitude_deg) > 180 || r.qth->altitude_m != 0))
+            invalid("Invalid satellite relay grid");
+        previous = r.utc;
+    }
+}
+
 int validated_id(std::string_view a, std::string_view b) {
     if (a.size() != 69 || b.size() != 69)
         invalid("TLE lines must each contain exactly 69 characters");
@@ -120,6 +152,7 @@ Predictions parse_snapshot(std::string_view text) {
     if (ls.size() < 3 || ls.front() != magic) invalid("Unknown satellite snapshot format");
     Predictions p;
     bool site_seen = false, radius_seen = false, ended = false;
+    std::size_t relay_total = 0;
     for (std::size_t i = 1; i < ls.size(); ++i) {
         if (ended) {
             if (!trim(ls[i]).empty()) invalid("Data after snapshot terminator");
@@ -174,6 +207,52 @@ Predictions parse_snapshot(std::string_view text) {
                 invalid("Invalid or duplicate satellite adjustment");
             validate_adjustment(a);
             p.adjustments.emplace(id, a);
+        } else if (tag == "RELAYCTX") {
+            int id = 0;
+            std::int64_t downlink = 0;
+            if (!(in >> id >> downlink) || (in >> extra) || !p.site || !radius_seen ||
+                !p.elements.contains(id) || p.relay_observations.contains({id, downlink}) ||
+                i + 4 >= ls.size())
+                invalid("Invalid satellite relay context");
+            const auto& e = p.elements.at(id);
+            if (ls[++i] != e.line1 || ls[++i] != e.line2 ||
+                !same_site(parse_site_line(ls[++i]), *p.site) ||
+                ls[++i] != "RADIUS " + (p.radius_miles ? std::to_string(p.radius_miles) : "exact"))
+                invalid("Satellite relay context does not match TLE, site or radius");
+            std::vector<RelayObservation> samples;
+            bool closed = false;
+            while (++i < ls.size()) {
+                std::istringstream row{std::string(ls[i])};
+                row.imbue(std::locale::classic());
+                std::string record;
+                row >> record;
+                if (record == "ENDRELAY") {
+                    if (row >> extra) invalid("Invalid relay terminator");
+                    closed = true;
+                    break;
+                }
+                RelayObservation r{};
+                std::int64_t caller = 0;
+                int kind = 0, grid = -1;
+                if (record != "RELAY" ||
+                    !(row >> r.utc >> r.rf_drift_hz_s >> r.uncertainty_hz_s >> caller >> kind >> grid) ||
+                    caller <= 0 || caller > std::numeric_limits<std::uint32_t>::max() ||
+                    (kind != 4 && kind != 8) || (grid != 0 && grid != 1) ||
+                    samples.size() >= max_relay_samples || ++relay_total > max_relay_total)
+                    invalid("Invalid satellite relay observation");
+                r.caller = static_cast<std::uint32_t>(caller);
+                r.kind = kind == 4 ? Detection::ft4 : Detection::ft8;
+                if (grid) {
+                    Site s{};
+                    if (!(row >> s.latitude_deg >> s.longitude_deg)) invalid("Invalid satellite relay grid");
+                    r.qth = s;
+                }
+                if (row >> extra) invalid("Invalid satellite relay observation");
+                samples.push_back(r);
+            }
+            if (!closed) invalid("Incomplete satellite relay context");
+            validate_relay({id,downlink}, samples);
+            p.relay_observations.emplace(RelayKey{id,downlink}, std::move(samples));
         } else if (tag == "OBSCTX") {
             int id = 0;
             if (!(in >> id) || (in >> extra) || !p.site || !p.elements.contains(id) ||
@@ -220,9 +299,10 @@ Predictions parse_snapshot(std::string_view text) {
 
 std::string serialize(const Predictions& p) {
     if (p.elements.empty() || p.elements.size() > max_records ||
-        p.adjustments.size() > max_records || p.observations.size() > max_records)
+        p.adjustments.size() > max_records || p.observations.size() > max_records ||
+        p.relay_observations.size() > max_records)
         invalid("Invalid satellite count");
-    if (!p.site && (!p.adjustments.empty() || !p.observations.empty()))
+    if (!p.site && (!p.adjustments.empty() || !p.observations.empty() || !p.relay_observations.empty()))
         invalid("Satellite adjustments and observations require a ground station");
     if (!valid_radius(p.radius_miles)) invalid("Invalid station radius");
     std::ostringstream out;
@@ -256,6 +336,27 @@ std::string serialize(const Predictions& p) {
             out << "OBS " << sample.beacon_hz << ' ' << sample.utc << ' '
                 << sample.received_rf_hz << '\n';
         out << "ENDOBS\n";
+    }
+    std::size_t relay_total = 0;
+    for (const auto& [key, samples] : p.relay_observations) {
+        const auto [id, downlink] = key;
+        if (!p.elements.contains(id) || samples.size() > max_relay_total - relay_total)
+            invalid("Invalid satellite relay count or missing TLE");
+        relay_total += samples.size();
+        validate_relay(key, samples);
+        const auto& e = p.elements.at(id);
+        out << "RELAYCTX " << id << ' ' << downlink << '\n' << e.line1 << '\n' << e.line2 << '\n';
+        out << "SITE " << p.site->latitude_deg << ' ' << p.site->longitude_deg << ' '
+            << p.site->altitude_m << '\n';
+        out << "RADIUS " << (p.radius_miles ? std::to_string(p.radius_miles) : "exact") << '\n';
+        for (const auto& r : samples) {
+            out << "RELAY " << r.utc << ' ' << r.rf_drift_hz_s << ' ' << r.uncertainty_hz_s
+                << ' ' << r.caller << ' ' << (r.kind == Detection::ft4 ? 4 : 8)
+                << ' ' << (r.qth ? 1 : 0);
+            if (r.qth) out << ' ' << r.qth->latitude_deg << ' ' << r.qth->longitude_deg;
+            out << '\n';
+        }
+        out << "ENDRELAY\n";
     }
     out << "END\n";
     auto result = out.str();
@@ -580,6 +681,7 @@ int import_elements(Predictions& p, std::string_view text) {
             p.elements[id] = std::move(e);
             p.adjustments.erase(id);
             p.observations.erase(id);
+            std::erase_if(p.relay_observations, [id](const auto& item) { return item.first.first == id; });
             ++count;
         }
     }

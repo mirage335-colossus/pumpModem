@@ -6,6 +6,7 @@
 #include "../src/gui/legacy/presentation.hpp"
 #include "fast/clock_command.hpp"
 #include "fast/clock_control.hpp"
+#include "local_access.hpp"
 #include "fast/screen.hpp"
 #include "datapump/fast/amateur_key.hpp"
 #include "datapump/fast/codec.hpp"
@@ -552,9 +553,9 @@ void styled_transcript_and_pointer() {
     NativeBitmap bitmap;bitmap.resize(20,30,200,100);bitmap.set({},42);unsigned calls=0;
     unsigned expected_width=200,expected_height=100;std::uint64_t expected_revision=42;
     bool expected_click=true,expected_drag=false;
-    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision,bool dragging) {
+    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision,bool dragging,bool right) {
         require(x==70&&y==30&&width==expected_width&&height==expected_height&&click==expected_click&&
-            dragging==expected_drag&&source_revision==expected_revision,
+            dragging==expected_drag&&!right&&source_revision==expected_revision,
             "Bitmap pointer lost coordinates or source revision");++calls;
     };
     Fl::e_x=90;Fl::e_y=60;Fl::e_keysym=FL_Button+FL_LEFT_MOUSE;bitmap.handle(FL_PUSH);
@@ -580,15 +581,19 @@ void styled_transcript_and_pointer() {
     require(calls==5,"Failed bitmap paint enabled pointer input");
     bitmap.set({},45);expected_revision=45;paint_widget(bitmap);bitmap.handle(FL_PUSH);
     require(calls==6,"A successful replacement paint did not restore pointer input");
+    bool expected_right=false;
     bitmap.resize(21,31,220,110);
-    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision,bool dragging) {
-        require(x==104&&y==44&&width==330&&height==165&&click&&!dragging&&source_revision==45,
+    bitmap.pointer=[&](unsigned x,unsigned y,unsigned width,unsigned height,bool click,std::uint64_t source_revision,bool dragging,bool right) {
+        require(x==104&&y==44&&width==330&&height==165&&click&&!dragging&&right==expected_right&&source_revision==45,
             "Scaled bitmap input did not use its displayed backing grid");++calls;
     };
     paint_widget(bitmap,1.5f);bitmap.handle(FL_PUSH);
     require(calls==7,"Scaled bitmap did not deliver a click");
+    bitmap.secondary_pointer=true;expected_right=true;
+    Fl::e_keysym=FL_Button+FL_RIGHT_MOUSE;bitmap.handle(FL_PUSH);
+    require(calls==8,"Enabled map right click did not use displayed backing grid");
     bitmap.deactivate();bitmap.handle(FL_PUSH);
-    require(calls==7,"Disabled bitmap dispatched pointer input");
+    require(calls==8,"Disabled bitmap dispatched pointer input");
     Fl::e_x=saved_x;Fl::e_y=saved_y;Fl::e_keysym=saved_key;Fl::e_state=saved_state;
     editor->apply("RX",13);editor->apply_styles(true,{{0,2,"",false}});
     require(editor->style_buffer()&&editor->style_buffer()->length()==2,
@@ -3996,6 +4001,8 @@ int main(int argc,char** argv) {
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
         if(const auto status=fast_ui::handle_clock_command(argc,argv))return *status;
         if(argc==2&&command=="--fast-receive-time-permission-live") {
+            datapump::gui::local_access::start();
+            struct Cleanup { ~Cleanup(){datapump::gui::local_access::shutdown();} } cleanup;
             fast_ui::system_clock_control().check({});
             std::cout<<"Linux built-in Receive time clock check passed\n";
             return 0;

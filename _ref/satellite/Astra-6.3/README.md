@@ -2,6 +2,24 @@
 
 **Research study · 17 December 2026 · Astra-6.3**
 
+**Station elevation.** The [Doppler calculation](height-sensitivity.md), [terrain lookup and errors](terrain/README.md) and [geoid correction](geoid.md) explain how much a better height helps and when to replace the estimate.
+
+**21 December UTC field observations.** The [JO-97 study](jo97-live-reception.md)
+includes a 7.5-second recording and four more FT4 calls during a later
+pass. Two decoders recovered the messages. The satellite identification
+remains circumstantial. The [US operating boundaries](operating-boundaries.md#geographic-power-limits-and-antenna-elevation)
+compare the 1981 order with the current antenna rule.
+
+The [LASARsat CW recording and native replay](lasarsat-live-reception.md)
+cover a separate pass. The transmitted identifier and Doppler provide a
+useful receiver check. This satellite is listed separately for reception only,
+alongside the [SO-50 and ISS FM repeaters](fm-receive-targets.md).
+The [RS-44 study](rs44-live-reception.md) compares three repeated FT4
+calls with the predicted downlink. See the [field log](ic7100-field-log.md)
+for the attended transmit check and the limits of the meter readings.
+
+The [IC-7100 field log](ic7100-field-log.md) records the other passes, competing explanations, interruptions and checks on direct radio control. See [field recordings in the application](implementation-evidence.md#field-recordings-in-the-application) for the full-stream checks, conflicting evidence, tuning changes and transmit safeguards.
+
 **Average power courtesy.** The [voice comparison, spacecraft evidence and implementation limits](courtesy-operators.md) explain why one or more potentially exposed AO-7, AO-73 or FO-29 inputs select 20% in Auto, and why a clear uplink retains 100%.
 
 **20 December implementation update.** The [Satellite operating guide](../../../docs/matrix-satellite.md) describes the native tab. See the [compiled frequency plans and element epochs](compiled-catalog.md), [evidence, error budget and validation limits](implementation-evidence.md) and [one-radio recovery implementation](recovery-implementation.md). The application propagates user-supplied or built-in elements locally. Direct IC-7100 USB CI-V replaces the need for an external control service. Earlier experiments with Gpredict and Hamlib remain comparison evidence. The working catalog is a dated survey, and the additional TO-108 search entry remains unconfirmed.

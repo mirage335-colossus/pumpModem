@@ -739,6 +739,18 @@ struct Controller::Impl {
     std::optional<SatelliteLink> satellite_attempt;
     std::optional<double> satellite_carrier;
     SatelliteCalibrationBinding satellite_calibration;
+    bool direct_usb() const {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        return on_satellite&&live_selected()&&fields[index(Field::satellite_rig)].selected=="auto"&&
+            fields[index(Field::satellite_operation)].selected!="preview";
+#else
+        return false;
+#endif
+    }
+    std::string audio_device() const {
+        if(direct_usb())return satellites.usb()?satellites.usb()->pcm:std::string{};
+        return fields[index(Field::matrix_device)].selected;
+    }
     bool automatic_satellite_calibration() const {
         return on_satellite&&live_selected()&&fields[index(Field::satellite_rig)].selected=="auto"&&
             fields[index(Field::satellite_operation)].selected=="track"&&
@@ -750,7 +762,7 @@ struct Controller::Impl {
         const auto pep=unit_value_to_watts(fields[index(Field::matrix_radio_reference)].text,
             fields[index(Field::matrix_radio_reference_unit)].selected,false);
         if(!context||!pep||!std::isfinite(*pep)||*pep<=0)return {};
-        return SatelliteCalibration{*context,fields[index(Field::matrix_device)].selected,
+        return SatelliteCalibration{*context,audio_device(),
             fields[index(Field::satellite_gain)].selected,fields[index(Field::satellite_power)].selected,*pep};
     }
     bool satellite_calibration_current() const {
@@ -767,9 +779,16 @@ struct Controller::Impl {
         else text+="\nRadio PEP unconfirmed. Measure the Transmission PEP reference at this RF setting, then Apply + PEP. Manual dials or calibration Off are available.";
     }
     std::uint64_t satellite_open_id=0;
+    std::atomic<std::uint64_t> audio_generation=0;
     audio::CaptureMonitor capture_stream() {
-        return [shared=capture_observer.stream(),passive=satellites.stream()]
+        return [this,generation=audio_generation.load(),shared=capture_observer.stream(),passive=satellites.stream()]
             (std::span<const float> samples,std::uint32_t rate) mutable {
+                // End the old observer segment even if its capture is still
+                // draining when a different physical input takes ownership.
+                if(generation!=audio_generation.load()) {
+                    shared({},0);
+                    return;
+                }
                 shared(samples,rate);
                 passive(samples,rate);
             };
@@ -3904,7 +3923,7 @@ bool Controller::satellite_owns(Field f) const {
     if(impl_->satellites.pending()) {
         if(f>=Field::satellite_operation&&f<=Field::satellite_history)
             return f!=Field::satellite_speed&&f!=Field::satellite_excellent&&f!=Field::satellite_status&&
-                   f!=Field::satellite_history&&f!=Field::satellite_utc;
+                   f!=Field::satellite_history&&f!=Field::satellite_utc&&f!=Field::satellite_map_filter;
         if(f==Field::matrix_fec_channel||f==Field::matrix_message_text||f==Field::matrix_editor_mode)return true;
     }
     if(!impl_->satellite_carrier)return false;
@@ -3940,6 +3959,7 @@ void Controller::satellite_page(bool shown) {
         }
         if(p.pass_launched)p.request_stop(false);
         p.clear_pass();
+        if(p.satellites.radio_transmission())p.stop_playback();
         p.satellites.stop();
         update_satellite(false);
         ++p.bitmap_revision;
@@ -3963,6 +3983,11 @@ void Controller::update_satellite(bool visible) {
     if(!p.selected) {
         if(visible&&p.satellites.poll(p.satellite_clock(),true,false,false))++p.revision;
         return;
+    }
+    if(!transmitting()&&!p.suite_active()&&p.satellites.refresh_usb(p.direct_usb())) {
+        ++p.audio_generation;
+        p.satellite_calibration={};
+        restart_live();
     }
     const auto radius=p.satellite_carrier&&p.applied_link?
         std::optional<double>{p.applied_link->search.carrier_radius_hz}:std::nullopt;
@@ -4245,14 +4270,19 @@ void Controller::poll(bool satellite_visible) {
     };
     const bool playback_finished=impl_->pending_playback.has_value();
     if(playback_finished) {
-        const auto result=std::move(*impl_->pending_playback);
+        auto result=std::move(*impl_->pending_playback);
+        // A drained PCM stream alone cannot establish a safe return to RX.
+        // Preserve that fault even if the operator cancelled during cleanup.
+        if(auto fault=impl_->satellites.end_transmit();!fault.empty()) {
+            if(!result.error.empty())result.error+=" · ";
+            result.error+=fault;
+        }
         if(result.cancelled||!result.error.empty()) {
             impl_->transmit_waterfall.interrupt();
             ++impl_->bitmap_revision;
         }
         impl_->pending_playback.reset();
         impl_->transmit_worker=false;
-        impl_->satellites.end_transmit();
         const bool was_noise=std::exchange(impl_->noise_worker,false);
         impl_->transmit_console_link.reset();
         impl_->transmit_fhss_key.reset();
@@ -4435,6 +4465,7 @@ void Controller::poll(bool satellite_visible) {
 void Controller::close() {
     if(!impl_||impl_->closing)return;
     impl_->closing=true;
+    if(impl_->satellites.radio_transmission())impl_->stop_playback();
     impl_->satellites.stop();
     impl_->live_start_pending=false;
     impl_->queued_transmit.reset();
@@ -4445,9 +4476,16 @@ void Controller::close() {
 }
 bool Controller::ready_to_close() const { return !impl_->running&&!impl_->transmit_worker; }
 bool Controller::active() const { return impl_->satellites.pending()||impl_->running||transmitting()||impl_->requested_suite.has_value(); }
+std::optional<std::string> Controller::radio_audio() const {
+    if(impl_->closing||!impl_->selected||!impl_->direct_usb())return {};
+    return impl_->audio_device();
+}
 bool Controller::using_device() const {
     const auto& p=*impl_;
-    return p.transmit_worker||p.queued_transmit.has_value()||
+    // A failed open, hotplug or retry gap must not turn the detached
+    // monitor into a second capture owner on the system microphone.
+    return (!p.closing&&p.selected&&p.direct_usb())||
+        p.transmit_worker||p.queued_transmit.has_value()||
         (p.live_listener&&(p.running||p.worker.joinable()))||
         (!p.closing&&p.selected&&p.live_selected()&&p.live_start_pending&&!p.suite_active());
 }
@@ -4480,7 +4518,9 @@ void Controller::edit(Field field,std::string value) {
             ++impl_->revision;
         } else if(field==Field::satellite_import||(field>=Field::satellite_latitude&&field<=Field::satellite_tx_lo)) {
             if(value.size()>(field==Field::satellite_import?1024u*1024u:32u))return;
-            impl_->fields[index(field)].text=std::move(value);
+            if(field==Field::satellite_latitude||field==Field::satellite_longitude||field==Field::satellite_altitude)
+                impl_->satellites.edit_position(field,std::move(value));
+            else impl_->fields[index(field)].text=std::move(value);
             ++impl_->revision;
         }
         return;
@@ -5122,6 +5162,23 @@ void Controller::activate(Command command) {
         impl_->satellites.error(message);report_error(message);
         return;
     }
+    const bool exclusive_audio=impl_->direct_usb();
+    const auto device=impl_->audio_device();
+    if(exclusive_audio&&(transmit||command==Command::matrix_start)) {
+        const auto& usb=impl_->satellites.usb();
+        if(!usb||!*usb) {
+            // The next hotplug discovery will schedule a fresh live start.
+            // Do not interpret an absent paired endpoint as "system default".
+            report_error(usb?usb->error:"Waiting for IC-7100 USB discovery.");
+            return;
+        }
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+        if(transmit&&ic7100_usb(usb->port,usb->serial)!=*usb) {
+            report_error("IC-7100 USB connection changed. Wait for fresh verification before transmitting.");
+            return;
+        }
+#endif
+    }
     const bool duplex_tx=transmit&&impl_->duplex_selected();
     if(duplex_tx&&!listening()) {
         report_error("Wait for live duplex reception before transmitting");
@@ -5155,19 +5212,19 @@ void Controller::activate(Command command) {
             impl_->retry_live_at=Impl::ReplayClock::now()+std::chrono::seconds(1);
             return;
         }
-        const auto device=impl_->fields[index(Field::matrix_device)].selected;
         impl_->survey_listener=impl_->live_listener=true;
         impl_->live_ready=impl_->discard_receive_output=impl_->simulation_run=impl_->preview_run=false;
         impl_->terminal_status.clear();
         impl_->running=true;
         try {
-            impl_->worker=datapump::execution::Task([state=impl_.get(),device](std::stop_token stop) {
+            impl_->worker=datapump::execution::Task([state=impl_.get(),device,exclusive_audio,
+                                                     stream=impl_->capture_stream()](std::stop_token stop) {
                 std::string result;
                 try {
-                    capture_satellite(device,state->capture_stream(),[state]{
+                    capture_satellite(device,stream,[state]{
                         std::lock_guard lock(state->mutex);
                         if(!state->discard_receive_output)state->live_ready_event=true;
-                    },stop);
+                    },stop,exclusive_audio);
                 } catch(const std::exception& e) {result=e.what();}
                 std::lock_guard lock(state->mutex);
                 state->terminal_status=stop.stop_requested()?"Cancelled":result.empty()?"Satellite input ended":result;
@@ -5535,7 +5592,6 @@ void Controller::activate(Command command) {
             expected_closures.push_back(address_at(words.size()+search.quiet_slots-1));
         } catch(const std::exception& error) {report_error(error.what());return;}
     }
-    const auto device=impl_->fields[index(Field::matrix_device)].selected;
     const auto playback_gain=transmit?
         audio_controls::volume_gain(impl_->fields[index(Field::matrix_volume)].selected):1.0;
     const auto selected_workspace_percent=impl_->configured_workspace_percent();
@@ -5563,7 +5619,7 @@ void Controller::activate(Command command) {
     }
     if(transmit&&impl_->on_satellite&&source=="live"&&
        !impl_->satellites.begin_transmit(impl_->applied_fsk_watts.value_or(0))) {
-        const std::string message="IC-7100 TX power could not be verified. Check the radio or select Manual dials.";
+        const std::string message="IC-7100 TX power or USB drive could not be verified. Check the radio and playback level.";
         impl_->satellites.error(message);report_error(message);
         return;
     }
@@ -5678,6 +5734,7 @@ void Controller::activate(Command command) {
         impl_->fields[index(Field::matrix_radio_readout)].text=noise?
             "Checking and transmitting calibrated random DATA…":"Checking and transmitting the calibrated composite…";
     auto operation=[state=impl_.get(),profile,search,source,simulation,words=std::move(words),device,command,
+        exclusive_audio,stream=impl_->capture_stream(),
         courtesy=transmit&&impl_->on_satellite?impl_->satellites.transmit_power():datapump::matrix::TransmitPower{},
         workspace_percent=selected_workspace_percent,
         radio_power,playback_gain,inter_message_quiet_slots,scheduled_address,noise,transmit,key=std::move(key)](std::stop_token stop) mutable {
@@ -5773,7 +5830,7 @@ void Controller::activate(Command command) {
                         state->pending_capture.front().gap_before=true;
                     }
                     state->pending_capture.push_back(std::move(row));
-                },state->capture_stream());
+                },stream,exclusive_audio);
             }
             std::lock_guard lock(state->mutex);
             if(transmit)state->pending_playback=Impl::PlaybackResult{stop.stop_requested(),{}};

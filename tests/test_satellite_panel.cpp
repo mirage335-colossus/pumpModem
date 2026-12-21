@@ -1,4 +1,6 @@
 #include "datapump/satellite/station_time.hpp"
+#include "datapump/satellite/geoid.hpp"
+#include "datapump/satellite/terrain.hpp"
 #include "../src/gui/application.hpp"
 #include "fixture_keyfile.hpp"
 #include <chrono>
@@ -44,6 +46,85 @@ void places() {
     check(areas.size()==6&&countries.size()>=200&&states.size()==51&&provinces.size()==13,
           "incomplete geographical coverage");
 }
+void station_height() {
+    check(geoid_undulation_m({30.5,-97.5})==-27.25&&geoid_undulation_m({0,0})==17&&
+          geoid_undulation_m({0,179.5})==21.5&&geoid_undulation_m({0,180})==geoid_undulation_m({0,-180})&&
+          geoid_undulation_m({90,174})==15&&geoid_undulation_m({-90,-180})==-30&&
+          !std::isfinite(geoid_undulation_m({91,0})),"EGM2008 grid orientation, interpolation or bounds");
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="simulation";
+    constexpr double t=1800000000.;
+    panel.poll(t,true,false,false);
+    panel.poll(t+.5,true,false,false);
+    const auto& history=get(F::satellite_history);
+    const auto& height=get(F::satellite_altitude).text;
+    check(history.enabled,"missing initial station history");
+    for(const auto* bad:{"nan","inf","-501","10001","2.5 km"}) {
+        panel.edit_position(F::satellite_altitude,bad);
+        check(!panel.activate(C::satellite_set_site)&&history.enabled,"invalid station height was applied");
+    }
+    panel.edit_position(F::satellite_altitude,"1234.56");
+    check(panel.activate(C::satellite_set_site)&&height=="1234.56"&&!history.enabled,
+          "changing only elevation did not reset the observation context");
+    panel.edit_position(F::satellite_latitude,"-");
+    check(!panel.activate(C::satellite_set_site),"invalid latitude accepted");
+    panel.edit_position(F::satellite_latitude,"40");
+    panel.edit_position(F::satellite_longitude,"-105");
+    check(std::abs(std::stod(height)-terrain_height_m(40,-105))<.006&&std::stod(height)>1000,
+          "coordinate draft failed to refresh terrain height");
+    panel.edit_position(F::satellite_altitude,"-20.5");
+    panel.edit_position(F::satellite_latitude,"31");
+    panel.edit_position(F::satellite_longitude,"35");
+    check(panel.activate(C::satellite_set_site)&&height=="-20.50","explicit negative MSL height lost");
+    for(const auto* automatic:{"","Auto"}) {
+        panel.edit_position(F::satellite_altitude,automatic);
+        check(panel.activate(C::satellite_set_site)&&std::abs(std::stod(height)-terrain_height_m(31,35))<.006,
+              "auto height did not restore the ground estimate");
+    }
+}
+// Run last. Point persistence at a private directory for the remaining lifetime
+// of this process, including when the test is run directly outside CTest.
+void saved_height() {
+    const auto root=std::filesystem::temp_directory_path()/("dp-satellite-height-"+std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    check(std::filesystem::create_directory(root),"temporary station directory");
+    struct Cleanup {
+        std::filesystem::path root;
+        ~Cleanup(){std::error_code e;std::filesystem::remove_all(root,e);}
+    } cleanup{root};
+#ifdef _WIN32
+    check(!_wputenv_s(L"LOCALAPPDATA",root.c_str()),"set station directory");
+#elif defined(__APPLE__)
+    check(!setenv("HOME",root.c_str(),1),"set station directory");
+#else
+    check(!setenv("XDG_DATA_HOME",root.c_str(),1),"set station directory");
+#endif
+    const auto dir=prediction_directory();
+    Predictions prior;
+    prior.elements=builtin_elements();
+    prior.site=Site{30.5,-97.5,272.754};
+    const auto& mode=catalog().front();
+    prior.adjustments[mode.norad]={1,0,1700000000};
+    prior.observations[mode.norad]={{mode.beacon_hz,1700000000,mode.beacon_hz}};
+    save_predictions(dir,prior,1600000000);
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    SatellitePanel panel(fields);
+    check(panel.activate(C::satellite_show_pass)&&fields[static_cast<unsigned>(F::satellite_altitude)].text=="300.00",
+          "ellipsoid height was displayed as MSL or replaced by terrain");
+    auto apply=[&] {
+        check(panel.activate(C::satellite_set_site)&&panel.activate(C::satellite_save),"height snapshot save");
+        return load_latest(dir);
+    };
+    const auto unchanged=apply();
+    check(unchanged.site&&unchanged.site->altitude_m==prior.site->altitude_m&&
+          !unchanged.adjustments.empty()&&!unchanged.observations.empty(),"rounded height invalidated saved fit");
+    panel.edit_position(F::satellite_altitude,"301.50");
+    const auto changed=apply();
+    check(changed.site&&changed.site->altitude_m==274.25&&changed.adjustments.empty()&&changed.observations.empty(),
+          "height override lost geoid conversion or reused old beacon context");
+}
 const ui::Control& control(F f,P page=P::matrix_satellite) {
     for(const auto& c:ui::console_screen())if(c.field==f&&c.page==page)return c;
     throw std::runtime_error("control not found");
@@ -57,7 +138,29 @@ void model() {
     const auto utc=orbit.epoch_utc()+360;
     panel.poll(utc,true,false,false);
     auto& rows=get(F::satellite_list).records;
-    check(rows.size()==catalog().size(),"incomplete mode list");
+    check(rows.size()==catalog().size()+1&&rows[8].id=="receive-only"&&!rows[8].enabled&&
+          rows[9].id=="mode-8"&&rows[9].cells[1].text.find("LASARsat")!=std::string::npos&&
+          !panel.select(F::satellite_list,"receive-only"),"receive-only section missing or interactive");
+    const auto beacon=builtin_elements().at(62391);
+    const auto reference=Orbit(beacon.line1,beacon.line2).at(utc,{});
+    const auto frame=legacy_ui::map_viewport(2400,1200);
+    const auto bx=unsigned(std::lround(frame.x+(reference->longitude_deg+180)*(frame.width-1)/360));
+    const auto by=unsigned(std::lround(frame.y+(90-reference->latitude_deg)*(frame.height-1)/180));
+    const auto hidden=panel.revision();
+    panel.click(bx,by,2400,1200,hidden,false);
+    panel.poll(utc,true,false,false);
+    check(rows.at(9).cells[1].text.ends_with("ON"),"hidden beacon responded to pointer");
+    panel.select(F::satellite_map_filter,"all");
+    panel.poll(utc,true,false,false);
+    panel.click(bx,by,2400,1200,hidden,false);
+    panel.poll(utc,true,false,false);
+    check(rows.at(9).cells[1].text.ends_with("ON"),"stale click toggled revealed beacon");
+    panel.click(bx,by,2400,1200,panel.revision(),false);
+    panel.poll(utc,true,false,false);
+    check(rows.at(9).cells[1].text.ends_with("OFF"),"revealed beacon marker did not match its row");
+    panel.select(F::satellite_map_filter,"linear");
+    panel.poll(utc,true,false,false);
+    check(rows.at(9).cells[1].text.ends_with("OFF"),"map scope changed beacon enablement");
     const auto p=orbit.at(utc,{});
     const auto rect=legacy_ui::map_viewport(800,400);
     const auto x=unsigned(std::lround(rect.x+(p->longitude_deg+180)*(rect.width-1)/360.));
@@ -71,7 +174,8 @@ void model() {
     panel.select(F::satellite_operation,"track");
     panel.poll(utc,true,false,false);
     check(panel.channel()==145965000.,"auto selection did not choose overhead RS-44");
-    const auto location=satellite_site(x,y,800,400);
+    auto location=satellite_site(x,y,800,400);
+    location->altitude_m=terrain_height_m(location->latitude_deg,location->longitude_deg)+geoid_undulation_m(*location);
     const auto q=1-orbit.at(utc,*location)->range_rate_km_s/299792.458;
     auto& status=get(F::satellite_status).text;
     check(status.find("LSB TX "+std::to_string(std::llround(145965000/q+1550)))!=std::string::npos,
@@ -80,6 +184,9 @@ void model() {
           "wrong downlink "+status);
     panel.poll(utc+1,true,true,false);
     check(status.find("Automatic tuning paused")!=std::string::npos,"tuned before Matrix accepted the link");
+    check(get(F::satellite_ptt).enabled&&get(F::satellite_ptt).selected=="manual"&&
+          panel.select(F::satellite_ptt,"civ")&&!panel.transmit_power().ready,
+          "direct TX requires explicit keying choice plus verified hardware");
     panel.commit_link(panel.channel());
     panel.poll(utc+2,true,true,false,18.75);
     check(status.find("site error alone may exceed search")!=std::string::npos,
@@ -128,6 +235,7 @@ void row_diagnostics() {
     panel.poll(t,true,false,false);
     const auto& rows=get(F::satellite_list).records;
     for(const auto& row:rows) {
+        if(!row.enabled)continue;
         const auto& text=row.cells[3].text;
         check(text.find("Orb ")!=std::string::npos&&text.find("Hz")!=std::string::npos,
               "missing raw Doppler comparison "+text);
@@ -152,6 +260,23 @@ void row_diagnostics() {
     panel.poll(t,true,false,false);
     check(!panel.channel()&&!panel.begin_transmit(.1)&&get(F::satellite_status).text.find("below 1%")!=std::string::npos,
           "silent upward rounding of low power");
+    panel.select(F::satellite_place,"Cedar Park TX");
+    panel.select(F::satellite_power,"40");
+    panel.select(F::satellite_target,"mode-8");
+    panel.poll(t+1,true,false,false);
+    check(!panel.channel()&&!panel.effective_watts()&&!panel.begin_transmit(.5)&&!panel.queue_transfer(1,2)&&
+          get(F::satellite_status).text.find("LASARsat CW · RX only")!=std::string::npos&&
+          rows.at(9).cells[3].text.ends_with("RX only"),"direct beacon offered a relay path");
+    for(unsigned i:{9u,10u}) {
+        panel.select(F::satellite_target,"mode-"+std::to_string(i));
+        panel.poll(t+i,true,false,false);
+        const auto& status=get(F::satellite_status).text;
+        check(rows.at(i+1).cells[1].text.find(catalog()[i].name)!=std::string::npos&&
+              rows.at(i+1).cells[3].text.ends_with("RX only")&&
+              status.find("Narrow SSB activity")!=std::string::npos&&status.find(" TX ")==std::string::npos&&
+              !panel.channel()&&!panel.effective_watts()&&!panel.begin_transmit(.5)&&!panel.queue_transfer(1,2),
+              "FM target exposed an uplink or wrong row "+status);
+    }
 }
 void accelerated_map() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
@@ -163,6 +288,8 @@ void accelerated_map() {
     panel.poll(t,true,false,false);
     check(get(F::satellite_place).selected=="Cedar Park TX"&&get(F::satellite_latitude).text=="30.5129000"&&
           get(F::satellite_longitude).text=="-97.8187000","wrong default station");
+    check(std::abs(std::stod(get(F::satellite_altitude).text)-terrain_height_m(30.5129,-97.8187))<.006,
+          "startup omitted approximate ground height");
     const auto first=map_pixels(panel);
     auto& status=get(F::satellite_status).text;
     check(status.find("02:00:00 CST")!=std::string::npos,"wrong initial simulated clock "+status);
@@ -174,6 +301,10 @@ void accelerated_map() {
           clocks.find("2027-01-15 02:08:20 CST")!=std::string::npos&&
           bar.enabled&&bar.scroll.maximum==500&&bar.scroll.position==500,"wrong clocks or playback bounds");
     check(first!=map_pixels(panel)&&panel.seek(0,true)&&first==map_pixels(panel),"map did not rewind");
+    check(get(F::satellite_map_filter).selected=="linear"&&panel.select(F::satellite_map_filter,"all")&&
+          map_pixels(panel)!=first&&bar.scroll.position==0,"beacon did not appear on held map");
+    check(panel.select(F::satellite_map_filter,"linear")&&map_pixels(panel)==first&&bar.scroll.position==0,
+          "switching back failed to remove the complete beacon overlay");
     panel.click(170,80,440,220,panel.revision(),true);
     check(get(F::satellite_latitude).text=="30.5129000","historical map edited the station");
     panel.poll(t+.75,true,false,false);
@@ -299,6 +430,13 @@ void listening_forecast() {
           status.find("Enter the IC-7100")!=std::string::npos,"missing automatic reference visit "+status);
     panel.poll(1797821640,true,true,false);
     check(status.find("listening")!=std::string::npos,"did not return to FT after beacon");
+    check(!get(F::satellite_ptt).enabled&&!panel.select(F::satellite_ptt,"civ")&&
+          !panel.transmit_power().ready,"passive survey armed PTT");
+    panel.select(F::satellite_operation,"track");
+    panel.poll(1797821641,true,true,false);
+    check(panel.select(F::satellite_ptt,"civ"),"missing opt-in PTT for controlled TX");
+    panel.stop();
+    check(get(F::satellite_ptt).selected=="manual","PTT opt-in survived radio handoff");
 }
 const ui::Control& action(C command,P page=P::matrix_satellite) {
     for(const auto& c:ui::console_screen())if(c.command==command&&c.page==page)return c;
@@ -329,6 +467,7 @@ void courtesy() {
           "disabled overlapping uplink missed or blocked "+status);
     const auto stream=panel.transmit_power();
     check(stream.current()==Power::voice,"missing live courtesy");
+    check(!stream.ready&&!stream.heartbeat&&!stream.finish,"manual dials acquired CI-V keying");
     panel.stop(); // A still-playing satellite stream can outlive the visible tab.
     panel.update_transmit_power(t+4950);
     check(stream.current()==Power::full,"courtesy did not clear after setting");
@@ -454,6 +593,12 @@ void application() {
     check(app.field(F::satellite_speed).selected=="1000"&&
           control(F::satellite_history).horizontal_scrollbar&&
           !app.control(control(F::satellite_utc)).label.empty(),"missing accelerated map controls");
+    app.edit(F::satellite_latitude,"40");app.edit(F::satellite_longitude,"-105");
+    check(std::abs(std::stod(app.field(F::satellite_altitude).text)-terrain_height_m(40,-105))<.006,
+          "coordinate edit did not update the height field");
+    app.edit(F::satellite_altitude,"1024.25");
+    app.activate(C::satellite_set_site);
+    check(app.field(F::satellite_altitude).text=="1024.25","controller rejected height override");
     const auto bitmap=std::ranges::find(ui::console_screen(),ui::Bitmap::matrix_satellite_map,&ui::Control::bitmap);
     check(bitmap!=ui::console_screen().end()&&bitmap->secondary_pointer,"missing map pointer");
     const auto view=app.bitmap(*bitmap,800);
@@ -462,17 +607,24 @@ void application() {
     const auto lat=app.field(F::satellite_latitude).text;
     check(!lat.empty(),"site not set");
     const auto lon=app.field(F::satellite_longitude).text;
+    const auto height=app.field(F::satellite_altitude).text;
+    const auto point=satellite_site(200,100,800,400).value();
+    check(std::abs(std::stod(height)-terrain_height_m(point.latitude_deg,point.longitude_deg))<.006,
+          "map reused the previous station height");
     check(app.field(F::satellite_radius).selected=="5","first click radius");
     for(auto radius:{"10","25","50","100","250","500","5"}) {
         app.bitmap_pointer(*bitmap,201,101,800,400,true,app.bitmap(*bitmap,800).revision,false,false,true);
         check(app.field(F::satellite_radius).selected==radius&&app.field(F::satellite_latitude).text==lat&&
-              app.field(F::satellite_longitude).text==lon,"nearby click changed center or skipped radius");
+              app.field(F::satellite_longitude).text==lon&&app.field(F::satellite_altitude).text==height,
+              "nearby click changed center, height or skipped radius");
     }
     app.select(control(F::satellite_radius),"250");
     app.bitmap_pointer(*bitmap,300,110,800,400,true,view.revision,false,false,true);
     check(app.field(F::satellite_latitude).text==lat,"stale map changed station");
     const auto& map_button=action(C::satellite_full_map);
     check(app.control(map_button).visible&&app.control(map_button).enabled,"missing full map button");
+    check(app.field(F::satellite_map_filter).selected=="linear","wrong default map scope");
+    app.select(control(F::satellite_map_filter),"all");
     app.activate(map_button);
     auto overlay=app.overlay();
     check(overlay&&overlay->generation,"missing satellite map view");
@@ -481,10 +633,16 @@ void application() {
     auto map=std::ranges::find(overlay->controls,ui::Bitmap::matrix_satellite_map,&ui::Control::bitmap);
     check(map!=overlay->controls.end()&&map->secondary_pointer,"expanded map lost pointer controls");
     auto city=std::ranges::find(overlay->controls,F::satellite_place,&ui::Control::field);
+    auto scope=std::ranges::find(overlay->controls,F::satellite_map_filter,&ui::Control::field);
+    check(scope!=overlay->controls.end()&&app.field(scope->field).selected=="all","expanded map lost inline filter");
+    app.select(*scope,"linear");
+    check(app.field(F::satellite_map_filter).selected=="linear","expanded filter did not update inline map");
     auto peer=std::ranges::find(overlay->controls,F::satellite_peer,&ui::Control::field);
     check(city!=overlay->controls.end()&&peer!=overlay->controls.end(),"expanded place controls");
     app.select(*city,"Austin TX");
     app.select(*peer,"London");
+    check(std::abs(std::stod(app.field(F::satellite_altitude).text)-terrain_height_m(30.2672,-97.7431))<.006,
+          "city height missing or replaced by destination");
     check(std::abs(std::stod(app.field(F::satellite_latitude).text)-30.2672)<.001&&
           app.field(F::satellite_peer).selected=="London","place selection failed");
     const auto expanded=[&](F field)->const ui::Control& {
@@ -566,8 +724,10 @@ void application() {
     app.select(control(F::satellite_excellent),"45");
     check(app.field(F::satellite_excellent).selected=="45","cannot adjust high pass threshold");
     for(const auto& r:app.field(F::satellite_list).records) {
+        if(!r.enabled)continue;
         const auto& text=r.cells.back().text;
-        check(text.find("High ")!=std::string::npos&&text.find("10b ")!=std::string::npos,"incomplete prediction row");
+        check(text.find("High ")!=std::string::npos&&text.find(r.id=="mode-8"||r.id=="mode-9"||r.id=="mode-10"?"RX only":"10b ")!=std::string::npos,
+              "incomplete prediction row");
     }
     app.select(control(F::satellite_speed),"1000");
     // Accelerated maps can advance faster than the normal presentation
@@ -734,7 +894,7 @@ void application() {
 int main() {
     try {
         courtesy();scheduled_contact(false,true);
-        places();scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();accelerated_map();simulated_reception();listening_forecast();application();private_file();
+        places();station_height();scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();accelerated_map();simulated_reception();listening_forecast();application();private_file();saved_height();
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -32,6 +32,43 @@ std::size_t RelayTracking::samples() const {
     for(const auto& pass:closed_)n+=pass.size();
     return n;
 }
+std::vector<RelayObservation> RelayTracking::observations() const {
+    std::vector<RelayObservation> result;
+    result.reserve(samples());
+    for (const auto& pass : closed_)
+        for (const auto& burst : pass) result.push_back(burst.observation);
+    for (const auto& burst : open_) result.push_back(burst.observation);
+    std::ranges::stable_sort(result, {}, &RelayObservation::utc);
+    return result;
+}
+
+void RelayTracking::seed(const Orbit& orbit, Site site, const Mode& mode,
+                         unsigned radius, std::span<const RelayObservation> records, double now) {
+    *this = RelayTracking{};
+    if (!std::isfinite(now) || now <= 0 || now >= 253402300800. ||
+        records.size() > 9 * 32 || radius > 5 || orbit.norad() != mode.norad ||
+        mode.receive_only() || !std::isfinite(mode.downlink_hz) || mode.downlink_hz <= 0)
+        return;
+    // Replay in time order, including the same pass boundaries and held-out
+    // evaluation as live operation. A stale or future burst cannot establish
+    // a current correction.
+    double previous = 0;
+    for (const auto& r : records) {
+        if (!std::isfinite(r.utc) || r.utc <= 0 || r.utc > now || now-r.utc > max_history ||
+            r.utc < previous || !std::isfinite(r.rf_drift_hz_s) ||
+            std::abs(r.rf_drift_hz_s) > 1000 || !std::isfinite(r.uncertainty_hz_s) ||
+            r.uncertainty_hz_s <= 0 || r.uncertainty_hz_s > .20 || !r.caller ||
+            (r.kind != Detection::ft4 && r.kind != Detection::ft8)) continue;
+        previous = r.utc;
+        if (r.qth && (!std::isfinite(r.qth->latitude_deg) || !std::isfinite(r.qth->longitude_deg) ||
+                      std::abs(r.qth->latitude_deg) > 90 || std::abs(r.qth->longitude_deg) > 180 ||
+                      r.qth->altitude_m != 0)) continue;
+        Detection event{r.kind, r.utc, 0, 0, r.qth,
+                        FrequencyTrack{r.rf_drift_hz_s,r.uncertainty_hz_s,0,0,r.caller}};
+        observe(orbit,site,mode,radius,event,0.);
+    }
+    advance(now);
+}
 void RelayTracking::observe(const Orbit& orbit,Site site,const Mode& mode,unsigned radius,
                             const Detection& d,double dial_rate) {
     if((d.kind!=Detection::ft4&&d.kind!=Detection::ft8)||!d.track||!d.track->caller||
@@ -57,7 +94,9 @@ void RelayTracking::observe(const Orbit& orbit,Site site,const Mode& mode,unsign
         ++repeats;
     }
     if(repeats>=4)return;
-    Burst b{d.utc,d.track->caller,measured,{}};
+    if (std::abs(measured)>1000) return;
+    Burst b{d.utc,d.track->caller,measured,{},
+            {d.utc,measured,d.track->uncertainty_hz_s,d.track->caller,d.kind,d.qth}};
     const auto h=half_interval(d.kind);
     for(int j=0;j<9;++j) {
         const Adjustment a{3.*(j-4),0,d.utc};

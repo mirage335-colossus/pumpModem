@@ -17,6 +17,7 @@
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <stop_token>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -39,11 +40,19 @@ constexpr double average_fraction(AveragePower power) {
     throw std::invalid_argument("Invalid Matrix average power");
 }
 
-// Only a Satellite Auto transmission receives a live control. The GUI
-// updates this single value from geometry. Audio never owns an orbit or UI.
+// The GUI updates the optional live power setting from geometry. Audio
+// never owns an orbit or UI.
 struct TransmitPower {
     AveragePower fixed;
     std::shared_ptr<const std::atomic<AveragePower>> automatic;
+    // Optional physical-output interlock. Supply all three or none. The
+    // playback worker requests readiness once after opening the device and
+    // before committing a UTC start. Every nonempty PCM delivery must pass
+    // heartbeat. False aborts playback. finish must not throw and is called
+    // exactly once on drain, cancellation or failure, even before readiness.
+    std::function<bool(std::stop_token)> ready;
+    std::function<bool()> heartbeat;
+    std::function<void()> finish;
     TransmitPower(AveragePower level = AveragePower::full) : fixed(level) {}
     explicit TransmitPower(std::shared_ptr<const std::atomic<AveragePower>> live)
         : fixed(AveragePower::full), automatic(std::move(live)) {}
@@ -338,12 +347,15 @@ Processing simulate(const Profile&, const Crypto&, const Search&, std::span<cons
                     const Simulation&, const Update&, std::stop_token = {}, const Observe& = {},
                     const ObserveTone& = {}, const Observe& = {});
 // Blocking session calls, intended for a native background worker.
+// exclusive_audio selects the raw hardware route for a paired USB radio.
+// Console capture retains its shared policy. Playback already opens the
+// supplied endpoint directly, including explicit ALSA hardware IDs.
 // The last observer borrows selected mono native-rate capture PCM. Empty PCM
 // with a positive rate starts or resets a continuous segment; rate zero ends
 // capture. Keep it bounded. Observer exceptions leave reception running.
 void listen(const Profile&, const Crypto&, const Search&, std::string_view device,
             const Update&, const AudioReady& = {}, std::stop_token = {}, const Observe& = {},
-            const audio::CaptureMonitor& = {});
+            const audio::CaptureMonitor& = {}, bool exclusive_audio = false);
 // Consecutive Matrix words form one scheduled audio transmission. Payloads
 // are 10-bit values. A wide EME train may also pass quiet_transmit_slot for
 // exactly inter_message_quiet_slots between bursts. UTC and PCM progress

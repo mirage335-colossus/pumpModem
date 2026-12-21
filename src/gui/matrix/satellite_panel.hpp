@@ -1,12 +1,15 @@
 #pragma once
 #include "../ui_contract.hpp"
+#include "ic7100_mixer.hpp"
 #include "satellite_map.hpp"
 #include "satellite_transfer.hpp"
 #include "datapump/capture_observer.hpp"
 #include "datapump/satellite/monitor.hpp"
+#include "datapump/satellite/beacon_track.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/storage.hpp"
 #include <deque>
+#include <chrono>
 #include <tuple>
 #if !defined(__EMSCRIPTEN__) && !defined(DATAPUMP_EXECUTION_FIBERS)
 #include <future>
@@ -17,9 +20,11 @@ namespace datapump::gui::matrix_ui {
 // Defer filesystem access, propagation and worker creation until first use.
 class SatellitePanel {
 public:
-    explicit SatellitePanel(std::span<ui::FieldState> fields);
+    explicit SatellitePanel(std::span<ui::FieldState> fields,
+                            std::shared_ptr<satellite::Monitor> monitor={});
     bool select(ui::Field,std::string_view);
     void filter_places(std::string text);
+    void edit_position(ui::Field,std::string text);
     bool activate(ui::Command);
     void import(std::string_view);
     void error(std::string message);
@@ -28,6 +33,10 @@ public:
     bool poll(double utc,bool visible,bool live,bool transmitting,
               std::optional<double> matrix_radius_hz={});
     void stop();
+    // A single owner chooses the serial and PCM endpoints as a pair.
+    // A changed pair requires a new input stream and a new CI-V session.
+    bool refresh_usb(bool direct);
+    const std::optional<Ic7100Usb>& usb() const {return usb_;}
     void source_changed();
     bool simulated_survey() const {return simulation_!=nullptr;}
     audio::CaptureMonitor stream() const {return tap_.stream();}
@@ -40,9 +49,10 @@ public:
     std::optional<std::string> calibration_context(bool require_verified=true) const;
     bool transmit_configured(double applied_watts) const;
     bool begin_transmit(double applied_watts);
+    bool radio_transmission() const {return transmitting_watts_.has_value();}
     matrix::TransmitPower transmit_power() const;
     void update_transmit_power(double utc);
-    void end_transmit();
+    std::string end_transmit();
     std::optional<double> cn0() const {return cn0_;}
     const std::string& tracking_error() const {return link_error_;}
     bool queue_transfer(std::size_t words,unsigned quiet,std::optional<unsigned> repeats={});
@@ -65,6 +75,9 @@ private:
         int evidence=0;
         double observed=0;
         std::string source;
+        std::string decoded;
+        double decoded_utc=0, fixed_utc=0, moving_utc=0;
+        satellite::BeaconTrack beacon, auxiliary;
         satellite::Recovery recovery;
         satellite::RelayTracking relay_track;
         satellite::ReferenceProgress::Result fit_result=satellite::ReferenceProgress::collecting;
@@ -75,6 +88,8 @@ private:
     void initialize();
     void rebuild();
     void reset_observations();
+    void reset_receiver();
+    void store_relay(std::size_t);
     void restart_survey();
     const std::map<int,satellite::Adjustment>& adjustments() const;
     void place_options(ui::Field changed=ui::Field::count);
@@ -143,7 +158,10 @@ private:
     std::optional<double> custom_offset_,channel_,accepted_channel_;
     std::optional<std::size_t> active_;
     double since_=0,last_tick_=0,last_map_=0,scan_time_=0,scan_slope_=0;
-    std::string notice_,link_error_,device_;
+    std::string notice_,link_error_,device_,requested_device_,usb_serial_,receiver_serial_;
+    Ic7100Playback usb_mixer_;
+    std::optional<Ic7100Usb> usb_;
+    std::chrono::steady_clock::time_point usb_check_{};
     std::vector<MapSatellite> pins_;
     std::vector<std::size_t> pin_indices_;
     std::vector<satellite::Site> map_grids_;
@@ -162,6 +180,7 @@ private:
     bool beacon_tile_=false,needs_converter_=false,radio_was_set_=false;
     satellite::ReferenceDwell dwell_;
     bool dirty_=true,initialized_=false,monitoring_=false;
+    bool height_edited_=false;
     std::shared_ptr<satellite::Monitor> monitor_;
     std::unique_ptr<satellite::SurveySimulation> simulation_;
     satellite::SurveyState simulated_;

@@ -44,7 +44,11 @@ _SGP4_FILES = (
     "third_party/sgp4/SGP4.cpp", "third_party/sgp4/SGP4.h",
     "third_party/sgp4/README.md", "third_party/sgp4/NOTICE",
 )
-_STATION_TIME_FILES = (
+_STATION_DATA_FILES = (
+    "_ref/satellite/Astra-6.3/terrain/README.md",
+    "_ref/satellite/Astra-6.3/terrain/build.cpp",
+    "_ref/satellite/Astra-6.3/geoid.md",
+    "_ref/satellite/Astra-6.3/tools/geoid-data.py",
     "_ref/satellite/Astra-6.3/station-time-NOTICE.txt",
     "_ref/satellite/Astra-6.3/station-time-boundary-license.txt",
     "_ref/satellite/Astra-6.3/station-time-iana-license.txt",
@@ -64,17 +68,25 @@ _XZ_BUILD_METADATA = {
 }
 _PROBE_TOOLS = ("matrix-simulation.cpp", "native_source_bundle.py")
 _SATELLITE_FIXTURES = (
+    "_ref/satellite/Astra-6.3/measurements/261221_032322.wav",
+    "_ref/satellite/Astra-6.3/measurements/261221_042424.wav",
+    "_ref/satellite/Astra-6.3/measurements/261221_044800.wav",
+    "_ref/satellite/Astra-6.3/measurements/261221_060243.wav",
     "tests/fixtures/legacy/ft4-wsjtx-000000_000002.s16le",
     "tests/fixtures/legacy/ft8-wsjtx-210703_133430.s16le",
     "tests/fixtures/legacy/ft-fixtures.md", "tests/fixtures/legacy/ft-wsjtx-COPYING",
 )
 _TEST_SOURCES = (
+    "tests/satellite_fixture_elements.cpp", "tests/test_native_offline.cpp",
+    "tests/test_local_access.cpp", "tests/test_satellite_usb.cpp", "tests/test_satellite_mixer.cpp",
+    "tests/test_satellite_terrain.cpp", "tests/test_satellite_cw.cpp", "tests/test_satellite_beacon_track.cpp",
+    "tests/test_satellite_health.cpp", "tests/test_satellite_illumination.cpp",
     "tests/test_matrix_cuda_projection.cpp", "tests/test_matrix_simulation_vulkan.cpp",
     "tests/test_matrix_vulkan_coherent.cpp", "tests/test_matrix_vulkan_core.cpp",
     "tests/test_matrix_audio.cpp", "tests/test_matrix_channel_process.cpp",
     "tests/test_helper_carrier.cpp", "tests/test_helper_metadata.cpp",
     "tests/test_continuous_clock.cpp", "tests/test_stream_codec.cpp", "tests/fixture_crypto.hpp", "tests/fixture_keyfile.hpp",
-    "tests/test_satellite_live.cpp", "tests/test_satellite_panel.cpp", "tests/test_satellite_capture.cpp",
+    "tests/fixture_satellite_radio.hpp", "tests/test_satellite_live.cpp", "tests/test_satellite_panel.cpp", "tests/test_satellite_capture.cpp",
     "tests/test_satellite_catalog.cpp", "tests/test_satellite_detector.cpp",
     "tests/test_satellite_map.cpp", "tests/test_satellite_monitor.cpp",
     "tests/test_satellite_orbit.cpp", "tests/test_satellite_recovery.cpp",
@@ -83,7 +95,7 @@ _TEST_SOURCES = (
     "tests/test_satellite_link.cpp", "tests/test_satellite_passes.cpp", "tests/test_satellite_transfer.cpp",
     "tests/test_satellite_region.cpp", "tests/test_satellite_traffic.cpp", "tests/test_satellite_simulation.cpp",
 )
-_EXACT_FILES = (*_TOP_FILES, *_SIGNATURE_METADATA, *_FT_METADATA, *_SGP4_FILES, *_STATION_TIME_FILES,
+_EXACT_FILES = (*_TOP_FILES, *_SIGNATURE_METADATA, *_FT_METADATA, *_SGP4_FILES, *_STATION_DATA_FILES,
                 "src/pump.manifest", "tools/build_capacity.py",
                 *("tools/" + name for name in _PROBE_TOOLS),
                 *_TEST_SOURCES, *_SATELLITE_FIXTURES,
@@ -237,7 +249,7 @@ def _collect(root_fd: int) -> list[tuple[str, os.stat_result, str | None]]:
                 "cmake/TriadVulkan.cmake", "cmake/MatrixVulkan.cmake", "third_party/xz/CMakeLists.txt",
                 "third_party/vkfft/vkFFT/vkFFT.h", "third_party/vkfft/LICENSE",
                 "src/matrix/scoring_vulkan.cpp", "include/datapump/matrix/modem.hpp",
-                "src/satellite/orbit.cpp", "src/satellite/catalog.cpp",
+                "src/satellite/orbit.cpp", "src/satellite/catalog.cpp", "src/satellite/elements.cpp",
                 "src/satellite/station_time.cpp", "src/satellite/station_time_data.inc",
                 "include/datapump/satellite/station_time.hpp",
                 "include/datapump/satellite/orbit.hpp", "include/datapump/satellite/catalog.hpp"}

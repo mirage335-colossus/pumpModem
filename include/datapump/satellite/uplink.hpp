@@ -33,7 +33,8 @@ inline int ic7100_power_percent(double hz,double watts) {
 // threshold. Limit both conducted power and modeled flux at the satellite.
 // An unachievable sub-percent request must never be rounded up to 1%.
 inline double uplink_watts(const Mode& mode,const Position& up,double requested_watts,double gain_dbi) {
-    if(!(std::isfinite(up.range_km)&&up.range_km>0&&std::isfinite(requested_watts)&&
+    if(mode.receive_only()||!(mode.uplink_hz>0)||
+       !(std::isfinite(up.range_km)&&up.range_km>0&&std::isfinite(requested_watts)&&
          requested_watts>0&&std::isfinite(gain_dbi)))return 0;
     const bool geo=mode.norad==43700;
     const double target=transponder(mode).target_eirp_dbw(mode,up.range_km);

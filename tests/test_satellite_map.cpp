@@ -43,6 +43,25 @@ int difference_near(const BitmapImage& a,const BitmapImage& b,unsigned x,unsigne
 }
 int main() {
     try {
+        // Live and historical views both pass the displayed UTC. No points
+        // may precede it, even when the simulation has advanced since seek.
+        for(const double displayed:{1800000000.,1800000500.,1799990000.}) {
+            std::vector<double> samples;
+            const auto track=future_track(displayed,6000.,[&](double t) {
+                samples.push_back(t);
+                return std::optional<datapump::satellite::Position>{
+                    {t-displayed,0,500,0,0,0,0}};
+            });
+            check(track.size()==91&&samples.front()==displayed&&samples.back()==displayed+4500.,
+                  "Track does not start at displayed UTC or preserve future extent");
+            check(std::is_sorted(samples.begin(),samples.end())&&track.front().latitude_deg==0,
+                  "Track contains a past segment");
+        }
+        const auto long_period=future_track(100.,86400.,[](double t) {
+            return std::optional<datapump::satellite::Position>{{0,t,500,0,0,0,0}};
+        });
+        check(long_period.size()==91&&long_period.back().longitude_deg==5500.,
+              "Long-period track sampling bound changed");
         constexpr unsigned w=640,h=360;
         const auto [x,y]=project(35,-80,w,h);
         std::vector<MapSatellite> sats{

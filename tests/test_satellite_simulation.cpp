@@ -22,6 +22,19 @@ std::map<int,Orbit> orbits() {
         result.emplace(id,Orbit(tle.line1,tle.line2));
     return result;
 }
+void ft_hold() {
+    const auto all=orbits();
+    const auto& orbit=all.at(43803);
+    const Site site{30.5,-97.8,250};
+    const auto center=[&](double offset,double error,double rf=145857300.) {
+        return ft_receive_center(orbit,site,epoch+offset,rf,error);
+    };
+    const auto hold=center(.01,10);
+    check(hold&&hold==center(7.49,10)&&hold==center(14.99,10)&&hold!=center(15.,10),
+          "FT slot hold moved mid-burst or crossed a UTC boundary");
+    check(!center(2.,201)&&!center(2.,199.99,1e11)&&!center(2.,-1),
+          "large site or motion error authorized a dial hold");
+}
 SurveySetup setup() {
     SurveySetup s;
     s.orbits=orbits();
@@ -53,6 +66,20 @@ void selection() {
     check(first.beacon_tile&&first.tile_time==0,"beacon tile");
     check(!second.beacon_tile&&second.tile_time==0,"passband tile");
     check(select_window(candidates,160,true,{},0).tile_time==40,"next tile");
+    const auto beacon=std::ranges::find(catalog(),62391,&Mode::norad);
+    if(beacon!=catalog().end()) {
+        const auto index=static_cast<std::size_t>(beacon-catalog().begin());
+        const Candidate mixed[]={{index,70,0},{0,20,20}};
+        check(select_window(mixed,100,false,index,90).index==0&&
+              select_window(mixed,100,true,{},0).index==0,
+              "beacon-only target displaced a communication relay");
+        const auto one=select_window(std::span(mixed,1),100,true,{},0);
+        check(one.index==index&&one.beacon_tile,"beacon-only scan attempted a passband");
+        const Candidate below[]={{0,-30,0},{index,25,20}};
+        const auto visible=select_window(below,100,true,{},0);
+        check(visible.index==index&&visible.beacon_tile,
+              "visible beacon was skipped for a below-horizon relay");
+    }
     check(listening_anchor(89.999)==60&&listening_anchor(90)==90&&
           listening_offset(4000,0)==0&&listening_offset(4000,30)==1800&&
           listening_offset(4000,60)==3600&&listening_offset(4000,90)==-3600&&
@@ -318,6 +345,65 @@ void drift() {
     check(ridge(a,true)-ridge(a,false)>1&&std::abs(ridge(b,true)-ridge(b,false))<.5,
           "aged orbit did not shift the actual waterfall ridge");
 }
+void direct_beacon() {
+    auto s=setup();
+    const auto modes=catalog();
+    const auto it=std::ranges::find(modes,62391,&Mode::norad);
+    check(it!=modes.end()&&it->beacon_only,"missing LASARsat beacon");
+    const auto index=static_cast<std::size_t>(it-modes.begin());
+    const double start=260*std::ceil(epoch/260)+.125;
+    const auto point=s.orbits.at(62391).at(start,{});
+    check(point.has_value(),"LASARsat orbit unavailable");
+    s.site={point->latitude_deg,point->longitude_deg,0};
+    s.enabled.assign(modes.size(),false);
+    s.enabled[index]=true;
+    s.target=index;
+    s.operation="listen";
+    s.aging=false;
+    s.gain_db=0; // Direct VHF/UHF receive fixture uses an omnidirectional antenna.
+    SurveyScene scene(s,start);
+    for(int i=0;i<80;++i)scene.step();
+    const auto& state=scene.state();
+    check(state.selection.index==index&&state.selection.beacon_tile&&state.receiver_visible&&
+          state.rx_hz>436920000&&state.rx_hz<436930000&&state.power&&
+          !state.ft4&&!state.ft8&&state.locations.empty()&&state.complete_in_band==0,
+          "direct beacon failed to produce receive-only evidence");
+}
+void fm_receive() {
+    const auto modes=catalog();
+    for(const int id:{27607,25544}) {
+        const auto it=std::ranges::find(modes,id,&Mode::norad);
+        check(it!=modes.end()&&it->fm_only,"missing FM receive target");
+        const auto index=static_cast<std::size_t>(it-modes.begin());
+        auto s=setup();
+        const double start=180*std::ceil((epoch+id%83)/180)-id%83+1.;
+        const auto point=s.orbits.at(id).at(start,{});
+        check(point.has_value(),"FM orbit unavailable");
+        s.site={point->latitude_deg,point->longitude_deg,0};
+        s.enabled.assign(modes.size(),false);
+        s.enabled[index]=true;
+        s.target=index;
+        s.operation="listen";
+        s.aging=false;
+        s.gain_db=0;
+        SurveyScene scene(s,start);
+        for(int i=0;i<80;++i)scene.step();
+        const auto& state=scene.state();
+        check(state.selection.index==index&&!state.selection.beacon_tile&&state.receiver_visible&&
+              state.rx_hz>it->downlink_hz-15000&&state.rx_hz<it->downlink_hz+15000&&
+              state.power&&!state.ft4&&!state.ft8&&state.locations.empty()&&
+              !state.complete_in_band&&state.references[index].samples.empty()&&
+              !state.relay_tracks[index].samples(),
+              "FM receive target produced no power or false linear/beacon evidence");
+        const Candidate mixed[]={{index,30,0},{0,-20,0}};
+        const auto selected=select_window(mixed,start,true,{},0);
+        check(selected.index==index&&!selected.beacon_tile,"below-horizon relay blocked FM scan");
+        const Candidate relay[]={{index,30,0},{0,15,0}};
+        check(select_window(relay,start,false,{},0).index==0&&
+              select_window(relay,start,true,{},0).index==0,
+              "FM target displaced an available linear relay");
+    }
+}
 void retune() {
     auto s=setup();
     s.operation="scan";
@@ -422,6 +508,9 @@ void threaded() {
 int main() {
     try {
         selection();
+        ft_hold();
+        direct_beacon();
+        fm_receive();
         scene();
         cedar_park_pass();
         passive_learning();

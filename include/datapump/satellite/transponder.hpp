@@ -3,6 +3,7 @@
 #include "datapump/satellite/catalog.hpp"
 #include "datapump/satellite/path_loss.hpp"
 #include <cmath>
+#include <limits>
 
 namespace datapump::satellite {
 
@@ -16,11 +17,16 @@ struct Transponder {
     double carrier_eirp_dbw;   // share at that point, including TX antenna
     double gain_db() const {return carrier_eirp_dbw+30-input_dbm;}
     double target_eirp_dbw(const Mode& mode,double range_km) const {
+        if(mode.receive_only()||!(mode.uplink_hz>0))return std::numeric_limits<double>::quiet_NaN();
         // No power boost to chase fades, low-elevation clutter or weather.
         return input_dbm-30-receive_dbi+free_space_loss_db(mode.uplink_hz,range_km)+3.;
     }
 };
 inline Transponder transponder(const Mode& mode) {
+    if(mode.receive_only()||!(mode.uplink_hz>0)) {
+        const double unavailable=std::numeric_limits<double>::quiet_NaN();
+        return {0,0,unavailable,unavailable};
+    }
     if(mode.norad==7530) {
         // Historical AMSAT ground checks at 2000 miles, 3 dB polarization
         // mismatch, with 1 W (A) or 3 W (B) output. Aim at the original

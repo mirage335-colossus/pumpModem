@@ -44,6 +44,7 @@ class NativeSourceBundleTests(unittest.TestCase):
             "include/datapump/matrix/modem.hpp": "#pragma once\n",
             "src/satellite/orbit.cpp": "// satellite orbit\n",
             "src/satellite/catalog.cpp": "// satellite catalog\n",
+            "src/satellite/elements.cpp": "// satellite elements\n",
             "src/satellite/station_time.cpp": '#include "station_time_data.inc"\n',
             "src/satellite/station_time_data.inc": "// station time tables\n",
             "include/datapump/satellite/station_time.hpp": "#pragma once\n",
@@ -68,7 +69,7 @@ class NativeSourceBundleTests(unittest.TestCase):
             **{name: "Fixture license\n" for name in bundle._SIGNATURE_METADATA},
             **{name: "Fixture FT dependency\n" for name in (*bundle._FT_METADATA, *bundle._FT_BUILD_FILES)},
             **{name: "Fixture SGP4 dependency\n" for name in bundle._SGP4_FILES},
-            **{name: "Fixture station time dependency\n" for name in bundle._STATION_TIME_FILES},
+            **{name: "Fixture station dependency\n" for name in bundle._STATION_DATA_FILES},
             "third_party/sqisign/src/sqisign.c": "int fixture(void) { return 0; }\n",
             "third_party/sqisign/src/signature/ref/lvlx/encode_secret.c": "/* vendored implementation */\n",
             "third_party/fast-signatures/ml-dsa/mldsa/mldsa_native.c": "int fixture(void) { return 0; }\n",
@@ -178,7 +179,7 @@ class NativeSourceBundleTests(unittest.TestCase):
         self.assertIn("src/satellite/orbit.cpp", names)
         for source in (*bundle._FT_METADATA, *bundle._FT_BUILD_FILES):
             self.assertIn(source, names)
-        for source in (*bundle._SGP4_FILES, *bundle._STATION_TIME_FILES, "src/satellite/station_time_data.inc"):
+        for source in (*bundle._SGP4_FILES, *bundle._STATION_DATA_FILES, "src/satellite/station_time_data.inc"):
             self.assertIn(source, names)
 
     def test_rejects_missing_station_time_data(self):

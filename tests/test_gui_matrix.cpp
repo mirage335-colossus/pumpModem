@@ -7494,8 +7494,8 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
     const auto host=execution::host_resources();
     constexpr std::uint64_t overlap_memory=4ULL*1024*1024*1024;
     const bool require_overlap=host.hardware_threads>=3&&host.available_memory_bytes.value_or(0)>=overlap_memory;
-    const auto poll_until=[&](auto done) {
-        const auto deadline=std::chrono::steady_clock::now()+15s;
+    const auto poll_until=[&](auto done,std::chrono::seconds budget=15s) {
+        const auto deadline=std::chrono::steady_clock::now()+budget;
         while(!done()&&std::chrono::steady_clock::now()<deadline) {
             app.tick();
             std::this_thread::sleep_for(10ms);
@@ -7800,8 +7800,13 @@ void matrix_test_suite_runs_the_accepted_spread_plans() {
         app.activate(action);
         check(runs_enabled(false)&&app.control(cancel).enabled&&!app.enabled(C::matrix_run_operation),
               "Matrix family suite did not interlock the Console and sibling suite actions");
-        check(poll_until([&] {return runs_enabled(true)&&!app.control(cancel).enabled;}),
-              "Matrix family suite did not finish and re-enable the suite actions");
+        // This is an end-to-end GUI correctness check for a family of real
+        // replays. Budget for the full family, including on serial hosts.
+        const auto budget=std::max(15s,5s*static_cast<int>(expected.size()));
+        if(!poll_until([&] {return runs_enabled(true)&&!app.control(cancel).enabled;},budget))
+            throw std::runtime_error("Matrix family suite did not re-enable controls after "+
+                std::to_string(budget.count())+" seconds for "+std::to_string(expected.size())+
+                " replays. Last status "+app.field(F::matrix_suite_status).text);
         check(app.field(F::matrix_suite_status).text.starts_with("Finished"),
               "Matrix family suite did not finish its replays");
         check_report(expected,true);

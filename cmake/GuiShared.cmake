@@ -6,19 +6,22 @@ if(NOT TARGET datapump_gui_application)
     COMMAND "${CMAKE_COMMAND}" "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/gui_adapter_boundary.cmake"
     COMMENT "Checking the shared GUI/native adapter boundary" VERBATIM)
+  add_library(datapump_local_access STATIC EXCLUDE_FROM_ALL src/gui/local_access.cpp)
+  target_include_directories(datapump_local_access PRIVATE include)
+  target_link_libraries(datapump_local_access PRIVATE Threads::Threads)
   add_library(datapump_satellite STATIC EXCLUDE_FROM_ALL
-    third_party/sgp4/SGP4.cpp src/satellite/station_time.cpp src/satellite/orbit.cpp src/satellite/passes.cpp src/satellite/catalog.cpp
+    third_party/sgp4/SGP4.cpp src/satellite/station_time.cpp src/satellite/terrain.cpp src/satellite/orbit.cpp src/satellite/passes.cpp src/satellite/catalog.cpp src/satellite/elements.cpp
     src/satellite/storage.cpp src/satellite/recovery.cpp src/satellite/relay_tracking.cpp src/satellite/rig.cpp
     src/satellite/health.cpp src/satellite/illumination.cpp
     src/satellite/monitor.cpp src/satellite/region.cpp src/satellite/simulation.cpp
-    src/gui/satellite_detector.cpp src/gui/satellite_traffic.cpp)
+    src/gui/satellite_detector.cpp src/gui/satellite_cw.cpp src/gui/satellite_traffic.cpp)
   add_custom_target(datapump_satellite_offline
     COMMAND "${CMAKE_COMMAND}" "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/SatelliteOffline.cmake"
     COMMENT "Checking offline satellite and serial control boundary" VERBATIM)
   add_dependencies(datapump_satellite datapump_satellite_offline)
   target_include_directories(datapump_satellite PUBLIC include PRIVATE third_party/sgp4)
-  target_link_libraries(datapump_satellite PRIVATE datapump_legacy)
+  target_link_libraries(datapump_satellite PRIVATE datapump_legacy datapump_local_access)
   add_library(datapump_gui_application STATIC EXCLUDE_FROM_ALL
     src/gui/application.cpp src/gui/controller.cpp src/gui/executable_checksum.cpp src/gui/gui_smoke.cpp src/gui/launch_command.cpp
     src/gui/screen_console.cpp src/gui/plot_render.cpp src/gui/resource_monitor.cpp src/gui/state.cpp
@@ -33,7 +36,7 @@ if(NOT TARGET datapump_gui_application)
   target_include_directories(datapump_gui_application PUBLIC src/gui)
   # Static-library link dependencies still reach the executable, but modem
   # headers and other domain compile requirements stop at this implementation.
-  target_link_libraries(datapump_gui_application PRIVATE datapump_satellite datapump datapump_fast datapump_fft datapump_legacy datapump_matrix ${CMAKE_DL_LIBS})
+  target_link_libraries(datapump_gui_application PRIVATE datapump_satellite datapump datapump_native_offline datapump_fast datapump_fft datapump_legacy datapump_matrix ${CMAKE_DL_LIBS})
   if(DATAPUMP_SANITIZERS AND NOT MSVC)
     # Keep native adapters instrumented without exporting domain include paths.
     target_compile_options(datapump_gui_application INTERFACE

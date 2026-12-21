@@ -39,6 +39,20 @@ Site simulated_station(Site nominal,unsigned radius_miles) {
 Selection select_window(std::span<const Candidate> candidates,double utc,bool scan,
                         std::optional<std::size_t> active,double since) {
     if(candidates.empty())return {};
+    // Receive-only targets cannot carry a message. Prefer visible relays
+    // and use visible receive-only targets before below-horizon scan entries.
+    std::vector<Candidate> relays;
+    const auto modes=catalog();
+    for(const auto& candidate:candidates)
+        if(candidate.index<modes.size()&&!modes[candidate.index].receive_only())
+            relays.push_back(candidate);
+    const bool relay_above=std::ranges::any_of(relays,[](const auto& c){return c.elevation>=0;});
+    std::vector<Candidate> receivers;
+    if(!relay_above)for(const auto& candidate:candidates)
+        if(candidate.index<modes.size()&&modes[candidate.index].receive_only()&&candidate.elevation>=0)
+            receivers.push_back(candidate);
+    if(!receivers.empty())candidates=receivers;
+    else if(!relays.empty())candidates=relays;
     if(scan) {
         // Increment tile number per visit to this mode, including when the
         // mode count and the channel count have a common divisor.
@@ -46,6 +60,8 @@ Selection select_window(std::span<const Candidate> candidates,double utc,bool sc
         const auto index=candidates[slot%candidates.size()].index;
         const auto visit=slot/candidates.size();
         const auto& mode=catalog()[index];
+        if(mode.beacon_only)return {index,40.*visit,true};
+        if(mode.fm_only)return {index,40.*visit,false};
         const bool split=mode.beacon_hz>0&&mode.norad!=43700;
         return {index,40.*(split?visit/2:visit),split&&visit%2==0};
     }
@@ -65,8 +81,24 @@ Selection select_window(std::span<const Candidate> candidates,double utc,bool sc
 double listening_anchor(double utc) {
     return listening_dwell_seconds*std::floor(utc/listening_dwell_seconds);
 }
+std::optional<double> ft_receive_center(const Orbit& orbit,Site site,double utc,double rf,
+                                        double error,Adjustment correction) {
+    // The recorded FT4 examples survived uninterrupted dial dwells. Hold the
+    // physical oscillator only. The virtual dial still follows the Doppler.
+    constexpr double guard=200.;
+    if(!(rf>0&&error>=0&&error<guard)||!std::isfinite(utc))return {};
+    const double start=15*std::floor(utc/15);
+    const auto center=adjusted_position(orbit,start+7.5,site,correction);
+    if(!center)return {};
+    for(double t:{start,start+15.}) {
+        auto p=adjusted_position(orbit,t,site,correction);
+        if(!p||std::abs(center->range_rate_km_s-p->range_rate_km_s)*rf/light+error>guard)
+            return {};
+    }
+    return rf*(1-center->range_rate_km_s/light);
+}
 bool direct_carrier(const Mode& m) {
-    return m.beacon_hz>0 && (m.norad==44909 || m.norad==7530 || m.norad==24278);
+    return m.beacon_hz>0 && (m.beacon_only||m.norad==44909 || m.norad==7530 || m.norad==24278);
 }
 bool listening_reference(const Mode& m,const Orbit& orbit,Site site,double utc,Adjustment a) {
     if(!direct_carrier(m)||!std::isfinite(utc))return false;
@@ -213,19 +245,19 @@ struct SurveyScene::Impl {
         const auto& orbit=config.orbits.at(m.norad);
         const bool scan=config.operation=="scan";
         if(config.operation=="listen")
-            view.selection.beacon_tile=dwell.visit(m,orbit,config.site,t,correction(m.norad,t));
+            view.selection.beacon_tile=m.beacon_only||dwell.visit(m,orbit,config.site,t,correction(m.norad,t));
         const bool beacon=config.operation=="beacon"||(!scan&&view.selection.beacon_tile);
         // A direct reference takes precedence. FT learning never modifies
         // beacon visits, the pass list, the map or either Matrix endpoint.
         auto track=correction(m.norad,t);
-        if(!scan&&!beacon&&track==Adjustment{})
+        if(!m.receive_only()&&!scan&&!beacon&&track==Adjustment{})
             track=view.relay_tracks[i].correction(t).value_or(Adjustment{});
         const auto tuned=[&](double utc){return adjusted_position(orbit,utc,config.site,track);};
         const auto p=tuned(t),next=tuned(t+step_seconds);
         if(!p||!next){boundary();return;}
         if(previous_dial!=0&&track!=previous_track)boundary();
         previous_track=track;
-        const double base=beacon?m.beacon_hz:listening_center_hz(m);
+        const double base=beacon?follow_beacon_hz(m,t):listening_center_hz(m);
         const auto& choice=view.selection;
         const double down=scan?(choice.beacon_tile?scan_beacon_hz(m,choice.tile_time):
                                  scan_center_hz(m,choice.tile_time)):base;
@@ -244,7 +276,7 @@ struct SurveyScene::Impl {
         // The transmitter follows its own orbit solution. The receiver's
         // optional empirical correction is never applied to synthetic truth.
         const bool historical=m.norad==24278&&config.target==i&&config.operation=="listen";
-        const auto peer=traffic_peer(m,t,historical);
+        const auto peer=m.receive_only()?0u:traffic_peer(m,t,historical);
         const auto error_model=config.aging?simulated_orbit_error(orbit,t):Adjustment{};
         const auto actual=[&](double utc,Site station){return adjusted_position(orbit,utc,station,error_model);};
         const auto rx=actual(t,receiver),rx_next=actual(t+step_seconds,receiver);
@@ -286,35 +318,49 @@ struct SurveyScene::Impl {
             }
             return true;
         };
-        if(!render(traffic,peer,false,samples)){boundary();return;}
-        if(concurrent_caller(m,t)) {
+        if(m.receive_only()) {
+            // Direct spacecraft signals have no linear uplink or caller.
+            TrafficFrame frame{m,t,dial+oscillator_hz,rx->range_rate_km_s,rx_accel,
+                rx->range_km,rx->elevation_deg,false,0,0,scan?0:slew};
+            frame.gain_db=config.gain_db;
+            frame.noise=config.noise;
+            frame.altitude_km=rx->altitude_km;
+            frame.health=health;
+            traffic.render(frame,samples);
+        } else if(!render(traffic,peer,false,samples)){boundary();return;}
+        if(!m.receive_only()&&concurrent_caller(m,t)) {
             std::array<float,1000> second;
             if(render(auxiliary,(peer+1)%3,true,second))
                 for(std::size_t j=0;j<samples.size();++j)samples[j]+=second[j];
         }
         // Only receiver audio and the scheduled compensation enter the DSP.
         // No generated message, level or contact event enters this path.
-        for(const auto& d:detector.push(samples,8000,t,scan_slope)) {
+        const bool cw=!scan&&beacon&&direct_carrier(m);
+        for(const auto& d:detector.push(samples,8000,t,scan_slope,0,0,cw?1550.-offset:0.)) {
+            if(m.receive_only()&&d.kind!=Detection::power&&d.kind!=Detection::cw)continue;
             const auto when=tuned(d.utc);
             if(!when)continue;
             const double q=1-when->range_rate_km_s/light;
             const double rf=(scan?dial:base*q-1550+offset)+d.audio_hz;
             const double guard=scan?m.downlink_hz*30e-6:500.;
-            const bool relay=std::abs(rf-m.downlink_hz*(scan?1.:q))<=.5*m.bandwidth_hz+guard;
-            const bool reference=m.beacon_hz&&d.kind==Detection::power&&
-                std::abs(rf-m.beacon_hz*(scan?1.:q))<=(scan?m.beacon_hz*30e-6+500:500.);
-            if(!relay&&!reference)continue;
+            const bool relay=!m.receive_only()&&std::abs(rf-m.downlink_hz*(scan?1.:q))<=.5*m.bandwidth_hz+guard;
+            const double reference_hz=nearest_beacon_hz(m,rf);
+            const bool reference=reference_hz&&(d.kind==Detection::power||d.kind==Detection::cw)&&
+                std::abs(rf-reference_hz*(scan?1.:q))<=(scan?reference_hz*30e-6+500:500.);
+            const bool fm=m.fm_only&&d.kind==Detection::power&&
+                std::abs(rf-m.downlink_hz*(scan?1.:q))<=(scan?m.downlink_hz*30e-6+1500:1500.);
+            if(!relay&&!reference&&!fm)continue;
             if(relay&&!scan&&!beacon&&d.track) {
                 const double h=RelayTracking::half_interval(d.kind);
                 const auto left=tuned(d.utc-h),right=tuned(d.utc+h);
                 if(left&&right)view.relay_tracks[i].observe(orbit,config.site,m,config.radius_miles,d,
                     -base*(right->range_rate_km_s-left->range_rate_km_s)/(2*h*light));
             }
-            if(reference&&direct_carrier(m)&&(beacon||(scan&&choice.beacon_tile)))
+            if(reference&&reference_hz==m.beacon_hz&&d.kind==Detection::power&&direct_carrier(m)&&(beacon||(scan&&choice.beacon_tile)))
                 observe_reference(i,d.utc,rf);
             if(d.kind==Detection::ft4) {++view.ft4;++view.activity[i].decoded_ft4;}
             else if(d.kind==Detection::ft8) {++view.ft8;++view.activity[i].decoded_ft8;}
-            else ++view.power;
+            else if(d.kind==Detection::power)++view.power;
             remember(d);
             auto& e=view.evidence[i];
             if(!e||e->kind==Detection::power||d.kind!=Detection::power||d.utc-e->utc>900)e=d;

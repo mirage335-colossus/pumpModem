@@ -1,4 +1,5 @@
 #include "datapump/satellite/catalog.hpp"
+#include "datapump/satellite/passes.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -32,19 +33,21 @@ int main() {
     const std::map<std::string_view, int> expected{
         {"RS-44 V/u",44909}, {"JO-97 U/v",43803}, {"QO-100 NB",43700},
         {"AO-7 A",7530}, {"AO-7 B",7530}, {"AO-73 U/v",39444},
-        {"FO-29 V/u",24278}, {"TO-108 U/v",44881}
+        {"FO-29 V/u",24278}, {"TO-108 U/v",44881}, {"LASARsat CW",62391},
+        {"SO-50 FM",27607}, {"ISS FM",25544}
     };
     const std::map<int, std::pair<double,double>> centers{
         {44909,{145965000,435640000}}, {43803,{435110000,145865000}},
         {43700,{2400250000.0,10489750000.0}}, {39444,{435140000,145960000}},
         {24278,{145950000,435850000}}, {44881,{435280000,145925000}}
     };
-    if (modes.size() != expected.size() || elements.size() != 7) return 1;
+    if (modes.size() != expected.size() || elements.size() != 10) return 1;
     const std::map<std::string_view, std::pair<double,double>> widths_and_beacons{
         {"RS-44 V/u",{60000,435605000}}, {"JO-97 U/v",{20000,0}},
         {"QO-100 NB",{500000,10489500000.0}}, {"AO-7 A",{100000,29502000}},
         {"AO-7 B",{50000,145977500}}, {"AO-73 U/v",{20000,145935000}},
-        {"FO-29 V/u",{100000,435795000}}, {"TO-108 U/v",{20000,145910000}}
+        {"FO-29 V/u",{100000,435795000}}, {"TO-108 U/v",{20000,145910000}},
+        {"LASARsat CW",{0,436925000}}, {"SO-50 FM",{0,0}}, {"ISS FM",{0,0}}
     };
     std::set<std::string_view> names;
     std::set<int> used;
@@ -52,8 +55,15 @@ int main() {
         if (!names.insert(m.name).second || !expected.contains(m.name) ||
             expected.at(m.name) != m.norad || !elements.contains(m.norad) ||
             !std::isfinite(m.uplink_hz) || !std::isfinite(m.downlink_hz) ||
-            !std::isfinite(m.bandwidth_hz) || m.uplink_hz <= 0 ||
-            m.downlink_hz <= 0 || m.bandwidth_hz <= 0 || m.advisory.empty()) return 2;
+            !std::isfinite(m.bandwidth_hz) || m.downlink_hz <= 0 || m.advisory.empty()) return 2;
+        if (m.beacon_only != (m.norad == 62391)) return 2;
+        if (m.fm_only != (m.norad==27607||m.norad==25544)) return 2;
+        if (m.fm_only) {
+            if (m.uplink_hz || m.inverting || m.downlink_hz!=(m.norad==27607?436795000:437800000))return 2;
+        } else if (m.beacon_only) {
+            if (m.uplink_hz != 0 || m.bandwidth_hz != 0 || m.inverting ||
+                m.downlink_hz != m.beacon_hz) return 2;
+        } else if (m.uplink_hz <= 0 || m.bandwidth_hz <= 0) return 2;
         const auto [width, beacon] = widths_and_beacons.at(m.name);
         if (m.bandwidth_hz != width || m.beacon_hz != beacon) return 8;
         if (centers.contains(m.norad)) {
@@ -73,6 +83,28 @@ int main() {
             std::cerr << "Invalid TLE for " << id << '\n';
             return 7;
         }
+        // This executable deliberately uses the production snapshot. Keep a
+        // dated floor so a fixture or stale fallback cannot silently pass.
+        const Orbit orbit(tle.line1,tle.line2);
+        if(orbit.norad()!=id || orbit.epoch_utc()<1797724800.) {
+            std::cerr<<"Stale production elements for "<<id<<'\n';
+            return 9;
+        }
+        const auto position=orbit.at(orbit.epoch_utc()+60.,{30.5129,-97.8187,0});
+        if(!position || !std::isfinite(position->range_km) || position->range_km<=0 ||
+           !std::isfinite(position->range_rate_km_s)) return 10;
+    }
+    const auto& rs=elements.at(44909);
+    const Orbit rs44(rs.line1,rs.line2);
+    const Site cedar{30.5129,-97.8187,0};
+    const double epoch=rs44.epoch_utc();
+    const auto passes=predict_passes(rs44,cedar,epoch,86400.);
+    const auto best=next_excellent_pass(passes,epoch,20.);
+    const auto peak=best?rs44.at(best->peak_utc,cedar):std::nullopt;
+    if(!best || !peak || best->peak_utc<epoch || best->peak_utc>epoch+86400. ||
+       peak->elevation_deg<20.) {
+        std::cerr<<"Production RS-44 Cedar Park pass unavailable\n";
+        return 11;
     }
     std::cout << "Satellite catalog and dated TLE checks passed\n";
 }

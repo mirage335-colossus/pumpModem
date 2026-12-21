@@ -23,6 +23,16 @@ void scenarios() {
             const auto a=spacecraft_state(o,m,t,typical);
             check(a.sunlight>=0&&a.sunlight<=1&&a.warmth>=0&&a.warmth<=1&&
                   std::isfinite(a.frequency_hz)&&a.charge<=1&&a.available>=0,"invalid hardware state");
+            if(m.beacon_only) {
+                check(a.beacon&&!a.relay&&a.service==Service::telemetry&&!a.dynamic,
+                      "direct beacon was modeled as a relay");
+                continue;
+            }
+            if(m.fm_only) {
+                check(!a.beacon&&!a.relay&&a.service==Service::intermittent&&!a.dynamic,
+                      "FM repeater was modeled as a beacon or linear relay");
+                continue;
+            }
             if(m.norad==43803)check(!a.beacon,"JO-97 advisory confused with a working beacon");
             if(a.relay)active=true;
             if(m.norad==7530) {
@@ -42,7 +52,7 @@ void scenarios() {
         }
         std::cout<<m.name<<" active "<<active<<" stress "<<impairment<<" shadow "<<shadow
                  <<" cutoff "<<trip<<" resumed "<<restart<<'\n';
-        check(active&&impairment,"missing mode or challenge");
+        if(!m.receive_only())check(active&&impairment,"missing mode or challenge");
         if(shadow&&(m.norad==43803||m.norad==39444||m.norad==44881))
             check(trip&&restart,"depleted spacecraft did not trip and restart");
         const auto x=spacecraft_state(o,m,epoch+4321.25,typical);

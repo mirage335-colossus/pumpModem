@@ -282,6 +282,18 @@ std::optional<Position> adjusted_position(const Orbit& orbit, double utc, Site s
 }
 
 double scan_center_hz(const Mode& mode, double utc) {
+    if(mode.fm_only) {
+        // FM has a channelized carrier, not a linear passband. Sweep its
+        // possible Doppler interval with the same narrow SSB receiver.
+        if(!std::isfinite(utc)||utc<0||!std::isfinite(mode.downlink_hz)||
+           mode.downlink_hz<1000000||mode.downlink_hz>100000000000.)return 0;
+        const double margin=mode.downlink_hz*30e-6;
+        const int tiles=static_cast<int>(std::ceil(2*margin/1800));
+        const double slot=std::floor(utc/40);
+        const int index=static_cast<int>(std::fmod(slot,tiles+1));
+        return index==0?mode.downlink_hz:
+            mode.downlink_hz-margin+(index-.5)*2*margin/tiles;
+    }
     if (!std::isfinite(utc) || !std::isfinite(mode.downlink_hz) ||
         !std::isfinite(mode.bandwidth_hz) || mode.downlink_hz < 1000000 ||
         mode.downlink_hz > 100000000000.0 || mode.bandwidth_hz <= 0 ||
@@ -320,7 +332,23 @@ double scan_center_hz(const Mode& mode, double utc) {
     return beacon_low + (index + 0.5) * (beacon_high - beacon_low) / extra;
 }
 
+double follow_beacon_hz(const Mode& mode,double utc) {
+    return mode.auxiliary_beacon_hz>0&&std::fmod(std::floor(utc/30.),2.)!=0?
+        mode.auxiliary_beacon_hz:mode.beacon_hz;
+}
+double nearest_beacon_hz(const Mode& mode,double rf) {
+    return mode.auxiliary_beacon_hz>0&&std::abs(rf-mode.auxiliary_beacon_hz)<std::abs(rf-mode.beacon_hz)?
+        mode.auxiliary_beacon_hz:mode.beacon_hz;
+}
 double scan_beacon_hz(const Mode& mode, double utc) {
+    if(mode.auxiliary_beacon_hz>0&&std::isfinite(utc)) {
+        Mode one=mode;
+        // The two carriers need independent scan indices. Advancing both
+        // on every visit would permanently skip half of an even-sized scan.
+        if(std::fmod(std::floor(utc/40.),2.)!=0)one.beacon_hz=mode.auxiliary_beacon_hz;
+        one.auxiliary_beacon_hz=0;
+        return scan_beacon_hz(one,40.*std::floor(utc/80.));
+    }
     if (!std::isfinite(utc) || !std::isfinite(mode.beacon_hz) ||
         mode.beacon_hz < 1000000 || mode.beacon_hz > 100000000000.0) return 0;
     const double margin = mode.beacon_hz * 30e-6 + 500;

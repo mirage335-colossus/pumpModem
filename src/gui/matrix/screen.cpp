@@ -230,13 +230,13 @@ void add_satellite_screen(std::vector<Control>& controls) {
     auto input=[&](F field,int x,int width) {shared(field,C::none,{x,373,width,28});};
 
     setting(Kind::choice,F::satellite_operation,{0,22,120,28},"Operation",
-        "Track follows a pass. Search sweeps the receive bands. Beacon follows a direct reference. No operation keys the radio.");
+        "Track follows a pass. Search sweeps the receive bands. Beacon follows a direct reference. Selecting an operation never keys the radio.");
     setting(Kind::choice,F::satellite_target,{120,22,127,28},"Target",
         "Auto schedules enabled modes on one radio. Choose one to hold it even below the predicted horizon.");
     setting(Kind::choice,F::satellite_rig,{247,22,126,28},"Radio control",
-        "IC-7100 USB serial, CI-V address 88h, 19200 baud. Enter the port and Apply. Manual displays dials only.");
+        "IC-7100 USB serial, CI-V address 88h, 19200 baud. Linux pairs the radio with its USB audio. Manual displays dials only.");
     setting(Kind::text,F::satellite_serial,{373,22,121,28},"USB port",
-        "Local USB serial port, for example /dev/ttyUSB0 or COM4. Disable RTS/DTR keying. Select Apply station.");
+        "On Linux, leave blank for one IC-7100 or enter its A port such as /dev/ttyUSB0. On Windows, enter e.g. COM4 and select radio audio. Disable RTS/DTR keying. Select Apply station.");
     setting(Kind::choice,F::satellite_gain,{494,22,101,28},"Antenna gain",
         "Antenna gain in dBi at each ground station. Also sets the local gain for simulated listening.");
     setting(Kind::choice,F::satellite_power,{595,22,81,28},"TX power",
@@ -256,6 +256,13 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Station time now and at the last completed simulation step. See Pass and radio for the UTC offset or fallback.");
     clocks.purpose=ControlPurpose::presentation;clocks.font_size=12;
     add(clocks,{43,52,502,22});
+    auto filter=matrix_page(Kind::choice,F::satellite_map_filter,C::none,page,0,"Satellites on map",
+        "Show linear SSB transponders or include receive-only targets. Listening and target selection stay unchanged.");
+    filter.hide_label=true;
+    add(filter,{545,51,184,24});
+    auto instruction=matrix_page(Kind::label,F::count,C::none,page,0,"Click a row to toggle a target");
+    instruction.font_size=12;
+    add(instruction,{733,52,220,22});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
         "Ground tracks and horizon footprints","Click to toggle a satellite. Right-click for a station. Repeat nearby to change radius.");
     map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=map.hide_label=true;
@@ -265,12 +272,13 @@ void add_satellite_screen(std::vector<Control>& controls) {
     history.purpose=ControlPurpose::presentation;history.horizontal_scrollbar=true;
     add(history,{0,328,545,19});
     auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
-        "X none, yellow + power, green + FT4/8 in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler error from 1 km along track plus 1 km/day. Fit compares raw and corrected predictions. 10b includes acquisition and closure in the current or next shared pass. Negative dB estimates the downlink sensitivity shortfall.");
-    list.scrollable=true;list.list_row_height=34;
+        "X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler error from 1 km along track plus 1 km/day. Fit compares raw and corrected predictions. 10b includes acquisition and closure in the current or next shared pass. Negative dB estimates the downlink sensitivity shortfall.");
+    list.scrollable=true;list.list_row_height=34;list.hide_label=true;
     add(list,{545,76,408,272});
     setting(Kind::text,F::satellite_latitude,{953,76,123,28},"Latitude °");
     setting(Kind::text,F::satellite_longitude,{1076,76,124,28},"East lon. °");
-    setting(Kind::text,F::satellite_altitude,{953,123,123,28},"Height m");
+    setting(Kind::text,F::satellite_altitude,{953,123,123,28},"Height m MSL",
+        "Estimated ground elevation. Enter antenna height above mean sea level in metres, including any mast. Clear or type Auto and Apply station to recalculate from offline terrain.");
     setting(Kind::text,F::satellite_offset,{1076,123,124,28},"Uplink Δ Hz",
         "Offset from passband center in the spacecraft frame. Auto uses the digital segment on QO-100 and center elsewhere.");
     setting(Kind::text,F::satellite_rx_lo,{953,170,123,28},"QO RX LO Hz",
@@ -281,7 +289,9 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Position uncertainty in miles. The point represents 5 miles. Listen only visits extra frequency windows when needed.");
     setting(Kind::choice,F::satellite_speed,{1076,217,124,28},"Sim speed",
         "Target speed of the satellite clock. Listening advances only as fast as the receiver can process the audio.");
-    setting(Kind::choice,F::satellite_courtesy,{953,264,247,28},"Average power courtesy",
+    setting(Kind::choice,F::satellite_ptt,{1099,264,101,28},"PTT",
+        "Live IC-7100 Track Matrix only. Manual waits for you to press PTT after output opens. CI-V keys on explicit Send or Transmit noise and requests RX at finish. Supervise the radio. Leaving Satellite stops controlled TX.");
+    setting(Kind::choice,F::satellite_courtesy,{953,264,146,28},"Average power courtesy",
         "Satellite TX only. Auto uses 20% average drive when AO-7, AO-73 or FO-29 could receive this uplink, including disabled targets. Otherwise 100%. Check actual RF and return level.");
     button(C::satellite_set_site,{953,297,123,28},"Apply station",
         "Apply station, USB port, converter and offset. Apply + PEP also confirms the entered full-scale reference at this verified radio power.");

@@ -431,6 +431,40 @@ void background_distress() {
     check(!rx.sos_alert()&&!rx.replaying(),"Clearing the background call left a status or replay");
     rx.close();until(rx,"closing background monitor",[&]{return rx.ready_to_close();});
 }
+void detached_radio_handoff() {
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
+    Application app({.simulation=true});
+    app.start();
+    app.select(F::fast_mode,"satellite");
+    // Use a nonexistent port even on hosts with a real, connected station.
+    app.edit(F::satellite_serial,"/dev/ttyUSB9999");
+    app.activate(C::satellite_set_site);
+    app.select(F::fast_mode,"legacy-monitor");
+    const auto wait=[&](auto done) {
+        const auto deadline=std::chrono::steady_clock::now()+8s;
+        while(!done()) {
+            app.tick();
+            check(std::chrono::steady_clock::now()<deadline,"Timeout in detached radio handoff");
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+    wait([]{return fixture::inputs==1;});
+    const int starts=fixture::capture_starts;
+    app.select(F::matrix_source,"live");
+    wait([&]{return !fixture::inputs&&app.field(F::satellite_status).text.find(
+        "IC-7100 A port unavailable")!=std::string::npos;});
+    // Outlast both the Legacy yield period and a USB discovery retry.
+    const auto deadline=std::chrono::steady_clock::now()+1200ms;
+    wait([&]{return std::chrono::steady_clock::now()>=deadline;});
+    check(app.detached_monitor()&&fixture::capture_starts==starts&&!fixture::inputs,
+          "Detached Legacy Monitor opened another audio input during radio loss");
+    app.select(F::matrix_source,"simulation");
+    wait([&]{return fixture::capture_starts>starts&&fixture::inputs==1;});
+    app.close();
+    wait([&]{return app.finished()&&!fixture::inputs;});
+#endif
+}
 void distress_header() {
     using namespace datapump;using namespace gui;using F=ui::Field;using C=ui::Command;
     fixture::suite_capture=true;
@@ -1968,6 +2002,7 @@ int main(int argc,char** argv) {
             return 0;
         }
         if(argc==2&&std::string_view(argv[1])=="--morse-sos") {
+            detached_radio_handoff();
             morse_sos_history(false);morse_sos_history(true);background_distress();distress_header();
             distress_transmit_confirmation();
             std::cout<<"Legacy microphone and detached SOS history checks passed\n";

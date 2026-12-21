@@ -1,4 +1,5 @@
 #include "datapump/audio.hpp"
+#include "datapump/offline.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -111,6 +112,7 @@ int run(const std::string& device, bool exclusive) {
     if (_setmode(_fileno(stdout), _O_BINARY) == -1) return 2;
 #endif
     try {
+        datapump::offline::enforce();
         datapump::audio::Options options;
         options.exclusive = exclusive;
         options.capture_monitor = emit;
@@ -133,6 +135,9 @@ int wmain(int argc, wchar_t** argv) {
 }
 #else
 int main(int argc, char** argv) {
+    // Apply the same inherited-descriptor checks before the first handshake
+    // byte, including when invoked independently of the GUI or CLI.
+    try { datapump::offline::enforce(); } catch (...) { return 2; }
     if (argc != 7 || std::strcmp(argv[1], "--device") != 0 || std::strcmp(argv[3], "--exclusive") != 0 ||
         std::strcmp(argv[5], "--parent") != 0 ||
         (std::strcmp(argv[4], "0") != 0 && std::strcmp(argv[4], "1") != 0)) return 2;

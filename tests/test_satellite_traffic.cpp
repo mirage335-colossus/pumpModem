@@ -218,7 +218,9 @@ void sideband(const Mode& mode) {
     auto rms=[&](double carrier) {
         Traffic on,off;
         std::array<float,1000> a{},b{};
-        TrafficFrame frame{mode,epoch+45,listening_center_hz(mode)-1100-carrier,0,0,1000,90,true,0,0};
+        // The synthetic RS-44 voice carrier remains at 435.611900 MHz
+        // regardless of where the passive FT receiver is centred.
+        TrafficFrame frame{mode,epoch+45,435611900.-carrier,0,0,1000,90,true,0,0};
         on.render(frame,a);
         frame.sender_visible=false;
         off.render(frame,b);
@@ -240,7 +242,8 @@ void power(const Mode& mode) {
     for(std::size_t i=0;i<pcm.size();i+=1000) {
         const auto n=std::min<std::size_t>(1000,pcm.size()-i);
         for(auto d:detector.push(std::span<const float>(pcm).subspan(i,n),8000,epoch+65+double(i)/8000,0)) {
-            power|=d.kind==Detection::power&&std::abs(d.audio_hz-1200)<20;
+            const double rf=listening_center_hz(mode)-1500+d.audio_hz;
+            power|=d.kind==Detection::power&&std::abs(rf-435612700.)<20;
             decoded|=d.kind==Detection::ft4||d.kind==Detection::ft8;
         }
     }
@@ -327,6 +330,69 @@ void beacon_paths(const std::span<const Mode> modes) {
     const auto weak=power(render(geo,h),1500);
     check(weak>0&&power(base,1500)>5*weak,"QO-100 beacon ignored shared compression");
 }
+void direct_beacon(const std::span<const Mode> modes) {
+    const auto it=std::ranges::find(modes,62391,&Mode::norad);
+    check(it!=modes.end()&&it->beacon_only,"missing direct beacon");
+    const auto& mode=*it;
+    const double start=260*std::ceil(epoch/260)+.01;
+    auto sample=[&](double t,bool muted,bool visible,bool caller) {
+        Traffic traffic;
+        std::array<float,1000> audio{};
+        TrafficFrame f{mode,t,mode.beacon_hz-1500,0,0,1000,visible?60.:-1.,
+                       caller,caller?7.:0.,0};
+        f.health.beacon=!muted;
+        f.health.relay=caller;
+        const auto budget=traffic_budget(f);
+        check(!std::isfinite(budget.cn0_db_hz),"beacon acquired a relay budget");
+        const auto burst=traffic.render(f,audio);
+        check(!burst.complete&&!burst.in_band,"beacon produced a digital burst");
+        return audio;
+    };
+    check(!concurrent_caller(mode,start)&&traffic_demand(mode,start)==0,
+          "direct beacon acquired a caller");
+    const auto on=sample(start,false,true,false),floor=sample(start,true,true,false);
+    check(on!=floor&&on==sample(start,false,true,true),
+          "direct beacon was silent or depended on a ground caller");
+    check(sample(start,false,false,false)==sample(start,true,false,false),
+          "beacon radiated below the receiver horizon");
+    check(sample(start+30,false,true,false)==sample(start+30,true,true,false)&&
+          sample(start+120,false,true,false)!=sample(start+120,true,true,false),
+          "direct beacon did not follow intermittent CW cadence");
+}
+void fm_receive(const std::span<const Mode> modes) {
+    for(const auto& mode:modes)if(mode.fm_only) {
+        const double start=180*std::ceil((epoch+mode.norad%83)/180)-mode.norad%83+1.;
+        auto sample=[&](double t,double elevation,bool caller,double offset=0.) {
+            Traffic traffic;
+            std::array<float,1000> audio{};
+            TrafficFrame f{mode,t,mode.downlink_hz-1550+offset,0,0,1000,elevation,caller,caller?7.:0.,0};
+            const auto budget=traffic_budget(f);
+            check(!std::isfinite(budget.cn0_db_hz),"FM acquired a linear budget");
+            const auto burst=traffic.render(f,audio);
+            check(!burst.complete&&!burst.in_band,"FM produced a digital burst");
+            return audio;
+        };
+        check(!concurrent_caller(mode,start)&&traffic_demand(mode,start)==0,
+              "FM acquired a linear caller");
+        check(sample(start,60,false)==sample(start,60,true)&&
+              sample(start,60,false)!=sample(start,-1,false)&&
+              sample(start+30,60,false)==sample(start+30,-1,false),
+              "FM occupancy or receive geometry was ignored");
+        const auto floor=sample(start,-1,false);
+        auto energy=[&](double offset) {
+            const auto x=sample(start,60,false,offset);
+            double sum=0;
+            for(std::size_t i=200;i<x.size();++i)sum+=(x[i]-floor[i])*(x[i]-floor[i]);
+            return sum;
+        };
+        const auto in_band=energy(0);
+        check(in_band>0&&energy(8000)<.001*in_band&&energy(-8000)<.001*in_band,
+              "FM sidebands folded back across the 8 kHz audio sampling interval");
+        const auto noise=noise_budget(mode,60);
+        check(std::isfinite(noise.ground_system_kelvin)&&
+              !std::isfinite(noise.spacecraft_system_kelvin),"FM acquired spacecraft noise");
+    }
+}
 void shared_load(const Mode& mode) {
     // Compare the same received samples with identical noise. Competing
     // traffic affects wanted audio through common spacecraft gain reduction.
@@ -373,10 +439,11 @@ void hardware_drift(const Mode& mode) {
     };
     render(actual,false,offset,rate);
     render(noise,true,0,0);
+    const double cw_audio=435612700.-(listening_center_hz(mode)-1500);
     double c=0,s=0,power=0;
     for(std::size_t i=300;i<count;++i) {
         const double t=double(i)/8000;
-        const double phase=2*std::acos(-1.)*((1200+offset)*t+.5*rate*t*t);
+        const double phase=2*std::acos(-1.)*((cw_audio+offset)*t+.5*rate*t*t);
         const double x=actual[i]-noise[i];
         c+=x*std::cos(phase);s+=x*std::sin(phase);power+=x*x;
     }
@@ -408,6 +475,10 @@ void hardware_drift(const Mode& mode) {
 int main() {
     try {
         auto modes=catalog();
+        for(double carrier:{435611500.,435613000.}) {
+            const auto audio=carrier-listening_center_hz(modes[0])+1550;
+            check(audio>=400&&audio+85<=2600,"RS-44 listening window lost observed or nominal FT4");
+        }
         decode(modes[0]); // RS-44 includes occasional FT8.
         decode(modes[2]); // QO-100 digital segment.
         callers(modes);
@@ -419,6 +490,8 @@ int main() {
         power(modes[0]);
         conditional(modes);
         beacon_paths(modes);
+        direct_beacon(modes);
+        fm_receive(modes);
         hardware_drift(modes[0]);
         shared_load(modes[0]);
         std::cout<<"Satellite traffic checks passed\n";

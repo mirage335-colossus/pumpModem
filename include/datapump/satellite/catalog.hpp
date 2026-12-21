@@ -20,6 +20,16 @@ struct Mode {
     bool inverting;
     double beacon_hz;
     std::string_view advisory;
+    // A receive reference has no linear passband or Matrix uplink.
+    // Both corresponding fields are zero. Never plan a return path for it.
+    bool beacon_only = false;
+    // Narrow SSB monitoring of FM repeater activity. These carriers are
+    // neither linear passbands nor stable, known-frequency references.
+    bool fm_only = false;
+    // Separated from the primary by more than one USB passband and its
+    // Doppler range. A telemetry carrier is activity evidence only.
+    double auxiliary_beacon_hz = 0;
+    constexpr bool receive_only() const {return beacon_only||fm_only;}
 };
 
 struct Elements {

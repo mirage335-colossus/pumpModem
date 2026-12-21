@@ -4,6 +4,7 @@
 #include "datapump/fast/cli.hpp"
 #include "datapump/qr.hpp"
 #include "datapump/runtime.hpp"
+#include "datapump/offline.hpp"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -69,6 +70,7 @@ public:
 }
 int main(int argc,char** argv) {
     try {
+        offline::enforce();
 #ifdef _WIN32
         _setmode(_fileno(stdin),_O_BINARY);_setmode(_fileno(stdout),_O_BINARY);
 #endif

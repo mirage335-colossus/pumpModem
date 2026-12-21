@@ -12,7 +12,7 @@ namespace datapump::gui::matrix_ui {
 // end marker at each discontinuity and on every exit. An empty block with a
 // nonzero rate starts a segment. No output stream is opened.
 inline void capture_satellite(const std::string& device, audio::CaptureMonitor observer,
-                              std::function<void()> on_ready, std::stop_token stop) {
+                              std::function<void()> on_ready, std::stop_token stop, bool exclusive_audio=false) {
     if (!observer) throw Error("Satellite capture requires an audio observer");
     struct Segment {
         const audio::CaptureMonitor& observer;
@@ -29,6 +29,7 @@ inline void capture_satellite(const std::string& device, audio::CaptureMonitor o
     std::uint32_t rate=0;
     bool announced=false;
     audio::Options options;
+    options.exclusive=exclusive_audio;
     options.capture_rate_mode=audio::CaptureRateMode::native;
     options.minimum_hardware_rate=8000;
     options.maximum_hardware_rate=192000;

@@ -761,6 +761,69 @@ void require_noise_playback() {
         throw std::runtime_error("Matrix disposable keys interfered with ordinary UTC scheduling");
 }
 
+void require_playback_interlock() {
+    using namespace datapump;
+    using namespace datapump::matrix;
+    enum Trial { normal, bad_format, denied, cancelled, lost, interrupted, noise, stopped, incomplete };
+    const auto saved_lead = std::exchange(playback_schedule_lead, 0.);
+    for (const auto trial : {normal, bad_format, denied, cancelled, lost, interrupted, noise, stopped, incomplete}) {
+        const Profile profile{.copies = 1, .address_mode = trial == normal ? AddressMode::utc : AddressMode::ordinal,
+                              .waveform = Waveform::fast_62};
+        fixture_iq_rate = profile.iq_rate();
+        const auto start = transmitted.size(), epochs = playback_epochs.size();
+        std::stop_source stop;
+        if (trial == noise || trial == stopped) noise_playback.emplace(4200, stop);
+        if (trial == stopped) stop.request_stop();
+        if (trial == bad_format) playback_passband = 100;
+        unsigned ready = 0, beats = 0, finishes = 0;
+        bool ordered = true;
+        TransmitPower tx;
+        tx.ready = [&](std::stop_token token) {
+            ordered &= !beats && !finishes && token == stop.get_token() && playback_epochs.size() == epochs;
+            ++ready;
+            if (trial == cancelled) stop.request_stop();
+            return trial != denied;
+        };
+        if (trial != incomplete) tx.heartbeat = [&] {
+            ordered &= ready == 1 && !finishes && (trial != normal || playback_epochs.size() == epochs + 1);
+            ++beats;
+            return trial != lost;
+        };
+        tx.finish = [&] {
+            ordered &= transmitted.size() == start + (trial == normal || trial == noise);
+            ++finishes;
+        };
+        constexpr std::array<std::uint16_t, 1> words{713};
+        RadioDriveReport report;
+        playback_peak = 0;
+        bool failed = false;
+        try {
+            if (noise_playback)
+                transmit_noise(profile, "fixture", .7f, RadioPower{}, report, stop.get_token(),
+                               {}, {}, {}, 1., {}, {}, tx);
+            else if (trial == lost)
+                transmit(profile, Crypto::temporary(), 0, words, "fixture", RadioPower{}, report,
+                         stop.get_token(), {}, {}, {}, 1., 0, {}, tx);
+            else
+                transmit(profile, Crypto::temporary(), 0, words,
+                         trial == interrupted ? "interrupted-opening-fixture" : "fixture",
+                         .22f, stop.get_token(), {}, {}, {}, 1., 0, {}, {}, tx);
+        } catch (const Error&) { failed = true; }
+        const auto rendered = trial == normal || trial == interrupted || trial == noise;
+        if (!ordered || finishes != 1 || ready != unsigned(trial != bad_format && trial != stopped && trial != incomplete) ||
+            failed != (trial != normal && trial != noise && trial != stopped) ||
+            (playback_peak > 0) != rendered ||
+            (rendered ? !beats : beats != unsigned(trial == lost)) ||
+            (trial == noise && (!stop.stop_requested() || beats < 2)))
+            throw std::runtime_error("Matrix output interlock failed on trial " + std::to_string(trial));
+        playback_passband = 24000;
+        transmitted.resize(start);
+        noise_playback.reset();
+    }
+    playback_schedule_lead = saved_lead;
+    fixture_iq_rate = sample_rate;
+}
+
 void require_average_power_courtesy() {
     using namespace datapump;
     using namespace datapump::matrix;
@@ -2562,6 +2625,7 @@ int main(int argc, char* argv[]) {
         if (argc == 2 && std::string_view(argv[1]) == "--average-power") {
             require_average_power_courtesy();
             require_live_average_power();
+            require_playback_interlock();
             std::cout << "Matrix satellite courtesy PCM passed.\n";
             return 0;
         }
@@ -3094,6 +3158,7 @@ int main(int argc, char* argv[]) {
         require_noise_playback();
         require_average_power_courtesy();
         require_live_average_power();
+        require_playback_interlock();
         std::cout << "Matrix audio round-trip and RX passband admission passed on fixture provider.\n";
         return 0;
     } catch (const std::exception& error) {

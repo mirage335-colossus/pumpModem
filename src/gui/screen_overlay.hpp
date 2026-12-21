@@ -46,7 +46,7 @@ inline OverlayDefinition satellite_map_overlay_definition() {
     back.placement={.left=8,.top=24,.width=150,.height=30};back.instance=2;
     Control place{Kind::choice,Field::satellite_place};
     place.scope=ScreenScope::matrix;place.label="Station";
-    place.help="Use an approximate city centre at zero height. Refine the coordinates and height on the Satellite tab.";
+    place.help="Use an approximate city centre and terrain height. Refine the coordinates and height on the Satellite tab.";
     place.placement={.left=733,.top=24,.width=200,.height=30};place.instance=3;
     Control peer{Kind::choice,Field::satellite_peer};
     peer.scope=ScreenScope::matrix;peer.label="Simulated destination";
@@ -71,10 +71,14 @@ inline OverlayDefinition satellite_map_overlay_definition() {
     filter.scope=ScreenScope::matrix;filter.label="Filter locations";filter.hide_label=true;
     filter.help="Type part of a city, region or country. Quick picks searches worldwide. Clear the text to reset.";
     filter.byte_limit=128;
-    filter.placement={.left=168,.top=57,.width=280,.height=24};filter.instance=11;
+    filter.placement={.left=168,.top=57,.width=165,.height=24};filter.instance=11;
     Control matches{Kind::label,Field::satellite_matches};
     matches.scope=ScreenScope::matrix;matches.purpose=ControlPurpose::presentation;
-    matches.placement={.left=458,.top=57,.width=200,.height=24};matches.instance=12;
+    matches.placement={.left=338,.top=57,.width=174,.height=24};matches.instance=12;matches.font_size=12;
+    Control satellites{Kind::choice,Field::satellite_map_filter};
+    satellites.scope=ScreenScope::matrix;satellites.label="Satellites on map";satellites.hide_label=true;
+    satellites.help="Show linear SSB transponders or include receive-only targets. Listening and target selection stay unchanged.";
+    satellites.placement={.left=515,.top=57,.width=158,.height=24};satellites.instance=13;
     Control clocks{Kind::label,Field::satellite_utc};
     clocks.scope=ScreenScope::matrix;clocks.purpose=ControlPurpose::presentation;
     clocks.placement={.top=57,.right=8,.width=510,.height=24,.anchor_right=true};clocks.instance=7;
@@ -83,7 +87,7 @@ inline OverlayDefinition satellite_map_overlay_definition() {
     history.horizontal_scrollbar=true;history.label="Simulation map history";
     history.help="Move to the right end to follow the latest map. Reviewing earlier times leaves the receiver running.";
     history.placement={.left=8,.right=8,.bottom=7,.height=21,.anchor_bottom=true};history.instance=8;
-    view.controls={map,back,area,country,region,place,peer,filter_label,filter,matches,clocks,history};
+    view.controls={map,back,area,country,region,place,peer,filter_label,filter,matches,satellites,clocks,history};
     return view;
 }
 }

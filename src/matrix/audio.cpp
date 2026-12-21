@@ -1016,7 +1016,8 @@ private:
 
 void listen(const Profile& profile, const Crypto& key, const Search& requested,
             std::string_view device, const Update& update, const AudioReady& ready,
-            std::stop_token stop, const Observe& observe, const audio::CaptureMonitor& capture_observer) {
+            std::stop_token stop, const Observe& observe, const audio::CaptureMonitor& capture_observer,
+            bool exclusive_audio) {
     profile.validate();
     auto search = requested;
     search.validate(profile.iq_rate());
@@ -1194,6 +1195,7 @@ void listen(const Profile& profile, const Crypto& key, const Search& requested,
     };
     try {
         audio::Options capture_options;
+        capture_options.exclusive=exclusive_audio;
         capture_options.capture_monitor=observe_capture;
         if (profile.wide_eme_capture) capture_options.resampling_band = audio::ResamplingBand::wide_audio;
         const bool use_utc = profile.address_mode == AddressMode::utc;
@@ -1297,13 +1299,76 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
 }
 
 namespace {
+// One owner per public transmission, including calibrated routes which
+// delegate to direct playback. Release immediately after drain or abort,
+// before a scope observer or lookahead worker can delay shutdown.
+class PlaybackGate {
+    bool armed_ = false, finished_ = false;
+    void finish() {
+        if (!std::exchange(finished_, true) && power.finish) power.finish();
+    }
+    void cleanup() noexcept {
+        try { finish(); } catch (...) { /* Preserve the initiating failure. */ }
+    }
+public:
+    const TransmitPower& power;
+    explicit PlaybackGate(const TransmitPower& setting) : power(setting) {}
+    PlaybackGate(const PlaybackGate&) = delete;
+    ~PlaybackGate() { cleanup(); }
+
+    void ready(const Profile& profile, std::size_t helper_lead, std::stop_token stop) {
+        if (!power.ready) return;
+        if (armed_) throw Error("Matrix audio output was reopened during transmission.");
+        if (profile.address_mode == AddressMode::utc && audio::minimum_lead_seconds() == 0.) {
+            // Raw PCM providers wait synchronously for the opening. Approach
+            // it unkeyed. The actual calendar and reservation are selected
+            // after readiness, since manual keying may take much longer.
+            using namespace std::chrono;
+            const auto target = time_point_cast<nanoseconds>(system_clock::now()) +
+                nanoseconds(helper_lead * profile.iq_sample_period_ns()) + milliseconds(500);
+            auto delay = utc_data_start_at_or_after(target, profile) - target;
+            while (delay > nanoseconds::zero() && !stop.stop_requested()) {
+                const auto step = std::min(delay, duration_cast<nanoseconds>(milliseconds(20)));
+                execution::sleep_for(step);
+                delay -= step;
+            }
+        }
+        if (stop.stop_requested() || !power.ready(stop) || stop.stop_requested())
+            throw Error("Matrix transmitter did not confirm readiness.");
+        armed_ = true;
+    }
+
+    template<class Render, class Format>
+    void play(std::string_view device, Render&& render, std::stop_token stop, Format&& format, double gain) {
+        if ((power.ready || power.heartbeat || power.finish) &&
+            !(power.ready && power.heartbeat && power.finish))
+            throw Error("Matrix playback interlock is incomplete.");
+        try {
+            audio::playback(audio_sample_rate, std::string(device), [&](std::span<float> output) {
+                if (power.ready && !armed_) throw Error("Matrix audio output is not ready.");
+                const auto count = render(output);
+                // Check just before returning PCM. A stalled renderer or
+                // observer must not send a stale block after losing control.
+                if (count && power.heartbeat && (stop.stop_requested() || !power.heartbeat()))
+                    throw Error("Matrix transmitter lost readiness during playback.");
+                return count;
+            }, stop, std::forward<Format>(format), gain, audio::ChannelMode::left_mono);
+        } catch (...) {
+            cleanup();
+            throw;
+        }
+        finish();
+    }
+};
+
 void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
                      std::span<const std::uint16_t> payloads, std::string_view device,
                      float amplitude, std::stop_token stop, const Observe& observe, const ObserveTone& observe_tone,
                      const PlaybackProgress& observe_progress, double playback_gain,
                      unsigned inter_message_quiet_slots, bool noise, const ObservePlaybackFhss& observe_fhss,
-                     const std::optional<CarrierSettings>& carrier = {}, bool calibrated = false,
-                     TransmitPower courtesy = {}) {
+                     const std::optional<CarrierSettings>& carrier, bool calibrated,
+                     PlaybackGate& gate) {
+    const auto& courtesy = gate.power;
     profile.validate();
     const bool use_utc = profile.address_mode == AddressMode::utc;
     if (!noise) {
@@ -1381,7 +1446,7 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
     std::size_t word_index = 0;
     std::size_t word_cursor = 0;
     detail::PlaybackPower playback(courtesy, audio_sample_rate);
-    audio::playback(audio_sample_rate, std::string(device),
+    gate.play(device,
         [&](std::span<float> output) {
             if (stop.stop_requested()) return std::size_t{0};
             if (!monitor) throw Error("Matrix audio playback did not report its negotiated format");
@@ -1460,13 +1525,14 @@ void transmit_direct(const Profile& profile, const Crypto& key, std::uint64_t or
             if (format.logical_rate != audio_sample_rate ||
                 low_edge < 175 || format.usable_passband_hz < high_edge)
                 throw Error("Selected audio device cannot pass the configured Matrix transmit band");
+            gate.ready(profile, 0, stop);
             if (use_utc)
                 schedule_utc_transmission(profile, noise ? nullptr : &key, noise ? 1 : payloads.size(), 0, stop,
                                           prepare, reservation_owner);
             if (playback_carrier && format.usable_passband_hz < playback_carrier->high_hz())
                 throw Error("Selected audio device cannot pass the configured Matrix carrier band");
             if (use_utc) publish_schedule();
-        }, playback_gain, audio::ChannelMode::left_mono);
+        }, playback_gain);
     if (monitor) monitor->finish();
 }
 }
@@ -1477,9 +1543,10 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               const PlaybackProgress& observe_progress, double playback_gain, unsigned inter_message_quiet_slots,
               const ObservePlaybackFhss& observe_fhss, const std::optional<CarrierSettings>& carrier,
               TransmitPower courtesy) {
+    PlaybackGate gate(courtesy);
     transmit_direct(profile, key, ordinal, payloads, device, amplitude, stop, observe,
                     observe_tone, observe_progress, playback_gain, inter_message_quiet_slots, false, observe_fhss,
-                    carrier, false, courtesy);
+                    carrier, false, gate);
 }
 
 namespace {
@@ -1582,7 +1649,8 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
                          const RadioPower& power, RadioDriveReport& report, std::stop_token stop,
                          const Observe& observe, const ObserveTone& observe_tone, const PlaybackProgress& observe_progress,
                          double playback_gain, unsigned inter_message_quiet_slots, bool noise,
-                         const ObservePlaybackFhss& observe_fhss, TransmitPower courtesy) {
+                         const ObservePlaybackFhss& observe_fhss, PlaybackGate& gate) {
+    const auto& courtesy = gate.power;
     profile.validate();
     report = {};
     report.calibrated_pep_watts = power.calibrated_pep_watts;
@@ -1637,7 +1705,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         transmit_direct(profile, key, ordinal, noise ? std::span<const std::uint16_t>{} : payloads, device,
                         static_cast<float>(std::sqrt(power.fsk_watts / power.calibrated_pep_watts)),
                         stop, observe, observe_tone, observe_progress, playback_gain, inter_message_quiet_slots,
-                        noise, observe_fhss, carrier, true, courtesy);
+                        noise, observe_fhss, carrier, true, gate);
         report.supported = true;
         return;
     }
@@ -1671,7 +1739,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         report.status = "Modeled constant-envelope Matrix Sub9 FSK fits the calibrated PEP reference.";
         transmit_direct(profile, key, ordinal, noise ? std::span<const std::uint16_t>{} : payloads,
                         device, static_cast<float>(peak), stop, observe, observe_tone,
-                        observe_progress, playback_gain, inter_message_quiet_slots, noise, observe_fhss, {}, false, courtesy);
+                        observe_progress, playback_gain, inter_message_quiet_slots, noise, observe_fhss, {}, false, gate);
         report.supported = true;
         return;
     }
@@ -1715,7 +1783,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
         report.supported = true;
         transmit_direct(profile, key, ordinal, noise ? std::span<const std::uint16_t>{} : payloads,
                         device, static_cast<float>(peak), stop, observe, observe_tone,
-                        observe_progress, playback_gain, inter_message_quiet_slots, noise, observe_fhss, {}, false, courtesy);
+                        observe_progress, playback_gain, inter_message_quiet_slots, noise, observe_fhss, {}, false, gate);
         return;
     }
     const double cover_ratio = power.cover_watts / power.fsk_watts;
@@ -2006,7 +2074,7 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
     const double phase_step = 2 * std::numbers::pi * profile.transmit_audio_center_hz() / audio_sample_rate;
     const double drive = std::sqrt(.5) / std::sqrt(power.calibrated_pep_watts);
     detail::PlaybackPower playback(courtesy, profile.iq_rate_hz());
-    audio::playback(audio_sample_rate, std::string(device),
+    gate.play(device,
         [&](std::span<float> output) {
             if (!monitor) throw Error("Matrix audio playback did not report its negotiated format");
             std::size_t produced = 0;
@@ -2100,12 +2168,13 @@ void transmit_calibrated(const Profile& profile, const Crypto& key, std::uint64_
                 report.status = "Selected audio output cannot pass the configured Matrix transmit band.";
                 throw Error(report.status);
             }
+            gate.ready(profile, helper_lead, stop);
             if (use_utc) {
                 schedule_utc_transmission(profile, noise ? nullptr : &key, payloads.size(), helper_lead, stop, prepare);
                 publish_schedule();
             }
             report.supported = true;
-        }, playback_gain, audio::ChannelMode::left_mono);
+        }, playback_gain);
     if (monitor) monitor->finish();
 }
 
@@ -2117,9 +2186,10 @@ void transmit(const Profile& profile, const Crypto& key, std::uint64_t ordinal,
               const Observe& observe, const ObserveTone& observe_tone, const PlaybackProgress& observe_progress,
               double playback_gain, unsigned inter_message_quiet_slots, const ObservePlaybackFhss& observe_fhss,
               TransmitPower courtesy) {
+    PlaybackGate gate(courtesy);
     transmit_calibrated(profile, key, ordinal, payloads, device, power, report, stop, observe,
                         observe_tone, observe_progress, playback_gain, inter_message_quiet_slots, false, observe_fhss,
-                        courtesy);
+                        gate);
 }
 
 void transmit_noise(const Profile& profile, std::string_view device, float amplitude,
@@ -2128,12 +2198,13 @@ void transmit_noise(const Profile& profile, std::string_view device, float ampli
                     const PlaybackProgress& observe_progress, double playback_gain,
                     const ObservePlaybackFhss& observe_fhss, const std::optional<CarrierSettings>& carrier,
                     TransmitPower courtesy) {
+    PlaybackGate gate(courtesy);
     if (!stop.stop_possible()) throw Error("Matrix noise transmission needs a stop control");
     if (stop.stop_requested()) return;
     profile.validate();
     if (!power) {
         transmit_direct(profile, Crypto::temporary(), 0, {}, device, amplitude, stop, observe, observe_tone,
-                        observe_progress, playback_gain, 0, true, observe_fhss, carrier, false, courtesy);
+                        observe_progress, playback_gain, 0, true, observe_fhss, carrier, false, gate);
         return;
     }
     auto calibrated = *power;
@@ -2144,7 +2215,7 @@ void transmit_noise(const Profile& profile, std::string_view device, float ampli
         const auto key = Crypto::temporary();
         const std::array first{detail::noise_word(key, 0)};
         transmit_calibrated(profile, key, 0, first, device, calibrated, report, stop, observe, observe_tone,
-                            observe_progress, playback_gain, 0, true, observe_fhss, courtesy);
+                            observe_progress, playback_gain, 0, true, observe_fhss, gate);
         return;
     }
 
@@ -2163,7 +2234,7 @@ void transmit_noise(const Profile& profile, std::string_view device, float ampli
     // source and monitor derive random words from the absolute index.
     const std::vector<std::uint16_t> words(count);
     transmit_calibrated(profile, key, 0, words, device, calibrated, report, stop, observe, observe_tone,
-                        observe_progress, playback_gain, 0, true, observe_fhss, courtesy);
+                        observe_progress, playback_gain, 0, true, observe_fhss, gate);
 }
 
 } // namespace datapump::matrix

@@ -1,4 +1,5 @@
 #include "datapump/satellite/detector.hpp"
+#include "datapump/satellite/traffic.hpp"
 #include "datapump/legacy/ftx.hpp"
 #include <ft8/decode.h>
 #include <ft8/encode.h>
@@ -68,6 +69,7 @@ void decode(bool ft4,int fs,double slope,const char* message="CQ K1ABC FN42",boo
     const auto kind=ft4?satellite::Detection::ft4:satellite::Detection::ft8;
     auto it=std::find_if(events.begin(),events.end(),[&](auto e){return e.kind==kind;});
     check(it!=events.end(),"FT decode missing");
+    check(it->text==message,"decoded FT text missing or changed");
     double midpoint=1+(ft4?5.04:12.64)/2;
     check(std::abs(it->utc-(epoch+midpoint))<.35,"FT timestamp is not waveform midpoint");
     check(std::abs(it->audio_hz-(1200+slope*midpoint))<15,"FT audio frequency not restored");
@@ -219,6 +221,74 @@ void independent_capture(bool ft4) {
     }
     check(hits>=3,"independent WSJT-X capture lost FT decodes");
 }
+void observed_ft4(const std::filesystem::path& measurements) {
+    // A complete captured JO-97 candidate slot, with no synthetic lead or tail.
+    const auto path=measurements/"261221_032322.wav";
+    std::ifstream in(path,std::ios::binary);
+    check(bool(in)&&std::filesystem::file_size(path)==180044,"live FT4 fixture unavailable");
+    in.seekg(44);
+    std::vector<float> pcm;
+    unsigned char pair[2];
+    while(in.read(reinterpret_cast<char*>(pair),2))
+        pcm.push_back(static_cast<std::int16_t>(pair[0]|(unsigned(pair[1])<<8))/32768.f);
+    for(const auto slope:{0.,-10.713}) {
+        satellite::Detector detector;
+        int hits=0;
+        for(std::size_t i=0;i<pcm.size();i+=6000)
+            for(const auto& event:detector.push(std::span<const float>(pcm).subspan(i,6000),
+                    12000,1797823402.5+double(i)/12000,slope)) {
+                if(event.kind==satellite::Detection::power)continue;
+                check(event.kind==satellite::Detection::ft4&&event.qth&&
+                      event.text=="CQ AI4LL EM97"&&
+                      event.qth->latitude_deg==37.5&&event.qth->longitude_deg==-81.&&
+                      std::abs(event.utc-1797823406.33)<.15&&std::abs(event.audio_hz-2117)<10,
+                      "live FT4 timing, frequency or grid");
+                ++hits;
+            }
+        check(hits==1,"live FT4 missing or duplicated");
+    }
+    for(const auto& mode:satellite::catalog())if(mode.norad==43803) {
+        for(double base:{145856560.,145858000.}) {
+            const double tone=base-satellite::listening_center_hz(mode)+1550;
+            check(tone>450&&tone+3*20.8334<2550,"JO-97 listening dial misses an FT4 channel");
+        }
+    }
+}
+void observed_rs44(const std::filesystem::path& measurements) {
+    // This retained raw slot contains one repeated CQ. Match the same
+    // affine virtual-dial correction used by the live monitor. No decoded
+    // text, tone position or transmission timing is supplied to the DSP.
+    const auto path=measurements/"261221_044800.wav";
+    std::ifstream in(path,std::ios::binary);
+    check(bool(in)&&std::filesystem::file_size(path)==180044,"RS-44 FT4 fixture unavailable");
+    in.seekg(44);
+    std::vector<float> pcm;
+    unsigned char pair[2];
+    while(in.read(reinterpret_cast<char*>(pair),2))
+        pcm.push_back(static_cast<std::int16_t>(pair[0]|(unsigned(pair[1])<<8))/32768.f);
+    constexpr double epoch=1797828480., fs=12000.;
+    for(double correction_rate:{0.,15.}) {
+        satellite::Detector detector;
+        unsigned hits=0;
+        for(std::size_t i=0;i<pcm.size();) {
+            const auto n=std::min<std::size_t>(1000,pcm.size()-i);
+            const auto elapsed=double(i)/fs;
+            for(const auto& event:detector.push(std::span<const float>(pcm).subspan(i,n),
+                int(fs),epoch+elapsed,0,correction_rate*(elapsed-3.75),correction_rate)) {
+                if(event.kind!=satellite::Detection::ft4||event.text!="CQ WM6Y DM13")continue;
+                ++hits;
+                check(event.qth&&event.qth->latitude_deg==33.5&&event.qth->longitude_deg==-117.,
+                      "RS-44 decoded grid");
+                check(std::abs(event.utc-(epoch+2.984))<.2,"RS-44 decoded time");
+                if(correction_rate)
+                    check(event.track&&std::abs(event.track->drift_hz_s)<.5,
+                          "RS-44 corrected residual drift");
+            }
+            i+=n;
+        }
+        check(hits==(correction_rate?1u:0u),"RS-44 virtual correction regression");
+    }
+}
 void bank_rollover() {
     auto burst=signal(true,8000,0);
     std::vector<float> pcm(29*8000);
@@ -250,8 +320,10 @@ void timed_api() {
     check(count==2,"timed API reset did not restart sample clock");
 }
 }
-int main() {
+int main(int argc,char** argv) {
     try {
+        const auto measurements=argc>1?std::filesystem::path(argv[1]):
+            std::filesystem::path(__FILE__).parent_path().parent_path()/"_ref/satellite/Astra-6.3/measurements";
         sync_tile_boundary();power_and_reset();spectrum_history();timed_api();decode(true,48000,-12);decode(false,8000,8);
         decode(true,8000,0,"CQ K1ABC FN42",true,false); // Free text can resemble a standard grid.
         decode(false,8000,0,"K1ABC W9XYZ RR73",false,false);
@@ -263,7 +335,8 @@ int main() {
         residual_drift(false,-8.4,-10,1945.52,0,0,true,-8);
         residual_drift(false,0,-12,1500,0,3,false);
         residual_drift(true,0,-5,1500,1,0,false);
-        virtual_dial();independent_capture(true);independent_capture(false);bank_rollover();
+        virtual_dial();observed_ft4(measurements);observed_rs44(measurements);
+        independent_capture(true);independent_capture(false);bank_rollover();
         std::cout<<"satellite detector checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

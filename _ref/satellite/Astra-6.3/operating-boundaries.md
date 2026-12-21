@@ -260,3 +260,61 @@ private confidentiality and the intent to obscure meaning require separate asses
 public waveform's legal classification and whether the optional Auxiliary
 can meet a particular identification rule remain open. The ITU provisions and operator notices require rechecking before operation.
 No blanket conclusion about all countries or all amateur satellites follows.
+
+## 21 December 2026 UTC US station update
+
+### Geographic power limits and antenna elevation
+
+The rule **originated as a geographic power exception**. In
+[FCC 81-56, 46 FR 15146, paragraphs 4–6](https://www.govinfo.gov/content/pkg/FR-1981-03-04/pdf/FR-1981-03-04.pdf#page=24),
+the FCC described relaxing the regional power ceiling for satellite use
+subject to the antenna condition. The [original §§97.421(c) and 97.422,
+46 FR 15147](https://www.govinfo.gov/content/pkg/FR-1981-03-04/pdf/FR-1981-03-04.pdf#page=25)
+explicitly referred to operation inside designated military areas.
+This is direct support for the geographic interpretation of the original
+rule. The text used the radiation pattern as the test. It did not name
+beams or exempt omnidirectional antennas by construction.
+
+The [1989 reorganization, 54 FR 25871](https://www.govinfo.gov/content/pkg/FR-1989-06-20/pdf/FR-1989-06-20.pdf#page=45)
+placed the regional 50 W rule first in §97.313(f), then described an
+exception to the authorization otherwise required, followed by the
+elevation sentence. See also the [2025 edition of Part 97](https://www.govinfo.gov/content/pkg/CFR-2025-title47-vol5/xhtml/CFR-2025-title47-vol5-part97.html).
+The [September 2023 proposed amendment, pages 9 and 29](https://www.govinfo.gov/content/pkg/FR-2023-09-29/pdf/2023-19383.pdf#page=29)
+retained this sequence. The FCC's
+[January 2026 publication, “Amateur Service in the 420-450 MHz Band” and final rule text](https://www.govinfo.gov/content/pkg/FR-2026-01-14/html/2026-00587.htm)
+discusses updating coordination contacts and correcting the US270 cross
+reference. Its rationale does not announce a new antenna restriction.
+The ordering and phrasing of the adopted sentences nevertheless matter.
+
+* The [definition of an Earth station](https://www.ecfr.gov/current/title-47/section-97.3#p-97.3(a)(16))
+  turns on location and intended space communication. It does not require
+  a directional antenna.
+* In [§97.313(f)](https://www.ecfr.gov/current/title-47/section-97.313#p-97.313(f))
+  the Earth-station and telecommand-station power and antenna sentences
+  come first. The geographic cross-reference occurs in the following
+  sentence governing other stations. The text does not expressly limit the
+  antenna sentence to high gain, a particular antenna design, operation
+  above 50 W, or the US270 areas.
+* [US270, table 1](https://www.ecfr.gov/current/title-47/section-2.106#p-2.106(c)(270)(i))
+  includes Texas west of 104° W and a circle of radius 200 km around
+  31°25′ N, 100°24′ W. Cedar Park is east of that meridian and about
+  268 km from the circle's center by great-circle distance. The separate
+  33 cm White Sands provision in §97.313(g) does not settle a 70 cm
+  question.
+
+Azimuthally omnidirectional describes horizontal coverage. A vertical
+can still have a strong lobe near the horizon in elevation. Neither an
+assumed 0 dBi link gain nor a satellite at high elevation supplies the
+installed antenna's lower half-power elevation. The history weighs
+against assuming an intentional nationwide expansion. The changed
+operative wording weighs against promising that the old geographic
+scope still controls. I found no subsequent FCC interpretation resolving
+this point for low-power omnidirectional operation. This is a
+conservative field decision in the face of that uncertainty, not an FCC
+ruling or an application-wide transmission interlock.
+
+Check the current [47 CFR §97.313(f)](https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97/subpart-D/section-97.313) alongside the earlier edition above. The [January 2026 Federal Register publication](https://www.govinfo.gov/content/pkg/FR-2026-01-14/html/2026-00587.htm) includes a 435–438 MHz Earth-station provision and a criterion for the transmitting antenna's lower half-power point to be more than 10° above the horizon. A prediction putting the **spacecraft** above 10° cannot establish the **antenna pattern** criterion. The text does not give a specific low-power exemption from that sentence. Check the applicable text, antenna pattern and installation before treating an ordinary fixed vertical as suitable. For the field investigation the 70 cm vertical was used for reception and the 2 m uplink selected for an attended test. This is a station-specific operating choice. There is no new software ban based on a satellite name.
+
+[§97.209](https://www.ecfr.gov/current/title-47/chapter-I/subchapter-D/part-97/subpart-C/section-97.209) lists 144–146 and 435–438 MHz, among others. The published uplink of [AO-7 Mode B](https://www.amsat.org/two-way-satellites/ao-7/) is near **432.15 MHz**, outside that listed UHF segment. Do not infer authority for that uplink from the existence of a frequency plan. The Mode A 2 m input and 10 m output are the relevant combination here. Both modes remain protected by automatic average-power courtesy. It reduces the contribution to a shared linear relay and cannot establish permission, peak loading, or the operating mode in sunlight.
+
+For [FO-29](https://www.amsat.org/ans-081-amsat-news-service-bulletins/) the operator guidance identifies CW and SSB. Avoid targeting it with FT4, FT8, PSK or Matrix digital signals. Genuine keyed Morse CW is a separate case. Confirm activity, keep the downlink below the beacon and take account of a half-duplex radio's inability to observe its own signal. A [JARL forecast](https://www.jarl.org/Japanese/3_Fuji/fuji3-202210.htm) of continuous sunlight beginning around December 19 is not a guarantee of active service.

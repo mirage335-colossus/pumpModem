@@ -132,6 +132,9 @@ void courtesy() {
         const auto p=orbit.at(t,{});
         const Site overhead{p->latitude_deg,p->longitude_deg,0};
         const auto self=courtesy_overlap(i,0,orbits,overhead,5,t,t);
+        if(modes[i].receive_only())
+            check(!courtesy_overlap(i,145900000,orbits,overhead,5,t,t),
+                  "beacon-only target acquired a fictitious uplink");
         if(sensitive)check(self.has_value(),"sensitive target itself was ignored");
         else if(i!=0)check(!self,"unaffected isolated target triggered courtesy");
     }

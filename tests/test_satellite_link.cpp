@@ -1,5 +1,6 @@
 #include "../src/gui/matrix/satellite_link.hpp"
 #include "datapump/matrix/message.hpp"
+#include "datapump/satellite/uplink.hpp"
 
 #include <algorithm>
 #include <array>
@@ -118,6 +119,23 @@ void amplification() {
     const auto link=satellite_link(rs,p,p,{1});
     const auto& r=link.relay;
     const auto payload=transponder(rs);
+    for(const int id:{62391,27607,25544}) {
+        auto beacon=mode(id);
+        for(bool nominal_uplink:{false,true}) {
+            if(nominal_uplink)beacon.uplink_hz=rs.uplink_hz;
+            const auto unavailable=transponder(beacon);
+            check(unavailable.shared_watts==0&&!std::isfinite(unavailable.gain_db())&&
+                  !std::isfinite(unavailable.target_eirp_dbw(beacon,p.range_km))&&
+                  !std::isfinite(payload.target_eirp_dbw(beacon,p.range_km))&&
+                  uplink_watts(beacon,p,40,0)==0,"receive-only helper fabricated a transmit path");
+            check(!std::isfinite(relay_budget(beacon,p,p,{0,payload}).cn0_db_hz),
+                  "receive-only helper fabricated a relay budget");
+        }
+    }
+    auto no_uplink=rs;
+    no_uplink.uplink_hz=0;
+    check(!std::isfinite(transponder(no_uplink).gain_db())&&uplink_watts(no_uplink,p,40,0)==0,
+          "missing uplink fabricated a transmit path");
     check(std::abs(r.spacecraft_input_dbm-(30-r.uplink_loss_db))<1e-9&&
           std::abs(r.ground_input_dbm-(30-r.uplink_loss_db+payload.gain_db()-r.downlink_loss_db))<1e-9&&
           std::abs(r.carrier_eirp_dbw+30-r.spacecraft_input_dbm-payload.gain_db())<1e-9,
@@ -184,6 +202,25 @@ void planning() {
           satellite_airtime(p,train.size(),0,2,137)==p.word_offset(137,train.size()+2)/double(p.iq_rate_hz()),
           "acquisition and quiet slots must be counted exactly once");
 }
+void receive_only_targets() {
+    const auto overhead=path(800,65);
+    for(const int id:{62391,27607,25544}) {
+        const auto& beacon=mode(id);
+        check(beacon.receive_only(),"target must be receive-only");
+        const auto noise=noise_budget(beacon,65.);
+        check(std::isfinite(noise.ground_system_kelvin)&&noise.ground_system_kelvin>0&&
+              std::isnan(noise.spacecraft_system_kelvin),"receive-only target has only a downlink noise budget");
+        for(const double offset:{0.,145900000.,-290000000.}) {
+            const auto quote=satellite_link(beacon,overhead,overhead,
+                {40,20,0,satellite::NoiseEnvironment::quiet,true},offset);
+            check(!quote.plan.fits&&!quote.ten_seconds&&!quote.effective_watts&&
+                  !std::isfinite(quote.cn0_db_hz)&&!quote.inputs.carrier_hz,
+                  "receive-only mode produced a transmit link");
+            check(!std::isfinite(satellite_cn0(beacon,overhead,overhead,{})),
+                  "receive-only mode produced a two-hop budget");
+        }
+    }
+}
 void waveform_tradeoff() {
     const auto& rs=mode(44909);
     const auto el=satellite::builtin_elements().at(rs.norad);
@@ -220,6 +257,7 @@ int main() {
         thermal();
         amplification();
         planning();
+        receive_only_targets();
         waveform_tradeoff();
         std::cout<<"Satellite link checks passed\n";
         return 0;

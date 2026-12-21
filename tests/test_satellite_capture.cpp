@@ -17,7 +17,8 @@ void check(bool ok,const char* text) {
 namespace datapump::audio {
 void capture(std::uint32_t requested,const std::string& device,const CaptureCallback& chunk,
              std::stop_token stop,StreamFormatCallback format,Options options) {
-    check(requested==48000&&device=="test"&&!stop.stop_requested(),"capture arguments");
+    check(requested==48000&&!stop.stop_requested(),"capture arguments");
+    check(device==(options.exclusive?"hw:CARD=CODEC,DEV=0":"test"),"wrong direct/shared capture policy");
     check(options.capture_rate_mode==CaptureRateMode::native,"native capture");
     check(options.minimum_hardware_rate==8000&&options.maximum_hardware_rate==192000,"rate bounds");
     check(bool(options.capture_discontinuity),"gap callback");
@@ -51,6 +52,9 @@ int main() {
             "segment 48000","pcm 48000","segment 0","segment 44100","pcm 44100","segment 0"
         };
         check(events==expected,"segment lifecycle");
+        events.clear();
+        capture_satellite("hw:CARD=CODEC,DEV=0",observer,ready,{},true);
+        check(events==expected,"paired USB capture changed segment lifecycle");
         events.clear();scenario=Scenario::failure;
         try {capture_satellite("test",observer,ready,{});throw std::logic_error("expected failure");}
         catch(const Error&) {}

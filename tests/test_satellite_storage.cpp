@@ -1,10 +1,13 @@
 #include "datapump/satellite/storage.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -280,10 +283,92 @@ void exercise() {
     require_error([&] { save_predictions(tmp.path, p, 1700000000.0); },
                   "Orphan adjustment accepted");
 }
+
+void relay_persistence() {
+    TemporaryDirectory tmp;
+    const auto& mode = catalog()[1];
+    const auto elements = builtin_elements().at(mode.norad);
+    const Orbit orbit(elements.line1, elements.line2);
+    const Site site{30.5129, -97.8187, 0};
+    constexpr double c = 299792.458;
+    constexpr double peaks[]{1800031720., 1800074765., 1800115950.,
+                             1800159000., 1800205740.};
+    RelayTracking live;
+    for (int pass = 0; pass < 5; ++pass) {
+        for (int k = 0; k < 9; ++k) {
+            const double t = peaks[pass] - 80 + k * 20;
+            const auto kind = k % 2 ? Detection::ft4 : Detection::ft8;
+            const double h = RelayTracking::half_interval(kind);
+            const Adjustment shift{5, 0, t};
+            const auto a = adjusted_position(orbit, t-h, site, shift);
+            const auto b = adjusted_position(orbit, t+h, site, shift);
+            require(a && b, "Missing fixture geometry");
+            const double drift = -mode.downlink_hz * (b->range_rate_km_s-a->range_rate_km_s)/(2*h*c);
+            Detection event{kind, t, 900.+120*k, 0};
+            event.track = FrequencyTrack{drift + .01*std::sin(t), .06, 20, 4,
+                                         static_cast<unsigned>(pass*10+k+1)};
+            live.observe(orbit, site, mode, 5, event, 0);
+        }
+        live.advance(peaks[pass]+3000);
+    }
+    const double now = peaks[4]+3000;
+    require(live.correction(now).has_value(), "Fixture did not validate live");
+    Predictions p;
+    p.elements.emplace(mode.norad, elements);
+    p.site = site;
+    const auto key = std::pair{mode.norad, static_cast<std::int64_t>(mode.downlink_hz)};
+    p.relay_observations[key] = live.observations();
+    const auto file = save_predictions(tmp.path, p, now);
+    const auto loaded = load_latest(tmp.path);
+    require(loaded.relay_observations.at(key).size() == p.relay_observations.at(key).size() &&
+            loaded.adjustments.empty(), "Relay evidence did not round trip independently");
+    RelayTracking replay;
+    replay.seed(orbit, site, mode, 5, loaded.relay_observations.at(key), now);
+    require(replay.correction(now) && replay.correction(now)->shift_seconds == 5,
+            "Restored evidence did not pass independent validation");
+    replay.seed(orbit, site, mode, 5, loaded.relay_observations.at(key), now + 8*86400.);
+    require(!replay.correction(now + 8*86400.), "Expired relay evidence restored");
+    auto incomplete = loaded.relay_observations.at(key);
+    incomplete.erase(std::remove_if(incomplete.begin(), incomplete.end(),
+        [&](const auto& r) { return r.utc > peaks[3]+500; }), incomplete.end());
+    replay.seed(orbit, site, mode, 5, incomplete, now);
+    require(!replay.correction(now), "Single holdout restored a correction");
+
+    auto invalid = p;
+    invalid.relay_observations[key][0].rf_drift_hz_s = std::numeric_limits<double>::quiet_NaN();
+    require_error([&] { save_predictions(tmp.path, invalid, now); }, "Nonfinite relay saved");
+    invalid = p;
+    invalid.relay_observations[key][0].caller = 0;
+    require_error([&] { save_predictions(tmp.path, invalid, now); }, "Unknown relay caller saved");
+    invalid = p;
+    invalid.relay_observations[{mode.norad, 1}] = invalid.relay_observations.at(key);
+    require_error([&] { save_predictions(tmp.path, invalid, now); }, "Unknown relay mode saved");
+    invalid = p;
+    invalid.relay_observations[key].resize(289, invalid.relay_observations[key].back());
+    require_error([&] { save_predictions(tmp.path, invalid, now); }, "Excess relay samples saved");
+
+    std::ifstream input(file);
+    const std::string original{std::istreambuf_iterator<char>(input), {}};
+    const auto ctx = original.find("RELAYCTX ");
+    require(ctx != original.npos, "Missing relay context");
+    for (const auto& marker : {elements.line1, std::string("SITE "), std::string("RADIUS 5")}) {
+        auto corrupt = original;
+        const auto pos = corrupt.find(marker, ctx);
+        require(pos != corrupt.npos, "Missing bound relay context");
+        corrupt[pos] = corrupt[pos] == 'X' ? 'Y' : 'X';
+        {
+            std::ofstream bad(tmp.path / "2099-01-01-00_00.satpred");
+            bad << corrupt;
+        }
+        const auto fallback = load_latest(tmp.path);
+        require(!fallback.warnings.empty() && fallback.relay_observations.contains(key),
+                "Changed relay context was not rejected");
+    }
+}
 } // namespace
 
 int main() {
-    try { paths(); mixed_beacons(); radii(); exercise(); }
+    try { paths(); mixed_beacons(); radii(); exercise(); relay_persistence(); }
     catch (const std::exception& e) {
         std::cerr << "Satellite storage test failed: " << e.what() << '\n';
         return 1;

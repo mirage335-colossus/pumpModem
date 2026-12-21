@@ -20,6 +20,32 @@ void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 void scan() {
+    const auto modes=catalog();
+    const auto to=std::ranges::find(modes,44881,&Mode::norad);
+    check(to!=modes.end()&&follow_beacon_hz(*to,29.99)==145910000&&
+          follow_beacon_hz(*to,30)==145890000&&follow_beacon_hz(*to,60)==145910000,
+          "TO-108 did not visit both reported carriers");
+    for(const double rf:{145910000.,145890000.}) {
+        for(double delta=-4850;delta<=4850;delta+=250) {
+            bool covered=false;
+            for(int k=0;k<40;++k)
+                covered|=std::abs(scan_beacon_hz(*to,40.*k)-rf-delta)<1000;
+            check(covered&&nearest_beacon_hz(*to,rf+delta)==rf,"secondary scan skipped a Doppler tile");
+        }
+    }
+    for(const auto& mode:catalog())if(mode.fm_only) {
+        const double nominal=scan_center_hz(mode,0);
+        check(nominal==mode.downlink_hz&&scan_center_hz(mode,39)==nominal&&
+              scan_center_hz(mode,40)!=nominal,"FM channel dwell");
+        std::vector<double> fm;
+        for(int k=0;k<100;++k)fm.push_back(scan_center_hz(mode,40.*k));
+        for(double shift:{-30e-6,-15e-6,0.,15e-6,30e-6})
+            check(std::ranges::any_of(fm,[&](double hz) {
+                return std::abs(hz-mode.downlink_hz*(1+shift))<1000;
+            }),"FM scan missed Doppler interval");
+        check(scan_center_hz(mode,std::numeric_limits<double>::quiet_NaN())==0&&
+              scan_beacon_hz(mode,0)==0,"FM scan invented a beacon");
+    }
     Mode m{44909, "RS-44", 145965000, 435640000, 60000, true, beacon, ""};
     auto first = scan_center_hz(m, 0);
     check(first == beacon, "first beacon dwell");

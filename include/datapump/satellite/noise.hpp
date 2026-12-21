@@ -67,7 +67,7 @@ inline double altitude(const Mode& mode,double km) {
 inline NoiseBudget noise_budget(const Mode& mode,double downlink_elevation_deg,
                                double altitude_km=0,
                                NoiseEnvironment environment=NoiseEnvironment::typical) {
-    if(!(mode.uplink_hz>0&&mode.downlink_hz>0&&std::isfinite(downlink_elevation_deg))) {
+    if(!((mode.receive_only()||mode.uplink_hz>0)&&mode.downlink_hz>0&&std::isfinite(downlink_elevation_deg))) {
         const double bad=std::numeric_limits<double>::quiet_NaN();
         return {bad,bad,bad,bad};
     }
@@ -89,6 +89,11 @@ inline NoiseBudget noise_budget(const Mode& mode,double downlink_elevation_deg,
                                   terrestrial*scale;
     result.ground_receiver_kelvin=receiver_noise_kelvin(4.,1.);
     result.ground_system_kelvin=result.ground_antenna_kelvin+result.ground_receiver_kelvin;
+    if(mode.receive_only()) {
+        // A receive-only target has no modeled linear uplink receiver.
+        result.spacecraft_system_kelvin=std::numeric_limits<double>::quiet_NaN();
+        return result;
+    }
     // An isotropic LEO antenna sees an altitude-dependent Earth solid angle.
     // GEO uses an Earth-pointing payload beam. The footprint noise is an
     // independent scenario and must not inherit the listener's local setting.
@@ -134,7 +139,7 @@ inline RelayBudget relay_budget(const Mode& mode,const Position& up,const Positi
                                 NoiseEnvironment environment=NoiseEnvironment::typical,
                                 SpacecraftState health={}) {
     RelayBudget result;
-    if(!health.relay||!(health.available>0))return result;
+    if(mode.receive_only()||!health.relay||!(health.available>0))return result;
     result.noise=noise_budget(mode,down.elevation_deg,down.altitude_km,environment);
     if(!(up.elevation_deg>0&&down.elevation_deg>0&&up.range_km>0&&down.range_km>0&&
          mode.uplink_hz>0&&mode.downlink_hz>0&&

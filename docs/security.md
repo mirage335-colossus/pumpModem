@@ -10,6 +10,42 @@ are specific to each maintained service. See [Matrix](#matrix-messages),
 Robust Modem has been retired. Its historical security limits are recorded
 below and in the [retirement record](robust-retirement.md).
 
+## Offline native operation
+
+The desktop application and command-line tools have no IP client, updater,
+radio daemon or listener. The Linux GUI, CLI and audio entropy helper install
+a synchronized [kernel filter](../src/native_offline.cpp) at entry, close
+inherited non-Unix and listening sockets and fail closed if setup fails.
+It admits local Unix IPC for desktop, audio and private helper channels.
+It denies creation of other socket families, bind/listen/accept and
+asynchronous socket creation through io_uring. Threads and ordinary process
+descendants inherit the restriction. A [build check](../cmake/NativeOffline.cmake)
+also checks application sources for network APIs. Other platforms have
+the source check without the Linux kernel enforcement.
+
+Linux can require local administrator permission for a serial ACL or an
+explicit Fast/Legacy clock operation. Before setting irreversible
+[no_new_privs](https://man7.org/linux/man-pages/man2/PR_SET_NO_NEW_PRIVS.2const.html)
+the GUI starts an unprivileged [local helper](../src/gui/local_access.cpp)
+on anonymous pipes. This child discards other descriptors. It accepts
+fixed operations and numeric fields, never an operator command, path,
+arbitrary UID or shell. On a permission error the serial operation verifies
+the character device and IC-7100 A USB identity, pins the inode, and invokes
+`sudo -n` with the system `setfacl` for the invoking UID only. It rechecks
+identity, limits repeated failures and leaves sudo policy unchanged.
+It grants no permission on other USB devices. An inherited Linux
+`no_new_privs` restriction precludes this route. No credential is requested
+or stored by Data Pump.
+
+The local helper and system sudo policy evaluation are outside the GUI's
+kernel filter. Neither helper protocol supplies a network destination.
+Use local-only authentication and logging, a local display/audio server
+and local storage on an isolated station. Administrator-configured remote
+PAM, mounts or forwarding by another local process cannot be ruled out by
+the application's socket filter. The filter does not constrain arbitrary
+code loaded before the native entry point. The separately distributed
+browser host and development tools have their own execution environments.
+
 ## Received-content presentation
 
 The shared receive presentation policy restricts bytes before text reaches the

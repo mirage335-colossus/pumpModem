@@ -1,5 +1,6 @@
 #include "datapump/satellite/detector.hpp"
 #include "datapump/legacy/ftx.hpp"
+#include "satellite_cw.hpp"
 
 #include <algorithm>
 #include <array>
@@ -358,6 +359,12 @@ struct Detector::Impl {
                   }
                   Detection event{kind,origin+double(mid)/rate,config.carrier_hz+offsets[static_cast<std::size_t>(mid)],
                               std::numeric_limits<double>::quiet_NaN(),qth};
+                  // Preserve decoded text for display only. The decoder may
+                  // also return a descriptive placeholder for an unsupported
+                  // frame type, which is not an over-the-air message.
+                  if(!text.empty()&&text.size()<=37&&text!="[unsupported format]"&&
+                     std::all_of(text.begin(),text.end(),[](unsigned char c){return c>=32&&c<=126;}))
+                      event.text=std::string(text);
                   if(owner.already_seen(event))return;
                   if(const auto fit=fit_track(received,offsets,start_sample,config,text,standard_grid)) {
                       event.track=fit->track;event.audio_hz=fit->frequency;
@@ -380,6 +387,7 @@ struct Detector::Impl {
     Spectrum spectrum;
     std::array<std::unique_ptr<Bank>,2> banks;
     bool banks_started=false;
+    std::unique_ptr<detail::BeaconCw> cw;
     std::deque<Detection> recent;
     std::vector<Detection>* output=nullptr;
     int input_rate=0;
@@ -388,9 +396,10 @@ struct Detector::Impl {
     void reset() {
         input_rate=0;input_count=0;mix_phase=0;banks_started=false;analytic.reset();spectrum.reset();recent.clear();
         for(auto& bank:banks)bank.reset();
+        cw.reset();
     }
     bool already_seen(const Detection& d) const {
-        return std::any_of(recent.begin(),recent.end(),[&](auto old) {
+        return std::any_of(recent.begin(),recent.end(),[&](const auto& old) {
             return old.kind==d.kind&&std::abs(old.utc-d.utc)<1.0&&std::abs(old.audio_hz-d.audio_hz)<20.;
         });
     }
@@ -399,9 +408,9 @@ struct Detector::Impl {
         if(already_seen(d))return;
         recent.push_back(d);
         if(recent.size()>256)recent.pop_front();
-        if(output&&output->size()<256)output->push_back(d);
+        if(output&&output->size()<256)output->push_back(std::move(d));
     }
-    void sample(float x,std::int64_t index,double slope,double offset,double offset_rate,double offset_epoch) {
+    void sample(float x,std::int64_t index,double slope,double offset,double offset_rate,double offset_epoch,double beacon_audio_hz) {
         const double t=epoch+double(index)/rate;
         std::complex<float> z;
         if(!analytic.push(x,z))return;
@@ -413,7 +422,9 @@ struct Detector::Impl {
         mix_phase=std::remainder(mix_phase+tau*(shift+.5*offset_rate/rate)/rate,tau);
         std::vector<Detection> power;
         spectrum.push(z,at,slope,power);
-        for(auto d:power)emit(d);
+        if(cw)cw->push(z,at,beacon_audio_hz+slope*(at-offset_epoch),power);
+        for(auto& d:power)emit(std::move(d));
+        if(cw)return;
         // Alternate overlapping 30-second decoders. Each corrects a separate
         // interval around its midpoint so that baseband stays near its origin.
         if(!banks_started) {
@@ -434,21 +445,22 @@ Detector::Detector():impl_(std::make_unique<Impl>()){}
 Detector::~Detector()=default;
 void Detector::reset(){impl_->reset();}
 std::vector<SpectrumRow> Detector::take_spectrum(){return impl_->spectrum.take_rows();}
-std::vector<Detection> Detector::push(std::span<const float> samples,int sample_rate,double first_utc,double slope_hz_s,double offset_hz,double offset_rate_hz_s) {
+std::vector<Detection> Detector::push(std::span<const float> samples,int sample_rate,double first_utc,double slope_hz_s,double offset_hz,double offset_rate_hz_s,double beacon_audio_hz) {
     std::vector<Detection> out;
-    if(sample_rate<rate||sample_rate>192000||!std::isfinite(first_utc)||!std::isfinite(slope_hz_s)||std::abs(slope_hz_s)>1000||
+    if(!std::isfinite(beacon_audio_hz)||std::abs(beacon_audio_hz)>4000||sample_rate<rate||sample_rate>192000||!std::isfinite(first_utc)||!std::isfinite(slope_hz_s)||std::abs(slope_hz_s)>1000||
        !std::isfinite(offset_hz)||std::abs(offset_hz)>=4000||
        !std::isfinite(offset_rate_hz_s)||std::abs(offset_rate_hz_s)>2000) {
         impl_->reset();return out;
     }
     if(samples.empty())return out;
     const double expected=impl_->epoch+double(impl_->input_count)/sample_rate;
-    if(impl_->input_rate!=sample_rate||std::abs(first_utc-expected)>std::max(.001,2./sample_rate)) {
+    if(bool(impl_->cw)!=(beacon_audio_hz!=0)||impl_->input_rate!=sample_rate||std::abs(first_utc-expected)>std::max(.001,2./sample_rate)) {
         impl_->reset();impl_->input_rate=sample_rate;impl_->epoch=first_utc;impl_->resampler.reset(sample_rate);
     }
+    if(beacon_audio_hz!=0&&!impl_->cw)impl_->cw=std::make_unique<detail::BeaconCw>();
     impl_->output=&out;
     for(float x:samples) {
-        impl_->resampler.push(x,[&](float value,std::int64_t index){impl_->sample(value,index,slope_hz_s,offset_hz,offset_rate_hz_s,first_utc);});
+        impl_->resampler.push(x,[&](float value,std::int64_t index){impl_->sample(value,index,slope_hz_s,offset_hz,offset_rate_hz_s,first_utc,beacon_audio_hz);});
         ++impl_->input_count;
     }
     impl_->output=nullptr;

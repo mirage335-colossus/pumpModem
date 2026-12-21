@@ -54,6 +54,9 @@ public:
     // Physical capture/playback or an imminent live-audio reservation. Native
     // simulations, previews and simulation suites leave the device available.
     bool using_device() const;
+    // No value outside direct control. An empty value reserves audio while
+    // the radio is unavailable and must never select the default device.
+    std::optional<std::string> radio_audio() const;
     void edit(ui::Field, std::string);
     void preset_transmit_power(std::string);
     void suggest_fec_channel();

@@ -193,6 +193,22 @@ void physical_scenarios() {
         const auto windows=predict_common_passes(o,site,site,t-330,660);
         require(!windows.empty(),"missing overhead path");
         const SatelliteOpportunity op{i,windows.front(),0,{},0};
+        if(m.receive_only()) {
+            for(const auto schedule:{SatelliteSchedule::simulated,SatelliteSchedule::conditional})
+                for(const double offset:{0.,145900000.,-290000000.}) {
+                    auto beacon=op;
+                    beacon.offset=offset;
+                    for(const bool automatic:{false,true}) {
+                        const SatelliteSettings settings{40,20,0,NoiseEnvironment::quiet,automatic};
+                        const auto result=assess_transfer(o,beacon,site,site,settings,t-330,1,1,0,schedule);
+                        require(!result.transfer&&!result.sensitivity_deficit_db&&
+                                !plan_transfer(o,beacon,site,site,settings,t-330,1,1,0,schedule)&&
+                                satellite_pass_watts(o,beacon,site,settings,t-330)==0,
+                                "beacon-only mode entered transmission planning");
+                    }
+                }
+            continue;
+        }
         SatelliteSettings settings{i==2?.01:.1,i==2?36.:16.,8};
         const auto live=plan_transfer(o,op,site,site,settings,t-330,1,1,0,SatelliteSchedule::conditional);
         if(i==3) {

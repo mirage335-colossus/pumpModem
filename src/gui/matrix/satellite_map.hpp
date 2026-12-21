@@ -1,6 +1,7 @@
 #pragma once
 #include "../bitmap.hpp"
 #include "datapump/satellite/orbit.hpp"
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -14,6 +15,10 @@ struct MapSatellite {
     int evidence=0; // 0 unconfirmed, 1 power, 2 decoded FT4/FT8
     std::vector<satellite::Site> track;
 };
+// Sample only the path ahead of the displayed instant, including the
+// satellite's current position. The projector may apply time-dependent fits.
+std::vector<satellite::Site> future_track(double utc,double period_seconds,
+    const std::function<std::optional<satellite::Position>(double)>& project);
 // Snapshots use geodetic coordinates. Footprints show geometric horizon
 // coverage on a spherical Earth and do not include terrain or link margins.
 // A five-mile location uses the point marker. Larger radii show a geographic

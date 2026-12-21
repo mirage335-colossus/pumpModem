@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace datapump::satellite {
@@ -28,7 +29,7 @@ struct FrequencyTrack {
 // Evidence describes audio, not an identification of a spacecraft. The caller
 // must associate it with the actual dial, sideband, time and predicted RF.
 struct Detection {
-    enum Kind { power, ft4, ft8 };
+    enum Kind { power, ft4, ft8, cw };
     Kind kind;
     // UTC Unix seconds at the spectral window center or estimated FT burst midpoint.
     double utc;
@@ -41,6 +42,8 @@ struct Detection {
     std::optional<Site> qth{};
     // Missing when the waveform, sender, time coverage or fit is ambiguous.
     std::optional<FrequencyTrack> track{};
+    // Bounded, printable over-the-air text. CW is an unverified transcription.
+    std::string text{};
 };
 
 // Single DSP-owner object. push() accepts contiguous, mono real audio at
@@ -51,6 +54,8 @@ struct Detection {
 // use the resulting virtual audio frequencies. Offsets must be less than
 // 4 kHz in magnitude at the start of a call. Reset on every retune,
 // sideband, device, sample clock or site change. A gap/rate change also resets.
+// Set beacon_audio_hz to the expected virtual CW carrier at first_utc to
+// run a dedicated beacon search in place of FT decoding. Zero disables CW.
 // No RF, device access or network operations are performed here.
 class Detector {
 public:
@@ -64,7 +69,8 @@ public:
     std::vector<SpectrumRow> take_spectrum();
     std::vector<Detection> push(std::span<const float> samples, int sample_rate,
                                 double first_utc, double slope_hz_s,
-                                double offset_hz=0, double offset_rate_hz_s=0);
+                                double offset_hz=0, double offset_rate_hz_s=0,
+                                double beacon_audio_hz=0);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

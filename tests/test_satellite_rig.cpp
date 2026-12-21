@@ -6,7 +6,9 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -18,6 +20,7 @@ void check(bool ok, const char* message) {
 class FakeCiv final : public CivTransport {
 public:
     bool opened = false, reject_unselected = false, corrupt_readback = false, timeout = false;
+    bool blank_frequency = false, blank_mode = false, keep_blank = false, reject_vfo = false;
     bool recall_band_mode = false, reject_power = false, ignore_power = false;
     std::array<Bytes,5> power{Bytes{0,0x70},Bytes{0,0x80},Bytes{0,0x90},Bytes{1,0x80},Bytes{1,0x60}};
     int band() const {
@@ -28,13 +31,21 @@ public:
     std::uint8_t split = 0, keyed = 0;
     std::array<Bytes,2> mode{Bytes{1,1,3},Bytes{5,0,1}};
     std::array<Bytes,2> freq{Bytes{0,0x40,0x07,0x14,0},Bytes{0,0,0x52,0x46,1}};
+    std::map<unsigned,Bytes> audio{
+        {0x22,{0}}, {0x40,{0}}, {0x41,{0}}, {0x46,{0}}, {0x48,{0}},
+        {3,{0x34}}, {0x83,{0}}, {0x84,{0}},
+        {0x85,{1,0x28}}, {0x89,{1,0x28}}, {0x91,{3}}};
+    bool ignore_audio = false, wrong_tx = false, lost_key_ack = false, held_ptt = false;
+    Bytes po_meter{0,0}, alc_meter{0,0x38};
+    bool unsupported_po=false, unsupported_alc=false, slow_meters=false;
+    std::uint8_t rit = 0;
     int opens = 0;
     std::function<void()> on_close;
     std::vector<Bytes> commands;
     bool reads_only() const {
         return std::all_of(commands.begin(), commands.end(), [](const Bytes& cmd) {
-            return cmd == Bytes{0x0f} || cmd == Bytes{0x1c,0} || cmd == Bytes{0x14,0x0a} ||
-                (cmd.size() == 2 && (cmd[0] == 0x25 || cmd[0] == 0x26));
+            return cmd==Bytes{0x21,1} || cmd==Bytes{0x1c,3} || (cmd[0] == 0x1a && cmd.size() == (cmd[1] == 3 ? 2 : 4)) || cmd == Bytes{0x0f} || cmd == Bytes{0x1c,0} || cmd == Bytes{0x14,0x0a} ||
+                (cmd.size() == 2 && (cmd[0] == 0x25 || cmd[0] == 0x26 || cmd[0] == 0x16));
         });
     }
     bool open(std::string&) override { opened = true; ++opens; return true; }
@@ -42,7 +53,7 @@ public:
         if (opened && on_close) on_close();
         opened = false; input.clear();
     }
-    bool write(std::span<const std::uint8_t> frame, Deadline) override {
+    bool write(std::span<const std::uint8_t> frame, Deadline deadline) override {
         check(opened, "write to closed transport");
         check(frame.size() >= 6 && frame[0] == 0xfe && frame[1] == 0xfe &&
               frame[2] == 0x88 && frame[3] == 0xe0 && frame.back() == 0xfd, "invalid CI-V frame");
@@ -53,9 +64,41 @@ public:
         const Bytes broadcast{0xfe,0xfe,0x00,0x88,0x00,0x01,0xfd};
         input.insert(input.end(), broadcast.begin(), broadcast.end());
         if (timeout) return true;
+        if(cmd.size()==2&&cmd[0]==0x15&&slow_meters) {
+            std::this_thread::sleep_until(deadline);return true;
+        }
         Bytes reply;
         auto ack = [&] { reply = {0xfb}; };
-        if (cmd == Bytes{0x07,0xb0}) {
+        if(cmd==Bytes{0x15,0x11}||cmd==Bytes{0x15,0x13}) {
+            if(cmd[1]==0x11?unsupported_po:unsupported_alc)reply={0xfa};
+            else {reply=cmd;const auto& value=cmd[1]==0x11?po_meter:alc_meter;reply.insert(reply.end(),value.begin(),value.end());}
+        } else if (cmd == Bytes{0x1c,3}) {
+            reply=cmd;
+            const auto& tx=freq[split==1&&!wrong_tx?1:0];
+            reply.insert(reply.end(),tx.begin(),tx.end());
+        } else if(cmd==Bytes{0x1c,0,1}||cmd==Bytes{0x1c,0,0}) {
+            if(cmd.back()||!held_ptt)keyed=cmd.back();
+            if(cmd.back()&&lost_key_ack)return true;
+            ack();
+        } else if(cmd==Bytes{0x21,1})reply={0x21,1,rit};
+        else if(cmd==Bytes{0x21,1,0}||cmd==Bytes{0x21,1,1}) {rit=cmd[2];ack();}
+        else if (cmd[0] == 0x1a || cmd[0] == 0x16) {
+            const Bytes key(cmd.begin(),cmd.begin() + (cmd[0] == 0x16 || cmd[1] == 3 ? 2 : 4));
+            auto& value = audio.at(key.back());
+            if (cmd == key) {
+                reply = cmd;
+                reply.insert(reply.end(),value.begin(),value.end());
+            } else {
+                if (!ignore_audio) value.assign(cmd.begin()+key.size(),cmd.end());
+                ack();
+            }
+        } else if (cmd == Bytes{0x07}) {
+            if (reject_vfo) reply={0xfa};
+            else {
+                if (!keep_blank) {blank_frequency=false;blank_mode=false;}
+                ack();
+            }
+        } else if (cmd == Bytes{0x07,0xb0}) {
             std::swap(freq[0],freq[1]);std::swap(mode[0],mode[1]);ack();
         } else if (cmd == Bytes{0x14,0x0a}) {
             reply={0x14,0x0a};
@@ -63,7 +106,8 @@ public:
         } else if (cmd.size()==4&&cmd[0]==0x14&&cmd[1]==0x0a) {
             if (reject_power)reply={0xfa};
             else {if(!ignore_power)power[band()]={cmd[2],cmd[3]};ack();}
-        } else if (cmd == Bytes{0x0f, 0} || cmd == Bytes{0x0f, 1}) {
+        } else if (cmd == Bytes{0x0f, 0} || cmd == Bytes{0x0f, 1} ||
+                   cmd == Bytes{0x0f, 0x10} || cmd == Bytes{0x0f, 0x11} || cmd == Bytes{0x0f, 0x12}) {
             split = cmd[1]; ack();
         } else if (cmd == Bytes{0x0f}) {
             reply = {0x0f, split};
@@ -77,7 +121,7 @@ public:
             }
         } else if (cmd[0] == 0x26 && cmd.size() == 2 && cmd[1] <= 1) {
             reply = {0x26, cmd[1]};
-            const auto& value = mode[cmd[1]];
+            const auto value = cmd[1] == 0 && blank_mode ? Bytes{0xff} : mode[cmd[1]];
             reply.insert(reply.end(), value.begin(), value.end());
         } else if (cmd[0] == 0x25 && cmd.size() == 7 && cmd[1] <= 1) {
             if (recall_band_mode && cmd.back() != freq[cmd[1]].back()) mode[cmd[1]] = {5,0,3};
@@ -85,6 +129,7 @@ public:
         } else if (cmd[0] == 0x25 && cmd.size() == 2 && cmd[1] <= 1) {
             reply = {0x25, cmd[1]};
             auto f = freq[cmd[1]];
+            if (blank_frequency && cmd[1] == 0) f = {0xff};
             if (corrupt_readback && cmd[1] == 0) f = {0,0,0,0,0};
             reply.insert(reply.end(), f.begin(), f.end());
         } else {
@@ -104,6 +149,195 @@ private:
     std::deque<std::uint8_t> input;
 };
 
+void blank_memory_vfo() {
+    const RigPlan plan{435612123,145965123,true,false};
+    const Bytes select_vfo{0x07};
+    const auto selections=[&](const FakeCiv& f) {
+        return std::count(f.commands.begin(),f.commands.end(),select_vfo);
+    };
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        const auto freq=f->freq;const auto mode=f->mode;const auto split=f->split;
+        f->blank_frequency=f->blank_mode=true;
+        Rig rig(std::move(t));
+        check(rig.tune(plan).empty()&&selections(*f)==1,"blank memory did not select VFO once");
+        check(rig.release().empty()&&f->freq==freq&&f->mode==mode&&f->split==split&&
+              !f->blank_frequency&&selections(*f)==1,"VFO snapshot was not restored");
+    }
+    for(int failure=0;failure<5;++failure) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        f->blank_frequency=f->blank_mode=true;
+        if(failure==0)f->blank_mode=false;
+        if(failure==1){f->blank_frequency=false;f->mode[0]={0xff};}
+        if(failure==2){f->blank_frequency=false;f->freq[0]={0xff,0,0,0,0};}
+        if(failure==3)f->keyed=1;
+        if(failure==4)f->timeout=true;
+        Rig rig(std::move(t));
+        check(!rig.tune(plan).empty()&&selections(*f)==0&&f->reads_only(),
+              "ambiguous blank memory or TX permitted VFO selection");
+    }
+    for(bool reject:{false,true}) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        f->blank_frequency=f->blank_mode=true;
+        f->keep_blank=!reject;f->reject_vfo=reject;
+        Rig rig(std::move(t));
+        check(!rig.tune(plan).empty()&&selections(*f)==1,"failed VFO selection accepted");
+        f->commands.clear();
+        check(!rig.tune(plan).empty()&&f->commands.empty()&&!rig.release().empty(),
+              "uncertain VFO selection retried or reported restored");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        check(rig.tune(plan).empty(),"active session fixture");
+        f->blank_frequency=f->blank_mode=true;f->commands.clear();
+        check(!rig.tune(plan,true).empty()&&selections(*f)==0&&f->reads_only(),
+              "active session selected VFO after an operator change");
+    }
+}
+void data_profile() {
+    const RigPlan survey{145965000,0,false,true}, split{145965000,435115000,true,false};
+    {
+        auto t=std::make_unique<FakeCiv>(); auto* f=t.get();
+        Rig rig(std::move(t));
+        auto moving=split;
+        check(rig.tune(moving).empty() && rig.usb_mod_level()==128,"split modulation readout");
+        using namespace std::chrono_literals;
+        const auto start=std::chrono::steady_clock::now();
+        std::this_thread::sleep_until(start+2500ms);
+        moving.rx_dial_hz+=20;
+        check(rig.tune(moving).empty(),"first Doppler retune");
+        f->audio[0x89]={0,0x44};f->commands.clear();
+        std::this_thread::sleep_until(start+5050ms);
+        moving.rx_dial_hz+=20;
+        check(!rig.tune(moving).empty()&&f->reads_only()&&!rig.usb_mod_level(),
+              "Doppler retuning masked an operator USB MOD change");
+    }
+    for(bool tx:{false,true}) {
+        auto t=std::make_unique<FakeCiv>(); auto* f=t.get();
+        f->rit=1;f->audio[3]={0x16};f->audio[0x83]={1};f->audio[0x84]={1};f->audio[0x85]={0,0};f->audio[0x91]={1};
+        f->audio[0x22]={1};f->audio[0x40]={1};f->audio[tx?0x41:0x48]={1};f->audio[0x46]={1};
+        const auto before=f->audio;
+        const auto modes=f->mode;
+        Rig rig(std::move(t));
+        check(rig.tune(tx?split:survey).empty(),"USB audio setup");
+        for(auto id:{0x22,0x40,0x41,0x48})check(f->audio.at(id)==Bytes{0},"receive DSP left enabled");
+        check(f->audio.at(0x46)==Bytes{std::uint8_t(tx?0:1)},"VOX was not disabled only for split");
+        check(!f->rit&&f->mode[0]==Bytes({1,1,1})&&f->mode[1]==(tx?Bytes{0,1,1}:modes[1])&&
+            f->audio.at(3)==Bytes{0x34}&&f->audio.at(0x83)==Bytes{0}&&f->audio.at(0x84)==Bytes{0}&&
+            f->audio.at(0x85)==Bytes({1,0x28})&&f->audio.at(0x91)==Bytes{std::uint8_t(tx?3:1)}&&
+            f->audio.at(0x89)==before.at(0x89),"wrong USB-D/LSB-D, AF, squelch, or modulation");
+        if(!tx)for(const auto& cmd:f->commands)
+            check(cmd.size()<4||cmd[0]!=0x1a||(cmd[3]!=0x91&&cmd[3]!=0x89),
+                "survey touched TX input");
+        check(rig.release().empty()&&f->rit&&f->mode==modes&&f->audio==before,"USB audio settings not returned");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        Rig rig(std::move(t));
+        check(rig.tune(survey).empty(),"survey DSP fixture");
+        f->audio[0x41]={1};f->commands.clear();
+        check(!rig.tune(survey,true).empty()&&f->reads_only()&&f->audio.at(0x41)==Bytes{1},
+              "external notch change ignored or overwritten");
+    }
+    for(int failure=0;failure<6;++failure) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        Rig rig(std::move(t));
+        const auto initial=f->freq;const auto modes=f->mode;
+        if(failure==0){f->audio[3]={0x10};f->ignore_audio=true;}
+        if(failure==1)f->audio[3]={0x2a};
+        if(failure==2)f->audio[0x89]={0,0};
+        if(failure==3)f->audio[0x84]={2};
+        if(failure==5)f->wrong_tx=true;
+        if(failure==4) {
+            check(rig.tune(split).empty(),"failed profile handoff fixture");
+            f->audio[0x91]={1};f->commands.clear();
+            check(!rig.tune(split,true).empty()&&f->reads_only(),"external USB source change overwritten");
+        } else {
+            check(!rig.tune(split).empty(),"unverified USB audio accepted");
+            if(failure!=0)check(f->freq==initial&&f->mode==modes&&!f->split,
+                    "known setup failure left a changed dial or split");
+        }
+    }
+}
+void explicit_keying() {
+    const RigPlan plan{435612123,145965123,true,false,.5};
+    const auto keys=[](const FakeCiv& f) {
+        return std::count(f.commands.begin(),f.commands.end(),Bytes{0x1c,0,1});
+    };
+    for(int condition=0;condition<7;++condition) {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        Rig rig(std::move(t));
+        check(rig.tune(plan).empty()&&keys(*f)==0,"passive setup keyed");
+        const auto original=f->freq;
+        if(condition==1)f->audio[0x46]={1};
+        if(condition==2)f->keyed=1;
+        if(condition==3)f->audio[0x91]={1};
+        if(condition==4)f->power[3]={0,4};
+        if(condition==5)f->lost_key_ack=true;
+        if(condition==6)f->freq[1][0]^=1;
+        const auto result=rig.key_transmit();
+        if(condition==0) {
+            bool active=false;
+            check(result.empty()&&keys(*f)==1&&f->keyed==1&&rig.transmit_state(active).empty()&&active,
+                  "explicit verified PTT did not key");
+            auto meters=rig.transmit_meters();
+            check(meters.forward==0&&meters.alc==38,"raw meters lost zero or valid ALC");
+            f->unsupported_alc=true;
+            meters=rig.transmit_meters();
+            check(meters.forward==0&&!meters.alc,"partial unsupported meter lost independent value");
+            f->unsupported_po=true;
+            meters=rig.transmit_meters();
+            check(!meters.forward&&!meters.alc&&f->keyed,"unsupported meter altered TX");
+            f->unsupported_alc=f->unsupported_po=false;
+            f->po_meter={0};f->alc_meter={2,0x60};
+            meters=rig.transmit_meters();
+            check(!meters.forward&&!meters.alc,"partial or out-of-range meter accepted");
+            f->slow_meters=true;
+            const auto before=std::chrono::steady_clock::now();
+            meters=rig.transmit_meters(std::chrono::milliseconds(25));
+            check(!meters.forward&&!meters.alc&&std::chrono::steady_clock::now()-before<std::chrono::milliseconds(250),
+                  "optional meters exceeded their shared short budget");
+            f->slow_meters=false;
+            check(rig.finish_transmit().empty()&&!f->keyed,"PTT did not return RX");
+            check(rig.release().empty(),"keyed session did not restore");
+        } else if(condition==5) {
+            check(!result.empty()&&keys(*f)==1&&!f->keyed,"uncertain key left TX active");
+            check(!rig.key_transmit().empty()&&keys(*f)==1,"uncertain TX was retried");
+        } else {
+            check(!result.empty()&&keys(*f)==0,"invalid preflight keyed");
+            check(f->freq==original||(condition==6&&f->freq[0]==original[0]),"key preflight changed a dial");
+        }
+        f->keyed=0;f->audio[0x46]={0};
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        Rig rig(std::move(t));
+        check(rig.tune(plan).empty(),"final authorization fixture");
+        const auto configured=f->freq;
+        int called=0;
+        check(!rig.key_transmit([&] {
+            ++called;
+            check(f->freq==configured,"final authorization preceded VFO restoration");
+            return false;
+        }).empty()&&called==1&&keys(*f)==0&&!f->keyed,
+              "cancelled final authorization keyed");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        Rig rig(std::move(t));
+        check(rig.tune(plan).empty()&&rig.key_transmit().empty(),"shutdown fixture");
+        check(rig.release(false).empty()&&!f->keyed,"release(false) retained owned CI-V PTT");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();
+        Rig rig(std::move(t));
+        check(rig.tune(plan).empty(),"manual fixture");
+        f->keyed=1;f->held_ptt=true;
+        check(!rig.finish_transmit(true).empty()&&f->keyed==1&&keys(*f)==0,
+              "held external PTT falsely reported RX");
+        f->keyed=0;
+    }
+}
 void controlled_power() {
     const RigPlan plan{435612123,145965123,true,false,2.};
     const auto writes_power=[](const Bytes& cmd){return cmd.size()==4&&cmd[0]==0x14;};
@@ -189,6 +423,21 @@ void controlled_power() {
 }
 void handoff() {
     const RigPlan split{435612123,145965123,true,false}, survey{145965000,0,false,true};
+    // CI-V 0F can report simplex, DUP- or DUP+. A real IC-7100 on
+    // a 147.320 MHz FM repeater returned 12 instead of split off.
+    for (auto initial : {0x10,0x11,0x12}) {
+        auto transport=std::make_unique<FakeCiv>();
+        auto* fake=transport.get();
+        fake->split=initial;
+        fake->freq[0]={0,0,0x32,0x47,1};
+        fake->mode[0]={5,0,3};
+        const auto freq=fake->freq,mode=fake->mode;
+        Rig rig(std::move(transport));
+        check(rig.tune(survey).empty()&&(fake->split==0||fake->split==0x10)&&
+              fake->mode[0][0]==1&&fake->freq[1]==freq[1],"repeater to survey handoff");
+        check(rig.tune({145964590,0,false,true},true).empty()&&rig.release().empty()&&
+              fake->split==initial&&fake->mode==mode&&fake->freq==freq,"repeater state not restored");
+    }
     {
         auto transport = std::make_unique<FakeCiv>();
         auto* fake = transport.get();
@@ -223,7 +472,7 @@ void handoff() {
         check(!fake->opened && fake->split == survey_only && fake->freq == initial_freq &&
               fake->mode == initial_mode, "did not restore original dials, modes, DATA, filters and split");
         if (survey_only) for (const auto& cmd : fake->commands) {
-            check(cmd.size() <= 2 || cmd[1] == 0, "receive-only wrote the unselected VFO");
+            check(cmd[0] == 0x1a || cmd.size() <= 2 || cmd[1] == 0, "receive-only wrote the unselected VFO");
         }
         fake->commands.clear();
         check(rig.release().empty() && fake->commands.empty(), "duplicate restore");
@@ -236,7 +485,7 @@ void handoff() {
         fake->commands.clear();
         switch (i) {
         case 0: fake->freq[0][0] = 0x50; break; // Front panel.
-        case 1: fake->mode[1][2] = 1; break; // Same sideband, new filter.
+        case 1: fake->mode[1][2] = 2; break; // Same sideband, new filter.
         case 2: fake->split = 0; break;
         case 3: fake->keyed = 1; break;
         case 4: fake->timeout = true; break;
@@ -254,7 +503,7 @@ void handoff() {
         case 0: fake->freq[1][0] = 0x9a; break;
         case 1: fake->mode[0] = {1,1}; break;
         case 2: fake->mode[0] = {0x18,0,2}; break;
-        case 3: fake->split = 0x12; break;
+        case 3: fake->split = 0x13; break; // Undefined for the IC-7100.
         case 4: fake->keyed = 1; break;
         }
         check(!rig.tune(split).empty() && fake->reads_only(), "invalid initial state permitted writes");
@@ -273,7 +522,7 @@ void handoff() {
 int main() {
     try {
         handoff();
-        controlled_power();
+        blank_memory_vfo();data_profile();controlled_power();explicit_keying();
         {
             auto transport = std::make_unique<FakeCiv>();
             auto* fake = transport.get();
@@ -282,7 +531,8 @@ int main() {
             check(rig.tune(plan).empty(), "static setup failed");
             fake->commands.clear();
             check(rig.tune(plan,true).empty(), "static verification failed");
-            const std::vector<Bytes> reads{{0x25,0},{0x25,1},{0x0f},{0x26,0},{0x26,1}};
+            const std::vector<Bytes> reads{{0x25,0},{0x25,1},{0x0f},{0x26,0},{0x26,1},
+                {0x1a,3},{0x1a,5,0,0x83},{0x1a,5,0,0x84},{0x1a,5,0,0x85},{0x21,1},{0x16,0x22},{0x16,0x40},{0x16,0x41},{0x16,0x48},{0x16,0x46},{0x1a,5,0,0x91},{0x1a,5,0,0x89},{0x1c,3}};
             check(fake->commands == reads, "static check performed a write or omitted state");
             fake->corrupt_readback = true;
             check(!rig.tune(plan,true).empty(), "static manual retune was accepted");
@@ -298,9 +548,10 @@ int main() {
         check(rig.tune({435612123,145965123,true,false}).empty(), "split setup failed");
         const std::vector<Bytes> initial{
             {0x25,0}, {0x25,1}, {0x0f}, {0x26,0}, {0x26,1}, {0x1c,0},
-            {0x0f,0}, {0x25,0,0x23,0x21,0x61,0x35,0x04}, {0x26,0,1},
-            {0x25,1,0x23,0x51,0x96,0x45,0x01}, {0x26,1,0}, {0x0f,1},
-            {0x25,0}, {0x25,1}, {0x0f}, {0x26,0}, {0x26,1}
+            {0x0f,0}, {0x25,0,0x23,0x21,0x61,0x35,0x04}, {0x26,0,1,1,1},
+            {0x25,1,0x23,0x51,0x96,0x45,0x01}, {0x26,1,0,1,1}, {0x0f,1},
+            {0x25,0}, {0x25,1}, {0x0f}, {0x26,0}, {0x26,1},
+            {0x1a,3},{0x1a,5,0,0x83},{0x1a,5,0,0x84},{0x1a,5,0,0x85},{0x21,1},{0x16,0x22},{0x16,0x40},{0x16,0x41},{0x16,0x48},{0x16,0x46},{0x1a,5,0,0x91},{0x1a,5,0,0x89},{0x1c,0},{0x1c,3}
         };
         check(fake->commands == initial, "incorrect setup sequence or BCD");
         check(rig.tune({435612123,145965123,true,false}).empty(), "unchanged plan failed");
