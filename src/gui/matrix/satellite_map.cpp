@@ -101,17 +101,26 @@ void site_radius(std::vector<Segment>& out,Rect r,const satellite::Site& site,un
         }
     }
 }
+double footprint_pixels(Rect r,const MapSatellite& s) {
+    if(!(s.coverage_rad>0&&s.coverage_rad<=std::numbers::pi/2))return 0;
+    return s.coverage_rad*std::min((r.width-1.)/2,r.height-1.)/std::numbers::pi;
+}
 void footprint(std::vector<Segment>& out,Rect r,const MapSatellite& s) {
-    // The planner supplies usable coverage. A missing or invalid estimate
-    // must never be expanded to a geometric horizon.
-    if(!valid(s.latitude_deg,s.longitude_deg)||!std::isfinite(s.coverage_rad)||
-       s.coverage_rad<=0||s.coverage_rad>std::numbers::pi/2)return;
+    const auto extent=footprint_pixels(r,s);
+    if(!(extent>0))return;
     const auto point=circle_points(r,s.latitude_deg,s.longitude_deg,s.coverage_rad);
-    Point prev=point(0);
-    for(int i=1;i<=120;++i) {
-        const Point next=point(i*2*std::numbers::pi/120);
-        segment(out,r,prev,next,s.active?cyan:Color{178,219,202},s.enabled?.61:.18);
-        prev=next;
+    // Separate the geographic ring from tracks and coastlines. A fixed
+    // count of tiny dashes would blend into a solid stroke at small sizes.
+    const int dashes=std::clamp(int(std::round(2*std::numbers::pi*extent/10)),4,24);
+    for(const bool outline:{true,false}) {
+        Point prev=point(0);
+        for(int i=1;i<=120;++i) {
+            const Point next=point(i*2*std::numbers::pi/120);
+            if(!s.relay_off||((i-1)*dashes)%120<72)
+                segment(out,r,prev,next,outline?dark:s.active?cyan:Color{178,237,211},
+                        outline?(s.enabled?.85:.34):(s.enabled?.88:.22),outline?1.7:.9);
+            prev=next;
+        }
     }
 }
 // A compact 5 by 7 font for labels, stored as five column bitmaps.
@@ -228,13 +237,13 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
         if(req.width>16384||req.height>16384)throw std::invalid_argument("Satellite map exceeds display bounds");
         const unsigned width=std::min(d.width,req.width-d.x),height=std::min(d.height,req.height-d.y);
         const auto pins=markers(sats,r);
-        std::vector<Segment> lines;
+        std::vector<Segment> lines,rings;
         std::vector<Label> labels;
         const auto radius=site?radius_display(r,*site,radius_miles):RadiusDisplay{};
         if(r.width) {
             for(const auto& m:pins) {
                 const auto& s=sats[m.index];
-                footprint(lines,r,s);
+                footprint(rings,r,s);
                 std::optional<Point> prev;
                 for(const auto p:s.track) {
                     if(!valid(p.latitude_deg,p.longitude_deg)) {prev.reset();continue;}
@@ -294,6 +303,44 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
             for(unsigned i=0;i<width;++i)row[i]={double(block.pixels[3*i]),double(block.pixels[3*i+1]),double(block.pixels[3*i+2])};
             if(r.width&&y>=r.y&&y<r.y+r.height) {
                 for(const auto& line:lines)draw_segment(line,y,left,width,r,row);
+                auto marker=[&](Point m,Color color,bool active,bool enabled,bool station,double extent,bool backing) {
+                    // On the inline map some real service radii are smaller
+                    // than a pin. Fit the glyph inside them, never enlarge
+                    // the geographic range to accommodate the symbol.
+                    const double scale=extent>0?std::clamp((extent-1.25)/5.7,.45,1.):1.;
+                    if(std::abs(m.y-y)>11)return;
+                    for(const double ox:{-double(r.width-1),0.,double(r.width-1)}) {
+                        const double mx=m.x+ox,my=m.y;
+                        const int start=std::max({int(left),int(r.x),int(std::floor(mx-11))});
+                        const int end=std::min({int(left+width),int(r.x+r.width),int(std::ceil(mx+11))});
+                        for(int x=start;x<end;++x) {
+                            const double dx=x-mx,dy=y-my,dist=std::hypot(dx,dy);
+                            auto& p=row[x-left];
+                            const double strength=enabled||station?1.:.57;
+                            if(backing) {
+                                if(active&&(extent==0||extent>12)&&dist>8&&dist<11)
+                                    p=blend(p,cyan,strength*std::clamp(1.5-std::abs(dist-9.5),0.,1.));
+                                if(dist<8)p=blend(p,dark,strength*std::clamp(8.-dist,0.,1.));
+                                continue;
+                            }
+                            // The x and plus remain distinguishable without color.
+                            const bool cross=station?(std::abs(dx)+std::abs(dy)<5):
+                                color.r==red.r&&color.g==red.g?
+                                  (std::abs(std::abs(dx)-std::abs(dy))<std::max(.85,1.2*scale)&&dist<5.7*scale):
+                                  (std::min(std::abs(dx),std::abs(dy))<std::max(.8,1.35*scale)&&dist<5.7*scale);
+                            if(cross)p=blend(p,color,strength);
+                        }
+                    }
+                };
+                const auto satellites=[&](bool backing) {
+                    for(const bool active:{false,true})for(const auto& m:pins)
+                        if(m.active==active)marker(m.p,m.color,m.active,m.enabled,false,
+                                                  footprint_pixels(r,sats[m.index]),backing);
+                };
+                satellites(true);
+                if(site&&valid(site->latitude_deg,site->longitude_deg))
+                    marker(project(r,site->latitude_deg,site->longitude_deg),white,false,true,true,0,true);
+                for(const auto& ring:rings)draw_segment(ring,y,left,width,r,row);
                 for(const auto& l:labels) {
                     const int yy=static_cast<int>(y)-l.y;
                     if(yy<0||yy>=11)continue;
@@ -307,29 +354,7 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                         if(glyph(l.name[xx/6])[xx%6]&(1U<<gy))p=blend(p,l.station?l.color:white,.97);
                     }
                 }
-                auto marker=[&](Point m,Color color,bool active,bool enabled,bool station) {
-                    if(std::abs(m.y-y)>11)return;
-                    for(const double ox:{-double(r.width-1),0.,double(r.width-1)}) {
-                        const double mx=m.x+ox,my=m.y;
-                        const int start=std::max({int(left),int(r.x),int(std::floor(mx-11))});
-                        const int end=std::min({int(left+width),int(r.x+r.width),int(std::ceil(mx+11))});
-                        for(int x=start;x<end;++x) {
-                            const double dx=x-mx,dy=y-my,dist=std::hypot(dx,dy);
-                            auto& p=row[x-left];
-                            const double strength=enabled||station?1.:.57;
-                            if(active&&dist>8&&dist<11)p=blend(p,cyan,strength*std::clamp(1.5-std::abs(dist-9.5),0.,1.));
-                            if(dist<8)p=blend(p,dark,strength*std::clamp(8.-dist,0.,1.));
-                            // The x and plus remain distinguishable without color.
-                            const bool cross=station?(std::abs(dx)+std::abs(dy)<5):
-                                color.r==red.r&&color.g==red.g?
-                                  (std::abs(std::abs(dx)-std::abs(dy))<1.2&&dist<5.7):
-                                  ((std::abs(dx)<1.35||std::abs(dy)<1.35)&&dist<5.7);
-                            if(cross)p=blend(p,color,strength);
-                        }
-                    }
-                };
-                for(const bool active:{false,true})for(const auto& m:pins)
-                    if(m.active==active)marker(m.p,m.color,m.active,m.enabled,false);
+                satellites(false);
                 if(site&&valid(site->latitude_deg,site->longitude_deg)) {
                     const auto p=project(r,site->latitude_deg,site->longitude_deg);
                     if(radius.symbol) {
@@ -345,7 +370,7 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                             }
                         }
                     }
-                    marker(p,white,false,true,true);
+                    marker(p,white,false,true,true,0,false);
                 }
                 // Recent decoded locations are small green dots, distinct
                 // from the plus and cross used for spacecraft evidence.

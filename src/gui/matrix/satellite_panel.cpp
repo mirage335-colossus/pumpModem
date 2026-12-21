@@ -40,6 +40,15 @@ bool controlled_path(const Mode& mode,double offset,double rx_lo,double tx_lo) {
 double passband_offset(const Mode& mode,std::optional<double> custom) {
     return custom.value_or(mode.norad==43700?-150000.:0.);
 }
+double map_range(const Mode& mode,double altitude_km,SatelliteSettings budget,bool auto_courtesy,
+                 std::optional<double> offset) {
+    // A potential service area should not vanish in a simulated spin
+    // null, low battery state or outage. Keep the configured relay model,
+    // equipment and target's own courtesy rule, independent of location.
+    budget.health={};
+    if(auto_courtesy&&power_sensitive(mode))budget.courtesy=matrix::AveragePower::voice;
+    return satellite_coverage_rad(mode,altitude_km,budget,passband_offset(mode,offset));
+}
 constexpr std::array relay_controls{F::satellite_relay_gain,F::satellite_relay_noise,
     F::satellite_relay_output,F::satellite_relay_load,F::satellite_ft_uplink,F::satellite_orbit_scenario};
 bool relay_control(F field) {return std::ranges::find(relay_controls,field)!=relay_controls.end();}
@@ -1411,15 +1420,24 @@ void SatellitePanel::finish_transfer(std::string message) {
 void SatellitePanel::refresh_map(double utc) {
     forecast(utc);
     auto& list=field(F::satellite_list);list.records.clear();list.selected.clear();
+    const auto reference=settings();
     auto append_mode=[&](std::size_t i) {
         auto& e=entries_[i];const auto& m=catalog()[i];
         if(e.observed>utc+1||utc-e.observed>day)e.evidence=0;
         ui::Record row;row.id=key(i);
         row.cells.push_back({e.evidence?"+":"X",7,0,18,33,18,
             e.evidence==2?Tone::positive:e.evidence==1?Tone::caution:Tone::alert,true});
-        const std::string title=(i==active_?"> ":"")+std::string(m.name)+(e.enabled?"   ON":"   OFF");
-        row.cells.push_back({title,30,0,158,20,13,e.enabled?Tone::normal:Tone::muted,true});
-        row.cells.push_back({e.evidence?e.source+" "+local_label(*predictions_.site,e.observed,false):"Unconfirmed",195,0,-5,20,12});
+        const std::string title=(i==active_?"> ":"")+std::string(m.name)+(e.enabled?"  ON":"  OFF");
+        row.cells.push_back({title,30,0,136,20,13,e.enabled?Tone::normal:Tone::muted,true});
+        std::string detail=e.evidence?e.source+" "+local_label(*predictions_.site,e.observed,false):"Unconfirmed";
+        if(!m.receive_only()&&e.position) {
+            e.coverage_rad=map_range(m,e.position->altitude_km,reference,automatic_courtesy(),custom_offset_);
+            const auto km=6371.*e.coverage_rad;
+            const auto range=km>0?"R "+(km<1?std::string("<1"):number(km))+" km":
+                std::abs(offset(i))>=m.bandwidth_hz*.5?"Off band":"No FSK fit";
+            detail=range+" · "+detail;
+        }
+        row.cells.push_back({detail,169,0,-5,20,12});
         std::string line=predictions_.site?"Orbit unavailable":"Set station for High and 10b";
         if(e.position&&predictions_.site) {
             auto& f=forecasts_.at(m.norad);
@@ -1482,7 +1500,7 @@ void SatellitePanel::refresh_map(double utc) {
 bool SatellitePanel::MapState::same_as(const MapState& b) const {
     const auto inputs=[](const MapState& s) {
         const auto& x=s.budget;
-        return std::tie(s.radius,s.auto_courtesy,s.offset,s.rx_lo,s.tx_lo,s.held_watts,
+        return std::tie(s.radius,s.auto_courtesy,s.offset,
                         x.watts,x.gain_db,x.margin_db,x.noise,x.automatic_power,x.scenario,x.courtesy,x.relay_model);
     };
     return inputs(*this)==inputs(b)&&modes==b.modes&&adjustments==b.adjustments&&std::ranges::equal(grids,b.grids,[](Site a,Site b) {
@@ -1493,53 +1511,6 @@ void SatellitePanel::reset_history() {
     history_.clear();viewed_utc_.reset();drag_end_.reset();
     auto& control=field(F::satellite_history);
     control.enabled=false;control.scroll={};
-}
-double SatellitePanel::map_coverage(std::size_t i,double utc,const Position& up,
-                                    const MapState& state,Adjustment fit) const {
-    const auto& m=catalog()[i];
-    if(!predictions_.site||m.receive_only()||!(up.elevation_deg>=5.))return 0;
-    const auto station=*predictions_.site;
-    const auto& orbit=orbits_.at(m.norad);
-    const double x=passband_offset(m,state.offset);
-    auto budget=state.budget;
-    const bool controlled=!simulating_&&budget.automatic_power;
-    if(!(std::abs(x)<m.bandwidth_hz*.5)||
-       (controlled&&!controlled_path(m,x,state.rx_lo,state.tx_lo)))return 0;
-    if(simulating_) {
-        budget.health=spacecraft_state(orbit,m,utc,budget.scenario);
-        if(!budget.health.relay)return 0;
-    }
-    if(state.auto_courtesy&&courtesy_overlap(i,x,orbits_,station,state.radius,utc,utc+.5,fit,&state.adjustments))
-        budget.courtesy=matrix::AveragePower::voice;
-    if(state.held_watts&&state.held_watts->first==i) {
-        budget.watts=state.held_watts->second;
-        budget.automatic_power=false;
-    } else if(budget.automatic_power) {
-        // The uplink is fixed at our station. Use the remaining local pass
-        // power limit, independent of which destination is under the mouse.
-        const auto current=[&](const Pass& pass){return pass.start_utc<=utc&&utc<pass.end_utc;};
-        std::optional<Pass> pass;
-        if(const auto f=forecasts_.find(m.norad);f!=forecasts_.end()&&f->second.reference==fit) {
-            const auto& local=f->second.local;
-            const auto it=std::ranges::find_if(local,current);
-            if(it!=local.end())pass=*it;
-        }
-        if(!pass&&viewed_utc_) {
-            // The moving forecast may no longer contain the displayed pass
-            // or may have been calculated after a newer orbit fix.
-            const auto old=predict_passes(orbit,station,utc,orbit.period_seconds(),fit);
-            if(!old.empty()&&current(old.front()))pass=old.front();
-        }
-        if(!pass)return 0;
-        const SatelliteOpportunity op{i,*pass,x,fit,state.radius};
-        budget.watts=satellite_pass_watts(orbit,op,station,budget,utc);
-        if(controlled&&m.norad==43700) {
-            const double tx=m.uplink_hz+x-state.tx_lo;
-            budget.watts=ic7100_power_percent(tx,budget.watts)*ic7100_rated_watts(tx)/100.;
-        }
-        budget.automatic_power=false;
-    }
-    return satellite_coverage_rad(m,up,budget,x);
 }
 void SatellitePanel::render_map(double utc,const MapState& state) {
     map_grids_=state.grids;map_radius_=state.radius;
@@ -1558,8 +1529,12 @@ void SatellitePanel::render_map(double utc,const MapState& state) {
         const auto flags=state.modes[i];
         MapSatellite pin{std::string(m.name),p->latitude_deg,p->longitude_deg,p->altitude_km,
                          bool(flags&1),bool(flags&2),flags>>2,{}};
-        if(pin.enabled)pin.coverage_rad=map_coverage(i,utc,*p,state,
-            a!=state.adjustments.end()&&a->second.current(utc)?a->second:Adjustment{});
+        if(!m.receive_only()) {
+            pin.coverage_rad=viewed_utc_?
+                map_range(m,p->altitude_km,state.budget,state.auto_courtesy,state.offset):entries_[i].coverage_rad;
+            if(simulating_)
+                pin.relay_off=!spacecraft_state(orbit,m,utc,state.budget.scenario).relay;
+        }
         pin.track=future_track(utc,orbit.period_seconds(),project);
         pins_.push_back(std::move(pin));pin_indices_.push_back(i);
     }
@@ -1576,11 +1551,7 @@ void SatellitePanel::update_scroll() {
     control.enabled=span>0;
 }
 void SatellitePanel::update_history(double utc) {
-    MapState state{utc,predictions_.radius_miles,{},{},adjustments(),settings(),automatic_courtesy(),
-                   custom_offset_,rx_lo_,tx_lo_,{}};
-    if(active_&&transmitting_watts_)state.held_watts={{*active_,*transmitting_watts_}};
-    else if(transfer_&&utc>=transfer_->start_utc&&utc<transfer_->latest_end_utc)
-        state.held_watts={{transfer_->index,transfer_->link.effective_watts}};
+    MapState state{utc,predictions_.radius_miles,{},{},adjustments(),settings(),automatic_courtesy(),custom_offset_};
     for(std::size_t i=0;i<entries_.size();++i) {
         const auto& e=entries_[i];
         state.modes.push_back(static_cast<unsigned char>(e.enabled|((i==active_)<<1)|(e.evidence<<2)));
@@ -1622,9 +1593,9 @@ bool SatellitePanel::seek(int position,bool dragging) {
     return true;
 }
 std::string SatellitePanel::map_caption() const {
-    if(viewed_utc_)return "Map history · "+local_label(*predictions_.site,*viewed_utc_,true)+" · FSK reach from station";
-    if(simulating_)return "Following latest · rings = FSK reach from station · dots = grids (24 h)";
-    return "Rings = FSK reach from station · X none · + power / FT · dots = grids (24 h)";
+    if(viewed_utc_)return "Map history · "+local_label(*predictions_.site,*viewed_utc_,true)+" · FSK range · dashed = off";
+    if(simulating_)return "Following latest · nominal FSK range · dashed = relay off · dots = grids";
+    return "Rings = predicted FSK range · X none · + power / FT · dots = grids (24 h)";
 }
 void SatellitePanel::advance_simulation(double wall) {
     // Map playback is free-running. When receiving, the DSP worker owns

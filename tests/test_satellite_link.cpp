@@ -402,6 +402,22 @@ satellite::Site destination(double lat_deg,double lon_deg,double angle,double be
     const double z=sl*center+cl*north;
     return {std::atan2(z,std::hypot(x,y))/rad,std::atan2(y,x)/rad,0};
 }
+// Reference geometry on the same conservative auxiliary sphere used by the
+// map. Both endpoints have the same elevation and range at the outer edge.
+satellite::Position coverage_path(double altitude,double angle) {
+    constexpr double radius=6400.,rad=std::numbers::pi/180.;
+    const double r=radius+altitude;
+    const double vertical=r*std::cos(angle)-radius,horizontal=r*std::sin(angle);
+    return {0,0,altitude,0,std::atan2(vertical,horizontal)/rad,std::hypot(vertical,horizontal),0};
+}
+double coverage_limit(double altitude) {
+    constexpr double radius=6400.,e=5*std::numbers::pi/180.;
+    return std::acos(radius*std::cos(e)/(radius+altitude))-e;
+}
+bool coverage_fits(const satellite::Mode& mode,double altitude,double angle,SatelliteSettings cfg) {
+    const auto p=coverage_path(altitude,angle);
+    return p.elevation_deg>=5&&satellite_link(mode,p,p,cfg).plan.fits;
+}
 void coverage() {
     using namespace satellite;
     const auto& rs=mode(44909);
@@ -424,65 +440,88 @@ void coverage() {
     SatelliteSettings cfg{4,0,13};
     for(const auto& s:snapshots) {
         check(s.score<5,"coverage fixture missed its latitude or seam");
-        const auto local=destination(s.sub.latitude_deg,s.sub.longitude_deg,.1,1.);
-        const auto up=orbit.at(s.utc,local);
-        check(up&&up->elevation_deg>5,"coverage fixture local uplink");
-        const double radius=satellite_coverage_rad(rs,*up,cfg);
+        const double radius=satellite_coverage_rad(rs,s.sub.altitude_km,cfg);
         check(radius>0&&radius<1.,"no usable Matrix coverage");
         for(unsigned i=0;i<12;++i) {
             const double bearing=i*2*std::numbers::pi/12.;
             // Check the exact computed edge against the real WGS-84
-            // observer geometry and the same planner used for transmissions.
+            // observer geometry with both legs at the reference station.
             const auto site=destination(s.sub.latitude_deg,s.sub.longitude_deg,radius,bearing);
-            const auto down=orbit.at(s.utc,site);
-            check(down&&down->elevation_deg>=5&&satellite_link(rs,*up,*down,cfg).plan.fits,
+            const auto path=orbit.at(s.utc,site);
+            check(path&&path->elevation_deg>=5&&satellite_link(rs,*path,*path,cfg).plan.fits,
                   "coverage includes an unusable WGS-84 destination");
         }
     }
     const auto& s=snapshots[0];
-    const auto local=destination(s.sub.latitude_deg,s.sub.longitude_deg,.1,1.);
-    const auto up=*orbit.at(s.utc,local);
-    const double broad=satellite_coverage_rad(rs,up,cfg);
-    check(satellite_coverage_rad(rs,up,cfg,rs.bandwidth_hz/2)==0&&
-          satellite_coverage_rad(rs,up,cfg,NAN)==0,"off-band coverage");
-    auto below=up;
-    below.elevation_deg=4.99;
-    check(satellite_coverage_rad(rs,below,cfg)==0,"uplink below planning horizon");
-    check(satellite_coverage_rad(mode(62391),up,cfg)==0,"receive-only Matrix coverage");
+    const double altitude=s.sub.altitude_km;
+    const double broad=satellite_coverage_rad(rs,altitude,cfg);
+    check(satellite_coverage_rad(rs,altitude,cfg,rs.bandwidth_hz/2)==0&&
+          satellite_coverage_rad(rs,altitude,cfg,NAN)==0,"off-band coverage");
+    check(satellite_coverage_rad(rs,0,cfg)==0&&satellite_coverage_rad(rs,NAN,cfg)==0,
+          "invalid altitude produced coverage");
+    check(satellite_coverage_rad(mode(62391),altitude,cfg)==0,"receive-only Matrix coverage");
     auto off=cfg;
     off.health.relay=false;
-    check(satellite_coverage_rad(rs,up,off)==0,"coverage through an inactive relay");
+    check(satellite_coverage_rad(rs,altitude,off)==0,"coverage through an inactive relay");
     off=cfg;
     off.watts=0;
-    check(satellite_coverage_rad(rs,up,off)==0,"coverage without uplink power");
+    check(satellite_coverage_rad(rs,altitude,off)==0,"coverage without uplink power");
     off=cfg;
     off.watts=.000001;
     off.automatic_power=true;
-    check(satellite_coverage_rad(rs,up,off)==0,"unavailable automatic drive produced coverage");
+    check(satellite_coverage_rad(rs,altitude,off)==0,"unavailable automatic drive produced coverage");
     // A larger requested reserve must eventually limit the downlink before
     // the geometric horizon. Keep this independent of a particular FSK rate.
     bool limited=false;
     for(double margin:{20.,25.,30.}) {
         auto demanding=cfg;
         demanding.margin_db=margin;
-        const double reach=satellite_coverage_rad(rs,up,demanding);
+        const double reach=satellite_coverage_rad(rs,altitude,demanding);
         if(reach>0&&reach<broad*.9) {
             limited=true;
             const auto site=destination(s.sub.latitude_deg,s.sub.longitude_deg,reach,2.);
-            const auto down=orbit.at(s.utc,site);
-            check(down&&satellite_link(rs,up,*down,demanding).plan.fits,
+            const auto path=orbit.at(s.utc,site);
+            check(path&&satellite_link(rs,*path,*path,demanding).plan.fits,
                   "sensitivity-limited edge fails the planner");
             const auto outside=orbit.at(s.utc,destination(s.sub.latitude_deg,s.sub.longitude_deg,
                                                           (reach+broad)*.5,2.));
             check(outside&&outside->elevation_deg>=5&&
-                  !satellite_link(rs,up,*outside,demanding).plan.fits,
-                  "sensitivity-limited coverage discarded a usable outer band");
+                  !satellite_link(rs,*outside,*outside,demanding).plan.fits,
+                  "sensitivity-limited coverage includes a failing outer band");
             demanding.courtesy=matrix::AveragePower::voice;
-            check(satellite_coverage_rad(rs,up,demanding)<reach,"reduced drive did not shrink the footprint");
+            check(satellite_coverage_rad(rs,altitude,demanding)<reach,"reduced drive did not shrink the footprint");
             break;
         }
     }
     check(limited,"increased reserve never reduced usable coverage");
+
+    // The IC-7100's first supported power step can exceed the safe drive
+    // near nadir. As range increases, a usable step can appear farther out.
+    // Check the outer edge against an independent bounded angular sweep.
+    const double auto_altitude=1500.;
+    SatelliteSettings automatic{4,10,13};
+    automatic.automatic_power=true;
+    check(satellite::uplink_watts(rs,coverage_path(auto_altitude,0),automatic.watts,
+                                  automatic.gain_db)==0,
+          "automatic fixture no longer quantizes nadir to zero");
+    bool nonmonotone=false;
+    for(const auto* m:{&rs,&mode(43803),&mode(39444)}) {
+        const double limit=coverage_limit(auto_altitude);
+        double last=0;
+        for(unsigned i=1;i<128;++i) {
+            const double angle=limit*i/128.;
+            if(coverage_fits(*m,auto_altitude,angle,automatic))last=angle;
+        }
+        const double reach=satellite_coverage_rad(*m,auto_altitude,automatic);
+        check(reach>=last-1e-5&&reach<=limit+1e-5,"automatic coverage missed a sampled usable interval");
+        if(last>0) {
+            check(reach-last<=limit/128.+1e-4,"automatic coverage exceeds sampled outer edge");
+            check(coverage_fits(*m,auto_altitude,reach*(1.-1e-6),automatic),
+                  "automatic outer boundary does not fit");
+            if(m==&rs)nonmonotone=true;
+        } else check(reach<=limit/128.+1e-4,"automatic coverage invented an outer interval");
+    }
+    check(nonmonotone,"automatic fixture missed the usable outer interval");
 }
 }
 int main() {

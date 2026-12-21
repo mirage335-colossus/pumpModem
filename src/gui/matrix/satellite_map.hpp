@@ -17,6 +17,7 @@ struct MapSatellite {
     // Usable Matrix coverage radius between geodetic normals, in radians.
     // Zero suppresses the footprint.
     double coverage_rad=0;
+    bool relay_off=false; // Simulated outage. The dashed ring shows potential range.
 };
 // Sample only the path ahead of the displayed instant, including the
 // satellite's current position. The projector may apply time-dependent fits.

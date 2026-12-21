@@ -123,6 +123,53 @@ int main() {
         for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1})
             check(render(coverage_source,w,h,format,false).pixels()==
                   render(coverage_source,w,h,format,true).pixels(),"Partial coverage repaint mismatch");
+        // Disabled targets keep a fainter ring. Simulated downtime shows a
+        // dashed nominal ring, distinguishable from active or absent service.
+        auto preview=coverage;
+        preview[0].enabled=false;
+        preview[0].active=false;
+        const auto faint=render(satellite_map(preview,{}),w,h,PixelFormat::rgb24,false);
+        preview[0].coverage_rad=0;
+        const auto absent=render(satellite_map(preview,{}),w,h,PixelFormat::rgb24,false);
+        const auto [ring_top_x,ring_top_y]=project(10,179,w,h);
+        const auto contrast=difference_near(faint,absent,ring_top_x,ring_top_y);
+        check(contrast>0&&contrast<difference_near(usable,no_coverage,ring_top_x,ring_top_y),
+              "Disabled relay lost its subdued range");
+        preview=coverage;
+        preview[0].relay_off=true;
+        const auto dashed=render(satellite_map(preview,{}),w,h,PixelFormat::rgb24,false);
+        check(dashed.pixels()!=usable.pixels()&&dashed.pixels()!=no_coverage.pixels(),
+              "Simulated outage did not distinguish potential coverage");
+        // This is roughly the TO-108 service radius at the equator. An
+        // opaque 8-pixel pin used to hide it completely on the inline map.
+        for(const bool active:{false,true})for(const bool off:{false,true}) {
+            constexpr unsigned sw=545,sh=249;
+            MapSatellite small{"TO-108 U/v",0,0,620,true,active,active?2:0,{},3.5*degree,off};
+            const auto picture=render(satellite_map({small},{}),sw,sh,PixelFormat::rgb24,false);
+            const auto viewport=legacy_ui::map_viewport(sw,sh);
+            const double cx=viewport.x+(viewport.width-1)*.5,cy=viewport.y+(viewport.height-1)*.5;
+            const double radius=3.5*(viewport.height-1)/180.;
+            check(radius<6,"test needs a sub-marker footprint");
+            const auto center=rgb(picture,unsigned(std::lround(cx)),unsigned(std::lround(cy)));
+            check(center==(active?std::array<int,3>{71,224,129}:std::array<int,3>{255,95,94}),
+                  "Small coverage erased the evidence symbol");
+            int lit=0;
+            for(int sy=int(cy)-10;sy<=cy+10;++sy)for(int sx=int(cx)-10;sx<=cx+10;++sx) {
+                const auto px=rgb(picture,sx,sy);
+                if(px[1]<175||px[2]<170)continue;
+                const auto distance=std::hypot(sx-cx,sy-cy);
+                if(std::abs(distance-radius)<1.5)++lit;
+                check(distance<=radius+1.6||sx>=cx+9,"Small footprint inflated to pin size");
+            }
+            check(lit>=12,"Small coverage hidden by pin or glyph");
+            const auto overhead=render(satellite_map({small},datapump::satellite::Site{0,0,0}),sw,sh,PixelFormat::rgb24,false);
+            int visible=0;
+            for(int sy=int(cy)-6;sy<=cy+6;++sy)for(int sx=int(cx)-6;sx<=cx+6;++sx) {
+                const auto px=rgb(overhead,sx,sy);
+                if(px[0]<205&&px[1]>175&&px[2]>170)++visible;
+            }
+            check(visible>=6,"Station background hid an overhead satellite's range");
+        }
         // Pole-centered circles retain the same latitude at every longitude.
         for(const double pole:{-90.,90.}) {
             coverage[0].latitude_deg=pole;

@@ -37,11 +37,10 @@ double satellite_cn0(const satellite::Mode&,const satellite::Position& up,
                      const satellite::Position& down,SatelliteSettings,double rx_improvement_db=0);
 SatelliteLink satellite_link(const satellite::Mode&,const satellite::Position& up,
                              const satellite::Position& down,SatelliteSettings,double offset=0);
-// Instantaneous angular reach from this uplink to a receiver at zero
-// ellipsoid height, with the configured antenna and noise. The caller
-// supplies current relay health, courtesy and any pass-held power.
-// Return zero when there is no usable Matrix footprint.
-double satellite_coverage_rad(const satellite::Mode&,const satellite::Position& up,
+// Global outer range for comparable stations at the same viewing angle.
+// The local station and its pass never enter this reference calculation.
+// Auto power is stepped, so even inside the ring some positions can fail.
+double satellite_coverage_rad(const satellite::Mode&,double altitude_km,
                               SatelliteSettings,double offset=0);
 // Optional airtime comparison for the same instantaneous link and reserve.
 // Does not change Auto or promise that a whole train fits in the pass.

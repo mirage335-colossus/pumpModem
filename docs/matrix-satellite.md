@@ -61,26 +61,34 @@ The radio handoff is best effort. Check the actual radio dials and split.
 
 ## Read the map and the list
 
-A **satellite ring** estimates where a station like yours could receive your
-Matrix FSK through that relay at the displayed time. It uses your station for
-the uplink and the selected gain and noise environment for a potential receiver.
-Both stations need at least 5° elevation and a supported FSK setting must meet
-your requested margin. Lowering power, applying courtesy or increasing the
-margin can shrink the ring or remove it. The amber circle around your station
-shows location uncertainty, independent of the satellite rings.
+Each **satellite ring** shows the predicted outer range for Matrix FSK
+wherever the satellite is, including before it rises at your station.
+The estimate places two stations like yours at the edge of the ring.
+Both need at least 5° elevation and a supported waveform at your requested
+margin. Power, gain, noise, courtesy and relay characteristics all matter.
+The amber circle around your own station still shows location uncertainty.
 
-The estimate is **one-way and instantaneous**. A receiver inside the ring
-may lack a return path or enough time to finish a message. Live estimates
-assume an operating relay. Simulation includes the selected spacecraft
-health and loading model. The [coverage calculation](../_ref/satellite/Astra-6.3/matrix-coverage.md)
-explains the geometry and limitations. The pass scheduler still checks the
-complete message separately.
+**R** in the list gives the estimated ground radius in kilometres. This
+helps when a ring is only a few pixels across, as can happen with TO-108.
+**No FSK fit** means no reference path works with the selected settings.
+**Off band** means the chosen offset lies outside the usable passband.
+In either case the marker and future track remain visible without a ring.
 
-Both maps start with **Linear SSB only**. Choose **All satellites** to include
-receive-only markers and their future tracks. Disabled or receive-only targets
-and relays without a usable path have no FSK ring. The filter follows you into
-full screen and applies to historical views too. It leaves reception, relay
-selection and the playback cursor unchanged.
+The map assumes nominal operation with the selected relay model. Brief
+simulated fades and low battery states leave the potential range visible.
+A dashed ring indicates a simulated relay outage. The simulated signal
+and transfer checks still account for changing spacecraft conditions.
+
+Faint rings indicate disabled targets. A receive-only target has no FSK
+ring. **Linear SSB only** is the default in both views. **All satellites**
+adds receive-only markers and tracks, including when reviewing history.
+The filter leaves listening and selection unchanged.
+
+Use **Pass and radio** to check your actual link. The ring estimates the
+outer limit for comparable equipment. Even inside it, a radio power step,
+an overlapping uplink that calls for lower average power, or time left
+in a pass can prevent a complete transfer. The [coverage calculation](../_ref/satellite/Astra-6.3/matrix-coverage.md)
+explains the reference stations and the separate checks for a real pass.
 
 The **Receive only** section at the bottom of the list stays available in
 either view. Select **LASARsat CW** as the target to follow its 436.925 MHz
@@ -128,7 +136,9 @@ toggle a relay.
 History is local to the session. The display retains up to seven simulated
 days or 32,768 changes, whichever fills first. Positions are recalculated
 for the requested second. Rings use the link settings in effect at the
-displayed time. Markers reflect what the display knew at that time. A result first seen on a later refresh stays off earlier maps.
+displayed time. The **R** values in the list follow the latest time.
+Markers reflect what the display knew at the time under review. A result
+first seen on a later refresh stays off earlier maps.
 Leaving Satellite, moving the station, switching audio source or replacing
 predictions clears this history. The scrollbar does not replay audio.
 

@@ -1,12 +1,127 @@
-# Matrix FSK coverage from a ground station
+# Predicted global Matrix FSK range
 
-**Implementation and theoretical geometry, 21 December 2026.** The map
-asks where a comparable receiver could hear a transmission from the selected
-station at the displayed instant. This is a conditional planning estimate.
-It says nothing about whether another station is listening, whether the
-reverse link fits or whether enough of a pass remains to send a message.
+## Current map model, 21 December 2026
 
-## From an uplink to a boundary
+The [map owner](../../../src/gui/matrix/satellite_panel.cpp) uses orbital
+position and altitude at the displayed time, independent of the operator's
+current view of the satellite. This fixes a limitation of the first
+implementation, which suppressed otherwise useful rings between local
+passes. Disabled modes retain faint outlines. Receive-only targets have
+no Matrix relay budget.
+
+The reference link has two comparable ground stations at the same angular
+distance from the subpoint. Each has zero ellipsoid height and the selected
+antenna gain. The receiving station uses the selected noise environment.
+The transmitter uses the configured power and courtesy policy. Both legs
+move outward together. This models a pair of stations near opposite edges
+without giving either a favorable overhead path. Under the scalar antenna
+model their relative bearing does not enter the budget. The estimate is
+conditional on appropriate equipment for the bands, including the external
+microwave chain on QO-100. A particular station's converter settings,
+held power and remaining pass duration belong to actual pass planning.
+
+For each angle $\theta$, use the sphere derived below with $R=6400$ km
+and orbital height $h$. Both legs have horizontal component
+$(R+h)\sin\theta$ and vertical component $(R+h)\cos\theta-R$. The search
+starts at the maximum angle for elevation $e=5^\circ$,
+
+$$
+\theta_{\max}=\arccos\!\left(\frac{R\cos e}{R+h}\right)-e.
+$$
+
+[Matrix link planning](../../../src/gui/matrix/satellite_link.cpp) tests
+both legs, including the transponder, reserve and discrete waveform
+choices. Auto power uses the allowed level at the reference distance.
+Within a single radio power step, both legs worsen with increasing angle.
+At the next step, however, the allowable drive can increase. An unusable
+subpoint cannot rule out usable coverage farther out. The bounded search
+works inward by power step, separating transitions with 32 bisections and
+refining the outermost passing edge within one step with 16 bisections.
+For the external microwave chain there is no built-in radio step model
+at the satellite RF. Use the conservative drive allowed at the shortest
+reference distance throughout that ring.
+
+Auto courtesy applies the voice-equivalent reduction for a vulnerable
+target itself. The reference pair has no chosen geographic location at
+which to evaluate overlap with other vulnerable receivers. Actual
+transmission planning still checks all relevant overlaps, including
+disabled targets. Live and simulated footprints assume nominal operating
+health with the selected relay model. Instantaneous spin fades, loading
+and supply fluctuations still affect the simulation and transfer checks.
+A dashed outline indicates a simulated outage. The list reports the
+ground radius using the same angle as the latest map, rounded to the
+nearest kilometre, with a separate indication below one kilometre.
+
+The outer edge describes a range estimate. It does not assert a filled
+disk of guaranteed service. Automatic power can leave gaps inside it.
+The enclosing sphere bounds geometry, but small differences between a
+reference range and an actual WGS 84 range can change the allowable power
+step. The local pass planner retains the real stations, corrections,
+frequency checks, power limits, courtesy and full message timing.
+
+### Reference examples
+
+A native check used each [bundled orbit](../../../src/satellite/elements.cpp)
+at its own element epoch, selected 40 W with automatic radio power,
+0 dBi gain on each leg, typical noise, 13 dB reserve, Auto courtesy and
+nominal operating health. It used the default offset of each mode.
+Multiplying the returned angle in radians by 6,371 km gives an approximate
+ground radius. These examples use different times and are conditional
+software estimates, independent of the user's location.
+
+| Mode | Altitude (km) | Estimated outer radius (km) |
+|---|---:|---:|
+| RS-44 | 1,278.6 | 2,778 |
+| JO-97 | 447.9 | 910 |
+| QO-100 NB | 35,790.9 | No fit |
+| AO-7 A | 1,443.4 | 3,405 |
+| AO-7 B | 1,443.4 | 2,671 |
+| AO-73 | 525.7 | 370 |
+| FO-29 | 831.2 | 1,551 |
+| TO-108 | 620.2 | 387 |
+
+Both AO-7 rows show potential range when that mode operates. They need
+not operate together. Neither an outline nor a predicted FSK fit establishes
+that a mode is enabled, permitted or active long enough for a transfer.
+In the QO-100 case the planner reported that its wide carrier search could
+not cover the declared motion within its rolling work budget, even at the
+subpoint. A high gain setting alone did not remove that limitation in this
+check. This describes the software configuration and does not establish
+a limit on the physical transponder or other receiving systems.
+
+### Missing RS-44 and TO-108 rings
+
+The first global display used the instantaneous simulated hardware state
+when a relay was on, then returned to nominal health during an outage.
+A deep fade could therefore remove a ring which a total outage restored.
+To reproduce the effect, evaluate the two bundled orbits with the settings
+above at Unix times 1797850000 + 31 × i seconds, for i from 0 through 239.
+Compare the earlier rule with nominal health at the same altitude.
+
+| Mode | Nominal radius (km) | No ring under previous rule, Variable | No ring under previous rule, Stressed | No ring at nominal health |
+|---|---:|---:|---:|---:|
+| RS-44 | 2,738–2,866 | 0 | 20 | 0 |
+| TO-108 | 362–413 | 0 | 52 | 0 |
+
+These are counts from a short deterministic software replay. Adjacent
+samples are correlated. They do not measure availability on the air.
+The Stressed run included 188 TO-108 samples with the relay off. Those
+samples already had dashed rings. The other 52 had no instantaneous fit.
+
+There was also a rendering problem independent of simulated health.
+At the equator a radius of 3.5° spans about 4.4 pixels from the centre
+on a 545 × 249 inline map with a 225-pixel-high viewport. An opaque
+marker background of radius 8 pixels could cover the entire outline.
+The [renderer](../../../src/gui/matrix/satellite_map.cpp) now paints
+the outline over those backgrounds and scales the evidence symbol inside
+small rings. It keeps the angular radius and click target unchanged.
+The numeric value remains useful for subpixel ranges and crowded markers.
+
+## Earlier local-uplink calculation
+
+The initial implementation below is retained as a comparison for a
+station-specific reach estimate. It was superseded for map display because
+it lacked global coverage between local passes.
 
 The [map owner](../../../src/gui/matrix/satellite_panel.cpp) fixes the
 transmitting station, including its height. It uses the corrected orbit at
@@ -87,12 +202,14 @@ weather, interference, local noise or errors in the ephemeris.
 
 ## Checks and alternatives
 
-[Link tests](../../../tests/test_satellite_link.cpp) compare the edge to
-WGS 84 observer calculations on multiple bearings using propagated RS-44
-geometry. [Rendering tests](../../../tests/test_satellite_map.cpp) cover
+[Link tests](../../../tests/test_satellite_link.cpp) compare the symmetric
+edge with WGS 84 observer calculations on multiple bearings using propagated
+RS-44 geometry and a fixed drive. Separate angular sweeps check automatic
+power steps, including a failing center with a usable outer interval. [Rendering tests](../../../tests/test_satellite_map.cpp) cover
 the seam, poles, missing radii and both map sizes.
 [Panel tests](../../../tests/test_satellite_panel.cpp) exercise the
-power setting and simulation history. These are software comparisons,
+power setting, simulation history and the same footprints viewed from
+opposite sides of Earth. These are software comparisons,
 without a field measurement of a coverage perimeter.
 
 The radial approximation would need reconsideration for measured beam

@@ -89,6 +89,7 @@ private:
     struct Entry {
         bool enabled=true;
         std::optional<satellite::Position> position;
+        double coverage_rad=0;
         int evidence=0;
         double observed=0;
         std::string source;
@@ -133,13 +134,9 @@ private:
         SatelliteSettings budget;
         bool auto_courtesy;
         std::optional<double> offset;
-        double rx_lo,tx_lo;
-        std::optional<std::pair<std::size_t,double>> held_watts;
         bool same_as(const MapState&) const;
     };
     void reset_history();
-    double map_coverage(std::size_t,double utc,const satellite::Position&,const MapState&,
-                        satellite::Adjustment) const;
     void render_map(double utc,const MapState&);
     void update_history(double utc);
     void update_scroll();

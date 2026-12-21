@@ -102,43 +102,76 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
     }
     return result;
 }
-double satellite_coverage_rad(const satellite::Mode& mode,const satellite::Position& up,
+double satellite_coverage_rad(const satellite::Mode& mode,double altitude_km,
                               SatelliteSettings settings,double offset) {
     if(mode.receive_only()||!(std::abs(offset)<mode.bandwidth_hz*.5)||
-       !(up.elevation_deg>=5.&&up.elevation_deg<=90.&&up.altitude_km>0&&up.altitude_km<=100000.)||
-       !settings.health.relay)return 0;
+       !(altitude_km>0&&altitude_km<=100000.)||!settings.health.relay)return 0;
 
-    // Geodetic latitude/longitude describe surface normals. The largest
-    // WGS-84 radius of curvature is below 6400 km. At a fixed angle between
-    // normals this enclosing sphere overestimates range and underestimates
-    // elevation. Use one conservative circle for all bearings.
-    constexpr double radius=6400.,rad=std::numbers::pi/180.;
-    const double orbital=radius+up.altitude_km;
-    const auto fits=[&](double angle) {
+    // A reference pair on the same contour. The 6400 km enclosing
+    // sphere bounds slant range and elevation for zero-height WGS-84
+    // sites. Only the subpoint and altitude come from the actual orbit.
+    constexpr double radius=6400.,rad=std::numbers::pi/180.,floor=5.*rad;
+    const double orbital=radius+altitude_km;
+    const auto path=[&](double angle) {
         const double vertical=orbital*std::cos(angle)-radius;
         const double horizontal=orbital*std::sin(angle);
-        auto down=up;
-        down.elevation_deg=std::atan2(vertical,horizontal)/rad;
-        down.range_km=std::hypot(vertical,horizontal);
-        if(down.elevation_deg<5.)return false;
+        satellite::Position p{};
+        p.altitude_km=altitude_km;
+        p.elevation_deg=std::atan2(vertical,horizontal)/rad;
+        p.range_km=std::hypot(vertical,horizontal);
+        return p;
+    };
+    double outer=std::acos(radius*std::cos(floor)/orbital)-floor;
+    const auto watts=[&](double angle) {
+        return settings.automatic_power?
+            satellite::uplink_watts(mode,path(angle),settings.watts,settings.gain_db):settings.watts;
+    };
+    // External microwave equipment has no IC-7100 power steps at RF.
+    // Use the drive allowed at the shortest reference distance throughout.
+    if(settings.automatic_power&&!satellite::ic7100_rated_watts(mode.uplink_hz)) {
+        settings.watts=watts(0);
+        settings.automatic_power=false;
+    }
+    const auto fits=[&](double angle,double drive) {
+        auto budget=settings;
+        budget.automatic_power=false;
+        budget.watts=drive;
+        const auto p=path(angle);
         try {
-            return satellite_link(mode,up,down,settings,offset).plan.fits;
+            return satellite_link(mode,p,p,budget,offset).plan.fits;
         } catch(const std::invalid_argument&) {
-            // A quote outside Matrix's supported range must not interrupt
-            // tracking another radio channel just to paint the map.
+            // A quote outside the planner's range cannot stop radio tracking.
             return false;
         }
     };
-    // Only downlink loss/temperature vary with angle under this model.
-    // Keep the passing endpoint, including the planner's whole-dB rounding.
-    // Sixteen steps bound the search interval to <0.16 km on the surface.
-    if(!fits(0))return 0;
-    double lower=0,upper=std::acos(radius/orbital);
-    for(int step=0;step<16;++step) {
-        const auto middle=(lower+upper)*.5;
-        if(fits(middle))lower=middle;else upper=middle;
+
+    // Auto's allowed power increases in discrete steps with range. A
+    // near-overhead signal may need less than the smallest available
+    // step. Search from the outside, splitting at each power transition.
+    // Both legs weaken monotonically within a constant-power interval.
+    const double minimum=watts(0);
+    while(outer>0) {
+        const double drive=watts(outer);
+        if(!(drive>0))return 0;
+        if(fits(outer,drive))return outer;
+        double previous=0,inner=0;
+        if(drive>minimum) {
+            inner=outer;
+            for(int step=0;step<32;++step) {
+                const double mid=(previous+inner)*.5;
+                if(watts(mid)<drive)previous=mid;else inner=mid;
+            }
+        }
+        if(fits(inner,drive)) {
+            for(int step=0;step<16;++step) {
+                const double mid=(inner+outer)*.5;
+                if(fits(mid,drive))inner=mid;else outer=mid;
+            }
+            return inner;
+        }
+        outer=previous;
     }
-    return lower;
+    return 0;
 }
 SatelliteLink detail::sensitivity_quote(SatelliteLink quote,double rx_improvement_db) {
     if(!(std::isfinite(quote.cn0_db_hz)&&std::isfinite(rx_improvement_db)&&rx_improvement_db>=0))

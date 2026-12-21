@@ -58,7 +58,50 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
-## Matrix FSK map coverage, 21 December 2026 UTC
+## Small and fading Matrix FSK footprints, 21 December 2026 UTC
+
+The [panel regression](../tests/test_satellite_panel.cpp) reproduces
+powered but faded RS-44 and TO-108 links for which the instantaneous
+Stressed model has no fit. In both map modes the nominal outline remains
+visible and the list gives its radius. A 1 µW limit removes both footprints.
+The checks distinguish this from an off-band offset or a receive-only
+target. [Raster tests](../tests/test_satellite_map.cpp) resolve a 3.5°
+footprint at 545 × 249 with a red cross or green plus, with a simulated
+outage and underneath the station marker. They check for artificial
+enlargement of the ring.
+
+The [deterministic replay](../_ref/satellite/Astra-6.3/matrix-coverage.md#missing-rs-44-and-to-108-rings)
+compares nominal and transient ranges. A separate native panel run in
+Map only at 100× with Stressed conditions reported both radii on all 240
+updates, spaced 31 simulated seconds apart. RS-44 ranged from 2,738 to
+2,866 km and TO-108 from 362 to 413 km. The GUI built and all 44 selected
+satellite and GUI checks and 28 contract checks passed. These results
+verify the display. They do not establish on-air range. Simulated channel
+conditions and actual transfer checks are unchanged.
+
+## Worldwide Matrix FSK range, 21 December 2026 UTC
+
+The [panel regression](../tests/test_satellite_panel.cpp) placed the station
+beneath RS-44 and at the antipode at the same epoch. In each view the
+pixels that changed when increasing power from 1 µW to 40 W were identical
+away from the two station markers and labels. The changed areas were
+nonempty in both the embedded and full-screen maps. A separate rewind
+check retained earlier equipment settings.
+
+The [link checks](../tests/test_satellite_link.cpp) use equal reference
+geometry for both legs. They compare the edge at 36 WGS 84 observer
+locations under fixed drive and compare the stepped automatic search with
+127 angular probes apiece for RS-44, JO-97 and AO-73. The high-gain RS-44
+case required less than the minimum drive at the subpoint while accepting
+a usable interval farther out. The [renderer](../tests/test_satellite_map.cpp)
+distinguishes disabled, simulated-off, available and absent footprints.
+The native GUI built with offline boundary checks. All 44 overlapping
+satellite and GUI checks and all 28 contract checks passed.
+The [per-mode examples](../_ref/satellite/Astra-6.3/matrix-coverage.md#reference-examples)
+use bundled element epochs and nominal relay service. No field range or
+contact was measured.
+
+## Earlier local Matrix FSK map coverage, 21 December 2026 UTC
 
 The [link tests](../tests/test_satellite_link.cpp) evaluate the calculated
 edge on 12 bearings at each of three propagated RS-44 positions near the

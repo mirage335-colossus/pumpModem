@@ -267,8 +267,8 @@ void add_satellite_screen(std::vector<Control>& controls) {
     callers.hide_label=true;
     add(callers,{733,51,216,24});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
-        "Future tracks and Matrix FSK reach",
-        "Satellite rings estimate where a receiver like yours could hear your FSK now. A whole message may need a longer pass. Click to toggle a satellite. Right-click for a station. Repeat nearby to change radius.");
+        "Future tracks and predicted Matrix FSK range",
+        "Rings show nominal FSK range for two stations like yours. Fades affect reception and scheduling. Faint rings are disabled targets. Dashed rings show simulated outages. Click to toggle a satellite. Right-click to set a station or change its radius.");
     map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=map.hide_label=true;
     add(map,{0,76,545,249});
     auto history=matrix_page(Kind::scrollbar,F::satellite_history,C::none,page,0,"Simulation map history",
@@ -276,7 +276,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
     history.purpose=ControlPurpose::presentation;history.horizontal_scrollbar=true;
     add(history,{0,328,545,19});
     auto list=matrix_page(Kind::list,F::satellite_list,C::none,page,0,"Click to enable or disable a mode",
-        "X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler error from 1 km along track plus 1 km/day. Fit compares raw and corrected predictions. 10b includes acquisition and closure in the current or next shared pass. Negative dB estimates the downlink sensitivity shortfall.");
+        "R is nominal FSK radius in km. No FSK fit means no reference link with these settings. X none, yellow + power or partial CW, green + FT4/8 or matched CW ID in 24 h. High counts to a local peak. Orb ~ estimates raw RX Doppler error from 1 km along track plus 1 km/day. Fit compares raw and corrected predictions. 10b includes acquisition and closure in the current or next shared pass. Negative dB estimates the downlink sensitivity shortfall.");
     list.scrollable=true;list.list_row_height=34;list.hide_label=true;
     add(list,{545,76,408,272});
     setting(Kind::text,F::satellite_latitude,{953,76,123,28},"Latitude °");

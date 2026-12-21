@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <numbers>
 #include <set>
 #include <stdexcept>
 
@@ -288,6 +289,150 @@ void map_coverage_history() {
     panel.poll(utc+1,true,false,false);
     check(map_pixels(panel)!=low,"map ignored the uplink power limit at unchanged geometry");
 }
+void global_map_coverage() {
+    const auto elements=builtin_elements().at(44909);
+    const Orbit orbit(elements.line1,elements.line2);
+    const double utc=orbit.epoch_utc();
+    const auto sub=orbit.at(utc,{});
+    check(sub.has_value(),"missing global coverage geometry");
+    const Site near{sub->latitude_deg,sub->longitude_deg,0};
+    const Site far{-near.latitude_deg,std::remainder(near.longitude_deg+180.,360.),0};
+    const auto near_pass=orbit.at(utc,near),far_pass=orbit.at(utc,far);
+    check(near_pass&&near_pass->elevation_deg>5&&far_pass&&far_pass->elevation_deg<0,
+          "global coverage fixture does not span the horizon");
+    constexpr unsigned width=800,height=400;
+    const auto pixels=[](const SatellitePanel& panel,bool expanded) {
+        BitmapImage image(width,height,PixelFormat::rgb24);
+        panel.map(expanded).paint(full_bitmap_request(width,height,false,true),
+            [&](unsigned x,unsigned y,PixelBlock block){image.blit(x,y,block);});
+        return image.pixels();
+    };
+    const auto coverage_mask=[&](Site site,bool expanded) {
+        std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+        auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+        SatellitePanel panel(fields);
+        get(F::matrix_source).selected="simulation";
+        panel.poll(utc,true,false,false);
+        get(F::satellite_latitude).text=std::to_string(site.latitude_deg);
+        get(F::satellite_longitude).text=std::to_string(site.longitude_deg);
+        check(panel.activate(C::satellite_set_site),"global coverage station rejected");
+        panel.select(F::satellite_health,"reference");
+        panel.select(F::satellite_margin,"8");
+        panel.select(F::satellite_gain,"0");
+        panel.select(F::satellite_target,"mode-0");
+        check(panel.select(F::satellite_power,"0.000001"),"global coverage low power");
+        panel.poll(utc,true,false,false);
+        const auto low=pixels(panel,expanded);
+        check(panel.select(F::satellite_power,"40"),"global coverage normal power");
+        panel.poll(utc,true,false,false);
+        const auto high=pixels(panel,expanded);
+        std::vector<unsigned char> mask(width*height);
+        const auto viewport=legacy_ui::map_viewport(width,height,expanded);
+        // Exclude station symbols and labels, which deliberately move with
+        // the station. Isolate pixels affected by the power-dependent rings.
+        const auto near_symbol=[&](Site s,unsigned x,unsigned y) {
+            const double px=viewport.x+(s.longitude_deg+180)*(viewport.width-1)/360.;
+            const double py=viewport.y+(90-s.latitude_deg)*(viewport.height-1)/180.;
+            double dx=std::abs(double(x)-px);
+            dx=std::min(dx,std::abs(double(viewport.width-1)-dx));
+            return dx<90&&std::abs(double(y)-py)<30;
+        };
+        for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x) {
+            if(near_symbol(near,x,y)||near_symbol(far,x,y))continue;
+            const auto p=(y*width+x)*3;
+            mask[y*width+x]=low[p]!=high[p]||low[p+1]!=high[p+1]||low[p+2]!=high[p+2];
+        }
+        return mask;
+    };
+    for(bool expanded:{false,true}) {
+        const auto near_mask=coverage_mask(near,expanded),far_mask=coverage_mask(far,expanded);
+        const auto changed=std::count(near_mask.begin(),near_mask.end(),1);
+        check(changed>100,"global coverage rings absent");
+        check(near_mask==far_mask,"coverage changed with the user's visibility");
+    }
+}
+void transient_map_coverage() {
+    // Compare the power-dependent outline against the same orbit with its
+    // reference health. The stressed RS-44 fade and TO-108 low output used
+    // to erase otherwise useful potential coverage.
+    for(const auto [id,utc]:std::array<std::pair<int,double>,2>{{
+            {44909,1797850155.},{44881,1797850062.}}}) {
+        const auto elements=builtin_elements().at(id);
+        const Orbit orbit(elements.line1,elements.line2);
+        const auto pos=orbit.at(utc,{});
+        check(pos.has_value(),"missing transient coverage geometry");
+        const auto modes=catalog();
+        const auto it=std::find_if(modes.begin(),modes.end(),[&](const auto& m){return m.norad==id;});
+        check(it!=modes.end(),"missing transient coverage mode");
+        SatelliteSettings settings;
+        settings.automatic_power=true;
+        const double radius=satellite_coverage_rad(*it,pos->altitude_km,settings);
+        check(radius>0,"missing reference FSK range");
+        settings.health=spacecraft_state(orbit,*it,utc,SpacecraftScenario::stressed);
+        check(settings.health.relay&&satellite_coverage_rad(*it,pos->altitude_km,settings)==0,
+              "fixture must exercise a powered but faded relay");
+        const auto range="R "+std::to_string(std::lround(6371*radius))+" km";
+        for(bool expanded:{false,true}) {
+            constexpr unsigned width=545,height=249;
+            std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+            auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+            SatellitePanel panel(fields);
+            get(F::matrix_source).selected="simulation";
+            panel.poll(utc,true,false,false);
+            panel.select(F::satellite_speed,"1");
+            auto image=[&] {
+                BitmapImage out(width,height,PixelFormat::rgb24);
+                panel.map(expanded).paint(full_bitmap_request(width,height,false,true),
+                    [&](unsigned x,unsigned y,PixelBlock block){out.blit(x,y,block);});
+                return out.pixels();
+            };
+            auto detail=[&]() -> const std::string& {
+                return get(F::satellite_list).records.at(it-modes.begin()).cells[2].text;
+            };
+            const auto viewport=legacy_ui::map_viewport(width,height,expanded);
+            auto outline_count=[&](const auto& low,const auto& high) {
+                constexpr double rad=std::numbers::pi/180.;
+                const double lat=pos->latitude_deg*rad,lon=pos->longitude_deg*rad;
+                const double cl=std::cos(lat),sl=std::sin(lat),co=std::cos(lon),so=std::sin(lon);
+                unsigned visible=0;
+                for(unsigned n=0;n<32;++n) {
+                    const double bearing=n*2*std::numbers::pi/32;
+                    const double north=std::cos(bearing)*std::sin(radius);
+                    const double east=std::sin(bearing)*std::sin(radius);
+                    const double x=cl*co*std::cos(radius)-sl*co*north-so*east;
+                    const double y=cl*so*std::cos(radius)-sl*so*north+co*east;
+                    const double z=sl*std::cos(radius)+cl*north;
+                    const double plat=std::atan2(z,std::hypot(x,y))/rad;
+                    const double plon=std::atan2(y,x)/rad;
+                    const int px=std::lround(viewport.x+(plon+180)*(viewport.width-1)/360.);
+                    const int py=std::lround(viewport.y+(90-plat)*(viewport.height-1)/180.);
+                    bool found=false;
+                    for(int dy=-2;dy<=2&&!found;++dy)for(int dx=-2;dx<=2&&!found;++dx) {
+                        const int xx=px+dx,yy=py+dy;
+                        if(xx<0||yy<0||xx>=int(width)||yy>=int(height))continue;
+                        const auto index=(yy*width+xx)*3;
+                        for(int c=0;c<3;++c)if(std::abs(int(low[index+c])-int(high[index+c]))>24)found=true;
+                    }
+                    visible+=found;
+                }
+                return visible;
+            };
+            for(const auto* scenario:{"reference","stressed"}) {
+                check(panel.select(F::satellite_health,scenario),"missing coverage scenario");
+                check(panel.select(F::satellite_power,"0.000001"),"missing low drive");
+                panel.poll(utc,true,false,false);
+                const auto low=image();
+                check(detail().starts_with("No FSK fit"),"low drive reported coverage "+detail());
+                check(panel.select(F::satellite_power,"40"),"missing normal drive");
+                panel.poll(utc,true,false,false);
+                const auto high=image();
+                check(detail().starts_with(range),"wrong nominal range "+detail()+" vs "+range);
+                check(outline_count(low,high)>=16,std::string("missing potential outline for ")+
+                      std::string(it->name)+" in "+scenario+(expanded?" expanded":" inline"));
+            }
+        }
+    }
+}
 void row_diagnostics() {
     std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
     auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
@@ -343,7 +488,8 @@ void row_diagnostics() {
     panel.poll(t+1,true,false,false);
     check(!panel.channel()&&!panel.effective_watts()&&!panel.begin_transmit(.5)&&!panel.queue_transfer(1,2)&&
           get(F::satellite_status).text.find("LASARsat CW · RX only")!=std::string::npos&&
-          rows.at(9).cells[3].text.ends_with("RX only"),"direct beacon offered a relay path");
+          rows.at(9).cells[3].text.ends_with("RX only")&&!rows.at(9).cells[2].text.starts_with("R "),
+          "direct beacon offered a relay path");
     for(unsigned i:{9u,10u}) {
         panel.select(F::satellite_target,"mode-"+std::to_string(i));
         panel.poll(t+i,true,false,false);
@@ -649,6 +795,8 @@ void courtesy() {
     get(F::satellite_offset).text="-15000";
     panel.activate(C::satellite_set_site);
     panel.poll(t,true,false,false);
+    check(get(F::satellite_list).records.at(7).cells[2].text.starts_with("Off band"),
+          "TO-108 advertised coverage outside its passband");
     check(status.find("Auto · 20% · AO-7 A")!=std::string::npos&&panel.begin_transmit(40),
           "disabled overlapping uplink missed or blocked "+status);
     const auto stream=panel.transmit_power();
@@ -1170,7 +1318,7 @@ void application() {
 int main() {
     try {
         courtesy();scheduled_contact(false,true);
-        places();station_height();scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();map_coverage_history();accelerated_map();simulated_reception();relay_hypotheses();listening_forecast();application();private_file();saved_height();
+        places();station_height();scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();map_coverage_history();global_map_coverage();transient_map_coverage();accelerated_map();simulated_reception();relay_hypotheses();listening_forecast();application();private_file();saved_height();
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }
