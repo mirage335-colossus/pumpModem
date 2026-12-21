@@ -6,6 +6,28 @@
 #include "datapump/satellite/noise.hpp"
 
 namespace datapump::gui::matrix_ui {
+// The residual covers both stations' complete converted path after
+// correction, including the LNB, exciter, converter and relay. An entered
+// LO frequency alone is not a measurement of either error or slew.
+enum class Qo100Reference { preview, unverified, stable, tracked };
+struct Qo100Station {
+    Qo100Reference reference=Qo100Reference::preview;
+    double tx_gain_db=12; // Radio PEP to uplink EIRP, including conversion.
+    double rx_gain_db=35; // Antenna gain toward satellite, net of losses.
+    double tx_lo_hz=0,rx_lo_hz=0; // Low-side LOs. Zero means direct RF.
+    bool operator==(const Qo100Station&) const = default;
+};
+struct Qo100Limits {double residual_hz,slew_hz_s;};
+inline std::optional<Qo100Limits> qo100_limits(Qo100Reference reference) {
+    if(reference==Qo100Reference::stable)return Qo100Limits{100,.5};
+    if(reference==Qo100Reference::tracked)return Qo100Limits{250,1.5};
+    return {};
+}
+
+// Applies to the satellite RF pair, before any station converters.
+enum class SatelliteBands { amateur, extended, microwave };
+bool satellite_in_bands(const satellite::Mode&,double offset,SatelliteBands);
+
 struct SatelliteSettings {
     double watts=40,gain_db=0,margin_db=13;
     satellite::NoiseEnvironment noise=satellite::NoiseEnvironment::typical;
@@ -15,6 +37,8 @@ struct SatelliteSettings {
     matrix::AveragePower courtesy=matrix::AveragePower::full;
     satellite::RelayModel relay_model{};
     satellite::OrbitScenario orbit_scenario=satellite::OrbitScenario::standard;
+    std::optional<Qo100Station> qo100{};
+    SatelliteBands bands=SatelliteBands::amateur;
 };
 
 struct SatelliteLink {
@@ -31,6 +55,16 @@ struct SatelliteLink {
 
 satellite::RelayBudget satellite_budget(const satellite::Mode&,const satellite::Position& up,
                     const satellite::Position& down,SatelliteSettings);
+// Matrix SSB dials, including the audio offset and any low-side converters.
+struct SatelliteDials {
+    double rx_hz,tx_hz;
+    bool supported,external_power;
+};
+SatelliteDials satellite_dials(const satellite::Mode&,double offset,const SatelliteSettings&,
+                               double range_rate_km_s=0);
+// Requested radio PEP after the reference-power and radio-step limits.
+double satellite_drive_watts(const satellite::Mode&,const satellite::Position&,const SatelliteSettings&,
+                             double offset=0);
 // Common illustrative relay model for the forecast, active plan and simulated
 // signal level. Both stations are assumed to have the selected antenna gain.
 double satellite_cn0(const satellite::Mode&,const satellite::Position& up,

@@ -76,6 +76,10 @@ void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOppor
     };
     const auto t=(transfer.start_utc+transfer.end_utc)*.5;
     const auto actual=legs(orbit,physical,peer,t,simulated_orbit_error(orbit,t,settings.orbit_scenario));
+    if(mode.norad==43700&&actual) {
+        const double seconds=(actual->up.range_km+actual->down.range_km)/299792.458;
+        if(std::isfinite(seconds)&&seconds>0)transfer.propagation_seconds=seconds;
+    }
     transfer.residual_hz=residual(t,actual);
     // The existing channel carries the midpoint as a common offset. The
     // stress runs also integrate deviations over the entire emitted train.
@@ -110,7 +114,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
     const double slack=schedule==SatelliteSchedule::conditional?op.launch_slack_seconds:0.;
     if(!std::isfinite(slack)||slack<0)return {};
     const auto& mode=catalog()[op.index];
-    if(mode.receive_only()||orbit.norad()!=mode.norad)return {};
+    if(mode.receive_only()||orbit.norad()!=mode.norad||!satellite_in_bands(mode,op.offset,settings.bands))return {};
     // A simulated carrier outside this relay cannot produce a contact.
     // Live transmission decisions remain entirely with the operator.
     if(!std::isfinite(op.offset)||std::abs(op.offset)>=mode.bandwidth_hz*.5)return {};
@@ -223,6 +227,7 @@ std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteO
 double satellite_pass_watts(const Orbit& orbit,SatelliteOpportunity op,Site station,
                             SatelliteSettings settings,double utc) {
     if(op.index>=catalog().size()||catalog()[op.index].receive_only())return 0;
+    if(!satellite_in_bands(catalog()[op.index],op.offset,settings.bands))return 0;
     if(!settings.automatic_power)return settings.watts;
     if(op.index>=catalog().size()||orbit.norad()!=catalog()[op.index].norad||
        !std::isfinite(utc)||!std::isfinite(op.window.start_utc)||
@@ -230,10 +235,14 @@ double satellite_pass_watts(const Orbit& orbit,SatelliteOpportunity op,Site stat
     const double first=std::max(utc,op.window.start_utc+.25),last=op.window.end_utc-.25;
     if(!(first<last))return 0;
     const auto& mode=catalog()[op.index];
-    double watts=std::min(settings.watts,4.);
+    const auto nominal=satellite_dials(mode,op.offset,settings);
+    if(!nominal.supported)return 0;
+    double watts=nominal.external_power?settings.watts:std::min(settings.watts,4.);
     const auto sample=[&](double t) {
         const auto p=adjusted_position(orbit,t,station,op.correction);
-        if(p)watts=std::min(watts,satellite::uplink_watts(mode,*p,settings.watts,settings.gain_db));
+        // A pass must not hand power control to or from the operator mid-train.
+        if(p&&satellite_dials(mode,op.offset,settings,p->range_rate_km_s).external_power==nominal.external_power)
+            watts=std::min(watts,satellite_drive_watts(mode,*p,settings,op.offset));
         else watts=0;
         return p;
     };
@@ -282,7 +291,7 @@ SatellitePassAssessment assess_transfer(const Orbit& orbit,SatelliteOpportunity 
         return result;
     }
     const auto& mode=catalog()[op.index];
-    if(!std::isfinite(op.offset)||std::abs(op.offset)>=mode.bandwidth_hz*.5) {
+    if(!satellite_in_bands(mode,op.offset,settings.bands)||std::abs(op.offset)>=mode.bandwidth_hz*.5) {
         result.failure=SatellitePassAssessment::off_band;
         return result;
     }
@@ -350,6 +359,7 @@ void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
     }
     const auto& profile=transfer.link.plan.profile;
     sim.scheduled_data_utc=transfer.opening;
+    if(transfer.propagation_seconds)sim.arrival_seconds=*transfer.propagation_seconds;
     sim.courtesy=transfer.link.courtesy;
     sim.full_drive_intervals=transfer.full_drive_intervals;
     sim.block_en0_db=transfer.link.cn0_db_hz+10*std::log10(profile.data_energy_samples()/profile.iq_rate_hz());

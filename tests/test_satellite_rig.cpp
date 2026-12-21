@@ -393,6 +393,58 @@ void explicit_keying() {
         f->keyed=0;
     }
 }
+void modified_radio() {
+    const RigPlan modified{145965000,170100000,false,false,.002,true};
+    const auto writes_power=[](const Bytes& cmd) {
+        return cmd.size()==4&&cmd[0]==0x14&&cmd[1]==0x0a;
+    };
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        auto stock=modified;stock.modified_ic7100=false;
+        check(!rig.tune(stock).empty()&&f->opens==0,"stock radio accepted extended TX");
+        auto microwave=modified;microwave.tx_dial_hz=2400100000.;
+        check(!rig.tune(microwave).empty()&&f->opens==0,"modified radio accepted microwave TX");
+        auto invalid=modified;invalid.tx_power_watts=101.;
+        check(!rig.tune(invalid).empty()&&f->opens==0,"invalid external power accepted");
+        invalid.tx_power_watts=std::numeric_limits<double>::quiet_NaN();
+        check(!rig.tune(invalid).empty()&&f->opens==0,"NaN external power accepted");
+        const auto saved_power=f->power;const auto saved_freq=f->freq;
+        check(rig.tune(modified).empty()&&rig.rf_power_level()==180,"extended TX setup or RF readback failed");
+        check(rig.tune(modified,true).empty()&&rig.key_transmit().empty(),"extended TX preflight failed");
+        check(std::none_of(f->commands.begin(),f->commands.end(),writes_power),
+              "modified setup or keying wrote RF power");
+        auto change=modified;change.tx_power_watts=.003;f->commands.clear();
+        check(!rig.tune(change,true,true).empty()&&f->commands.empty(),"external power changed during TX");
+        change=modified;change.modified_ic7100=false;change.tx_dial_hz=145965000;
+        check(!rig.tune(change,true,true).empty()&&f->commands.empty(),"profile changed during TX");
+        check(rig.finish_transmit().empty()&&rig.release().empty()&&f->power==saved_power&&f->freq==saved_freq&&
+              !rig.rf_power_level(),"extended TX did not restore radio state");
+        check(std::none_of(f->commands.begin(),f->commands.end(),writes_power),"modified release wrote RF power");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        check(rig.tune(modified).empty(),"external power guard setup failed");
+        f->power[3]={0,0x11};f->commands.clear();
+        check(!rig.key_transmit().empty()&&!f->keyed&&
+              std::none_of(f->commands.begin(),f->commands.end(),writes_power),
+              "modified TX ignored a changed RF control");
+    }
+    {
+        auto t=std::make_unique<FakeCiv>();auto* f=t.get();Rig rig(std::move(t));
+        auto no_power=modified;no_power.tx_power_watts.reset();
+        check(rig.tune(no_power).empty()&&!rig.rf_power_level()&&!rig.key_transmit().empty()&&!f->keyed,
+              "undeclared external power keyed");
+        check(rig.tune(modified).empty()&&rig.rf_power_level()==180,"external power declaration failed");
+        auto stock=modified;stock.modified_ic7100=false;stock.tx_dial_hz=145965000;stock.tx_power_watts=2.;
+        check(rig.tune(stock).empty()&&rig.rf_power_level().has_value(),"external to stock transition failed");
+        f->commands.clear();
+        check(rig.tune(modified).empty()&&rig.rf_power_level()==180,"stock to external transition failed");
+        // Stock's borrowed RF setting is restored once when ownership ends.
+        f->commands.clear();
+        check(rig.release().empty()&&std::none_of(f->commands.begin(),f->commands.end(),writes_power),
+              "external RF setting overwritten during release");
+    }
+}
 void controlled_power() {
     const RigPlan plan{435612123,145965123,true,false,2.};
     const auto writes_power=[](const Bytes& cmd){return cmd.size()==4&&cmd[0]==0x14;};
@@ -577,7 +629,7 @@ void handoff() {
 int main() {
     try {
         handoff();
-        blank_memory_vfo();data_profile();controlled_power();explicit_keying();read_only_reconnect();
+        blank_memory_vfo();data_profile();controlled_power();modified_radio();explicit_keying();read_only_reconnect();
         {
             auto transport = std::make_unique<FakeCiv>();
             auto* fake = transport.get();
@@ -599,6 +651,8 @@ int main() {
         check(!rig.tune({std::numeric_limits<double>::quiet_NaN(),145000000,true,false}).empty(), "NaN accepted");
         check(!rig.tune({435000000, std::numeric_limits<double>::infinity(),true,false}).empty(), "infinity accepted");
         check(!rig.tune({-1,145000000,true,false}).empty(), "negative frequency accepted");
+        check(!rig.tune({230000000,0,false,true}).empty(), "receive gap accepted");
+        check(!rig.tune({145965000,170000000,false,false}).empty(), "receive-only TX frequency accepted");
         check(fake->opens == 0, "invalid input opened serial port");
         check(rig.tune({435612123,145965123,true,false}).empty(), "split setup failed");
         const std::vector<Bytes> initial{

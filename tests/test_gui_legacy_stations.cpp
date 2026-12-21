@@ -118,6 +118,12 @@ void digital_frequencies() {
               radio.frequency(1500).find(c.rf)!=std::string::npos,
               "Digital frequency dial, sideband, offset or profile mismatch");
     }
+    radio.edit("12345000");
+    radio.describe(1500);
+    check(field(F::legacy_dial).text=="12345000"&&
+          field(F::legacy_shift_oscillator).selected=="custom"&&
+          radio.frequency(1500).find("12.346500 MHz")!=std::string::npos,
+          "Legacy did not retain the custom dial and USB audio offset");
 }
 }
 int main() {

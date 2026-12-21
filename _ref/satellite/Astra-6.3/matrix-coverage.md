@@ -6,8 +6,12 @@ The [map owner](../../../src/gui/matrix/satellite_panel.cpp) uses orbital
 position and altitude at the displayed time, independent of the operator's
 current view of the satellite. This fixes a limitation of the first
 implementation, which suppressed otherwise useful rings between local
-passes. Disabled modes retain faint outlines. Receive-only targets have
-no Matrix relay budget.
+passes. A disabled mode inside the direct radio bands retains a faint
+outline. Modes outside those bands start deselected and have no ring
+until explicitly selected with suitable equipment and an eligible
+[frequency range](qo100-matrix.md#station-frequency-ranges). In automatic IC-7100
+mode both converted dials must work. Receive-only targets have no Matrix
+relay budget.
 
 The reference link has two comparable ground stations at the same angular
 distance from the subpoint. Each has zero ellipsoid height and the selected
@@ -17,8 +21,9 @@ move outward together. This models a pair of stations near opposite edges
 without giving either a favorable overhead path. Under the scalar antenna
 model their relative bearing does not enter the budget. The estimate is
 conditional on appropriate equipment for the bands, including the external
-microwave chain on QO-100. A particular station's converter settings,
-held power and remaining pass duration belong to actual pass planning.
+microwave chain on QO-100. The map uses the applied converter settings.
+Held power, Doppler throughout the train and remaining pass duration
+belong to actual pass planning.
 
 For each angle $\theta$, use the sphere derived below with $R=6400$ km
 and orbital height $h$. Both legs have horizontal component
@@ -37,9 +42,10 @@ At the next step, however, the allowable drive can increase. An unusable
 subpoint cannot rule out usable coverage farther out. The bounded search
 works inward by power step, separating transitions with 32 bisections and
 refining the outermost passing edge within one step with 16 bisections.
-For the external microwave chain there is no built-in radio step model
-at the satellite RF. Use the conservative drive allowed at the shortest
-reference distance throughout that ring.
+For a [configured QO-100 chain](qo100-matrix.md), use the exciter's IF
+power steps and separate TX and RX gains. Earlier calculations without
+that chain held the drive at the shortest reference distance throughout
+the ring because the radio has no native microwave power steps.
 
 Auto courtesy applies the voice-equivalent reduction for a vulnerable
 target itself. The reference pair has no chosen geographic location at
@@ -73,7 +79,8 @@ software estimates, independent of the user's location.
 |---|---:|---:|
 | RS-44 | 1,278.6 | 2,778 |
 | JO-97 | 447.9 | 910 |
-| QO-100 NB | 35,790.9 | No fit |
+| QO-100 NB, earlier 0 dBi / full RF error | 35,790.9 | No fit |
+| QO-100 NB, selected with 2 m IFs (12 dB TX net, 35 dBi RX, ±100 Hz, 0.5 Hz/s) | 35,790.9 | 8,485 |
 | AO-7 A | 1,443.4 | 3,405 |
 | AO-7 B | 1,443.4 | 2,671 |
 | AO-73 | 525.7 | 370 |
@@ -83,11 +90,13 @@ software estimates, independent of the user's location.
 Both AO-7 rows show potential range when that mode operates. They need
 not operate together. Neither an outline nor a predicted FSK fit establishes
 that a mode is enabled, permitted or active long enough for a transfer.
-In the QO-100 case the planner reported that its wide carrier search could
+In the earlier QO-100 case the planner reported that its wide carrier search could
 not cover the declared motion within its rolling work budget, even at the
 subpoint. A high gain setting alone did not remove that limitation in this
 check. This describes the software configuration and does not establish
-a limit on the physical transponder or other receiving systems.
+a limit on the physical transponder or other receiving systems. The
+additional row uses an explicitly modeled converted and stabilized
+station. It makes no claim about a particular LNB or live radio.
 
 ### Missing RS-44 and TO-108 rings
 

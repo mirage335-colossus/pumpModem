@@ -35,6 +35,9 @@ struct SatelliteTransfer {
     std::vector<matrix::SimulationInterval> full_drive_intervals{};
     // Hard end of the forecast interval, including any live launch slack.
     double latest_end_utc=0;
+    // Physical GEO uplink plus downlink light time at the train midpoint.
+    // Other simulated paths retain the caller's configured arrival delay.
+    std::optional<double> propagation_seconds{};
 };
 // Minimum quantized automatic uplink target over the remaining predicted
 // pass, including any sampled closest-approach root. Zero is unachievable.

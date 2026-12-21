@@ -173,6 +173,7 @@ struct SurveyScene::Impl {
     Impl(SurveySetup setup,double start):config(std::move(setup)),last_use(catalog().size()),
         senders(config.site),recovery(catalog().size()) {
         if(!std::isfinite(start)||start<0||config.enabled.size()!=catalog().size()||
+           (config.qo100_rx_gain_db&&!std::isfinite(*config.qo100_rx_gain_db))||
            (config.operation!="listen"&&config.operation!="beacon"&&config.operation!="scan"))
             throw std::invalid_argument("Invalid passive simulation setup");
         view.utc=std::floor(start/step_seconds)*step_seconds;
@@ -331,6 +332,9 @@ struct SurveyScene::Impl {
         const double oscillator_hz=m.norad==62391&&config.scenario!=SpacecraftScenario::reference?
             -290.+if_hz*5e-9*std::sin(t/120.):if_hz*1e-6*(.045+.005*std::sin(t/120.));
         const auto health=spacecraft_state(orbit,m,t,config.scenario);
+        // The same receive gain applies to both traffic and the independent
+        // ground-fed QO-100 beacon in the synthesized downlink.
+        const double receive_gain=m.norad==43700?config.qo100_rx_gain_db.value_or(config.gain_db):config.gain_db;
         BeaconUplink beacon_up;
         if(m.norad==43700) {
             // Bochum generates the NB beacon independently of the caller.
@@ -348,7 +352,7 @@ struct SurveyScene::Impl {
             TrafficFrame frame{m,t,dial+oscillator_hz,rx->range_rate_km_s,rx_accel,
                 rx->range_km,rx->elevation_deg,tx->elevation_deg>=0,tx->range_rate_km_s,
                 (tx_next->range_rate_km_s-tx->range_rate_km_s)/step_seconds,scan?0:slew,
-                historical,sender,who,config.gain_db,tx->range_km,extra,caller.id,
+                historical,sender,who,receive_gain,tx->range_km,extra,caller.id,
                 config.noise,rx->altitude_km,tx->elevation_deg,health,beacon_up,config.ft4_callers,config.relay_model};
             frame.ft_uplink=config.ft_uplink;
             if(config.ft_uplink==FtUplink::stepped)
@@ -374,7 +378,7 @@ struct SurveyScene::Impl {
             // Direct spacecraft signals have no linear uplink or caller.
             TrafficFrame frame{m,t,dial+oscillator_hz,rx->range_rate_km_s,rx_accel,
                 rx->range_km,rx->elevation_deg,false,0,0,scan?0:slew};
-            frame.gain_db=config.gain_db;
+            frame.gain_db=receive_gain;
             frame.noise=config.noise;
             frame.altitude_km=rx->altitude_km;
             frame.health=health;

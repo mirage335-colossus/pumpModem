@@ -82,6 +82,7 @@ public:
     }
     std::uint64_t revision() const {return revision_;}
     std::optional<double> channel() const {return channel_;}
+    std::optional<Qo100Station> tracking_converter() const;
     void commit_link(std::optional<double> accepted,std::string error={});
     std::string console_notice() const;
     static double now();
@@ -149,6 +150,8 @@ private:
     void release(bool restore=true);
     void remember(const satellite::Detection&);
     satellite::Site peer() const;
+    SatelliteBands bands() const;
+    bool external_power_=false;
     SatelliteSettings settings() const;
     satellite::RelayModel relay_model() const;
     void update_relay_model(double utc);
@@ -170,7 +173,7 @@ private:
         std::vector<satellite::Pass> local,common;
         std::optional<satellite::Adjustment> reference;
         struct Row {
-            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned,satellite::SpacecraftScenario,satellite::RelayModel> key;
+            std::tuple<double,double,double,double,double,double,satellite::NoiseEnvironment,bool,unsigned,satellite::SpacecraftScenario,satellite::RelayModel,std::optional<Qo100Station>,SatelliteBands> key;
             std::string duration;
         };
         std::map<std::size_t,Row> rows;

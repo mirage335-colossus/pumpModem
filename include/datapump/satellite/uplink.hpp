@@ -9,12 +9,29 @@
 
 namespace datapump::satellite {
 
+// Icom IC-7100 USA specifications. Other regional versions can differ.
+// These are radio tuning limits, independent of local operating privileges.
+inline bool ic7100_receive_hz(double hz) {
+    return (hz>=30000&&hz<=199999999)||(hz>=400e6&&hz<=470e6);
+}
+
+// Widest reported extended TX tuning range. This is an explicit station
+// capability choice. It says nothing about the output at a given setting.
+inline bool ic7100_extended_tx_hz(double hz) {
+    return hz>=100000&&ic7100_receive_hz(hz);
+}
+
 // Nominal IC-7100 full output in SSB. These are scaling references for
 // the RF POWER control, never measurements of forward antenna power.
 inline double ic7100_rated_watts(double hz) {
-    if(hz>=420e6&&hz<=450e6)return 35;
+    if(hz>=430e6&&hz<=450e6)return 35;
     if(hz>=144e6&&hz<=148e6)return 50;
-    if((hz>=1.8e6&&hz<=30e6)||(hz>=50e6&&hz<=54e6))return 100;
+    if((hz>=1800000&&hz<=1999999)||(hz>=3500000&&hz<=3999999)||
+       (hz>=5255000&&hz<=5405000)||(hz>=7000000&&hz<=7300000)||
+       (hz>=10100000&&hz<=10150000)||(hz>=14000000&&hz<=14350000)||
+       (hz>=18068000&&hz<=18168000)||(hz>=21000000&&hz<=21450000)||
+       (hz>=24890000&&hz<=24990000)||(hz>=28000000&&hz<=29700000)||
+       (hz>=50e6&&hz<=54e6))return 100;
     return 0;
 }
 

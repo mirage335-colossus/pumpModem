@@ -692,6 +692,10 @@ void fast_channel_defaults() {
     }
     controller.select(F::fast_profile,"ssb");
     controller.set_developer_mode(true);
+    controller.edit(F::fast_sim_shift_hz,"12345000");
+    check(controller.field(F::fast_sim_shift_hz).text=="12345000"&&
+          controller.field(F::fast_sim_shift_oscillator).selected=="ic-7100",
+        "SSB did not retain a manually declared nonstandard IC-7100 RF frequency");
     controller.edit(F::fast_sim_shift_hz,"54000001");
     check(controller.field(F::fast_sim_shift_oscillator).selected=="ic-7100",
         "SSB did not retain the IC-7100 oscillator above 54 MHz");

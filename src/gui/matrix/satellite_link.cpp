@@ -15,21 +15,24 @@ namespace {
 matrix::LinkPlan cached_plan(const matrix::LinkInputs& in,std::optional<matrix::Waveform> waveform={}) {
     // A full Auto search costs roughly a millisecond on the desktop. Forecasts
     // and moving readouts revisit the same conservative bins many times. Only
-    // these four inputs and the requested waveform vary.
+    // these budget inputs, residual limits and the requested waveform vary.
     struct Quote {
         double dbm,loss,reserve,carrier;
+        std::optional<double> residual,slew;
         std::optional<matrix::Waveform> waveform;
         matrix::LinkPlan plan;
     };
     static thread_local std::deque<Quote> quotes;
     for(const auto& q:quotes)
         if(q.dbm==in.transmit_dbm&&q.loss==in.path_loss_db&&q.reserve==in.reserve_db&&
-           q.carrier==*in.carrier_hz&&q.waveform==waveform)return q.plan;
+           q.carrier==*in.carrier_hz&&q.residual==in.receive_tuned_rf_error_hz&&
+           q.slew==in.carrier_slew_hz_per_second&&q.waveform==waveform)return q.plan;
     matrix::Profile base;
     base.address_mode=matrix::AddressMode::utc;
     auto plan=matrix::plan_link(in,base,waveform);
     if(quotes.size()>=128)quotes.pop_front();
-    quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,waveform,plan});
+    quotes.push_back({in.transmit_dbm,in.path_loss_db,in.reserve_db,*in.carrier_hz,
+        in.receive_tuned_rf_error_hz,in.carrier_slew_hz_per_second,waveform,plan});
     return plan;
 }
 satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::Position& up,
@@ -39,15 +42,54 @@ satellite::RelayBudget path_budget(const satellite::Mode& mode,const satellite::
     // Only the reduced mean uplink reaches the spacecraft input. Recompute
     // both noise contributions and shared limiting at this operating point.
     watts*=matrix::average_fraction(settings.courtesy);
-    const satellite::RelaySignal signal{10*std::log10(watts)+settings.gain_db,satellite::transponder(mode)};
-    return satellite::relay_budget(mode,up,down,signal,settings.gain_db,settings.noise,settings.health,settings.relay_model);
+    const auto* chain=mode.norad==43700&&settings.qo100?&*settings.qo100:nullptr;
+    const double tx=chain?chain->tx_gain_db:settings.gain_db;
+    const double rx=chain?chain->rx_gain_db:settings.gain_db;
+    const satellite::RelaySignal signal{10*std::log10(watts)+tx,satellite::transponder(mode)};
+    return satellite::relay_budget(mode,up,down,signal,rx,settings.noise,settings.health,settings.relay_model);
 }
+}
+bool satellite_in_bands(const satellite::Mode& mode,double offset,SatelliteBands bands) {
+    const auto included=[bands](double hz) {
+        if(!(std::isfinite(hz)&&hz>0))return false;
+        if(bands==SatelliteBands::amateur)return satellite::ic7100_rated_watts(hz)>0;
+        if(bands==SatelliteBands::extended)return satellite::ic7100_extended_tx_hz(hz);
+        return satellite::ic7100_extended_tx_hz(hz)||hz>=1e9;
+    };
+    return included(mode.downlink_hz+(mode.inverting?-offset:offset))&&
+           (mode.receive_only()||included(mode.uplink_hz+offset));
+}
+SatelliteDials satellite_dials(const satellite::Mode& mode,double offset,const SatelliteSettings& settings,
+                               double rate) {
+    const auto* chain=mode.norad==43700&&settings.qo100?&*settings.qo100:nullptr;
+    const double q=1-rate/299792.458;
+    const double rx=(mode.downlink_hz+(mode.inverting?-offset:offset))*q-(chain?chain->rx_lo_hz:0.);
+    const double tx=(mode.uplink_hz+offset)/q-(chain?chain->tx_lo_hz:0.);
+    const double rx_dial=std::round(rx-matrix::grid_center_hz);
+    const double tx_dial=mode.receive_only()?0.:std::round(tx+(mode.inverting?1:-1)*matrix::grid_center_hz);
+    // A tunable dial alone is insufficient when the audio offset puts
+    // the actual signal across a band edge. RX-only needs no TX range.
+    const bool external=!mode.receive_only()&&
+        (!satellite::ic7100_rated_watts(tx_dial)||!satellite::ic7100_rated_watts(tx));
+    const bool tx_ok=!external||(settings.bands!=SatelliteBands::amateur&&
+        satellite::ic7100_extended_tx_hz(tx_dial)&&satellite::ic7100_extended_tx_hz(tx));
+    return {rx_dial,tx_dial,tx_ok&&satellite::ic7100_receive_hz(rx_dial)&&satellite::ic7100_receive_hz(rx),
+            external};
+}
+double satellite_drive_watts(const satellite::Mode& mode,const satellite::Position& up,
+                             const SatelliteSettings& settings,double offset) {
+    if(!settings.automatic_power)return settings.watts;
+    const auto dials=satellite_dials(mode,offset,settings,up.range_rate_km_s);
+    if(!dials.supported||mode.receive_only()||!satellite_in_bands(mode,offset,settings.bands))return 0;
+    if(dials.external_power)return settings.watts;
+    const auto gain=mode.norad==43700&&settings.qo100?settings.qo100->tx_gain_db:settings.gain_db;
+    const auto limit=satellite::uplink_watts(mode,up,settings.watts,gain);
+    return satellite::ic7100_power_percent(dials.tx_hz,limit)*satellite::ic7100_rated_watts(dials.tx_hz)/100.;
 }
 satellite::RelayBudget satellite_budget(const satellite::Mode& mode,const satellite::Position& up,
                     const satellite::Position& down,SatelliteSettings settings) {
     if(mode.receive_only())return {};
-    const double watts=settings.automatic_power?
-        satellite::uplink_watts(mode,up,settings.watts,settings.gain_db):settings.watts;
+    const double watts=satellite_drive_watts(mode,up,settings);
     return path_budget(mode,up,down,settings,watts);
 }
 double satellite_cn0(const satellite::Mode& mode,const satellite::Position& up,
@@ -72,8 +114,7 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
         result.plan.limit="Receive-only target has no Matrix relay.";
         return result;
     }
-    result.effective_watts=settings.automatic_power?
-        satellite::uplink_watts(mode,up,settings.watts,settings.gain_db):settings.watts;
+    result.effective_watts=satellite_drive_watts(mode,up,settings,offset);
     result.relay=path_budget(mode,up,down,settings,result.effective_watts);
     result.cn0_db_hz=result.relay.cn0_db_hz;
     if(!std::isfinite(result.cn0_db_hz)) {
@@ -94,6 +135,15 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
     in.shift_oscillator="ic-7100";
     in.spread="hf-best";
     in.allow_dense_mfsk=true;
+    if(mode.norad==43700&&settings.qo100) {
+        const auto limits=qo100_limits(settings.qo100->reference);
+        if(!limits) {
+            result.plan.limit="QO-100 needs a verified whole-link frequency bound. See Relay model.";
+            return result;
+        }
+        in.receive_tuned_rf_error_hz=limits->residual_hz;
+        in.carrier_slew_hz_per_second=limits->slew_hz_s;
+    }
     result.plan=cached_plan(in);
     if(result.plan.fits) {
         const auto& p=result.plan.profile;
@@ -104,7 +154,8 @@ SatelliteLink satellite_link(const satellite::Mode& mode,const satellite::Positi
 }
 double satellite_coverage_rad(const satellite::Mode& mode,double altitude_km,
                               SatelliteSettings settings,double offset) {
-    if(mode.receive_only()||!(std::abs(offset)<mode.bandwidth_hz*.5)||
+    if(mode.receive_only()||!satellite_in_bands(mode,offset,settings.bands)||
+       !(std::abs(offset)<mode.bandwidth_hz*.5)||
        !(altitude_km>0&&altitude_km<=100000.)||!settings.health.relay)return 0;
 
     // A reference pair on the same contour. The 6400 km enclosing
@@ -123,15 +174,8 @@ double satellite_coverage_rad(const satellite::Mode& mode,double altitude_km,
     };
     double outer=std::acos(radius*std::cos(floor)/orbital)-floor;
     const auto watts=[&](double angle) {
-        return settings.automatic_power?
-            satellite::uplink_watts(mode,path(angle),settings.watts,settings.gain_db):settings.watts;
+        return satellite_drive_watts(mode,path(angle),settings,offset);
     };
-    // External microwave equipment has no IC-7100 power steps at RF.
-    // Use the drive allowed at the shortest reference distance throughout.
-    if(settings.automatic_power&&!satellite::ic7100_rated_watts(mode.uplink_hz)) {
-        settings.watts=watts(0);
-        settings.automatic_power=false;
-    }
     const auto fits=[&](double angle,double drive) {
         auto budget=settings;
         budget.automatic_power=false;

@@ -65,6 +65,76 @@ void budget() {
     const auto geo=path(38000,30);
     check(std::abs(satellite_cn0(mode(43700),geo,geo,{})+5.27852)<.03,"microwave transfer reference");
 }
+void microwave_chain() {
+    using namespace satellite;
+    const auto& geo=mode(43700);
+    const auto p=path(38948,26),q=path(38874,27);
+    SatelliteSettings s;
+    s.automatic_power=true;
+    s.qo100=Qo100Station{Qo100Reference::stable};
+    check(!satellite_dials(geo,-150000,s).supported&&!satellite_drive_watts(geo,p,s)&&
+          !satellite_coverage_rad(geo,35786,s,-150000),"bare IC-7100 acquired a microwave footprint");
+    s.qo100->rx_lo_hz=10345e6;
+    check(!satellite_dials(geo,-150000,s).supported,"receiver LO implied an exciter");
+    s.qo100->tx_lo_hz=2256e6;
+    const auto dials=satellite_dials(geo,-150000,s);
+    check(dials.supported&&dials.rx_hz==144598450&&dials.tx_hz==144098450,"incorrect converted USB dials");
+    check(!satellite_dials(geo,-249000,s).supported,"SSB dial straddled lower TX band edge");
+    check(!satellite_coverage_rad(geo,35786,s,-150000),"converter silently expanded satellite RF range");
+    s.bands=SatelliteBands::microwave;
+    const auto nominal=satellite_link(geo,p,q,s,-150000.);
+    const double radius=satellite_coverage_rad(geo,35786,s,-150000.);
+    check(nominal.plan.fits&&nominal.inputs.receive_tuned_rf_error_hz==100.&&
+          nominal.inputs.carrier_slew_hz_per_second==.5&&nominal.effective_watts==3&&
+          !nominal.plan.requires_automatic_tuning&&radius>1.2&&radius<1.4,
+          "QO-100 dish did not fit the ordinary calibrated search and footprint");
+    s.qo100->reference=Qo100Reference::tracked;
+    auto wider=satellite_link(geo,p,q,s,-150000.);
+    check(wider.plan.fits&&wider.plan.carrier_error_hz>250&&wider.plan.carrier_error_hz<251&&
+          wider.plan.declared_oscillators.carrier_slew_hz_per_second==1.5&&
+          wider.cn0_db_hz==nominal.cn0_db_hz&&satellite_coverage_rad(geo,35786,s,-150000.)<radius,
+          "wider QO-100 reference reused the tight search or changed the RF level");
+    s.qo100->reference=Qo100Reference::unverified;
+    check(!satellite_link(geo,p,q,s,-150000.).plan.fits&&satellite_coverage_rad(geo,35786,s,-150000.)==0,
+          "unverified QO-100 frequency assumed a steady LNB");
+    s.qo100->reference=Qo100Reference::stable;
+    s.qo100->rx_gain_db=0;
+    const auto weak=satellite_link(geo,p,q,s,-150000.);
+    check(weak.effective_watts==nominal.effective_watts&&
+          weak.relay.spacecraft_input_dbm==nominal.relay.spacecraft_input_dbm&&
+          weak.cn0_db_hz<nominal.cn0_db_hz-30&&satellite_coverage_rad(geo,35786,s,-150000.)==0,
+          "QO-100 receiver gain changed the uplink or invented a reference fit");
+    s.qo100->rx_gain_db=35;
+    s.qo100->tx_gain_db=24;
+    check(satellite_drive_watts(geo,p,s)==0,"QO-100 sub-percent drive rounded up");
+    s.qo100->tx_gain_db=12;
+    s.qo100->tx_lo_hz=2230e6;
+    s.watts=.002;
+    const auto extended=satellite_dials(geo,-150000,s);
+    check(extended.supported&&extended.external_power&&satellite_drive_watts(geo,p,s,-150000)==.002,
+          "extended exciter quantized operator-managed power");
+    s.bands=SatelliteBands::amateur;
+    check(!satellite_dials(geo,-150000,s).supported&&!satellite_drive_watts(geo,p,s,-150000),
+          "stock exciter acquired an extended band");
+    auto custom=mode(44909);
+    custom.uplink_hz=12345000;
+    check(!satellite_in_bands(custom,0,s.bands)&&!satellite_dials(custom,0,s).supported,
+          "amateur range accepted an extended uplink");
+    s.bands=SatelliteBands::extended;
+    check(satellite_in_bands(custom,0,s.bands)&&satellite_dials(custom,0,s).supported&&
+          satellite_drive_watts(custom,p,s)==.002&&!satellite_in_bands(geo,0,s.bands),
+          "extended HF/VHF/UHF profile failed");
+    s.bands=SatelliteBands::amateur;
+    s.watts=40;
+    const auto& rs=mode(44909);
+    const auto leo=path(1600,40);
+    const auto a=satellite_link(rs,leo,leo,s);
+    s.qo100.reset();
+    const auto b=satellite_link(rs,leo,leo,s);
+    check(a.cn0_db_hz==b.cn0_db_hz&&a.effective_watts==b.effective_watts&&
+          a.plan.carrier_error_hz==b.plan.carrier_error_hz&&!a.inputs.receive_tuned_rf_error_hz,
+          "QO-100 settings changed LEO planning");
+}
 void thermal() {
     using namespace satellite;
     check(std::abs(receiver_noise_kelvin(0,3)-(std::pow(10.,.3)-1)*290)<1e-9,
@@ -527,6 +597,7 @@ void coverage() {
 int main() {
     try {
         budget();
+        microwave_chain();
         thermal();
         amplification();
         independent_limits();

@@ -236,15 +236,16 @@ void model() {
     panel.poll(utc+189,true,false,true);
     check(panel.channel()==145965000.,"changed during TX");
     panel.select(F::satellite_target,"mode-2");
+    panel.select(F::satellite_bands,"microwave");
     get(F::satellite_rx_lo).text="9750000000";get(F::satellite_tx_lo).text="2256000000";
     panel.activate(C::satellite_set_site);
     panel.poll(utc+86400*31,true,false,false);
-    check(panel.channel()==2400100000.&&status.find("USB TX 1440")!=std::string::npos&&
-          status.find("USB RX 739")!=std::string::npos,"QO-100 converter or protected center "+status);
+    check(!panel.channel()&&status.find("skips QO-100")!=std::string::npos,
+          "QO-100 accepted the 739 MHz IF "+status);
     check(status.find("import a new Gpredict")!=std::string::npos,"missing stale warning");
     panel.select(F::satellite_operation,"scan");
     panel.poll(utc+86400*31,true,false,false);
-    check(!panel.channel()&&status.find("passband search")!=std::string::npos,"survey used TX channel");
+    check(!panel.channel()&&status.find("skips QO-100")!=std::string::npos,"unsupported IF used for survey");
     panel.select(F::satellite_target,"auto");
     panel.poll(utc+86400*31+40,true,true,false);
     check(status.find("skips QO-100")!=std::string::npos,"unsupported automatic QO-100 IF");
@@ -453,7 +454,7 @@ void row_diagnostics() {
     panel.select(F::satellite_health,"reference");panel.poll(t,true,false,false);
     check(line(0).ends_with("10b 12.3s")&&line(1).ends_with("10b -0.25 dB"),
           "wrong automatic duration or sensitivity shortfall "+line(0)+" / "+line(1));
-    check(line(2).ends_with("no path")&&line(7).ends_with("no fit"),"invented sensitivity for unusable pass");
+    check(line(2).ends_with("10b off")&&line(7).ends_with("no fit"),"invented sensitivity for unusable pass");
     panel.select(F::satellite_rig,"manual");panel.poll(t,true,false,false);
     check(line(1).ends_with("10b 3.3min"),"stale automatic budget "+line(1));
     panel.select(F::satellite_margin,"22");panel.poll(t,true,false,false);
@@ -468,7 +469,7 @@ void row_diagnostics() {
     // This simulated station has enough link margin for FO-29. Leave
     // receive-only plans enabled to check they cannot take a message.
     for(std::size_t i=0;i<catalog().size();++i)
-        if(!catalog()[i].receive_only()&&i!=6)panel.select(F::satellite_list,"mode-"+std::to_string(i));
+        if(!catalog()[i].receive_only()&&i!=6&&i!=2)panel.select(F::satellite_list,"mode-"+std::to_string(i));
     check(!panel.queue_transfer(1,2),"simulation used an unselected or receive-only mode");
     panel.select(F::satellite_list,"mode-6");
     check(panel.queue_transfer(1,2)&&panel.pending()->index==6&&
@@ -575,9 +576,10 @@ void simulated_reception() {
     panel.poll(t,true,false,false);
     get(F::satellite_latitude).text=std::to_string(satellite->latitude_deg);
     get(F::satellite_longitude).text=std::to_string(satellite->longitude_deg);
+    get(F::satellite_rx_lo).text="10345000000"; // A receive-only station needs no upconverter.
     panel.activate(C::satellite_set_site);
     panel.select(F::satellite_target,"mode-2");
-    panel.select(F::satellite_gain,"36");
+    panel.select(F::satellite_qo_rx_gain,"36");
     panel.select(F::satellite_operation,"listen");
     panel.poll(t,true,true,false); // Simulation takes precedence over a stale live request.
     const auto no_reports=map_pixels(panel);
@@ -837,7 +839,7 @@ void courtesy() {
     // The same list switch as every other relay must admit FO-29 to
     // Auto, retain courtesy and remove it again on demand.
     for(std::size_t i=0;i<catalog().size();++i)
-        if(i!=3&&i!=6)panel.select(F::satellite_list,"mode-"+std::to_string(i));
+        if(i!=3&&i!=6&&i!=2)panel.select(F::satellite_list,"mode-"+std::to_string(i));
     panel.select(F::satellite_target,"auto");
     panel.poll(pass,true,false,false);
     check(!panel.channel(),"Auto targeted an unselected relay "+status);
@@ -860,6 +862,149 @@ void courtesy() {
     panel.poll(pass,true,false,false);
     check(panel.channel()&&status.find("FO-29 V/u")!=std::string::npos,
           "FO-29 selection lost after returning to Auto "+status);
+}
+void geo_availability() {
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="simulation";
+    constexpr double t=1797778800.;
+    panel.select(F::satellite_operation,"track");
+    panel.select(F::satellite_place,"London");
+    panel.select(F::satellite_peer,"Amsterdam");
+    panel.select(F::satellite_health,"reference");
+    panel.poll(t,true,false,false);
+    const auto& rows=get(F::satellite_list).records;
+    const auto ring=[&]{return rows.at(2).cells[2].text.starts_with("R ");};
+    check(get(F::satellite_bands).selected=="amateur"&&get(F::satellite_bands).options.size()==3&&
+          rows.at(2).cells[1].text.ends_with("OFF")&&!ring()&&
+          rows.at(2).cells[2].text.starts_with("Outside range")&&rows.at(2).cells[3].text.ends_with("10b off"),
+          "bare IC-7100 advertised microwave coverage or a duration");
+    const auto initial=map_pixels(panel);
+    panel.select(F::satellite_target,"mode-2");
+    panel.poll(t+.2,true,false,false);
+    check(!ring()&&!panel.channel()&&!panel.queue_transfer(1,1),
+          "pinning QO-100 bypassed an unavailable radio path");
+    panel.select(F::satellite_bands,"microwave");
+    panel.poll(t+.25,true,false,false);
+    check(!panel.channel()&&!panel.queue_transfer(1,1)&&!ring()&&
+          rows.at(2).cells[2].text.starts_with("Needs converter")&&rows.at(2).cells[3].text.ends_with("no IF"),
+          "microwave selection changed IC-7100 tuning limits");
+    get(F::satellite_rx_lo).text="10345000000";
+    panel.activate(C::satellite_set_site);
+    panel.poll(t+.3,true,false,false);
+    check(!ring()&&!panel.queue_transfer(1,1),"one LO supplied both sides of a simulated transfer");
+    panel.select(F::satellite_list,"mode-2");
+    get(F::satellite_tx_lo).text="2256000000";
+    panel.activate(C::satellite_set_site);
+    panel.poll(t+.4,true,false,false);
+    check(rows.at(2).cells[1].text.ends_with("OFF")&&!ring(),"converter edits enabled a disabled relay");
+    panel.select(F::satellite_target,"mode-2");
+    panel.poll(t+.5,true,false,false);
+    check(ring()&&panel.channel()==2400100000.,"explicit converted station has no microwave path");
+    panel.select(F::satellite_bands,"extended");
+    panel.poll(t+.6,true,false,false);
+    check(!ring()&&!panel.channel()&&!panel.queue_transfer(1,1),
+          "HF/VHF/UHF allowed microwave operation through a converter");
+    panel.select(F::satellite_bands,"microwave");
+    panel.poll(t+.6,true,false,false);
+    check(ring(),"microwave re-selection did not restore the footprint");
+    const auto converted=map_pixels(panel);
+    const auto& bar=get(F::satellite_history);
+    check(panel.seek(0,false)&&map_pixels(panel)==initial&&
+          panel.seek(bar.scroll.maximum,false)&&map_pixels(panel)==converted,
+          "history projected the current converter setup onto the original map");
+    get(F::satellite_tx_lo).text="0";
+    get(F::satellite_rx_lo).text="0";
+    panel.activate(C::satellite_set_site);
+    panel.poll(t+.6,true,false,false);
+    check(!ring()&&!panel.channel(),"cached microwave footprint or channel survived converter removal");
+    panel.select(F::satellite_rig,"manual");
+    panel.select(F::satellite_power,"2");
+    panel.poll(t+.6,true,false,false);
+    check(ring()&&panel.channel()==2400100000.,"Manual dials ignored explicitly selected external hardware");
+}
+void geo_equipment() {
+    // Exercise the conditional schedule only. No audio, USB or PTT is opened.
+    std::array<ui::FieldState,static_cast<std::size_t>(F::count)> fields{};
+    auto get=[&](F f)->ui::FieldState& {return fields[static_cast<unsigned>(f)];};
+    SatellitePanel panel(fields);
+    get(F::matrix_source).selected="live";
+    constexpr double t=1797850000.;
+    panel.poll(t,true,false,false);
+    panel.select(F::satellite_place,"London");
+    panel.select(F::satellite_target,"mode-2");
+    panel.select(F::satellite_operation,"track");
+    get(F::satellite_rx_lo).text="10345000000";
+    get(F::satellite_tx_lo).text="2256000000";
+    panel.select(F::satellite_bands,"microwave");
+    check(panel.activate(C::satellite_set_site),"QO-100 station");
+    panel.poll(t,true,false,false);
+    const auto& status=get(F::satellite_status).text;
+    const auto& rows=get(F::satellite_list).records;
+    check(rows[2].cells[2].text.starts_with("R ")&&rows[2].cells[2].text.find("model")!=std::string::npos&&
+          !panel.queue_live(t,1,1),"preview qualified live transmission");
+    panel.select(F::satellite_qo_reference,"stable");
+    panel.poll(t,true,false,false);
+    check(panel.channel()==2400100000.&&status.find("USB RX 144598")!=std::string::npos&&status.find("USB TX 144098")!=std::string::npos&&
+          status.find("USB target 6%")!=std::string::npos&&
+          panel.queue_live(t,1,1)&&panel.pending()->link.inputs.receive_tuned_rf_error_hz==100.,
+          "QO-100 calibrated IF forecast "+status);
+    check(!panel.select(F::satellite_bands,"amateur")&&!panel.select(F::satellite_qo_tx_gain,"20")&&!panel.select(F::satellite_qo_reference,"tracked"),
+          "calibration changed under pending forecast");
+    panel.finish_transfer();
+    get(F::satellite_tx_lo).text="2230000000";
+    panel.activate(C::satellite_set_site);
+    panel.select(F::satellite_power,"0.002");
+    panel.poll(t+.5,true,false,false);
+    check(panel.channel()==2400100000.&&panel.effective_watts()==.002&&
+          status.find("operator sets RF power")!=std::string::npos&&status.find("USB target")==std::string::npos,
+          "extended converter IF lost external power declaration "+status);
+    get(F::satellite_rx_lo).text="9750000000";
+    panel.activate(C::satellite_set_site);
+    panel.poll(t+1,true,false,false);
+    check(!panel.queue_live(t+1,1,1)&&get(F::satellite_feedback).text.find("converter IF")!=std::string::npos,
+          "unsupported QO-100 RX IF scheduled");
+}
+void geo_contact() {
+    using namespace std::chrono_literals;
+    double wall=1797778800.;
+    unsigned devices=0;
+    matrix_ui::Controller session([&]{++devices;return false;},[]{return std::optional{Crypto::amateur()};},
+                                  true,{},[&]{return wall;});
+    session.selected(true);
+    session.satellite_page(true);
+    session.select(F::satellite_operation,"preview");
+    session.select(F::satellite_bands,"microwave");
+    session.select(F::satellite_target,"mode-2");
+    session.select(F::satellite_place,"London");
+    session.select(F::satellite_peer,"Amsterdam");
+    session.edit(F::satellite_rx_lo,"10345000000");
+    session.edit(F::satellite_tx_lo,"2256000000");
+    session.activate(C::satellite_set_site);
+    session.select(F::satellite_operation,"track");
+    const auto& error=session.field(F::matrix_link_tuned_rf_error).text;
+    const auto& slew=session.field(F::matrix_link_carrier_slew).text;
+    const auto& status=session.field(F::satellite_status).text;
+    check(std::stod(session.field(F::matrix_link_carrier).text)==2400100000.&&
+          error=="100"&&slew=="0.5"&&status.find("USB target 0%")==std::string::npos,
+          "QO-100 carrier or combined motion declaration "+status);
+    session.select(F::satellite_qo_reference,"tracked");
+    check(error=="250"&&slew=="1.5","stale QO-100 controller profile");
+    session.select(F::satellite_qo_reference,"model");
+    session.edit(F::matrix_message_text,"Hi");
+    session.activate(C::matrix_run_operation);
+    check(status.find("Waiting for shared pass")!=std::string::npos,"QO-100 not scheduled "+status);
+    const auto deadline=std::chrono::steady_clock::now()+20s;
+    while(session.active()&&std::chrono::steady_clock::now()<deadline) {
+        wall+=.25;session.poll(true);std::this_thread::sleep_for(10ms);
+    }
+    wall+=.2;session.poll(true);
+    check(!session.active()&&!devices&&session.field(F::matrix_console_status).text.find(
+          "Sim 2/2 words · closed")!=std::string::npos,"QO-100 DATA or closure failed "+status);
+    session.satellite_page(false);
+    check(error=="Auto"&&slew=="preset","QO-100 calibration leaked into the Console");
+    session.close();
 }
 void scheduled_contact(bool automatic,bool reduced=false) {
     using namespace std::chrono_literals;
@@ -1183,7 +1328,8 @@ void application() {
           app.control(action(C::satellite_show_model)).label=="[ Relay model ]",
           "relay subtab did not isolate its controls");
     for(auto f:{F::satellite_relay_gain,F::satellite_relay_noise,F::satellite_relay_output,F::satellite_relay_load,
-                      F::satellite_ft_uplink,F::satellite_orbit_scenario})
+                      F::satellite_ft_uplink,F::satellite_orbit_scenario,F::satellite_qo_reference,
+                      F::satellite_qo_tx_gain,F::satellite_qo_rx_gain})
         check(app.control(control(f)).visible&&app.control(control(f)).enabled&&
               !app.field(f).options.empty(),"missing independent relay choice");
     check(app.field(F::satellite_relay_gain).selected=="0"&&
@@ -1226,6 +1372,11 @@ void application() {
     app.select(control(F::satellite_health),"stressed");
     check(app.field(F::satellite_health).selected=="stressed","spacecraft scenario change failed");
     app.select(control(F::satellite_health),"reference");
+    check(app.control(control(F::satellite_bands)).visible&&app.control(control(F::satellite_bands)).enabled&&
+          app.field(F::satellite_bands).selected=="amateur"&&app.field(F::satellite_bands).options.size()==3,
+          "missing satellite frequency range");
+    for(const auto& option:app.field(F::satellite_bands).options)
+        check(option.label.find("7100")==std::string::npos,"radio-specific frequency range label");
     check(app.field(F::satellite_ft4_callers).selected=="mixed"&&
           app.field(F::satellite_ft4_callers).options.size()==5&&
           app.control(control(F::satellite_ft4_callers)).enabled,"missing FT4 caller scenarios");
@@ -1318,7 +1469,7 @@ void application() {
 int main() {
     try {
         courtesy();scheduled_contact(false,true);
-        places();station_height();scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();map_coverage_history();global_map_coverage();transient_map_coverage();accelerated_map();simulated_reception();relay_hypotheses();listening_forecast();application();private_file();saved_height();
+        places();station_height();geo_availability();geo_equipment();geo_contact();scheduled_contact(false);scheduled_contact(true);model();row_diagnostics();map_coverage_history();global_map_coverage();transient_map_coverage();accelerated_map();simulated_reception();relay_hypotheses();listening_forecast();application();private_file();saved_height();
         std::cout<<"Satellite panel checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}
 }

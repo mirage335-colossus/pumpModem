@@ -58,6 +58,63 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## QO-100 narrowband Matrix path, 21 December 2026 UTC
+
+The earlier full-RF IC-7100 oscillator declaration failed the Matrix
+rolling search budget at 2400.100 MHz even at high gain. The new
+[converted station model](../_ref/satellite/Astra-6.3/qo100-matrix.md)
+uses separate ground gains and an explicit combined frequency error and
+slew envelope. The native GUI built with the offline boundary checks.
+The 45 satellite and GUI checks, including `gui_matrix`, passed. The
+additional `gui_fast` and `gui_legacy_stations` checks and all 28 shared
+contract checks also passed.
+
+- [Link calculations](../tests/test_satellite_link.cpp) exercise both
+  declarations, a weak receiver, unachievable exciter drive, an invalid
+  transmit IF and unchanged LEO planning. Both map sizes omitted the
+  default QO-100 outline. With the sample 2 m IFs and explicit selection,
+  the modeled ring was visible from Cedar Park. The station was below
+  the horizon and could not schedule that path.
+- [Transfer checks](../tests/test_satellite_transfer.cpp) covered a
+  continuous London–Amsterdam window, UTC alignment, automatic power
+  steps, GEO arrival delay and a conditional forecast. The simulated
+  light time near the element epoch was about 260 ms.
+- [Controller and panel tests](../tests/test_satellite_panel.cpp) sent
+  `Hi` at a fixed simulation epoch, received two words and closure without
+  opening audio devices, switched residual declarations and verified
+  Console restoration. A separate live-mode forecast with radio I/O
+  disabled accepted compatible converter IFs and a declared reference,
+  rejected the preview and an unsupported IF, and froze the settings while
+  queued. Simulated FT4 reception used only the receive converter.
+- [Radio limits](../tests/test_satellite_planning.cpp) check US receive
+  and transmit band edges and gaps. The [fake CI-V transport](../tests/test_satellite_rig.cpp)
+  checks rejection of unsupported dials before opening the serial port.
+- An Auto-target simulation at UTC epoch 1797778800, London to Amsterdam,
+  left QO-100 as the only enabled linear relay with **Incl. microwave**.
+  Direct RF, an RX LO alone and a 739.6 MHz receiver IF all produced
+  no channel or transfer under USB control. With a 10.345 GHz RX LO,
+  Auto scheduled QO-100 on either the standard 144.1 MHz exciter or an
+  extended 170.1 MHz exciter. The latter previously failed with stock
+  limits. Removing the LOs cleared the USB path. An explicitly selected
+  **Manual dials** station at 2 W could plan again.
+- The [panel](../tests/test_satellite_panel.cpp) and transfer tests
+  apply the frequency range to both automatic and pinned targets, retain
+  it in history and exclude microwave links under both narrower settings.
+  [Fake radio tests](../tests/test_satellite_rig.cpp) exercise a 2 mW
+  declaration on an extended frequency, preflight, keying, changed
+  settings, release and return to standard power control. The radio
+  received no RF POWER writes during externally managed operation.
+  The [monitor test](../tests/test_satellite_monitor.cpp) repeated
+  preflight, simulated keying and release through the serial worker.
+- [Matrix Console](../tests/test_gui_matrix.cpp), [Fast](../tests/test_gui_fast.cpp)
+  and [Legacy](../tests/test_gui_legacy_stations.cpp) retained a manually
+  entered 12,345,000 Hz shift or dial in their respective GUI tests.
+  These manual declarations do not request radio tuning.
+
+These checks establish a possible configuration. They did not measure
+radiated power, downlink levels, oscillator stability or actual delivery
+via QO-100.
+
 ## Small and fading Matrix FSK footprints, 21 December 2026 UTC
 
 The [panel regression](../tests/test_satellite_panel.cpp) reproduces

@@ -758,6 +758,7 @@ struct Controller::Impl {
         bool automatic_power;
         std::optional<double> loss;
         std::string noise,courtesy;
+        std::optional<Qo100Station> converter;
         bool operator==(const SatelliteLink&) const = default;
     };
     std::optional<SatelliteLink> satellite_attempt;
@@ -3956,7 +3957,7 @@ void Controller::set_capture_observer(audio::CaptureMonitor observer) {
 }
 bool Controller::satellite_owns(Field f) const {
     if(impl_->satellites.pending()) {
-        if(f>=Field::satellite_operation&&f<=Field::satellite_history)
+        if(f>=Field::satellite_operation&&f<=Field::satellite_bands)
             return f!=Field::satellite_speed&&f!=Field::satellite_excellent&&f!=Field::satellite_status&&
                    f!=Field::satellite_history&&f!=Field::satellite_utc&&f!=Field::satellite_map_filter;
         if(f==Field::matrix_fec_channel||f==Field::matrix_message_text||f==Field::matrix_editor_mode)return true;
@@ -4073,7 +4074,8 @@ void Controller::update_satellite(bool visible) {
         request=Impl::SatelliteLink{*desired,choice(Field::satellite_gain),
             p.satellites.effective_watts().value_or(choice(Field::satellite_power)),choice(Field::satellite_margin),
             choice(Field::satellite_power),p.fields[index(Field::satellite_rig)].selected=="auto",p.satellites.path_loss(),
-            p.fields[index(Field::satellite_noise)].selected,p.fields[index(Field::satellite_courtesy)].selected};
+            p.fields[index(Field::satellite_noise)].selected,p.fields[index(Field::satellite_courtesy)].selected,
+            p.satellites.tracking_converter()};
     }
     if(request==p.satellite_attempt&&(!p.satellite_carrier||desired))return;
     // Preserve continuous live acquisition. A changing slant range still
@@ -4109,6 +4111,12 @@ void Controller::update_satellite(bool visible) {
         next.waveform="auto";next.carrier_motion=launch_command::MatrixCarrierMotion{};
         next.doppler.reset();next.fhss.reset();next.fhss_list.reset();next.fhss_dwell.reset();
         next.receive_tuned_rf_error_hz.reset();next.if_frequency_hz.reset();next.if_oscillator.reset();
+        if(request->converter) {
+            if(const auto bounds=qo100_limits(request->converter->reference)) {
+                next.receive_tuned_rf_error_hz=bounds->residual_hz;
+                next.carrier_motion->slew_hz_per_second=bounds->slew_hz_s;
+            }
+        }
         next.wide_eme_capture.reset();next.wide_eme_coarse.reset();next.ordinary_eme_capture.reset();
     } else if(p.before_satellite) {
         // Restore tracking declarations. Keep the operator’s FEC and timing.
@@ -4641,7 +4649,7 @@ void Controller::suggest_fec_channel() {
 }
 void Controller::edit(Field field,std::string value) {
     if(satellite_owns(field))return;
-    if(field>=Field::satellite_operation&&field<=Field::satellite_history) {
+    if(field>=Field::satellite_operation&&field<=Field::satellite_bands) {
         if(field==Field::satellite_place_filter) {
             if(value.size()>128)return;
             impl_->satellites.filter_places(std::move(value));
@@ -4770,7 +4778,7 @@ void Controller::preset_transmit_power(std::string value) {
 }
 void Controller::select(Field field,std::string value) {
     if(satellite_owns(field))return;
-    if(field>=Field::satellite_operation&&field<=Field::satellite_history) {
+    if(field>=Field::satellite_operation&&field<=Field::satellite_bands) {
         if(!impl_->selected||impl_->closing)return;
         if(field==Field::satellite_operation&&impl_->listen_after_tx&&value!="listen"&&
            std::ranges::any_of(impl_->fields[index(field)].options,[&](const auto& opt){return opt.enabled&&opt.id==value;}))

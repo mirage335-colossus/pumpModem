@@ -5267,6 +5267,11 @@ void matrix_console_applies_rf_and_doppler_presets() {
     check(app.field(F::matrix_radio_fsk).text=="30"&&app.field(F::matrix_radio_fsk_unit).selected=="uw"&&
           settings().transmit_power==launch_command::MatrixPower{30,"uw"},
           "Matrix did not apply the microwatt value and unit together");
+    app.edit(F::matrix_link_rf_shift,"12345000");
+    settle();
+    check(settings().shift_hz==12345000.,"Matrix did not retain a custom RF shift");
+    app.edit(F::matrix_link_rf_shift,"0");
+    settle();
     app.preset(loss,"90");
     settle();
     check(app.field(F::matrix_link_loss).text=="90"&&settings().path_loss_db==90.,

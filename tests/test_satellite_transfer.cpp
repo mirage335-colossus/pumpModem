@@ -226,8 +226,7 @@ void test() {
     const SatelliteOpportunity continuous{2,{now,now+7*86400,now,45,true},0,{}};
     const auto geo_power=satellite_pass_watts(geo,continuous,{0,26,0},
         {40,21,13,NoiseEnvironment::typical,true},now);
-    require(std::isfinite(geo_power)&&geo_power>0&&geo_power<=4,
-            "continuous-pass power target is invalid");
+    require(geo_power==0,"bare IC-7100 supplied direct microwave power");
 }
 void physical_scenarios() {
     constexpr double midnight=1797724800.;
@@ -472,6 +471,62 @@ void conditional_schedule() {
     catch(const std::invalid_argument&) {rejected=true;}
     require(rejected,"conditional forecast supplied a simulated physical path");
 }
+void geo_transfer() {
+    const auto elements=builtin_elements().at(43700);
+    const Orbit orbit(elements.line1,elements.line2);
+    const double now=orbit.epoch_utc();
+    const Site london{51.51,-.13,0},amsterdam{52.37,4.89,0},cedar{30.503322,-97.801092,0};
+    const SatelliteOpportunity op{2,{now,now+86400,now,26,true},-150000,{}};
+    SatelliteSettings settings;
+    settings.automatic_power=true;
+    settings.qo100=Qo100Station{};
+    settings.qo100->reference=Qo100Reference::stable;
+    require(!plan_transfer(orbit,op,london,amsterdam,settings,now,1,2),
+            "automatic schedule accepted direct microwave dials");
+    settings.bands=SatelliteBands::microwave;
+    settings.qo100->tx_lo_hz=2256e6;
+    settings.qo100->rx_lo_hz=9750e6;
+    require(!plan_transfer(orbit,op,london,amsterdam,settings,now,1,2)&&
+            !assess_transfer(orbit,op,london,amsterdam,settings,now,1,2).sensitivity_deficit_db,
+            "unreachable RX IF treated as a viable or sensitivity-limited pass");
+    settings.qo100->rx_lo_hz=10345e6;
+    auto limited=settings;
+    limited.automatic_power=false;
+    for(const auto bands:{SatelliteBands::amateur,SatelliteBands::extended}) {
+        limited.bands=bands;
+        require(!plan_transfer(orbit,op,london,amsterdam,limited,now,1,2)&&
+                !plan_transfer(orbit,op,london,london,limited,now,1,2,{},SatelliteSchedule::conditional),
+                "manual control bypassed the selected satellite frequency range");
+    }
+    const auto simulated=plan_transfer(orbit,op,london,amsterdam,settings,now,1,2);
+    require(simulated&&simulated->link.plan.fits&&simulated->end_utc>simulated->start_utc,
+            "verified QO-100 failed to schedule a complete train");
+    const double watts=simulated->link.effective_watts;
+    require(watts>0&&watts<=4&&std::abs(watts*2-std::round(watts*2))<1e-8,
+            "QO-100 exciter power is outside IC-7100 steps or cap");
+    const double middle=(simulated->start_utc+simulated->end_utc)*.5;
+    const auto up=orbit.at(middle,london),down=orbit.at(middle,amsterdam);
+    require(up&&down&&up->elevation_deg>5&&down->elevation_deg>5,"invalid QO-100 fixture geometry");
+    const double expected=(up->range_km+down->range_km)/299792.458;
+    matrix::Simulation sim;
+    apply_transfer(sim,*simulated);
+    require(sim.scheduled_data_utc==simulated->opening&&
+            std::abs(sim.arrival_seconds-expected)<1e-8&&expected>.23&&expected<.3,
+            "QO-100 physical light time or waveform opening was lost");
+    require(!plan_transfer(orbit,op,cedar,amsterdam,settings,now,1,2),
+            "QO-100 accepted a station below the horizon");
+    const auto live=plan_transfer(orbit,op,london,amsterdam,settings,now,1,2,{},
+                                  SatelliteSchedule::conditional);
+    require(live&&live->link.plan.fits&&live->gains.empty(),
+            "verified QO-100 conditional forecast failed");
+    bool rejected=false;
+    try {apply_transfer(sim,*live);} catch(const std::invalid_argument&) {rejected=true;}
+    require(rejected,"conditional QO-100 forecast supplied a simulated path");
+    settings.qo100->reference=Qo100Reference::unverified;
+    require(!plan_transfer(orbit,op,london,amsterdam,settings,now,1,2)&&
+            !plan_transfer(orbit,op,london,amsterdam,settings,now,1,2,{},SatelliteSchedule::conditional),
+            "unverified QO-100 reference was treated as stable");
 }
-int main() try {test();comparative_passes();conditional_schedule();physical_scenarios();severe_residuals();std::cout<<"Satellite transfer checks passed\n";}
+}
+int main() try {test();comparative_passes();conditional_schedule();physical_scenarios();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}
 catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

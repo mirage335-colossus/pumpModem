@@ -1,6 +1,7 @@
 #include "datapump/satellite/orbit_error.hpp"
 #include "datapump/satellite/uplink.hpp"
 
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -10,6 +11,35 @@ using namespace datapump::satellite;
 namespace {
 void check(bool ok,const char* why) {
     if(!ok)throw std::runtime_error(why);
+}
+void radio_coverage() {
+    check(ic7100_receive_hz(30000)&&ic7100_receive_hz(199999999)&&
+          ic7100_receive_hz(400000000)&&ic7100_receive_hz(470000000),
+          "IC-7100 RX boundary");
+    for(double hz:{29999.,200000000.,399999999.,470000001.,
+                   std::numeric_limits<double>::quiet_NaN(),std::numeric_limits<double>::infinity()})
+        check(!ic7100_receive_hz(hz),"IC-7100 RX gap");
+    check(ic7100_extended_tx_hz(100000)&&ic7100_extended_tx_hz(12345000)&&
+          ic7100_extended_tx_hz(199999999)&&ic7100_extended_tx_hz(400e6)&&ic7100_extended_tx_hz(470e6)&&
+          !ic7100_extended_tx_hz(99999)&&!ic7100_extended_tx_hz(200e6)&&!ic7100_extended_tx_hz(399999999)&&
+          !ic7100_extended_tx_hz(470000001)&&!ic7100_extended_tx_hz(2400e6),"extended tuning envelope");
+    struct Band {double low,high,watts;};
+    constexpr std::array bands{
+        Band{1800000,1999999,100},Band{3500000,3999999,100},
+        Band{5255000,5405000,100},Band{7000000,7300000,100},
+        Band{10100000,10150000,100},Band{14000000,14350000,100},
+        Band{18068000,18168000,100},Band{21000000,21450000,100},
+        Band{24890000,24990000,100},Band{28000000,29700000,100},
+        Band{50000000,54000000,100},Band{144000000,148000000,50},
+        Band{430000000,450000000,35}};
+    for(const auto& band:bands) {
+        check(ic7100_rated_watts(band.low)==band.watts&&
+              ic7100_rated_watts(band.high)==band.watts,"IC-7100 TX boundary");
+        check(!ic7100_rated_watts(band.low-1)&&!ic7100_rated_watts(band.high+1),
+              "IC-7100 TX band edge");
+    }
+    for(double hz:{30e6,100e6,200e6,400e6,420e6,425e6,739.6e6,2400.1e6})
+        check(!ic7100_rated_watts(hz),"IC-7100 TX gap");
 }
 void power() {
     const auto& vhf=catalog()[0];
@@ -56,7 +86,7 @@ void doppler() {
 }
 }
 int main() try {
-    power();doppler();
+    radio_coverage();power();doppler();
     return 0;
 } catch(const std::exception& e) {
     std::cerr<<e.what()<<'\n';return 1;

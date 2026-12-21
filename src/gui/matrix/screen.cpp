@@ -156,7 +156,7 @@ Control suite_activity(Slot slot,Bitmap bitmap,const char* label,const char* hel
 }
 }
 bool owns(Field field) {
-    return (field>=Field::satellite_operation&&field<=Field::satellite_history)||
+    return (field>=Field::satellite_operation&&field<=Field::satellite_bands)||
            (field>=Field::matrix_source&&field<=Field::matrix_processing)||
            (field>=Field::matrix_decision&&field<=Field::matrix_operation_status)||field==Field::matrix_volume||
            field==Field::matrix_suite_status||field==Field::matrix_suite_results||field==Field::matrix_suite_test_to_fail||
@@ -240,9 +240,9 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::text,F::satellite_serial,{373,22,121,28},"USB port",
         "On Linux, leave blank for one IC-7100 or enter its A port such as /dev/ttyUSB0. On Windows, enter e.g. COM4 and select radio audio. Disable RTS/DTR keying. Select Apply station.");
     setting(Kind::choice,F::satellite_gain,{494,22,101,28},"Antenna gain",
-        "Antenna gain in dBi at each ground station. Also sets the local gain for simulated listening.");
+        "Antenna gain in dBi at each ground station for other satellites. QO-100 uses separate TX and RX settings in Relay model.");
     setting(Kind::choice,F::satellite_power,{595,22,81,28},"TX power",
-        "USB uses up to 4 W or your lower limit. Range and antenna gain can reduce it further. Verify actual output and relay level. Manual dials use the declared power.");
+        "Standard USB bands use up to 4 W or your lower limit. On extended TX dials and Manual dials, set hardware power yourself and enter the actual power here for planning.");
     setting(Kind::choice,F::satellite_margin,{676,22,73,28},"Margin",
         "Required additional link margin for Matrix planning while tracking.");
     setting(Kind::choice,F::satellite_noise,{749,22,88,28},"RX noise",
@@ -257,15 +257,19 @@ void add_satellite_screen(std::vector<Control>& controls) {
     auto clocks=matrix_page(Kind::label,F::satellite_utc,C::none,page,0,"",
         "Station time now and at the last completed simulation step. See Pass and radio for the UTC offset or fallback.");
     clocks.purpose=ControlPurpose::presentation;clocks.font_size=12;
-    add(clocks,{43,52,502,22});
+    add(clocks,{0,52,443,22});
+    auto bands=matrix_page(Kind::choice,F::satellite_bands,C::none,page,0,"Frequency range",
+        "Satellite RF bands for Matrix scheduling and coverage. Extended ranges require capable equipment. Set RF power yourself on extended transmit dials. Microwave needs converters or Manual dials. Passive listening is independent.");
+    bands.hide_label=true;
+    add(bands,{445,51,189,24});
     auto filter=matrix_page(Kind::choice,F::satellite_map_filter,C::none,page,0,"Satellites on map",
         "Show linear SSB transponders or include receive-only targets. Listening and target selection stay unchanged.");
     filter.hide_label=true;
-    add(filter,{545,51,184,24});
+    add(filter,{636,51,139,24});
     auto callers=matrix_page(Kind::choice,F::satellite_ft4_callers,C::none,page,0,"Simulated FT4 callers",
         "Simulation only. The 4 W option fixes simulated remote station EIRP for LEO FT4. Other choices model mixed, reference, recording-based or strong callers. No effect on live reception or Matrix link planning.");
     callers.hide_label=true;
-    add(callers,{733,51,216,24});
+    add(callers,{777,51,172,24});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
         "Future tracks and predicted Matrix FSK range",
         "Rings show nominal FSK range for two stations like yours. Fades affect reception and scheduling. Faint rings are disabled targets. Dashed rings show simulated outages. Click to toggle a satellite. Right-click to set a station or change its radius.");
@@ -286,9 +290,9 @@ void add_satellite_screen(std::vector<Control>& controls) {
     setting(Kind::text,F::satellite_offset,{1076,123,124,28},"Uplink Δ Hz",
         "Offset from passband center in the spacecraft frame. Auto uses the digital segment on QO-100 and center elsewhere.");
     setting(Kind::text,F::satellite_rx_lo,{953,170,123,28},"QO RX LO Hz",
-        "Low-side downconverter oscillator. Zero uses direct microwave RF.");
+        "Actual low-side downconverter LO in Hz. A 9.75 GHz LNB gives about 740 MHz IF, outside IC-7100 coverage. Use a compatible additional converter or receiver.");
     setting(Kind::text,F::satellite_tx_lo,{1076,170,124,28},"QO TX LO Hz",
-        "Low-side upconverter oscillator. Zero uses direct microwave RF.");
+        "Actual low-side upconverter LO in Hz. The radio supplies IF to the converter. Set the measured converter and antenna gain in Relay model.");
     setting(Kind::choice,F::satellite_radius,{953,217,123,28},"Site radius",
         "Position uncertainty in miles. The point represents 5 miles. Listen only visits extra frequency windows when needed.");
     setting(Kind::choice,F::satellite_speed,{1076,217,124,28},"Sim speed",
@@ -313,7 +317,7 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "In Live Track Matrix, reserve a window near pass peak with at least 30 seconds to prepare. Auto or CI-V PTT keys the radio. Stay on Satellite and supervise. Cancel disarms.");
     button(C::satellite_show_pass,{924,373,108,28},"Pass and radio","Show pass, receive and tuning details.");
     button(C::satellite_show_gpredict,{1032,373,76,28},"Gpredict","Show local orbital data and prediction files.");
-    button(C::satellite_show_model,{1108,373,92,28},"Relay model","Compare independent simulated relay gain, receiver noise, shared power and loading.");
+    button(C::satellite_show_model,{1108,373,92,28},"Relay model","Set QO-100 converter reference and station gains. Compare simulated relay gain, receiver noise, shared power and loading.");
 
     add(console_message_editor(F::matrix_message_text,"Send text"),{0,426,309,94});
     add(console_signals(),{309,426,226,94});
@@ -346,9 +350,15 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Simulation only. Compare the usual mixture with full Doppler compensation, a fixed ground frequency or a new setting every 30 seconds. The receiver must infer the caller’s behavior from audio.");
     setting(Kind::choice,F::satellite_orbit_scenario,{1007,520,193,28},"Simulated orbit",
         "Simulate an earlier or later LEO pass as the elements age. These stress cases use the TLE’s mean motion derivative for scale. The receiver still has to learn from audio. No live changes.");
+    setting(Kind::choice,F::satellite_qo_reference,{814,567,160,28},"QO reference",
+        "Model only assumes combined ±100 Hz and 0.5 Hz/s. Verified choices require measured end-to-end bounds including the LNB and upconverter. Monitor your own downlink in live operation. Unverified leaves the Matrix link unqualified.");
+    setting(Kind::choice,F::satellite_qo_tx_gain,{974,567,113,28},"QO TX net dB",
+        "Net microwave EIRP gain relative to radio PEP in dB, including converter, amplifier, feeder and dish. Enter the measured chain gain. Radio power alone does not establish microwave output.");
+    setting(Kind::choice,F::satellite_qo_rx_gain,{1087,567,113,28},"QO RX dBi",
+        "Net receiving antenna gain in dBi after feeder losses. Used for QO-100 planning and simulated reception.");
     auto relay=readout(F::satellite_relay_status,"Relay model",page,0);
     relay.scrollable=true;relay.hide_label=true;
-    add(relay,{814,558,386,125});
+    add(relay,{814,604,386,79});
     auto dir=matrix_page(Kind::text,F::satellite_directory,C::none,page,0,"Predictions directory",
         "Save creates this directory. At first use Matrix opens the newest valid snapshot. ~/ means your home directory.");
     dir.read_only=true;dir.purpose=ControlPurpose::presentation;dir.byte_limit=32768;

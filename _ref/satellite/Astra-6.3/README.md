@@ -50,7 +50,10 @@ The [IC-7100 field log](ic7100-field-log.md) records the other passes, competing
 
 **Where could a Matrix message be heard?** The [satellite map calculation](matrix-coverage.md)
 estimates global FSK range for two comparable stations and explains how it
-differs from the selected station's pass.
+differs from the selected station's pass. The [QO-100 Matrix study](qo100-matrix.md)
+distinguishes an unavailable radio path from a carrier-search limit and
+tests a converted London–Amsterdam path. Direct microwave operation is
+outside the default radio profile.
 
 **How much of the uplink comes back?** The [amplified transponder budget](transponder-budget.md) gives mode-specific evidence, assumptions, the current automatic drive rule and a Cedar Park replay across a range of payload gains. It supersedes the common 40 W reference used in earlier estimates.
 

@@ -17,8 +17,13 @@ struct RigPlan {
     bool receive_only = false;
     // Nominal IC-7100 RF ceiling, mapped down to a whole band-relative
     // percentage. Physical output requires station calibration.
-    // Empty leaves the power setting alone. Ignored for receive-only plans.
+    // With modified_ic7100 this is an operator-declared planning value and
+    // the radio power setting is left untouched. Empty leaves power alone.
+    // Ignored for receive-only plans.
     std::optional<double> tx_power_watts{};
+    // Explicit opt-in for a radio with extended tuning. The operator controls
+    // RF power externally. Both dials must remain within the radio's RX range.
+    bool modified_ic7100 = false;
 };
 struct TransmitMeters {
     std::optional<unsigned> forward, alc;
@@ -70,6 +75,9 @@ public:
     TransmitMeters transmit_meters(std::chrono::milliseconds budget = std::chrono::milliseconds(100));
     // Last checked DATA USB modulation level on a configured split plan.
     std::optional<unsigned> usb_mod_level() const;
+    // Last verified TX-band RF POWER control value (0-255). This is a
+    // control setting, not a measurement of transmitted power.
+    std::optional<unsigned> rf_power_level() const;
     // Return borrowed dials, modes, split and the TX band's RF power level
     // only on this still-open connection, when unkeyed and unchanged by the
     // operator. Always close. Passing false skips restoration. An explicitly

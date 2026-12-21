@@ -28,7 +28,7 @@ bool valid(RigPlan p) {
 }
 bool same(RigPlan a,RigPlan b) {
     return std::round(a.rx_dial_hz)==std::round(b.rx_dial_hz)&&
-        a.receive_only==b.receive_only&&(a.receive_only||
+        a.receive_only==b.receive_only&&a.modified_ic7100==b.modified_ic7100&&(a.receive_only||
         (std::round(a.tx_dial_hz)==std::round(b.tx_dial_hz)&&a.tx_lsb==b.tx_lsb&&a.tx_power_watts==b.tx_power_watts));
 }
 // Small tuning corrections within a receive window do not discard a partially
@@ -79,7 +79,7 @@ struct Monitor::Impl {
     double listen_after=0;
     std::string device;
     std::string state="Satellite listening is off", tx_error;
-    std::optional<unsigned> usb_mod;
+    std::optional<unsigned> usb_mod, rf_power;
     std::thread dsp, radio;
     std::function<std::unique_ptr<CivTransport>()> transport_factory;
 
@@ -218,6 +218,7 @@ struct Monitor::Impl {
                     if(!requested||!automatic||closing||window!=this_window)continue;
                     if(error.empty()) {
                         usb_mod=rig->usb_mod_level();
+                        rf_power=rig->rf_power_level();
                         next_check=Steady::now()+std::chrono::seconds(5);
                         if(!ready||!same(plan,applied))accept(plan,true,rate);
                     } else {
@@ -632,6 +633,13 @@ std::optional<unsigned> Monitor::usb_mod_level() const {
     if(!s.ready||!s.automatic||!s.requested||s.applied.receive_only||s.radio_failed)return {};
     return s.usb_mod;
 }
+std::optional<unsigned> Monitor::rf_power_level() const {
+    const auto& s=*impl_;
+    std::lock_guard lock(s.mutex);
+    if(!s.ready||!s.automatic||!s.requested||s.applied.receive_only||s.radio_failed||s.radio_busy||
+       !same(s.desired,s.applied))return {};
+    return s.rf_power;
+}
 std::string Monitor::status() const {
     std::lock_guard lock(impl_->mutex);
     return impl_->state+(impl_->snapshot_lost?" · previous radio settings could not be restored, check dials and split":"");
@@ -652,6 +660,7 @@ std::string Monitor::meter_status() const {return {};}
 void Monitor::transmitting(bool) {}
 bool Monitor::power_ready(std::size_t,double) const {return false;}
 std::optional<unsigned> Monitor::usb_mod_level() const {return {};}
+std::optional<unsigned> Monitor::rf_power_level() const {return {};}
 void Monitor::audio(std::span<const float>,std::uint32_t) noexcept {}
 std::vector<Reception> Monitor::take() {return {};}
 std::vector<SpectrumRow> Monitor::spectrum() const {return {};}

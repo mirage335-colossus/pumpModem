@@ -65,6 +65,8 @@ public:
     void transmitting(bool active);
     bool power_ready(std::size_t mode_index, double maximum_watts) const;
     std::optional<unsigned> usb_mod_level() const;
+    // Last verified TX-band RF POWER control value (0-255), when available.
+    std::optional<unsigned> rf_power_level() const;
     // Empty input or rate zero marks a discontinuity. Safe on a capture thread.
     void audio(std::span<const float> samples, std::uint32_t sample_rate) noexcept;
     std::vector<Reception> take();

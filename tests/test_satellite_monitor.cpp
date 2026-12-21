@@ -221,6 +221,21 @@ void explicit_transmission() {
               "fault left TX active or retried keying");
     }
 }
+void external_power_monitor() {
+    const auto radio=std::make_shared<FakeRadio>();
+    Monitor monitor([radio]{return std::make_unique<LocalRadio>(radio);});
+    const RigPlan plan{145965000,170100000,false,false,.002,true};
+    monitor.tune(2,plan,0,true,0,"fake-local");
+    check(monitor.begin_transmit(2,.002)&&monitor.power_ready(2,.002)&&
+          monitor.rf_power_level().has_value(),"extended TX did not retain the power declaration and control readback");
+    check(monitor.key_transmit(TransmitKeying::civ),"extended frequency failed final radio preflight");
+    monitor.transmitting(false);
+    monitor.stop();
+    check(!monitor.rf_power_level(),"released monitor retained RF setting");
+    std::lock_guard lock(radio->mutex);
+    for(const auto& c:radio->commands)
+        check(!(c.size()==4&&c[0]==0x14&&c[1]==0x0a),"external power was written during USB control");
+}
 void powered_monitor() {
     const auto radio=std::make_shared<FakeRadio>();
     const auto original_power=radio->power;
@@ -417,6 +432,7 @@ int main() {
         check(monitor.status().find("Invalid")!=std::string::npos,"invalid plan");
         unavailable_radio();
         powered_monitor();
+        external_power_monitor();
         explicit_transmission();
         stepped_dial();
         ft_dial_history();

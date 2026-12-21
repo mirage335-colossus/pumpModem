@@ -93,6 +93,9 @@ struct SurveySetup {
     RelayModel relay_model{};
     FtUplink ft_uplink=FtUplink::mixed;
     OrbitScenario orbit_scenario=OrbitScenario::standard;
+    // Optional separate QO-100 NB receive dish gain. Other targets and an
+    // unset override use gain_db.
+    std::optional<double> qo100_rx_gain_db{};
 };
 struct RelayActivity {
     std::uint64_t decoded_ft4=0,decoded_ft8=0;
