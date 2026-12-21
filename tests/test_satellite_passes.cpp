@@ -53,6 +53,33 @@ void leo() {
     check(!after.empty()&&std::abs(after[0].peak_utc-excellent->peak_utc)<.1,
           "expired correction changed the next local peak");
 }
+void reception_region() {
+    const auto o=orbit(44909);
+    constexpr double now=1800000000.;
+    const auto p=o.at(now+600,{});
+    check(p.has_value(),"missing satellite position");
+    const Site site{p->latitude_deg,p->longitude_deg,0};
+    const auto point=predict_common_passes(o,site,site,now,7200);
+    const auto explicit_point=predict_common_passes(o,site,site,now,7200,{},5,0);
+    check(!point.empty()&&point.size()==explicit_point.size()&&
+          point.front().start_utc==explicit_point.front().start_utc&&
+          point.front().end_utc==explicit_point.front().end_utc,"point behavior changed");
+    const auto area=predict_common_passes(o,site,site,now,7200,{},5,100);
+    check(!area.empty()&&area.front().start_utc>point.front().start_utc&&
+          area.front().end_utc<point.front().end_utc&&
+          area.front().peak_elevation_deg<point.front().peak_elevation_deg,
+          "area did not narrow common pass");
+    const double expiry=now+600;
+    const Adjustment ending{100.,0,expiry-Adjustment::lifetime};
+    const auto split=predict_common_passes(o,site,site,now,7200,ending,5,100);
+    check(split.size()>=2&&split.front().end_utc<expiry&&split[1].start_utc==expiry,
+          "regional forecast crossed correction expiry");
+    check(split[1].end_utc<point.front().end_utc,"expired fit lost region constraint");
+    check(predict_common_passes(o,site,site,now,7200,{},5,20000).empty(),
+          "whole-globe reception admitted on LEO");
+    check(predict_common_passes(o,site,{0,0,10001},now,7200,{},5,100).empty(),
+          "unsupported regional altitude accepted");
+}
 void geo() {
     const auto o=orbit(43700);
     constexpr double now=1800000000.;
@@ -68,6 +95,7 @@ void geo() {
 int main() {
     try {
         leo();
+        reception_region();
         geo();
         std::cout<<"Satellite pass checks passed\n";
     } catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

@@ -19,6 +19,12 @@ struct MapSatellite {
     double coverage_rad=0;
     bool relay_off=false; // Simulated outage. The dashed ring shows potential range.
 };
+// Scheduling destination. Independent of the station's position uncertainty
+// and the satellites' nominal coverage footprints.
+struct MapReception {
+    satellite::Site center;
+    unsigned radius_miles=0;
+};
 // Sample only the path ahead of the displayed instant, including the
 // satellite's current position. The projector may apply time-dependent fits.
 std::vector<satellite::Site> future_track(double utc,double period_seconds,
@@ -29,7 +35,7 @@ std::vector<satellite::Site> future_track(double utc,double period_seconds,
 // circle around the selected site on the same spherical map as the footprints.
 BitmapSource satellite_map(std::vector<MapSatellite>,std::optional<satellite::Site>,
                            unsigned radius_miles=5,std::span<const satellite::Site> decoded={},
-                           bool expanded=false);
+                           bool expanded=false,std::optional<MapReception> reception={});
 std::optional<std::size_t> satellite_hit(std::span<const MapSatellite>,
     unsigned x,unsigned y,unsigned width,unsigned height,bool expanded=false);
 std::optional<satellite::Site> satellite_site(unsigned x,unsigned y,unsigned width,unsigned height,bool expanded=false);

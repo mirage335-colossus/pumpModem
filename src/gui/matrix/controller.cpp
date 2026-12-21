@@ -4675,7 +4675,11 @@ void Controller::suggest_fec_channel() {
 void Controller::edit(Field field,std::string value) {
     if(satellite_owns(field))return;
     if(field>=Field::satellite_operation&&field<=Field::satellite_orbit) {
-        if(field==Field::satellite_place_filter) {
+        if(field==Field::satellite_rx_latitude||field==Field::satellite_rx_longitude) {
+            if(transmitting()||value.size()>32)return;
+            impl_->satellites.edit_reception(field,std::move(value));
+            ++impl_->revision;
+        } else if(field==Field::satellite_place_filter) {
             if(value.size()>128)return;
             impl_->satellites.filter_places(std::move(value));
             ++impl_->revision;
@@ -5083,6 +5087,14 @@ void Controller::activate(Command command) {
 }
 void Controller::activate_impl(Command command,bool scheduled) {
     if(impl_->scheduled_tx&&!scheduled&&!enabled(command))return;
+    if(command==Command::satellite_pick_rx||command==Command::satellite_apply_rx) {
+        if(enabled(command)) {
+            impl_->satellites.activate(command);
+            update_satellite(true);
+            ++impl_->revision;
+        }
+        return;
+    }
     if(command==Command::satellite_listen) {
         if(enabled(command))select(Field::satellite_operation,impl_->survey_selected()?"preview":"listen");
         return;
@@ -6071,6 +6083,8 @@ void Controller::activate_impl(Command command,bool scheduled) {
     ++impl_->revision;
 }
 bool Controller::enabled(Command command) const {
+    if(command==Command::satellite_pick_rx||command==Command::satellite_apply_rx)
+        return impl_->on_satellite&&!impl_->closing&&!impl_->satellites.pending()&&!transmitting();
     if(command==Command::satellite_schedule&&impl_->satellites.geo_only())return false;
     if(command==Command::satellite_schedule||
        (command==Command::matrix_run_operation&&impl_->on_satellite&&impl_->live_selected()))
@@ -6158,6 +6172,7 @@ bool Controller::enabled(Command command) const {
 }
 bool Controller::qr_available() const { return impl_->qr_drawable; }
 std::string Controller::command_label(Command command) const {
+    if(command==Command::satellite_pick_rx&&impl_->satellites.picking_rx())return "Cancel RX pick";
     if(command==Command::satellite_set_site&&impl_->automatic_satellite_calibration())return "Apply + PEP";
     if(command==Command::satellite_listen)return impl_->survey_selected()?"Stop listening":"Listen only";
     if(command==Command::satellite_show_pass&&impl_->fields[index(Field::satellite_status)].visible)return "[ Pass and radio ]";

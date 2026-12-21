@@ -23,6 +23,53 @@ bool coordinates(double lat, double lon) {
 }
 }
 
+std::optional<Position> reception_bound(const Position& p, Site center, unsigned radius_miles) {
+    if (!coordinates(center.latitude_deg,center.longitude_deg) ||
+        !coordinates(p.latitude_deg,p.longitude_deg) ||
+        !std::isfinite(center.altitude_m) || !std::isfinite(p.altitude_km) ||
+        !std::isfinite(p.range_km) || p.range_km<=0 ||
+        !std::isfinite(p.elevation_deg) || std::abs(p.elevation_deg)>90)
+        return {};
+    if (radius_miles==0) return p;
+    // A single bound covers ordinary terrestrial stations without needing
+    // terrain data for every potential receiver. Refuse unsupported heights.
+    if (center.altitude_m < -1000 || center.altitude_m > 10000 || p.altitude_km<10)
+        return {};
+    const double lat=center.latitude_deg*rad, sublat=p.latitude_deg*rad;
+    const double dlon=std::remainder(p.longitude_deg-center.longitude_deg,360.)*rad;
+    const double hav=std::clamp(std::pow(std::sin((sublat-lat)*.5),2)+
+        std::cos(lat)*std::cos(sublat)*std::pow(std::sin(dlon*.5),2),0.,1.);
+    const double separation=2*std::asin(std::sqrt(hav));
+    const double theta=std::min(std::numbers::pi,separation+radius_miles*mile_km/mean_radius);
+
+    // WGS-84's largest principal radius of curvature is below 6400 km.
+    // Along a great circle of surface normals, the surface displacement has
+    // length <= (6400 + g)*theta. Its projection onto the final normal is
+    // between 0 and (6400 + g)*(1-cos(theta)). This gives an upper range
+    // bound after adding the altitude difference along that normal. Using
+    // theta instead of the chord also covers the ellipsoid's varying radii.
+    constexpr double r=6400.,gmax=10.,gmin=-1.;
+    const double h=p.altitude_km,delta=h-gmin;
+    const double arc=(r+gmax)*theta;
+    const double range=std::sqrt(delta*delta+arc*arc+
+        2*delta*(r+gmax)*(1-std::cos(theta)));
+    // Project onto the initial normal. The maximum possible loss in this
+    // projection uses the largest curvature radius and the highest observer.
+    const double vertical=(r+h)*std::cos(theta)-r-gmax;
+    if (!std::isfinite(range) || range<=0 || !std::isfinite(vertical)) return {};
+    auto result=p;
+    result.range_km=std::max(range,p.range_km);
+    // For negative projections use a lower distance bound. Ellipsoidal
+    // height is signed distance to the reference surface, so the separation
+    // between two such heights is at least h-gmax. This continuous extension
+    // also lets the pass finder refine a maximum near the horizon.
+    const double divisor=vertical>=0?result.range_km:h-gmax;
+    const double elevation=divisor>0?
+        std::asin(std::clamp(vertical/divisor,-1.,1.))/rad:-90.;
+    result.elevation_deg=std::min(elevation,p.elevation_deg);
+    return result;
+}
+
 RegionBounds region_bounds(const Position& center, double radius_miles) {
     constexpr double inf = std::numeric_limits<double>::infinity();
     if (!coordinates(center.latitude_deg, center.longitude_deg) ||

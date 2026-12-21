@@ -58,6 +58,30 @@ public calendar, so it no longer sets a Helper slot's lease; see the
 one-arrival coarse profile disables Helper; its bank and observation filter
 already overlap, so Helper overlap is inapplicable to that profile.
 
+## Satellite reception area, 21 December 2026 UTC
+
+The [reception-area calculation](../_ref/satellite/Astra-6.3/reception-area.md)
+checks one uplink and a conservative bound on the destination downlink.
+The [geometry tests](../tests/test_satellite_region.cpp) compare the
+bound to native WGS-84 observations at the center, inside and on the
+boundary, including the date line and high latitudes. The
+[common-pass checks](../tests/test_satellite_passes.cpp) exercise the
+zero-radius case, window narrowing and the correction expiry boundary.
+
+In the [transfer fixture](../tests/test_satellite_transfer.cpp), RS-44
+met a 13 dB reserve for the center. At 1,000 mi radius the common
+elevation bound peaked above 21° but the same transmission needed
+1.75 dB additional downlink sensitivity. A 10 dB reserve admitted the
+area. The [live fixture](../tests/test_satellite_live.cpp) rejected
+an antipodal receiver and a 5,000 mi circle, retained the nominal
+satellite range, and waited for a 50 mi circle before keying an
+in-memory radio. The [panel checks](../tests/test_satellite_panel.cpp)
+cover both map sizes, editing and a simulated area message through
+scored closure. The rebuilt native GUI passed the offline checks, all
+47 satellite and GUI tests passed and all 28 shared contract checks
+passed. These are model and integration results. No field coverage or
+RF output was measured.
+
 ## Satellite USB power range, 21 December 2026 UTC
 
 The [USB power menu](matrix-satellite.md#choosing-tx-power) has one

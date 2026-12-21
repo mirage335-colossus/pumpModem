@@ -11,6 +11,7 @@ namespace datapump::satellite {
 inline constexpr double pass_forecast_seconds=7*86400.;
 
 // For a common pass, elevation is the lower of the two stations' elevations.
+// With a nonzero reception radius it also bounds the entire RX disk.
 // Windows are clipped to the search interval when visibility continues
 // beyond the available forecast. A continuously visible GEO satellite may
 // have no meaningful next rise or culmination.
@@ -25,7 +26,8 @@ struct Pass {
 std::vector<Pass> predict_passes(const Orbit&,Site,double from_utc,
     double horizon_seconds=pass_forecast_seconds,Adjustment={},double minimum_elevation_deg=5);
 std::vector<Pass> predict_common_passes(const Orbit&,Site tx,Site rx,double from_utc,
-    double horizon_seconds=pass_forecast_seconds,Adjustment={},double minimum_elevation_deg=5);
+    double horizon_seconds=pass_forecast_seconds,Adjustment={},double minimum_elevation_deg=5,
+    unsigned reception_radius_miles=0);
 
 // The next peak at or after now, or a continuously visible pass whose peak
 // meets the threshold. Cache forecasts across display updates.

@@ -1,4 +1,5 @@
 #include "datapump/satellite/passes.hpp"
+#include "datapump/satellite/region.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -42,6 +43,7 @@ double crossing(Elevation&& elevation,double a,double b,double threshold,bool ri
 
 std::vector<Pass> segment(const Orbit& orbit,Site tx,std::optional<Site> rx,
                           double from,double horizon,Adjustment adjustment,double minimum,
+                          unsigned reception_radius,
                           bool clip_start=false,bool clip_end=false) {
     std::vector<Pass> result;
     if(!valid_site(tx)||(rx&&!valid_site(*rx))||!std::isfinite(from)||
@@ -55,7 +57,8 @@ std::vector<Pass> segment(const Orbit& orbit,Site tx,std::optional<Site> rx,
         if(!a)return -std::numeric_limits<double>::infinity();
         if(!rx)return a->elevation_deg;
         const auto b=adjusted_position(orbit,t,*rx,adjustment);
-        return b?std::min(a->elevation_deg,b->elevation_deg):
+        const auto bound=b?reception_bound(*b,*rx,reception_radius):std::nullopt;
+        return bound?std::min(a->elevation_deg,bound->elevation_deg):
                  -std::numeric_limits<double>::infinity();
     };
 
@@ -118,19 +121,20 @@ std::vector<Pass> segment(const Orbit& orbit,Site tx,std::optional<Site> rx,
 }
 
 std::vector<Pass> forecast(const Orbit& orbit,Site tx,std::optional<Site> rx,
-                           double from,double horizon,Adjustment a,double minimum) {
+                           double from,double horizon,Adjustment a,double minimum,
+                           unsigned reception_radius) {
     if(!std::isfinite(horizon)||horizon<=0)return {};
     if((a.shift_seconds==0&&a.rate==0)||!a.current(from))
-        return segment(orbit,tx,rx,from,horizon,{},minimum);
+        return segment(orbit,tx,rx,from,horizon,{},minimum,reception_radius);
     // A train must stay on a single forecast. Never interpolate a crossing
     // or estimate a peak across the change back to the parent ephemeris.
     const double expiry=a.reference_utc+Adjustment::lifetime;
     const double end=from+std::min(horizon,pass_forecast_seconds);
     const bool clip=expiry<=end+7200;
     const double last=std::min(end,std::nextafter(expiry,from));
-    auto result=segment(orbit,tx,rx,from,last-from,a,minimum,false,clip);
+    auto result=segment(orbit,tx,rx,from,last-from,a,minimum,reception_radius,false,clip);
     if(end>expiry) {
-        auto later=segment(orbit,tx,rx,expiry,end-expiry,{},minimum,true,false);
+        auto later=segment(orbit,tx,rx,expiry,end-expiry,{},minimum,reception_radius,true,false);
         result.insert(result.end(),later.begin(),later.end());
     }
     return result;
@@ -139,11 +143,12 @@ std::vector<Pass> forecast(const Orbit& orbit,Site tx,std::optional<Site> rx,
 
 std::vector<Pass> predict_passes(const Orbit& orbit,Site site,double from,double horizon,
                                  Adjustment adjustment,double minimum) {
-    return forecast(orbit,site,{},from,horizon,adjustment,minimum);
+    return forecast(orbit,site,{},from,horizon,adjustment,minimum,0);
 }
 std::vector<Pass> predict_common_passes(const Orbit& orbit,Site tx,Site rx,double from,
-                                        double horizon,Adjustment adjustment,double minimum) {
-    return forecast(orbit,tx,rx,from,horizon,adjustment,minimum);
+                                        double horizon,Adjustment adjustment,double minimum,
+                                        unsigned reception_radius) {
+    return forecast(orbit,tx,rx,from,horizon,adjustment,minimum,reception_radius);
 }
 std::optional<Pass> next_excellent_pass(std::span<const Pass> passes,double now,double minimum) {
     if(!std::isfinite(now)||!std::isfinite(minimum))return {};

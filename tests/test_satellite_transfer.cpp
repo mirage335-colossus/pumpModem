@@ -1,15 +1,83 @@
 #include "../src/gui/matrix/satellite_transfer.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include "datapump/satellite/traffic.hpp"
+#include "datapump/satellite/region.hpp"
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 using namespace datapump;
 using namespace datapump::satellite;
 using namespace datapump::gui::matrix_ui;
 namespace {
 void require(bool ok,const char* msg) {if(!ok)throw std::runtime_error(msg);}
+// Independent geographic samples on the mean-Earth map circle.
+Site circle_site(Site center,double miles,double bearing) {
+    constexpr double rad=std::numbers::pi/180.;
+    const double lat=center.latitude_deg*rad,lon=center.longitude_deg*rad;
+    const double distance=miles*1.609344/6371.0088;
+    const double lat2=std::asin(std::sin(lat)*std::cos(distance)+
+        std::cos(lat)*std::sin(distance)*std::cos(bearing));
+    const double lon2=lon+std::atan2(std::sin(bearing)*std::sin(distance)*std::cos(lat),
+        std::cos(distance)-std::sin(lat)*std::sin(lat2));
+    return {lat2/rad,std::remainder(lon2/rad,360.),center.altitude_m};
+}
+void reception_area() {
+    const auto elements=builtin_elements().at(44909);
+    const Orbit orbit(elements.line1,elements.line2);
+    const Site station{30.5129,-97.8187,0};
+    constexpr double now=1797778980.-1200;
+    const auto passes=predict_common_passes(orbit,station,station,now,2400.);
+    const auto high=next_excellent_pass(passes,now,45);
+    require(high.has_value(),"missing reception-area pass");
+    SatelliteOpportunity point{0,*high,0,{}};
+    const SatelliteSettings settings{40,12,8};
+    for(const auto kind:{SatelliteSchedule::simulated,SatelliteSchedule::conditional}) {
+        const auto original=plan_transfer(orbit,point,station,station,settings,now,1,1,{},kind);
+        auto zero=point;zero.reception_radius_miles=0;
+        const auto same=plan_transfer(orbit,zero,station,station,settings,now,1,1,{},kind);
+        require(original&&same&&same->opening==original->opening&&
+                same->link.cn0_db_hz==original->link.cn0_db_hz,
+                "zero reception radius changed the point forecast");
+        auto region=point;
+        region.reception_radius_miles=25;
+        region.launch_slack_seconds=15;
+        const auto plan=plan_transfer(orbit,region,station,station,settings,now,1,1,{},kind);
+        const auto assessment=assess_transfer(orbit,region,station,station,settings,now,1,1,{},kind);
+        require(plan&&assessment.transfer&&assessment.transfer->opening==plan->opening&&
+                !assessment.sensitivity_deficit_db,"small reception area failed or assessment disagreed");
+        require(plan->latest_end_utc==plan->end_utc+
+                (kind==SatelliteSchedule::conditional?15.:0.),"area lost launch slack");
+        // Check the conservative quote against actual WGS-84 positions on
+        // the circle throughout the emitted train and conditional launch slack.
+        auto fixed=settings;
+        fixed.automatic_power=false;
+        fixed.watts=plan->link.effective_watts;
+        for(int ti=0;ti<=32;++ti) {
+            const double t=plan->start_utc+(plan->latest_end_utc-plan->start_utc)*ti/32.;
+            const auto up=orbit.at(t,station);
+            require(up&&up->elevation_deg>=5.,"scheduled train lost transmitter visibility");
+            for(int ai=0;ai<16;++ai) {
+                const auto site=circle_site(station,25,2*std::numbers::pi*ai/16.);
+                const auto down=orbit.at(t,site);
+                require(down&&down->elevation_deg>=5.,"scheduled train lost a reception-area edge");
+                const double cn0=satellite_cn0(catalog()[0],*up,*down,fixed);
+                require(cn0+.05>=plan->link.cn0_db_hz,"regional quote exceeded an edge link");
+            }
+        }
+        // Near the end of this pass a point is still usable, but a
+        // 500-mile disk cannot keep its far edge above the horizon.
+        auto edge=point;
+        const double late=high->end_utc-90;
+        edge.window={late,high->end_utc,late,10,false};
+        edge.prefer_current=true;
+        const auto center=plan_transfer(orbit,edge,station,station,settings,late,1,1,{},kind);
+        edge.reception_radius_miles=500;
+        require(center&&!plan_transfer(orbit,edge,station,station,settings,late,1,1,{},kind),
+                "reachable center admitted an invisible reception-area edge");
+    }
+}
 void test() {
     const auto elements=builtin_elements().at(44909);
     Orbit orbit(elements.line1,elements.line2);
@@ -115,6 +183,23 @@ void test() {
     const auto windows=predict_common_passes(orbit,cedar,nearby,now,2400.);
     require(windows.size()==1,"missing Cedar Park common window");
     const SatelliteOpportunity rs{0,windows.front(),0,{},5};
+    // Both ends can see the relay. The far downlink, not the horizon,
+    // is what prevents a 13 dB reserve throughout this larger region.
+    const auto regional_windows=predict_common_passes(orbit,cedar,nearby,now,2400.,{},5.,1000);
+    require(regional_windows.size()==1&&regional_windows.front().peak_elevation_deg>20,
+            "lost the common reception window");
+    auto point=rs;point.launch_slack_seconds=15;
+    auto area=point;area.window=regional_windows.front();area.reception_radius_miles=1000;
+    constexpr auto conditional=SatelliteSchedule::conditional;
+    const auto center=plan_transfer(orbit,point,cedar,nearby,{2.5,0,13},now,1,1,{},conditional);
+    const auto shortfall=assess_transfer(orbit,area,cedar,nearby,{2.5,0,13},now,1,1,{},conditional);
+    const auto lower=plan_transfer(orbit,area,cedar,nearby,{2.5,0,10},now,1,1,{},conditional);
+    require(center&&!shortfall.transfer&&shortfall.sensitivity_deficit_db==1.75&&
+            lower&&lower->link.plan.margin_db>=10&&lower->latest_end_utc<area.window.end_utc,
+            "reception-area reserve ignored or attributed to the horizon");
+    require(!live_path_fits(orbit,*center,{},cedar,nearby,1000,{2.5,0,13},center->start_utc)&&
+            live_path_fits(orbit,*lower,{},cedar,nearby,1000,{2.5,0,10},lower->start_utc),
+            "live launch admitted a center-only profile or rejected the regional profile");
     const auto dense=plan_transfer(orbit,rs,cedar,nearby,{1,6,24},now,1,1);
     require(dense&&dense->link.plan.profile.position_count()==64&&
             dense->link.plan.profile.mfsk_looks==5&&dense->link.plan.margin_db>=24&&
@@ -600,5 +685,5 @@ void geo_transfer() {
             "unverified QO-100 reference was treated as stable");
 }
 }
-int main() try {test();comparative_passes();conditional_schedule();physical_scenarios();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}
+int main() try {test();reception_area();comparative_passes();conditional_schedule();physical_scenarios();severe_residuals();geo_transfer();std::cout<<"Satellite transfer checks passed\n";}
 catch(const std::exception& e) {std::cerr<<e.what()<<'\n';return 1;}

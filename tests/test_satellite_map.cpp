@@ -239,6 +239,43 @@ int main() {
         for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1})
             check(render(ring_source,w,h,format,false).pixels()==render(ring_source,w,h,format,true).pixels(),
                   "Partial damage changed radius");
+        // A scheduling region is independent of the station uncertainty and
+        // the satellite's nominal footprint. Its marker survives a coincident
+        // station, and its geographic outline wraps across the date line.
+        const auto base_source=satellite_map(sats,Site{0,179,0},500);
+        const auto base=render(base_source,w,h,PixelFormat::rgb24,false);
+        const auto no_rx=render(satellite_map(sats,Site{0,179,0},500,{},false,{}),
+                                w,h,PixelFormat::rgb24,false);
+        check(base.pixels()==no_rx.pixels(),"Absent RX changed the map");
+        const auto invalid_rx=render(satellite_map(sats,Site{0,179,0},500,{},false,
+            MapReception{Site{std::numeric_limits<double>::quiet_NaN(),0,0},500}),
+            w,h,PixelFormat::rgb24,false);
+        check(base.pixels()==invalid_rx.pixels(),"Invalid RX changed the map");
+        const auto point_rx=render(satellite_map(sats,Site{0,179,0},500,{},false,
+            MapReception{Site{0,179,0},0}),w,h,PixelFormat::rgb24,false);
+        const auto [rx_x,rx_y]=project(0,179,w,h);
+        check(rgb(point_rx,rx_x,rx_y)==rgb(base,rx_x,rx_y),
+              "RX marker obscured the station");
+        check(difference_near(point_rx,base,rx_x-7,rx_y)>60,"Point RX marker missing");
+        const auto rx_source=satellite_map(sats,Site{0,179,0},500,{},false,
+                                           MapReception{Site{0,179,0},500});
+        const auto rx=render(rx_source,w,h,PixelFormat::rgb24,false);
+        const double rx_degrees=500*1.609344/6371.0088*180./std::acos(-1.);
+        for(const auto [lat,lon]:std::array<std::pair<double,double>,3>{{
+                {rx_degrees,179},{0,179-rx_degrees},{0,179+rx_degrees-360}}}) {
+            const auto [px,py]=project(lat,lon,w,h);
+            check(difference_near(rx,base,px,py)>60,"RX outline or date-line wrap missing");
+        }
+        check(rgb(rx,mid,eq)==rgb(base,mid,eq),"RX outline crossed Greenwich");
+        for(const auto format:{PixelFormat::rgb24,PixelFormat::gray8,PixelFormat::mono1})
+            check(render(rx_source,w,h,format,false).pixels()==render(rx_source,w,h,format,true).pixels(),
+                  "RX partial repaint mismatch");
+        for(const auto [cw,ch]:std::array<std::pair<unsigned,unsigned>,2>{{{12,8},{100,50}}}) {
+            const auto polar_rx=satellite_map({},Site{90,180,0},25,{},true,
+                                              MapReception{Site{89,179,0},500});
+            check(render(polar_rx,cw,ch,PixelFormat::mono1,false).pixels()==
+                  render(polar_rx,cw,ch,PixelFormat::mono1,true).pixels(),"Polar RX repaint mismatch");
+        }
         const auto pole_point=render(satellite_map({},Site{90,40,0}),w,h,PixelFormat::rgb24,false);
         const auto pole=render(satellite_map({},Site{90,40,0},500),w,h,PixelFormat::rgb24,false);
         for(double lon:{-120.,-20.,80.,160.}) {

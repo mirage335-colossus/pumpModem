@@ -50,7 +50,9 @@ The [IC-7100 field log](ic7100-field-log.md) records the other passes, competing
 
 **Where could a Matrix message be heard?** The [satellite map calculation](matrix-coverage.md)
 estimates global FSK range for two comparable stations and explains how it
-differs from the selected station's pass. The [QO-100 Matrix study](qo100-matrix.md)
+differs from the selected station's pass. The [reception-area study](reception-area.md)
+tests simultaneous service to a destination circle and separates shared
+visibility from a sufficient link margin. The [QO-100 Matrix study](qo100-matrix.md)
 distinguishes an unavailable radio path from a carrier-search limit and
 tests a converted London–Amsterdam path. The default orbit selection
 covers LEO passes. QO-100 is a separate attended GEO contact because of

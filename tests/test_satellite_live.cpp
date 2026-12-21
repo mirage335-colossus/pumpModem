@@ -271,7 +271,31 @@ void scheduled_live_panel() {
     panel.select(F::satellite_margin,"8");
     panel.poll(armed_at,true,true,false);
     check(panel.select(F::satellite_ptt,"civ"),"scheduled CI-V choice unavailable");
+    const auto& rows=get(F::satellite_list).records;
+    const auto range=rows.front().cells.at(2).text;
+    check(range.starts_with("R "),"fixture needs a nominal coverage radius");
+    // A live message must never fall back to the easy local return when
+    // the intended receivers cannot share the view of this LEO.
+    const auto receiver=[&](double lat,double lon) {
+        panel.edit_reception(F::satellite_rx_latitude,std::to_string(lat));
+        panel.edit_reception(F::satellite_rx_longitude,std::to_string(lon));
+        check(panel.activate(C::satellite_apply_rx),"failed to set live RX center");
+    };
+    receiver(-point->latitude_deg,std::remainder(point->longitude_deg+180.,360.));
+    check(!panel.queue_live(armed_at,2,matrix::default_quiet_slots,{},true)&&
+          !panel.pending()&&!keyed(),"live schedule ignored the remote receiver");
+    receiver(point->latitude_deg,point->longitude_deg+((point->longitude_deg>0)?-2.:2.));
+    check(panel.select(F::satellite_rx_radius,"5000"),"missing wide RX area");
+    panel.poll(armed_at,true,true,false);
+    check(rows.front().cells.at(2).text==range&&rows.front().cells.back().text.ends_with("10b no path"),
+          "reception area altered the reference footprint or missed the duration diagnostic");
+    check(!panel.queue_live(armed_at,2,matrix::default_quiet_slots)&&!keyed(),
+          "live schedule ignored a reception area larger than the visible Earth cap");
+    check(panel.select(F::satellite_rx_radius,"50"),"could not narrow live RX area");
     check(panel.queue_live(armed_at,2,matrix::default_quiet_slots,{},true),"no automatic future live pass");
+    check(!panel.select(F::satellite_rx_radius,"100")&&!panel.select(F::satellite_peer,"nearby")&&
+          !panel.activate(C::satellite_pick_rx)&&!panel.activate(C::satellite_apply_rx),
+          "scheduled live target changed without cancellation");
     const auto* plan=panel.live_transfer();
     check(plan&&plan->start_utc>armed_at+1200&&!panel.ready(),"live transfer did not wait for future visibility");
     const double opening=plan->start_utc;
@@ -279,6 +303,8 @@ void scheduled_live_panel() {
     check(!panel.live_transfer_valid(opening-1)&&!panel.live_transfer_valid(expiry+1),
           "live pass accepted an early or expired launch");
     panel.poll(armed_at+1,true,true,false);
+    check(get(F::satellite_status).text.find("50 mi radius")!=std::string::npos&&
+          !get(F::satellite_rx_radius).enabled,"missing scheduled RX extent or edit lock");
     check(panel.channel().has_value()&&panel.effective_watts().has_value()&&!keyed()&&!tx_radio->key_entered,
           "waiting live pass did not configure unkeyed channel and power");
     panel.commit_link(panel.channel());
@@ -319,6 +345,8 @@ void scheduled_live_panel() {
     check(panel.end_transmit().empty()&&!keyed(),"scheduled handoff did not return to RX");
     panel.finish_transfer("Scheduled test complete");
     check(!panel.pending()&&!panel.live_transfer(),"completed live pass remained armed");
+    check(panel.select(F::satellite_peer,"nearby")&&get(F::satellite_rx_radius).selected=="0",
+          "could not restore default live return geometry");
     check(panel.queue_live(expiry+30,1,matrix::default_quiet_slots),"could not queue a second pass");
     panel.finish_transfer("Scheduled test cancelled");
     check(!panel.pending()&&!keyed(),"cancelled live pass remained armed");

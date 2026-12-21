@@ -2,6 +2,7 @@
 #include "datapump/matrix/message.hpp"
 #include "datapump/satellite/simulation.hpp"
 #include "datapump/satellite/health.hpp"
+#include "datapump/satellite/region.hpp"
 #include "datapump/satellite/uplink.hpp"
 #include <algorithm>
 #include <cmath>
@@ -18,11 +19,19 @@ matrix::UtcTime opening(double t,const matrix::Profile& profile) {
         std::chrono::ceil<std::chrono::nanoseconds>(std::chrono::duration<double>(t))},profile);
 }
 struct Legs {Position up,down;};
-std::optional<Legs> legs(const Orbit& orbit,Site station,Site peer,double t,Adjustment a) {
+int area_steps(double duration) {
+    return int(std::clamp(std::ceil(duration/5.),16.,2048.));
+}
+std::optional<Legs> legs(const Orbit& orbit,Site station,Site peer,double t,Adjustment a,
+                         unsigned reception_radius_miles=0) {
     const auto up=adjusted_position(orbit,t,station,a),down=adjusted_position(orbit,t,peer,a);
     if(!up||!down)return {};
-    return Legs{*up,*down};
+    const auto bound=reception_bound(*down,peer,reception_radius_miles);
+    if(!bound)return {};
+    return Legs{*up,*bound};
 }
+// The forecast covers the whole disk. A simulated capture is one actual
+// receiver at the center, with its own Doppler and propagation delay.
 void physical_path(SatelliteTransfer& transfer,const Orbit& orbit,SatelliteOpportunity op,
                    Site station,Site peer,SatelliteSettings settings) {
     settings.courtesy=transfer.link.courtesy;
@@ -134,7 +143,7 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
         return budget;
     };
     const auto reference=immediate?first:peak;
-    auto p=legs(orbit,station,peer,reference,op.correction);
+    auto p=legs(orbit,station,peer,reference,op.correction,op.reception_radius_miles);
     auto budget=condition(reference);
     std::optional<CourtesyOverlap> affected;
     if(!p)return {};
@@ -166,11 +175,14 @@ std::optional<SatelliteTransfer> forecast_window(const Orbit& orbit,SatelliteOpp
             }
         }
         double lowest=link.cn0_db_hz;
-        for(int i=0;i<=16;++i) {
-            const auto sample=legs(orbit,station,peer,begin+(duration+slack)*i/16.,op.correction);
+        const int steps=op.reception_radius_miles?area_steps(duration+slack):16;
+        for(int i=0;i<=steps;++i) {
+            const auto when=begin+(duration+slack)*i/steps;
+            const auto sample=legs(orbit,station,peer,when,op.correction,op.reception_radius_miles);
             if(!sample||std::min(sample->up.elevation_deg,sample->down.elevation_deg)<5.)return {};
-            const auto current=condition(begin+(duration+slack)*i/16.);
+            const auto current=condition(when);
             const auto power=satellite_cn0(mode,sample->up,sample->down,current,credit);
+            if(!std::isfinite(power))return {};
             if(power<lowest) {p=sample;lowest=power;budget=current;}
         }
         if(lowest+1e-8<link.plan.cn0_db_hz)continue;
@@ -199,6 +211,16 @@ std::optional<SatelliteTransfer> forecast_transfer(const Orbit& orbit,SatelliteO
             return current;
     }
     auto result=try_window(op);
+    // The strongest two-leg budget can precede or follow the peak of
+    // common visibility. Try other aligned starts without changing the
+    // reserved power or allowing the train to overrun the common window.
+    if(!result&&op.reception_radius_miles&&op.index<catalog().size()) {
+        const double first=std::max(op.window.start_utc,utc);
+        const double span=op.window.end_utc-first;
+        for(int n=0;n<8&&span>0&&!result;++n)
+            result=forecast_window(orbit,op,station,peer,settings,first+span*n/8.,words,
+                                   quiet,repeats,credit,schedule,true);
+    }
     if(result||schedule!=SatelliteSchedule::simulated||op.index>=catalog().size())return result;
     const auto& mode=catalog()[op.index];
     const double first=std::max(op.window.start_utc,utc),last=op.window.end_utc;
@@ -310,7 +332,7 @@ SatellitePassAssessment assess_transfer(const Orbit& orbit,SatelliteOpportunity 
         return result;
     }
     const auto p=legs(orbit,station,peer,mode.geostationary()?first:
-        std::clamp(op.window.peak_utc,first,last),op.correction);
+        std::clamp(op.window.peak_utc,first,last),op.correction,op.reception_radius_miles);
     if(!p||std::min(p->up.elevation_deg,p->down.elevation_deg)<5) {
         result.failure=SatellitePassAssessment::no_path;
         return result;
@@ -342,6 +364,29 @@ SatellitePassAssessment assess_transfer(const Orbit& orbit,SatelliteOpportunity 
     }
     result.sensitivity_deficit_db=high;
     return result;
+}
+bool live_path_fits(const Orbit& orbit,const SatelliteTransfer& transfer,Adjustment adjustment,
+                    Site station,Site peer,unsigned miles,SatelliteSettings budget,double utc) {
+    if(transfer.schedule!=SatelliteSchedule::conditional||transfer.index>=catalog().size()||
+       !transfer.link.plan.fits||!std::isfinite(transfer.link.plan.cn0_db_hz)||
+       !std::isfinite(utc)||!std::isfinite(transfer.start_utc)||!std::isfinite(transfer.latest_end_utc)||
+       utc<transfer.start_utc||utc>transfer.latest_end_utc)return false;
+    const auto& mode=catalog()[transfer.index];
+    if(orbit.norad()!=mode.norad)return false;
+    budget.automatic_power=false;
+    budget.watts=transfer.link.effective_watts;
+    budget.courtesy=transfer.link.courtesy;
+    budget.health={};
+    budget.relay_model={};
+    const double remaining=transfer.latest_end_utc-utc;
+    const int steps=area_steps(remaining);
+    for(int n=0;n<=steps;++n) {
+        const auto sample=legs(orbit,station,peer,utc+remaining*n/steps,adjustment,miles);
+        if(!sample||std::min(sample->up.elevation_deg,sample->down.elevation_deg)<5.)return false;
+        const double cn0=satellite_cn0(mode,sample->up,sample->down,budget);
+        if(!std::isfinite(cn0)||cn0+1e-8<transfer.link.plan.cn0_db_hz)return false;
+    }
+    return true;
 }
 void apply_transfer(matrix::Simulation& sim,const SatelliteTransfer& transfer) {
     if(transfer.schedule!=SatelliteSchedule::simulated)

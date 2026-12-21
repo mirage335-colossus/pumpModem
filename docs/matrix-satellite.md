@@ -112,6 +112,8 @@ The estimate places two stations like yours at the edge of the ring.
 Both need at least 5° elevation and a supported waveform at your requested
 margin. Power, gain, noise, courtesy and relay characteristics all matter.
 The amber circle around your own station still shows location uncertainty.
+The violet **RX** marker and dashed circle show the [reception target](#set-a-reception-area)
+for your message. Setting one leaves the satellite rings and **R** values unchanged.
 
 **R** in the list gives the estimated ground radius in kilometres. This
 helps when a ring is only a few pixels across, as can happen with TO-108.
@@ -149,7 +151,7 @@ produces FT reports, orbit corrections or a Matrix path. Simulated CW and
 FM timing and strength are illustrative.
 
 **Full screen map** can stretch the 2:1 map by up to 50% along either axis.
-Use **Filter locations** to narrow both the **Station** and **Simulated
+Use **Filter locations** to narrow both the **Station** and **RX
 destination** dropdowns as you type. With **Quick picks** selected, a blank
 field shows ten shortcuts. Typing searches the [whole offline catalog](../_ref/satellite/Astra-6.3/place-catalog.md).
 Try `sao pau` or `Ontario waterl`. Alternatively choose a **World region**,
@@ -160,8 +162,9 @@ Choose a city in the appropriate dropdown to move just that endpoint.
 
 City coordinates and offline terrain heights are approximate. Refine them for your
 station. Right-clicking the current map returns to map coordinates.
-In Simulation, **Nearby** places the destination three degrees of latitude
-toward the equator, about 330 km away.
+With **Default · no RX target**, Simulation puts the destination three
+degrees of latitude toward the equator, about 330 km away. Live uses
+the return path to your own station.
 
 **Now** and **Sim** above the map show the current and completed simulation
 times at the station. History, reception markers and scheduled openings
@@ -207,8 +210,8 @@ predictions clears this history. The scrollbar does not replay audio.
   Neither gives a confidence bound or includes the site's uncertainty.
 - **10b** tests one raw ten-bit word in the current or next common LEO
   window or the current GEO window,
-  including automatic acquisition repeats, gaps and closing silence. Live
-  audio uses local return geometry because the remote station is unknown.
+  including automatic acquisition repeats, gaps and closing silence. A
+  selected reception area applies to this estimate in both Live and Simulation.
   **−3 dB** means the planner found a whole train with 3 dB better downlink
   sensitivity at the selected reserve and unchanged uplink noise. It is a [modeled shortfall](../_ref/satellite/Astra-6.3/pass-deficit.md),
   not an instruction to increase output. It may include the cost of needing
@@ -264,7 +267,7 @@ Both endpoints must agree on a supported profile. See the
 ## Try a pass without radio hardware
 
 1. Select **Simulation** under **Matrix audio**. On **Full screen map** try
-   Austin and **Nearby**, then **Back to Satellite**. Leave **Listen only**
+   Austin and **Default · no RX target**, then **Back to Satellite**. Leave **Listen only**
    running. In **Auto**, RS-44 and JO-97 are useful FT4 examples. Quiet
    periods, weak passes and elevation-dependent fades are intentional.
 2. For an FT4 and FT8 exercise without waiting for a low-orbit pass, select
@@ -510,7 +513,7 @@ The planner looks for one continuous window with both
 stations at least 5° above the horizon, a supported waveform and room for
 the complete draft. It tries enabled modes or just the pinned one. An
 excellent local pass is not required. One tested setup uses Cedar Park,
-**Nearby**, **RS-44**, **IC-7100 USB** in Simulation, 0 dBi and 13 dB
+**Default · no RX target**, **RS-44**, **IC-7100 USB** in Simulation, 0 dBi and 13 dB
 reserve. It runs without opening a serial port. The separate high-gain
 simulation uses **Manual dials**, **40 W**, **18 dB** gain and **8 dB**
 reserve. Neither example prescribes an on-air power setting.
@@ -614,7 +617,8 @@ target, check **In view** or **Below 5°** in the list. For live use, confirm
 the other station can see QO-100 too. **Transmit** uses the next waveform
 opening on the current path and never reserves a later pass. Stay at the
 controls, watch your return and use **Cancel** to disarm. Live planning
-checks local visibility. Simulation checks both endpoints.
+checks the local station and any specified RX destination. Simulation
+uses the same target when set.
 
 For the RF path, select **Incl. microwave**. A working downconverter alone
 permits listening. USB-controlled Matrix tracking and coverage require
@@ -668,6 +672,40 @@ an LNB automatically. The preview never qualifies a live transmission.
 See [QO-100 assumptions and checks](../_ref/satellite/Astra-6.3/qo100-matrix.md)
 for the measurements behind the model and the limits of this example.
 
+### Set a reception area
+
+1. On either map, choose **Set RX on map**, then left-click the center
+   of the intended service area. The next left click resumes normal
+   satellite selection. Right-click still sets your transmitting station.
+2. Alternatively, choose a city in **RX destination**. For a precise
+   location use **Full screen map**, enter latitude and longitude in
+   degrees, then choose **Apply RX**. South and west are negative.
+3. Leave **RX point** for one location or choose an **RX radius** in
+   miles. For example, select **Austin TX** and **RX radius 50 mi** to
+   plan for receivers across that circle. Check the target in **Pass and
+   radio**. Select **Default · no RX target** to clear it.
+
+The target stays selected across Live and Simulation for this session.
+Finish a map pick or apply pending coordinates before scheduling. Cancel a
+queued transmission before moving the target. The receiver circle stays
+independent of **Site radius**, which describes uncertainty about your
+own location. Very small circles can be smaller than a map pixel.
+
+**Transmit**, **Schedule TX** and **Run simulation** use one common window.
+The transmitter and the whole selected area must have a predicted path at
+5° elevation or higher. The two-leg calculation tests the configured margin
+through the message, including acquisition, closing silence and any live
+launch allowance. A good path to the center alone can leave the outer
+edge short. The **High** countdown still describes your local pass.
+Listening and the nominal satellite footprints stay independent of the target.
+
+The [area calculation](../_ref/satellite/Astra-6.3/reception-area.md)
+assumes comparable receivers, the selected noise environment and local
+Doppler correction at each receiver. Simulation plays through one receiver
+at the center after checking the whole area. Forecasts sample the pass in
+time. Terrain blockage, local interference, antenna patterns, tracking
+errors and actual relay availability can still prevent reception.
+
 ### Schedule a live message for a future pass
 
 These steps apply to **LEO only**. For a current geostationary contact,
@@ -709,9 +747,11 @@ operation resumes after the attempt or cancellation. If you started in
 If you prefer time to prepare, select **Track Matrix** and use **Schedule
 TX** instead. This allows at least 30 seconds and looks for a window near
 the peak of a fitting pass. Both actions search the cached seven-day forecast
-for the earliest finishing fit among enabled linear relays. The local station
-supplies both legs of the link estimate. The remote station's visibility,
-equipment and the relay's actual availability are unknown.
+for the earliest finishing fit among enabled linear relays. For a selected
+[RX destination](#set-a-reception-area), the forecast uses your station
+for the uplink and the destination for the downlink. With no RX target it
+uses your station for both legs. The actual equipment and relay availability
+are unknown.
 The forecast checks the message plus a launch allowance of 15 seconds,
 or 60 seconds for manual PTT on the controlled radio. This includes time
 for UTC alignment and the 45-second manual keying prompt. The allowance

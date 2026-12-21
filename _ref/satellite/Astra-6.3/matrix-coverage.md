@@ -2,6 +2,10 @@
 
 ## Current map model, 21 December 2026
 
+The [message reception area](reception-area.md) is an independent
+operator selection. Only the scheduler and pass diagnostics use its
+downlink bound. The reference calculation below stays the same.
+
 The [map owner](../../../src/gui/matrix/satellite_panel.cpp) uses orbital
 position and altitude at the displayed time, independent of the operator's
 current view of the satellite. This fixes a limitation of the first

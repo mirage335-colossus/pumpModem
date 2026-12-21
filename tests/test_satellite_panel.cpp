@@ -1218,7 +1218,10 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     const auto report=[&]{return session.field(F::satellite_status).text+" "+session.field(F::matrix_status).text;};
     check(report().find("No shared pass")!=std::string::npos&&!session.active()&&
           session.field(F::satellite_operation).selected=="listen","impossible path ran or lost Listen "+report());
-    session.select(F::satellite_peer,"nearby");
+    if(reduced) {
+        session.select(F::satellite_peer,"Cedar Park TX");
+        session.select(F::satellite_rx_radius,"25");
+    } else session.select(F::satellite_peer,"nearby");
     session.activate(C::matrix_run_operation);
     check(session.field(F::satellite_operation).selected=="track"&&
           session.enabled(C::matrix_cancel)&&!session.enabled(C::matrix_run_operation)&&
@@ -1241,7 +1244,9 @@ void scheduled_contact(bool automatic,bool reduced=false) {
     session.activate(C::matrix_run_operation);
     check(session.field(F::satellite_operation).selected=="track","Run did not track the simulated pass");
     check(report().find("Waiting for shared pass")!=std::string::npos,"no second wait "+report());
-    if(reduced)check(report().find("TX courtesy 10%")!=std::string::npos,"queued TX lost courtesy "+report());
+    if(reduced)check(report().find("TX courtesy 10%")!=std::string::npos&&
+                     report().find("25 mi radius")!=std::string::npos,
+                     "queued TX lost courtesy or reception area "+report());
     for(int tick=0;tick<120&&session.command_label(C::matrix_run_operation)=="Scheduled";++tick) {
         wall+=.25;session.poll(true);
     }
@@ -1340,6 +1345,15 @@ void application() {
     app.select(control(F::satellite_radius),"250");
     app.bitmap_pointer(*bitmap,300,110,800,400,true,view.revision,false,false,true);
     check(app.field(F::satellite_latitude).text==lat,"stale map changed station");
+    const auto& pick=action(C::satellite_pick_rx);
+    check(app.control(pick).enabled&&!app.control(control(F::satellite_rx_radius)).enabled,
+          "missing RX placement or radius without a destination");
+    app.activate(pick);
+    app.bitmap_pointer(*bitmap,222,115,800,400,true,app.bitmap(*bitmap,800).revision,false,false,false);
+    check(app.field(F::satellite_peer).selected=="map"&&app.field(F::satellite_latitude).text==lat&&
+          app.field(F::satellite_longitude).text==lon&&app.field(F::satellite_radius).selected=="250",
+          "placing a reception target moved the transmitting station");
+    app.select(control(F::satellite_rx_radius),"100");
     const auto& map_button=action(C::satellite_full_map);
     check(app.control(map_button).visible&&app.control(map_button).enabled,"missing full map button");
     check(app.field(F::satellite_map_filter).selected=="linear","wrong default map scope");
@@ -1358,6 +1372,15 @@ void application() {
     check(app.field(F::satellite_map_filter).selected=="linear","expanded filter did not update inline map");
     auto peer=std::ranges::find(overlay->controls,F::satellite_peer,&ui::Control::field);
     check(city!=overlay->controls.end()&&peer!=overlay->controls.end(),"expanded place controls");
+    const auto pick_rx=std::ranges::find(overlay->controls,C::satellite_pick_rx,&ui::Control::command);
+    const auto apply_rx=std::ranges::find(overlay->controls,C::satellite_apply_rx,&ui::Control::command);
+    check(pick_rx!=overlay->controls.end()&&apply_rx!=overlay->controls.end()&&
+          app.field(F::satellite_rx_radius).selected=="100","full map lost the reception target");
+    app.activate(*pick_rx);
+    app.bitmap_pointer(*map,615,320,1200,640,true,app.bitmap(*map,1200).revision,false,false,false);
+    const auto center=satellite_site(615,320,1200,640,true).value();
+    check(std::abs(std::stod(app.field(F::satellite_rx_longitude).text)-center.longitude_deg)<.001&&
+          app.field(F::satellite_latitude).text==lat,"wrong full map RX coordinates");
     app.select(*city,"Austin TX");
     app.select(*peer,"London");
     check(std::abs(std::stod(app.field(F::satellite_altitude).text)-terrain_height_m(30.2672,-97.7431))<.006,
@@ -1420,7 +1443,20 @@ void application() {
           std::abs(std::stod(app.field(F::satellite_latitude).text)-39.1368)<.001&&
           offered(F::satellite_place,"Sydney")&&!offered(F::satellite_peer,"Toronto"),
           "quick picks lost independent endpoints");
+    app.edit(expanded(F::satellite_rx_latitude),"91");
+    app.edit(expanded(F::satellite_rx_longitude),"-179.99");
+    app.activate(*apply_rx);
+    check(app.field(F::satellite_peer).selected=="Waterloo"&&
+          app.field(F::satellite_rx_status).text.find("latitude")!=std::string::npos,
+          "invalid RX coordinates changed the destination");
+    app.edit(expanded(F::satellite_rx_latitude),"35.25");
+    app.activate(*apply_rx);
+    check(app.field(F::satellite_peer).selected=="map"&&
+          app.field(F::satellite_rx_status).text.find("-179.99")!=std::string::npos,
+          "Apply RX missed valid coordinates");
     app.select(*peer,"nearby");
+    check(app.field(F::satellite_rx_radius).selected=="0"&&app.field(F::satellite_rx_latitude).text.empty(),
+          "default destination retained an RX constraint");
     const auto revision=app.bitmap(*map,1200).revision;
     app.bitmap_pointer(*map,620,327,1200,640,true,revision,false,false,true);
     check(app.field(F::satellite_latitude).text!=lat&&app.overlay()==overlay,"expanded map did not set site");

@@ -94,7 +94,8 @@ enum class Field {
     satellite_radius, satellite_speed, satellite_import, satellite_place, satellite_peer, satellite_excellent,
     satellite_area, satellite_country, satellite_region, satellite_place_filter, satellite_matches,
     satellite_utc, satellite_noise, satellite_health, satellite_ft4_callers, satellite_relay_gain, satellite_relay_noise, satellite_relay_output, satellite_relay_load, satellite_relay_status, satellite_courtesy, satellite_ptt, satellite_ft_uplink, satellite_orbit_scenario, satellite_map_filter, satellite_history,
-    satellite_qo_reference, satellite_qo_tx_gain, satellite_qo_rx_gain, satellite_bands, satellite_orbit, count
+    satellite_qo_reference, satellite_qo_tx_gain, satellite_qo_rx_gain, satellite_bands,
+    satellite_rx_radius, satellite_rx_latitude, satellite_rx_longitude, satellite_rx_status, satellite_orbit, count
 };
 enum class Command {
     none, transmit, force_transmit, transmit_noise, transmit_helper, cancel, clear_received, attach_file, use_text, paste_previous, open_keyfile,
@@ -148,7 +149,7 @@ enum class Command {
     legacy_practice_dot_release, legacy_practice_dash_release, legacy_practice_guide,
     legacy_fill_practice, legacy_sending_check,
     satellite_set_site, satellite_open, satellite_load, satellite_reset_learning, satellite_save, satellite_full_map, satellite_show_pass, satellite_show_gpredict, satellite_show_model,
-    satellite_listen, satellite_schedule
+    satellite_listen, satellite_schedule, satellite_pick_rx, satellite_apply_rx
 };
 enum class Bitmap {
     none, qr, waveform, waterfall, constellation, pattern_scores, pattern, pattern_distances,

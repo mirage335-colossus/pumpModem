@@ -37,9 +37,9 @@ inline OverlayDefinition satellite_map_overlay_definition() {
     Control map{Kind::bitmap};
     map.bitmap=Bitmap::matrix_satellite_map;map.scope=ScreenScope::matrix;
     map.hide_label=true;
-    map.help="Left-click a satellite to toggle it. Right-click to set the station. Repeat nearby to change the radius.";
+    map.help="Set RX on map uses the next left click. Otherwise left-click a satellite to toggle it. Right-click to set your station. Repeat nearby to change its uncertainty radius.";
     map.pointer_coordinates=true;map.secondary_pointer=true;map.wide_bitmap=true;
-    map.placement={.left=8,.top=85,.right=8,.bottom=34};map.instance=1;
+    map.placement={.left=8,.top=116,.right=8,.bottom=34};map.instance=1;
     Control back{Kind::action,Field::count,Command::dismiss_overlay};
     back.scope=ScreenScope::matrix;back.label="Back to Satellite";
     back.help="Return to the Satellite tab, or press Escape.";
@@ -49,8 +49,8 @@ inline OverlayDefinition satellite_map_overlay_definition() {
     place.help="Use an approximate city centre and terrain height. Refine the coordinates and height on the Satellite tab.";
     place.placement={.left=733,.top=24,.width=200,.height=30};place.instance=3;
     Control peer{Kind::choice,Field::satellite_peer};
-    peer.scope=ScreenScope::matrix;peer.label="Simulated destination";
-    peer.help="Choose the other end of the simulated Matrix link. Both stations need a view of the same satellite.";
+    peer.scope=ScreenScope::matrix;peer.label="RX destination";
+    peer.help="Choose the reception center for Live and Simulation. Default clears the target and restores local live planning and the nearby simulated peer.";
     peer.placement={.left=943,.top=24,.width=210,.height=30};peer.instance=4;
     Control area{Kind::choice,Field::satellite_area};
     area.scope=ScreenScope::matrix;area.label="World region";
@@ -86,12 +86,38 @@ inline OverlayDefinition satellite_map_overlay_definition() {
     Control clocks{Kind::label,Field::satellite_utc};
     clocks.scope=ScreenScope::matrix;clocks.purpose=ControlPurpose::presentation;
     clocks.placement={.top=57,.right=8,.width=510,.height=24,.anchor_right=true};clocks.instance=7;
+    Control pick{Kind::action,Field::count,Command::satellite_pick_rx};
+    pick.scope=ScreenScope::matrix;pick.label="Set RX on map";
+    pick.help="Then left-click the map to set the reception center. Click this button again to cancel.";
+    pick.placement={.left=8,.top=86,.width=150,.height=26};pick.instance=15;
+    Control radius{Kind::choice,Field::satellite_rx_radius};
+    radius.scope=ScreenScope::matrix;radius.label="Reception radius";radius.hide_label=true;
+    radius.help="Wait for the entire reception area to meet the message margin. The violet circle is separate from satellite footprints.";
+    radius.placement={.left=168,.top=86,.width=146,.height=26};radius.instance=16;
+    Control lat{Kind::text,Field::satellite_rx_latitude};
+    lat.scope=ScreenScope::matrix;lat.label="RX latitude";lat.hide_label=true;lat.byte_limit=32;
+    lat.help="Reception center latitude in degrees north. Use negative values south of the equator.";
+    lat.placement={.left=360,.top=86,.width=112,.height=26};lat.instance=17;
+    Control lon=lat;lon.field=Field::satellite_rx_longitude;lon.label="RX longitude";
+    lon.help="Reception center longitude in degrees east. Use negative values west of Greenwich.";
+    lon.placement.left=522;lon.instance=18;
+    Control apply{Kind::action,Field::count,Command::satellite_apply_rx};
+    apply.scope=ScreenScope::matrix;apply.label="Apply RX";
+    apply.help="Use these coordinates for message scheduling. Your transmitting station stays in place.";
+    apply.placement={.left=640,.top=86,.width=100,.height=26};apply.instance=19;
+    Control status{Kind::label,Field::satellite_rx_status};
+    status.scope=ScreenScope::matrix;status.purpose=ControlPurpose::presentation;
+    status.placement={.left=750,.top=86,.width=441,.height=26};status.instance=20;status.font_size=12;
+    Control north{Kind::label};north.scope=ScreenScope::matrix;north.label="Lat °";
+    north.placement={.left=320,.top=86,.width=40,.height=26};north.instance=21;
+    Control east=north;east.label="Lon °";east.placement.left=478;east.instance=22;
     Control history{Kind::scrollbar,Field::satellite_history};
     history.scope=ScreenScope::matrix;history.purpose=ControlPurpose::presentation;
     history.horizontal_scrollbar=true;history.label="Simulation map history";
     history.help="Move to the right end to follow the latest map. Reviewing earlier times leaves the receiver running.";
     history.placement={.left=8,.right=8,.bottom=7,.height=21,.anchor_bottom=true};history.instance=8;
-    view.controls={map,back,area,country,region,place,peer,filter_label,filter,matches,orbit,satellites,clocks,history};
+    view.controls={map,back,area,country,region,place,peer,filter_label,filter,matches,orbit,satellites,clocks,
+                   pick,radius,north,lat,east,lon,apply,status,history};
     return view;
 }
 }

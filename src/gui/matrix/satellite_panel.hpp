@@ -33,6 +33,8 @@ public:
     bool select(ui::Field,std::string_view);
     void filter_places(std::string text);
     void edit_position(ui::Field,std::string text);
+    void edit_reception(ui::Field,std::string text);
+    bool picking_rx() const {return picking_rx_;}
     bool activate(ui::Command);
     void import(std::string_view);
     void error(std::string message);
@@ -151,6 +153,13 @@ private:
     void release(bool restore=true);
     void remember(const satellite::Detection&);
     satellite::Site peer() const;
+    std::optional<MapReception> reception_;
+    bool picking_rx_=false,rx_draft_=false;
+    void set_reception(std::optional<satellite::Site>,std::string_view name="map");
+    void reception_changed();
+    std::string reception_label() const;
+    unsigned rx_miles() const {return reception_?reception_->radius_miles:0;}
+    satellite::Site destination() const {return reception_?reception_->center:peer();}
     SatelliteBands bands() const;
     void power_options();
     std::string manual_power_;
@@ -192,6 +201,7 @@ private:
         unsigned radius;
         double offset,rx_lo,tx_lo,epoch,launch_slack;
         std::vector<std::string> choices;
+        satellite::Site destination;
     };
     std::optional<LiveTransferContext> live_context_;
     std::vector<std::string> live_choices() const;

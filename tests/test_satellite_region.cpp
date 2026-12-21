@@ -32,6 +32,58 @@ Site within(Site origin, double distance_km, double bearing) {
     return {next_lat/rad, std::remainder(next_lon/rad, 360.), origin.altitude_m};
 }
 
+// The map's circle is expressed in angles between geodetic normals.
+Site reception_site(Site origin,double angle,double bearing,double altitude_m) {
+    const double lat=origin.latitude_deg*rad,lon=origin.longitude_deg*rad;
+    const double next_lat=std::asin(std::clamp(std::sin(lat)*std::cos(angle)+
+        std::cos(lat)*std::sin(angle)*std::cos(bearing),-1.,1.));
+    const double next_lon=lon+std::atan2(std::sin(bearing)*std::sin(angle)*std::cos(lat),
+        std::cos(angle)-std::sin(lat)*std::sin(next_lat));
+    return {next_lat/rad,std::remainder(next_lon/rad,360.),altitude_m};
+}
+
+void reception_containment() {
+    const auto elements=builtin_elements();
+    for(const int id:{44909,7530,43700}) {
+        const auto& e=elements.at(id);
+        const Orbit orbit(e.line1,e.line2);
+        const double t=orbit.epoch_utc();
+        const auto overhead=orbit.at(t,{});
+        check(overhead.has_value(),"missing satellite position");
+        for(const Site center:{Site{overhead->latitude_deg,overhead->longitude_deg,0},
+                               Site{30.5,-97.8,200},Site{0,179.9,0},Site{89.8,-179.9,0}}) {
+            for(const double dt:{0.,300.,1800.}) {
+                const auto point=orbit.at(t+dt,center);
+                check(point.has_value(),"missing center position");
+                const auto same=reception_bound(*point,center,0);
+                check(same&&same->range_km==point->range_km&&
+                      same->elevation_deg==point->elevation_deg,"point changed");
+                for(const unsigned radius:{5u,50u,500u,5000u}) {
+                    const auto bound=reception_bound(*point,center,radius);
+                    check(bound.has_value(),"missing regional bound");
+                    for(const double fraction:{0.,.5,1.})for(int bearing=0;bearing<360;bearing+=45)
+                        for(const double altitude:{-1000.,0.,10000.}) {
+                            const auto site=reception_site(center,
+                                radius*1.609344/6371.0088*fraction,bearing*rad,altitude);
+                            const auto actual=orbit.at(t+dt,site);
+                            check(actual&&actual->range_km<=bound->range_km+1e-6,
+                                  "reception range bound violated");
+                            check(actual->elevation_deg>=bound->elevation_deg-1e-6,
+                                  "reception elevation bound violated");
+                        }
+                }
+            }
+        }
+    }
+    Position p{};
+    p.latitude_deg=0;p.longitude_deg=0;p.altitude_km=600;p.range_km=600;p.elevation_deg=90;
+    check(reception_bound(p,{0,0,0},5).has_value(),"valid receiver");
+    check(!reception_bound(p,{0,0,10001},5)&&!reception_bound(p,{91,0,0},5),
+          "unsupported receiver accepted");
+    p.range_km=0;
+    check(!reception_bound(p,{0,0,0},0),"invalid range accepted");
+}
+
 void clicks() {
     check(region_miles.front()==5 && region_miles.back()==500, "radius choices");
     check(same_region_click({0,179.99,0},{0,-179.99,100},2000,1000), "date line click");
@@ -152,6 +204,7 @@ void courtesy() {
 int main() {
     try {
         clicks();
+        reception_containment();
         containment();
         courtesy();
         std::cout<<"Satellite region checks passed\n";

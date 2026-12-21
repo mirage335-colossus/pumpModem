@@ -17,6 +17,8 @@ struct SatelliteOpportunity {
     double launch_slack_seconds=0;
     // Prefer an immediate aligned opening within an already visible pass.
     bool prefer_current=false;
+    // Downlink service disk about peer. Independent of TX site uncertainty.
+    unsigned reception_radius_miles=0;
 };
 // Conditional planning assumes the selected relay is available. Its actual
 // operational state must be confirmed separately from visibility or budget.
@@ -44,6 +46,9 @@ struct SatelliteTransfer {
 // Set this power before a train and retain it until transmission ends.
 double satellite_pass_watts(const satellite::Orbit&,SatelliteOpportunity,
     satellite::Site station,SatelliteSettings,double utc);
+// Recheck the reserved waveform and fixed power at the actual live opening.
+bool live_path_fits(const satellite::Orbit&,const SatelliteTransfer&,satellite::Adjustment,
+    satellite::Site station,satellite::Site peer,unsigned reception_radius_miles,SatelliteSettings,double utc);
 // Planning uses only the forecast. Simulation adds an independently perturbed
 // physical path. Conditional live planning carries no simulated path data.
 std::optional<SatelliteTransfer> plan_transfer(const satellite::Orbit&,SatelliteOpportunity,

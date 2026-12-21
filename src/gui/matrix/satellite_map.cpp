@@ -18,7 +18,9 @@ struct Color {double r,g,b;};
 constexpr Color dark{10,18,28},white{246,249,252},cyan{106,217,249};
 constexpr Color red{255,95,94},yellow{255,212,82},green{71,224,129};
 constexpr Color site_amber{255,170,72};
+constexpr Color reception_violet{235,147,255};
 constexpr double earth_km=6371.,km_per_mile=1.609344;
+constexpr double reception_earth_km=6371.0088;
 Color blend(Color a,Color b,double t) {
     t=std::clamp(t,0.,1.);
     return {a.r+(b.r-a.r)*t,a.g+(b.g-a.g)*t,a.b+(b.b-a.b)*t};
@@ -97,6 +99,26 @@ void site_radius(std::vector<Segment>& out,Rect r,const satellite::Site& site,un
             const Point next=point(i*2*std::numbers::pi/steps);
             segment(out,r,previous,next,outline?dark:site_amber,
                     outline?1.:.98,outline?2.2:1.);
+            previous=next;
+        }
+    }
+}
+void reception_radius(std::vector<Segment>& out,Rect r,const MapReception& reception) {
+    const auto& site=reception.center;
+    if(!reception.radius_miles||!valid(site.latitude_deg,site.longitude_deg))return;
+    const double distance=reception.radius_miles*km_per_mile/reception_earth_km;
+    if(distance>=std::numbers::pi)return;
+    const auto point=circle_points(r,site.latitude_deg,site.longitude_deg,distance);
+    // A dashed violet outline identifies the scheduled receiver region.
+    // segment() splits the line at the date line.
+    constexpr int steps=240;
+    for(const bool outline:{true,false}) {
+        Point previous=point(0);
+        for(int i=1;i<=steps;++i) {
+            const Point next=point(i*2*std::numbers::pi/steps);
+            if((i-1)%10<6)
+                segment(out,r,previous,next,outline?dark:reception_violet,
+                        outline?1.:.98,outline?2.2:1.);
             previous=next;
         }
     }
@@ -222,7 +244,8 @@ std::vector<satellite::Site> future_track(double utc,double period_seconds,
 }
 
 BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellite::Site> site,
-                           unsigned radius_miles,std::span<const satellite::Site> decoded,bool expanded) {
+                           unsigned radius_miles,std::span<const satellite::Site> decoded,bool expanded,
+                           std::optional<MapReception> reception) {
     if(sats.size()>max_satellites)sats.resize(max_satellites);
     for(auto& s:sats)if(s.track.size()>max_track)s.track.resize(max_track);
     // The presentation owns a bounded snapshot. The caller may replace its
@@ -230,7 +253,7 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
     constexpr std::size_t max_decoded=256;
     if(decoded.size()>max_decoded)decoded=decoded.last(max_decoded);
     std::vector<satellite::Site> stations(decoded.begin(),decoded.end());
-    return BitmapSource([sats=std::move(sats),site,radius_miles,stations=std::move(stations),expanded](const BitmapRequest& req,const BitmapSink& sink,bool preference) {
+    return BitmapSource([sats=std::move(sats),site,radius_miles,stations=std::move(stations),expanded,reception](const BitmapRequest& req,const BitmapSink& sink,bool preference) {
         const auto& d=req.damage;
         if(!req.width||!req.height||!d.width||!d.height||d.x>=req.width||d.y>=req.height)return;
         const auto r=legacy_ui::map_viewport(req.width,req.height,expanded);
@@ -253,6 +276,7 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                 }
             }
             if(site&&radius.geographic)site_radius(lines,r,*site,radius_miles,radius.steps);
+            if(reception)reception_radius(lines,r,*reception);
             // Place the station label first so satellite labels avoid it.
             // At the map seam, prefer the side that remains inside the map.
             if(site&&valid(site->latitude_deg,site->longitude_deg)&&radius_miles>0) {
@@ -271,6 +295,17 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                     const int x=std::clamp(mx-w/2,int(r.x),int(r.x+r.width)-w);
                     const int y=std::clamp(my+10,int(r.y),int(r.y+r.height)-11);
                     labels.push_back({x,y,name,site_amber,true});
+                }
+            }
+            if(reception&&valid(reception->center.latitude_deg,reception->center.longitude_deg)) {
+                const auto p=project(r,reception->center.latitude_deg,reception->center.longitude_deg);
+                const int mx=static_cast<int>(std::lround(p.x)),my=static_cast<int>(std::lround(p.y));
+                constexpr int w=16;
+                for(const auto& [x,y]:std::array<std::pair<int,int>,4>{{
+                        {mx+12,my-5},{mx-w-12,my-5},{mx+10,my+8},{mx-w-10,my+8}}}) {
+                    if(!inside(r,x,y)||!inside(r,x+w-1,y+10))continue;
+                    if(std::any_of(labels.begin(),labels.end(),[&](const Label& l){return overlap(x,y,w,11,l);}))continue;
+                    labels.push_back({x,y,"RX",reception_violet,true});break;
                 }
             }
             auto ordered=pins;
@@ -388,6 +423,23 @@ BitmapSource satellite_map(std::vector<MapSatellite> sats,std::optional<satellit
                             auto& pixel=row[x-left];
                             if(d<3.5)pixel=blend(pixel,dark,std::clamp(3.5-d,0.,1.));
                             if(d<2.5)pixel=blend(pixel,green,std::clamp(2.5-d,0.,1.));
+                        }
+                    }
+                }
+                if(reception&&valid(reception->center.latitude_deg,reception->center.longitude_deg)) {
+                    const auto p=project(r,reception->center.latitude_deg,reception->center.longitude_deg);
+                    if(std::abs(p.y-y)<=11) {
+                        // A hollow diamond leaves an overlapping station
+                        // marker visible. Duplicate at the map seam.
+                        for(const double ox:{-double(r.width-1),0.,double(r.width-1)}) {
+                            const int start=std::max({int(left),int(r.x),int(std::floor(p.x+ox-11))});
+                            const int end=std::min({int(left+width),int(r.x+r.width),int(std::ceil(p.x+ox+11))});
+                            for(int x=start;x<end;++x) {
+                                const double d=std::abs(std::abs(x-p.x-ox)+std::abs(y-p.y)-7.5);
+                                auto& pixel=row[x-left];
+                                if(d<2.5)pixel=blend(pixel,dark,std::clamp(2.5-d,0.,1.));
+                                if(d<1.35)pixel=blend(pixel,reception_violet,std::clamp(1.35-d,0.,1.));
+                            }
                         }
                     }
                 }

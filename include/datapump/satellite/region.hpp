@@ -3,6 +3,7 @@
 #include "datapump/satellite/orbit.hpp"
 
 #include <array>
+#include <optional>
 
 namespace datapump::satellite {
 
@@ -20,6 +21,16 @@ struct RegionBounds {
 // Bounds do not include satellite/clock/oscillator errors or observer motion.
 // Invalid inputs return infinity. Convert km/s to Hz with frequency/c.
 RegionBounds region_bounds(const Position& center, double radius_miles);
+
+// Pessimistic virtual downlink for a circular reception area. The radius
+// follows the map's mean-Earth great circle on geodetic normals. For a
+// nonzero radius, range and elevation bound every stationary WGS-84 site
+// in the disk with ellipsoid height from -1 to +10 km. The remaining fields
+// are copied from the center observation and must not be used as bounds on
+// azimuth or Doppler. Zero radius preserves the exact point observation.
+// Invalid inputs or heights outside the supported interval return nullopt.
+std::optional<Position> reception_bound(const Position& center_observation,
+                                        Site center, unsigned radius_miles);
 
 // Same place for a repeated click on an equirectangular map. Dimensions are
 // those of the actual map viewport, in pixels, excluding any letterboxing.

@@ -174,7 +174,8 @@ bool owns(Field field) {
            (field>=Field::matrix_clock_accuracy&&field<=Field::matrix_audio_error);
 }
 bool owns(Command command) {
-    return command==Command::satellite_listen||command==Command::satellite_schedule||command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model||
+    return command==Command::satellite_pick_rx||command==Command::satellite_apply_rx||
+           command==Command::satellite_listen||command==Command::satellite_schedule||command==Command::satellite_show_pass||command==Command::satellite_show_gpredict||command==Command::satellite_show_model||
            (command>=Command::satellite_set_site&&command<=Command::satellite_save)||
            (command >= Command::matrix_start && command <= Command::matrix_next)||
            (command >= Command::matrix_delete_signal && command <= Command::matrix_use_bits_draft)||
@@ -274,11 +275,21 @@ void add_satellite_screen(std::vector<Control>& controls) {
         "Simulation only. The 4 W option fixes simulated remote station EIRP for LEO FT4. Other choices model mixed, reference, recording-based or strong callers. No effect on live reception or Matrix link planning.");
     callers.hide_label=true;callers.font_size=12;
     add(callers,{825,51,124,24});
+    button(C::satellite_pick_rx,{0,76,144,25},"Set RX on map",
+        "Click here, then left-click the map to place the reception center for scheduled messages. Click here again to cancel.");
+    auto peer=matrix_page(Kind::choice,F::satellite_peer,C::none,page,0,"RX destination",
+        "Schedule for this destination in Live and Simulation. Choose Default to clear. Full screen map offers city search and precise coordinates.");
+    peer.hide_label=true;peer.font_size=12;
+    add(peer,{145,76,245,25});
+    auto radius=matrix_page(Kind::choice,F::satellite_rx_radius,C::none,page,0,"Reception radius",
+        "After setting a destination, require the entire circle to meet the link margin for the message. Satellite range rings stay unchanged.");
+    radius.hide_label=true;radius.font_size=12;
+    add(radius,{391,76,152,25});
     auto map=control(Kind::bitmap,F::count,C::none,Bitmap::matrix_satellite_map,page,0,
         "Future tracks and predicted Matrix FSK range",
-        "Rings show nominal FSK range for two stations like yours. Fades affect reception and scheduling. Faint rings are disabled targets. Dashed rings show simulated outages. Click to toggle a satellite. Right-click to set a station or change its radius.");
+        "Satellite rings show nominal FSK range for two stations like yours. The violet RX circle is a separate scheduling target. Click to toggle a satellite. Right-click to set your station or change its uncertainty radius.");
     map.pointer_coordinates=map.secondary_pointer=map.wide_bitmap=map.hide_label=true;
-    add(map,{0,76,545,249});
+    add(map,{0,102,545,223});
     auto history=matrix_page(Kind::scrollbar,F::satellite_history,C::none,page,0,"Simulation map history",
         "Drag to review completed simulation time. Move to the right end to follow the latest map. Listening continues.");
     history.purpose=ControlPurpose::presentation;history.horizontal_scrollbar=true;
