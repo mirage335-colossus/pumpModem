@@ -237,8 +237,19 @@ private:
     };
     std::optional<Rotation> rotation_;
     bool oriented_=false;
+    // Resample only the displayed tracks on a projection switch. Orbit
+    // copies share immutable elements, including during history review.
+    struct TrackSource {
+        std::size_t index;
+        double utc;
+        satellite::Orbit orbit;
+        satellite::Site site;
+        satellite::Adjustment fit;
+        std::optional<satellite::Position> at(double when) const;
+        std::vector<satellite::Site> sample(MapView view) const;
+    };
     std::vector<MapSatellite> pins_;
-    std::vector<std::size_t> pin_indices_;
+    std::vector<TrackSource> track_sources_;
     std::vector<satellite::Site> map_grids_;
     unsigned map_radius_=5;
     std::deque<MapState> history_;

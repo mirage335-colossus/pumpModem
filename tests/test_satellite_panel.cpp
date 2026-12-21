@@ -382,6 +382,16 @@ void map_coverage_history() {
     panel.select(F::satellite_target,"mode-0");
     panel.poll(utc,true,false,false);
     const auto first=map_pixels(panel);
+    check(panel.select(F::satellite_projection,"globe"),"cannot switch to globe");
+    const auto globe=map_pixels(panel);
+    // An ordinary refresh must match an immediate projection switch, even
+    // when the first view already had a shorter map track in its snapshot.
+    panel.select(F::satellite_map_filter,"all");
+    panel.select(F::satellite_map_filter,"linear");
+    panel.poll(utc,true,false,false);
+    check(map_pixels(panel)==globe,"globe track changed on refresh at the same UTC");
+    check(panel.select(F::satellite_projection,"flat")&&map_pixels(panel)==first,
+          "switching back extended the flat map track");
     // Changing only drive below the minimum IC-7100 step must remove
     // coverage. Retain the earlier settings when reviewing the same pass.
     check(panel.select(F::satellite_power,"0.000001"),"missing low drive");
@@ -390,6 +400,10 @@ void map_coverage_history() {
     auto& bar=get(F::satellite_history);
     check(bar.enabled&&panel.seek(0,false)&&map_pixels(panel)==first,
           "map rewind used the newer uplink power");
+    check(panel.select(F::satellite_projection,"globe")&&bar.scroll.position==0&&map_pixels(panel)==globe,
+          "globe switch did not use the reviewed orbit and displayed UTC");
+    check(panel.select(F::satellite_projection,"flat")&&map_pixels(panel)==first,
+          "history retained the extended globe track on the flat map");
     check(panel.seek(bar.scroll.maximum,false)&&map_pixels(panel)==low,"map lost the latest budget");
     check(panel.select(F::satellite_power,"40"),"missing normal drive");
     panel.poll(utc+1,true,false,false);

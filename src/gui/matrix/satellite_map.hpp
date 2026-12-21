@@ -32,9 +32,10 @@ struct MapReception {
     unsigned radius_miles=0;
 };
 // Sample only the path ahead of the displayed instant, including the
-// satellite's current position. The projector may apply time-dependent fits.
+// satellite's current position. The globe spans one full orbital period.
+// The flat map keeps its shorter preview. Fits may vary during the track.
 std::vector<satellite::Site> future_track(double utc,double period_seconds,
-    const std::function<std::optional<satellite::Position>(double)>& project);
+    const std::function<std::optional<satellite::Position>(double)>& project,MapView view={});
 // Snapshots use geodetic coordinates. Footprints use the supplied Matrix
 // link-budget radius on a spherical Earth.
 // A five-mile location uses the point marker. Larger radii show a geographic

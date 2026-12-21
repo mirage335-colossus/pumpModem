@@ -200,7 +200,12 @@ Unresolved border or ocean locations fall back to UTC. Orbital calculations,
 waveform timing and prediction filenames continue to use UTC.
 
 Each track starts at the satellite marker and shows only the predicted
-path ahead. Drag the scrollbar under either map to see an earlier position,
+path ahead. **3D globe** shows one full orbital period. Earth turns during
+that time, so the track can finish at a different longitude. A geostationary
+satellite may trace only a small path. **2D map** shows three quarters of
+a period, up to 90 minutes.
+
+Drag the scrollbar under either map to see an earlier position,
 footprint, evidence marker or reported grid. Tracks then run forward from
 that earlier time. The caption shows the time under review. Move the thumb to
 the far right to **follow the latest** again. Both sizes share the same

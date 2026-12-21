@@ -974,6 +974,7 @@ bool SatellitePanel::select(F f,std::string_view id) {
         if(f==F::satellite_projection) {
             state.selected=id;
             view_.globe=id=="globe";
+            for(std::size_t i=0;i<pins_.size();++i)pins_[i].track=track_sources_[i].sample(view_);
             field(F::satellite_exaggeration).enabled=field(F::satellite_rotation).enabled=view_.globe;
         } else if(f==F::satellite_exaggeration) {
             state.selected=id;
@@ -1116,7 +1117,7 @@ bool SatellitePanel::drag(unsigned x,unsigned y,unsigned w,unsigned h,std::uint6
         rotation_=Rotation{x,y,w,h,expanded,view_,90./std::max(1.,camera.surface.radius),picking_rx_,
                            revision==revision_&&!dirty_&&!viewed_utc_&&!transfer_&&!transmitting_watts_,{}};
         if(rotation_->editable&&!picking_rx_)
-            if(const auto pin=satellite_hit(pins_,x,y,w,h,expanded,view_))rotation_->target=pin_indices_.at(*pin);
+            if(const auto pin=satellite_hit(pins_,x,y,w,h,expanded,view_))rotation_->target=track_sources_.at(*pin).index;
         return false;
     }
     if(!rotation_||rotation_->w!=w||rotation_->h!=h||rotation_->expanded!=expanded)return false;
@@ -1138,7 +1139,7 @@ void SatellitePanel::click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint
         if(!a.editable||a.pick_rx!=picking_rx_||x!=a.x||y!=a.y||w!=a.w||h!=a.h||expanded!=a.expanded)return;
         if(!picking_rx_) {
             const auto pin=satellite_hit(pins_,x,y,w,h,expanded,view_);
-            if(!pin||a.target!=pin_indices_.at(*pin))return;
+            if(!pin||a.target!=track_sources_.at(*pin).index)return;
         }
     }
     if(picking_rx_&&!right) {
@@ -1165,7 +1166,7 @@ void SatellitePanel::click(unsigned x,unsigned y,unsigned w,unsigned h,std::uint
             set_radius(region_miles.front());
             error("Map position applied. Refine coordinates and height for tracking.");
         }
-    } else if(auto pin=satellite_hit(pins_,x,y,w,h,expanded,view_))select(F::satellite_list,key(pin_indices_.at(*pin)));
+    } else if(auto pin=satellite_hit(pins_,x,y,w,h,expanded,view_))select(F::satellite_list,key(track_sources_.at(*pin).index));
 }
 BitmapSource SatellitePanel::map(bool expanded) const {
     return satellite_map(pins_,predictions_.site,map_radius_,map_grids_,expanded,reception_,view_);
@@ -1843,20 +1844,24 @@ void SatellitePanel::reset_history() {
     auto& control=field(F::satellite_history);
     control.enabled=false;control.scroll={};
 }
+std::optional<Position> SatellitePanel::TrackSource::at(double when) const {
+    return adjusted_position(orbit,when,site,fit.current(when)?fit:Adjustment{});
+}
+std::vector<Site> SatellitePanel::TrackSource::sample(MapView view) const {
+    return future_track(utc,orbit.period_seconds(),[this](double when){return at(when);},view);
+}
 void SatellitePanel::render_map(double utc,const MapState& state) {
     map_grids_=state.grids;map_radius_=state.radius;
-    pins_.clear();pin_indices_.clear();
+    pins_.clear();track_sources_.clear();
     for(std::size_t i=0;i<state.modes.size();++i) {
         const auto& m=catalog()[i];
         if(m.geostationary()!=geo_only())continue;
         if(m.receive_only()&&field(F::satellite_map_filter).selected!="all")continue;
         const auto a=state.adjustments.find(m.norad);
         const auto& orbit=orbits_.at(m.norad);
-        const auto project=[&](double when) {
-            const auto correction=a!=state.adjustments.end()&&a->second.current(when)?a->second:Adjustment{};
-            return adjusted_position(orbit,when,predictions_.site.value_or(Site{}),correction);
-        };
-        const auto p=viewed_utc_?project(utc):entries_[i].position;
+        TrackSource source{i,utc,orbit,predictions_.site.value_or(Site{}),
+                           a!=state.adjustments.end()?a->second:Adjustment{}};
+        const auto p=viewed_utc_?source.at(utc):entries_[i].position;
         if(!p)continue;
         const auto flags=state.modes[i];
         MapSatellite pin{std::string(m.name),p->latitude_deg,p->longitude_deg,p->altitude_km,
@@ -1867,8 +1872,8 @@ void SatellitePanel::render_map(double utc,const MapState& state) {
             if(simulating_)
                 pin.relay_off=!spacecraft_state(orbit,m,utc,state.budget.scenario).relay;
         }
-        pin.track=future_track(utc,orbit.period_seconds(),project);
-        pins_.push_back(std::move(pin));pin_indices_.push_back(i);
+        pin.track=source.sample(view_);
+        pins_.push_back(std::move(pin));track_sources_.push_back(std::move(source));
     }
     ++revision_;
 }

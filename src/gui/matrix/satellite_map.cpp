@@ -271,12 +271,17 @@ std::optional<std::size_t> satellite_hit(std::span<const MapSatellite> sats,unsi
 }
 
 std::vector<satellite::Site> future_track(double utc,double period_seconds,
-    const std::function<std::optional<satellite::Position>(double)>& project_position) {
+    const std::function<std::optional<satellite::Position>(double)>& project_position,MapView view) {
     std::vector<satellite::Site> track;
-    const double dt=std::min(7200.,period_seconds)/120;
-    track.reserve(91);
-    for(int j=0;j<=90;++j) {
-        if(const auto pos=project_position(utc+j*dt))
+    constexpr int subdivisions=120;
+    const int steps=view.globe?subdivisions:90;
+    const double dt=(view.globe?period_seconds:std::min(7200.,period_seconds))/subdivisions;
+    track.reserve(steps+1);
+    for(int j=0;j<=steps;++j) {
+        // Earth turns during a revolution. Sample the actual endpoint
+        // instead of joining the last point back to the current position.
+        const double when=utc+(j==subdivisions?period_seconds:j*dt);
+        if(const auto pos=project_position(when))
             track.push_back({pos->latitude_deg,pos->longitude_deg,pos->altitude_km*1000.});
     }
     return track;

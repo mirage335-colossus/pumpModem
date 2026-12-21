@@ -127,6 +127,21 @@ int main() {
         });
         check(long_period.size()==91&&long_period.back().longitude_deg==5500.,
               "Long-period track sampling bound changed");
+        // Globe tracks include the final quarter of a LEO pass and are
+        // not subject to the flat map's 90-minute limit for long periods.
+        for(const double period:{6000.,6753.471,86164.09}) {
+            constexpr double displayed=1800000123.25;
+            std::vector<double> times;
+            const auto orbit=future_track(displayed,period,[&](double t) {
+                times.push_back(t);
+                return std::optional<datapump::satellite::Position>{
+                    {0,30*(t-displayed)/period,500+100*(t-displayed)/period,0,0,0,0}};
+            },MapView{.globe=true});
+            check(orbit.size()==121&&times.front()==displayed&&times.back()==displayed+period&&
+                  std::is_sorted(times.begin(),times.end()),"Globe did not sample one future orbit");
+            check(std::abs(orbit.back().longitude_deg-30)<1e-6&&std::abs(orbit.back().altitude_m-600000)<.001,
+                  "Globe closed the orbit artificially or lost its final altitude");
+        }
         constexpr unsigned w=640,h=360;
         const auto [x,y]=project(35,-80,w,h);
         std::vector<MapSatellite> sats{
